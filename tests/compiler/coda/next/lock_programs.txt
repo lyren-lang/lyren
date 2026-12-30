@@ -1,0 +1,349 @@
+=== lock_errors
+// What each request finds with another guard at hand, and what a failure leaves.
+let asks : ref (mutex u32) -> (u32, u32) / state :=
+  | m -> match mutex.try_lock m with
+    | err _ -> (0, 0)
+    | ok g  -> (mutex.get g, 1)
+
+let spoil : ref (mutex u32) -> bool -> u32 / state, fail u8 :=
+  | m writes -> match mutex.try_lock m with
+    | err _   -> 0
+    | ok held -> (
+      let g := mut held;
+      let _ := match writes with
+        | true  -> mutex.write g 9
+        | false -> 0;
+      fail (u8 1)
+    )
+
+let small : u32 -> bool :=
+  | n -> decide_bool (n = 8)
+
+let state_of : ref (mutex u32) -> u32 / state :=
+  | m -> match mutex.try_lock m with
+    | ok g                -> mutex.get g
+    | err busy            -> 100
+    | err reentrant       -> 200
+    | err (poisoned held) -> (
+      let g := mut held;
+      let n := mutex.get g;
+      let _ := mutex.write g (n - 1);
+      match repair small g with
+        | true  -> 300 + n
+        | false -> 400 + n
+    )
+
+let failed : result u32 u8 -> u32 :=
+  | r -> match r with
+    | ok n  -> n
+    | err _ -> 77
+
+let main :=
+  | () -> (
+    let m := mutex.new (u32 5);
+    let a := with attempt (spoil m false);
+    let b := state_of m;
+    let c := with attempt (spoil m true);
+    let d := state_of m;
+    let e := state_of m;
+    (asks m, b, d, e, failed a, failed c)
+  )
+
+=== lock_wide
+// Contents with an alignment above that of the state, without a size.
+let push : ref (mutex (u8, u64, u8)) -> u64 / state :=
+  | m -> match mutex.try_lock m with
+    | err _   -> 0
+    | ok held -> (
+      let g := mut held;
+      let (a, n, b) := mutex.write g (7, 1099511627776, 9);
+      let (c, o, d) := mutex.get g;
+      n + o + u64 (a + b + c + d)
+    )
+
+let empty : ref (mutex ()) -> u32 / state :=
+  | m -> match mutex.try_lock m with
+    | err _   -> 0
+    | ok held -> (
+      let g := mut held;
+      let _ := mutex.write g ();
+      let _ := mutex.get g;
+      3
+    )
+
+let main :=
+  | () -> (
+    let wide := mutex.new (u8 1, u64 2, u8 3);
+    let none := mutex.new ();
+    let a := push wide;
+    let b := empty none;
+    (a, b)
+  )
+
+=== lock_moves
+// A guard moves into a tuple and out of it.
+let main :=
+  | () -> (
+    let m := mutex.new (u32 5);
+    match mutex.try_lock m with
+      | ok g  -> (
+        let pair   := (g, u32 4);
+        let (k, n) := pair;
+        mutex.get k + n
+      )
+      | err _ -> 0
+  )
+
+=== lock_readers
+// A reader that asks again in the same call finds its own guard.
+let sum : ref (rw_lock (u32, u32)) -> u32 / state :=
+  | m -> match rw_lock.try_read_lock m with
+    | ok g  -> (
+      let (a, b) := rw_lock.get g;
+      a + b
+    )
+    | err _ -> 0
+
+let both : ref (rw_lock (u32, u32)) -> ref (rw_lock (u32, u32)) -> u32 / state :=
+  | m n -> match rw_lock.try_read_lock m with
+    | err _ -> 0
+    | ok g  -> match rw_lock.try_read_lock n with
+      | ok _             -> 1
+      | err busy         -> 2
+      | err reentrant    -> 3
+      | err (poisoned _) -> 4
+
+let main :=
+  | () -> (
+    let m := rw_lock.new (u32 5, u32 6);
+    (sum m, both m m)
+  )
+
+=== lock_counted
+// A lock behind two handles.
+let add : arc (mutex u32) -> u32 -> u32 / state :=
+  | m n -> match mutex.try_lock (arc.view m) with
+    | err _   -> 0
+    | ok held -> (
+      let g := mut held;
+      let old := mutex.get g;
+      let _ := mutex.write g (old + n);
+      old
+    )
+
+let main :=
+  | () -> (
+    let m := arc.new (mutex.new (u32 5));
+    let k := arc.clone m;
+    (add m 1, add k 2)
+  )
+
+=== lock_closure
+// A closure has the address of a lock in a record, and what the other parts are.
+let held := (
+  m : mutex u32,
+  k : u32
+)
+
+let main :=
+  | () -> (
+    let near : held := (m := mutex.new 1, k := 4);
+    let add := | (n : u32) -> match mutex.try_lock near.m with
+      | err _ -> 0
+      | ok lock -> (
+        let g := mut lock;
+        let old := mutex.get g;
+        let _ := mutex.write g (old + n + near.k);
+        old
+      );
+    (add 1, add 2, add 3)
+  )
+
+=== lock_spoils
+// A guard that wrote poisons its lock from the input of a function and from below.
+let gives_up : u32 -> u32 / fail u8 :=
+  | n -> match n with
+    | 0 -> 5
+    | _ -> fail (u8 2)
+
+let eats : guard u32 -> u32 -> u32 / state, fail u8 :=
+  | held n -> (
+    let g := mut held;
+    let _ := mutex.write g 9;
+    gives_up n
+  )
+
+let in_input : ref (mutex u32) -> u32 / state, fail u8 :=
+  | m -> match mutex.try_lock m with
+    | err _ -> 0
+    | ok g  -> eats g 3
+
+let below : ref (mutex u32) -> u32 -> u32 / state, fail u8 :=
+  | m n -> match mutex.try_lock m with
+    | err _   -> 0
+    | ok held -> (
+      let g := mut held;
+      let _ := mutex.write g 7;
+      gives_up n + 1
+    )
+
+let is_poisoned : ref (mutex u32) -> u32 / state :=
+  | m -> match mutex.try_lock m with
+    | ok g             -> mutex.get g
+    | err (poisoned g) -> 100 + mutex.get g
+    | err _            -> 50
+
+let failed : result u32 u8 -> u32 :=
+  | r -> match r with
+    | ok n  -> n
+    | err _ -> 77
+
+let main :=
+  | () -> (
+    let a := mutex.new (u32 1);
+    let b := mutex.new (u32 1);
+    let c := mutex.new (u32 1);
+    let x := with attempt (in_input a);
+    let y := with attempt (below b 0);
+    let z := with attempt (below c 1);
+    (failed x, is_poisoned a, failed y, is_poisoned b, failed z, is_poisoned c)
+  )
+
+=== lock_scopes
+// A guard ends with the scope of its name: behind a last call, at the end of an arm and of
+// a block, and where drop says so. Another request says which.
+let state_of : ref (mutex u32) -> u32 / state :=
+  | m -> match mutex.try_lock m with
+    | ok g             -> mutex.get g
+    | err busy         -> 100
+    | err reentrant    -> 200
+    | err (poisoned _) -> 300
+
+let behind : ref (mutex u32) -> ref (mutex u32) -> u32 / state :=
+  | m n -> match mutex.try_lock m with
+    | err _ -> 1
+    | ok _  -> state_of n
+
+let kept : ref (mutex u32) -> ref (mutex u32) -> u32 / state :=
+  | m n -> match mutex.try_lock m with
+    | err _ -> 1
+    | ok g  -> state_of n
+
+let gone : ref (mutex u32) -> ref (mutex u32) -> u32 / state :=
+  | m n -> match mutex.try_lock m with
+    | err _ -> 1
+    | ok g  -> (
+      drop g;
+      state_of n
+    )
+
+let ends : guard u32 -> ref (mutex u32) -> u32 / state :=
+  | g n -> state_of n
+
+let given : ref (mutex u32) -> ref (mutex u32) -> u32 / state :=
+  | m n -> match mutex.try_lock m with
+    | err _ -> 1
+    | ok g  -> ends g n
+
+let arms : ref (mutex u32) -> ref (mutex u32) -> (u32, u32, u32) / state :=
+  | m n -> (
+    let a := match mutex.try_lock m with
+      | ok g  -> mutex.get g + 1
+      | err _ -> 1;
+    let b := state_of n;
+    let c := (
+      let r := mutex.try_lock m;
+      state_of n
+    );
+    (a, b, c * 1000 + state_of n)
+  )
+
+let main :=
+  | () -> (
+    let m := mutex.new (u32 5);
+    (behind m m, kept m m, gone m m, given m m, arms m m)
+  )
+
+=== lock_futures
+// A lock that waits in one task finds the lock open or its own.
+let state_of : ref (mutex u32) -> u32 / state :=
+  | m -> match mutex.try_lock m with
+    | ok g             -> mutex.get g
+    | err busy         -> 100
+    | err reentrant    -> 200
+    | err (poisoned _) -> 300
+
+let once : ref (mutex u32) -> u32 / async, state :=
+  | m -> match mutex.lock m with
+    | ok g  -> mutex.get g
+    | err _ -> 9
+
+let run : ref (mutex u32) -> ref (mutex u32) -> (u32, u32, u32) / async, state :=
+  | m n -> (
+    let f := future (once m);
+    let a := f.await;
+    let b := state_of n;
+    let g := mutex.lock m;
+    let c := match g with
+      | ok k  -> state_of n
+      | err _ -> 8;
+    (a, b, c)
+  )
+
+let main :=
+  | () -> (
+    let m := mutex.new (u32 5);
+    run m m
+  )
+
+=== lock_loops
+// Each turn gives its guard back, and each call below one that has it finds that.
+let turns : ref (mutex u32) -> u32 -> u32 / state, diverge :=
+  | m n -> match n with
+    | 0 -> (
+      match mutex.try_lock m with
+        | ok g  -> mutex.get g
+        | err _ -> 9
+    )
+    | _ -> (
+      let _ := match mutex.try_lock m with
+        | ok held -> (
+          let g := mut held;
+          let n := mutex.get g;
+          mutex.write g (n + 1)
+        )
+        | err _   -> 7;
+      turns m (n - 1)
+    )
+
+let main :=
+  | () -> (
+    let m := mutex.new (u32 5);
+    turns m 1000
+  )
+
+=== lock_names
+// These names bind values where no lock error is at hand.
+let main :=
+  | () -> (
+    let m := mutex.new (u32 5);
+    let k := match some (u32 3) with
+      | none -> u32 0
+      | some busy -> busy;
+    let o := match some (u32 3) with
+      | poisoned -> match poisoned with
+        | some x -> x
+        | none -> u32 9;
+    let busy := u32 4;
+    let reentrant := u32 6;
+    let g := | busy -> busy + reentrant;
+    (k, o, busy, g 1)
+  )
+
+=== lock_with_owner
+// The lock ends with its owner, and what it has ends there, too.
+let main : () -> u32 / alloc, fail oom :=
+  | () -> (
+    let a := mutex.new (rc.new (u32 1));
+    2
+  )

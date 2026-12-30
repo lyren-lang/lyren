@@ -183,7 +183,7 @@ what one step still refuses. After `./x boot`, `./x room` shows what each unit h
 and suites [75 and 93](../tests/compiler/coda/next/README.md) test the lowering.
 
 Step 12, [workers](../lyren/coda/suspension.md#6-workers), is done on Linux x86-64 for tasks
-that compute, stop and wait for a time. In flight by other contributors: a second round on
+that compute, stop and wait for a time or a [lock](../lyren/coda/suspension.md#locks). In flight by other contributors: a second round on
 the refusals. Check open PRs before taking it.
 
 | Next task | First step |

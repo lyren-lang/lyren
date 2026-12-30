@@ -1,0 +1,94 @@
+//> value (6, 14, 2, 18)
+// Tasks take turns at a lock, and all but one of them sleep. Who has the first lock asks
+// for the second one, so nobody finds that one taken, and there is time in between for a
+// second holder. The rest read a lock together, or find what a failure left and mend it.
+let add : ref (mutex u32) -> ref (mutex u32) -> u32 -> u32 / async, state :=
+  | sum inner n -> match mutex.lock sum with
+    | err _   -> 100
+    | ok held -> (
+      let g   := mut held;
+      let old := mutex.get g;
+      let one := match mutex.try_lock inner with
+        | ok _  -> 1
+        | err _ -> 200;
+      let _ := mutex.write g (old + n);
+      one
+    )
+
+let adds : ref (mutex u32) -> ref (mutex u32) -> u32 -> u32 / async, state :=
+  | sum inner n -> add sum inner n + add sum inner n
+
+let look : ref (rw_lock u32) -> u32 / async, state :=
+  | m -> match rw_lock.read_lock m with
+    | err _ -> 50
+    | ok g  -> match rw_lock.get g with
+      | 0 -> 1
+      | 3 -> 1
+      | _ -> 70
+
+let put : ref (rw_lock u32) -> u32 -> u32 / async, state :=
+  | m n -> match rw_lock.write_lock m with
+    | err _   -> 50
+    | ok held -> (
+      let g := mut held;
+      let _ := rw_lock.write g n;
+      0
+    )
+
+let is_whole : u32 -> bool :=
+  | n -> decide_bool (n = 9)
+
+let spoil : ref (mutex u32) -> box u32 -> u32 / state, async, fail u8 :=
+  | m (box n) -> match mutex.lock m with
+    | err _   -> 0
+    | ok held -> (
+      let g := mut held;
+      let _ := mutex.write g n;
+      fail (u8 1)
+    )
+
+let mend : ref (mutex u32) -> u32 / async, state :=
+  | m -> match mutex.lock m with
+    | ok g                -> mutex.get g
+    | err busy            -> 100
+    | err reentrant       -> 200
+    | err (poisoned held) -> (
+      let g := mut held;
+      let _ := mutex.write g 9;
+      match repair is_whole g with
+        | true  -> 9
+        | false -> 300
+    )
+
+let tries : ref (mutex u32) -> box u32 -> u32 / async, state :=
+  | m n -> (
+    let _ := with attempt (spoil m n);
+    mend m
+  )
+
+let holds : ref (mutex u32) -> u32 / state :=
+  | m -> match mutex.try_lock m with
+    | ok g  -> mutex.get g
+    | err _ -> 0
+
+let run : () -> (u32, u32, u32, u32) / alloc, fail oom, async, state :=
+  | () -> with scope 3
+    let sum    := mutex.new (u32 0)
+    let inner  := mutex.new (u32 0)
+    let shared := rw_lock.new (u32 0)
+    let left   := mutex.new (u32 1)
+    let a := spawn (future (adds sum inner 1))
+    let b := spawn (future (adds sum inner 2))
+    let c := spawn (future (adds sum inner 4))
+    let ones := a.await + b.await + c.await
+    let d := spawn (future (look shared))
+    let e := spawn (future (look shared))
+    let f := spawn (future (put shared 3))
+    let seen := d.await + e.await + f.await
+    let g := spawn (future (tries left (box 4)))
+    let h := spawn (future (tries left (box 4)))
+    let mended := g.await + h.await
+    (ones, holds sum, seen, mended)
+
+let main :=
+  | () -> run ()

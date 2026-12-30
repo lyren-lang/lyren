@@ -155,7 +155,8 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     [worker_turns.lyr](worker_turns.lyr) hands tasks over,
     [worker_runs.lyr](worker_runs.lyr) runs them on a worker, and
     [worker_starts.lyr](worker_starts.lyr) starts the threads, calls them for a
-    scope and joins them behind `main`.
+    scope and joins them behind `main`. [locks.lyr](locks.lyr) makes cells of `mutex` and
+    `rw_lock`, and [lock_calls.lyr](lock_calls.lyr) has their operations.
 16. [strings.lyr](strings.lyr) lowers plain and interpolated string literals (via
     [text.lyr](../syntax/text.lyr) and [fragments.lyr](../syntax/fragments.lyr)),
     dynamic `log`, string equality/ordering, and

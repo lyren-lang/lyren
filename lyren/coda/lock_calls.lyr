@@ -1,0 +1,377 @@
+// The operations of locks, see locks.lyr. A lock begins with a word:
+//
+//   bits 0 to 7   the threads that have a guard, by their numbers
+//   256           the guard is an exclusive one
+//   512           it wrote
+//   1024          the lock is poisoned
+//   2048          some thread may sleep until the word changes
+//
+// No guard lives over a point where its task can stop, chapter 21. So the thread that has
+// one is at work on it, and who finds its own bit has asked again in the same call. This is
+// also why a thread may sleep here: nobody that it keeps from its turn can have the lock.
+// A program with one thread needs neither the sleep nor an atomic operation.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let lock_holders := 255
+
+let lock_alone   := 256
+
+let lock_dirty   := 512
+
+let lock_spoiled := 1024
+
+let lock_awaited := 2048
+
+// What a request finds: another guard, the lock, an own guard, or the lock poisoned.
+let found_busy    := 0
+
+let found_open    := 1
+
+let found_own     := 2
+
+let found_spoiled := 3
+
+let lower_lock :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f head arg ty at -> match true with
+    | _ when arg = 0 -> (unsupported e missing_expression at, 0)
+    | _ -> match lock_operation b head with
+      | makes_mutex            -> lower_lock_new b e f arg ty at
+      | acquires_mutex request -> lower_lock_ask b e f arg request at
+      | copies_guarded         -> lower_lock_get    b e f arg at
+      | writes_guarded         -> lower_lock_write  b e f arg at
+      | repairs_mutex          -> lower_lock_repair b e f arg at
+      | no_mutex               -> (unsupported e missing_expression at, 0)
+
+// The checker told a family by its spelling, as it has no code there.
+let lock_operation : bytes -> u32 -> mutex_member :=
+  | b head -> match repair_name b head with
+    | true  -> repairs_mutex
+    | false -> (
+      let family := first_child b head;
+      let word   := load_word b family;
+      let _      := store_word b family (word % 16777216);
+      let found  := mutex_operation b head;
+      let _      := store_word b family word;
+      found
+    )
+
+let lower_lock_new : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg ty at -> (
+    let whole := resolve e (type_first e ty);
+    let (vs, _) := lower_expr b e f arg false;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let size  := coda_layout_size  e whole at;
+        let align := coda_layout_align e whole at;
+        let place := fr_alloc_slot e f size align at;
+        let _     := emit_store32 e f place (emit_const32 e f 0 at) at;
+        let inner := lock_inner e whole;
+        let _     := coda_layout_store e f inner place (lock_offset e inner at) vs at;
+        ir_vlist_one e f place at
+      )
+  )
+
+// The contents of a lock, by the pair that it keeps.
+let lock_inner : bytes -> u32 -> u32 :=
+  | e whole -> resolve e (type_first e (resolve e (type_second e whole)))
+
+let lock_offset : bytes -> u32 -> u32 -> u32 :=
+  | e inner at -> round_up 4 (coda_layout_align e inner at)
+
+// The answer is result (guard a) (lock_error a).
+let lower_lock_ask : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg request at -> (
+    let (vs, _) := lower_lent b e f arg false;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let lock  := ir_vlist_at f vs;
+        let found := match has_workers f with
+          | false -> lock_ask_alone e f lock at
+          | true  -> (
+            let _    := store_word f lock_used_off 1;
+            let how  := emit_const32 e f request at;
+            let args := ir_vlist_start f;
+            let _    := ir_vlist_push e f lock at;
+            let _    := ir_vlist_push e f how  at;
+            emit_call e f lock_ask_id args 2 1 at
+          );
+        let open  := lock_found e f found found_open    at;
+        let own   := lock_found e f found found_own     at;
+        let spoil := lock_found e f found found_spoiled at;
+        let held  := emit_binary e f op_mul lock  open  at;
+        let mends := emit_binary e f op_mul lock  spoil at;
+        let two   := emit_binary e f op_add own   own   at;
+        let cause := emit_binary e f op_add spoil two   at;
+        let out   := ir_vlist_start f;
+        let _     := ir_vlist_push e f open  at;
+        let _     := ir_vlist_push e f held  at;
+        let _     := ir_vlist_push e f cause at;
+        let _     := ir_vlist_push e f mends at;
+        (out, 4)
+      )
+  )
+
+let lock_found : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f found what at -> emit_binary e f op_eq found (emit_const32 e f what at) at
+
+// On one thread a guard that is there is one of the caller.
+let lock_ask_alone : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f lock at -> (
+    let had   := emit_load32 e f lock at;
+    let own   := emit_binary e f op_and had (emit_const32 e f 1 at) at;
+    let mine  := emit_const32 e f (lock_alone + 1) at;
+    let _     := emit_store32 e f lock (emit_binary e f op_or had mine at) at;
+    let ten   := emit_const32 e f 10 at;
+    let spoil := emit_binary e f op_shr_u had   ten   at;
+    let two   := emit_binary e f op_add   spoil spoil at;
+    let more  := emit_binary e f op_add two (emit_const32 e f found_open at) at;
+    host_either e f own (emit_const32 e f found_own at) more
+  )
+
+let lower_lock_get : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let inner := lock_guarded b e arg;
+    let (vs, _) := lower_lent b e f arg false;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  ->
+        heap_load_value e f inner (ir_vlist_at f vs) (lock_offset e inner at) at
+  )
+
+// The contents that an operand gives, which is a guard or a loan of one.
+let lock_guarded : bytes -> bytes -> u32 -> u32 :=
+  | b e arg -> (
+    let held := resolve e (coda_unloan e (coda_node_type b e arg));
+    lock_inner e (resolve e (type_first e (resolve e (type_first e held))))
+  )
+
+// The guard is still there if the new contents fail, and it wrote nothing then.
+let lower_lock_write : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let inner := lock_guarded b e arg;
+    let (vs, _) := lower_lent b e f arg false;
+    let place := ir_vlist_at f vs;
+    let (ns, _) := lower_expr b e f (next_sibling b arg) false;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let off := lock_offset e inner at;
+        let _   := lock_adds e f place (emit_const32 e f lock_dirty at) at;
+        let old := coda_layout_load  e f inner place off true at;
+        let _   := coda_layout_store e f inner place off ns   at;
+        old
+      )
+  )
+
+// The holder sets bits, while others may set that of a sleeper.
+let lock_adds : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f lock bits at -> match has_workers f with
+    | false -> (
+      let had := emit_load32 e f lock at;
+      emit_store32 e f lock (emit_binary e f op_or had bits at) at
+    )
+    | true  -> emit_atomic_rmw e f 4 2 order_relaxed lock bits at
+
+// Call the check with a copy. Its row is empty, so nothing fails in between.
+let lower_lock_repair : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let handle := next_sibling b arg;
+    let inner  := lock_guarded b e handle;
+    let (vs, vc) := lower_expr b e f handle false;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> match marked_meaning e arg with
+        | means_declared index -> (
+          let lock := ir_vlist_at f vs;
+          let (cs, cc) := heap_load_value e f inner lock (lock_offset e inner at) at;
+          let (id, test, _) := inst_for_value b e f arg index at;
+          let (rs, _) := eff_call_direct b e f id 0 test 1 cs cc (prim type_bool) 0
+            false 0 false at;
+          let good := ir_vlist_at f rs;
+          let ten  := emit_const32 e f 10 at;
+          let _    := lock_clears e f lock (emit_binary e f op_shl good ten at) at;
+          let _    := dr_drop_value e f (coda_node_type b e handle) vs vc at;
+          ir_vlist_one e f good at
+        )
+        | _                    -> (unsupported e missing_expression at, 0)
+  )
+
+let lock_clears : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f lock bits at -> (
+    let rest := emit_binary e f op_xor bits (emit_const32 e f (0 - 1) at) at;
+    match has_workers f with
+      | false -> (
+        let had := emit_load32 e f lock at;
+        emit_store32 e f lock (emit_binary e f op_and had rest at) at
+      )
+      | true  -> emit_atomic_rmw e f 3 2 order_relaxed lock rest at
+  )
+
+// The end of a guard. What it wrote is there for the next one.
+let lock_leave : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f lock at -> match has_workers f with
+    | false -> (
+      let had  := emit_load32 e f lock at;
+      let rest := emit_binary e f op_and had (emit_const32 e f lock_spoiled at) at;
+      emit_store32 e f lock rest at
+    )
+    | true  -> (
+      let _ := store_word f lock_used_off 1;
+      emit_call e f lock_leave_id (ir_vlist_push e f lock at) 1 0 at
+    )
+
+// Whether an option or a lock error has a tag, and how many words it has.
+let coda_test_tag : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f t vstart tag at -> (
+    let want := emit_const32 e f tag at;
+    let same := emit_binary e f op_eq (ir_vlist_at f vstart) want at;
+    (same, coda_flat_count e f t at)
+  )
+
+// A failure leaves the scope of a value. Each guard in it that wrote poisons its lock.
+let lock_failing : bytes -> u32 -> u32 :=
+  | f on -> store_word f lock_fails_off on
+
+let lock_fails : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty vs at -> match load_word f lock_fails_off with
+    | 0 -> 0
+    | _ -> lock_poisons e f ty vs at
+
+let lock_poisons : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty vs at -> (
+    let t := resolve e ty;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when type_kind e t = type_held    -> (
+        let lock  := ir_vlist_at f vs;
+        let wrote := emit_const32 e f lock_dirty at;
+        let word  := match has_workers f with
+          | false -> emit_load32 e f lock at
+          | true  -> emit_atomic_load e f 2 order_relaxed lock at;
+        let had := emit_binary e f op_and word wrote at;
+        lock_adds e f lock (emit_binary e f op_add had had at) at
+      )
+      | _ when type_kind e t = type_product -> (
+        let _ := lock_poisons e f (type_first e t) vs at;
+        match type_second e t with
+          | 0    -> 0
+          | rest ->
+            lock_poisons e f rest (vs + coda_flat_count e f (type_first e t) at) at
+      )
+      | _                                   -> 0
+  )
+
+// The functions of locks in a program with workers.
+let lock_emit : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> match load_word f lock_used_off with
+    | 0 -> 0
+    | _ -> (
+      let _ := lock_emit_ask b e o f;
+      lock_emit_leave b e o f
+    )
+
+// ask(lock, request) -> what it found. An odd request waits, and one from 2 on reads.
+let lock_emit_ask : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let lock  := ir_begin_words e f 2 1;
+    let how   := lock + 1;
+    let loop  := ir_new_block e f 0 0 0;
+    let look  := ir_new_block e f 0 0 0;
+    let own   := ir_new_block e f 0 0 0;
+    let taken := ir_new_block e f 0 0 0;
+    let free  := ir_new_block e f 0 0 0;
+    let mine  := ir_new_block e f 0 0 0;
+    let one   := emit_const32 e f 1 0;
+    let bit   := lock_own_bit e f one;
+    let _     := ir_end_jump f loop 0 0;
+    let _     := ir_enter_block f loop;
+    let had   := emit_acquire e f lock 0;
+    let _     := host_when e f (emit_binary e f op_and had bit 0) own look;
+    let _     := ir_enter_block f look;
+    // A reader has the lock alone, too, if it is poisoned.
+    let bad   := lock_bit e f had 10;
+    let sound := emit_binary e f op_sub one bad 0;
+    let share := emit_binary e f op_and (lock_bit e f how 1) sound 0;
+    let alone := emit_binary e f op_sub one share 0;
+    let all   := emit_binary e f op_mul alone (emit_const32 e f lock_holders 0) 0;
+    let bars  := emit_binary e f op_or (emit_const32 e f lock_alone 0) all 0;
+    let _     := host_when e f (emit_binary e f op_and had bars 0) taken free;
+    let _     := ir_enter_block f free;
+    let sole  := emit_binary e f op_mul alone (emit_const32 e f lock_alone 0) 0;
+    let next  := emit_binary e f op_or had (emit_binary e f op_or bit sole 0) 0;
+    let _     := lock_swap e f lock had next mine loop;
+    let _     := ir_enter_block f mine;
+    let found := emit_binary e f op_add one (emit_binary e f op_add bad bad 0) 0;
+    let _     := ir_end_return f (ir_vlist_push e f found 0) 1;
+    let _     := ir_enter_block f own;
+    let _     := ir_end_return f (ir_vlist_push e f (emit_const32 e f found_own 0) 0) 1;
+    let _     := ir_enter_block f taken;
+    let _     := lock_waits e f lock had (emit_binary e f op_and how one 0) loop;
+    workers_add b e o f lock_ask_id
+  )
+
+let lock_own_bit : bytes -> bytes -> u32 -> u32 :=
+  | e f one -> (
+    let three := emit_const32 e f 3 0;
+    emit_binary e f op_shl one (emit_binary e f op_shr_u (emit_worker e f 0) three 0) 0
+  )
+
+// Another thread has the lock. Say that somebody sleeps, and do so if nothing changed.
+let lock_waits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f lock had odd loop -> (
+    let waits := ir_new_block e f 0 0 0;
+    let busy  := ir_new_block e f 0 0 0;
+    let sleep := ir_new_block e f 0 0 0;
+    let tells := ir_new_block e f 0 0 0;
+    let _     := host_when e f odd waits busy;
+    let _     := ir_enter_block f busy;
+    let none  := emit_const32 e f found_busy 0;
+    let _     := ir_end_return f (ir_vlist_push e f none 0) 1;
+    let _     := ir_enter_block f waits;
+    let seen  := emit_binary e f op_or had (emit_const32 e f lock_awaited 0) 0;
+    let _     := host_when e f (lock_bit e f had 11) sleep tells;
+    let _     := ir_enter_block f tells;
+    let _     := lock_swap e f lock had seen sleep loop;
+    let _     := ir_enter_block f sleep;
+    let _     := emit_wait e f lock seen (work_ever e f) 0;
+    ir_end_jump f loop 0 0
+  )
+
+let lock_bit : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f word at -> (
+    let low := emit_binary e f op_shr_u word (emit_const32 e f at 0) 0;
+    emit_binary e f op_and low (emit_const32 e f 1 0) 0
+  )
+
+let lock_swap : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f lock had next yes no -> (
+    let got := emit_atomic_cas e f 2 order_acquire order_relaxed lock had next 0;
+    host_when e f (got + 1) yes no
+  )
+
+// leave(lock) -> (): take the guard of this thread away, and wake all that sleep.
+let lock_emit_leave : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let lock  := ir_begin_words e f 1 0;
+    let wakes := ir_new_block e f 0 0 0;
+    let done  := ir_new_block e f 0 0 0;
+    let bit   := lock_own_bit e f (emit_const32 e f 1 0);
+    let had   := emit_atomic_load e f 2 order_relaxed lock 0;
+    let off   := emit_binary e f op_or bit (emit_const32 e f lock_awaited 0) 0;
+    let rest  := emit_binary e f op_xor off (emit_const32 e f (0 - 1) 0) 0;
+    let keeps := host_either e f (lock_bit e f had 8) (emit_const32 e f lock_spoiled 0)
+      rest;
+    let old := emit_atomic_rmw e f 3 2 order_release lock keeps 0;
+    let _   := host_when e f (lock_bit e f old 11) wakes done;
+    let _   := ir_enter_block f wakes;
+    let _   := emit_wake e f lock workers_limit 0;
+    let _   := ir_end_jump f done 0 0;
+    let _   := ir_enter_block f done;
+    let _   := ir_end_return f (ir_vlist_start f) 0;
+    workers_add b e o f lock_leave_id
+  )

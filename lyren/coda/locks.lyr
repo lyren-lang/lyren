@@ -1,0 +1,108 @@
+// Mutexes and reader-writer locks in the tree and in the types, before anything else reads
+// them. See "Locks" in suspension.md, and lock_calls.lyr for the operations.
+//
+//   mutex a, rw_lock a   a cell of (u32, a), whose first word tells who has the lock
+//   guard, read_guard    an owner of one word, the address of that cell
+//   lock_error a         option (guard a) with one more tag: none is busy, some is poisoned
+//
+// The name of a family, `repair` and the alternatives of a lock error have no codes of
+// their own, as others may use these words. So the names that mean them get one here. No
+// other name has a code between those of words.lyr and operation_first.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let word_lock      := 190
+
+let word_reentrant := 191
+
+let word_repair    := 192
+
+let lock_prepare : bytes -> bytes -> bytes -> u32 :=
+  | b e f -> match has_locks e elaborate_type_base (load_word e 12) with
+    | false -> 0
+    | true  -> (
+      let _ := store_word f lock_some_off 1;
+      let _ := lock_names b e syntax_node_base (load_word b 20);
+      lock_types e elaborate_type_base (load_word e 12)
+    )
+
+let has_locks : bytes -> u32 -> u32 -> bool :=
+  | e t last -> match t < last with
+    | false -> false
+    | true  -> match type_kind e t with
+      | 68 -> true
+      | 69 -> true
+      | 77 -> true
+      | 74 -> true
+      | _  -> has_locks e (t + 16) last
+
+let lock_types : bytes -> u32 -> u32 -> u32 :=
+  | e t last -> match t < last with
+    | false -> 0
+    | true  -> (
+      let _ := match type_kind e t with
+        | 68 -> lock_becomes_cell e t
+        | 77 -> lock_becomes_cell e t
+        | 69 -> (
+          let loan := resolve e (type_first e t);
+          let _    := store_word e (t + 4) (resolve e (type_first e loan));
+          let _    := store_word e (t + 8) 0;
+          lock_becomes e t type_held
+        )
+        | 74 -> lock_becomes e t type_option
+        | _  -> 0;
+      lock_types e (t + 16) last
+    )
+
+let lock_becomes_cell : bytes -> u32 -> u32 :=
+  | e t -> (
+    let at    := 0;
+    let rest  := new_type e type_product (type_first e t) 0 0 at;
+    let whole := new_type e type_product (prim type_u32) rest 0 at;
+    let _     := store_word e (t + 4) whole;
+    lock_becomes e t type_cell
+  )
+
+let lock_becomes : bytes -> u32 -> u32 -> u32 :=
+  | e t kind -> (
+    let word := load_word e t;
+    store_word e t (word - word % 256 + kind)
+  )
+
+let lock_names : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let code := match node_kind b node = tree_name with
+        | false -> 0
+        | true  -> match marked_meaning e node with
+          | means_local _    -> 0
+          | means_declared _ -> 0
+          | _                -> lock_code b e node;
+      let _ := match code with
+        | 0 -> 0
+        | _ -> (
+          let word := load_word b node;
+          let _    := store_word b node (word % 16777216 + code * 16777216);
+          store_word e (mark_row node + 4) prelude_mark
+        );
+      lock_names b e (node + 20) last
+    )
+
+let lock_code : bytes -> bytes -> u32 -> u32 :=
+  | b e name -> match lock_case b name with
+    | _ when lock_family b name -> word_lock
+    | _ when repair_name b name -> word_repair
+    | 0 -> 0
+    | _ when lock_binder e (coda_node_type b e name) -> 0
+    | 241 -> word_reentrant
+    | 242 -> 1
+    | _   -> 2
+
+// A name that binds a value has the type of that value, and an alternative has none or
+// that of the lock error. There the alternative goes first, see lock_pattern.
+let lock_binder : bytes -> u32 -> bool :=
+  | e ty -> match ty with
+    | 0 -> false
+    | _ -> opposite (type_kind e (resolve e (coda_unloan e ty)) = type_lock_error)

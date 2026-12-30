@@ -605,11 +605,22 @@ every permitted order has in common.
 | Those that reach the provider of the program | A provider that is `sync`, and the same rule for its calls |
 | Constants that a loan fills | A flag that one thread sets while others wait |
 
-`mutex`, `rw_lock` and channels are library code over
-[atomic forms](../../coda/graph/atomics.md). Their waiting variants register as in section
-4 and do not block the worker. A lock has a word for *dirty*, which is set at the first
-write and makes a lock poisoned that is left in the middle
+### Locks
+
+`mutex` and `rw_lock` are code over [atomic forms](../../coda/graph/atomics.md). A lock is a
+[cell](locks.lyr) of a word and its contents, and a guard is the address of that cell. The
+[word](lock_calls.lyr) has a bit for each thread that holds the lock, and one each for a
+guard that is alone, for *dirty*, for a poisoned lock and for threads that sleep. The first
+write sets *dirty*. A failure that takes a guard with it then poisons the lock
 ([recovery](../.x/spec/29-concurrency.md#recovery)).
+
+- Who asks takes the lock with one `atomic_cas`. Who finds its own bit has a guard in the
+  same call, as no guard lives over a point: this is `reentrant`.
+- Who waits sets the bit of the sleepers and sleeps on the word. The end of a guard takes
+  both bits away in one step. It wakes all, since there may be readers.
+- The wait keeps its thread. It ends, as who has a lock never sleeps before giving it back.
+  Channels, not lowered yet, have no such bound. Theirs has to register as in section 4.
+- A last call behind a guard comes back. A program without workers uses no atomics.
 
 ## 7. Time limits, repetition and reports
 
@@ -641,7 +652,7 @@ these on x86-64 Linux, so its suites say what to expect. A name in "State" is a 
 | 10 | `join`, `race`, scopes on one worker, cancellation at `give_turn` | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing | Done. Refused: overlapping submissions at one site (`scope_repeated_spawn`), `task_hidden` |
 | 10b | Time limits, repetition, history and [replays](#replays) | The rest of those timelines. A run gives the same list as its replay | Done, the first three as [programs](../../tests/compiler/coda/next/time_programs.txt) in the language. |
 | 11 | Requests of the host: the clock, sockets, files and [programs](#waits-for-a-program) | A task turns beside a connection that waits. A late success is given back | Done on Linux x86-64. macOS has the clock only ([`net_on_macos`](../../tests/compiler/coda/next/net_refusals.txt), [`reads_and_runs_macos`](../../tests/compiler/coda/next/read_macos_refusals.txt)). The lookup of a name (`find_host`) is refused with `unsupported expression` |
-| 12 | Workers on supported targets | A test in which each step of the wake and sleep protocols is held up once. Every block is on one list at the end | Done on Linux x86-64 for tasks that [compute, stop and wait for a time](#how-a-task-is-handed-over), see [the test](../../tests/compiler/coda/next/workers.lyr). The others [stay with the parent](#what-still-stays-with-the-parent) |
+| 12 | Workers on supported targets | A test in which each step of the wake and sleep protocols is held up once. Every block is on one list at the end | Done on Linux x86-64 for tasks that [compute, stop and wait for a time](#how-a-task-is-handed-over) or for a [lock](#locks), see [the test](../../tests/compiler/coda/next/workers.lyr). The others [stay with the parent](#what-still-stays-with-the-parent) |
 
 ## 9. What stays open
 

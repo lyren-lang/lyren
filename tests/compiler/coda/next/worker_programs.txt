@@ -696,3 +696,81 @@ let many : u32 -> u32 -> u32 / async, diverge :=
 
 let main :=
   | () -> many 40 0
+
+=== worker_locks
+// Many tasks change what two locks keep, some of it through a record that they share. No
+// sum is lost, and a reader never sees one part of a pair without the other.
+let store := (
+  sum  : mutex u32,
+  step : u32
+)
+
+let more : ref store -> u32 / async, state :=
+  | s -> match mutex.lock s.sum with
+    | err _   -> 1000000
+    | ok held -> (
+      let g   := mut held;
+      let old := mutex.get g;
+      mutex.write g (old + s.step)
+    )
+
+let add : ref store -> u32 -> u32 / async, state, diverge :=
+  | s n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := more s;
+      add s (n - 1)
+    )
+
+let put_one : ref (rw_lock (u32, u32)) -> u32 -> (u32, u32) / async, state :=
+  | m n -> match rw_lock.write_lock m with
+    | err _   -> (0, 0)
+    | ok held -> (
+      let g := mut held;
+      rw_lock.write g (n, n * 2)
+    )
+
+let put : ref (rw_lock (u32, u32)) -> u32 -> u32 / async, state, diverge :=
+  | m n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let _ := put_one m n;
+      put m (n - 1)
+    )
+
+let read_one : ref (rw_lock (u32, u32)) -> (u32, u32) / async, state :=
+  | m -> match rw_lock.read_lock m with
+    | ok g  -> rw_lock.get g
+    | err _ -> (1, 1)
+
+let torn : ref (rw_lock (u32, u32)) -> u32 -> u32 -> u32 / async, state, diverge :=
+  | m n bad -> match n with
+    | 0 -> bad
+    | _ -> (
+      let (a, b) := read_one m;
+      match b - a * 2 with
+        | 0 -> torn m (n - 1) bad
+        | _ -> torn m (n - 1) (bad + 1)
+    )
+
+let total : ref store -> u32 / state :=
+  | s -> match mutex.try_lock s.sum with
+    | ok g  -> mutex.get g
+    | err _ -> 0
+
+let run : u32 -> (u32, u32) / async, state, diverge :=
+  | n -> with scope 4
+    let s : store := (sum := mutex.new 0, step := 3)
+    let pair := rw_lock.new (u32 0, u32 0)
+    let a := spawn (future (add s n))
+    let b := spawn (future (add s n))
+    let c := spawn (future (put pair n))
+    let d := spawn (future (torn pair n 0))
+    let e := spawn (future (torn pair n 0))
+    let f := spawn (future (add s n))
+    let x := a.await + b.await + f.await + c.await
+    let y := d.await + e.await
+    (total s + x, y)
+
+let main :=
+  | () -> run 1000
