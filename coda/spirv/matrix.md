@@ -135,14 +135,51 @@ which shader launched first gave 808.5 to 688 µs there. Below 32
 terms the same loop lost at 3 × 12 × 16,384 on SwiftShader, taking
 416.5 to 439.5 µs. Keep the one-term loop for depths 5 through 31.
 
+### Direct reads
+
+For a `matrix-8x8` dispatch with m, k and n divisible by eight,
+k ≥ 256 and m × n ≤ 16,384, each lane loads its own inputs. No lane
+depends on another lane's writes, so the shader omits the shared
+arrays and both barriers. Each step still adds two four-term products
+before updating the running sum. The grid and buffer sizes stay the
+same. Standalone shaders and partial tiles keep the padded path.
+
+Repeat the dispatch comparison against `df5a6e40a1`. Try these shapes
+with wrapping integers and native floats. The first and last exercise
+the shared path on either side of the limits.
+
+```text
+64 248 64
+64 256 64
+64 2048 64
+128 256 128
+136 256 128
+```
+
+At 64 × 2,048 × 64, medians in µs over 32 alternating pairs included
+transfers and the queue wait. Reversing the two shaders in the replay
+also favored direct reads in all four comparisons.
+
+| Device | Arithmetic | Shared | Direct |
+| --- | --- | ---: | ---: |
+| M2 Max via MoltenVK | wrapping | 532 | 473.5 |
+| M2 Max via MoltenVK | native float | 619 | 456 |
+| SwiftShader | wrapping | 6,309 | 2,295 |
+| SwiftShader | native float | 5,411 | 1,908.5 |
+
+Forcing direct reads on M2 Max raised the integer median at
+128 × 16 × 128 from 190 to 203.5 µs. At 1,024 × 1,024 × 1,024 the
+native float median rose from 4,979.5 to 5,259 µs. Large grids can
+recover the cost of the barriers through reuse of shared inputs.
+
 ### Complete shared tiles
 
-Repeat the dispatch comparison with `previous` built at `e303d8e67b`.
+Compare `e303d8e67b` with `2d4c85f5c2` to isolate load and store guards.
 For the 8 × 8 integer schedule, a multiple of eight on each output
 axis fills every group. A multiple of eight on the inner axis fills
 the final pair of shared tiles. Only then can the dispatch omit both
-load masks and the store guard. The standalone and native float paths
-retain padding. The last three shapes each exercise one partial axis.
+load masks and the store guard. In this comparison standalone and
+native float paths retained padding. Each final shape tests one partial axis.
 
 ```text
 64 2048 64

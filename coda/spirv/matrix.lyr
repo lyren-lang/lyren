@@ -25,6 +25,7 @@ let env.package.spirv.collectives
 
 let {pub} tile : bytes -> u32 :=
   | b -> match schedule.layout b with
+    | 0 when direct_tile b -> direct_square b
     | 0 -> square b
     | 7 -> quad b
     | 8 -> parallel_dot b
@@ -184,9 +185,16 @@ let unroll : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // The inner loop needs a full eight terms on its last pass as well.
 let complete : bytes -> bool :=
   | b -> match request.mode b with
-    | 68 when plan.fast b -> false
     | 68 -> plan.a b % 8 + plan.b_dim b % 8 + plan.c b % 8 = 0
     | _  -> false
+
+// For larger grids shared input reuse can outweigh the two barriers.
+let {pub} direct_tile : bytes -> bool :=
+  | b -> match complete b with
+    | false -> false
+    | true  -> match plan.b_dim b < 256 with
+      | true  -> false
+      | false -> plan.product (plan.a b) (plan.c b) < 16385
 
 let square : bytes -> u32 :=
   | b -> (
@@ -200,7 +208,9 @@ let square : bytes -> u32 :=
     let j     := common b id (lit b 7);
     let y     := add b (left b (row b) shift) i;
     let x     := add b (left b (right b index (lit b 6)) shift) j;
-    let full  := complete b;
+    let full  := match plan.fast b with
+      | true  -> false
+      | false -> complete b;
     let (row_ok, col_ok) := match full with
       | true  -> (0, 0)
       | false -> (less b y m, less b x n);
@@ -229,19 +239,57 @@ let square : bytes -> u32 :=
       | false -> write_if b 2 at (both b row_ok col_ok) (h + 2)
   )
 
+// Each lane can read both vectors directly when every tile is full.
+// Keep the same two four-term dots and the same add order per step.
+let direct_square : bytes -> u32 :=
+  | b -> (
+    let k     := lit b (plan.b_dim b);
+    let n     := lit b (plan.c     b);
+    let i     := lane b;
+    let shift := lit b 3;
+    let y     := add b (left b (row b) shift) (right b i shift);
+    let x     := add b (left b (right b index (lit b 6)) shift) (common b i (lit b 7));
+    let start := multiply b y k;
+    let h     := begin b k;
+    let lo    := direct_dot b start x n (h + 1);
+    let hi    := direct_dot b start x n (add b (h + 1) (lit b 4));
+    let sum   := plus b (h + 2) (plus b lo hi);
+    let _     := finish b h (lit b 8) sum;
+    store_at b 2 (add b (multiply b y n) x) (h + 2)
+  )
+
+let direct_dot : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start x n r -> (
+    let a := direct_four b 0 (add b start r) (lit b 1);
+    let c := direct_four b 1 (add b (multiply b r n) x) n;
+    dot_product b a c
+  )
+
+let direct_four : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b binding i step -> (
+    let j := add b i step;
+    let k := add b j step;
+    let l := add b k step;
+    pack b (read_at b binding i) (read_at b binding j)
+      (read_at b binding k) (read_at b binding l)
+  )
+
 let dot : bytes -> u32 -> u32 -> u32 :=
   | b i j -> (
     let x := four b left_tile  i 1;
     let y := four b right_tile j 8;
-    match plan.fast b with
-      | true  -> cast b uint (binary b 148 real (cast b floats x) (cast b floats y))
-      | false -> (
-        let v := binary b 132 words x y;
-        let a := add b (binary b 81 uint v 0) (binary b 81 uint v 1);
-        let d := add b (binary b 81 uint v 2) (binary b 81 uint v 3);
-        add b a d
-      )
+    dot_product b x y
   )
+
+let dot_product : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> match plan.fast b with
+    | true  -> cast b uint (binary b 148 real (cast b floats x) (cast b floats y))
+    | false -> (
+      let v := binary b 132 words x y;
+      let a := add b (binary b 81 uint v 0) (binary b 81 uint v 1);
+      let d := add b (binary b 81 uint v 2) (binary b 81 uint v 3);
+      add b a d
+    )
 
 let four : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b tile start stride -> (

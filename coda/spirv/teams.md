@@ -77,9 +77,9 @@ operation needs synchronization across workgroups.
   every 64th element per lane and combines partials at decreasing XOR
   distances down to 1. Only lane zero writes the result. A scan combines
   successively longer prefixes and adds the preceding chunk's carry.
-- For shared tiles, [matrix multiplication](matrix.lyr) loads 8 × 8 words per input
-  per step of the inner dimension. Lane (i,j) computes one result using two
-  four-element vector products or native `OpDot` instructions per step.
+- In an 8 × 8 [matrix product](matrix.lyr), lane (i,j) computes one result
+  with two four-element vector products or native `OpDot` instructions per step.
+  The [dispatch](matrix.md#direct-reads) can bypass shared storage for full tiles.
 - [Vector maps](vectors.lyr) group four consecutive scalars per invocation.
   One to three inputs and one result have the selected type. The single
   block can use inputs, literals and [point operations](point.lyr). Integer
