@@ -467,8 +467,8 @@ these on x86-64 Linux, so its suites say what to expect.
 | 8, done | [`LATER`](links.md#work-behind-k) | A recursion that asks at each level gives the value of the evaluator, and each record goes back, also after a failure |
 | 9, done | [States](#states-on-one-worker), `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block |
 | 10, done | `join`, `race`, scopes on one worker, cancellation at `give_turn`. Still refused is a group with a name that has tasks | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing |
-| 10b | Time limits, repetition, history, replay | The rest of those timelines. A run gives the same list as its replay |
-| 11 | Requests of the host: clock, sockets, files that block, programs | A task turns beside a connection that waits. A late success is given back |
+| 10b | Time limits, repetition and history are done, as [programs](../../tests/compiler/coda/next/time_programs.txt) in the language. A replay is open, and so is a cleanup that fails (#8366) | The rest of those timelines. A run gives the same list as its replay |
+| 11 | Requests of the host: the clock is done, then sockets, files that block, programs | A task turns beside a connection that waits. A late success is given back |
 | 12 | Workers on supported targets | A test in which each step of the wake and sleep protocols is held up once. Every block is on one list at the end |
 
 ## 9. What stays open

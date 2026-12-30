@@ -34,7 +34,7 @@ let nap : str -> u32 -> u32 / async, log :=
   )
 
 let main :=
-  | () -> (join (future (nap "slow" 70), future (nap "quick" 20), future (nap "none" 0))).await
+  | () -> (join (future (nap "slow" 180), future (nap "quick" 60), future (nap "none" 0))).await
 
 === time_limit
 // A limit is a race of the work with a time. The work closes what it holds and never goes
@@ -64,7 +64,7 @@ let limited : u32 -> u32 -> option u32 / async, log :=
   ).await
 
 let main :=
-  | () -> (limited 60 10, limited 10 60, limited 0 0)
+  | () -> (limited 80 10, limited 10 80, limited 0 0)
 
 === time_beside_turns
 // A task that gives its turn goes on while another one waits for a time.
@@ -82,7 +82,7 @@ let count : u32 -> u32 -> u32 / async, diverge :=
 
 let main :=
   | () -> (
-    let pair := (join (future (pass_time 0 30000000; log "time"; u32 1), future (
+    let pair := (join (future (pass_time 0 100000000; log "time"; u32 1), future (
       let sum := count 100 0;
       log "count";
       sum
@@ -104,10 +104,10 @@ let nap : str -> u32 -> u32 / async, log :=
 
 let main :=
   | () -> with scope
-    let a := spawn (future (nap "a" 40))
-    let b := spawn (future (nap "b" 10))
-    let c := spawn (future ((join (future (nap "d" 25), future (nap "e" 5))).await))
-    pass_time 0 55000000
+    let a := spawn (future (nap "a" 180))
+    let b := spawn (future (nap "b" 60))
+    let c := spawn (future ((join (future (nap "d" 120), future (nap "e" 0))).await))
+    pass_time 0 240000000
     log "body"
     let _ := spawn (future (nap "last" 60))
     let (d, _) := (join (a, c)).await
@@ -133,12 +133,160 @@ let refuse : u32 -> u32 / async, fail u32 :=
 
 let main :=
   | () -> (
-    let first := with attempt ((join (future (hold 60), future (refuse 10))).await);
+    let first := with attempt ((join (future (hold 80), future (refuse 10))).await);
     let limit := (
       race (
-        future ((join (future (hold 70), future (hold 80))).await),
+        future ((join (future (hold 81), future (hold 82))).await),
         future (pass_time 0 10000000; (u32 0, u32 0)),
       )
     ).await;
     (first, limit)
   )
+
+=== time_decided
+// Those of lyren/.x/tests/concurrency.jsonl with a clock: timeout, parent and deadline.
+// The time is over in the round in which the work is ready, so the limit wins. The parent
+// goes before both. A failure whose cleanup outlives the limit stays the result.
+let give_turn : () -> () / async
+
+let pass_time : u32 -> u32 -> () / async
+
+let ready : u32 -> u32 / async, log :=
+  | n ->
+    let _ := with defer
+      log "released ${n}"
+    pass_time 0 0
+    n
+
+let limited : u32 -> option u32 / async, log :=
+  | n -> (race (future (pass_time 0 0; none), future (some (ready n)))).await
+
+let failed : () -> u32 / async, log, fail u32 :=
+  | () -> (
+    let turn := future (
+      give_turn ();
+      fail 7
+    );
+    let slow := future (
+      let _ := with defer (
+        give_turn ();
+        give_turn ();
+        log "cleaned"
+      );
+      pass_time 1 0;
+      u32 8
+    );
+    (race (turn, slow, future (pass_time 0 1000; 9))).await
+  )
+
+let main :=
+  | () -> with attempt
+    let timeout := limited 1
+    let parent  := (race (future (pass_time 0 0; some 0), future (limited 2))).await
+    (timeout, parent, failed ())
+
+=== time_retry
+// Three attempts with a pause of 15. The first limit is around all of them and is over in
+// the second one, so there is no third. The other limit starts anew in each attempt, where
+// it fails like any other work.
+let pass_time : u32 -> u32 -> () / async
+
+let millis : u32 -> () / async :=
+  | n -> pass_time 0 (n * 1000000)
+
+let attempted : u32 -> u32 -> u32 / async, log, fail str :=
+  | at most ->
+    let _ := with defer
+      log "left ${at}"
+    log "begins ${at}"
+    match most with
+      | 0 -> (
+        millis (60 * at);
+        fail "no"
+      )
+      | _ -> (
+        let work := future (
+          millis (match at with | 3 -> 0 | _ -> 90);
+          some at
+        );
+        match (race (future (millis most; none), work)).await with
+          | some a -> a
+          | none   -> fail "late"
+      )
+
+let retry : u32 -> u32 -> u32 -> u32 / async, log, fail str, diverge :=
+  | n at most -> match with attempt (attempted at most) with
+    | ok a    -> a
+    | err why -> (
+      log "${why}";
+      match n with
+        | 1 -> fail why
+        | _ -> (
+          millis 15;
+          retry (n - 1) (at + 1) most
+        )
+    )
+
+let main :=
+  | () -> (
+    let around := (
+      race (future (millis 120; err "over"), future (with attempt (retry 3 1 0)))
+    ).await;
+    let failed := with attempt (retry 2 1 0);
+    let inside := with attempt (retry 3 1 10);
+    (around, failed, inside)
+  )
+
+=== time_history
+// A history of at most n events. The first n - 1 stay and the last one is written over, so
+// the capacity can be an input. The count holds what was left out.
+let give_turn : () -> () / async
+
+let note : u32 -> () / note
+
+let history := (
+  kept  : (u32, u32, u32),
+  used  : u32,
+  count : u64,
+)
+
+let set : (u32, u32, u32) -> u32 -> u32 -> (u32, u32, u32) :=
+  | (a, b, c) at v -> match at with
+    | 0 -> (v, b, c)
+    | 1 -> (a, v, c)
+    | _ -> (a, b, v)
+
+let add : history -> u32 -> u32 -> history :=
+  | (kept := kept, used := used, count := count) most v -> match most with
+    | 0 -> history (kept := kept, used := 0, count := count + 1)
+    | _ when used < most ->
+      history (kept := set kept used v, used := used + 1, count := count)
+    | _ -> history (kept := set kept (most - 1) v, used := used, count := count + 1)
+
+let bounded : u32 -> history -> (() -> a / (note, e)) -> (a, history) / e :=
+  | most h (note v k) -> k most (add h most v) ()
+  | _ h x             -> (x, h)
+
+let bad : u32 -> u32 / async, note :=
+  | n -> (
+    give_turn ();
+    note n;
+    n
+  )
+
+let more : u32 -> u32 / async, note :=
+  | n -> match n with
+    | 0 -> 0
+    | _ -> bad n
+
+let run : u32 -> u32 -> ((u32, u32, u32), u32, u64) / async :=
+  | most last -> (
+    let none := history (kept := (0, 0, 0), used := 0, count := 0);
+    let (_, h) := with (bounded most none) (
+      (join (future (bad 1), future (bad 2), future (bad 3), future (more last))).await
+    );
+    (h.kept, h.used, h.count)
+  )
+
+let main :=
+  | () -> (run 3 4, run 1 0, run 0 0)
