@@ -1,0 +1,137 @@
+// Conversions of floats: to another format, and to an integer by the direction that the
+// source names, as in `i32.floor x`. Coda rounds only toward zero and traps outside of the
+// range, so the range is compared first and the other directions correct the whole number.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Between `f32` and `f64` this is one operation. A `float 16` is opened as an `f32`, and a
+// product with 1 gives the NaN of an operation for each NaN of 16 bits.
+let lower_float_cast :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f src_ty dst_k argument at -> (
+    let v := lower_float b e f argument at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let near := match true with
+          | _ when dst_k = coda_f64 -> emit_unary e f op_widen v at
+          | _ when coda_is_half e src_ty ->
+            emit_binary e f op_fmul v (emit_const_f32 e f 1065353216 at) at
+          | _                            -> emit_unary e f op_narrow v at;
+        ir_vlist_one e f near at
+      )
+  )
+
+// Each input is computed as an `f64`, which holds it exactly. A number outside of the
+// 64 bits becomes 0 before Coda converts it, and one comparison of both checks follows, so
+// there is one branch.
+let lower_float_rounded :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f mode dst_ty argument at -> (
+    let src_ty := coda_unloan e (coda_node_type b e argument);
+    let known  := match argument with
+      | 0 -> false
+      | _ when 0 < next_sibling b argument     -> false
+      | _ when opposite (coda_is_int e dst_ty) -> false
+      | _                                      -> coda_is_float e src_ty;
+    match known with
+      | false -> (unsupported e missing_expression at, 0)
+      | true  -> (
+        let v := lower_float b e f argument at;
+        match ir_goes_on e f with
+          | false -> (0, 0)
+          | true  -> (
+            let x := match coda_is_f64 e src_ty with
+              | true  -> v
+              | false -> emit_unary e f op_widen v at;
+            float_rounded e f mode dst_ty x at
+          )
+      )
+  )
+
+let float_rounded : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f mode dst_ty x at -> (
+    let word := match coda_int_width e dst_ty = 64 with
+      | true  -> dst_ty
+      | false -> later_scalar (type_i8 + 4);
+    let signed := coda_int_signed e word;
+    let inside := float_in_words e f mode signed x at;
+    let every  := emit_unary e f op_extend_u inside at;
+    let mask   := emit_binary e f op_sub (emit_const64 e f 0 0 at) every at;
+    let kept   := emit_binary e f op_and (emit_unary e f op_bits x at) mask at;
+    let small  := emit_unary e f op_from_bits kept at;
+    let whole  := float_whole e f mode signed small at;
+    let ok     := match coda_int_width e dst_ty = 64 with
+      | true  -> inside
+      | false -> (
+        let fits := emit_convert_in_range e f whole word dst_ty at;
+        emit_binary e f op_and inside fits at
+      );
+    let _ := eff_guard_failure e f ok (fixed_failure failure_out_of_range) at;
+    ir_vlist_one e f (lower_convert_width e f whole word dst_ty at) at
+  )
+
+// Whether the rounded number has a place in 64 bits. Above, no `f64` lies between the
+// greatest integer and the power of two behind it. A NaN fails each comparison.
+let float_in_words : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | e f mode signed x at -> (
+    let (least, most) := match true with
+      | _ when signed               -> (3286237184, 1138753536)
+      | _ when mode = round_floor   -> (2147483648, 1139802112)
+      | _ when mode = round_nearest -> (3219128320, 1139802112)
+      | _                           -> (3220176896, 1139802112);
+    let strict := match signed with
+      | true  -> false
+      | false -> match mode with
+        | 1 -> true
+        | 3 -> true
+        | _ -> false;
+    let low   := emit_const_f64 e f 0 least at;
+    let above := match strict with
+      | true  -> emit_binary e f op_flt low x at
+      | false -> emit_binary e f op_fle low x at;
+    let below := emit_binary e f op_flt x (emit_const_f64 e f 0 most at) at;
+    emit_binary e f op_and above below at
+  )
+
+// The whole number of an `f64` that fits. Its fraction is exact, since the difference of a
+// number and its whole part needs no more digits than the number.
+let float_whole : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | e f mode signed x at -> (
+    let (to, from) := match signed with
+      | true  -> (op_to_s, op_from_s)
+      | false -> (op_to_u, op_from_u);
+    let t := emit_typed_unary e f to coda_i64 x at;
+    match mode with
+      | 1 -> t
+      | _ -> (
+        let back := emit_typed_unary e f from coda_f64 t at;
+        match mode with
+          | 2 -> float_step e f op_sub t (emit_binary e f op_flt x    back at) at
+          | 3 -> float_step e f op_add t (emit_binary e f op_flt back x    at) at
+          | _ -> (
+            let rest := emit_binary e f op_fsub x back at;
+            let odd  := emit_binary e f op_and (emit_unary e f op_wrap t at)
+              (emit_const32 e f 1 at) at;
+            let half := emit_const_f64 e f 0 1071644672 at;
+            let less := emit_const_f64 e f 0 3219128320 at;
+            let up   := float_past e f half rest half rest odd at;
+            let down := float_past e f rest less less rest odd at;
+            float_step e f op_sub (float_step e f op_add t up at) down at
+          )
+      )
+  )
+
+// 1 if the first number is below the second one, or if the others are equal and the whole
+// number is odd.
+let float_past :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f low high tie rest odd at -> (
+    let past := emit_binary e f op_flt low high at;
+    let same := emit_binary e f op_and (emit_binary e f op_feq tie rest at) odd at;
+    emit_binary e f op_or past same at
+  )
+
+let float_step : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f op t flag at -> emit_binary e f op t (emit_unary e f op_extend_u flag at) at

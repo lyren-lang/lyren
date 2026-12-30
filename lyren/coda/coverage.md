@@ -32,7 +32,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [15](../.x/spec/15-numeric.md) | Integers up to 64 bits | Now |
 | | Refined numbers and tuples | Now in a program as the [value below](bare_types.lyr). A library refuses them with `unsupported type`, since a host could give a value that breaks the condition |
 | | Floats, wide integers, `nat` and `int` | Now for `f32`, `f64` and the `f16` of the checker, integers up to 65,535 bits, and `nat` and `int` in a program. Design for `f128`, `fma` and the fast profile: [below](#numbers) |
-| | `rational`, `decimal`, rounding | Now for `rational` in a program. Design for the others: [below](#numbers) |
+| | `rational`, `decimal`, rounding | Now for `rational` in a program and for [conversions of floats](float_casts.lyr) in the directions of `T.trunc`, `floor`, `ceil` and `nearest`. Open for [`decimal`](https://github.com/lyren-lang/lyren/issues/9354) and [other rounding modes](https://github.com/lyren-lang/lyren/issues/9353) |
 | [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Now for implicit dictionaries, passed as records of functions. Design for direct calls: [below](#erasure-and-evidence). Open for `dyn`, which has no form for making or calling one: [#9318](https://github.com/lyren-lang/lyren/issues/9318) |
 | [19](../.x/spec/19-services.md) | Operations of the host | Now in a program for [output, input and files](host.md), and for [times](suspension.md#waits-for-a-time). On Linux also [connections](suspension.md#waits-for-a-connection) and [programs](suspension.md#waits-for-a-program). Design for the lookup of a name and for the other two on macOS: [below](#operations-of-the-host) |
 | [21](../.x/spec/21-resources.md) | Ownership, cells, `defer`, counted owners | Now for frame storage, owners, [counted owners](programs.md#counted-owners) in one thread and [`with defer`](../elaborate/cleanups.lyr), whose work may log, give turns and fail in a task. [Child attempts](suspension.md#states-on-one-worker) handle `bool` and `u32` cleanup failures during cancellation. Design for `mutex` and `rw_lock` |
@@ -53,7 +53,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [29](../.x/spec/29-concurrency.md) | Scopes on one worker | Now for [`join` and `race`](suspension.md#states-on-one-worker), `give_turn`, [scopes](suspension.md#tasks-of-a-scope) and [times](suspension.md#waits-for-a-time) on Linux and macOS, [connections](suspension.md#waits-for-a-connection) and [programs](suspension.md#waits-for-a-program) on Linux, and [replays](suspension.md#replays). Repetition and history are [programs](../../tests/compiler/coda/next/time_programs.txt) |
 | | Workers | Now for tasks that compute, stop and wait for a time, in [programs](suspension.md#6-workers) for Linux x86-64. [Other tasks](suspension.md#what-still-stays-with-the-parent) and targets have one worker |
 | [30](../.x/spec/30-execution.md) | Failures, `main` | Now for [printable failures and exit status](README.md). Design for [`stack_full`](recursion.md#what-is-left), which no checker infers yet, and for `net` in the row of `main` on macOS |
-| [31](../.x/spec/31-cost.md) | Bounds that a source states | Design: [below](#bounds). The bound of the stack only on Linux |
+| [31](../.x/spec/31-cost.md) | Bounds that a source states | Open: [#9355](https://github.com/lyren-lang/lyren/issues/9355) has to say how. Then the design [below](#bounds). The bound of the stack only on Linux |
 | [35](../.x/spec/35-abi.md), [36](../.x/spec/36-freestanding.md) | C, WebAssembly, processor features, boards | Now for [World mode](README.md#world-mode) and [AVX2 detection](hosts.md#features-of-the-processor). Open for callbacks, interrupts and more features |
 | [43](../.x/spec/43-operations.md) | Vecs | Now for [buffer requests](programs.md#4-requests), the tail guard of `spare` for copy elements and `fixed`, whose slots lie in a frame and move along when the vec leaves that frame. Design for a guard of `spare` with owners, which the checker does not take yet |
 | | Elements of size 0 | Now: a buffer of zero bytes with its capacity at the largest index |
@@ -87,10 +87,10 @@ waits for code, not for an answer.
 | `dyn` | How a program makes, calls and stores one. A use is rejected | Lyren, [#9318](https://github.com/lyren-lang/lyren/issues/9318) |
 | `ref_cell` | Its operations, its guards and the answer on a conflict. A use is rejected | Lyren, [#9316](https://github.com/lyren-lang/lyren/issues/9316) |
 | `mem.reserve`, pinned places | The form of a layout, the use of a block and its end. A use is `unsupported type` | Lyren, [#9317](https://github.com/lyren-lang/lyren/issues/9317) |
-| `decimal p s` | The type | Lyren, the checker |
-| Rounding with a mode that the source names | Operations other than `T.round`, which is nearest with ties to even | Lyren, the checker |
-| Conversions of `f16` | A conversion from or to `float 16` | Lyren, the checker |
-| Bounds that a source states, chapter 31 | A contract on a subject | Lyren, the checker |
+| `decimal p s` | How a program makes and computes one. A use is `unsupported type` | Lyren, [#9354](https://github.com/lyren-lang/lyren/issues/9354) |
+| Rounding with a mode that the source names | The names of the operations and modes. `T.round` is nearest with ties to even | Lyren, [#9353](https://github.com/lyren-lang/lyren/issues/9353) |
+| Conversions to `float 16` | A name for that destination. Conversions from it work | Lyren, [#9352](https://github.com/lyren-lang/lyren/issues/9352) |
+| Bounds that a source states, chapter 31 | How a source writes a contract on a subject | Lyren, [#9355](https://github.com/lyren-lang/lyren/issues/9355) |
 | A header in front of a block, with a provider of the program | A place for that state outside of the request, which [may not grow](../.x/spec/25-placement.md#what-the-provider-observes) | The lowering. Decided in [#3598](https://github.com/lyren-lang/lyren/issues/3598) |
 
 These are refused by the designs themselves:
@@ -122,7 +122,7 @@ alone.
 
 | Type | Lowering |
 | --- | --- |
-| `f32`, `f64` | The [floats of Coda](../../coda/graph/floats.md), one operation for one. A conversion that can fail is compared first and is a failure |
+| `f32`, `f64` | The [floats of Coda](../../coda/graph/floats.md), one operation for one. A [conversion to an integer](float_casts.lyr) is compared first and is a failure outside of the range |
 | `f16` | [Now](half_floats.lyr) for the operators, comparisons and places that the checker takes. Computed in `f32` and rounded to 16 bits after each `+`, `-`, `*`, `/` and square root. 24 bits are enough for that to be the same as rounding once. Not so for `fma`, and not for a conversion from `f64` or a wide integer, which works on the bits directly |
 | `f128`, `fma` | Library code on words |
 | Integers of 65 to 65,535 bits | [Now](README.md#supported-fragment). Words of 64 bits, the lowest first. Up to 16 words are values, and more are a place in the frame. Products use halves, since Coda has no high half for 64 bits |

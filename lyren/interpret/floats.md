@@ -20,6 +20,10 @@ would give 1. Subnormal numbers stay, a value past the greatest finite one
 gives an infinity, and `-0` and `-0.0` keep their sign. No conversion goes
 through a machine float.
 
+A float that is known only at run time changes its format in
+[reals.lyr](reals.lyr) by one rounding of its significand, and
+[rounding.lyr](rounding.lyr) turns it into an integer.
+
 The checker tells the evaluator the [type of a numeral](operators.md) that
 its uses gave, as in `0.5 + 1 < x`. The evaluator learns that of any other one
 where a type is written: from the constructor `f32` or `f64`, a signature, an
