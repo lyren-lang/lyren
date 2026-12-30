@@ -153,9 +153,12 @@ with the children block as frame.
   restores the saved failure and reports cancellation.
   On a cancelled poll, [open_wrappers](pauses.lyr) reinstalls the
   selectors of explicit attempts around the stop. The third cleanup
-  word links the selectors, innermost first. A matching failure stays
-  in the child's unwind entry for destruction. Popping the selector
-  before leaving its group lets an outer defer fail independently.
+  word links the selectors, innermost first. Only an attempt entered
+  with an empty race slot can take a new failure. The first error stays
+  in that slot until every child of the protected group has finished.
+  On the way out, [finish_failures](raised.lyr) drops a matching payload
+  and reopens the slot for the next failure. See the destruction order
+  in [RUN.UNIT.734–736](../.x/tests/evaluation/units/task_cleanup.lyr).
   An attempt **inside** the work returns to that work as usual.
   See [RUN.UNIT.937–952](../.x/tests/evaluation/units/cleanup_handlers.lyr).
   For [fallible work](../.x/tests/evaluation/units/cleanup_failures.lyr)
