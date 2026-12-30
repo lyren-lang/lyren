@@ -1,0 +1,91 @@
+// A small editor for the terminal: lyr exec --native main.lyr -- [FILE]. With
+// --script KEYS [FILE] it presses the keys written in KEYS on a screen of 10 by 40 and
+// prints what it shows, without a terminal.
+let env.core.(
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  task.(async),
+  text.(str, string),
+)
+let env.std.(
+  fs,
+  host.(argument, exit, failure, print, print_error, success),
+  process, text,
+)
+let env.editor.(editor)
+let env.editor
+let env.script
+let env.terminal
+
+let main :
+  () -> exit / alloc, async, diverge, fail oom, fs.read, fs.write, io, process, state :=
+  | () -> match argument 0 with
+    | some flag when string.view flag = "--script"      -> scripted ()
+    | some flag when text.starts "-" (string.view flag) -> wrong ()
+    | some name -> interactive name
+    | none      -> interactive ""
+
+let scripted : () -> exit / alloc, fail oom, fs.read, io :=
+  | () -> match argument 1 with
+    | some keys -> replayed keys (argument 2)
+    | none      -> wrong ()
+
+let replayed : string -> option string -> exit / alloc, fail oom, fs.read, io :=
+  | keys name -> match fs.read_to_string keys with
+    | ok written -> (
+      let steps := script.parse (string.view written);
+      let file  := named name;
+      let room  := editor.sized 10 40;
+      let shown := script.replay file room steps (opened file);
+      let _     := print shown;
+      success
+    )
+    | err _ -> (
+      let _ := print_error "could not read ${keys}\n";
+      failure 1
+    )
+
+let interactive :
+  string ->
+    exit / alloc, async, diverge, fail oom, fs.read, fs.write, io, process, state :=
+  | name -> match terminal.settings () with
+    | none -> (
+      let _ := print_error "editor needs a terminal for its input\n";
+      failure 1
+    )
+    | some saved -> (
+      let (rows, columns) := terminal.measure ();
+      let room := editor.sized rows columns;
+      let e    := opened name;
+      terminal.raw ();
+      terminal.enter_screen ();
+      terminal.run name room e;
+      terminal.leave_screen ();
+      terminal.restore saved;
+      success
+    )
+
+let named : option string -> string :=
+  | (some name) -> name
+  | none        -> ""
+
+// A file that cannot be read yet is a new one by that name.
+let opened : ref string -> editor / alloc, fail oom, fs.read :=
+  | name -> match str.len (string.view name) with
+    | 0 -> editor.open ""
+    | _ -> match fs.read_to_string name with
+      | ok content -> editor.open (string.view content)
+      | err _      -> editor.open ""
+
+let wrong : () -> exit / io :=
+  | () -> (
+    let _ := print_error (usage ());
+    failure 2
+  )
+
+let usage : () -> string :=
+  | () -> "usage: main.lyr [FILE]\n       main.lyr --script KEYS [FILE]\n"

@@ -1,0 +1,240 @@
+// The screen as rows of text: the lines in view, the status bar and the line of
+// messages. With colour, the rows hold the escapes of a terminal for them.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.(list, list.(cons, list, nil), text)
+let env.buffer
+let env.editor.(editing, editor, finding, leaving, size)
+let env.line
+let env.paint.(
+  carry, class, code, comment, found, keyword, kind, name, number, plain, quoted, span,
+)
+let env.paint
+
+// The part of the text on the screen, and whether it has colour.
+let sight := (
+  top     : u32,
+  shift   : u32,
+  height  : u32,
+  width   : u32,
+  colored : bool,
+)
+
+// What stays the same along a row: the first column, the width, whether it has colour,
+// and the bytes of a match to show.
+let pen := (
+  shift   : u32,
+  width   : u32,
+  colored : bool,
+  mark    : u32,
+  stop    : u32,
+)
+
+// The rows of the screen for the file of the name, with the note of the caller on the
+// last one. A name that ends in .lyr gets colour for Lyren.
+let {pub} frame :
+  ref string -> ref string -> ref size -> ref editor -> bool ->
+    list string / alloc, fail oom :=
+  | file note room e colored -> (
+    let v := sight (
+      top     := e.top,
+      shift   := e.shift,
+      height  := room.height,
+      width   := room.width,
+      colored := colored
+    );
+    let lyren := text.ends ".lyr" (string.view file);
+    let all   := buffer.window 0 (e.top + room.height) e.text;
+    let names := match lyren with
+      | true  -> paint.imported all
+      | false -> nil;
+    let rows := lines v e lyren names all 0 code nil;
+    let bar  := status file v e;
+    list.reverse (cons (message note room.width e, cons (bar, rows)))
+  )
+
+// The row and the column of the cursor on the screen, from 0.
+let {pub} cursor : ref editor -> (u32, u32) :=
+  | e -> (
+    let column := line.column e.text.at (string.view e.text.line);
+    (e.text.row - e.top, column - e.shift)
+  )
+
+// The rows of the lines from the first of the file on, last first. Those above the view
+// only carry a multiline string on.
+let lines :
+  ref sight -> ref editor -> bool -> ref (list string) -> ref (list string) -> u32 ->
+    carry -> list string -> list string / alloc, fail oom :=
+  | v e lyren names (cons (first, rest)) row open rows -> (
+    let (rows, open) := row_drawn v e lyren names (string.view first) row open rows;
+    lines v e lyren names rest (row + 1) open rows
+  )
+  | v _ _ _ nil row _ rows -> tildes (v.top + v.height - row) v.width rows
+
+// A loop that frees a value after its call grows the stack, so the spans of a row
+// live here.
+let row_drawn :
+  ref sight -> ref editor -> bool -> ref (list string) -> str -> u32 -> carry ->
+    list string -> (list string, carry) / alloc, fail oom :=
+  | v e lyren names source row open rows when row < v.top -> (
+    match lyren with
+      | true  -> (rows, carried names open source)
+      | false -> (rows, open)
+  )
+  | v e lyren names source row open rows -> (
+    let (spans, open) := match lyren with
+      | true  -> paint.spans names open source
+      | false -> (nil, code);
+    (cons (painted v e row source spans, rows), open)
+  )
+
+// Only a string carries on into the next line, so a line above the view without a
+// quote needs no scan.
+let carried : ref (list string) -> carry -> str -> carry / alloc, fail oom :=
+  | names open source -> match text.find "\"" source with
+    | none   -> open
+    | some _ -> (
+      let (_, open) := paint.spans names open source;
+      open
+    )
+
+let tildes : u32 -> u32 -> list string -> list string / alloc, fail oom :=
+  | 0 _ rows     -> rows
+  | n width rows -> tildes (n - 1) width (cons (fitted "~" width, rows))
+
+let painted : ref sight -> ref editor -> u32 -> str -> ref (list span) -> string :=
+  | v e row source spans -> (
+    let (mark, stop) := match e.mode with
+      | (finding s) when row = e.text.row -> (
+        let size := match s.missed with
+          | true  -> 0
+          | false -> str.len (string.view e.query);
+        (e.text.at, e.text.at + size)
+      )
+      | _                                 -> (0, 0);
+    let p := pen (
+      shift   := v.shift,
+      width   := v.width,
+      colored := v.colored,
+      mark    := mark,
+      stop    := stop
+    );
+    drawn (str.len source + 1) p source spans 0 0 plain ""
+  )
+
+let drawn :
+  u32 -> ref pen -> str -> ref (list span) -> u32 -> u32 -> class -> string -> string :=
+  | 0 p _ _ column _ last made -> closed p column last made
+  | n p source spans column at last made -> (
+    let stop    := line.next at source;
+    let cluster := line.part at stop source;
+    let wide    := line.cells cluster column;
+    match stop with
+      | _ when stop ≤ at -> closed p column last made
+      | _ when column + wide ≤ p.shift ->
+        drawn (n - 1) p source spans (column + wide) stop last made
+      | _ when column < p.shift ->
+        "${made}${text.repeat (column + wide - p.shift) " "}"
+          |> drawn (n - 1) p source spans (column + wide) stop last
+      | _ when p.shift + p.width < column + wide -> closed p column last made
+      | _ -> (
+        let c    := class_of p spans at;
+        let made := "${made}${switched p last c}${glyph cluster wide}";
+        drawn (n - 1) p source spans (column + wide) stop c made
+      )
+  )
+
+let class_of : ref pen -> ref (list span) -> u32 -> class :=
+  | p _ at when p.mark ≤ at ∧ at < p.stop -> found
+  | _ spans at -> paint.class_at at spans
+
+// The rest of the row in blanks, without colour.
+let closed : ref pen -> u32 -> class -> string -> string :=
+  | p column last made -> (
+    let used := match column < p.shift with
+      | true  -> 0
+      | false -> column - p.shift;
+    "${made}${switched p last plain}${text.repeat (p.width - used) " "}"
+  )
+
+let glyph : str -> u32 -> string :=
+  | "\t" wide -> text.repeat wide " "
+  | cluster _ when line.control cluster -> "?"
+  | cluster _ -> "${cluster}"
+
+let switched : ref pen -> class -> class -> string :=
+  | p plain next when p.colored ∧ ¬same plain next -> "${colour next}"
+  | p last  next when p.colored ∧ ¬same last  next -> "\u{1b}[0m${colour next}"
+  | _ _ _ -> ""
+
+let same : class -> class -> bool :=
+  | plain plain     -> true
+  | keyword keyword -> true
+  | quoted quoted   -> true
+  | number number   -> true
+  | comment comment -> true
+  | kind kind       -> true
+  | name name       -> true
+  | found found     -> true
+  | _ _             -> false
+
+let {pub} colour : class -> str :=
+  | plain   -> ""
+  | keyword -> "\u{1b}[35m"
+  | quoted  -> "\u{1b}[32m"
+  | number  -> "\u{1b}[36m"
+  | comment -> "\u{1b}[90m"
+  | kind    -> "\u{1b}[33m"
+  | name    -> "\u{1b}[34m"
+  | found   -> "\u{1b}[7m"
+
+// The name of the file, whether it changed, and the line and column of the cursor.
+let status : ref string -> ref sight -> ref editor -> string :=
+  | file v e -> (
+    let named := match string.view file with
+      | "" -> "[no name]"
+      | n  -> n;
+    let flag := match e.changed with
+      | true  -> " (modified)"
+      | false -> "";
+    let column := line.count e.text.at (string.view e.text.line) + 1;
+    let place  := " ${e.text.row + 1}:${column} ";
+    let wide   := str.len (string.view place);
+    let room   := match wide ≤ v.width with
+      | true  -> v.width - wide
+      | false -> 0;
+    let label := " ${named}${flag}";
+    let left  := fitted (string.view label) room;
+    let bar   := fitted (string.view "${left}${place}") v.width;
+    match v.colored with
+      | true  -> "\u{1b}[7m${bar}\u{1b}[0m"
+      | false -> bar
+  )
+
+let message : ref string -> u32 -> ref editor -> string :=
+  | note width e -> match e.mode with
+    | (finding s) -> (
+      let missing := match s.missed with
+        | true  -> " (no match)"
+        | false -> "";
+      let prompt := "find: ${e.query}${missing}";
+      fitted (string.view prompt) width
+    )
+    | leaving     -> fitted "Save changes? y yes, n no, Esc back" width
+    | editing     -> match str.len (string.view note) with
+      | 0 -> fitted "^S save  ^Q quit  ^F find" width
+      | _ -> fitted (string.view note) width
+
+// A text cut or filled with blanks to so many columns.
+let {pub} fitted : str -> u32 -> string :=
+  | source width -> (
+    let cut := line.before (line.offset width source) source;
+    "${cut}${text.repeat (width - line.column (str.len cut) cut) " "}"
+  )

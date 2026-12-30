@@ -1,0 +1,133 @@
+// Keys written as text, and a session that presses them without a terminal. A save
+// shows what the file would hold, and <show> the screen at that moment.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.std.(list, list.(cons, list, nil), text, text.utf8)
+let env.buffer
+let env.editor.(editor, nothing, quit, save, save_and_quit, size)
+let env.editor
+let env.key.(
+  back, control, delete, down, end_key, enter, escape, home, key, left, page_down,
+  page_up, right, typed, up,
+)
+let env.line
+let env.screen
+
+let {pub} step := (
+  | press key
+  | show
+)
+
+// Each character is a key, except that <name> names one and line breaks count for
+// nothing: <up>, <down>, <left>, <right>, <home>, <end>, <pgup>, <pgdn>, <enter>,
+// <bs>, <del>, <esc>, <tab>, <C-a> to <C-z>, <lt> for < and <show>.
+let {pub} parse : str -> list step / alloc, fail oom :=
+  | source -> parsed (str.len source) source nil |> list.reverse
+
+let parsed : u32 -> str -> list step -> list step / alloc, fail oom :=
+  | 0 _ steps -> steps
+  | n source steps -> match text.cut ">" source with
+    | some (word, rest) when text.starts "<" source ->
+      parsed (n - 1) rest (cons (named (line.after 1 word), steps))
+    | _ -> match utf8.next source with
+      | none            -> steps
+      | some (10, rest) -> parsed (n - 1) rest steps
+      | some (13, rest) -> parsed (n - 1) rest steps
+      | some (_,  rest) -> (
+        let piece := line.before (str.len source - str.len rest) source;
+        parsed (n - 1) rest (cons (press (typed "${piece}"), steps))
+      )
+
+let named : str -> step :=
+  | "show"  -> show
+  | "up"    -> press up
+  | "down"  -> press down
+  | "left"  -> press left
+  | "right" -> press right
+  | "home"  -> press home
+  | "end"   -> press end_key
+  | "pgup"  -> press page_up
+  | "pgdn"  -> press page_down
+  | "enter" -> press enter
+  | "bs"    -> press back
+  | "del"   -> press delete
+  | "esc"   -> press escape
+  | "tab"   -> press (typed "\t")
+  | "lt"    -> press (typed "<")
+  | word when text.starts "C-" word -> controlled (str.get 2 word) word
+  | word -> press (typed "<${word}>")
+
+let controlled : option u8 -> str -> step :=
+  | (some b) word when 97 ≤ b ∧ b ≤ 122 ∧ (str.len word = 3) ->
+    press (control (u32 b - 96))
+  | _ word -> press (typed "<${word}>")
+
+// What a session prints: each screen it shows, each save, and the last screen.
+let {pub} replay :
+  ref string -> ref size -> ref (list step) -> editor -> string / alloc, fail oom :=
+  | file room steps e -> replayed file room steps e "" ""
+
+let replayed :
+  ref string -> ref size -> ref (list step) -> editor -> string -> string ->
+    string / alloc, fail oom :=
+  | file room (cons (show, rest)) e note made -> (
+    let made := shown file room e note made;
+    replayed file room rest e note made
+  )
+  | file room (cons ((press k), rest)) e note made -> (
+    let e    := editor.press room k e;
+    let note := cleared note;
+    match e.asks with
+      | nothing -> replayed file room rest e note made
+      | quit    -> (
+        let note := "${""}";
+        "${made}${drawn file note room e}"
+      )
+      | save    -> (
+        let made := with_kept file e made;
+        let note := saved_note file note;
+        replayed file room rest (editor.saved true e) note made
+      )
+      | save_and_quit -> (
+        let made := "${made}${kept file e}";
+        let e    := editor.saved true e;
+        let note := "saved ${file}";
+        "${made}${drawn file note room e}"
+      )
+  )
+  | file room nil e note made -> "${made}${drawn file note room e}"
+
+let saved_note : ref string -> string -> string :=
+  | file _ -> "saved ${file}"
+
+let cleared : string -> string :=
+  | _ -> ""
+
+let shown :
+  ref string -> ref size -> ref editor -> ref string -> string ->
+    string / alloc, fail oom :=
+  | file room e note made -> "${made}${drawn file note room e}"
+
+let with_kept : ref string -> ref editor -> string -> string :=
+  | file e made -> "${made}${kept file e}"
+
+let kept : ref string -> ref editor -> string :=
+  | file e -> "--- ${file}\n${buffer.content e.text}---\n"
+
+// The rows between bars, so that the blanks at their ends show.
+let {pub} drawn :
+  ref string -> ref string -> ref size -> ref editor -> string / alloc, fail oom :=
+  | file note room e -> (
+    let rows := screen.frame file note room e false;
+    list.look barred "" rows
+  )
+
+let barred : string -> ref string -> string :=
+  | made row -> "${made}|${row}|\n"

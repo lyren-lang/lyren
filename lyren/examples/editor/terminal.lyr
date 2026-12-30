@@ -1,0 +1,174 @@
+// A session at a terminal. stty puts it into raw mode and back, as std has no call
+// for that, and each read gives the keys that came since the last one.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok, result),
+  task.(async),
+  text.(bytes, str, string),
+)
+let env.std.(
+  fs,
+  host.(command, program, read_input_into, with_argument, write_output),
+  list,
+  list.(cons, list, nil),
+  num.u32, process, text, vec,
+)
+let env.buffer
+let env.editor.(editor, nothing, quit, save, save_and_quit, size)
+let env.editor
+let env.key.(key)
+let env.key
+let env.screen
+
+// The settings of the terminal before the session, as stty -g spells them.
+let {pub} settings : () -> option string / async, process :=
+  | () -> match process.output (stty () |> with_argument "-g") with
+    | ok done when done.status = 0 -> some "${text.trim (string.view done.text)}"
+    | _                            -> none
+
+// The rows and the columns of the terminal, or 24 by 80 if stty cannot say.
+let {pub} measure : () -> (u32, u32) / async, process :=
+  | () -> match process.output (stty () |> with_argument "size") with
+    | ok done when done.status = 0 -> measured (string.view done.text)
+    | _                            -> (24, 80)
+
+let measured : str -> (u32, u32) :=
+  | words -> match text.cut " " (text.trim words) with
+    | some (rows, columns) -> sized (number rows) (number columns)
+    | none                 -> (24, 80)
+
+let number : str -> u32 :=
+  | word -> match u32.parse word with
+    | ok n  -> n
+    | err _ -> 0
+
+let sized : u32 -> u32 -> (u32, u32) :=
+  | r c when 3 ≤ r ∧ 20 ≤ c -> (r, c)
+  | _ _ -> (24, 80)
+
+// Raw mode: each key comes at once and is not echoed, and Ctrl-S, Ctrl-Q and Ctrl-C
+// reach the editor.
+let {pub} raw : () -> () / async, process :=
+  | () -> (
+    let _ := process.run (
+      stty ()
+        |> with_argument "raw"
+        |> with_argument "-echo"
+    );
+    ()
+  )
+
+let {pub} restore : ref string -> () / async, process :=
+  | saved -> (
+    let _ := process.run (stty () |> with_argument saved);
+    ()
+  )
+
+// /bin/stty works on the terminal of its input, which is this program's. The one of
+// macOS reads only what it wrote itself, and one of GNU in PATH may come first.
+let stty : () -> command :=
+  | () -> program "/bin/stty"
+
+// The other screen of the terminal, so that the one before comes back at the end.
+let {pub} enter_screen : () -> () / io :=
+  | () -> out "\u{1b}[?1049h"
+
+let {pub} leave_screen : () -> () / io :=
+  | () -> out "\u{1b}[2J\u{1b}[H\u{1b}[?1049l"
+
+let out : str -> () / io :=
+  | bytes -> match write_output (str.bytes bytes) with
+    | _ -> ()
+
+// Draws, reads keys and answers saves until the editor asks to quit or the input ends.
+let {pub} run :
+  ref string -> ref size -> editor ->
+    () / alloc, diverge, fail oom, fs.write, io, state :=
+  | file room e -> (
+    let desk  := arena 4096;
+    let input := mut (vec.empty_in desk ());
+    session file room e "" input
+  )
+
+// A loop that frees a value after its call grows the stack, so the keys of a read
+// live in a helper.
+let session :
+  ref string -> ref size -> editor -> string -> mut (vec u8) ->
+    () / alloc, diverge, fail oom, fs.write, io, state :=
+  | file room e note input -> (
+    draw file note room e;
+    vec.truncate 0 input;
+    match read_input_into 64 input with
+      | ok 0  -> ()
+      | ok _  -> (
+        let (going, e, note) := answered file room (vec.view input) e note;
+        match going with
+          | true  -> session file room e note input
+          | false -> ()
+      )
+      | err _ -> ()
+  )
+
+let answered :
+  ref string -> ref size -> bytes -> editor -> string ->
+    (bool, editor, string) / alloc, fail oom, fs.write :=
+  | file room bytes e note -> (
+    let keys := match str.from_utf8 bytes with
+      | ok chunk -> key.decode chunk
+      | err _    -> nil;
+    pressed file room keys e note
+  )
+
+// The editor and the note after the keys, and whether it goes on.
+let pressed :
+  ref string -> ref size -> ref (list key) -> editor -> string ->
+    (bool, editor, string) / alloc, fail oom, fs.write :=
+  | file room (cons (k, rest)) e note -> (
+    let e := editor.press room k e;
+    match e.asks with
+      | nothing -> pressed file room rest e (cleared note)
+      | quit    -> (false, e, note)
+      | save    -> (
+        let (done, note) := written file e note;
+        pressed file room rest (editor.saved done e) note
+      )
+      | save_and_quit -> (
+        let (done, note) := written file e note;
+        (¬done, editor.saved done e, note)
+      )
+  )
+  | _ _ nil e note -> (true, e, note)
+
+let cleared : string -> string :=
+  | _ -> ""
+
+// Whether the file was written, and a note on it. A buffer without a name stays
+// unsaved.
+let written :
+  ref string -> ref editor -> string -> (bool, string) / alloc, fail oom, fs.write :=
+  | file e _ -> match str.len (string.view file) with
+    | 0 -> (false, "no name to save to")
+    | _ -> match fs.write_text file (buffer.content e.text) with
+      | ok _  -> (true, "saved ${file}")
+      | err _ -> (false, "could not save ${file}")
+
+// The whole screen at once, with the cursor hidden while it changes.
+let draw :
+  ref string -> ref string -> ref size -> ref editor -> () / alloc, fail oom, io :=
+  | file note room e -> (
+    let rows := screen.frame file note room e true;
+    let (row, column) := screen.cursor e;
+    let shown := list.look joined "\u{1b}[?25l\u{1b}[H" rows;
+    let whole := "${shown}\u{1b}[${row + 1};${column + 1}H\u{1b}[?25h";
+    out (string.view whole)
+  )
+
+let joined : string -> ref string -> string :=
+  | made row when text.ends "H" (string.view made) -> "${made}${row}"
+  | made row -> "${made}\r\n${row}"
