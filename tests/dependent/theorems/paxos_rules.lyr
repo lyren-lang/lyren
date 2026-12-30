@@ -1,0 +1,154 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.cases.(or, right, void, absurd, by_cases)
+let env.sets.(flag, is_on, count)
+
+// Computers that agree on one value although messages get lost, wait or come twice, and
+// any of them can stop (Paxos, Lamport). The acceptors are the numbers below n. Each
+// attempt is a round with a number and a value of its own.
+//
+// What an acceptor says about the past in its promise: it gave no vote, or its last
+// vote was in this round and for this value.
+let {pub} report : type 0 := (
+  | no_vote
+  | last_vote (nat, nat)
+)
+
+// The messages: acceptor a promises round b with a report, somebody proposes the value
+// v for round b, and acceptor a votes in round b for v.
+let {pub} event : type 0 := (
+  | promise (nat, nat, report)
+  | propose (nat, nat)
+  | vote    (nat, nat, nat)
+)
+
+let {pub} history : type 0 := (
+  | start
+  | after (history, event)
+)
+
+// A message can be read at any later time and any number of times, or never.
+let {pub} sent : history -> event -> type 0 :=
+  | h x ->
+    elim (| (h : history) -> type 0) void (
+      | (p : (history, event)) (u : type 0) -> or (p.1 = x) u
+    ) h
+
+// The report r of a about the rounds before b.
+let {pub} honest : history -> nat -> nat -> report -> type 0 :=
+  | h a b r ->
+    elim (| (r : report) -> type 0) (
+      ∀ (d v : nat) -> d < b -> sent h (vote (a, d, v)) -> void
+    ) (
+      | (l : (nat, nat)) -> (
+        l.0 < b,
+        sent h (vote (a, l.0, l.1)),
+        ∀ (d v : nat) -> d < b -> sent h (vote (a, d, v)) -> d ≤ l.0
+      )
+    ) r
+
+let promises : nat -> history -> nat -> (nat -> flag) -> (nat -> report) -> type 0 :=
+  | n h b q r -> ∀ (a : nat) -> a < n -> is_on (q a) -> sent h (promise (a, b, r a))
+
+// The reports leave the choice of the value open, or v is the one of the latest round.
+let {pub} allows :=
+  | (n : nat) (q : nat -> flag) (r : nat -> report) (v : nat) : type 0 -> (
+    | open  (∀ (a : nat) -> a < n -> is_on (q a) -> r a = no_vote)
+    | fixed (
+      a : nat,
+      d : nat,
+      a < n,
+      is_on (q a),
+      r a = last_vote (d, v),
+      ∀ (i e w : nat) -> i < n -> is_on (q i) -> r i = last_vote (e, w) -> e ≤ d
+    )
+  )
+
+// At least k acceptors promised round b, and their reports allow v.
+let {pub} prepared : nat -> nat -> history -> nat -> nat -> type 0 :=
+  | n k h b v -> (
+    q : nat -> flag,
+    r : nat -> report,
+    k ≤ count n q,
+    promises n h b q r,
+    allows n q r v
+  )
+
+// The rules. A promise has an honest report. A round has one proposal, and this needs k
+// promises. A vote needs the proposal, and no promise for a later round before it. So
+// each acceptor must remember its promises and votes, also when it starts again.
+let {pub} rule : nat -> nat -> history -> event -> type 0 :=
+  | n k h x ->
+    elim (| (x : event) -> type 0) (
+      | (p : (nat, nat, report)) -> honest h p.0 p.1.0 p.1.1
+    ) (
+      | (p : (nat, nat)) -> (
+        ∀ (w : nat) -> sent h (propose (p.0, w)) -> void,
+        prepared n k h p.0 p.1
+      )
+    ) (
+      | (p : (nat, nat, nat)) -> (
+        sent h (propose (p.1.0, p.1.1)),
+        ∀ (c : nat) (r : report) -> sent h (promise (p.0, c, r)) -> c ≤ p.1.0
+      )
+    ) x
+
+// Each message of the history follows the rule r when it is sent.
+let {pub} follows : (history -> event -> type 0) -> history -> type 0 :=
+  | r h ->
+    elim (| (h : history) -> type 0) (0 ≤ 0) (
+      | (p : (history, event)) (u : type 0) -> (u, r p.0 p.1)
+    ) h
+
+let {pub} legal : nat -> nat -> history -> type 0 :=
+  | n k -> follows (rule n k)
+
+// At least m acceptors voted in round b for v.
+let {pub} settled : nat -> nat -> history -> nat -> nat -> type 0 :=
+  | n m h b v -> (
+    q : nat -> flag,
+    m ≤ count n q,
+    ∀ (a : nat) -> a < n -> is_on (q a) -> sent h (vote (a, b, v))
+  )
+
+let {pub} by_event :
+  ∀ (c : event -> type 0) ->
+    (∀ (p : (nat, nat, report)) -> c (promise p)) ->
+    (∀ (p : (nat, nat)) -> c (propose p)) -> (∀ (p : (nat, nat, nat)) -> c (vote p)) ->
+    ∀ (x : event) -> c x := opaque
+      | c f g h -> elim c f g h
+
+// The parts of a message. A message of another kind has 0 or no report.
+let {pub} round_of : event -> nat := elim (| (x : event) -> nat) (
+  | (p : (nat, nat, report)) -> p.1.0
+) (| (p : (nat, nat)) -> p.0) (| (p : (nat, nat, nat)) -> p.1.0)
+
+let {pub} value_of : event -> nat := elim (| (x : event) -> nat) (
+  | (p : (nat, nat, report)) -> 0
+) (| (p : (nat, nat)) -> p.1) (| (p : (nat, nat, nat)) -> p.1.1)
+
+let {pub} no_ballot : event -> type 0 := elim (| (x : event) -> type 0) (
+  | (p : (nat, nat, report)) -> 0 ≤ 0
+) (| (p : (nat, nat)) -> 0 ≤ 0) (| (p : (nat, nat, nat)) -> void)
+
+let {pub} honest_next :
+  ∀ (h : history) (x : event) (a b : nat) (r : report) ->
+    honest h a b r -> (∀ (d v : nat) -> x = vote (a, d, v) -> d < b -> void) ->
+    honest (after (h, x)) a b r := opaque
+      | h x a b r ->
+        elim (
+          | (r : report) ->
+            honest h a b r -> (
+              ∀ (d v : nat) -> x = vote (a, d, v) -> d < b -> void
+            ) -> honest (after (h, x)) a b r
+        ) (| f u d v l e -> by_cases void e (| q -> u d v q l) (f d v l)) (
+          | l f u -> (
+            f.0,
+            right f.1.0,
+            | d v m e ->
+              by_cases (d ≤ l.0) e (| q -> absurd (d ≤ l.0) (u d v q m)) (f.1.1 d v m)
+          )
+        ) r

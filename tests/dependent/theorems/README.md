@@ -19,6 +19,8 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [menger.lyr](menger.lyr) | followers.lyr | The greatest number of walks from a to b that share no vertex is the size of a least set of vertices that meets each walk from a to b (Menger's theorem). So such a set shows that a network has no more independent routes, and the walks show that no fewer failures cut it |
 | [dilworth.lyr](dilworth.lyr) | followers.lyr | The greatest number of tasks that have no order among them is the least number of chains that hold all tasks (Dilworth's theorem). So it is the least number of workers, if each of them does a chain. For meetings this is the greatest number at one time and the least number of rooms, and for a program without branches the number of registers |
 | [schedule.lyr](schedule.lyr) | pigeonhole.lyr, sets.lyr | If no task needs itself in the end, then p workers can do n tasks in t rounds with `p * t ≤ n + (p - 1) * h`, where h is the length of a longest chain of tasks that need each other. This is less than twice the time of the best plan (Brent, Graham). With n workers h rounds are enough (Mirsky), and one worker gets a topological order |
+| [paxos_rules.lyr](paxos_rules.lyr) | sets.lyr | The messages and the rules of Paxos (Lamport), a protocol by which computers agree on a value. The next file uses this |
+| [paxos.lyr](paxos.lyr) | paxos_rules.lyr | Two values are never both chosen, also if messages get lost, wait or come twice and computers stop. A proposal needs k promises and a value m votes of n computers, where any k and m with `n < k + m` will do, so a majority for both |
 | [irrational.lyr](irrational.lyr) | divisors.lyr | The square of a fraction is no prime, so √2 is irrational |
 | [chinese.lyr](chinese.lyr) | pigeonhole.lyr | A one-to-one function from a finite set to itself reaches each element, so there is one number below `m * n` for any two remainders of `m` and `n` without a common factor (Chinese remainder theorem) |
 | [factors.lyr](factors.lyr) | primes.lyr | Each number above 0 is the product of a list of primes, and any two such lists are permutations of each other |
@@ -132,6 +134,11 @@ The checker must reject the claim on its last line.
   and each comes before the next one only, then two at most have no order, but three
   chains are needed. Where schedule.lyr asks for the time that enough workers need
   (Mirsky), this file asks for the workers. No counterpart in Mathlib was found.
+- **Agreement.** paxos_rules.lyr has one history of all messages in the order in which
+  they were sent. A rule only asks whether a message is in it, so it may arrive at any
+  later time or never. The computers may stop, but they do not lie and they remember
+  what they said. The files are about a single value. A log of many has such a history
+  for each place. No counterpart in Mathlib was found.
 - **Universes.** A statement about all sets of a type lives one universe above them. Take
   a family with an index where that is enough, or excluded middle as in small.lyr.
 - **Categories.** In categories.lyr the arrows between two objects are a set, which

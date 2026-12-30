@@ -1,0 +1,381 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(
+  compared, compare, otherwise, back, same_number, at_most, at_least,
+)
+let env.cases.(or, right, void, absurd, same_or_not, by_cases)
+let env.sets.(
+  flag, weight, is_on, both_cases, count, union, common, count_two, count_le, decided,
+  everybody, count_everybody,
+)
+let env.paxos_rules.(
+  report, no_vote, last_vote, event, promise, propose, vote, history, start, after,
+  sent, honest, allows, prepared, rule, follows, legal, settled, by_event, value_of,
+  no_ballot, honest_next,
+)
+
+// A property of all messages holds if each message has it when it is sent, and if later
+// messages do not take it away.
+let always :
+  ∀ (r c : history -> event -> type 0) ->
+    (∀ (h : history) (x : event) -> r h x -> c (after (h, x)) x) ->
+    (
+      ∀ (h : history) (x y : event) -> r h x -> sent h y -> c h y -> c (after (h, x)) y
+    ) ->
+    ∀ (h : history) -> follows r h -> ∀ (y : event) -> sent h y -> c h y := opaque
+      | r c now later ->
+        elim (
+          | (h : history) -> follows r h -> ∀ (y : event) -> sent h y -> c h y
+        ) (| (g : 0 ≤ 0) (y : event) (e : void) -> absurd (c start y) e) (
+          | (p : (history, event))
+            (m : follows r p.0 -> ∀ (y : event) -> sent p.0 y -> c p.0 y)
+            (g : (follows r p.0, r p.0 p.1)) (y : event)
+            (e : or (p.1 = y) (sent p.0 y)) ->
+              by_cases (c (after p) y) e (
+                | q ->
+                  elim (
+                    | (z : event) (q : p.1 = z) -> c (after p) z
+                  ) (now p.0 p.1 g.1) q
+              ) (| s -> later p.0 p.1 y g.1 s (m g.0 y s))
+        )
+
+let about_votes : history -> event -> type 0 :=
+  | h ->
+    elim (| (x : event) -> type 0) (
+      | (p : (nat, nat, report)) -> 0 ≤ 0
+    ) (| (p : (nat, nat)) -> 0 ≤ 0) (| (p : (nat, nat, nat)) -> sent h (propose p.1))
+
+// Each vote is for the proposal of its round.
+let vote_proposed :
+  ∀ (n k : nat) (h : history) ->
+    legal n k h ->
+    ∀ (a b v : nat) -> sent h (vote (a, b, v)) -> sent h (propose (b, v)) := opaque
+      | n k h g a b v ->
+        always (rule n k) about_votes (
+          | h x ->
+            by_event (
+              | x -> rule n k h x -> about_votes (after (h, x)) x
+            ) (| p u -> refl) (| p u -> refl) (| p u -> right u.0) x
+        ) (
+          | h x y u s ->
+            by_event (
+              | y -> about_votes h y -> about_votes (after (h, x)) y
+            ) (| p w -> refl) (| p w -> refl) (| p w -> right w) y
+        ) h g (vote (a, b, v))
+
+let about_proposals : history -> event -> type 0 :=
+  | h ->
+    elim (| (x : event) -> type 0) (| (p : (nat, nat, report)) -> 0 ≤ 0) (
+      | (p : (nat, nat)) -> ∀ (w : nat) -> sent h (propose (p.0, w)) -> w = p.1
+    ) (| (p : (nat, nat, nat)) -> 0 ≤ 0)
+
+// A round has one value.
+let one_proposal :
+  ∀ (n k : nat) (h : history) ->
+    legal n k h ->
+    ∀ (b v w : nat) -> sent h (propose (b, v)) -> sent h (propose (b, w)) -> w = v :=
+  opaque
+    | n k h g b v w s ->
+      always (rule n k) about_proposals (
+        | h x ->
+          by_event (
+            | x -> rule n k h x -> about_proposals (after (h, x)) x
+          ) (| p u -> refl) (
+            | p u w e ->
+              by_cases (w = p.1) e (| q -> (| i -> value_of (q (¬i)))) (
+                | s -> absurd (w = p.1) (u.0 w s)
+              )
+          ) (| p u -> refl) x
+      ) (
+        | h x y u ->
+          by_event (
+            | y -> sent h y -> about_proposals h y -> about_proposals (after (h, x)) y
+          ) (| p s f -> refl) (
+            | p s f w e ->
+              by_cases (w = p.1) e (
+                | q ->
+                  absurd (w = p.1) (
+                    (elim (| (z : event) (q : x = z) -> rule n k h z) u q).0 p.1 s
+                  )
+              ) (f w)
+          ) (| p s f -> refl) y
+      ) h g (propose (b, v)) s w
+
+let about_reports : history -> event -> type 0 :=
+  | h ->
+    elim (| (x : event) -> type 0) (
+      | (p : (nat, nat, report)) -> honest h p.0 p.1.0 p.1.1
+    ) (| (p : (nat, nat)) -> 0 ≤ 0) (| (p : (nat, nat, nat)) -> 0 ≤ 0)
+
+// An honest report stays true, since the promise forbids each vote that changes it.
+let report_stays :
+  ∀ (n k : nat) (h : history) ->
+    legal n k h ->
+    ∀ (a b : nat) (r : report) -> sent h (promise (a, b, r)) -> honest h a b r := opaque
+      | n k h g a b r ->
+        always (rule n k) about_reports (
+          | h x ->
+            by_event (| x -> rule n k h x -> about_reports (after (h, x)) x) (
+              | p u ->
+                honest_next h (promise p) p.0 p.1.0 p.1.1 u (
+                  | d v q l ->
+                    elim (| (z : event) (q : promise p = z) -> no_ballot z) refl q
+                )
+            ) (| p u -> refl) (| p u -> refl) x
+        ) (
+          | h x y u ->
+            by_event (
+              | y -> sent h y -> about_reports h y -> about_reports (after (h, x)) y
+            ) (
+              | p s f ->
+                honest_next h x p.0 p.1.0 p.1.1 f (
+                  | d v q l ->
+                    (
+                      elim (| (z : event) (q : x = z) -> rule n k h z) u q
+                    ).1 p.1.0 p.1.1 s + l
+                )
+            ) (| p s f -> refl) (| p s f -> refl) y
+        ) h g (promise (a, b, r))
+
+let about_origins : nat -> nat -> history -> event -> type 0 :=
+  | n k h ->
+    elim (| (x : event) -> type 0) (| (p : (nat, nat, report)) -> 0 ≤ 0) (
+      | (p : (nat, nat)) -> prepared n k h p.0 p.1
+    ) (| (p : (nat, nat, nat)) -> 0 ≤ 0)
+
+let prepared_next :
+  ∀ (n k : nat) (h : history) (x : event) (b v : nat) ->
+    prepared n k h b v -> prepared n k (after (h, x)) b v := opaque
+      | n k h x b v p -> (
+        p.0,
+        p.1.0,
+        p.1.1.0,
+        | a l o -> right (p.1.1.1.0 a l o),
+        p.1.1.1.1
+      )
+
+let was_prepared :
+  ∀ (n k : nat) (h : history) ->
+    legal n k h -> ∀ (b v : nat) -> sent h (propose (b, v)) -> prepared n k h b v :=
+  opaque
+    | n k h g b v ->
+      always (rule n k) (about_origins n k) (
+        | h x ->
+          by_event (
+            | x -> rule n k h x -> about_origins n k (after (h, x)) x
+          ) (| p u -> refl) (
+            | p u -> prepared_next n k h (propose p) p.0 p.1 u.1
+          ) (| p u -> refl) x
+      ) (
+        | h x y u s ->
+          by_event (
+            | y -> about_origins n k h y -> about_origins n k (after (h, x)) y
+          ) (| p f -> refl) (| p f -> prepared_next n k h x p.0 p.1 f) (| p f -> refl) y
+      ) h g (propose (b, v))
+
+let step_up :
+  ∀ (s : nat -> flag) (n : nat) ->
+    (i : nat, i < n, is_on (s i)) -> (i : nat, i < n + 1, is_on (s i)) := opaque
+      | s n w -> (w.0, w.1.0, w.1.1)
+
+let member :
+  ∀ (s : nat -> flag) (n : nat) -> 1 ≤ count n s -> (i : nat, i < n, is_on (s i)) :=
+  opaque
+    | s ->
+      elim (
+        | (n : nat) -> 1 ≤ count n s -> (i : nat, i < n, is_on (s i))
+      ) (| (l : 1 ≤ 0) -> absurd (i : nat, i < 0, is_on (s i)) l) (
+        | (n : nat) (r : 1 ≤ count n s -> (i : nat, i < n, is_on (s i)))
+          (l : 1 ≤ count (n + 1) s) ->
+            by_cases (
+              i : nat,
+              i < n + 1,
+              is_on (s i)
+            ) (decided (s n)) (| o -> (n, refl, o)) (
+              | u -> step_up s n (r (l + otherwise (weight (s n)) 0 u))
+            )
+      )
+
+let in_both :
+  ∀ (s t : nat -> flag) (n : nat) ->
+    (i : nat, i < n, is_on (common s t i)) ->
+    (i : nat, i < n, is_on (s i), is_on (t i)) := opaque
+      | s t n w ->
+        both_cases (
+          i : nat,
+          i < n,
+          is_on (s i),
+          is_on (t i)
+        ) (s w.0) (t w.0) (| a b -> (w.0, w.1.0, a, b)) w.1.1
+
+// Two sets with more members together than there are numbers share one.
+let shared :
+  ∀ (s t : nat -> flag) (n : nat) ->
+    n < count n s + count n t -> (i : nat, i < n, is_on (s i), is_on (t i)) := opaque
+      | s t n l ->
+        in_both s t n (
+          member (common s t) n (
+            l
+              + at_least (count_two s t n)
+              + count_le (union s t) everybody n (| i m o -> refl)
+              + at_most (count_everybody n)
+          )
+        )
+
+// An acceptor that voted in round b reports this round or a later one.
+let reported :
+  ∀ (h : history) (a b c d v : nat) (r : report) ->
+    honest h a c r -> b < c -> sent h (vote (a, b, v)) ->
+    (∀ (e w : nat) -> r = last_vote (e, w) -> e ≤ d) -> b ≤ d := opaque
+      | h a b c d v r f l s ->
+        elim (
+          | (r : report) ->
+            honest h a c r -> (∀ (e w : nat) -> r = last_vote (e, w) -> e ≤ d) -> b ≤ d
+        ) (| f m -> absurd (b ≤ d) (f b v l s)) (
+          | p f m -> f.1.1 b v l s + m p.0 p.1 refl
+        ) r f
+
+let last_case :
+  ∀ (n k : nat) (h : history) ->
+    legal n k h ->
+    ∀ (b v c w a d : nat) ->
+    sent h (propose (b, v)) ->
+    (∀ (d : nat) -> d < c -> b < d -> sent h (propose (d, w)) -> w = v) -> b ≤ d ->
+    honest h a c (last_vote (d, w)) -> w = v := opaque
+      | n k h g b v c w a d o later l f ->
+        by_cases (w = v) (same_or_not d b) (
+          | e ->
+            one_proposal n k h g b v w o (
+              elim (
+                | (z : nat) (q : d = z) -> sent h (propose (z, w))
+              ) (vote_proposed n k h g a d w f.1.0) e
+            )
+        ) (
+          | u ->
+            later d f.0 (
+              otherwise (b + 1) d (| y -> u (same_number d b y l))
+            ) (vote_proposed n k h g a d w f.1.0)
+        )
+
+let from_last :
+  ∀ (n k : nat) (h : history) ->
+    legal n k h ->
+    ∀ (b v c w a d : nat) (r : report) ->
+    sent h (propose (b, v)) ->
+    (∀ (d : nat) -> d < c -> b < d -> sent h (propose (d, w)) -> w = v) -> b ≤ d ->
+    sent h (promise (a, c, r)) -> r = last_vote (d, w) -> w = v := opaque
+      | n k h g b v c w a d r o later l s e ->
+        last_case n k h g b v c w a d o later l (
+          elim (
+            | (z : report) (q : r = z) -> honest h a c z
+          ) (report_stays n k h g a c r s) e
+        )
+
+let with_voter :
+  ∀ (n k m : nat) (h : history) ->
+    legal n k h ->
+    ∀ (b v c w : nat) ->
+    ∀ (z : settled n m h b v) ->
+    sent h (propose (b, v)) -> b < c ->
+    (∀ (d : nat) -> d < c -> b < d -> sent h (propose (d, w)) -> w = v) ->
+    ∀ (p : prepared n k h c w) ->
+    (i : nat, i < n, is_on (p.0 i), is_on (z.0 i)) -> w = v := opaque
+      | n k m h g b v c w z o l later p a ->
+        elim (| (x : allows n p.0 p.1.0 w) -> w = v) (
+          | (f : ∀ (a : nat) -> a < n -> is_on (p.0 a) -> p.1.0 a = no_vote) ->
+            absurd (w = v) (
+              elim (| (y : report) (q : p.1.0 a.0 = y) -> honest h a.0 c y) (
+                report_stays n k h g a.0 c (p.1.0 a.0) (p.1.1.1.0 a.0 a.1.0 a.1.1.0)
+              ) (f a.0 a.1.0 a.1.1.0) b v l (z.1.1 a.0 a.1.0 a.1.1.1)
+            )
+        ) (
+          | f ->
+            from_last n k h g b v c w f.0 f.1.0 (p.1.0 f.0) o later (
+              reported h a.0 b c f.1.0 v (p.1.0 a.0) (
+                report_stays n k h g a.0 c (p.1.0 a.0) (p.1.1.1.0 a.0 a.1.0 a.1.1.0)
+              ) l (z.1.1 a.0 a.1.0 a.1.1.1) (| e y -> f.1.1.1.1.1 a.0 e y a.1.0 a.1.1.0)
+            ) (p.1.1.1.0 f.0 f.1.1.0 f.1.1.1.0) f.1.1.1.1.0
+        ) p.1.1.1.1
+
+let from_origin :
+  ∀ (n k m : nat) (h : history) ->
+    n < k + m -> legal n k h ->
+    ∀ (b v c w : nat) ->
+    settled n m h b v -> sent h (propose (b, v)) -> b < c ->
+    (∀ (d : nat) -> d < c -> b < d -> sent h (propose (d, w)) -> w = v) ->
+    prepared n k h c w -> w = v := opaque
+      | n k m h j g b v c w z o l later p ->
+        with_voter n k m h g b v c w z o l later p (
+          shared p.0 z.0 n (j + p.1.1.0 + z.1.0)
+        )
+
+// Once m acceptors voted for v in round b, each later proposal is for v.
+let later_same :
+  ∀ (n k m : nat) (h : history) ->
+    n < k + m -> legal n k h ->
+    ∀ (b v : nat) ->
+    settled n m h b v -> sent h (propose (b, v)) ->
+    ∀ (t c w : nat) -> c < t -> b < c -> sent h (propose (c, w)) -> w = v := opaque
+      | n k m h j g b v z o ->
+        elim (
+          | (t : nat) ->
+            ∀ (c w : nat) -> c < t -> b < c -> sent h (propose (c, w)) -> w = v
+        ) (| c w l -> absurd (b < c -> sent h (propose (c, w)) -> w = v) l) (
+          | t r c w l i s ->
+            from_origin n k m h j g b v c w z o i (| d m -> r d w (m + l)) (
+              was_prepared n k h g c w s
+            )
+        )
+
+let by_voter :
+  ∀ (n k : nat) (h : history) ->
+    legal n k h ->
+    ∀ (b v : nat) (q : nat -> flag) ->
+    (∀ (a : nat) -> a < n -> is_on (q a) -> sent h (vote (a, b, v))) ->
+    (i : nat, i < n, is_on (q i)) -> sent h (propose (b, v)) := opaque
+      | n k h g b v q f a -> vote_proposed n k h g a.0 b v (f a.0 a.1.0 a.1.1)
+
+let voted_value :
+  ∀ (n k m : nat) (h : history) ->
+    1 ≤ m -> legal n k h ->
+    ∀ (b v : nat) -> settled n m h b v -> sent h (propose (b, v)) := opaque
+      | n k m h o g b v z -> by_voter n k h g b v z.0 z.1.1 (member z.0 n (o + z.1.0))
+
+let agree :
+  ∀ (n k m : nat) (h : history) ->
+    n < k + m -> legal n k h ->
+    ∀ (b c v w : nat) ->
+    settled n m h b v -> settled n m h c w -> sent h (propose (b, v)) ->
+    sent h (propose (c, w)) -> v = w := opaque
+      | n k m h j g b c v w y z o s ->
+        by_cases (v = w) (same_or_not b c) (
+          | e ->
+            one_proposal n k h g c w v s (
+              elim (| (x : nat) (q : b = x) -> sent h (propose (x, v))) o e
+            )
+        ) (
+          | u ->
+            elim (| (x : compared b c) -> v = w) (
+              | (l : b ≤ c) ->
+                back (
+                  later_same n k m h j g b v y o (c + 1) c w refl (
+                    otherwise (b + 1) c (| i -> u (same_number b c l i))
+                  ) s
+                )
+            ) (
+              | (l : c < b) -> later_same n k m h j g c w z s (b + 1) b v refl l o
+            ) (compare b c)
+        )
+
+// Two values are never both chosen, whatever the network does.
+let agreement :
+  ∀ (n k m : nat) (h : history) ->
+    k ≤ n -> n < k + m -> legal n k h ->
+    ∀ (b c v w : nat) -> settled n m h b v -> settled n m h c w -> v = w := opaque
+      | n k m h o j g b c v w y z ->
+        agree n k m h j g b c v w y z (voted_value n k m h (o + j) g b v y) (
+          voted_value n k m h (o + j) g c w z
+        )
