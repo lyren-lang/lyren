@@ -239,7 +239,7 @@ inputs. Neither call changes the definition of `g`.
 This avoids a chain of closure dispatchers that can look recursive to
 frame planning. An input that needs computation keeps the closure path.
 
-A prefix holding plain scalars can also serve several calls. For
+A [local prefix](local_prefixes.lyr) holding plain scalars can serve several calls. For
 `let f := add x` followed by `f (f y)`, the binding holds the value of
 `x` once. Both calls pass that scalar directly. With more inputs, as in
 `let f := digits x y`, the original binding holds the first and new
@@ -256,6 +256,12 @@ For `let g := f` followed by either `let h := g` or `let h := f`,
 calls to any of `f`, `g` and `h` use the same captured
 values. Check every use by binder before dropping the aliases. If any
 name escapes, keep the bindings.
+Plain parentheses around the callee, as in `((f)) 3`, cost one step
+per group in the scan. The arguments follow the outer group. A block
+such as `(log "callee"; f) 3` keeps the closure path and the log.
+The [grouped cases](../../tests/compiler/coda/next/many_programs.txt)
+compare the modules for aliases and computed inputs against direct
+calls, and check the order of effects.
 A nested function, a use as a value, a pipe
 or an incomplete scan keeps the closure path. In `z |> (digits x y)`, for
 instance, `z` must run first.
