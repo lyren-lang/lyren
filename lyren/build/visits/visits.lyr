@@ -1,5 +1,6 @@
 // The planner stores one byte per node in the last table of this buffer.
 let env.core.(
+  arith.(div, rem),
   array.(array, slice),
   bool.(bool, decide_bool, false, true),
   effect.(state),
@@ -56,6 +57,110 @@ let {pub} advance : mut (array u8 buffer_size) -> u32 -> u8 -> bool / state :=
 // Offsets in the first table name fields terminated by a tab or line feed.
 // Never read the owner table, even if a caller omits the terminator.
 let {pub} graph_room : u32 := 524288
+
+// These tables share the planner's arena with the original graph.
+// Each target has a chain of dependency rows. A row's two words
+// hold the next edge and the destination target.
+let {pub} result_table : u32 := 2621440
+
+let {pub} link_table : u32 := 4718592
+
+let {pub} traversal := (
+  | ordered  u32
+  | cycle_at u32
+  | invalid_walk
+)
+
+// Enter an unseen root once. Leave the edge lists intact for rendering
+// and for diagnostics that follow the active path on a cycle.
+let {pub} order : mut (array u8 buffer_size) -> u32 -> u32 -> traversal / state :=
+  | b root count when 0 < root ∧ root < graph_room - 1 -> (
+    match b[state_table + root] with
+      | 2 -> ordered count
+      | 1 -> cycle_at root
+      | _ -> (
+        let first := enter b root 0 0;
+        walk graph_room b root first count
+      )
+  )
+  | _ _ _ -> invalid_walk
+
+// During linking, each target used the second word for its last edge.
+// While active, reuse that slot for the parent. The next word belongs
+// to the second byte of the target tag, never another row or a name.
+// It holds the next edge to visit in the parent. Leave the first word
+// (head of the edge list) intact. An invalid transition gives an
+// out-of-range edge, which walk checks before following a link.
+let enter : mut (array u8 buffer_size) -> u32 -> u32 -> u32 -> u32 / state :=
+  | b target parent later -> match advance b (state_table + target) 0 with
+    | false -> graph_room
+    | true  -> (
+      let slot := link_table + target * 8;
+      save b (slot + 4) parent;
+      save b (slot + 8) later;
+      word b slot
+    )
+
+// Each turn finishes one target or consumes one edge. Both have
+// distinct rows, so even one turn per input byte is enough.
+let walk :
+  u32 -> mut (array u8 buffer_size) -> u32 -> u32 -> u32 -> traversal / state :=
+  | fuel b here edge count
+    when 0 < fuel ∧ here < graph_room - 1 ∧ count < graph_room -> (
+      match edge with
+        | 0 -> (
+          let at     := link_table + here * 8;
+          let parent := word b (at + 4);
+          let later  := word b (at + 8);
+          match advance b (state_table + here) 1 with
+            | false -> invalid_walk
+            | true  -> (
+              save b (result_table + count * 4) here;
+              save b (at + 4) (count + 1);
+              match parent with
+                | 0 -> ordered (count + 1)
+                | _ -> walk (fuel - 1) b parent later (count + 1)
+            )
+        )
+        | _ when edge < graph_room -> (
+          let at    := link_table + edge * 8;
+          let later := word b at;
+          let child := word b (at + 4);
+          match child with
+            | 0 -> invalid_walk
+            | _ when child < graph_room - 1 -> (
+              match b[state_table + child] with
+                | 1 -> cycle_at child
+                | 2 -> walk (fuel - 1) b here later count
+                | _ -> (
+                  let first := enter b child here later;
+                  walk (fuel - 1) b child first count
+                )
+            )
+            | _                             -> invalid_walk
+        )
+        | _                        -> invalid_walk
+    )
+  | _ _ _ _ _ -> invalid_walk
+
+// Same little-endian words as get4 and put4 in the S0 caller.
+let word : ref (array u8 buffer_size) -> u32 -> u32 :=
+  | b at when at ≤ buffer_size - 4 -> (
+    let low  := u32 b[at] + 256 * u32 b[at + 1];
+    let high := u32 b[at + 2] + 256 * u32 b[at + 3];
+    low + 65536 * high
+  )
+  | _ _ -> graph_room
+
+let save : mut (array u8 buffer_size) -> u32 -> u32 -> () / state :=
+  | b at x when at ≤ buffer_size - 4 -> (
+    b[at] := u8 (rem x 256);
+    b[at + 1] := u8 (rem (div x 256) 256);
+    b[at + 2] := u8 (rem (div x 65536) 256);
+    b[at + 3] := u8 (div x 16777216);
+    ()
+  )
+  | _ _ _ -> ()
 
 let {pub} path_status := (
   | valid_path

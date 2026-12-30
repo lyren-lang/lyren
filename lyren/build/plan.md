@@ -86,6 +86,19 @@ complete (1 → 2) when they have places in the plan. A later visit to 1 reports
 a cycle and a visit to 2 reuses the place. Between requests the planner resets
 each completed node (2 → 0).
 
+The full-dialect walk follows the dependency lists without a call frame
+per target. Once linking finishes, an active target keeps its parent in
+the slot that used to hold its last edge. The next word, at the second
+byte of the target tag, keeps the edge to resume in that parent. No row
+or name starts inside a tag. Finishing a target replaces its parent with
+its place in the plan. The first edge and all successor links stay intact
+for cycle reports, unit metadata and later requests.
+
+Each turn follows one edge or finishes one target. Each has its own row,
+so the graph byte bound also bounds the turns in one walk. [Suite
+9](../../tests/compiler/workspace/build.lyr) checks all 1,024 paths of
+a chain in reverse and the complete cycle with a final back edge.
+
 The full-dialect module checks each local transition with `refine`. At run
 time `advance` first checks the table bounds and the byte that the S0 caller
 expects. A failed check leaves the buffer alone. [Suite 9](../../tests/compiler/workspace/visits.lyr)
