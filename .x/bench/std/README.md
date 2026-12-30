@@ -433,11 +433,29 @@ footprint.
 | Find .ly | Paths | 63.29 | 63.02 | −0.4% | −0.3% | 0.0% |
 
 The less-than sign is an absent-byte control. The three-byte needle
-keeps the scalar search. All programs occupied 33,896 bytes with no
+still used the scalar search in this comparison. All programs occupied 33,896 bytes with no
 change in median peak footprint on the directory inputs. With 22,072
 identical 16-byte strings, a slash at the beginning took 36.7% less
 time, a slash at the end took 4.1% more, and all slashes took 6.1%
 more. Near the end a scalar search can stop after one byte.
+
+For multi-byte `find_last`, repeat this procedure at `477a9a6abb`
+with 22,148 entries and the same packed Full compiler for both
+libraries. After two terminal probes the new search combines
+first and last byte masks for eight possible starting positions.
+
+| Needle | Input | Before | After | Time | Cycles | Instructions |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| tests/ | Paths | 159.57 | 113.66 | −28.7% | −29.6% | −9.8% |
+| tests/ | Names | 84.78 | 71.77 | −15.4% | −16.6% | −3.2% |
+| .lyr | Paths | 61.77 | 60.42 | −2.2% | −2.6% | +1.6% |
+| .lyr | Names | 46.29 | 46.21 | −0.4% | −0.1% | +3.5% |
+| .ly | Paths | 61.77 | 59.54 | −3.5% | −3.9% | +0.9% |
+| .ly | Names | 46.67 | 48.98 | +5.2% | +5.6% | +3.9% |
+
+Median peak footprint stayed flat. Searching for `.ly` in 128
+copies of `x` per field took 45.6% less time. On 32 dots it took
+0.9% more, and on 16 copies of `.l` it took 2.4% less.
 
 ### Converting ASCII case eight bytes at a time
 
