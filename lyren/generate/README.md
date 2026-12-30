@@ -32,6 +32,12 @@ bootstrap builds `next_module` first, lowering [hex.lyr](../std/num/words/hex.ly
 [phases/phases.lyr](phases/phases.lyr) for `generate` (kept first so their imports
 precede S0 declarations).
 
+The generator list uses `--used` to keep shared helpers that its entry
+point reaches. C0 counts instructions before dropping unused functions.
+After a change to the list, run `./x room` and compare the `c0_wide`
+images with and without that line. The images should be identical.
+See [the room check](../coda/README.md#room-for-next_coda).
+
 - **Shared ([shared.files](shared.files)):** parser arena, tree loader,
   [arena.lyr](arena.lyr), [registers.lyr](registers.lyr), [names.lyr](names.lyr),
   [declarations.lyr](declarations.lyr), [written_types.lyr](written_types.lyr),
