@@ -191,7 +191,9 @@ The large-level case was `let far : type 1000000002 := type 2000000001`.
 The transparent case was
 
 ```lyren
-let z := | (f : nat -> u32) -> f 1
+let z :=
+  | (f : nat -> u32) -> f 1
+
 let t := z (| (v @ 0 : nat) -> 7)
 ```
 
