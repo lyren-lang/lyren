@@ -317,8 +317,12 @@ Walk instruction lengths past each five-word header through its
 Validate both modules before using a trusted bundle.
 
 Integer trees use a u32 `OpSpecConstant` (ID 0, default n) for width when
-n ≥ 65,536 or when n ≥ 16,384 and r ≤ 4. Only the tuning host overrides it
-for [two passes](../../lyren/std/shader/teams.md#split-wide-rows), each with a full tree.
+n ≥ 65,536. For 16,384 ≤ n < 65,536 they offer it for up to four rows.
+For five to eight rows in that range, offer it only when n mod 512 is
+1–128. Those trees already use a separate tail loop, so a live width
+keeps the full batches free of padding checks. Only the tuning host
+overrides the width for [two passes](../../lyren/std/shader/teams.md#split-wide-rows),
+each with a full tree.
 
 Integer `sum` and `subgroup` batch 512 words from n ≥ 8,192.
 For shorter rows, batch only when r ≤ 64 and n mod 64 ≠ 0.

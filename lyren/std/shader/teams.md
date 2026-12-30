@@ -198,8 +198,9 @@ intended shape, separately from first-call latency.
 
 From 16,384 words per row the host looks for a
 [width specialization](../../../coda/spirv/teams.md#subgroup-sums-and-device-search)
-with a matching default. Below 65,536 words the compiler offers it only
-for up to four rows. With more rows the workgroups already run in parallel.
+with a matching default. Below 65,536 words the compiler offers it for
+up to four rows. For five to eight rows it also requires a remainder of
+1–128 words after full batches of 512.
 CPU devices and bundles without the specialization keep the original search.
 The extra candidate uses two pipelines in one command buffer.
 
@@ -321,6 +322,32 @@ of ten pairs on M2 Max rose from 6.47 to 9.64 ms. At the forward
 cached rates it takes about 38 more calls to recover that cost.
 At 16,384 × 1 it rose from 4.82 to 7.63 ms for a cached saving of
 only 5 µs per call.
+
+For five to eight rows, use a control at `6f3081ccd3`. Run the
+`--tuned` comparison ten times at 16,401 × 7, swapping the files
+each time. On M2 Max the new bundle chose split nine times. Across
+320 cached pairs the median went from 218 to 205 µs, with 254 wins.
+SwiftShader took 95 µs for both medians. The M2 Max search over ten
+pairs with `--search` went from 5.80 to 9.16 ms. At these rates it
+takes about 260 cached calls to recover the extra cost.
+
+To check more shapes, generate the dimensions below. Reverse the
+output and swap the arguments to `--tuned` for the second sweep.
+
+```bash
+for base in 16384 20992 24576 31232 32768 36352 40960 49152 56832 65024; do
+  for tail in 1 25 64 65 111 128; do
+    echo "$((base + tail)) $((5 + (base / 512 + tail) % 4))"
+  done
+done
+```
+
+Of 60 cached medians, 47 fell on M2 Max and 56 in reverse. At
+16,409 × 6 the median rose from 239.5 to 251 µs and fell from
+226.5 to 208 µs in reverse. SwiftShader had 29 and 27 lower medians.
+Keep the fixed tree for longer tails. In a separate trial, allowing
+a live width at 32,897 × 5 raised the direct tree median from
+237 to 287.5 µs and from 248.5 to 312.5 µs in reverse.
 
 ### Measure the first search
 
