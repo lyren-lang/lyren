@@ -157,18 +157,23 @@ reports exhausted fuel even if one of these checks would have failed first.
 A segment opens at its first plain record and ends at a Jump, Zero or
 Call target. Halt, Read, Write, Jump, Zero, Call and Return end it too
 and keep their own checks. The header charges at most 4095 records.
-It always subtracts the charge and traps on borrow. A nonzero input
-depth, a nonzero peak above entry or a helper each add one adjustment
-and one conditional comparison. A zero requirement already holds
-because both stacks are in bounds at segment entry. The first header
-tests HS to skip a BR x26 on success. When that
-BR is at most 1 MiB behind a later header's conditional branch, B.LO
-branches back to it on failure and success falls through. Otherwise
-the header supplies another BR x26. Each pass starts with no such
-address and remembers the most recent one. The header takes 8 bytes
-plus 8 per comparison and 4 for a new BR. Layout counts it when the segment
-closes, before recording the next target. Every branch target starts
-a segment or runs its own checks.
+The header subtracts the charge and requires HS (no borrow). Check
+each nonzero stack requirement with CCMP. For n inputs require
+`x23 < x20 - 4 * (n - 1)`, for n free slots require
+`x20 + 4 * (n - 1) < x24`, and for a helper require `x21 < x25`.
+Both stacks are aligned and in bounds at entry. A one-slot check uses
+the pointers directly. Each comparison requires the previous test to
+pass and sets the carry on a skipped test. After any comparison LO
+means success.
+
+The first header branches over BR x26 on success. When that BR is
+at most 1 MiB behind a later header's conditional branch, the branch
+goes back to it on failure and success falls through. Otherwise the
+header supplies another BR x26. Each pass starts with no such address
+and remembers the most recent one. The header takes 8 bytes plus 4
+per comparison, 4 per adjustment for multiple slots and 4 for a new BR.
+Layout counts it when the segment closes, before recording the next
+target. Every branch target starts a segment or runs its own checks.
 It requires the deepest input below x20 and the highest transient peak
 above it, each at most 31 words. The depth also stays within 31 words
 of the segment's start, so every cached slot is within reach of a
@@ -263,6 +268,7 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | f | Check folded comparisons and a shared Zero. A zero byte or xA gives A, xB gives B |
 | g | Skip 30,000 Writes in either direction. A zero byte and X give B, other inputs give A |
 | h, i | Write X then trap on Drop at the last backward branch offset and one word beyond |
+| j, k, l | Dup at depth 0, 4095 or 4096. Only k reaches Halt |
 | Any other byte | Reject a header with no instructions |
 
 For S through W, the backend itself must fail and the output must be empty.
