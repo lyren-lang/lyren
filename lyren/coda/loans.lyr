@@ -19,13 +19,30 @@ let lower_loses_loan : bytes -> bytes -> u32 -> bool -> bool :=
       // A tail guard is the loan itself.
       | _ when type_kind e ty = 90 -> false
       | _ when opposite (type_kind e ty = type_mut) ->
-        coda_type_lends_mut e (lent_value e ty)
+        match coda_type_lends_mut e (lent_value e ty) with
+          | true  -> true
+          | false -> lower_copies_loan b e node ty
       | _ when tail -> false
       | 10          -> opposite (coda_is_heap_mut_target e (type_first e ty))
       | 17          -> opposite (coda_is_heap_mut_target e (type_first e ty))
       | 28          -> opposite (coda_is_heap_mut_target e (type_first e ty))
       | _           -> false
   )
+
+// An array or a vec is its address, so a loan of one can be a part of a value. What has the
+// type of the array itself, as a in `some a`, would go in as a copy.
+let lower_copies_loan : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node ty -> match coda_type_lends e true ty with
+    | false -> false
+    | true  -> lower_copies_part b e (first_child b node)
+
+let lower_copies_part : bytes -> bytes -> u32 -> bool :=
+  | b e part -> match part with
+    | 0 -> false
+    | _ -> match coda_is_heap_mut_target e (coda_node_type b e
+      (unwrapped b (coda_labeled_part b part))) with
+      | true  -> true
+      | false -> lower_copies_part b e (next_sibling b part)
 
 // Whether a node is a field or an element that the function lends at its end. A name is
 // a place as well, see lower_name.
@@ -189,25 +206,32 @@ let lower_held_type : bytes -> u32 -> u32 :=
         | false -> coda_unloan e t
   )
 
-// Whether a type is or holds an exclusive loan. A function only takes its inputs.
+// Whether a type is or holds an exclusive loan of what lies in the words of a place. A
+// loan of an array or a vec has the address that the value has as well.
 let coda_type_lends_mut : bytes -> u32 -> bool :=
-  | e ty -> (
+  | e ty -> coda_type_lends e false ty
+
+// The same for a loan of any type if `any` says so. A function only takes its inputs.
+let coda_type_lends : bytes -> bool -> u32 -> bool :=
+  | e any ty -> (
     let t    := resolve e ty;
     let kind := type_kind e t;
     match true with
-      | _ when t = 0           -> false
-      | _ when kind = type_mut -> true
+      | _ when t = 0 -> false
+      | _ when kind = type_mut -> match any with
+        | true  -> true
+        | false -> opposite (coda_is_heap_mut_target e (type_first e t))
       | _ when opposite (holds_part kind)  -> false
       | _ when opposite (descend_by e 4 0) -> true
       | _ -> (
         let first := match kind = type_arrow with
           | true  -> false
-          | false -> coda_type_lends_mut e (type_first e t);
+          | false -> coda_type_lends e any (type_first e t);
         let hit := match holds_second kind with
           | false -> first
           | true  -> match first with
             | true  -> true
-            | false -> coda_type_lends_mut e (type_second e t);
+            | false -> coda_type_lends e any (type_second e t);
         let _ := ascend_by e 4 0;
         hit
       )

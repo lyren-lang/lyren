@@ -215,6 +215,9 @@ answers the operation, that is called instead.
 - A letter for `mut t` stands for `ref (mut t)`, the loan as a value of one word
   ([lent_letters.lyr](lent_letters.lyr)). Beside an input with a function it is refused with
   `unsupported generic`, since that function has the type `mut t`.
+- An exclusive loan of an array or a vec can be a part of a tuple or an option. One of a
+  word, and a part that names the array and no loan of it, is refused with
+  `unsupported expression`.
 - A bit field has a word that holds it, a shift and a width. A read is a shift and a mask.
   A write reads the word, puts the bits in and stores it, so the neighbors keep theirs. It
   has no address, and a loan of it is refused. In a register of a device the declared
