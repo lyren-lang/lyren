@@ -291,6 +291,37 @@ Before emission, [covers.lyr](covers.lyr) counts reads only on encountering
 the first candidate check, before changing any instruction. [early.lyr](early.lyr)
 skips float literal hoisting when there are no float values.
 
+## Loops
+
+A loop of at most 256 bytes that starts in the first 16 bytes of a line of 64 bytes
+of the loaded program runs slower than the same loop further in: on one processor
+(AMD EPYC) a strict `spectral-norm` took 254 ms with its two loops at offsets 0 and 4,
+230 ms at 8 and 205 to 212 ms from 12 on. The instructions are the same, so no pass of
+the graph could see it. The same loop moved that much when a shorter
+branch forward moved the loop by a few bytes (see [short branches](#short-branches)).
+
+So [loops.lyr](loops.lyr) takes the blocks to which a branch back of less than 256
+bytes goes, at most 24 per function, and gives each one that starts at an address
+modulo 64 below 16 multi-byte no-operations of at most 16 bytes, up to offset 16 (the
+address is the one that the program has when it runs, `addresses.address_of`). The
+others stay where they are, so a loop costs 0 to 16 bytes.
+
+The branch that closes a loop is written after its target, so the function is written
+once without padding to find the blocks (`loops.see`, called by `shorts.to_block`). If
+one of them stands where it should not, [lower.lyr](lower.lyr) restores the accounting
+as for a [retry](#short-branches) and writes the function again, this time with the
+padding in front of each block that was found. The padding is chosen from the real
+address when the block starts, so that one loop cannot push another into the first 16
+bytes. A short branch that no longer reaches because of the padding is checked and
+written long as before. A function that needs none is written once. A function of
+one block keeps its jump and is not looked at.
+
+The no-operations are the nine forms of the manual and fall through into the block: a
+block that follows another one runs them once. [bytes.txt](../../../tests/compiler/coda/machine/bytes.txt)
+has each form, and `small_loops` in [arithmetic.txt](../../../tests/compiler/coda/graph/arithmetic.txt)
+loops that stand at offsets below and above 16, with a branch forward that stays short
+and one that has to be written long after the padding.
+
 ## Measurements
 
 Best of 31 runs on a shared VM comparing [compact Linux lowerer](../../../lyren/compiler/backends/native/README.md#compact-linux-programs) vs Coda + passes (identical output bytes):
@@ -319,7 +350,7 @@ Variant lists: [x64_linux.files](../../targets/x64_linux.files), [x64_windows.fi
 | --- | --- |
 | [bank.lyr](bank.lyr), [frame.lyr](frame.lyr), [layout.lyr](layout.lyr), [values.lyr](values.lyr), [moves.lyr](moves.lyr) | Register bank, frames, memory layout, operand locations, parallel moves |
 | [encoder.lyr](encoder.lyr), [branches.lyr](branches.lyr), [lower.lyr](lower.lyr) | Instruction/branch encoding, function/block/edge lowering |
-| [handover.lyr](handover.lyr), [shorts.lyr](shorts.lyr) | Arguments and results, [short forward branches](#short-branches) |
+| [handover.lyr](handover.lyr), [shorts.lyr](shorts.lyr), [loops.lyr](loops.lyr) | Arguments and results, [short forward branches](#short-branches), [places of loops](#loops) |
 | [forms.lyr](forms.lyr), [compute.lyr](compute.lyr), [quotients.lyr](quotients.lyr), [products.lyr](products.lyr), [zeros.lyr](zeros.lyr) | Power-of-two rewrites, ALU/cmp, magic division, `rax`/`rcx`/`rdx` + `mul` fusion, `extend_u` elision |
 | [distances.lyr](distances.lyr), [scales.lyr](scales.lyr), [covers.lyr](covers.lyr), [fused.lyr](fused.lyr) | [Addressing distances](#distances), [scaled sums](#scaled-sums)/rotations, [access-covered checks](#checks-that-an-access-makes), load fusion |
 | [behind.lyr](behind.lyr), [literals.lyr](literals.lyr), [early.lyr](early.lyr) | [Large literals](#large-literals)/NaN repairs behind functions; vector literals; loop float literal hoisting (`flt`/`fle`) |

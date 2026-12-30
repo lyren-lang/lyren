@@ -54,6 +54,8 @@ let env.package.machine.jumps
 
 let env.package.arch.shorts
 
+let env.package.arch.loops
+
 let env.package.arch.handover
 
 let env.package.machine.carried
@@ -175,9 +177,11 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _    := witness.function b at reached;
     let room := frame.plan b;
     let _    := frame.in_all b |> sizes.note b (cells.load b at);
+    let _    := loops.begin b;
     let end  := match reached with
       | 1 -> (
         let _ := shorts.disable b;
+        let _ := loops.stop b;
         write_at b at reached room to
       )
       | _ -> try_short b at reached room to;
@@ -188,22 +192,39 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
 // Retry only on an out-of-range jump or a full fixup table. Both runs start
 // at the same aligned entry. Calls from earlier functions to this entry
 // stay settled. Keep outstanding calls private until this function fits.
+// A function with a small loop is written once more before that, see loops.lyr.
 let try_short : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at reached room to -> (
     let owed := debts.written b;
     let asks := cells.load b tables.call_count;
-    let _    := shorts.begin b;
-    let end  := write_at b at reached room to;
-    match shorts.finish b with
-      | true  -> end
-      | false -> (
-        let _ := debts.unwrite b owed;
-        let _ := cells.store b tables.call_count asks;
-        let _ := cells.store4 b tables.done 0;
-        let _ := forms.forget_zero b;
-        let _ := scales.retry b 0 (cells.load b places.value_count);
-        write_at b at reached room to
+    attempt b at reached room to owed asks
+  )
+
+let attempt : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
+  | b at reached room to owed asks -> (
+    let _   := shorts.begin b;
+    let end := write_at b at reached room to;
+    match loops.again b with
+      | true  -> (
+        let _ := shorts.disable b;
+        let _ := rewind b owed asks;
+        attempt b at reached room to owed asks
       )
+      | false -> match shorts.finish b with
+        | true  -> end
+        | false -> (
+          let _ := rewind b owed asks;
+          write_at b at reached room to
+        )
+  )
+
+let rewind : bytes -> (u32, u32, u32) -> u32 -> u32 :=
+  | b owed asks -> (
+    let _ := debts.unwrite b owed;
+    let _ := cells.store b tables.call_count asks;
+    let _ := cells.store4 b tables.done 0;
+    let _ := forms.forget_zero b;
+    scales.retry b 0 (cells.load b places.value_count)
   )
 
 let write_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -241,7 +262,7 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _ := debts.start_block b n;
       let _ := rooms.start_block b n;
       let _ := products.start_block b n list;
-      jumps.start_block b n to
+      jumps.start_block b n (loops.start b n to)
         |> body b n (code.after_list b list) last v 0
         |> ending b room last follower
         |> blocks b room reached (k + 1)
