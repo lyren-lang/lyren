@@ -164,7 +164,17 @@ Per-type drop functions run any destructor (taking live parts owned—never a ho
 - A destructor can log, so its place is visible. A function with such an owner that is still live makes no tail call. The arguments that wait below the frame of a tail call would also lie where a destructor has its own. A loop that keeps such an owner over its last call is a recursion then.
 - The last strong handle runs the destructor of a record payload. Inside the destructor, a layout over the record keeps its fields available for cleanup without calling the destructor again. A sum still has planned calls only.
 
-Refused with `unsupported memory` are an owner in the result or a failure of `main`, which is shown behind the last drop, one that a library gets from its host without making any, a type under `new` with an array or a cell in line, and one that is part of its own [cycle](#drops-without-recursion).
+When `main` returns a [result with a scalar owner](../../tests/compiler/coda/next/owned_cleanup_programs.txt),
+the wrapper runs the drop of the active arm before writing `value`. Both
+arms must be `bool`, `u32`, unit or a nominal type made with `new` over
+one of them. All the words needed for display remain in the return
+values. For example, a cancelled child can leave `err (file 2)` for the
+wrapper. It prints the destructor's log before that result, once.
+
+Other returned owners and owners in unhandled failures of `main` still
+give `unsupported memory`. So do an owner that a library gets from its
+host without making any, a type under `new` with an array or a cell in
+line, and one that is part of its own [cycle](#drops-without-recursion).
 
 ### Drops without recursion
 

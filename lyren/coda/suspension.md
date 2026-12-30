@@ -222,6 +222,9 @@ backed by a u32 fits the other word, including a payload of zero. Cancellation b
 out it discards a matching failure at an explicit attempt and continues
 to unwind. The attempts introduced by `defer` only transport results.
 An attempt in the cleanup itself returns to that cleanup as usual.
+If the outermost attempt returns a scalar owner to the program wrapper,
+[the result drop](programs.md#destructors) runs after the cancelled
+children finish and before the wrapper displays the active arm.
 
 After each child finishes, the upper bits record its scope or a reserved
 index for a local future. No later sibling can take that failure. A
