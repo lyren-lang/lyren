@@ -345,6 +345,12 @@ reported phase there and the retained files in `DIR/suite-65`.
 | 39 | Test the wide compiler at 16,384 and 16,385 names. |
 | 40 | Fill both symbol tables with aliases that wrap past the last slot. Check the duplicate declaration, then exhaustion at the root and at an alias. |
 
+In phases 9 and 11, [the runner](behavior.lyr) joins four C0 sources with
+`slot_cases.lyr` or `darwin_frame_cases.lyr` using [`--used`](../../../.x/used.awk).
+This keeps the generators below the 122,879-byte input limit of plain C0
+as cases are added. The compiler builds and source-limit tests still take
+their full inputs.
+
 The existing darwin_cases.lyr and darwin_frame_cases.lyr are portable B0
 fixture generators. On Linux the runner builds and runs them as Linux
 executables. The selector file records the last generated case. The
