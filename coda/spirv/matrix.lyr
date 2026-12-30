@@ -191,10 +191,10 @@ let complete : bytes -> bool :=
 // For larger grids shared input reuse can outweigh the two barriers.
 let {pub} direct_tile : bytes -> bool :=
   | b -> match request.mode b with
-    | 68 when plan.b_dim b % 8 = 0 -> match plan.b_dim b < 256 with
+    | 68 -> match plan.b_dim b < 256 with
       | true  -> false
       | false -> plan.product (plan.a b) (plan.c b) < 16385
-    | _                            -> false
+    | _  -> false
 
 let square : bytes -> u32 :=
   | b -> (
@@ -250,41 +250,60 @@ let direct_square : bytes -> u32 :=
     let shift  := lit b 3;
     let y      := add b (left b (row b) shift) (right b i shift);
     let x      := add b (left b (right b index (lit b 6)) shift) (common b i (lit b 7));
-    let active := match complete b with
+    let active := match plan.a b % 8 + plan.c b % 8 = 0 with
       | true  -> 0
       | false -> (
         let m := lit b (plan.a b);
         guard b (both b (less b y m) (less b x n))
       );
     let start := multiply b y k;
+    let tail  := plan.b_dim b % 8;
+    let end   := lit b (plan.b_dim b - tail);
     let h     := match active with
-      | 0 -> begin b k
-      | _ -> begin_at b k uint zero zero active;
-    let lo  := direct_dot b start x n (h + 1);
-    let hi  := direct_dot b start x n (add b (h + 1) (lit b 4));
-    let sum := plus b (h + 2) (plus b lo hi);
-    let _   := finish b h (lit b 8) sum;
-    let _   := store_at b 2 (add b (multiply b y n) x) (h + 2);
+      | 0 -> begin b end
+      | _ -> begin_at b end uint zero zero active;
+    let lo    := direct_dot b start x n (h + 1) 4;
+    let hi    := direct_dot b start x n (add b (h + 1) (lit b 4)) 4;
+    let sum   := plus b (h + 2) (plus b lo hi);
+    let _     := finish b h (lit b 8) sum;
+    let value := match tail with
+      | 0 -> h + 2
+      | _ -> (
+        let first := direct_dot b start x n end tail;
+        let rest  := match 4 < tail with
+          | true  -> tail - 4
+          | false -> 0;
+        let last := direct_dot b start x n (add b end (lit b 4)) rest;
+        plus b (h + 2) (plus b first last)
+      );
+    let _ := store_at b 2 (add b (multiply b y n) x) value;
     match active with
       | 0 -> 0
       | _ -> merge b active
   )
 
-let direct_dot : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b start x n r -> (
-    let a := direct_four b 0 (add b start r) (lit b 1);
-    let c := direct_four b 1 (add b (multiply b r n) x) n;
+let direct_dot : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start x n r count -> (
+    let a := direct_four b 0 (add b start r) (lit b 1) count;
+    let c := direct_four b 1 (add b (multiply b r n) x) n count;
     dot_product b a c
   )
 
-let direct_four : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b binding i step -> (
+let direct_four : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b binding i step count -> (
     let j := add b i step;
     let k := add b j step;
     let l := add b k step;
-    pack b (read_at b binding i) (read_at b binding j)
-      (read_at b binding k) (read_at b binding l)
+    pack b (element b binding i 0 count) (element b binding j 1 count)
+      (element b binding k 2 count) (element b binding l 3 count)
   )
+
+// The number of live terms is known when emitting the shader. Pad
+// both operands with zero without loading beyond either binding.
+let element : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b binding at offset count -> match offset < count with
+    | true  -> read_at b binding at
+    | false -> zero
 
 let dot : bytes -> u32 -> u32 -> u32 :=
   | b i j -> (

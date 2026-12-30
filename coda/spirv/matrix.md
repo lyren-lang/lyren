@@ -139,13 +139,12 @@ terms the same loop lost at 3 × 12 × 16,384 on SwiftShader, taking
 
 ### Direct reads
 
-For a `matrix-8x8` dispatch with k divisible by eight, k ≥ 256 and
-m × n ≤ 16,384, each live lane loads its own inputs. No lane
+For a `matrix-8x8` dispatch with k ≥ 256 and m × n ≤ 16,384,
+each live lane loads its own inputs. No lane
 depends on another lane's writes, so the shader omits the shared
 arrays and both barriers. Each step still adds two four-term products
 before updating the running sum. The grid and buffer sizes stay the
-same. Standalone shaders and partial groups of eight terms along k
-keep the padded path.
+same. Standalone shaders keep the shared path.
 
 If either output axis ends in a partial tile, one test of both
 coordinates guards the whole loop and its store. Only active lanes
@@ -179,6 +178,26 @@ Forcing direct reads on M2 Max raised the integer median at
 128 × 16 × 128 from 190 to 203.5 µs. At 1,024 × 1,024 × 1,024 the
 native float median rose from 4,979.5 to 5,259 µs. Large grids can
 recover the cost of the barriers through reuse of shared inputs.
+
+#### Partial groups of terms
+
+The loop stops at the largest multiple of eight no greater than k.
+For one to seven remaining terms the compiler emits one final pair of
+four-term products. Only live terms load words. Both inputs supply
+positive zero elsewhere, even for a completely empty second vector.
+This keeps the native float dot products and their addition order.
+
+Repeat against `48b3a34cb4` with 15 rows, 23 columns and k from 256
+through 263. At 256 the shader stays identical. At 263, seven more
+terms require fourteen loads per output. The integer team model
+checks all 345 sums and the accesses in the six workgroups.
+
+At 31 × 4,095 × 31, 32 alternating pairs on M2 Max via MoltenVK
+gave native float medians of 945 and 688 µs. Reversing arguments
+gave 960.5 and 701.5 µs in old and new order. On SwiftShader the
+first comparison gave 2,748 and 989.5 µs. Smaller products varied.
+At 15 × 257 × 23 the M2 Max float median rose from 610.5 to
+628.5 µs and fell from 264.5 to 241 µs on the reverse run.
 
 #### Partial output tiles
 
