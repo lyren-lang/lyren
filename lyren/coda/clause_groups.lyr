@@ -1,0 +1,220 @@
+// The parse filter turns clauses whose patterns differ into one clause with a match. Those
+// that name the type of their input stay apart, since they may be a set. Clauses of a set
+// that take the same type are one function: their guards run in source order. So this
+// gives each such group one clause, whose match has the group as its arms:
+//
+//   | (x : u32) when f x -> 1          | n -> match n with
+//   | (y : u32)          -> 2            | (x : u32) when f x -> 1
+//                                        | (y : u32)          -> 2
+//
+// The first clause of the group keeps its node, by which the checker tells it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let clause_groups : bytes -> bytes -> u32 :=
+  | b e -> (
+    let _ := group_values b e 0;
+    group_nodes b e syntax_node_base (load_word b 20)
+  )
+
+let group_values : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> match index < declaration_count e with
+    | false -> 0
+    | true  -> (
+      let _ := group_clauses b e (declaration_value e index);
+      group_values b e (index + 1)
+    )
+
+// The arms of a match are a list of clauses too, and stay as they are.
+let group_nodes : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node = tree_match with
+        | true  -> 0
+        | false -> grouped_children b e (first_child b node);
+      group_nodes b e (node + 20) last
+    )
+
+let grouped_children : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := group_clauses b e node;
+      grouped_children b e (next_sibling b node)
+    )
+
+let group_clauses : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match node_kind b node = tree_clauses with
+    | false -> 0
+    | true  -> (
+      let first := first_child b node;
+      match true with
+        | _ when next_sibling b first = 0      -> 0
+        | _ when opposite (group_told b first) -> 0
+        | _ -> (
+          let _ := group_from b e first first;
+          group_choose b e node (resolve e (marked_type b e node))
+        )
+    )
+
+// Whether each clause names the type of its only input. Those of a handler do not.
+let group_told : bytes -> u32 -> bool :=
+  | b clause -> match clause with
+    | 0 -> true
+    | _ when group_says b (group_pattern b clause) ->
+      group_told b (next_sibling b clause)
+    | _                                            -> false
+
+let group_says : bytes -> u32 -> bool :=
+  | b pattern -> match pattern with
+    | 0 -> false
+    | _ when 0 < pattern_ascription b pattern -> true
+    | _ -> (
+      let (head, _) := pattern_parts b pattern;
+      match node_kind b head = tree_tuple with
+        | false -> false
+        | true  -> group_says_all b (first_child b head)
+    )
+
+let group_says_all : bytes -> u32 -> bool :=
+  | b part -> match part with
+    | 0 -> true
+    | _ when group_says b part -> group_says_all b (next_sibling b part)
+    | _                        -> false
+
+let group_from : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e first clause -> match clause with
+    | 0 -> 0
+    | _ -> (
+      let _ := match group_input b e first clause with
+        | 0  -> 0
+        | ty -> match group_next b e first clause ty with
+          | 0 -> 0
+          | _ -> group_join b e first clause ty;
+      group_from b e first (next_sibling b clause)
+    )
+
+// The type of the only input of a clause, or 0. The checker marks no type at _, which
+// gets that of another clause with the same name for it.
+let group_input : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e first clause -> match group_marked b e clause with
+    | 0  -> match group_stated b clause with
+      | 0    -> 0
+      | name -> group_named b e first name
+    | ty -> ty
+
+let group_marked : bytes -> bytes -> u32 -> u32 :=
+  | b e clause -> match group_pattern b clause with
+    | 0 -> 0
+    | pattern -> (
+      let (head, _) := pattern_parts b pattern;
+      marked_type b e head
+    )
+
+// The only pattern of a clause, or 0.
+let group_pattern : bytes -> u32 -> u32 :=
+  | b clause -> (
+    let pattern := first_child b (first_child b clause);
+    match pattern with
+      | 0 -> 0
+      | _ when 0 < next_sibling b pattern -> 0
+      | _                                 -> pattern
+  )
+
+// The name of the type that a clause states, or 0.
+let group_stated : bytes -> u32 -> u32 :=
+  | b clause -> match group_pattern b clause with
+    | 0 -> 0
+    | pattern -> match pattern_ascription b pattern with
+      | 0 -> 0
+      | stated -> (
+        let name := unwrapped b (second_child b stated);
+        match node_kind b name = tree_name with
+          | false -> 0
+          | true  -> name
+      )
+
+let group_named : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e clause name -> match clause with
+    | 0 -> 0
+    | _ -> (
+      let own  := group_stated b clause;
+      let same := match own with
+        | 0 -> false
+        | _ -> same_name b own name;
+      match true with
+        | _ when opposite same -> group_named b e (next_sibling b clause) name
+        | _ when 0 < group_marked b e clause -> group_marked b e clause
+        | _ -> group_named b e (next_sibling b clause) name
+    )
+
+// The clause in front of the next one that takes the type, or 0.
+let group_next : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e first before ty -> match next_sibling b before with
+    | 0    -> 0
+    | next -> match group_input b e first next with
+      | 0 -> group_next b e first next ty
+      | own when inst_same_type e own ty -> before
+      | _                                -> group_next b e first next ty
+
+let group_join : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e first clause ty -> (
+    let copy  := future_node b e tree_clause (first_child b clause) 0;
+    let _     := store_word b (copy + 4) (load_word b (clause + 4));
+    let _     := store_word b (copy + 8) (load_word b (clause + 8));
+    let _     := group_arm b copy;
+    let _     := group_take b e first clause copy ty;
+    let name  := full_new_name b e ty 0;
+    let _     := lift_means e name name;
+    let input := full_use b e name;
+    let _     := store_word b (input + 16) (future_node b e tree_clauses copy 0);
+    let made  := future_node b e tree_match input 0;
+    let _     := store_word b (made + 4) (load_word b (clause + 4));
+    let _     := mark_type e made (marked_type b e (clause_body b copy));
+    store_word b (clause + 12) (future_node b e tree_patterns name made)
+  )
+
+// Move the later clauses of the group behind its first arm.
+let group_take : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e first clause arm ty -> match group_next b e first clause ty with
+    | 0 -> 0
+    | before -> (
+      let taken := next_sibling b before;
+      let _     := store_word b (before + 16) (next_sibling b taken);
+      let _     := store_word b (taken + 16) 0;
+      let _     := store_word b (arm   + 16) taken;
+      let _     := group_arm b taken;
+      group_take b e first clause taken ty
+    )
+
+// An arm has no type of its result.
+let group_arm : bytes -> u32 -> u32 :=
+  | b clause -> (
+    let slot := next_sibling b (first_child b clause);
+    match node_kind b slot = tree_result with
+      | false -> 0
+      | true  -> store_word b (first_child b clause + 16) (next_sibling b slot)
+  )
+
+// A set that is a value where a function of one type is asked is the clause for it.
+let group_choose : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node ty -> match true with
+    | _ when opposite (type_kind e ty = type_arrow) -> 0
+    | _ -> (
+      let first := first_child b node;
+      match group_for b e first first (type_first e ty) with
+        | 0 -> 0
+        | clause -> (
+          let _ := store_word b (node + 12) clause;
+          store_word b (clause + 16) 0
+        )
+    )
+
+let group_for : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e first clause ty -> match clause with
+    | 0 -> 0
+    | _ -> match inst_same_type e (group_input b e first clause) ty with
+      | true  -> clause
+      | false -> group_for b e first (next_sibling b clause) ty

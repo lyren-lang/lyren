@@ -151,8 +151,9 @@ Range-restricted integer conversions ([spec](../.x/spec/30-execution.md#operatio
 
 Fully and partially applied overloaded calls (e.g. [`vec.fill`](../std/next/vec/fill.lyr))
 and [values with a written arrow](../../tests/compiler/coda/next/program_cases.md)
-[select one clause](selected.lyr). Each candidate needs a single unguarded
-clause and a closed arrow. A partial call must already select one clause
+[select one clause](selected.lyr). Clauses with one input that take the same type
+[become one clause with a match](clause_groups.lyr) first, guards included. So each
+candidate needs a single unguarded clause and a closed arrow. A partial call must already select one clause
 before it can capture its inputs. All three forms share the instance
 by using the declaration's arrow in the key.
 
