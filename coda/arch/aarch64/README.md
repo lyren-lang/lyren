@@ -44,7 +44,10 @@ different destination, require adjacent operations in both SSA and the
 emitted code. Check the [last use](../../machine/lasts.lyr) in this block
 and its successors before redirecting the result. Keep the separate
 instructions when the preceding operation feeds a factor, since a chain
-through that operand can take longer with a fused multiply.
+through that operand can take longer with a fused multiply. A preceding
+sum or difference can feed a factor if neither operand is itself a
+product. This allows `seed + x * (y + z)` to use an add and a multiply-add
+and avoids extending a chain of dependent multiply-adds in Horner's rule.
 [Block entries and branch targets](branches.lyr) end the opportunity.
 The [machine cases](../../../tests/compiler/coda/graph/modules/multiply_add.coda)
 cover both destinations, products read on return or in a successor, both
