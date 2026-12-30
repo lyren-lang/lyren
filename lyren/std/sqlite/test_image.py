@@ -25,6 +25,9 @@ class SQLiteImage(unittest.TestCase):
                 db.execute("ALTER TABLE [more data] ADD COLUMN n INTEGER DEFAULT 42")
                 self.assertEqual(db.execute("SELECT n FROM [more data]").fetchall(),
                                  [(42,)])
+                db.execute("INSERT INTO [more data] DEFAULT VALUES")
+                newest = db.execute("SELECT s FROM [more data] WHERE rowid = -6")
+                self.assertEqual(newest.fetchone(), ("2.0",))
                 low, high = -(2 ** 63), 2 ** 63 - 1
                 rows = db.execute("SELECT * FROM t INDEXED BY ix_t_n ORDER BY n")
                 self.assertEqual(rows.fetchall(), [
@@ -33,6 +36,9 @@ class SQLiteImage(unittest.TestCase):
                     (high, 0, None, "last"),
                     (low, high, 1.25, "日本語😀\0x"),
                 ])
+                db.execute("INSERT INTO t(id) VALUES(9)")
+                self.assertEqual(db.execute("SELECT n,r,title FROM t WHERE id=9").fetchone(),
+                                 (-12, 1.25, "it's new"))
                 with self.assertRaises(sqlite3.IntegrityError):
                     db.execute("INSERT INTO t VALUES(2,3,NULL,NULL)")
 

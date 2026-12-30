@@ -12,12 +12,12 @@ let env.core.(
 let env.std.(
   vec,
   sqlite.(
-    statement, value,
+    null, statement, value,
     indexes.(create_index, free),
     select.(select),
     transactions.(control),
-    write.(insert, change),
-    parser.(finish, has, identifier, need, take, wrong),
+    write.(abort, change, conflict, ignore, insert, overwrite),
+    parser.(initial, finish, has, identifier, need, take, wrong),
     store.(
       bindings, changed, column, counters, duplicate, empty, find, no_table, position,
       push, table, absent, unsupported
@@ -58,14 +58,10 @@ let dispatch :
   | _ q db when has "create" q    ->
     need "create" q
     define q db
-  | args q db when has "insert" q ->
-    need "insert" q
-    let ignore := take "or" q
-    match ignore with
-      | true  -> need "ignore" q
-      | false -> ()
+  | args q db when has "insert" q ∨ has "replace" q ->
+    let policy := insertion q
     need "into" q
-    modify (inserting ignore) args q db
+    modify (inserting policy) args q db
   | args q db when has "update" q ->
     need "update" q
     modify updating args q db
@@ -79,8 +75,29 @@ let dispatch :
     drop_table q db
   | _ q db -> control q db
 
+let insertion : mut prepared -> conflict / fail problem, state :=
+  | q when has "replace" q ->
+    need "replace" q
+    overwrite
+  | q ->
+    need "insert" q
+    match take "or" q with
+      | false -> abort
+      | true  -> policy q
+
+let policy : mut prepared -> conflict / fail problem, state :=
+  | q when has "ignore" q  ->
+    need "ignore" q
+    ignore
+  | q when has "replace" q ->
+    need "replace" q
+    overwrite
+  | q ->
+    need "abort" q
+    abort
+
 let action := (
-  | inserting bool
+  | inserting conflict
   | updating
   | deleting
 )
@@ -98,9 +115,9 @@ let write :
     answer / alloc, fail oom, fail problem, state, diverge :=
   | i op args q counts tables when i < vec.len tables -> (
     match op with
-      | inserting ignore -> insert ignore args q counts tables[i]
-      | updating         -> change false args q counts tables[i]
-      | deleting         -> change true  args q counts tables[i]
+      | inserting mode -> insert mode args q counts tables[i]
+      | updating       -> change false args q counts tables[i]
+      | deleting       -> change true  args q counts tables[i]
   )
   | _ _ _ _ _ _ -> fail no_table
 
@@ -179,6 +196,8 @@ let columns :
       column (
         name        := name,
         kind        := kind,
+        initial     := null,
+        spelling    := "",
         required    := false,
         unique      := false,
         primary     := false,
@@ -200,7 +219,14 @@ let distinct : u32 -> () / fail problem :=
   | i when i = absent -> ()
   | _                 -> fail duplicate
 
-let constraints : mut prepared -> mut column -> () / state, fail problem, diverge :=
+let constraints :
+  mut prepared -> mut column -> () / alloc, state, fail problem, diverge :=
+  | q c when has "default" q ->
+    need "default" q
+    let (v, spelling) := initial q
+    c.initial := v
+    c.spelling := spelling
+    constraints q c
   | q c when has "primary" q ->
     need "primary" q
     need "key"     q

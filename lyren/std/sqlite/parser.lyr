@@ -184,6 +184,23 @@ let save :
     ) q.tokens
     end
 
+// A default cannot capture bindings. Preserve the spelling of each numeric
+// token for sqlite_schema, including its sign, point and exponent.
+let {package} initial :
+  mut prepared -> (value, string) / alloc, fail problem, state, diverge :=
+  | q ->
+    let group := take "(" q
+    let sign  := match take "-" q with
+      | true  -> "-"
+      | false -> match take "+" q with
+        | true  -> "+"
+        | false -> ""
+    let item := initial_token q.at sign q
+    match group with
+      | true  -> need ")" q
+      | false -> ()
+    item
+
 let {package} need : str -> mut prepared -> () / fail problem, state :=
   | word q -> match take word q with
     | true  -> ()
@@ -261,6 +278,41 @@ let {package} atom :
         q.at := i + 1
         v
       | _                           -> wrong q
+
+let initial_token :
+  u32 -> str -> mut prepared -> (value, string) / alloc, fail problem, state, diverge :=
+  | i sign q when i < vec.len q.tokens ->
+    let result := literal_value sign q.tokens[i]
+    q.at := i + 1
+    result
+  | _ _ q -> wrong q
+
+let literal_value :
+  str -> ref token -> (value, string) / alloc, fail problem, diverge :=
+  | sign t -> match t.form with
+    | parameter -> fail (syntax t.start)
+    | numeric   ->
+      let v := read (decide_bool (sign = "-")) (empty ()) t
+      (v, "${sign}${t.spelling}")
+    | _ when 0 < str.len sign -> fail (syntax t.start)
+    | literal                 -> (words "${t.spelling}", "")
+    | _                       -> (read false (empty ()) t, "${t.spelling}")
+
+// Recheck a stored numeric spelling at the file boundary. A column record
+// can also be constructed directly, outside the statement parser.
+let {package} numeric_literal : str -> string / fail problem, diverge :=
+  | s ->
+    let start : u32 := match byte 0 s with
+      | 43 -> 1
+      | 45 -> 1
+      | _  -> 0
+    let end   := number_end (digits start s) s
+    let first := byte start s
+    let last  := byte (end - 1) s
+    match decide_bool ((end = str.len s) ∧ (last - 48 < 10 ∨ (last = 46))) with
+      | true when first - 48 < 10 -> "${s}"
+      | true when (first = 46) ∧ byte (start + 1) s - 48 < 10 -> "${s}"
+      | _                                                     -> fail unsupported
 
 let read : bool -> ref (vec value) -> ref token -> value / fail problem, diverge :=
   | minus args t -> match t.form with

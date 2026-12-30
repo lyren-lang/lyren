@@ -1,0 +1,86 @@
+// SQLike differential-corpus.ts: replace-not-null and statement-atomicity.
+let env.core.mem.(mut)
+let env.std.(
+  sqlite,
+  sqlite.checks.(check, query),
+  sqlite.engine.(open),
+  testing.(it, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "uses a default for a required null and leaves other explicit nulls alone"
+      let db := mut (open ())
+      let s  := sqlite.of "CREATE TABLE t(id INTEGER PRIMARY KEY DEFAULT 42,"
+      check db (
+        sqlite.then "v TEXT NOT NULL DEFAULT 'fallback',n INTEGER DEFAULT -5)" s
+      ) "0"
+      query db "INSERT INTO t DEFAULT VALUES RETURNING *" "[1,fallback,-5]"
+      query db "INSERT INTO t(id,v) VALUES(2,'old')" "1"
+      let put := sqlite.of "INSERT OR REPLACE INTO t VALUES(2,NULL,NULL) RETURNING *"
+      check db put "[2,fallback,NULL]"
+      query db "INSERT OR IGNORE INTO t(v) VALUES(NULL)" "0"
+      query db "INSERT INTO t(v) VALUES(NULL)" "constraint failed"
+      query db "SELECT * FROM t ORDER BY id"   "[1,fallback,-5][2,fallback,NULL]"
+    with it "keeps the old row when no default can satisfy NOT NULL"
+      let db := mut (open ())
+      query db "CREATE TABLE t(id INTEGER PRIMARY KEY,v TEXT NOT NULL)" "0"
+      query db "INSERT INTO t VALUES(1,'keep')" "1"
+      query db "INSERT OR REPLACE INTO t VALUES(1,NULL)" "constraint failed"
+      let bad := sqlite.of "INSERT OR REPLACE INTO t VALUES(2,'first'),(3,NULL)"
+      check db bad "constraint failed"
+      query db "SELECT * FROM t" "[1,keep]"
+      query db "SELECT changes(),last_insert_rowid()" "[0,2]"
+      query db "REPLACE INTO t VALUES(2,'first'),(1,'duplicate')" "2"
+      query db "SELECT * FROM t ORDER BY id" "[1,duplicate][2,first]"
+      query db "SELECT changes(),last_insert_rowid()" "[2,1]"
+      let batch := sqlite.of "INSERT OR ABORT INTO t VALUES(3,'new'),(2,'dup')"
+      check db batch "constraint failed"
+      query db "SELECT * FROM t ORDER BY id" "[1,duplicate][2,first]"
+    with it "removes every conflicting row and counts just the replacement"
+      let db := mut (open ())
+      let s  := sqlite.of "CREATE TABLE t(id INTEGER PRIMARY KEY,u TEXT UNIQUE,"
+      check db (sqlite.then "v TEXT UNIQUE)" s) "0"
+      query db "INSERT INTO t VALUES(1,'a','x'),(2,'b','y'),(3,'c','z')" "3"
+      query db "CREATE INDEX ix ON t(v)" "0"
+      query db "REPLACE INTO t VALUES(1,'b','z') RETURNING *" "[1,b,z]"
+      query db "SELECT changes(),last_insert_rowid(),total_changes()" "[1,1,4]"
+      query db "SELECT * FROM t ORDER BY v" "[1,b,z]"
+      query db "REPLACE INTO t VALUES(2,NULL,NULL),(3,NULL,NULL)" "2"
+      query db "REPLACE INTO t(u) VALUES('b') RETURNING *" "[4,b,NULL]"
+      query db "SELECT id FROM t ORDER BY id" "[2][3][4]"
+    with it "discards earlier replacements on a late CHECK error and restores indexes"
+      let db := mut (open ())
+      let s  := sqlite.of "CREATE TABLE t(id INTEGER PRIMARY KEY,v TEXT UNIQUE,"
+      check db (sqlite.then "n INTEGER CHECK(n>=0))" s) "0"
+      query db "INSERT INTO t VALUES(1,'a',2),(2,'b',3)" "2"
+      query db "CREATE INDEX ix ON t(n)" "0"
+      query db "REPLACE INTO t VALUES(1,'b',0),(3,'x',-1)" "constraint failed"
+      query db "SELECT id FROM t WHERE n>=1 ORDER BY n"    "[1][2]"
+      query db "SAVEPOINT s" "0"
+      query db "INSERT OR REPLACE INTO t VALUES(1,'b',5)" "1"
+      query db "SELECT id FROM t WHERE n>=1 ORDER BY n"   "[1]"
+      query db "ROLLBACK TO s" "0"
+      query db "SELECT * FROM t ORDER BY n" "[1,a,2][2,b,3]"
+    with it "keeps literal defaults through rollback and rejects a bound default"
+      let db := mut (open ())
+      let s  := sqlite.of "CREATE TABLE t(n INTEGER DEFAULT (+7),"
+      check db (sqlite.then "v TEXT DEFAULT 'it''s here')" s) "0"
+      query db "BEGIN"        "0"
+      query db "DROP TABLE t" "0"
+      query db "ROLLBACK"     "0"
+      query db "INSERT INTO t DEFAULT VALUES RETURNING *"  "[7,it's here]"
+      query db "INSERT INTO t(v) VALUES(NULL) RETURNING *" "[7,NULL]"
+      check db (sqlite.of "CREATE TABLE bad(a TEXT DEFAULT ${"x"})") "syntax at 32"
+      query db "SELECT * FROM bad" "no such table"
+    with it "replaces earlier rows in a batch and sorts equal values stably"
+      let db := mut (open ())
+      query db "CREATE TABLE t(v TEXT UNIQUE,n INTEGER)" "0"
+      let s := sqlite.of "REPLACE INTO t VALUES('a',1),('b',2),('a',2),"
+      check db (sqlite.then "('c',1) RETURNING rowid" s) "[1][2][3][4]"
+      query db "SELECT changes(),total_changes()" "[4,4]"
+      query db "SELECT v FROM t ORDER BY n"       "[c][b][a]"
+      query db "SELECT v FROM t ORDER BY n DESC"  "[b][a][c]"
+      query db "CREATE INDEX ix ON t(n)"         "0"
+      query db "SELECT v FROM t ORDER BY n"      "[c][b][a]"
+      query db "SELECT v FROM t ORDER BY n DESC" "[b][a][c]"

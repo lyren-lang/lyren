@@ -55,7 +55,8 @@ The source modules are in `packages/sqlike/src/full`.
 | --- | --- |
 | `parser.mbt`, `sql_prepared.mbt` | [Tokens and parameter slots](parser.lyr) |
 | `model.mbt`, `transaction.mbt` | [Tables and snapshots](store.lyr), [catalog](engine.lyr), [savepoints](transactions.lyr) |
-| `primary_index.mbt`, `index_plan.mbt` | [Integer keys and writes](write.lyr), [secondary indexes](indexes.lyr) |
+| `primary_index.mbt`, `index_plan.mbt` | [Integer keys](write.lyr), [secondary indexes](indexes.lyr) |
+| `execute.mbt`, `generated_columns.mbt` | [Insert conflicts and column defaults](write.lyr) |
 | `prepare.mbt`, `value.mbt` | [Scalar arithmetic and projections shared by SELECT and RETURNING](projection.lyr) |
 | `in_list_lookup.mbt`, `aggregate_sum.mbt` | [Predicates](predicate.lyr), [selection and aggregation](select.lyr) |
 | `sqlite_writer.mbt` | [Records and varints](record.lyr), [pages and schema](image.lyr) |
@@ -70,9 +71,17 @@ The supported subset covers the following operations.
   hidden from `*` and the default INSERT column list. Use `rowid`, `_rowid_` or
   `oid` to access it unless a declared column shadows that name.
 - Multi-row `INSERT ... VALUES`, `INSERT ... DEFAULT VALUES`, `UPDATE` and
-  `DELETE`. Omitted columns start as NULL. `INSERT OR IGNORE` skips rows that
-  violate a uniqueness, NOT NULL or CHECK constraint. A key type error still
-  aborts the statement. Every assignment reads the row before any assignments.
+  `DELETE`. An omitted column takes its literal `DEFAULT` or NULL. Defaults can
+  be numbers, quoted text, NULL or Boolean literals, optionally in parentheses.
+  Bindings and computed defaults are rejected. UPDATE assignments all read the
+  row before any assignments.
+- `INSERT OR ABORT` is the default. `INSERT OR IGNORE` skips rows that violate
+  a uniqueness, NOT NULL or CHECK constraint. A key type error still aborts.
+  `REPLACE INTO` and `INSERT OR REPLACE INTO` replace an explicit NULL in a
+  required column with its default. If the row is valid, all rows conflicting
+  on the rowid or a unique column give way to it. Only the inserted row counts
+  toward changes and RETURNING. A failed NOT NULL or CHECK constraint aborts
+  the whole statement, including earlier replacements.
 - Add or subtract a numeric literal or binding from a number or column.
   Scalar integer overflow promotes the result to a real. Integer `sum` fails on
   overflow. Real literals allow a leading or trailing decimal point. The parser
@@ -104,6 +113,9 @@ The supported subset covers the following operations.
 Create connections with `open ()`. The `database` record now stores a stack of
 `frames` and connection-local `counts` in place of the previous `saved` and
 `active` fields. Each snapshot copies the entire database.
+The `column` record carries the initial value in `initial` and its non-text
+token in `spelling`. File export uses the original real literal so a default
+like `2.0` retains its storage class.
 
 This subset preserves bound storage classes without SQLite's general affinity
 conversions. It has no joins, foreign keys, triggers, BLOB values, file-backed
@@ -247,6 +259,7 @@ lyr=$(cat .work/boot-path)
 "$lyr" test //std/sqlite:changes_spec
 "$lyr" test //std/sqlite:rows_spec
 "$lyr" test //std/sqlite:transaction_spec
+"$lyr" test //std/sqlite:conflict_spec
 "$lyr" test //std/sqlite:image_spec
 "$lyr" build lyren/std/sqlite/demo.lyr --out .work/sql_demo
 python3 -B lyren/std/sqlite/test_sqlike.py -v
@@ -276,10 +289,12 @@ SQLite checks the SQL. The wire format takes unsigned words, so the update binds
 7 in `n=-?` where the statement suite binds −7 in `n=?`.
 
 The [engine](engine_spec.lyr), [changes](changes_spec.lyr), [rows](rows_spec.lyr),
-[transaction](transaction_spec.lyr) and [image](image_spec.lyr) suites run in
-`./x std_tests`. They exercise the Lyren engine with `constraints-and-rollback`
-in `tests/compatibility/corpus.ts`, `rowid` and `transaction-metadata` cases in
-`differential-corpus.ts` and maximum-key cases in `insert_allocation_wbtest.mbt`.
+[transaction](transaction_spec.lyr), [conflict](conflict_spec.lyr) and
+[image](image_spec.lyr) suites run in `./x std_tests`. They exercise the Lyren
+engine with `constraints-and-rollback` in `tests/compatibility/corpus.ts` and the
+`rowid`, `transaction-metadata`, `replace-not-null` and `statement-atomicity`
+cases in `differential-corpus.ts`. The maximum-key cases come from
+`insert_allocation_wbtest.mbt`.
 The rows suite also checks that a late failure discards all row changes.
 
 The three measurements cover different work. Each line gives the lowest time per
@@ -295,6 +310,8 @@ operation, the median in parentheses and the number of rounds and runs per round
   Each run builds a statement and consumes the returned rows or change count.
   It covers the eight queries in `scripts/bench-sqlite.ts`, repeats the point
   lookup with the SQL already tokenized and measures an increment with `RETURNING`.
+  The replacement case cycles through the same 100 keys with `REPLACE INTO`
+  and consumes the returned id, number and title.
 - `SQLIKE_BENCH=1` times the adapter's eight queries from `scripts/bench-sqlite.ts`
   on 100, 1,000 and 5,000 rows, then point and update on 100 rows with another
   5,000 in the unused table `cold`. The normal test checks the 100-row run.
