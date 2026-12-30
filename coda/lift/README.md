@@ -43,9 +43,15 @@ If definitions exceed 4,094, numbering retries once:
   as above. The stride is a single literal. [affine.lyr](affine.lyr)
   uses the caller's argument directly and charges both slot operations
   without writing a caller slot. The two frame moves remain, even for a
-  zero stride. On the macOS `next_generate` image at `1776e25227`, this
-  retry takes 4,082 function numbers and 4,084 names, leaving twelve of
-  each free. No table grows.
+  zero stride.
+- **Interval tests:** The same retry also accepts `(x - start) <u width`
+  when the slot load comes first. Match a literal start and a constant
+  width of up to three literals followed by the final unsigned comparison.
+  Keep the subtraction in 32 bits so intervals can cross zero. Use the
+  same eight-site limit and preserve both frame moves. For the macOS
+  `next_generate` image at `cd4a9b3ade`, these tests reduce the counts
+  from 4,085 functions and 4,087 names to 4,072 and 4,074. This leaves
+  22 of each free without growing the tables.
 
 In [room.lyr](room.lyr), only the 125 system names need separate string-number slots; for defined functions [wire_tables.lyr](wire_tables.lyr) writes string numbers back into function rows, saving 15,884 bytes (see [boundary cases](../../tests/compiler/coda/lift/README.md)). [body.lyr](body.lyr) and [joins.lyr](joins.lyr) skip operand lists on no-op passes (literals take no instruction numbers, and only pass 2 writes operands; pass 1 still compares join values and counts segment work).
 

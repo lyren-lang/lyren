@@ -83,6 +83,14 @@ With the caller's sixteen bytes already in use, a leaf requesting all
 64,512 bytes must trap without writing. The module can charge the rest
 of its segment as described in [the lift contract](../../../../coda/lift/README.md#what-stays-the-same).
 
+The interval leaf computes `(x - (-3)) <u 5` in 32 bits. Both −4 and 2
+are outside this interval, which crosses zero. Each case writes `5` and
+costs 1,876 units. At zero the result is one. Decrease the digit bias by
+one at record 294 and form the width as `(1 - (-3)) + 1` to check the
+seventeen-record limit. With eight sites this writes `5` and costs 1,880
+units. Replacing the comparison with equality, introducing division
+into the width or adding a ninth site must each give `unsupported size`.
+
 Replace the final filler with two ten-record functions at 73,937 and
 73,947. Each has a conditional jump to offset six and an unconditional
 jump to offset seven. The second function provides the starting zero
