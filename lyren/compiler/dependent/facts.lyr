@@ -28,29 +28,89 @@ let {pub} next : bytes -> u32 -> (u32, u32, u32, u32) :=
       | _                           -> next b p
   )
 
-// Return the parsed name that introduces occurrence p: p itself for a
-// declaration or binder, or the declaration that a use names. A use of
-// two clauses also returns the clause it selected. Any other use gives
-// zero: it uses a local, whose checked value leads to its binder. A parsed
-// name keeps its spelling hash in its third field and a resolved use holds
-// the selected value there instead. Recompute the hash only for a use.
+// A declaration or binder introduces itself. A global use also keeps
+// the selected clause, if any. A local leaves the origin for local_binder.
 let {pub} origin_of : bytes -> u32 -> (u32, u32) :=
   | b p -> match get (b, p + 2) = resolved_use with
     | false -> (p, 0)
+    | true  -> global_origin b p (named_global b p)
+
+// One spelling has one global registration, even when hidden by a
+// local. A query at a declaration needs no lookup until the first use.
+let {pub} reference_search := (
+  | unsearched
+  | checked_bucket u32
+)
+
+let {pub} reference_group : bytes -> u32 -> (u32, reference_search) :=
+  | b p -> match get (b, p + 2) = resolved_use with
+    | false -> (p, unsearched)
     | true  -> (
-      let start := arena.at_pos b p;
-      let hash  := spelling b start (start + first b p) 1;
-      let slot  := global_slot b p hash;
-      let r     := registration b (arena.load32 b slot) p;
+      let global := named_global b p;
+      (use_origin b p global, checked_bucket global)
+    )
+
+// Check the spelling before sharing a registration. Other binders
+// cannot refer to this one. A checked bucket can lack a global (zero).
+let {pub} refers_to :
+  bytes -> u32 -> reference_search -> u32 -> (bool, reference_search) :=
+  | b origin prior p -> match get (b, p + 2) = resolved_use with
+    | false -> (false, prior)
+    | true  -> match spelled_alike b p origin with
+      | false -> (false, prior)
+      | true  -> (
+        let global := match prior with
+          | unsearched       -> named_global b p
+          | checked_bucket r -> r;
+        (use_origin b p global = origin, checked_bucket global)
+      )
+
+// Only a use needs a lookup. It holds a value in place of the spelling hash.
+let named_global : bytes -> u32 -> u32 :=
+  | b p -> (
+    let start := arena.at_pos b p;
+    let hash  := spelling b start (start + first b p) 1;
+    let slot  := global_slot b p hash;
+    registration b (arena.load32 b slot) p
+  )
+
+let use_origin : bytes -> u32 -> u32 -> u32 :=
+  | b p global -> (
+    let (origin, _) := global_origin b p global;
+    match origin with
+      | 0 -> local_binder b p
+      | _ -> origin
+  )
+
+let global_origin : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b p global -> match global with
+    | 0 -> (0, 0)
+    | _ -> (
       let value := third b p;
-      let arms  := first b (second b r);
-      match r with
-        | 0 -> (0, 0)
-        | _ when value = arms -> (first b r, 0)
+      let arms  := first b (second b global);
+      match value with
+        | _ when value = arms -> (first b global, 0)
         | _ -> match clause_of b value arms with
           | 0        -> (0, 0)
-          | selected -> (first b r, selected)
+          | selected -> (first b global, selected)
     )
+
+// The checker binds a local to the key of its binder, or to a level over
+// that key, and the key keeps the binder's parsed name in its third field
+// (check.lyr, telescope). Return that name if it has the spelling of p.
+let {pub} local_binder : bytes -> u32 -> u32 :=
+  | b p -> (
+    let value := third b p;
+    let key   := match get (b, value) with
+      | 15 -> first b value
+      | _  -> value;
+    let binder := third b key;
+    match get (b, key) with
+      | 1 when first b key = 0 -> match binder with
+        | _ when spelled_alike b p binder -> binder
+        | _                               -> 0
+      | _                      -> 0
+  )
 
 // Globals are unique by spelling. Follow one bucket's registrations (31).
 let registration : bytes -> u32 -> u32 -> u32 :=
