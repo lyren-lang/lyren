@@ -313,41 +313,30 @@ stands first. A tuple, a record or a type of a program goes through `grow`.
 - `xs |> vec.fill x n` is not checked yet where `xs` and `n` are both locals. Write
   `vec.fill x n xs`.
 
-A long fill appends slices of an array that holds 16 copies of `x`. Each clause builds
-its own, since no array can be generic yet, and `lyr fmt` gives each item of a longer
-array a line of its own. The provider does not see what it sees from `grow`:
+A fill asks the provider once, before it adds an item: `vec.reserve n xs` finds the room
+for all of them or fails with `oom` and leaves the length and the capacity as they were.
+As an [append](../../generate/vecs.md) does, it asks for `max(m + n, 2c)` slots behind
+`m` items, where `c` is the capacity, and for none if the vec has the room. So fills in a
+loop still double the buffer, and a fill of an empty vec takes exactly `n` slots. `grow`
+pushes and asks at each doubling. An arena of 200 slots grants `fill x 100` behind one
+item and refuses `grow 100`, which asks for 2, 4, 8 and so on up to 128 slots.
 
-- A fill of fewer than 16 items pushes them one by one, as `grow` does.
-- A longer one appends up to 16 items at a time. An append that finds no room for its
-  `k` items behind `n` others [asks once](../../generate/vecs.md) for `max(n + k, 2c)`
-  slots, where `c` is the capacity. Into an empty vec 10,000,001 items take 21
-  requests, from 16 slots to 16,777,216, and `grow` takes 25, from 1 slot on.
-- `fill` uses no explicit reservation. An append asks for no more than its
-  slice holds behind the existing items, or twice the capacity.
+With the room there, a fill of fewer than 16 items pushes them one by one. A longer one
+appends slices of an array that holds 16 copies of `x`. Each clause builds its own, since
+no array can be generic yet, and `lyr fmt` gives each item of a longer array a line of
+its own. No clause can share the reservation either, since `vec.reserve` needs a known
+type of item.
 
-So the capacities may differ from those of `grow`, and a provider with little room may
-grant one and refuse the other. An arena of 255 slots grants `grow 100` behind one item
-and refuses `fill x 100`, which asks for 1, 17, 34, 68 and 136 slots.
-
-The tables count the instructions that native code retires on an Apple M5 with
-`/usr/bin/time -lp`, for one fill of an empty vec. Fills of fewer than 16 items cost
-about what `grow` costs.
+The table counts the instructions of a whole native program on x86-64 Linux with
+`valgrind --tool=callgrind`, for one fill of an empty vec. An empty program takes 109.
 
 | Items | `grow u8` | `fill u8` | `grow u64` | `fill u64` |
 | ---: | ---: | ---: | ---: | ---: |
-| 16 | 710 | 304 | 868 | 446 |
-| 32 | 1,401 | 469 | 1,715 | 637 |
-| 64 | 2,779 | 799 | 3,415 | 1,019 |
-| 1,000 | 43,287 | 10,462 | 53,046 | 12,216 |
+| 16 | 756 | 321 | 853 | 507 |
+| 32 | 1,083 | 399 | 1,175 | 827 |
+| 64 | 1,662 | 543 | 1,701 | 1,457 |
+| 1,000 | 16,268 | 4,535 | 13,671 | 19,768 |
+| 8,000,001 | 120.0 M | 33.0 M | 96.0 M | 154.5 M |
 
-| Type | Items | `grow` | fill |
-| --- | ---: | ---: | ---: |
-| `u8` | 10,000,001 | 448 M | 119 M |
-| `u16` | 10,000,001 | 518 M | 136 M |
-| `u32` | 10,000,001 | 523 M | 173 M |
-| `u64` | 8,000,001 | 510 M | 170 M |
-| `f64` | 8,000,001 | 501 M | 169 M |
-
-A vec of items of eight octets that grows from nothing holds 8,388,608 at most in a
-program for a user, see [vecs](../../generate/vecs.md), so those rows stop short of
-that.
+A long `fill u64` counts more than `grow` does there and is no slower: 31.4 ms against
+34.7 ms for the last row, medians of 31 runs of the whole program.
