@@ -119,25 +119,24 @@ median rose from 815.5 to 822 µs.
 
 ### Short rows
 
-For a `DP` sum or scan with at most 16 words per row and at least 64
-rows, launch r × 1. Lane x owns row x. Its input starts at x × n.
-Guard the entire row before the first access. A scan writes the running
-total at each column. A sum writes the last total to output x. The
-compiler emits the additions in order with no loop or shared storage.
-No lane needs to wait for a peer. Outside this case and
-[split scans](#four-scan-groups), row sums and scans keep 64 × r,
-including standalone shaders, tuned bundles, subgroups and native floats.
+For plain integer `DP` sums and scans use r × 1 when n ≤ 16 and r ≥ 64.
+Sums also use this grid for 17–24 words and at least 512 rows. Lane x
+owns row x, checks x < r before reading at x × n and adds in order.
+A scan stores every prefix. A sum stores the last total at x. Neither
+needs a loop or shared storage. Other row sums and scans keep 64 × r
+except for [split scans](#four-scan-groups). This includes standalone
+shaders, tuned bundles, subgroups and native floats.
 
-Use the [row replay](../../tests/compiler/coda/spirv/rows.c) built in
-[the scan comparison](#wide-integer-scans) below. Set `before` to a
-trusted compiler at `459e61e90904`. The first record must assign a group
-to each row. Only the launch dimensions may differ between the headers.
+Build [rows.c](../../tests/compiler/coda/spirv/rows.c) as in
+[the scan comparison](#wide-integer-scans). Set `before` to a trusted
+compiler at `459e61e90904`. Only the launch dimensions may differ.
 
 ```bash
 for op in sum scan; do
   flags=()
   if [[ $op == sum ]]; then flags=(--sum); fi
-  for dims in '16 64' '16 65' '8 8191' '16 65535'; do
+  for dims in '16 64' '16 65' '8 8191' '16 65535' '17 61680'; do
+    [[ $op == scan && $dims == '17 61680' ]] && continue
     { echo "DP $op $dims 1 sum"; cat "$D/ops.cw"; } > "$D/short.in"
     "$before" < "$D/short.in" > "$D/old.rows"
     "$D/compile_spirv" < "$D/short.in" > "$D/new.rows"
@@ -146,11 +145,12 @@ for op in sum scan; do
 done
 ```
 
-With 16 words × 65,535 rows, medians of 32 alternating pairs including
-transfers and completion on one M2 Max via MoltenVK went from 973 to
-666.5 µs for sums and from 1,299.5 to 1,191 µs for scans. On SwiftShader
-they went from 173,440 to 564 µs and from 174,390.5 to 841 µs. Small
-jobs can lose. At 16 × 64 the M2 Max scan took 354.5 and 363.5 µs.
+Medians in µs of 32 alternating pairs including transfers and completion
+on an M2 Max via MoltenVK and on SwiftShader, respectively. At 16 × 65,535
+sums went from 973 to 666.5 and 173,440 to 564. Scans went from 1,299.5
+to 1,191 and 174,390.5 to 841. At 17 × 61,680 sums went from 962.5 to
+670.5 and 164,151.5 to 517.5. Small jobs can lose. At 18 × 512 the
+M2 Max sum took 530 and 531.5.
 
 ### Row schedules
 
