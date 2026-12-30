@@ -20,6 +20,15 @@ remaining cost. No module switch, target default or build flag may change
 strict results. The [current fast permission](15-numeric.md#floating-semantics)
 covers contraction only.
 
+Two proposals wait for a decision by the owner. For a new question,
+give an example that distinguishes the candidate rules and link the
+nearest existing constraint.
+
+| Area | Already settled | What a further decision must distinguish |
+| --- | --- | --- |
+| [Gate over a module of laws](55-laws-and-goals.md#laws) | A claim is a type, and [axioms need a grant](48-mathematical-foundations.md#hypotheses-and-explicit-axioms). | Does a proof have to name its law, or is a [convertible claim](../tests/evidence/claims/proofs.lyr) enough? May a law pass that rests on a granted axiom? Does a package list its laws beside `axioms`? |
+| [Named goals](55-laws-and-goals.md#open-goals) | An unresolved hole [cannot justify a proof](09-types.md) or enter an interface. | Is `?name` the spelling, and does it need [another boundary](../tests/syntax/goals/boundaries.lyr) than a leading dot? Does the user of an open declaration [wait](../tests/evidence/goals/reports.lyr) or fail? |
+
 ## Implementation questions
 
 The linked chapters determine the expected behavior. A pending case

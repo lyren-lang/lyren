@@ -181,7 +181,9 @@ to the assumption set or permitted trust profile invalidate cached
 judgments that depend on it. Expose the requirements and actual admitted
 dependencies in expanded type queries and a machine-readable report.
 Support a policy that rejects admitted axioms and an explicit allowlist
-of permitted assumptions. Exact command spelling is deferred.
+of permitted assumptions. Exact command spelling is deferred. A
+[proposal](55-laws-and-goals.md) adds a gate that also asks which claims
+have no proof yet.
 
 A theorem checked against axioms is conditional on those axioms; it is
 not an unconditional soundness claim. Check bodies and relevance even if

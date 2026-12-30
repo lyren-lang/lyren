@@ -49,7 +49,9 @@ declared holes. They provide no general argument placeholder. A
 
 A proposal for `x |> f _ y` would need to specify where the hole is in scope
 and preserve evaluation order. The operator rule alone does not decide whether
-to add such a hole only inside pipelines.
+to add such a hole only inside pipelines. A [named goal](55-laws-and-goals.md#open-goals)
+such as `?step` is a proposal for a term that is still to be written. It never
+stands for an argument, and no accepted program contains one.
 
 ## ALT004 · Trailing callbacks
 
