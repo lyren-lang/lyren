@@ -5,8 +5,9 @@ Suites 75 and 93 test [`next_coda`](../../../../lyren/coda/README.md) end-to-end
 Run the [native replay](../../native/README.md#run-chosen-suites) with
 `--only "75 93" 1` or select `coda_next` and `coda_limits` on a Mac.
 [Suite 75](replay.lyr) saves the library modules and entry sources beside the
-frame and allocation tests that read them. [Suite 93](limits.lyr) runs the host
-and command tables, GPU and wide module checks, refusals, cyclic owners and
+frame and allocation tests that read them. [Suite 93](limits.lyr) runs the
+independent entry, array, number and lane programs alongside the host and
+command tables, GPU and wide module checks, refusals, cyclic owners and
 deep recursion controls. Each builds its own tools and runs alone. Keeping their joined sources
 separate leaves room below C0's 122,879-byte limit
 ([#8209](https://github.com/ubugeeei-prod/lyren/issues/8209)).
