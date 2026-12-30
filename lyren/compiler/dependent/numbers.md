@@ -186,18 +186,18 @@ and the last field is zero. Taking the low 13 bits of the mixed word
 would use only 2,048 slots for all products. Use the high 13 bits
 instead. A hit still requires a live record with matching fields.
 
-For the paths using links, allow six records per link, counting
-the link itself, up to two copied factors, the sum cell,
-its numeral and the type of the numeral. For a rectangular product
-with an ordered linear sum on the left, five suffice in this estimate.
-Only the left factors are copied, at most one here. Higher degrees and
-extra limbs use the ordinary arena checks. With one link per pair,
-the table of two words per actual pair plus one word borrows the
-space for the result.
+Budget six records per pair link, including two copied factors, the sum
+cell, its numeral and the numeral's type. Five suffice for an ordered
+linear left sum in a rectangle. Higher degrees and extra limbs use the
+usual arena checks. The table borrows space for the result.
 
-When `(m+1)*(n+1) < 16` or the space check fails, use insertion.
-Factors requiring conversion also use insertion. That path and long
-probe chains can still take quadratic time in the number of pairs.
+For applications and projections, assign digits by conversion. Calls
+such as `f (a+b)` and `f (b+a)` share one digit. Conversion can allocate,
+so finish both lists before borrowing the table. Keep the first pair's
+original factors in each triple and release scratch before rebuilding.
+Use insertion for fewer than 16 potential pairs, a coefficient bound of
+at least B, a code too large for one word or insufficient space.
+Insertion and long probe chains can be quadratic in the pair count.
 
 ### Single multipliers and addition
 

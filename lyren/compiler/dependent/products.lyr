@@ -8,8 +8,9 @@ let env.package.dependent.arena.(first, load32, node, second, store32, tag_of, t
 let env.package.dependent.arithmetic.(
   constant, counted, merged, numeral, parts, times_nat
 )
+let env.package.dependent.check.(release_scratch)
 let env.package.dependent.monomials.(
-  all_variables, copies, degree, product_key, same_powers
+  all_variables, copies, degree, product_key, same_powers, small_counts
 )
 let env.package.dependent.substitution.(convertible)
 let env.package.dependent.syntax.(add_nat)
@@ -167,6 +168,118 @@ let weight : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | key when key = v -> place
       | _                -> weight b (at + 4) stop v radix (place * radix)
 
+// Conversion can allocate. Compute the two lists of exponent vectors
+// before borrowing any scratch bytes. Their entries keep the original
+// products so a successful expansion has the same order as insertion.
+let {super} neutral_product : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x y tail -> (
+    let (m, d) := dimensions b x 0 1;
+    let (n, e) := dimensions b y 0 1;
+    let start := load32 b 20;
+    let room  := (arena.blocks b - start) / 20;
+    match true with
+      | _ when m = 0             -> 0
+      | _ when n = 0             -> 0
+      | _ when room / m < n      -> 0
+      | _ when m * n < 16        -> 0
+      // The radix is at least three. At most twenty digits fit.
+      | _ when room < m + n + 20 -> 0
+      | _ when small_counts b x y -> (
+        let radix := d + e + 1;
+        let (xs, keys, next) := packed_terms b x radix 0 1 0;
+        let (ys, _, place)   := packed_terms b y radix keys next 0;
+        let end := arena.blocks b;
+        let at  := match place with
+          | 0 -> 0
+          | _ -> packed_groups b xs ys m n end;
+        // Only the original factors and counts survive in the triples.
+        let _ := release_scratch b start;
+        build_groups b (load32 b 20) at end tail
+      )
+      | _                         -> 0
+  )
+
+// Count the terminal numeral, even a zero. Reject damaged links and
+// counts instead of dropping a term from the middle of the sum.
+let dimensions : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b x n longest -> (
+    let (p, count, rest) := parts b x;
+    match tag_of b x with
+      | 0 when x = 0     -> (n, longest)
+      | 2                -> (n + 1, longest)
+      | _ when count = 0 -> (0, 0)
+      | _ when x < rest + 1 -> (0, 0)
+      | _ -> match degree b p 0 with
+        | 0 -> (0, 0)
+        | d when longest < d -> dimensions b rest (n + 1) d
+        | _                  -> dimensions b rest (n + 1) longest
+  )
+
+// Both private lists use the position word of a link for a number.
+// Each term keeps its code and the original cell. Each distinct factor
+// keeps the weight of its digit. A zero next place means no code fits.
+let packed_terms : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b x radix keys place links -> match x with
+    | _ when arena.failed b -> (0, 0, 0)
+    | _ when place = 0      -> (0, 0, 0)
+    | 0 -> (links, keys, place)
+    | _ -> (
+      let (p, n, rest) := parts b x;
+      match n with
+        | 0 -> (links, keys, place)
+        | _ -> (
+          let (code, names, next) := pack_factors b p radix keys place 0;
+          let entry := node b 53 code x 0 links;
+          packed_terms b rest radix names next entry
+        )
+    )
+
+let pack_factors : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b p radix keys place code -> match tag_of b p with
+    | _ when arena.failed b -> (0, 0, 0)
+    | 0    -> (code, keys, place)
+    | kind -> (
+      let (v, rest) := match kind with
+        | 69 -> (first b p, second b p)
+        | _  -> (p, 0);
+      match known_factor b v keys with
+        | 0 when 4294967295 / radix < place -> (0, 0, 0)
+        | 0 -> (
+          let names := node b 53 place 0 v keys;
+          pack_factors b rest radix names (place * radix) (code + place)
+        )
+        | k -> pack_factors b rest radix keys place (code + arena.at_pos b k)
+    )
+
+// Allow two words per slot, three per input term and three per pair.
+// The division in neutral_product bounds the number of pairs first.
+let packed_groups : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b xs ys m n end -> (
+    let pairs := m * n;
+    let width := 2 * pairs + 1;
+    let stop  := load32 b 20 + 8 * width + 12 * (m + n);
+    match end < stop + 12 * pairs with
+      | true  -> 0
+      | false -> match arena.scratch_words b width with
+        | 0     -> 0
+        | table -> (
+          let split := write_codes b ys stop;
+          let start := write_codes b xs split;
+          rows b table width start split stop end
+        )
+  )
+
+let write_codes : bytes -> u32 -> u32 -> u32 :=
+  | b links end -> match links with
+    | 0 -> end
+    | _ -> (
+      let (p, n, _) := parts b (first b links);
+      let _ := store32 b (end - 12) p;
+      let _ := store32 b (end - 8)  n;
+      let _ := store32 b (end - 4) (arena.at_pos b links);
+      write_codes b (third b links) (end - 12)
+    )
+
 // A rectangle starts each row at the first right term. Its two
 // ranges never overlap, so only a square can reach row = col.
 let rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -304,7 +417,7 @@ let name_product : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
             let v := fresh b;
             (v, node b 25 0 v x env)
           )
-          | v -> (v, env);
+          | k -> (first b k, env);
       name_product b rest (merged b key made) names
     )
 
@@ -312,7 +425,7 @@ let known_factor : bytes -> u32 -> u32 -> u32 :=
   | b x env -> match env with
     | 0 -> 0
     | _ when arena.failed b                 -> 0
-    | _ when convertible b x (second b env) -> first b env
+    | _ when convertible b x (second b env) -> env
     | _                                     -> known_factor b x (third b env)
 
 // Only multiples of the leading product u can supply a coefficient
