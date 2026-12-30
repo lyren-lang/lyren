@@ -92,6 +92,10 @@ dispatch loop. The backend needs no external code generator.
   comparison. The flush preserves flags. SUB and TBZ on bit 63 of x22
   charge Zero separately without changing them. Folded comparisons
   keep the boolean and the checked pop.
+  For Lt, Const 0, Eq, Zero, id 40 charges the first three records
+  together if none of the last three is a target. The skipped Eq
+  selects B.LO instead of B.HS. A folded result is inverted before
+  the checked pop. The two inputs already cover the peak depth.
   Zero removes the register slot before
   flushing the rest and still pays its own fuel charge. The preceding
   segment checked the slot. A marked target, constant or empty cache
@@ -401,6 +405,7 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | u, v | Store at the end of a one or three MiB memory and reject the next byte |
 | w | Compare, add and subtract at the upper limit of a shifted 12-bit immediate |
 | x | Read seven bytes for a + b*c − d*e + 16*f + g. A Jump enters the last Add |
+| y | Write X for a byte below B. Equality, greater bytes and EOF write nothing |
 | Any other byte | Reject a header with no instructions |
 
 For S through W, the backend itself must fail and the output must be empty.
