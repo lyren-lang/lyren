@@ -26,6 +26,7 @@ gives such a type another name, as for [other types](fragment.md).
 | `simd.lt v w`, `simd.le v w` | A mask, as `<` and `<=` on two scalars, for all numbers. A NaN gives `false` | this page |
 | `simd.or m k`, `simd.and m k` | A mask, true where one of two masks of `n` lanes is, or where both are | the book, this page |
 | `simd.any m`, `simd.all m` | A `bool`: whether a lane of the mask is true, or each | this page |
+| `simd.bitmask m` | A `u32` for up to 32 mask lanes, lane zero in the low bit | [chapter 35](../.x/spec/35-abi.md#packing-a-mask) |
 | `simd.lane k v` | Lane `k` as one scalar, for a decimal numeral below `n` | this page |
 | `simd.shuffle (k, ...) v w` | A vector with as many lanes as the tuple has numerals. Each names a lane of `v`, from 0 to `n - 1`, or one of `w` behind them, up to `2 * n - 1` | this page |
 | `simd.bits v`, `simd.from_bits v` | The lanes of a `simd f32 n` as a `simd u32 n` with the same bits, of an `f64` as `u64`, and back | this page |
@@ -100,7 +101,7 @@ Nothing chooses wider instructions while the program runs, unless the source ask
 ## What is missing
 
 - A vector from an array without a range, since chapter 10 withholds that view.
-- [Mask packing, integer bit operations and shifts](../.x/spec/35-abi.md#lane-operations)
+- [Integer bit operations and shifts](../.x/spec/35-abi.md#lane-operations)
   and a vector with one lane changed.
 - Sums over the lanes, which have names in the crosswalk but no contract. Shuffles and
   `simd.lane` write one in the order that the program wants.

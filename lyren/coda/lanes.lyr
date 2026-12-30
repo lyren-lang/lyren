@@ -339,7 +339,7 @@ let count_operand : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e f node mask at -> match true with
     | _ when opposite (ir_goes_on e f) -> 0
     | _ when 0 < mask -> (
-      let (vs, _) := lower_lanes_question b e f mask 2 at;
+      let (vs, _) := lower_lanes_question b e f mask lanes_count at;
       match ir_goes_on e f with
         | true  -> ir_vlist_at f vs
         | false -> 0
@@ -357,7 +357,7 @@ let count_operand : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         )
     )
 
-// Mode 0 asks for any lane, 1 for all, and 2 for the count.
+// Only comparisons can ask for a count, since a stored nat has no representation.
 let lower_lanes_question : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f mask how at -> (
     let (ty, vs) := laned_operand b e f mask at;
@@ -373,15 +373,19 @@ let lower_lanes_question : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32,
 
 let ask_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f how vs per left at -> (
-    let own  := ask_word e f how (ir_vlist_at f vs) per left at;
-    let join := match how with
-      | 0 -> op_or
-      | 1 -> op_and
-      | _ -> op_add;
+    let own := ask_word e f how (ir_vlist_at f vs) per left at;
     match per < left with
       | true  -> (
         let rest := ask_words e f how (vs + 1) per (left - per) at;
-        emit_binary e f join own rest at
+        match how with
+          | _ when how = lanes_any   -> emit_binary e f op_or  own rest at
+          | _ when how = lanes_all   -> emit_binary e f op_and own rest at
+          | _ when how = lanes_count -> emit_binary e f op_add own rest at
+          | _ -> (
+            let shift := emit_const32 e f per at;
+            let high  := emit_binary e f op_shl rest shift at;
+            emit_binary e f op_or own high at
+          )
       )
       | false -> own
   )
@@ -398,9 +402,10 @@ let ask_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | true  -> emit_binary e f op_and bits full at
       | false -> bits;
     match how with
-      | 0 -> emit_binary e f op_ne held (emit_const32 e f 0 at) at
-      | 1 -> emit_binary e f op_eq held full at
-      | _ -> sum_lane_bits e f held per 1 at
+      | _ when how = lanes_bitmask -> held
+      | _ when how = lanes_count   -> sum_lane_bits e f held per 1 at
+      | _ when how = lanes_all     -> emit_binary e f op_eq held full at
+      | _ -> emit_binary e f op_ne held (emit_const32 e f 0 at) at
   )
 
 // The low 2, 4, 8 or 16 bits hold the active lanes. Add adjacent groups
