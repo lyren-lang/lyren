@@ -407,18 +407,16 @@ for 257 × 4 × 63 took 199.5 µs against 193 µs for the square over 96 pairs.
 
 ### Dense integer products
 
-For m and n of at least 128, at least 262,144 output words and k of at
-least 64, try a 16 × 16 tile. All three dimensions must be multiples
-of 16. This keeps both input strides aligned and every output tile full.
-The [scheduler](schedule.lyr) retains the shared 8 × 8 tile for other
-deep products with both output dimensions greater than one. In particular, a partial tile needs guarded memory access.
+The [scheduler](schedule.lyr) tries 16 × 16 tiles for m and n divisible
+by 16 and at least 128, m × n ≥ 262,144 and k ≥ 64. Partial output tiles
+still need the guarded 8 × 8 square. Native floats keep their original
+order of operations.
 
 Lane 8i + j owns columns 2j and 2j + 1 in rows i and i + 8 of the tile.
-Each inner index supplies two left words and two right words for four
-products. Accumulate those products in a four-word vector, processing
-four indices per loop iteration. The disjoint lanes need no shared
-storage or barriers. Wrapping integer arithmetic preserves every low
-word. Native floats keep the original order of operations.
+For each inner index two left and two right words supply four wrapping
+products, accumulated in a vector. Loop over complete batches of four
+indices, then emit the remaining k mod 4 outer products. Both left
+rows retain stride k. Lanes need no shared storage or barriers.
 
 ### Replay integer products
 
@@ -490,8 +488,9 @@ and comparison. For 1024 × 4 × 1024 the medians were 525 and 494 µs on
 one M2 Max via MoltenVK, and 47,563.5 and 3,430.5 µs on SwiftShader.
 For 512 × 512 × 512 the medians were 885 and 752 µs on the M2 Max
 (30 of 32 pairs faster), and 72,376 and 13,483 µs on SwiftShader
-(32 of 32). At 512 × 511 × 512 both requests use the shared square.
-No driver timing is required for correctness.
+(32 of 32). At 512 × 511 × 512 medians were 514.5 and 454.5 µs on
+M2 Max and 66,100.5 and 11,991 µs on SwiftShader. Correctness tests
+require no driver timing.
 
 To compare two dispatch schedules, set `previous` to the path of a
 `compile_spirv` built at `a428fa43ecd0`. Reuse the same input module and
