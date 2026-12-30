@@ -89,10 +89,49 @@ export function testRest({ build, bytes, file, lyr, run, timer }) {
     assert.equal(Buffer.from(output).toString(), 'value 0\n')
     const { run } = await import(pathToFileURL(file('parentOnly.js')))
     const threads = countWorkers(t)
+    const listen = t.mock.method(AbortSignal.prototype, 'addEventListener')
     await frames(run, wasm)
     assert.equal(threads(), 0)
+    assert.equal(listen.mock.calls.filter(c => c.arguments[0] === 'abort').length, 0)
     assert.ok(wasm.length < 50000, `${wasm.length} bytes`)
   })
+
+  test('an idle Worker exit interrupts a later parent callback',
+    { timeout: 10000 }, async t => {
+      writeFileSync(file('idleExit.lyr'), `let env.core.(
+  num.(u32), task.(async, future, scope, spawn),
+)
+
+let main :=
+  | () -> (
+    let seed := (future (pause 1)).await;
+    let done := with scope 2
+      let child := spawn (future (seed + 1))
+      child.await;
+    pause done
+  )
+
+let pause : u32 -> u32 / async, io
+`)
+      build(file('idleExit.lyr'), 'idleExit', '--js', null, true)
+      const { run } = await import(pathToFileURL(file('idleExit.js')))
+      let child, request
+      function started(worker) { child = worker }
+      process.once('worker', started)
+      t.after(() => process.off('worker', started))
+      const imports = { pause(n, { signal }) {
+        if (n === 1) return 1
+        assert.equal(n, 2)
+        request = signal
+        child.terminate()
+        return new Promise(() => {})
+      } }
+      const result = run({ wasm: bytes('idleExit'), imports, maxWorkers: 1 })
+      await assert.rejects(result, error => {
+        assert.match(error.message, /Worker exited early/)
+        return request.reason === error
+      })
+    })
 
   test('a callback followed by offload keeps the Worker snapshot', async t => {
     build('tests/compiler/wasm/poll/scopes.lyr', 'withChild', '--js', null, true)

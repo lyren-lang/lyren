@@ -60,6 +60,7 @@ async function runModule({
   const fail = error => failure.abort(error)
   const signal = caller ? AbortSignal.any([caller, failure.signal]) : failure.signal
   const requests = promiseHost(imports, { wait, signal, readFile, now })
+  const resume = suspender()
 
   // Only recapture errors we create. Abort synchronously so a later
   // caller cancellation cannot replace the first failure.
@@ -137,7 +138,11 @@ async function runModule({
     },
     wait: requests.suspend,
     control: requests.control,
-    suspend: suspender(signal),
+    suspend(task, wake) {
+      // Only the caller can interrupt a wait before the first spawn.
+      // An idle Worker can still fail, even with no outstanding jobs.
+      return resume(task, wake, caller || pool.length ? signal : undefined)
+    },
     available: () => Number(jobs.size < maxWorkers),
     spawn({ memory, pc, sp, rp }) {
       const id = ++next

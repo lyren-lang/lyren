@@ -138,6 +138,32 @@ Both were collectible after normal completion or caller cancellation on Node
 - **Direct wait resolution (`prior` `a8f835dfaf`, `--hosts`, `promiseHooks.onInit`):** An untimed empty-queue poll resolves directly on the first callback (direct file reads still wait for their own result). Three paired runs (10,000 ready; 0 children; parent JS +511 bytes; Wasm/`.d.ts`/child identical): Poll `20.808, 19.526, 21.698` -> `19.122, 18.236, 20.408` ms (Promises 73,138 -> 53,138); Worker parent `24.119, 23.333, 24.515` -> `22.378, 22.533, 23.434` ms (113,154 -> 93,154; 20 timers were 0.008–0.507 ms slower).
 - **Overlapping batch (`prior` `b6ab5b573a`, `--hosts`, `batch` rows):** [batch.lyr](../../tests/compiler/wasm/poll/batch.lyr) joins 3 microtask-yielding `next_frame` calls × 3,000 groups (output `value 8997`, 9,000 calls, peak 3 in flight, 0 children). Untimed polls take queued replies without another abort listener. Four paired runs (first 3 with JSPI control; both slower in pair 4; counts matched on Node 26.8.2; poll JS +384 bytes, JSPI +321 bytes, Wasm/`.d.ts`/child unchanged): Poll `48.430, 34.964, 25.838, 27.797` -> `50.423, 31.171, 25.784, 28.213` ms (Promises 65,823 -> 58,328); Worker parent `56.723, 27.752, 27.798, 31.003` -> `51.310, 26.796, 26.922, 31.608` ms (101,839 -> 70,344).
 
+### Parent waits before the first Worker
+
+Without a caller signal, the parent can await replies directly until the
+first child starts. After that it watches for failure even between jobs.
+The [parent tests](../../tests/compiler/wasm/poll/rest.mjs) count abort
+listeners before a spawn and terminate an idle Worker while a later
+callback is pending.
+
+Repeat the `--hosts` comparison with `prior` at `2efdd1f4c7`. No children
+started in these samples (`maxWorkers: 1`). Three Node 24 runs gave the
+following paired medians in ms. The third ready Promise pair was slower
+on both hosts. Batch and timer samples moved in both directions.
+
+| Worker parent | Previous | Direct wait | Promises before / after |
+| --- | ---: | ---: | ---: |
+| 10,000 ready Promises | 21.928, 22.205, 42.152 | 19.320, 19.534, 35.044 | 93,154 / 53,154 |
+| 10,000 numbers | 21.497, 21.961, 22.164 | 19.508, 19.583, 19.484 | 63,154 / 23,154 |
+| 9,000 batched calls | 25.572, 25.906, 26.680 | 25.769, 25.582, 26.343 | 70,344 / 58,344 |
+| 20 timers | 22.919, 23.115, 23.435 | 22.999, 22.744, 23.389 | Unmeasured |
+
+Node 26.8.2 matched the Promise counts. Counting abort registrations on
+`AbortSignal.prototype` during the ready loop gave 10,000 before and zero
+after at Worker limits 0, 1 and 16. With a caller signal both versions
+registered 10,000. The parent JS grew by 278 bytes and the other two
+drivers by 31 bytes each. Wasm, declarations and child JS matched.
+
 ### CPU profile of the ready loop
 
 Build `heartbeat.lyr` with `--wasm-poll --js` into a temp `.work` dir with `{"type":"module"}` and run 3 iterations of 10,000 `next_frame` calls (`assert.equal` on `'value 9999\n'` and `calls === 10000`) under `node --cpu-prof --cpu-prof-interval=200 --cpu-prof-name=loop.cpuprofile`. At `f83b340044` (old [B0 emitter](../../lyren/compiler/backends/wasm/README.md#translation-and-checks) with indirect-call dispatch), 12,251 of 12,677 leaf samples (96.6%) ended in Wasm: 4,692 (38.3%) in function 8 (poll dispatcher) and 2,110 (17.2%) in function 2 (operand push). [poll.lyr](../../lyren/cli/poll.lyr) now routes this loop through Coda, removing that dispatcher.

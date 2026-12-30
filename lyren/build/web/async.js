@@ -50,9 +50,9 @@ function nextTurn(signal) {
 
 // Ready Promises can keep a run in the microtask queue indefinitely. Give
 // timers, input and worker messages a turn without advancing the guest clock.
-function suspender(signal) {
+function suspender(defaultSignal) {
   let resumes = 0, settled
-  return (task, wake) => {
+  return (task, wake, signal = defaultSignal) => {
     const yieldNow = ++resumes === 16
     if (yieldNow) resumes = 0
     // A queued reply or a lock that became free has no pending task.
