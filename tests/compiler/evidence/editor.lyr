@@ -176,24 +176,43 @@ let verify_global_spelling : bytes -> bytes -> u32 :=
 // distinction in progress and editor messages, including after recovery.
 let verify_cycle : bytes -> bytes -> u32 :=
   | dir cli -> (
-    let self := "let f := | (x\xce\xb1 : nat) -> f x\xce\xb1";
-    let typo := "let f := | (x\xce\xb1 : nat) -> z x\xce\xb1";
-    let full := "4\nE32@26 (dependency cycle).\n";
-    let _    := observe dir cli (append_bytes "P" self) 1 full;
-    let _    := observe dir cli (append_bytes "P" typo) 1 "4\nE32@26\n";
-    let _    := observe dir cli (append_bytes "D" self) 1 "E32@26\n";
-    let _    := observe dir cli "Plet f := | (f : nat) -> f" 0 "4\nD";
-    // A constructor shares its sum's pending entry until it is defined.
-    let line   := "Plet line : type 0 := (| one | between : one = ";
-    let _      := observe dir cli (append_bytes line "two | two)") 1 "4\nE32@46\n";
-    let _      := observe dir cli (append_bytes line "one | two)") 0 "4\nD";
+    let self   := "let f := | (x\xce\xb1 : nat) -> f x\xce\xb1";
+    let typo   := "let f := | (x\xce\xb1 : nat) -> z x\xce\xb1";
+    let full   := "4\nE32@26 (dependency cycle).\n";
+    let _      := observe dir cli (append_bytes "P" self) 1 full;
+    let _      := observe dir cli (append_bytes "P" typo) 1 "4\nE32@26\n";
+    let _      := observe dir cli (append_bytes "D" self) 1 "E32@26\n";
+    let _      := observe dir cli "Plet f := | (f : nat) -> f" 0 "4\nD";
+    let _      := verify_pending_constructor dir cli;
     let later  := "\nlet bad := bad";
     let _      := observe dir cli (surround "P" typo later) 1 "4\nE32@26\n";
     let render := append_bytes dir "evidence-render";
-    let want   := publication self (rejected (32, 26, "Dependency cycle."));
+    let hint   := "Only a sum can use itself, directly or through other declarations.";
+    let cycle  := append_bytes "Dependency cycle. " hint;
+    let want   := publication self (rejected (32, 26, cycle));
     let _      := observe dir render (diagnostic_request self) 0 want;
     let miss   := publication typo (rejected (32, 26, ""));
     observe dir render (diagnostic_request typo) 0 miss
+  )
+
+// The later point and the path itself share the pending sum's entry.
+// A typo at the same offset has no entry. Moving the point first works.
+let verify_pending_constructor : bytes -> bytes -> u32 :=
+  | dir cli -> (
+    let line := "Plet line : type 0 := (| one | between : one = ";
+    let why  := "4\nE32@46 (pending constructor).\n";
+    let _    := observe dir cli (append_bytes line "two | two)") 1 why;
+    let _    := observe dir cli (append_bytes line "between 0)") 1 why;
+    let _    := observe dir cli (append_bytes line "bad | two)") 1 "4\nE32@46\n";
+    let good := "Plet line : type 0 := (| one | two | between : one = two)";
+    let _    := observe dir cli good 0 "4\nD";
+    // The sum and its point have the same spelling hash and length.
+    let src  := "let x\xce\xb1 : type 0 := (| one | between : one = x_a | x_a)";
+    let _    := observe dir cli (append_bytes "D" src) 1 "E32@45\n";
+    let msg  := "Constructor not yet available. Check the declaration order. ";
+    let hint := "Path endpoints can refer to earlier points of the sum.";
+    let want := publication src (rejected (32, 45, append_bytes msg hint));
+    observe dir (append_bytes dir "evidence-render") (diagnostic_request src) 0 want
   )
 
 let diagnostic_request : bytes -> bytes :=
@@ -230,17 +249,13 @@ let diagnostic : bytes -> u32 -> u32 -> bytes -> bytes :=
     let fields   := ",\"source\":\"lyren\",\"severity\":1,\"code\":\"E";
     let prefix   := surround "{\"range\":" location fields;
     let label    := surround prefix (digits code) "\",\"message\":\"";
-    let (title, hint) := match code with
-      | 32 when 0 < size detail -> (
-        detail,
-        "Only a sum can use itself, directly or through other declarations."
-      )
-      | _                       -> advice code;
+    let (title, hint) := advice code;
     let suffix := match code with
-      | 32 -> ""
       | 39 when size detail = 0 -> "."
       | _                       -> detail;
-    let message := surround title suffix (append_bytes " " hint);
+    let message := match code with
+      | 32 when 0 < size detail -> detail
+      | _                       -> surround title suffix (append_bytes " " hint);
     surround label message "\"}"
   )
 
