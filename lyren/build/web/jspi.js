@@ -13,7 +13,7 @@ function toWasm(name, tag, value) {
   return value
 }
 
-export async function run({ wasm, imports, signal } = {}) {
+async function runModule({ wasm, imports, signal }) {
   signal?.throwIfAborted()
   if (typeof WebAssembly.Suspending !== 'function' ||
       typeof WebAssembly.promising !== 'function') {

@@ -34,6 +34,23 @@ async function cancel(prefix) {
   await assert.rejects(task, error => error === reason)
 }
 
+// A saved lifetime can retain the receiver of a method call via the lazy
+// stack of its default AbortError, even after a successful return.
+const finished = []
+async function finish(prefix) {
+  const { run } = await import(pathToFileURL(prefix + '.js'))
+  const host = { run }
+  refs.push([prefix + ' receiver', new WeakRef(host)])
+  const wasm = readFileSync(prefix + '.wasm')
+  const imports = { next_frame(_n, { lifetime }) {
+    finished.push(lifetime)
+    return 0
+  } }
+  const result = await host.run({ wasm, imports })
+  assert.equal(result, prefix.endsWith('jspiHeartbeat') ? 0 : 'value 0\n')
+  assert.equal(finished.at(-1).aborted, true)
+}
+
 // Applications may keep both a reusable adapter and a finished run's signal.
 // Neither should keep a replayable reply after the reader has been released.
 const retained = []
@@ -172,6 +189,7 @@ for (const prefix of process.argv.slice(2)) {
     continue
   }
   await cancel(prefix)
+  if (prefix.endsWith('Heartbeat')) await finish(prefix)
   if (prefix.endsWith('binary')) {
     await readOnce(prefix, false)
     await readOnce(prefix, true)
@@ -186,6 +204,8 @@ for (let i = 0; i < 4; i++) {
   globalThis.gc()
 }
 const kept = refs.filter(([, ref]) => ref.deref()).map(([name]) => name)
+assert.equal(finished.length, 3)
+for (const signal of finished) assert.equal(signal.reason.name, 'AbortError')
 assert.equal(failures.length, 3)
 for (const { signal } of failures) {
   assert.equal(signal.aborted, true)

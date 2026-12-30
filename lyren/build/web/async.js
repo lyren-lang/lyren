@@ -1,3 +1,8 @@
+// A saved lifetime can retain the receiver of host.run() through the lazy
+// AbortError stack. Call the async driver without a receiver and return its
+// Promise directly, preserving the existing suspension order.
+export const run = (options = {}) => runModule(options)
+
 // The driver and the guest must agree before any Wasm start function or
 // callback can run. Instantiate this exact module, even for mutable inputs.
 async function hostModule(wasm, signal) {

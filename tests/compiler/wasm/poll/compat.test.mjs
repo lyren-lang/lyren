@@ -135,8 +135,11 @@ let pass_time : u32 -> u32 -> () / async
 `)
     builds.push(dir + '/' + name)
   }
-  build('jspiHeartbeat', 'jspi', heartbeat)
-  builds.push(dir + '/jspiHeartbeat')
+  for (const mode of ['poll', 'workers', 'jspi']) {
+    const name = mode + 'Heartbeat'
+    build(name, mode, heartbeat)
+    builds.push(dir + '/' + name)
+  }
   build('workerExit', 'workers', `let env.core.(
   num.(u32),
   task.(async, future, scope, spawn),

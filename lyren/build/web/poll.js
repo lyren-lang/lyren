@@ -1,8 +1,8 @@
 // The imports are synchronous. Start the Promise only after poll has
 // unwound, then acknowledge exactly that suspension on fulfillment.
-export async function run({
+async function runModule({
   wasm, wait = delay, now, readFile, imports = {}, signal, fuel = 'total',
-} = {}) {
+}) {
   signal?.throwIfAborted()
   const renew = renewal(fuel)
   const module = await hostModule(wasm, signal)

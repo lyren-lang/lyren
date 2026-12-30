@@ -32,10 +32,10 @@ function captureWorkerFailure(error) {
 
 // A fresh group per run. An unexpected exit must wake the parent even
 // if it is waiting on a mutex owned by the failed worker.
-export async function run({
+async function runModule({
   wasm, wait = delay, now, readFile, imports = {}, signal: caller, maxWorkers = 16,
   fuel = 'total',
-} = {}) {
+}) {
   caller?.throwIfAborted()
   const renew = renewal(fuel)
   if (!Number.isInteger(maxWorkers) || maxWorkers < 0 || maxWorkers > 16) {
