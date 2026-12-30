@@ -147,6 +147,11 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
 
 ### Reader state, type notes, cards, and catalog
 
+- [navigation.lyr](core/navigation.lyr) decodes little-endian geometry and
+  encodes navigation replies in Full. An empty reply leaves the page alone.
+  A decimal zero scrolls to the start. [reader.lyr](tools/reader.lyr) checks
+  the S0 stream and uses [text_end](core/card_text.lyr) to find the first
+  NUL in a diagnostic before writing any part of it.
 - [editor.lyr](core/editor.lyr) decodes reader phases and events, routes edits,
   queued runs and worker replies, and supplies the phase byte and command text
   in Full. [reader_state.lyr](tools/reader_state.lyr) writes the S0 stream and
