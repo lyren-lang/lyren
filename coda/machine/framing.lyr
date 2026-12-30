@@ -1,0 +1,291 @@
+// Open the frame of a function only where a path needs it. A recursive function often
+// leaves early on its last level, and it saved and restored its registers for nothing.
+//
+// A block is heavy if a value of it or an input that one of its edges fills lives in a
+// slot or in a register that a call keeps, or if it calls without trapping right after.
+// Each block that a heavy one can reach needs the frame too. The others are light and
+// have none, if the entry is one of them and one of them returns. A block behind a
+// light one that is not light opens the frame, so each of its ways in must come from a
+// light one. Otherwise the whole function keeps its frame from the entry, as before.
+//
+// Only a function that calls itself does so. Then a light path ends each chain of
+// calls. Elsewhere it may be the rare one, and the opening block runs later on the
+// common one, which made a copy routine slower.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.arch.bank
+
+let env.package.machine.seats
+
+let env.package.machine.registers
+
+let env.package.machine.tables
+
+let env.package.arch.frame
+
+// What a block is, in a byte for each block: 0 for one that has the frame from the
+// start, 1 for a light one, 2 for one that opens the frame, and 3 while it is heavy.
+let light   := 1
+
+let opening := 2
+
+let heavy   := 3
+
+let row : u32 -> u32 :=
+  | n -> tables.framing + n
+
+let {pub} mark_of : bytes -> u32 -> u32 :=
+  | b n -> get (b, row n)
+
+let set : bytes -> u32 -> u32 -> u32 :=
+  | b n mark -> put (b, row n, mark)
+
+// Mark the reached blocks of the function at this place for a frame of so many bytes,
+// and return whether the frame opens late. Only then are the marks there.
+let {pub} plan : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at reached room -> match room with
+    | 0 -> false
+    | _ -> match frame.opens_late with
+      | false -> false
+      | true  -> match calls_itself b (cells.load b at) reached 0 with
+        | false -> false
+        | true  -> code.blocks b at |> cells.load b |> within b reached
+
+let calls_itself : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b f reached k -> match k with
+    | _ when k = reached -> false
+    | _ -> (
+      let n := flow.nth b reached k;
+      match flow.start b n |> code.after_list b |> calls_to b f (flow.ending b n) with
+        | true  -> true
+        | false -> calls_itself b f reached (k + 1)
+    )
+
+let calls_to : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b f last at -> match at with
+    | _ when at = last -> false
+    | _ -> (
+      let to_f := match code.form b at with
+        | words.calling -> cells.load b (at + 2) = f
+        | _             -> false;
+      match to_f with
+        | true  -> true
+        | false -> code.after b at |> calls_to b f last
+    )
+
+let within : bytes -> u32 -> u32 -> bool :=
+  | b reached count -> match count with
+    | _ when most < count -> false
+    | _                   -> decide b reached count
+
+let most := 4096
+
+let decide : bytes -> u32 -> u32 -> bool :=
+  | b reached count -> (
+    let _ := weigh b reached count 0;
+    let _ := spread b reached 0 false;
+    match flow.nth b reached 0 |> mark_of b with
+      | 0 -> match lighten b reached 0 false with
+        | false -> false
+        | true  -> opened b reached 0
+      | _ -> false
+  )
+
+let weigh : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let last := flow.ending b n;
+      let mark := match is_heavy b n count last with
+        | true  -> heavy
+        | false -> 0;
+      let _ := set b n mark;
+      weigh b reached count (k + 1)
+    )
+
+let is_heavy : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n count last -> (
+    let stop := flow.after_values b n count;
+    match kept_from b (flow.first_value b n) stop with
+      | true  -> true
+      | false -> match calls b (flow.start b n |> code.after_list b) last with
+        | true  -> true
+        | false -> (
+          let (way, left) := code.first_edge b last;
+          fills_kept b way left
+        )
+  )
+
+// Whether one of these values lives where the frame has to be.
+let kept_from : bytes -> u32 -> u32 -> bool :=
+  | b v stop -> match v with
+    | _ when v = stop -> false
+    | _ -> match tables.spot b v |> seats.home_of with
+      | registers.slot     _ -> true
+      | registers.register n -> match bank.last_free < n with
+        | true  -> true
+        | false -> kept_from b (v + 1) stop
+      | _                    -> kept_from b (v + 1) stop
+
+let fills_kept : bytes -> u32 -> u32 -> bool :=
+  | b way left -> match left with
+    | 0 -> false
+    | _ -> (
+      let n     := cells.load b way;
+      let first := flow.first_value b n;
+      let stop  := first + (flow.start b n |> cells.load b);
+      let (following, rest) := code.next_edge b way left;
+      match kept_from b first stop with
+        | true  -> true
+        | false -> fills_kept b following rest
+    )
+
+// Whether an instruction of the body leaves to code that returns here. A call right in
+// front of a trap does not count, since nothing runs after it.
+let calls : bytes -> u32 -> u32 -> bool :=
+  | b at last -> match at with
+    | _ when at = last -> false
+    | _ -> (
+      let next := code.after b at;
+      let goes := match code.form b at with
+        | words.calling     -> match next = last with
+          | true  -> lives_on b last
+          | false -> true
+        | words.calling_ref -> true
+        | words.atomic   -> true
+        | words.spawning -> true
+        | words.joining  -> true
+        | words.acting   -> code.operation b at |> words.action_of |> asks
+        | _              -> false;
+      match goes with
+        | true  -> true
+        | false -> calls b next last
+    )
+
+let lives_on : bytes -> u32 -> bool :=
+  | b last -> match code.finish b last with
+    | words.trap -> false
+    | _          -> true
+
+let asks : words.action -> bool :=
+  | action -> match action with
+    | words.input   -> true
+    | words.output  -> true
+    | words.sending -> true
+    | words.copying -> true
+    | words.filling -> true
+    | _             -> false
+
+// Each block behind a heavy one is heavy as well. Go round until nothing changes, since
+// a loop can lead back to a block in front.
+let spread : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b reached k changed -> match k with
+    | _ when k = reached -> match changed with
+      | true  -> spread b reached 0 false
+      | false -> 0
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let more := match mark_of b n with
+        | 3 -> (
+          let (way, left) := flow.ending b n |> code.first_edge b;
+          mark_all b way left heavy changed
+        )
+        | _ -> changed;
+      spread b reached (k + 1) more
+    )
+
+// Give each target of these edges the mark unless it has one of those above it, and
+// return whether one changed.
+let mark_all : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b way left mark changed -> match left with
+    | 0 -> changed
+    | _ -> (
+      let n := cells.load b way;
+      let (following, rest) := code.next_edge b way left;
+      match mark_of b n < mark with
+        | true  -> (
+          let _ := set b n mark;
+          mark_all b following rest mark true
+        )
+        | false -> mark_all b following rest mark changed
+    )
+
+// Mark what is left as light, and return whether one of these returns.
+let lighten : bytes -> u32 -> u32 -> bool -> bool :=
+  | b reached k returns -> match k with
+    | _ when k = reached -> returns
+    | _ -> (
+      let n := flow.nth b reached k;
+      match mark_of b n with
+        | 0 -> (
+          let _      := set b n light;
+          let leaves := match flow.ending b n |> code.finish b with
+            | words.return   -> true
+            | words.tail     -> true
+            | words.tail_ref -> true
+            | _              -> returns;
+          lighten b reached (k + 1) leaves
+        )
+        | _ -> lighten b reached (k + 1) returns
+    )
+
+// The heavy targets of light blocks open the frame. Return whether no heavy block leads
+// to one of them as well.
+let opened : bytes -> u32 -> u32 -> bool :=
+  | b reached k -> match k with
+    | _ when k = reached -> alone b reached 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      let _ := match mark_of b n with
+        | 1 -> (
+          let (way, left) := flow.ending b n |> code.first_edge b;
+          opens b way left
+        )
+        | _ -> 0;
+      opened b reached (k + 1)
+    )
+
+let opens : bytes -> u32 -> u32 -> u32 :=
+  | b way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let n := cells.load b way;
+      let _ := match mark_of b n with
+        | 3 -> set b n opening
+        | _ -> 0;
+      let (following, rest) := code.next_edge b way left;
+      opens b following rest
+    )
+
+let alone : bytes -> u32 -> u32 -> bool :=
+  | b reached k -> match k with
+    | _ when k = reached -> true
+    | _ -> (
+      let n := flow.nth b reached k;
+      let (way, left) := flow.ending b n |> code.first_edge b;
+      match mark_of b n with
+        | 1 -> alone b reached (k + 1)
+        | _ -> match leads_to_opening b way left with
+          | true  -> false
+          | false -> alone b reached (k + 1)
+    )
+
+let leads_to_opening : bytes -> u32 -> u32 -> bool :=
+  | b way left -> match left with
+    | 0 -> false
+    | _ -> match cells.load b way |> mark_of b with
+      | 2 -> true
+      | _ -> (
+        let (following, rest) := code.next_edge b way left;
+        leads_to_opening b following rest
+      )
