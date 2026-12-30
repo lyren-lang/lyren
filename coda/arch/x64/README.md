@@ -268,6 +268,7 @@ A module with threads can have neither [workers](#workers) nor symbols of a link
 - **32-byte function alignment ([lower.lyr](lower.lyr)):** Avoids decoded-icache layout cliffs (a 72-byte shrink previously slowed downstream code 5%) at 2–3% code-size cost ([measurements](../../../.x/bench/optimizer.md#where-functions-begin--2026-12-27)).
 - **Short conditional branches:** Uses a 1-byte displacement when a function has no late NaN repairs and an edge has ≤ 3 moves (≤ 4 steps with a cycle × 24 B + 13 B units + 7 B room + 5 B jump = 121 ≤ 127 B); otherwise 4-byte.
 - **Loop-header tail duplication:** On a back-edge with no moves or room changes to a pure two-way `switch` header (≤ 1 fused comparison, ≤ 8 unspotted literals, no fuel charges), repeats the test inline when exit moves + NaN repairs ≤ 8.
+- **Switch dispatch ([dispatch.lyr](dispatch.lyr)):** Groups adjacent keys with the same target and argument values under one unsigned range check (`x - a <= b - a`) or a guarded `bt` mask for gaps in 0–63. Switches with ≥ 8 keys split at the signed midpoint unless the first group covers at least half. Misses link to one default edge.
 
 ## Short branches
 
@@ -351,7 +352,7 @@ Variant lists: [x64_linux.files](../../targets/x64_linux.files), [x64_windows.fi
 | --- | --- |
 | [bank.lyr](bank.lyr), [frame.lyr](frame.lyr), [layout.lyr](layout.lyr), [values.lyr](values.lyr), [moves.lyr](moves.lyr) | Register bank, frames, memory layout, operand locations, parallel moves |
 | [encoder.lyr](encoder.lyr), [branches.lyr](branches.lyr), [lower.lyr](lower.lyr) | Instruction/branch encoding, function/block/edge lowering |
-| [handover.lyr](handover.lyr), [shorts.lyr](shorts.lyr), [loops.lyr](loops.lyr) | Arguments and results, [short forward branches](#short-branches), [places of loops](#loops) |
+| [handover.lyr](handover.lyr), [shorts.lyr](shorts.lyr), [loops.lyr](loops.lyr), [dispatch.lyr](dispatch.lyr) | Arguments and results, [short forward branches](#short-branches), [places of loops](#loops), switch dispatch |
 | [forms.lyr](forms.lyr), [compute.lyr](compute.lyr), [quotients.lyr](quotients.lyr), [products.lyr](products.lyr), [zeros.lyr](zeros.lyr) | Power-of-two rewrites, ALU/cmp, magic division, `rax`/`rcx`/`rdx` + `mul` fusion, `extend_u` elision |
 | [distances.lyr](distances.lyr), [scales.lyr](scales.lyr), [covers.lyr](covers.lyr), [fused.lyr](fused.lyr) | [Addressing distances](#distances), [scaled sums](#scaled-sums)/rotations, [access-covered checks](#checks-that-an-access-makes), load fusion |
 | [behind.lyr](behind.lyr), [literals.lyr](literals.lyr), [early.lyr](early.lyr) | [Large literals](#large-literals)/NaN repairs behind functions; vector literals; loop float literal hoisting (`flt`/`fle`) |

@@ -1,0 +1,264 @@
+// Switch keys ascend as signed i32s. A subtree counts only explicit edges.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.marks
+
+let env.package.graph.number
+
+let env.package.graph.words
+
+let env.package.machine.constants
+
+let env.package.machine.order
+
+let env.package.machine.tables
+
+let env.package.arch.bank
+
+let env.package.arch.branches
+
+let env.package.arch.compute
+
+let env.package.arch.debts
+
+let env.package.arch.encoder
+
+let env.package.arch.moves
+
+let env.package.arch.rooms
+
+let env.package.arch.shorts
+
+let env.package.arch.values
+
+let env.package.arch.wides
+
+let choice := (
+  | split (u32, u32)
+  | group (u32, u32)
+)
+
+let {pub} cases : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v way count to -> (
+    let (next, misses) := tree b v way count 0 to;
+    (advance b way count - 4, resolve b misses next)
+  )
+
+let tree : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v way count misses to -> match count with
+    | 0 -> (to, misses)
+    | _ -> match plan b v way count with
+      | split (half, middle)    -> (
+        let key   := cells.load4 b (middle - 4);
+        let start := is_number b v key to
+          |> branches.wait b (branches.unless encoder.less) 0;
+        let (end, pending) := tree b v way half misses start;
+        let right := branches.wait b branches.jump pending end;
+        let _     := branches.aim b (start - 4) right;
+        tree b v middle (count - half) (right - 4) right
+      )
+      | group (used, following) -> (
+        let (w, guard, next) := test b v way used to;
+        let end := case_edge b w way next;
+        let _   := resolve b guard end;
+        tree b v following (count - used) misses end
+      )
+
+let plan : bytes -> u32 -> u32 -> u32 -> choice :=
+  | b v way count -> (
+    let first := cells.load4 b (way - 4);
+    let mask  := match first < 64 with
+      | true  -> values.register b v < 16
+      | false -> false;
+    let size := together b way first count mask 1;
+    let n    := match size with
+      | 2 -> (
+        match cells.load4 b (code.after_edge b way) = first + 1 with
+          | true  -> 2
+          | false -> 1
+      )
+      | _ -> size;
+    match count with
+      | _ when count < 8     -> group (n, advance b way n)
+      | _ when n < count / 2 ->
+        split (count / 2, advance b way (count / 2))
+      | _                    -> group (n, advance b way n)
+  )
+
+let together : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b way first count mask n -> match count with
+    | 1 -> n
+    | _ -> (
+      let stop := code.after_edge b way;
+      let next := cells.load4 b stop;
+      match next with
+        | _ when fits first n mask next -> (
+          match same b way (stop + 4) stop with
+            | false -> n
+            | true  -> together b (stop + 4) first (count - 1) mask (n + 1)
+        )
+        | _                             -> n
+    )
+
+let fits : u32 -> u32 -> bool -> u32 -> bool :=
+  | first n mask next -> match next with
+    | _ when next = first + n -> true
+    | _ when next < 64        -> mask
+    | _                       -> false
+
+let same : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b x y stop -> match x with
+    | _ when x = stop -> true
+    | _ when cells.load b x = cells.load b y -> same b (x + 2) (y + 2) stop
+    | _                                      -> false
+
+let advance : bytes -> u32 -> u32 -> u32 :=
+  | b way n -> match n with
+    | 0 -> way
+    | _ -> advance b (code.after_edge b way + 4) (n - 1)
+
+let test : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b v way n to -> (
+    let first := cells.load4 b (way - 4);
+    match n with
+      | 1 -> (encoder.equal, 0, is_number b v first to)
+      | _ when cells.load4 b (advance b way (n - 1) - 4) = first + n - 1 -> (
+        let next := offset b v first to
+          |> encoder.compare_number b 0 bank.spare (n - 1);
+        (branches.unless encoder.above, 0, next)
+      )
+      | _ -> (
+        let x := values.register b v;
+        let (low, high) := bits b way n 0 0;
+        // BT takes the index modulo 64, so every other word must miss first.
+        let start := encoder.compare_number b 0 x 63 to
+          |> branches.wait b encoder.above 0;
+        let next := encoder.literal b bank.spare low high start
+          |> encoder.test_bit b bank.spare x;
+        (encoder.below, start - 4, next)
+      )
+  )
+
+let offset : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v first to -> match values.register b v with
+    | 16 -> values.bring b v bank.spare to
+      |> encoder.operation_number b words.sub 0 bank.spare first
+    | x  -> encoder.sum_number b 0 bank.spare x (0 - first) to
+
+let bits : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b way n low high -> match n with
+    | 0 -> (low, high)
+    | _ -> (
+      let key  := cells.load4 b (way - 4);
+      let bit  := number.power (key % 32);
+      let next := code.after_edge b way + 4;
+      match key < 32 with
+        | true  -> bits b next (n - 1) (low + bit) high
+        | false -> bits b next (n - 1) low (high + bit)
+    )
+
+let resolve : bytes -> u32 -> u32 -> u32 :=
+  | b link target -> match link with
+    | 0 -> target
+    | _ -> resolve b (branches.aim b link target) target
+
+// Compare the value of a switch with a number.
+let {pub} is_number : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v n to -> match n with
+    | _ when constants.is_known b v ->
+      values.literal b v bank.spare to
+        |> encoder.change_number b words.eq 0 (encoder.register bank.spare) n
+    | 0 -> compute.if_zero b 0 v to
+    | _ -> encoder.change_number b words.eq 0 (values.place b v) n to
+
+let {pub} way_for : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n way left -> match left with
+    | 1 -> way
+    | _ when cells.load4 b (way - 4) = n -> way
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      way_for b n following rest
+    )
+
+// Take an edge if branch w goes, skipping moves when the branch is not taken.
+let {pub} case_edge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b w way to -> (
+    let _ := collect b way;
+    let n := cells.load b way;
+    match order.count b with
+      | 0 when is_level b n -> shorts.to_block b w n to
+      | _ -> (
+        // At most four move steps and no NaN repairs. See Places of code.
+        let short := match marks.has_late b with
+          | true  -> false
+          | false -> order.count b < 4;
+        let start := match short with
+          | true  -> encoder.skip_if b (branches.unless w) to
+          | false -> branches.wait b (branches.unless w) 0 to;
+        let ready := debts.cross b n start
+          |> rooms.cross b n
+          |> put_right b way
+          |> moves.settle b;
+        match ready with
+          | _ when ready = start -> shorts.to_block b w n to
+          | _ -> (
+            let next := shorts.to_block b branches.jump n ready;
+            match short with
+              | true  -> encoder.land b start next
+              | false -> (
+                let _ := branches.aim b (start - 4) next;
+                next
+              )
+          )
+      )
+  )
+
+let is_level : bytes -> u32 -> bool :=
+  | b n -> match marks.has_late b with
+    | true  -> false
+    | false -> match debts.is_level b n with
+      | true  -> rooms.is_level b n
+      | false -> false
+
+let {pub} prepare : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b way to -> (
+    let _    := collect b way;
+    let n    := cells.load b way;
+    let next := debts.cross b n to
+      |> rooms.cross b n
+      |> put_right b way
+      |> moves.settle b;
+    (n, next)
+  )
+
+// The moves of an edge happen before its jump.
+let collect : bytes -> u32 -> u32 :=
+  | b way -> (
+    let _ := order.begin b;
+    cells.load b way
+      |> flow.first_value b
+      |> collect_from b (way + 4) (code.after_edge b way)
+  )
+
+let collect_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let from := cells.load b at;
+      let _    := order.add b (tables.spot b from) from (tables.spot b v);
+      collect_from b (at + 2) stop (v + 1)
+    )
+
+// An input that is put right where a block begins gets no other NaN from an edge.
+let put_right : bytes -> u32 -> u32 -> u32 :=
+  | b way to -> (
+    let first := cells.load b way |> flow.first_value b;
+    wides.before_edge b (way + 4) (code.after_edge b way) first to
+  )
