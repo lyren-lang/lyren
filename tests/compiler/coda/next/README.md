@@ -495,20 +495,18 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    or two pages of memory, makes and drops 50,000 vecs of 64 elements and 100,000
    boxes there, catches `fail oom`, and sees a push give its element back. With a `next_coda`
    whose `rt_req_free` keeps no block, the same program ends with `main failed with oom`.
-   In [`forward_frames`](memory_programs.txt) four cells are live at once.
-   Both modes need four 64-byte frames and the answer is 20. Library mode
-   needs the last edge to account for the fourth frame. Program mode has
-   six rows in the frame graph. With 13 buckets the program entry and the
-   row for calls through references share buckets 0 and 1 with `main` and
-   `first`. Both lookups must compare the full function id.
-   In [`cycle_frames`](memory_programs.txt), only `main` allocates a cell.
-   The call from `step` to `hub` forces a frame on both and on `back`,
-   which can reach that call and return through `hub`. The caller `outside`
-   stays frameless. In [`linked_ring`](instance_programs.txt) the cycle lies in an imported
-   module. Unless the scan clears its rows for imported names, the search for cycles
-   skips `hub`, and only one of the three frames is left.
-   The generated `deep_frames` program reaches its one cell through 512 functions, needs
-   64 bytes of room and returns 11.
+   In [`forward_frames`](memory_programs.txt) four cells are live at once. Both modes need
+   four 64-byte frames and the answer is 20. Library mode needs the last edge to account
+   for the fourth frame. Program mode has six rows in the frame graph. With 13 buckets the
+   program entry and the row for calls through references share buckets 0 and 1 with `main`
+   and `first`. Both lookups must compare the full function id. In
+   [`cycle_frames`](memory_programs.txt), only `main` allocates a cell. The call from
+   `step` to `hub` forces a frame on both and on `back`, which can reach that call and
+   return through `hub`. The caller `outside` stays frameless. In
+   [`linked_ring`](instance_programs.txt) the cycle lies in an imported module. Unless the
+   scan clears its rows for imported names, the search for cycles skips `hub`, and only one
+   of the three frames is left. The generated `deep_frames` program reaches its one cell
+   through 512 functions, needs 64 bytes of room and returns 11.
    [host_programs.txt](host_programs.txt) has programs that ask the
    [host](../../../../lyren/coda/host.md). The evaluator asks none, so each source states
    its output behind `//>`, its error output behind `//!` and its status behind `//?`, and
@@ -522,16 +520,17 @@ of [gpu_roots.txt](gpu_roots.txt). A public function and `main` stay out.
    Each states what it reads behind `//<`, and `//*` repeats that. It is the standard input
    and also the file whose path stands for the argument `@`. Behind `//=` stands a recorded
    run, from which the evaluator has to come to the same output and status.
-   [reads.lyr](reads.lyr) lowers each program for the other system too.
-   `read_pieces` ends with a short read, `read_long_input` takes 360,000 bytes in
-   pieces, `read_no_room` keeps what did not fit for the next read, and in
-   `read_wrong_paths` each error is a value of a program that ends with status 0.
-   `read_then_fails` ends with a failure of its own. What such a program may not ask for
-   yet stands in [read_refusals.txt](read_refusals.txt).
+   [reads.lyr](reads.lyr) lowers each program for the other system too. `read_pieces` ends
+   with a short read, `read_long_input` takes 360,000 bytes in pieces, `read_no_room` keeps
+   what did not fit for the next read, and in `read_wrong_paths` each error is a value of a
+   program that ends with status 0. `read_then_fails` ends with a failure of its own. What
+   such a program may not ask for yet stands in [read_refusals.txt](read_refusals.txt).
    [figure_programs.txt](figure_programs.txt) has the same for the time and random bytes,
    among them more bytes than one read gives and counts that no vec holds.
-   [Transcripts](../../../next/host/transcript.txt) run `written` and `words` both ways: with
-   `--memory` a program goes through the generator.
+   [write_programs.txt](write_programs.txt) writes and changes files, and
+   [list_programs.txt](list_programs.txt) lists folders, reads links and asks for the
+   running folder. [Transcripts](../../../next/host/transcript.txt) run `written` and
+   `words` both ways: with `--memory` a program goes through the generator.
    [commands.lyr](commands.lyr) lowers each program of Program mode once more, as a
    [command](../../../../lyren/coda/command.md), and runs it in the
    [engine](../../wasm/README.md) of the Wasm suite, where it has to write the same and end

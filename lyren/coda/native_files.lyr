@@ -39,8 +39,7 @@ let native_short_max := 3939
 // Eight bytes in the scratch buffer for macOS __getdirentries64's basep out-parameter.
 let native_basep_at := 56
 
-// What writes a file takes the numbers of the calls of a command that do the same, which
-// no program for a processor has. 69, 70 and 78 up wait for what looks at files.
+// What changes files takes the numbers of a command, which no program here has.
 let native_first := 68
 
 let native_last  := 77
@@ -90,6 +89,8 @@ let native_origin : bytes -> u32 -> host_origin :=
   | o id -> match host_on_mac o with
     | false -> match id with
       | 68  -> host_system 90
+      | 69  -> host_system 89
+      | 70  -> host_system 79
       | 71  -> host_system 1
       | 72  -> host_system 83
       | 73  -> host_system 84
@@ -108,6 +109,8 @@ let native_origin : bytes -> u32 -> host_origin :=
       | _   -> host_origin_of id
     | true  -> match id with
       | 68  -> host_symbol "chmod"
+      | 69  -> host_symbol "readlink"
+      | 70  -> host_symbol "getcwd"
       | 72  -> host_symbol "mkdir"
       | 73  -> host_symbol "rmdir"
       | 74  -> host_symbol "unlink"
@@ -130,6 +133,8 @@ let native_import_types : bytes -> u32 -> (bytes, bytes) :=
   | o id -> match host_on_mac o with
     | false -> match id with
       | 68  -> ("2ih",  "l")
+      | 69  -> ("3plh", "l")
+      | 70  -> ("plh",  "l")
       | 71  -> ("i2l",  "l")
       | 72  -> ("2ih",  "l")
       | 73  -> ("1h",   "l")
@@ -146,7 +151,9 @@ let native_import_types : bytes -> u32 -> (bytes, bytes) :=
       | 125 -> ("iph",  "l")
       | _   -> ("ipi",  "l")
     | true  -> match id with
-      | 68  -> ("2ih",  "i")
+      | 68  -> ("2ih", "i")
+      | 69  -> ("3plh", "l")
+      | 70  -> ("plh",  "l")
       | 72  -> ("2ih",  "i")
       | 73  -> ("1h",   "i")
       | 74  -> ("1h",   "i")
@@ -174,7 +181,9 @@ let lower_native_operation :
     | op_take_variable -> native_take_variable b e f arg at
     | op_take_names    -> lower_file b e f arg rt_names at
     | op_take_facts    -> native_take_facts b e f arg at
-    | op_take_time     -> native_time b e f arg at
+    | op_take_link     -> lower_file b e f arg rt_link_text at
+    | op_take_folder   -> native_working b e f arg at
+    | op_take_time     -> native_time    b e f arg at
     | op_pour_random   -> lower_filled b e f fill_random arg at
     | op_save_text     -> lower_saved b e f arg at
     | op_save_bytes    -> lower_saved b e f arg at
@@ -523,144 +532,4 @@ let native_emit_why : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _ := ir_begin_words e f 0 1;
     let _ := host_return e f (file_minus e f (host_c_reason e f));
     file_print b e o f native_why
-  )
-
-// rt_listed(fd, from) -> i32: read directory entries via getdents64 (Linux) or
-// __getdirentries64 (macOS) into unused heap memory and compact each entry in place
-// as kind_letter + name + NUL, skipping "." and "..". Returns the end address or -errno.
-let native_emit_listed : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | b e o f -> (
-    let fd   := ir_begin_words e f 2 1;
-    let from := fd + 1;
-    let more := ir_new_i32_block e f 1;
-    let full := ir_new_block e f 0 0 0;
-    let ask  := ir_new_block e f 0 0 0;
-    let lost := ir_new_block e f 0 0 0;
-    let some := ir_new_block e f 0 0 0;
-    let done := ir_new_block e f 0 0 0;
-    let _    := ir_end_jump f more (ir_vlist_push e f from 0) 1;
-    let _    := ir_enter_block     f more;
-    let to   := ir_blk_args_vstart f more;
-    let left := emit_binary e f op_sub (file_heap_end e o f) to 0;
-    let _    := host_when e f
-      (emit_binary e f op_lt_u left (emit_const32 e f 512 0) 0) full ask;
-    let _    := ir_enter_block f full;
-    let _    := host_return e f (emit_const32 e f (0 - 12) 0);
-    let _    := ir_enter_block f ask;
-    let cap  := emit_const32 e f 32768 0;
-    let take := host_either e f (emit_binary e f op_lt_u left cap 0) left cap;
-    let came := native_read_entries o e f fd to take;
-    let _    := host_when e f (file_below_zero e f came) lost some;
-    let _    := ir_enter_block f lost;
-    let _    := match host_on_mac o with
-      | false -> host_return e f came
-      | true  -> (
-        let why := emit_rt_call_n e f native_why 0 0 1 0;
-        let bad := emit_binary e f op_eq why (emit_const32 e f (0 - 22) 0) 0;
-        host_return e f (host_either e f bad (emit_const32 e f (0 - 20) 0) why)
-      );
-    let _     := ir_enter_block f some;
-    let parse := ir_new_block e f 0 0 0;
-    let _     := host_when e f came parse done;
-    let _     := native_compact_entries o e f parse to came more done;
-    let _     := ir_enter_block f done;
-    let _     := host_return e f to;
-    file_print b e o f rt_listed
-  )
-
-let native_read_entries : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | o e f fd to take -> (
-    let vl := ir_vlist_push e f fd 0;
-    let _  := ir_vlist_push e f to 0;
-    match host_on_mac o with
-      | false -> (
-        let _ := ir_vlist_push e f take 0;
-        emit_unary e f op_wrap (emit_rt_call_n e f native_entries vl 3 1 0) 0
-      )
-      | true  -> (
-        let _ := ir_vlist_push e f (emit_unary e f op_extend_u take 0) 0;
-        let _ := ir_vlist_push e f (emit_const32 e f native_basep_at 0) 0;
-        emit_unary e f op_wrap (emit_rt_call_n e f native_entries vl 4 1 0) 0
-      )
-  )
-
-let native_compact_entries :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | o e f start to came more done -> (
-    let scan := ir_new_i32_block e f 2;
-    let item := ir_new_block e f 0 0 0;
-    let tail := ir_new_block e f 0 0 0;
-    let go   := ir_new_block e f 0 0 0;
-    let _    := ir_enter_block f start;
-    let stop := emit_binary e f op_add to came 0;
-    let _    := ir_end_jump f scan (command_pair e f to to) 2;
-    let _    := ir_enter_block     f scan;
-    let at   := ir_blk_args_vstart f scan;
-    let out  := at + 1;
-    let _    := host_when e f (emit_binary e f op_lt_u at stop 0) item tail;
-    let _    := ir_enter_block f tail;
-    let _    := ir_end_jump f more (ir_vlist_push e f out 0) 1;
-    let _    := ir_enter_block f item;
-    let rlen := emit_load16 e f (file_plus e f at 16) 0;
-    let _    := host_when e f rlen go done;
-    native_keep_entry o e f go at out rlen scan
-  )
-
-let native_keep_entry :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | o e f go at out rlen scan -> (
-    let dot  := ir_new_block e f 0 0 0;
-    let dot2 := ir_new_block e f 0 0 0;
-    let skip := ir_new_block e f 0 0 0;
-    let keep := ir_new_block e f 0 0 0;
-    let copy := ir_new_i32_block e f 2;
-    let step := ir_new_block e f 0 0 0;
-    let end  := ir_new_block e f 0 0 0;
-    let _    := ir_enter_block f go;
-    let next := emit_binary e f op_add at rlen 0;
-    let off  := match host_on_mac o with
-      | true  -> 21
-      | false -> 19;
-    let name := file_plus e f at off;
-    let c0   := emit_load8 e f name 0;
-    let is_d := emit_binary e f op_eq c0 (emit_const32 e f 46 0) 0;
-    let _    := host_when e f is_d dot keep;
-    let _    := ir_enter_block f dot;
-    let c1   := emit_load8 e f (file_plus e f name 1) 0;
-    let _    := host_when e f c1 dot2 skip;
-    let _    := ir_enter_block f dot2;
-    let is_p := emit_binary e f op_eq c1 (emit_const32 e f 46 0) 0;
-    let c2   := emit_load8 e f (file_plus e f name 2) 0;
-    let is_z := emit_binary e f op_eq c2 (emit_const32 e f 0 0) 0;
-    let _    := host_when e f (emit_binary e f op_and is_p is_z 0) skip keep;
-    let _    := ir_enter_block f skip;
-    let _    := ir_end_jump f scan (command_pair e f next out) 2;
-    let _    := ir_enter_block f keep;
-    let dt   := emit_load8 e f (file_plus e f at (off - 1)) 0;
-    let _    := emit_store8 e f out (native_kind_letter e f dt) 0;
-    let _    := ir_end_jump f copy (command_pair e f name (file_plus e f out 1)) 2;
-    let _    := ir_enter_block     f copy;
-    let src  := ir_blk_args_vstart f copy;
-    let dst  := src + 1;
-    let ch   := emit_load8 e f src 0;
-    let _    := emit_store8 e f dst ch 0;
-    let _    := host_when e f ch step end;
-    let _    := ir_enter_block f step;
-    let _    := ir_end_jump f copy
-      (command_pair e f (file_plus e f src 1) (file_plus e f dst 1)) 2;
-    let _ := ir_enter_block f end;
-    ir_end_jump f scan (command_pair e f next (file_plus e f dst 1)) 2
-  )
-
-let native_kind_letter : bytes -> bytes -> u32 -> u32 :=
-  | e f dt -> (
-    let o := emit_const32 e f 111 0;
-    let l := host_either e f
-      (emit_binary e f op_eq dt (emit_const32 e f 10 0) 0) (emit_const32 e f 108 0) o;
-    let r := host_either e f
-      (emit_binary e f op_eq dt (emit_const32 e f 8 0) 0) (emit_const32 e f 102 0) l;
-    let d := host_either e f
-      (emit_binary e f op_eq dt (emit_const32 e f 4 0) 0) (emit_const32 e f 100 0) r;
-    host_either e f
-      (emit_binary e f op_eq dt (emit_const32 e f 0 0) 0) (emit_const32 e f 63 0) d
   )
