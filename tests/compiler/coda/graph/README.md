@@ -170,8 +170,10 @@ with edits that invalidate their proofs. [rewrites.txt](rewrites.txt)
 runs [tagged words](modules/tagged_parts.coda), [multiple latches](modules/several_steps.coda),
 [split addresses](modules/split_index.coda), [leaf loops](modules/nested_calls.coda),
 [shifted call grants](modules/shifted_calls.coda) and [load scheduling](modules/branch_load.coda).
-[machine/wrong.txt](../machine/wrong.txt) breaks renumbering and branch
-polarity independently.
+[Program mutations](../machine/wrong_programs.txt) break renumbering and
+branch polarity independently. The exported `checked` function traps if
+either result changes. Use the whole-program model for these cases
+because the C export path excludes memory.
 
 ### Bounds, masks, switches, lanes, shelf, and work budgets
 

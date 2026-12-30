@@ -123,7 +123,7 @@ Use `wide bare lanes aarch64`, verify each result, lower with
 time. Time one process at a time, including startup, after a warm run.
 Rotate the order and use medians. No compilation is timed.
 
-[List](awfy/list.lyr) takes 33.23 ms before and 17.80 ms after over
+[List](awfy/list.lyr) takes 33.17 ms before and 17.76 ms after over
 ten runs each. The [packed test](../../coda/graph/README.md#testing-a-packed-word)
 lets the switch test one word. In three separate `/usr/bin/time -l`
 runs, instructions retired fell by 8% and cycles by 51%. The other
