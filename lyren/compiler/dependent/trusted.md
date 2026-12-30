@@ -104,6 +104,14 @@ When opening both bodies, [`bind_both`](kernel_calls.lyr) saves the arena cursor
 
 When `substitution.rebind` renews a key, `kernel_uses.fresh_key` verifies the new usage: numerals/absent stay unchanged; names are looked up via `assigned` independently of [faces.lyr](faces.lyr) (first cell `25` with same key directly, call `32` binds lambda key only, unbound keeps key, never null; [usages.md](../../../tests/compiler/evidence/usages.md#symbolic-substitution)).
 
+[Argument bindings](faces.lyr) cache a lower bound on the keys in their list
+in the position word of cell 25. Each extension takes the smaller of its key
+and the bound for the tail. A saved call contributes its lambda key. A plain
+binding has a zero bound, which propagates through all extensions.
+Only a key strictly below the bound can skip the search. Equal keys still
+select the innermost binding. The independent lookup in
+[`assigned`](kernel_uses.lyr) ignores the bound.
+
 ## Inferred erasure
 
 Unannotated clause inputs track two states: `4` (unused) flips to `5` on first nonzero-multiplier lookup (including inserted args) or `chooses` path-endpoint demand. Preparation requires count `0` for `4`, nonzero for `5`, and permits bit-1 inferred zero only on `4`. Overloads check matching left/right arm flags at calls and declaration replay. Partial applications/induction renew keys via [`fresh_key`](#symbolic-substitution) requiring matching brace and inferred-erasure flags ([usages.md](../../../tests/compiler/evidence/usages.md#inferred-erasure)).
