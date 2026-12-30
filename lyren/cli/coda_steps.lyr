@@ -22,9 +22,7 @@ let sep_u8 : u32 -> u32 :=
 // Every step can ask to repeat the whole compilation with depth checks.
 let direct_program : bytes -> [u32] -> direct_result :=
   | request texts -> (
-    let result := direct_step "next_coda" request texts
-      |> direct_behind "coda_lower"
-      |> direct_behind "coda_finish";
+    let result := direct_steps request texts;
     match result with
       | direct_skipped why -> match why with
         | direct_refused (_, reply) -> match asks_for_depth request reply with
@@ -34,20 +32,11 @@ let direct_program : bytes -> [u32] -> direct_result :=
       | _                  -> result
   )
 
-let direct_behind : bytes -> direct_result -> direct_result :=
-  | unit result -> match result with
-    | direct_object state -> direct_step unit "" [state]
-    | direct_skipped why  -> direct_skipped why
-
 // Every step can exhaust its 50 billion steps even during the final Wire write.
 // Require its own complete fuel line and exit 1. See ../coda/memory.lyr.
-let direct_step : bytes -> bytes -> [u32] -> direct_result :=
-  | unit request texts -> (
-    let err := scratch_file 0;
-    let tool_run (pid, dst) := start_tool_onto unit request texts err;
-    let status := io_result (host_wait pid);
-    let reply  := read_fd dst;
-    let reason := read_fd err;
+let direct_steps : bytes -> [u32] -> direct_result :=
+  | request texts -> (
+    let (unit, status, reply, reason) := coda_filters request texts (scratch_file 0);
     match status with
       | 256 when spent_program unit reply reason -> direct_skipped direct_out_of_fuel
       | _ -> (
@@ -58,15 +47,46 @@ let direct_step : bytes -> bytes -> [u32] -> direct_result :=
       )
   )
 
-let coda_module : bytes -> [u32] -> filter_end :=
-  | request texts -> ask "next_coda" request texts
-    |> asked_behind "coda_lower"
-    |> asked_behind "coda_finish"
+// Each intermediate state is already in a scratch file. Hand it to the
+// next filter only after success. The driver stores the final module or
+// the first failed reply. Only direct programs capture each tool's stderr.
+let coda_filters : bytes -> [u32] -> u32 -> (bytes, u32, u32, u32) :=
+  | request texts err -> (
+    let run := start_tool_onto "next_coda" request texts err;
+    coda_behind "next_coda" run err ["coda_lower", "coda_finish"]
+  )
 
-let asked_behind : bytes -> filter_end -> filter_end :=
-  | unit end -> match end with
-    | finished state  -> ask unit "" [state]
-    | stopped verdict -> stopped verdict
+let coda_behind :
+  bytes -> tool_run -> u32 -> [bytes] -> (bytes, u32, u32, u32) :=
+  | unit (tool_run (pid, dst)) err rest -> (
+    let status := io_result (host_wait pid);
+    let reason := match err with
+      | 2 -> 0
+      | _ -> read_fd err;
+    let pending := match status with
+      | 0 -> rest
+      | _ -> [];
+    match pending with
+      | [next, ..tail] -> (
+        let stderr := match err with
+          | 2 -> 2
+          | _ -> (
+            let _ := log reason;
+            scratch_file 0
+          );
+        let run := start_tool_from next dst stderr;
+        coda_behind next run stderr tail
+      )
+      | [] -> (unit, status, read_fd dst, reason)
+  )
+
+let coda_module : bytes -> [u32] -> filter_end :=
+  | request texts -> (
+    let (_, status, reply, _) := coda_filters request texts 2;
+    match status with
+      | 0 -> finished reply
+      | _ -> stopped reply
+  )
 
 // R and F already request frame checks. Retry an unbounded recursion only once.
 let asks_for_depth : bytes -> u32 -> bool :=
