@@ -105,6 +105,9 @@ and the square of `a*b+c`. In the square of `a*a+2`, `4*a*a` comes from
 the cross term alone. In the square of `a*a*a+2*a*a+3*a`, the coefficient
 of `a*a*a*a` is 10. Subtract 4 before halving to get 3. Recover 325 terms
 from the fourth power of a sum of 25 variables and check the witness.
+Recover `f a*f a+2` from its square, including in a path. Compare calls by
+conversion and distinguish changes to the function, argument or projected
+field. Count uses of both `f` and `a` after restoring the call.
 Change or drop a cross term, leave one factor
 unpaired or ask for a cube and the input stays open (E36). Check that a
 type preview marks a missing summand with `+ ...` and omits a final zero.
