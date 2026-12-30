@@ -78,6 +78,10 @@ failure of the source is the same one. `stop u8` and `stop u32` are two such typ
   that are left from the link and puts those of the request behind them. The clause then
   stands in the source, behind the handler.
 - `attempt` lets such a request pass, also without a type.
+- A child of a [scope or group](suspension.md#tasks-of-a-scope) sends the same tag
+  and inputs as a call. Its siblings close before the enclosing handler takes the
+  request. See `scope_stop_request` and `task_stop_request` in the
+  [program tests](../../tests/compiler/coda/next/README.md).
 - A function value has one list of results. So a function that can request such an
   operation has to be [known where it is called](known_callees.lyr), as one that can fail.
   What a lambda gives to a function with a letter for its effects comes from
