@@ -38,40 +38,43 @@ let encode_with : u8 -> str -> string :=
   | want text -> (
     let data  := str.bytes text;
     let len   := slice.len data;
-    let first := next_mark want len 0 len data;
+    let first := next_mark want 0 data;
     match first < len with
       | false -> "${text}"
       | true  -> encode_from want first len data text
   )
 
-let next_mark : u8 -> u32 -> u32 -> u32 -> bytes -> u32 :=
-  | want left at stop data
-    when 0 < left ∧ stop ≤ slice.len data ∧ 3 < stop ∧ at < stop - 3 -> (
-      let b0 := u32 data[at] & 255;
-      let b1 := u32 data[at + 1] & 255;
-      let b2 := u32 data[at + 2] & 255;
-      let b3 := u32 data[at + 3] & 255;
-      let m0 := mark_table[b0] | mark_table[b1];
-      let m1 := mark_table[b2] | mark_table[b3];
-      let m  := (m0 | m1) & want;
-      match m with
-        | 0 -> next_mark want (left - 1) (at + 4) stop data
-        | _ -> scan_mark want at stop data
-    )
-  | want _ at stop data -> scan_mark want at stop data
+// Keep the two byte sets fixed inside their scans. Each can stop on
+// the first matching lane without checking a table or the mode again.
+let next_mark : u8 -> u32 -> bytes -> u32 :=
+  | 1 at data -> in_text  at data
+  | _ at data -> in_value at data
 
-let scan_mark : u8 -> u32 -> u32 -> bytes -> u32 :=
-  | want at stop data when at < stop ∧ stop ≤ slice.len data -> (
-    let m := mark_table[u32 data[at] & 255] & want;
-    match m with
-      | 0 -> scan_mark want (at + 1) stop data
-      | _ -> at
+let in_text : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 38 -> at
+      | 60 -> at
+      | 62 -> at
+      | _  -> in_text (at + 1) data
   )
-  | _ at _ _ -> at
+  | at _ -> at
+
+let in_value : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 34 -> at
+      | 38 -> at
+      | 39 -> at
+      | 60 -> at
+      | 62 -> at
+      | _  -> in_value (at + 1) data
+  )
+  | at _ -> at
 
 let encode_from : u8 -> u32 -> u32 -> bytes -> str -> string :=
   | want first len data text when first < len ∧ len ≤ slice.len data -> (
-    let next := next_mark want (len - first) (first + 1) len data;
+    let next := next_mark want (first + 1) data;
     match next < len with
       | false -> "${part 0 first text}${named data[first]}${part (first + 1) len text}"
       | true when 64 ≤ len -> encode_many want first len data text
@@ -86,7 +89,7 @@ let encode_short : u8 -> u32 -> u32 -> u32 -> u32 -> bytes -> str -> string -> s
   | want left from hit len data text made
     when 0 < left ∧ hit < len ∧ len ≤ slice.len data -> (
       let more := "${made}${part from hit text}${named data[hit]}";
-      let next := next_mark want (len - hit) (hit + 1) len data;
+      let next := next_mark want (hit + 1) data;
       encode_short want (left - 1) (hit + 1) next len data text more
     )
   | _ _ from _ len _ text made -> "${made}${part from len text}"
@@ -120,7 +123,7 @@ let write_runs :
           let stop   := u32 (packed >> 32);
           let count  := u32 (packed & 4294967295);
           let more   := "${made}${chunk_of count buf}";
-          let next   := next_mark want (len - stop) stop len data;
+          let next   := next_mark want stop data;
           write_runs want (left - 1) stop next len data text buf more
         )
     )
@@ -149,7 +152,7 @@ let fill_chunk :
         let stop     := match room < len - next_at with
           | true  -> next_at + room
           | false -> len;
-        let next_hit := next_mark want (stop - next_at) next_at stop data;
+        let next_hit := after_entity want next_at stop data;
         fill_chunk want (rem - 1) next_at next_hit len data buf next_out
       )
   | _ _ at hit len data buf out
@@ -164,6 +167,17 @@ let fill_chunk :
         ((u64 hit << 32) | u64 (out + span))
       )
   | _ _ at _ _ _ _ out -> ((u64 at << 32) | u64 out)
+
+// Adjacent entities are common. Test the first byte directly, then
+// limit the scan to the remaining headroom of this chunk.
+let after_entity : u8 -> u32 -> u32 -> bytes -> u32 :=
+  | want at stop data when at < stop ∧ stop ≤ slice.len data -> (
+    let m := mark_table[u32 data[at] & 255] & want;
+    match m with
+      | 0 -> next_mark want (at + 1) data[0..stop]
+      | _ -> at
+  )
+  | _ at _ _ -> at
 
 let write_entity : u8 -> mut {s} (slice u8) -> u32 -> u32 / state s :=
   | 34 buf pos when 5 < slice.len buf ∧ pos < slice.len buf - 5 -> (

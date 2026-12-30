@@ -599,3 +599,37 @@ the sum of the counts. The prefix run fell from 18.50 to 12.69 ms
 each followed by NUL, the run took 4.9% longer. With 779 copies of
 one LF followed by 511 `x` bytes and NUL, time changed by −0.1%.
 The median peak footprint for this driver fell by 16 KiB.
+
+## Searching for HTML entities
+
+Compare the Full library at 14a8c021a2 with the fixed byte sets in
+[the encoder](../../../lyren/std/next/encoding/html.lyr) on Apple M2 Max.
+The old scan combined four table lookups at a time. Now the content
+search checks for ampersands and both angle brackets. Attribute values
+also check for both quotes. After each entity in a chunk, check the next
+byte directly. A scan inside the chunk can only see the remaining room.
+The native loops use `ldr q` and three or five `cmeq.16b` instructions.
+The eight-byte tail duplicates one bounded load with `dup.2d`.
+
+Build separate drivers with the same `lyr build --dialect full`. Read the
+original and its expected output separated by NUL. Use the base revision
+for all input files. Check each result from `html.encode` or
+`html.encode_value` against Python's `xml.sax.saxutils.escape`, adding
+`&quot;` and `&#39;` for the quotes in values only. Repeat 512 times for
+files, 25,000 for inputs over 100 bytes and 200,000 for shorter ones.
+Check the final count. After two warmup pairs, alternate process order
+for 25 pairs. These are median paired changes including process startup,
+with cycles from `/usr/bin/time -l`.
+
+| Input | Content time | Content cycles | Value time | Value cycles |
+| --- | ---: | ---: | ---: | ---: |
+| lyren/std/README.md | −27.0% | −45.1% | −24.9% | −40.1% |
+| lyren/syntax/lexer.lyr | −19.3% | −21.9% | −16.7% | −19.2% |
+| lyren/std/next/encoding/html.lyr | −18.4% | −23.2% | −15.7% | −19.9% |
+| `class-identifier` | −15.2% | −23.4% | −13.2% | −22.0% |
+| 512 copies of `x` | −43.6% | −59.3% | −41.6% | −56.3% |
+| Eight copies of `<a x='y'>&"</a>` | −9.5% | −11.9% | −3.0% | −4.3% |
+| `a&b` | −1.3% | −1.7% | −1.3% | +0.3% |
+
+Both drivers stayed at 33,896 bytes. Median peak footprint fell by
+16 KiB. The three-byte control shows little difference.
