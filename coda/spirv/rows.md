@@ -375,6 +375,28 @@ and 9. At 7,811 × 13 the first M2 Max comparison selected two trees
 and went from 229 to 204 µs. In reverse both chose the unchanged
 subgroup and took 204 and 205 µs. There was no consistent cached gain.
 
+For 2,048–4,095 words, repeat with a control at `236bc3c46c`.
+Use these widths with 1, 11 and 64 rows. At 2,049 words each lane
+reads four words in each of eight full batches. Lane zero adds the
+last word in a separate loop. At 2,177 words the last 129 words
+fit three stripes, so the main loop takes four turns of eight reads.
+
+```text
+2055 2111 2113 2175 2241 2303 2305 2417 2547 2597 2717 2883
+3011 3103 3261 3379 3437 3569 3627 3711 3857 3971 4089
+```
+
+Of 69 direct medians, 62 fell on M2 Max and 56 in reverse.
+SwiftShader had 66 and 64. At 4,089 × 64 the M2 Max medians in µs
+went from 260 to 252.5 and 260.5 to 257. SwiftShader went from
+497.5 to 403.5 and 386 to 342. At 2,883 × 64 M2 Max rose from
+229.5 to 231.5 and 230 to 234.
+
+With 11 rows and cached choices, 20 of 23 medians fell on M2 Max
+forward and 7 in reverse. SwiftShader had 11 and 9. All four
+comparisons at 4,089 × 11 selected the unchanged subgroup shader
+for both bundles.
+
 ## Fixed-width tree tails
 
 Use the [subgroup replay](#subgroup-tails) with `sum` in place of
