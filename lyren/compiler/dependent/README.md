@@ -103,6 +103,11 @@ decimal     = [0-9]+
 
 ## Checking rules
 
+For a circular reference (`E32`), the CLI and editor report a dependency
+cycle at the closing use. The declaration must be the one being checked
+or [waiting on it](groups.lyr). A missing name still gets the spelling
+hint. Only progress mode (`P`) adds ` (dependency cycle).` to the verdict.
+
 For a duplicate input (`E33`), the CLI and editor point to the repeated name
 and give the first declaration's one-based index in the same input list.
 Count written inputs, including unnamed arrows and explicit braces. Skip
