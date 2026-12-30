@@ -451,7 +451,13 @@ access. Where the code checks bounds, each access still needs its proof.
 [access.lyr](access.lyr) supports unaligned 2- and 8-byte accesses (adding 1 and 7 before bounds checks). [ranges.lyr](ranges.lyr) uses `x15`–`x17` (saving `x0`/`x1` on stack) and checks 64-bit end bounds (even for count 0; `copy` checks max start + count) before writing.
 
 - With [system faults](outside.md), [few.lyr](few.lyr) inlines known
-  counts from 1 through 64. At 17 to 32 bytes, `ldur q30` and `stur q30`
+  counts from 1 through 64. [actions.lyr](../../machine/actions.lyr)
+  passes the registers holding the two offsets, using distinct scratch
+  registers for literals or spills. Add the memory base directly to each
+  zero-extended offset, placing the addresses in `x15` and `x16`. Only
+  these scratch registers can advance. The original offsets may still
+  be live and both arguments may name one value.
+  At 17 to 32 bytes, `ldur q30` and `stur q30`
   reach the last vector at byte offset `n - 16` without adjusting either
   base. At 33 to 64 bytes, load the last vector into `q29` and the
   first 32 bytes into `q30` and `q31` with a pair load. At 49 bytes and

@@ -514,3 +514,25 @@ the range routine, 10.95 with the middle pair, 9.70 for LLVM and 9.84
 with MLIR passes. LLVM could interleave loads and stores in this loop.
 At 64 bytes and gap 3 the corresponding counts were 13.96, 13.32,
 14.10 and 14.22. The unchanged controls varied by +1.09% and +1.12%.
+
+## Using the offset registers
+
+Use the same fixed copy loop on the M4 Max with six million iterations,
+six placements and sixteen rounds. Compare four runs in each round.
+Repeat the 64-byte emitter, pass each allocated offset register straight
+to the address addition, and try register-indexed loads and stores for
+copies of one piece. Check every sum against the snapshot result.
+
+| Bytes, gap 512 | Instructions, adds | Cycles, adds | Cycles, indexed | Original twice, cycles |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | −10.12% | −0.17% | +1.24% | −0.07% |
+| 2 | −9.63% | −0.20% | +1.74% | −0.06% |
+| 4 | −9.62% | +0.21% | +1.80% | +0.06% |
+| 8 | −9.63% | +0.05% | +1.50% | +0.32% |
+| 16 | −9.63% | −0.22% | +1.66% | +0.16% |
+
+Keep the two address additions. Dropping them too saved more instructions
+but increased cycles for every single-piece size. Removing only the moves
+saved eight object bytes in each loop and showed no consistent cycle
+change. At 40, 49 and 64 bytes the instruction savings were 8.78%, 8.08%
+and 8.07%. Sieve used one allocated offset and saved four bytes.

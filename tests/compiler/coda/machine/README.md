@@ -84,6 +84,11 @@ looking for a fault. A failing target with 32 bytes left must preserve
 the last byte, even though the first pair would fit. At 49 bytes the
 test reads offset 32, which only the middle pair covers. At 65 bytes
 it reads offset 48, the gap if the inline limit is raised by one.
+The `offsets` entry alternates the direction of three overlapping
+copies of 64, 16 and 8 bytes. It reads the original offsets after
+the pair instructions and checks both single-piece copies. In `same`,
+one argument supplies both offsets. A 49-byte copy must still trap
+when only 48 bytes remain, even if it would leave the bytes untouched.
 See [the copy bounds](../../../../coda/arch/aarch64/outside.md).
 
 [word_splats.coda](../graph/modules/word_splats.coda) stores the result of each
