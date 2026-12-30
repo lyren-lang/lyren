@@ -1,10 +1,16 @@
 // Point updates preserve ordering, failure atomicity and connection counters.
-let env.core.mem.(mut)
+let env.core.(
+  array.(vec),
+  effect.(attempt, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  result.(err, ok),
+)
 let env.std.(
   sqlite,
   sqlite.checks.(check, query),
-  sqlite.engine.(open),
-  testing.(it, suite),
+  sqlite.engine.(database, execute, message, open, problem),
+  testing.(expect, it, suite),
 )
 
 let main :=
@@ -73,3 +79,36 @@ let main :=
       query db "SELECT id,n,s FROM t ORDER BY n" "[3,3,b][1,7,c]"
       query db "REPLACE INTO t VALUES(2,1,'z')"  "1"
       query db "SELECT id FROM t ORDER BY n"     "[2][3][1]"
+    with it "undoes a refused append after another index has grown"
+      let db := mut (open ())
+      query db "CREATE TABLE t(n INT,m INT)" "0"
+      query db "CREATE INDEX i ON t(n)"      "0"
+      query db "CREATE INDEX j ON t(m)"      "0"
+      restrict db
+      let s   := sqlite.of "INSERT INTO t VALUES(3,7),(2,8) RETURNING rowid"
+      let out := with attempt problem
+        with attempt oom
+          execute s db
+      let result := match out with
+        | ok (err _) -> "refused"
+        | ok (ok  _) -> "inserted"
+        | err why    -> message why
+      expect result "refused"
+      query db "SELECT * FROM t" ""
+      query db "INSERT INTO t VALUES(1,2)" "1"
+      query db "SELECT rowid,n,m FROM t ORDER BY n" "[1,1,2]"
+      query db "SELECT rowid,n,m FROM t ORDER BY m" "[1,1,2]"
+
+// Let only the second empty index run out of room on its second entry.
+let tiny := arena 1
+
+let restrict : mut database -> () / alloc, state :=
+  | db when 0 < vec.len db.tables -> (
+    let t := mut db.tables[0];
+    match vec.len t.indexes with
+      | _ when 1 < vec.len t.indexes ->
+        t.indexes[1].ids := vec.empty_in tiny ()
+        ()
+      | _                            -> ()
+  )
+  | _                             -> ()
