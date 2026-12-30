@@ -74,8 +74,12 @@ check the transfer, including a second use and an omitted log effect.
 the body is unreachable. A nominal literal keeps its words as aliases so
 the drop helper needs no syntax tree to recover its value.
 
-A future can also end in a direct call that consumes its input. It
-takes that input at capture. A call outside a future takes it at entry.
+A future can also consume its input in a direct call before its last
+expression. It takes that input at capture. A call outside a future takes
+it at entry. Both the planner and the native generator follow the
+statements before the call and stop at a shadowing binding.
+[EFF.TASK.976–991](../.x/tests/effects/tasks/early_transfers.lyr) exercise
+unpolled futures and cancellation on either side of the call.
 The prelude's `fail f` takes the owner into the failure. The frame
 retains the duty until that step, including during cancellation. An
 attempt receiving the error owns it until discard, a match or rethrow.
