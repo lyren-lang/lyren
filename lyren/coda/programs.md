@@ -217,7 +217,7 @@ Acceptance milestones (parts of 1, 2a, 3, 4 already run in [suite 75](../../test
 | 3 | Reachable instances + growing types/closures/evidence | Evaluator parity for multi-type/row/fn, growing recursion, dual dynamic-size pairs |
 | 4 | Section 4 heap + box/vec drops + const providers | Vec alloc/drop loop outlives heap; arena OOM matches evaluator |
 | 5 | Cyclic drops, [destructors](#destructors) and [counted owners](#counted-owners) (done; other providers/packages once checker accepts) | 1M-node list, box-list, vec-tree drop in small room in recursive order |
-| 6 | Strings. Their blocks go back; `oom` for a full text space waits for the checker to ask for it ([#3566](https://github.com/ubugeeei-prod/lyren/issues/3566)) | Same reuse/OOM criteria as step 4 |
+| 6 | Strings, with their [patterns](data.md#text-patterns) and the text library (done: blocks go back; `oom` for a full text space waits for the checker to ask for it, [#3566](https://github.com/ubugeeei-prod/lyren/issues/3566)) | Same reuse/OOM criteria as step 4 |
 
 Each step adds cross-checked cases (evaluator, Coda interpreter for small runs, native Linux for long/stderr runs), free-list leak checks after `main`, and negative controls for missed/double drops.
 
