@@ -119,8 +119,10 @@ even or odd lane. A byte rotation wraps within that register using `ext`.
 
 For word inserts, fill the result from low to high. When the destination
 is the starting vector, omit both copies through a temporary if every
-read of an earlier destination word sees its original value. A swap of
-two words still needs the temporary.
+read of an earlier destination word sees its original value. For a
+swap or another destructive update, save the starting vector once. Read
+its words from the saved copy while inserting into the destination.
+Words from the other input still come from their original register.
 
 For an arbitrary byte permutation, `tbl` reads a single register if all
 indices select that input or both operands occupy the same register.
