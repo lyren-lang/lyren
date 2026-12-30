@@ -20,6 +20,13 @@ and for AVX2, which take about as long as all other runs.
 [running.lyr](running.lyr) knows how a program starts here and what Linux says about its end.
 [Windows](../windows/README.md) has the same programs and another such file.
 
+[deferred_index.coda](../graph/modules/deferred_index.coda) tests both ways
+through a forward branch after a scaled load. On x86-64, adding 1 or 2
+between the branch and its target gives displacements of 127 or 128 bytes.
+The longer one needs a retry. For input B, the load at 66 × 4 yields `*`.
+Leaving the address marked as deferred across the retry scales the index
+twice and reads 64 at 1056, producing `BB` in the altered lowerer.
+
 The file of a target also says what starts a program. For another processor that is
 QEMU from the package `qemu-user-static` of Debian or Ubuntu, with the program as its
 argument. The suite finds QEMU on the
