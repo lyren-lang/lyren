@@ -167,7 +167,9 @@ with the children block as frame.
   The decision at `machine_cleanup` is followed by the 14 payload words
   allowed by [lower_fail](failures.lyr) and the selector link. The type
   determines how many words the destructor reads. See
-  [RUN.UNIT.737–748](../.x/tests/evaluation/units/wide_cleanup.lyr).
+  [RUN.UNIT.737–750](../.x/tests/evaluation/units/wide_cleanup.lyr).
+  If main returns the error in a result, [emit_claim](shown_arrays.lyr)
+  passes every payload word to the destructor before reporting the value.
   When [an owned error](../.x/tests/evaluation/units/cleanup_payloads.lyr)
   moves there, `restore_work` returns a success tag for the child's cleanup
   result. Its unwind action then sees unit. Later errors keep their failure
