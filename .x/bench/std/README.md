@@ -364,3 +364,40 @@ Repeating x against X took 33%, 49%, 57% and 76% less time at 4, 8, 12
 and 64 bytes. At 1, 2 and 3 bytes time rose 11%, 3% and 6%. Replacing
 the first X with y cost 11% more at 12 bytes. Replacing the last X
 instead saved 62%. Median peak footprint fell by 16 KiB in this control.
+
+### Seeking the first byte of a text capture
+
+Use the NUL-terminated output of `git ls-tree -rz --name-only bec9336ad2`
+(22,066 paths) and a second input containing only the last component of
+each path. Gather once and run `text.split_ascii 0` 100 times. Count
+matches and sum the byte lengths of the accepted parts. Check both totals
+against an independent byte search. The segment case uses
+`http.message.segment`. For the two searches, capture the part before
+the first literal with `"${part}.${_}"` or `"${part}.ly${_}"`. For the
+anchor, capture the part before the suffix with `"${part}.lyr"`.
+
+Build Full native programs with the same tools on each side, changing
+only `coda_finish` from the baseline at `bec9336ad2`. The AArch64
+search now contains `ldr q` and `cmeq.16b`. After two warm-up pairs,
+alternate process order for 25 pairs on an M2 Max. The first two
+columns of measurements show median wall milliseconds including startup
+and input. Changes are medians of paired differences in percent. Measure
+cycles, instructions and peak footprint with `/usr/bin/time -l`.
+
+| Case | Input | Before | After | Time | Cycles | Instructions |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Segment | Names | 94.02 | 63.14 | −32.8% | −34.2% | −44.4% |
+| Segment | Paths | 55.57 | 44.03 | −21.2% | −22.7% | −14.3% |
+| First dot | Names | 83.48 | 51.67 | −38.2% | −40.2% | −40.9% |
+| First dot | Paths | 157.17 | 63.50 | −59.6% | −61.2% | −63.3% |
+| First .ly | Names | 96.65 | 64.35 | −33.3% | −34.8% | −36.9% |
+| First .ly | Paths | 177.20 | 84.11 | −52.5% | −53.7% | −57.0% |
+| Anchor | Names | 40.70 | 40.49 | −0.6% | −0.4% | +0.0% |
+| Anchor | Paths | 44.38 | 44.52 | +0.1% | +0.2% | −0.0% |
+
+All executables were 33,896 bytes. Median peak footprint fell by 16 KiB
+for first-dot searches and stayed unchanged for the other rows. With
+22,066 copies of `.lyr`, the first byte already matches and the extra
+setup raised time by 4.7% for the dot and 6.1% for `.ly`. With sixteen
+repetitions of `.l` per name, a search for `.ly` cost 3.4% more. The
+border matcher still handles all candidates after the first.
