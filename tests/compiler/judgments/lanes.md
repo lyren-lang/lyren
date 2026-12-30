@@ -12,7 +12,7 @@ the programs that rules R085 and R086 and the book decide, and
 | [lanes_truth](cases/lanes_truth.lyr) | lanes_numeral | The scalars of a lane have no list, so only integers of 8 to 128 bits and floating numbers are lanes. |
 | [lanes_named](cases/lanes_named.lyr) | lanes_none | A number of lanes that a letter names is unsupported. |
 | [lanes_less](cases/lanes_less.lyr) | less | `<` would give a mask or a truth value, and no chapter says which, so it is unsupported. |
-| [lanes_bits](cases/lanes_bits.lyr) | lanes_less | The checker has yet to implement [integer lane operations](../../../lyren/.x/spec/35-abi.md#lane-operations). |
+| [lanes_bits](cases/lanes_bits.lyr) | lanes_less | [Chapter 35](../../../lyren/.x/spec/35-abi.md#lane-operations) gives 1 in both lanes of `octets & octets`. |
 | [lanes_minus](cases/lanes_minus.lyr) | lanes_less | A prefix `-` on a vector is unsupported. |
 | [lanes_equal_floats](cases/lanes_equal_floats.lyr) | lanes_less | `simd.eq` on floating numbers could be `ieee.equal` or `bits.equal`, so it is unsupported. |
 | [lanes_less_signed](cases/lanes_less_signed.lyr) | lanes_equal_floats | What `simd.lt_u` does with signed lanes is open, so it is unsupported. |
