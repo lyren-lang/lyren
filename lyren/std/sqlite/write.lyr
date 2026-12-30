@@ -4,11 +4,11 @@ let env.core.(
   arith.(checked),
   array.(vec),
   bool.(bool, false, true),
-  effect.(diverge, fail, state),
+  effect.(attempt, diverge, fail, state),
   failure.(oom),
   mem.(alloc, mut, ref),
   num.(i64, u32),
-  option.(none, some),
+  option.(none, option, some),
   result.(err, ok),
 )
 let env.std.(
@@ -19,30 +19,52 @@ let env.std.(
   sqlite.predicate.(
     accepts, cell, column_number, compare, conditions, is_null, same, term
   ),
+  sqlite.projection.(aggregate, columns, evaluate, expression, fill, scalar),
   sqlite.store.(
-    answer, changed, column, constraint, copy_row, copy_rows, duplicate,
-    duplicate_value, empty, mismatch, overflow, problem, push, table
+    answer, column, constraint, copy_row, copy_rows, duplicate, empty, mismatch,
+    overflow, problem, push, table, unsupported
   ),
   vec,
 )
 
+// A batch owns the candidate table and the rows to return. A failure drops
+// both. Nothing is observable until all expressions and indexes have succeeded.
+let batch := (
+  rows    : vec (vec value),
+  columns : vec expression,
+  output  : answer
+)
+
 let {package} insert :
-  ref (vec value) -> mut prepared -> mut table ->
+  bool -> ref (vec value) -> mut prepared -> mut table ->
     answer / alloc, fail oom, fail problem, state, diverge :=
-  | args q t ->
-    let order := mut (empty ())
-    match take "(" q with
-      | true  ->
-        names t q order
-        need ")" q
-      | false -> all 0 (vec.len t.columns) order
-    need "values" q
-    let rows := mut (copy_rows t.rows)
-    append order t args q rows
-    finish q
-    let count := vec.len rows - vec.len t.rows
-    replace rows t
-    changed count
+  | ignore args q t ->
+    let pending := mut (empty ())
+    inputs t args q pending
+    let staged := mut (prepare_batch args q t)
+    staged.rows := copy_rows t.rows
+    vec.reverse pending
+    append ignore t pending staged
+    publish staged t
+
+let inputs :
+  ref table -> ref (vec value) -> mut prepared -> mut (vec (vec value)) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | t args q pending -> match take "default" q with
+    | true  ->
+      need "values" q
+      let row := mut (empty ())
+      blank (vec.len t.columns) row
+      push row pending
+    | false ->
+      let order := mut (empty ())
+      match take "(" q with
+        | true  ->
+          names t q order
+          need ")" q
+        | false -> all 0 (vec.len t.columns) order
+      need "values" q
+      parse_rows order (vec.len t.columns) args q pending
 
 let names :
   ref table -> mut prepared -> mut (vec u32) ->
@@ -67,19 +89,18 @@ let {package} all :
     all (i + 1) n order
   | _ _ _ -> ()
 
-let append :
-  ref (vec u32) -> ref table -> ref (vec value) -> mut prepared ->
-    mut (vec (vec value)) -> () / alloc, fail oom, fail problem, state, diverge :=
-  | order t args q rows ->
+let parse_rows :
+  ref (vec u32) -> u32 -> ref (vec value) -> mut prepared -> mut (vec (vec value)) ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | order width args q pending ->
     need "(" q
     let row := mut (empty ())
-    blank (vec.len t.columns) row
+    blank width row
     values 0 order args q row
     need ")" q
-    allocate t.key rows row
-    store t row rows
+    push row pending
     match take "," q with
-      | true  -> append order t args q rows
+      | true  -> parse_rows order width args q pending
       | false -> ()
 
 let blank : u32 -> mut (vec value) -> () / alloc, fail oom, state, diverge :=
@@ -106,6 +127,32 @@ let put : u32 -> value -> mut (vec value) -> () / fail problem, state :=
     ()
   | _ _ _ -> fail mismatch
 
+let prepare_batch :
+  ref (vec value) -> mut prepared -> ref table ->
+    batch / alloc, fail oom, fail problem, state, diverge :=
+  | args q t ->
+    let cols := mut (empty ())
+    match take "returning" q with
+      | true  -> columns t args q cols
+      | false -> ()
+    finish q
+    match aggregate 0 false false cols with
+      | true  -> fail unsupported
+      | false ->
+        let out := answer (changes := 0, width := vec.len cols, rows := empty ())
+        batch (rows := empty (), columns := cols, output := out)
+
+let append :
+  bool -> ref table -> mut (vec (vec value)) -> mut batch ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | ignore t pending staged -> match vec.pop pending with
+    | none -> ()
+    | some input ->
+      let row := mut input
+      allocate t.key staged.rows row
+      accept ignore t row staged
+      append ignore t pending staged
+
 let allocate :
   u32 -> ref (vec (vec value)) -> mut (vec value) -> () / fail problem, state :=
   | k rows row when k < vec.len row ∧ is_null row[k] ->
@@ -127,22 +174,41 @@ let increment : i64 -> i64 / fail problem :=
     | some m -> m
     | none   -> fail overflow
 
-let store :
-  ref table -> vec value -> mut (vec (vec value)) ->
+let accept :
+  bool -> ref table -> vec value -> mut batch ->
     () / alloc, fail oom, fail problem, state, diverge :=
+  | ignore t row staged -> match position ignore t row staged.rows with
+    | none    -> ()
+    | some at ->
+      report row staged
+      store at row staged.rows
+
+// OR IGNORE suppresses only a row constraint. In particular, a bad rowid
+// type or an expression failure aborts the whole statement.
+let position :
+  bool -> ref table -> ref (vec value) -> ref (vec (vec value)) ->
+    option u32 / fail problem, diverge :=
+  | ignore t row rows -> match with (attempt problem) (checked_slot t row rows) with
+    | ok at -> some at
+    | err constraint when ignore -> none
+    | err why -> fail why
+
+let checked_slot :
+  ref table -> ref (vec value) -> ref (vec (vec value)) ->
+    u32 / fail problem, diverge :=
   | t row rows ->
+    // A rowid type error takes precedence over ignorable constraints.
+    let at := slot 0 t.key row rows
     validate 0 t row rows
-    let at := slot t.key row rows
-    match vec.insert at row rows with
-      | ok _  -> ()
-      | err _ -> fail (oom ())
+    at
 
 let slot :
-  u32 -> ref (vec value) -> ref (vec (vec value)) -> u32 / fail problem, diverge :=
-  | k row rows when k < vec.len row -> (
+  u32 -> u32 -> ref (vec value) -> ref (vec (vec value)) ->
+    u32 / fail problem, diverge :=
+  | start k row rows when k < vec.len row -> (
     match row[k] with
       | integer _ -> (
-        let at := lower k row[k] 0 (vec.len rows) rows;
+        let at := lower k row[k] start (vec.len rows) rows;
         match at with
           | i when i < vec.len rows -> (
             match same row[k] (cell k rows[i]) with
@@ -153,7 +219,7 @@ let slot :
       )
       | _         -> fail mismatch
   )
-  | _ _ rows -> vec.len rows
+  | _ _ _ rows -> vec.len rows
 
 let {package} lower :
   u32 -> ref value -> u32 -> u32 -> ref (vec (vec value)) -> u32 / diverge :=
@@ -200,9 +266,30 @@ let ensure_new :
   )
   | _ _ _ _ -> ()
 
+let report :
+  ref (vec value) -> mut batch -> () / alloc, fail oom, fail problem, state, diverge :=
+  | source staged ->
+    staged.output.changes := staged.output.changes + 1
+    match staged.output.width with
+      | 0 -> ()
+      | _ ->
+        let out := mut (empty ())
+        fill 0 staged.columns source out
+        push out staged.output.rows
+
+let store : u32 -> vec value -> mut (vec (vec value)) -> () / alloc, fail oom, state :=
+  | at row rows -> match vec.insert at row rows with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let publish : batch -> mut table -> answer / alloc, fail oom, state, diverge :=
+  | (rows := rows, columns := _, output := out) t ->
+    replace rows t
+    out
+
 let assignment := (
   index : u32,
-  item  : value
+  item  : expression
 )
 
 let {package} change :
@@ -215,12 +302,10 @@ let {package} change :
       | false ->
         need "set" q
         assignments t args q edits
-    let tests := conditions t args q
-    finish q
-    let rows  := mut (empty ())
-    let count := rebuild 0 0 tests edits t rows
-    replace rows t
-    changed count
+    let tests  := conditions t args q
+    let staged := mut (prepare_batch args q t)
+    rebuild 0 tests edits t staged
+    publish staged t
 
 let assignments :
   ref table -> ref (vec value) -> mut prepared -> mut (vec assignment) ->
@@ -228,38 +313,55 @@ let assignments :
   | t args q edits ->
     let k := column_number t q
     need "=" q
-    let v := atom args q
+    let v := scalar t args q
     push (assignment (index := k, item := v)) edits
     match take "," q with
       | true  -> assignments t args q edits
       | false -> ()
 
 let rebuild :
-  u32 -> u32 -> ref (vec term) -> ref (vec assignment) -> ref table ->
-    mut (vec (vec value)) -> u32 / alloc, fail oom, fail problem, state, diverge :=
-  | i count tests edits t rows when i < vec.len t.rows -> (
+  u32 -> ref (vec term) -> ref (vec assignment) -> ref table -> mut batch ->
+    () / alloc, fail oom, fail problem, state, diverge :=
+  | i tests edits t staged when i < vec.len t.rows -> (
     match accepts 0 tests t.rows[i] with
-      | true  ->
-        update edits t t.rows[i] rows
-        rebuild (i + 1) (count + 1) tests edits t rows
+      | true  -> update (i + 1) edits t t.rows[i] staged
       | false ->
-        store t (copy_row t.rows[i]) rows
-        rebuild (i + 1) count tests edits t rows
+        let at := checked_slot t t.rows[i] staged.rows
+        store at (copy_row t.rows[i]) staged.rows;
+    rebuild (i + 1) tests edits t staged
   )
-  | _ count _ _ _ _ -> count
+  | _ _ _ _ _ -> ()
 
 let update :
-  ref (vec assignment) -> ref table -> ref (vec value) -> mut (vec (vec value)) ->
+  u32 -> ref (vec assignment) -> ref table -> ref (vec value) -> mut batch ->
     () / alloc, fail oom, fail problem, state, diverge :=
-  | edits t old rows when 0 < vec.len edits ->
+  | next edits t old staged when 0 < vec.len edits ->
     let row := mut (copy_row old)
-    apply 0 edits row
-    store t row rows
-  | _ _ _ _ -> ()
+    apply 0 edits old row
+    remaining 0 next edits t row
+    accept false t row staged
+  | _ _ _ old staged -> report old staged
 
 let apply :
-  u32 -> ref (vec assignment) -> mut (vec value) -> () / fail problem, state, diverge :=
-  | i edits row when i < vec.len edits ->
-    put edits[i].index (duplicate_value edits[i].item) row
-    apply (i + 1) edits row
-  | _ _ _ -> ()
+  u32 -> ref (vec assignment) -> ref (vec value) -> mut (vec value) ->
+    () / fail problem, state, diverge :=
+  | i edits old row when i < vec.len edits ->
+    put edits[i].index (evaluate edits[i].item old) row
+    apply (i + 1) edits old row
+  | _ _ _ _ -> ()
+
+// SQLite checks uniqueness after each row. The candidate table holds only
+// earlier rows, so also check the unchanged suffix before accepting an edit.
+let remaining :
+  u32 -> u32 -> ref (vec assignment) -> ref table -> ref (vec value) ->
+    () / fail problem, diverge :=
+  | i next edits t row when i < vec.len edits ->
+    match edits[i].index with
+      | k when k = t.key ->
+        let _ := slot next k row t.rows
+        ()
+      | k when k < vec.len t.columns ∧ k < vec.len row ∧ t.columns[k].unique ->
+        ensure_new next k row[k] t.rows
+      | _                                                                    -> ()
+    remaining (i + 1) next edits t row
+  | _ _ _ _ _ -> ()

@@ -3,7 +3,7 @@
 let env.core.(
   arith.(mod),
   array.(vec),
-  effect.(attempt, diverge, fail),
+  effect.(attempt, diverge, fail, log, state),
   failure.(oom),
   mem.(alloc, mut, ref),
   num.(i64, u32, u64),
@@ -12,7 +12,7 @@ let env.core.(
 let env.std.(
   hash, num.i64, sqlite,
   sqlite.(integer, statement, value, words),
-  sqlite.engine.(execute, open, prepare, problem, run),
+  sqlite.engine.(database, execute, open, prepare, problem, run),
   sqlite.sqlike.(point, range, update),
   testing.bench, vec,
 )
@@ -24,13 +24,7 @@ let main :=
     let _  := execute (sqlite.then "grp INTEGER,title TEXT)" s) db
     let _  := execute (seed 0 (sqlite.of "INSERT INTO t VALUES")) db
     let _  := execute (sqlite.of "CREATE INDEX ix_t_n ON t(n)") db
-    bench.run "constant" (
-      | n -> (
-        let s := sqlite.of "SELECT ${i64 n}+1 AS n,upper(${"hello"}) AS t";
-        let a := execute s db;
-        consume a.rows
-      )
-    )
+    measure "constant" constant db
     let query := mut (prepare "SELECT id,n,title FROM t WHERE id=?")
     bench.run "prepared point" (
       | n -> (
@@ -39,48 +33,51 @@ let main :=
         consume a.rows
       )
     )
-    bench.run "point" (
-      | n -> (
-        let a := execute (point (i64 (mod n 100) + 1)) db;
-        consume a.rows
-      )
+    measure "point"     lookup    db
+    measure "miss"      miss      db
+    measure "range"     span      db
+    measure "limit"     limited   db
+    measure "aggregate" aggregate db
+    measure "scan"      scan      db
+    measure "update"    change    db
+    measure "update returning" returning db
+
+let workload := (
+  | constant
+  | lookup
+  | miss
+  | span
+  | limited
+  | aggregate
+  | scan
+  | change
+  | returning
+)
+
+let measure :
+  string -> workload -> mut database ->
+    () / log, clock, alloc, fail oom, fail problem, state, diverge :=
+  | title kind db -> bench.run title (
+    | n -> (
+      let a := execute (request kind n) db;
+      match a.width with
+        | 0 -> u64 a.changes
+        | _ -> consume a.rows
     )
-    bench.run "miss" (
-      | n -> (
-        let a := execute (point (i64 n + 101)) db;
-        consume a.rows
-      )
-    )
-    bench.run "range" (
-      | n -> (
-        let a := execute (range (i64 (mod n 90) * 3)) db;
-        consume a.rows
-      )
-    )
-    bench.run "limit" (
-      | _ -> (
-        let a := execute (sqlite.of "SELECT id,n,title FROM t ORDER BY id LIMIT 10") db;
-        consume a.rows
-      )
-    )
-    bench.run "aggregate" (
-      | _ -> (
-        let a := execute (sqlite.of "SELECT sum(n),count(*) FROM t") db;
-        consume a.rows
-      )
-    )
-    bench.run "scan" (
-      | _ -> (
-        let a := execute (sqlite.of "SELECT id,n,title FROM t ORDER BY id") db;
-        consume a.rows
-      )
-    )
-    bench.run "update" (
-      | n -> (
-        let a := execute (update (i64 n) (i64 (mod n 100) + 1)) db;
-        u64 a.changes
-      )
-    )
+  )
+
+let request : workload -> u32 -> statement / alloc, fail oom :=
+  | constant n  -> sqlite.of "SELECT ${i64 n}+1 AS n,upper(${"hello"}) AS t"
+  | lookup n    -> point (i64 (mod n 100) + 1)
+  | miss n      -> point (i64 n + 101)
+  | span n      -> range (i64 (mod n 90) * 3)
+  | limited _   -> sqlite.of "SELECT id,n,title FROM t ORDER BY id LIMIT 10"
+  | aggregate _ -> sqlite.of "SELECT sum(n),count(*) FROM t"
+  | scan _      -> sqlite.of "SELECT id,n,title FROM t ORDER BY id"
+  | change n    -> update (i64 n) (i64 (mod n 100) + 1)
+  | returning n ->
+    let id := i64 (mod n 100) + 1
+    sqlite.of "UPDATE t SET n=n+1 WHERE id=${id} RETURNING id,n,title"
 
 let seed : u32 -> statement -> statement / alloc, fail oom, diverge :=
   | i s when i < 100 -> (

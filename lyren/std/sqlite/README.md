@@ -56,6 +56,7 @@ The source modules are in `packages/sqlike/src/full`.
 | `parser.mbt`, `sql_prepared.mbt` | [Tokens and parameter slots](parser.lyr) |
 | `model.mbt`, `transaction.mbt` | [Tables and snapshots](store.lyr), [catalog and transactions](engine.lyr) |
 | `primary_index.mbt`, `index_plan.mbt` | [Integer keys and writes](write.lyr), [secondary indexes](indexes.lyr) |
+| `prepare.mbt`, `value.mbt` | [Scalar arithmetic and projections shared by SELECT and RETURNING](projection.lyr) |
 | `in_list_lookup.mbt`, `aggregate_sum.mbt` | [Predicates](predicate.lyr), [selection and aggregation](select.lyr) |
 | `sqlite_writer.mbt` | [Records and varints](record.lyr), [pages and schema](image.lyr) |
 
@@ -65,11 +66,23 @@ The supported subset covers the following operations.
   per column, a single-column primary key, `NOT NULL`, `UNIQUE` and
   `CHECK(column >= 0)`. An omitted or null integer primary key takes the next
   integer after the largest current key, starting at 1 for an empty table.
-- Multi-row `INSERT ... VALUES`, literal or bound assignments in `UPDATE`, and
-  `DELETE`. A statement publishes rows and rebuilt indexes together after validation.
+  For these keys, `rowid`, `_rowid_` and `oid` refer to the key unless a declared
+  column has that name.
+- Multi-row `INSERT ... VALUES`, `INSERT ... DEFAULT VALUES`, `UPDATE` and
+  `DELETE`. Omitted columns start as NULL. `INSERT OR IGNORE` skips rows that
+  violate a uniqueness, NOT NULL or CHECK constraint. A key type error still
+  aborts the statement. Every assignment reads the row before any assignments.
+- Add or subtract a numeric literal or binding from a number or column.
+  Scalar integer overflow promotes the result to a real. Integer `sum` fails on
+  overflow.
+- Append `RETURNING *` or a list of scalar expressions to a write. For example,
+  `UPDATE t SET n=n+1 WHERE id=? RETURNING id,n` returns the incremented value.
+  Inserts and updates return new values. Deletes return old values. The answer
+  counts only successful changes and keeps its width even with zero matches.
+  A statement publishes rows, rebuilt indexes and its answer together after validation.
   `BEGIN` copies the catalog and rows, `ROLLBACK` restores them and `COMMIT` releases
   the snapshot. Nested transactions are rejected.
-- Single-table `SELECT`, `*`, column lists, scalar constants, integer addition,
+- Single-table `SELECT`, `*`, column lists, scalar constants, numeric arithmetic,
   ASCII `upper` on constants, integer `sum`, `count`, comparisons joined by `AND`,
   `IS [NOT] NULL`, scalar or two-column `IN`, one `ORDER BY` key and `LIMIT`.
   Integer primary keys support binary search. A single-column `CREATE INDEX` can
@@ -215,6 +228,7 @@ lyr=$(cat .work/boot-path)
 "$lyr" test //std/sqlite:sqlike_spec
 "$lyr" test //std/sqlite:engine_spec
 "$lyr" test //std/sqlite:changes_spec
+"$lyr" test //std/sqlite:rows_spec
 "$lyr" test //std/sqlite:image_spec
 "$lyr" build lyren/std/sqlite/demo.lyr --out .work/sql_demo
 python3 -B lyren/std/sqlite/test_sqlike.py -v
@@ -243,10 +257,12 @@ checks that even a statement that had already changed a row left both rows intac
 SQLite checks the SQL. The wire format takes unsigned words, so the update binds
 7 in `n=-?` where the statement suite binds −7 in `n=?`.
 
-The [engine](engine_spec.lyr), [changes](changes_spec.lyr) and [image](image_spec.lyr)
-suites run in `./x std_tests`. They exercise the statements against the Lyren
-engine, including failed batches, transaction rollback, index maintenance and
-the maximum-key cases in `insert_allocation_wbtest.mbt`.
+The [engine](engine_spec.lyr), [changes](changes_spec.lyr), [rows](rows_spec.lyr)
+and [image](image_spec.lyr) suites run in `./x std_tests`. They exercise the
+Lyren engine with the `constraints-and-rollback` case in `tests/compatibility/corpus.ts`,
+integer key aliases in `differential-corpus.ts` and maximum-key cases in
+`insert_allocation_wbtest.mbt`. The rows suite also checks that a late failure
+discards all changes from the statement.
 
 The three measurements cover different work. Each line gives the lowest time per
 operation, the median in parentheses and the number of rounds and runs per round.
@@ -259,8 +275,8 @@ operation, the median in parentheses and the number of rounds and runs per round
   `scripts/bench-bulk-write.ts`.
 - [Engine execution](engine_bench.lyr) seeds 100 rows and creates an index once.
   Each run builds a statement and consumes the returned rows or change count.
-  It covers the eight queries in `scripts/bench-sqlite.ts` and repeats the point
-  lookup with the SQL already tokenized.
+  It covers the eight queries in `scripts/bench-sqlite.ts`, repeats the point
+  lookup with the SQL already tokenized and measures an increment with `RETURNING`.
 - `SQLIKE_BENCH=1` times the adapter's eight queries from `scripts/bench-sqlite.ts`
   on 100, 1,000 and 5,000 rows, then point and update on 100 rows with another
   5,000 in the unused table `cold`. The normal test checks the 100-row run.
