@@ -103,16 +103,20 @@ let scalar : bytes -> u32 -> u32 :=
           | _ -> 1;
         write_if b k y (equal b i zero) out
       )
-      | true  -> (
-        let local := prefix b i item 1 span left_tile;
-        match looped with
-          | false -> write_if b 1 at valid local
-          | true  -> (
-            let value := plus b (h + 2) local;
-            let _     := write_if b 1 at valid value;
-            advance b i h width value
-          )
-      )
+      | true  -> match looped with
+        | false -> write_if b 1 at valid (prefix b i item 1 span left_tile)
+        | true  -> (
+          let local := match plan.fast b with
+            | true  -> prefix b i item 1 width left_tile
+            | false -> (
+              let four := combine b i item 1 left_tile;
+              let full := combine b i four 4 right_tile;
+              prefix b i full 16 width left_tile
+            );
+          let value := plus b (h + 2) local;
+          let _     := write_if b 1 at valid value;
+          advance b i h width value
+        )
   )
 
 // Unroll only plain integer sums. Keep the same lane for each column
@@ -131,16 +135,44 @@ let stripe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       add b item (stripe b n start next word (left - 1))
     )
 
-// Six prefix stages end on the right tile. Publish the carry on the
-// left, then protect its next use. Every lane reaches both barriers.
-let advance : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b i h step value -> (
-    let _     := share b left_tile i value;
-    let _     := synchronize b;
-    let carry := shared b left_tile (lit b 63);
-    let _     := synchronize b;
-    finish b h (lit b step) carry
+// Combine four adjacent runs per stage for one-word lanes. Keep the
+// longer register prefixes on the two-way tree to limit live values.
+let combine : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i value distance tile -> (
+    let _ := share b tile i value;
+    let _ := synchronize b;
+    let x := earlier b i tile distance;
+    let y := earlier b i tile (2 * distance);
+    let z := earlier b i tile (3 * distance);
+    add b (add b value x) (add b y z)
   )
+
+let earlier : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i tile distance -> (
+    let step   := lit b distance;
+    let active := at_least b i step;
+    let other  := select b active (sub b i step) zero;
+    select b active (shared b tile other) zero
+  )
+
+// The last prefix stage publishes both half sums on the right.
+// The next chunk writes the left tile and synchronizes before any
+// lane reuses the right tile. Keep the native float broadcast.
+let advance : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i h step value -> match plan.fast b with
+    | false -> (
+      let lo    := shared b right_tile (lit b 31);
+      let hi    := shared b right_tile (lit b 63);
+      let carry := add b (h + 2) (add b hi lo);
+      finish b h (lit b step) carry
+    )
+    | true  -> (
+      let _     := share b left_tile i value;
+      let _     := synchronize b;
+      let carry := shared b left_tile (lit b 63);
+      let _     := synchronize b;
+      finish b h (lit b step) carry
+    )
 
 // A lane owns consecutive positions. Scan the lane totals once per
 // chunk. Only integer addition can recover the preceding prefix by

@@ -73,9 +73,8 @@ operation needs synchronization across workgroups.
   bindings allow the load to bypass shared storage and barriers.
 - One group owns a whole row for ordinary sums and inclusive scans. A sum accumulates
   every 64th element per lane and combines partials at decreasing XOR
-  distances down to 1. Only lane zero writes the result. A scan combines successively
-  longer prefixes at doubling distances and adds the carry from the
-  previous chunk. Lane 63 supplies the next carry.
+  distances down to 1. Only lane zero writes the result. A scan combines
+  successively longer prefixes and adds the preceding chunk's carry.
 - For shared tiles, [matrix multiplication](matrix.lyr) loads 8 × 8 words per input
   per step of the inner dimension. Lane (i,j) computes one result using two
   four-element vector products or native `OpDot` instructions per step.
@@ -100,11 +99,19 @@ also orders the preceding reads before the next overwrite. A one-stage
 tree therefore needs only one array. A row of one integer needs none.
 
 For up to 64 integers, remove the loop and round the active width up
-to a power of two. All 64 lanes still participate. For a longer scan
-each chunk ends on the right array after six stages. Lane 63 publishes
-the carry along with its peers on the left. Two more barriers order
-that broadcast and the first publication of the next chunk. Native
-floating point retains its original loop and addition order.
+to a power of two. All 64 lanes still participate. Integer scans of
+65 through 8,191 words use four stages per 64-word chunk. First combine
+up to four consecutive words ending at each lane, then up to four
+such runs at offsets 0, 4, 8 and 12. Missing predecessors contribute
+zero. Doubling twice gives prefixes of up to 32 and 64 words.
+
+Both this scan and the [wide scan](#wide-integer-scans) publish the
+last stage's operands on the right tile. Entries 31 and 63 hold the
+two half sums. Each lane can add them to its previous carry after the
+last barrier. The next chunk writes the left tile first. Its first
+barrier orders every carry read before the next write to the right
+tile. Native floats keep the six doubling stages and two extra barriers
+for broadcasting lane 63, preserving their addition order.
 
 For example, compare `KP sum 4 65535 1 sum` and `KP scan 4 65535 1 sum`
 on [these functions](../../tests/compiler/coda/graph/modules/gpu_team.coda).
@@ -127,8 +134,8 @@ modulo 2³². This subtraction would change native floating-point results,
 so floats and shorter rows keep the single-word path.
 
 For a partial chunk, pad missing inputs with zero and guard the stores.
-All lanes still reach all eight barriers. For a full row of 1,048,576
-words this reduces the barrier count from 131,072 to 4,096. On shorter
+All lanes reach all six doubling stages. At 1,048,576 words that takes
+3,072 barriers, down from 4,096 with a separate broadcast. On shorter
 rows with many workgroups the larger shader can lose, as it did for
 1,024 words × 1,024 rows on an M2 Max.
 
@@ -156,7 +163,14 @@ nanoseconds (old, new). The 32 pairs alternate order, including copies
 and queue completion. Each round changes every row and checks every
 prefix and both input copies. On one M2 Max via MoltenVK, the median
 for 1,048,576 × 1 went from 14,046 to 2,087 µs. SwiftShader went from
-43,321 to 3,754.5 µs. At 8,191 × 2 both compilers emit the same shader.
+43,321 to 3,754.5 µs. Those figures predate the carry change.
+
+To isolate the carry change, compare with the preceding wide scan and
+include `8191 128`. In a separate 32-pair run, 1,048,576 × 1 took
+3,946.5 → 3,519.5 µs on M2 Max and 3,634.5 → 3,422.5 µs on SwiftShader.
+At 8,191 × 128 the four stages gave 1,195 → 1,153.5 µs on M2 Max and
+6,831 → 4,750 µs on SwiftShader. At 349,525 × 3 the M2 Max medians
+were close at 2,497 and 2,470.5 µs.
 
 ### Subgroup sums and device search
 
