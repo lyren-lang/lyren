@@ -308,7 +308,9 @@ A program for Linux or macOS waits for the times of [`pass_time`](../std/next/pr
   can therefore end in different ones. The evaluator, whose clock is a number, has a tie there.
 - With no task beside it, the wait sleeps in its place.
 
-A time limit is a `race` of the work with such a wait.
+A time limit is a `race` of the work with such a wait. It stops the work only where that
+waits. Work without a wait goes on to its end in its first turn, and if it stands first the
+timer never starts, which `lyr check` [says](../elaborate/effects.md#race-arms-that-never-start).
 [time_programs.txt](../../tests/compiler/coda/next/time_programs.txt) compares both with the
 evaluator. A command with more than [these forms](command.md#timers) needs the generator.
 

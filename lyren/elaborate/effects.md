@@ -324,3 +324,55 @@ result.
 An index and a [range](slices.md) fail with `bounds`, a divisor with `zero_divisor`, a count with
 `invalid_shift` and a conversion with `out_of_range`. RUN.PROG shows the
 [checks](../.x/tests/evaluation/programs/checks.lyr) in the evaluator and the program.
+
+## Race arms that never start
+
+A `race` starts its arms in the order of the source and ends with the first one that is
+done, see [chapter 29](../.x/spec/29-concurrency.md#transition-at-a-poll-boundary) and the
+[replays](../coda/suspension.md#replays). An arm that never waits is done as soon as it
+starts, with a value or a failure, so no arm behind it starts. That is most often a
+time limit that is none:
+
+```lyren full
+let env.core.(
+  effect.(diverge),
+  num.(u32),
+  task.(async, future, race),
+)
+
+let pass_time : u32 -> u32 -> () / async
+
+let count : u32 -> u32 -> u32 / diverge :=
+  | 0 sum -> sum
+  | n sum -> count (n - 1) (sum + n)
+
+let main :=
+  | () -> (
+    race (
+      future (count 1000 0),
+      future (
+        pass_time 0 1000000;
+        u32 0
+      )
+    )
+  ).await
+```
+
+The program means what it says, so it is accepted, and `lyr check` and the editor give the
+warning [`N44`](../build/next.md) at the second arm. With the timer first both arms
+start, but it still cannot stop `count`, which has no place to wait. Only a
+`give_turn ()` in the loop makes one.
+
+An arm counts as one that never waits if its row has only `state`, `alloc`, `sync`,
+`observes`, `fail`, `diverge` and `unsafe`, or nothing. Any other effect may wait: `async`
+does, a clause of a [handler](handlers.md) may do so before it answers a request, also
+one of `log`, and an effect letter may stand for either. So the checker says nothing in
+these cases, nor for
+
+- a task of `spawn`, which may run before the race,
+- a race of a pair from elsewhere, as `race both`, which shows no arms,
+- a `join`, which starts all its children.
+
+The checker leaves each written race to the settling filter, where the rows are final, see
+[unstarted.lyr](unstarted.lyr). It names at most nine arms of a unit. The
+[transcript](../../tests/next/races/transcript.txt) has each of these cases.

@@ -42,6 +42,10 @@ Errors are those of [`env.std.host`](host.md).
 - **A program ends with its task.** If a task is given up, as the loser of a `race` or
   since another task failed, its program is killed. What that program itself has started
   runs on, as `sleep` in `sh -c "sleep 9; echo"`.
+- **A time limit stops what waits.** A `race` with `sleep` gives up a program, but no
+  computation of your own that never waits. Put `give_turn ()` into its loop, or else the
+  limit does not start or comes too late, see
+  [arms that never start](../../elaborate/effects.md#race-arms-that-never-start).
 - **A function starts few programs.** The generator keeps what lives across each wait, so
   one with more than about four commands meets a limit, `N39`. Put some of them into a
   function of their own.
