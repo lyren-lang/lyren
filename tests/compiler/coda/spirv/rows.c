@@ -108,9 +108,16 @@ static int choices(struct gpu_session *s, const struct variant *plans,
   return 0;
 }
 
-// Compare a group per row with matching or lane-per-row dispatches.
+// Compare row groups or split scans with either layout or a lane per row.
 // Change a different word of every input row each round.
 enum operation { scan_rows, sum_rows, indexed_fold, tuned_rows };
+
+// Either scan may distribute one or two rows across four groups.
+// The first dispatch still supplies the logical row count.
+static int row_grid(const uint32_t *header, uint32_t rows, int sum) {
+  if (header[2] != rows) return 0;
+  return header[1] == 64 || (!sum && rows <= 2 && header[1] == 256 / rows);
+}
 
 static int compare_rows(char **paths, enum operation op) {
   int sum = op != scan_rows, tuned = op == tuned_rows;
@@ -129,14 +136,12 @@ static int compare_rows(char **paths, enum operation op) {
   }
   uint32_t *h = header[0], rows = h[2], words = h[8];
   uint32_t results = sum ? rows : words;
+  int compact = !tuned && header[1][1] == rows && header[1][2] == 1;
   if (memcmp(h, tuned ? "LGA1" : "LGP2", 4) || memcmp(h, header[1], 4) ||
       memcmp(h + 3, header[1] + 3, 13 * 4) ||
-      (tuned && (rows > 16384 || header[1][1] != 64 || header[1][2] != rows)) ||
-      !((header[1][1] == 64 && header[1][2] == rows) ||
-        (!sum && rows <= 2 && header[1][1] == 256 / rows &&
-         header[1][2] == rows) ||
-        (header[1][1] == rows && header[1][2] == 1)) ||
-      h[1] != 64 || !rows || rows > 65535 || h[3] != 1 || h[4] != 2 ||
+      !rows || rows > 65535 || !row_grid(h, rows, sum) ||
+      (tuned && rows > 16384) || (!compact && !row_grid(header[1], rows, sum)) ||
+      h[3] != 1 || h[4] != 2 ||
       h[5] != 1 || !words || words > max_count || words % rows ||
       h[9] != results || h[12] != 1 || h[13] != 2) return 2;
 

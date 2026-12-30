@@ -215,7 +215,11 @@ at 8,191 × 128. At 513 × 2,044 the M2 Max median rose from 1,042 to 1,045.
 To [compare two compilers](../../tests/compiler/coda/spirv/rows.c), start
 with the [host setup](../../lyren/std/shader/teams.md#prepare-the-shaders).
 Set `before` to the trusted executable from before the scan change.
-Use the same Wire module for both compilers.
+Use the same Wire module for both compilers. Either scan can use
+[four groups](#four-scan-groups). To check the replay itself, use
+the current compiler for both paths and compare `16384 1` and
+`16385 2` in separate runs. Each produces 32 pairs. Mixing the two
+shapes in a single pair must exit 2 before device selection.
 
 ```bash
 cc -std=c11 -O2 -Wall -Wextra -Werror $(pkg-config --cflags vulkan) \
