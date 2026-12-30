@@ -38,6 +38,23 @@ at the call. So does an argument's own call that takes a resource
 exclusively while the call around it holds a pending loan of it, as in
 nested_writer.
 
+Five pairs distinguish the static rule from what happens on one run.
+The [scenario programs](../../../lyren/.x/tests/destruction/) and their
+controls vary one fact each.
+
+| Scenario | Control | Difference |
+| --- | --- | --- |
+| destruction_linear | [duty_closed](cases/duty_closed.lyr) | An explicit drop consumes the handle. Both traces destroy it once. |
+| destruction_indices | [known_indices](cases/known_indices.lyr) | The same call uses 0 and 1. Only the literal indices prove disjointness inside the function. |
+| destruction_split | [halves_overlap](cases/halves_overlap.lyr) | Starting the right range at 1 instead of 2 lends element 1 twice. |
+| nll_capture | [capture_released](cases/capture_released.lyr) | Reading after the writer's last call sees 11 and gives 22. |
+| storage_grow | [view_before_grow](cases/view_before_grow.lyr) | The count can cross the second push. The view cannot. |
+
+The evaluator can finish all five rejected programs. Its trace records
+what happened on that input. The checker must still report ownership
+at the recorded site even when the call passes distinct indices or a
+particular push happens to leave the old data readable.
+
 The comparator reads those lines, the scenario rows, the adjacent
 [cases.jsonl](cases.jsonl) and the programs, and its output must match
 [rows.txt](rows.txt). It never chooses a program or an answer by id: for
