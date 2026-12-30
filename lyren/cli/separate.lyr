@@ -2,7 +2,7 @@
 // single-parse limit (262,143 bytes).
 //
 // Extracts compact interface summaries (`next_split 'I'`) per file, builds
-// minimal topologically-ordered cut units (`next_split 'C'`) for each package
+// minimal topologically ordered cut units (`next_split 'B'` or `'C'`) for each package
 // module, checks each cut unit with `lsp_parse`/`next_groups`/`lsp_check`/
 // `lsp_settle 'U'`, emits per-module Wire v2 objects (`next_coda 'O'`),
 // performs safe local optimization (`optimize`), links them (`coda_link`),
@@ -56,10 +56,10 @@ let sep_rec_u32 : u32 -> u32 -> u32 :=
       record_byte h (off + 2) * 65536 +
       record_byte h (off + 3) * 16777216
 
-// Path, part to parse, closing header, batch handle, flags and original
-// file text. After packing the interfaces the fourth words are free for
-// the objects, in emission order. Some modules do not emit an object.
-let sep_stride := 24
+// Path, part to parse, closing header, batch handle, flags, original
+// file text and cut prefix. After packing the interfaces the fourth
+// words are free for objects. Some modules do not emit an object.
+let sep_stride := 28
 
 let sep_origin := new (u32, u32)
 
@@ -93,6 +93,7 @@ let sep_fill_mods : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let _      := store_word mods (at + 12) 0;
         let _      := store_word mods (at + 16) 0;
         let _      := store_word mods (at + 20) (load_word files (row + 4));
+        let _      := store_word mods (at + 24) 0;
         sep_fill_mods files cut mods (row + 12) (m + 1) pkg
       )
 
@@ -194,24 +195,12 @@ let sep_check_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let sep_check_one :
   bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32) :=
   | mods mcnt pkg_hdr ifaces_blob m for_prog -> (
-    let at      := m * sep_stride;
-    let origin  := sep_location mods at;
-    let source  := load_word mods (at + 4);
-    let close   := load_word mods (at + 8);
-    let cut_req := [
-      sep_u32 m, sep_u32 mcnt,
-      sep_u32 (length pkg_hdr), pkg_hdr,
-      sep_u32 (length close), close,
-      ifaces_blob,
-      sep_u32 (length source), source
-    ];
-    let cut_out := match ask "next_split" "C" cut_req with
-      | finished out -> out
-      | stopped why  ->
-        fatal 0 0 (append (literal "Separate compilation refused: ") why);
-    let prefix  := sep_rec_u32 cut_out 0;
-    let cut_src := slice cut_out 4 (length cut_out);
-    let lti     := match ask next_parser "I" [cut_src] with
+    let at     := m * sep_stride;
+    let origin := sep_location mods at;
+    let source := load_word mods (at + 4);
+    let close  := load_word mods (at + 8);
+    let (prefix, cut_src) := sep_cut mods mcnt pkg_hdr ifaces_blob m source close;
+    let lti := match ask next_parser "I" [cut_src] with
       | finished tree -> tree
       | stopped line  ->
         sep_explain_file origin source (framed "f" line cut_src) prefix;
@@ -226,6 +215,92 @@ let sep_check_one :
     let _       := sep_accept origin source lti prefix verdict;
     let _       := sep_check_unimported origin source prefix (lines_before decided);
     (lti, marked)
+  )
+
+// The first non-standard module of each group asks for up to eight
+// prefixes. A failed batch is advisory. Repeat those cuts one at a time
+// in source order so that an earlier type error still wins.
+let sep_cut : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | mods mcnt pkg_hdr ifaces_blob m source close -> (
+    let at := m * sep_stride + 24;
+    let _  := match load_word mods at with
+      | 0 -> sep_prefixes mods mcnt pkg_hdr ifaces_blob m
+      | _ -> 0;
+    match load_word mods at with
+      | 2147483648 -> sep_single mcnt pkg_hdr ifaces_blob m source close
+      | prefix     -> (
+        let end := match length_only close with
+          | 0 -> 0
+          | _ -> append (lf 0) close;
+        (length_only prefix, cat prefix source end)
+      )
+  )
+
+let sep_prefixes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | mods mcnt pkg_hdr ifaces_blob m -> (
+    let stop := m + chunk (8, mcnt - m);
+    let mark := sep_u32 mcnt;
+    let rows := sep_targets mods m stop mark;
+    let req  := [mark, sep_u32 (length pkg_hdr), pkg_hdr, ifaces_blob, ..rows];
+    let err  := scratch_file 0;
+    let run  := start_tool_onto "next_split" "B" req err;
+    let _    := io_result (host_close err);
+    match end_of (finish_tool run) with
+      | finished out -> sep_frames mods m stop (out + 4) (out + 4 + length_only out)
+      | stopped _    -> 0
+  )
+
+// Mark each selected row for a single cut until a complete reply arrives.
+// The high bit is never part of a record address. A failed group will
+// not restart the same batch for every remaining target.
+let sep_targets : bytes -> u32 -> u32 -> u32 -> [u32] :=
+  | mods m stop mark -> match m with
+    | _ when m = stop -> [mark]
+    | _ -> (
+      let at   := m * sep_stride;
+      let rest := sep_targets mods (m + 1) stop mark;
+      match load_word mods (at + 16) / 2 % 2 with
+        | 1 -> rest
+        | _ -> (
+          let _     := store_word mods (at + 24) 2147483648;
+          let src   := load_word mods (at + 4);
+          let close := load_word mods (at + 8);
+          [sep_u32 m, sep_u32 (length close), close, sep_u32 (length src), src, ..rest]
+        )
+    )
+
+// A prefix frame has exactly the layout of a record in the store.
+// A zero-length prefix still has a nonzero handle.
+let sep_frames : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | mods m stop h end -> match m with
+    | _ when m = stop -> io_ensure (h = end) "Unexpected cut prefixes."
+    | _ -> (
+      let at := m * sep_stride;
+      match load_word mods (at + 16) / 2 % 2 with
+        | 1 -> sep_frames mods (m + 1) stop h end
+        | _ -> (
+          let _ := io_ensure (h + 3 < end) "Missing cut prefix.";
+          let n := length_only h;
+          let _ := io_ensure (n < end - h - 3) "Incomplete cut prefix.";
+          let _ := store_word mods (at + 24) h;
+          sep_frames mods (m + 1) stop (h + 4 + n) end
+        )
+    )
+
+let sep_single : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | mcnt pkg_hdr ifaces_blob m source close -> (
+    let cut_req := [
+      sep_u32 m, sep_u32 mcnt,
+      sep_u32 (length pkg_hdr), pkg_hdr,
+      sep_u32 (length close), close,
+      ifaces_blob,
+      sep_u32 (length source), source
+    ];
+    let cut_out := match ask "next_split" "C" cut_req with
+      | finished out -> out
+      | stopped why  ->
+        fatal 0 0 (append (literal "Separate compilation refused: ") why);
+    (sep_rec_u32 cut_out 0, slice cut_out 4 (length cut_out))
   )
 
 let sep_checked_types : u32 -> bool -> (u32, u32) :=

@@ -106,6 +106,23 @@ batch is complete, the same handle slots hold the objects in link order.
 The [separate compilation test](tests/separate_compile.lyr) places
 large interface-only modules on either side of a mutually recursive pair.
 
+For up to eight module rows at a time, the driver sends the interface
+batch once to [the splitter](../coda/split/batch.lyr). Request `B`
+starts with the module count, the framed package header and the framed
+interfaces. Each non-standard target supplies its index, framed closing
+header and framed source. The module count ends the list. All indices
+and lengths are little-endian words. The reply contains a framed prefix
+per target in the same order. The driver already has the source and
+closing header to append, including the extra LF before a nonempty header.
+
+The splitter keeps the parsed interface tables. It clears the reachability
+marks, name sets and cycle colors between targets and starts each output
+and topological order at zero. If a batch stops, the driver discards the
+whole reply and asks for single cuts (`C`) in check order. An error
+in a later target cannot hide a type error in an earlier one.
+[The CLI test](tests/separate_compile.lyr) compares prefixes for alternating
+members of a recursive pair with independent single cuts.
+
 ### Missing imports
 
 Every used core word requires an import; `lyr fix [--write|--check] [--dependent] FILE`

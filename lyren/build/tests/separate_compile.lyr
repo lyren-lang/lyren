@@ -1,13 +1,14 @@
 // Separate compilation and native host.variable checks, for .x/cli_tests.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(alloc, bytes)
 
 let separate_compile_checks : u32 -> u32 -> bool -> u32 :=
   | _ driver on_linux -> (
     let row := command 0 (literal "mktemp\t-d\t/tmp/lyren-sep.XXXXXXXX");
     let sub := slice row 0 (length row - 1);
     let _   := check_unit_extern_rejected sub driver;
+    let _   := check_cut_batch sub driver;
     let _   := check_large_separate sub driver;
     let _   := match on_linux with
       | true  -> check_native_env_var sub driver
@@ -26,6 +27,71 @@ let check_unit_extern_rejected : u32 -> u32 -> u32 :=
     let out := check_result dir cmd 2;
     ensure (contains (buffer out) 0 "bad_unit.lyr")
       "Expected user foreign (unit := ...) to be rejected.\n"
+  )
+
+// A batch reads both interfaces once. Reverse the order and repeat a
+// target so that the second traversal must forget the first one's names,
+// import marks, colors and order. C remains the independent single cut.
+let check_cut_batch : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let real   := command 0 (append (literal "readlink\t-fn\t") driver);
+    let tools  := parent_path real;
+    let parser := append tools (literal "lsp_parse");
+    let split  := append tools (literal "next_split");
+    let input  := join dir (literal "cuts");
+    let even   := literal "\nlet env.module := env.deps.app.even\n";
+    let odd    := literal "\nlet env.module := env.deps.app.odd\n";
+    let x      := cut_fixture input parser split 0 even (even_source 0);
+    let y      := cut_fixture input parser split 1 odd  (odd_source  0);
+    let pkg    := cut_field (literal "let env.package := env.deps.app.main\n");
+    let stop   := cut_word 2;
+    let header := append stop pkg;
+    let ifaces := append x    y;
+    let a      := cut_reply input split header ifaces 0 even (even_source 0);
+    let b      := cut_reply input split header ifaces 1 odd  (odd_source  0);
+    let _      := ensure (4 < length a) "Expected the odd interface.\n";
+    let _      := ensure (4 < length b) "Expected the even interface.\n";
+    let _      := match same a b with
+      | true  -> fail "Expected distinct cut prefixes.\n"
+      | false -> 0;
+    let first  := cat (cut_word 1) (cut_field odd)  (cut_field (odd_source  0));
+    let second := cat (cut_word 0) (cut_field even) (cut_field (even_source 0));
+    let rows   := cat first second (append first stop);
+    let req    := cat (literal "B") (append header ifaces) rows;
+    let result := cut_filter input split req;
+    ensure (same result (cat b a b)) "A batched prefix differs from a single cut.\n"
+  )
+
+let cut_fixture : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | path parser split id close source -> (
+    let tree := cut_filter path parser (append (literal "I") source);
+    let head := cat (literal "I") (cut_word id) (cut_field close);
+    cut_field (cut_filter path split (append head tree))
+  )
+
+let cut_filter : u32 -> u32 -> u32 -> u32 :=
+  | path tool data -> (
+    let _ := save path data;
+    let _ := ensure (capture_in tool path 0 = 0) "A cut request failed.\n";
+    stream 1
+  )
+
+let cut_field : u32 -> u32 :=
+  | h -> append (cut_word (length h)) h
+
+let cut_word : u32 -> u32 :=
+  | n -> (
+    let b := alloc 4;
+    let _ := store_word b 0 n;
+    record_bytes b 0 4
+  )
+
+let cut_reply : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | path split header ifaces id close source -> (
+    let head := cat (literal "C") (cut_word id) header;
+    let tail := cat (cut_field close) ifaces (cut_field source);
+    let out  := cut_filter path split (append head tail);
+    slice out 0 (length out - length source - 1 - length close)
   )
 
 // Multi-file full-dialect package > 262,143 bytes with mutual recursion across

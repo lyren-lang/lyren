@@ -1,0 +1,65 @@
+// Request B has a module count, package header and framed interfaces,
+// then (target id, closing header, source) until the module count as
+// terminator. Each reply is one length-prefixed interface prefix.
+// The driver already has the source and closing header.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes)
+
+let run_batch : u32 -> u32 :=
+  | _ -> (
+    let ibuf := alloc cut_ibuf_limit;
+    let c    := alloc ct_total_size;
+    let mcnt := sp_read4 0;
+    let _    := match cut_mod_limit < mcnt with
+      | true  -> sp_fail "next_split: too many modules"
+      | false -> 0;
+    let _    := store_word c ct_mod_count mcnt;
+    let pos  := ct_read_blob ibuf c ct_pkg_off ct_pkg_len 0;
+    let _    := ct_extract_pkg_prefix ibuf c;
+    let base := ct_read_ifaces ibuf c 0 mcnt pos;
+    ct_batch ibuf c base mcnt false
+  )
+
+// The next target replaces the previous source in the input buffer.
+// No interface, including its offsets into this buffer, moves.
+let ct_batch : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | ibuf c base mcnt again -> match sp_read4 0 with
+    | tid when tid = mcnt -> 0
+    | tid when mcnt < tid -> sp_fail "next_split: missing target"
+    | tid -> (
+      let _ := match again with
+        | true  -> ct_clear_target c mcnt
+        | false -> 0;
+      let _   := store_word c ct_target_id tid;
+      let pos := ct_read_blob ibuf c ct_tclose_off ct_tclose_len base;
+      let _   := ct_read_blob ibuf c ct_tsrc_off   ct_tsrc_len   pos;
+      let _   := ct_prepare ibuf c tid mcnt;
+      let _   := ct_emit_prefix ibuf c tid;
+      ct_batch ibuf c base mcnt true
+    )
+
+// Clear only the columns that belong to a target. The empty key of
+// each hash bucket hides its payload. Output and topological order
+// are append-only and start at their respective counts.
+let ct_clear_target : bytes -> u32 -> u32 :=
+  | c mcnt -> (
+    let _ := store_word c ct_out_used   0;
+    let _ := store_word c ct_topo_count 0;
+    let _ := ct_clear_column c (ct_mod_rows + 40) mcnt 48;
+    let _ := ct_clear_column c (ct_mod_rows + 44) mcnt 48;
+    let _ := ct_clear_column c (ct_imp_rows + 24) (load_word c ct_imp_used) 28;
+    let n := load_word c ct_decl_used;
+    let _ := ct_clear_column c (ct_decl_rows + 28) n 36;
+    let _ := ct_clear_column c ct_nd_color ((n + 3) / 4) 4;
+    let _ := ct_clear_column c (ct_gused_hash + 4) 65536 8;
+    ct_clear_column c ct_mused_hash 16384 12
+  )
+
+let ct_clear_column : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | c at left step -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := store_word c at 0;
+      ct_clear_column c (at + step) (left - 1) step
+    )
