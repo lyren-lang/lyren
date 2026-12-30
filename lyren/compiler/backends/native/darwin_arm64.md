@@ -114,6 +114,13 @@ that holds it gets the code in place:
 | 67 | Load consecutive slots | One LDP for two Const and Call pairs |
 | 68, 69 | Store consecutive slots | One STP and, for 68, the last word at 12 |
 
+A single slot load immediately after a store to the same offset can
+reuse the popped register. After a descending pair only the lower slot
+qualifies. Both stores have already materialized their inputs and freed
+at least one cache position. Byte 2565 records the previous group and
+is cleared at every segment boundary. Both helpers keep their full
+charges, stack requirements and memory effects.
+
 The first three take the constant in front of the call. No branch may lead to the
 call between them, and the offset of a slot has to be a multiple of four from 16
 to 16,380. `x10` keeps the address of the running frame until a record can change
@@ -344,6 +351,7 @@ stdout and exit status separately.
 
 | Selector | Output | Exit | Probe |
 | --- | --- | --- | --- |
+| L | ABCEE | 0 | Read after a pair, a different slot, a skipped store and a matching store, then check address 12 |
 | A | ABA | 0 | Store at 256 and 252 and read the last word at 12 |
 | B | BCB | 0 | Jump to the second store and preserve C at 256 |
 | M | XAAAB | 0 | Move after slots, a register swap and another move |
