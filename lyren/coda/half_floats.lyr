@@ -1,0 +1,85 @@
+// Numbers of `float 16`. A value is an i32 with its 16 bits, as an integer of that width.
+// An operation widens its inputs to f32, which loses nothing, and rounds the result once
+// more. 24 bits are at least twice 11 and two more, so for `+`, `-`, `*` and `/` that is the
+// same as one rounding of the exact result.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// An operand of a floating operation as the f32 or f64 that computes it.
+let lower_float : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node at -> (
+    let v  := lower_scalar b e f node at;
+    let ty := coda_unloan e (coda_node_type b e node);
+    match ir_goes_on e f with
+      | false -> 0
+      | true  -> match coda_is_half e ty with
+        | false -> v
+        | true  -> half_called e f rt_half_opened v at |> half_from_bits e f at
+    )
+
+let half_from_bits : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f at bits -> emit_unary e f op_from_bits bits at
+
+let half_called : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f id v at -> emit_rt_call_n e f id (ir_vlist_push e f v at) 1 1 at
+
+// The result of an operation in the form of its type.
+let float_given : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f near ty at -> match coda_is_half e ty with
+    | false -> near
+    | true  -> half_called e f rt_half_closed (emit_unary e f op_bits near at) at
+
+// rt_half_opened(bits of 16) -> bits of the same f32. The digits move to their place, and a
+// product with 2^112 corrects the exponent, also of a subnormal number. An infinity or a NaN
+// gets the highest exponent.
+let half_emit_opened : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let w     := exact_begin e f "i" "i";
+    let size  := exact_do e f op_and w    (exact_n e f 32767);
+    let moved := exact_do e f op_shl size (exact_n e f 13);
+    let large := half_times e f moved 2004877312;
+    let bits  := emit_unary e f op_bits large 0;
+    let all   := exact_do e f op_lt_u (exact_n e f 31743) size;
+    let top   := host_either e f all (exact_n e f 2139095040) (exact_n e f 0);
+    let sign  := exact_do e f op_shl (exact_do e f op_shr_u w (exact_n e f 15))
+      (exact_n e f 31);
+    let _ := exact_do e f op_or (exact_do e f op_or bits top) sign |> host_return e f;
+    exact_add b e o f rt_half_opened
+  )
+
+let half_times : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f bits by -> (
+    let x := emit_unary e f op_from_bits bits 0;
+    let y := emit_unary e f op_from_bits (exact_n e f by) 0;
+    exact_do e f op_fmul x y
+  )
+
+// rt_half_closed(bits of an f32) -> the 16 bits of the nearest number, ties to even. A sum
+// with a power of two, which is 2^13 steps of the f32 above it, drops the digits that have
+// no place. Before that, a number past the range becomes an infinity.
+let half_emit_closed : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let w    := exact_begin e f "i" "i";
+    let size := exact_do e f op_and w (exact_n e f 2147483647);
+    let sign := exact_do e f op_shl (exact_do e f op_shr_u w (exact_n e f 31))
+      (exact_n e f 15);
+    // By 2^112 and by 2^-110, so by 4 for a number in the range.
+    let up   := half_times e f size 2004877312;
+    let four := exact_do e f op_fmul up
+      (emit_unary e f op_from_bits (exact_n e f 142606336) 0);
+    // The exponent, and that of the least normal number for one below it.
+    let own   := exact_do e f op_and size (exact_n e f 2139095040);
+    let least := exact_larger e f own (exact_n e f 947912704);
+    let step  := exact_do e f op_add least (exact_n e f 125829120);
+    let sum   := exact_do e f op_fadd (emit_unary e f op_from_bits step 0) four;
+    let bits  := emit_unary e f op_bits sum 0;
+    let field := exact_do e f op_and (exact_do e f op_shr_u bits (exact_n e f 13))
+      (exact_n e f 31744);
+    let digits := exact_do e f op_and bits (exact_n e f 4095);
+    let near   := exact_do e f op_add field digits;
+    let odd    := exact_do e f op_lt_u (exact_n e f 2139095040) size;
+    let given  := host_either e f odd (exact_n e f 32256) near;
+    let _      := host_return e f (exact_do e f op_or given sign);
+    exact_add b e o f rt_half_closed
+  )

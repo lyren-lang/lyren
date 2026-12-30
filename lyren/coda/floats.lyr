@@ -2,7 +2,8 @@
 //
 // Strict f32 (type_f32, first = 0) lowers to "f32" (binary32).
 // Strict f64 (type_f64, first = 0) lowers to "f64" (binary64).
-// Fast float contracts (fast f32, fast f64), float 16, float 128, and fma
+// Strict float 16 is computed in f32, see half_floats.lyr.
+// Fast float contracts (fast f32, fast f64), float 128, and fma
 // stay outside F1 and are refused cleanly.
 //
 // Float numerals are rounded once from their exact rational value using
@@ -19,24 +20,27 @@ let lower_fdiv : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u3
     let ty := coda_node_type b e node;
     match true with
       | _ when is_lanes e ty      -> lower_lanes_arith b e f left right op_fdiv at
-      | _ when coda_is_float e ty -> lower_float_arith b e f left right op_fdiv at
+      | _ when coda_is_float e ty -> lower_float_arith b e f left right ty op_fdiv at
       | _                         -> (unsupported e missing_expression at, 0)
   )
 
 // Lower float arithmetic: +, -, *, /.
 let lower_float_arith :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b e f left right op at -> (
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right ty op at -> (
     let fop := match op with
       | 3 -> op_fadd
       | 4 -> op_fsub
       | 5 -> op_fmul
       | _ -> op_fdiv;
-    let vl := lower_scalar b e f left  at;
-    let vr := lower_scalar b e f right at;
+    let vl := lower_float b e f left  at;
+    let vr := lower_float b e f right at;
     match ir_goes_on e f with
       | false -> (0, 0)
-      | true  -> ir_vlist_one e f (emit_binary e f fop vl vr at) at
+      | true  -> (
+        let near := emit_binary e f fop vl vr at;
+        ir_vlist_one e f (float_given e f near ty at) at
+      )
   )
 
 // Lower float ordering comparisons: mode 0 (<), 1 (>), 2 (<=), 3 (>=).
@@ -44,8 +48,8 @@ let lower_float_arith :
 let lower_float_order :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f left right mode at -> (
-    let vl := lower_scalar b e f left  at;
-    let vr := lower_scalar b e f right at;
+    let vl := lower_float b e f left  at;
+    let vr := lower_float b e f right at;
     match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> lower_float_compare e f vl vr mode at
@@ -93,13 +97,13 @@ let lower_float_relation :
       | _ -> (
         let (vx, vy) := match node_detail b node = call_piped with
           | true  -> (
-            let second := lower_scalar b e f right at;
-            let first  := lower_scalar b e f arg   at;
+            let second := lower_float b e f right at;
+            let first  := lower_float b e f arg   at;
             (first, second)
           )
           | false -> (
-            let first  := lower_scalar b e f arg   at;
-            let second := lower_scalar b e f right at;
+            let first  := lower_float b e f arg   at;
+            let second := lower_float b e f right at;
             (first, second)
           );
         match ir_goes_on e f with
@@ -159,6 +163,7 @@ let lower_float_convert : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, 
           | false -> coda_f64;
         match true with
           | _ when coda_same_type e src_ty dst_ty -> lower_expr b e f argument false
+          | _ when coda_is_half e dst_ty -> (unsupported e missing_expression at, 0)
           | _ when coda_is_f32 e src_ty  ->
             lower_float_cast b e f op_widen argument at
           | _ when coda_is_f64 e src_ty  ->
@@ -228,9 +233,10 @@ let lower_float_numeral : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e f node ty at -> lower_float_numeral_word b e f node (coda_float_word e ty) at
 
 let coda_float_word : bytes -> u32 -> u32 :=
-  | e ty -> match coda_is_f32 e ty with
-    | true  -> 58
-    | false -> 59
+  | e ty -> match type_kind e ty with
+    | 37 -> 256
+    | 38 -> 58
+    | _  -> 59
 
 let lower_float_numeral_word : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e f node word at -> (
@@ -238,8 +244,9 @@ let lower_float_numeral_word : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u
     match elaborate_failed e with
       | true  -> 0
       | false -> match word with
-        | 58 -> emit_const_f32 e f low at
-        | _  -> emit_const_f64 e f low high at
+        | 58  -> emit_const_f32 e f low at
+        | 256 -> emit_const32   e f low at
+        | _   -> emit_const_f64 e f low high at
   )
 
 let float_numeral_words : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -285,16 +292,19 @@ let new_literal : bytes -> bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 :=
       | 0 -> (0, 0)
       | _ -> rounded_words word high low (one + kept - one_exponent);
     let sign := match node_kind b numeral = tree_prefix with
-      | true  -> 2147483648
-      | false -> 0;
+      | false -> 0
+      | true  -> match word with
+        | 256 -> 32768
+        | _   -> 2147483648;
     let (lowest, highest) := match word with
-      | 58 -> (under + sign, 0)
-      | _  -> (under, upper + sign);
+      | 59 -> (under, upper + sign)
+      | _  -> (under + sign, 0);
     let _ := store_word f flt_lo_off lowest;
     store_word f flt_hi_off highest
   )
 
 let float_shape : u32 -> (u32, u32) :=
   | word -> match word with
-    | 58 -> (8, 24)
-    | _  -> (11, 53)
+    | 58  -> (8, 24)
+    | 256 -> (5, 11)
+    | _   -> (11, 53)
