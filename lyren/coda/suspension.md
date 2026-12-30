@@ -281,7 +281,10 @@ other in the order of the spawns.
 - Each point in the body where the function would stop first calls a
   [function of the scope](scope_turns.lyr), which gives the tasks that wait one turn each, in
   the order of a queue. If the task that the body awaits has its result then, the body goes
-  on at once. A failure of a task is kept, and cancels the point.
+  on at once. A failure of a task is kept, and cancels the point. The awaited task
+  belongs to the wait from its beginning, so a cancelled wait drops the result that the
+  task may have, before all else that the body holds
+  ([`cleanup_await`](../../tests/compiler/coda/next/owned_cleanup_programs.txt)).
 - So a failure passes each `attempt` in the body, as any cancellation does, and drops what
   the body has. The end of the scope takes it and goes on with that failure.
 - The scope is an entry of the [list of drops](programs.md#5-drops). Whichever way leaves
