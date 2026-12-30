@@ -187,7 +187,7 @@ cmp "$D/sum.cw" "$D/passed.cw"
 | `pure` | Dominated CSE of pure total calls (incl. across actions and multi-result) | S4, I6 |
 | `ranges` | Unsigned [bounds & bit facts](bounds.md); folds ops, checks, and switches | S7, S12, C4, K1 |
 | `inputs` | Uniform/self-loop block-param elimination (worklist + reverse-round chain collapse); merges [word halves](shorter.md#halves-that-a-block-gets) and [float bits](shorter.md#floats-that-a-block-gets) | C3 |
-| `line` | Identical [switch arms](arms.lyr) → jump, 0/1 comparison arms, [`x<y`/`y<x` → `x≠y`](either.lyr), [tag and payload](#testing-a-packed-word), [conditional increments](#conditional-increments), single-pred block merge, empty jump-block elision | C1 |
+| `line` | Identical [switch arms](arms.lyr) → jump, 0/1 comparison arms, [`x<y`/`y<x` → `x≠y`](either.lyr), [tag and payload](#testing-a-packed-word), [conditional increments](#conditional-increments), [guarded joins](#guarded-joins), single-pred block merge, empty jump-block elision | C1 |
 | `thread` | Jump threading across blocks decided by edge literals ([thread.md](thread.md)) | C5 |
 | `charges`, `frames`, `once` | Combine `spend`/`enter`/`leave` (≤ 2,147,483,647) per [charge rules](../.x/spec/semantics.md#charges); [defer/cancel room](frames.md); [hoist loop-invariant test](frames.md#a-question-asked-once) | K5, [L7](../optimizations/loops.md) |
 | `loads`, `checks`, `gather` | [Forward/kill stores/loads](checks.md#what-a-load-knows) (`ld16`/`ld64` stay); [elide/merge checks & dead loads](checks.md#one-check-for-two); [merge byte/half loads/stores](checks.md#bytes-that-make-a-word) | [M6](../optimizations/memory.md), K1 |
@@ -243,6 +243,29 @@ Report counts: calls (`inline`/`embed`/`spare`/`absorb`/`move`/`bring`/`jumps`/`
 ## Files
 
 See [files.md](files.md) for module layout and targets, and [graph test suites](../../tests/compiler/coda/graph/README.md) for full coverage.
+
+### Guarded joins
+
+A [window test](../../tests/compiler/coda/graph/modules/guarded_float.coda)
+computes a value on two paths and tests an earlier comparison at their
+join. Only one successor needs the value. [gates](gates.lyr) moves the
+test immediately after the comparison so the other successor can skip
+both paths. The switch keeps its original case and default edge order.
+
+Run this step only when `line` has no other changes and all blocks are
+reachable. Require four consecutive blocks with one entry to the arm,
+two to the join and one to the consumer. Only the join accepts a value
+from the two paths. Neither exit from the join takes arguments. Move
+only total scalar operations. In particular, reject integer division,
+remainder, float-to-integer conversion, memory, calls and charges.
+
+Compare the local and function-wide read counts for every definition
+after the guard through the join input. Any outside use or saturated
+count rules out the change. Reuse the block marks and scratch space of
+`line`. Moving the empty consumer header with the switch preserves the
+order of definitions, all value numbers and the size of the body.
+See the [result](../../tests/compiler/coda/graph/modules/guarded_float_less.coda)
+and the [CD measurements](../../.x/bench/passes.md#guarding-a-join).
 
 ### Conditional increments
 
