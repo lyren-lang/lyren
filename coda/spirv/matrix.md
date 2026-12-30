@@ -139,7 +139,7 @@ terms the same loop lost at 3 × 12 × 16,384 on SwiftShader, taking
 
 ### Direct reads
 
-For a `matrix-8x8` dispatch with k ≥ 256 and m × n ≤ 16,384,
+For a `matrix-8x8` dispatch with k ≥ 32 and m × n ≤ 16,384,
 each live lane loads its own inputs. No lane
 depends on another lane's writes, so the shader omits the shared
 arrays and both barriers. Each step still adds two four-term products
@@ -152,8 +152,8 @@ enter the loop. Both loop parameters start on that branch. For a
 full output tile grid the dispatch needs no guard.
 
 Repeat the dispatch comparison against `df5a6e40a1`. Try these shapes
-with wrapping integers and native floats. The first and last exercise
-the shared path on either side of the limits.
+with wrapping integers and native floats. The last product exceeds
+the output limit and uses shared storage in both versions.
 
 ```text
 64 248 64
@@ -173,6 +173,19 @@ also favored direct reads in all four comparisons.
 | M2 Max via MoltenVK | native float | 619 | 456 |
 | SwiftShader | wrapping | 6,309 | 2,295 |
 | SwiftShader | native float | 5,411 | 1,908.5 |
+
+To isolate the lower depth limit, compare against `aee80e1a4b` with
+`64 31 64`, `64 32 64`, `15 39 23`, `128 192 128`, `64 248 64` and
+`64 256 64`. The first and last products keep their shaders. At
+64 × 248 × 64, M2 Max went from 285.5 to 248.5 µs for native floats
+and 287.5 to 273 µs for integers. SwiftShader went from 1,602.5 to
+615.5 µs and 2,292 to 1,033 µs, respectively. Reversing the inputs
+to the replay also favored direct reads at this shape.
+
+Small products were mixed. At 64 × 32 × 64 the M2 Max integer median
+rose from 368.5 to 396 µs, then fell from 242 to 225.5 µs when reversing
+the comparison. At 15 × 39 × 23 native floats took 197 to 218 µs and
+213 to 227.5 µs on M2 Max.
 
 Forcing direct reads on M2 Max raised the integer median at
 128 × 16 × 128 from 190 to 203.5 µs. At 1,024 × 1,024 × 1,024 the
