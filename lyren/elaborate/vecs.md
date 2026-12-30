@@ -390,6 +390,12 @@ index, and the length never passes the extent, so `xs[3]` with three slots is
 a type error. A free slot below the extent holds no element. Without a proof the index
 requests `fail bounds`, as [here](../../tests/next/vecs/storage/beyond.lyr).
 
+`xs[a..b]` lends a [range](../.x/tests/operations/storage/ranges.lyr) of these
+elements and `mut xs[a..b]` lets it be written, by the rules of [slices](slices.md).
+With three slots `xs[0..4]` is a type error, while `xs[3..3]` is an empty range that
+[runs its check](../../tests/next/vecs/storage/overrun.lyr) as `xs[0..3]` does. While
+something uses the slice, no `try_push`, `pop` or `spare` may take the owner.
+
 `spare` gives a guard that holds the exclusive loan until cleanup or
 `finish`. A checked `write` can return the element. A `put` asks the
 [settling filter](vec_room.lyr) to prove there is a free slot. It follows
@@ -440,10 +446,11 @@ is unsupported. No
 chapter lists the alternatives of `alloc_error` or says whether it copies, so
 nothing but a name or `_` matches one, and a second use of it is unsupported.
 
-On a fixed owner a range such as `xs[a..b]` and elements that own something are
-unsupported. `vec.view xs` lends all elements. A `vec.pour` out of a fixed owner is a
-type error, although chapter 43 allows it. After a `try_push` or a tail a guard from
-before proves no index any more, on either owner.
+Elements that own something are unsupported on a fixed owner. A `vec.pour` out of one is
+a type error, although chapter 43 allows it. After a `try_push` or a tail a guard from
+before proves no index and no range any more, on either owner. An owner that a larger
+expression names, as `vec.len xs + 1` or the bound in `xs[0..vec.len xs]`, keeps no
+free slot for a later `put`.
 
 Some indexes request `fail` although the scope refutes them. The length that a
 `let` names, as in `let n := vec.len xs; xs[n]`, is not compared with that of

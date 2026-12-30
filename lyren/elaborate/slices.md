@@ -16,16 +16,17 @@ input `mut (slice t)` takes `xs[a..b]` exclusively without the word, as any
 `mut` input does, but no slice that a name holds for reading. `bytes` is another
 name for `slice u8`.
 
-A vec has to be a local or an input, as for [`vec.view`](vecs.md), and no
-field. While something uses the range, the vec cannot grow, shrink, move or end, and
-`mut xs[a..b]` leaves no other use of it. The length of the vec is not in its type,
-so each bound but 0 needs a proof or a check, also a numeral.
+A vec, growable or [fixed](vecs.md#fixed-storage-and-tail-guards), has to be a local or
+an input, as for [`vec.view`](vecs.md), and no field. While something uses the range, the
+vec cannot grow, shrink, move or end, and `mut xs[a..b]` leaves no other use of it. The
+length of the vec is not in its type, so each bound but 0 needs a proof or a check, also
+a numeral. The extent of a fixed vec refutes a bound past it.
 In `xs[0..2] |> slice.get i` a short vec fails before the lookup. On a
 valid range an index past the end gives `none`. For a positive literal
 end the [inferred row](effects.md#checks) includes `fail bounds` when
 `xs` is an input of unknown length or a local lent exclusively, as
 after an unchecked push. The same check applies to a local initialized
-by `vec.empty_in`, with or without `mut`. Its initial length allows
+by `vec.empty_in` or `fixed`, with or without `mut`. Its initial length allows
 `xs[0..0]`, while `xs[0..2]` fails with `bounds`. When a guard or a
 [resize](vecs.md#proofs-about-a-length) may establish a lower bound,
 the checker still waits for the proof.
