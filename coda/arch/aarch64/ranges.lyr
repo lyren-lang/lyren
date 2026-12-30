@@ -156,11 +156,35 @@ let copy_up : bytes -> u32 -> u32 :=
       |> finish b
   )
 
+// For a long backward copy, align the end of the remaining destination
+// to 16 bytes. Let k be the low four bits of the old end. Save the last
+// 16 bytes at offset n - 16 in q29 and the 32 at n - k - 32 in q30/q31.
+// Their union covers the last k + 32 bytes. Both loads must precede
+// either store, even for a one-byte move. Resume with n - k - 32 bytes.
+// Short moves skip this code and keep their original block loop.
+//
 // In reverse, subtract the difference from the pointer to get just past
 // the saved block. Its first byte is 32 bytes earlier.
 let copy_down : bytes -> u32 -> (u32, u32) :=
-  | b backward -> (
-    let loop := packed.load b 31 source 0 backward
+  | b start -> (
+    let aligned := encoder.add b 1 1 target count start
+      |> encoder.keep_bits b 1 1 1 4;
+    let ready := branches.wait b (branches.jump_if_zero 1 1) 0 aligned
+      |> encoder.sub_number b 1 0 count 16
+      |> packed.load_at b 29 source 0
+      |> encoder.operation b words.sub 1 count 0 1
+      |> encoder.sub_number b 1 count count 16
+      |> encoder.add b 1 1 source count
+      |> packed.load_next b 30 31 1
+      |> encoder.add b 1 1 target count
+      |> packed.store_next b 30 31 1
+      |> packed.store_at b 29 target 0;
+    let backward := branches.wait b branches.jump 0 ready;
+    let join     := encoder.compare_number b 1 count 2048 backward
+      |> branches.back b (branches.jump_if encoder.not_below) start;
+    let _    := branches.aim b aligned join;
+    let _    := branches.aim b ready   join;
+    let loop := packed.load b 31 source 0 join
       |> encoder.load_two b 0 1 source 2
       |> encoder.add b 1 target target count
       |> encoder.add b 1 source source count;

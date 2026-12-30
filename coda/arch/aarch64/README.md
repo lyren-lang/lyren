@@ -246,6 +246,9 @@ Memory is one zeroed region: stack, 64 KiB of buffers, then module pages (base i
 [access.lyr](access.lyr) supports unaligned 2- and 8-byte accesses (adding 1 and 7 before bounds checks). [ranges.lyr](ranges.lyr) uses `x15`–`x17` (saving `x0`/`x1` on stack) and checks 64-bit end bounds (even for count 0; `copy` checks max start + count) before writing.
 
 - `copy` > 32 bytes saves the final block in `q31`, `x0`, `x1`, copies 2×32-byte blocks per iteration (plus 1 if needed) via `q29`/`q30`, working backward when destination overlaps source. Lengths 2–32 load both ends (2/4/8/16 bytes) before storing; 1 byte uses one load/store.
+  For backward copies of at least 2 KiB with an unaligned destination end,
+  two overlapping loads cover the last 33–47 bytes before either store.
+  The remaining loop then writes at 16-byte boundaries.
 - `fill` repeats the low byte in `v29` with `dup` and advances by 32 bytes per
   `stp`. From 256 bytes it aligns to 128 bytes and writes four pairs per
   iteration. A prefix or a tail may overlap another store inside the range.
