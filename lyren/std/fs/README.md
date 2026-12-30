@@ -44,7 +44,7 @@ backup: absent.txt: there is no such file
 | `write path data`, `write_text path text` | `fs.write` | The bytes or the text become the whole file |
 | `append path data`, `append_text path text` | `fs.write` | They go to the end of the file, which is new if there is none |
 | `create_new path data`, `create_new_text path text` | `fs.write` | They become a new file, or `taken` if something stands there |
-| `copy from to` | both | Copies a file and its permissions. If `to` leads to the same file, by the same path, a link or a hard link, it fails with `failed` and leaves the file as it is, but [not under WASI](../../build/wasm.md#files) |
+| `copy from to` | both | Copies a file and its permissions. If `to` leads to the same file, by the same path, a link or a hard link, it fails with `failed` and leaves the file as it is, subject to the [limits of WASI](../../build/wasm.md#files) |
 | `rename from to` | `fs.write` | Moves a file or a directory on the same disk. A file at `to` is lost |
 | `remove_file path` | `fs.write` | Removes a file or a link |
 | `create_dir path` | `fs.write` | Makes a directory |
@@ -186,8 +186,8 @@ at once.
   makes it fail with `no_text`.
 - `read_into` takes the place of `fs::read`. The bytes end with their vec, and a
   program that clears it reads the next file into the same memory. `copy` takes no memory
-  for a file, so it can copy one of any size. It refuses to copy a file onto itself, which
-  `fs::copy` likely truncates.
+  for a file, so it can copy one of any size. It refuses to copy a file onto itself when
+  the [host can identify it](../../build/wasm.md#files).
 - Neither system locks a tree. Another program can change it between two calls.
 
 ## Another program in the same tree

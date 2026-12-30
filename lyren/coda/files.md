@@ -72,7 +72,9 @@ it, as the generator's program does. Each folder is opened below the one that ho
 through a link, so nothing behind a link is touched. A folder that is not empty in the end is
 read again, 64 times at most. Before a regular file is copied, `stat` tells the device and the
 number of the file at both paths. If they are the same, the answer is 22 and nothing is opened,
-since that would empty the file. A command of WASI does not look at that yet.
+since that would empty the file. A command of Preview 1 also checks both 64-bit numbers from
+`path_filestat_get` after following links. A pair of zeros gives no identity. Components
+do not check for this yet.
 
 [native_figures.lyr](native_figures.lyr) reads `CLOCK_MONOTONIC`, and random bytes come from
 `/dev/urandom`, which is opened for each request for them, as in the generator's program. A

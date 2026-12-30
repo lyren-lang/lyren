@@ -54,7 +54,7 @@ at its colon, as [EFF.HOST.002](../.x/tests/effects/host/operations.lyr) shows.
 | `point_path` | `ref string -> ref string -> result () u32 / fs.write` | Makes a link with the first text at the second path |
 | `save_text` | `u32 -> ref string -> ref string -> result () u32 / fs.write` | The text becomes the file, goes to its end or becomes a new file: 0, 1 or 2 |
 | `save_bytes` | `u32 -> ref string -> bytes -> result () u32 / fs.write` | The same for bytes |
-| `copy_path` | `ref string -> ref string -> result () u32 / fs.read, fs.write` | The second path gets the bytes and the mode of the first. If both lead to one file, the answer is `err 22` and the file stays as it is, but not [under WASI](../build/wasm.md#files) |
+| `copy_path` | `ref string -> ref string -> result () u32 / fs.read, fs.write` | The second path gets the bytes and the mode of the first. If both lead to one file, the answer is `err 22` and the file stays as it is, subject to the [limits of WASI](../build/wasm.md#files) |
 | `give_turn` | `() -> () / async` | The other tasks of the scope run before the caller goes on, see [turns](../interpret/ownership.md#turns-of-tasks) |
 | `pass_time` | `u32 -> u32 -> () / async` | The caller goes on once so many seconds and nanoseconds have passed, and the other tasks run until then, see [times](../generate/turns.md#tasks-that-wait-for-the-host) |
 | `run_command` | `u32 -> u32 -> ref string -> result (u32, string) u32 / async, process` | The same as above, and the other tasks run until the program ends, see [programs](../generate/turns.md#programs-beside-the-tasks) |

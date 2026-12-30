@@ -149,9 +149,10 @@ read note.txt -: hello
   and with `--dir .` the paths `note.txt`, `./note.txt` and `/note.txt` are one file.
 - **There are no permissions.** WASI has none, so `permissions` is 0, `copy` copies only
   the bytes, and `set_permissions` fails with `failed`.
-- **A copy does not see its own file.** If both paths of `copy` lead to one file, by the same
-  path, a link or a hard link, the file is empty afterwards. A native program refuses that
-  with `failed`.
+- **Copying onto the source.** A Preview 1 command built through Coda refuses with
+  `failed` when both paths lead to the same regular file, even through a link or a hard
+  link. The host must supply a device and file number that are not both zero. Without
+  that information, in components or with the generator, the copy can empty the file.
 - **Names are text.** Wasmtime gives no name that is no UTF-8, so a folder with one cannot be
   read or removed there.
 - `remove_dir_all` asks what a path stands for before it opens it, since the WASI of Node.js
@@ -160,7 +161,8 @@ read note.txt -: hello
 
 A module has only the parts of this that its program calls. With `wasip1`, where
 [`next_coda`](../coda/files.md) lowers them, a program that shows the time has 566 bytes, one
-that writes a file and reads it again about 3,200, and the one above, which does everything, 13,489.
+that writes a file and reads it again about 3,200, and the one above, which does everything, 14,428.
+The check for a copy onto the same file adds 123 bytes to that command.
 With `wasip3` they have 1,239, 5,998 and 18,608 bytes. There the component also says each type
 of the interface that it uses, and has the modules that join a file to a stream.
 
