@@ -103,7 +103,11 @@ Pruning and limits ([cli/joined.lyr](../cli/joined.lyr), [cli/named.lyr](../cli/
 - Whole-unit cap: `3,000,000` bytes and `300` imported modules (exit `1`, no location).
 
 For separate compilation each module contributes an interface to
-`next_split`. Only a module with callable exports or the entry point
+`next_split`. The [extractor](../coda/split/extract.lyr) recovers core imports
+and module headers removed during linking from the gaps between top-level
+declarations. An example inside a multiline literal cannot add imports or
+classify its file as a standard module.
+Only a module with callable exports or the entry point
 contributes an object to `coda_link` after excluding standard modules.
 Both batches use a four-byte little-endian length and the bytes of each
 record in order. The driver [copies the frames](../cli/separate.lyr)

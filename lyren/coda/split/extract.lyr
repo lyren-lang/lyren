@@ -23,8 +23,7 @@ let run_extract : u32 -> u32 :=
       | 0 -> sp_fail "next_split: invalid tree image"
       | _ -> 0;
     let tbound := ex_count_texts b syntax_node_base (load_word b 20) 256;
-    let _      := ex_scan_mod_header b w (first_child b root);
-    let _      := ex_scan_core_imports b w 0 (source_length b);
+    let _      := ex_scan_headers b w 0 (first_child b root);
     let is_std := sp_starts_lit w ex_path_buf (load_word w ex_mod_path_len) "env.std.";
     let _      := ex_walk_decls b w mod_id is_std (first_child b root);
     ex_emit_iface b w mod_id is_std tbound
@@ -86,11 +85,14 @@ let ex_path_end : bytes -> u32 -> u32 -> u32 :=
         | _                         -> i
     )
 
-// If the file itself contains `let env.module := ...`, record its module path & close line.
-let ex_scan_mod_header : bytes -> bytes -> u32 -> u32 :=
-  | b w decl -> match decl with
-    | 0 -> 0
+// Linking removes core imports and module headers from the root. Recover
+// them only in the gaps between declarations. Lines in a multiline literal
+// are data even when they begin with a complete header at column zero.
+let ex_scan_headers : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b w pos decl -> match decl with
+    | 0 -> ex_scan_gap b w pos (source_length b)
     | _ -> (
+      let _    := ex_scan_gap b w pos (node_start b decl);
       let head := ex_decl_head b decl;
       let _    := match ex_is_env_module b head with
         | false -> 0
@@ -108,7 +110,12 @@ let ex_scan_mod_header : bytes -> bytes -> u32 -> u32 :=
             );
           0
         );
-      ex_scan_mod_header b w (next_sibling b decl)
+      // Expanded declarations can share a source span.
+      let end  := node_end b decl;
+      let next := match pos < end with
+        | true  -> end
+        | false -> pos;
+      ex_scan_headers b w next (next_sibling b decl)
     )
 
 let ex_decl_head : bytes -> u32 -> u32 :=
@@ -125,13 +132,10 @@ let ex_is_env_module : bytes -> u32 -> bool :=
     | true  -> sp_eq_lit b (syntax_source_base + node_start b node)
       (node_end b node - node_start b node) "env.module"
 
-// Scan raw source for `let env.core...` imports (which lsp_parse consumes
-// rather than keeping as root children) so kept interface modules retain them.
-let ex_scan_core_imports : bytes -> bytes -> u32 -> u32 -> u32 :=
+let ex_scan_gap : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b w i stop -> match i < stop with
     | false -> 0
     | true  -> (
-      let end := ex_line_end b i stop;
       match true with
         | _ when sp_starts_lit b (syntax_source_base + i) (stop - i) "let env.core" -> (
           let stmt_end := ex_balanced_end b i stop 0;
@@ -140,10 +144,11 @@ let ex_scan_core_imports : bytes -> bytes -> u32 -> u32 -> u32 :=
           let _        := sp_copy w (ex_text_buf + to) b (syntax_source_base + i) len;
           let _        := put (w, ex_text_buf + to + len, 10);
           let _        := ex_push_imp w 0 0 0 0 to (len + 1);
-          ex_scan_core_imports b w (ex_after_nl b stmt_end stop) stop
+          ex_scan_gap b w (ex_after_nl b stmt_end stop) stop
         )
         | _ when sp_starts_lit b (syntax_source_base + i) (stop - i)
             "let env.module " -> (
+          let end := ex_line_end b i stop;
           let len := end - i;
           let _   := match len < 4094 with
             | false -> 0
@@ -153,22 +158,28 @@ let ex_scan_core_imports : bytes -> bytes -> u32 -> u32 -> u32 :=
               let _ := store_word w ex_close_len (len + 1);
               ex_parse_mod_path w ex_close_buf len
             );
-          ex_scan_core_imports b w (ex_after_nl b end stop) stop
+          ex_scan_gap b w (ex_after_nl b end stop) stop
         )
-        | _ -> ex_scan_core_imports b w (ex_after_nl b end stop) stop
+        | _ -> ex_scan_gap b w (ex_after_nl b (ex_line_end b i stop) stop) stop
     )
 
 let ex_line_end : bytes -> u32 -> u32 -> u32 :=
   | b i stop -> match i < stop with
     | false -> i
-    | true  -> match source_byte b i = 10 with
+    | true  -> match ex_newline (source_byte b i) with
       | true  -> i
       | false -> ex_line_end b (i + 1) stop
+
+let ex_newline : u32 -> bool :=
+  | c -> match c with
+    | 10 -> true
+    | 13 -> true
+    | _  -> false
 
 let ex_after_nl : bytes -> u32 -> u32 -> u32 :=
   | b i stop -> match i < stop with
     | false -> i
-    | true  -> match source_byte b i = 10 with
+    | true  -> match ex_newline (source_byte b i) with
       | true  -> i + 1
       | false -> i
 
@@ -182,10 +193,10 @@ let ex_balanced_end : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ when c = 41 -> match 0 < depth with
           | true  -> ex_balanced_end b (i + 1) stop (depth - 1)
           | false -> ex_balanced_end b (i + 1) stop 0
-        | _ when c = 10 -> match depth = 0 with
+        | _ when ex_newline c -> match depth = 0 with
           | true  -> i
           | false -> ex_balanced_end b (i + 1) stop depth
-        | _             -> ex_balanced_end b (i + 1) stop depth
+        | _                   -> ex_balanced_end b (i + 1) stop depth
     )
 
 let ex_walk_decls : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
