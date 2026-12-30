@@ -135,11 +135,11 @@ let lift_partial : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when opposite (lift_callee b e head)        -> 0
       | _ when 0 < node_detail b call                 -> 0
       | _ when 0 < lift_final_call b e step name call -> lift_empty b e step
-      | _ when 0 < next_sibling b given               -> 0
       | _ when braced b given -> 0
       | _ when opposite (type_kind e ty = type_arrow) -> 0
       | _ when opposite (inst_arrow_has_fail e (type_first e ty)) ->
         lift_scalar b e step name value call
+      | _ when 0 < next_sibling b given -> 0
       | _ -> (
         let own := marked_type b e given;
         let _   := store_word b call (tree_group + 40 * 256);
@@ -157,7 +157,8 @@ let lift_partial : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let lift_use_budget := 128
 
-// Reuse the binding to store the scalar once. Check the entire suffix
+// Keep the first integer in the original binding and place the others
+// immediately after it in source order. Check the entire suffix
 // before editing it. Bound the walk per binding so a long block of
 // prefixes does not require a quadratic scan.
 let lift_scalar : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -165,23 +166,36 @@ let lift_scalar : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 0    -> 0
     | decl -> (
       let index := decl - 1;
-      let arity := cl_decl_arity b e index - 1;
       let rest  := next_sibling b step;
       let head  := first_child b call;
       let given := next_sibling b head;
       let own   := marked_type b e given;
+      let held  := cl_count_siblings b given;
+      let arity := cl_decl_arity b e index - held;
       match true with
-        | _ when own = 0 -> 0
+        | _ when held = 0               -> 0
+        | _ when lift_use_budget < held -> 0
+        | _ when opposite (held = coda_count_explicit b given) -> 0
+        | _ when opposite (lift_marked_args b e given)         -> 0
         | _ when marked_type b e head = 0 -> 0
-        | _ when opposite (lift_integer_inputs e (declaration_type e index) 1) -> 0
+        | _ when opposite (lift_integer_inputs e (declaration_type e index) held) -> 0
         | _ -> (
           let (left, n) := lift_direct_uses b e rest name arity lift_use_budget 0;
+          // Each extra input needs four nodes from future_bind.
+          // Each call needs a head and uses of those extra bindings.
+          let needed := (held - 1) * 4 + n * held;
+          let used   := (load_word b 20 - syntax_node_base) / 20;
           match true with
             | _ when left = 0 -> 0
             | _ when n = 0    -> 0
-            | _ when syntax_node_limit < (load_word b 20 - syntax_node_base) / 20 + n ->
-              0
+            | _ when syntax_node_limit < used + needed -> 0
             | _ -> (
+              let extra := next_sibling b given;
+              let (steps, names) := future_bind b e extra rest;
+              let _ := store_word b (step  + 16) steps;
+              let _ := store_word b (given + 16) 0;
+              // The old head now carries the uses of the extra bindings.
+              let _ := store_word b (head + 16) names;
               let _ := store_word b call (tree_group + 40 * 256);
               let _ := store_word b (call + 12) given;
               let _ := lift_mark e call  own;
@@ -193,6 +207,13 @@ let lift_scalar : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             )
         )
     )
+
+let lift_marked_args : bytes -> bytes -> u32 -> bool :=
+  | b e arg -> match true with
+    | _ when arg = 0                 -> true
+    | _ when marked_type b e arg = 0 -> false
+    | _ when coda_int_width e (resolve e (marked_type b e arg)) = 0 -> false
+    | _ -> lift_marked_args b e (next_sibling b arg)
 
 // Return the remaining budget (zero to decline) and the number of calls.
 // Every use must head a plain call. Descend into its arguments,
@@ -238,13 +259,16 @@ let lift_more : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     | true  -> true
     | false -> lift_integer_inputs e (marked_type b e callee) given
 
-// The old callee now names the held integer, the first argument.
+// The old callee now names the first held integer. Insert a fresh use of
+// each other binding before the arguments supplied by this call.
 let lift_direct_head : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e call name head -> match head with
     | 0 -> 0
     | _ -> (
       let first := first_child b call;
       let _     := mark_type e first (marked_type b e name);
+      let rest  := lift_give b e (next_sibling b head) (next_sibling b first);
+      let _     := store_word b (first + 16) rest;
       let made  := lift_name b e head name (marked_type b e head) first;
       let _     := store_word e (mark_row made + 4) (load_word e (mark_row head + 4));
       store_word b (call + 12) made
