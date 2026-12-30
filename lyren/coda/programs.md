@@ -225,7 +225,7 @@ the arguments run once in order without a wrapper or an environment.
 
 When a top-level constant holds a prefix of numeric or Boolean literals,
 each call can take a copy of the function name and those literals. The
-[Boolean cases](../../tests/compiler/coda/next/constant_programs.txt)
+[Boolean cases](../../tests/compiler/coda/next/many_programs.txt)
 compare both choices with direct calls before optimization. A call can
 follow up to 128 constant definitions, including aliases, to find the
 prefix. For example, after `let f := digits 1`, `let alias := f` and
