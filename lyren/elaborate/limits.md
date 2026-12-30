@@ -33,7 +33,10 @@ bound, 920 overload clauses or 1,000 constructor clauses ran out of
 native fuel without a verdict. With 32, a unit of
 5,120 applications that each scan 32 candidates took 0.36 s of user
 time to read and check on darwin-01, against 0.20 s when one clause
-takes them all.
+takes them all. For a [later split](declarations.md#data-types-records-and-overloads),
+finding the distinguishing position also spends one step for each equal
+input head passed on the way. The candidate bound still limits the scan
+at that position.
 
 A declaration is checked on its first use, so a use of a later
 declaration nests its check inside the user's. A module that puts each function below the
