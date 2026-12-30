@@ -209,7 +209,19 @@ While selecting declarations
 it records each newly occupied hash key in the unused prefix buffer. Once
 the row marks and order are final, it clears just those keys before writing
 the prefix over the list. Across both tables the list takes at most 512 KiB
-of the existing MiB. The temporary index takes at most another 256 KiB.
+of the existing MiB. The cycle walk reuses the same space for up to
+32,768 frames of 20 bytes each. The binding index starts at 640 KiB and
+needs at most 256 KiB. A prefix longer than 640 KiB invalidates the
+index before the next target.
+
+For a provider with 32 or more declarations, the cycle walk follows
+[all matching stubs](../coda/split/headers/paths.lyr) in declaration
+order, including matches past the selection shortcut. It scans directly
+for smaller providers or if a stub has multiple bound names.
+[The interface tests](tests/separate_declarations.lyr) close a cycle
+only on the last of 33 matching stubs and check a 4,096-function chain
+with and without a final back edge.
+
 Each target starts with fresh reachability marks, output length and
 topological order. Completed cycle walks depend only on the interfaces
 and survive across targets. If a batch stops, the

@@ -179,6 +179,7 @@ let check_interface_batch : u32 -> u32 -> u32 :=
     let _ := check_decl_rows    path parser split;
     let _ := check_cut_marks    path parser split;
     let _ := check_cycle_depth  path parser split;
+    let _ := check_last_stub    path parser split;
     let _ := check_selected     path parser split;
     let _ := check_wide_refs    path parser split;
     let over := append (literal "X") (cut_word 302);
@@ -296,7 +297,30 @@ let check_cut_marks : u32 -> u32 -> u32 -> u32 :=
     ensure (same (stream 1) (append want why)) "Wrong prefix before cycle.\n"
   )
 
-// Visit all 300 declarations starting at f0, before another target can
+// Extraction runs before scope checking. All 33 stubs share a name, but
+// only the last can close the cycle. Resume past every earlier match.
+let check_last_stub : u32 -> u32 -> u32 -> u32 :=
+  | path parser split -> (
+    let a    := literal "\nlet env.module := env.a\n";
+    let b    := literal "\nlet env.module := env.b\n";
+    let f    := literal "let env.b.(g)\nlet {pub} f : u32 -> u32 := | n -> g n\n";
+    let sig  := literal "let {pub} g : u32 -> u32 := | n -> ";
+    let leaf := append sig (literal "n\n");
+    let many := append (literal "let env.a.(f)\n") (double_rows leaf 5);
+    let loop := cat many sig (literal "f n\n");
+    let one  := cut_fixture path parser split 0 a f;
+    let ok   := cut_fixture path parser split 1 b (append many leaf);
+    let bad  := cut_fixture path parser split 1 b loop;
+    let head := cat (literal  "B") (cut_word  2) (cut_word  0);
+    let row  := cat (cut_word 0)   (cut_field a) (cut_field f);
+    let rest := append row (cut_word 2);
+    let data := append head one;
+    let _    := cut_filter path split (cat data ok rest);
+    module_refusal path split (cat data bad rest)
+      "next_split: cross-module non-diverge cycle\n"
+  )
+
+// Visit all 4,096 declarations starting at f0, before another target can
 // finish the walk. Only the very last body differs between the two cuts.
 let check_cycle_depth : u32 -> u32 -> u32 -> u32 :=
   | path parser split -> (
@@ -305,9 +329,9 @@ let check_cycle_depth : u32 -> u32 -> u32 -> u32 :=
     let core  := literal "let env.core.num.(u32)\n";
     let left  := append core (literal "let env.right\n");
     let right := append core (literal "let env.left\n");
-    let x     := append left (cycle_bodies 0 (literal "right.f") (literal ""));
-    let y     := cycle_bodies 1 (literal "left.f") (literal "n\n");
-    let z     := cycle_bodies 1 (literal "left.f") (literal "left.f0 n\n");
+    let x     := append left (cycle_bodies 0 2048 (literal "right.f") (literal ""));
+    let y     := cycle_bodies 1 2048 (literal "left.f") (literal "n\n");
+    let z     := cycle_bodies 1 2048 (literal "left.f") (literal "left.f0 n\n");
     let one   := cut_fixture path parser split 0 a x;
     let ok    := cut_fixture path parser split 1 b (append right y);
     let loop  := cut_fixture path parser split 1 b (append right z);
@@ -321,18 +345,20 @@ let check_cycle_depth : u32 -> u32 -> u32 -> u32 :=
     module_refusal path split (cat start loop rest) why
   )
 
-let cycle_bodies : u32 -> u32 -> u32 -> u32 :=
-  | i other last -> match i with
-    | 300 -> literal ""
-    | _   -> (
+let cycle_bodies : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | i count other last -> match count with
+    | 1 -> (
       let sig := literal " : u32 -> u32 := | n -> ";
       let f   := cat (literal "let {pub} f") (digits i) sig;
       match i with
-        | 299 -> append f last
-        | _   -> (
-          let call := cat other (digits (i + 1)) (literal " n\n");
-          cat f call (cycle_bodies (i + 2) other last)
-        )
+        | 4095 -> append f last
+        | _    -> cat f other (append (digits (i + 1)) (literal " n\n"))
+    )
+    | _ -> (
+      let n := count / 2;
+      let a := cycle_bodies i n other last;
+      let b := cycle_bodies (i + 2 * n) (count - n) other last;
+      append a b
     )
 
 // Selection precedes scope checking. The same 1,024 reference names in

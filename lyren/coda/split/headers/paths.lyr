@@ -138,6 +138,21 @@ let {pub} ct_mod_rows : u32 := ct_links + cut_mod_limit * 4
 let {pub} ct_mod_row : u32 -> u32 :=
   | m -> ct_mod_rows + m * 48
 
+let {pub} cut_imp_limit : u32 := 32768
+
+let {pub} cut_decl_limit : u32 := 32768
+
+let {pub} ct_imp_rows : u32 := ct_mod_rows + cut_mod_limit * 48
+
+let {pub} ct_decl_rows : u32 := ct_imp_rows + cut_imp_limit * 28
+
+let {pub} ct_decl_kept : u32 := ct_decl_rows + cut_decl_limit * 16
+
+let {pub} ct_nd_color : u32 := ct_decl_kept + cut_decl_limit
+
+let {pub} ct_decl_row : u32 -> u32 :=
+  | i -> ct_decl_rows + i * 16
+
 // Follow package_path in elaborate/modules.lyr. Other paths name no package.
 let {pub} ct_trim_pkg_root : ref (slice u8) -> u32 -> u32 -> u32 :=
   | b s e -> match true with
@@ -421,3 +436,70 @@ let {pub} ct_binding_bucket : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 
   | ibuf heads slots off len when 0 < slots ->
     heads + rem (ct_hash_path ibuf off len 0) slots * 4
   | _ heads _ _ _ -> heads
+
+// A declaration number plus one is both a hit and the cursor for the
+// next lookup in the same import. Links run in declaration order because
+// the builder visits rows backwards. Unlike selection, a cycle walk
+// must exhaust the bucket. It has no later pass to find a missed edge.
+let {pub} ct_find_stub :
+  ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c heads count owner prev off len -> (
+    let mr    := ct_mod_row owner;
+    let base  := ct_word c (mr + 32);
+    let end   := base + ct_word c (mr + 36);
+    let first := match true with
+      | _ when heads = 0 -> (
+        match prev with
+          | 0 -> base + 1
+          | _ -> prev + 1
+      )
+      | _ when prev = 0  -> ct_word c (ct_binding_bucket ibuf heads count off len)
+      | _                -> ct_word c (heads + (count + prev - 1) * 4);
+    ct_walk_stubs ibuf c count heads count first base end off len
+  )
+
+let ct_walk_stubs :
+  ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 -> u32 :=
+  | ibuf c left heads count tag base end off len
+    when 0 < left ∧ 0 < tag ∧ tag ≤ end -> (
+      let i     := tag - 1;
+      let row   := ct_decl_row i;
+      let color := ct_nd_color + i;
+      let hit   := match true with
+        | _ when i < base -> false
+        | _ when ct_not (ct_stub_flags (ct_word c row)) -> false
+        | _ when color < slice.len c -> (
+          match c[color] with
+            | 2 -> false
+            | _ -> (
+              let names := ct_word c (row + 4);
+              ct_bound_name ibuf names (ct_word ibuf (names - 4)) off len
+            )
+        )
+        | _                          -> false;
+      match hit with
+        | true  -> tag
+        | false -> (
+          let next := match heads with
+            | 0 -> tag + 1
+            | _ -> ct_word c (heads + (count + i) * 4);
+          ct_walk_stubs ibuf c (left - 1) heads count next base end off len
+        )
+    )
+  | _ _ _ _ _ _ _ _ _ _ -> 0
+
+let {pub} ct_stub_flags : u32 -> bool :=
+  | flags -> decide_bool (rem (div flags 2) 4 = 1)
+
+let ct_bound_name : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | ibuf at left off len when 0 < left -> (
+    let n   := ct_word ibuf at;
+    let hit := match decide_bool (n = len) with
+      | true  -> ct_equal ibuf (at + 4) off n
+      | false -> false;
+    match hit with
+      | true  -> true
+      | false -> ct_bound_name ibuf (at + 4 + n) (left - 1) off len
+  )
+  | _ _ _ _ _ -> false

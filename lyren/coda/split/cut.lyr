@@ -38,7 +38,6 @@ let ct_prepare : bytes -> bytes -> u32 -> u32 -> bool :=
     match ct_has_provider ibuf c tid base count mcnt with
       | false -> false
       | true  -> (
-        let _ := store_word c ct_indexed 0;
         let _ := ct_seed_target ibuf c tid;
         let _ := ct_fixpoint ibuf c tid mcnt true 0;
         let _ := ct_topo_sort ibuf c tid mcnt;
@@ -194,12 +193,14 @@ let ct_parse_decls : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let p3    := to + tn;
       let next  := match ct_is_nd_stub c d with
         | false -> p3
-        | true  -> ct_skip_names ibuf (p3 + 4) (ct_field_size ibuf p3 end) end;
+        | true  -> (
+          let _ := match 1 < bcnt with
+            | true  -> store_word c ct_multi_stub 1
+            | false -> 0;
+          ct_skip_names ibuf (p3 + 4) (ct_field_size ibuf p3 end) end
+        );
       ct_parse_decls ibuf c m (d + 1) next (left - 1) end
     )
-
-let ct_decl_row : u32 -> u32 :=
-  | i -> ct_decl_rows + i * 16
 
 // The interface stays in place for every target in B. Check the extent
 // of each field once, then walk its names in order directly in ibuf.
@@ -362,22 +363,28 @@ let ct_fixpoint : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
       )
   )
 
-// The first half of the output buffer holds the key log. In the second
-// half put one bucket and one link per declaration (at most 256 KiB).
-// Build this index only for long chains, then reuse it until emission.
-let ct_binding_heads := ct_out_buf + ct_name_limit * 8
+// The key log needs 512 KiB and the DFS stack needs 640 KiB, in turn.
+// Leave both intact. The next 256 KiB hold a head and link per row.
+// Emission can overwrite this index only after the walk is complete.
+let ct_binding_heads := ct_out_buf + cut_decl_limit * 20
 
 let ct_follow_keys : bytes -> bytes -> u32 -> u32 -> u32 :=
   | ibuf c tid start -> (
     let count := load_word c ct_decl_used;
-    let _     := match load_word c ct_indexed with
+    let _     := ct_ensure_bindings ibuf c count;
+    ct_drain_keys ibuf c tid count start
+  )
+
+let ct_ensure_bindings : bytes -> bytes -> u32 -> u32 :=
+  | ibuf c count -> (
+    let _ := match load_word c ct_indexed with
       | 0 -> (
         let _ := ct_clear_column c ct_binding_heads count 4;
         let _ := ct_binding_index ibuf c count count;
         store_word c ct_indexed 1
       )
       | _ -> 0;
-    ct_drain_keys ibuf c tid count start
+    ct_binding_heads
   )
 
 let ct_binding_index : bytes -> bytes -> u32 -> u32 -> u32 :=

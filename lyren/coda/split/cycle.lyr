@@ -32,16 +32,11 @@ let ct_nd_roots : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     )
 
 let ct_is_nd_stub : bytes -> u32 -> bool :=
-  | c d -> (
-    let flags := get (c, ct_decl_row d);
-    match flags / 2 % 2 = 1 with
-      | false -> false
-      | true  -> flags / 4 % 2 = 0
-  )
+  | c d -> ct_stub_flags (get (c, ct_decl_row d))
 
 // Keep the DFS path in the idle output buffer. A frame stores the
 // declaration, body reference cursor and remaining count, import index
-// and next declaration index within that import. Only white declarations
+// and last matching declaration tag in that import. Only white declarations
 // are pushed, so 32,768 frames of 20 bytes fit in the 1 MiB buffer.
 let ct_nd_dfs : bytes -> bytes -> u32 -> u32 -> u32 :=
   | ibuf c d mcnt -> (
@@ -132,53 +127,20 @@ let ct_nd_match_imps :
 
 let ct_nd_visit_mod_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | ibuf c top tm roff rlen -> (
-    let mr   := ct_mod_row tm;
-    let base := load_word c (mr  + 32);
-    let i    := load_word c (top + 16);
-    let end  := base + load_word c (mr + 36);
-    let tag  := ct_nd_visit_decls ibuf c (base + i) end roff rlen;
-    let next := match tag with
+    let mr    := ct_mod_row tm;
+    let count := load_word c ct_decl_used;
+    let prev  := load_word c (top + 16);
+    // The extractor gives every stub one bound name. Keep the full
+    // scan for other interfaces and small providers.
+    let heads := match true with
+      | _ when load_word c (mr + 36) < 32    -> 0
+      | _ when load_word c ct_multi_stub = 1 -> 0
+      | _                                    -> ct_ensure_bindings ibuf c count;
+    let tag := ct_find_stub ibuf c heads count tm prev roff rlen;
+    let _   := store_word c (top + 16) tag;
+    match tag with
       | 0 -> 0
-      | _ -> tag - base;
-    let _ := store_word c (top + 16) next;
-    tag
-  )
-
-let ct_nd_visit_decls : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | ibuf c d end roff rlen -> match d < end with
-    | false -> 0
-    | true  -> (
-      let tag := match ct_is_nd_stub c d with
-        | false -> 0
-        | true  -> ct_nd_visit_one ibuf c d roff rlen;
-      match tag with
-        | 0 -> ct_nd_visit_decls ibuf c (d + 1) end roff rlen
-        | _ -> tag
-    )
-
-let ct_nd_visit_one : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | ibuf c d roff rlen -> (
-    let dr    := ct_decl_row d;
-    let bbase := load_word c (dr + 4);
-    let bcnt  := load_word ibuf (bbase - 4);
-    match ct_bname_has ibuf bbase bcnt roff rlen with
-      | false -> 0
-      | true  -> match get (c, ct_nd_color + d) with
+      | _ -> match get (c, ct_nd_color + tag - 1) with
         | 1 -> sp_fail "next_split: cross-module non-diverge cycle"
-        | 0 -> d + 1
-        | _ -> 0
+        | _ -> tag
   )
-
-let ct_bname_has : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | ibuf at left roff rlen -> match left with
-    | 0 -> false
-    | _ -> (
-      let bo    := at + 4;
-      let bn    := load_word ibuf at;
-      let found := match bn = rlen with
-        | false -> false
-        | true  -> sp_eq ibuf bo ibuf roff rlen;
-      match found with
-        | true  -> true
-        | false -> ct_bname_has ibuf (bo + bn) (left - 1) roff rlen
-    )
