@@ -498,6 +498,30 @@ test('full diagnostics map byte offsets to UTF-16 across CRLF and astral text', 
   ])
 })
 
+test('full diagnostics restart on earlier offsets and keep hints on their row', () => {
+  const source = 'é\r\n𠮷foo_2\n'
+  // The library in fullStep takes 17 bytes. Return to the astral character
+  // after the name, then move to the library and finally past the source.
+  const rows = 'N1@25 name\nN2@21 here\twhy\nN3@21 again\nN4@0 early\nN5@99 late\n'
+  const { reply } = fullStep(10, rows + source, false, rows.length)
+  assert.equal(reply.error, 'name')
+  assert.deepEqual(reply.diagnostics.map(({ start, end, message }) =>
+    [start, end, message]
+  ), [
+    [5, 10, 'name'],
+    [3, 5, 'here. why'],
+    [3, 5, 'again'],
+    [0, 1, 'early'],
+    [11, 11, 'late']
+  ])
+  const imports = 'env.a@0@0\nenv.b@25@0\nenv.c@21@0\n'
+  const fixed = fullStep(7, imports + source, false, imports.length).reply
+  assert.equal(fixed.fixable, true)
+  assert.deepEqual(fixed.diagnostics.map(({ code, start, end }) =>
+    [code, start, end]
+  ), [['N42', 5, 10], ['N42', 3, 5]])
+})
+
 function listing(mode, address, bytes) {
   const header = Buffer.alloc(5)
   header[0] = mode

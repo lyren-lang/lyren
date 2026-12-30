@@ -12,7 +12,7 @@ let env.std.encoding.json.strings
 let env.std.io.print.(text, decimal)
 let env.std.text.copy.(concat, slice, take)
 let env.std.text.find.(is_at)
-let env.std.text.scan.(back_until, line_end, next_line, past_digits, past_name, until)
+let env.std.text.scan.(back_until, line_end, next_line, past_name, until, until_either)
 
 let {pub} failed_with : bytes -> u32 :=
   | reason -> (
@@ -110,7 +110,7 @@ let {pub} lacks_imports : bytes -> u32 -> bool :=
     | n -> (
       let first := back_until 10 rows (n - 1);
       let sign  := until 64 rows first;
-      library < number rows (sign + 1) (past_digits rows (sign + 1)) 0 + 1
+      library < positions.offset rows (sign + 1) + 1
     )
 
 // The page offers to write the imports with this reply.
@@ -118,26 +118,27 @@ let {pub} unimported_as : bytes -> bytes -> u32 -> u32 :=
   | rows source library -> (
     let _ := text "{\"reply\":{\"ok\":false,\"output\":\"\",\"fixable\":true";
     let _ := text ",\"error\":\"Missing import\",\"diagnostics\":[";
-    let _ := each_import rows 0 source library true;
+    let _ := each_import rows 0 source library true (0, 1, 1, 0);
     text "]}}"
   )
 
-let each_import : bytes -> u32 -> bytes -> u32 -> bool -> u32 :=
-  | rows i source library begins -> match i < size rows with
+let each_import :
+  bytes -> u32 -> bytes -> u32 -> bool -> (u32, u32, u32, u32) -> u32 :=
+  | rows i source library begins cursor -> match i < size rows with
     | false -> 0
     | true  -> (
       let sign := until 64 rows i;
-      let at   := number rows (sign + 1) (past_digits rows (sign + 1)) 0;
+      let at   := positions.offset rows (sign + 1);
       let next := next_line rows i;
       match at < library with
-        | true  -> each_import rows next source library begins
+        | true  -> each_import rows next source library begins cursor
         | false -> (
           let _ := match begins with
             | true  -> 0
             | false -> write 44;
           let message := concat ["Missing import let ", slice i sign rows];
-          let _       := placed_finding "N42" (at - library) source message;
-          each_import rows next source library false
+          let mark    := placed_finding "N42" (at - library) source message cursor;
+          each_import rows next source library false mark
         )
     )
 
@@ -149,36 +150,36 @@ let findings : bytes -> bytes -> u32 -> u32 :=
       | 0 -> text "\"\""
       | _ -> strings.print (message_of rows 0);
     let _ := text ",\"diagnostics\":[";
-    let _ := each_finding rows 0 source library;
+    let _ := each_finding rows 0 source library (0, 1, 1, 0);
     text "]}}"
   )
 
-let each_finding : bytes -> u32 -> bytes -> u32 -> u32 :=
-  | rows i source library -> match i < size rows with
+let each_finding :
+  bytes -> u32 -> bytes -> u32 -> (u32, u32, u32, u32) -> u32 :=
+  | rows i source library cursor -> match i < size rows with
     | false -> 0
     | true  -> (
       let _ := match i with
         | 0 -> 0
         | _ -> write 44;
-      let _ := finding rows i source library;
-      each_finding rows (next_line rows i) source library
+      let sign := until 64 rows i;
+      let at   := positions.offset rows (sign + 1);
+      let from := positions.in_source (size source) at library;
+      let mark :=
+        placed_finding (slice i sign rows) from source (message_of rows i) cursor;
+      each_finding rows (next_line rows i) source library mark
     )
 
-let finding : bytes -> u32 -> bytes -> u32 -> u32 :=
-  | rows i source library -> (
-    let sign := until 64 rows i;
-    let at   := number rows (sign + 1) (past_digits rows (sign + 1)) 0;
-    let from := inside source at library;
-    placed_finding (slice i sign rows) from source (message_of rows i)
-  )
-
-let placed_finding : bytes -> u32 -> bytes -> bytes -> u32 :=
-  | code from source message -> (
+let placed_finding :
+  bytes -> u32 -> bytes -> bytes -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) :=
+  | code from source message cursor -> (
     let end := past_name source from;
-    match positions.locate source from end with
-      | positions.outside -> write 256
-      | positions.placed (line, column, start, stop) ->
-        write_finding code message line column start stop
+    match positions.locate_after source from end cursor with
+      | positions.outside -> (let _ := write 256; cursor)
+      | positions.placed (line, column, start, stop) -> (
+        let _ := write_finding code message line column start stop;
+        (from, line, column, start)
+      )
   )
 
 let write_finding : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -198,25 +199,11 @@ let write_finding : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     write 125
   )
 
-let number : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | rows i end sum -> match i < end with
-    | false -> sum
-    | true  -> number rows (i + 1) end (10 * sum + get (rows, i) - 48)
-
-// A finding in the library, which only a fault of the library can give, stands at the
-// start of the source.
-let inside : bytes -> u32 -> u32 -> u32 :=
-  | source at library -> match at < library with
-    | true  -> 0
-    | false -> match at - library with
-      | from when size source < from -> size source
-      | from -> from
-
 let message_of : bytes -> u32 -> bytes :=
   | rows i -> (
     let from := until 32 rows i + 1;
     let end  := line_end rows i;
-    let tab  := until 9 rows from;
+    let tab  := until_either 9 10 rows from;
     match tab < end with
       | true  -> concat [slice from tab rows, ". ", slice (tab + 1) end rows]
       | false -> of_the_page (slice from end rows)
