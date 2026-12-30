@@ -127,7 +127,7 @@ last:       → ^1(i + leading_zero_bytes(some))
 
 ### Sixteen bytes in a vector
 
-`seek_x64` and `seek_a64` find the same loops and let [eight.lyr](eight.lyr) write four more blocks in front of those above:
+`seek_x64` and `seek_a64` share the ordinary byte tests and let [eight.lyr](eight.lyr) write four more blocks in front of those above:
 
 ```text
 first (i):  end' = end - 15; room' = room - 15; mark = splat_byte(10)
@@ -140,6 +140,12 @@ last:       → ^1(i + lowest_bit(some))
 
 - On x86-64, `some` has one exact bit per byte. `< n` flips bit 7 of both sides and compares signed (`pcmpgtb`), and `vbits.i8` is `pmovmskb`: one SSE2 instruction each.
 - AArch64 compares unsigned bytes directly with `vlt_u.i8` (NEON `cmhi` with reversed operands). Wasm and untuned profiles keep `seek`.
+- AArch64 also handles loops that **continue** on `byte <u n` for a
+  literal in 1..255. Their zero edge exits when `n - 1 <u byte`.
+  Reverse the operands of the unsigned comparison, with no truncation
+  or wrap. In particular, the [ASCII scan](../../tests/compiler/coda/graph/modules/sought_ascii.coda)
+  stops at the first byte above 127. Keep the original path for a
+  dynamic cutoff, zero or any cutoff above 255.
 - In `seek_a64` an eight-byte miss goes to the original loop with `i + 8`.
   The sixteen-byte guard already failed, so a second word would repeat
   the failed bound. If the address reaches the end of memory, the original
@@ -153,7 +159,8 @@ last:       → ^1(i + lowest_bit(some))
   for the second half. With several comparisons the
   [eight-byte tail](../../tests/compiler/coda/graph/modules/sought_plain_a64.coda)
   duplicates the guarded word in a vector and uses just the low half.
-  A single comparison keeps its word test and high-bit calculation.
+  A single upper cutoff also uses this tail. Other single comparisons
+  keep their word test and high-bit calculation.
 - Both AArch64 paths can [return the index](../../tests/compiler/coda/graph/modules/sought_frame_a64.coda)
   on a hit. Every byte test must compare with a literal in 0 through 255
   and lead on a match to the same block with no parameters. Its only
@@ -165,6 +172,30 @@ last:       → ^1(i + lowest_bit(some))
 - With a packed mask, `lowest_bit` needs no new instruction: `(some & -some) * 0x09af` has a different number in bits 12 to 15 for each of the 16 places, which picks half a byte of an `i64` literal.
 - The three tests of a JSON string take 27 instructions per 16 bytes, against 35 per 8. The test vectors stand [behind the function](../arch/x64/README.md#large-literals), so no turn makes them again. See the [times](../../.x/bench/json_lines.md#sixteen-bytes-at-a-time--30-december-2026).
 - Each loop adds about 300 cells. A tiny module can exceed the growth limit of a pass, answers `too large` and keeps the loop as it is.
+
+### ASCII decoding on Apple M2 Max · 31 December 2026
+
+Build a Full driver with [charset.decode](../../lyren/std/next/encoding/charset.lyr)
+and the `us_ascii` argument. Read two copies of a source separated by
+NUL, validate UTF-8 and split once. In each iteration compare the string
+view returned by the decoder to the second copy and check the total number
+of successes. Use `lyr build --dialect full` and replay its same Coda input
+through `wide bare lanes aarch64` with the optimizer at `56c6e5550c` and
+with the added test. Use the same native writer. Include startup, take
+two warmup pairs and 25 alternating AB/BA pairs with `/usr/bin/time -l`.
+Results are median process times and median paired changes for 512
+iterations per process on three ASCII files under `lyren/std/next/text`.
+
+| Source | Before (ms) | After (ms) | Time | Cycles | Retired |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| normal/forms.lyr | 12.92 | 8.20 | −36.0% | −49.9% | −57.1% |
+| case/tables.lyr | 8.91 | 6.53 | −24.2% | −41.8% | −52.0% |
+| unicode/kinds.lyr | 8.58 | 6.42 | −24.3% | −41.0% | −50.8% |
+
+At 200,000 iterations on runs of `x`, seven bytes took 3.9% longer,
+eight took 5.8% less time and sixteen took 9.4% less. Median peak
+footprint was unchanged in this run. The object grew from 9,094 to
+9,366 bytes. The loop uses a guarded `ldr q` and `cmhi.16b`.
 
 ## Request size
 
