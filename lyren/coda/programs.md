@@ -243,6 +243,7 @@ A lambda takes along each owner that its body uses up and is lent the others. A 
 - An owner that is only lent stays with the scope around. The body cannot give it away, which is refused with `unsupported memory`.
 - The unit has no [P2](../../coda/graph/references.md) pairs, whose words do not tell a drop what the environment holds.
 - A [known callee](known_callees.lyr) has no value, and its name stands for its environment. That word has the type of the function wherever it goes: whoever takes it along owns the environment, and a drop goes directly to the code for its tag. There is one environment for each name, also where a lambda that cannot fail goes to an input that allows a failure.
+- A call takes the environment before its arguments run, but after the input of a pipe. If an argument fails, the function thus ends first ([`capture_callee_first`](../../tests/compiler/coda/next/capture_programs.txt)).
 
 ### Functions that a call makes
 
