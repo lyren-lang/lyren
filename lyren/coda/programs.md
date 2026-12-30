@@ -150,7 +150,13 @@ A module has one thread so far, so `arc` counts with plain words. With [workers]
 
 ### Who owns
 
-Step 0 passes `lsp_settle` request [`E`](../elaborate/README.md) (exact partial moves, implicit loans, implicit args—currently omitted by [program.lyr](../cli/program.lyr) beyond [marks.lyr](../elaborate/marks.lyr)) into `next_coda` so lowering never re-derives ownership. Each scope tracks a reverse-drop list of request-owning values (and `defer` / destructor types; frame-only values need no entry unless containing owned fields): bindings, owned inputs (transferred on call), and pending temporaries push entries; moves/returns end entries (partial field moves keep remaining fields); branch-conditional moves add a join-block drop flag; assignments evaluate, store, then drop old if live and reset flag in place; `no_drop` suppresses / `into_inner` restores an entry; `with defer e` adds an exit action (suspending `e` becomes a [state point](suspension.md#4-scopes-and-cancellation)); unconsumed linear values at exit refuse the unit.
+The checker marks a use that moves a whole captured local.
+`next_coda` reads that mark from [`M`](../elaborate/requests.md), and
+the evaluator and generator get the same mark from `E`. The absence of
+a mark does not establish a loan. Direct lowering still checks unmarked
+uses, including partial moves. Step 0 below describes a proposed input.
+
+Each scope tracks a reverse-drop list of request-owning values (and `defer` / destructor types; frame-only values need no entry unless containing owned fields): bindings, owned inputs (transferred on call), and pending temporaries push entries; moves/returns end entries (partial field moves keep remaining fields); branch-conditional moves add a join-block drop flag; assignments evaluate, store, then drop old if live and reset flag in place; `no_drop` suppresses / `into_inner` restores an entry; `with defer e` adds an exit action (suspending `e` becomes a [state point](suspension.md#4-scopes-and-cancellation)); unconsumed linear values at exit refuse the unit.
 
 Per-type drop functions run any destructor (taking live parts owned—never a holed loan—and returning/recording partial-consumption masks via [header](#headers) masks; destructors cannot fail/suspend and count in `D`), drop remaining fields in reverse order, and free the block.
 
@@ -164,19 +170,19 @@ Per-type drop functions run any destructor (taking live parts owned—never a ho
 - A destructor can log, so its place is visible. A function with such an owner that is still live makes no tail call. The arguments that wait below the frame of a tail call would also lie where a destructor has its own. A loop that keeps such an owner over its last call is a recursion then.
 - The last strong handle runs the destructor of a record payload. Inside the destructor, a layout over the record keeps its fields available for cleanup without calling the destructor again. A sum still has planned calls only.
 
-When `main` returns a [result with a scalar owner](../../tests/compiler/coda/next/owned_cleanup_programs.txt),
+When `main` returns a [result with an inline owner](../../tests/compiler/coda/next/owned_cleanup_programs.txt),
 the wrapper runs the drop of the active arm before writing `value`. Both
-arms must be `bool`, `u32`, unit or a nominal type made with `new` over
-one of them. All the words needed for display remain in the return
+arms must be built from `bool`, `u32`, unit, products and `new` over
+these types. All the words needed for display remain in the return
 values. For example, a cancelled child can leave `err (file 2)` for the
 wrapper. It prints the destructor's log before that result, once.
 
-An unhandled failure of `main` can also carry a scalar owner. Its
+An unhandled failure of `main` can carry the same types. Its
 selected arm drops the owner before reporting the failure on stderr
 and exiting with status 1. Inactive arms have no drop. The result
 registers still hold all the words needed to print the failure.
 
-Other returned owners and wider owned failures of `main` still give
+Other returned owners and owned failures that need storage after the drop give
 `unsupported memory`. So do an owner that a library gets from its
 host without making any, a type under `new` with an array or a cell in
 line, and one that is part of its own [cycle](#drops-without-recursion).
@@ -276,7 +282,7 @@ given. Its tests are listed in the [suite guide](../../tests/compiler/coda/next/
 | 2b | Frame recursion | Deep array recursion takes failure edge without trapping | Done as [recursion beside frames](recursion.md): the program ends with status 3. A catchable `fail stack_full` waits for the checker ([#3575](https://github.com/ubugeeei-prod/lyren/issues/3575)) |
 | 3 | Reachable instances + growing types/closures/evidence | Evaluator parity for multi-type/row/fn, growing recursion, dual dynamic-size pairs | Reachable instances done. Growing polymorphic recursion and sizes known only at run time are refused (`poly_rec_direct`, `unsupported generic`) |
 | 4 | Section 4 heap + box/vec drops + const providers | Vec alloc/drop loop outlives heap; arena OOM matches evaluator | Done. The only provider of a program is an arena |
-| 5 | Cyclic drops, [destructors](#destructors) and [counted owners](#counted-owners) | 1M-node list, box-list, vec-tree drop in small room in recursive order | Done. Refused: `owner_in_its_cycle`, `kept_wide_cycle`, `owner_shown` |
+| 5 | Cyclic drops, [destructors](#destructors) and [counted owners](#counted-owners) | 1M-node list, box-list, vec-tree drop in small room in recursive order | Done. Refused: `owner_in_its_cycle`, `kept_wide_cycle`, `owner_shown_text` |
 | 6 | Strings, with their [patterns](data.md#text-patterns) and the text library | Same reuse/OOM criteria as step 4 | Done: blocks go back. `oom` for a full text space waits for the checker to ask for it ([#3566](https://github.com/ubugeeei-prod/lyren/issues/3566)) |
 
 Each step adds cross-checked cases (evaluator, Coda interpreter for small runs, native Linux for long/stderr runs), free-list leak checks after `main`, and negative controls for missed/double drops.
