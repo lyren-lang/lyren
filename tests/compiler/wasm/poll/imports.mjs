@@ -181,6 +181,25 @@ let sample : u32 -> result f64 u32 / async, io
     })
   }
 
+  test('a local Worker build can cancel without AbortSignal.any', async t => {
+    build('tests/compiler/wasm/poll/heartbeat.lyr', 'localAbort', '--js', null, true)
+    const { run } = await import(pathToFileURL(file('localAbort.js')))
+    const wasm = bytes('localAbort')
+    const { any } = AbortSignal
+    t.after(() => { AbortSignal.any = any })
+    AbortSignal.any = undefined
+    const stop = new AbortController()
+    const options = { wasm, maxWorkers: 0, signal: stop.signal }
+    const ready = { next_frame: () => 0 }
+    assert.equal(await run({ ...options, imports: ready }), 'value 0\n')
+    const reason = new Error('stop')
+    const imports = { next_frame() {
+      stop.abort(reason)
+      return new Promise(() => {})
+    } }
+    await assert.rejects(run({ ...options, imports }), error => error === reason)
+  })
+
   test('a custom host exchanges f32 and f64 bit patterns low word first', async () => {
     writeFileSync(file('rawFrames.lyr'), `let env.core.(num.(f32, f64), task.(async, future))
 

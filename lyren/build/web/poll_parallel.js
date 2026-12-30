@@ -45,20 +45,24 @@ async function runModule({
     throw new Error('Lyren workers require SharedArrayBuffer (cross-origin isolation)')
   }
   let module = await hostModule(wasm, caller)
-  let lockTable
-  const url = new URL(import.meta.url)
-  url.pathname = url.pathname.replace(/\.js$/, '.worker.js')
   const node = typeof process !== 'undefined' && process.versions?.node
-  const Worker = node && maxWorkers
-    ? (await import('node:worker_threads')).Worker : globalThis.Worker
+  let url, Worker, fail, signal
+  if (maxWorkers) {
+    url = new URL(import.meta.url)
+    url.pathname = url.pathname.replace(/\.js$/, '.worker.js')
+    Worker = node ? (await import('node:worker_threads')).Worker : globalThis.Worker
+    // Combine failures once. A Promise.race per chunk would keep every
+    // reaction until a Worker failed or the run ended.
+    const failure = new AbortController()
+    fail = error => failure.abort(error)
+    signal = caller ? AbortSignal.any([caller, failure.signal]) : failure.signal
+  } else {
+    // With no children, cancellation works exactly as in plain poll.
+    signal = privateSignal(caller)
+  }
   const pool = []
   const jobs = new Map()
-  let next = 0
-  // Do not accumulate a Promise.race reaction on a pending worker failure
-  // for each chunk. Every suspension detaches its abort listener.
-  const failure = new AbortController()
-  const fail = error => failure.abort(error)
-  const signal = caller ? AbortSignal.any([caller, failure.signal]) : failure.signal
+  let lockTable, next = 0
   const requests = promiseHost(imports, { wait, signal, readFile, now })
   const resume = suspender()
 
