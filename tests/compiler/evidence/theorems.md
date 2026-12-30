@@ -25,6 +25,7 @@ must fail in its last line:
 | `reject/dilworth` | E38 at one chain less than there are tasks without an order |
 | `reject/schedule` | E38 at a plan for one worker with no more rounds than a longest chain has tasks |
 | `reject/paxos` | E38 at one value for all if a proposal needs only half of the computers and a value the other half |
+| `reject/paxos_progress` | E38 at a new round that ends although one promise is missing |
 | `reject/chinese` | E38 at a number with two given remainders for divisors that may have a common factor |
 | `reject/factors` | E38 at a permutation of any two lists with one product, whose numbers need not be prime |
 | `reject/fermat` | E38 at a ^ p = a modulo p for a p that is at least 2 but need not be prime |
