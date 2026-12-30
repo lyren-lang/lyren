@@ -35,7 +35,13 @@ bytes touch or overlap. Stop before the requested state or a call.
 `versions_partial_hit`, `versions_scattered` and `versions_barrier`
 keep the load. See [measurements](../../../../.x/bench/passes.md#longer-store-runs).
 
-In suite 52 [Wasm instructions](remaining_steps.txt), `series` drops from 21 (unoptimized) and 20 (old) to 16 (trapping path stays 12). [`many`](modules/bits_carried.coda) drops from 328 to 304 [steps](steps.txt) while growing from 1783 to 1791 bytes from eight long-literal substitutions.
+In suite 52 [Wasm instructions](remaining_steps.txt), `series` drops from 21 (unoptimized) and 20 (old) to 16 (trapping path stays 12).
+
+[`many`](modules/bits_carried.coda) takes 344 [steps](steps.txt) before
+the passes. Walking one store at a time leaves 17 loads and takes 304
+steps. Grouping adjacent stores lets the pass forward all 30 loads.
+The run takes 253 steps and the Wasm module grows from 1791 to 1808
+bytes compared with the single-store walk. Both return the bits of 30.0.
 
 ## Call grants
 
