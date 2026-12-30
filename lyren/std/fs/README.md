@@ -211,5 +211,5 @@ directory to which others can write, as a cleaner of `/tmp` does.
 Linux on x86-64 and macOS on arm64 have `openat` and `unlinkat` for it, see
 [tree_process.lyr](../../compiler/backends/native/tree_process.lyr). The profiles `wasip1`,
 `wasip2` and `wasip3` also build these programs. As [wasm.md](../../build/wasm.md#files)
-explains, a path starts with the name of a folder that the host opened,
-`set_permissions` fails, and `copy` does not see that both paths lead to one file.
+explains, a path starts with the name of a folder that the host opened, and
+`set_permissions` fails.

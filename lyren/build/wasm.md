@@ -151,10 +151,11 @@ read note.txt -: hello
   the bytes, and `set_permissions` fails with `failed`.
 - **Copying onto the source.** A command refuses with `failed` when both paths lead to
   the same regular file, even through a link or a hard link. Preview 1 compares the
-  device and file number. Components built through Coda compare the two halves of the
-  metadata hash. If both numbers are zero, or a component uses the generator, the copy
-  can still empty the file. Another program can change a path between the check and
-  the copy.
+  device and file number. Components compare the two halves of the metadata hash. If both
+  numbers are zero, the copy can still empty the file. Wasmtime makes the hash of the
+  device and file number. A host may take only the time and the size, and then `copy` also
+  refuses another file that has the same. Another program can change a path between the
+  check and the copy.
 - **Names are text.** Wasmtime gives no name that is no UTF-8, so a folder with one cannot be
   read or removed there.
 - `remove_dir_all` asks what a path stands for before it opens it, since the WASI of Node.js

@@ -26,13 +26,19 @@ receive the original bytes.
 [tests/next/commands](../../tests/next/commands) for Preview 1, as components and for the
 host, and compares what they write and how they end. All four run
 [numbered scopes](../../tests/next/commands/workers.lyr) and the operations in
-[files.txt](../../tests/next/commands/files.txt). The host and both component
+[files.txt](../../tests/next/commands/files.txt) and
+[copy.txt](../../tests/next/commands/copy.txt). The host and both component
 profiles also run the [connection examples](../../lyren/build/wasm.md#connections).
 The replay also bounds the sizes that
 [wasm.md](../../lyren/build/wasm.md#sizes) states. The
 [program](../../tests/compiler/coda/linux/bound/streams.lyr) that asks for slices of its
 streams does there what [bound.txt](../../tests/compiler/coda/linux/bound.txt) says for Linux
 and Windows, apart from the status of a component of WASI 0.2 and one number of an error.
+
+[copy_tests.lyr](../copy_tests.lyr) runs `copy.txt` again with
+[a program](../../tests/next/commands/copies.lyr) that goes through the generator. The
+module [marks](../../tests/compiler/coda/graph/modules/marks.coda) checks the hash of a
+component alone. Two paths to one folder have to agree, and those of two folders must not.
 
 [inputs.sha256](inputs.sha256) pins the canonical bytes from the **old** inputs.
 At `e96853f79`, run `//coda/graph:convert` of that commit on the

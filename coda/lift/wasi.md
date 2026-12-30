@@ -117,6 +117,7 @@ The module imports what it calls from
 | 22, `wasi3_folders` | `get_directories` |
 | 23 and 24, `wasi3_remove_file` and `wasi3_remove_folder` | `descriptor_unlink_file_at` and `descriptor_remove_directory_at` |
 | 25 to 27, `wasi3_rename`, `wasi3_link` and `wasi3_symlink` | `descriptor_rename_at`, `descriptor_link_at` and `descriptor_symlink_at` |
+| 17, `wasi3_mark` | `descriptor_metadata_hash_at` |
 | 28, `wasi3_stat` | `descriptor_stat_at` |
 | 29, 31 and 40, `wasi3_entries`, `wasi3_next` and `wasi3_end` | `descriptor_read_directory`, `descriptor_next` and `descriptor_end` |
 | 30, `wasi3_readlink` | `descriptor_readlink_at` |
