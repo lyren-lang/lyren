@@ -57,6 +57,7 @@ must fail in its last line:
 | `reject/lucas` | E38 at a prime n + 1 with one power n that is 1, without the condition about n / q |
 | `reject/roots` | E38 at a primitive root for any number, which may be no prime |
 | `reject/certificates` | E38 at a certificate used to prove primality of the next number |
+| `reject/squares` | E38 at the criterion of Euler for any odd modulus, although 8 has the power 4 equal to 1 modulo 9 and is no square |
 | `reject/reed_solomon` | E38 at one message for a word with one error more than the code corrects |
 | `reject/shamir` | E38 at one polynomial for fewer shares than it has coefficients |
 | `reject/schnorr` | E38 at the exponent of the other base for who opens a commitment to two messages |
