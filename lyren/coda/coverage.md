@@ -116,7 +116,7 @@ alone.
 | `f32`, `f64` | The [floats of Coda](../../coda/graph/floats.md), one operation for one. A conversion that can fail is compared first and is a failure |
 | `f16` | Computed in `f32` and rounded to 16 bits after each `+`, `-`, `*`, `/` and square root. 24 bits are enough for that to be the same as rounding once. Not so for `fma`, and not for a conversion from `f64` or a wide integer, which works on the bits directly |
 | `f128`, `fma` | Library code on words |
-| Integers of 65 to 65,535 bits | [Now up to 128 bits, and up to 1,024 for all but text and floats](README.md#supported-fragment). Words of 64 bits, the lowest first. Up to 16 words are values, and more are a place in the frame. Products use halves, since Coda has no high half for 64 bits |
+| Integers of 65 to 65,535 bits | [Now up to 128 bits, and up to 1,024 for all but text](README.md#supported-fragment). Words of 64 bits, the lowest first. Up to 16 words are values, and more are a place in the frame. Products use halves, since Coda has no high half for 64 bits |
 | `nat`, `int` | One word for a small number, else the address of a block with length and digits. The digits never change |
 
 A use of a `nat` that reads borrows the digits, and the last use takes them. A second

@@ -1,0 +1,102 @@
+// The nearest `f32` or `f64` of an integer of 129 to 1024 bits, ties to even. The highest
+// word that is not 0 and the word below it go through long_rounded, with a note in the
+// lowest bit about the words further down. Then the result is scaled by 2^64 for each of
+// these words. Nothing here branches.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let lower_float_from_wide :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f src_ty dst_k argument at -> (
+    let n := coda_word_count e src_ty;
+    let x := lower_wide b e f argument n at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let zero := emit_const64 e f 0 0 at;
+        match coda_int_signed e src_ty with
+          | false -> ir_vlist_one e f (wide_rounded e f x n dst_k zero at) at
+          | true  -> (
+            let by   := emit_const64 e f 63 0 at;
+            let sign := emit_binary e f op_shr_s (ir_vlist_at f (x + n - 1)) by at;
+            let size := wide_signed_by e f x sign n zero at;
+            let near := wide_rounded e f size n dst_k zero at;
+            ir_vlist_one e f (float_signed e f near sign dst_k at) at
+          )
+      )
+  )
+
+let wide_rounded : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x n dst_k zero at -> (
+    let low  := ir_vlist_at f x;
+    let high := ir_vlist_at f (x + 1);
+    wide_top e f x n dst_k 2 high low zero zero zero at
+  )
+
+// `below` has the bits of the words under the word low, and k counts these words.
+let wide_top :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  u32 -> u32 :=
+  | e f x n dst_k i high low below k zero at -> match i < n with
+    | false -> (
+      let odd  := emit_binary e f op_ne below zero at;
+      let word := emit_binary e f op_or low (emit_unary e f op_extend_u odd at) at;
+      let near := long_rounded e f (word, high) dst_k at;
+      wide_scaled e f near k dst_k 1 (n - 1) at
+    )
+    | true -> (
+      let word := ir_vlist_at f (x + i);
+      let next := ir_vlist_at f (x + i - 1);
+      let some := emit_binary e f op_ne word zero at;
+      let bit  := emit_unary e f op_extend_u some at;
+      let mask := emit_binary e f op_sub zero bit at;
+      let seen := emit_binary e f op_or below
+        (ir_vlist_at f (x + i - 2)) at;
+      let count := emit_const64 e f (i - 1) 0 at;
+      let h     := wide_chosen e f mask word  high  at;
+      let l     := wide_chosen e f mask next  low   at;
+      let under := wide_chosen e f mask seen  below at;
+      let c     := wide_chosen e f mask count k     at;
+      wide_top e f x n dst_k (i + 1) h l under c zero at
+    )
+
+// The first word where the mask has all bits, or else the second.
+let wide_chosen : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f mask yes no at -> (
+    let differ := emit_binary e f op_xor yes    no   at;
+    let taken  := emit_binary e f op_and differ mask at;
+    emit_binary e f op_xor no taken at
+  )
+
+// Multiply by 2^64 as often as k says, which gives infinity past the range of the type.
+let wide_scaled :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f near k dst_k j stop at -> match j < stop with
+    | false -> near
+    | true  -> (
+      let count := emit_const64 e f j 0 at;
+      let short := emit_binary e f op_lt_u k count at;
+      let takes := emit_unary e f op_extend_u (emit_bool_not e f short at) at;
+      let zero  := emit_const64 e f 0 0 at;
+      let mask  := emit_binary e f op_sub zero takes at;
+      let by    := wide_factor e f mask dst_k at;
+      let next  := emit_binary e f op_fmul near by at;
+      wide_scaled e f next k dst_k (j + 1) stop at
+    )
+
+// 2^64 where the mask has all bits, or else 1.
+let wide_factor : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f mask dst_k at -> match dst_k = coda_f64 with
+    | true -> (
+      let big  := emit_const64 e f 0 1139802112 at;
+      let one  := emit_const64 e f 0 1072693248 at;
+      let bits := wide_chosen e f mask big one at;
+      emit_unary e f op_from_bits bits at
+    )
+    | false -> (
+      let big  := emit_const64 e f 1598029824 0 at;
+      let one  := emit_const64 e f 1065353216 0 at;
+      let bits := wide_chosen e f mask big one at;
+      emit_unary e f op_from_bits (emit_unary e f op_wrap bits at) at
+    )
