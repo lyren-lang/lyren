@@ -12,7 +12,7 @@ functions too. The line `--used` in [coda.files](coda.files) and
 [parts.files](parts.files) lists the sources of both filters in binding order. Behind them
 stands [main.lyr](main.lyr) for `next_coda` or [finish.lyr](finish.lyr) for `coda_finish`:
 
-1. [memory.lyr](memory.lyr) sets the 13 MiB arena budget.
+1. [memory.lyr](memory.lyr) sets the 15 MiB arena budget.
 2. [output.lyr](output.lyr) keeps what the module needs, such as its pages of memory and
    the room for frames, and validates and buffers names.
 3. [subst.lyr](subst.lyr) substitutes types, indices, effects and known callees per
@@ -386,6 +386,10 @@ stands [main.lyr](main.lyr) for `next_coda` or [finish.lyr](finish.lyr) for `cod
     `wire2_lanes.lyr` if it is about vectors.
 44. [closing.lyr](closing.lyr) adds the calls of closures and requests, the drops, the
     entry of a program and the room for frames in `coda_finish`.
-45. [state.lyr](state.lyr) hands the tables of `next_coda` to `coda_finish`. A table that
+45. [kept_functions.lyr](kept_functions.lyr) tells which tables of `builder.lyr` a function
+    of the source takes along. [added.kept.lyr](added.kept.lyr) keeps them in `next_coda`,
+    and [added.written.lyr](added.written.lyr) adds each function to the module in
+    `coda_finish`.
+46. [state.lyr](state.lyr) hands the tables of `next_coda` to `coda_finish`. A table that
     [output.lyr](output.lyr) or [builder.lyr](builder.lyr) gives a new place goes along
     without a change there.

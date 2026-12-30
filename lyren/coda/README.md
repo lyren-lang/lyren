@@ -11,7 +11,7 @@ printf P | cat - marked tree | next_coda | coda_finish > program.cw
 coda_dis < module.cw
 ```
 
-The lowering is a pipe of two filters. `next_coda` ([main.lyr](main.lyr)) lowers what the source has and passes its tables on ([state.lyr](state.lyr), no format to keep). `coda_finish` ([finish.lyr](finish.lyr)) reads nothing but these, adds what follows from them ([closing.lyr](closing.lyr): the calls of closures and requests, the drops, the entry of a program) and the runtime helpers, and writes the module. It passes on a refusal of `next_coda` and ends with 1 too, so the pages here say `next_coda` for both. Each unit has the limits of C0 to itself, see [Room for next_coda](#room-for-next_coda).
+The lowering is a pipe of two filters. `next_coda` ([main.lyr](main.lyr)) lowers what the source has and passes its tables on ([state.lyr](state.lyr), no format to keep). `coda_finish` ([finish.lyr](finish.lyr)) reads nothing but these, adds what follows from them ([closing.lyr](closing.lyr): the calls of closures and requests, the drops, the entry of a program) and the runtime helpers, and writes the module. Each function of the source goes over as [builder.lyr](builder.lyr) has it ([kept_functions.lyr](kept_functions.lyr)), so only `coda_finish` cuts the functions that can stop and writes bodies. It passes on a refusal of `next_coda` and ends with 1 too, so the pages here say `next_coda` for both. Each unit has the limits of C0 to itself, see [Room for next_coda](#room-for-next_coda).
 
 `//coda/graph:coda_dis` disassembles Wire v2 to [text](../../coda/graph/dis.md).
 
@@ -69,13 +69,13 @@ C0 compiles `next_coda` as one unit, for which it emits at most [555,000 instruc
 
 ```bash
 ./x room
-# next_coda: 475354 of 555000 instructions, 79646 free
-# coda_finish: 354932 of 555000 instructions, 200068 free
+# next_coda: 454229 of 555000 instructions, 100771 free
+# coda_finish: 358876 of 555000 instructions, 196124 free
 ```
 
 It takes the tools of the last `./x boot` and the sources as they are, and needs about two seconds. It ends with 1 if fewer than 8,000 are free, also in `./x check`, so main still builds when it warns. Only what `main` reaches counts, since the line `--used` in [coda.files](coda.files) and [finish.files](finish.files) lets the [join](../../.x/used.awk) leave out the rest. C0 checks nothing there, so remove what no filter uses.
 
-A new source needs a line in [parts.files](parts.files), which both units take. Code that only [closing.lyr](closing.lyr), `coda_emit_all_helpers`, `w2_prepare` or the writer calls counts for `coda_finish`, which has more room left. That holds for all that a module gets once the last function of the source is lowered. There [node_forms.names.lyr](node_forms.names.lyr) stands for [node_forms.source.lyr](node_forms.source.lyr), so nothing behind the pipe lowers an expression of the source but a name. So call a runtime helper by its id and let `coda_finish` emit its body, instead of emitting it while a function of the source is lowered.
+A new source needs a line in [parts.files](parts.files), which both units take. Code that only [closing.lyr](closing.lyr), `ir_add_noted` of [added.written.lyr](added.written.lyr), `coda_emit_all_helpers`, `w2_prepare` or the writer calls counts for `coda_finish`, which has more room left. That holds for all that a module gets once the last function of the source is lowered. There [node_forms.names.lyr](node_forms.names.lyr) stands for [node_forms.source.lyr](node_forms.source.lyr), so nothing behind the pipe lowers an expression of the source but a name. So call a runtime helper by its id and let `coda_finish` emit its body, instead of emitting it while a function of the source is lowered.
 
 ## Refusals
 
