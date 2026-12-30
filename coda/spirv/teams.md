@@ -325,8 +325,7 @@ For a tree with 1–128 words left, handle them first to save checks
 in full batches. Allow up to 384 when n ≥ 131,072 and r ≥ 2. Round
 the live width down to a batch boundary. For n = 131,073 the second
 pass must read only 65 partials. Wrapping addition permits reordering.
-Native floats keep their loop. See [folds](#automatic-folds) and
-[countdowns](#countdown-batches).
+See [folds](#automatic-folds) and [countdowns](#countdown-batches).
 
 Compare 32 alternating pairs including copies and completion. With
 `rows --sum` as for [short rows](#short-rows), at 4,225 × 8 the median
@@ -367,6 +366,15 @@ cached median from 1,116 to 1,019 µs. Reversing the sweep gave 1,187.5
 to 1,103 µs and 997.5 to 887.5 µs. On M2 Max the subgroup median rose
 from 1,463 to 1,520.5 µs in the first sweep and fell from 1,708.5 to
 1,701 µs in reverse. Both tuned searches kept the split tree.
+
+### Wide native float sums
+
+For [native float sums](rows.md#wide-native-float-sums) with n ≥ 8,192
+and n mod 64 ≠ 0, emit eight successive additions per lane in the loop.
+Read only complete batches there. Finish the remaining stripes in order,
+padding the final stripe with positive zero before the last addition.
+The six XOR stages and the writer stay the same. Aligned widths and
+shorter rows keep one addition per lane per iteration.
 
 ### Matrix schedules
 

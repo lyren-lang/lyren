@@ -3,6 +3,7 @@
 #define main vulkan_main
 #include "../../../../lyren/std/shader/vulkan.c"
 #undef main
+#include <float.h>
 
 static uint32_t input[max_count], output[max_count], reference[max_count];
 
@@ -110,13 +111,24 @@ static int choices(struct gpu_session *s, const struct variant *plans,
 
 // Compare row groups or split scans with either layout or a lane per row.
 // Change a different word of every input row each round.
-enum operation { scan_rows, sum_rows, indexed_fold, tuned_rows, search_rows };
+enum operation {
+  scan_rows, sum_rows, float_rows, indexed_fold, tuned_rows, search_rows
+};
 
 // Either scan may distribute one or two rows across four groups.
 // The first dispatch still supplies the logical row count.
 static int row_grid(const uint32_t *header, uint32_t rows, int sum) {
   if (header[2] != rows) return 0;
   return header[1] == 64 || (!sum && rows <= 2 && header[1] == 256 / rows);
+}
+
+// Each input starts in 0..7. Even after all 38 increments the sum
+// fits in 24 bits, so every addition is exact in any reduction order.
+static uint32_t float_word(uint32_t value) {
+  float x = (float)value;
+  uint32_t bits;
+  memcpy(&bits, &x, sizeof(bits));
+  return bits;
 }
 
 static int compare_rows(char **paths, enum operation op) {
@@ -151,6 +163,7 @@ static int compare_rows(char **paths, enum operation op) {
       h[5] != 1 || !words || words > max_count || words % rows ||
       h[9] != results || h[12] != 1 || h[13] != 2) return 2;
 
+  if (op == float_rows && !row_grid(header[1], rows, 1)) return 2;
   if (op == indexed_fold && rows != 1) return 2;
   // A search may switch devices and discard the other recording.
   // Give each bundle its own session and keep both winners warm for --tuned.
@@ -160,9 +173,27 @@ static int compare_rows(char **paths, enum operation op) {
   uint32_t width = words / rows;
   for (uint32_t i = 0; i < words; ++i)
     source[i] = input[i] = ((i + 5) * UINT32_C(2654435769) ^ (i >> 6)) - 3;
+  if (op == float_rows) {
+    if (sizeof(float) != 4 || FLT_RADIX != 2 || FLT_MANT_DIG != 24) return 2;
+    for (uint32_t i = 0; i < words; ++i) {
+      input[i] = source[i] = float_word(source[i] >> 29);
+    }
+  }
   for (unsigned round = 0; round < skip + pairs; ++round) {
     for (uint32_t j = 0; j < rows; ++j) {
       uint32_t start = j * width, at = start + (round * 101 + 17) % width;
+      if (op == float_rows) {
+        float value;
+        memcpy(&value, source + at, sizeof(value));
+        input[at] = source[at] = float_word((uint32_t)value + 1);
+        uint32_t sum_words = 0;
+        for (uint32_t i = start; i < start + width; ++i) {
+          memcpy(&value, source + i, sizeof(value));
+          sum_words += (uint32_t)value;
+        }
+        reference[j] = float_word(sum_words);
+        continue;
+      }
       input[at] = source[at] += j + 1;
       uint32_t total = 0;
       for (uint32_t i = start; i < start + width; ++i) {
@@ -264,6 +295,8 @@ int main(int argc, char **argv) {
     return compare_rows(argv + 2, search_rows);
   if (argc == 4 && !strcmp(argv[1], "--tuned"))
     return compare_rows(argv + 2, tuned_rows);
+  if (argc == 4 && !strcmp(argv[1], "--f32"))
+    return compare_rows(argv + 2, float_rows);
   if (argc == 4 && !strcmp(argv[1], "--sum"))
     return compare_rows(argv + 2, sum_rows);
   int chunks = argc == 3 && !strcmp(argv[1], "--chunks");

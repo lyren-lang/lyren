@@ -1,4 +1,4 @@
-# Replay short rows
+# Replay row schedules
 
 Compare the [short row schedules](teams.md#short-rows) using two
 trusted compilers and one device. The first dispatch supplies the
@@ -118,3 +118,33 @@ SwiftShader from 1,748 to 180 µs. Reversing the order of shapes gave
 were mixed on M2 Max. At 512 × 2,048 the median rose from 574 to
 585.5 µs on M2 Max and fell from 6,764.5 to 828 µs on SwiftShader.
 Each replay checks every row against a wrapping scalar sum.
+
+## Wide native float sums
+
+Continue with the same trusted tools as above. Build `before` from
+`9f7157980e` and rebuild [rows.c](../../tests/compiler/coda/spirv/rows.c)
+with the new `--f32` option. Compare two DF records on the same device.
+
+```bash
+for dims in '8191 1' '8192 1' '8193 1' '8319 2' '16383 1' '131073 2' \
+            '349525 3' '1048575 1' '1048576 1'; do
+  { echo "DF sum $dims 1 real_sum"; cat "$D/ops.cw"; } > "$D/sum.in"
+  "$before" < "$D/sum.in" > "$D/old.rows"
+  "$D/compile_spirv" < "$D/sum.in" > "$D/new.rows"
+  "$D/rows" --f32 "$D/old.rows" "$D/new.rows"
+done
+```
+
+The replay checks both inputs and sums on every call. Inputs start at
+integers from zero through seven. Each round increments one input per
+row, so the largest possible total is 7 × 1,048,576 + 38. Every partial
+sum fits exactly in binary32. The reference adds integers and compares
+the result bits. This test alone cannot detect a change in addition order.
+
+After six warmups, the median of 32 alternating pairs at 349,525 × 3
+fell from 2,681.5 to 745 µs on M2 Max via MoltenVK and from 903.5 to
+489 µs on SwiftShader. Timings include copies and queue completion.
+Reversing the shape and argument order gave 2,667 to 742.5 µs and
+1,626.5 to 769 µs respectively. At 8,319 × 2 on M2 Max the median
+rose from 251 to 260 µs, then fell from 216.5 to 206 µs in reverse.
+At 1,048,576 × 1 both compilers emit the same shader.

@@ -60,7 +60,43 @@ let {pub} rows : bytes -> u32 -> u32 :=
       | 1 -> packed_sum  b
       | _ -> packed_scan b
     | 2 when 1 < per_lane b -> scan b
+    | 1 when plan.fast b    -> match plan.a b with
+      | n when n < 8192      -> scalar b op
+      | n when n % width = 0 -> scalar b op
+      | _                    -> real_sum b
     | _                     -> scalar b op
+
+// Keep the accumulator on the left of every floating-point addition.
+// Only the last stripe may need padding. A shorter lane still adds zero.
+let real_sum : bytes -> u32 :=
+  | b -> (
+    let n     := plan.a b;
+    let tail  := n % 512;
+    let end   := lit b (n - tail);
+    let y     := row b;
+    let i     := lane b;
+    let start := multiply b y (lit b n);
+    let h     := begin b end;
+    let x     := add b (h + 1) i;
+    let total := accumulate b start x (h + 2) 512;
+    let _     := finish b h (lit b 512) total;
+    let last  := accumulate b start (add b end i) (h + 2) tail;
+    let sum   := tree b i last 32 left_tile;
+    write_if b 1 y (equal b i zero) sum
+  )
+
+let accumulate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start x sum remaining -> match remaining with
+    | _ when remaining < width -> (
+      let valid := less b x (lit b (plan.a b));
+      plus b sum (padded b 0 (add b start x) valid)
+    )
+    | _ -> (
+      let next := plus b sum (read_at b 0 (add b start x));
+      match remaining = width with
+        | true  -> next
+        | false -> accumulate b start (add b x (lit b width)) next (remaining - width)
+    )
 
 // Four lanes each sum a contiguous run. Keep inactive lanes in the
 // barrier with safe reads at the beginning of the first row. Only the
