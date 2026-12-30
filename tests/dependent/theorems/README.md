@@ -26,6 +26,8 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [paxos_rules.lyr](paxos_rules.lyr) | sets.lyr | The messages and the rules of Paxos (Lamport), a protocol by which computers agree on a value. The next two files share this |
 | [paxos.lyr](paxos.lyr) | paxos_rules.lyr | Two values are never both chosen, also if messages get lost, wait or come twice and computers stop. A proposal needs k promises and a value m votes of n computers, where any k and m with `n < k + m` will do, so a majority for both |
 | [paxos_progress.lyr](paxos_progress.lyr) | paxos_rules.lyr | Whatever happened before, a new round can choose a value if enough computers answer |
+| [proposals.lyr](proposals.lyr) | sets.lyr | The proposals of Gale and Shapley, by which n proposers and n receivers find pairs, and the rules that each step keeps. The next file shares this |
+| [stable.lyr](stable.lyr) | proposals.lyr | The proposals end after n * n steps at most with pairs that are stable: each receiver that a proposer wants more than its own keeps one that it likes no less (Gale and Shapley). So no two of them leave their pairs for each other. Clients and servers or tasks and machines can be such pairs, one for each |
 | [irrational.lyr](irrational.lyr) | divisors.lyr | The square of a fraction is no prime, so √2 is irrational |
 | [chinese.lyr](chinese.lyr) | pigeonhole.lyr | A one-to-one function from a finite set to itself reaches each element, so there is one number below `m * n` for any two remainders of `m` and `n` without a common factor (Chinese remainder theorem) |
 | [factors.lyr](factors.lyr) | primes.lyr | Each number above 0 is the product of a list of primes, and any two such lists are permutations of each other |
@@ -165,6 +167,12 @@ The checker must reject the claim on its last line.
   protocol can rule this out (Fischer, Lynch and Paterson). The files are about a single
   value. A log of many has such a history for each place. No counterpart in Mathlib was
   found.
+- **Pairs.** In proposals.lyr each row has all receivers, and a receiver may like two
+  proposers equally. Then the pairs are stable in the weak sense. A receiver may like a
+  proposer who wants it more as much as its own, and with ties there need not be pairs
+  in which each such receiver likes its own more. The files do not show that each
+  proposer gets its best receiver among all stable pairs. No counterpart in Mathlib was
+  found. Isabelle has [one](https://www.isa-afp.org/entries/Gale_Shapley.html).
 - **Universes.** A statement about all sets of a type lives one universe above them. Take
   a family with an index where that is enough, or excluded middle as in small.lyr.
 - **Categories.** In categories.lyr the arrows between two objects are a set, which
