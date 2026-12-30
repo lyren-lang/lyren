@@ -19,15 +19,22 @@ let clock_find : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e f index -> match true with
     | _ when opposite (is_native f)                 -> 0
     | _ when opposite (index < declaration_count e) -> 0
-    | _ when clock_asked b e index -> store_word f st_clock_off 1
-    | _                            -> clock_find b e f (index + 1)
+    | _ -> (
+      let _ := match request_head b e index with
+        | 0    -> 0
+        | head -> clock_asked f (asked_operation (word_code b head));
+      clock_find b e f (index + 1)
+    )
 
-let clock_asked : bytes -> bytes -> u32 -> bool :=
-  | b e index -> match request_head b e index with
-    | 0    -> false
-    | head -> match asked_operation (word_code b head) with
-      | op_pass_time -> true
-      | _            -> false
+let clock_asked : bytes -> host_operation -> u32 :=
+  | f what -> match what with
+    | op_pass_time -> store_word f st_clock_off 1
+    | _ -> match net_asks what with
+      | false -> 0
+      | true  -> (
+        let _ := store_word f st_net_off 1;
+        store_word f st_clock_off 1
+      )
 
 // A task can go on in the next round, so nobody sleeps before that.
 let clock_moved : bytes -> bytes -> u32 -> u32 :=
@@ -46,18 +53,11 @@ let clock_pass : bytes -> bytes -> u32 -> u32 -> u32 :=
       | false -> clock_sleep e f stop at
       | true  -> (
         let ask  := ir_new_block e f 0 0 at;
-        let note := ir_new_block e f 0 0 at;
-        let wait := ir_new_block e f 0 0 at;
         let look := ir_new_block e f 0 0 at;
         let done := ir_new_block e f 0 0 at;
         let _    := ir_end_jump f ask 0 0;
         let _    := ir_enter_block f ask;
-        let wake := clock_word e f clock_wake_at at;
-        let _    := host_when e f (emit_binary e f op_lt_u stop wake at) note wait;
-        let _    := ir_enter_block f note;
-        let _    := clock_note e f clock_wake_at stop at;
-        let _    := ir_end_jump f wait 0 0;
-        let _    := ir_enter_block f wait;
+        let _    := clock_lower e f stop at;
         let _    := turn_give_own e f look at;
         let _    := eff_raise_error e f (load_word f st_cancel_off) 0 0 at;
         let _    := ir_enter_block f look;
@@ -65,6 +65,19 @@ let clock_pass : bytes -> bytes -> u32 -> u32 -> u32 :=
         let _    := host_when e f (emit_binary e f op_lt_u now stop at) ask done;
         ir_enter_block f done
       )
+  )
+
+// Nobody sleeps longer than until this time.
+let clock_lower : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f stop at -> (
+    let note := ir_new_block e f 0 0 at;
+    let done := ir_new_block e f 0 0 at;
+    let wake := clock_word e f clock_wake_at at;
+    let _    := host_when e f (emit_binary e f op_lt_u stop wake at) note done;
+    let _    := ir_enter_block f note;
+    let _    := clock_note e f clock_wake_at stop at;
+    let _    := ir_end_jump f done 0 0;
+    ir_enter_block f done
   )
 
 let clock_word : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -78,7 +91,9 @@ let clock_round : bytes -> bytes -> u32 -> u32 :=
       let wake := clock_word e f clock_wake_at at;
       let most := emit_const64 e f 4294967295 4294967295 at;
       let _    := clock_note e f clock_wake_at most at;
-      clock_sleep e f wake at
+      match load_word f st_net_off with
+        | 0 -> clock_sleep e f wake at
+        | _ -> net_round e f wake at
     )
 
 // Sleep until a time, read with a sign, and leave the last reading in its word.
@@ -135,27 +150,26 @@ let clock_second : bytes -> bytes -> u32 -> u32 :=
 let clock_ask : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f span at -> (
     let zero := emit_const32 e f 0 at;
-    let time := match native_on_mac f with
-      | true  -> clock_millis e f span at
-      | false -> (
-        let second := clock_second e f at;
-        let long   := emit_binary e f op_div_u span second at;
-        let rest   := emit_binary e f op_rem_u span second at;
-        let _      := clock_note e f clock_span_at long at;
-        let _      := clock_note e f (clock_span_at + 8) rest at;
-        emit_const32 e f clock_span_at at
-      );
-    let vl := ir_vlist_push e f zero at;
-    let _  := ir_vlist_push e f zero at;
-    let _  := ir_vlist_push e f zero at;
-    let _  := ir_vlist_push e f time at;
     match native_on_mac f with
-      | true  -> emit_rt_call_n e f host_wait vl 4 1 at
-      | false -> (
-        let _ := ir_vlist_push e f zero at;
-        let _ := ir_vlist_push e f (emit_const32 e f 8 at) at;
-        emit_rt_call_n e f host_wait vl 6 1 at
+      | false -> net_sleep e f zero zero span at
+      | true  -> (
+        let time := clock_millis e f span at;
+        let vl   := command_pair e f zero zero;
+        let _    := ir_vlist_push e f zero at;
+        let _    := ir_vlist_push e f time at;
+        emit_rt_call_n e f host_wait vl 4 1 at
       )
+  )
+
+// The address of a span as ppoll wants it.
+let clock_spanned : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f span at -> (
+    let second := clock_second e f at;
+    let long   := emit_binary e f op_div_u span second at;
+    let rest   := emit_binary e f op_rem_u span second at;
+    let _      := clock_note e f clock_span_at long at;
+    let _      := clock_note e f (clock_span_at + 8) rest at;
+    emit_const32 e f clock_span_at at
   )
 
 // Rounded up, and 10 days at most.

@@ -1,0 +1,228 @@
+// How a task waits for a connection in a program for Linux, see "Waits for a connection" in
+// suspension.md. It asks for its operation first. If there is nothing yet, it notes the
+// descriptor in a row of the round, as ppoll wants it, and gives its turn. The rounds use
+// two tables in turn, so what the system says about a row stays until its task has looked.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// In place of the entry of replays.lyr, for which such a program is refused: the table of
+// this round, its next free row, its end, and the other table. Where no task runs beside
+// this one, the row itself.
+let net_table_at := 4144
+
+let net_next_at  := 4148
+
+let net_limit_at := 4152
+
+let net_other_at := 4156
+
+let net_rows     := 1024
+
+// POLLIN and POLLOUT.
+let net_reads  := 1
+
+let net_writes := 4
+
+// Whether the operations on connections have a lowering.
+let has_sockets : bytes -> bool :=
+  | f -> match in_component f with
+    | true  -> true
+    | false -> native_on_linux f
+
+let net_asks : host_operation -> bool :=
+  | what -> match what with
+    | op_take_peer -> true
+    | op_call_peer -> true
+    | op_pour_peer -> true
+    | op_tell_peer -> true
+    | _            -> false
+
+// Main keeps the tables.
+let net_begin : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match load_word f st_net_off with
+    | 0 -> 0
+    | _ -> (
+      let first := fr_alloc_slot e f (2 * net_rows) 8 at;
+      let other := emit_binary e f op_add first (emit_const32 e f net_rows at) at;
+      let _     := net_table e f first at;
+      net_put e f net_other_at other
+    )
+
+let net_table : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f table at -> (
+    let _   := net_put e f net_table_at table;
+    let _   := net_put e f net_next_at  table;
+    let end := emit_binary e f op_add table (emit_const32 e f net_rows at) at;
+    net_put e f net_limit_at end
+  )
+
+// End a round: sleep until a row is ready or the time is there, and take the other table.
+// A round in which something moved on asks for its rows and does not sleep.
+let net_round : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f stop at -> (
+    let look  := ir_new_block e f 0 0 at;
+    let ask   := ir_new_block e f 0 0 at;
+    let last  := ir_new_block e f 0 0 at;
+    let fresh := ir_new_block e f 0 0 at;
+    let done  := ir_new_block e f 0 0 at;
+    let table := net_word e f net_table_at;
+    let bytes := emit_binary e f op_sub (net_word e f net_next_at) table at;
+    let _     := ir_end_jump f look 0 0;
+    let _     := ir_enter_block f look;
+    let now   := clock_read e f at;
+    let _     := clock_note e f clock_now_at now at;
+    let waits := emit_binary e f op_lt_s now stop at;
+    let _     := host_when e f (emit_binary e f op_or bytes waits at) ask done;
+    let _     := ir_enter_block f ask;
+    let mask  := emit_binary e f op_sub (emit_const64 e f 0 0 at)
+      (emit_unary e f op_extend_u waits at) at;
+    let span  := emit_binary e f op_and (emit_binary e f op_sub stop now at) mask at;
+    let ready := net_sleep e f table bytes span at;
+    let zero  := emit_const32 e f 0 at;
+    let over  := emit_binary e f op_or (emit_binary e f op_lt_s zero ready at)
+      (emit_binary e f op_eq waits zero at) at;
+    let _ := host_when e f over last look;
+    let _ := ir_enter_block f last;
+    let _ := host_when e f waits fresh done;
+    let _ := ir_enter_block f fresh;
+    let _ := clock_note e f clock_now_at (clock_read e f at) at;
+    let _ := ir_end_jump f done 0 0;
+    let _ := ir_enter_block f done;
+    let _ := net_table e f (net_word e f net_other_at) at;
+    net_put e f net_other_at table
+  )
+
+// Wait at most for a span until a row is ready. The result is how many are, or an error
+// below zero, as after a signal.
+let net_sleep : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f table bytes span at -> (
+    let time  := clock_spanned e f span at;
+    let zero  := emit_const32 e f 0 at;
+    let count := emit_binary e f op_shr_u bytes (emit_const32 e f 3 at) at;
+    let vl    := command_pair e f table count;
+    let _     := ir_vlist_push e f bytes at;
+    let _     := ir_vlist_push e f time  at;
+    let _     := ir_vlist_push e f zero  at;
+    let _     := ir_vlist_push e f (emit_const32 e f 8 at) at;
+    emit_unary e f op_wrap (emit_rt_call_n e f host_wait vl 6 1 at) at
+  )
+
+// Leave this block for `head` once the descriptor may be ready. If a cancellation comes
+// first, go on behind this. With no other task there is none, and nothing goes on there.
+let net_waits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f peer events head at -> match st_stops f with
+    | false -> (
+      let place := emit_const32 e f net_table_at at;
+      let _     := net_row e f place peer events at;
+      let most  := emit_const64 e f 4294967295 2147483647 at;
+      let _     := net_sleep e f place (emit_const32 e f 8 at) most at;
+      ir_end_jump f head 0 0
+    )
+    | true  -> (
+      let note := ir_new_block e f 0 0 at;
+      let full := ir_new_block e f 0 0 at;
+      let look := ir_new_block e f 0 0 at;
+      let gone := ir_new_block e f 0 0 at;
+      let wait := ir_new_i32_block e f 1;
+      let _    := ir_end_jump f note 0 0;
+      let _    := ir_enter_block f note;
+      let row  := net_word e f net_next_at;
+      let some := ir_new_block e f 0 0 at;
+      let _    := host_when e f
+        (emit_binary e f op_lt_u row (net_word e f net_limit_at) at) some full;
+      let _ := ir_enter_block f some;
+      let _ := net_row e f row peer events at;
+      let _ := net_put e f net_next_at (emit_binary e f op_add row
+        (emit_const32 e f 8 at) at);
+      let most := emit_const64 e f 4294967295 2147483647 at;
+      let _    := clock_lower e f most at;
+      let _    := ir_end_jump f wait (ir_vlist_push e f row at) 1;
+      // Without a row the task asks again a millisecond later.
+      let _    := ir_enter_block f full;
+      let soon := emit_binary e f op_add (clock_word e f clock_now_at at)
+        (emit_const64 e f 1000000 0 at) at;
+      let _    := clock_lower e f soon at;
+      let zero := emit_const32 e f 0 at;
+      let _    := ir_end_jump f wait (ir_vlist_push e f zero at) 1;
+      let _    := ir_enter_block     f wait;
+      let had  := ir_blk_args_vstart f wait;
+      let _    := turn_give_own e f look at;
+      let _    := ir_end_jump f gone 0 0;
+      let _    := ir_enter_block f look;
+      let told := ir_new_block e f 0 0 at;
+      let _    := host_when e f had told head;
+      let _    := ir_enter_block f told;
+      let what := emit_load32 e f (heap_addr_at e f had 4 at) at;
+      let came := emit_binary e f op_shr_u what (emit_const32 e f 16 at) at;
+      let _    := host_when e f came head note;
+      ir_enter_block f gone
+    )
+
+// The word behind the descriptor has the events and what came of them, which is 0.
+let net_row : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f row peer events at -> (
+    let _ := emit_store32 e f row peer at;
+    emit_store32 e f (heap_addr_at e f row 4 at) (emit_const32 e f events at) at
+  )
+
+// Ask one of the parts until it has an answer, as socket_ready does for a component.
+let net_ready : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f part peer addr count at -> (
+    let (id, events) := match true with
+      | _ when part = socket_accept -> (rt_net_take, net_reads)
+      | _ when part = socket_send   -> (net_send, net_writes)
+      | _                           -> (net_receive, net_reads);
+    let ask    := ir_new_block e f 0 0 at;
+    let wait   := ir_new_block e f 0 0 at;
+    let done   := ir_new_block e f 0 0 at;
+    let _      := ir_end_jump f ask 0 0;
+    let _      := ir_enter_block f ask;
+    let answer := match id = rt_net_take with
+      | true  -> emit_rt_call_n e f id (ir_vlist_push e f peer at) 1 1 at
+      | false -> net_bytes e f id peer addr count at;
+    let _ := host_when e f (socket_is e f answer socket_pending) wait done;
+    let _ := ir_enter_block f wait;
+    let _ := net_waits e f peer events ask at;
+    let _ := net_canceled e f at;
+    let _ := ir_enter_block f done;
+    answer
+  )
+
+let net_canceled : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match st_stops f with
+    | false -> 0
+    | true  -> eff_raise_error e f (load_word f st_cancel_off) 0 0 at
+
+// Call a port and wait until the connection stands. A cancellation closes it.
+let net_called : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f host port at -> (
+    let ask    := ir_new_i32_block e f 1;
+    let again  := ir_new_block e f 0 0 at;
+    let wait   := ir_new_block e f 0 0 at;
+    let done   := ir_new_block e f 0 0 at;
+    let none   := emit_const32 e f 4294967295 at;
+    let _      := ir_end_jump f ask (ir_vlist_push e f none at) 1;
+    let _      := ir_enter_block     f ask;
+    let had    := ir_blk_args_vstart f ask;
+    let vl     := command_pair e f host port;
+    let _      := ir_vlist_push e f had at;
+    let answer := emit_rt_call_n e f rt_net_call vl 3 1 at;
+    let base   := emit_const32 e f net_calls_at at;
+    let last   := emit_binary e f op_add base (emit_const32 e f 1 at) at;
+    let _      := host_when e f (emit_binary e f op_lt_s answer last at) wait done;
+    let _      := ir_enter_block f wait;
+    let peer   := emit_binary e f op_sub base answer at;
+    let _      := net_waits e f peer net_writes again at;
+    let _      := match st_stops f with
+      | true  -> net_drop e f peer at
+      | false -> 0;
+    let _ := net_canceled e f at;
+    let _ := ir_enter_block f again;
+    let _ := ir_end_jump f ask (ir_vlist_push e f peer at) 1;
+    let _ := ir_enter_block f done;
+    answer
+  )
+
+let net_drop : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f peer at -> emit_rt_call_n e f rt_net_drop (ir_vlist_push e f peer at) 1 1 at

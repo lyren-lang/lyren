@@ -90,14 +90,21 @@ let socket_before : bytes -> u32 -> u32 :=
       | true  -> 1 + socket_before o (id - 1)
       | false -> socket_before o (id - 1)
 
+// The list of replays.lyr has no word of what a connection answers.
 let lower_socket : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f code arg at -> match has_sockets f with
+    | false -> (unsupported e missing_expression at, 0)
+    | true  -> match replay_mode f with
+      | 0 -> lower_socket_call b e f code arg at
+      | _ -> (unsupported e missing_effect_set at, 0)
+
+let lower_socket_call :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f code arg at -> match asked_operation code with
     | op_open_port -> lower_socket_start b e f arg socket_listen  at
     | op_call_peer -> lower_socket_start b e f arg socket_connect at
     | op_tell_peer -> lower_socket_send b e f arg at
-    | op_pour_peer -> match in_component f with
-      | true  -> lower_filled b e f fill_socket arg at
-      | false -> (unsupported e missing_expression at, 0)
+    | op_pour_peer -> lower_filled b e f fill_socket arg at
     | op_take_peer -> lower_socket_number b e f arg socket_accept at
     | op_read_port -> lower_socket_number b e f arg socket_port   at
     | op_drop_peer -> lower_socket_number b e f arg socket_close  at
@@ -105,14 +112,18 @@ let lower_socket : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 
 let lower_socket_start :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b e f arg part at -> match in_component f with
-    | false -> (unsupported e missing_expression at, 0)
-    | true  -> (
+  | b e f arg part at -> (
       let host := lower_scalar b e f arg at;
       let port := lower_scalar b e f (next_sibling b arg) at;
-      match ir_goes_on e f with
-        | false -> (0, 0)
-        | true  -> (
+      match true with
+        | _ when opposite (ir_goes_on e f) -> (0, 0)
+        | _ when is_native f -> match part = socket_connect with
+          | true  -> file_signed e f (net_called e f host port at) at
+          | false -> (
+            let pair := command_pair e f host port;
+            file_signed e f (emit_rt_call_n e f rt_net_open pair 2 1 at) at
+          )
+        | _ -> (
           let peer := socket_start e f part host port at;
           match part = socket_connect with
             | false -> file_signed e f peer at
@@ -122,15 +133,19 @@ let lower_socket_start :
 
 let lower_socket_number :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b e f arg part at -> match in_component f with
-    | false -> (unsupported e missing_expression at, 0)
-    | true  -> (
+  | b e f arg part at -> (
       let peer := lower_scalar b e f arg at;
       match true with
         | _ when opposite (ir_goes_on e f) -> (0, 0)
         | _ when part = socket_accept ->
           file_signed e f (socket_ready e f part peer 0 0 at) at
-        | _ when part = socket_close  -> (
+        | _ when is_native f -> match part = socket_close with
+          | true  -> file_done e f (file_minus e f (net_drop e f peer at)) at
+          | false -> (
+            let args := ir_vlist_push e f peer at;
+            file_signed e f (emit_rt_call_n e f rt_net_number args 1 1 at) at
+          )
+        | _ when part = socket_close -> (
           let _ := socket_drop e f peer at;
           file_done e f (emit_const32 e f 0 at) at
         )
@@ -141,8 +156,10 @@ let lower_socket_number :
     )
 
 let socket_drop : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f peer at ->
-    emit_rt_call_n e f socket_close (ir_vlist_push e f peer at) 1 0 at
+  | e f peer at -> match is_native f with
+    | true  -> net_drop e f peer at
+    | false ->
+      emit_rt_call_n e f socket_close (ir_vlist_push e f peer at) 1 0 at
 
 // A failed start has no handle to poll. Once started, tcp_connected
 // returns that handle on success and closes it on failure.
@@ -164,6 +181,12 @@ let socket_called : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
 // Only -11 asks to try again. Register interest before sleeping. A zero
 // event means that the socket became ready in the meantime.
 let socket_ready : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f part peer addr count at -> match is_native f with
+    | true  -> net_ready e f part peer addr count at
+    | false -> socket_registered e f part peer addr count at
+
+let socket_registered :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f part peer addr count at -> (
     let poll  := ir_new_block e f 0 0 at;
     let wait  := ir_new_block e f 0 0 at;
@@ -194,9 +217,7 @@ let socket_ready : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let lower_socket_send :
   bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | b e f arg at -> match in_component f with
-    | false -> (unsupported e missing_expression at, 0)
-    | true  -> (
+  | b e f arg at -> (
       let peer := lower_scalar b e f arg at;
       let (vs, _) := lower_expr b e f (next_sibling b arg) false;
       match ir_goes_on e f with
@@ -244,7 +265,7 @@ let socket_sleep : bytes -> bytes -> u32 -> u32 -> u32 :=
 // the driver that implements find_host.
 let socket_needs_lookup : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e f index arg count -> match true with
-    | _ when opposite (in_component f) -> false
+    | _ when opposite (has_sockets f)  -> false
     | _ when socket_dial b e index = 0 -> false
     | _ when opposite (count = 3)      -> true
     | _ when opposite (node_kind b arg = tree_text) -> true
@@ -263,7 +284,7 @@ let socket_needs_lookup : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :
 let socket_direct_dial : bytes -> bytes -> bytes -> u32 -> bool :=
   | b e f node -> match inst_cur f with
     | 0 -> false
-    | n -> match in_component f with
+    | n -> match has_sockets f with
       | false -> false
       | true  -> socket_dial b e (inst_get_decl f (n - 1)) = node
 

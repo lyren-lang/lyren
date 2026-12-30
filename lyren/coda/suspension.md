@@ -279,6 +279,24 @@ A time limit is a `race` of the work with such a wait.
 [time_programs.txt](../../tests/compiler/coda/next/time_programs.txt) compares both with the
 evaluator. A command with more than [these forms](command.md#timers) needs the generator.
 
+### Waits for a connection
+
+The operations of [tcp](../std/next/tcp.md) in a program for Linux are
+[system calls](net_rt.lyr) that do not block. One that has nothing yet [waits](net_waits.lyr):
+
+- The task notes its descriptor and what it waits for as a row for `ppoll` and gives its
+  turn. It asks again once the system says that the row is ready.
+- Between two polls of `main`, one `ppoll` waits for all rows and for the earliest deadline.
+  If something moved on in the round, it only looks. So a task that turns goes on beside a
+  connection that waits, and a program in which all tasks wait takes no time.
+- A round has a table of 128 rows, and the next one has another, so a task finds its row
+  untouched. A task without a row asks again a millisecond later.
+- Nothing is taken for a task that is cancelled, since only its own turn asks. The caller
+  that it did not get goes to the next `take_peer`. A call that does not stand yet is closed.
+
+With no task beside it, the operation waits in its place. A call of a name that is no
+address needs the generator, and so do programs for macOS.
+
 ### Replays
 
 On one worker the clock is all that a program with tasks learns from outside of itself while
@@ -295,7 +313,7 @@ that gets such a list as its input. An ordinary build has neither.
 The replay takes each reading from the list and never sleeps. It ends with a trap at an entry
 that is not its own or if one is missing, so a replay that ends well gives the same list. It
 does not look for entries behind its last one. Such a build takes no input of its own:
-`pour_input` is refused. What else comes from the system, such as files and random bytes, is
+`pour_input` is refused, and so are connections. What else comes from the system, such as files and random bytes, is
 not in the list.
 
 ## 4. Scopes and cancellation
@@ -487,7 +505,7 @@ these on x86-64 Linux, so its suites say what to expect.
 | 9, done | [States](#states-on-one-worker), `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block |
 | 10, done | `join`, `race`, scopes on one worker, cancellation at `give_turn`. Still refused is a group with a name that has tasks | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing |
 | 10b | Time limits, repetition and history are done, as [programs](../../tests/compiler/coda/next/time_programs.txt) in the language, and so are [replays](#replays). A cleanup that fails is open (#8366) | The rest of those timelines. A run gives the same list as its replay |
-| 11 | Requests of the host: the clock is done, then sockets, files that block, programs | A task turns beside a connection that waits. A late success is given back |
+| 11 | Requests of the host: the clock and sockets on Linux are done, then those of macOS, files that block, programs | A task turns beside a connection that waits. A late success is given back |
 | 12 | Workers on supported targets | A test in which each step of the wake and sleep protocols is held up once. Every block is on one list at the end |
 
 ## 9. What stays open
