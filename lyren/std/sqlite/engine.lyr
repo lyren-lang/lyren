@@ -5,7 +5,7 @@ let env.core.(
   bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
-  mem.(alloc, mem, mut, ref),
+  mem.(alloc, mut, ref),
   num.(u32),
   text.(string),
 )
@@ -15,11 +15,12 @@ let env.std.(
     statement, value,
     indexes.(create_index, free),
     select.(select),
+    transactions.(control),
     write.(insert, change),
     parser.(finish, has, identifier, need, take, wrong),
     store.(
-      bindings, changed, column, duplicate, empty, find, no_table, position, push,
-      table, absent, snapshot, transaction, unsupported
+      bindings, changed, column, counters, duplicate, empty, find, no_table, position,
+      push, table, absent, unsupported
     )
   ),
 )
@@ -29,7 +30,9 @@ let {pub} env.std.(
 )
 
 let {pub} open : () -> database / alloc :=
-  | () -> database (tables := empty (), saved := empty (), active := false)
+  | () ->
+    let counts := counters (last := 0, changes := 0, total := 0)
+    database (tables := empty (), frames := empty (), counts := counts)
 
 let {pub} execute :
   ref statement -> mut database ->
@@ -70,23 +73,11 @@ let dispatch :
     need "delete" q
     need "from"   q
     modify deleting args q db
-  | _ q db when has "drop" q     ->
+  | _ q db when has "drop" q ->
     need "drop"  q
     need "table" q
     drop_table q db
-  | _ q db when has "begin" q    ->
-    need "begin" q
-    end_transaction q
-    begin_transaction db
-  | _ q db when has "rollback" q ->
-    need "rollback" q
-    end_transaction q
-    rollback db
-  | _ q db when has "commit" q   ->
-    need "commit" q
-    end_transaction q
-    commit db
-  | _ _ _ -> fail unsupported
+  | _ q db -> control q db
 
 let action := (
   | inserting bool
@@ -99,40 +90,19 @@ let modify :
     answer / alloc, fail oom, fail problem, state, diverge :=
   | op args q db ->
     let name := identifier q
-    match find (string.view name) db.tables 0 with
-      | i when i < vec.len db.tables -> (
-        match op with
-          | inserting ignore -> insert ignore args q db.tables[i]
-          | updating         -> change false args q db.tables[i]
-          | deleting         -> change true  args q db.tables[i]
-      )
-      | _                            -> fail no_table
+    let i    := find (string.view name) db.tables 0
+    write i op args q db.counts db.tables
 
-let end_transaction : mut prepared -> () / fail problem, state :=
-  | q ->
-    let _ := take "transaction" q
-    finish q
-
-let begin_transaction :
-  mut database -> answer / alloc, fail oom, fail problem, state, diverge :=
-  | db when db.active -> fail transaction
-  | db ->
-    db.saved := snapshot db.tables
-    db.active := true
-    changed 0
-
-let rollback : mut database -> answer / alloc, fail problem, state :=
-  | db when db.active ->
-    mem.swap db.tables db.saved
-    commit db
-  | _                 -> fail transaction
-
-let commit : mut database -> answer / alloc, fail problem, state :=
-  | db when db.active ->
-    db.saved := empty ()
-    db.active := false
-    changed 0
-  | _                 -> fail transaction
+let write :
+  u32 -> action -> ref (vec value) -> mut prepared -> mut counters -> mut (vec table) ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | i op args q counts tables when i < vec.len tables -> (
+    match op with
+      | inserting ignore -> insert ignore args q counts tables[i]
+      | updating         -> change false args q counts tables[i]
+      | deleting         -> change true  args q counts tables[i]
+  )
+  | _ _ _ _ _ _ -> fail no_table
 
 let define :
   mut prepared -> mut database ->
@@ -177,10 +147,11 @@ let create :
     let key := columns absent false q cs
     need ")" q
     finish q
-    let t := table (
+    let slot := row_key key (vec.len cs)
+    let t    := table (
       name    := name,
       columns := cs,
-      key     := key,
+      key     := slot,
       indexes := empty (),
       rows    := empty ()
     )
@@ -190,6 +161,12 @@ let create :
         free t.name db
         push t db.tables
         changed 0
+
+// The hidden rowid follows the declared columns. Star and implicit INSERT
+// lists stop at the declared width, even if the key has its own slot.
+let row_key : u32 -> u32 -> u32 :=
+  | k n when k = absent -> n
+  | k _                 -> k
 
 let columns :
   u32 -> bool -> mut prepared -> mut (vec column) ->

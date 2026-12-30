@@ -1,6 +1,7 @@
 // SQLike parser.mbt and sql_prepared.mbt. Keep token positions and parameter
 // numbers in the prepared statement. Neither bound values nor rows live here.
 let env.core.(
+  arith.(bits),
   array.(vec),
   bool.(bool, decide_bool, false, true),
   effect.(diverge, fail, state),
@@ -12,7 +13,7 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(
-  num.f64, num.i64,
+  num.exact_f64, num.i64,
   sqlite.(integer, null, real, value, words),
   sqlite.store.(
     bindings, duplicate_value, empty, problem, push, syntax, unsupported, overflow
@@ -77,11 +78,11 @@ let scan :
           | false -> ();
         save i end parameter "?" n q
       )
-      | _ when c - 48 < 10 -> (
-        let end := number_end (digits j s) s;
+      | _ when c - 48 < 10 ∨ ((c = 46) ∧ byte j s - 48 < 10) -> (
+        let end := number_end (digits i s) s;
         save i end numeric "${part i end s}" 0 q
       )
-      | _ when letter c    -> (
+      | _ when letter c -> (
         let end := name_end j s;
         save i end plain (ascii.lower (part i end s)) 0 q
       )
@@ -250,7 +251,8 @@ let constant_at : u32 -> ref prepared -> bool :=
   )
   | _ _ -> false
 
-let {package} atom : ref (vec value) -> mut prepared -> value / fail problem, state :=
+let {package} atom :
+  ref (vec value) -> mut prepared -> value / fail problem, state, diverge :=
   | args q ->
     let minus := take "-" q
     match q.at with
@@ -260,7 +262,7 @@ let {package} atom : ref (vec value) -> mut prepared -> value / fail problem, st
         v
       | _                           -> wrong q
 
-let read : bool -> ref (vec value) -> ref token -> value / fail problem :=
+let read : bool -> ref (vec value) -> ref token -> value / fail problem, diverge :=
   | minus args t -> match t.form with
     | numeric ->
       let digits := match minus with
@@ -269,7 +271,7 @@ let read : bool -> ref (vec value) -> ref token -> value / fail problem :=
       (
         match i64.parse (string.view digits) with
           | ok n  -> integer n
-          | err _ -> decimal (string.view digits) t.start
+          | err _ -> decimal minus (string.view t.spelling) t.start
       )
     | parameter when minus -> negate (bound (t.number - 1) args)
     | _ when minus         -> fail (syntax t.start)
@@ -284,10 +286,45 @@ let read : bool -> ref (vec value) -> ref token -> value / fail problem :=
     )
     | _     -> fail (syntax t.start)
 
-let decimal : str -> u32 -> value / fail problem :=
-  | s i -> match f64.parse s with
-    | ok x  -> real x
-    | err _ -> fail (syntax i)
+// The scanner already delimited the digits, optional point and exponent.
+// Give exact_f64 their decimal position directly so SQL also accepts .5 and 5.
+let decimal : bool -> str -> u32 -> value / fail problem, diverge :=
+  | minus s start ->
+    let point := digits 0 s
+    let stop  := match byte point s with
+      | 46 -> digits (point + 1) s
+      | _  -> point
+    let first := significant 0 stop s
+    let size  := match first ≤ point with
+      | true  -> i64 point - i64 first
+      | false -> i64 point - i64 first + 1
+    let power := size + shift stop start s
+    let x     := exact_f64.value first stop power (str.bytes s)
+    match minus with
+      | true  -> real (bits.f64 (bits.u64 x | 0x8000000000000000))
+      | false -> real x
+
+let significant : u32 -> u32 -> str -> u32 / diverge :=
+  | i stop s when i < stop ∧ byte i s - 49 ≥ 9 -> significant (i + 1) stop s
+  | i _ _ -> i
+
+// No exponent larger than the maximum statement length plus 310 can
+// change the result. Saturate before multiplying to avoid integer wrap.
+let shift : u32 -> u32 -> str -> i64 / fail problem, diverge :=
+  | i _ s when i = str.len s -> 0
+  | i at s -> match byte (i + 1) s with
+    | 45 -> 0 - magnitude (i + 2) at s
+    | 43 -> magnitude (i + 2) at s
+    | _  -> magnitude (i + 1) at s
+
+let magnitude : u32 -> u32 -> str -> i64 / fail problem, diverge :=
+  | i at s when i = str.len s -> fail (syntax at)
+  | i _ s -> power_digits i 0 s
+
+let power_digits : u32 -> i64 -> str -> i64 / diverge :=
+  | i n s when i < str.len s ∧ n < 1048886 ->
+    power_digits (i + 1) (10 * n + i64 (byte i s - 48)) s
+  | _ n _ -> n
 
 let negate : value -> value / fail problem :=
   | integer n when -9223372036854775808 < n -> integer (0 - n)

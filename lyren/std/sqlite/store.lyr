@@ -7,7 +7,8 @@ let env.core.(
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
-  num.(u32),
+  num.(i64, u32),
+  option.(option),
   result.(err, ok),
   text.(str, string),
 )
@@ -23,20 +24,24 @@ let {pub} problem := (
   | mismatch
   | overflow
   | transaction
+  | no_savepoint
+  | depth_limit
   | unsupported
 )
 
 let {pub} message : problem -> string :=
-  | syntax at   -> "syntax at ${at}"
-  | bindings    -> "wrong number of bindings"
-  | no_table    -> "no such table"
-  | no_column   -> "no such column"
-  | duplicate   -> "duplicate name"
-  | constraint  -> "constraint failed"
-  | mismatch    -> "datatype mismatch"
-  | overflow    -> "integer overflow"
-  | transaction -> "invalid transaction"
-  | unsupported -> "unsupported SQL"
+  | syntax at    -> "syntax at ${at}"
+  | bindings     -> "wrong number of bindings"
+  | no_table     -> "no such table"
+  | no_column    -> "no such column"
+  | duplicate    -> "duplicate name"
+  | constraint   -> "constraint failed"
+  | mismatch     -> "datatype mismatch"
+  | overflow     -> "integer overflow"
+  | transaction  -> "invalid transaction"
+  | no_savepoint -> "no such savepoint"
+  | depth_limit  -> "savepoint resource limit"
+  | unsupported  -> "unsupported SQL"
 
 let {pub} answer := (
   changes : u32,
@@ -67,11 +72,27 @@ let {pub} table := (
   rows    : vec (vec value)
 )
 
+// BEGIN has no name. Even a quoted empty savepoint name is distinct from it.
+let {pub} frame := (
+  name   : option string,
+  tables : vec table
+)
+
+// Counters belong to the connection and survive transaction rollback.
+let {pub} counters := (
+  last    : i64,
+  changes : u32,
+  total   : i64
+)
+
 let {pub} database := (
   tables : vec table,
-  saved  : vec table,
-  active : bool
+  frames : vec frame,
+  counts : counters
 )
+
+let {package} current : ref counters -> counters :=
+  | c -> counters (last := c.last, changes := c.changes, total := c.total)
 
 let {package} absent : u32 := 0xffffffff
 
@@ -90,12 +111,11 @@ let {package} find : str -> ref (vec table) -> u32 -> u32 / diverge :=
 
 let {package} field : str -> ref table -> u32 / fail problem, diverge :=
   | name t -> match position name t.columns 0 with
-    | i when i < vec.len t.columns -> i
-    | _ when t.key < vec.len t.columns ∧ rowid name -> t.key
-    | _                                             -> fail no_column
+    | i when i < vec.len t.columns       -> i
+    | _ when t.key < absent ∧ rowid name -> t.key
+    | _                                  -> fail no_column
 
-// Declared names shadow the three SQLite aliases independently. Only an
-// INTEGER PRIMARY KEY exposes its rowid in this store.
+// Declared names shadow the three SQLite aliases independently.
 let rowid : str -> bool :=
   | name -> ascii.same name "rowid" ∨ ascii.same name "_rowid_" ∨ ascii.same name "oid"
 

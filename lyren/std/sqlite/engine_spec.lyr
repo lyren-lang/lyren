@@ -10,7 +10,7 @@ let env.core.(
 )
 let env.std.(
   sqlite,
-  sqlite.checks.(check, show),
+  sqlite.checks.(query, check, show),
   sqlite.engine.(database, message, open, prepare, problem, run),
   testing.(expect, it, suite),
 )
@@ -22,31 +22,31 @@ let main :=
       check db (
         sqlite.of "CREATE TABLE t(id INTEGER PRIMARY KEY,n INTEGER,title TEXT)"
       ) "0"
-      check db (sqlite.of "INSERT INTO t VALUES(2,3,'two'),(1,4,'one')") "2"
-      check db (sqlite.of "SELECT title,id FROM t WHERE id=${i64 2}")    "[two,2]"
-      check db (sqlite.of "SELECT * FROM t ORDER BY id") "[1,4,one][2,3,two]"
+      query db "INSERT INTO t VALUES(2,3,'two'),(1,4,'one')" "2"
+      check db (sqlite.of "SELECT title,id FROM t WHERE id=${i64 2}") "[two,2]"
+      query db "SELECT * FROM t ORDER BY id" "[1,4,one][2,3,two]"
     with it "does not parse values as SQL or count question marks inside quotes"
       let db      := mut (open ())
       let payload := "a'); DELETE FROM t; --"
-      check db (sqlite.of "CREATE TABLE [T] (id INTEGER PRIMARY KEY, s TEXT)") "0"
-      check db (sqlite.of "INSERT INTO t(s) VALUES(${payload}),('it''s ?')")   "2"
+      query db "CREATE TABLE [T] (id INTEGER PRIMARY KEY, s TEXT)" "0"
+      check db (sqlite.of "INSERT INTO t(s) VALUES(${payload}),('it''s ?')") "2"
       check db (
         sqlite.of "SELECT s FROM t /* ? */ WHERE id=${i64 1}; -- ?"
       ) "[a'); DELETE FROM t; --]"
-      check db (sqlite.of "SELECT \"S\" FROM t WHERE s='it''s ?'") "[it's ?]"
+      query db "SELECT \"S\" FROM t WHERE s='it''s ?'" "[it's ?]"
     with it "reuses numbered parameters with new bindings after an error"
       let db  := mut (open ())
       let got := match with (attempt problem) (rebind db) with
         | ok s    -> s
         | err why -> message why
       expect got "[b,1,b] wrong number of bindings [c,2,c]"
-      check db (sqlite.of "SELECT ?")  "wrong number of bindings"
-      check db (sqlite.of "SELECT ?0") "syntax at 8"
-      check db (sqlite.of "SELECT 'unfinished") "syntax at 18"
+      query db "SELECT ?"  "wrong number of bindings"
+      query db "SELECT ?0" "syntax at 8"
+      query db "SELECT 'unfinished" "syntax at 18"
     with it "sorts text by UTF-8 bytes and preserves embedded zero and typed values"
       let db := mut (open ())
-      check db (sqlite.of "CREATE TABLE words(v TEXT PRIMARY KEY NOT NULL)") "0"
-      check db (sqlite.of "INSERT INTO words VALUES('😀'),('\u{e000}'),('a'),('A')") "4"
+      query db "CREATE TABLE words(v TEXT PRIMARY KEY NOT NULL)" "0"
+      query db "INSERT INTO words VALUES('😀'),('\u{e000}'),('a'),('A')" "4"
       check db (
         sqlite.of "SELECT v FROM words ORDER BY v COLLATE BINARY"
       ) "[A][a][\u{e000}][😀]"
@@ -57,23 +57,23 @@ let main :=
       check db (sqlite.of "SELECT ${n},${f},${s},NULL") (string.view result)
     with it "resolves columns on empty inputs and aggregates only non-null values"
       let db := mut (open ())
-      check db (sqlite.of "CREATE TABLE t(n INTEGER)")     "0"
-      check db (sqlite.of "SELECT missing FROM t")         "no such column"
-      check db (sqlite.of "DELETE FROM t WHERE missing=1") "no such column"
-      check db (sqlite.of "SELECT sum(n),count(*) FROM t") "[NULL,0]"
-      check db (sqlite.of "INSERT INTO t VALUES(NULL),(7),(NULL),(9)") "4"
-      check db (sqlite.of "SELECT sum(n),count(*),count(n) FROM t")    "[16,4,2]"
-      check db (sqlite.of "SELECT n FROM t WHERE n=NULL")    ""
-      check db (sqlite.of "SELECT n FROM t WHERE n IS NULL") "[NULL][NULL]"
+      query db "CREATE TABLE t(n INTEGER)"     "0"
+      query db "SELECT missing FROM t"         "no such column"
+      query db "DELETE FROM t WHERE missing=1" "no such column"
+      query db "SELECT sum(n),count(*) FROM t" "[NULL,0]"
+      query db "INSERT INTO t VALUES(NULL),(7),(NULL),(9)" "4"
+      query db "SELECT sum(n),count(*),count(n) FROM t"    "[16,4,2]"
+      query db "SELECT n FROM t WHERE n=NULL"    ""
+      query db "SELECT n FROM t WHERE n IS NULL" "[NULL][NULL]"
       check db (
         sqlite.of "SELECT n FROM t WHERE n IS NOT NULL ORDER BY n DESC"
       ) "[9][7]"
-      check db (sqlite.of "INSERT INTO t VALUES(9223372036854775807)") "1"
-      check db (sqlite.of "SELECT sum(n) FROM t") "integer overflow"
+      query db "INSERT INTO t VALUES(9223372036854775807)" "1"
+      query db "SELECT sum(n) FROM t" "integer overflow"
     with it "compares integer keys exactly above 2^53 and negates numeric bindings"
       let db := mut (open ())
-      check db (sqlite.of "CREATE TABLE t(id INTEGER PRIMARY KEY,n INTEGER)") "0"
-      check db (sqlite.of "INSERT INTO t VALUES(9007199254740993,0)") "1"
+      query db "CREATE TABLE t(id INTEGER PRIMARY KEY,n INTEGER)" "0"
+      query db "INSERT INTO t VALUES(9007199254740993,0)" "1"
       let f := f64 9007199254740992.0
       check db (sqlite.of "SELECT n FROM t WHERE id=${f}") ""
       check db (sqlite.of "UPDATE t SET n=-${i64 7}")      "1"
@@ -81,7 +81,19 @@ let main :=
       let result := "[real(${bits.u64 (f64 1.25)}),real(${bits.u64 (f64 (-25.0))})]"
       let nan    := bits.f64 0x7ff8000000000000
       check db (sqlite.of "SELECT ${nan}") "[NULL]"
-      check db (sqlite.of "SELECT 1.25,-2.5e1") (string.view result)
+      query db "SELECT 1.25,-2.5e1" (string.view result)
+    with it "rounds SQL decimal tokens without counting leading zeroes or the sign"
+      let db     := mut (open ())
+      let half   := bits.u64 (f64 0.5)
+      let five   := bits.u64 (f64 5.0)
+      let result := "[real(${half}),real(${five}),real(${five})]"
+      query db "SELECT .5,5.,000.00500E+3" (string.view result)
+      query db "SELECT 4.9406564584124654e-324" "[real(1)]"
+      query db "SELECT -0.0,1e-99999999999999"  "[real(9223372036854775808),real(0)]"
+      let even :=
+        sqlite.of "SELECT 1.00000000000000011102230246251565404236316680908203125"
+      check db even "[real(4607182418800017408)]"
+      query db "SELECT 1e+" "syntax at 7"
 
 let rebind : mut database -> string / alloc, fail oom, fail problem, state, diverge :=
   | db ->

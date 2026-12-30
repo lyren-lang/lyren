@@ -9,7 +9,7 @@ let env.core.(
   mem.(alloc, mut, ref),
   num.(i64, u32),
   option.(none, option, some),
-  result.(err, ok),
+  result.(err, ok, result),
 )
 let env.std.(
   cmp.(less),
@@ -21,8 +21,8 @@ let env.std.(
   ),
   sqlite.projection.(aggregate, columns, evaluate, expression, fill, scalar),
   sqlite.store.(
-    answer, column, constraint, copy_row, copy_rows, duplicate, empty, mismatch,
-    overflow, problem, push, table, unsupported
+    answer, column, constraint, counters, current, copy_row, copy_rows, duplicate,
+    empty, mismatch, overflow, problem, push, table, unsupported
   ),
   vec,
 )
@@ -31,21 +31,23 @@ let env.std.(
 // both. Nothing is observable until all expressions and indexes have succeeded.
 let batch := (
   rows    : vec (vec value),
+  counts  : counters,
   columns : vec expression,
   output  : answer
 )
 
 let {package} insert :
-  bool -> ref (vec value) -> mut prepared -> mut table ->
+  bool -> ref (vec value) -> mut prepared -> mut counters -> mut table ->
     answer / alloc, fail oom, fail problem, state, diverge :=
-  | ignore args q t ->
+  | ignore args q counts t ->
     let pending := mut (empty ())
     inputs t args q pending
-    let staged := mut (prepare_batch args q t)
+    let staged := mut (prepare_batch args q counts t)
     staged.rows := copy_rows t.rows
     vec.reverse pending
-    append ignore t pending staged
-    publish staged t
+    let done := with attempt problem
+      append ignore t pending staged
+    publish done staged counts t
 
 let inputs :
   ref table -> ref (vec value) -> mut prepared -> mut (vec (vec value)) ->
@@ -54,7 +56,7 @@ let inputs :
     | true  ->
       need "values" q
       let row := mut (empty ())
-      blank (vec.len t.columns) row
+      blank (width t) row
       push row pending
     | false ->
       let order := mut (empty ())
@@ -64,7 +66,11 @@ let inputs :
           need ")" q
         | false -> all 0 (vec.len t.columns) order
       need "values" q
-      parse_rows order (vec.len t.columns) args q pending
+      parse_rows order (width t) args q pending
+
+let width : ref table -> u32 :=
+  | t when t.key = vec.len t.columns -> t.key + 1
+  | t -> vec.len t.columns
 
 let names :
   ref table -> mut prepared -> mut (vec u32) ->
@@ -128,9 +134,9 @@ let put : u32 -> value -> mut (vec value) -> () / fail problem, state :=
   | _ _ _ -> fail mismatch
 
 let prepare_batch :
-  ref (vec value) -> mut prepared -> ref table ->
+  ref (vec value) -> mut prepared -> ref counters -> ref table ->
     batch / alloc, fail oom, fail problem, state, diverge :=
-  | args q t ->
+  | args q counts t ->
     let cols := mut (empty ())
     match take "returning" q with
       | true  -> columns t args q cols
@@ -140,7 +146,12 @@ let prepare_batch :
       | true  -> fail unsupported
       | false ->
         let out := answer (changes := 0, width := vec.len cols, rows := empty ())
-        batch (rows := empty (), columns := cols, output := out)
+        batch (
+          rows    := empty (),
+          counts  := current counts,
+          columns := cols,
+          output  := out
+        )
 
 let append :
   bool -> ref table -> mut (vec (vec value)) -> mut batch ->
@@ -150,7 +161,12 @@ let append :
     | some input ->
       let row := mut input
       allocate t.key staged.rows row
-      accept ignore t row staged
+      match position ignore t row staged.rows with
+        | none    -> ()
+        | some at ->
+          staged.counts.last := rowid t.key row
+          report row staged
+          store at row staged.rows
       append ignore t pending staged
 
 let allocate :
@@ -162,11 +178,7 @@ let allocate :
   | _ _ _ -> ()
 
 let successor : u32 -> u32 -> ref (vec (vec value)) -> i64 / fail problem :=
-  | i k rows when i < vec.len rows -> (
-    match cell k rows[i] with
-      | integer n -> increment n
-      | _         -> fail mismatch
-  )
+  | i k rows when i < vec.len rows -> increment (rowid k rows[i])
   | _ _ _ -> 1
 
 let increment : i64 -> i64 / fail problem :=
@@ -174,14 +186,10 @@ let increment : i64 -> i64 / fail problem :=
     | some m -> m
     | none   -> fail overflow
 
-let accept :
-  bool -> ref table -> vec value -> mut batch ->
-    () / alloc, fail oom, fail problem, state, diverge :=
-  | ignore t row staged -> match position ignore t row staged.rows with
-    | none    -> ()
-    | some at ->
-      report row staged
-      store at row staged.rows
+let rowid : u32 -> ref (vec value) -> i64 / fail problem :=
+  | k row -> match cell k row with
+    | integer n -> n
+    | _         -> fail mismatch
 
 // OR IGNORE suppresses only a row constraint. In particular, a bad rowid
 // type or an expression failure aborts the whole statement.
@@ -274,7 +282,7 @@ let report :
       | 0 -> ()
       | _ ->
         let out := mut (empty ())
-        fill 0 staged.columns source out
+        fill 0 staged.columns staged.counts source out
         push out staged.output.rows
 
 let store : u32 -> vec value -> mut (vec (vec value)) -> () / alloc, fail oom, state :=
@@ -282,10 +290,23 @@ let store : u32 -> vec value -> mut (vec (vec value)) -> () / alloc, fail oom, s
     | ok _  -> ()
     | err _ -> fail (oom ())
 
-let publish : batch -> mut table -> answer / alloc, fail oom, state, diverge :=
-  | (rows := rows, columns := _, output := out) t ->
-    replace rows t
-    out
+// A later constraint error undoes rows and resets changes(), but the most
+// recent successful rowid still belongs to this connection. RETURNING sees
+// the previous change counts until the whole statement completes.
+let publish :
+  result () problem -> batch -> mut counters -> mut table ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | done staged counts t ->
+    counts.last := staged.counts.last
+    counts.changes := 0
+    match done with
+      | err why -> fail why
+      | ok _    ->
+        let (rows := rows, counts := _, columns := _, output := out) := staged
+        replace rows t
+        counts.changes := out.changes
+        counts.total := counts.total + i64 out.changes
+        out
 
 let assignment := (
   index : u32,
@@ -293,9 +314,9 @@ let assignment := (
 )
 
 let {package} change :
-  bool -> ref (vec value) -> mut prepared -> mut table ->
+  bool -> ref (vec value) -> mut prepared -> mut counters -> mut table ->
     answer / alloc, fail oom, fail problem, state, diverge :=
-  | delete args q t ->
+  | delete args q counts t ->
     let edits := mut (empty ())
     match delete with
       | true  -> ()
@@ -303,9 +324,10 @@ let {package} change :
         need "set" q
         assignments t args q edits
     let tests  := conditions t args q
-    let staged := mut (prepare_batch args q t)
-    rebuild 0 tests edits t staged
-    publish staged t
+    let staged := mut (prepare_batch args q counts t)
+    let done   := with attempt problem
+      rebuild 0 tests edits t staged
+    publish done staged counts t
 
 let assignments :
   ref table -> ref (vec value) -> mut prepared -> mut (vec assignment) ->
@@ -337,18 +359,20 @@ let update :
     () / alloc, fail oom, fail problem, state, diverge :=
   | next edits t old staged when 0 < vec.len edits ->
     let row := mut (copy_row old)
-    apply 0 edits old row
+    apply 0 edits staged.counts old row
     remaining 0 next edits t row
-    accept false t row staged
+    let at := checked_slot t row staged.rows
+    report row staged
+    store at row staged.rows
   | _ _ _ old staged -> report old staged
 
 let apply :
-  u32 -> ref (vec assignment) -> ref (vec value) -> mut (vec value) ->
+  u32 -> ref (vec assignment) -> ref counters -> ref (vec value) -> mut (vec value) ->
     () / fail problem, state, diverge :=
-  | i edits old row when i < vec.len edits ->
-    put edits[i].index (evaluate edits[i].item old) row
-    apply (i + 1) edits old row
-  | _ _ _ _ -> ()
+  | i edits counts old row when i < vec.len edits ->
+    put edits[i].index (evaluate edits[i].item counts old) row
+    apply (i + 1) edits counts old row
+  | _ _ _ _ _ -> ()
 
 // SQLite checks uniqueness after each row. The candidate table holds only
 // earlier rows, so also check the unchanged suffix before accepting an edit.

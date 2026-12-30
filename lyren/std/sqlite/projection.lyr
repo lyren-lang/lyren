@@ -17,7 +17,8 @@ let env.std.(
   sqlite.parser.(at_word, atom, constant, has, identifier, need, prepared, take),
   sqlite.predicate.(cell, column_number),
   sqlite.store.(
-    absent, duplicate_value, mismatch, no_table, problem, push, table, unsupported
+    absent, counters, duplicate_value, mismatch, no_table, problem, push, table,
+    unsupported
   ),
   text.ascii,
 )
@@ -33,6 +34,9 @@ let {package} expression := (
   | shift (u32, operation, value)
   | total u32
   | count u32
+  | last_id
+  | changed_rows
+  | total_changes
 )
 
 let {package} columns :
@@ -79,6 +83,10 @@ let item :
 let {package} scalar :
   ref table -> ref (vec value) -> mut prepared ->
     expression / fail problem, state, diverge :=
+  | _ _ q when has "last_insert_rowid" q ∧ at_word "(" (q.at + 1) q -> counter last_id q
+  | _ _ q when has "changes" q ∧ at_word "(" (q.at + 1) q -> counter changed_rows q
+  | _ _ q when has "total_changes" q ∧ at_word "(" (q.at + 1) q ->
+    counter total_changes q
   | _ args q when has "upper" q ∧ at_word "(" (q.at + 1) q ->
     need "upper" q
     need "("     q
@@ -96,6 +104,13 @@ let {package} scalar :
     match operation_of q with
       | some op -> shift (k, op, atom args q)
       | none    -> field k
+
+let counter : expression -> mut prepared -> expression / fail problem, state :=
+  | item q ->
+    let _ := identifier q
+    need "(" q
+    need ")" q
+    item
 
 let operation_of : mut prepared -> option operation / state :=
   | q -> match take "+" q with
@@ -155,17 +170,21 @@ let {package} aggregate :
   | _ group _ _ -> group
 
 let {package} fill :
-  u32 -> ref (vec expression) -> ref (vec value) -> mut (vec value) ->
+  u32 -> ref (vec expression) -> ref counters -> ref (vec value) -> mut (vec value) ->
     () / alloc, fail oom, fail problem, state, diverge :=
-  | i cols source row when i < vec.len cols -> (
-    let v := evaluate cols[i] source;
+  | i cols counts source row when i < vec.len cols -> (
+    let v := evaluate cols[i] counts source;
     push v row;
-    fill (i + 1) cols source row
+    fill (i + 1) cols counts source row
   )
-  | _ _ _ _ -> ()
+  | _ _ _ _ _ -> ()
 
-let {package} evaluate : ref expression -> ref (vec value) -> value / fail problem :=
-  | (field k) source          -> cell k source
-  | (shift (k, op, x)) source -> calculate op (cell k source) (duplicate_value x)
-  | (fixed x) _               -> duplicate_value x
-  | _ _ -> fail mismatch
+let {package} evaluate :
+  ref expression -> ref counters -> ref (vec value) -> value / fail problem :=
+  | (field k) _ source          -> cell k source
+  | (shift (k, op, x)) _ source -> calculate op (cell k source) (duplicate_value x)
+  | (fixed x) _ _               -> duplicate_value x
+  | last_id counts _            -> integer counts.last
+  | changed_rows counts _       -> integer (i64 counts.changes)
+  | total_changes counts _      -> integer counts.total
+  | _ _ _ -> fail mismatch

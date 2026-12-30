@@ -1,0 +1,119 @@
+// SQLike transaction.mbt. The first frame owns the transaction. RELEASE
+// removes its target and all younger frames. ROLLBACK TO keeps its target.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mem, mut, ref),
+  num.(u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.std.(
+  sqlite.parser.(finish, has, identifier, need, prepared, take),
+  sqlite.store.(
+    answer, changed, database, depth_limit, frame, no_savepoint, problem, push,
+    snapshot, table, transaction, unsupported
+  ),
+  text.ascii,
+)
+
+let {package} control :
+  mut prepared -> mut database ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | q db when has "savepoint" q ->
+    need "savepoint" q
+    let name := identifier q
+    finish q
+    save (some name) db
+  | q db when has "release" q   ->
+    need "release" q
+    named false q db
+  | q db when has "begin" q     ->
+    need "begin" q
+    mode q
+    let _ := take "transaction" q
+    finish q
+    begin db
+  | q db when has "rollback" q  ->
+    need "rollback" q
+    let _ := take "transaction" q
+    (
+      match take "to" q with
+        | true  -> named true q db
+        | false -> close true q db
+    )
+  | q db when has "commit" q ∨ has "end" q ->
+    let _ := identifier q
+    let _ := take "transaction" q
+    close false q db
+  | _ _ -> fail unsupported
+
+let mode : mut prepared -> () / fail problem, state :=
+  | q when has "deferred" q ∨ has "immediate" q ∨ has "exclusive" q ->
+    let _ := identifier q
+    ()
+  | _                                                               -> ()
+
+let begin : mut database -> answer / alloc, fail oom, fail problem, state, diverge :=
+  | db when 0 < vec.len db.frames -> fail transaction
+  | db -> save none db
+
+let save :
+  option string -> mut database ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | _ db when 1000 ≤ vec.len db.frames -> fail depth_limit
+  | name db ->
+    let saved := frame (name := name, tables := snapshot db.tables)
+    push saved db.frames
+    changed 0
+
+let close :
+  bool -> mut prepared -> mut database -> answer / alloc, fail problem, state :=
+  | restore q db ->
+    finish q
+    match vec.len db.frames with
+      | 0 -> fail transaction
+      | _ ->
+        match restore with
+          | true  -> undo db.frames db.tables
+          | false -> ()
+        vec.truncate 0 db.frames
+        changed 0
+
+let undo : mut (vec frame) -> mut (vec table) -> () / state :=
+  | frames tables when 0 < vec.len frames -> mem.swap frames[0].tables tables
+  | _ _ -> ()
+
+let named :
+  bool -> mut prepared -> mut database ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | restore q db ->
+    let _    := take "savepoint" q
+    let name := identifier q
+    finish q
+    match lookup (vec.len db.frames) (string.view name) db.frames with
+      | i when i < vec.len db.frames ->
+        match restore with
+          | true  ->
+            let saved := snapshot db.frames[i].tables
+            db.tables := saved
+            vec.truncate (i + 1) db.frames
+          | false -> vec.truncate i db.frames
+        changed 0
+      | _                            -> fail no_savepoint
+
+let lookup : u32 -> str -> ref (vec frame) -> u32 / fail problem, diverge :=
+  | 0 _ _ -> fail no_savepoint
+  | n name frames -> match n - 1 with
+    | i when i < vec.len frames -> (
+      match matches name frames[i].name with
+        | true  -> i
+        | false -> lookup i name frames
+    )
+    | _                         -> fail no_savepoint
+
+let matches : str -> ref (option string) -> bool :=
+  | name (some s) -> ascii.same name (string.view s)
+  | _ none        -> false

@@ -54,7 +54,7 @@ The source modules are in `packages/sqlike/src/full`.
 | SQLike source | Lyren implementation |
 | --- | --- |
 | `parser.mbt`, `sql_prepared.mbt` | [Tokens and parameter slots](parser.lyr) |
-| `model.mbt`, `transaction.mbt` | [Tables and snapshots](store.lyr), [catalog and transactions](engine.lyr) |
+| `model.mbt`, `transaction.mbt` | [Tables and snapshots](store.lyr), [catalog](engine.lyr), [savepoints](transactions.lyr) |
 | `primary_index.mbt`, `index_plan.mbt` | [Integer keys and writes](write.lyr), [secondary indexes](indexes.lyr) |
 | `prepare.mbt`, `value.mbt` | [Scalar arithmetic and projections shared by SELECT and RETURNING](projection.lyr) |
 | `in_list_lookup.mbt`, `aggregate_sum.mbt` | [Predicates](predicate.lyr), [selection and aggregation](select.lyr) |
@@ -66,27 +66,44 @@ The supported subset covers the following operations.
   per column, a single-column primary key, `NOT NULL`, `UNIQUE` and
   `CHECK(column >= 0)`. An omitted or null integer primary key takes the next
   integer after the largest current key, starting at 1 for an empty table.
-  For these keys, `rowid`, `_rowid_` and `oid` refer to the key unless a declared
-  column has that name.
+  Each table has a rowid. An INTEGER PRIMARY KEY aliases it. Otherwise it is
+  hidden from `*` and the default INSERT column list. Use `rowid`, `_rowid_` or
+  `oid` to access it unless a declared column shadows that name.
 - Multi-row `INSERT ... VALUES`, `INSERT ... DEFAULT VALUES`, `UPDATE` and
   `DELETE`. Omitted columns start as NULL. `INSERT OR IGNORE` skips rows that
   violate a uniqueness, NOT NULL or CHECK constraint. A key type error still
   aborts the statement. Every assignment reads the row before any assignments.
 - Add or subtract a numeric literal or binding from a number or column.
   Scalar integer overflow promotes the result to a real. Integer `sum` fails on
-  overflow.
+  overflow. Real literals allow a leading or trailing decimal point. The parser
+  passes the significant digits and decimal position to `num.exact_f64`.
 - Append `RETURNING *` or a list of scalar expressions to a write. For example,
   `UPDATE t SET n=n+1 WHERE id=? RETURNING id,n` returns the incremented value.
   Inserts and updates return new values. Deletes return old values. The answer
   counts only successful changes and keeps its width even with zero matches.
   A statement publishes rows, rebuilt indexes and its answer together after validation.
-  `BEGIN` copies the catalog and rows, `ROLLBACK` restores them and `COMMIT` releases
-  the snapshot. Nested transactions are rejected.
+- `BEGIN` starts a transaction. `COMMIT` or `END` commits it and `ROLLBACK`
+  restores the original catalog, indexes and rows. A second `BEGIN` fails.
+  DEFERRED, IMMEDIATE and EXCLUSIVE all have the same effect on this private store.
+- `SAVEPOINT name` saves a snapshot and starts a transaction if needed.
+  `ROLLBACK TO name` restores the newest matching snapshot and keeps it for
+  repeated use. `RELEASE name` discards it and commits if it was outermost.
+  Both remove any younger snapshots. Names ignore ASCII case. The limit is
+  1,000 snapshots per connection, including an explicit BEGIN.
+- `last_insert_rowid()`, `changes()` and `total_changes()` are scalar expressions
+  in projections and UPDATE assignments. Rollback preserves the connection's
+  counters. INSERT RETURNING sees each accepted rowid and the previous change
+  counts. A late constraint failure resets `changes()` to zero but preserves
+  the most recent successful rowid.
 - Single-table `SELECT`, `*`, column lists, scalar constants, numeric arithmetic,
   ASCII `upper` on constants, integer `sum`, `count`, comparisons joined by `AND`,
   `IS [NOT] NULL`, scalar or two-column `IN`, one `ORDER BY` key and `LIMIT`.
   Integer primary keys support binary search. A single-column `CREATE INDEX` can
   supply ascending order and a lower bound for a range query.
+
+Create connections with `open ()`. The `database` record now stores a stack of
+`frames` and connection-local `counts` in place of the previous `saved` and
+`active` fields. Each snapshot copies the entire database.
 
 This subset preserves bound storage classes without SQLite's general affinity
 conversions. It has no joins, foreign keys, triggers, BLOB values, file-backed
@@ -97,8 +114,8 @@ adapter for the typed plans described below.
 
 `env.std.sqlite.image.export db` returns a `vec u8` in SQLite format 3. The writer
 uses one 4096-byte leaf per schema, table and explicit index. Each record must fit
-without overflow pages. Tables without an integer primary key get sequential
-rowids in the file. Larger trees, automatic indexes for other unique keys and
+without overflow pages. Table and index entries preserve the original rowids,
+including gaps and negative keys. Larger trees, automatic indexes for other unique keys and
 identifiers containing double quotes fail with `unsupported`. Export leaves the
 connection intact. The writer has no file import path.
 
@@ -229,6 +246,7 @@ lyr=$(cat .work/boot-path)
 "$lyr" test //std/sqlite:engine_spec
 "$lyr" test //std/sqlite:changes_spec
 "$lyr" test //std/sqlite:rows_spec
+"$lyr" test //std/sqlite:transaction_spec
 "$lyr" test //std/sqlite:image_spec
 "$lyr" build lyren/std/sqlite/demo.lyr --out .work/sql_demo
 python3 -B lyren/std/sqlite/test_sqlike.py -v
@@ -257,12 +275,12 @@ checks that even a statement that had already changed a row left both rows intac
 SQLite checks the SQL. The wire format takes unsigned words, so the update binds
 7 in `n=-?` where the statement suite binds −7 in `n=?`.
 
-The [engine](engine_spec.lyr), [changes](changes_spec.lyr), [rows](rows_spec.lyr)
-and [image](image_spec.lyr) suites run in `./x std_tests`. They exercise the
-Lyren engine with the `constraints-and-rollback` case in `tests/compatibility/corpus.ts`,
-integer key aliases in `differential-corpus.ts` and maximum-key cases in
-`insert_allocation_wbtest.mbt`. The rows suite also checks that a late failure
-discards all changes from the statement.
+The [engine](engine_spec.lyr), [changes](changes_spec.lyr), [rows](rows_spec.lyr),
+[transaction](transaction_spec.lyr) and [image](image_spec.lyr) suites run in
+`./x std_tests`. They exercise the Lyren engine with `constraints-and-rollback`
+in `tests/compatibility/corpus.ts`, `rowid` and `transaction-metadata` cases in
+`differential-corpus.ts` and maximum-key cases in `insert_allocation_wbtest.mbt`.
+The rows suite also checks that a late failure discards all row changes.
 
 The three measurements cover different work. Each line gives the lowest time per
 operation, the median in parentheses and the number of rounds and runs per round.
