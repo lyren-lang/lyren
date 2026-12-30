@@ -128,33 +128,53 @@ let has_fifth : bytes -> bytes -> bool :=
 // place. The parts go to the file one by one and from a process of its own,
 // since the text of a program takes much of the memory of a suite.
 let write_edited : bytes -> bytes -> bytes -> bytes -> bytes -> bytes :=
-  | dir leaf old new name -> (
+  | dir leaf old new name -> write_edits dir leaf [(old, new)] name
+
+// Make several edits in source order with just one child and one read.
+let write_edits : bytes -> bytes -> [(bytes, bytes)] -> bytes -> bytes :=
+  | dir leaf edits name -> (
     let pid := checked (host_fork 0) "edit fork";
     let _   := match pid with
       | 0 -> (
-        let _ := write_edited_within wide_unit_room dir leaf old new name;
+        let _ := write_edited_within wide_unit_room dir leaf edits name;
         process_exit 0
       )
       | _ -> expect_exit pid 0 name;
     append_bytes dir (append_bytes name ".lyr")
   )
 
-// Search and write only the bytes read. This saves a copy of the joined
-// tool for every mutation and still permits editing the file in place.
-let write_edited_within : u32 -> bytes -> bytes -> bytes -> bytes -> bytes -> bytes :=
-  | room dir leaf old new name -> (
+// Find every match within the bytes read before opening the output. An edit can
+// write back to the input file, so a missing match must not truncate it.
+let write_edited_within : u32 -> bytes -> bytes -> [(bytes, bytes)] -> bytes -> bytes :=
+  | room dir leaf edits name -> (
     let path := append_bytes dir leaf;
     let text := alloc room;
     let end  := checked (read_file path text) path;
-    let at   := place_before text old 0 end;
+    let cuts := edit_places text 0 end edits;
     let unit := append_bytes dir (append_bytes name ".lyr");
     let fd   := checked (open_file unit 577 384) unit;
-    let _    := write_part fd text 0 at;
-    let _    := write_part fd new 0 (size new);
-    let _    := write_part fd text (at + size old) end;
+    let _    := write_pieces fd text 0 end cuts;
     let _    := checked (host_close fd) unit;
     unit
   )
+
+let edit_places : bytes -> u32 -> u32 -> [(bytes, bytes)] -> [(u32, bytes, u32)] :=
+  | text start end edits -> match edits with
+    | [] -> []
+    | [(old, new), ..rest] -> (
+      let at   := place_before text old start end;
+      let next := at + size old;
+      [(at, new, next), ..edit_places text next end rest]
+    )
+
+let write_pieces : u32 -> bytes -> u32 -> u32 -> [(u32, bytes, u32)] -> u32 :=
+  | fd text start end cuts -> match cuts with
+    | [] -> write_part fd text start end
+    | [(at, new, next), ..rest] -> (
+      let _ := write_part fd text start at;
+      let _ := write_part fd new 0 (size new);
+      write_pieces fd text next end rest
+    )
 
 // Build DIR/NAME from the last file of a program. The modules that it imports
 // come with it, see .x/join.sh.
