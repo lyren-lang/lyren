@@ -277,11 +277,8 @@ let lift_scalar : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when marked_type b e head = 0 -> 0
         | _ when opposite (lift_scalar_inputs e (declaration_type e index) held) -> 0
         | _ -> (
-          let alias := lift_alias b e after name;
-          let rest  := match alias with
-            | 0 -> after
-            | _ -> next_sibling b after;
-          let names := (name, alias);
+          let rest  := lift_after_aliases b e after name lift_use_budget;
+          let names := (name, after, rest);
           let (left, n) := lift_direct_uses b e rest names arity lift_use_budget 0;
           // Each extra input needs four nodes from future_bind.
           // Each call needs a head and uses of those extra bindings.
@@ -317,8 +314,15 @@ let lift_marked_args : bytes -> bytes -> u32 -> bool :=
     | _ when opposite (lift_scalar_type e (marked_type b e arg)) -> false
     | _ -> lift_marked_args b e (next_sibling b arg)
 
-// An adjacent let g := f adds no input and runs no code. Skip the
-// binding only after checking every later use of both names.
+// An adjacent let g := f adds no input and runs no code. Remember the
+// half-open range of aliases until every use has passed the check.
+let lift_after_aliases : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e step name room -> match room with
+    | 0 -> step
+    | _ -> match lift_alias b e step name with
+      | 0      -> step
+      | binder -> lift_after_aliases b e (next_sibling b step) binder (room - 1)
+
 let lift_alias : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e step name -> match true with
     | _ when step = 0 -> 0
@@ -339,7 +343,7 @@ let lift_alias : bytes -> bytes -> u32 -> u32 -> u32 :=
 // Every use must head a plain call. Descend into its arguments,
 // so f (f n) gives the held value twice but evaluates it only once.
 let lift_direct_uses :
-  bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> (u32, u32) :=
+  bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e node names arity budget head -> match true with
     | _ when node = 0   -> (budget, 0)
     | _ when budget < 2 -> (0,      0)
@@ -362,7 +366,7 @@ let lift_direct_uses :
             | _ when opposite (lift_more b e child given arity)    -> (0, 0)
             | _ -> (
               let (room, n) := lift_direct_uses b e args names arity (budget - 1) head;
-              let (name, _) := names;
+              let (name, _, _) := names;
               let _ := lift_direct_head b e node name head;
               (room, n + 1)
             )
@@ -372,11 +376,15 @@ let lift_direct_uses :
       (room, calls + later)
     )
 
-let lift_prefix_use : bytes -> bytes -> u32 -> (u32, u32) -> bool :=
-  | b e node (name, alias) -> match true with
+let lift_prefix_use : bytes -> bytes -> u32 -> (u32, u32, u32) -> bool :=
+  | b e node (name, step, stop) -> match true with
+    | _ when opposite (node_kind b node = tree_name)       -> false
     | _ when lift_is_use b e node (lift_meaning name) name -> true
-    | _ when alias = 0 -> false
-    | _                -> lift_is_use b e node (lift_meaning alias) alias
+    | _ when step = stop -> false
+    | _ -> (
+      let binder := first_child b (first_child b step);
+      lift_prefix_use b e node (binder, next_sibling b step, stop)
+    )
 
 // Supplying fewer inputs than remain makes another prefix. Only
 // flatten it if the new captures are also plain scalars. Keep the
