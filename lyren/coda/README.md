@@ -11,7 +11,7 @@ printf P | cat - marked tree | next_coda | coda_lower | coda_finish > program.cw
 coda_dis < module.cw
 ```
 
-The lowering is a pipe of three filters, which pass their tables on ([state.lyr](state.lyr), no format to keep). `next_coda` ([main.lyr](main.lyr)) reads the request, refuses what the mode does not allow, looks at each declaration once and names the functions to start with. `coda_lower` ([lower.lyr](lower.lyr)) lowers these and all functions of the source that they reach. `coda_finish` ([finish.lyr](finish.lyr)) reads nothing but these, adds what follows from them ([closing.lyr](closing.lyr): the calls of closures and requests, the drops, the entry of a program) and the runtime helpers, and writes the module. Each function of the source goes over as [builder.lyr](builder.lyr) has it ([kept_functions.lyr](kept_functions.lyr)), so only `coda_finish` cuts the functions that can stop and writes bodies. Each filter passes on the refusal of one in front of it and ends with 1 too, so the pages here say `next_coda` for all three. Each unit has the limits of C0 to itself, see [Room for next_coda](#room-for-next_coda).
+The lowering is a pipe of three filters, which pass their tables on ([state.lyr](state.lyr), no format to keep). `next_coda` ([main.lyr](main.lyr)) reads the request, refuses what the mode does not allow, looks at each declaration once and names the functions to start with. `coda_lower` ([lower.lyr](lower.lyr)) lowers the reachable functions and builds their closure dispatchers once every lambda is known. Both cross the pipe in [the same representation](kept_functions.lyr). `coda_finish` ([finish.lyr](finish.lyr)) restores them, cuts the functions that can stop, adds the drops, program entry and runtime helpers, and writes the module. Each filter passes on the refusal of one in front of it and ends with 1 too, so the pages here say `next_coda` for all three. Each unit has the limits of C0 to itself, see [Room for next_coda](#room-for-next_coda).
 
 `//coda/graph:coda_dis` disassembles Wire v2 to [text](../../coda/graph/dis.md).
 
@@ -69,11 +69,11 @@ C0 compiles each of the three filters as one unit, for which it emits at most [5
 
 ```bash
 ./x room
-# next_coda: 124650 of 555000 instructions, 430350 free
-# coda_lower: 430339 of 555000 instructions, 124661 free
-# coda_finish: 393883 of 555000 instructions, 161117 free
-# next_generate: 543696 of 555000 instructions, 11304 free
-# lsp_check: 539132 of 555000 instructions, 15868 free
+# next_coda: 127191 of 555000 instructions, 427809 free
+# coda_lower: 450073 of 555000 instructions, 104927 free
+# coda_finish: 304933 of 555000 instructions, 250067 free
+# next_generate: 543733 of 555000 instructions, 11267 free
+# lsp_check: 539148 of 555000 instructions, 15852 free
 ```
 
 It takes the tools of the last `./x boot` and the sources as they are, and needs about two seconds. It ends with 1 if fewer than 8,000 are free, also in `./x check`, so main still builds when it warns. Only what `main` reaches counts, since the line `--used` in [coda.files](coda.files), [lower.files](lower.files) and [finish.files](finish.files) lets the [join](../../.x/used.awk) leave out the rest. C0 checks nothing there, so remove what no filter uses.

@@ -388,11 +388,13 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     [wire2_write.lyr](wire2_write.lyr) fills the gaps and writes the sections. A new
     operation of [builder.lyr](builder.lyr) needs a line in `wire2_code.lyr`, or in
     `wire2_lanes.lyr` if it is about vectors.
-44. [closing.lyr](closing.lyr) adds the calls of closures and requests, the drops, the
-    entry of a program and the room for frames in `coda_finish`.
-45. [kept_functions.lyr](kept_functions.lyr) tells which tables of `builder.lyr` a function
-    of the source takes along. [added.kept.lyr](added.kept.lyr) keeps them in `coda_lower`,
-    and [added.written.lyr](added.written.lyr) adds each function to the module in
+44. [lower.lyr](lower.lyr) finishes the closure dispatchers and request wrappers with
+    [closure_emit.lyr](closure_emit.lyr) after the last reachable lambda.
+    [closing.lyr](closing.lyr) adds drops, the program entry and frame space in
+    `coda_finish`.
+45. [kept_functions.lyr](kept_functions.lyr) lists the tables that each function carries
+    across the pipe. [added.kept.lyr](added.kept.lyr) saves them in `coda_lower`.
+    [added.written.lyr](added.written.lyr) adds each function to the module in
     `coda_finish`.
 46. [state.lyr](state.lyr) hands the tables of each filter to the next one. A table that
     [output.lyr](output.lyr) or [builder.lyr](builder.lyr) gives a new place goes along
