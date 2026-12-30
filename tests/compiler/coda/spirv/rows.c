@@ -110,7 +110,7 @@ static int choices(struct gpu_session *s, const struct variant *plans,
 
 // Compare row groups or split scans with either layout or a lane per row.
 // Change a different word of every input row each round.
-enum operation { scan_rows, sum_rows, indexed_fold, tuned_rows };
+enum operation { scan_rows, sum_rows, indexed_fold, tuned_rows, search_rows };
 
 // Either scan may distribute one or two rows across four groups.
 // The first dispatch still supplies the logical row count.
@@ -120,7 +120,9 @@ static int row_grid(const uint32_t *header, uint32_t rows, int sum) {
 }
 
 static int compare_rows(char **paths, enum operation op) {
-  int sum = op != scan_rows, tuned = op == tuned_rows;
+  int search = op == search_rows;
+  int sum = op != scan_rows, tuned = search || op == tuned_rows;
+  unsigned skip = search ? 0 : 6, pairs = search ? 10 : 32;
   static uint32_t code[2][tune_words], source[max_count];
   uint32_t header[2][16];
   size_t length[2];
@@ -147,14 +149,14 @@ static int compare_rows(char **paths, enum operation op) {
 
   if (op == indexed_fold && rows != 1) return 2;
   // A search may switch devices and discard the other recording.
-  // Give each bundle its own session and keep both winners warm.
+  // Give each bundle its own session and keep both winners warm for --tuned.
   struct gpu_session gpu[2] = {0};
   int result = 1;
   struct binding b[] = {{input, words}, {output, results}};
   uint32_t width = words / rows;
   for (uint32_t i = 0; i < words; ++i)
     source[i] = input[i] = ((i + 5) * UINT32_C(2654435769) ^ (i >> 6)) - 3;
-  for (unsigned round = 0; round < 38; ++round) {
+  for (unsigned round = 0; round < skip + pairs; ++round) {
     for (uint32_t j = 0; j < rows; ++j) {
       uint32_t start = j * width, at = start + (round * 101 + 17) % width;
       input[at] = source[at] += j + 1;
@@ -175,6 +177,14 @@ static int compare_rows(char **paths, enum operation op) {
         memcpy(shader, code[k], length[k]);
         if (!variants(plans, length[k] / 4)) goto done;
       }
+      if (search) {
+        // Start each search on the open primary device with empty
+        // recordings and choices. Device switches stay inside the timer.
+        close_device(&gpu[k]);
+        gpu[k] = (struct gpu_session){0};
+        if (open_instance(&gpu[k]) || select_device(&gpu[k], gpu[k].primary))
+          goto done;
+      }
       uint64_t start = nanos();
       int status = tuned ? tune(&gpu[k], plans, length[k], b)
                          : launch(gpu, code[k], length[k], header[k][1], 1,
@@ -186,9 +196,9 @@ static int compare_rows(char **paths, enum operation op) {
                     (gpu[k].cpu && gpu[k].last.chunk))) goto done;
       times[k] = end - start;
     }
-    if (round >= 6)
+    if (round >= skip)
       printf("%u,%u,%u,%" PRIu64 ",%" PRIu64 "\n",
-             width, rows, round - 6, times[0], times[1]);
+             width, rows, round - skip, times[0], times[1]);
   }
   result = 0;
 done:
@@ -246,6 +256,8 @@ int main(int argc, char **argv) {
     return compare_sixth(argv + 2);
   if (argc == 4 && !strcmp(argv[1], "--indexed"))
     return compare_rows(argv + 2, indexed_fold);
+  if (argc == 4 && !strcmp(argv[1], "--search"))
+    return compare_rows(argv + 2, search_rows);
   if (argc == 4 && !strcmp(argv[1], "--tuned"))
     return compare_rows(argv + 2, tuned_rows);
   if (argc == 4 && !strcmp(argv[1], "--sum"))

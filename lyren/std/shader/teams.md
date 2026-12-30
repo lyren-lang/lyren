@@ -299,6 +299,27 @@ these rates it takes about 24 more calls to recover the extra search.
 In a separate trial at 49,153 × 16, offering the extra candidate raised
 the cached median from 498.5 to 580 µs. The row limit excludes this case.
 
+### Measure the first search
+
+Use the same two trusted bundles as for `--tuned`. To measure identical
+bundles, use `new.rows` for both paths. Run on a single visible device
+to isolate its cost.
+
+```bash
+"$D/rows" --search "$D/old.rows" "$D/new.rows" > "$D/search.csv" 2> "$D/search.log"
+awk -F, 'NF != 5 || $3 != NR - 1 {exit 1} END {if (NR != 10) exit 1}' "$D/search.csv"
+test "$(grep -c '^selected device ' "$D/search.log")" -eq 20
+```
+
+Each of ten pairs alternates the launch order and changes the input.
+Before each timed call, the replay opens a fresh session and its primary
+device. Choices and command recordings start empty. The timer covers
+the search, including any device switches, candidate warmups, validation
+and the final checked dispatch. Driver caches can persist across sessions.
+The CSV gives width, rows, zero-based pair number and nanoseconds for
+each bundle in argument order. Compare with `--tuned` on the same files
+to estimate how many cached calls recover the extra search time.
+
 ### Check the effect of launch order
 
 In the [row replay](../../../tests/compiler/coda/spirv/rows.c), the host
