@@ -232,6 +232,14 @@ the lock and how often threads contend.
 | 26 | Early release | 25.384 (24.132–25.971) | 20.005 (19.832–21.155) |
 | 26 | Parked | 29.470 (27.695–33.873) | 25.284 (24.222–31.643) |
 
+For the timer fallback, compare `7fae72b813` with a direct wait on the
+retry timer. Disable `Atomics.waitAsync` on the parent and keep the lock
+held for 1,000 one-millisecond ticks. Count between the first and 1,001st
+timer registrations, releasing the lock before the last callback. Both
+Node versions recorded 2,000 → 1,000 abort registrations and 6,310 → 2,000
+Promise events. The timer already handles cancellation and yields a turn.
+The requested delay stays at one millisecond.
+
 ### Worker snapshots
 
 Copying only non-zero 4 KiB blocks at spawn (falling back to a full copy when dense; child restores zeros; [compat.test.mjs](../../tests/compiler/wasm/poll/compat.test.mjs) rejects older child scripts) shrinks transfers. Build `scopes.lyr` with `--wasm-poll --workers --js` at `85e82412e5` (`prior`) and current, then run `bench_bytes.mjs --scopes "$n" "$out/old" "$out/new"` for `n` in `1 16 128` (checks 1 Worker and result = `n`; timing includes startup; separate run sums transfer-list buffers excl. metadata/lock table):

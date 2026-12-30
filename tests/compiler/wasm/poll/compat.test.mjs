@@ -322,6 +322,7 @@ test('cancelling a lock wait clears its retry timer', { timeout: 10000 }, async 
   const { load, waitAsync } = Atomics
   const started = t.mock.method(Worker.prototype, 'postMessage')
   const clear = t.mock.method(globalThis, 'clearTimeout')
+  const listen = t.mock.method(AbortSignal.prototype, 'addEventListener')
   const schedule = setTimeout
   const parked = Promise.withResolvers()
   let held, timer
@@ -342,15 +343,18 @@ test('cancelling a lock wait clears its retry timer', { timeout: 10000 }, async 
   t.mock.method(globalThis, 'setTimeout', (fn, ms, ...args) => {
     if (!held || timer) return schedule(fn, ms, ...args)
     timer = schedule(fn, 60000, ...args)
-    parked.resolve()
+    parked.resolve(listen.mock.callCount())
     return timer
   })
   const task = run({ wasm, maxWorkers: 1, signal: stop.signal })
-  await parked.promise
+  const start = await parked.promise
+  const listeners = listen.mock.calls.slice(start)
+    .filter(call => call.arguments[0] === 'abort')
   stop.abort(new Error('cancelled'))
   await assert.rejects(task, error => error === stop.signal.reason)
   assert.equal(load(held.words, held.index), 1)
   assert.ok(clear.mock.calls.some(call => call.arguments[0] === timer))
+  assert.equal(listeners.length, 1)
 })
 
 test('a child retries a lock without waitAsync', { timeout: 10000 }, async () => {

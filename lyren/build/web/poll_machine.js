@@ -77,7 +77,8 @@ function park(host, index, request) {
   const { words, signal } = host
   const state = Atomics.load(words, index)
   if (!busy(state, request)) return host.suspend()
-  if (!Atomics.waitAsync) return host.suspend(host.timeout(1, signal))
+  // The timer already yields a turn and wakes on parent cancellation.
+  if (!Atomics.waitAsync) return host.timeout(1, signal)
   // A release between load and wait returns "not-equal" immediately.
   const wait = Atomics.waitAsync(words, index, state)
   if (!wait.async) return host.suspend()
