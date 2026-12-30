@@ -51,7 +51,9 @@ call `await run({ wasm })` with the bytes or `await run()` in a browser to
 fetch the sibling module. An unused declaration requires no callback.
 
 Otherwise, supply each reachable callback as an own property of
-`imports`. Each callback returns a number or a Promise for one.
+`imports`. The driver calls each as a plain function, so
+[bind methods that use `this`](promises.md#bind-methods-that-use-this).
+Each callback returns a number or a Promise for one.
 Arguments and replies can be `u32`, `f32` or `f64`.
 An input of `()` takes no JS argument. The driver converts unsigned words
 in both directions and rejects replies outside the `u32` range.

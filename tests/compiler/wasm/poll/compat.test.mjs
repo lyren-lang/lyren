@@ -186,7 +186,11 @@ for (const mode of ['poll', 'workers', 'jspi']) {
     const { run } = await driver(name)
     let reads = 0
     const imports = {
-      elapsed(x) { delete imports.blend; return x },
+      elapsed(x) {
+        assert.equal(this, undefined)
+        delete imports.blend
+        return x
+      },
       get blend() { reads++; return (x, y) => x + y },
       get unused() { assert.fail('unreachable callback') },
     }

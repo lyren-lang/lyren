@@ -1,6 +1,7 @@
 
 type ChunkSource = ReadableStream<Uint8Array> | { errno: number } | null
-type OpenStream = (options: { signal: AbortSignal }) => ChunkSource | PromiseLike<ChunkSource>
+type OpenStream = (this: void, options: { signal: AbortSignal }) =>
+  ChunkSource | PromiseLike<ChunkSource>
 type ReadChunk<T> = (options: {
   signal: AbortSignal
   lifetime: AbortSignal

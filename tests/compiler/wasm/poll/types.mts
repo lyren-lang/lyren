@@ -151,6 +151,33 @@ const frameImports: FrameImports = {
 }
 const manualFrames: BareFrames = frameImports
 const rendered: Promise<string> = frames({ imports: frameImports })
+
+// A manual host can choose the receiver. Generated hosts call functions directly.
+type Timer = { base: number }
+const timer = {
+  base: 1,
+  now(this: Timer) { return this.base },
+  wait(this: Timer) { this.base++ },
+  elapsed(this: Timer, delta: number) { return this.base + delta },
+  unavailable(this: Timer) { return { errno: this.base } },
+}
+const customElapsed: BareFrames['elapsed'] = timer.elapsed
+const bound = { ...frameImports, elapsed: timer.elapsed.bind(timer) }
+frames({ imports: bound, now: timer.now.bind(timer) })
+jspi({ imports: bound })
+// @ts-expect-error Poll does not pass a receiver to elapsed.
+frames({ imports: { ...frameImports, elapsed: timer.elapsed } })
+// @ts-expect-error JSPI calls the same callback without a receiver.
+jspi({ imports: { ...clock, elapsed: timer.elapsed } })
+// @ts-expect-error Worker callbacks run as plain functions on the parent.
+const unboundExchange: WorkerBinary['exchange'] = timer.unavailable
+// @ts-expect-error The clock does not receive the options object as this.
+run({ now: timer.now })
+// @ts-expect-error The Worker parent calls wait without a receiver.
+parallel({ wait: timer.wait })
+// @ts-expect-error A file callback also needs binding inside imports.
+read({ imports: { readFile: timer.unavailable } })
+
 frames({ imports: frameImports, fuel: 'total' })
 frames({ imports: frameImports, fuel: 'per-poll' })
 // @ts-expect-error No mode removes the budget within a poll.
@@ -176,6 +203,8 @@ const outputImports: SinkImports = {
 }
 const writing: Promise<string> = output({ imports: outputImports })
 const fromWorkerSink: typeof sink = workerSink(() => new WritableStream<Uint8Array>())
+// @ts-expect-error The sink invokes its opener as a plain function.
+byteSink(timer.unavailable)
 // @ts-expect-error A byte sink cannot write strings.
 byteSink(() => new WritableStream<string>())
 // @ts-expect-error The guest expects a byte count from send.
@@ -213,6 +242,8 @@ const read_chunk = textChunks(async ({ signal }) => {
 })
 const reading: Promise<string> = stream({ imports: { read_chunk }, signal: options.signal })
 const fromWorker: typeof read_chunk = workerChunks(() => null)
+// @ts-expect-error Stream openers also run without a receiver.
+textChunks(timer.unavailable)
 // @ts-expect-error A stream supplies byte chunks.
 textChunks(() => new ReadableStream<string>())
 // @ts-expect-error A complete string belongs in a regular named callback.

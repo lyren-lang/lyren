@@ -64,6 +64,18 @@ Result payloads may be unit, table numbers, `bool`, or text (`errno` is read onc
 
 Before instantiation, `run` verifies every `HostImports` name is an own function property of `imports` (e.g., omitting `blend` from [frames](#pass-fractional-frame-times) rejects before `elapsed` runs) and caches those functions; optional [file capabilities](files.md#generate-javascript) are checked on file request. Invalid replies or thrown/rejected errors reject `run` when consumed. A losing `race` releases its request, aborts `signal`, and ignores late replies. The [worker ABI](workers.md) runs callbacks on the parent even when `maxWorkers` is `0`.
 
+### Bind methods that use `this`
+
+Generated drivers call each callback as a plain function, including on
+the Worker parent. If a method reads `this`, bind it before passing it,
+for example `elapsed: clock.elapsed.bind(clock)`. The same rule applies
+to `now`, `wait`, `readFile` and the functions that open streams.
+
+The generated declarations use `this: void`. With `tsc --strict`, a method
+declared with `this: Clock` needs binding. TypeScript can miss the error
+when a method has no explicit receiver type. A custom host built with
+`--types` chooses how to call its functions.
+
 ## Pass fractional frame times
 
 [frames.lyr](../../../tests/compiler/wasm/poll/frames.lyr) awaits `elapsed 0.5` twice, passing each `f64` timestamp and `f32` weight to `blend`:
