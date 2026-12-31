@@ -91,7 +91,8 @@ nearest dialect declaration in [paths](tools/paths.lyr). The search stops at the
 workspace. An unmarked workspace defaults to Full, even inside this S0 checkout.
 The resolver copies configuration sources and all inputs to `--raw` as S0.
 [Resolution](tools/resolve.lyr) expands nested file lists in order and visits imports
-before users. It follows grouped `env.std` and `env.deps` paths in source order while
+before users. It follows grouped `env.std`, `env.deps` and
+`env.site` paths in source order while
 passing the original import lists to the Full checker. Files after the separator
 share the last module. [Emission](tools/source.lyr) puts the memory declaration
 first and preserves comments in multiline strings. A list can request
@@ -180,7 +181,9 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
   rejects invalid requests before sending any bytes. Check the wire format
   with [reader_spec.lyr](tests/reader_spec.lyr).
 - Type notes use `// ^?` on its own line with spaces counting UTF-8 bytes (see
-  [functions](guide/functions.en.md)). [examples.lyr](ui/examples.lyr) strips labels on
+  [functions](guide/functions.en.md)). [Listing tokens](core/listing_tokens.lyr)
+  computes byte columns and highlighting classes in Full. The
+  [renderer](ui/examples.lyr) strips labels on
   copy, highlights fences up to 12 KiB, and omits labels for unresolved names.
 - [Listing names](core/listing_names.lyr) indexes earlier spellings for keyboard
   focus. Each listing starts fresh, including names in comments and strings. The
