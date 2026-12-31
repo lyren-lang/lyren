@@ -129,6 +129,14 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
   the same eight-fact window as subtraction.
   Other divisors still need the ordinary proof. The index bound and the
   separate check for division by zero remain in force.
+  For a nonnegative dividend `x` and a positive nonliteral divisor `k`,
+  [terms.lyr](terms.lyr) also records that the quotient `q` is at most
+  `x`. For `k ≥ 1` and `x ≥ 0`, both rounding rules give
+  `0 ≤ q ≤ k * q ≤ x`. A proof of an index such as `div 7 k` can use
+  this bound directly. A literal divisor already gives a linear bound,
+  so it needs no extra fact. The [budget test](tests/quotients.lyr) also
+  checks that the bound stays out of a signed division where the
+  dividend could be negative.
 - If only the divisor `k` is proved to be above zero, `x` has a sign that nobody knows.
   Then `div x k` is still exact, as `k * div x k` is at most `x` and more than `x - k`.
   `mod x k` is at least 0 and less than `k`, `rem x k` lies between `-k` and `k`, and
