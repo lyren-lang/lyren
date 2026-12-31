@@ -306,11 +306,14 @@ reverse order. All later stages see an ordinary local.
 
 This needs a function of the program with a written type, whose result can hold no loan
 and whose row has no `async`. The constructor or a function of the program makes the
-owner. Each can come from another module, by path or under the new name of an import. Only names and literals may stand in front of it, since they would run after it
-now. Behind a name the owner must write no place, as in `both n (set n)`. Everything else
-stays `unsupported destructor`. See
-[RUN.PROG.833 to 840](../.x/tests/evaluation/programs/unnamed_owners.lyr) and the attacks
-`unnamed_owner_*` in [tests/soundness/ownership](../../tests/soundness/ownership).
+owner. Each can come from another module, by path or under the new name of an import. An
+input `ref a` borrows an owner of any type. A result of type `b` counts as one without a
+loan, since the checker finds the loan that `b` stands for. Only names and literals may
+stand in front of it, since they would run after it now. Behind a name the owner must
+write no place, as in `both n (set n)`. Everything else stays `unsupported destructor`.
+See [RUN.PROG.833 to 841](../.x/tests/evaluation/programs/unnamed_owners.lyr) and the
+attacks `unnamed_owner_*` in
+[tests/soundness/ownership](../../tests/soundness/ownership).
 
 In `look (view (file 3))` for a `view : ref file -> ref file` the owner lives to the end
 of the expression around. [lent_ends.lyr](lent_ends.lyr) puts the name in front of that
