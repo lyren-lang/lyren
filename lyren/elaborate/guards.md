@@ -320,6 +320,11 @@ let first : option (box (box u32)) -> box u32 / alloc, fail oom :=
   drops with the box, and the box is gone afterwards.
 - Behind a loan the box stays whole. A name below it is a loan of its part, or the part
   itself where that copies, as [below any other pattern](#patterns-through-a-loan).
+- To write what a box behind a `mut` loan holds, name it with its loan, as in
+  `| box (n : mut u32) -> (n := n + 1;)`. A box in a field that a loan reaches is matched
+  through a loan of the field, as in `match ref o.a with`, if a name stands for a part
+  that does not copy. Without the `ref` the match reads the field in place, and such a
+  name is an unsupported pattern.
 - A box has one shape, so `box x` takes every value and `box 7` leaves the others out.
 - What it holds is smaller than the box for [recursion](recursion.md).
 - The input of a clause wants parentheses, as in `| (box x) n -> e`. Only a function of
