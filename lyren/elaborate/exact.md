@@ -94,7 +94,8 @@ never emits a dynamic comparison.
   exact number. The type of a number has no region that could tell where its digits end.
   The same holds for a [`string.copy`](../.x/spec/14-data.md#literal-ownership) there and
   for a call that gives a `string`, unless a `let` names the text and each use of the name
-  [only lends it](scoped_texts.lyr). [regions.md](regions.md) lists the other ways out.
+  [only lends it or ends
+  it](scoped_texts.lyr). [regions.md](regions.md) lists the other ways out.
 - `comptime twice 4` is unsupported `effects`, as for any request at build time, although
   nothing is requested when the program runs.
 - Text with a `nat` in a hole asks for no storage of its own, as no such text does.
