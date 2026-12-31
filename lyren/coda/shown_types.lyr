@@ -1,0 +1,178 @@
+// Which types Program mode can print, see program_print.lyr. A constant of a type that
+// prints without owners may make its value again at each use, see properties.lyr. So these
+// two questions differ in `own`, which admits boxes and octets.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Whether Program mode can format values of type `ty`.
+let can_show : bytes -> bool -> u32 -> u32 -> bool :=
+  | e own ty at -> (
+    let t := resolve e ty;
+    match true with
+      | _ when t = 0 -> false
+      | _ when opposite (descend_by e 4 at) -> false
+      | _ -> (
+        let ok := show_in e own t at;
+        let _  := ascend_by e 4 0;
+        ok
+      )
+  )
+
+let show_in : bytes -> bool -> u32 -> u32 -> bool :=
+  | e own t at -> match type_kind e t with
+    | 1           -> true
+    | 3           -> true
+    | 4           -> true
+    | 86          -> true
+    | 8           -> can_show_lent e own (type_first e t) at
+    | 28 when own -> can_show_octets e t
+    | 29 when own -> can_show e own (type_first e t) at
+    | 6           -> show_nominal e own t at
+    | 7           -> can_show e own (type_first e t) at
+    | 18          -> true
+    | 27          -> can_show e own (type_first e t) at
+    | 33 -> match can_show e own (type_first e t) at with
+      | true  -> can_show e own (type_second e t) at
+      | false -> false
+    | 38 -> true
+    | 39 -> true
+    | 43 -> show_sum e own t at
+    | 44 when is_sized e t -> can_show e own (sized_element e t) at
+    | 44 -> show_tuple e own t at
+    | 45 -> true
+    | 46 when closed_index (index_of e t) -> can_show e own (type_first e t) at
+    | 53 when 0 < lanes_width e t -> match 0 < lanes_held e t with
+      | true  -> can_show e own (type_second e t) at
+      | false -> false
+    | 54 -> 0 < lanes_held e t
+    | 56 -> true
+    | 65 -> true
+    | _  -> match coda_is_int e t with
+      | true  -> true
+      | false -> coda_is_multiword e t
+
+let show_nominal : bytes -> bool -> u32 -> u32 -> bool :=
+  | e own t at -> (
+    let fields := fields_of e t;
+    match 0 < fields with
+      | true  -> show_fields e own fields at
+      | false -> can_show e own (type_second e t) at
+  )
+
+let show_sum : bytes -> bool -> u32 -> u32 -> bool :=
+  | e own t at -> (
+    let index := type_second e t;
+    match true with
+      | _ when family_record e index -> show_fields e own (fields_of e t) at
+      | _ when 0 < sum_shape e index -> false
+      | _ -> show_ctors e own t (first_constructor e index) at
+  )
+
+let show_fields : bytes -> bool -> u32 -> u32 -> bool :=
+  | e own field at -> match field with
+    | 0 -> true
+    | _ -> match can_show e own (field_type e field) at with
+      | true  -> show_fields e own (next_field e field) at
+      | false -> false
+
+let show_ctors : bytes -> bool -> u32 -> u32 -> u32 -> bool :=
+  | e own t ctor at -> match ctor with
+    | 0 -> true
+    | _ -> (
+      let payload := coda_ctor_payload e ctor t at;
+      let ok      := match payload with
+        | 0 -> true
+        | _ -> can_show e own payload at;
+      match ok with
+        | false -> false
+        | true  -> show_ctors e own t
+          (later_constructor e (type_second e t) ctor) at
+    )
+
+let show_tuple : bytes -> bool -> u32 -> u32 -> bool :=
+  | e own t at -> match true with
+    | _ when opposite (can_show e own (type_first e t) at) -> false
+    | _ when type_second e t = 0 -> true
+    | _                          -> can_show e own (type_second e t) at
+
+// A loan has the words of what it lends, unless it is the address of a place.
+let can_show_lent : bytes -> bool -> u32 -> u32 -> bool :=
+  | e own ty at -> match own with
+    | false -> false
+    | true  -> match coda_lends_address e ty with
+      | true  -> false
+      | false -> can_show e own ty at
+
+let can_show_octets : bytes -> u32 -> bool :=
+  | e t -> match type_second e t with
+    | 0 -> resolve e (type_first e t) = prim type_u8
+    | _ -> false
+
+let coda_can_print : bytes -> u32 -> u32 -> bool :=
+  | e ty at -> can_show e false ty at
+
+let emit_print_box :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 :=
+  | b e f t word parens to_err at -> (
+    let inner := resolve e (type_first e t);
+    let _     := coda_print_open_paren e f parens to_err at;
+    let _     := coda_print_write_text e f to_err "box " 0 at;
+    let (vs, _) := coda_layout_load e f inner (ir_vlist_at f word) 0 false at;
+    let _ := coda_emit_print_val b e f inner vs true to_err at;
+    let _ := coda_print_close_paren e f parens to_err at;
+    word + 1
+  )
+
+// Print octets as a literal of bytes: printable ASCII but ", $ and \ as itself, any other
+// one by its number, such as \x0a.
+let emit_print_octets : bytes -> bytes -> u32 -> bool -> bool -> u32 -> u32 :=
+  | e f word parens to_err at -> (
+    let base   := ir_vlist_at f word;
+    let count  := ir_vlist_at f (word + 1);
+    let zero   := emit_const32 e f 0 at;
+    let _      := coda_print_open_paren e f parens to_err at;
+    let _      := coda_print_write_text e f to_err "bytes \"" 0 at;
+    let each   := ir_new_i32_block e f 1;
+    let look   := ir_new_block e f 0 0 at;
+    let asis   := ir_new_block e f 0 0 at;
+    let coded  := ir_new_block e f 0 0 at;
+    let next   := ir_new_block e f 0 0 at;
+    let done   := ir_new_block e f 0 0 at;
+    let _      := ir_end_jump f each (ir_vlist_push e f zero at) 1;
+    let _      := ir_enter_block     f each;
+    let i      := ir_blk_args_vstart f each;
+    let more   := emit_binary e f op_lt_u i count at;
+    let _      := ir_end_test e f more look 0 0 done 0 0;
+    let _      := ir_enter_block f look;
+    let v      := emit_load8 e f (emit_binary e f op_add base i at) at;
+    let low    := emit_binary e f op_sub  v   (emit_const32 e f 32 at) at;
+    let ascii  := emit_binary e f op_lt_u low (emit_const32 e f 95 at) at;
+    let quoted := octet_differs e f v 34 ascii  at;
+    let most   := octet_differs e f v 36 quoted at;
+    let plain  := octet_differs e f v 92 most   at;
+    let _      := ir_end_test e f plain asis 0 0 coded 0 0;
+    let _      := ir_enter_block f asis;
+    let _      := coda_print_vid e f to_err v at;
+    let _      := ir_end_jump f next 0 0;
+    let _      := ir_enter_block f coded;
+    let _      := coda_print_write_text e f to_err "\\x" 0 at;
+    let high   := emit_binary e f op_shr_u v (emit_const32 e f 4 at) at;
+    let _      := coda_print_vid e f to_err (hex_digit e f high) at;
+    let nib    := emit_binary e f op_and v (emit_const32 e f 15 at) at;
+    let _      := coda_print_vid e f to_err (hex_digit e f nib) at;
+    let _      := ir_end_jump f next 0 0;
+    let _      := ir_enter_block f next;
+    let after  := emit_binary e f op_add i (emit_const32 e f 1 at) at;
+    let _      := ir_end_jump f each (ir_vlist_push e f after at) 1;
+    let _      := ir_enter_block f done;
+    let _      := coda_print_byte e f to_err 34 at;
+    let _      := coda_print_close_paren e f parens to_err at;
+    word + 2
+  )
+
+let octet_differs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f v octet known at -> (
+    let other := emit_binary e f op_ne v (emit_const32 e f octet at) at;
+    emit_binary e f op_and known other at
+  )

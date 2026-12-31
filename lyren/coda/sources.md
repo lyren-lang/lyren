@@ -375,10 +375,11 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
 34. [unions.lyr](unions.lyr) lowers anonymous sums `(a | b)` (`inl`/`inr`),
     copies of values that hold flat-memory arrays, and nominal types with
     constructor clauses.
-35. [program_print.lyr](program_print.lyr) checks printable Program-mode types
-    and emits CFG/SSA value-printing IR (for stdout and stderr) for scalars (including `f32`/`f64`),
+35. [shown_types.lyr](shown_types.lyr) tells which types Program mode can print, and
+    [program_print.lyr](program_print.lyr) emits CFG/SSA value-printing IR (for stdout and stderr) for scalars (including `f32`/`f64`),
     `string`/`str`, tuples, labeled products, `new t` (including constructor
-    clauses), records, record families, `option`, `result`, `(a | b)`, copy sums,
+    clauses), records, record families, boxes that do not lead back to their own type,
+    `bytes`, `option`, `result`, `(a | b)`, copy sums,
     and prelude failures.
 36. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free `rt_f32`
     and `rt_f64` formatting helpers for Program mode.
