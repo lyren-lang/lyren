@@ -160,8 +160,8 @@ distinguishes an evaluation failure from a value without a literal.
 Checks still use `S` alone. Failures point to the original source. A separate object has no generator fallback,
 so its staged values must be [supported by Coda](../coda/README.md).
 
-Before extracting interfaces the driver groups adjacent files in source
-order. It keeps the first pair together and adds up to four more while
+Before extracting interfaces the driver [groups adjacent files](capacity/cuts.lyr)
+in source order. It keeps the first pair together and adds up to four more while
 the group fits in 256 KiB of source. A single file uses `I` directly.
 [Request `P`](../elaborate/parse_requests.lyr) of `lsp_parse` reads two
 files. Request `Q` starts with the count in one byte, from three to
@@ -209,8 +209,9 @@ The driver reuses it when the batch adds neither a prefix nor a closing
 header. Otherwise it groups up to six consecutive changed cuts from
 the same successful `B` reply for a second `P` or `Q` request. A group
 must fit in 256 KiB including prefixes, closing headers and the LF before
-each nonempty header. Larger cuts use `I` alone. An unchanged tree, a
-skipped module or a pending single cut ends the group.
+each nonempty header. The [boundary test](tests/separate_frames.lyr) adds
+one space to a group that fills this budget. Larger cuts use `I` alone.
+An unchanged tree, a skipped module or a pending single cut ends the group.
 
 The driver stores the assembled source in the old interface slot and
 clears the old tree handle before requesting its replacement. A stopped

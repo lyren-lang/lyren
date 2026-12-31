@@ -3,6 +3,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
+let env.deps.driver.capacity.cuts.(cut_total, image_frame, parse_room, source_fits)
 
 // Scalar fields for native program, frame and separate object requests.
 let sep_u32 : u32 -> u32 :=
@@ -138,29 +139,24 @@ let sep_inputs : bytes -> u32 -> u32 -> u32 -> [u32] :=
       [sep_u32 (length close), close, tree, ..sep_inputs mods (m + 1) count end]
     )
 
-// Keep the first pair together. Add up to four more files if the
-// sources together fit in 256 KiB. All share the parser fuel limit.
 let sep_parse_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | mods m count n total -> match true with
-    | _ when m = count -> m
-    | _ when n = 6     -> m
-    | _ -> (
+  | mods m count n total -> match parse_room m count n with
+    | false -> m
+    | true  -> (
       let source := load_word mods (m * sep_stride + 4);
       let more   := total + length_only source;
-      match true with
-        | _ when n < 2         -> sep_parse_end mods (m + 1) count (n + 1) more
-        | _ when 262144 < more -> m
-        | _                    -> sep_parse_end mods (m + 1) count (n + 1) more
+      match source_fits n more with
+        | false -> m
+        | true  -> sep_parse_end mods (m + 1) count (n + 1) more
     )
 
 // Only use prefixes already returned by B. Unchanged trees, skipped
 // modules and single-cut retries end the group. Keep each changed
 // source in the retired interface slot for an individual retry.
 let sep_cut_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | mods m count n total -> match true with
-    | _ when m = count -> m
-    | _ when n = 6     -> m
-    | _ -> (
+  | mods m count n total -> match parse_room m count n with
+    | false -> m
+    | true  -> (
       let at := m * sep_stride;
       match load_word mods (at + 24) with
         | 0          -> m
@@ -178,17 +174,9 @@ let sep_plan_cut : bytes -> u32 -> u32 -> u32 -> u32 :=
     let source := load_word mods (at + 4);
     let close  := load_word mods (at + 8);
     let len    := length_only close;
-    let extra  := length_only prefix + len;
-    let sep    := match len with
-      | 0 -> 0
-      | _ -> 1;
-    let more := total + length_only source + extra + sep;
-    let fits := match total with
-      | 0 -> true
-      | _ -> more < 262145;
-    match true with
-      | _ when extra = 0 -> 0
-      | _ when fits -> (
+    match cut_total total (length_only source) (length_only prefix) len with
+      | 0    -> 0
+      | more -> (
         let end := match len with
           | 0 -> 0
           | _ -> append (lf 0) close;
@@ -196,7 +184,6 @@ let sep_plan_cut : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _ := store_word mods (at + 28) 0;
         more
       )
-      | _           -> 0
   )
 
 // A stop or an incomplete reply leaves all tree handles zero. Retry
@@ -235,19 +222,15 @@ let sep_sources : bytes -> u32 -> u32 -> u32 -> [u32] :=
 // agree. Each image needs at least its 55-byte header after the length.
 let sep_parse_frames : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | mods m end h total -> match true with
-    | _ when m = end        -> total = 0
-    | _ when total < 4 + 55 -> false
-    | _ -> (
-      let n := length_only h;
-      match true with
-        | _ when n < 55        -> false
-        | _ when total - 4 < n -> false
-        | _ when sep_parse_frames mods (m + 1) end (h + 4 + n) (total - 4 - n) -> (
-          let _ := store_word mods (m * sep_stride + 28) h;
-          true
-        )
-        | _                                                                    -> false
-    )
+    | _ when m = end   -> total = 0
+    | _ when total < 4 -> false
+    | _ -> match image_frame total (length_only h) with
+      | 0 -> false
+      | width when sep_parse_frames mods (m + 1) end (h + width) (total - width) -> (
+        let _ := store_word mods (m * sep_stride + 28) h;
+        true
+      )
+      | _ -> false
 
 // Each X frame starts with its own length, just like a record in the
 // store. Read it in place. The table can go straight to the cut filter.
