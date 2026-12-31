@@ -17,14 +17,15 @@ let lower_loses_loan : bytes -> bytes -> u32 -> bool -> bool :=
       | 26 -> false
       | 27 -> false
       // A tail guard is the loan itself.
-      | _ when type_kind e ty = 90 -> false
+      | _ when type_kind e ty = 90         -> false
       // The result of a function is its own matter.
-      | _ when type_kind e ty = type_arrow ->
-        lower_letter_lends b e (first_child b node) ty
+      | _ when type_kind e ty = type_arrow -> false
       | _ when opposite (type_kind e ty = type_mut) ->
         match coda_type_lends_mut e (lent_value e ty) with
-          | true  -> true
-          | false -> lower_copies_loan b e node ty
+          | true  -> opposite (lower_lends_parts b e node ty)
+          | false -> match lower_copies_loan b e node ty with
+            | false -> false
+            | true  -> opposite (lower_lends_parts b e node ty)
       | _ when tail -> false
       | 10          -> opposite (coda_is_heap_mut_target e (type_first e ty))
       | 17          -> opposite (coda_is_heap_mut_target e (type_first e ty))
@@ -32,22 +33,40 @@ let lower_loses_loan : bytes -> bytes -> u32 -> bool -> bool :=
       | _           -> false
   )
 
-// Whether a call makes a function that gives a loan, but only since a letter stands for
-// one. A partial application keeps what stands in the place then.
-let lower_letter_lends : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e head ty -> match place_callee b e head with
-    | 0 -> false
-    | declared -> match lower_ends_in_loan e ty with
-      | false -> false
-      | true  -> opposite (lower_ends_in_loan e declared)
+// Whether a node makes a tuple, a record or an inline sum out of its parts. The type of
+// each part says there whether it is a loan, see lower_part.
+let lower_lends_parts : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node ty -> match node_kind b node with
+    | 9 -> true
+    | 7 -> match coda_is_heap_sum e ty with
+      | true  -> false
+      | false -> lower_makes_value b e (first_child b node)
+    | _ -> false
 
-let lower_ends_in_loan : bytes -> u32 -> bool :=
-  | e ty -> (
-    let t := resolve e ty;
-    match type_kind e t = type_arrow with
-      | true  -> lower_ends_in_loan e (type_second e t)
-      | false -> coda_type_lends_mut e t
-  )
+let lower_makes_value : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match node_kind b head = tree_name with
+    | false -> false
+    | true  -> match marked_meaning e head with
+      | means_declared _ -> true
+      | means_prelude    -> match coda_prelude_code b e head with
+        | 1  -> true
+        | 69 -> true
+        | 70 -> true
+        | _  -> false
+      | means_local _    -> true
+      | means_nothing    -> false
+
+// Lower a part of a new value, which is a loan if the type of the part is one.
+let lower_part : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node want -> match lower_part_lends e want with
+    | false -> lower_expr b e f node false
+    | true  -> lower_mut_loan b e f node
+      (resolve e (type_first e (resolve e want))) (node_start b node)
+
+let lower_part_lends : bytes -> u32 -> bool :=
+  | e want -> match want with
+    | 0 -> false
+    | _ -> type_kind e (resolve e want) = type_mut
 
 // An array or a vec is its address, so a loan of one can be a part of a value. What has the
 // type of the array itself, as a in `some a`, would go in as a copy.
@@ -106,7 +125,7 @@ let lower_mut_loan : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) 
       | _ when type_kind e inner_ty = type_slice  -> lower_lent b e f made false
       | _ when coda_is_heap_mut_target e inner_ty -> lower_lent b e f made false
       | _ -> (
-        let (addr, _) := lower_place_addr b e f (unwrapped b made) at;
+        let (addr, _) := lower_place_addr b e f made at;
         match elaborate_failed e with
           | true  -> (0, 0)
           | false -> ir_vlist_one e f addr at

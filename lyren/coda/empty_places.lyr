@@ -7,6 +7,40 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
+// Unwrap `let xs := mut (e);` for mutable heap/array/vec bindings. A part of a place that
+// never changes is a value there, while mut of any other place is a loan of it.
+let coda_unwrap_mut_let : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let head  := first_child b node;
+    let given := next_sibling b head;
+    let made  := unwrapped b given;
+    let lends := type_kind e (resolve e (coda_node_type b e node)) = type_mut;
+    let kind  := node_kind b made;
+    match true with
+      | _ when opposite (node_kind b node = tree_apply) -> node
+      | _ when given = 0                -> node
+      | _ when 0 < next_sibling b given -> node
+      | _ when opposite (word_code b head = word_mut) -> node
+      | _ when opposite lends               -> mut_unwrapped b e node made
+      | _ when kind = tree_index            -> node
+      | _ when coda_is_loan_select b e made -> node
+      | _                                   -> mut_unwrapped b e node made
+  )
+
+let mut_unwrapped : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node made -> match marked_meaning e (first_child b node) with
+    | means_nothing    -> made
+    | means_prelude    -> made
+    | means_local _    -> node
+    | means_declared _ -> node
+
+// A field under mut is a loan of its place. mem.uninit is no place but stands for one
+// that holds nothing yet, see empty_places.lyr.
+let coda_is_loan_select : bytes -> bytes -> u32 -> bool :=
+  | b e made -> match node_kind b made = tree_select with
+    | false -> false
+    | true  -> opposite (coda_is_uninit b e made)
+
 let lower_mut_place : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e f pat value rt at -> (
     let empty := coda_is_uninit b e (next_sibling b (first_child b value));
@@ -63,10 +97,27 @@ let lower_empty_store : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 let lower_mut_let : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f value ty -> (
     let mark := dr_mark f;
-    let res  := lower_made b e f (next_sibling b (first_child b value)) ty;
-    let _    := dr_end_lent e f mark (dr_mark f) value true (node_start b value);
+    let made := next_sibling b (first_child b value);
+    let res  := match copies_part b e f made ty (node_start b value) with
+      | true  -> lower_copied_value b e f (unwrapped b made) false (node_start b value)
+      | false -> lower_made b e f made ty;
+    let _ := dr_end_lent e f mark (dr_mark f) value true (node_start b value);
     res
   )
+
+// Whether e is a part of a place that never changes, so that writes of x may not reach it.
+let copies_part : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f made ty at -> match type_kind e (resolve e ty) = type_mut with
+    | true  -> false
+    | false -> match coda_is_place_part b (unwrapped b made) with
+      | false -> false
+      | true  -> opposite (dr_type_owns e f ty at)
+
+let coda_is_place_part : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node with
+    | 26 -> true
+    | 30 -> true
+    | _  -> false
 
 // Whether a node is mem.uninit of the prelude. A local or a declaration can take the name
 // mem, and then this is a field of it.
