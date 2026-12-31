@@ -31,7 +31,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [14](../.x/spec/14-data.md) | Texts | Now in part, then [below](#texts). The checker asks for `alloc, fail oom` at a text with holes ([#3566](https://github.com/lyren-lang/lyren/issues/3566)). No program can catch that `oom` yet |
 | [15](../.x/spec/15-numeric.md) | Integers up to 64 bits | Now |
 | | Refined numbers and tuples | Now in a program as the [value below](bare_types.lyr). A library refuses them with `unsupported type`, since a host could give a value that breaks the condition |
-| | Floats, wide integers, `nat` and `int` | Now for `f32` and `f64`, also as `fast` ones, and the `f16` of the checker, integers up to 65,535 bits, and `nat` and `int` in a program. Design for `f128` and `fma`: [below](#numbers) |
+| | Floats, wide integers, `nat` and `int` | Now for the four formats of chapter 15, also as `fast` ones, `fma`, integers up to 65,535 bits, and `nat` and `int` in a program: [below](#numbers) |
 | | `rational`, `decimal`, rounding | Now for `rational` in a program and for [conversions of floats](float_casts.lyr) in the directions of `T.trunc`, `floor`, `ceil` and `nearest`. Open for [`decimal`](https://github.com/lyren-lang/lyren/issues/9354) and [other rounding modes](https://github.com/lyren-lang/lyren/issues/9353) |
 | [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Now for implicit dictionaries, passed as records of functions. Design for direct calls: [below](#erasure-and-evidence). Open for `dyn`, which has no form for making or calling one: [#9318](https://github.com/lyren-lang/lyren/issues/9318) |
 | [19](../.x/spec/19-services.md) | Operations of the host | Now in a program for [output, input and files](host.md), and for [times](suspension.md#waits-for-a-time). On Linux also [connections](suspension.md#waits-for-a-connection) and [programs](suspension.md#waits-for-a-program). Design for the lookup of a name and for the other two on macOS: [below](#operations-of-the-host) |
@@ -124,7 +124,7 @@ alone.
 | --- | --- |
 | `f32`, `f64` | The [floats of Coda](../../coda/graph/floats.md), one operation for one. A [conversion to an integer](float_casts.lyr) is compared first and is a failure outside of the range |
 | `f16` | [Now](half_floats.lyr) for the operators, comparisons and places that the checker takes. Computed in `f32` and rounded to 16 bits after each `+`, `-`, `*`, `/` and square root. 24 bits are enough for that to be the same as rounding once. Not so for `fma`, and not for a conversion from `f64` or a wide integer, which works on the bits directly |
-| `f128`, `fma` | Library code on words |
+| `f128`, `fma` | [Now](quads.lyr), as far as the checker takes `f128`: no hole of a text, no conversion and no pattern. A value is two words. [One function](quad_rt.lyr) computes `x * y + z` for every format, with a product of 256 bits, and rounds once. Sums and products of `f128` are cases of it. A division takes one bit of the quotient in each of 128 turns |
 | Integers of 65 to 65,535 bits | [Now](README.md#supported-fragment). Words of 64 bits, the lowest first. Up to 16 words are values, and more are a place in the frame. Products use halves, since Coda has no high half for 64 bits |
 | `nat`, `int` | [Now in a program](README.md#supported-fragment), without division, which the checker does not take yet. One word for a small number, else the address of a block with length and digits. The digits never change |
 
@@ -141,7 +141,7 @@ Only [`nat.copy` and `int.copy`](exact_convert.lyr) do, from the provider in pla
 | `decimal p s` | An integer that holds p digits. The scale is in the type. A product is computed at double width and rounded once |
 | A rounding that the source names | Library code on the bits of the exact result. Coda rounds to the nearest only |
 | An operation that reports flags | The same code compares the exact and the rounded result. No register of the processor is read |
-| Contraction in the fast profile | Now: none is done, which the profile permits. A `fast` type has the words and the operations of the strict one, and the list of decisions is empty |
+| Contraction in the fast profile | Now: none is done, which the profile permits. A `fast` type of every format has the words and the operations of the strict one, and the list of decisions is empty |
 
 ### Erasure and evidence
 

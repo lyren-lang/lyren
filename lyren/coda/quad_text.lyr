@@ -1,0 +1,113 @@
+// Print a number of `float 16` or `float 128`, see quads.lyr for the inputs.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// rt_quad_text(low, high, w, bits) -> (): print a number as the evaluator does. A whole
+// number below 2^64 has decimal digits, and any other one has those of base 16.
+let quad_emit_text : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f id -> (
+    let low    := exact_begin e f "llll" "";
+    let w      := low + 2;
+    let x      := quad_opened e f low w;
+    let sign   := emit_unary e f op_wrap x 0;
+    let odd    := ir_new_block e f 0 0 0;
+    let finite := ir_new_block e f 0 0 0;
+    let below  := ir_new_block e f 0 0 0;
+    let above  := ir_new_block e f 0 0 0;
+    let zero   := ir_new_block e f 0 0 0;
+    let some   := ir_new_block e f 0 0 0;
+    let nan    := quad_is_nan e f x;
+    let _      := host_when e f (quad_is_far e f x) odd finite;
+    let _      := coda_emit_flt_special e f odd sign nan;
+    let _      := ir_enter_block f finite;
+    let _      := host_when e f sign below above;
+    let _      := ir_enter_block f below;
+    let _      := coda_write_byte e f 45 0;
+    let _      := ir_end_jump f above 0 0;
+    let _      := ir_enter_block f above;
+    let _      := host_when e f (quad_is_zero e f x) zero some;
+    let _      := ir_enter_block f zero;
+    let _      := coda_write_byte e f 48 0;
+    let _      := ir_end_return f 0 0;
+    let _      := ir_enter_block f some;
+    let _      := quad_end_text e f x w;
+    exact_add b e o f id
+  )
+
+let quad_end_text : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f x w -> (
+    let one    := exact_l e f 1;
+    let digits := exact_list e f (x + 2) (x + 3);
+    let near   := ir_new_block e f 0 0 0;
+    let parts  := ir_new_block e f 0 0 0;
+    let whole  := ir_new_block e f 0 0 0;
+    let _  := host_when e f (exact_do e f op_lt_u (x + 1) (exact_l e f 64)) near parts;
+    let _  := ir_enter_block f near;
+    let by := exact_do e f op_add (x + 1) one;
+    let rest := quad_moved e f digits 2 by true;
+    let _    := host_when e f (quad_none e f rest 2) whole parts;
+    let _    := ir_enter_block f whole;
+    let down := exact_do e f op_sub (exact_l e f 63) (x + 1);
+    let _    := emit_rt_call e f 4 (exact_do e f op_shr_u (x + 3) down) 0;
+    let _    := ir_end_return f 0 0;
+    let _    := ir_enter_block f parts;
+    quad_end_digits e f digits (x + 1) w
+  )
+
+// A subnormal number has a 0 in front of its point and the least exponent.
+let quad_end_digits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f digits exponent w -> (
+    let one    := exact_l e f 1;
+    let zero   := exact_l e f 0;
+    let bias   := exact_do e f op_shr_u (quad_most e f w) one;
+    let least  := exact_do e f op_sub one bias;
+    let small  := ir_new_block e f 0 0 0;
+    let normal := ir_new_block e f 0 0 0;
+    let point  := ir_new_block e f 0 0 0;
+    let turn   := exact_block e f "lli";
+    let last   := exact_block e f "i";
+    let _      := host_when e f (exact_do e f op_lt_s exponent least) small normal;
+    let _      := ir_enter_block f small;
+    let _      := coda_print_write_text e f false "0x0." 0 0;
+    let by     := exact_do e f op_sub (exact_do e f op_sub least exponent) one;
+    let first  := quad_moved e f digits 2 by false;
+    let args   := exact_list e f (ir_vlist_at f first) (ir_vlist_at f (first + 1));
+    let _      := ir_vlist_push e f (emit_unary e f op_wrap least 0) 0;
+    let _      := ir_end_jump f turn args 3;
+    let _      := ir_enter_block f normal;
+    let _      := coda_print_write_text e f false "0x1" 0 0;
+    let rest   := quad_moved e f digits 2 one true;
+    let own    := emit_unary e f op_wrap exponent 0;
+    let _ := ir_end_test e f (quad_none e f rest 2) last (ir_vlist_push e f own 0) 1
+      point 0 0;
+    let _    := ir_enter_block f point;
+    let _    := coda_write_byte e f 46 0;
+    let args := exact_list e f (ir_vlist_at f rest) (ir_vlist_at f (rest + 1));
+    let _    := ir_vlist_push e f own 0;
+    let _    := ir_end_jump f turn args 3;
+    quad_end_hex e f turn last
+  )
+
+// Write the digits of base 16 from the highest one on, up to the last that is not 0, and
+// the exponent of 2 behind them.
+let quad_end_hex : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f turn last -> (
+    let digit := ir_new_block e f 0 0 0;
+    let next  := ir_new_block e f 0 0 0;
+    let _     := ir_enter_block     f turn;
+    let v     := ir_blk_args_vstart f turn;
+    let left  := exact_list e f v (v + 1);
+    let _     := ir_end_test e f (quad_none e f left 2) last
+      (ir_vlist_push e f (v + 2) 0) 1 digit 0 0;
+    let _   := ir_enter_block f digit;
+    let nib := emit_unary e f op_wrap
+      (exact_do e f op_shr_u (v + 1) (exact_l e f 60)) 0;
+    let _    := coda_emit_write_hex e f nib next;
+    let _    := ir_enter_block f next;
+    let more := quad_moved e f left 2 (exact_l e f 4) true;
+    let args := exact_list e f (ir_vlist_at f more) (ir_vlist_at f (more + 1));
+    let _    := ir_vlist_push e f (v + 2) 0;
+    let _    := ir_end_jump f turn args 3;
+    coda_emit_flt_exp e f last
+  )

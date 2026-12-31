@@ -3,8 +3,7 @@
 // f32 (type_f32) lowers to "f32" (binary32).
 // f64 (type_f64) lowers to "f64" (binary64).
 // float 16 is computed in f32, see half_floats.lyr.
-// fast f32 and fast f64 are computed as strict ones. float 128 and fma stay outside F1
-// and are refused cleanly.
+// fast f32 and fast f64 are computed as strict ones. For float 128 and fma see quads.lyr.
 //
 // Float numerals are rounded once from their exact rational value using
 // lyren/interpret/literals.lyr, matching the reference evaluator bit-for-bit.
@@ -21,6 +20,7 @@ let lower_fdiv : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u3
     match true with
       | _ when is_lanes e ty      -> lower_lanes_arith b e f left right op_fdiv at
       | _ when coda_is_float e ty -> lower_float_arith b e f left right ty op_fdiv at
+      | _ when coda_is_quad e ty  -> lower_quad_arith  b e f left right op_fdiv at
       | _ when is_ratio e ty      -> lower_ratio_arith b e f left right op_fdiv at
       | _                         -> (unsupported e missing_expression at, 0)
   )
@@ -53,7 +53,7 @@ let lower_quotient_at :
     let left  := unwrapped b (first_child b value);
     let right := unwrapped b (next_sibling b (first_child b value));
     let holds := match coda_is_float e ty with
-      | false -> false
+      | false -> coda_is_quad e ty
       | true  -> opposite (coda_is_half e ty);
     let kept := match true with
       | _ when opposite holds -> false
@@ -63,13 +63,15 @@ let lower_quotient_at :
       | _                                                -> flt_is_small b right;
     match kept with
       | false -> (unsupported e missing_expression at, 0)
-      | true  -> (
-        let first  := lower_numeral b e f left  ty at;
-        let second := lower_numeral b e f right ty at;
-        match ir_goes_on e f with
-          | false -> (0, 0)
-          | true  -> ir_vlist_one e f (emit_binary e f op_fdiv first second at) at
-      )
+      | true  -> match coda_is_quad e ty with
+        | true  -> lower_quad_quotient b e f left right at
+        | false -> (
+          let first  := lower_numeral b e f left  ty at;
+          let second := lower_numeral b e f right ty at;
+          match ir_goes_on e f with
+            | false -> (0, 0)
+            | true  -> ir_vlist_one e f (emit_binary e f op_fdiv first second at) at
+        )
   )
 
 // Whether a node is a numeral of at most seven decimal digits.
@@ -136,6 +138,7 @@ let lower_float_relation :
     match true with
       | _ when right = 0                -> (unsupported e missing_expression at, 0)
       | _ when 0 < next_sibling b right -> (unsupported e missing_expression at, 0)
+      | _ when coda_is_quad e ty        -> lower_quad_relation b e f node head arg at
       | _ when opposite (coda_is_float e ty) -> (unsupported e missing_expression at, 0)
       | _ -> (
         let (vx, vy) := match node_detail b node = call_piped with
@@ -265,6 +268,8 @@ let float_numeral_words : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, 
     let width  := node_end b number - start;
     let _      := store_word f flt_word_off word;
     let _      := store_word f flt_err_off  0;
+    let _      := store_word f flt_top_off  0;
+    let _      := store_word f (flt_top_off + 4) 0;
     let _      := match long_work f (digit_work width) start with
       | true  -> read_literal b f node number
       | false -> 0;
@@ -289,25 +294,33 @@ let long_work : bytes -> u32 -> u32 -> bool :=
 let new_literal : bytes -> bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 :=
   | b f numeral words exponent -> (
     let (high, second, third, last) := words;
-    let low  := jammed second (jammed third last);
-    let word := load_word f flt_word_off;
-    let kept := match true with
+    let low   := jammed second (jammed third last);
+    let word  := load_word f flt_word_off;
+    let minus := node_kind b numeral = tree_prefix;
+    let kept  := match true with
       | _ when exponent < one_exponent - 20000 -> one_exponent - 20000
       | _ when one_exponent + 20000 < exponent -> one_exponent + 20000
       | _                                      -> exponent;
     let (exponents, _) := float_shape word;
-    let one := float_offset + power_of_two (exponents - 1) - 1;
+    let one   := float_offset + power_of_two (exponents - 1) - 1;
+    let above := one + kept - one_exponent;
     let (upper, under) := match high with
       | 0 -> (0, 0)
-      | _ -> rounded_words word high low (one + kept - one_exponent);
-    let sign := match node_kind b numeral = tree_prefix with
+      | _ when word = quad_word -> quad_literal f words above
+      | _                       -> rounded_words word high low above;
+    let sign := match minus with
       | false -> 0
       | true  -> match word with
         | 256 -> 32768
         | _   -> 2147483648;
     let (lowest, highest) := match word with
-      | 59 -> (under, upper + sign)
-      | _  -> (under + sign, 0);
+      | 59  -> (under, upper + sign)
+      | 257 -> (
+        let top := load_word f (flt_top_off + 4);
+        let _   := store_word f (flt_top_off + 4) (top + sign);
+        (under, upper)
+      )
+      | _   -> (under + sign, 0);
     let _ := store_word f flt_lo_off lowest;
     store_word f flt_hi_off highest
   )
@@ -316,4 +329,5 @@ let float_shape : u32 -> (u32, u32) :=
   | word -> match word with
     | 58  -> (8, 24)
     | 256 -> (5, 11)
+    | 257 -> (15, 113)
     | _   -> (11, 53)

@@ -1,0 +1,539 @@
+// The functions behind `float 128` and `fma`, see quads.lyr for their inputs. An opened
+// number has its sign, its exponent, and the significand with the highest of 128 bits set.
+// The exponent of an infinity and of a NaN, which has more than a zero there, is quad_far,
+// and that of a zero is as far below.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let quad_far := 1073741824
+
+// In the order of the numbers, so that a part comes before those that it calls.
+let quad_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f id -> match id < rt_quad_open + 1 with
+    | false -> 0
+    | true  -> (
+      let _ := match host_is_needed o id with
+        | false -> 0
+        | true  -> match id with
+          | 185 -> quad_emit_text b e o f id
+          | 186 -> (
+            let _ := store_word f aside_off 1;
+            let _ := quad_emit_text b e o f id;
+            store_word f aside_off 0
+          )
+          | 187 -> quad_emit_fused  b e o f
+          | 188 -> quad_emit_divide b e o f
+          | 189 -> quad_emit_order  b e o f
+          | 190 -> quad_emit_close  b e o f
+          | _   -> quad_emit_open   b e o f;
+      quad_emit_parts b e o f (id + 1)
+    )
+
+// rt_quad_open(low, high, w) -> (sign, exponent, low, high).
+let quad_emit_open : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let low    := exact_begin e f "lll" "llll";
+    let high   := low + 1;
+    let w      := low + 2;
+    let zero   := exact_l e f 0;
+    let one    := exact_l e f 1;
+    let far    := exact_l e f quad_far;
+    let sign   := exact_do e f op_shr_u high (exact_l e f 63);
+    let size   := exact_do e f op_shl high one;
+    let field  := exact_do e f op_shr_u size (exact_do e f op_sub (exact_l e f 64) w);
+    let most   := quad_most e f w;
+    let bias   := exact_do e f op_shr_u most one;
+    let given  := exact_list e f low high;
+    let digits := quad_moved e f given 2 (exact_do e f op_add w one) true;
+    let (l, h) := (ir_vlist_at f digits, ir_vlist_at f (digits + 1));
+    let odd    := ir_new_block e f 0 0 0;
+    let finite := ir_new_block e f 0 0 0;
+    let normal := ir_new_block e f 0 0 0;
+    let less   := ir_new_block e f 0 0 0;
+    let none   := ir_new_block e f 0 0 0;
+    let small  := ir_new_block e f 0 0 0;
+    let _      := host_when e f (exact_do e f op_eq field most) odd finite;
+    let _      := ir_enter_block f odd;
+    let _      := ir_end_return f (exact_four e f sign far l h) 4;
+    let _      := ir_enter_block f finite;
+    let _      := host_when e f (exact_do e f op_eq field zero) less normal;
+    let _      := ir_enter_block f normal;
+    let half   := quad_moved e f digits 2 one false;
+    let top    := exact_do e f op_or (ir_vlist_at f (half + 1)) (quad_top e f);
+    let own    := exact_do e f op_sub field bias;
+    let _      := ir_end_return f (exact_four e f sign own (ir_vlist_at f half) top) 4;
+    let _      := ir_enter_block f less;
+    let _      := host_when e f (quad_none e f digits 2) none small;
+    let _      := ir_enter_block f none;
+    let below  := exact_do e f op_sub zero far;
+    let _      := ir_end_return f (exact_four e f sign below zero zero) 4;
+    let _      := ir_enter_block f small;
+    let count  := quad_zeros e f digits 2;
+    let all    := quad_moved e f digits 2 count true;
+    let under  := exact_do e f op_sub (exact_do e f op_sub zero bias) count;
+    let (l2, h2) := (ir_vlist_at f all, ir_vlist_at f (all + 1));
+    let _ := ir_end_return f (exact_four e f sign under l2 h2) 4;
+    exact_add b e o f rt_quad_open
+  )
+
+// The highest field of an exponent of w bits.
+let quad_most : bytes -> bytes -> u32 -> u32 :=
+  | e f w -> (
+    let one := exact_l e f 1;
+    exact_do e f op_sub (exact_do e f op_shl one w) one
+  )
+
+let quad_top : bytes -> bytes -> u32 :=
+  | e f -> emit_const64 e f 0 2147483648 0
+
+// The n words from x on, moved by a count below 64 * n.
+let quad_moved : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | e f x n by is_left -> (
+    let zero  := exact_l e f 0;
+    let words := wide_barrel e f x n by is_left zero 2 0;
+    let rest  := exact_do e f op_and by (exact_l e f 63);
+    let start := ir_vlist_start f;
+    let _     := wide_bits e f words n rest is_left zero 0 0;
+    start
+  )
+
+// Whether n words are all zero, as 1 or 0.
+let quad_none : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f x n -> exact_do e f op_eq (quad_joined e f x n) (exact_l e f 0)
+
+let quad_joined : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f x n -> match n with
+    | 1 -> ir_vlist_at f x
+    | _ -> exact_do e f op_or (ir_vlist_at f (x + n - 1)) (quad_joined e f x (n - 1))
+
+// How many zeros the n words from x on have above their highest one.
+let quad_zeros : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f x n -> (
+    let top := ir_vlist_at f (x + n - 1);
+    let (word, count) := quad_zero_words e f x (n - 1) top (exact_l e f 0);
+    quad_zero_bits e f word count 32
+  )
+
+let quad_zero_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f x i word count -> match i with
+    | 0 -> (word, count)
+    | _ -> (
+      let mask := exact_mask e f (exact_do e f op_eq word (exact_l e f 0));
+      let next := wide_chosen e f mask (ir_vlist_at f (x + i - 1)) word 0;
+      let more := exact_do e f op_add count (exact_do e f op_and mask (exact_l e f 64));
+      quad_zero_words e f x (i - 1) next more
+    )
+
+let quad_zero_bits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f word count step -> match step with
+    | 0 -> count
+    | _ -> (
+      let high  := exact_do e f op_shr_u word (exact_l e f (64 - step));
+      let mask  := exact_mask e f (exact_do e f op_eq high (exact_l e f 0));
+      let moved := exact_do e f op_shl word (exact_l e f step);
+      let next  := wide_chosen e f mask moved word 0;
+      let part  := exact_do e f op_and mask (exact_l e f step);
+      let more  := exact_do e f op_add count part;
+      quad_zero_bits e f next more (step / 2)
+    )
+
+// rt_quad_close(sign, exponent, low, high, w, bits) -> (low, high): the nearest number of
+// the format, ties to even. The significand has its highest bit set, or is zero.
+let quad_emit_close : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let sign   := exact_begin e f "llllll" "ll";
+    let words  := exact_list e f (sign + 2) (sign + 3);
+    let w      := sign + 4;
+    let bits   := sign + 5;
+    let one    := exact_l e f 1;
+    let zero   := exact_l e f 0;
+    let most   := quad_most e f w;
+    let bias   := exact_do e f op_shr_u most one;
+    let field  := exact_do e f op_add (sign + 1) bias;
+    let over   := ir_new_block e f 0 0 0;
+    let fits   := ir_new_block e f 0 0 0;
+    let small  := ir_new_block e f 0 0 0;
+    let near   := exact_block e f "lll";
+    let normal := ir_new_block e f 0 0 0;
+    let _      := host_when e f (exact_do e f op_lt_s field most) fits over;
+    let _      := ir_enter_block f over;
+    let _      := quad_end_odd e f w (exact_n e f 0) sign;
+    let _      := ir_enter_block f fits;
+    let _      := host_when e f (exact_do e f op_lt_s field one) small normal;
+    let _      := ir_enter_block f normal;
+    let first  := exact_list e f (sign + 2) (sign + 3);
+    let _      := ir_vlist_push e f (exact_do e f op_sub field one) 0;
+    let _      := ir_end_jump f near first 3;
+    let _      := ir_enter_block f small;
+    let by     := quad_least e f (exact_do e f op_sub one field) 127;
+    let less   := quad_jammed e f words 2 by;
+    let second := exact_list e f (ir_vlist_at f less) (ir_vlist_at f (less + 1));
+    let _      := ir_vlist_push e f zero 0;
+    let _      := ir_end_jump f near second 3;
+    let _      := ir_enter_block f near;
+    let _      := quad_end_near e f sign (ir_blk_args_vstart f near);
+    exact_add b e o f rt_quad_close
+  )
+
+// Round the significand at m to the bits of the format, and add the exponent behind it. A
+// carry out of the bits goes into the exponent, up to an infinity.
+let quad_end_near : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f sign m -> (
+    let w     := sign + 4;
+    let bits  := sign + 5;
+    let one   := exact_l e f 1;
+    let zero  := exact_l e f 0;
+    let given := exact_list e f m (m + 1);
+    let down  := exact_do e f op_sub (exact_l e f 127) bits;
+    let whole := quad_moved e f given 2 down false;
+    let rest  := quad_moved e f given 2 (exact_do e f op_add bits one) true;
+    let (l, h) := (ir_vlist_at f rest, ir_vlist_at f (rest + 1));
+    let half   := quad_top e f;
+    let last   := exact_do e f op_and (ir_vlist_at f whole) one;
+    let odd    := exact_do e f op_ne  (exact_do e f op_or   l    last) zero;
+    let tie    := exact_do e f op_and (exact_do e f op_eq   h    half) odd;
+    let up     := exact_do e f op_or  (exact_do e f op_lt_u half h)    tie;
+    let above  := exact_list e f (m + 2) zero;
+    let base   := quad_moved e f above 2 bits true;
+    let sum    := ir_vlist_start f;
+    let _      := wide_sum e f whole base 0 2 (emit_unary e f op_extend_u up 0) 0;
+    let back   := exact_do e f op_sub down w;
+    let placed := quad_moved e f sum 2 back true;
+    let signed := exact_do e f op_shl sign (exact_l e f 63);
+    let top    := exact_do e f op_or (ir_vlist_at f (placed + 1)) signed;
+    ir_end_return f (exact_list e f (ir_vlist_at f placed) top) 2
+  )
+
+// Return the NaN if the test is not 0, or else the infinity of the sign.
+let quad_end_odd : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f w nan sign -> (
+    let by    := exact_do e f op_sub (exact_l   e f 63) w;
+    let top   := exact_do e f op_shl (quad_most e f w)  by;
+    let quiet := exact_do e f op_shr_u (exact_do e f op_shl (exact_l e f 1) by)
+      (exact_l e f 1);
+    let signed := exact_do e f op_shl sign (exact_l e f 63);
+    let more   := wide_chosen e f (exact_mask e f nan) quiet signed 0;
+    let vs     := exact_list e f (exact_l e f 0) (exact_do e f op_or top more);
+    ir_end_return f vs 2
+  )
+
+// The number, or `most` if that is less.
+let quad_least : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f x most -> (
+    let end  := exact_l e f most;
+    let mask := exact_mask e f (exact_do e f op_lt_s x end);
+    wide_chosen e f mask x end 0
+  )
+
+// n words moved to the right. A lost bit sets the last one.
+let quad_jammed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f x n by -> (
+    let moved := quad_moved e f x     n by false;
+    let back  := quad_moved e f moved n by true;
+    let other := ir_vlist_start f;
+    let _     := wide_each e f op_xor back x 0 n 0;
+    let _     := quad_set_last e f moved (quad_some e f other n);
+    moved
+  )
+
+// 1 as a word if n words are not all zero, or else 0.
+let quad_some : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f x n -> (
+    let some := exact_do e f op_ne (quad_joined e f x n) (exact_l e f 0);
+    emit_unary e f op_extend_u some 0
+  )
+
+let quad_set_last : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f words bit ->
+    ir_vlist_set f words (exact_do e f op_or (ir_vlist_at f words) bit)
+
+let quad_is_zero : bytes -> bytes -> u32 -> u32 :=
+  | e f x -> exact_do e f op_eq (exact_do e f op_or (x + 2) (x + 3)) (exact_l e f 0)
+
+// rt_quad_fused(x, y, z, w, bits) -> (low, high): x * y + z, rounded once. The product has
+// 256 bits, and z has as many zeros behind it.
+let quad_emit_fused : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let at     := exact_begin e f "llllllll" "ll";
+    let w      := at + 6;
+    let x      := quad_opened e f at w;
+    let y      := quad_opened e f (at + 2) w;
+    let z      := quad_opened e f (at + 4) w;
+    let sign   := exact_do e f op_xor x y;
+    let odd    := ir_new_block e f 0 0 0;
+    let finite := ir_new_block e f 0 0 0;
+    let wide   := quad_either e f (quad_is_far e f x) (quad_is_far e f y);
+    let end    := quad_is_far e f z;
+    let _      := host_when e f (quad_either e f wide end) odd finite;
+    let _      := ir_enter_block f odd;
+    let nans   := quad_either e f (quad_is_nan e f z)
+      (quad_either e f (quad_is_nan e f x) (quad_is_nan e f y));
+    let zeros := quad_either e f (quad_is_zero_number e f x)
+      (quad_is_zero_number e f y);
+    let other := exact_do e f op_ne sign z;
+    let clash := quad_either e f zeros (exact_do e f op_and end  other);
+    let none  := quad_either e f nans  (exact_do e f op_and wide clash);
+    let given := wide_chosen e f (exact_mask e f wide) sign z 0;
+    let _     := quad_end_odd e f w none given;
+    let _     := ir_enter_block f finite;
+    let _     := quad_end_fused e f x y z sign w;
+    exact_add b e o f rt_quad_fused
+  )
+
+// Open the number whose words are the inputs from x on.
+let quad_opened : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f x w -> (
+    let args := exact_list e f x (x + 1);
+    let _    := ir_vlist_push e f w 0;
+    emit_rt_call_n e f rt_quad_open args 3 4 0
+  )
+
+let quad_is_nan : bytes -> bytes -> u32 -> u32 :=
+  | e f x -> (
+    let some := quad_none e f (exact_list e f (x + 2) (x + 3)) 2;
+    exact_do e f op_lt_u some (quad_is_far e f x)
+  )
+
+// Whether an opened number is an infinity or a NaN, a NaN, and a zero.
+let quad_is_far : bytes -> bytes -> u32 -> u32 :=
+  | e f x -> exact_do e f op_eq (x + 1) (exact_l e f quad_far)
+
+let quad_either : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f x y -> exact_do e f op_or x y
+
+let quad_end_fused : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y z sign w -> (
+    let zero    := exact_l e f 0;
+    let one     := exact_l e f 1;
+    let left    := exact_list e f (x + 2) (x + 3);
+    let right   := exact_list e f (y + 2) (y + 3);
+    let whole   := ir_vlist_start f;
+    let _       := product_zeros e f 4 zero 0;
+    let _       := quad_product e f left right whole;
+    let lead    := exact_do e f op_shr_u (ir_vlist_at f (whole + 3)) (exact_l e f 63);
+    let by      := exact_do e f op_xor lead one;
+    let above   := exact_do e f op_add (exact_do e f op_add (x + 1) (y + 1)) lead;
+    let full    := quad_moved e f whole 4 by  true;
+    let product := quad_moved e f full  4 one false;
+    let tail    := exact_list e f zero zero;
+    let _       := exact_list e f (z + 2) (z + 3);
+    let added   := quad_moved e f tail 4 one false;
+    let less    := exact_mask e f (exact_do e f op_lt_s above (z + 1));
+    let most    := quad_chosen e f less added   product;
+    let least   := quad_chosen e f less product added;
+    let high    := wide_chosen e f less (z + 1) above 0;
+    let low     := wide_chosen e f less above (z + 1) 0;
+    let first   := wide_chosen e f less z    sign 0;
+    let second  := wide_chosen e f less sign z    0;
+    let apart   := quad_least e f (exact_do e f op_sub high low) 255;
+    let moved   := quad_jammed e f least 4 apart;
+    let turned  := exact_do e f op_xor first second;
+    quad_end_sum e f most moved high first second turned w
+  )
+
+let quad_is_zero_number : bytes -> bytes -> u32 -> u32 :=
+  | e f x -> (
+    let below := exact_do e f op_sub (exact_l e f 0) (exact_l e f quad_far);
+    exact_do e f op_eq (x + 1) below
+  )
+
+// The product of two numbers of two words goes to the four from start on.
+let quad_product : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y start -> (
+    let zero  := exact_l e f 0;
+    let carry := wide_terms e f x y start 0 2 zero 0;
+    let _     := ir_vlist_set f (start + 2) carry;
+    let more  := wide_terms e f (x + 1) y (start + 1) 0 2 zero 0;
+    ir_vlist_set f (start + 3) more
+  )
+
+let quad_chosen : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f mask yes no -> (
+    let start := ir_vlist_start f;
+    let _     := quad_choose e f mask yes no 0;
+    start
+  )
+
+let quad_choose : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f mask yes no i -> match i with
+    | 4 -> 0
+    | _ -> (
+      let one := wide_chosen e f mask (ir_vlist_at f (yes + i))
+        (ir_vlist_at f (no + i)) 0;
+      let _ := ir_vlist_push e f one 0;
+      quad_choose e f mask yes no (i + 1)
+    )
+
+// Add the second magnitude, or take it off where the signs differ. The first number has the
+// larger exponent, but with equal ones its magnitude can be less. Then the result has the
+// other sign, and a zero has the sign that both terms have, or else none.
+let quad_end_sum :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f most least exponent first second turned w -> (
+    let zero  := exact_l e f 0;
+    let one   := exact_l e f 1;
+    let mask  := exact_do e f op_sub zero turned;
+    let taken := quad_turned e f least mask;
+    let sum   := ir_vlist_start f;
+    let _     := wide_sum e f most taken 0 4 turned 0;
+    let below := exact_do e f op_and turned
+      (exact_do e f op_shr_u (ir_vlist_at f (sum + 3)) (exact_l e f 63));
+    let back  := quad_turned e f sum (exact_do e f op_sub zero below);
+    let none  := exact_list e f zero zero;
+    let _     := exact_list e f zero zero;
+    let size  := ir_vlist_start f;
+    let _     := wide_sum e f back none 0 4 below 0;
+    let count := quad_zeros e f size 4;
+    let full  := quad_moved e f size 4 count true;
+    let low   := exact_do e f op_or (ir_vlist_at f (full + 2)) (quad_some e f full 2);
+    let empty := exact_mask e f (quad_none e f size 4);
+    let own   := exact_do e f op_xor first below;
+    let both  := exact_do e f op_and first second;
+    let sign  := wide_chosen e f empty both own 0;
+    let place := exact_do e f op_sub (exact_do e f op_add exponent one) count;
+    let least := exact_do e f op_sub zero (exact_l e f quad_far);
+    let near  := wide_chosen e f empty least place 0;
+    let args  := exact_four e f sign near low (ir_vlist_at f (full + 3));
+    quad_end_close e f args w
+  )
+
+let quad_turned : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f x mask -> (
+    let start := ir_vlist_start f;
+    let _     := wide_flip e f x mask 0 4 0;
+    start
+  )
+
+let quad_end_close : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f args w -> (
+    let _ := exact_list e f w (w + 1);
+    let v := emit_rt_call_n e f rt_quad_close args 6 2 0;
+    ir_end_return f (exact_list e f v (v + 1)) 2
+  )
+
+// rt_quad_divide(x, y, w, bits) -> (low, high). Each turn gives one bit of the quotient of
+// the significands, whose halves leave room for twice a rest.
+let quad_emit_divide : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let at     := exact_begin e f "llllll" "ll";
+    let w      := at + 4;
+    let x      := quad_opened e f at w;
+    let y      := quad_opened e f (at + 2) w;
+    let sign   := exact_do e f op_xor x y;
+    let odd    := ir_new_block e f 0 0 0;
+    let other  := ir_new_block e f 0 0 0;
+    let none   := ir_new_block e f 0 0 0;
+    let finite := ir_new_block e f 0 0 0;
+    let up     := quad_is_far         e f x;
+    let down   := quad_is_far         e f y;
+    let nought := quad_is_zero_number e f x;
+    let by     := quad_is_zero_number e f y;
+    let same   := quad_either e f (exact_do e f op_and up down)
+      (exact_do e f op_and nought by);
+    let nans := quad_either e f (quad_is_nan e f x) (quad_is_nan e f y);
+    let bad  := quad_either e f same nans;
+    let far  := quad_either e f bad (quad_either e f up by);
+    let _    := host_when e f far odd other;
+    let _    := ir_enter_block f odd;
+    let _    := quad_end_odd e f w bad sign;
+    let _    := ir_enter_block f other;
+    let _    := host_when e f (quad_either e f nought down) none finite;
+    let _    := ir_enter_block f none;
+    let top  := exact_do e f op_shl sign (exact_l e f 63);
+    let _    := ir_end_return f (exact_list e f (exact_l e f 0) top) 2;
+    let _    := ir_enter_block f finite;
+    let _    := quad_end_quotient e f x y sign w;
+    exact_add b e o f rt_quad_divide
+  )
+
+let quad_end_quotient : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y sign w -> (
+    let one   := exact_l e f 1;
+    let rest  := quad_moved e f (exact_list e f (x + 2) (x + 3)) 2 one false;
+    let part  := quad_moved e f (exact_list e f (y + 2) (y + 3)) 2 one false;
+    let first := exact_four e f (exact_l e f 0) (exact_l e f 0) (ir_vlist_at f rest)
+      (ir_vlist_at f (rest + 1));
+    let _ := ir_vlist_push e f (exact_l e f 128) 0;
+    let (turn, body, done, q) := exact_turns e f "lllll" first;
+    let test := exact_do e f op_ne (q + 4) (exact_l e f 0);
+    let _    := host_when e f test body done;
+    let _    := ir_enter_block f body;
+    let had  := exact_list e f (q + 2) (q + 3);
+    let less := wide_less e f had part false 2 0;
+    let mask := exact_mask e f less;
+    let left := ir_vlist_start f;
+    let _    := wide_rest e f had part 0 2 (exact_l e f 0) 0;
+    let kept := exact_list e f
+      (wide_chosen e f mask (q + 2) (ir_vlist_at f left)       0)
+      (wide_chosen e f mask (q + 3) (ir_vlist_at f (left + 1)) 0);
+    let twice := quad_moved e f kept 2 one true;
+    let found := quad_moved e f (exact_list e f q (q + 1)) 2 one true;
+    let bit   := emit_unary e f op_extend_u (emit_bool_not e f less 0) 0;
+    let _     := quad_set_last e f found bit;
+    let next  := exact_four e f (ir_vlist_at f found) (ir_vlist_at f (found + 1))
+      (ir_vlist_at f twice) (ir_vlist_at f (twice + 1));
+    let _ := ir_vlist_push e f (exact_do e f op_sub (q + 4) one) 0;
+    let _ := ir_end_jump f turn next 5;
+    let _ := ir_enter_block f done;
+    quad_end_found e f x y sign w q
+  )
+
+let quad_end_found :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y sign w q -> (
+    let one   := exact_l e f 1;
+    let lead  := exact_do e f op_shr_u (q + 1) (exact_l e f 63);
+    let more  := exact_do e f op_xor lead one;
+    let whole := quad_moved e f (exact_list e f q (q + 1)) 2 more true;
+    let lost  := quad_some e f (exact_list e f (q + 2) (q + 3)) 2;
+    let _     := quad_set_last e f whole lost;
+    let apart := exact_do e f op_sub (x + 1) (y + 1);
+    let place := exact_do e f op_sub apart more;
+    let args  := exact_four e f sign place (ir_vlist_at f whole)
+      (ir_vlist_at f (whole + 1));
+    quad_end_close e f args w
+  )
+
+// rt_quad_order(x, y) -> 1 for less, 2 for equal, 4 for greater, and 0 with a NaN. Both have
+// 15 bits of the exponent.
+let quad_emit_order : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let x     := exact_begin e f "llll" "l";
+    let y     := x + 2;
+    let zero  := exact_l e f 0;
+    let nans  := quad_either e f (quad_is_past e f x) (quad_is_past e f y);
+    let sizes := exact_do e f op_shl
+      (exact_do e f op_or (x + 1) (y + 1)) (exact_l e f 1);
+    let all    := exact_do e f op_or (exact_do e f op_or x y) sizes;
+    let zeros  := exact_do e f op_eq all zero;
+    let left   := quad_key e f x;
+    let right  := quad_key e f y;
+    let less   := emit_unary e f op_extend_u (wide_less e f left  right false 2 0) 0;
+    let more   := emit_unary e f op_extend_u (wide_less e f right left  false 2 0) 0;
+    let equal  := exact_do e f op_eq (exact_do e f op_or less more) zero;
+    let two    := exact_l e f 2;
+    let sides  := exact_do e f op_or less (exact_do e f op_mul more (exact_l e f 4));
+    let middle := exact_mask e f (quad_either e f equal zeros);
+    let order  := wide_chosen e f middle two sides 0;
+    let given  := wide_chosen e f (exact_mask e f nans) zero order 0;
+    let _      := host_return e f given;
+    exact_add b e o f rt_quad_order
+  )
+
+let quad_is_past : bytes -> bytes -> u32 -> u32 :=
+  | e f x -> (
+    let ones := emit_const64 e f 4294967295 2147483647 0;
+    let size := exact_do e f op_and (x + 1) ones;
+    let some := exact_do e f op_ne x (exact_l e f 0);
+    let bits := exact_do e f op_or size (emit_unary e f op_extend_u some 0);
+    exact_do e f op_lt_u (emit_const64 e f 0 2147418112 0) bits
+  )
+
+// Two words whose order as whole numbers is that of the numbers.
+let quad_key : bytes -> bytes -> u32 -> u32 :=
+  | e f x -> (
+    let mask := exact_do e f op_shr_s (x + 1) (exact_l e f 63);
+    let turn := exact_do e f op_or mask (quad_top e f);
+    exact_list e f (exact_do e f op_xor x mask) (exact_do e f op_xor (x + 1) turn)
+  )

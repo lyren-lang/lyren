@@ -1,0 +1,370 @@
+// Numbers of `float 128`, and `fma` for every format. A machine has neither of them, so
+// the functions of quad_rt.lyr compute both with integers. A value is two i64 words, the
+// low one and then the high one, as for a `u128`.
+//
+// Those functions take a number of any format as two words too, with its sign in the
+// highest bit of the high one. Two more inputs give how many bits the exponent has and how
+// many the fraction.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let rt_quad_text   := 185
+
+let rt_quad_aside  := 186
+
+let rt_quad_fused  := 187
+
+let rt_quad_divide := 188
+
+let rt_quad_order  := 189
+
+let rt_quad_close  := 190
+
+let rt_quad_open   := 191
+
+let quad_part_name : u32 -> bytes :=
+  | id -> match id with
+    | 185 -> "rt_quad_text"
+    | 186 -> "rt_quad_text_aside"
+    | 187 -> "rt_quad_fused"
+    | 188 -> "rt_quad_divide"
+    | 189 -> "rt_quad_order"
+    | 190 -> "rt_quad_close"
+    | _   -> "rt_quad_open"
+
+// The number that stands for the format where a numeral is read.
+let quad_word := 257
+
+let coda_is_quad : bytes -> u32 -> bool :=
+  | e t -> type_kind e t = type_f128
+
+let lower_quad_arith :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right op at -> (
+    let (x, y) := lower_quad_pair b e f left right at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (quad_operate e f x y op at, 2)
+  )
+
+// The operands of an operation on two numbers of `float 128`.
+let lower_quad_pair : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right at -> (
+    let x := lower_wide b e f left  2 at;
+    let y := lower_wide b e f right 2 at;
+    (x, y)
+  )
+
+// A sum is x * 1 + y, a difference has the other sign of y, and a product adds the zero
+// that has its own sign.
+let quad_operate : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y op at -> (
+    let zero := emit_const64 e f 0 0 at;
+    let one  := emit_const64 e f 0 1073676288 at;
+    let sign := emit_const64 e f 0 2147483648 at;
+    let xh   := ir_vlist_at f (x + 1);
+    let yh   := ir_vlist_at f (y + 1);
+    match op with
+      | 5 -> (
+        let own  := emit_binary e f op_and (emit_binary e f op_xor xh yh at) sign at;
+        let args := quad_words e f x y at;
+        let _    := coda_two_i32 e f zero own at;
+        quad_called e f rt_quad_fused args 6 type_f128 at
+      )
+      | 3 -> (
+        let args := ir_vlist_start f;
+        let _    := coda_two_i32 e f (ir_vlist_at f x) xh at;
+        let _    := coda_two_i32 e f zero one at;
+        let _    := coda_two_i32 e f (ir_vlist_at f y) yh at;
+        quad_called e f rt_quad_fused args 6 type_f128 at
+      )
+      | 4 -> (
+        let other := emit_binary e f op_xor yh sign at;
+        let args  := ir_vlist_start f;
+        let _     := coda_two_i32 e f (ir_vlist_at f x) xh at;
+        let _     := coda_two_i32 e f zero one at;
+        let _     := coda_two_i32 e f (ir_vlist_at f y) other at;
+        quad_called e f rt_quad_fused args 6 type_f128 at
+      )
+      | _ -> quad_called e f rt_quad_divide (quad_words e f x y at) 4 type_f128 at
+  )
+
+let quad_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f x y at -> (
+    let args := ir_vlist_start f;
+    let _    := coda_two_i32 e f (ir_vlist_at f x) (ir_vlist_at f (x + 1)) at;
+    let _    := coda_two_i32 e f (ir_vlist_at f y) (ir_vlist_at f (y + 1)) at;
+    args
+  )
+
+// The two words that a function gives for the `count` words from `args` on and the format.
+let quad_called : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f id args count kind at -> (
+    let (exponent, fraction) := quad_format kind;
+    let _   := ir_vlist_push e f (emit_const64 e f exponent 0 at) at;
+    let _   := ir_vlist_push e f (emit_const64 e f fraction 0 at) at;
+    let low := emit_rt_call_n e f id args (count + 2) 2 at;
+    coda_two_i32 e f low (low + 1) at |> quad_first
+  )
+
+let quad_first : (u32, u32) -> u32 :=
+  | (first, _) -> first
+
+// The bits of the exponent and those of the fraction.
+let quad_format : u32 -> (u32, u32) :=
+  | kind -> match kind with
+    | 37 -> (5, 10)
+    | 38 -> (8, 23)
+    | 39 -> (11, 52)
+    | _  -> (15, 112)
+
+let lower_quad_order :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right mode at -> (
+    let (x, y) := lower_quad_pair b e f left right at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> quad_compared e f x y mode at
+  )
+
+// The ways of lower_int_order, and 4 for `=`.
+let quad_compared : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f x y mode at -> (
+    let args  := quad_words e f x y at;
+    let order := emit_rt_call_n e f rt_quad_order args 4 1 at;
+    // The function gives 1 for less, 2 for equal and 4 for greater, and 0 for a NaN.
+    let takes := match mode with
+      | 0 -> 1
+      | 1 -> 4
+      | 2 -> 3
+      | 3 -> 6
+      | _ -> 2;
+    let kept := emit_binary e f op_and order (emit_const64 e f takes 0 at) at;
+    ir_vlist_one e f (emit_binary e f op_ne kept (emit_const64 e f 0 0 at) at) at
+  )
+
+// `ieee.equal` and `bits.equal`. The input of a pipeline runs first.
+let lower_quad_relation :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node head arg at -> (
+    let right := next_sibling b arg;
+    let (x, y) := match node_detail b node = call_piped with
+      | false -> lower_quad_pair b e f arg right at
+      | true  -> (
+        let (y, x) := lower_quad_pair b e f right arg at;
+        (x, y)
+      );
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> match word_code b (first_child b head) = word_ieee with
+        | true  -> quad_compared e f x y 4 at
+        | false -> (
+          let low  := emit_binary e f op_eq (ir_vlist_at f x) (ir_vlist_at f y) at;
+          let high := emit_binary e f op_eq (ir_vlist_at f (x + 1))
+            (ir_vlist_at f (y + 1)) at;
+          ir_vlist_one e f (emit_binary e f op_and low high at) at
+        )
+  )
+
+let lower_quad_quotient :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f left right at -> (
+    let (first,  _) := lower_quad_numeral b e f left  at;
+    let (second, _) := lower_quad_numeral b e f right at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (quad_operate e f first second op_fdiv at, 2)
+  )
+
+let lower_quad_numeral : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> (
+    let (w0, w1) := float_numeral_words b e f node quad_word at;
+    match elaborate_failed e with
+      | true  -> (0, 0)
+      | false -> (
+        let low  := emit_const64 e f w0 w1 at;
+        let high := emit_const64 e f (load_word f flt_top_off)
+          (load_word f (flt_top_off + 4)) at;
+        coda_two_i32 e f low high at
+      )
+  )
+
+// The four words of a numeral's significand, whose highest bit is set, as the nearest
+// number of the format. `field` is one more than what the exponent counts. The 115 bits
+// that stay have two below the last one of the format, 2 for a tie and 3 above it.
+let quad_literal :
+  bytes -> (u32, u32, u32, u32) -> u32 -> (u32, u32) :=
+  | f words exponent -> (
+    let least := float_offset + 1;
+    let (field, lost) := match exponent < least with
+      | true  -> (0, 13 + least - exponent)
+      | false -> (exponent - least, 13);
+    let (top, high, low, last) := quad_lowered words lost;
+    let whole := (high % 4 * 1073741824 + low / 4, low % 4 * 1073741824 + last / 4);
+    let (third, fourth) := whole;
+    let above := match last % 4 with
+      | 3 -> 1
+      | 2 -> last / 4 % 2
+      | _ -> 0;
+    let w0 := fourth + above;
+    let c0 := quad_carry w0 above;
+    let w1 := third + c0;
+    let w2 := top % 4 * 1073741824 + high / 4 + quad_carry w1 c0;
+    let c2 := match w2 with
+      | 0 -> match top % 4 * 1073741824 + high / 4 with
+        | 0 -> 0
+        | _ -> 1
+      | _ -> 0;
+    let w3 := top / 4 + c2 + field * 65536;
+    let (bits, rest) := match 32765 < field with
+      | true  -> (2147418112, 0)
+      | false -> (w3, 1);
+    let _ := store_word f flt_top_off (w2 * rest);
+    let _ := store_word f (flt_top_off + 4) bits;
+    (w1 * rest, w0 * rest)
+  )
+
+// Whether adding c, 0 or 1, gave a sum that wrapped.
+let quad_carry : u32 -> u32 -> u32 :=
+  | sum c -> match sum < c with
+    | true  -> 1
+    | false -> 0
+
+// Four words moved right, one bit at a time. A lost bit sets the last one.
+let quad_lowered : (u32, u32, u32, u32) -> u32 -> (u32, u32, u32, u32) :=
+  | words count -> match count with
+    | 0 -> words
+    | _ -> (
+      let (a, b, c, d) := words;
+      let half := 2147483648;
+      let last := jammed (d / 2 + c % 2 * half) (d % 2);
+      quad_lowered (a / 2, b / 2 + a % 2 * half, c / 2 + b % 2 * half, last)
+        (count - 1)
+    )
+
+// Lower fma x y z, which is x * y + z rounded once. The operands run from left to right,
+// but the input of a pipeline, which is z, runs first. A numeral runs nothing.
+let lower_fused : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node first ty at -> (
+    let second := next_sibling b first;
+    let third  := next_sibling b second;
+    let t      := coda_unloan e ty;
+    match node_detail b node = call_piped with
+      | true  -> (
+        let z := quad_operand b e f third  t at;
+        let x := quad_operand b e f first  t at;
+        let y := quad_operand b e f second t at;
+        lower_fused_words e f x y z t at
+      )
+      | false -> (
+        let x := quad_operand b e f first  t at;
+        let y := quad_operand b e f second t at;
+        let z := quad_operand b e f third  t at;
+        lower_fused_words e f x y z t at
+      )
+  )
+
+let lower_fused_words :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f x y z t at -> match ir_goes_on e f with
+    | false -> (0, 0)
+    | true  -> (
+      let args  := quad_words e f x y at;
+      let _     := coda_two_i32 e f (ir_vlist_at f z) (ir_vlist_at f (z + 1)) at;
+      let kind  := type_kind e t;
+      let found := quad_called e f rt_quad_fused args 6 kind at;
+      match kind = type_f128 with
+        | true  -> (found, 2)
+        | false -> ir_vlist_one e f (quad_lowest e f (found + 1) kind at) at
+    )
+
+// An operand as two words.
+let quad_operand : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node t at -> match type_kind e t with
+    | 40 -> (
+      let (vs, _) := lower_quad_value b e f node at;
+      vs
+    )
+    | 37 -> (
+      let v := quad_scalar b e f node t at;
+      quad_raised e f v 48 at
+    )
+    | 38 -> (
+      let v := quad_scalar b e f node t at;
+      match ir_goes_on e f with
+        | false -> 0
+        | true  -> quad_raised e f (emit_unary e f op_bits v at) 32 at
+    )
+    | 39 -> (
+      let v := quad_scalar b e f node t at;
+      match ir_goes_on e f with
+        | false -> 0
+        | true  -> (
+          let bits := emit_unary e f op_bits v at;
+          coda_two_i32 e f (emit_const64 e f 0 0 at) bits at |> quad_first
+        )
+    )
+    | _  -> unsupported e missing_expression at
+
+let quad_scalar : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node t at -> match numeral_node b (unwrapped b node) with
+    | true  -> lower_float_numeral b e f (unwrapped b node) t at
+    | false -> lower_scalar b e f node at
+
+let lower_quad_value : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> match numeral_node b (unwrapped b node) with
+    | true  -> lower_quad_numeral b e f (unwrapped b node) at
+    | false -> (lower_wide b e f node 2 at, 2)
+
+// The bits of a narrower number at the top of two words.
+let quad_raised : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f bits by at -> match ir_goes_on e f with
+    | false -> 0
+    | true  -> (
+      let long := emit_unary e f op_extend_u bits at;
+      let high := emit_binary e f op_shl long (emit_const64 e f by 0 at) at;
+      coda_two_i32 e f (emit_const64 e f 0 0 at) high at |> quad_first
+    )
+
+let quad_lowest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f place kind at -> (
+    let high := ir_vlist_at f place;
+    match kind with
+      | 39 -> emit_unary e f op_from_bits high at
+      | _  -> (
+        let by := match kind with
+          | 37 -> 48
+          | _  -> 32;
+        let down := emit_binary e f op_shr_u high (emit_const64 e f by 0 at) at;
+        let bits := emit_unary e f op_wrap down at;
+        match kind with
+          | 37 -> bits
+          | _  -> emit_unary e f op_from_bits bits at
+      )
+  )
+
+// Print a number of `float 16` or `float 128`, see quad_emit_text.
+let quad_print : bytes -> bytes -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | e f to_err kind word at -> (
+    let args := match kind with
+      | 37 -> quad_raised e f (ir_vlist_at f word) 48 at
+      | _  -> quad_words_one e f word at;
+    let (exponent, fraction) := quad_format kind;
+    let _  := ir_vlist_push e f (emit_const64 e f exponent 0 at) at;
+    let _  := ir_vlist_push e f (emit_const64 e f fraction 0 at) at;
+    let id := match to_err with
+      | false -> rt_quad_text
+      | true  -> aside_helper f rt_quad_text;
+    let _ := emit_rt_call_n e f id args 4 0 at;
+    word + quad_count kind
+  )
+
+let quad_words_one : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f word at ->
+    coda_two_i32 e f (ir_vlist_at f word) (ir_vlist_at f (word + 1)) at |> quad_first
+
+let quad_count : u32 -> u32 :=
+  | kind -> match kind with
+    | 37 -> 1
+    | _  -> 2
