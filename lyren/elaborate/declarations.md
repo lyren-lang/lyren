@@ -28,7 +28,10 @@ Rules enforced by the [checker](README.md) on signatures, clause inputs, type pa
     to that input, as in `kind 0 (((pick 1) false) true)` when the
     third input distinguishes the clauses. Later inputs start after
     that argument, even in the same group. Each argument is still
-    evaluated once. A partial call that stops before that input
+    evaluated once. A [pipeline](../.x/spec/17-library.md) can form a
+    group too. In `(x |> pick a) y`, the input types for selection
+    follow `a`, `x`, `y`, while evaluation still runs `x`, `a`, `y`.
+    A partial call that stops before that input
     tells nothing on its own. The enclosing result cannot break a tie.
     The checker still checks the entire argument list in source order,
     including the inputs before and after the split.
