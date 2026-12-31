@@ -306,6 +306,10 @@ link it with the object file of the module [symbols](../graph/modules/symbols.co
   full stack before it calls anything, or C finds what it needs.
 - A static program starts 40 times. The system puts the heap somewhere else each time, and it
   may not be in the way of the fixed region.
+- [records.txt](records.txt) has the lines of [records](../graph/modules/records.coda),
+  whose functions give records in two registers, and
+  [x64_linux.records.txt](x64_linux.records.txt) a mistake in that. A target without such
+  a bridge refuses [records_refused.txt](records_refused.txt).
 - `TARGET.symbols.txt` has [mistakes](#mistakes) in lines `NAME | OLD => NEW | REQUEST | END`.
 - [symbols_refused.txt](symbols_refused.txt) has imports that no program can call.
 

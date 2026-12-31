@@ -145,3 +145,28 @@ void coda_keep(uint8_t *memory) { kept = memory; }
 void coda_poke(uint32_t at, uint32_t word) {
   for (int i = 0; i < 4; i++) kept[at + i] = word >> 8 * i;
 }
+
+// Records of 16 bytes, which come back in two registers.
+struct coda_words { int64_t first, second; };
+
+struct coda_words coda_turn(int64_t a, int64_t b) {
+  return (struct coda_words){b, a + 4294967296};
+}
+
+struct coda_half { double half; int64_t count; };
+
+struct coda_half coda_halve(int64_t a, double b) {
+  return (struct coda_half){b / 2, a - 1};
+}
+
+struct coda_marked { int64_t count; float part; };
+
+struct coda_marked coda_mark(int64_t a, float b) {
+  return (struct coda_marked){a + 1, b * 2};
+}
+
+struct coda_point { double x, y; };
+
+struct coda_point coda_swap(double x, double y) {
+  return (struct coda_point){y, x + 1};
+}

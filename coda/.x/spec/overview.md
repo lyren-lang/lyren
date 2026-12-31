@@ -247,7 +247,7 @@ own objects, lend them to calls and return them. These things are left.
 | 5 | A thread that gets a `state`, and two threads with a grant for the same bytes | `spawn` takes no `state` | A thread that takes a list of grants as a call does, and gives them back at its join |
 | 6 | An owned object in a tree, a list or a sum that stays a value | A `state` is never stored | [Shapes](memory.md#9-pointers-in-memory), step F4. The [verifier](../../graph/roots.md) has them |
 | 7 | `option (ref a)` in one word, which [Lyren promises][l24] on native targets | `ptr` has no null, and an address in flat memory has 4 bytes | A pointer that may be absent, with an ending that asks. It comes with F4 |
-| 8 | In owned memory: an empty vector without a request, two providers of storage (`with alloc r`), bulk arena reset, a leak that Lyren permits, C-layout records passed by value in `imports`/`exports`, and stored `has f` evidence passed to open callees | No form | One small form or rule for each |
+| 8 | In owned memory: an empty vector without a request, two providers of storage (`with alloc r`), bulk arena reset, a leak that Lyren permits, C-layout records passed by value in `exports`, or given in memory by `imports`, and stored `has f` evidence passed to open callees | No form | One small form or rule for each |
 
 Flat memory is a way around 4 to 6 and parts of 8.
 
