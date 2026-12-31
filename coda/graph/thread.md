@@ -87,7 +87,17 @@ The first forwarded read can expose a common address for the next.
 
 ## A known result tag
 
-If no guard split applies, look for jumps passing two to four values
+While looking for a repeated guard, also check for a direct edge to
+an empty join taking a tag and one to three other values. The other
+edge goes through a private block, as above. Both edges must supply
+literal tags selecting different arms. Apply the use check below to
+the direct edge. Give that edge an empty block jumping to its chosen
+arm. The join now has just the private predecessor. Replace its switch
+by the other arm, retaining its arguments and all uses of the payload.
+The private block can still trap, write or charge only on its original
+path. Report both decisions and stop looking in this function.
+
+If neither split applies, look for jumps passing two to four values
 to a join with at least two incoming edges. Allow 6 to 96 blocks, at
 least six reachable and at most 512 values. After inlining a table
 probe, a jump can carry a literal i32 tag followed by a slot and a
@@ -102,8 +112,25 @@ join. This includes later edge arguments. On success redirect the
 jump alone. Its block still runs every instruction in order. Multiple
 redirects only shorten existing paths through empty joins.
 
-Report each redirected jump. Run `inputs loads share ranges` on this
-function to bind the remaining payload and reuse reads, addresses
-and comparisons. Both kinds of change reserve the more expensive of
-the two sequences, record the read requirements in the [log](memo.md)
-and check the size and validity of each rewrite separately.
+Report each redirected jump. For either tag rewrite, run
+`inputs loads share ranges` on this function to bind the remaining
+payload and reuse reads, addresses and comparisons. Both kinds of
+change reserve the more expensive of the two sequences, record the
+read requirements in the [log](memo.md) and check the size and
+validity of each rewrite separately.
+
+### Two tags in an ordered map
+
+The [Spans](../../.x/bench/std/spans.lyr) benchmark repeatedly looks up
+keys and sums intervals. With the [paired inputs](../../.x/bench/paired.md)
+change in place, the new switch case affected only Spans among the
+same 32 Full programs. Wire shrank by 140 bytes and the macOS object
+by 136 bytes. Check the output at every launch.
+
+Use the same M4 Max setup, eight code placements and ten measured
+rounds per placement. Run twice with a different launch order. Elapsed
+time fell 2.76% and 2.83% in the two runs. Across the 160 pairs the
+median changes were −2.76% elapsed, −3.01% retired instructions and
+−2.79% cycles. The median cycle count fell at all eight placements in
+each run. Launching the original twice gave −0.07% elapsed and +0.05%
+cycles over both runs.

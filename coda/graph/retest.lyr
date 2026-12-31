@@ -61,28 +61,29 @@ let results : bytes -> u32 -> u32 -> u32 -> u32 :=
 // The chosen edge takes no arguments. No value of the join may be
 // read on that arm before control reaches the join again.
 let direct : bytes -> u32 -> u32 -> u32 :=
-  | b n way -> (
-    let t  := cells.load b way;
-    let at := flow.ending b t;
+  | b n way -> match bypass b (cells.load b way) way with
+    | 0   -> 0
+    | out -> (
+      let _ := stand.decide b n out;
+      1
+    )
+
+let bypass : bytes -> u32 -> u32 -> u32 :=
+  | b t way -> (
+    let at  := flow.ending b t;
+    let arg := cells.load b (way + 4);
     match true with
       | _ when reject (thread.may_pass b t) -> 0
       | _ when detours.entries b t < 2      -> 0
       | _ when reject (binary b at)         -> 0
       | _ when reject (code.after_list b (flow.start b t) = at)      -> 0
       | _ when reject (cells.load b (at + 2) = flow.first_value b t) -> 0
+      | _ when reject (stand.is_i32_literal b arg) -> 0
       | _ -> (
-        let arg := cells.load b (way + 4);
-        match stand.is_i32_literal b arg with
-          | false -> 0
-          | true  -> (
-            let out := stand.word_of b arg |> fold.chosen b (at + 6) 1;
-            match cells.load b (out + 2) with
-              | 0 when thread.is_unneeded b t (cells.load b out) -> (
-                let _ := stand.decide b n out;
-                1
-              )
-              | _                                                -> 0
-          )
+        let out := stand.word_of b arg |> fold.chosen b (at + 6) 1;
+        match cells.load b (out + 2) with
+          | 0 when thread.is_unneeded b t (cells.load b out) -> out
+          | _                                                -> 0
       )
   )
 
@@ -128,7 +129,33 @@ let join : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when reject (cells.load b (last + 2) = n) -> 0
       | _ when small_join b n ->
         split b p q guard way (last + 2) (flow.ending b n + 10)
-      | _                     -> 0
+      | _ when cells.load b (way + 2) - 2 < 3 ->
+        tags b p way (last + 2) n
+      | _                                     -> 0
+  )
+
+// The direct edge carries one literal tag. The edge through the
+// private block supplies another. Once the direct edge has bypassed
+// the empty join, the switch there can only take the second outcome.
+let tags : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p way back n -> (
+    let next := cells.load b (back + 4);
+    match stand.is_i32_literal b next with
+      | false -> 0
+      | true  -> match bypass b n way with
+        | 0   -> 0
+        | out -> (
+          let at   := flow.ending b n;
+          let keep := stand.word_of b next |> fold.chosen b (at + 6) 1;
+          match keep = out with
+            | true  -> 0
+            | false -> (
+              let _ := detours.redirect b way out 0;
+              let _ := stand.set_guests b p 1;
+              let _ := stand.decide     b n keep;
+              2
+            )
+        )
   )
 
 // One parameter with at most one nonliteral scalar operation. A literal

@@ -284,6 +284,13 @@ check a collision, a missing key, and faults on the selected arm.
 the tag, the selected edge, uses of both parameters, loop headers and
 effects in the join. The runs cover both arms and a faulting initial store.
 
+[Two known tags](modules/tagged_choice.coda) arrive from a switch and
+a private block. Compare [the two jumps](modules/tagged_choice_less.coda).
+Use [rewrites.txt](rewrites.txt) to check the old and new values across
+a store, a skipped bad address and the last valid and first invalid
+four-byte reads. The [edits](result_paths.txt) also keep the switch
+when a later edge needs the payload or a third edge can reach the join.
+
 ### Paired loop inputs
 
 In [rank](modules/paired_inputs.coda), each comparison keeps either
