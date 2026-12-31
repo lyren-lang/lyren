@@ -2,7 +2,7 @@
 // them in place of the old ones, whatever pass it works for.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 let env.package.graph.cells
 
 let env.package.graph.words
@@ -24,11 +24,28 @@ let {pub} subject := (
   | itself
   | compared u32
   | opposite u32
+  | trimmed  u32
 )
+
+// Mark on a switch ending whose unreachable default is replaced by its last live case.
+// The next two cells hold the new case count; each case cell holds 0 (kept), 1 (dropped)
+// or 2 (promoted to default).
+let {pub} trimmed_switch := 23
+
+let {pub} clear_cases : bytes -> u32 -> u32 -> u32 :=
+  | b at count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (b, stand.settled_at b at, 0);
+      clear_cases b (code.after_edge b (at + 4)) (count - 1)
+    )
 
 // The operand gives 1 or 0, so the only case has one of these.
 let {pub} subject_of : bytes -> u32 -> subject :=
   | b at -> match cells.load b (at + 4) with
+    | _ when stand.mark_of b at = trimmed_switch ->
+      get (b, stand.settled_at b (at + 2)) + 256 * get (b, stand.settled_at b (at + 4))
+        |> trimmed
     | 1 -> (
       let test := cells.load b (at + 2) |> stand.resolve b |> pair_at b;
       let one  := cells.load4 b (at + 6);
@@ -59,51 +76,41 @@ let question_of : bytes -> u32 -> question :=
   | b at -> match at with
     | 0 -> no_question
     | _ -> match cells.load b at with
-      | 10 -> beside_one b at |> asks_zero
+      | 10 -> beside_one b at |> asks true
       | 14 -> match beside_zero b at with
-        | 0 -> beside_one b at |> asks_other
+        | 0 -> beside_one b at |> asks false
         | x -> if_zero x
       | 15 -> match beside_zero b at with
-        | 0 -> beside_one b at |> asks_zero
+        | 0 -> beside_one b at |> asks true
         | x -> if_other x
       | _  -> no_question
 
-let asks_zero : u32 -> question :=
-  | 0 -> no_question
-  | x -> if_zero x
-
-let asks_other : u32 -> question :=
-  | 0 -> no_question
-  | x -> if_other x
+let asks : bool -> u32 -> question :=
+  | zero x -> match x with
+    | 0 -> no_question
+    | _ -> match zero with
+      | true  -> if_zero  x
+      | false -> if_other x
 
 // The place of the other operand if the second one is 1 and this is itself 1 or 0, or
 // else 0.
 let beside_one : bytes -> u32 -> u32 :=
-  | b at -> match is_one b (at + 4) with
+  | b at -> match is_small b (at + 4) 1 with
     | false -> 0
     | true  -> match gives_bit b (at + 2) with
       | true  -> at + 2
       | false -> 0
-
-let is_one : bytes -> u32 -> bool :=
-  | b place -> match small b place with
-    | none   -> false
-    | some n -> n = 1
 
 // Whether the value at a place is that of a comparison of words or floats.
 let gives_bit : bytes -> u32 -> bool :=
   | b place -> (
     let v := cells.load b place |> stand.resolve b;
     match stand.meaning_of v with
-      | stand.known       -> false
-      | stand.other_value -> stand.definition b v |> tells b
+      | stand.known -> false
+      | stand.other_value -> match stand.definition b v with
+        | 0  -> false
+        | at -> code.operation b at |> words.tells
   )
-
-let tells : bytes -> u32 -> bool :=
-  | b at -> match at with
-    | 0 -> false
-    | _ when code.operation b at |> words.tells -> true
-    | _                                         -> false
 
 // The place of the pair that defines a value, or 0.
 let pair_at : bytes -> u32 -> u32 :=
@@ -212,14 +219,14 @@ let {pub} order_of : bytes -> u32 -> order :=
       | packed.still      -> wide
       | packed.moved  way -> shifted way
       | packed.picked way -> picked way
-    | 267 -> match small b (at + 4) with
-      | none   -> shift_count b at 267
-      | some n -> match n with
-        | 32 -> (
-          let x := cells.load b (at + 2) |> stand.resolve b;
-          packed.lower_at b x |> raised at
-        )
-        | _  -> wide
+    | 267 -> match is_small b (at + 4) 32 with
+      | false -> shift_count b at 267
+      | true  -> (
+        let x := cells.load b (at + 2) |> stand.resolve b;
+        match packed.lower_at b x with
+          | 0     -> wide
+          | place -> joined (267, place, at + 4)
+      )
     | 268 -> shift_count b at 268
     | 269 -> shift_count b at 269
     | 16 when stand.is_compared b at -> under (at + 2, stand.compared_with b at)
@@ -243,11 +250,6 @@ let shift_count : bytes -> u32 -> u32 -> order :=
         | _                               -> wide
       | _   -> wide
   )
-
-let raised : u32 -> u32 -> order :=
-  | at place -> match place with
-    | 0 -> wide
-    | _ -> joined (267, place, at + 4)
 
 // Most sums have no number, and most others no product.
 let sum_of : bytes -> u32 -> u32 -> order :=

@@ -442,6 +442,7 @@ even if both probes still fit on the first turn.
   [masked_switches](modules/masked_switches.coda) (`9`->`10` restores check),
   [covered_switches](modules/covered_switches.coda) (`full` width 2^32 must not wrap),
   [clipped_switches](modules/clipped_switches.coda) (`x & 1025`),
+  [exhaustive_switches](modules/exhaustive_switches.coda) (F15 default-trap elision),
   [single_keys](modules/single_keys.coda) (`alone` vs `either`),
   [masked_bounds](modules/masked_bounds.coda) (mask 1027 / 1-elem array),
   [path_math](modules/path_math.coda) (`unit` vs `divide`), [loops.md](loops.md),

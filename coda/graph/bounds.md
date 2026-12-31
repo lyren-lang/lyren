@@ -11,6 +11,7 @@ The `ranges` pass tracks unsigned `[min, max]` bounds for `i32` and [`i64`](#wor
 | Non-wrapping sum | Fold `x + n < x` to `0` |
 | `check` operand nonzero | Remove `check` |
 | Switch case impossible | Drop edge; collapse if 1 edge remains |
+| Switch default unreachable | Drop dead cases and default; promote last live case to `_` |
 
 Divisions stay while divisor can be `0`. An `i64` mask can guard a shift count, as in the [wide masks](../../tests/compiler/coda/graph/modules/wide_masks.coda). Per-block work caps may leave some tests undecided.
 

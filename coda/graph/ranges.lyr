@@ -9,7 +9,7 @@
 // has the operations on words of 64 bits.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, put)
 let env.package.graph.cells
 
 let env.package.graph.words
@@ -22,7 +22,7 @@ let env.package.graph.flow
 
 let env.package.graph.stand
 
-let env.package.graph.fold
+let env.package.graph.shorter
 
 let env.package.graph.number.(truth)
 
@@ -442,14 +442,6 @@ let stand_for : bytes -> u32 -> u32 -> u32 :=
     1
   )
 
-// The edges that a run can take from the end of a block. With several
-// edges, keep the key count for the default test in each_case.
-let ways := (
-  | several u32
-  | only    u32
-  | no_way
-)
-
 let ending : bytes -> u32 -> access -> u32 :=
   | b n how -> (
     let at := flow.ending b n;
@@ -479,68 +471,23 @@ let switch : bytes -> u32 -> u32 -> access -> u32 :=
   | b n at how -> (
     let key  := cells.load b (at + 2) |> stand.resolve b;
     let open := match how with
-      | seen   -> open_ways b at key
-      | unseen -> open_ways b at key
-      | barred -> no_way;
+      | seen   -> value_facts.open_ways b at key
+      | unseen -> value_facts.open_ways b at key
+      | barred -> value_facts.no_way;
     let count := cells.load b (at + 4);
     let left  := match open with
-      | several keys -> keys
-      | only _       -> count + 1
-      | no_way       -> count + 1;
-    let _ := each_case b n at key open (at + 6) count left;
+      | value_facts.several keys -> keys
+      | value_facts.only    _    -> count + 1
+      | value_facts.no_way       -> count + 1;
+    let trimmed := each_case b n at key open (at + 6) count left (0, 0, 0);
     match open with
-      | several _ -> 0
-      | no_way    -> 0
-      | only edge -> (
+      | value_facts.several _ -> trimmed
+      | value_facts.no_way    -> 0
+      | value_facts.only edge -> (
         let _ := stand.decide b n edge;
         1
       )
   )
-
-// Enumerate a short interval. For a longer one find the first possible
-// case and see if its key is unique. Both walks use the same test as
-// the join below, including known bits of the key.
-let open_ways : bytes -> u32 -> u32 -> ways :=
-  | b at key -> (
-    let low   := notes.least b key;
-    let last  := notes.greatest b key - low;
-    let count := cells.load b (at + 4);
-    match last with
-      | _ when last < 32 -> each_number b at key low (last + 1) 0
-      | _                -> first_case b key (at + 6) count
-  )
-
-// Here `edge` is the one that the numbers before k take, or 0.
-let each_number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> ways :=
-  | b at key k left edge -> match left with
-    | 0 -> match edge with
-      | 0 -> several (cells.load b (at + 4) + 1)
-      | _ -> only edge
-    | _ -> match value_facts.look b key k with
-      | notes.left_out -> each_number b at key (k + 1) (left - 1) edge
-      | notes.possible -> (
-        let count := cells.load b (at + 4);
-        let next  := fold.chosen b (at + 6) count k;
-        match edge with
-          | 0 -> each_number b at key (k + 1) (left - 1) next
-          | _ when edge = next -> each_number b at key (k + 1) (left - 1) edge
-          | _ when count = 1   -> several 2
-          | _                  -> several (value_facts.keys b key count)
-      )
-
-// Earlier labels are impossible. Count up to one more than the labels
-// left. With just one key, the matching case also rules out the default.
-let first_case : bytes -> u32 -> u32 -> u32 -> ways :=
-  | b key at left -> match left with
-    | 0 -> only at
-    | _ -> (
-      let next := code.after_edge b (at + 4);
-      match cells.load4 b at |> value_facts.look b key with
-        | notes.possible -> match value_facts.keys b key left with
-          | 1 -> only (at + 4)
-          | n -> several n
-        | notes.left_out -> first_case b key next (left - 1)
-    )
 
 // What an edge of a switch says about the number that it reads.
 let word := (
@@ -550,32 +497,76 @@ let word := (
 )
 
 // Cases are distinct. Count only those inside the interval that also
-// fit the masks. If they fill the intersection, no key takes the default.
-let each_case : bytes -> u32 -> u32 -> u32 -> ways -> u32 -> u32 -> u32 -> u32 :=
-  | b n from key open at count left -> match count with
-      | 0 -> match left with
-        | 0 -> bar b at
-        | _ -> take b n from open at no_case
+// fit the masks. When the default edge is unreachable and at least two
+// explicit cases stay live, promote the last live case to the default
+// edge and drop dead cases and default.
+let each_case :
+  bytes -> u32 -> u32 -> u32 -> value_facts.ways -> u32 -> u32 -> u32 ->
+    (u32, u32, u32) -> u32 :=
+  | b n from key open at count left kept -> (
+    let (live, last, gone) := kept;
+    match count with
+      | 0 -> (
+        let several := match open with
+          | value_facts.several _ -> 1 < live
+          | value_facts.only    _ -> false
+          | value_facts.no_way    -> false;
+        let (low, high) := notes.endpoints b key;
+        let short := match high < low with
+          | true  -> false
+          | false -> high - low < 32;
+        let missed := match left with
+          | 0 -> true
+          | _ when several -> match short with
+            | true  -> value_facts.all_explicit b from key low (high - low + 1) at
+            | false -> false
+          | _              -> false;
+        let trim := match missed with
+          | true  -> several
+          | false -> false;
+        let _ := match missed with
+          | true  -> bar b at
+          | false -> take b n from open at no_case;
+        match trim with
+          | true  -> (
+            let _ := cells.store b (current + 2) 1;
+            let _ := put (b, stand.settled_at b from, shorter.trimmed_switch);
+            let _ := put (b, stand.settled_at b (from + 2), (live - 1) % 256);
+            let _ := put (b, stand.settled_at b (from + 4), (live - 1) / 256);
+            let _ := put (b, stand.settled_at b last, 2);
+            stand.shape b
+          )
+          | false -> match gone with
+            | 0 -> 0
+            | _ -> shorter.clear_cases b (from + 6) (cells.load b (from + 4))
+      )
       | _ -> (
-        let k    := cells.load4 b at;
-        let rest := match value_facts.look b key k with
+        let k := cells.load4 b at;
+        let (rest, next_kept) := match value_facts.look b key k with
           | notes.possible -> (
             let _ := take b n from open (at + 4) (number k);
-            left - 1
+            (left - 1, (live + 1, at, gone))
           )
           | notes.left_out -> (
-            let _ := bar b (at + 4);
-            left
+            let _       := bar b (at + 4);
+            let dropped := match open with
+              | value_facts.several _ -> (
+                let _ := put (b, stand.settled_at b at, 1);
+                gone + 1
+              )
+              | _                     -> gone;
+            (left, (live, last, dropped))
           );
-        let next := code.after_edge b (at + 4);
-        each_case b n from key open next (count - 1) rest
+        each_case b n from key open (code.after_edge b (at + 4)) (count - 1)
+          rest next_kept
       )
+  )
 
-let take : bytes -> u32 -> u32 -> ways -> u32 -> word -> u32 :=
+let take : bytes -> u32 -> u32 -> value_facts.ways -> u32 -> word -> u32 :=
   | b n from open edge says -> match open with
-      | several _ -> follow b n edge from says
-      | no_way    -> bar b edge
-      | only it   -> match it with
+      | value_facts.several _ -> follow b n edge from says
+      | value_facts.no_way    -> bar b edge
+      | value_facts.only it   -> match it with
         | _ when it = edge -> follow b n edge from says
         | _                -> bar b edge
 
