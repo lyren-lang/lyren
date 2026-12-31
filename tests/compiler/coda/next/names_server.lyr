@@ -1,0 +1,295 @@
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
+let env.deps.compiler.backends.native.poll_process.(host_poll)
+let env.deps.compiler.backends.native.ring_process.(host_ring)
+let env.deps.compiler.backends.native.socket_process.(host_socket)
+
+// A name server on this machine for the programs of find_programs.txt, so no test depends
+// on a network. The suite writes the port of the server and the paths of two files of its
+// own into the finished program, in the places of 53, /etc/hosts and /etc/resolv.conf.
+let run_find_program : bytes -> bytes -> u32 :=
+  | dir line -> (
+    let src := section_source dir "read-" line;
+    match same own_readers "PE" with
+      | false -> 0 * size (made_entry dir src "PE" line)
+      | true  -> (
+        let exe := reader_for dir src "PE" line;
+        let (port, pid, gate) := names_started 0;
+        let whole := load exe;
+        let hosts := append_bytes "# 192.0.2.99 two.test\n192.0.2.40\there.test\tThere\n"
+          "2001:db8::40 here.test # alias.test\nnowhere two.test\n127.0.0.1 here\n";
+        let rules := append_bytes "# nameserver 192.0.2.1\nsearch corp.test lab.test\n"
+          "options timeout:1 ndots:1 attempts:1\nnameserver 127.0.0.1\n";
+        // An exec keeps what host_dup makes, and each open begins at the start.
+        let _    := given_as dir "hosts"    hosts 61;
+        let _    := given_as dir "settings" rules 60;
+        let _    := written_over whole "/etc/hosts" "/dev/fd/61";
+        let _    := written_over whole "/etc/resolv.conf" "/proc/self/fd/60";
+        let _    := written_over whole "00053" (five_digits port);
+        let _    := save exe whole;
+        let code := read_program_as dir line (load src) exe;
+        let _    := checked (host_close gate) "gate";
+        let _    := checked (host_close 60)   "settings";
+        let _    := checked (host_close 61)   "hosts";
+        let _    := expect_exit pid 0 "names server";
+        code
+      )
+  )
+
+let given_as : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | dir leaf text fd -> (
+    let path := append_bytes dir leaf;
+    let _    := save path text;
+    let from := checked (open_file path 0 0) path;
+    let _    := checked (host_dup (from, fd)) path;
+    checked (host_close from) path
+  )
+
+let five_digits : u32 -> bytes :=
+  | n -> (
+    let text := append_bytes "0000" (digits n);
+    slice text (size text - 5) (size text)
+  )
+
+// Put a text of the same length in place of the only one that is there.
+let written_over : bytes -> bytes -> bytes -> u32 :=
+  | whole old new -> (
+    let at := place_of whole old 0;
+    let _  := require (at < size whole) old;
+    copy_into whole at new 0
+  )
+
+// The port, the process of the server and the pipe that ends it when it closes.
+let names_started : u32 -> (u32, u32, u32) :=
+  | _ -> (
+    let (hears, port) := names_socket 526338 0;
+    let (takes, same) := names_socket 526337 port;
+    match same with
+      | 0 -> (
+        let _ := checked (host_close hears) "names socket";
+        names_started 0
+      )
+      | _ -> (
+        let _ := checked (host_socket (100, takes, 9, 0, "")) "names listen";
+        let (gone, gate) := host_pipe 0;
+        let _   := checked gone "names pipe";
+        let pid := checked (host_fork 0) "names fork";
+        let _   := match pid with
+          | 0 -> (
+            let _ := checked (host_close gate) "gate";
+            let _ := names_serve hears takes gone;
+            process_exit 0
+          )
+          | _ -> checked (host_close gone) "names pipe";
+        let _ := checked (host_close hears) "names socket";
+        let _ := checked (host_close takes) "names socket";
+        (port, pid, gate)
+      )
+  )
+
+// A socket of 127.0.0.1 and its port, or 0 if somebody has the one that is asked for.
+let names_socket : u32 -> u32 -> (u32, u32) :=
+  | kind port -> (
+    let fd    := checked (host_socket (82, 2, kind, 0, "")) "names socket";
+    let place := alloc 20;
+    let _     := put4 (place, 0, 2 + port / 256 * 65536 + port % 256 * 16777216);
+    let _     := put4 (place, 4,  16777343);
+    let _     := put4 (place, 16, 16);
+    match host_socket (99, fd, 0, 16, place) with
+      | 0 -> (
+        let at := names_address place;
+        let _  := checked (host_socket (102, fd, at, at + 16, "")) "names port";
+        (fd, get (place, 2) * 256 + get (place, 3))
+      )
+      | _ -> (
+        let _ := checked (host_close fd) "names socket";
+        (0, 0)
+      )
+  )
+
+let names_address : bytes -> u32 :=
+  | place -> host_ring (0, 0, 0, place)
+
+let names_serve : u32 -> u32 -> u32 -> u32 :=
+  | hears takes gone -> (
+    let row := alloc 24;
+    let _   := put4 (row, 0,  gone);
+    let _   := put4 (row, 4,  1);
+    let _   := put4 (row, 8,  hears);
+    let _   := put4 (row, 12, 1);
+    let _   := put4 (row, 16, takes);
+    let _   := put4 (row, 20, 1);
+    let _   := checked (host_poll (4294967295, row)) "names poll";
+    match get (row, 6) with
+      | 0 -> (
+        let _ := match get (row, 14) with
+          | 0 -> 0
+          | _ -> names_datagram hears;
+        let _ := match get (row, 22) with
+          | 0 -> 0
+          | _ -> names_stream takes;
+        names_serve hears takes gone
+      )
+      | _ -> 0
+  )
+
+// recvmsg and sendmsg, which tell and take the address of the other side: the calls 47 and
+// 46 with a record of its place, its length, and the place of the bytes and their count.
+let names_datagram : u32 -> u32 :=
+  | hears -> (
+    let from  := alloc 16;
+    let ask   := alloc 512;
+    let count := checked (names_message hears 94 from ask 512) "names question";
+    let name  := names_asked ask;
+    let _     := match same name "forged" with
+      | false -> 0
+      | true  -> (
+        let wrong := names_answer ask count false;
+        let _     := put (wrong, 0, 255 - get (wrong, 0));
+        let _     := put (wrong, size wrong - 1, 66);
+        checked (names_message hears 92 from wrong (size wrong)) "names answer"
+      );
+    match same name "silent" with
+      | true  -> 0
+      | false -> (
+        let answer := names_answer ask count false;
+        checked (names_message hears 92 from answer (size answer)) "names answer"
+      )
+  )
+
+let names_message : u32 -> u32 -> bytes -> bytes -> u32 -> u32 :=
+  | fd call peer data count -> (
+    let part := alloc 16;
+    let _    := put4 (part, 0, names_address data);
+    let _    := put4 (part, 8, count);
+    let head := alloc 56;
+    let _    := put4 (head, 0, names_address peer);
+    let _    := put4 (head, 8, 16);
+    let _    := put4 (head, 16, names_address part);
+    let _    := put4 (head, 24, 1);
+    host_socket (call, fd, names_address head, 0, "")
+  )
+
+// The first part of the name in a question, or the second one if that is `corp`, which
+// has no names.
+let names_asked : bytes -> bytes :=
+  | ask -> (
+    let first  := names_part ask 12;
+    let second := names_part ask (13 + size first);
+    match same second "corp" with
+      | true  -> second
+      | false -> first
+  )
+
+let names_part : bytes -> u32 -> bytes :=
+  | ask at -> slice ask (at + 1) (at + 1 + get (ask, at))
+
+// Take the question in two parts and give the answer in two, or close without one.
+let names_stream : u32 -> u32 :=
+  | takes -> (
+    let fd    := checked (host_socket (86, takes, 0, 0, "")) "names accept";
+    let head  := names_read fd 2;
+    let count := get (head, 0) * 256 + get (head, 1);
+    let ask   := names_read fd count;
+    let _     := match same (names_asked ask) "shut" with
+      | true  -> 0
+      | false -> (
+        let answer := names_answer ask count true;
+        let long   := alloc 2;
+        let _      := put (long, 0, size answer / 256);
+        let _      := put (long, 1, size answer % 256);
+        let whole  := append_bytes long answer;
+        let _      := checked (host_socket (89, fd, 0, 1, whole)) "names answer";
+        let _      := host_poll (20, "");
+        checked (host_socket (89, fd, 1, size whole - 1, whole)) "names answer"
+      );
+    checked (host_close fd) "names stream"
+  )
+
+let names_read : u32 -> u32 -> bytes :=
+  | fd count -> (
+    let data := alloc count;
+    let _    := names_read_from fd data 0;
+    data
+  )
+
+let names_read_from : u32 -> bytes -> u32 -> u32 :=
+  | fd data at -> match size data - at with
+    | 0    -> 0
+    | left -> (
+      let row := alloc 8;
+      let _   := put4 (row, 0, fd);
+      let _   := put4 (row, 4, 1);
+      let _   := require (host_poll (5000, row) = 1) "names stream is late";
+      let n   := checked (host_socket (91, fd, at, left, data)) "names stream";
+      let _   := require (0 < n) "names stream ended";
+      names_read_from fd data (at + n)
+    )
+
+// The question again with its verdict, and the records behind it. The last byte of the
+// question's type says which family is asked for.
+let names_answer : bytes -> u32 -> bool -> bytes :=
+  | ask count whole -> (
+    let name := names_asked ask;
+    let four := get (ask, count - 3) = 1;
+    let (code, n, rows) := names_records name four whole;
+    let answer := append_bytes (slice ask 0 count) rows;
+    let cut    := match code with
+      | 16 -> 2
+      | _  -> 0;
+    let _ := put (answer, 2, 129 + cut);
+    let _ := put (answer, 3, 128 + code % 16);
+    let _ := put (answer, 7, n);
+    answer
+  )
+
+// The verdict, 16 for an answer that is cut off, the count of records and their bytes.
+let names_records : bytes -> bool -> bool -> (u32, u32, bytes) :=
+  | name four whole -> match true with
+    | _ when same name "two"    -> match four with
+      | true  -> (0, 2, append_bytes (names_four 1) (names_four 2))
+      | false -> (0, 1, names_six 1)
+    | _ when same name "alias"  -> (
+      let other := "\xc0\x0c\x00\x05\x00\x01\x00\x00\x00\x01\x00\x02\xc0\x11";
+      match four with
+        | true  -> (0, 2, append_bytes other (names_four 3))
+        | false -> (0, 1, other)
+    )
+    | _ when same name "forged" -> match four with
+      | true  -> (0, 1, names_four 4)
+      | false -> (0, 0, "")
+    | _ when same name "six"    -> match four with
+      | true  -> (0, 0, "")
+      | false -> (0, 1, names_six 9)
+    | _ when same name "none"   -> (0,  0, "")
+    | _ when same name "sick"   -> (2,  0, "")
+    | _ when same name "shut"   -> (16, 0, "")
+    | _ when same name "cut"    -> match four with
+      | false -> (0, 0, "")
+      | true  -> match whole with
+        | true  -> (0, 33, names_many 33 "")
+        | false -> (16, 0, "")
+    | _                         -> (3, 0, "")
+
+let names_four : u32 -> bytes :=
+  | last -> (
+    let row := append_bytes ""
+      "\xc0\x0c\x00\x01\x00\x01\x00\x00\x00\x01\x00\x04\xc0\x00\x02\x00";
+    let _ := put (row, 15, last);
+    row
+  )
+
+let names_six : u32 -> bytes :=
+  | last -> (
+    let head := "\xc0\x0c\x00\x1c\x00\x01\x00\x00\x00\x01\x00\x10";
+    let row  := append_bytes head
+      "\x20\x01\x0d\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    let _ := put (row, 27, last);
+    row
+  )
+
+let names_many : u32 -> bytes -> bytes :=
+  | left rows -> match left with
+    | 0 -> rows
+    | _ -> names_many (left - 1) (append_bytes (names_four left) rows)
