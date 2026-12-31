@@ -63,9 +63,19 @@ for the numbers that say where the memory starts and how large it is.
 
 That memory is a file for the emulator. The suite writes the input into it, starts the
 program and looks at the word that [says how the run stands](../../../../coda/system/README.md#a-board).
-The suite reads only that word until it sees an end. It then reads the mailbox
-and the word together before stopping the emulator. A program on a board waits
-after its end.
+The suite polls only that word, just past the requested stack. A program
+waits after writing its end word, so the suite can then read the output length
+at byte 8 and exactly that many bytes at 131072 on the same descriptor.
+It checks the length against the range through the end word before allocating.
+With the usual stack and 17 bytes of output, the reads after polling take
+21 bytes instead of 589,828. Every run still starts with all 16 MiB initialized.
+
+To check the reader separately, give `wait_for_end` a directory containing a
+file named `memory` and the offset 589824 for a 64 KiB stack. Use little-endian
+words. Set the length to 1, the end word to 1 and the output to `A`. Change
+the output to `B` before setting the end word to 3. Expect `B` and `trap`.
+A file missing the last byte of the word must fail with `short board memory`.
+With a complete word, a length of 458757 must fail with `long board output`.
 
 For [#5437](https://github.com/lyren-lang/lyren/issues/5437), the suite waits
 in [host_poll](../../../../lyren/compiler/backends/native/poll_process.lyr) with

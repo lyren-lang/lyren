@@ -212,16 +212,9 @@ let launched : bytes -> bytes -> bytes -> bytes -> outcome :=
 // Run a program whose stack has so many bytes.
 let ended : bytes -> bytes -> bytes -> u32 -> outcome :=
   | dir exe input stack -> (
-    let b    := alloc (stack_at + stack + 4);
-    let _    := prepare_memory dir input;
-    let _    := run_on_board dir exe b;
-    let text := slice b written_at (written_at + get4 (b, 8));
-    outcome (text, standing b |> ending, 0)
+    let _ := prepare_memory dir input;
+    run_on_board dir exe (stack_at + stack)
   )
-
-// The word that says how the run stands is the last one of what this suite sees.
-let standing : bytes -> u32 :=
-  | b -> get4 (b, size b - 4)
 
 // For sized.lyr. The stack is a multiple of eight.
 let sized_module : bytes -> bytes -> bytes :=
@@ -314,17 +307,16 @@ let fill : bytes -> u32 -> u32 :=
       fill b (i + 4)
     )
 
-// Start the program and wait until it has ended. Then b has what this suite sees of the
-// memory.
-let run_on_board : bytes -> bytes -> bytes -> u32 :=
-  | dir exe b -> (
+// The end word follows the stack. The board waits after writing it.
+let run_on_board : bytes -> bytes -> u32 -> outcome :=
+  | dir exe at -> (
     let kind   := "memory-backend-file,id=ram,size=16M,share=on,mem-path=";
     let from   := memory_of dir |> append_bytes kind;
     let memory := ["-object", from, "-machine", "memory-backend=ram"];
     let (pid, writer) := start_board dir "mps2-an385" exe memory;
-    let _ := wait_for_end dir b;
-    let _ := read_memory dir b;
-    stop_board pid writer
+    let answer := wait_for_end dir at;
+    let _      := stop_board pid writer;
+    answer
   )
 
 // The emulator reads commands from a pipe, and `quit` ends it. What it says is in a file.
@@ -366,32 +358,46 @@ let stop_board : u32 -> u32 -> u32 :=
     expect_exit pid 0 "the emulator"
   )
 
-// Only the last word changes the wait. Read the whole mailbox once after
-// seeing an end, since the board could still be writing it on an earlier read.
-let wait_for_end : bytes -> bytes -> u32 :=
-  | dir b -> (
+// Only the end word changes the wait. Once the board stops, read the
+// output length and the bytes it names without copying the stack.
+let wait_for_end : bytes -> u32 -> outcome :=
+  | dir at -> (
     let path := memory_of dir;
     let fd   := checked (open_file path 0 0) path;
-    let _    := watch_word dir fd b 0;
-    checked (host_close fd) path
+    let word := alloc 4;
+    let end  := watch_word dir fd at word 0;
+    let _    := read_memory fd 8 word;
+    let n    := get4 (word, 0);
+    // Keep the bound of the former slice through the end word.
+    let room := at + 4 - written_at;
+    let _    := require (n < room + 1) "long board output";
+    let text := alloc n;
+    let _    := read_memory fd written_at text;
+    let _    := checked (host_close fd) path;
+    outcome (text, ending end, 0)
   )
 
 // The word is 1 while the program runs, and garbage before it. Most runs
 // end quickly. After 50 ms go back to checking every ten milliseconds.
-let watch_word : bytes -> u32 -> bytes -> u32 -> u32 :=
-  | dir fd b waited -> (
-    let at := size b - 4;
-    let _  := checked (host_seek (fd, at, 0)) "memory seek";
-    let n  := checked (transfer true fd b at) "memory read";
-    let _  := require (n = size b) "short board memory";
-    match standing b - 2 < 5 with
-      | true  -> 0
+let watch_word : bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | dir fd at word waited -> (
+    let _ := read_memory fd at word;
+    let n := get4 (word, 0);
+    match n - 2 < 5 with
+      | true  -> n
       | false -> (
         let step := match waited < 50 with
           | true  -> 2
           | false -> 10;
-        watch_word dir fd b (pause dir waited step)
+        watch_word dir fd at word (pause dir waited step)
       )
+  )
+
+let read_memory : u32 -> u32 -> bytes -> u32 :=
+  | fd at b -> (
+    let _ := checked (host_seek (fd, at, 0)) "memory seek";
+    let n := checked (transfer true fd b 0) "memory read";
+    require (n = size b) "short board memory"
   )
 
 // Wait in this process. Both boards give up after one minute of waits.
@@ -405,16 +411,6 @@ let pause : bytes -> u32 -> u32 -> u32 :=
       let _ := checked (host_poll (step, "")) "board wait";
       waited + step
     )
-
-// Read the front of the memory into b.
-let read_memory : bytes -> bytes -> u32 :=
-  | dir b -> (
-    let path := memory_of dir;
-    let fd   := checked (open_file path 0 0) path;
-    let n    := checked (transfer true fd b 0) path;
-    let _    := checked (host_close fd) path;
-    require (n = size b) path
-  )
 
 let state_line : bytes -> bytes -> u32 :=
   | dir line -> (
