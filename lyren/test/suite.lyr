@@ -7,30 +7,24 @@ let env.s0.io.(read, write)
 let env.s0.mem.(alloc, bytes, get, put)
 let env.std.io.print
 let env.std.num.digits
-let env.std.text.copy
-let env.std.text.find
-let env.std.text.scan
 let env.package.reader.(
-  closing, comment, expectation, ignored, malformed, named, read_step, skip, trim,
-  valid_title,
+  begin_suite, blank_header, closing, error_at, expectation, field_stop, ignored,
+  line_stop, locate, malformed, mark_at, memory_span, named, read_step, skip,
+  trailing_error, trim, valid_title,
 )
-
-let line_stop  := scan.until_either 0 10
-
-let field_stop := scan.until_any 0 9 10
 
 // Read the mark, then hide it from every later scan.
 let main : u32 -> u32 :=
   | _ -> (
     let b      := alloc 1000016;
     let _      := ingest b 0 1;
-    let mark   := mark_at b 0;
+    let mark   := mark_at b;
     let place  := field_stop b (mark + 1);
     let base   := line_field (b, place);
     let module := line_start b 0 (line_field (b, field_stop b (place + 1)));
     let _      := put (b, mark, 0);
-    let _      := header b 0;
-    let _      := suite (b, 0, 1, base, module);
+    let _      := header b;
+    let _      := suite b base module;
     entry (b, mark)
   )
 
@@ -69,22 +63,6 @@ let invalid : u32 -> u32 :=
     write 256
   )
 
-// lyr marks the suite's own file on a final line that starts with byte 1:
-// the path to report, then behind tabs the input line on which that file
-// starts and the one on which its module starts. Both are 1 when the input
-// is the file alone. The mark is not part of the suite. Without one the
-// report has no path.
-let mark_at : bytes -> u32 -> u32 :=
-  | b i -> match get (b, i) with
-    | 0 -> i
-    | 1 -> i
-    | _ -> (
-      let end := line_stop b i;
-      match get (b, end) with
-        | 0 -> end
-        | _ -> mark_at b (end + 1)
-    )
-
 // The number behind the tab at i, or 1 when no tab is there.
 let line_field : (bytes, u32) -> u32 :=
   | (b, i) -> match get (b, i) with
@@ -99,31 +77,17 @@ let line_start : bytes -> u32 -> u32 -> u32 :=
 // The header that asks for memory has to open the unit, in front of the
 // runtime. So print it first, on a line that the driver looks for, and leave
 // spaces in the suite. Only comments may precede it.
-let header : bytes -> u32 -> u32 :=
-  | b i -> (
-    let p    := skip b i;
-    let end  := line_stop b p;
-    let next := match get (b, end) with
-      | 0 -> end
-      | _ -> end + 1;
-    match true with
-      | _ when i = next        -> 0
-      | _ when p = end         -> header b next
-      | _ when comment b p end -> header b next
-      | _ when find.is_at "let env.memory :=" b p -> (
-        let last := code_end b p end;
-        let _    := print.part b p last;
-        let _    := write 10;
-        copy.fill b 32 (last - p) p
+let header : bytes -> u32 :=
+  | b -> (
+    let (p, last) := memory_span b;
+    match p = last with
+      | true  -> 0
+      | false -> (
+        let _ := print.part b p last;
+        let _ := write 10;
+        require (blank_header b p last) 1
       )
-      | _                                         -> 0
   )
-
-let code_end : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match true with
-    | _ when i = end         -> end
-    | _ when comment b i end -> i
-    | _                      -> code_end b (i + 1) end
 
 // What the suite has opened so far. Only a case with an assertion may end.
 let progress := (
@@ -132,33 +96,19 @@ let progress := (
   | checked_case
 )
 
-let suite : (bytes, u32, u32, u32, u32) -> u32 :=
-  | (b, pos, line, base, module) -> (
-    let p   := skip b pos;
-    let raw := line_stop b p;
-    let end := trim b p raw;
-    let _   := require (0 < get (b, p)) line;
-    match p with
-      | _ when find.is_slice "env.test (" b p end -> (
-        // A mark that is right names a module which starts before its suite.
-        let _        := require (module < pos + 1) line;
-        let start    := skip b (raw + 1);
-        let last     := line_stop b start;
-        let limit    := trim b start last;
-        let imported := find.is_slice "let env.test.(expect, to_be);" b start limit;
-        let _        := require imported (line + 1);
-
-        // The helpers before env.test, then the generated step table.
-        let _ := print.part b 0 module;
-        let _ := import_runtime 0;
-        let _ := print.part b module pos;
-        let _ := print.text "\nlet suite_step :=\n";
-        let _ := print.text "  | (suite_run : bytes, suite_index : u32) : bool -> ";
-        let _ := print.text "match suite_index with\n";
-        body b (last + 1) (line + 2) no_case 0 base
-      )
-      | _ -> suite (b, raw + 1, line + 1, base, module)
-  )
+let suite : bytes -> u32 -> u32 -> u32 :=
+  | b base module -> match locate b module with
+    | error_at line -> invalid line
+    | begin_suite (pos, first, line) -> (
+      // The helpers before env.test, then the generated step table.
+      let _ := print.part b 0 module;
+      let _ := import_runtime 0;
+      let _ := print.part b module pos;
+      let _ := print.text "\nlet suite_step :=\n";
+      let _ := print.text "  | (suite_run : bytes, suite_index : u32) : bool -> ";
+      let _ := print.text "match suite_index with\n";
+      body b first line no_case 0 base
+    )
 
 // What the generated code uses of the runtime, which is a module. Imports
 // come first, so this one goes to the start of the suite's module. It ends
@@ -184,7 +134,9 @@ let body : bytes -> u32 -> u32 -> progress -> u32 -> u32 -> u32 :=
       | malformed -> invalid line
       | closing   -> (
         let steps := finish_case line open index;
-        let _     := trailing b next following;
+        let _     := match trailing_error b next following with
+          | 0   -> 0
+          | bad -> invalid bad;
         finish_suite steps
       )
       | named     -> (
@@ -229,17 +181,6 @@ let arm : u32 -> u32 :=
     let _ := print.text    "    | ";
     let _ := print.decimal index;
     print.text " -> "
-  )
-
-// Only blank lines and whole-line comments may follow the suite.
-let trailing : bytes -> u32 -> u32 -> u32 :=
-  | b pos line -> (
-    let p := skip b pos;
-    match get (b, p) with
-      | 0  -> 0
-      | 10 -> trailing b (p + 1) (line + 1)
-      | _ when find.is_at "//" b p -> trailing b (line_stop b p) line
-      | _                          -> invalid line
   )
 
 // The last arm passes over a filtered case's expectations and ends the

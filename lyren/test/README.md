@@ -5,7 +5,8 @@ This page is about suites in [S0](../.x/spec/s0/README.md). A file in the
 [env.std.testing](../std/next/testing.md). `lyr test` takes files of both, and so do
 [branch coverage](#branch-coverage) and [mutation tests](#mutation-tests).
 
-The [reader](reader/reader.lyr) classifies suite steps in the full dialect.
+The [reader](reader/reader.lyr) uses the full dialect to find the source mark,
+memory request and comparison import, classify steps and check trailing text.
 For each expectation it returns the byte offsets of `expect`, both operands and
 the separator. [The expander](suite.lyr) uses those offsets to report the
 column and emit S0 for [the runtime](test_runtime.lyr).

@@ -2,12 +2,17 @@
 // for the emitted expressions and reports errors at the current line.
 let env.core.(
   array.(slice),
-  bool.(bool, false, true),
-  mem.(ref),
+  bool.(bool, decide_bool, false, true),
+  effect.(state),
+  mem.(mut, ref),
+  option.(none, some),
   num.(u8, u32),
   text.(str),
 )
-let env.std.text.rules.substrings.(is_at)
+let env.std.text.rules.(
+  byte_runs.(fill_bytes, until_any, until_either),
+  substrings.(is_at, is_slice),
+)
 
 let {pub} skip : ref (slice u8) -> u32 -> u32 :=
   | b i when i < slice.len b -> (
@@ -28,6 +33,122 @@ let {pub} trim : ref (slice u8) -> u32 -> u32 -> u32 :=
       | _  -> end
   )
   | _ _ end -> end
+
+// The input has a zero terminator. A path mark begins with byte 1 only
+// at a line boundary. The caller hides it before reading the header.
+let {pub} mark_at : ref (slice u8) -> u32 :=
+  | b -> mark_line b 0 (slice.len b)
+
+// Every line consumed uses at least one byte.
+let mark_line : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | b i fuel when 0 < fuel ∧ i < slice.len b -> (
+    match b[i] with
+      | 0  -> i
+      | 1  -> i
+      | 10 -> mark_line b (i + 1) (fuel - 1)
+      | _  -> (
+        let end := line_stop b i;
+        match end < slice.len b with
+          | true when b[end] = 10 -> mark_line b (end + 1) (fuel - 1)
+          | _                     -> end
+      )
+  )
+  | _ i _ -> i
+
+let {pub} line_stop : ref (slice u8) -> u32 -> u32 :=
+  | b i -> until_either 0 10 b i
+
+let {pub} field_stop : ref (slice u8) -> u32 -> u32 :=
+  | b i -> until_any 0 9 10 b i
+
+// Only comments and blank lines may precede a memory request. Leave
+// any trailing comment in the source when moving the request.
+let {pub} memory_span : ref (slice u8) -> (u32, u32) :=
+  | b -> match visible b 0 1 (slice.len b) with
+    | (p, _) when is_at (str.bytes "let env.memory :=") b p -> (
+      p,
+      code_end b p (line_stop b p)
+    )
+    | _                                                     -> (0, 0)
+
+// Skip layout and whole-line comments, counting the LF only once.
+// At the end return the position of the zero terminator or slice end.
+let visible : ref (slice u8) -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | _ pos line 0 -> (pos, line)
+  | b pos line fuel when pos < slice.len b ∧ decide_bool (b[pos] = 10) ->
+    visible b (pos + 1) (line + 1) (fuel - 1)
+  | b pos line fuel -> (
+    let p := skip b pos;
+    match p with
+      | _ when slice.len b ≤ p           -> (p, line)
+      | _ when b[p] = 10                 -> visible b (p + 1) (line + 1) (fuel - 1)
+      | _ when comment b p (slice.len b) -> visible b (line_stop b p) line (fuel - 1)
+      | _                                -> (p, line)
+  )
+
+let code_end : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | b i end when i < end -> (
+    match comment b i end with
+      | true  -> i
+      | false -> code_end b (i + 1) end
+  )
+  | _ _ end -> end
+
+let {pub} blank_header : mut (slice u8) -> u32 -> u32 -> bool / state :=
+  | b p end when p ≤ end ∧ end ≤ slice.len b -> (
+    match fill_bytes b 32 (end - p) p with
+      | some _ -> true
+      | none   -> false
+  )
+  | _ _ _ -> false
+
+// Return the start of the suite, first body byte and its line number.
+// Import errors belong to the line following the opening.
+let {pub} opening := (
+  | begin_suite (u32, u32, u32)
+  | error_at    u32
+)
+
+let {pub} locate : ref (slice u8) -> u32 -> opening :=
+  | b module -> search b (str.bytes "env.test (") 0 1 module (slice.len b)
+
+// A literal creates a fresh region in the bootstrap compiler. Share one
+// spelling across the scan, including files with many empty lines.
+let search : ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> opening :=
+  | _ _ _ line _ 0 -> error_at line
+  | b needle pos line module fuel when pos < slice.len b ∧ decide_bool (b[pos] = 10) ->
+    search b needle (pos + 1) (line + 1) module (fuel - 1)
+  | b needle pos line module fuel -> (
+    let p   := skip b pos;
+    let raw := line_stop b p;
+    let end := trim b p raw;
+    match p with
+      | _ when slice.len b ≤ p -> error_at line
+      | _ when b[p] = 0        -> error_at line
+      | _ when is_slice needle b p end -> (
+        match module ≤ pos with
+          | true  -> imports b pos (raw + 1) (line + 1)
+          | false -> error_at line
+      )
+      | _ -> search b needle (raw + 1) (line + 1) module (fuel - 1)
+  )
+
+let imports : ref (slice u8) -> u32 -> u32 -> u32 -> opening :=
+  | b pos i line -> (
+    let p   := skip b i;
+    let raw := line_stop b p;
+    let end := trim b p raw;
+    match is_slice (str.bytes "let env.test.(expect, to_be);") b p end with
+      | true  -> begin_suite (pos, raw + 1, line + 1)
+      | false -> error_at line
+  )
+
+// Only blank lines and whole-line comments may follow the suite.
+let {pub} trailing_error : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | b pos line -> match visible b pos line (slice.len b) with
+    | (p, _) when slice.len b ≤ p -> 0
+    | (p, _) when b[p] = 0        -> 0
+    | (_, bad) -> bad
 
 // A title starts just after the opening quote. Its closing quote must
 // be the last byte of the trimmed line. Escapes are not allowed.
