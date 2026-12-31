@@ -157,7 +157,9 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
   word, so even the product of the two operands fits in 64 bits.
   Without that bound a nonzero literal can still overflow, and the
   ordinary search checks representability.
-  For subtraction of `u32`, `j - 0` always fits. With a positive
+  Subtracting an unsigned value cannot increase the mathematical
+  result. Once both operands fit, only the lower bound remains.
+  At every unsigned width, `j - 0` always fits. With a positive
   literal `d`, a guard `n ≤ j` suffices for `j - d` when `d ≤ n`, and
   `n < j` suffices when `d - 1 ≤ n`.
   A left shift of a word by a literal count `d` from 1 to 31 fits when

@@ -31,11 +31,11 @@ let main : u32 -> u32 :=
     let _ := guarded_offsets tools 32 0;
     let _ := failed_guards tools steps.less   2;
     let _ := failed_guards tools steps.atmost 3;
-    let _ := guarded_differences tools;
-    let _ := guarded_products tools 8  85;
-    let _ := guarded_products tools 16 21845;
-    let _ := guarded_products tools 32 1431655765;
-    let _ := guarded_shifts   tools 1  2147483648;
+    let _ := guarded_differences tools 8  0;
+    let _ := guarded_products    tools 8  85;
+    let _ := guarded_products    tools 16 21845;
+    let _ := guarded_products    tools 32 1431655765;
+    let _ := guarded_shifts      tools 1  2147483648;
     let _ := literal_divisors tools;
     let _ := guarded_divisors tools;
     let _ := guarded_counts   tools;
@@ -43,7 +43,6 @@ let main : u32 -> u32 :=
     let _ := compare_cost tools steps.product 7;
     let _ := compare_cost tools steps.sum     6;
     let _ := require (count_cost tools 32 < count_cost tools 16);
-    let _ := require (difference_cost tools 32 < difference_cost tools 16);
     let _ := required tools 23023 23040;
     let _ := required tools 23032 23032;
     let _ := branch tools 1 false;
@@ -300,23 +299,23 @@ let failed_guards : search.prover -> steps.relation -> u32 -> u32 :=
 
 // The same lower bound lets x - 3 fit under 2 < x and 3 <= x.
 // A refused or hidden fact, a different input and 2 <= x do not.
-let guarded_differences : search.prover -> u32 :=
-  | tools -> (
+let guarded_differences : search.prover -> u32 -> u32 -> u32 :=
+  | tools w cost -> (
     let _      := goals.restart tools;
     let p      := search.steps_of tools;
     let _      := facts.begin p;
-    let x      := steps.add_free p 32;
-    let y      := steps.add_free p 32;
-    let zero   := steps.add_number p 0 32;
-    let two    := steps.add_number p 2 32;
-    let d      := steps.add_number p 3 32;
-    let more   := steps.add_number p 4 32;
-    let diff   := steps.compute p steps.difference x d 32;
+    let x      := steps.add_free p w;
+    let y      := steps.add_free p w;
+    let zero   := steps.add_number p 0 w;
+    let two    := steps.add_number p 2 w;
+    let d      := steps.add_number p 3 w;
+    let more   := steps.add_number p 4 w;
+    let diff   := steps.compute p steps.difference x d w;
     let strict := steps.compare p steps.less two x;
-    let same   := steps.compute p steps.difference x zero 32;
+    let same   := steps.compute p steps.difference x zero w;
     let _      := require (facts.difference_fits p same);
-    let _      := check_underflow p (steps.compute p steps.difference zero x 32);
-    let _      := check_underflow p (steps.compute p steps.difference x    y 32);
+    let _      := check_underflow p (steps.compute p steps.difference zero x w);
+    let _      := check_underflow p (steps.compute p steps.difference x    y w);
     let _      := facts.open_scope p;
     let _      := facts.know p strict facts.refused;
     let _      := check_underflow p diff;
@@ -324,8 +323,8 @@ let guarded_differences : search.prover -> u32 :=
     let _      := facts.open_scope  p;
     let _      := facts.know p strict facts.affirmed;
     let _      := require (facts.difference_fits p diff);
-    let _      := check_underflow p (steps.compute p steps.difference x more 32);
-    let _      := check_underflow p (steps.compute p steps.difference y d    32);
+    let _      := check_underflow p (steps.compute p steps.difference x more w);
+    let _      := check_underflow p (steps.compute p steps.difference y d    w);
     let before := facts.narrow p;
     let _      := check_underflow p diff;
     let _      := facts.widen p before;
@@ -335,7 +334,15 @@ let guarded_differences : search.prover -> u32 :=
     let _      := check_underflow p diff;
     let _      := facts.know p (steps.compare p steps.atmost d x) facts.affirmed;
     let _      := require (facts.difference_fits p diff);
-    check_underflow p (steps.compute p steps.difference x more 32)
+    let _      := check_underflow p (steps.compute p steps.difference x more w);
+    // Measure each width once. A repeated query can reuse the proof.
+    let spent := difference_cost tools w;
+    let _     := match cost with
+      | 0 -> 0
+      | _ -> require (spent = cost);
+    match w with
+      | 64 -> 0
+      | _  -> guarded_differences tools (w * 2) spent
   )
 
 let check_underflow : bytes -> u32 -> u32 :=
@@ -343,7 +350,7 @@ let check_underflow : bytes -> u32 -> u32 :=
     | true  -> write 256
     | false -> 0
 
-// In both widths the index still needs a proof that x - 3 is below 4.
+// At each width the index still needs a proof that x - 3 is below 4.
 let difference_cost : search.prover -> u32 -> u32 :=
   | tools width -> (
     let _ := goals.restart tools;
@@ -355,13 +362,7 @@ let difference_cost : search.prover -> u32 -> u32 :=
     let _ := steps.hold p (steps.compare p steps.less x (steps.add_number p 7 width));
     let diff := steps.compute p steps.difference x d width;
     let q    := steps.ask p steps.index diff (steps.add_number p 4 width) 1;
-    let _    := goals.answer_all tools;
-    let _    := match steps.answer_of p q with
-      | steps.proved  -> 0
-      | steps.open    -> write 256
-      | steps.refuted -> write 256;
-    let _ := require (0 < search.spent p);
-    search.spent p
+    index_cost tools p q
   )
 
 // Without guards only a positive number needs no search. A free name and
@@ -579,13 +580,7 @@ let count_cost : search.prover -> u32 -> u32 :=
     let _     := steps.hold p (steps.compare p steps.less n bound);
     let value := steps.compute p steps.halved x     n     32;
     let q     := steps.ask     p steps.index  value limit 1;
-    let _     := goals.answer_all tools;
-    let _     := match steps.answer_of p q with
-      | steps.proved  -> 0
-      | steps.open    -> write 256
-      | steps.refuted -> write 256;
-    let _ := require (0 < search.spent p);
-    search.spent p
+    index_cost tools p q
   )
 
 let compare_cost : search.prover -> steps.operation -> u32 -> u32 :=
@@ -610,13 +605,7 @@ let scale_cost : search.prover -> steps.operation -> u32 -> u32 -> u32 :=
     let _     := needs_product_proof p (steps.compute p steps.product x d width);
     let _     := steps.hold p (steps.compare p steps.less x d);
     let q     := steps.ask p steps.index value (steps.add_number p limit width) 1;
-    let _     := goals.answer_all tools;
-    let _     := match steps.answer_of p q with
-      | steps.proved  -> 0
-      | steps.open    -> write 256
-      | steps.refuted -> write 256;
-    let _ := require (0 < search.spent p);
-    search.spent p
+    index_cost tools p q
   )
 
 // Rebuild the steps as for a later declaration. A repeated session
@@ -658,6 +647,16 @@ let guarded_index : search.prover -> u32 -> u32 -> bool -> u32 :=
       | steps.open    -> match holds with
         | true  -> write 256
         | false -> 0
+      | steps.refuted -> write 256
+  )
+
+let index_cost : search.prover -> bytes -> u32 -> u32 :=
+  | tools p q -> (
+    let _ := goals.answer_all tools;
+    let _ := require (0 < search.spent p);
+    match steps.answer_of p q with
+      | steps.proved  -> search.spent p
+      | steps.open    -> write 256
       | steps.refuted -> write 256
   )
 
