@@ -145,6 +145,12 @@ prints `  Reused  suite 69`.
 "$BUILD/replay" "$LOWER0" "$DIR" --only "2 3" 4 --results "$BUILD/passes" --reuse
 ```
 
+With `--keys` only suite 0 runs. The runner then writes the lines of all chosen suites
+that have a key, as if they had passed. CI does so in the base of a pull request, see
+[base_keys.sh](base_keys.sh). A suite with the same key in the merge says nothing new
+about the pull request, so it does not run there. The push to main runs it. A suite that
+fails on main can therefore look green in a pull request that does not touch it.
+
 These suites run in a private copy of the files that `inputs.lyr` names. One
 that opens another file fails, in every run and not only later. The key covers this copy,
 the tools of suite 0 that the suite gets, its ordered source paths and the packages of the
