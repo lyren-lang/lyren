@@ -385,3 +385,37 @@ on 127, 128 and 129 ASCII bytes, changes were +1.3%, -2.4% and -2.8%.
 The scan uses a guarded `ldr q` and `cmhi.16b`. Native size stayed at
 33,896 bytes and median peak footprint stayed fixed. A Wasm export
 checking decoded text grew from 1,687 to 2,736 bytes.
+
+## Terminal columns on Apple M2 Max
+
+Use the files at `834d518f79` as stdin for a Full release program.
+Read the input once with `gather_input`, check it with `str.from_utf8`
+and sum `grapheme.columns` on that view in a tail loop. Divide 3,000,000
+by the byte length, rounding down, for the iteration count. Print the
+sum once and check the exit code and exact output against the previous
+build. For ASCII also count the bytes in 32..126 independently.
+
+Use two warmup pairs and 25 measured pairs with alternating order.
+These are process medians in ms and median changes within pairs,
+including startup and I/O. Count instructions with `/usr/bin/time -l`.
+
+| Input | Before | After | Time | Retired |
+| --- | ---: | ---: | ---: | ---: |
+| lyren/std/next/text/normal/forms.lyr | 10.91 | 6.63 | -39.7% | -66.5% |
+| lyren/syntax/lexer.lyr | 10.92 | 6.15 | -43.2% | -66.6% |
+| lyren/std/next/text.lyr | 11.23 | 6.51 | -41.7% | -64.0% |
+| lyren/std/README.md | 11.04 | 6.32 | -42.3% | -66.5% |
+| lyren/cli/separate.lyr | 11.08 | 6.11 | -44.2% | -66.6% |
+| tests/next/text/normal/edges.lyr | 11.71 | 7.07 | -39.3% | -56.6% |
+
+All six files improved in every pair. Time fell 0.8% on 31 copies of
+`x`, 32.5% on 32 copies, 33.0% on 2,048 CRLF pairs and 41.9% on eight
+repetitions of bytes 0..127. On 350 repetitions of
+`日本語の文、élève 👩‍💻.` plus LF, time was within noise (-0.3%, 14 of
+25 faster) and retired instructions rose 0.5%.
+
+AArch64 uses `ldr q` and `cmhi.16b` to find the ASCII prefix. Two
+eight-byte words count printable bytes per turn. The last ASCII
+byte remains available to join a mark or keycap. The native program
+stayed at 50,408 bytes. Median peak footprint rose 16 KiB and the
+Wasm export of `columns` grew from 9,769 to 10,195 bytes.

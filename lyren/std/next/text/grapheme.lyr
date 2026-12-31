@@ -4,7 +4,7 @@ let env.core.(
   arith.(div),
   array.(slice),
   bool.(bool, false, true),
-  num.(u8, u32),
+  num.(u8, u32, u64),
   option.(none, option, some),
   result.(err, ok),
   text.(bytes, str),
@@ -84,16 +84,19 @@ let {pub} columns : str -> u32 :=
 let measure : u32 -> u32 -> u8 -> u32 -> u32 -> bytes -> u32 :=
   | left at state lacks cells data when 0 < left ∧ at < slice.len data -> (
     let context := number state;
-    let (end, _, more) := cluster_width.ascii_span data (slice.len data) context at;
+    let first   := data[at];
+    let (end, _, more) := match first with
+      | byte when byte < 128 ∧ at + 1 < slice.len data ∧ data[at + 1] < 128 ->
+        span data (slice.len data) context at
+      | _ -> (at, 0, 0);
     match at < end with
       | true  -> measure (left - 1) end 99 0 (cells + more) data
       | false -> (
-        let first := data[at];
-        let code  := utf8.code first at data;
-        let next  := at + utf8.width first;
-        let info  := facts code;
-        let kind  := info >> 2;
-        let own   := info & 3;
+        let code := utf8.code first at data;
+        let next := at + utf8.width first;
+        let info := facts code;
+        let kind := info >> 2;
+        let own  := info & 3;
         match str.get kind (row state) with
           | some 46    -> (
             match str.get kind (row initial) with
@@ -111,6 +114,51 @@ let measure : u32 -> u32 -> u8 -> u32 -> u32 -> bytes -> u32 :=
       )
   )
   | _ _ _ _ cells _ -> cells
+
+// CR and Prepend (contexts 4 and 5) can join the first ASCII byte.
+// Leave the last byte to the table too. A selector can still widen
+// a digit or #, and both halves of a split CR LF have zero width.
+// Only the end and cell count are used by measure.
+let span : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | data n context at when at < slice.len data ∧ 31 < n - at ∧ 1 < context - 4 -> (
+    let end := utf8.first_high at data;
+    match 16 < end - at with
+      | true  -> (
+        let stop  := end - 1;
+        let cells := blocks (stop - at) at 0 data;
+        (stop, 0, cells)
+      )
+      | false -> cluster_width.ascii_span data n context at
+  )
+  | data n context at -> cluster_width.ascii_span data n context at
+
+let blocks : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | left at cells data
+    when 15 < left ∧ at < slice.len data ∧ 15 < slice.len data - at -> (
+      let w0   := visible data[at..at + 8];
+      let w1   := visible data[at + 8..at + 16];
+      let sum  := w0 + w1;
+      let more := u32 ((sum * 0x0101010101010101) >> 56);
+      blocks (left - 16) (at + 16) (cells + more) data
+    )
+  | left at cells data when 0 < left ∧ at < slice.len data -> (
+    let add := match data[at] with
+      | byte when byte - 32 < 95 -> 1
+      | _                        -> 0;
+    blocks (left - 1) (at + 1) (cells + add) data
+  )
+  | _ _ cells _ -> cells
+
+// ASCII bytes cannot carry into the next lane on adding 96 or 1.
+// The high bits differ exactly for 32..126. Each lane contributes
+// at most one and the sum of two words fits in the top byte.
+let visible : bytes -> u64 :=
+  | data -> (
+    let word := utf8.byte_word data;
+    let high := word + 0x6060606060606060;
+    let del  := word + 0x0101010101010101;
+    ((high ^ del) >> 7) & 0x0101010101010101
+  )
 
 // The shared width rules distinguish only the CR, Prepend, pictograph
 // and pictograph-with-joiner states by their one-based row number.
