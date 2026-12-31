@@ -332,9 +332,11 @@ let copy_captures : bytes -> u32 -> u32 -> u32 :=
         | false -> 0
         | true  -> match true with
           | _ when mask_has (loan_flags e i) loan_exclusive -> 0
-          | _ when name = 0     -> store_half e (loan_row i) copied
-          | _ when name = place -> store_half e (loan_row i) copied
-          | _                   -> 0;
+          // cross_home gives the body its own if the part that it reads stays.
+          | _ when place = place_stays -> store_half e (loan_row i) place_unused
+          | _ when name = 0            -> store_half e (loan_row i) copied
+          | _ when name = place        -> store_half e (loan_row i) copied
+          | _                          -> 0;
       copy_captures e (i + 1) name
     )
 
@@ -362,6 +364,8 @@ let hold_captures : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := match true with
         | _ when loan_holder e i = held_by_body ->
           write_loan e i place held_by_value flags
+        // What the body put into a place around it stays there, see homebound.lyr.
+        | _ when loan_holder e i - 1 < held_by_arm - 1 -> 0
         | _ when owned -> write_loan e i place_unused held_by_value 0
         | _ -> (
           let _ := match name - 1 < capture_floor e with
@@ -480,8 +484,9 @@ let store_one_row : bytes -> u32 -> u32 -> u32 -> u32 :=
     let flags := loan_flags e i;
     let name  := lent_name place;
     match true with
-      | _ when holder = 0 -> unsupported e missing_region at
-      | _ when name = 0   -> unsupported e missing_region at
+      | _ when holder = 0       -> unsupported e missing_region at
+      | _ when tells_home place -> hold_home_of e place holder flags
+      | _ when name = 0         -> unsupported e missing_region at
       | _ -> (
         let kept := flags % loan_owing;
         let made := match holder < name with
@@ -492,16 +497,21 @@ let store_one_row : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _   := match holder < name with
           | true  -> mark_loan_at e row (at + 1)
           | false -> 0;
-        let _ := match loan_known e 0 row row holder with
-          | true  -> store_word e 52 row
-          | false -> (
-            let first := binding_row (holder - 1) + 10;
-            match load_half e first with
-              | 0 -> store_half e first (row + 1)
-              | _ -> 0
-          );
-        0
+        link_row e row holder
       )
+  )
+
+// The newest row, which a local binding holder got, goes if it says nothing new. A
+// binding without a row has its first one there.
+let link_row : bytes -> u32 -> u32 -> u32 :=
+  | e row holder -> (
+    let first := binding_row (holder - 1) + 10;
+    let _     := match loan_known e 0 row row holder with
+      | true  -> store_word e 52 row
+      | false -> match load_half e first with
+        | 0 -> store_half e first (row + 1)
+        | _ -> 0;
+    0
   )
 
 // The rows from i on move down to out. If a name has its first one there, it follows. A

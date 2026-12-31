@@ -151,6 +151,91 @@ nothing about the next one (MEM.SHARE.278). A function that also takes a future 
 that one, as `second (future ())` or a local name of a generic function does. Its result
 stays with its inputs, and what one call meets counts for all (MEM.SHARE.280-282).
 
+### Functions that stay on their worker
+
+The type of a function does not name what it captured. The checker notes on the type of
+a clause value that its captures may not cross, but where two function types meet only
+one of them goes on, and its note with it. So the function also gets a row in the table
+of [kept loans](loans.md), at the place `place_stays` ([homebound.lyr](homebound.lyr)).
+The row goes wherever a loan of the function would go: with a name, an element, an arm, a
+field, a payload of a failure or the result of a call. What captures a name asks the
+type and the rows. If only a row says it, the finding stands at `spawn`.
+
+A call may put a function into each place that it can write and that has room for one:
+
+- a place that it is lent as `mut`,
+- a place that the callee or an argument already holds exclusively, as `set f` holds `f`,
+  also through a local name or a clause value.
+
+No function goes into a [cell](loans.md#what-a-call-stores) yet.
+
+The effects do not tell, since a write through `mut` has none, and neither does the
+callee. So if any *other* argument stays on its worker, each such place does from then
+on. That is an argument with such a row, or one whose type never crosses, as
+`ref (cell u32)`, from which the callee may make a function. A type that does not tell
+adds no row: for a type parameter the caller has to answer, and a function with `state`
+shows it in the effects of whatever runs it.
+
+The place is that of an exclusive loan in the table, whatever expression gave it: `f`,
+`mut f` or a call that returns one of several. A call whose result keeps no loan has
+these rows too if it is lent room for a function, see `keeping` in
+[stores.lyr](stores.lyr). It does not matter whether the `mut` stands in a pair, an
+option, a record or the result of a function.
+
+The path of a row tells the parts of an argument apart, but only four levels deep, not in
+an option and not from the 31st component on. If a place and a function that stays have
+the same path, the place may take the function, so a task that runs what is there is
+`unsupported sync`. Nothing goes from one to the other inside of the callee, whose body
+was judged, or of an argument like `() -> ()`, which lets out nothing that it holds.
+
+A function cannot name a place that its caller lent. So what it reads from an input that
+leads to one, as `k : () -> mut (() -> u32)` or `q : (mut (() -> u32), u32)`, has a row
+at `place_callers`. The row also goes with the value, into a pair, an arm, a prefix or a
+clause value. If a function that stays may go there, that is `unsupported sync`. Such an
+input has no row if one beside it in the same clause never crosses, as `ref (cell u32)`.
+Then the caller sees at its call that the place stays. An input of a clause value that a
+further body captures always has the row.
+
+Two callers may give these two inputs, as in `feed (init c)` for
+`init : ref (cell u32) -> mut (() -> u32) -> ()`. So a function that stays goes to no
+input that is itself lent room for a function, as `mut (() -> u32) -> ()`. The callee may
+lend it a place of its own and give that to a task, and its type does not tell. The other
+way round, `lend (init f)` with the inputs of `init` swapped, `f` may take a function
+over a cell of `lend`, so a task that runs `f` is `unsupported sync`. A callee may also
+take the prefix as a value of any type, as in `feed apply (init c)`, where `apply` calls
+its first argument with its second. So a type parameter in the declared type counts as
+such a function if what the call gives for it is one.
+
+A callee may also hand its input to a task. Only the part of the argument that it hands
+over counts, so a pair may hold a function that stays beside the one that the task runs.
+A task may also run what an input gives, as `make ()`. Then no function that stays goes
+to `make`, nor to any other input that gives a function of the same type, since a call
+does not say which input its result came from.
+A type declared with `new` has one note for all its uses. So once a function spawns a
+part of it, no other one takes such a value with a function that stays.
+
+| Program | Verdict |
+| --- | --- |
+| `apply (set f) (\| () -> look c); spawn (future (f ()))` with a cell `c` | `ownership` at `spawn` ([EFF.TASK.903](../.x/tests/effects/tasks/chosen.lyr)) |
+| The same with a constant or a number in the function | Accepted (EFF.TASK.904) |
+| The same if the task runs a function in another place `g` | Accepted |
+| `set f (\| () -> look c); run f`, where `run` spawns its input, also as a `ref` or a `mut` | `ownership` at `run` |
+| `set (mut f) (\| () -> look c); f ()`, or the same with `pick_mut b f g` | Accepted. A task that runs `f`, or `g` for the second one, is an `ownership` error |
+| `run_first (\| () -> 1, \| () -> look c)`, which spawns the first of a pair | Accepted. With the two swapped it is an `ownership` error |
+| Only a call that may have passed the function on says so, as `pick : (() -> u32) -> (() -> u32) -> () -> u32` | `unsupported sync` |
+| A function stores one that stays in a place of its caller, and no input of it shows why | `unsupported sync` in that function |
+| `put (k (), 1) (\| () -> look c)` for an input `k : () -> mut (() -> u32)`, also with `put (k ())` as a prefix | `unsupported sync` |
+| The same beside an input `ref (cell u32)`, or into a place of its own | Accepted |
+| The same in a clause value whose own inputs do not show it, as `\| c -> (\| slot -> put slot (\| () -> peek p))` | `unsupported sync` |
+| `feed (init c)`, where `feed` lends its input a place of its own, whether or not a task runs that | `unsupported sync` |
+| `feed (\| slot -> put slot (\| () -> u32 7))` | Accepted |
+| `feed apply (init c)`, where `feed : (b -> mut (() -> u32) -> ()) -> b -> u32` | `unsupported sync`. With a number for `c` it is accepted |
+| `run (\| () -> (\| () -> look c))`, where `run` spawns what its input gives | `ownership` at `run`. Accepted if `run` only calls it |
+| `run (make c)`, where `make` hides `look c` in a type declared with `new` and `run` spawns a part of it | `unsupported sync` |
+
+A place stays so even if a later call writes another function there. The pairs
+`task_function_*` in [the attacks](../../tests/soundness/README.md) hold these rules.
+
 ## Suspension
 
 An effect that may suspend checks the live bindings of the current body.
@@ -174,6 +259,12 @@ no execution claim.
 
 ## Not yet
 
+A function whose result is a function or a future does not say what a hidden capture of it
+keeps, as `make : ref u32 -> () -> u32` with a raw pointer inside. Neither does one that
+only hands its input on to another function that spawns it, or to a place, a function or a
+future of its own that a task runs, one that spawns a field of a record declared without
+`new`, one that spawns a payload of a sum or lends it a place, or one that gives a
+function that stays to an input such as `store : (() -> u32) -> ()`.
 Handles inside captured containers and deeper payload ownership still keep
 native tasks local.
 [Local joins and races](../generate/turns.md#children-that-pause)
