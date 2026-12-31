@@ -96,6 +96,10 @@ let progress := (
   | checked_case
 )
 
+// A byte literal allocates on every use. Share these fragments across
+// all arms, so a long suite needs no per-step storage for the output.
+let fragments := new (bytes, bytes, bytes, bytes, bytes, bytes, bytes)
+
 let suite : bytes -> u32 -> u32 -> u32 :=
   | b base module -> match locate b module with
     | error_at line -> invalid line
@@ -107,8 +111,14 @@ let suite : bytes -> u32 -> u32 -> u32 :=
       let _ := print.text "\nlet suite_step :=\n";
       let _ := print.text "  | (suite_run : bytes, suite_index : u32) : bool -> ";
       let _ := print.text "match suite_index with\n";
-      body b first line no_case 0 base
+      body b (table_text ()) first line no_case 0 base
     )
+
+let table_text : () -> fragments :=
+  | () -> fragments (
+    "    | ", " -> suite_case suite_run ", " -> suite_close suite_run\n",
+    " when suite_live suite_run -> suite_expect suite_run ", " (", ") (", ")\n"
+  )
 
 // What the generated code uses of the runtime, which is a module. Imports
 // come first, so this one goes to the start of the suite's module. It ends
@@ -121,8 +131,8 @@ let import_runtime : u32 -> u32 :=
   )
 
 // index is the next step and base the first line of the suite's file.
-let body : bytes -> u32 -> u32 -> progress -> u32 -> u32 -> u32 :=
-  | b pos line open index base -> (
+let body : bytes -> fragments -> u32 -> u32 -> progress -> u32 -> u32 -> u32 :=
+  | b text pos line open index base -> (
     let p         := skip b pos;
     let raw       := line_stop b p;
     let end       := trim b p raw;
@@ -130,10 +140,10 @@ let body : bytes -> u32 -> u32 -> progress -> u32 -> u32 -> u32 :=
     let following := line + 1;
     let _         := require (0 < get (b, p)) line;
     match read_step b p end with
-      | ignored   -> body b next following open index base
+      | ignored   -> body b text next following open index base
       | malformed -> invalid line
       | closing   -> (
-        let steps := finish_case line open index;
+        let steps := finish_case text line open index;
         let _     := match trailing_error b next following with
           | 0   -> 0
           | bad -> invalid bad;
@@ -145,10 +155,10 @@ let body : bytes -> u32 -> u32 -> progress -> u32 -> u32 -> u32 :=
         let opened := match open with
           | no_case      -> index
           | bare_case    -> invalid line
-          | checked_case -> finish_case line open index;
+          | checked_case -> finish_case text line open index;
         let _ := require (valid_title b (p + 6) end) line;
-        let _ := open_case b (p + 5) end opened;
-        body b next following bare_case (opened + 1) base
+        let _ := open_case b text (p + 5) end opened;
+        body b text next following bare_case (opened + 1) base
       )
       | expectation (start, left, to_be, right) -> (
         let _ := match open with
@@ -156,31 +166,31 @@ let body : bytes -> u32 -> u32 -> progress -> u32 -> u32 -> u32 :=
           | bare_case    -> 0
           | checked_case -> 0;
         let _ := require (base - 1 < line) line;
-        let _ := assertion b (start - pos + 1) (left, to_be, right, end)
+        let _ := assertion b text (start - pos + 1) (left, to_be, right, end)
           (line + 1 - base) index;
-        body b next following checked_case (index + 1) base
+        body b text next following checked_case (index + 1) base
       )
   )
 
 // Close the open case and return the next step index.
-let finish_case : u32 -> progress -> u32 -> u32 :=
-  | line open index -> match open with
+let finish_case : fragments -> u32 -> progress -> u32 -> u32 :=
+  | text line open index -> match open with
     | no_case   -> invalid line
     | bare_case -> invalid line
     | checked_case -> (
-      let _ := arm index;
-      let _ := print.text "suite_close suite_run\n";
+      let fragments (prefix, _, close, _, _, _, _) := text;
+      let _ := arm prefix index close;
       index + 1
     )
 
 // Every step of the suite is one arm of the generated table suite_step:
 // its index, then the runtime call that opens a case, checks one
 // expectation or closes the case. An expectation's arm adds a guard.
-let arm : u32 -> u32 :=
-  | index -> (
-    let _ := print.text    "    | ";
+let arm : bytes -> u32 -> bytes -> u32 :=
+  | prefix index suffix -> (
+    let _ := print.text    prefix;
     let _ := print.decimal index;
-    print.text " -> "
+    print.text suffix
   )
 
 // The last arm passes over a filtered case's expectations and ends the
@@ -199,31 +209,31 @@ let finish_suite : u32 -> u32 :=
   )
 
 // A case opens with its title, which the runtime keeps for the report.
-let open_case : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b name end index -> (
-    let _ := arm index;
-    let _ := print.text "suite_case suite_run ";
+let open_case : bytes -> fragments -> u32 -> u32 -> u32 -> u32 :=
+  | b text name end index -> (
+    let fragments (prefix, open, _, _, _, _, _) := text;
+    let _ := arm prefix index open;
     let _ := print.part b name end;
-    print.text "\n"
+    write 10
   )
 
 // | expect LEFT to_be RIGHT becomes a step that evaluates
 // suite_expect suite_run LINE COLUMN (LEFT) (RIGHT) while its case
 // is not filtered out. LINE counts from base, the input line on which the
 // suite's file starts, and COLUMN is that of expect.
-let assertion : bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
-  | b column (left, to_be, right, end) line index -> (
-    let _ := print.text    "    | ";
-    let _ := print.decimal index;
-    let _ := print.text    " when suite_live suite_run -> suite_expect suite_run ";
+let assertion :
+  bytes -> fragments -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | b text column (left, to_be, right, end) line index -> (
+    let fragments (prefix, _, _, guard, first, between, last) := text;
+    let _ := arm prefix index guard;
     let _ := print.decimal line;
-    let _ := print.text    " ";
+    let _ := write 32;
     let _ := print.decimal column;
-    let _ := print.text    " (";
+    let _ := print.text    first;
     let _ := print.part b left to_be;
-    let _ := print.text ") (";
+    let _ := print.text between;
     let _ := print.part b right end;
-    print.text ")\n"
+    print.text last
   )
 
 // main starts the run with the path of the suite's file, which is empty
