@@ -255,6 +255,9 @@ static void encode(pass *p, const command *c, const span banks[2]) {
         dispatch(p, @"gathers", v, spans, false, s, line(v.single ? small : (small + LANES - 1) / LANES), line(TEAM),
                  4 * TEAM, false);
         return;
+    case UNPACK:
+        dispatch(p, @"unpacks", (variant){.add = add}, spans, false, s, line(e.x), line(TEAM), 0, true);
+        return;
     case PLUS: case MINUS: case TIMES: case OVER:
         v.edge = small != n;
         break;
@@ -401,15 +404,15 @@ uint32_t lyren_linalg_metal_open(const float *values, size_t value_count, const 
     }
 }
 
-// Copy items now and let the next list find them among the values.
-uint32_t lyren_linalg_metal_send(uint32_t number, uint32_t at, const float *items, size_t count) {
+// Copy bytes now and let the next list find them among the values.
+static uint32_t stage(uint32_t number, uint32_t at, const void *items, size_t size) {
     @autoreleasepool {
         LyrenSession *s = session_of(number);
-        if (!s || at > s->counts[0] || count > s->counts[0] - at) return DECLINED;
+        size_t bytes = (size + 3) & ~(size_t)3;
+        if (!s || at > s->counts[0] || bytes / 4 > s->counts[0] - at) return DECLINED;
         LyrenFlight *f = next_flight(s);
         if (!f) return DECLINED;
-        if (!count) return DONE;
-        size_t bytes = 4 * count;
+        if (!size) return DONE;
         if (f->used + bytes > f->staging.length) {
             // The command buffer keeps the old one for what it holds already.
             f->staging = shared(f->used + bytes);
@@ -417,11 +420,21 @@ uint32_t lyren_linalg_metal_send(uint32_t number, uint32_t at, const float *item
             if (!f->staging) return FAILED;
         }
         if (!f->sends) f->sends = [f->buffer blitCommandEncoder];
-        memcpy((char *)f->staging.contents + f->used, items, bytes);
+        char *to = (char *)f->staging.contents + f->used;
+        memset(to + bytes - 4, 0, 4);
+        memcpy(to, items, size);
         [f->sends copyFromBuffer:f->staging sourceOffset:f->used toBuffer:s->banks[0] destinationOffset:4 * (size_t)at size:bytes];
         f->used += bytes;
         return DONE;
     }
+}
+
+uint32_t lyren_linalg_metal_send(uint32_t number, uint32_t at, const float *items, size_t count) {
+    return stage(number, at, items, 4 * count);
+}
+
+uint32_t lyren_linalg_metal_send_bytes(uint32_t number, uint32_t at, const uint8_t *data, size_t count) {
+    return stage(number, at, data, count);
 }
 
 // Run a list behind those that fly, then keep some of the values for receive.

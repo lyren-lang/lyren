@@ -6,13 +6,13 @@ let env.core.(
   effect.(attempt, diverge, fail, state),
   failure.(bounds, oom),
   mem.(alloc, arena, mut, ref),
-  num.(f32, f64, i64, u32),
+  num.(f32, f64, i64, u32, u8),
   result.(err, ok, result),
 )
 let env.std.(
   linalg.commands,
   linalg.commands.(blank, command, grad, value),
-  linalg.host, linalg.products, linalg.stream, num.f64,
+  linalg.host, linalg.packed, linalg.products, linalg.stream, num.f64,
   testing.(expect, it, missed, suite),
   vec,
 )
@@ -113,6 +113,31 @@ let main :=
       same (vec.view values) want[0..11]
     with it "gives an item the same result in a span of sixteen and on its own"
       spans_agree 40
+    with it "divides every byte of an item like a quotient of f64"
+      let data   := mut (vec.empty_in room ())
+      let values := mut (vec.empty_in room ())
+      let grads  := mut (vec.empty_in room ())
+      let work   := mut (vec.empty_in room ())
+      vec.grow 259 (| i -> u8 (mod i 256)) data
+      vec.grow 325 (| _ -> f32 9) values
+      vec.grow 260 (| _ -> f32 1) grads
+      packed.pack (vec.view data) 1 values
+      let c := mut (blank commands.unpack 7 37 (value 66))
+      c.x := value 1
+      c.real := 255
+      let once := [c]
+      host.run once[0..1] values grads work
+      quotients 259 1 values[66..325]
+      single values[0..1] 9
+      c.dst := grad 1
+      let across := [c]
+      host.run across[0..1] values grads work
+      quotients 259 1 grads[1..260]
+      c.add := true
+      let more := [c]
+      host.run more[0..1] values grads work
+      quotients 259 2 grads[1..260]
+      single grads[0..1] 1
     with it "refuses an operand past the end and a class without a column"
       let values := mut (vec.empty_in room ())
       let grads  := mut (vec.empty_in room ())
@@ -142,6 +167,28 @@ let main :=
       words 11 (vec.view out) want[0..11]
 
     // Every length up to n, so an item meets both the vector and the scalar loop.
+    with it "sends bytes four in an item with zeros behind the last"
+      let device := stream.at_once host.run
+      let first : array f32 4 := [5, 6, 7, 8]
+      let data  : array u8 5  := [1, 2, 3, 128, 255]
+      let values := mut (vec.empty_in room ())
+      let grads  := mut (vec.empty_in room ())
+      let s      := mut (stream.empty_in room)
+      load first[0..4] values
+      let (open, send, close) := (device.open, device.send_bytes, device.close)
+      let start := device.start
+      let none  := [blank commands.skip 1 1 (value 0)]
+      let there := open values grads s
+      expect "${there}" "true"
+      refused (with (attempt bounds) (send 3 data[0..5] s))
+      send 1 data[0..5] s
+      send 4 data[0..0] s
+      start none[0..1] 0 1 s
+      start none[0..1] 0 1 s
+      refused (with (attempt bounds) (send 0 data[0..1] s))
+      close values grads s
+      let want : array f32 4 := [5, bits.f32 0x80030201, bits.f32 255, 8]
+      same (vec.view values) want[0..4]
     with it "keeps what each list left behind and has the buffers until close"
       let device := stream.at_once host.run
       let first : array f32 4 := [0, 0, 1, 2]
@@ -186,6 +233,16 @@ let main :=
       let last : array f32 4 := [10, 12, 5, 6]
       same (vec.view values) last[0..4]
       same (vec.view grads)  slope[0..1]
+
+// So many times each quotient, where the bytes start again after 255.
+let quotients : u32 -> f32 -> slice f32 -> () / missed, alloc, fail oom, fail bounds :=
+  | 0 _ _ -> ()
+  | n times xs -> (
+    let i := n - 1;
+    let q := f64.to_f32 (f64.of_i64 (i64 (i & 255)) / 255);
+    single xs[i..n] (times * q);
+    quotients i times xs
+  )
 
 let spans_agree : u32 -> () / missed, diverge, state, alloc, fail oom, fail bounds :=
   | 0 -> ()

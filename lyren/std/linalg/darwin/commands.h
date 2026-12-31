@@ -8,7 +8,7 @@
 enum {
     SKIP, FILL, MULTIPLY, PLUS, MINUS, TIMES, OVER, SCALE, GATE, GATHER, GATHER_TIMES,
     GATHER_OVER, RESIDUAL, RELU, EXP, LOGARITHM, LOGISTIC, SWISH, SMOOTH, SUM, SQUARED,
-    CLASSIFY, CODES,
+    CLASSIFY, UNPACK, CODES,
 };
 // BANKS is the first of four bits, one for each operand. The flags after them
 // are for join: a product adds the row z, applies relu, keeps an item where z
@@ -45,6 +45,7 @@ static extent extents(const command *c) {
     case SUM: return (extent){1, n, 0, 0};
     case SQUARED: return (extent){1, n, n, 0};
     case CLASSIFY: return (extent){n + 1, n, c->rows, 0};
+    case UNPACK: return (extent){n, (n + 3) / 4, 0, 0};
     default: return (extent){0};
     }
 }

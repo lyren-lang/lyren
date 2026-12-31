@@ -15,6 +15,7 @@ as such lists.
 | [stream](stream.lyr) | Lists that go to a device while it still runs the one before | Everything |
 | [host](host.lyr) | Command lists on the CPU with any product kernel | Everything |
 | [spans](spans.lyr) | The loops of the host over whole slices, sixteen items at a time | Everything |
+| [packed](packed.lyr) | Bytes, four in an item, and their quotients | Everything |
 | [activation](activation.lyr), [loss](loss.lyr) | Elementwise functions and softmax cross entropy with their slopes | Everything |
 
 ## Matrix products
@@ -68,6 +69,7 @@ Width divides cols, and inner is 1 or rows.
 | `bend curve` | The function of x[i], n items, then its slopes, n more |
 | `sum`, `squared` | The sum of x[i], or of (x[i] − y[i])² |
 | `classify` | The mean cross entropy of the rows of X, then its n partial derivatives. Y holds one class per row as the bits of a `u32` |
+| `unpack` | Byte i of X over real. An item of X holds four bytes, the first in its lowest bits |
 
 `add` adds the result to what dst holds, except for `classify`, which
 refuses it. With `single`, x[0] stands for every x[i] of `zip`, `scale` and
@@ -81,8 +83,8 @@ end of its buffer or a class without a column.
 ### The host
 
 The [host](host.lyr) computes most results in the scratch buffer and copies them.
-A product or a `scale` writes to dst at once if fewer items of its operands lie in the
-same buffer. Then it copies those operands first.
+A product, a `scale` or an `unpack` without `add` writes to dst at once if fewer items
+of its operands lie in the same buffer. Then it copies those operands first.
 
 `fill`, `scale`, `gate`, `relu`, and `zip` and `gather` with a row of Y for whole rows
 take sixteen items at a time. The other commands take one. Both ways give the same
@@ -92,18 +94,19 @@ time of each command.
 ### Streams
 
 A device waits for its list, so the GPU rests while the program prepares the next one.
-A [stream](stream.lyr) takes that list early. It has five operations on a `session`:
+A [stream](stream.lyr) takes that list early. It has six operations on a `session`:
 
 | Operation | What it does |
 | --- | --- |
 | `open values grads s` | Take both buffers, which stay empty until `close`. False if the device is missing, and then they keep their items |
 | `send at items s` | Put items among the values for the next list |
+| `send_bytes at data s` | The same for bytes, four in an item, with zeros behind the last one |
 | `start list at count s` | Run a list and keep count values from an index on, as this list leaves them |
 | `receive out s` | Wait for the oldest list and take what it kept. The length of out is that count |
 | `close values grads s` | Wait for all lists and give both buffers back |
 
 The results are those of lists that run one after another. Two lists may be under way.
-A third `start`, or a `send` for it, fails with `bounds` until a `receive`. So do an index
+A third `start`, or something sent for it, fails with `bounds` until a `receive`. So do an index
 past the end and a `receive` without a list. After `oom` the buffers stay in the session,
 and what they hold is undefined.
 
@@ -120,7 +123,7 @@ run the cases of [metal.lyr](../../../tests/next/linalg/metal.lyr) on it.
 
 | Word | Holds |
 | ---: | --- |
-| 0 | The opcode, 0 to 21, with the numbers of `number` in [commands.lyr](commands.lyr) |
+| 0 | The opcode, 0 to 22, with the numbers of `number` in [commands.lyr](commands.lyr) |
 | 1–4 | rows, cols, inner, width |
 | 5 | add 1, flip_x 2, flip_y 4, single 8, and 16, 32, 64, 128 if dst, x, y, z lie in grads |
 | 6–9 | The first item of dst, x, y, z |
@@ -181,9 +184,9 @@ export LYREN_LD="$PWD/lyren/std/linalg/darwin/ld.sh"
 "$lyr" test //std/linalg:spec
 ```
 
-The first program compares the GPU with the host on 3,768 commands. It also runs
-4,000 random lists as they are and once more so that nothing can join, and wants equal
-bits. The second program trains a network on both. For a Mac without a suitable GPU
+The first program compares the GPU with the host on 3,792 commands, and on every byte
+over 255. It also runs 4,000 random lists as they are and once more so that nothing can
+join, and wants equal bits. The second program trains a network on both. For a Mac without a suitable GPU
 they print `false` in front. The Macs of CI have none, so run both programs after a
 change to the adapter. To let Metal check the calls and the memory accesses of a
 built program, set `MTL_DEBUG_LAYER=1` and `MTL_SHADER_VALIDATION=1`.

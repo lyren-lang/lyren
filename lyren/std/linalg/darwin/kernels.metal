@@ -206,6 +206,17 @@ kernel void items(device const float *x [[buffer(0)]], device const float *y [[b
   out[i] = ADD ? out[i] + r : r;
 }
 
+// The four bytes of an item. The outputs can start anywhere, so a vector of
+// them is packed.
+kernel void unpacks(device const uint *x [[buffer(0)]], device float *out [[buffer(3)]],
+                    constant shape &s [[buffer(4)]], uint i [[thread_position_in_grid]]) {
+  const float4 r = float4(as_type<uchar4>(x[i])) / s.real;
+  device float *to = out + 4 * i;
+  const uint left = s.rows * s.cols - 4 * i;
+  if (!ADD && left >= 4) *(device packed_float4 *)to = r;
+  else for (uint b = 0; b < min(left, 4u); b++) to[b] = ADD ? to[b] + r[b] : r[b];
+}
+
 constant uint TEAM = 256;
 
 static float gathered(device const float *x, device const float *y, device const float *z,

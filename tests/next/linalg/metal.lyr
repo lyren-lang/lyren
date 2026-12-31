@@ -9,7 +9,7 @@ let env.core.(
   effect.(attempt, diverge, fail, state),
   failure.(bounds, oom),
   mem.(alloc, arena, mut, ref),
-  num.(f32, u32),
+  num.(f32, u32, u8),
   result.(err, ok, result),
 )
 let env.std.(
@@ -40,14 +40,14 @@ let main :=
         let long  := exercise sums (shapes + others) a b c d w;
         let list  := mut (vec.empty_in room ());
         let joint := joins 4000 list a b c d w;
-        (true, plain + long + joint + ahead metal.on_gpu)
+        (true, plain + long + joint + ahead metal.on_gpu + quotients a b c d w)
       )
       | false -> (false, 0)
 
 // Nine sizes for rows and columns, five depths, all flips, both ways to store.
 let shapes : u32 := 9 * 9 * 5 * 4 * 2
 
-let others : u32 := 20 * 6 * 2 * 2
+let others : u32 := 21 * 6 * 2 * 2
 
 // Products with hundreds of terms: three sizes, two depths, all flips, both
 // ways to store.
@@ -152,7 +152,7 @@ let random : u32 -> u32 -> command :=
       | 1 -> (33, 41, 20)
       | 2 -> (4, 12, 8)
       | _ -> (24, 24, 17);
-    let kind := mod (pick 2 k n) 16;
+    let kind := mod (pick 2 k n) 17;
     let into := held (slot k n);
     let c    := mut (
       match kind with
@@ -168,6 +168,7 @@ let random : u32 -> u32 -> command :=
         | 13 -> blank commands.scale  rows cols (value 10000)
         | 14 -> blank commands.gather rows cols (grad  12000)
         | 15 -> blank commands.fill     2    cols into
+        | 16 -> blank commands.unpack   rows cols into
         | _  -> blank commands.multiply rows cols into
     );
     c.x := match kind with
@@ -260,6 +261,29 @@ let random : u32 -> u32 -> command :=
 let moved : place -> place :=
   | p -> place (grads := p.grads, at := p.at + 1)
 
+// Every byte divided by 255. The bits have to be those of the host.
+let quotients :
+  mut (vec f32) -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) ->
+    u32 / alloc, fail oom, fail bounds, state :=
+  | a b c d w -> (
+    let last := mut (blank commands.unpack 1 256 (grad 0));
+    last.real := 255;
+    let list := [last];
+    all_bytes 64 a;
+    all_bytes 64 c;
+    host.run list[0..1] a b w;
+    match metal.offer list[0..1] c d w ∧ same 256 0 b d with
+      | true  -> 0
+      | false -> 400000
+  )
+
+let all_bytes : u32 -> mut (vec f32) -> () / state, fail bounds :=
+  | 0 _  -> ()
+  | n xs -> (
+    xs[n - 1] := bits.f32 (0x3020100 + 0x4040404 * (n - 1));
+    all_bytes (n - 1) xs
+  )
+
 let copies := arena 4000
 
 // Double two items that arrive while the list before may still run. The
@@ -279,16 +303,19 @@ let ahead : ref stream.stream -> u32 / alloc, diverge, fail oom, fail bounds, st
     twice.real := 2;
     let past := mut (blank commands.scale 1 2 (value 0));
     past.x := value 3;
-    let list := [twice, past];
-    let data := [f32 3, 4, 5, 6];
-    let want := [f32 6, 8, 10, 12, 5, 6, 7];
+    let list    := [twice, past];
+    let data    := [f32 3, 4, 5, 6];
+    let want    := [f32 6, 8, 10, 12, 5, 6, 7];
+    let raw     := [u8 1, 2, 3, 128, 255];
+    let bits_of := [bits.f32 0x80030201, bits.f32 255];
     let (open, send, start) := (device.open, device.send, device.start);
     let (receive, close) := (device.receive, device.close);
-    let there   := open xs gs s;
-    let early   := declined (with (attempt bounds) (receive two s));
-    let long    := declined (with (attempt bounds) (send 3 data[0..2] s));
-    let outside := declined (with (attempt bounds) (start list[1..2] 0 2 s));
-    let keeps   := declined (with (attempt bounds) (start list[0..1] 3 2 s));
+    let send_bytes := device.send_bytes;
+    let there      := open xs gs s;
+    let early      := declined (with (attempt bounds) (receive two s));
+    let long       := declined (with (attempt bounds) (send 3 data[0..2] s));
+    let outside    := declined (with (attempt bounds) (start list[1..2] 0 2 s));
+    let keeps      := declined (with (attempt bounds) (start list[0..1] 3 2 s));
     send 2 data[0..2] s;
     start list[0..1] 0 2 s;
     send 2 data[2..3] s;
@@ -306,6 +333,20 @@ let ahead : ref stream.stream -> u32 / alloc, diverge, fail oom, fail bounds, st
     let values := holds 0 (vec.view xs) want[2..6];
     let grads  := holds 0 (vec.view gs) want[6..7];
     let ended  := declined (with (attempt bounds) (send 0 data[0..1] s));
+    let again  := open xs gs s;
+    let wide   := declined (with (attempt bounds) (send_bytes 3 raw[0..5] s));
+    // The bytes go where the list before the last one had its items.
+    send 0 data[0..2] s;
+    start list[0..0] 0 2 s;
+    receive two s;
+    start list[0..0] 0 2 s;
+    receive two s;
+    send_bytes 1 raw[0..5] s;
+    send_bytes 0 raw[0..0] s;
+    start list[0..0] 1 2 s;
+    receive two s;
+    let packed := holds 0 (vec.view two) bits_of[0..2];
+    close xs gs s;
     let checks := [
       there,
       early,
@@ -320,8 +361,11 @@ let ahead : ref stream.stream -> u32 / alloc, diverge, fail oom, fail bounds, st
       values,
       grads,
       ended,
+      again,
+      wide,
+      packed,
     ];
-    failing 0 checks[0..13]
+    failing 0 checks[0..16]
   )
 
 let declined : result () bounds -> bool :=
@@ -427,7 +471,7 @@ let size : u32 -> u32 :=
 // a reduction, and repeat the right operand in every permitted way.
 let element : u32 -> command :=
   | i -> (
-    let code := match mod i 20 with
+    let code := match mod i 21 with
       | 0  -> commands.fill
       | 1  -> commands.zip commands.plus
       | 2  -> commands.zip commands.minus
@@ -447,8 +491,9 @@ let element : u32 -> command :=
       | 16 -> commands.bend commands.logistic
       | 17 -> commands.bend commands.swish
       | 18 -> commands.bend commands.smooth
+      | 19 -> commands.unpack
       | _  -> commands.classify;
-    let j := div i 20;
+    let j := div i 21;
     let (rows, cols, inner, width) := match mod j 6 with
       | 0 -> (1, 1, 1, 1)
       | 1 -> (3, 8, 3, 8)
