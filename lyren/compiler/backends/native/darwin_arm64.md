@@ -2,7 +2,7 @@
 
 Build `//compiler:darwin_arm64` from the [memory header](memory.lyr), the
 [Mach-O writer](darwin_macho.lyr), the [routines of C0](darwin_helpers.lyr), the
-[segment planner](darwin_segment.lyr) and the
+[segment planner](darwin_segment.lyr), the [leaf calls](darwin_leaves.lyr) and the
 [instruction emitter](darwin_arm64.lyr). The program reads
 one raw [B0 image](../../../bootstrap/b0/) from stdin and writes a
 little-endian arm64 Mach-O relocatable object defining `_main`. Check the
@@ -23,7 +23,7 @@ Set `tools` to their absolute directory. Proceed only after each command succeed
 work=$(mktemp -d /private/tmp/lyren-arm64.XXXXXXXX)
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 cat memory.lyr darwin_macho.lyr darwin_helpers.lyr darwin_segment.lyr \
-  darwin_arm64.lyr > "$work/lower.lyr"
+  darwin_leaves.lyr darwin_arm64.lyr > "$work/lower.lyr"
 "$tools/compiler" < "$work/lower.lyr" > "$work/lower.b0"
 "$tools/lower" < "$work/lower.b0" > "$work/lower.o"
 /usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 \
@@ -138,6 +138,7 @@ that holds it gets the code in place:
 | 70 | Check an index and subtract three | Keep the check and fold the adjustment |
 | 71 | Store a byte and return it | Keep the value in its register across the index check |
 | 72, 73 | Call returning a constant or a sum | Check the frame with CMP and push the result |
+| 74, 75 | Call computing a scaled address | Preserve the argument stores and use ADD with LSL or MADD |
 
 Groups 72 and 73 replace only a direct Call. Its target must start
 with a group 62 retreat by 0 through 65,535, compute the result, move
@@ -151,6 +152,20 @@ needed. Each helper still requires a return slot above the caller's.
 The second helper needs three free operand slots above the result.
 Charge 47 or 49 records including Call and Return. All entries into the
 callee still reach the original code, even at an interior instruction.
+
+Groups 74 and 75 require a retreat, a slot store of the argument,
+a constant base, the product of a constant stride and a load from
+the same slot, Add, the inverse frame move and Return. Require a
+nonnegative word-aligned slot displacement from the original frame.
+Check the retreat before storing. Both the slot and the scratch word
+at 12 keep the argument. The original frame is unchanged after the
+call and the address wraps at 32 bits.
+
+Group 74 pushes the stride before the slot load and needs five free
+operand slots. Group 75 loads the slot first and needs four. Both
+consume and replace one operand. Each costs 146 records, including
+both frame moves, the store, the load, two constants, Mul, Add, Call
+and Return.
 
 A single slot load immediately after a store to the same offset can
 reuse the popped register. A single load after a descending pair can
@@ -421,7 +436,7 @@ choose identical code. A generator returns the bytes it emitted, and
 that sum is the only size layout records.
 
 A segment checks the maximum number of free return slots required by
-its groups. A helper needs one. For groups 72 and 73, check that
+its groups. A helper needs one. For groups 72 through 75, check that
 `x21 + 8 < x25` before using the result. This leaves room for both
 the caller and a helper.
 

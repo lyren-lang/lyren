@@ -48,7 +48,7 @@ darwin_units() {
     linker=("$1/arm64.lyr" "$n"/{process_table,darwin_threads,darwin_files,darwin_sockets,darwin_process}.lyr)
     # Keep the shared prefix short enough for the plain C0 that builds the shim.
     {
-        cat "$n"/{darwin_macho,darwin_helpers,darwin_segment}.lyr
+        cat "$n"/{darwin_macho,darwin_helpers,darwin_segment,darwin_leaves}.lyr
         sed '/^let main :/,$d' "$n/darwin_arm64.lyr"
         cat "$n/darwin_host.lyr"
     } | dense > "$1/arm64.lyr"

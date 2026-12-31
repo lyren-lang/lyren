@@ -11,9 +11,10 @@ emits arm64 Mach-O objects for `ld`. The [process linker](#process-boundary) sup
 ## Build lyr
 
 From the repository root using `c0` and `darwin_arm64` from a boot's `workspace-tools`
-(wide binder needed because the driver exceeds plain C0's `122,879`-byte limit; see
-[wide limits](../bootstrap/c0/core/README.md#units-with-more-tokens); [join.sh](../../.x/join.sh)
-blanks comment-only lines):
+and the [wide binder](../bootstrap/c0/core/README.md#units-with-more-tokens).
+The driver exceeds plain C0's 122,879-byte limit. [join.sh](../../.x/join.sh)
+blanks comment-only lines. Use the boot script's dense prefix for both
+the linker and shim to fit the plain compiler's input limit.
 
 ```sh
 set -e
@@ -25,9 +26,12 @@ sdk=$(xcrun --sdk macosx --show-sdk-path)
 link_arm64() { /usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 \
   -syslibroot "$sdk" -lSystem -o "$1" "$2"; }
 
-cat "$native"/{darwin_macho,darwin_helpers,darwin_segment}.lyr > "$work/arm64.lyr"
-sed '/^let main :/,$d' "$native/darwin_arm64.lyr" >> "$work/arm64.lyr"
-cat "$native/darwin_host.lyr" >> "$work/arm64.lyr"
+source .x/first_stage.sh
+{
+  cat "$native"/{darwin_macho,darwin_helpers,darwin_segment,darwin_leaves}.lyr
+  sed '/^let main :/,$d' "$native/darwin_arm64.lyr"
+  cat "$native/darwin_host.lyr"
+} | dense > "$work/arm64.lyr"
 bash .x/join.sh "$core"/{layout_wide,lexer,modules,image,signatures,expressions,variants,emit,clauses}.lyr \
   "$native/process_entry.lyr" > "$work/bind.lyr"
 bash .x/join.sh "$native/memory.lyr" "$work/arm64.lyr" \
@@ -63,7 +67,7 @@ env -i PATH= "$work/sample" > "$work/out" && printf 'A\n' | cmp - "$work/out"
 ```
 
 For repeated builds, optionally link buffered LRP1 versions (`fast-c0` from `process.lyr` +
-core + `b0_entry.lyr`; `fast-lower` from `process.lyr` + `darwin_{macho,helpers,segment,arm64}.lyr`)
+core + `b0_entry.lyr`; `fast-lower` from `process.lyr` + `darwin_{macho,helpers,segment,leaves,arm64}.lyr`)
 through `$work/bind` and `$work/link`; their `.b0` and `.o` outputs match byte-for-byte.
 
 ### Acceptance replay

@@ -1,0 +1,129 @@
+// Inline a checked Call without changing the callee or any other entry.
+// A Call to a frame helper needs a second free return slot. The segment
+// header also charges the callee, both outer control transfers and all
+// helper records.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// Grouping has already recognized the frame helpers as 62. For a
+// backward call layout may have changed Const and Add from 1 and 5
+// to 41 and 45. No other ids have these residues modulo 40.
+let leaf_id : bytes -> u32 -> u32 -> u32 :=
+  | image target n -> (
+    let p := target * 5 + 4;
+    match get (image, p) with
+      | 62 when target + 5 < n -> match get (image, p + 10) with
+        | 61 when target + 12 < n -> scale_id image p
+        | 41 -> leaf_body image p (n - target)
+        | 1  -> leaf_body image p (n - target)
+        | _  -> 14
+      | _                      -> 14
+  )
+
+// After the retreat and slot store, look for a base and the two
+// factors in either order. Only the slot read can change the peak.
+let scale_id : bytes -> u32 -> u32 :=
+  | image p -> match get (image, p + 20) % 40 with
+    | 1 -> match get (image, p + 25) with
+      | 60 when get (image, p + 35) % 40 = 1 -> scale_slot image p 26 75
+      | op when op % 40 = 1 -> match get (image, p + 30) with
+        | 60 -> scale_slot image p 31 74
+        | _  -> 14
+      | _                   -> 14
+    | _ -> 14
+
+// The store and load must refer to the same word. Require a scaled
+// STR offset relative to the original frame. Slot offsets start at 16,
+// so the word is disjoint from the pointer and the scratch word at 12.
+let scale_slot : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | image p slot id -> (
+    let n := 0 - load_word image (p + 1);
+    let k := load_word image (p + 11);
+    match true with
+      | _ when k < n           -> 14
+      | _ when 0 < (k - n) % 4 -> 14
+      | _ when load_word image (p + slot) = k -> scale_product image p id
+      | _                                     -> 14
+  )
+
+// A previously lowered Mul can be 47 or part of group 55. Check the
+// Add independently since 55 also covers a following Sub.
+let scale_product : bytes -> u32 -> u32 -> u32 :=
+  | image p id -> match get (image, p + 45) % 40 with
+    | 5 -> match get (image, p + 40) with
+      | 7  -> frame_result image p 50 id
+      | 47 -> frame_result image p 50 id
+      | 55 -> frame_result image p 50 id
+      | _  -> 14
+    | _ -> 14
+
+// Restore the same frame without touching its bytes. Leave the input
+// at address 12 and in its slot, then replace it with the wrapping
+// address. ADD with LSL handles powers of two and MADD other factors.
+let frame_scale : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | t image at pos factor_at -> (
+    let p      := 4 + load_word image (at + 1) * 5;
+    let n      := 0 - load_word image (p + 1);
+    let off    := load_word image (p + 11) - n;
+    let frame  := frame_address t;
+    let cmp    := step t 1895825426 1795162130 n;
+    let check  := segment_trap t 2568 (pos + frame + cmp) 2;
+    let loads  := ensure t 1;
+    let q      := get (t, 2562) - 1;
+    let v      := into_reg t q;
+    let r      := q % 9;
+    let _      := put (t, 2576 + q, 1);
+    let left   := gen (t, 3103788640 + r);
+    let slot   := gen (t, 3103785280 + 256 * off + r);
+    let base   := gen_const t 9 (load_word image (p + 21));
+    let factor := load_word image (p + factor_at);
+    let mul    := scale_add t r factor;
+    frame + cmp + check + loads + v + left + slot + base + mul
+  )
+
+let scale_add : bytes -> u32 -> u32 -> u32 :=
+  | t r factor -> match power_shift factor 0 with
+    | 32    -> gen_const t 12 factor + gen (t, 453780480 + 33 * r)
+    | shift -> gen (t, 184549664 + 65537 * r + 1024 * shift)
+
+let leaf_body : bytes -> u32 -> u32 -> u32 :=
+  | image p left -> match get (image, p + 15) with
+    | 62 -> frame_result image p 15 72
+    | op when op % 40 = 1 -> match true with
+      | _ when left < 8 -> 14
+      | _ when get (image, p + 20) % 40 = 5 -> frame_result image p 25 73
+      | _                                   -> 14
+    | _                   -> 14
+
+// The last group must undo the first and lead directly to Return.
+let frame_result : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | image p skip id -> (
+    let n := 0 - load_word image (p + 1);
+    let q := p + skip;
+    match get (image, q) with
+      | 62 when 65535 < n -> 14
+      | 62 when load_word image (q + 1) = n -> match get (image, q + 10) with
+        | 15 -> id
+        | _  -> 14
+      | _                                   -> 14
+  )
+
+// The retreat can still trap. After CMP w13,limit the original 16-bit
+// offset proves the inverse safe. Neither result expression reads memory.
+let frame_test : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | t image at pos id -> (
+    let p    := 4 + load_word image (at + 1) * 5;
+    let load := match get (t, 2564) with
+      | 0 -> (let _ := put (t, 2564, 1); gen (t, 2034238061))
+      | _ -> 0;
+    let limit := 0 - load_word image (p + 1);
+    let cmp   := step t 1895825426 1795162130 limit;
+    let check := segment_trap t 2568 (pos + load + cmp) 2;
+    let extra := match id with
+      | 72 -> 0
+      | _  -> load_word image (p + 16);
+    let spare := reserve t;
+    let _     := push_entry t 2 (load_word image (p + 11) + extra);
+    load + cmp + check + spare
+  )

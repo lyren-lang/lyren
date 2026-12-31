@@ -135,6 +135,12 @@ both preserve the initial frame. With only one slot the first call
 must trap. The last call enters at A, bypassing the retreat. Advancing
 by 16 then gives 4112 from 4096 and traps from 65535.
 
+The scaled address test calls two functions with opposite operand
+orders. A frame of 16 places the saved index at address 32 during
+each call. The test prints the returned address, the low byte at
+12 and 32 and the restored frame. It checks a wrapping base and
+a frame one byte too low.
+
 ## Word reader leaf
 
 [words.lyr](words.lyr) is compiled alone with the native compiler and lowered
