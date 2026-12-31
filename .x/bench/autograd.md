@@ -259,35 +259,46 @@ The last bits differ because the GPU rounds `exp` and `log` in `f32`.
 These are median wall times and [min, max] in milliseconds on 2027-01-01, on an
 Apple M3 Pro with 18 GPU cores and macOS 26.7.5. After a warmup, five runs
 rotated which program ran first. Other work shared the Mac. The time per step
-leaves out the same program with zero steps, about 140 ms, which goes mostly to
-recording the first pass with the portable kernel. The first line records the
-calculation again at each step, with `linear_with accelerate.sgemm`,
-`backward_with accelerate.sgemm` and a loop that updates the weights.
+leaves out the same program with zero steps, about 135 ms for 1,024 and 265 ms for
+2,048, which goes mostly to recording the first pass with the portable kernel. The
+first line records the calculation again at each step, with
+`linear_with accelerate.sgemm`, `backward_with accelerate.sgemm` and a loop that
+updates the weights.
 
 | Hidden | Steps | Program | Wall | Per step |
 | ---: | ---: | --- | ---: | ---: |
-| 1,024 | 200 | Recorded anew, Accelerate | 3349 [3252, 3438] | 16.6 |
-| 1,024 | 200 | Replay, Accelerate | 3175 [3034, 3305] | 15.2 |
-| 1,024 | 200 | Replay, Metal | 497 [491, 523] | 1.8 |
-| 2,048 | 50 | Replay, Accelerate | 1676 [1664, 1698] | 28.3 |
-| 2,048 | 50 | Replay, Metal | 434 [432, 443] | 3.5 |
+| 1,024 | 200 | Recorded anew, Accelerate | 3316 [3288, 3419] | 16.4 |
+| 1,024 | 200 | Replay, Accelerate, one item at a time | 3144 [3096, 3226] | 15.0 |
+| 1,024 | 200 | Replay, Accelerate | 872 [866, 887] | 3.7 |
+| 1,024 | 200 | Replay, Metal | 505 [488, 571] | 1.9 |
+| 2,048 | 50 | Replay, Accelerate, one item at a time | 1760 [1745, 1818] | 29.9 |
+| 2,048 | 50 | Replay, Accelerate | 628 [626, 799] | 7.3 |
+| 2,048 | 50 | Replay, Metal | 437 [426, 532] | 3.5 |
 
-Two more runs of the wider network under heavier load gave slower times and a
-ratio of 9 instead of 8. Peak memory for the first network was 81 MiB with
-Accelerate and 85 MiB with Metal.
+The lines with one item at a time are the [host](../../lyren/std/linalg/README.md#the-host)
+before it used SIMD. The results have the same bits. The largest resident size for the
+first network was 77 MiB with Accelerate and 85 MiB with Metal.
 
-`metal.run` leaves short lists to Accelerate. The next table shows why. It gives
-microseconds per step for smaller networks. `metal.submit` always takes the GPU.
-Its cost varied between two sessions, so both appear.
+`metal.run` leaves short lists to Accelerate. The next table shows why. It gives the
+median microseconds per step for smaller networks, from 14 rounds of 100 steps.
+`metal.submit` always takes the GPU. Its cost varied by up to a factor of two between
+rounds.
 
-| Batch × inputs × hidden | Accelerate | `metal.submit` | `metal.run` picks |
-| --- | ---: | ---: | --- |
-| 32 × 64 × 64 | 39–40 | 197–460 | Accelerate |
-| 64 × 64 × 128 | 99–110 | 223–560 | Accelerate |
-| 64 × 128 × 256 | 219–250 | 244–620 | Accelerate |
-| 128 × 128 × 256 | 407–450 | 294–390 | Accelerate |
-| 128 × 256 × 256 | 504–520 | 424–700 | Accelerate |
-| 256 × 256 × 256 | 860–984 | 533–740 | Metal |
+| Batch × inputs × hidden | Accelerate | `metal.submit` | `metal.run` | It picks |
+| --- | ---: | ---: | ---: | --- |
+| 32 × 64 × 64 | 17 | 193 | 17 | Accelerate |
+| 64 × 64 × 128 | 31 | 183 | 31 | Accelerate |
+| 64 × 128 × 256 | 56 | 202 | 56 | Accelerate |
+| 128 × 128 × 256 | 90 | 226 | 90 | Accelerate |
+| 128 × 256 × 256 | 111 | 234 | 110 | Accelerate |
+| 256 × 256 × 256 | 200 | 351 | 201 | Accelerate |
+| 128 × 784 × 256 | 185 | 384 | 186 | Accelerate |
+| 256 × 256 × 512 | 334 | 451 | 339 | Accelerate |
+| 128 × 784 × 512 | 349 | 477 | 349 | Accelerate |
+| 256 × 512 × 512 | 470 | 566 | 402 | Metal |
+| 512 × 256 × 512 | 593 | 505 | 434 | Metal |
+| 128 × 784 × 1,024 | 708 | 587 | 520 | Metal |
+| 512 × 512 × 512 | 817 | 616 | 520 | Metal |
 
 - **Batching.** The gain comes from sending the whole step at once. An experiment
   gave each product of the [benchmark above](#native-simd-and-apple-accelerate)
@@ -300,6 +311,23 @@ Its cost varied between two sessions, so both appear.
   [compiler path](../../lyren/build/next.md) that did not finish this program.
 - **Other hosts.** The M5 of the [KPIs](#performance-kpis) and other GPUs have not
   run this benchmark.
+
+### Commands on the CPU
+
+`metal.run` adds up the time of a list from these prices. The products come from a fit
+to the first 13 networks above, which stayed within 15% of each measurement. The
+others are medians of five runs of 40 commands with 65,536 items, in picoseconds per
+item.
+
+| Command | Time | Command | Time |
+| --- | ---: | --- | ---: |
+| `multiply`, each term | 1.2 | `sum`, `squared`, `residual` | 700 |
+| `scale` | 80 | `gather_times`, `gather_over` | 1,200–1,500 |
+| `relu`, `zip` | 210 | `exp`, `logarithm`, `logistic` | 8,300–10,500 |
+| `zip` with one item per row | 2,000 | `swish`, `smooth` | 13,200, 26,000 |
+| `gather` into one item per row | 3,100 | `classify`, from the fit | 39,000 |
+
+### Moving the kernels
 
 The recorded pass kept its speed when the kernels moved to `linalg`. On the M3 Pro,
 25 alternating pairs of the square, odd, one-row and one-column workloads gave equal

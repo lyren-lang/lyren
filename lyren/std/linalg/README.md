@@ -13,6 +13,7 @@ as such lists.
 | [metal](metal.lyr) | Command lists on the GPU | Apple silicon, [linked](#link-the-adapters) |
 | [commands](commands.lyr) | The commands, without a way to run them | Everything |
 | [host](host.lyr) | Command lists on the CPU with any product kernel | Everything |
+| [spans](spans.lyr) | The loops of the host over whole slices, sixteen items at a time | Everything |
 | [activation](activation.lyr), [loss](loss.lyr) | Elementwise functions and softmax cross entropy with their slopes | Everything |
 
 ## Matrix products
@@ -76,6 +77,17 @@ third as scratch space. `host.run`, `host.run_with kernel`, `accelerate.run`
 and `metal.run` are devices. They fail with `bounds` for an operand past the
 end of its buffer or a class without a column.
 
+### The host
+
+The [host](host.lyr) computes most results in the scratch buffer and copies them.
+A product or a `scale` writes to dst at once if fewer items of its operands lie in the
+same buffer. Then it copies those operands first.
+
+`fill`, `scale`, `gate`, `relu`, and `zip` and `gather` with a row of Y for whole rows
+take sixteen items at a time. The other commands take one. Both ways give the same
+bits. The [measurements](../../../.x/bench/autograd.md#commands-on-the-cpu) give the
+time of each command.
+
 ### Another GPU
 
 `commands.encode` writes a list as words, eleven per command. It is all that
@@ -94,7 +106,7 @@ run the cases of [metal.lyr](../../../tests/next/linalg/metal.lyr) on it.
 ## Metal
 
 `metal.run` estimates the time of a list on the CPU. Short lists go to
-Accelerate, because one submission costs about as much as 0.7 ms of CPU work.
+Accelerate, because one submission costs about as much as 0.4 ms of CPU work.
 The [measurements](../../../.x/bench/autograd.md#training-on-the-gpu) give
 the limit. `metal.submit` always asks the GPU first, and `metal.offer` says
 whether the GPU ran the list.
@@ -111,7 +123,7 @@ whether the GPU ran the list.
 - Metal declines a list before it starts if the GPU lacks SIMD group matrices
   (family 7, from the M1 on), if a result overlaps an operand of the same
   command, or if a class has no column when the list starts. The host then
-  runs the list. It computes each result apart from its operands, so it can
+  runs the list. It keeps each result apart from its operands, so it can
   take an overlap, and it fails with `bounds` for the class.
 - Threads of a program can share the GPU. One list runs at a time.
 - If the GPU runs out of memory in the middle, the call fails with `oom`. The

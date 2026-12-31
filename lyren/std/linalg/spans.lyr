@@ -1,0 +1,179 @@
+// Loops over slices of equal length, sixteen items at a time. Every lane does
+// what the scalar step at the end does, so the bits do not depend on the
+// length. With single the first item of X stands for all of them.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(bounds),
+  mem.(mut),
+  num.(f32, u32),
+  simd.(select_lanes, simd),
+)
+let env.std.(linalg.commands, linalg.commands.(arithmetic))
+
+let wide := simd f32 16
+
+let {pub} fill : f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | v out -> fill_first (slice.len out) v out
+
+let fill_first : u32 -> f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | n v out when 15 < n -> (
+    let at := n - 16;
+    simd.store (simd.splat 16 v) out[at..at + 16];
+    fill_first at v out
+  )
+  | 0 _ _   -> ()
+  | n v out -> (
+    out[n - 1] := v;
+    fill_first (n - 1) v out
+  )
+
+let {pub} copy : slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | x out -> copy_first (slice.len out) x out
+
+let copy_first : u32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | n x out when 15 < n -> (
+    let at := n - 16;
+    simd.store (simd.load x[at..at + 16]) out[at..at + 16];
+    copy_first at x out
+  )
+  | 0 _ _   -> ()
+  | n x out -> (
+    out[n - 1] := x[n - 1];
+    copy_first (n - 1) x out
+  )
+
+let {pub} add : slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | x out -> add_first (slice.len out) x out
+
+let add_first : u32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | n x out when 15 < n -> (
+    let at := n - 16;
+    simd.store (simd.load out[at..at + 16] + simd.load x[at..at + 16]) out[at..at + 16];
+    add_first at x out
+  )
+  | 0 _ _   -> ()
+  | n x out -> (
+    out[n - 1] := out[n - 1] + x[n - 1];
+    add_first (n - 1) x out
+  )
+
+let {pub} scale :
+  bool -> f32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | single by x out -> scale_first (slice.len out) single by x out
+
+let scale_first :
+  u32 -> bool -> f32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | n single by x out when 15 < n -> (
+    let at := n - 16;
+    simd.store (lanes single at x * simd.splat 16 by) out[at..at + 16];
+    scale_first at single by x out
+  )
+  | 0 _ _ _ _ -> ()
+  | n single by x out -> (
+    out[n - 1] := item single (n - 1) x * by;
+    scale_first (n - 1) single by x out
+  )
+
+let {pub} add_scaled :
+  bool -> f32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | single by x out -> add_scaled_first (slice.len out) single by x out
+
+let add_scaled_first :
+  u32 -> bool -> f32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | n single by x out when 15 < n -> (
+    let at   := n - 16;
+    let more := lanes single at x * simd.splat 16 by;
+    simd.store (simd.load out[at..at + 16] + more) out[at..at + 16];
+    add_scaled_first at single by x out
+  )
+  | 0 _ _ _ _ -> ()
+  | n single by x out -> (
+    out[n - 1] := out[n - 1] + item single (n - 1) x * by;
+    add_scaled_first (n - 1) single by x out
+  )
+
+let {pub} relu : slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | x out -> relu_first (slice.len out) x out
+
+let relu_first : u32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | n x out when 15 < n -> (
+    let at   := n - 16;
+    let v    := simd.load x[at..at + 16];
+    let zero := simd.splat 16 (f32 0);
+    simd.store (select_lanes (simd.le v zero) zero v) out[at..at + 16];
+    relu_first at x out
+  )
+  | 0 _ _   -> ()
+  | n x out -> (
+    out[n - 1] := match x[n - 1] with
+      | v when v ≤ 0 -> f32 0
+      | v            -> v;
+    relu_first (n - 1) x out
+  )
+
+// The slope of relu comes from its output Y.
+let {pub} gate :
+  bool -> slice f32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | single x y out -> gate_first (slice.len out) single x y out
+
+let gate_first :
+  u32 -> bool -> slice f32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | n single x y out when 15 < n -> (
+    let at    := n - 16;
+    let zero  := simd.splat 16 (f32 0);
+    let one   := simd.splat 16 (f32 1);
+    let slope := select_lanes (simd.le (simd.load y[at..at + 16]) zero) zero one;
+    simd.store (lanes single at x * slope) out[at..at + 16];
+    gate_first at single x y out
+  )
+  | 0 _ _ _ _ -> ()
+  | n single x y out -> (
+    let slope := match y[n - 1] with
+      | v when v ≤ 0 -> f32 0
+      | _            -> f32 1;
+    out[n - 1] := item single (n - 1) x * slope;
+    gate_first (n - 1) single x y out
+  )
+
+let {pub} zip :
+  arithmetic -> bool -> slice f32 -> slice f32 -> mut (slice f32) ->
+    () / state, fail bounds :=
+  | op single x y out -> zip_first (slice.len out) op single x y out
+
+let zip_first :
+  u32 -> arithmetic -> bool -> slice f32 -> slice f32 -> mut (slice f32) ->
+    () / state, fail bounds :=
+  | n op single x y out when 15 < n -> (
+    let at := n - 16;
+    let a  := lanes single at x;
+    let b  := simd.load y[at..at + 16];
+    let c  := match op with
+      | commands.plus  -> a + b
+      | commands.minus -> a - b
+      | commands.times -> a * b
+      | commands.over  -> a / b;
+    simd.store c out[at..at + 16];
+    zip_first at op single x y out
+  )
+  | 0 _ _ _ _ _ -> ()
+  | n op single x y out -> (
+    out[n - 1] := pair op (item single (n - 1) x) y[n - 1];
+    zip_first (n - 1) op single x y out
+  )
+
+let {pub} pair : arithmetic -> f32 -> f32 -> f32 :=
+  | op a b -> match op with
+    | commands.plus  -> a + b
+    | commands.minus -> a - b
+    | commands.times -> a * b
+    | commands.over  -> a / b
+
+let lanes : bool -> u32 -> slice f32 -> wide / fail bounds :=
+  | true _ x   -> simd.splat 16 x[0]
+  | false at x -> simd.load x[at..at + 16]
+
+let {pub} item : bool -> u32 -> slice f32 -> f32 / fail bounds :=
+  | true _ x  -> x[0]
+  | false i x -> x[i]

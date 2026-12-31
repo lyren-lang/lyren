@@ -90,36 +90,43 @@ the distances grow with the epochs, and their order says little about a library.
 
 ## Speed
 
-Lyren takes about three times as long as MLX and PyTorch on the same GPU. On the CPU
-it takes about five times as long as PyTorch.
+On the same GPU, Lyren takes about three times as long as MLX and PyTorch, and about
+six times when other programs keep the Mac busy. On the CPU it takes 1.2 to 1.7 times
+as long as PyTorch.
 
 These are milliseconds for one epoch of Fashion-MNIST, as the median and [min, max] of
 the epochs 2 to 5 in three runs. The programs ran one at a time in a rotating order on
 2027-01-01, on an Apple M3 Pro with 18 GPU cores and macOS 26.7.5. Other work shared
-the Mac. MNIST gave the same medians within 4%.
+the Mac.
 
 | Program | 128 images in a batch | 1,024 images in a batch |
 | --- | ---: | ---: |
-| MLX | 105 [105, 105] | 67 [66, 70] |
-| PyTorch, MPS | 116 [116, 118] | 70 [68, 70] |
-| Lyren, Metal | 353 [347, 363] | 182 [175, 192] |
-| PyTorch, CPU | 325 [323, 327] | 199 [196, 202] |
-| Lyren, Accelerate | 1,632 [1,610, 1,642] | 1,047 [1,041, 1,060] |
+| MLX | 105 [103, 106] | 66 [65, 66] |
+| PyTorch, MPS | 116 [115, 120] | 69 [68, 69] |
+| Lyren, Metal | 680 [350, 698] | 368 [263, 493] |
+| Lyren, Metal, an earlier session | 353 [347, 363] | 182 [175, 192] |
+| PyTorch, CPU | 332 [329, 388] | 209 [203, 212] |
+| Lyren, Accelerate | 404 [401, 407] | 348 [345, 355] |
 
 For the second column set `batch` and `BATCH` to 1,024 in both programs, and `trial`
 to 250. With 1,000 test images at once the program would leave the
 [heap of 256 MiB](../../../.x/bench/autograd.md#training-on-the-gpu).
 
-A step with 128 images took 754 µs with Metal. An adapter with clocks in it told where
-they go:
+Between the sessions the median of Lyren with Metal doubled, while MLX and PyTorch on the
+GPU stayed within 2%. An older build of Lyren was as slow in the second one. So on a busy
+Mac `accelerate` can be the faster device.
+
+In the faster session a step with 128 images took 754 µs. An adapter with clocks in it
+told where they go:
 
 - **The GPU works for 380 µs.** All of MLX's step takes 224 µs.
 - **Waiting costs 260 µs more.** Every replay waits for the GPU, while MLX and PyTorch
   queue the next step. With a wait after every step they took 183 and 229 ms for an
-  epoch instead of 105 and 116. The GPU may also run slower after each pause. That is
-  a guess, since nothing here measured its clock.
+  epoch instead of 105 and 116. The GPU may also run slower after each pause, which
+  would explain the slower session. That is a guess, since nothing here measured its
+  clock.
 - **Reading a batch takes 120 µs.** The CPU looks up each pixel. The other programs keep
   the images on the GPU.
 
-On the CPU the products are not the reason, since PyTorch uses Accelerate too. The
-[runner](../../std/linalg/host.lyr) computes everything else one item at a time.
+On the CPU a step takes 863 µs, of which 120 µs go to reading the batch. About a third of
+the time goes to the products, for which PyTorch uses Accelerate too.

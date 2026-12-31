@@ -1,5 +1,5 @@
-// Run commands on the CPU with a choice of product kernel. Every command
-// computes its result in the work buffer first, so operands may overlap.
+// Run commands on the CPU with a choice of product kernel. Operands may
+// overlap the result, since one or the other goes through the work buffer.
 let env.core.(
   arith.(bits),
   array.(slice, vec),
@@ -15,7 +15,7 @@ let env.std.(
   linalg.commands.(arithmetic, command, curve, place),
   linalg.loss, linalg.products,
   linalg.products.(kernel, product),
-  num.f64,
+  linalg.spans, num.f64,
 )
 
 let {pub} run :
@@ -33,16 +33,102 @@ let from :
     () / alloc, fail oom, fail bounds, state :=
   | i backend list values grads work when i < slice.len list -> (
     let c := list[i];
-    let n := length c;
-    prepare n work;
-    evaluate backend c (vec.view values) (vec.view grads) work;
-    let at := c.dst.at;
-    match c.dst.grads with
-      | true  -> commit n c.add work[0..n] (mut grads[at..at  + n])
-      | false -> commit n c.add work[0..n] (mut values[at..at + n]);
+    match (direct c, c.dst.grads) with
+      | (true, true)  -> straight backend c (vec.view values) grads  work
+      | (true, false) -> straight backend c (vec.view grads)  values work
+      | (false, _)    -> buffered backend c values grads work;
     from (i + 1) backend list values grads work
   )
   | _ _ _ _ _ _ -> ()
+
+// Products and scaling can write in place. They do if that copies fewer items.
+let direct : ref command -> bool :=
+  | c -> (
+    let (left, right) := copied c;
+    match c.code with
+      | commands.multiply when left + right < c.rows * c.cols -> true
+      | commands.scale    when left + right < c.rows * c.cols -> true
+      | _                                                     -> false
+  )
+
+// The items of X and Y that lie in the buffer with the result.
+let copied : ref command -> (u32, u32) :=
+  | c -> (
+    let (left, right) := sizes c;
+    let x := match beside c.x c.dst with
+      | true  -> left
+      | false -> 0;
+    let y := match beside c.y c.dst with
+      | true  -> right
+      | false -> 0;
+    (x, y)
+  )
+
+let sizes : ref command -> (u32, u32) :=
+  | c -> match c.code with
+    | commands.multiply -> (c.rows * c.inner, c.inner * c.cols)
+    | _ when c.single   -> (1, 0)
+    | _                 -> (c.rows * c.cols, 0)
+
+let beside : ref place -> ref place -> bool :=
+  | p q -> match (p.grads, q.grads) with
+    | (true, true)   -> true
+    | (false, false) -> true
+    | _              -> false
+
+let straight :
+  kernel -> ref command -> slice f32 -> mut (vec f32) -> mut (vec f32) ->
+    () / alloc, fail oom, fail bounds, state :=
+  | backend c other dst work -> (
+    let n  := c.rows * c.cols;
+    let at := c.dst.at;
+    let (left, right) := sizes c;
+    let (a, b) := copied c;
+    prepare (a + b) work;
+    save a c.x.at (vec.view dst) (mut work[0..a]);
+    save b c.y.at (vec.view dst) (mut work[a..a + b]);
+    let x := match beside c.x c.dst with
+      | true  -> work[0..a]
+      | false -> other[c.x.at..c.x.at + left];
+    match c.code with
+      | commands.multiply -> (
+        let y := match beside c.y c.dst with
+          | true  -> work[a..a + b]
+          | false -> other[c.y.at..c.y.at + right];
+        backend (product_of c c.add) x y (mut dst[at..at + n])
+      )
+      | _ when c.add -> spans.add_scaled c.single c.real x (mut dst[at..at + n])
+      | _            -> spans.scale c.single c.real x (mut dst[at..at + n])
+  )
+
+let save : u32 -> u32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | 0 _ _ _     -> ()
+  | n at xs out -> spans.copy xs[at..at + n] out
+
+let product_of : ref command -> bool -> product :=
+  | c add -> product (
+    m           := c.rows,
+    k           := c.inner,
+    n           := c.cols,
+    transpose_a := c.flip_x,
+    transpose_b := c.flip_y,
+    beta        := match add with
+      | true  -> 1
+      | false -> 0,
+  )
+
+let buffered :
+  kernel -> ref command -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) ->
+    () / alloc, fail oom, fail bounds, state :=
+  | backend c values grads work -> (
+    let n  := length c;
+    let at := c.dst.at;
+    prepare n work;
+    evaluate backend c (vec.view values) (vec.view grads) work;
+    match c.dst.grads with
+      | true  -> commit c.add work[0..n] (mut grads[at..at  + n])
+      | false -> commit c.add work[0..n] (mut values[at..at + n])
+  )
 
 // The number of items that a command writes.
 let length : ref command -> u32 :=
@@ -67,25 +153,9 @@ let extend : u32 -> mut (vec f32) -> () / alloc, fail oom, state :=
     | ok _  -> extend (n - 1) xs
     | err _ -> fail (oom ())
 
-// Slices keep their address and length in registers. A vec reads both again
-// for every item.
-let commit : u32 -> bool -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
-  | n true  work dst -> accumulate n work dst
-  | n false work dst -> replace n work dst
-
-let accumulate : u32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
-  | 0 _ _ -> ()
-  | n work dst -> (
-    dst[n - 1] := dst[n - 1] + work[n - 1];
-    accumulate (n - 1) work dst
-  )
-
-let replace : u32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
-  | 0 _ _ -> ()
-  | n work dst -> (
-    dst[n - 1] := work[n - 1];
-    replace (n - 1) work dst
-  )
+let commit : bool -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | true work dst  -> spans.add  work dst
+  | false work dst -> spans.copy work dst
 
 let evaluate :
   kernel -> ref command -> slice f32 -> slice f32 -> mut (vec f32) ->
@@ -98,35 +168,32 @@ let evaluate :
     let z     := from_place c.z values grads;
     match c.code with
       | commands.skip     -> ()
-      | commands.fill     -> constant n c.real (mut out[0..n])
+      | commands.fill     -> spans.fill c.real (mut out[0..n])
       | commands.multiply -> (
-        let p := product (
-          m           := c.rows,
-          k           := c.inner,
-          n           := c.cols,
-          transpose_a := c.flip_x,
-          transpose_b := c.flip_y,
-          beta        := 0,
-        );
+        let p := product_of c false;
         backend p x[0..c.rows * c.inner] y[0..c.inner * c.cols] (mut out[0..n])
       )
-      | commands.zip op   -> zip n op c x y (mut out[0..n])
-      | commands.scale    -> scale n c x (mut out[0..n])
-      | commands.gate     -> gate n c x y (mut out[0..n])
-      | commands.gather   -> (
-        constant small 0 (mut out[0..small]);
-        gather 0 n c x (mut out[0..small])
+      | commands.zip op when c.width = c.cols ->
+        zip_rows c.rows op c x y (mut out[0..n])
+      | commands.zip op -> zip n op c x y (mut out[0..n])
+      | commands.scale  -> spans.scale c.single c.real x (mut out[0..n])
+      | commands.gate   -> spans.gate c.single x y (mut out[0..n])
+      | commands.gather -> (
+        spans.fill 0 (mut out[0..small]);
+        match c.width with
+          | w when w = c.cols -> gather_rows c.rows c x (mut out[0..small])
+          | _                 -> gather 0 n c x (mut out[0..small])
       )
       | commands.gather_times -> (
-        constant small 0 (mut out[0..small]);
+        spans.fill 0 (mut out[0..small]);
         gather_times 0 n c x y (mut out[0..small])
       )
       | commands.gather_over  -> (
-        constant small 0 (mut out[0..small]);
+        spans.fill 0 (mut out[0..small]);
         gather_over 0 n c x y z (mut out[0..small])
       )
       | commands.residual     -> residual n z[0] x y (mut out[0..n])
-      | commands.relu     -> relu n x (mut out[0..n])
+      | commands.relu     -> spans.relu x (mut out[0..n])
       | commands.exp      -> exp n x (mut out[0..n])
       | commands.bend how -> bend n n how x (mut out[0..2 * n])
       | commands.sum     -> (
@@ -148,12 +215,41 @@ let from_place : ref place -> slice f32 -> slice f32 -> slice f32 / fail bounds 
     | true  -> grads[p.at..slice.len grads]
     | false -> values[p.at..slice.len values]
 
-let constant : u32 -> f32 -> mut (slice f32) -> () / state, fail bounds :=
-  | 0 _ _    -> ()
-  | n by out -> (
-    out[n - 1] := by;
-    constant (n - 1) by out
+// Each row of X with the row of Y for it. Without repeats all rows are one span.
+let zip_rows :
+  u32 -> arithmetic -> ref command -> slice f32 -> slice f32 -> mut (slice f32) ->
+    () / state, fail bounds :=
+  | left op c x y out when c.inner = 1 -> (
+    match left with
+      | 0 -> ()
+      | _ -> (
+        let end := left * c.cols;
+        let at  := end - c.cols;
+        spans.zip op c.single (
+          row_of c.single at end x
+        ) y[0..c.cols] (mut out[at..end]);
+        zip_rows (left - 1) op c x y out
+      )
   )
+  | _ op c x y out -> spans.zip op c.single x y out
+
+let row_of : bool -> u32 -> u32 -> slice f32 -> slice f32 / fail bounds :=
+  | true _ _ x       -> x[0..1]
+  | false from end x -> x[from..end]
+
+// Rows go in order, since the order of a sum decides its rounding.
+let gather_rows :
+  u32 -> ref command -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | left c x out when c.inner = 1 -> (
+    match left with
+      | 0 -> ()
+      | _ -> (
+        let at := (c.rows - left) * c.cols;
+        spans.add_scaled false c.real x[at..at + c.cols] out;
+        gather_rows (left - 1) c x out
+      )
+  )
+  | _ c x out -> spans.add_scaled false c.real x out
 
 let zip :
   u32 -> arithmetic -> ref command -> slice f32 -> slice f32 -> mut (slice f32) ->
@@ -161,41 +257,9 @@ let zip :
   | 0 _ _ _ _ _    -> ()
   | n op c x y out -> (
     let i := n - 1;
-    let a := pick c i x;
     let b := y[commands.repeated i c.cols c.inner c.width];
-    out[i] := match op with
-      | commands.plus  -> a + b
-      | commands.minus -> a - b
-      | commands.times -> a * b
-      | commands.over  -> a / b;
+    out[i] := spans.pair op (spans.item c.single i x) b;
     zip (n - 1) op c x y out
-  )
-
-// One item stands for a matrix that holds it everywhere.
-let pick : ref command -> u32 -> slice f32 -> f32 / fail bounds :=
-  | c i x -> match c.single with
-    | true  -> x[0]
-    | false -> x[i]
-
-let scale :
-  u32 -> ref command -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
-  | 0 _ _ _   -> ()
-  | n c x out -> (
-    out[n - 1] := pick c (n - 1) x * c.real;
-    scale (n - 1) c x out
-  )
-
-// The slope of relu comes from its output.
-let gate :
-  u32 -> ref command -> slice f32 -> slice f32 -> mut (slice f32) ->
-    () / state, fail bounds :=
-  | 0 _ _ _ _   -> ()
-  | n c x y out -> (
-    let slope := match y[n - 1] with
-      | v when v ≤ 0 -> f32 0
-      | _            -> f32 1;
-    out[n - 1] := pick c (n - 1) x * slope;
-    gate (n - 1) c x y out
   )
 
 let gather :
@@ -236,15 +300,6 @@ let residual :
     let term := seed * (x[n - 1] - y[n - 1]);
     out[n - 1] := term + term;
     residual (n - 1) seed x y out
-  )
-
-let relu : u32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
-  | 0 _ _   -> ()
-  | n x out -> (
-    out[n - 1] := match x[n - 1] with
-      | v when v ≤ 0 -> f32 0
-      | v            -> v;
-    relu (n - 1) x out
   )
 
 let exp : u32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=

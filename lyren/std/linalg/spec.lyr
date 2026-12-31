@@ -1,23 +1,23 @@
 // Products and commands worked out on paper.
 let env.core.(
-  arith.(bits),
+  arith.(bits, mod),
   array.(array, slice, vec),
   bool.(bool, false, true),
-  effect.(attempt, fail, state),
+  effect.(attempt, diverge, fail, state),
   failure.(bounds, oom),
   mem.(alloc, arena, mut, ref),
-  num.(f32, u32),
+  num.(f32, f64, i64, u32),
   result.(err, ok, result),
 )
 let env.std.(
   linalg.commands,
   linalg.commands.(blank, command, grad, value),
-  linalg.host, linalg.products,
+  linalg.host, linalg.products, num.f64,
   testing.(expect, it, missed, suite),
   vec,
 )
 
-let room := arena 100000
+let room := arena 4000000
 
 let main :=
   | () -> with suite
@@ -96,6 +96,23 @@ let main :=
       let summed : array f32 6 := [0, 0, 0, 0, 16, 24]
       same (vec.view values) moved[0..6]
       same (vec.view grads)  summed[0..6]
+    with it "adds a product to the buffer that holds both of its operands"
+      let values := mut (vec.empty_in room ())
+      let grads  := mut (vec.empty_in room ())
+      let work   := mut (vec.empty_in room ())
+      let data : array f32 11 := [2, 3, 5, 7, 1, 1, 1, 1, 1, 1, 9]
+      load data[0..11] values
+      let c := mut (blank commands.multiply 2 3 (value 1))
+      c.inner := 1
+      c.x := value 0
+      c.y := value 2
+      c.add := true
+      let list := [c]
+      host.run list[0..1] values grads work
+      let want : array f32 11 := [2, 13, 19, 9, 16, 22, 4, 1, 1, 1, 9]
+      same (vec.view values) want[0..11]
+    with it "gives an item the same result in a span of sixteen and on its own"
+      spans_agree 40
     with it "refuses an operand past the end and a class without a column"
       let values := mut (vec.empty_in room ())
       let grads  := mut (vec.empty_in room ())
@@ -123,6 +140,68 @@ let main :=
       commands.encode list[0..1] out
       let want : array u32 11 := [2, 2, 3, 5, 0, 85, 4, 6, 7, 0, 0x3f800000]
       words 11 (vec.view out) want[0..11]
+
+// Every length up to n, so an item meets both the vector and the scalar loop.
+let spans_agree : u32 -> () / missed, diverge, state, alloc, fail oom, fail bounds :=
+  | 0 -> ()
+  | n -> (
+    each_code n 2 (commands.zip commands.plus) (| a b -> a + b);
+    each_code n 2 (commands.zip commands.minus) (| a b -> a - b);
+    each_code n 2 (commands.zip commands.times) (| a b -> a * b);
+    each_code n 2 (commands.zip commands.over) (| a b -> a / b);
+    each_code n 2 commands.scale  (| a _ -> a * -3);
+    each_code n 2 commands.gather (| a _ -> a * -3);
+    each_code n 2 commands.relu (| a _ -> positive a a);
+    each_code n 2 commands.gate (| a b -> a * positive b 1);
+    each_code n 1 (commands.zip commands.minus) (| a b -> a - b);
+    each_code n 1 (commands.zip commands.over) (| a b -> a / b);
+    spans_agree (n - 1)
+  )
+
+let positive : f32 -> f32 -> f32 :=
+  | x _ when x ≤ 0 -> 0
+  | _ y            -> y
+
+// Two rows of one command, added to a result of ones. Inner counts the rows of Y.
+let each_code :
+  u32 -> u32 -> commands.opcode -> (f32 -> f32 -> f32) ->
+    () / missed, diverge, state, alloc, fail oom, fail bounds :=
+  | cols inner code f -> (
+    let values := mut (vec.empty_in room ());
+    let grads  := mut (vec.empty_in room ());
+    let work   := mut (vec.empty_in room ());
+    vec.grow (2 * cols) sample values;
+    vec.grow (2 * cols) (| i -> sample (i + 3)) values;
+    vec.grow (2 * cols) (| _ -> f32 1) grads;
+    let c := mut (blank code 2 cols (grad 0));
+    c.inner := inner;
+    c.width := cols;
+    c.y := value (2 * cols);
+    c.real := -3;
+    c.add := true;
+    let list := [c];
+    host.run list[0..1] values grads work;
+    agree (2 * cols) (inner * cols) f (vec.view values) (vec.view grads)
+  )
+
+let agree :
+  u32 -> u32 -> (f32 -> f32 -> f32) -> slice f32 -> slice f32 ->
+    () / missed, alloc, fail oom, fail bounds :=
+  | 0 _ _ _ _ -> ()
+  | n small f xs out when 0 < small -> (
+    let y    := xs[slice.len out + mod (n - 1) small];
+    let want := 1 + f xs[n - 1] y;
+    expect "${bits.u32 out[n - 1]}" "${bits.u32 want}";
+    agree (n - 1) small f xs out
+  )
+  | _ _ _ _ _ -> fail (bounds ())
+
+// Small numbers of both signs, with a zero in every seventh place.
+let sample : u32 -> f32 :=
+  | i -> (
+    let step := i64 (mod (i * 5) 7) - 3;
+    f64.to_f32 (f64.of_i64 step * 0.75)
+  )
 
 let load : slice f32 -> mut (vec f32) -> () / alloc, fail oom, state :=
   | data xs -> match vec.append data xs with
