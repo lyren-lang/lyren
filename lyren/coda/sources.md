@@ -111,7 +111,9 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
    strongly connected component that contains a non-tail call between its members. Every
    member can reach that call and return along graph edges. No closed walk can leave the
    component. The scan borrows the heads, edges and search stack of the later Wire graph.
-   Only the flags survive. A name from another module leads the scan into its whole
+   Both traversals have 16,384 rows of 12 bytes for edges. The tree scan resets
+   the edge count before Wire uses the table. Only the flags survive.
+   A name from another module leads the scan into its whole
    declaration. It goes there once and copies the edges for each later use, unless that one
    lies deeper or they pass the limit. Both searches store the parent and next edge in the
    table so a long path uses constant host stack space. After the last function, use the

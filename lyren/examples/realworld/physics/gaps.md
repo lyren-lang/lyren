@@ -252,7 +252,7 @@ No way to build has threads that share an array.
 - The checker had 2 MiB of memory, and the engine in space filled them when the checker
   got tables for its names. The answer was `N33`, without a word about memory.
   [memory.lyr](../../../elaborate/memory.lyr) now has 3 MiB.
-- Coda counts at most 8,192 calls in a program. The engine in space has more than 4,096,
+- Coda scans up to 16,384 call edges in the tree. The engine in space has more than 4,096,
   where the limit was before.
 - `lyr test` has no vectors, so it cannot run the tests of either engine. They run as
   [a program](flat_native.lyr) of `lyr build` or in a Wasm host.
