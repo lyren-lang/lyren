@@ -33,6 +33,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [bipartite.lyr](bipartite.lyr) | handshake.lyr | Along a walk a colouring with two colours changes at each step, so a graph with a closed walk of odd length has none, and a triangle has none. Two walks of the same parity from one vertex to the ends of an edge rule out each colouring. So with a walk from one vertex to each other one, as breadth-first search finds them, the parities of the walks colour the graph if any colouring does |
 | [cut_rank.lyr](cut_rank.lyr) | handshake.lyr | An integral matrix that agrees with the identity matrix modulo two sends only zero to zero, so its rank is its order. So an integral approximation of a tensor that differs from it by an error in 2 Z keeps the rank of each identity block across a cut (Theorem 2.1 of arithmetic tensor geometry without the norm error). A wire of d values and an index shared by the corners of a triangle keep rank d across each cut |
 | [eulerian.lyr](eulerian.lyr) | bipartite.lyr | A walk along each edge of a graph once leaves an even degree at each vertex but its ends, and an odd one at each end if the ends differ. So the graph has no or two vertices of odd degree (Euler). A postman, a snow plough or a pen plotter that would go along each line once needs such a graph. The complete graph on four vertices has none, and the triangle has such a walk |
+| [colouring.lyr](colouring.lyr) | pigeonhole.lyr, sets.lyr | The greedy colouring gives each vertex the least colour that none of its earlier neighbours has, so it needs at most d + 1 colours if no vertex has more than d earlier neighbours, and a graph whose vertices have at most d neighbours has a colouring with d + 1 colours. A register allocator such as Chaitin's colours the interference graph of a program so. k vertices that are all next to each other need k colours, so the complete graph on d + 1 vertices needs d + 1. The program colours a triangle with 0, 1 and 2 |
 | [regex.lyr](regex.lyr) | sets.lyr, sequence.lyr | The matcher of Brzozowski takes the derivatives of a regular expression by the characters of a word in turn, and says yes exactly for the words of the expression. It reads each character once and does not go back, as a lexer does. It accepts abab for (ab)* and refuses aba by computing alone |
 | [automata.lyr](automata.lyr) | pigeonhole.lyr, sequence.lyr | A finite automaton with n states that accepts a word of at least n characters passes one state twice within the first n of them. So the word splits into a, b and c, where b has a character and a and b have at most n of them together, and the automaton accepts a, any number of copies of b and then c (pumping lemma). The next file shares this |
 | [brackets.lyr](brackets.lyr) | automata.lyr | No finite automaton accepts each word of n opening brackets followed by n closing ones and only words with as many of both, so none accepts exactly the words of n of each. So regular expressions cannot check how brackets, tags or blocks nest, and a parser for them needs a stack |
@@ -192,6 +193,15 @@ fails, the log shows the first line of the reply of the checker below its name.
 - **Matchings.** sets.lyr describes who accepts what by a function to `off` and `on`, so
   each question has an answer and the proof needs no excluded middle. A set is such a
   function too, and `count n s` says how many numbers below `n` are in it.
+- **Colourings.** colouring.lyr colours with numbers, so `Colorable (d + 1)` is a colouring
+  by numbers up to d, and a colouring is a function on all numbers. The graph files of
+  Mathlib have the bound by a clique, but no bound by the degree and no greedy
+  colouring. The bound needs only that no vertex has more than d earlier neighbours,
+  so the order of the vertices matters. A tree in the order of a search from its root
+  gets two colours, and the variables of a program without branches, in the order of
+  their definitions, get no more registers than are live at once. First fit in
+  another order can need more colours than the graph does. The file defines `simple`
+  again, since handshake.lyr would take the unit of the native test above 65,535 bytes.
 - **Walks.** menger.lyr has directed graphs on the numbers below `n`, and `a` and `b` are
   sets of vertices that may overlap. Then a common vertex is a walk of no steps, and the
   least set may have members of both. No counterpart in Mathlib was found.

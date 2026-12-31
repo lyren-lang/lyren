@@ -52,6 +52,7 @@ must fail in its last line:
 | `reject/sets` | E38 when the decision that x equals itself is used to prove x equals any y |
 | `reject/max_flow` | E38 at a flow that crosses each cut only once, so that nothing comes back over it |
 | `reject/schedule` | E38 at a plan for one worker with no more rounds than a longest chain has tasks |
+| `reject/colouring` | E38 at greedy colours below d where no vertex has more than d earlier neighbours, although the vertex 0 gets the colour 0 |
 | `reject/shortest` | E38 at A* with any expectation, also one that a step can lower by more than it costs |
 | `reject/paxos` | E38 at one value for all if a proposal needs only half of the computers and a value the other half |
 | `reject/paxos_progress` | E38 at a new round that ends although one promise is missing |
