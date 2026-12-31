@@ -82,6 +82,15 @@ Because the suite runs on Linux x86-64, [processor.lyr](processor.lyr) models AA
 
 [scalars.lyr](scalars.lyr) models scalar floats (caller rounds toward zero, flushes subnormals, one NaN; stops if code computes floats before setting `fpcr`, returns/calls out without restoring it, or converts out-of-range floats; preserves NaN bits unless canonical mode is set) and 16-byte `v` registers for [wide copies](../../../../coda/arch/aarch64/README.md#wide-accesses-and-ranges): 33–64 bytes load both blocks before storing; direction mutations use 65 bytes; each loop iteration moves 2 blocks (96 exact, 97 needs an extra block, extra block at 65 risks OOB; 129 and 193 take 2 and 3 iterations including 1-byte gaps). The model also checks all 16 copies of the low byte made by `dup` for memory fills. [Vector lanes](../../../../coda/graph/vectors.md) run in [Linux suite](../linux/README.md) on AArch64. Single-threaded: fences are no-ops, [threads](../../../../coda/system/README.md#threads) run on [macOS](../../darwin/README.md#programs-with-threads), every other `stlxr` fails to test retries, and the max-memory line of [atomics.txt](../graph/atomics.txt) runs only on Linux.
 
+For variable-length copies, [pairs.coda](pairs.coda) initializes each
+source byte from its offset. Check both ends of the destination and the
+two bytes just outside it. For two 32-byte transfers, the signed offset
+access must leave the base untouched. Only the post-index or pre-index
+access updates it. [programs.txt](programs.txt) includes shifts by 32
+and 33 at the end of memory, and [wrong_programs.txt](wrong_programs.txt)
+changes one displacement, step or register order at a time. See the
+[native sweep](../../../../coda/arch/aarch64/README.md#wide-accesses-and-ranges).
+
 [fixed_copies.coda](../graph/modules/fixed_copies.coda) checks overlapping
 33-, 40- and 64-byte copies and both ends at 48 and 64 bytes. The model adds
 the byte displacement of `ldur q` or `stur q` to the full address before

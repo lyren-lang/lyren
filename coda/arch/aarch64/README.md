@@ -493,7 +493,11 @@ was high. Elapsed times were too variable to establish a speedup.
 - In the general routine, `copy` above 32 bytes saves the final block in
   `q31`, `x0` and `x1`. It copies two 32-byte blocks per iteration
   (plus one if needed) via `q29` and `q30`, working backward when the
-  destination overlaps a lower source. Lengths 2–32 load both ends
+  destination overlaps a lower source. Advance both addresses by 64
+  after the first forward block, then use offset −32. Backward, use
+  offset −32 first, then retreat by 64 before the second access.
+  Both directions update each pointer only once per iteration.
+  Lengths 2–32 load both ends
   (2/4/8/16 bytes) before storing. One byte uses one load and store.
   For backward copies of at least 2 KiB with an unaligned destination end,
   two overlapping loads cover the last 33–47 bytes before either store.
@@ -502,7 +506,8 @@ was high. Elapsed times were too variable to establish a speedup.
   `stp`. From 256 bytes it aligns to 128 bytes and writes four pairs per
   iteration. A prefix or a tail may overlap another store inside the range.
   Lengths below 16 use scalar stores.
-- [Suite 64](../../../tests/compiler/coda/machine/programs.txt) tests ranges and post-trap bytes. To sweep counts `0..260`, `4096`, `65536` across all alignments mod 32 with [pairs.coda](../../../tests/compiler/coda/machine/pairs.coda):
+- [Suite 64](../../../tests/compiler/coda/machine/programs.txt) tests ranges and post-trap bytes. To sweep counts `0..260`,
+  `2047..2049`, `2079..2081`, `4096`, `65536` across all alignments mod 32 with [pairs.coda](../../../tests/compiler/coda/machine/pairs.coda):
 
 ```sh
 sed -E '/^  export @(move|stamp|copy|fill)$/d' tests/compiler/coda/machine/pairs.coda |

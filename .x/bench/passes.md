@@ -637,3 +637,26 @@ The new executable took less time in all 96 pairs. Median cycle savings
 ranged from 30.34% to 35.85% across placements. These sweeps always
 read complete rows. Short rows pay for the last comparison before
 testing their individual fields.
+
+## One update per pair of blocks
+
+[Shelf](std/shelf.lyr) inserts and removes items in a sorted vector
+one million times. In the [AArch64 copy loop](../../coda/arch/aarch64/README.md#wide-accesses-and-ranges),
+update each address once per 64 bytes. In both directions the other
+32-byte transfer uses a fixed displacement of −32 bytes. For 32
+captured Full inputs, only these eight instructions changed in
+each object. Each iteration still has the same instruction count.
+
+Lower the same optimized Wire with both `aarch64_macos` executables.
+Use the M4 Max and the eight placements above, with one warm and ten
+measured rounds per placement. Repeat compares cycles for two runs
+of the original executable. Check the output after every launch.
+
+| Program | Before ms | After ms | Time | Instructions | Cycles | Repeat |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shelf | 229.093 | 223.737 | −2.39% | 0.00% | −2.52% | 0.00% |
+
+Cycles fell by 2.34% to 2.82% across placements. In a separate
+four-placement trial, unrolling to 128 bytes while still updating
+each address every 32 bytes saved 12.87% of instructions and 0.02%
+of cycles. That version also added 104 bytes to the object.
