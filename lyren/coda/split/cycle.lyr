@@ -15,6 +15,9 @@ let ct_check_nd_cycles : bytes -> bytes -> u32 -> u32 -> u32 :=
     let mr    := ct_mod_row tid;
     let dbase := load_word c (mr + 32);
     let dcnt  := load_word c (mr + 36);
+    let _     := match load_word c ct_imp_used < 32 with
+      | true  -> 0
+      | false -> ct_clear_heads c ct_mused_hash (mcnt * 2);
     ct_nd_roots ibuf c dbase 0 dcnt mcnt
   )
 
@@ -35,9 +38,9 @@ let ct_is_nd_stub : bytes -> u32 -> bool :=
   | c d -> ct_stub_flags (get (c, ct_decl_row d))
 
 // Keep the DFS path in the shared scratch area. A frame stores the
-// declaration, body reference cursor and remaining count, import index
+// declaration, body reference cursor and remaining count, import cursors
 // and last matching declaration tag in that import. Only white declarations
-// are pushed, so 32,768 frames of 20 bytes fit in the 1 MiB buffer.
+// are pushed, so 32,768 frames of 20 bytes fit in the first 640 KiB.
 let ct_nd_dfs : bytes -> bytes -> u32 -> u32 -> u32 :=
   | ibuf c d mcnt -> (
     let _ := ct_nd_push ibuf c ct_scratch d;
@@ -57,11 +60,12 @@ let ct_nd_push : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 let ct_nd_walk : bytes -> bytes -> u32 -> u32 -> u32 :=
   | ibuf c top mcnt -> (
-    let d    := load_word c top;
-    let m    := load_word c (ct_decl_row d) / 256;
-    let at   := load_word c (top + 4);
-    let left := load_word c (top + 8);
-    match ct_nd_walk_brefs ibuf c top m at left mcnt with
+    let d     := load_word c top;
+    let m     := load_word c (ct_decl_row d) / 256;
+    let at    := load_word c (top + 4);
+    let left  := load_word c (top + 8);
+    let heads := ct_nd_heads ibuf c m mcnt;
+    match ct_nd_walk_brefs ibuf c top m at left mcnt heads with
       | 0   -> (
         let _ := put (c, ct_nd_color + d, 2);
         match top = ct_scratch with
@@ -74,19 +78,80 @@ let ct_nd_walk : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// Return the next white child plus one, or zero after the last edge.
-// Resume at the same reference and import, past the matched declaration.
-let ct_nd_walk_brefs :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | ibuf c top m at left mcnt -> match left with
+// After selection the offset words of both name sets are free. Leave
+// every key zero for the next target. The global set has two offset
+// words per possible import, one head and one link at eight-byte strides.
+// Each module also needs a head for imports that can supply any name.
+// The private set holds that head plus one, zero until indexed.
+let ct_nd_heads : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | ibuf c m mcnt -> (
+    let mr    := ct_mod_row m;
+    let count := load_word c (mr + 28);
+    match count < 32 with
+      | true  -> 0
+      | false -> (
+        let base  := load_word c (mr + 24);
+        let heads := ct_gused_hash + base * 16;
+        let all   := ct_mused_hash + m * 8;
+        let _     := match load_word c all with
+          | 0 -> (
+            let _ := ct_clear_heads c heads (count * 2);
+            let _ := ct_nd_index ibuf c m mcnt base heads count count;
+            store_word c all (load_word c all + 1)
+          )
+          | _ -> 0;
+        heads
+      )
+  )
+
+// Insert backwards to retain import order within each chain.
+let ct_nd_index :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c m mcnt base heads count left -> match left with
     | 0 -> 0
     | _ -> (
-      let n := load_word ibuf at;
-      let i := load_word c (top + 12);
-      match ct_nd_match_imps ibuf c top m i (at + 4) n mcnt with
+      let ir := ct_imp_row (base + left - 1);
+      let tm := ct_import_target ibuf c ir;
+      let _  := match true with
+        | _ when opposite (tm < mcnt) -> 0
+        | _ when tm = m               -> 0
+        | _ -> (
+          let head := match load_word c (ir + 8) with
+            | 0 -> ct_mused_hash + m * 8
+            | _ -> ct_nd_bucket ibuf heads count (load_word c ir)
+              (load_word c (ir + 4));
+          ct_link_binding c head (heads + (count + left - 1) * 8) left
+        );
+      ct_nd_index ibuf c m mcnt base heads count (left - 1)
+    )
+
+let ct_nd_bucket : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf heads count off len ->
+    heads + ct_binding_bucket ibuf 0 count off len * 2
+
+// Return the next white child plus one, or zero after the last edge.
+// Resume at the same reference and one-based import, past the matched
+// declaration. A collision still needs a spelling check.
+let ct_nd_walk_brefs :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c top m at left mcnt heads -> match left with
+    | 0 -> 0
+    | _ -> (
+      let n     := load_word ibuf at;
+      let count := load_word c (ct_mod_row m + 28);
+      let first := match load_word c (top + 12) with
+        | 0   -> match heads with
+          | 0 when count = 0 -> 0
+          | 0                -> 1
+          | _ -> (
+            let all := load_word c (ct_mused_hash + m * 8) - 1;
+            load_word c (ct_nd_bucket ibuf heads count (at + 4) n) + all * 65536
+          )
+        | tag -> tag;
+      match ct_nd_match_imps ibuf c top m first (at + 4) n mcnt heads with
         | 0   -> (
           let _ := store_word c (top + 12) 0;
-          ct_nd_walk_brefs ibuf c top m (at + 4 + n) (left - 1) mcnt
+          ct_nd_walk_brefs ibuf c top m (at + 4 + n) (left - 1) mcnt heads
         )
         | tag -> (
           let _ := store_word c (top + 4) at;
@@ -96,35 +161,38 @@ let ct_nd_walk_brefs :
     )
 
 let ct_nd_match_imps :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | ibuf c top m i roff rlen mcnt -> (
-    let mr := ct_mod_row m;
-    match i < load_word c (mr + 28) with
-      | false -> 0
-      | true  -> (
-        let ir    := ct_imp_row (load_word c (mr + 24) + i);
-        let tm    := ct_import_target ibuf c ir;
-        let found := match true with
-          | _ when opposite (tm < mcnt) -> 0
-          | _ when tm = m               -> 0
-          | _ when load_word c (ir + 8) = 0 ->
-            ct_nd_visit_mod_name ibuf c top tm roff rlen
-          | _ when opposite (load_word c (ir + 4) = rlen)     -> 0
-          | _ when sp_eq ibuf (load_word c ir) ibuf roff rlen -> (
-            let n   := load_word c (ir + 8);
-            let to  := load_word c (ir + 16);
-            let end := to + load_word ibuf (to - 4) - 2;
-            ct_nd_visit_mod_name ibuf c top tm (end - n) n
-          )
-          | _                                                 -> 0;
-        match found with
-          | 0 -> ct_nd_match_imps ibuf c top m (i + 1) roff rlen mcnt
-          | _ -> (
-            let _ := store_word c (top + 12) i;
-            found
-          )
-      )
-  )
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c top m cursor roff rlen mcnt heads -> match cursor with
+    | 0 -> 0
+    | _ -> (
+      let mr    := ct_mod_row m;
+      let count := load_word c (mr + 28);
+      let (tag, next) := match heads with
+        | 0 -> match cursor = count with
+          | true  -> (cursor, 0)
+          | false -> (cursor, cursor + 1)
+        | _ -> ct_next_import c (heads + count * 8) cursor;
+      let i     := tag - 1;
+      let ir    := ct_imp_row (load_word c (mr + 24) + i);
+      let tm    := ct_import_target ibuf c ir;
+      let found := match true with
+        | _ when opposite (tm < mcnt) -> 0
+        | _ when tm = m               -> 0
+        | _ when load_word c (ir + 8) = 0 ->
+          ct_nd_visit_mod_name ibuf c top tm roff rlen
+        | _ -> (
+          let (hit, off, len) := ct_import_reference ibuf c ir roff rlen;
+          match hit with
+            | true  -> ct_nd_visit_mod_name ibuf c top tm off len
+            | false -> 0
+        );
+      match found with
+        | 0 -> ct_nd_match_imps ibuf c top m next roff rlen mcnt heads
+        | _ -> (
+          let _ := store_word c (top + 12) cursor;
+          found
+        )
+    )
 
 let ct_nd_visit_mod_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | ibuf c top tm roff rlen -> (

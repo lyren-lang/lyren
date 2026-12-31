@@ -230,6 +230,15 @@ records every newly occupied hash key, at most 512 KiB across both
 tables. Once the row marks and order are final it clears the keys.
 The cycle walk then uses up to 32,768 frames of 20 bytes each.
 
+For a module with at least 32 imports, the [cycle walk](../coda/split/cycle.lyr)
+indexes the local spellings once per target. In the cleared global set,
+65,536 offset words hold one bucket and one link per import. The private
+set supplies a head per module for whole-module imports. All key words
+stay zero. [Full](../coda/split/references/rows.lyr) merges both chains
+in source order and checks the spelling before following an alias.
+The [batch test](tests/separate_compile.lyr) repeats a cut with 3,072 aliases
+and checks a back edge through the last one.
+
 [Full](../coda/split/headers/paths.lyr) records one offset and length
 for each selected import, declaration, closing header and package
 header. At most 65,838 pairs take 526,704 bytes. The
