@@ -430,6 +430,17 @@ limb a, the quotient digit of `r*B + a` is below B. Compare trial multiples
 of d one column at a time and subtract only the chosen one. An exact
 one-limb quotient needs no temporary limbs, even for a large divisor.
 
+For longer quotients, `high_first` makes a private copy of the dividend.
+Read each input digit once and replace it with its quotient digit.
+The links stay in order until `trimmed` drops leading zeros and reverses
+the remaining digits. The input and any shared suffixes stay intact.
+
+Mark the arena after making the copy. An exact division can release
+all later records through `release_scratch` before constructing the
+result. A nonzero remainder may still point into those records.
+The [long quotient check](../../../tests/compiler/evidence/indices.lyr)
+uses 256 limbs and needs both the input and the quotient during replay.
+
 Division and square root both need a remainder of the form `x - y*m`
 for a chosen digit m below B. Subtract each column as it is computed.
 Only the limbs of the difference need records. A zero digit leaves x
