@@ -185,6 +185,13 @@ changes](../../tests/soundness/numbers/length_of_other_name.lyr)
 ([twin](../../tests/soundness/numbers/length_of_other_name_twin.lyr)); a [user function
 named `ref`](../../tests/soundness/numbers/length_behind_own_ref.lyr) lends nothing.
 
+A [literal without holes](../../tests/soundness/numbers/length_in_text_twin.lyr)
+preserves the guard, even in a
+[field assignment](../../tests/soundness/numbers/length_after_text_twin.lyr).
+An [earlier pop](../../tests/soundness/numbers/length_after_text.lyr) can still
+invalidate it. The [proof reader](reading.lyr) treats a text with holes separately
+because [a hole can resize the vec](../../tests/soundness/numbers/length_in_text.lyr).
+
 [sized.lyr](sized.lyr) drops length facts on other uses, in earlier arms, and across
 function entry/exit. Calls taking a distinct vec or record (`cut ys`) preserve `xs`'s
 length because active exclusive loans are disjoint, though an argument-established
