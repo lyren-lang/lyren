@@ -40,8 +40,10 @@ with Node 22.14+ (`node:sqlite`).
 
 [page](tools/ssg.lyr) passes the localized heading to the [cover renderer](tools/cover.lyr)
 and [HTML shell](ui/shell.lyr), which publishes absolute Open Graph and Twitter URLs.
-[The filename](ui/preview.lyr) encodes edition, route, and a 32-bit plain-title
-fingerprint; bump its design version when changing artwork, masks, or layout so versioned
+[The filename](ui/preview.lyr) encodes edition, route and a 32-bit plain-title
+fingerprint. [Preview text](core/preview_text.lyr) decodes one layer of Markdown
+escapes, hashes the resulting bytes and writes the route and hexadecimal tag in Full.
+Bump its design version when changing artwork, masks, or layout so versioned
 `/og/` cards get immutable caching. Keep the two previous JPEG URLs.
 
 Worker KV regeneration can change a live heading, while image and alt stay on the
