@@ -122,7 +122,7 @@ with `tail`, so a loop with an `await` in it runs in one frame.
 | How large is it? | The number, and the largest set over all points. Two places share bytes if no point has both alive, with the loans and drops that wait for them |
 | A child that is awaited | Lies in the state by value, in the bytes of its point. The same holds for a call of a function with `async` in its row |
 | A child in tail position | Replaces the state if nothing is left to drop, and if no loan, link, provider or registration leads into it |
-| A state that would hold itself | Has no finite size and is refused. [#3582](https://github.com/lyren-lang/lyren/issues/3582) decided that the checker refuses it. It accepts such a function today |
+| A state that would hold itself | Has no finite size and is refused. [#3582](https://github.com/lyren-lang/lyren/issues/3582) decided that the checker refuses it. A [call that is awaited where it stands](../elaborate/recursion.md#states-that-hold-themselves) is refused, a future with a name is let through ([#10069](https://github.com/lyren-lang/lyren/issues/10069)) |
 | A future from one of several places | The type does not say which. It is a tag and the columns or bytes of the largest, like a [function](programs.md#6-instances) |
 | Making a future | Evaluates and stores the captures, and the number 0. No code of the body runs |
 | Which handlers and provider answer | Those around the `await`, not those where the future was made. The first poll gets their links and stores them in the state. A task gets those around its scope |
@@ -185,7 +185,8 @@ points:
   answers for the points of that one too.
 - The [size](stop_sizes.lyr) of a state is known when all functions are written. So code
   that places one state behind another asks a function without inputs for it, which
-  `optimize` puts in place. A state that would hold itself is refused.
+  `optimize` puts in place. A state that would hold itself is refused, mostly by the
+  [checker](../elaborate/recursion.md#states-that-hold-themselves).
 
 [turns.lyr](turns.lyr) keeps a word for each child, then its handlers, its provider and its
 result. Each turn polls the children that are not done in the order of the product. Then
@@ -657,7 +658,7 @@ these on x86-64 Linux, so its suites say what to expect. A name in "State" is a 
 
 | Subject | State |
 | --- | --- |
-| Recursive `async` functions, `spawn` in a helper | Decided in [#3582](https://github.com/lyren-lang/lyren/issues/3582): a state that holds itself by value is refused, and a helper may spawn into the scope of its caller once the storage is accounted for. The checker does neither yet |
+| Recursive `async` functions, `spawn` in a helper | Decided in [#3582](https://github.com/lyren-lang/lyren/issues/3582): a state that holds itself by value is refused, and a helper may spawn into the scope of its caller once the storage is accounted for. The checker does the first, except for a future with a name ([#10069](https://github.com/lyren-lang/lyren/issues/10069)), and not yet the second |
 | Memory for `LATER` | Decided in [#3575](https://github.com/lyren-lang/lyren/issues/3575): `fail stack_full` in the row, before the request is made. Its capacity and charges are open ([#10014](https://github.com/lyren-lang/lyren/issues/10014)). Until then the program ends with status 3 |
 | Owned errors of a cancelled child | The generator handles errors that do not fit [in the header](#states-on-one-worker) and programs with more than 29 distinct cleanup owner types |
 | Sockets, names, programs and files with `async` on macOS | A [step](coverage.md#what-can-be-built-now) in `next_coda`. The sockets have the generator |

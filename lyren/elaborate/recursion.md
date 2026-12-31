@@ -95,6 +95,20 @@ Groups whose members all have written coinductive sum results/types check **prod
 - **Returned place & guards**: flows through groups, sequence tails, and match arms. Coinductive constructors/records/plain nominals (not `with` constructors) delay `lazy` fields (including labeled args); recursive calls/values inside delayed fields are guarded (no graph edge), while unguarded tail calls form edges.
 - **Consumers & cycles**: any other use (`let`, match subject, function arg even if `lazy`, non-group constructor like `some (ones ())`, or `let` inside a lazy field like `cons (1, (let r := ones (); r))`) consumes the stream and fails like an escape. Unguarded edges must form zero cycles (even shrinking ones). Diverging calls before constructors are ordinary effects.
 
+## States that hold themselves
+
+An `async` function keeps its locals and what is left to do in a state, and whoever awaits it has that state within its own one. [retained.lyr](retained.lyr) rejects `frame` where a member of a recursive group awaits another one with something left to do, if both write `async` in their row ([chapter 28](../.x/spec/28-computation.md#recursive-suspension), [#3582](https://github.com/lyren-lang/lyren/issues/3582)):
+
+| Call of a member | Verdict |
+| --- | --- |
+| `1 + (future (down (n - 1))).await`, `(down (n - 1); 3)`, below `with defer`, `with scope` or an argument | `rejected frame` at the `.await` or the call |
+| `down (n - 1)` or `(future (down (n - 1))).await` in the [returned place](#coinductive-productivity) | Accepted. It takes the state of its caller |
+| In a future with a name, or one that `spawn`, `join` or `race` takes | Accepted. Its store is open in [#10069](https://github.com/lyren-lang/lyren/issues/10069) |
+
+A row of `async` that is only inferred, an owner that is dropped behind a call in the returned place, and a member used as a value are not seen. The lowering refuses what is left ([task_recursion](../../tests/compiler/coda/next/program_refusals.txt)).
+
+Examples: [EFF.TASK.885–890](../.x/tests/effects/tasks/retention.lyr).
+
 ## Limits and cost
 
 - **References**: [groups.lyr](groups.lyr) allocates 65,520 2-byte slots (131,040 bytes at arena end, followed by editor [occurrences](../lsp/occurrences.lyr)), recording each target once per declaration; [Suite 43](../../tests/compiler/recursion/README.md) verifies a recursive edge after 8,192 leaf references.

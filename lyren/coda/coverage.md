@@ -79,7 +79,7 @@ In the checker, `lsp_check`. Coda follows once the program gets through:
 | Texts, conversions and patterns of `f128`, and texts of `f16` | None yet |
 | Writes of a bit field | None yet |
 | A destructor with effects beyond `log` and `alloc` for an owner without a name | None yet |
-| Refuse a state that holds itself, and let a helper `spawn` into the scope of its caller ([#3582](https://github.com/lyren-lang/lyren/issues/3582)) | `task_recursion`, `turn_words`, `RUN.UNIT.212`, `RUN.UNIT.314` |
+| Let a helper `spawn` into the scope of its caller ([#3582](https://github.com/lyren-lang/lyren/issues/3582)). The scope is a request of the helper, and it has to count the places of its tasks | `EFF.TASK.892` to `897` |
 
 In Coda, its lowerers and tools:
 
@@ -390,7 +390,7 @@ The second table has what is only not built. No chapter speaks against it.
 | --- | --- |
 | A function that leaves the frame of its maker, [with a function in its environment](programs.md#functions-that-a-call-makes), with more than 512 bytes or with a loan of a place in that frame | [`left_inside`, `left_too_large`, `left_with_a_loan`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A function value that goes through a generic `same : a -> a` in the recursion that makes it. Without the recursion, or with the type written out, it runs | `closure_same` |
-| An `async` function whose state would hold itself ([#3582](https://github.com/lyren-lang/lyren/issues/3582)) | `turn_words`, [`task_recursion`](../../tests/compiler/coda/next/program_refusals.txt) |
+| An `async` function that calls itself in a future with a name, so its state would hold itself ([#10069](https://github.com/lyren-lang/lyren/issues/10069)). The checker rejects the call without a name | [`task_recursion`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A letter that hides a failure of a function behind another letter. A value of the letter's type is called without a column for that failure, so it would be lost. To take it, the lowering has to show that each function that reaches the letter has the same failures in its row, and that each call of it, also in another instance, asks for exactly these | `letter_hides_failure_composed_twin`, `letter_input_hides_failure_twin` |
 | A function as a value whose input is a function at all types. An instance knows one type of each input, and the maker of the value does not know which types its body asks for | `type_above_its_place_twin` |
 | A `spawn` in a turn of a loop whose task gets a name, if the turn may leave it behind. Each turn that goes on has to await it first, and not in an arm or behind a handler of its own. The next turn uses its place again | [`scope_task_kept_by_turn`, `scope_task_kept_by_arm`, `scope_task_kept_by_failure`, `scope_task_of_inner_turn`](../../tests/compiler/coda/next/program_refusals.txt) |
