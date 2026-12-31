@@ -473,8 +473,15 @@ uses 256 limbs and needs both the input and the quotient during replay.
 
 Division and square root both need a remainder of the form `x - y*m`
 for a chosen digit m below B. Subtract each column as it is computed.
-Only the limbs of the difference need records. A zero digit leaves x
-unchanged. For m = 1 the same walk subtracts ordinary index offsets.
+A zero digit leaves x unchanged. For m = 1 the same walk subtracts
+ordinary index offsets.
+
+Long division and square root start with remainder zero and append
+fresh limbs to it. Each trial consumes this private value. Read its
+next link before putting the current cell on the pending list of
+result digits. An untouched high suffix belongs to the same private
+remainder. The single-digit division shortcut can receive the original
+dividend, so it builds fresh cells, as do index and level subtraction.
 
 At each step `x >= y*m + borrow`. For low limbs a and c of x and y,
 write `c*m + borrow = carry*B + unit`. Subtract unit from a, borrowing

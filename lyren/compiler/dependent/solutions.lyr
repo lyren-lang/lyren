@@ -281,7 +281,7 @@ let extend_root : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | 1 -> 0
           | 0 -> extend_root b actual choices u twice v root
           | _ -> (
-            let (q, r) := divide b (difference b n m 1 0 0) twice;
+            let (q, r) := divide b (difference b n m 1 0 0 false) twice;
             match r with
               | 0 -> extend_root b actual choices u twice v (counted b v q root)
               | _ -> 0
@@ -304,7 +304,7 @@ let without_offset : bytes -> u32 -> u32 -> u32 -> u32 :=
         match compare_nat b n k 0 with
           | 1 -> 0
           | _ -> (
-            let delta := difference b n k 1 0 0;
+            let delta := difference b n k 1 0 0 false;
             match scale with
               | 1 -> copy_sum b actual (numeral b delta) length
               | _ -> divided_sum b scale actual delta
@@ -352,9 +352,11 @@ let impossible_product : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b p scale n k -> match scale with
     | 0 -> false
     | 1 when repeated b p = 0 -> false
-    | 1 -> between_squares b p (difference b n k 1 0 0)
     | _ -> (
-      let (q, r) := divide b (difference b n k 1 0 0) scale;
+      let delta := difference b n k 1 0 0 false;
+      let (q, r) := match scale with
+        | 1 -> (delta, 0)
+        | _ -> divide b delta scale;
       match r with
         | 0 -> between_squares b p q
         | _ -> true
@@ -429,8 +431,7 @@ let root_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       match more with
         | 0 -> next
         | _ -> (
-          let x    := limb b low high;
-          let left := difference b x (limb b d twice) d 0 0;
+          let left := difference b (limb b low high) (limb b d twice) d 0 0 true;
           // The low limb of 2*r is even, so the carry from 2*d
           // fits there. Keep the higher limbs unchanged.
           let (a, rest) := split_nat b twice;
@@ -445,7 +446,7 @@ let divide : bytes -> u32 -> u32 -> (u32, u32) :=
   | b x d -> (
     let (_, high) := split_nat b x;
     match compare_nat b high d 0 with
-      | 1 -> divide_digit b x d
+      | 1 -> divide_digit b x d false
       | _ -> (
         let limbs := high_first b x 0;
         let rem   := divide_limbs b d limbs 0 (arena.load32 b 20);
@@ -468,13 +469,13 @@ let divide_limbs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> r
     | _ -> (
       let next := limb b (first b limbs) r;
-      let (digit, rem) := divide_digit b next d;
+      let (digit, rem) := divide_digit b next d true;
       let _ := arena.store32 b (limbs + 8) digit;
       divide_limbs b d (second b limbs) rem start
     )
 
-let divide_digit : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b x d -> match compare_nat b x d 0 with
+let divide_digit : bytes -> u32 -> u32 -> bool -> (u32, u32) :=
+  | b x d reuse -> match compare_nat b x d 0 with
     | 1 -> (0, x)
     | 0 -> (1, 0)
     | _ when x < 1000000000 -> (x / d, x % d)
@@ -482,7 +483,7 @@ let divide_digit : bytes -> u32 -> u32 -> (u32, u32) :=
       let (digit, exact) := quotient_digit b x d;
       match exact with
         | true  -> (digit, 0)
-        | false -> (digit, difference b x d digit 0 0)
+        | false -> (digit, difference b x d digit 0 0 reuse)
     )
 
 // Invert terms.shift for u + n. Every summand must admit the same
@@ -493,7 +494,7 @@ let {super} unshift : bytes -> u32 -> u32 -> u32 :=
     | _ when arena.failed b -> 0
     | 15 -> match compare_nat b (second b rank) n 0 with
       | 1 -> 0
-      | _ -> terms.level b (first b rank) (difference b (second b rank) n 1 0 0)
+      | _ -> terms.level b (first b rank) (difference b (second b rank) n 1 0 0 false)
     | 16 -> (
       let depth  := arena.enter b;
       let x      := unshift b (first b rank) n;
@@ -508,9 +509,9 @@ let {super} unshift : bytes -> u32 -> u32 -> u32 :=
     | _  -> 0
 
 // x >= y * digit + borrow. Add the product carry to the next borrow.
-// For digit one, c + borrow can reach the base but never exceed it.
-let difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b x y digit borrow pending -> match digit with
+// Only a private remainder can give its cells to pending. Save xs first.
+let difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b x y digit borrow pending reuse -> match digit with
     | _ when arena.failed b -> 0
     | 0 -> x
     | _ when x < 1000000000 -> trimmed b pending (x - y * digit - borrow)
@@ -522,8 +523,16 @@ let difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 1 -> (c + borrow, 0)
         | _ -> column c digit borrow;
       let low  := 1000000000 + a - unit;
-      let next := pending_limb b (low % 1000000000) pending;
-      difference b xs ys digit (carry + 1 - low / 1000000000) next
+      let out  := low % 1000000000;
+      let next := match reuse with
+        | false -> pending_limb b out pending
+        | true  -> (
+          let cell := x - 1000000000;
+          let _    := arena.store32 b (cell + 8)  out;
+          let _    := arena.store32 b (cell + 12) pending;
+          cell
+        );
+      difference b xs ys digit (carry + 1 - low / 1000000000) next reuse
     )
 
 // Drop leading zeros and keep zero immediate.
