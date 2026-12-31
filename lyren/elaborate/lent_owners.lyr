@@ -1,0 +1,294 @@
+// An owner made for a call that only borrows it, as in look (file 3) for a look of type
+// ref file -> u32. The call ends the owner, see chapter 26, so give it a name there:
+//
+//   (let t := file 3; look t)
+//
+// The plan of the locals then closes it, also on a failure of look. Only a call of a
+// function of this unit with a written type counts, whose result can hold no loan and
+// whose row has no async. The checker proves the resolution of each call, as for every
+// other plan, and any other use stays unsupported.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+// The nodes that one such call adds.
+let lent_nodes := 6
+
+// Name the lent owners of every call, before the plan of the locals. Without a
+// destructor there is nothing to do.
+let lend_calls : bytes -> u32 -> u32 -> u32 :=
+  | b unit last -> match destroys_some b (first_child b unit) with
+    | true  -> lend_nodes b unit syntax_node_base last
+    | false -> 0
+
+let destroys_some : bytes -> u32 -> bool :=
+  | b node -> match node with
+    | 0 -> false
+    | _ when spells_drop b (bound_pattern b node) -> true
+    | _ -> destroys_some b (next_sibling b node)
+
+let lend_nodes : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b unit node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node with
+        | 7 -> lend_owners b unit node
+        | _ -> 0;
+      lend_nodes b unit (node + 20) last
+    )
+
+// Name every such owner of one call, the first one first.
+let lend_owners : bytes -> u32 -> u32 -> u32 :=
+  | b unit call -> (
+    let head  := first_child b call;
+    let lends := match node_kind b head with
+      | 1 -> makes_argument b (next_sibling b head)
+      | _ -> false;
+    match lends with
+      | false -> 0
+      | true  -> match written_type b (first_child b unit) head with
+        | 0  -> 0
+        | ty -> lend_input b unit call ty (head + 16) false
+  )
+
+// Whether an argument may make an owner. That decides cheaply for most calls.
+let makes_argument : bytes -> u32 -> bool :=
+  | b arg -> match arg with
+    | 0 -> false
+    | _ when 0 < lent_construction b arg -> true
+    | _                                  -> makes_argument b (next_sibling b arg)
+
+// The signature of the declaration with this name, or zero.
+let written_type : bytes -> u32 -> u32 -> u32 :=
+  | b node head -> match node with
+    | 0 -> 0
+    | _ -> (
+      let bound := bound_pattern b node;
+      match same_owner b bound head with
+        | false -> written_type b (next_sibling b node) head
+        | true  -> match node_kind b (next_sibling b bound) = tree_signature with
+          | true  -> first_child b (next_sibling b bound)
+          | false -> 0
+    )
+
+// link leads to the argument for the next arrow of ty. What stands before the owner
+// runs before it, so only a name or a literal may. Behind a name the owner must write
+// no place, as set does in two n (set n).
+let lend_input : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b unit call ty link named -> (
+    let arg   := load_word b link;
+    let arrow := explicit_arrow b ty;
+    let input := first_child b arrow;
+    let later := next_sibling b input;
+    let value := match arrow with
+      | 0 -> 0
+      | _ -> lent_construction b arg;
+    let owner := match value with
+      | 0 -> 0
+      | _ -> lent_type b input;
+    match true with
+      | _ when arg = 0   -> 0
+      | _ when arrow = 0 -> 0
+      | _ when 0 < owner -> match true with
+        | _ when opposite (makes_type b unit value owner) -> 0
+        | _ when may_write b unit value named             -> 0
+        | _ when opposite (destroys b unit (first_child b unit) owner)   -> 0
+        | _ when opposite (plain_end b later (next_sibling b arg) owner) -> 0
+        | _ when tight b lent_nodes (node_start b call) -> 0
+        | _ -> name_lent b unit call link value
+      | _ -> match node_kind b (input_place b arg) with
+        | 1 -> lend_input b unit call later (arg + 16) true
+        | 2 -> lend_input b unit call later (arg + 16) named
+        | _ -> 0
+  )
+
+// A call without state in its row writes no place of the caller. Its arguments may.
+let may_write : bytes -> u32 -> u32 -> bool -> bool :=
+  | b unit value named -> match named with
+    | false -> false
+    | true  -> (
+      let head := first_child b value;
+      match written_type b (first_child b unit) head with
+        | 0 -> has_work b (next_sibling b head)
+        | ty when keeps_places b (result_type b ty) -> has_work b (next_sibling b head)
+        | _                                         -> true
+    )
+
+let has_work : bytes -> u32 -> bool :=
+  | b arg -> match arg with
+    | 0 -> false
+    | _ when 1 < node_kind b (input_place b arg) - tree_name -> true
+    | _ -> has_work b (next_sibling b arg)
+
+let keeps_places : bytes -> u32 -> bool :=
+  | b ty -> match node_kind b ty * 256 + node_detail b ty with
+    | 1583 -> plain_row b (second_child b ty) 13 // t / row, state
+    | _    -> true
+
+// The t of ref t, also with a region, or zero.
+let lent_type : bytes -> u32 -> u32 :=
+  | b input -> (
+    let ty   := input_place b input;
+    let head := first_child b ty;
+    match node_kind b ty with
+      | 7 when denoted_word b head = 9 -> ( // ref
+        let owner := input_place b (last_sibling b head);
+        match node_kind b owner with
+          | 1 -> owner
+          | _ -> 0
+      )
+      | _                              -> 0
+  )
+
+// The call in (file 3) or (ref (file 3)), or zero.
+let lent_construction : bytes -> u32 -> u32 :=
+  | b arg -> match node_kind b arg * 256 + node_detail b arg with
+    | 2088 -> (
+      let inner := first_child b arg;
+      let head  := first_child b inner;
+      match true with
+        | _ when opposite (node_kind b inner = tree_apply) -> 0
+        | _ when denoted_word b head = 9 -> lent_construction b (next_sibling b head)
+        | _ when node_kind b head = tree_name -> inner
+        | _                                   -> 0
+    )
+    | _    -> 0
+
+// The constructor of the owner, or a function of this unit that gives one. The checker
+// refuses the binding of any other.
+let makes_type : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b unit value owner -> (
+    let head := first_child b value;
+    match same_binding b (denoted_name b head) owner with
+      | true  -> true
+      | false -> match written_type b (first_child b unit) head with
+        | 0  -> false
+        | ty -> same_owner b (given_type b (result_type b ty) 0) owner
+  )
+
+// What the function gives after its next input.
+let result_type : bytes -> u32 -> u32 :=
+  | b ty -> next_sibling b (first_child b (explicit_arrow b ty))
+
+// Whether a destructor of this unit takes the type.
+let destroys : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b unit node owner -> match node with
+    | 0 -> false
+    | _ -> (
+      let name  := bound_pattern b node;
+      let found := match spells_drop b name with
+        | true  -> plan_receiver b name (first_child b unit)
+        | false -> 0;
+      match found with
+        | 0 -> destroys b unit (next_sibling b node) owner
+        | _ -> match same_owner b owner found with
+          | true  -> true
+          | false -> destroys b unit (next_sibling b node) owner
+    )
+
+// Whether the other arguments complete the call, and its result can hold no loan.
+let plain_end : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b ty arg kept -> match arg with
+    | 0 -> match node_kind b ty * 256 + node_detail b ty with
+      | 1583 -> match plain_type b (first_child b ty) kept with // t / row
+        | true  -> plain_row b (second_child b ty) 0
+        | false -> false
+      | _    -> plain_type b ty kept
+    | _ -> match explicit_arrow b ty with
+      | 0     -> false
+      | arrow ->
+        plain_end b (next_sibling b (first_child b arrow)) (next_sibling b arg) kept
+
+// The words of numbers, texts and unit, the owner itself, and what these build.
+let plain_type : bytes -> u32 -> u32 -> bool :=
+  | b ty kept -> match node_kind b ty with
+    | 1 -> match same_owner b ty kept with
+      | true  -> true
+      | false -> plain_word (denoted_word b ty)
+    | 7 -> (
+      let head := first_child b ty;
+      match denoted_word b head with
+        | 8  -> plain_types b (next_sibling b head) kept // option
+        | 45 -> plain_types b (next_sibling b head) kept // box
+        | 46 -> plain_types b (next_sibling b head) kept // vec
+        | 68 -> plain_types b (next_sibling b head) kept // result
+        | _  -> false
+    )
+    | 8 when node_detail b ty = 40 -> plain_types b (first_child b ty) kept
+    | 9 -> plain_types b (first_child b ty) kept
+    | _ -> false
+
+let plain_types : bytes -> u32 -> u32 -> bool :=
+  | b ty kept -> match ty with
+    | 0 -> true
+    | _ -> match plain_type b ty kept with
+      | true  -> plain_types b (next_sibling b ty) kept
+      | false -> false
+
+let plain_word : u32 -> bool :=
+  | code -> match code with
+    | 5   -> true // bool
+    | 6   -> true // u32
+    | 18  -> true // u8
+    | 27  -> true // str
+    | 28  -> true // u64
+    | 30  -> true // nat
+    | 58  -> true // f32
+    | 59  -> true // f64
+    | 72  -> true // int
+    | 84  -> true // unit
+    | 107 -> true // char
+    | _   -> code - 33 < 7 // i8 to u128
+
+// A row of words of the prelude without async, whose call has done its work on return,
+// and without the word besides.
+let plain_row : bytes -> u32 -> u32 -> bool :=
+  | b entry besides -> match entry with
+    | 0 -> true
+    | _ -> (
+      let plain := match node_kind b entry with
+        | 1 -> effect_word (denoted_word b entry) besides
+        | 7 -> effect_word (denoted_word b (first_child b entry)) besides
+        | _ when (node_kind b entry - tree_effects) * (node_kind b entry - tree_tuple)
+            = 0 -> plain_row b (first_child b entry) besides
+        | _ -> false;
+      match plain with
+        | true  -> plain_row b (next_sibling b entry) besides
+        | false -> false
+    )
+
+let effect_word : u32 -> u32 -> bool :=
+  | code besides -> match code with
+    | _ when code = besides -> false
+    | 12 -> true // log
+    | 13 -> true // state
+    | 15 -> true // fail
+    | 41 -> true // alloc
+    | _  -> false
+
+// The group of the argument becomes the sequence, which keeps the order of the table.
+// The name runs from the call to behind the argument, as no name of a source can. The
+// names of the scope that keeps the drop end before that, with the owner.
+let name_lent : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit call link value -> (
+    let arg     := load_word b link;
+    let start   := node_start b call;
+    let local   := new_node b tree_name 1 start (node_end b arg);
+    let used    := copy_node b local;
+    let _       := store_word b (used + 16) (next_sibling b arg);
+    let _       := store_word b link used;
+    let inner   := copy_node b call;
+    let binding := kept_binding b local value;
+    let _       := store_word b (binding + 16) inner;
+    let _       := put (b, arg, tree_sequence);
+    let _       := put (b, arg + 1, 0);
+    let _       := store_word b (arg + 4) start;
+    let _       := store_word b (arg + 8) (node_end b call);
+    let _       := store_word b (arg + 16) 0;
+    let _       := hold b arg binding;
+    let _       := put (b, call, tree_group);
+    let _       := put (b, call + 1, 40);
+    let _       := put (b, call + 3, 0);
+    let _       := hold b call arg;
+    lend_owners b unit inner
+  )

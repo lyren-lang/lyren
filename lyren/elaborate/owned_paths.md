@@ -296,6 +296,23 @@ The destructor must have one unguarded clause calling a declared helper
 on direct fields. Other bodies and imported permissions still need a
 more general analysis. The fallback requires the complete receiver.
 
+## An owner that a call borrows
+
+`look (file 3)` for a `look : ref file -> u32` leaves the owner with the caller, and the
+call [ends it](../.x/spec/26-destruction.md#borrow-checking). [lent_owners.lyr](lent_owners.lyr)
+gives it a name in front of the plan of the locals, as in `(let t := file 3; look t)`. So
+its drop runs behind the call, also when the call fails, and two owners of one call end in
+reverse order. All later stages see an ordinary local.
+
+This needs a function of the same unit with a written type, whose result can hold no
+loan and whose row has no `async`. The constructor or a function of the unit makes the
+owner. Only names and literals may stand in front of it, since they would run after it
+now. Behind a name the owner must write no place, as in `both n (set n)`. Everything else
+stays `unsupported destructor`, for instance `look (view (file 3))`, where the owner lives
+to the end of the expression around. See
+[RUN.PROG.833 to 836](../.x/tests/evaluation/programs/unnamed_owners.lyr) and the attacks
+`unnamed_owner_*` in [tests/soundness/ownership](../../tests/soundness/ownership).
+
 ## Array elements
 
 For `let xs := [file 1, file 2]` with `file := new u32`,
