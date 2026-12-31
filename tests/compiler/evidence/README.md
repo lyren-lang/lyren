@@ -9,7 +9,7 @@
 | `9–13` | Expected domain/arg clause selection, ambiguity, no match, overlap. |
 | `14` | Two runtime calls using a value checked against an indexed family. |
 | `15–17` | Missing `main`, open type parameter, unavailable implicit I/O. |
-| `18–19` | One trailing space expanding a valid unit from 65,535 to 65,536 bytes. |
+| `18–19` | One trailing space expanding a valid unit from 65,535 to 65,536 bytes. The editor and progress request report the byte limit. A, D and T keep the bare E39 offset. |
 
 The checker accepts 8 sources (scalar stage 5, function stage 6; missing `main` = `E45`, unsupported signatures = `E46`; all 12 checker failures keep code and byte offset). [rejection.lyr](../../../lyren/compiler/dependent/tests/rejection.lyr) requires a recorded failure, no first fact, and empty stdout for all 14 function rejections. Each successful function joins [scalar.lyr](scalar.lyr) (four full words) or [binary.lyr](binary.lyr) (`8*x - 3*y` over all 65,536 byte pairs + two full-width pairs) with emitted S0, compiles, and runs.
 
