@@ -189,11 +189,11 @@ points:
   [checker](../elaborate/recursion.md#states-that-hold-themselves).
 
 [turns.lyr](turns.lyr) keeps a word for each child, then its handlers, its provider and its
-result. Each turn polls the children that are not done in the order of the product. Then
-the function gives its own turn, so one round of a group is one turn of who waits for it.
-What is left of the children after a failure, a result of `race` or a cancellation goes in
-their order: one that waits is cancelled, the result of one that is done is dropped, and one
-that never began drops what it took along.
+result. Room for what lies in memory follows, for a task of a scope, too. Each turn polls the
+children that are not done in the order of the product. Then the function gives its own turn, so
+one round of a group is one turn of who waits for it. What is left of the children after a
+failure, a result of `race` or a cancellation goes in their order: one that waits is cancelled,
+the result of one that is done is dropped, and one that never began drops what it took along.
 
 [turn_owners.lyr](turn_owners.lyr) finds what a child takes along: an owner that it uses up.
 Any other owner is only lent. The child then has its words, but no entry to drop them, or
