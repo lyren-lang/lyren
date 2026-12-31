@@ -161,6 +161,12 @@ the length must reach ten. A store over the pointer can make the next
 address trap. The last legal four-word fill starts at 65,520 and a
 start one byte later must still trap.
 
+In [displaced](modules/displaced.coda), check the sign of each offset
+in a [difference](../../../../coda/graph/shorter.md#offsets-on-opposite-sides-of-a-difference).
+The two wide constants straddle 2^32. Their difference is two.
+[The result](modules/displaced_less.coda) keeps the comparison that can
+trap, a shared term and the sum that would need a larger immediate.
+
 In [collected](modules/collected.coda), `pairs` turns four products into
 two. At 10, 2, 3, 5, 7, 11, 13 the result is
 `10 + 2*(3+11) - 5*(7+13) = -62`. [remaining.txt](remaining.txt)

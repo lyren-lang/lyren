@@ -99,6 +99,28 @@ Literal factors keep their existing rules.
 See [collected.coda](../../tests/compiler/coda/graph/modules/collected.coda)
 and [the exact result](../../tests/compiler/coda/graph/modules/collected_less.coda).
 
+## Offsets on opposite sides of a difference
+
+For a wrapping word, `((x + i) - (y + j)) + k` equals
+`(x - y) + (k + (i - j))`. Either inner offset can be zero.
+[The proof](../rules/shorter.lyr) covers every width. Compute the
+constant with the original word operations, including the high half
+of an i64 and any carry or borrow.
+
+Start at the outer addition. In the [diagonal index](../../tests/compiler/coda/graph/modules/displaced.coda)
+this turns `5984 + ((x + 7) - y)` into `(x - y) + 5991`. An earlier
+check of `(x + 7) - y` can use the range of `x + 7`. Moving the seven
+before that check is gone would obscure the lower bound.
+
+[Share](share.lyr) requires the difference and each term it takes
+apart to have just one reader in the same block. It checks register
+pressure for both new operands, and leaves an inexpensive immediate
+alone if the result would need a larger one. When the outer constant
+is already large, allow a result through 65535 as well. Keep the
+subtraction in source order, even when the outer literal comes first.
+The writer records the new root outside the table of sums. A later
+`dead` pass can discard the old intermediate computations.
+
 ## Recovering a base
 
 For a difference of two i32 values, [regroup](regroup.lyr) also asks

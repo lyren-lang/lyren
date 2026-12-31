@@ -96,9 +96,14 @@ let {pub} collected := 19
 // A conditional increment adds the OR of its tests instead of one.
 let {pub} with_tests := 20
 
-// Whether a mark is one of the first three.
+// The addition makes a difference as its root, in operand order.
+let {pub} with_difference := 21
+
+// Whether this instruction has a root and a literal.
 let {pub} is_form : u32 -> bool :=
-  | mark -> mark - with_value < 3
+  | mark -> match mark with
+    | _ when mark = with_difference -> true
+    | _                             -> mark - with_value < 3
 
 // What to do with a sum, once share.lyr has looked for the root.
 let {pub} step := (
@@ -109,6 +114,7 @@ let {pub} step := (
   | onto
   // With the two inputs of the root and a number. The writer may make the root.
   | fresh
+  | minus
   // The same, but only a root that is there already will do.
   | found
 )
@@ -209,7 +215,8 @@ let form_of : bytes -> u32 -> (u32, u32, u32) :=
           | 9 -> (v + made, cells.load4 b note, cells.load4 b (note + 4))
           | 10 -> (cells.load b (note + 8) + made, cells.load4 b note,
             cells.load4 b (note + 4))
-          | _  -> written b at
+          | mark when mark = with_difference -> no_form 0
+          | _                                -> written b at
       )
   )
 
@@ -280,11 +287,64 @@ let beside_literal : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, 
     let type := code.type b at;
     let (sum, carry) := apply 1 type (constant_low b l) (high b l) bottom top;
     match root with
-      | _ when root = no_root               -> no_plan 0
+      | _ when root = no_root               -> displaced b n l o
       | _ when is_zero sum carry            -> no_plan 0
       | _ when is_small type sum carry      -> (onto, root, 0, sum, carry)
       | _ when are_large b n l o bottom top -> (onto, root, 0, sum, carry)
       | _ -> rooted b n (is_offset b type l bottom top) l o root bottom top
+  )
+
+// A difference that has only this reader can absorb an offset from
+// either operand. Leave the original terms available to earlier checks.
+// The new expression is (x - y) + (k + i - j) for ((x+i) - (y+j)) + k.
+let displaced : bytes -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
+  | b n l o -> match stand.definition b o with
+    | 0  -> no_plan 0
+    | at -> match code.operation b at with
+      | 2 when stand.mark_of b at = 0 -> match is_alone b n o with
+        | false -> no_plan 0
+        | true  -> (
+          let x := cells.load b (at + 2) |> stand.carrier b;
+          let y := cells.load b (at + 4) |> stand.carrier b;
+          combine b n l x y
+        )
+      | _                             -> no_plan 0
+
+// Keep a small immediate, or a single 16-bit chunk if the original
+// outer offset was already outside the small immediate range.
+let combine : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
+  | b n l x y -> (
+    let (left, a, u)  := term b n x;
+    let (right, d, v) := term b n y;
+    match true with
+      | _ when left = no_root  -> no_plan 0
+      | _ when right = no_root -> no_plan 0
+      | _ -> (
+        let type   := homes.type b l;
+        let low    := constant_low b l;
+        let high_l := high b l;
+        let (i, j)  := apply 2 type a u d v;
+        let (lo, hi) := apply 1 type i j low high_l;
+        match true with
+          | _ when is_zero i j              -> no_plan 0
+          | _ when is_small type lo hi      -> (minus, left, right, lo, hi)
+          | _ when is_small type low high_l -> no_plan 0
+          | _ when hi = 0 -> match lo < 65536 with
+            | true  -> (minus, left, right, lo, hi)
+            | false -> no_plan 0
+          | _             -> no_plan 0
+      )
+  )
+
+// The input either supplies a private offset or stays whole. A shared
+// offset has to stay live, so this plan would not save its instruction.
+let term : bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | b n v -> (
+    let (root, lo, hi) := form_of b v;
+    match root with
+      | _ when root = no_root -> (v, 0, 0)
+      | _ when is_alone b n v -> (root, lo, hi)
+      | _                     -> no_form 0
   )
 
 let are_large : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
@@ -447,13 +507,13 @@ let {pub} note_onto : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // The same where the writer makes the root from two inputs.
-let {pub} note_new : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at x y bottom top -> (
+let {pub} note_new : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at kind x y bottom top -> (
     let note := note_of b at;
     let _    := note_number b note bottom top;
     let _    := cells.store b (note + 8)  x;
     let _    := cells.store b (note + 10) y;
-    let _    := move_to b at with_new;
+    let _    := move_to b at kind;
     stand.shape b
   )
 
