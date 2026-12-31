@@ -18,6 +18,7 @@ request belong to it.
 | Session | What it shows |
 | --- | --- |
 | [steps](steps.txt) | Breakpoints, each kind of step, the stack, the locals and a call in last position |
+| [evaluate](evaluate.txt) | `evaluate` of a local, and what it refuses |
 | [entry](entry.txt) | `stopOnEntry`, a client that counts from 0 and `terminate` |
 | [imports](imports.txt) | An imported module, a recorded host, two steps on a line and UTF-16 columns |
 | [effects](effects.txt) | A place, a vec, a function, a task and a delayed cleanup |

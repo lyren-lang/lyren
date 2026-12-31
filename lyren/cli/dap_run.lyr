@@ -188,6 +188,7 @@ let stopped_view := (
   | the_stack
   | the_scope
   | the_locals
+  | one_local
 )
 
 let show_stopped : debugger -> debug_request -> stopped_view -> u32 :=
@@ -209,7 +210,44 @@ let show_stopped : debugger -> debug_request -> stopped_view -> u32 :=
             | 0 -> refuse_request debugged request (literal "No frame has these names.")
             | i -> respond debugged request (locals_body rows i)
         )
+        | one_local  -> evaluate_name debugged request rows
     )
+
+// An expression is the name of a local of the frame, which an editor asks for when the
+// pointer rests on it. Without a frame it is the innermost one.
+let evaluate_name : debugger -> debug_request -> bytes -> u32 :=
+  | debugged request rows -> (
+    let frame := match argument_word request "/arguments/frameId" with
+      | 0     -> 1
+      | given -> given;
+    let name := argument_text request "/arguments/expression";
+    match frame_row rows 0 frame with
+      | 0 -> refuse_request debugged request (literal "No call has this frame.")
+      | i -> match local_row rows i (buffer name) (length name) with
+        | 0   ->
+          refuse_request debugged request (literal "This call has no local of this name.")
+        | row -> (
+          let gap   := stop rows (row + 6);
+          let value := record_bytes rows (gap + 1) (line_end rows gap);
+          let body  := append (literal "{\"result\":") (json_text (shown_value value));
+          respond debugged request
+            (append body (literal ",\"variablesReference\":0}"))
+        )
+  )
+
+// The local row with this name among those that start at i, or 0 for none.
+let local_row : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | rows i name n -> match get (rows, i) with
+    | 108 -> (
+      let gap       := stop rows (i + 6);
+      let same_name := match gap - (i + 6) = n with
+        | true  -> equal_chunk rows (i + 6) name 0 n
+        | false -> false;
+      match same_name with
+        | true  -> i
+        | false -> local_row rows (line_end rows gap + 1) name n
+    )
+    | _   -> 0
 
 // The rows of the frame with this number, which the innermost one has from 1 on. The
 // answer is the place behind its own row, or 0 for none.

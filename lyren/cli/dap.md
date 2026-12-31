@@ -38,6 +38,7 @@ protocol to `lyr dap` directly.
 | `continue`, `next`, `stepIn`, `stepOut` | Goes on, and a `stopped` event says where it ends unless the program does. |
 | `threads`, `stackTrace`, `scopes`, `variables` | One thread, its calls from the innermost out, and one scope of locals for each call. |
 | `terminate`, `disconnect` | Ends the program, and the session as well. |
+| `evaluate` | The value of the local that `expression` names, in the call of `frameId` or else the innermost one. Anything else is refused. |
 | `pause`, `setExceptionBreakpoints` | Accepted without effect. A program stands still or has ended whenever a request arrives. |
 
 Any other request is refused by name. At the end the client gets the output, the exit
@@ -100,7 +101,8 @@ the path `/a~1b/0`.
 
 ## Not yet
 
-- Conditions, hit counts and log points on breakpoints, and `evaluate`.
+- Conditions, hit counts and log points on breakpoints.
+- `evaluate` of anything but the name of a local.
 - `stepBack`. The runs already repeat exactly, so it needs an earlier step to stop at.
 - Fields and elements as variables of their own.
 - Native programs, which carry no line numbers.
