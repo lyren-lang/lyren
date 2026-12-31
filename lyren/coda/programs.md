@@ -360,11 +360,21 @@ such as `give_turn ()` stays in the outer body. If that prefix uses or
 binds locals, the compiler leaves the tree alone because constructing
 the inner environment may depend on those locals.
 
+For a sequence ending in a future that captures such a local,
+[returned_futures.lyr](returned_futures.lyr) reserves aligned space after
+the outer captures. It moves the local only when the outer body reaches
+that expression. A failure or cancellation before the move ends the local
+in the outer frame. After the move the inner future owns it, even if it
+never starts. The reserved space cannot keep a loan of the poll frame alive.
+
 When a named outer future can fail, [known_callees.lyr](known_callees.lyr)
 lowers those generated bindings before registering the outer function.
 The outer await then has its own failure row. A failure drops the inner
-future without polling it. A function value whose callee is unknown
-still cannot fail before its last arrow.
+future without polling it. For a choice between futures, the dispatcher
+compares failure rows at each arrow and uses the row of the current call.
+An over-application whose first call needs a failure tag stays unsupported.
+See [returned_futures.txt](../../tests/compiler/coda/next/returned_futures.txt).
+
 See `capture_nested_field_prefix` and `capture_outer_field_failed` in
 [the capture tests](../../tests/compiler/coda/next/capture_turns.txt).
 

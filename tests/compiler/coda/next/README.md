@@ -83,6 +83,14 @@ must stop the replay there and leave `arith_u8_wrap` in `case.name`.
 23. **Functions at many types**: [letter_programs.txt](letter_programs.txt) gives them for inputs, see [links.md](../../../../lyren/coda/links.md#functions-that-work-at-many-types): `letters_captured` with names from around them, `letters_shape` with letters for `option` and for a pair. `letters_untold` has types that nothing tells, and `letters_failure` one that only a row tells. `letters_growing` and `letters_partial` of [program_refusals.txt](program_refusals.txt) are refused.
 24. **Pointers to inputs**: [pointed_programs.txt](pointed_programs.txt) points to an input ([links.md](../../../../lyren/coda/links.md#inputs-that-a-pointer-reads)): `point_inputs` through calls, `point_parts` into records and `point_addresses` with the address of the caller. `point_as_value` is refused.
 
+## Returning a future from a poll
+
+[returned_futures.txt](returned_futures.txt) moves a field or a fresh local
+into an inner future after the outer body starts. A lost race cancels on
+either side of the move. In `fail_outer_choice` only the successful arm
+reaches the second await. The other cases pass a box through three futures
+and fail during the inner poll. Compare destructor logs with the evaluator.
+
 ## Matching a borrowed sum
 
 In [clause_programs.txt](clause_programs.txt), `lent_rows` distinguishes

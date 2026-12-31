@@ -9,13 +9,11 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// Whether an arrow cannot be the type of a value. Only the last arrow may fail.
+// Each call of a single-word value can carry its own failure tag.
 let fv_arrow_refused : bytes -> bytes -> u32 -> u32 -> bool :=
   | e f t at -> match eff_word_has_fail e f (type_effects e t) at with
+    | true  -> opposite (fv_on f)
     | false -> false
-    | true  -> match fv_on f with
-      | false -> true
-      | true  -> type_kind e (resolve e (type_second e t)) = type_arrow
 
 let fv_on : bytes -> bool :=
   | f -> match fr_is_prog f with
@@ -70,7 +68,22 @@ let fv_note_inputs : bytes -> bytes -> u32 -> u32 :=
 let fv_type_within : bytes -> bytes -> u32 -> u32 -> bool :=
   | e f ty into -> match fv_on f with
     | false -> true
-    | true  -> fv_within e f (inst_last_effects e ty) (inst_last_effects e into) true
+    | true  -> fv_rows_within e f ty into true
+
+// Awaiting the outer future and awaiting its result are distinct calls.
+// Neither the dispatcher nor its arms can use the last row for both.
+let fv_rows_within : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | e f ty into lax -> (
+    let a := resolve e ty;
+    let b := resolve e into;
+    match true with
+      | _ when a = b -> true
+      | _ when opposite (type_kind e a = type_arrow) -> true
+      | _ when opposite (type_kind e b = type_arrow) -> false
+      | _ when fv_within e f (type_effects e a) (type_effects e b) lax ->
+        fv_rows_within e f (type_second e a) (type_second e b) lax
+      | _                                                              -> false
+  )
 
 // Whether each failure of a row stands in another one, and that it can stop.
 let fv_within : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
@@ -100,8 +113,8 @@ let fv_name_within : bytes -> u32 -> u32 -> bool -> bool :=
     )
 
 // The type of a value that is called.
-let fv_note_call : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f ty at -> match fv_names_loose e (names_of (inst_last_effects e ty)) with
+let fv_note_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty k at -> match fv_names_loose e (names_of (inst_final_arrow_eff e ty k)) with
     | false -> 0
     | true  -> store_word f fv_loose_off (at + 1)
 
@@ -137,14 +150,15 @@ let fv_note_value : bytes -> bytes -> u32 -> u32 :=
     let _ := match fv_on f with
       | false -> 0
       | true  -> (
-        let _ := inst_set_cl_extra f tag (inst_cl_inst f tag) 0;
-        fv_note_row e f (load_word f (cl_entry_row tag + 8))
+        let _   := inst_set_cl_extra f tag (inst_cl_inst f tag) 0;
+        let row := cl_entry_row tag;
+        fv_note_row e f (load_word f (row + 8)) (load_word f (row + 12))
       );
     tag
   )
 
-let fv_note_row : bytes -> bytes -> u32 -> u32 :=
-  | e f ty -> match inst_kept_fails e f (inst_last_effects e ty) with
+let fv_note_row : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty k -> match inst_kept_fails e f (inst_final_arrow_eff e ty k) with
     | 0 -> 0
     | _ -> store_word f fv_made_off 1
 
@@ -196,13 +210,9 @@ let cl_same_call : bytes -> bytes -> u32 -> u32 -> bool :=
 let fv_same_rows : bytes -> bytes -> u32 -> u32 -> bool :=
   | e f a b -> match fv_on f with
     | false -> true
-    | true  -> (
-      let left  := inst_last_effects e a;
-      let right := inst_last_effects e b;
-      match fv_within e f left right false with
-        | true  -> fv_within e f right left false
-        | false -> false
-    )
+    | true  -> match fv_rows_within e f a b false with
+      | true  -> fv_rows_within e f b a false
+      | false -> false
 
 // The type of an argument, for the letters of the call. The checker compares an argument
 // with what the call asks for before all solutions for a letter are there, and marks it
@@ -363,7 +373,7 @@ let fv_covers : bytes -> bytes -> u32 -> u32 -> bool :=
     match true with
       | _ when opposite (kind = type_kind e y) -> false
       | _ when kind = type_arrow   -> match fv_within e f
-        (inst_last_effects e y) (inst_last_effects e x) true with
+        (type_effects e y) (type_effects e x) true with
           | false -> false
           | true  -> fv_covers e f (type_second e x) (type_second e y)
       | _ when kind = type_product -> match fv_covers e f

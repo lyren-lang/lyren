@@ -238,6 +238,8 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     table. The writer assigns those numbers only after lowering the function.
 29. [closures.lyr](closures.lyr) collects captures and lowers lambdas, first-class
     function references, partial/over-applications, and closure dispatch calls.
+    [returned_futures.lyr](returned_futures.lyr) lays out the space for a future
+    returned from a poll alongside the captures of the enclosing future.
     [partials.lyr](partials.lyr) has the known partial applications that can fail, and
     [type_walks.lyr](type_walks.lyr) finds the types that can hold a closure or a loan.
     [captures.lyr](captures.lyr) marks the sole clause and all its descendants

@@ -1,0 +1,99 @@
+// A future can make a local on its first poll and give it to a second
+// future. The second environment must outlive the first poll's frame.
+// Reserve space after the outer captures, with no tag or drop until
+// cl_make_env actually moves the captures there. A future runs only once.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let cl_plan_return : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f lam tag -> match elaborate_failed e with
+    | true  -> tag
+    | false -> (
+      let _ := match future_work b lam with
+        | 0    -> 0
+        | work -> cl_plan_tail b e f tag (unwrapped b work);
+      tag
+    )
+
+// future_nested already moved independent environments out of the body.
+// Register a dependent one in the same specialization to get its layout.
+let cl_plan_tail : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f tag body -> match node_with b body tree_sequence 0 with
+    | false -> 0
+    | true  -> (
+      let last := unwrapped b (last_sibling b (first_child b body));
+      match future_work b last with
+        | 0 -> 0
+        | _ -> (
+          let child := cl_register_lambda b e f last (node_start b last);
+          match true with
+            | _ when elaborate_failed e -> 0
+            | _ when load_word f (cl_entry_row child + 24) = 0 -> 0
+            | _ -> (
+              let _ := store_half f (cl_child_slot tag) (child + 1);
+              store_word f (cl_entry_row tag + 24) 1
+            )
+        )
+    )
+
+// Each lambda has the tag of its returned future plus one, or zero.
+let cl_child_slot : u32 -> u32 :=
+  | tag -> cl_base + cl_child_pos + tag * 2
+
+let cl_return_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f tag room align at -> (
+    let outer := load_word f fr_here_off - cl_fn_base;
+    match true with
+      | _ when elaborate_failed e     -> 0
+      | _ when cl_returns f outer tag -> (
+        let row := cl_entry_row tag;
+        let cs  := load_half f (row + 16);
+        let cc  := load_half f (row + 18);
+        let _   := cl_check_return e f cs cc at;
+        let (_, _, off) := cl_return_layout e f outer at;
+        heap_addr_at e f (ir_blk_args_vstart f 0) off at
+      )
+      | _ when load_half f (cl_child_slot tag) = 0 ->
+        cl_alloc_env e f room align at
+      | _ -> (
+        let (size, a, _) := cl_return_layout e f tag at;
+        cl_alloc_env e f size a at
+      )
+  )
+
+// Keep the tag word in the estimate even for an untagged P2 pair.
+// This gives both functions the same offset without knowing how the
+// outer function was called. Each step follows a proper subexpression.
+let cl_return_layout : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | e f tag at -> (
+    let row := cl_entry_row tag;
+    let cs  := load_half f (row + 16);
+    let cc  := load_half f (row + 18);
+    let (room, align) := cl_caps_room e f cs 0 cc 4 4 at;
+    match load_half f (cl_child_slot tag) with
+      | 0    -> (room, align, 0)
+      | link -> (
+        let (size, a, _) := cl_return_layout e f (link - 1) at;
+        let (off, end)   := cl_place e (size, a) room at;
+        (end, larger align a, off)
+      )
+  )
+
+let cl_returns : bytes -> u32 -> u32 -> bool :=
+  | f outer tag -> match outer < cl_entry_limit with
+    | false -> false
+    | true  -> load_half f (cl_child_slot outer) = tag + 1
+
+// Space for the environment does not extend the life of a place in
+// the poll's frame. Only transfer self-contained values here.
+let cl_check_return : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f cs left at -> match left with
+    | 0 -> 0
+    | _ -> (
+      let ty := load_word f (cl_cap_row cs + 4);
+      match true with
+        | _ when fr_ty_carries_borrow e f ty       -> unsupported e missing_memory at
+        | _ when coda_holds_place e ty true true 0 -> unsupported e missing_memory at
+        | _ -> cl_check_return e f (cs + 1) (left - 1) at
+    )
