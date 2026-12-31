@@ -176,8 +176,9 @@ entry into a caller. The existing [graft](graft.lyr) maps each edge and
 sends returns to the continuation. Keep all effects and frame charges.
 
 The cost is the number of blocks plus nonliteral instructions before
-their endings. Require 2–10 blocks, at most 48 values, 384 work units
-and cost at most 24. Only consider a regular call inside a loop with at
+their endings. Normally require 2–10 blocks and cost at most 24.
+Always keep the limits of 48 values and 384 work units.
+Only consider a regular call inside a loop with at
 most five arguments and 48 spare value slots under the [pressure
 bound](pressure.lyr). Require the cost to be strictly below the loop
 call weight `6 + 3 * arguments`. Add six to the threshold once if any
@@ -186,6 +187,21 @@ under a mask. This models specialization or a short decoder exposed by
 earlier passes. In [nested_calls](../../tests/compiler/coda/graph/modules/nested_calls.coda)
 the cost of 9 breaks even on a plain word. The halfword makes it pay
 inside `hot`. The call in `cold` stays.
+
+For a leaf with at least two edges back to the same or an earlier
+block, consider the cost of all sites together. [Count](outgoing.lyr)
+the ordinary calls `n` just as for `embed`. If the last call goes,
+`uncalled` can save one copy. Skip this estimate if any list was
+incomplete or an export, tail call, reference or thread needs the
+definition. Otherwise try up to 12 blocks and cost 28. Subtract
+`floor(cost / max(n, 2))` per site, keeping at least half the weight.
+Use the estimate only if it beats the ordinary call without a bonus.
+Otherwise try the original limits and price. This is an estimate.
+A cold site may remain, and every copy still needs the full work budget.
+
+In Full Havlak the dictionary search has 11 blocks at this point,
+weight 25 and two ordinary calls with three arguments. Its estimated
+cost of 13 beats the call weight of 15 at both sites.
 
 First reserve 48 places on top of the caller's total value count.
 If that would exceed the frame, consider only copies that pay without

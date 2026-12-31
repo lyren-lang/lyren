@@ -128,9 +128,6 @@ let weights := brought_by (most_ever * small_times + 1)
 
 let needed  := weights + places.name_room
 
-let calls_of : u32 -> u32 :=
-  | f -> needed + places.name_room + 2 * f
-
 // What a copy costs in a loop: the weight, one more for so many units of work, and less for
 // what the call and the function itself need, also for each input.
 let costs      := needed + 3 * places.name_room
@@ -159,8 +156,10 @@ let {pub} nested : bytes -> u32 -> u32 :=
     let room := match had < space with
       | true  -> lesser (space - had) (lesser (had / 2) (free_work b))
       | false -> 0;
-    let _ := cells.store4 b work_left room;
-    nest.choose b (starts.count b)
+    let _     := cells.store4 b work_left room;
+    let count := starts.count b;
+    let known := outgoing.measure b needed count;
+    nest.choose b count needed known
   )
 
 let {pub} choose : bytes -> u32 -> u32 :=
@@ -182,9 +181,9 @@ let only_in_loops : bytes -> u32 -> u32 :=
       let _    := match names.mark b f with
         | 0 -> 0
         | _ when cost < most_idle + 1 -> 0
-        | mark when most_spared < cost * copies b f ->
+        | mark when most_spared < cost * outgoing.copies b needed f ->
           names.set_mark b f (mark + guest_marks.in_loops)
-        | _                                         -> 0;
+        | _                                                         -> 0;
       only_in_loops b (left - 1)
     )
 
@@ -245,7 +244,7 @@ let choose_by : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :
     let _ := cells.store4 b blocks_here max_blocks;
     let _ := cells.store4 b work_left   work;
     let _ := mark_all b count prefer_leaves;
-    let _ := measure b count;
+    let _ := outgoing.measure b needed count;
     let _ := forget_common b table light limit count prefer_leaves;
     let _ := clear b 1;
     let _ := bring b count;
@@ -267,44 +266,6 @@ let clear : bytes -> u32 -> u32 :=
       clear b (weight + 1)
     )
 
-// Count the calls of each function. The counts only say what is worth a copy, so nobody has
-// to know those of a function that names too many.
-let measure : bytes -> u32 -> u32 :=
-  | b left -> match left with
-    | 0 -> 0
-    | _ -> (
-      let at := starts.at b (left - 1);
-      let _  := match outgoing.list_of b (cells.load b at) at with
-        | 0    -> 0
-        | list -> named b (list + 2) (code.after_list b list);
-      measure b (left - 1)
-    )
-
-let named : bytes -> u32 -> u32 -> u32 :=
-  | b at stop -> match at with
-    | _ when at = stop -> 0
-    | _ -> (
-      let f     := outgoing.name_of b at;
-      let place := calls_of f;
-      let _     := match outgoing.manner_of b at with
-        | 0 when cells.load b place = 65535 -> 0
-        | 0 -> cells.store b place (cells.load b place + 1)
-        | 3 -> 0
-        | _ -> put (b, needed + f, 1);
-      named b (at + 2) stop
-    )
-
-// How many copies of a function its calls bring: one less if it goes then.
-let copies : bytes -> u32 -> u32 :=
-  | b f -> (
-    let count := calls_of f |> cells.load b;
-    match count with
-      | 0 -> 0
-      | _ when names.is_exported b f   -> count
-      | _ when get (b, needed + f) = 1 -> count
-      | _                              -> count - 1
-  )
-
 // Take the marks of heavy functions with many calls. In large-module `absorb`, keep
 // small multi-block accessors (with no regular calls) marked for calls inside loops so
 // hot loops inline them without bloating cold code or recursive callers.
@@ -317,7 +278,7 @@ let forget_common : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
       let heavy := get (b, table + f);
       let _     := match light < heavy with
         | false -> 0
-        | true  -> match limit < heavy * copies b f with
+        | true  -> match limit < heavy * outgoing.copies b needed f with
           | false -> 0
           | true  -> drop_common b at (starts.after b (left - 1)) f heavy keep_in_loops;
       forget_common b table light limit (left - 1) keep_in_loops
@@ -348,7 +309,7 @@ let bring : bytes -> u32 -> u32 :=
     | 0 -> 0
     | _ -> (
       let f     := starts.at b (left - 1) |> cells.load b;
-      let count := calls_of f |> cells.load b;
+      let count := outgoing.calls_of needed f |> cells.load b;
       let _     := match names.mark b f with
         | 0    -> 0
         | mark -> (
@@ -356,8 +317,9 @@ let bring : bytes -> u32 -> u32 :=
           let work   := names.values b f;
           match mark < guest_marks.in_loops with
             | true  -> (
-              let _ := add b (brought_by weight) (count * work);
-              add b (brought_by weight + 4) ((count - copies b f) * work)
+              let _     := add b (brought_by weight) (count * work);
+              let saved := count - outgoing.copies b needed f;
+              add b (brought_by weight + 4) (saved * work)
             )
             | false -> add b (brought_by weight) ((count / 4 + 1) * work)
         );
@@ -387,7 +349,7 @@ let forget : bytes -> u32 -> u32 -> u32 :=
       let f := starts.at b (left - 1) |> cells.load b;
       let _ := match weight < get (b, weights + f) with
         | false -> 0
-        | true  -> match copies b f with
+        | true  -> match outgoing.copies b needed f with
           | 0 -> 0
           | _ -> names.set_mark b f 0;
       forget b weight (left - 1)
@@ -404,9 +366,7 @@ let mark_all : bytes -> u32 -> bool -> u32 :=
       let count := cells.load b list;
       let f     := cells.load b at;
       let next  := starts.after b (left - 1);
-      let _     := put (b, needed  + f, 0);
       let _     := put (b, weights + f, 0);
-      let _     := cells.store b (calls_of f) 0;
       let share := match count with
         | _ when scaled b most_blocks < count -> 1
         | _                                   -> share_of b f (list + 2) next;

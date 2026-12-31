@@ -253,6 +253,21 @@ and after assembling it again. [Edits](forwarding.txt) change the
 case value, arm order, edge arguments and destination. Execution
 checks cover a skipped trap, retries, charges and aliased memory.
 
+[loop_sites](modules/loop_sites.coda) has two backward edges and
+weight 13. One or two ordinary calls give a weight of 7 per site.
+Three give 9, exactly the call weight. Check the [copy after removing
+the definition](modules/loop_sites_less.coda), a cold call that keeps
+it, exports, references, tail calls, a single backward edge and two
+copies that exceed the budget. The [runs](rewrites.txt) cover both
+edges and a second load that can trap after a successful first one.
+
+[lookup_paths](modules/lookup_paths.coda) walks a short chain, skipping
+nodes on a tag or key mismatch. At 12 blocks and weight 28 it fits
+the [shared cost](../../../../coda/graph/embed.md#leaf-loops) exactly.
+The [edits](forwarding.txt) add one block at equal weight, add one
+instruction, export the search or change the number of calls. Exercise
+all three result formats, a wrapped offset and a skipped invalid load.
+
 [steady_reads](modules/steady_reads.coda) checks the
 [entry edge](../../../../coda/graph/reduction.md#a-read-on-the-entry-edge).
 Compare [the split edges](modules/steady_reads_less.coda) after one and

@@ -12,6 +12,10 @@ let env.package.graph.cells
 
 let env.package.graph.code
 
+let env.package.graph.names
+
+let env.package.graph.starts
+
 let env.package.graph.wire_space
 
 // How many cells the lists have. This stands behind the tables of the passes and of the
@@ -137,3 +141,58 @@ let add : bytes -> u32 -> u32 -> u32 :=
       let _ := cells.store b to entry;
       to + 2
     )
+
+// One byte per name for uses that keep the original definition,
+// then two bytes per name for ordinary calls. The caller supplies
+// the same scratch table for embed and nest.
+let {pub} calls_of : u32 -> u32 -> u32 :=
+  | table f -> table + places.name_room + 2 * f
+
+// Leave the counts seen so far for embed if a list does not fit.
+// Nest only credits a removable body with complete information.
+let {pub} measure : bytes -> u32 -> u32 -> bool :=
+  | b table count -> (
+    let n := names.count b;
+    let _ := cells.clear b table (table + n + n % 2);
+    let _ := cells.clear b (calls_of table 0) (calls_of table n);
+    count_sites b table count true
+  )
+
+let count_sites : bytes -> u32 -> u32 -> bool -> bool :=
+  | b table left complete -> match left with
+    | 0 -> complete
+    | _ -> (
+      let at  := starts.at b (left - 1);
+      let all := match list_of b (cells.load b at) at with
+        | 0    -> false
+        | list -> (
+          let _ := named b table (list + 2) (code.after_list b list);
+          complete
+        );
+      count_sites b table (left - 1) all
+    )
+
+let named : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b table at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let f     := name_of b at;
+      let place := calls_of table f;
+      let _     := match manner_of b at with
+        | 0 when cells.load b place = 65535 -> 0
+        | 0 -> cells.store b place (cells.load b place + 1)
+        | 3 -> 0
+        | _ -> put (b, table + f, 1);
+      named b table (at + 2) stop
+    )
+
+// How many copies the calls bring, one less if the body can go.
+let {pub} copies : bytes -> u32 -> u32 -> u32 :=
+  | b table f -> (
+    let count := calls_of table f |> cells.load b;
+    match count with
+      | 0 -> 0
+      | _ when names.is_exported b f  -> count
+      | _ when get (b, table + f) = 1 -> count
+      | _                             -> count - 1
+  )

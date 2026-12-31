@@ -20,6 +20,8 @@ let env.package.graph.stand
 
 let env.package.graph.number.(misses)
 
+let env.package.graph.outgoing
+
 let env.package.graph.pressure
 
 // High bit distinguishes a loop. The next bit selects a prefix.
@@ -32,12 +34,13 @@ let {pub} flag := 32768
 let path := (
   | looking
   | turning
+  | multiple
   | returning
   | invalid
 )
 
-let {pub} choose : bytes -> u32 -> u32 :=
-  | b left -> match left with
+let {pub} choose : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b left table known -> match left with
     | 0 -> 0
     | _ -> (
       let at    := starts.at b (left - 1);
@@ -45,38 +48,73 @@ let {pub} choose : bytes -> u32 -> u32 :=
       let list  := code.blocks b at;
       let count := cells.load b list;
       let work  := (starts.after b (left - 1) - at) / 2 + 16 * count;
-      let (cost, _) := match true with
-        | _ when count < 2  -> (0, 0)
-        | _ when 10 < count -> (0, 0)
-        | _ when 384 < work -> (0, 0)
+      let (raw, _, multi) := match true with
+        | _ when count < 2  -> (0, 0, false)
+        | _ when 12 < count -> (0, 0, false)
+        | _ when 384 < work -> (0, 0, false)
         | _                 -> blocks b (list + 2) 0 count count 0 looking false;
-      let _ := match cost with
+      let eligible := match multi with
+        | false -> false
+        | true  -> known;
+      let cost := scored b table f list count raw eligible;
+      let _    := match cost with
         | 0 -> guarded b at f list count
         | _ -> (
           let _ := names.set_values b f work;
           names.set_mark b f (flag + 256 * cost + count)
         );
-      choose b (left - 1)
+      choose b (left - 1) table known
     )
+
+// A small loop with several back edges can have a different exit on
+// each path. If all direct sites inline, uncalled can remove one copy.
+// Charge ceil(cost * (n - 1) / n) per site and keep at least half
+// the original weight even at a sole call. Do not stack the credit
+// with the argument bonus. The writer still pays for each whole copy.
+let scored : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b table f list count cost eligible -> (
+    let normal := match true with
+      | _ when 10 < count -> 0
+      | _ when 24 < cost  -> 0
+      | _                 -> cost;
+    match eligible with
+      | false -> normal
+      | true  -> (
+        let n := cells.load b (outgoing.calls_of table f);
+        match n with
+          | 0 -> normal
+          | _ when outgoing.copies b table f < n -> (
+            let saved := match n with
+              | 1 -> cost / 2
+              | _ -> cost / n;
+            let price := 6 + 3 * cells.load b (list + 2);
+            match cost - saved < price with
+              | true  -> cost - saved
+              | false -> normal
+          )
+          | _                                    -> normal
+      )
+  )
 
 // Grafting splices block zero into the caller. An edge to zero would
 // repeat caller effects. A return must reach the continuation. Count
 // block inputs too when bounding the additional pressure.
 let blocks :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> path -> bool -> (u32, u32) :=
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> path -> bool -> (u32, u32, bool) :=
   | b at n count cost values way returns -> match true with
-    | _ when 48 < values -> (0, 0)
-    | _ when 24 < cost   -> (0, 0)
+    | _ when 48 < values -> (0, 0, false)
+    | _ when 28 < cost   -> (0, 0, false)
     | _ when n = count   -> match returns with
-      | false -> (0, 0)
+      | false -> (0, 0, false)
       | true  -> match way with
-        | looking -> (0, 0)
-        | _       -> (cost, at)
+        | looking  -> (0, 0, false)
+        | multiple -> (cost, at, true)
+        | _        -> (cost, at, false)
     | _ -> (
       let (last, weight, size) :=
         body b (code.after_list b at) cost (values + cells.load b at);
       match last with
-        | 0 -> (0, 0)
+        | 0 -> (0, 0, false)
         | _ -> (
           let exits := match code.operation b last with
             | 22 -> true
@@ -84,7 +122,7 @@ let blocks :
           let (edge, left) := code.first_edge b last;
           let next := edges b edge left n count way;
           match next with
-            | invalid -> (0, 0)
+            | invalid -> (0, 0, false)
             | _ ->
               blocks b (code.after_ending b last) (n + 1) count weight size next exits
         )
@@ -101,7 +139,8 @@ let edges : bytes -> u32 -> u32 -> u32 -> u32 -> path -> path :=
         | t when n < t         -> edges b next rest n count way
         | _ -> match way with
           | returning -> invalid
-          | _         -> edges b next rest n count turning
+          | looking   -> edges b next rest n count turning
+          | _         -> edges b next rest n count multiple
     )
 
 let body : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
@@ -164,9 +203,10 @@ let guard_edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let arm : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at f p slow values left -> (
     let count := slow + 1;
-    let (cost, end) := blocks b p 2 slow (count + 1) (values + 8) returning false;
+    let (cost, end, _) := blocks b p 2 slow (count + 1) (values + 8) returning false;
     match cost with
-      | 0 -> 0
+      | 0                -> 0
+      | _ when 24 < cost -> 0
       | _ -> match (end - at) / 2 + 16 * count + 32 with
         | work when 384 < work -> 0
         | work when retries b end left -> (
