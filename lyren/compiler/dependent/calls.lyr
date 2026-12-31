@@ -32,7 +32,7 @@ let transparent : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
       // A nested induction checks its methods without a call record.
       // First record every ordinary argument, even a discarded one.
       | 12 when takes_method b body -> (
-        let entry := finish b env head value (result_type b fn value) body;
+        let entry := finish b env fn value 0 body;
         let _     := match failed b with
           | true  -> 0
           | false -> keep_marks b body (first b entry);
@@ -40,9 +40,9 @@ let transparent : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
       )
       | 12 when more -> match tag_of b value with
         | 12 when tag_of b head = 12 ->
-          finish b env head value (result_type b fn value) body
+          finish b env fn value 0 body
         | _                          -> extend_call b env fn value body
-      | _            -> finish b env head value (result_type b fn value) body
+      | _            -> finish b env fn value 0 body
   )
 
 // A pending entry (105) holds the application, the next original binder
@@ -145,7 +145,7 @@ let extend_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let result := result_type b fn arg;
         match follows b ty result with
           | true  -> typed b (node b 92 0 head arg body) result
-          | false -> finish b env head arg result body
+          | false -> finish b env fn arg result body
       )
   )
 
@@ -164,51 +164,68 @@ let clause : bytes -> u32 -> u32 :=
     | 92 -> third b head
     | _  -> head
 
-// The evidence (32) still owns the final result and its lexical scope.
-// For a single input it is itself the substitution environment.
+// extend_call may already have opened the result type. A single input
+// can reuse a completed pair and its type. Each occurrence still gets
+// a separate call record and result entry for replay.
 let finish : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env head arg result body -> (
-    let cell   := node b 32 0 head arg 0;
+  | b env fn arg ready body -> (
+    let head   := first b fn;
+    let levels := arena.load32 b (arena.levels b);
+    let (slot, prior) := match tag_of b head with
+      | _ when failed b            -> (0, 0)
+      | 12 when tag_of b body = 47 -> pair_result b env fn arg levels
+      | _                          -> (0, 0);
+    let result := match prior with
+      | _ when failed b  -> 0
+      | 0 when ready = 0 -> result_type b fn arg
+      | 0                -> ready
+      | _                -> second b prior;
+    let cell   := node b 32 (second b fn) head arg 0;
     let redex  := verify_call b head arg cell;
-    let scope  := inserted_locals b (arena.load32 b (arena.levels b)) env;
+    let scope  := inserted_locals b levels env;
     let normal := match tag_of b head with
-      | _ when failed b -> 0
-      | 92              -> subst b (collect b head arg 0) body
-      | _ when tag_of b body = 47 -> pair_result b scope redex body
-      | _                         -> subst b redex body;
+      | _ when failed b  -> 0
+      | 92               -> subst b (collect b head arg 0) body
+      | _ when prior = 0 -> subst b redex body
+      | _                -> first b prior;
     let entry := node b 19 redex normal result scope;
     match failed b with
       | true  -> 0
       | false -> (
         let _ := arena.store32 b (redex + 16) entry;
+        let _ := match slot with
+          | 0 -> 0
+          | _ -> arena.store32 b slot redex;
         entry
       )
   )
 
-// Reuse only a completed pair value. Each source call keeps its own
-// argument, result type and evidence for independent replay.
-let pair_result : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b scope redex body -> match size b = arena.wide with
-    | false -> subst b redex body
-    | true  -> (
-      let head := first b redex;
-      let arg  := second b redex;
-      let (slot, prev) := find_call b 32 head arg redex;
+// A nonempty level chain creates a new scope. Otherwise the call site
+// keeps env. Probe before opening the type and save only a finished call.
+let pair_result : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b env fn arg levels -> match size b with
+    | _ when 1 < levels     -> (0, 0)
+    | n when n = arena.wide -> (
+      let stop := arena.load32 b 20;
+      let (slot, prev) := find_call b 32 (first b fn) arg stop;
       let entry := third b prev;
-      let saved := match entry with
-        | 0 -> false
-        | _ when entry < redex -> match tag_of b entry with
-          | 19 when arena.at_pos b entry = prev -> third b entry = scope
-          | _                                   -> false
-        | _                    -> false;
-      match saved with
-        | true  -> first b entry
-        | false -> (
-          let value := subst b redex body;
-          let _     := arena.store32 b slot redex;
-          value
-        )
+      match entry < stop with
+        | false -> (slot, 0)
+        | true  -> match tag_of b entry with
+          | 19 when arena.at_pos b entry = prev ->
+            (slot, saved_pair b env prev (second b fn) entry)
+          | _                                   -> (slot, 0)
     )
+    | _                     -> (0, 0)
+
+// The position word holds the function type until prepare_evidence
+// links the calls. The same lambda can have distinct function types.
+let saved_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scope prev ty entry -> match arena.at_pos b prev = ty with
+    | false -> 0
+    | true  -> match third b entry = scope with
+      | true  -> entry
+      | false -> 0
 
 // Wide arena only. Drop the two alignment bits to select one of 8192 slots.
 // After a rewind only candidates in [base, stop) are live. Compare the tag

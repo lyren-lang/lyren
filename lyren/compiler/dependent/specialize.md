@@ -96,14 +96,18 @@ its key and can reuse the same two words.
 A single-input transparent call can return a pair whose components contain
 large functions. For example, several fields in a result type can each
 project from `from_state s`. In the wide arena, [`finish`](calls.lyr) can
-reuse the opened pair from an earlier call with the same lambda, argument
-and local scope. The lookup shares slots with neutral applications. It
-checks the live range, tag and both children, then requires a completed
-entry pointing back to the earlier call. A pending prefix never qualifies.
+reuse the opened pair and its result type from an earlier call with the
+same lambda, function type, argument and local scope. The position word
+of each call holds the original function type until the kernel replaces
+it with the next obligation. A pending prefix never qualifies. Inserting
+levels builds a new local scope, so it also rules out reuse.
 
-Each occurrence still gets a fresh call record, result type check and
-[kernel replay](kernel_calls.lyr). [Cases 242–245](../../../tests/compiler/evidence/mutations.md)
-change either saved input or one result without changing its type. The
+The lookup shares slots with neutral applications. It checks the live
+range, tag and both children, then requires a completed entry pointing
+back to the earlier call. Each occurrence still gets a fresh call record,
+result entry and [kernel replay](kernel_calls.lyr).
+[Cases 242–245 and 250–252](../../../tests/compiler/evidence/mutations.md)
+alter a saved argument, a result or its type. The
 [theorem tests](../../../tests/compiler/evidence/theorems.lyr) repeat the
 projection under one budget and check a final field with a different state.
 

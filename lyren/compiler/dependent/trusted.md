@@ -87,7 +87,16 @@ clears those marks before checking the evidence again. See
 
 ## Rechecking shared terms
 
-[kernel.lyr](kernel.lyr) caches closed-term derivations (`1,024` wide slots) and successful checks (`512` slots shared by closed formation and open pairs) in [arena.lyr](arena.lyr) for permanent records with empty effective scope (indexed by 5-word record word address so all power-of-two slots are hit, vs. 1-in-4 by byte address; full address checked; permanent/constant-universe results last one recheck, scratch types one round; `replay` starts a fresh round if a value check exceeds `1/32` of remaining records).
+The wide [arena](arena.lyr) gives the [kernel](kernel.lyr) 1,024 slots
+for closed derivations and 512 slots for successful checks. Closed
+formation, open pair types and open pair values share the latter table.
+Both tables index permanent records by word address. Five words per
+record reach every slot in a power-of-two table. A byte address would
+reach only one in four. Each hit requires the full record address.
+
+A permanent type or constant universe survives one recheck. A scratch
+type lasts one round. During replay, a value check using more than
+1/32 of the remaining records can start a fresh round.
 
 On a formation miss, a cached `sort_code + k` derivation (`t : type k`, constant `k < 10^9`) satisfies formation directly; record-typed derivations still take normal formation (so [record case 47](tests/cases.records.lyr), where `t : (bool, bool)`, still fails at `main`). `derive_step` inherits pending leaves; `closed_binder` and `form_closed_arrow` [tail-call](../../.x/spec/s0/nested-calls.md#loops) body checks and cache only closed results.
 
@@ -97,6 +106,12 @@ same effective scope without retaining any newly derived type. A miss
 still checks formation of the pair type and both components, including
 the second at the first. A failed check leaves no entry.
 
+A permanent pair type (46) can also save its formation check in an open
+scope. A miss still derives a universe. The cache stores just the verdict,
+so a caller that needs the universe level must derive it. The two tags
+keep the judgments separate. Knowing that a pair value has a type gives
+no evidence that the value is itself a type.
+
 Each slot holds the full term address and a stamp. Closed formation uses
 a generation below `first_round`. An open pair uses the round when its
 scope (30) was allocated plus the scope's record index. The round is a
@@ -104,7 +119,9 @@ multiple of 2^18 and the index is smaller. A live outer scope keeps its
 stamp when an inner check releases scratch. A scope rebuilt at that
 address has a new round, even if it binds the same key. A reset to the
 first round clears the tables. [Cases 236–241](../../../tests/compiler/evidence/mutations.md)
-distinguish the round, the scope address and the term address.
+distinguish the round, the scope address and the term address. Cases
+246–249 borrow a pair type containing `x = x` under a binder that gives
+the same key a different domain, across rounds or within one round.
 
 On [suite 35 closed arrows](../../../tests/compiler/evidence/rows.lyr) (`a0 := nat`, `a1 := bool`, `a[i] := a[max(0, i - lag)] -> a[i - 1]`; identity passes, wrong return gives `E38` at `x`): at `83fc8c01c5`, `(n=640, lag=192)` hit arena limit in derivation and `(n=1,024, lag=80)` in formation; with word indexing in `108376971b`, `derive_step` calls fell from `57,665` to `512` at `(512, 192)` and `verify_form_step` from `90,347` to `768` at `(768, 80)`; reusing derived universes cut formation calls to `1` and made `(1,536, 512)` pass where `108376971b` gave `E39`.
 
@@ -138,6 +155,12 @@ It checks a level as a rank. This avoids rebuilding the remaining lambdas
 and their types after every input, including large domains such as the
 [21-factor fourth power](../../../tests/compiler/evidence/indices.lyr).
 The final type and reduction must still convert to the recorded ones.
+For two explicit pairs, [conversion](substitution.lyr) carries pending
+substitutions down to the fields. It compares the stored types first,
+then the first components, then the second. Only when both sides repeat
+their respective first component can it skip the last comparison.
+[Cases 253–255](../../../tests/compiler/evidence/mutations.md) change
+which side repeats. A pair against a neutral still uses projection.
 [Suite 20](../../../tests/compiler/evidence/mutations.md) changes an input
 that determines the order a discarded proof must establish.
 [Suite 92](../../../tests/compiler/evidence/theorems.lyr) repeats the state
