@@ -126,7 +126,10 @@ Pruning and limits ([cli/joined.lyr](../cli/joined.lyr), [cli/named.lyr](../cli/
   Each file and its cut with imported interfaces must still fit, including
   the limit of 126 closed modules per cut. The splitter and linker have 301 slots for
   a program with up to 300 imported files. The native cache key includes
-  the splitter and linker for multi-file units so a hit needs no parse. The evaluator
+  the splitter, linker and retained file boundaries for multi-file units
+  so a hit needs no parse. [Moving one newline](tests/separate_cache.lyr)
+  across a boundary can exceed a per-file limit even when the joined
+  bytes, file count and paths stay the same. The evaluator
   still requires one joined image.
 - Whole-unit cap: `3,000,000` bytes and `300` imported modules (exit `1`, no location).
 

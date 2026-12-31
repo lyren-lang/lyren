@@ -149,7 +149,7 @@ let names_source : u32 -> bool :=
 let native_program : u32 -> native_room -> bytes -> (u32, u32, product_state) :=
   | dir room files -> (
     let (source, cut) := joined_input files;
-    let input := program_input files source room;
+    let input := program_input files source cut room;
     let place := append (literal ".work/next/.cache/") (digest_of input 0);
     let first := match dir with
       | 0 -> place
@@ -169,8 +169,8 @@ let native_program : u32 -> native_room -> bytes -> (u32, u32, product_state) :=
 // the tools, each by the SHA-256 of its file. The first one is lyr itself, which decides
 // what checks a source. A Mac also has an SDK and a linker, which operation 47 of the
 // tool helper names.
-let program_input : bytes -> u32 -> native_room -> [u32] :=
-  | files source (native_room (memory, stack)) -> (
+let program_input : bytes -> u32 -> bytes -> native_room -> [u32] :=
+  | files source cut (native_room (memory, stack)) -> (
     let _      := require_tool "lyr-tools";
     let host   := record_byte (native_selector 0) 0;
     let linker := match host with
@@ -183,7 +183,8 @@ let program_input : bytes -> u32 -> native_room -> [u32] :=
       | _  -> [];
     // The cache lookup precedes parsing. A dense multi-file unit may
     // need the splitter and linker even below the byte limit.
-    let direct := match can_separate files with
+    let split  := can_separate files;
+    let direct := match split with
       | true  -> ["coda_link", "next_split", ..base]
       | false -> base;
     let sized := match memory with
@@ -192,9 +193,34 @@ let program_input : bytes -> u32 -> native_room -> [u32] :=
       | asked_frames n -> append (literal "F") (sep_u32 n);
     let asked   := append sized (run_request 0 stack);
     let runtime := [program_runtime 0, floats_runtime 0, workers_runtime 0];
-    let texts   := own_tools [source, asked, linker, ..runtime];
+    let inputs  := [source, asked, linker, ..runtime];
+    let texts   := match split with
+      | false -> own_tools inputs
+      | true  -> own_tools [program_cuts files cut, ..inputs];
     program_tools ["bind", "link", ..direct] texts
   )
+
+// Equal joined bytes can put a newline on either side of a file
+// boundary. Separate compilation parses each part under its own limits.
+// Record each retained end and the next start, so a synthesized closing
+// header cannot be mistaken for text in the file. The first start is
+// fixed by the row count and the last end by the joined length.
+let program_cuts : bytes -> bytes -> u32 :=
+  | files cut -> (
+    let pairs := files_end files 0 / 12 - 2;
+    let data  := alloc (pairs * 8);
+    let _     := program_edges cut data 0 0;
+    record_bytes data 0 (size data)
+  )
+
+let program_edges : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | cut data row at -> match at < size data with
+    | false -> 0
+    | true  -> (
+      let _ := store_word data at (load_word cut (row + 4));
+      let _ := store_word data (at + 4) (load_word cut (row + 12));
+      program_edges cut data (row + 12) (at + 8)
+    )
 
 // Native, Wasm and poll programs use the same front end. Keep its tools
 // together in lookup order, since named_tools prepends their identities
