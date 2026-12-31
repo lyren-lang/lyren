@@ -193,10 +193,15 @@ use of an outer owner. An arm that shadows a name has its own binding.
 
 An arm can also move the receiver to a new binding before moving a
 field. The destination registers its own [field plan](#moving-a-field).
-For a final boolean match after calls and boolean literals, an arm
-starting with a field binding can take this step implicitly. The
-original owner remains live until the decision. No intervening cleanup
-may be reordered. See [RUN.UNIT.133–140](../.x/tests/evaluation/units/field_exits.lyr).
+For a terminal match or loop, the planner carries the live bindings
+through nested decisions. A path taking a field can transfer the
+receiver to a field plan on entry. Intervening fresh receivers of
+the same type with no later uses transfer after it in acquisition
+order, so they still close before it. A back edge without a move
+retains the outer bindings. A following statement, a shadow or an
+unproven intervening lifetime prevents this implicit transfer.
+See [RUN.UNIT.133–140](../.x/tests/evaluation/units/field_exits.lyr)
+and [RUN.UNIT.582–589](../.x/tests/evaluation/units/field_paths.lyr).
 
 The [checker](destructors.lyr) remembers a field move separately from
 the joined whole-value state. A direct projection needed by the

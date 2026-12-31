@@ -22,47 +22,120 @@ let field_cleanup : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _                                                   -> 0
   )
 
-// Moving the duty into an arm must not reverse two cleanups. A final
-// boolean match after calls and literal bindings has no later work
-// and no intervening owner to end first.
-let field_exit : bytes -> u32 -> u32 :=
-  | b step -> match true with
-    | _ when step = 0              -> 0
-    | _ when branches_owner b step -> step
-    | _ when node_kind b step = tree_apply -> field_exit b (next_sibling b step)
-    | _ when local_owner b step = 0        -> 0
+// A path carries its live bindings in reverse acquisition order. A
+// decision forks that list. Only a terminal path can transfer it to
+// an arm: a following step still belongs to the original scope.
+let plan_field_exits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit name owner first -> match field_cleanup b unit name owner first with
+    | 0    -> 0
+    | call -> field_steps b unit name owner first 0 0 call
+
+let field_steps : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit name owner step scope live call -> match step with
+    | 0 -> 0
     | _ -> (
-      let value := input_place b (local_source b step);
-      match node_kind b value with
-        | 1 when denoted_word b value - 3 < 2 -> field_exit b (next_sibling b step)
-        | _                                   -> 0
+      let next  := next_sibling b step;
+      let part  := discard_place b step;
+      let head  := first_child b part;
+      let local := local_owner b step;
+      match true with
+        | _ when next = 0 -> match node_kind b part with
+          | 10 -> field_steps b unit name owner head part live call
+          | 17 -> field_arms b unit name owner (second_child b part) live call
+          | 7 when applied_loop b head ->
+            match declares b head (first_child b unit) with
+              | true  -> 0
+              | false -> field_arms b unit name owner
+                  (next_sibling b (second_child b part)) live call
+          | _                          -> 0
+        | _ when node_kind b part = tree_apply ->
+          field_steps b unit name owner next scope live call
+        | _ when local = 0                -> 0
+        | _ when same_owner b local name  -> 0
+        | _ when same_owner b local owner -> 0
+        | _ when takes_projection b step owner -> match scope with
+          | 0 -> 0
+          | _ when whole_use b step owner -> 0
+          | _                             -> take_field_arm b scope owner live call
+        | _ -> (
+          let value := input_place b (local_source b step);
+          let ty    := cleanup_receiver b (next_sibling b name);
+          match true with
+            | _ when bool_literal b value ->
+              field_steps b unit name owner next scope live call
+            | _ when lone_hole b local    -> 0
+            | _ when construction b value ty = 0   -> 0
+            | _ when mentions b next local         -> 0
+            | _ when tight b 1 (node_start b step) -> 0
+            | _ -> (
+              let later := copy_node b step;
+              let _     := store_word b (later + 16) live;
+              field_steps b unit name owner next 0 later call
+            )
+        )
     )
 
-// In the chosen arm, move the whole receiver once to a local whose
-// required projections replace the outer duty before any field moves.
+let bool_literal : bytes -> u32 -> bool :=
+  | b value -> match node_kind b value = tree_name with
+    | true  -> denoted_word b value - 3 < 2
+    | false -> false
+
+// Leave the transfer at a written use of the whole, even if a read
+// of a copied field precedes it. A projection never consumes its root.
+let whole_use : bytes -> u32 -> u32 -> bool :=
+  | b node owner -> match true with
+    | _ when node = 0                -> false
+    | _ when same_owner b node owner -> true
+    | _ when node_kind b node = tree_select -> whole_use b (next_sibling b node) owner
+    | _ when whole_use b (first_child b node) owner -> true
+    | _ -> whole_use b (next_sibling b node) owner
+
+let field_arms : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit name owner clauses live call -> match node_kind b clauses with
+    | 12 -> field_arm b unit name owner (first_child b clauses) live call
+    | _  -> 0
+
+let field_arm : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit name owner arm live call -> match arm with
+    | 0 -> 0
+    | _ -> (
+      let _ := match hides_duty b arm name owner with
+        | true  -> 0
+        | false -> field_steps b unit name owner
+            (last_sibling b (first_child b arm)) 0 live call;
+      field_arm b unit name owner (next_sibling b arm) live call
+    )
+
+// Rebind the later owners in acquisition order. Their own plans see
+// these moves, so cancellation before the decision still belongs to
+// the outer scope and cancellation afterwards visits each duty once.
+let replay_owners : bytes -> u32 -> u32 -> u32 :=
+  | b live rest -> match live with
+    | 0 -> rest
+    | _ when tight b 4 (node_start b live) -> rest
+    | _ -> (
+      let name  := local_owner b live;
+      let local := kept_binding b (copy_node b name) (copy_node b name);
+      let _     := store_word b (local + 4) (node_start b live);
+      let _     := store_word b (local + 8) (node_end   b live);
+      let _     := store_word b (local + 16) rest;
+      replay_owners b (next_sibling b live) local
+    )
+
 let take_field_arm : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b unit body name owner -> (
-    let steps := input_place b body;
+  | b steps owner live call -> (
     let first := first_child b steps;
-    match true with
-      | _ when opposite (node_kind b steps = tree_sequence) -> 0
-      | _ when local_owner b first = 0 -> 0
-      | _ when opposite (takes_projection b first owner) -> 0
-      | _ -> match field_cleanup b unit name owner first with
-        | 0 -> 0
-        | _ when tight b 4 (node_start b first) -> 0
-        | call -> (
-          let own   := copy_node b owner;
-          let local := kept_binding b own (copy_node b owner);
-          // The deferred work gives its private names distinct offsets
-          // within the binding. The receiver alone may be one byte long.
-          let _ := store_word b (local + 4) (node_start b first);
-          let _ := store_word b (local + 8) (node_end   b first);
-          let _ := store_word b (local + 16) first;
-          let _ := hold b steps local;
-          let _ := schedule_field b call own local (local + 16);
-          local
-        )
+    match tight b 4 (node_start b first) with
+      | true  -> 0
+      | false -> (
+        let own   := copy_node b owner;
+        let local := kept_binding b own (copy_node b owner);
+        let _     := store_word b (local + 4) (node_start b first);
+        let _     := store_word b (local + 8) (node_end   b first);
+        let _     := store_word b (local + 16) (replay_owners b live first);
+        let _     := hold b steps local;
+        schedule_field b call own local (local + 16)
+      )
   )
 
 let takes_projection : bytes -> u32 -> u32 -> bool :=
