@@ -329,13 +329,109 @@ let wide_digits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b f i stop base halves count -> match i < stop with
     | false -> true
     | true  -> match source_byte b i with
-      | 95 -> wide_digits b f (i + 1) stop base halves count
+      | 95 -> wide_digits  b f (i + 1) stop base halves count
+      | 46 -> wide_powered b f (i + 1) stop base halves count
       | c  -> match coda_digit_in_base c base with
-        | 255   -> false
+        | 255   -> wide_powered b f i stop base halves count
         | digit -> (
           let _ := wide_step f halves 0 count base digit;
           wide_digits b f (i + 1) stop base halves count
         )
+
+// The end of a numeral with a point or an exponent, as in 1.5e19 and 0x1p63. Each digit
+// behind the point takes one from the exponent. What is left of that says how often the
+// number goes times 10 or 2. A number that would need a division is left to others.
+let wide_powered : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b f i stop base halves count -> (
+    let mark  := wide_exponent_at b i stop base;
+    let part  := wide_places b i mark 0;
+    let power := wide_exponent b mark stop;
+    let taken := match base with
+      | 16 -> part * 4
+      | _  -> part;
+    match true with
+      | _ when wide_exponent_limit < power -> false
+      | _ when power < taken               -> false
+      | _ when opposite (wide_digits b f i mark base halves count) -> false
+      | _ -> (
+        let factor := match base with
+          | 10 -> 10
+          | _  -> 2;
+        wide_times f halves count factor (power - taken)
+      )
+  )
+
+// More would not fit in any constant, and a longer exponent is none at all.
+let wide_exponent_limit := 16384
+
+// Where the letter of the exponent stands, or the end.
+let wide_exponent_at : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i stop base -> match i < stop with
+    | false -> stop
+    | true  -> match coda_digit_in_base (source_byte b i) base with
+      | 255 when opposite (source_byte b i = 95) -> i
+      | _                                        -> wide_exponent_at b (i + 1) stop base
+
+let wide_places : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i stop count -> match i < stop with
+    | false -> count
+    | true  -> match source_byte b i with
+      | 95 -> wide_places b (i + 1) stop count
+      | _  -> wide_places b (i + 1) stop (count + 1)
+
+// The exponent behind its letter e or p, or more than the limit for any other end.
+let wide_exponent : bytes -> u32 -> u32 -> u32 :=
+  | b mark stop -> match mark < stop with
+    | false -> 0
+    | true  -> (
+      let from := match source_byte b (mark + 1) with
+        | 43 -> mark + 2
+        | _  -> mark + 1;
+      let letter := source_byte b mark % 32;
+      match true with
+        | _ when opposite (from < stop) -> wide_exponent_limit + 1
+        | _ when letter = 5             -> wide_exponent_value b from stop 0
+        | _ when letter = 16            -> wide_exponent_value b from stop 0
+        | _                             -> wide_exponent_limit + 1
+    )
+
+let wide_exponent_value : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i stop value -> match true with
+    | _ when opposite (i < stop)         -> value
+    | _ when wide_exponent_limit < value -> value
+    | _ when source_byte b i = 95        -> wide_exponent_value b (i + 1) stop value
+    | _ when 9 < source_byte b i - 48    -> wide_exponent_limit + 1
+    | _ -> wide_exponent_value b (i + 1) stop (value * 10 + source_byte b i - 48)
+
+let wide_times : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | f halves count factor left -> match left with
+    | 0 -> true
+    | _ -> (
+      let _ := wide_step f halves 0 count factor 0;
+      wide_times f halves count factor (left - 1)
+    )
+
+// The bits that the exponent of a numeral adds at most, or more than the limit.
+let wide_exponent_bits : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start stop base -> (
+    let first := match base with
+      | 10 -> start
+      | _  -> start + 2;
+    let power := wide_exponent b (wide_point_or_end b first stop base) stop;
+    match base with
+      | 10 -> power * 4
+      | _  -> power
+  )
+
+let wide_point_or_end : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b first stop base -> (
+    let mark := wide_exponent_at b first stop base;
+    match mark < stop with
+      | false -> stop
+      | true  -> match source_byte b mark with
+        | 46 -> wide_exponent_at b (mark + 1) stop base
+        | _  -> mark
+  )
 
 let wide_step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | f halves i count base carry -> match i < count with
