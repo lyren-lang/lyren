@@ -17,11 +17,11 @@ work=$(mktemp -d .work/autograd-bench.XXXXXXXX)
 "$work/pass"
 # value ok (3669501937, 1281078912, 1164935680)
 time "$work/pass"
-"$lyr" exec --native tests/next/autograd/products.lyr
+"$lyr" exec --native tests/next/linalg/products.lyr
 # value ok 0
 ```
 
-The [comparison](../../tests/next/autograd/products.lyr) checks every bit of
+The [comparison](../../tests/next/linalg/products.lyr) checks every bit of
 both Lyren kernels against a scalar dot product over 24,000 shapes, layouts
 and beta values.
 The first nonzero result identifies a failing case.
@@ -54,7 +54,7 @@ must meet their targets and the following checks for the milestone to pass.
   each for portable and SIMD, and 8 MiB for Accelerate. The reference peaks
   were 1.625 MiB and 6.875 MiB respectively, including loaded libraries.
 - **Accuracy.** Require zero bit mismatches against the scalar reference in
-  all 24,000 [product cases](../../tests/next/autograd/products.lyr) for
+  all 24,000 [product cases](../../tests/next/linalg/products.lyr) for
   portable and SIMD. Repeat with Accelerate in place of SIMD and require
   absolute error below `1e-6` per element. For the seven complete workloads,
   compare Accelerate to portable on separate tapes. Require maximum absolute
@@ -191,10 +191,10 @@ The benchmark supplies one product kernel to the forward and reverse passes.
 Build the two other versions in the same scratch directory on Apple silicon.
 
 ```sh
-sed 's/autograd.products/autograd.lanes/' .x/bench/autograd.lyr > "$work/simd.lyr"
+sed 's/linalg.products/linalg.lanes/' .x/bench/autograd.lyr > "$work/simd.lyr"
 "$lyr" build --dialect full "$work/simd.lyr" --out "$work/simd"
-sed 's/autograd.products/autograd.accelerate/' .x/bench/autograd.lyr > "$work/blas.lyr"
-LYREN_LD="$PWD/lyren/std/autograd/darwin/ld.sh" \
+sed 's/linalg.products/linalg.accelerate/' .x/bench/autograd.lyr > "$work/blas.lyr"
+LYREN_LD="$PWD/lyren/std/linalg/darwin/ld.sh" \
   "$lyr" build --dialect full "$work/blas.lyr" --out "$work/blas"
 nm -u "$work/blas" | grep _cblas_sgemm
 time "$work/simd"

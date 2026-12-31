@@ -78,6 +78,7 @@ joins before its own code.
 | [infra](infra/README.md) | Typed resources, local plans and Cloudflare configuration |
 | [io](io/README.md) | Exact transfers, a buffered writer, printing and reading |
 | [iter](iter/README.md) | Traversals, their stages and sinks |
+| [linalg](linalg/README.md) | Products of `f32` matrices, portable, with SIMD and by Apple Accelerate |
 | [mem](mem/README.md) | Counted sharing |
 | [ml](ml/README.md) | Tensors, preprocessing, dense layers and linear training |
 | [native](native/README.md) | Typed window layouts, native widgets and the desktop host |

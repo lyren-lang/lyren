@@ -129,7 +129,7 @@ or gradients, or want to broadcast a target.
 
 The formulas describe real derivatives at finite, differentiable inputs. Arithmetic
 rounds to `f32` and can give infinities or NaNs. The
-[activation rules](activation.lyr) evaluate `exp`, sigmoid, SiLU and softplus
+[activation rules](../linalg/activation.lyr) evaluate `exp`, sigmoid, SiLU and softplus
 in `f64`. For inputs in [−80, 80] they use short series after range
 reduction. Close to an `f32` rounding midpoint they retry with the full
 [math](../next/math.md) functions. Arguments outside that interval also take
@@ -144,45 +144,25 @@ largest score before exponentiation. When the target has the largest score,
 unequal scores, rejected labels and activation derivatives in both execution modes.
 The CLI transcript runs them independently of the package suite.
 
-## Matrix products
+## Product kernels
 
-[products.sgemm](products.lyr) computes `C = A B + beta C`. The product descriptor
-gives the dimensions after transposition, A of shape m × k and B of shape k × n.
-The kernel checks all three slice lengths before writing. With zero beta it ignores
-the old contents of C. Forward evaluation uses beta 0 and the two backward products
-use beta 1 to add to existing gradients.
-
-The portable kernel selects strides once and accumulates two rows by four
-columns at a time. One row uses four sums, and a single column can be computed
-as a row of the transposed product. It preserves the order of the dot product
-and rounds the multiplication and addition separately. The
-[scalar comparison](../../../tests/next/autograd/products.lyr) checks the
-portable and SIMD kernels on 24,000 cases. These cover dimensions from 0 to
-9, additional output widths from 14 to 23, all four transpose pairs and three
-beta values. The [benchmark](../../../.x/bench/autograd.md) gives the
-[performance KPIs](../../../.x/bench/autograd.md#performance-kpis) for a full pass.
-
-To supply a [kernel](products.lyr), pass it first to `linear_with` for recording
-and to `pull_with` or `backward_with` for the reverse pass. It must implement the
-same products. A failing custom kernel can leave partial gradients. Repeat the pull
-with a working kernel before reading them.
+Forward evaluation uses beta 0 and the two backward products use beta 1 to
+add to existing gradients. To supply a [kernel](../linalg/README.md#matrix-products),
+pass it first to `linear_with` for recording and to `pull_with` or
+`backward_with` for the reverse pass. It must implement the same products. A
+failing custom kernel can leave partial gradients. Repeat the pull with a
+working kernel before reading them. The [benchmark](../../../.x/bench/autograd.md)
+gives the [performance KPIs](../../../.x/bench/autograd.md#performance-kpis) for a
+full pass.
 
 The interface follows the matrix convention of
 [Blood's autograd](https://github.com/mizchi/blood_libs/tree/main/pkgs/autograd).
 For forward derivatives of a scalar function see [dual numbers](../next/math.md#slopes).
 
-### SIMD
-
-For a native Coda build, import `env.std.autograd.lanes` and supply
-[lanes.sgemm](lanes.lyr) to both passes. Each lane accumulates one dot
-product in the same order as the portable code. Four rows share a load
-of four weights, or sixteen for contiguous data. The portable kernel
-covers short rows and columns. This choice needs no external library.
-
 ### Apple Accelerate
 
 On Apple silicon with the Xcode command line tools, import
-`let env.std.(autograd, autograd.accelerate)`. Use
+`let env.std.(autograd, linalg.accelerate)`. Use
 `autograd.linear_with accelerate.sgemm x w t` and
 `autograd.backward_with accelerate.sgemm loss t` for a scalar loss, or
 `autograd.pull_with accelerate.sgemm y seed t` for a matrix output.
@@ -195,25 +175,7 @@ both gradients, shared inputs, subranges and zero beta or inner dimension.
 
 ```sh
 lyr=$(cat .work/boot-path)
-LYREN_LD="$PWD/lyren/std/autograd/darwin/ld.sh" \
+LYREN_LD="$PWD/lyren/std/linalg/darwin/ld.sh" \
   "$lyr" exec --native tests/next/autograd/accelerate.lyr
 # value ok (true, true, true, true, true, true, true)
 ```
-
-Use the same `LYREN_LD` setting with `"$lyr" build --dialect full`.
-The [linker script](darwin/ld.sh) compiles the [C adapter](darwin/shim.c)
-and links the system Accelerate framework. The adapter is copied unchanged
-from [autograd_accelerate at ba6ffbd](https://github.com/mizchi/blood_libs/tree/ba6ffbd82acda5dba0d328756ebfcccfc034f61f/pkgs/autograd_accelerate)
-under the [MIT license](darwin/LICENSE). Both calls use the
-[native import contract](../../coda/README.md#native-calls).
-The adapter borrows the slices for the duration of the call. The C stack
-limit of 1 MiB including Accelerate is an assumption. The
-[build cache](../../build/README.md) keys the linker by path. If you edit the
-adapter or linker in place, use a new linker path to force a fresh link.
-
-[accelerate.sgemm](accelerate.lyr) checks the dimensions before calling C.
-An empty dimension or a declined call takes the portable path. This fallback
-still requires a linked program. `accelerate.available ()` reports the
-linked adapter's status. The interpreter and other targets cannot run these
-imports. Accelerate may use fused operations and a different reduction
-order, so allow for rounding in both outputs and gradients.
