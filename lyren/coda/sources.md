@@ -23,6 +23,8 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
    [staged.lyr](staged.lyr) goes over the tree before all else and gives the nodes of a
    `comptime` value the marks that the checker would have made. A clause that the value
    leads back to is copied for each use, since its letters may have other types there.
+   [named_operators.lyr](named_operators.lyr) does the same for the function that `(_ - _)`
+   stands for in `(_ - _) 7`, which the checker types without looking into it.
 4. [extents.lyr](../compiler/layout/extents.lyr), [layouts.lyr](../elaborate/layouts.lyr),
    [layout.lyr](layout.lyr), [layout_load.lyr](layout_load.lyr), and
    [layout_store.lyr](layout_store.lyr) implement Chapter 24 layout queries
