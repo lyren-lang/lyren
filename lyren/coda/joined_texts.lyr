@@ -44,16 +44,46 @@ let text_note_join : bytes -> u32 :=
     | false -> 0
     | true  -> store_word f fr_joins_off 1
 
-// Register a temporary text for cleanup in a program. In a library, check the
-// allocator result before any formatter reads or writes the payload.
+// Register a temporary text for cleanup in a program. Check the allocator result before
+// any formatter reads or writes the payload.
 let text_push_made : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f text at -> match texts_go_back f with
     | false -> text_guard_room e f text at
-    | true  -> dr_push_val e f (prim type_string) 0 (ir_vlist_push e f text at) 1 at
+    | true  -> (
+      let _ := match text_can_ask e f with
+        | true  -> eff_guard_failure e f text (fixed_failure failure_oom) at
+        | false -> text_or_stop e f text at;
+      dr_push_val e f (prim type_string) 0 (ir_vlist_push e f text at) 1 at
+    )
+
+// End a program whose digits found no room where no failure can leave. That is what
+// rt_str_alloc does for a length beyond any block.
+let text_or_stop : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f text at -> match texts_go_back f with
+    | false -> 0
+    | true  -> (
+      let none := ir_new_block e f 0 0 at;
+      let some := ir_new_block e f 0 0 at;
+      let _    := host_when e f text some none;
+      let _    := ir_enter_block f none;
+      let most := ir_vlist_push e f (emit_const32 e f 4294967295 at) at;
+      let _    := emit_rt_call_n e f rt_str_alloc most 1 1 at;
+      let _    := ir_end_trap f;
+      ir_enter_block f some
+    )
 
 // Whether the texts of this program have owners that give them back.
 let texts_go_back : bytes -> bool :=
   | f -> load_word f fr_joins_off = 1
+
+// What the digits of a number need, whose helper does not ask for other parts itself.
+let text_take_digits : bytes -> u32 -> u32 :=
+  | f at -> (
+    let _ := text_take_room f at;
+    match texts_go_back f with
+      | false -> text_need f 512
+      | true  -> host_needs_part f rt_text_ask
+  )
 
 // A function that takes room for a text needs what gives the room, and what ends the
 // program where there is none.
@@ -78,8 +108,33 @@ let text_emit_drop : bytes -> bytes -> u32 -> u32 -> u32 :=
     emit_rt_call_n e f rt_text_back (ir_vlist_push e f text at) 1 0 at
   )
 
+// Room for the digits of a number until the text around them is complete, or return the 0
+// of a refusal from this helper. They are no request of the program, so no provider pays.
+let text_digits_room : bytes -> bytes -> u32 -> u32 :=
+  | e f len -> (
+    let text := text_digits_ask e f len 0;
+    let some := ir_new_block e f 0 0 0;
+    let none := ir_new_block e f 0 0 0;
+    let _    := host_when e f text some none;
+    let _    := ir_enter_block f none;
+    let _    := host_return e f text;
+    let _    := ir_enter_block f some;
+    text
+  )
+
+let text_digits_ask : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f len at -> (
+    let given := ir_vlist_push e f len at;
+    match texts_go_back f with
+      | false -> emit_rt_call_n e f rt_str_alloc given 1 1 at
+      | true  -> (
+        let _ := ir_vlist_push e f (emit_const32 e f 0 at) at;
+        emit_rt_call_n e f rt_text_ask given 2 1 at
+      )
+  )
+
 // rt_str_alloc(len: i32) -> i32: room for a text of a length, which stands in front of it.
-// It serves the digits that a hole shows and texts from the host, which no program catches.
+// It serves the texts from the host, which no program catches.
 let text_emit_rt_alloc : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
     let len  := ir_begin_rt e f 1 coda_i32 0 1;
@@ -139,11 +194,12 @@ let text_emit_class : bytes -> bytes -> u32 -> u32 :=
     emit_rt_call_n e f req_rt_class (ir_vlist_push e f whole 0) 1 1 0
   )
 
-// rt_text_ask(len: i32) -> i32: the same room from the provider that the word names, or 0
-// if that or the heap refuses. A text without bytes asks no provider (chapter 14).
+// rt_text_ask(len: i32, paid: i32) -> i32: the same room, or 0 if there is none. Unless
+// `paid` is 0, the provider that the word names has to grant it. A text without bytes
+// asks no provider (chapter 14), so `paid` is the length of a text of the program.
 let text_emit_rt_ask : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let len  := ir_begin_rt e f 1 coda_i32 0 1;
+    let len  := ir_begin_words e f 2 1;
     let some := ir_new_block e f 0 0 0;
     let made := ir_new_i32_block e f 1;
     let full := ir_new_block e f 0 0 0;
@@ -156,7 +212,7 @@ let text_emit_rt_ask : bytes -> bytes -> bytes -> bytes -> u32 :=
       | true  -> (
         let asks := ir_new_block e f 0 0 0;
         let none := ir_new_block e f 0 0 0;
-        let _    := host_when e f len asks none;
+        let _    := host_when e f (len + 1) asks none;
         let _    := ir_enter_block f asks;
         let _    := text_emit_granted e f (req_emit_charged e f k 4 0) made full;
         ir_enter_block f none
@@ -196,13 +252,16 @@ let text_ask_room : bytes -> bytes -> u32 -> u32 -> u32 :=
     match text_can_ask e f with
       | false -> (
         let text := emit_rt_call_n e f rt_str_alloc given 1 1 at;
-        let _    := text_guard_room e f text at;
+        let _    := match texts_go_back f with
+          | true  -> 0
+          | false -> text_guard_room e f text at;
         text
       )
       | true  -> (
         let _    := text_need f req_bit_alloc;
         let _    := text_need f req_bit_class;
-        let text := emit_rt_call_n e f rt_text_ask given 1 1 at;
+        let _    := ir_vlist_push e f len at;
+        let text := emit_rt_call_n e f rt_text_ask given 2 1 at;
         let _    := eff_guard_failure e f text (fixed_failure failure_oom) at;
         text
       )

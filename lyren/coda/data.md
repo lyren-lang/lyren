@@ -72,9 +72,10 @@ joins no text keeps no such drops.
 - A text has at most 2^26 - 4 bytes, as the greatest block of the heap holds it. A longer
   one, a full heap and a full [provider](providers.md#a-request) are the failure `oom`,
   which a program can catch. `rt_text_ask` answers 0 for each. The digits of a number in
-  a hole have a block of their own until the text is complete. A heap without room for
-  them, for a text from the host or in code without a place for the failure still ends
-  the program with `Not completed: the text space is full` and status 3.
+  a hole have a block of their own until the text is complete, and no room for them is
+  the same `oom`. A heap without room for a text from the host, for the digits that
+  `debug` prints or in code without a place for the failure still ends the program with
+  `Not completed: the text space is full` and status 3.
   `lyr build --memory MIB` takes the generator, whose texts can be longer.
 - [Interpolation](strings.lyr) reserves one pair of words per hole before evaluating
   the holes from left to right. Each pair gives the address and length of the bytes.

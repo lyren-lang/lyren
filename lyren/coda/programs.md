@@ -430,7 +430,7 @@ Each step adds cross-checked cases (evaluator, Coda interpreter for small runs, 
 
 | Subject | State |
 | --- | --- |
-| Interpolated `string` | [Ch. 14](../.x/spec/14-data.md) asks for `alloc, fail oom` ([#3566](https://github.com/lyren-lang/lyren/issues/3566), decided). The checker asks for them, and both a full text space and a full provider are `oom`. No room for the [digits](data.md) of a hole still exits `3`, and so does any full text space in the generator |
+| Interpolated `string` | [Ch. 14](../.x/spec/14-data.md) asks for `alloc, fail oom` ([#3566](https://github.com/lyren-lang/lyren/issues/3566), decided). The checker asks for them, and both a full text space and a full provider are `oom`. No room for the [digits](data.md) that `debug` prints still exits `3` |
 | Heap full, arena not | Decided: `oom` ([#3567](https://github.com/lyren-lang/lyren/issues/3567)). A refused push answers `err`. |
 | Step 2 vs. 4 order | Old [README](README.md) assumed call-end freeing (valid for frames, wrong for `mut` vec buffers outliving calls). |
 | Room exhausted | [Ch. 31](../.x/spec/31-cost.md#depth-and-effects) names `stack_full` where no bound is proved ([#3575](https://github.com/lyren-lang/lyren/issues/3575)), not yet inferred; [recursion beside frames](recursion.md) exits `3` without cleanup, frameless recursion exits `2` (`Out of stack`), [work behind `k`](links.md#work-behind-k) exits `3` too, and dynamic-size exhaustion waits on the same checker. |
