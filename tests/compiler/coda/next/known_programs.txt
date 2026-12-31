@@ -38,6 +38,63 @@ let caught : (() -> u32 / (stop, e)) -> u32 / log, e :=
 let main : () -> u32 / log :=
   | () -> (log "runs"; with caught (3 + 4))
 
+=== known_lambdas
+// Each name stands for one lambda, so a call of it goes there. Were it one of all
+// lambdas of the type, g7 could call itself, and then the owner in g5 has no end.
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> log "closed"
+
+let made : u32 -> option file / log :=
+  | n -> some (file n)
+
+let eaten : option file -> u32 / log :=
+  | (some (file n)) -> n
+  | none            -> 0
+
+let checked : u32 -> u32 / fail bool :=
+  | n -> match n & 3 with
+    | 0 -> fail false
+    | _ -> n
+
+let run : u32 -> u32 / log, fail bool :=
+  | m -> (
+    let o2 := made 2;
+    let o3 := made 3;
+    let g5 := | (n : u32) -> eaten o2;
+    let g7 := | (n : u32) -> (
+      let g9  := | (i : u32) -> i + 1;
+      let g11 := | (i : u32) -> (let g14 := g5; g9 0);
+      checked (g9 n)
+    );
+    g7 1 + eaten o3 + checked m
+  )
+
+let main : () -> u32 / log :=
+  | () -> match with (attempt bool) (run 5) with
+    | ok w  -> w
+    | err _ -> 0
+
+=== known_captures
+// The inner lambda takes a number along, and the outer one knows which lambda it calls.
+// The body of the scope has the same type as both.
+let wait : u32 -> u32 / async :=
+  | n -> n + 1
+
+let scoped : u32 -> u32 / async :=
+  | m -> with scope (m + 1)
+
+let run : u32 -> u32 / async :=
+  | m -> (
+    let v := m + 1;
+    let g := | (n : u32) -> (let h := | (i : u32) -> wait (v + i); h 10);
+    g 100
+  )
+
+let main :=
+  | () -> run 4 + scoped 5
+
 === known_arms
 // Each arm makes the owner. It goes at the end of the scope that has its name.
 let file := new u32
@@ -73,6 +130,87 @@ let raced : () -> u32 / async, log :=
 
 let main :=
   | () -> picked 0 + picked 6 + raced ()
+
+=== known_futures
+// Nobody waits for the first future. So its body, which waits for another one, never
+// runs. The futures of the join have the same type as both.
+let file := new u32
+
+let made : u32 -> file / log :=
+  | n -> (log "made"; file n)
+
+let used : file -> u32 / async, log :=
+  | f -> (log "used"; 1)
+
+let run : () -> u32 / async, log :=
+  | () -> (
+    let first := future (
+      let second := future (used (made 5));
+      let v      := second.await;
+      v + 8
+    );
+    used (made 0)
+  )
+
+let main :=
+  | () -> (
+    let (a, b) := (join (future (u32 3), future (u32 4))).await;
+    a * b + run ()
+  )
+
+=== known_waits
+// The last call of a function that pauses gives an array to a lambda by its name. The
+// array lies in the state of the caller, so the call comes back there.
+let env.core.(
+  array.(array),
+  num.(u32),
+  task.(async, future, scope, spawn),
+)
+
+let give_turn : () -> () / async
+
+let use : array u32 3 -> u32 :=
+  | held -> held[0] * 100 + held[1] * 10 + held[2]
+
+let plain : array u32 3 -> u32 -> u32 / async :=
+  | held k -> (
+    let add : array u32 3 -> u32 -> u32 / async := (
+      | xs n -> (
+        give_turn ();
+        let own : array u32 3 := [n, 7, 7];
+        give_turn ();
+        use xs + own[0]
+      )
+    );
+    give_turn ();
+    add [held[2], k, held[0]] (k * 1000)
+  )
+
+let holding : array u32 3 -> u32 -> u32 / async :=
+  | held k -> (
+    let add : array u32 3 -> u32 -> u32 / async := (
+      | xs n -> (
+        give_turn ();
+        let own : array u32 3 := [n, 7, k];
+        give_turn ();
+        use xs + own[0] + own[2] * 100000
+      )
+    );
+    give_turn ();
+    add [held[2], k, held[0]] (k * 1000)
+  )
+
+let main :=
+  | () -> (
+    let (a, b, c, d) := with scope (
+      let one   := spawn (future (plain [1, 2, 3] 4));
+      let two   := spawn (future (plain [4, 5, 6] 5));
+      let three := spawn (future (holding [7, 8, 9] 6));
+      let four  := spawn (future (holding [3, 2, 1] 7));
+      (one.await, two.await, three.await, four.await)
+    );
+    (a, b, c, d, holding [9, 8, 7] 2)
+  )
 
 === known_exact
 // The sum is a nat, which moves, and the token has a destructor. Neither has the other in

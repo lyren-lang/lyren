@@ -178,6 +178,9 @@ let known_limit := 128
 
 let known_value := 2147483648
 
+// The rows of the pool that lambdas which cannot fail may take. The others must have one.
+let known_note_limit := 512
+
 // Another name for what a name stands for, if that is a known callee.
 let known_rename : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e binder name at -> (
@@ -259,29 +262,36 @@ let known_note_lambda : bytes -> u32 -> u32 -> u32 :=
       | true  -> (
         let place := known_rows + count * 24;
         let _     := store_word e place (known_value + name);
-        let _     := store_word e (place + 4) lambda;
+        let _     := store_word e (place + 4) 0;
+        let _     := store_word e (place + 8) lambda;
         store_word e known_count (count + 1)
       )
   )
 
-// The lambda that stands behind an argument: itself, or what its name was given.
+// The lambda that stands behind an argument: itself, or what its name was given. Where a
+// lambda has the name from outside, what it holds is not here for another environment.
 let known_lambda : bytes -> bytes -> u32 -> u32 :=
   | b e arg -> (
     let inner := unwrapped b arg;
-    match node_kind b inner = tree_name with
-      | false -> inner
-      | true  -> match marked_meaning e inner with
-        | means_local name -> (
-          let row := known_among e (known_value + name) known_rows
-            (load_word e known_count);
-          match row with
-            | 0 -> inner
-            | _ -> load_word e (row + 4)
-        )
-        | means_declared _ -> inner
-        | means_prelude    -> inner
-        | means_nothing    -> inner
+    let row   := known_noted b e inner;
+    match true with
+      | _ when row = 0 -> inner
+      | _ when 0 < load_word e (row + 4) -> inner
+      | _                                -> load_word e (row + 8)
   )
+
+// The row of a name of a lambda that cannot fail, or 0.
+let known_noted : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match node_kind b node = tree_name with
+    | false -> 0
+    | true  -> match marked_meaning e node with
+      | means_local name -> known_note_of e name
+      | means_declared _ -> 0
+      | means_prelude    -> 0
+      | means_nothing    -> 0
+
+let known_note_of : bytes -> u32 -> u32 :=
+  | e name -> known_among e (known_value + name) known_rows (load_word e known_count)
 
 let lower_named_callee : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e f name given at -> (
@@ -329,7 +339,7 @@ let known_future : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
 // A partial's environment may be in this frame, so refuse an escaping closure.
 let known_capture : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f binder row at -> match true with
-    | _ when row = 0                -> binder
+    | _ when row = 0                -> known_capture_note e f binder
     | _ when known_restored e f row -> binder
     | _ when known_stays e f row ->
       unsupported e missing_effect_set at
@@ -344,6 +354,37 @@ let known_capture : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           known_value + dst
         )
     )
+
+// A lambda that takes along a name of another one still knows what it calls and ends. The
+// row then has the function instead of the zero behind the name.
+let known_capture_note : bytes -> bytes -> u32 -> u32 :=
+  | e f binder -> (
+    let row   := known_note_of e binder;
+    let count := load_word f inst_kpool_off;
+    let link  := match true with
+      | _ when row = 0 -> 0
+      | _ when opposite (count < known_note_limit) -> 0
+      | _                                          -> known_note_entry e f row;
+    match link with
+      | 0 -> binder
+      | _ -> (
+        let dst := inst_kpool_row count;
+        let _   := known_copy e row f dst;
+        let _   := store_word f (dst + 4) (cl_fn_base + link - 1);
+        let _   := store_word f inst_kpool_off (count + 1);
+        known_value + dst
+      )
+  )
+
+// One more than the entry of the lambda in such a row, or 0.
+let known_note_entry : bytes -> bytes -> u32 -> u32 :=
+  | e f row -> match load_word e (row + 4) with
+    | 0  -> (
+      let (link, _) := cl_find_entry f cl_kind_lambda (load_word e (row + 8))
+        (inst_cur f) 0 0;
+      link
+    )
+    | id -> id - cl_fn_base + 1
 
 let known_restored : bytes -> bytes -> u32 -> bool :=
   | e f row -> match row < known_rows with
@@ -379,7 +420,7 @@ let known_restore : bytes -> bytes -> u32 -> u32 -> u32 :=
 let known_binder : bytes -> u32 -> u32 :=
   | f name -> match name < known_value with
     | true  -> name
-    | false -> load_word f (name - known_value)
+    | false -> load_word f (name - known_value) % known_value
 
 let known_copy : bytes -> u32 -> bytes -> u32 -> u32 :=
   | source src target dst -> (
@@ -452,4 +493,61 @@ let lower_known_args :
     let _   := ir_vlist_push_range e f es ec at;
     let _   := ir_vlist_push_range e f ls lc at;
     (env, all, ec + lc)
+  )
+
+// Call the function value that head gives. If the function at hand gave a lambda this name
+// the call goes there. Behind its type it could be any function of that type, so two
+// lambdas where one calls the other would look like a cycle.
+let cl_emit_value_call :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool ->
+    u32 -> (u32, u32) :=
+  | b e f head value ty arg_n args_s args_c res_ty tail at ->
+    match cl_named_lambda b e f head arg_n with
+    | 0    -> cl_emit_dispatch_call b e f value ty arg_n args_s args_c res_ty tail at
+    | link -> (
+      let row := cl_entry_row (link - 1);
+      let _   := fv_note_call e f ty arg_n at;
+      cl_emit_call_by b e f (cl_fn_base + link - 1) (load_word f (row + 24) = 1)
+        value (load_word f (row + 8)) arg_n args_s args_c res_ty tail at
+    )
+
+// One more than the entry of the lambda that a name has, or 0.
+let cl_named_lambda : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f head arg_n -> match known_noted b e (unwrapped b head) with
+    | 0     -> 0
+    | noted -> (
+      let link := known_note_entry e f noted;
+      let row  := cl_entry_row (link - 1);
+      match true with
+        | _ when link = 0 -> 0
+        | _ when inst_cl_fail f (link - 1) = 1              -> 0
+        | _ when opposite (load_word f (row + 12) = arg_n)  -> 0
+        | _ when p2_is_p2_arrow e f (load_word f (row + 8)) -> 0
+        | _                                                 -> link
+    )
+
+let cl_emit_call_by :
+  bytes -> bytes -> bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    bool -> u32 -> (u32, u32) :=
+  | b e f id held value ty arg_n args_s args_c res_ty tail at -> (
+    let can_tail := match true with
+      | _ when opposite tail        -> false
+      | _ when fr_has_local_frame f -> false
+      | _ when st_keeps_inputs e f ty arg_n at -> false
+      | _                                      -> opposite (dr_has_live f);
+    let (p_s, p_c) := fr_prepare_call_args e f ty arg_n args_s args_c can_tail at;
+    let vl  := ir_vlist_start f;
+    let own := match held with
+      | false -> 0
+      | true  -> (
+        let _ := ir_vlist_push e f value at;
+        1
+      );
+    let _   := ir_vlist_push_range e f p_s p_c at;
+    let res := lower_direct_call b e f id 0 0 0 vl (own + p_c) res_ty
+      (st_call_row e f ty arg_n) can_tail at;
+    let rem_tail := match tail with
+      | true  -> opposite can_tail
+      | false -> false;
+    finish_tail e f res rem_tail
   )
