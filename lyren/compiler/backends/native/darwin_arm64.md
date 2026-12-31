@@ -216,8 +216,20 @@ when the destination is byte 2. Check the wrapping address before STRB
 and invalidate the frame registers because the store can reach 0 or 1.
 
 For a frame increment, the offset and the amount each fit in 16 bits.
-Their sum is at most 131070. `tbz w13,#16` skips the trap exactly when
-the sum fits in the two frame bytes. A decrement still checks for borrow.
+Their sum is at most 131070. Bit 16 is set exactly when the sum overflows.
+A first check uses `tbz w13,#16` to skip a fresh BR x26 on success.
+A later one can use `tbnz w13,#16` to reach that BR on failure. A decrement
+checks for borrow and can use B.LO to the same trap.
+
+Memory and frame checks can share the helper trap across segments. Both
+passes reset it before the first cached operation at least 320 image bytes
+from the start of the current window. Start at image byte zero and restart
+at that operation. Two checks in a window span at most 64 B0 records,
+including both ends. At fewer than 128 machine instructions per record,
+the backward distance fits even the signed 14-bit displacement of TBNZ.
+Using image offsets keeps this decision independent of when each pass
+counts the current segment header. The transfer through x26 still selects
+the trap of the running thread.
 
 Two loads in increasing order can use id 67 when the first
 offset is at most 252 and no branch enters at the second constant. The
@@ -490,7 +502,7 @@ stdout and exit status separately.
 | f, g | X | 1 | Repeat with one fewer slot available |
 | 7, 8 | X | 0 | Jump forward and back by 2,047 or 2,048 records |
 | G | AB | 0 | Keep the offset through remainder and reload it after a byte store |
-| H | X | 1 | Move to 65535, write X and trap on the next increment |
+| H | X | 1 | Add 61439 and 4096, write X and trap on adding one |
 | h | ABCD | 0 | Change the frame before Lt and Zero, Jump and Read |
 | i | ABC | 0 | Extract two fields and jump directly to the modulus |
 | j | ABDC | 0 | Check two word offsets, read the saved index and jump to the adjustment |
