@@ -13,12 +13,21 @@ index($0, "\"\"\"") {
     exit 1
 }
 
+# A sum starts with a parenthesis, sometimes on the next line. The
+# bars of an inferred function introduce clauses instead of constructors.
+waiting_sum && !/^[ \t\r]*(\/\/|$)/ {
+    sum = /^[ \t]*[(]/
+    waiting_sum = 0
+}
+
 /^let / {
     flush_lines()
     from[++count] = blocks + 1
-    sum = /^let [a-z0-9_]+ := *[(]?/
     name = $0
     sub(/^let ([{][^}]*[}] )?/, "", name)
+    # Constructors keep a sum reachable regardless of its visibility.
+    sum = name ~ /^[a-z0-9_]+[ \t]+:=[ \t]*[(]/
+    waiting_sum = name ~ /^[a-z0-9_]+[ \t]+:=[ \t\r]*(\/\/|$)/
     sub(/[^a-z0-9_].*/, "", name)
     if (name ~ /^host_/) host[count] = 1
     # bind_common in process_entry.lyr binds these five imports by name,
