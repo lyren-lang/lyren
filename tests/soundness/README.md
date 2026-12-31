@@ -220,6 +220,7 @@ attack now, and without them the checker accepts it:
 | `serves_inside` in [submissions.lyr](../../lyren/elaborate/submissions.lyr) | `submitted_box_of_arena`, `submitted_letter_of_arena` |
 | `called_with_all` in [submissions.lyr](../../lyren/elaborate/submissions.lyr) | `submission_as_value` |
 | `submit_call` in [submissions.lyr](../../lyren/elaborate/submissions.lyr) | `submission_under_arena`, `submission_that_recurs` |
+| `submit_again` in [submissions.lyr](../../lyren/elaborate/submissions.lyr) | `submission_recurs_with_arena` |
 | `unify_arrows` in [function_regions.lyr](../../lyren/elaborate/function_regions.lyr) | `letter_lends_dropped` and the others with `letter_lends` |
 | `raise_inputs` in [payloads.lyr](../../lyren/elaborate/payloads.lyr) | `letter_holds_dropped` and the others with `letter_holds` |
 | `runs_caught` in [caught_loans.lyr](../../lyren/elaborate/caught_loans.lyr) | `error_text_of_function`, `error_text_of_future`, `error_text_of_made_function` |

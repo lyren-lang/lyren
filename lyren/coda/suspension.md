@@ -659,7 +659,7 @@ these on x86-64 Linux, so its suites say what to expect. A name in "State" is a 
 
 | Subject | State |
 | --- | --- |
-| Recursive `async` functions, `spawn` in a helper | Decided in [#3582](https://github.com/lyren-lang/lyren/issues/3582): a state that holds itself by value is refused, except for a future with a name ([#10069](https://github.com/lyren-lang/lyren/issues/10069)), and a helper [may spawn](../elaborate/recursion.md#tasks-for-the-scope-of-a-caller) into the scope of its caller. A recursive one that awaits each task before it calls itself is still `unsupported recursion` |
+| Recursive `async` functions, `spawn` in a helper | Decided in [#3582](https://github.com/lyren-lang/lyren/issues/3582): a state that holds itself by value is refused, except for a future with a name ([#10069](https://github.com/lyren-lang/lyren/issues/10069)), and a helper [may spawn](../elaborate/recursion.md#tasks-for-the-scope-of-a-caller) into the scope of its caller. One that calls itself in the returned place awaits each task before that and [runs as a loop](inlined.lyr) |
 | Memory for `LATER` | Decided in [#3575](https://github.com/lyren-lang/lyren/issues/3575): `fail stack_full` in the row, before the request is made. Its capacity and charges are open ([#10014](https://github.com/lyren-lang/lyren/issues/10014)). Until then the program ends with status 3 |
 | Owned errors of a cancelled child | The generator handles errors that do not fit [in the header](#states-on-one-worker) and programs with more than 29 distinct cleanup owner types |
 | Sockets, names, programs and files with `async` on macOS | A [step](coverage.md#what-can-be-built-now) in `next_coda`. The sockets have the generator |

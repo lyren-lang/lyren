@@ -118,7 +118,9 @@ A function may `spawn` outside of any `with scope` in it. Then each call gives t
 | A direct call with all inputs, below `with scope` or in another such function | Accepted. Each call has [places of its own](../coda/suspension.md#tasks-of-a-scope) for the tasks |
 | A `spawn` or such a call in `main` without a scope | `rejected submission` |
 | A call back into the group while a task of this level may run | `rejected capacity`, since each level would need another place |
-| Such a call after each task was awaited | `unsupported recursion` |
+| A call of itself in the returned place after each task was awaited | Accepted. The next level is a [turn of a loop](../coda/inlined.lyr) and uses the same places |
+| Such a call with something left to do | `rejected frame`, as in the table above |
+| Such a call in a loop, below `with alloc`, of another member of the group, or in a function that leaves a task in another arm | `unsupported recursion` |
 | The function as a value, a call without its last inputs, or one in a future, a lambda or the clause of a handler | `unsupported expression` |
 | A generic function whose tasks have fixed effects | Accepted. What a type parameter stands for may hold no loan if a task takes it ([type parameters without loans](loans.md)) |
 | A task whose effects have a variable | `unsupported generic` |
@@ -127,7 +129,7 @@ A function may `spawn` outside of any `with scope` in it. Then each call gives t
 | A result that is a task | `unclear region` |
 | Any such function in a program that needs [separate compilation](../build/next.md) | Refused by `next_split`, since an interface has only the type |
 
-Examples: [EFF.TASK.892–897 and 907](../.x/tests/effects/tasks/retention.lyr). 894 to 896 need an environment with a fixed number of slots, which nothing provides yet.
+Examples: [EFF.TASK.892–897 and 907–909](../.x/tests/effects/tasks/retention.lyr). 894 to 896 need an environment with a fixed number of slots, which nothing provides yet.
 
 ## Limits and cost
 

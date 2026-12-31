@@ -21,8 +21,10 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-// These rules stand behind that of retained.lyr: no scope takes the task, and no
-// storage does.
+// These rules stand behind that of retained.lyr, which is the first one: no scope takes
+// the task, and no storage does.
+let rule_kept       := 20
+
 let rule_submission := 21
 
 let rule_capacity   := 22
@@ -35,11 +37,13 @@ let submission_scopes : u32 :=
 
 let submission_flags  : u32 := submission_scopes + elaborate_declaration_limit * 4
 
-let submission_asks := 1
+let submission_asks  := 1
 
-let submission_left := 2
+let submission_left  := 2
 
-let submission_owns := 4
+let submission_owns  := 4
+
+let submission_again := 8
 
 // 1 for a unit without `spawn` and 2 for one that was read.
 let submission_unit : u32 := submission_flags + elaborate_declaration_limit
@@ -179,10 +183,15 @@ let close_submission : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u
       | _ when scope = 0          -> 0
       | _ when elaborate_failed e -> 0
       | _ -> (
-        let _ := end_tasks e 0 (scope_holder scope);
-        match task_scope e (last_result e ty) < scope with
-          | true  -> 0
-          | false -> unclear_region e reason_task_scope at
+        let _     := end_tasks e 0 (scope_holder scope);
+        let flags := get (e, submission_flags + index);
+        let grows := match mask_has flags submission_again with
+          | true  -> mask_has flags submission_left
+          | false -> false;
+        match true with
+          | _ when grows -> unsupported e missing_recursion at
+          | _ when task_scope e (last_result e ty) < scope -> 0
+          | _ -> unclear_region e reason_task_scope at
       );
     let _ := store_word e submission_own   own;
     let _ := store_word e submission_from  from;
@@ -291,8 +300,8 @@ let use_submission : bytes -> bytes -> u32 -> u32 -> u32 :=
       unsupported e missing_expression at
     | _ when for_caller e -> match is_entry b e with
       | true  -> reject_rule e rule_submission at
-      | false -> submit_call e index at
-    | _                   -> submit_call e index at
+      | false -> submit_call b e index at
+    | _                   -> submit_call b e index at
 
 let called_with_all : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e index at -> (
@@ -306,15 +315,13 @@ let called_with_all : bytes -> bytes -> u32 -> u32 -> bool :=
         < count_arguments b (first_argument b head) 0 + 1
   )
 
-let submit_call : bytes -> u32 -> u32 -> u32 :=
-  | e index at -> (
+let submit_call : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e index at -> (
     let scope  := current_scope e;
     let kept   := load_word e (submission_scopes + index * 4);
     let places := 0 < current_region e / 16 - type_second e scope / scope_names;
     match declaration_state e index = 2 with
-      | false -> match has_running e scope with
-        | true  -> reject_rule e rule_capacity at
-        | false -> unsupported e missing_recursion at
+      | false -> submit_again b e index scope places at
       | true  -> (
         let effects := type_effects e kept;
         let raised  := newer (get (e, scope + 3)) (get (e, kept + 3));
@@ -342,6 +349,52 @@ let submit_call : bytes -> u32 -> u32 -> u32 :=
           | true  -> unclear_region e reason_task_arena at
       )
   )
+
+// A call back into the group. The function may call itself as the last thing that it does
+// if none of its tasks may run then, so the tasks of each level take the places of those
+// before. They are of the same function, so the row of the scope has their effects.
+let submit_again : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b e index scope places at -> (
+    let body := clause_body b (first_child b (unwrapped b (declaration_value e index)));
+    match true with
+      | _ when has_running e scope     -> reject_rule e rule_capacity at
+      | _ when opposite (for_caller e) -> unsupported e missing_recursion at
+      | _ when opposite (load_word e submission_from - 1 = index) ->
+        unsupported e missing_recursion at
+      | _ when opposite (calls_last b body at true)  -> reject_rule e rule_kept at
+      | _ when opposite (calls_last b body at false) ->
+        unsupported e missing_recursion at
+      | _ when places -> unsupported e missing_recursion at
+      | _ when serves_inside e scope (type_second e scope % scope_names) ->
+        unsupported e missing_recursion at
+      | _ -> note_submission e submission_again
+  )
+
+// Whether the call of the name there is what the expression gives, with nothing left to
+// do. In the arm of a loop it is so as well, but would have to leave that loop.
+let calls_last : bytes -> u32 -> u32 -> bool -> bool :=
+  | b node at loops -> match true with
+    | _ when at < node_start b node   -> false
+    | _ when node_end b node < at + 1 -> false
+    | _ -> (
+      let first := first_child b node;
+      match node_kind b node with
+        | 7  -> match loop_word b first with
+          | 1 when loops ->
+            arms_call_last b (first_child b (last_sibling b first)) at true
+          | _            -> node_start b (unwrapped b first) = at
+        | 8  -> calls_last b first at loops
+        | 10 -> calls_last b (last_sibling b first) at loops
+        | 17 -> arms_call_last b (first_arm b node) at loops
+        | _  -> false
+    )
+
+let arms_call_last : bytes -> u32 -> u32 -> bool -> bool :=
+  | b arm at loops -> match arm with
+    | 0 -> false
+    | _ -> match calls_last b (arm_value b arm) at loops with
+      | true  -> true
+      | false -> arms_call_last b (next_sibling b arm) at loops
 
 // Whether a name from this one on keeps something of an arena that ends in the scope.
 let serves_inside : bytes -> u32 -> u32 -> bool :=

@@ -400,3 +400,96 @@ let letters_submitted := (
     native := pending,
   ),
 )
+
+// Each level awaits its task before the call that it returns, so one slot serves them all.
+// A failure of a level ends the scope around the first call.
+let recursive_helper := (
+  id := "EFF.TASK.908",
+  source := raw """
+    let env.core.(
+      bool.(true),
+      effect.(attempt, fail, log),
+      failure.(oom),
+      mem.(alloc, box),
+      num.(u32),
+      result.(err, ok),
+      task.(async, future, scope, spawn),
+    )
+
+    let grow : u32 -> a -> box u32 -> box u32 / async, alloc, fail oom, fail u32, log :=
+      | 0 _ total -> total
+      | n x total -> (
+        let job := spawn (
+          future (
+            log "job";
+            match total with
+              | box t -> box (t * 2 + n)
+          )
+        );
+        let next_total := job.await;
+        match n with
+          | 7 -> fail 9
+          | _ -> grow (n - 1) x next_total
+      )
+
+    let main : () -> u32 / async, alloc, fail oom, log :=
+      | () -> (
+        let a := with attempt u32
+          with scope
+            let first  := grow 3 true (box (u32 1))
+            let second := grow 2 (u32 5) first
+            log "end"
+            match second with
+              | box n -> n;
+        let b := with attempt u32
+          with scope
+            let left := grow 8 true (box (u32 1))
+            match left with
+              | box n -> n;
+        match (a, b) with
+          | (ok n, err m) -> n * 10 + m
+          | _             -> 0
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := (
+      "job",
+      "job",
+      "job",
+      "job",
+      "job",
+      "end",
+      "job",
+      "job",
+    ),
+    native := pending,
+  ),
+)
+
+// The task is gone, but the addition of every level waits.
+let recursive_helper_addition := (
+  id := "EFF.TASK.909",
+  source := raw """
+    let count : u32 -> u32 / async :=
+      | 0 -> 0
+      | n -> (
+        let job := spawn (future n);
+        let _   := job.await;
+        1 + count (n - 1)
+      )
+
+    let main : () -> u32 / async :=
+      | () -> with scope
+        count 5
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := recursive_frame,
+    at := (line := 6, text := "count"),
+    message := "Each addition keeps a frame while count runs.",
+  ),
+)

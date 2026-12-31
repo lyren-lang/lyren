@@ -9,6 +9,10 @@
 // Only a program needs it, since the closures of a library go to its bump heap. A callee
 // that is being lowered in this way already is called as any other. If it does make a
 // function then, that is refused.
+//
+// A function that spawns for its caller may call itself in the place that it returns, with
+// no task left, as submissions.lyr checks. That is the next turn of a loop around its body,
+// whose state are the inputs. So the tasks of each level use the same places.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -56,7 +60,8 @@ let lower_fn_decl_call :
             let (as_, ac) := lower_call_args_inst b e f node exp_arg fn_ty fn_id at;
             match true with
               | _ when opposite (ir_goes_on e f) -> (0, 0)
-              | _ when here -> lower_inlined b e f index fn_id fn_ty as_ tail at
+              | _ when here ->
+                lower_opened b e f index fn_id fn_ty (as_, ac) tail at
               | _ -> (
                 let _          := narrow_inputs b e f fn_id fn_ty as_ ac;
                 let callee_eff := coda_call_effects b e exp_arg fn_ty at;
@@ -75,7 +80,7 @@ let inl_wanted : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
     | _ when opposite (fr_is_prog f)          -> false
     | _ when 0 < load_word f fr_timer_off     -> false
     | _ when opposite (inl_moves b e f index) -> false
-    | _ when inl_is_open f index (load_word f inl_count_off) -> false
+    | _ when inl_is_open f index (load_word f inl_count_off) -> inl_again b e f index
     | _ when menv_calls_self e f index             -> false
     | _ when load_word f inl_count_off < inl_limit -> true
     | _ -> (
@@ -192,30 +197,62 @@ let inl_requeue : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
+let lower_opened :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) -> bool -> u32 ->
+    (u32, u32) :=
+  | b e f index fn_id fn_ty (as_, ac) tail at ->
+    match inl_is_open f index (load_word f inl_count_off) with
+      | true  -> (
+        let _ := inl_turn e f fn_id as_ ac at;
+        (0, 0)
+      )
+      | false -> lower_inlined b e f index fn_id fn_ty (as_, ac) tail at
+
+// Go on with the next turn. What a destructor shows would come behind it in the program,
+// and too early here.
+let inl_turn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f fn_id as_ ac at -> (
+    let mark := load_word f fr_loop_mark_off;
+    match true with
+      | _ when opposite (ir_goes_on e f) -> 0
+      | _ when opposite (inl_instance fn_id = inst_cur f) ->
+        unsupported e missing_expression at
+      | _ when des_waits_from e f mark (dr_mark f) at     ->
+        unsupported e missing_expression at
+      | _ -> loop_next e f (load_word f fr_loop_off) as_ ac at
+  )
+
+let inl_instance : u32 -> u32 :=
+  | fn_id -> match inst_fn_base - 1 < fn_id with
+    | true  -> fn_id - inst_fn_base + 1
+    | false -> 0
+
 // The arguments are there already. As in a block, what the body leaves goes behind it.
 let lower_inlined :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
-  | b e f index fn_id fn_ty args tail at -> (
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) -> bool -> u32 ->
+    (u32, u32) :=
+  | b e f index fn_id fn_ty given tail at -> (
     let clause := only_clause b (declaration_value e index);
     let pats   := coda_explicit_from b (first_child b (first_child b clause));
     let count  := load_word f inl_count_off;
     let outer  := inst_cur f;
-    let inner  := match inst_fn_base - 1 < fn_id with
-      | true  -> fn_id - inst_fn_base + 1
-      | false -> 0;
-    let _    := store_word f (inl_stack + count * 4) index;
-    let _    := store_word f inl_count_off (count + 1);
-    let body := load_word f dr_clause_off;
-    let mark := dr_mark f;
-    let kept := known_mark e;
-    let gone := load_word f exact_table;
-    let _    := inst_set_cur f inner;
-    let _    := inst_restore_cur e f;
-    let _    := coda_ptr_mark_refs b e f (clause_body b clause);
-    let _    := coda_bind_params b e f fn_ty pats args at;
-    let _    := fv_want_body b e f clause pats fn_ty;
-    let res  := lower_expr b e f (clause_body b clause) false;
-    let _    := match true with
+    let inner  := inl_instance fn_id;
+    let _      := store_word f (inl_stack + count * 4) index;
+    let _      := store_word f inl_count_off (count + 1);
+    let body   := load_word f dr_clause_off;
+    let mark   := dr_mark f;
+    let kept   := known_mark e;
+    let gone   := load_word f exact_table;
+    let _      := inst_set_cur f inner;
+    let _      := inst_restore_cur e f;
+    let _      := coda_ptr_mark_refs b e f (clause_body b clause);
+    let res    := match inl_repeats b e f index clause with
+      | true  -> lower_turns b e f clause pats fn_ty given at
+      | false -> (
+        let (args, _) := given;
+        lower_opened_body b e f clause fn_ty args at
+      );
+    let _ := match true with
       | _ when elaborate_failed e            -> 0
       | _ when ir_blk_ended f (ir_cur_blk f) -> dr_set_count f mark
       | _                                    -> dr_emit_drops_to e f mark at;
@@ -228,3 +265,67 @@ let lower_inlined :
     let _ := text_within f body;
     finish_tail e f res tail
   )
+
+// Lower the body of a function that calls itself. Its inputs are the arguments of a block
+// that each turn enters again, as those of a loop are. See loop_turn in iterations.lyr.
+let lower_turns :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> (u32, u32) :=
+  | b e f clause pats fn_ty (args, ac) at -> (
+    let start  := load_word f ir_atype_count_off;
+    let n      := inl_flatten b e f pats fn_ty 0 at;
+    let header := ir_new_block e f start n at;
+    match true with
+      | _ when elaborate_failed e -> (0, 0)
+      | _ when opposite (n = ac)  -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let _     := ir_end_jump f header args ac;
+        let _     := ir_enter_block f header;
+        let state := ir_vlist_start f;
+        let _     := ir_vlist_push_seq e f (ir_blk_args_vstart f header) n at;
+        loop_turn b e f clause (header, state, 0, fn_ty) false at
+      )
+  )
+
+// How many words the inputs have. One whose value needs a place of the frame, as that of a
+// function or a cell does, is refused.
+let inl_flatten : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f pat ty n at -> match pat with
+    | 0 -> n
+    | _ -> (
+      let arrow := resolve e ty;
+      let input := type_first e arrow;
+      match loop_state e f input at with
+        | loop_words   -> (
+          let more := coda_flatten_type e f input at;
+          inl_flatten b e f (coda_next_explicit b pat) (type_second e arrow)
+            (n + more) at
+        )
+        | loop_room    -> unsupported e missing_expression at
+        | loop_refused -> unsupported e missing_expression at
+    )
+
+let lower_opened_body :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f clause fn_ty args at -> (
+    let pats := coda_explicit_from b (first_child b (first_child b clause));
+    let _    := coda_bind_params b e f fn_ty pats args at;
+    let _    := fv_want_body b e f clause pats fn_ty;
+    lower_expr b e f (clause_body b clause) false
+  )
+
+// Whether the nodes from this one on name a declaration.
+let inl_names : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e index node -> match node with
+    | 0 -> false
+    | _ -> (
+      let here := match node_kind b node = tree_name with
+        | false -> inl_names b e index (written_child b node)
+        | true  -> match marked_meaning e node with
+          | means_declared other -> other = index
+          | means_local _        -> false
+          | means_prelude        -> false
+          | means_nothing        -> false;
+      match here with
+        | true  -> true
+        | false -> inl_names b e index (next_sibling b node)
+    )
