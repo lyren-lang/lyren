@@ -17,22 +17,21 @@ let ex_extract : bytes -> bytes -> u32 -> bool -> u32 :=
     let _         := match 4095 < close_len with
       | true  -> sp_fail "next_split: close header too long"
       | false -> sp_read_bytes w ex_close_buf (ex_close_buf + close_len);
-    let _ := store_word w ex_close_len close_len;
-    let _ := match 0 < close_len with
-      | true  -> ex_parse_mod_path w ex_close_buf close_len
-      | false -> 0;
+    let _    := store_word w ex_close_len close_len;
     let root := load_tree b;
     let _    := match root with
       | 0 -> sp_fail "next_split: invalid tree image"
       | _ -> 0;
     let tbound := ex_count_texts b syntax_node_base (load_word b 20) 256;
     let _      := ex_scan_headers b w 0 (first_child b root);
-    let is_std := sp_starts_lit w ex_path_buf (load_word w ex_mod_path_len) "env.std.";
+    // Scan the final header once. Import flattening cannot overwrite it.
+    let (start, end) := sp_header_path w ex_close_buf (load_word w ex_close_len);
+    let is_std := sp_starts_lit w start (end - start) "env.std.";
     let _      := ex_walk_decls b w mod_id is_std (first_child b root);
     let _      := match framed with
       | false -> 0
-      | true  -> sp_write4 (ex_frame_length w);
-    ex_emit_iface b w mod_id is_std tbound
+      | true  -> sp_write4 (ex_frame_length w (end - start));
+    ex_emit_iface b w mod_id is_std tbound start end
   )
 
 // Upper bound on static data pool bytes in this module's tree.
@@ -56,19 +55,6 @@ let ex_count_texts : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _                            -> 0;
       ex_count_texts b (node + 20) stop (acc + add)
     )
-
-// Extract module path after "env.module := " from a close header buffer.
-let ex_parse_mod_path : bytes -> u32 -> u32 -> u32 :=
-  | w base len -> (
-    let (start, end) := sp_header_path w base (base + len);
-    match start with
-      | 0 -> 0
-      | _ -> (
-        let n := end - start;
-        let _ := sp_copy w ex_path_buf w start n;
-        store_word w ex_mod_path_len n
-      )
-  )
 
 // Linking removes core imports and module headers from the root. Recover
 // them only in the gaps between declarations. Lines in a multiline literal
@@ -109,13 +95,12 @@ let ex_is_env_module : bytes -> u32 -> bool :=
       (node_end b node - node_start b node) "env.module"
 
 let ex_keep_module : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b w start len -> match len < 4094 with
-    | false -> 0
+  | b w start len -> match len < 4095 with
+    | false -> sp_fail "next_split: close header too long"
     | true  -> (
       let _ := sp_copy w ex_close_buf b start len;
       let _ := put (w, ex_close_buf + len, 10);
-      let _ := store_word w ex_close_len (len + 1);
-      ex_parse_mod_path w ex_close_buf len
+      store_word w ex_close_len (len + 1)
     )
 
 let ex_scan_gap : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -199,7 +184,8 @@ let ex_append_seg : bytes -> bytes -> u32 -> u32 -> u32 :=
       );
     let s := node_start b name;
     let n := node_end b name - s;
-    match 2000 < p1 + n with
+    // Keep one byte for a separator before the next length check.
+    match ex_text_buf - ex_pref_buf - 1 < p1 + n with
       | true  -> sp_fail "next_split: import path too long"
       | false -> (
         let _ := sp_copy w (ex_pref_buf + p1) b (syntax_source_base + s) n;

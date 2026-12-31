@@ -168,6 +168,14 @@ reply per module. On failure the driver replays `I` on the saved trees
 to identify the first error. A failed parse also checks the preceding
 interfaces before reporting its own location.
 
+The splitter keeps the module path as a range in the final closing
+header. The header can hold 4,095 bytes including its trailing LF,
+whether supplied separately or recovered from a tree. Flattening an
+import uses a separate 4,095-byte path and one separator byte. Both
+limits reject overflow before emitting a partial interface for that file.
+The [frame tests](tests/separate_frames.lyr) check that a long module
+name still selects the right provider after flattening another import.
+
 The [reference index](../coda/split/references/rows.lyr) gives each module
 65,536 consecutive positions. Each hash slot holds a one-based position.
 At the start of each list the extractor remembers how many positions
