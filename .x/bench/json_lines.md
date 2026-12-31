@@ -361,3 +361,42 @@ instructions 1.48%. The object grew from 79,030 to 79,038 bytes.
 Executable size and median peak footprint were unchanged at 99,928 and
 1,425,816 bytes. The 256-byte control took 1.57% longer with 0.14%
 fewer cycles. Short runs varied with host load.
+
+## Looking up JSON pointers
+
+For the [pointer scan](../../lyren/std/next/encoding/json/names.lyr)
+compare `d3319904b4` with the change using the same packed compiler and
+`lyr build --dialect full`. The new loop tests slash and tilde together,
+then validates escapes from the first tilde. On M2 Max the two
+`cmeq.16b` comparisons feed an `orr.16b`. The empty pointer check now
+uses length. [Tests](../../tests/next/encoding/json/find.lyr) include
+a NUL, an escaped slash and an invalid tilde at a block boundary.
+
+For a lookup process read the object and pointer separated by NUL.
+Parse once and sum 400,000 calls to `json.find`, counting a miss as
+zero. Check the sum and include startup. Use this member order.
+
+```json
+{"message":{"usage":{"input_tokens":13,"output_tokens":3}},"foo":[19],"a/b":21,"a~b":22,"k":16,"":5}
+```
+
+For the length series append one member with a key of repeated `x`
+and value 9. For the miss leave it out. Warm up with two pairs, then
+alternate order for 25 pairs. The columns give median process times
+and median paired changes. Counters are from `/usr/bin/time -l`.
+
+| Pointer | Before (ms) | After (ms) | Time | Cycles | Retired |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| /message/usage/input_tokens | 28.02 | 25.56 | −8.8% | −10.3% | −13.0% |
+| /message/usage/output_tokens | 30.15 | 26.89 | −10.7% | −12.2% | −12.0% |
+| /foo/0 | 20.45 | 20.28 | −3.5% | −6.5% | −0.2% |
+| /a~1b | 41.04 | 39.85 | −2.9% | −3.4% | +1.2% |
+| /a~2b | 10.84 | 9.20 | −15.2% | −24.7% | −20.9% |
+| / and 16 x | 27.00 | 21.75 | −19.4% | −22.7% | −21.0% |
+| / and 128 x | 64.92 | 27.62 | −57.5% | −61.2% | −56.5% |
+| / and 128 x, miss | 58.97 | 22.01 | −62.6% | −66.9% | −64.9% |
+
+Median peak footprint stayed flat. In the full JSON Lines driver,
+25 pairs on the first 20,000 records from a file took 0.9% less time.
+Five pairs on all 100,000 records piped to stdin took 1.9% more.
+Both produced the expected totals. There was no clear overall gain.
