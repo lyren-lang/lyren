@@ -1,0 +1,117 @@
+// A word written low byte first. Inspect the completed block so all four
+// register choices, charges and destinations are known. See streams.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.cells
+
+let env.package.graph.places
+
+let env.package.machine.tables
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+let env.package.machine.jumps
+
+let env.package.arch.cursors
+
+// AND #255, UBFX #8,#8, UBFX #16,#8 and LSR #24, without the registers.
+let low_byte    := 301997056
+
+let second_byte := 1393048576
+
+let third_byte  := 1393581056
+
+let high_byte   := 1394113536
+
+let differs : u32 -> u32 -> bool :=
+  | x y -> match x = y with
+    | true  -> false
+    | false -> true
+
+// SUBS x27,x27,#cost (unshifted), B.LO exhausted, MOV x15,xd, BL output.
+// Compare the whole words, including both resolved branch displacements.
+// A zero result refuses the group, including a charge of zero.
+let charge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at op d -> (
+    let sub    := cells.load4 b (at + 4);
+    let cost   := sub / 1024 % 4096;
+    let trap   := (cells.load4 b tables.exhausted - (at + 8))  / 4;
+    let output := (cells.load4 b tables.output    - (at + 16)) / 4;
+    let branch := branches.jump_if encoder.below + 32 * (trap % 524288);
+    let call   := branches.call + output % 67108864;
+    match cells.load4 b at with
+      | w when differs w (op + d) -> 0
+      | _ when differs sub (4043309947 + 1024 * cost)  -> 0
+      | _ when differs (cells.load4 b (at + 8)) branch -> 0
+      | _ when differs (cells.load4 b (at + 12)) (2852127727 + 65536 * d) -> 0
+      | _ when differs (cells.load4 b (at + 16)) call -> 0
+      | _                                             -> cost
+  )
+
+// The first three extractions overwrite the same temporary, distinct
+// from the source. Only the last may consume it. Use w0 through w14.
+let total : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at x d -> match cells.load4 b (at + 60) % 32 with
+    | _ when x = d        -> 0
+    | _ when 14 < d       -> 0
+    | last when 14 < last -> 0
+    | last -> (
+      let src   := 32 * x;
+      let one   := charge b at (low_byte + src) d;
+      let two   := charge b (at + 20) (second_byte + src) d;
+      let three := charge b (at + 40) (third_byte  + src) d;
+      let four  := charge b (at + 60) (high_byte   + src) last;
+      match one * two with
+        | 0 -> 0
+        | _ when three * four = 0 -> 0
+        | _                       -> one + two + three + four
+    )
+
+// Replace only the first AND by a jump. The slow path replays it before
+// returning to the first charge. The first two extractions are overwritten
+// by the third. Replay that one and the last so all live values survive.
+let fast : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at x cost to -> (
+    let retry := to + 4;
+    let saved := cells.load4 b at;
+    let _     := branches.back b branches.jump (retry + 8) at;
+    let start := encoder.word b saved retry
+      |> branches.back b branches.jump (at + 4);
+    let end := cursors.try_word b x cost retry start
+      |> encoder.word b (cells.load4 b (at + 40))
+      |> encoder.word b (cells.load4 b (at + 60))
+      |> encoder.word b (cells.load4 b (at + 72))
+      |> branches.back b branches.jump (at + 80);
+    let _ := branches.back b branches.jump end to;
+    end
+  )
+
+// The results of charge fit in twelve bits. Require the sum to fit
+// too. Continue only through the original block, never through the tails.
+let find : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop to -> match stop < at + 80 with
+    | true  -> to
+    | false -> match cells.load4 b at - low_byte with
+      | regs when regs < 480 -> match total b at (regs / 32) (regs % 32) with
+        | 0 -> find b (at + 4) stop to
+        | cost when cost < 4096 ->
+          fast b at (regs / 32) cost to |> find b (at + 80) stop
+        | _                     -> find b (at + 4) stop to
+      | _                    -> find b (at + 4) stop to
+
+// The matched conditional branches must reach the actual exhaustion
+// routine. Ignore long branches and modules that share streams.
+let {pub} finish : bytes -> u32 -> u32 :=
+  | b to -> match get (b, places.threads) with
+    | 0 when 7 < cells.load b places.at_index ->
+      match cells.load4 b tables.exhausted with
+      | 0 -> to
+      | trap when 1048576 < to - trap          -> to
+      | _ when cells.load4 b tables.output = 0 -> to
+      | _ -> match jumps.block_place b (cells.load b places.at_block) with
+        | 0  -> to
+        | at -> find b at to to
+    | _                                       -> to

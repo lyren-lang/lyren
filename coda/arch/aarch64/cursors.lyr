@@ -1,0 +1,47 @@
+// Stream slots, addressed relative to x28 on both systems.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.arch.bank
+
+let env.package.arch.encoder
+
+let env.package.arch.branches
+
+// Two words for each stream, counted from the memory: the place of its next
+// byte and the end. Both are 0 once the input has ended.
+let {pub} input_state  := 0 - 4
+
+let {pub} output_state := 0 - 2
+
+// Only the cursor advances on each byte. Keep that store and the next
+// load the same width. The end changes on refill, never on the fast path.
+// LDUR and STUR take a signed nine-bit byte offset from x28. The state
+// slots above are in units of eight bytes, as for LDP and STP.
+let {pub} load_slot : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b d slot to -> (
+    let op := 4164943872 + 32768 * (slot % 64);
+    encoder.word b (op + 32 * bank.memory + d) to
+  )
+
+let {pub} save_cursor : bytes -> u32 -> u32 -> u32 :=
+  | b slot to -> (
+    let op := 4160749568 + 32768 * (slot % 64);
+    encoder.word b (op + 32 * bank.memory + 16) to
+  )
+
+// A write that fills the buffer must flush it, even at exact equality.
+// Until both checks pass, leave the budget and cursor alone so the
+// original four writes can expose just the right prefix on failure.
+let {pub} try_word : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x cost retry to ->
+    load_slot b 16 output_state to
+      |> load_slot b 17 (output_state + 1)
+      |> encoder.add_number b 1 15 16 4
+      |> encoder.compare b 1 15 17
+      |> branches.back b (branches.jump_if encoder.not_below) retry
+      |> encoder.take_number b 1 17 bank.budget cost
+      |> branches.back b (branches.jump_if encoder.below) retry
+      |> encoder.move b bank.budget 17
+      |> encoder.store_half b x 16 0
+      |> encoder.move b 16 15
+      |> save_cursor b (output_state)
