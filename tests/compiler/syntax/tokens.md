@@ -6,7 +6,7 @@ One program of the [syntax tests](README.md) checks the token table of
 ## Cases
 
 [tokens.lyr](tokens.lyr) and the tables of [token_cases.lyr](token_cases.lyr)
-list the token table, each kind with its byte span, for 183 sources written from the
+list the token table, each kind with its byte span, for 195 sources written from the
 [source profile](../../../lyren/.x/spec/03-syntax.md). Malformed UTF-8
 gives one error token per byte: a lone `ff` between two names, as in
 `syntax_invalid` of [the source profile](README.md#scenarios-of-the-source-profile),
@@ -267,6 +267,11 @@ and malformed byte at each successive lane after a complete word.
 In raw text a backslash and an open interpolation marker stay literal.
 A quote still ends the string before the next name.
 
+Six more place a point, exponent, name suffix or end of input
+at and between four-digit boundaries. In a hexadecimal fraction
+either case of A through F stays a digit. After P the exponent
+uses decimal digits. A name suffix stays in the error token.
+
 ## Replay
 
 The program needs no layout or tree printer, so it is built from the
@@ -279,6 +284,6 @@ other byte fails. The runner compares the summary lines of the halves
 with [tokens.out](tokens.out):
 
 ```text
-tokens: 189 cases, 1 edit, 2000 random
+tokens: 195 cases, 1 edit, 2000 random
 tokens: 8000 holes and 15000 lines in one literal, 10000 unclosed
 ```

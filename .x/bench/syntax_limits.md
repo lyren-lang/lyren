@@ -224,3 +224,33 @@ The isolated lexer retired 59.6% to 66.3% fewer instructions on the
 Unicode tables. Whole-file parser times stayed within 2% either way.
 The parser object grew from 534,854 to 535,638 bytes. Median peak
 footprint fell 16 KiB for the lexer and stayed flat for the parser.
+
+## Four digits per word · 31 December 2026
+
+Compare the scanner at `97b76b5272` and the packed digit scan on Apple
+M2 Max. Use the same local lexer and parser procedure above, with the
+packed tools including #9344 and the current parser sources. Rebuilding
+the baseline at `35fafe8354` gave identical parser disassembly. A single
+`ldr w` reads four bytes only if they fit in the source. Decimal uses
+`sub` with 0x30303030, then `and`, `ubfx` and a comparison of the top
+byte. Hexadecimal uses the existing digit predicate on successive
+lanes. The final one to three source bytes retain the scalar checks.
+
+| Source | Lexer time | Lexer cycles | Parser time | Parser cycles |
+| --- | ---: | ---: | ---: | ---: |
+| num/f64_bytes.lyr | −6.3% | −7.2% | +0.1% | +0.3% |
+| num/lemire.lyr | −1.9% | −2.2% | −2.0% | −1.0% |
+| num/shortest.lyr | −1.0% | −1.6% | −1.0% | 0.0% |
+| math/single.lyr | −1.9% | −2.7% | +0.4% | +0.8% |
+| encoding/json.lyr | −0.4% | −0.1% | +0.1% | 0.0% |
+| text.lyr | +1.0% | +0.4% | −0.7% | 0.0% |
+| fit | −1.6% | −1.7% | −0.9% | −0.7% |
+| fit with padding | −1.0% | −0.8% | −1.2% | −0.2% |
+
+The lexer won 24 of 25 pairs on f64_bytes and 25 on fit. Across
+the four numeric modules it retired 1.4% to 3.4% fewer instructions.
+Whole-parser timings showed no consistent improvement. The parser
+object grew from 540,446 to 541,110 bytes. Median peak footprint
+was flat for the lexer and rose 16 KiB for the parser. Separate
+decimal and hexadecimal loops increased the object by 21,508 bytes
+and were dropped.
