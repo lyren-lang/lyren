@@ -630,10 +630,10 @@ only the load returns zero.
 
 If 1 through 384 words remain after the complete 512-word batches,
 evaluate those words first with their original indices. Use their sum
-as the initial carry. The loop over complete batches then needs no
-bounds checks. Keep the original loop for a longer tail. Duplicating
-seven or eight stripes can outweigh the saved work. At 524,287 words
-an eight-stripe trial lost all 32 pairs on one M2 Max.
+as the initial carry. Otherwise keep the tail in the loop. Omit checks
+only for stripes that fit even in the last batch. With 448 words left,
+seven stripes fit. At 449, masking only the eighth saves 644 SPIR-V bytes.
+An eight-stripe peel at 524,287 words lost all 32 pairs on one M2 Max.
 
 Use the [scan comparison](#wide-integer-scans) setup and an earlier
 compiler in `before`. The `--indexed` check expects the single row of
@@ -642,8 +642,8 @@ It computes the wrapping sum independently after every input change.
 
 ```bash
 "$D/coda_asm" < tests/compiler/coda/graph/modules/indexed_fold.coda > "$D/index.cw"
-for n in 8191 8192 8193 8576 8577 8703 16383 65536 131073 262145 349525 524287 \
-         524288 1048065 1048575 1048576; do
+for n in 8191 8192 8193 8576 8577 8640 8641 8703 16383 65536 131073 262145 349525 \
+         524287 524288 1048065 1048575 1048576; do
   { echo "DP auto $n 1 1 indexed"; echo 'kernel indexed'; cat "$D/index.cw"; } > "$D/in"
   "$before" < "$D/in" > "$D/old.rows"
   "$D/compile_spirv" < "$D/in" > "$D/new.rows"
