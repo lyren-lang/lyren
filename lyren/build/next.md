@@ -307,6 +307,13 @@ public declaration. Its references can change the rest of the same pass.
 Named imports also wait for references. A later declaration with no
 references must preserve that demand.
 
+An import with a scope, as in `let {pub} env.deep.(one)`, keeps the scope in the
+interface unless it is `{self}`. A referenced module [passes such a name on](tests/separate_passed.lyr)
+if any selected text uses it, even if the module declares nothing. A core
+import with a scope always stays. The cycle check follows a passed name to
+the module that declares it. A module that passes `spawn` on is refused here,
+since a stub does not say that its function spawns for the caller.
+
 The topological walk adds its visit bit to the mark. A module with
 only that bit contributes its header without scanning either list.
 The [selection tests](tests/separate_names.lyr) alternate between

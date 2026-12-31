@@ -1,7 +1,8 @@
 // Text stays in the immutable interface with its length immediately
 // before it. The fresh arena has a zero keep byte per import.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
 
 let ct_parse_imps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | ibuf c m base at i cnt -> match i < cnt with
@@ -14,11 +15,52 @@ let ct_parse_imps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _ := store_word c (r + 8)  po;
       let _ := store_word c (r + 12) m;
       let _ := store_word c (r + 16) to;
+      let _ := match ct_passes ibuf to with
+        | false -> 0
+        | true  -> (
+          let flags := ct_mod_row m + 4;
+          store_word c flags (load_word c flags % ct_passes_on + ct_passes_on)
+        );
       let _ := match pn with
         | 11 -> ct_bind_package ibuf c m r po
         | _  -> 0;
       ct_parse_imps ibuf c m base next (i + 1) cnt
     )
+
+// A flag of a module row above the byte of the interface: some import of
+// the module has a scope and passes its name on to other modules.
+let ct_passes_on := 256
+
+// The module that declares a name of module m, and the name there. Each
+// import on the way can rename it. The module is cut_mod_limit if none of
+// the unit declares it. Modules that only pass a name on to each other end
+// the walk after one step for each module.
+let ct_origin :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | ibuf c m off len left -> match m < load_word c ct_mod_count with
+    | false -> (cut_mod_limit, 0, 0)
+    | true  -> (
+      let mr := ct_mod_row m;
+      let ir := match ct_is_passing c m with
+        | false -> 0
+        | true  -> ct_passed_row ibuf c (load_word c (mr + 24))
+          (load_word c (mr + 28)) off len;
+      match ir with
+        | 0               -> (m, off, len)
+        | _ when left = 0 -> (cut_mod_limit, 0, 0)
+        | _ -> (
+          let tm := ct_import_target ibuf c ir;
+          let n  := load_word c (ir + 8);
+          let to := load_word c (ir + 16);
+          let at := to + load_word ibuf (to - 4) - 2 - n;
+          match n with
+            | 0 -> (cut_mod_limit, 0, 0)
+            | _ -> ct_origin ibuf c tm at n (left - 1)
+        )
+    )
+
+let ct_is_passing : bytes -> u32 -> bool :=
+  | c m -> 0 < load_word c (ct_mod_row m + 4) / ct_passes_on
 
 // The module writer cannot combine a shared and a mutable slice.
 // Resolve against two shared slices before caching the target here.
@@ -31,6 +73,26 @@ let ct_import_target : bytes -> bytes -> u32 -> u32 :=
       tm
     )
     | target -> target - cut_mod_limit
+
+// The text of an import keeps a scope, as `let {pub} env.a.(x)`, except for
+// {self}. The byte after "let " starts the scope or the path.
+let ct_passes : bytes -> u32 -> bool :=
+  | ibuf text -> get (ibuf, text + 4) = 123
+
+// Zero unless one of these imports passes the local name on.
+let ct_passed_row : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c i left off len -> match left with
+    | 0 -> 0
+    | _ -> (
+      let ir  := ct_imp_row i;
+      let hit := match true with
+        | _ when opposite (load_word c (ir + 4) = len)             -> false
+        | _ when opposite (ct_passes ibuf (load_word c (ir + 16))) -> false
+        | _ -> sp_eq ibuf (load_word c ir) ibuf off len;
+      match hit with
+        | true  -> ir
+        | false -> ct_passed_row ibuf c (i + 1) (left - 1) off len
+    )
 
 // Only whole-package imports need a new local binding.
 let ct_bind_package : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=

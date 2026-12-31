@@ -70,10 +70,7 @@ let skip_space : ref (slice u8) -> u32 -> u32 -> u32 :=
 let {pub} ex_gap_header : ref (slice u8) -> u32 -> u32 -> (u32, u32) :=
   | data i stop when i < stop ∧ stop ≤ slice.len data ∧ i < slice.len data -> (
     match data[i] with
-      | 108 when sp_starts_lit data i (stop - i) (str.bytes "let env.core")    -> (
-        1,
-        import_end data i stop 0
-      )
+      | 108 when core_import data i (stop - i) -> (1, import_end data i stop 0)
       | 108 when sp_starts_lit data i (stop - i) (str.bytes "let env.module ") -> (
         2,
         line_end data i stop
@@ -81,6 +78,25 @@ let {pub} ex_gap_header : ref (slice u8) -> u32 -> u32 -> (u32, u32) :=
       | _ -> (0, line_end data i stop)
   )
   | _ _ stop -> (0, stop)
+
+// A core import can have a scope, as in `let {pub} env.core.num.(u32)`.
+let core_import : ref (slice u8) -> u32 -> u32 -> bool :=
+  | data i len -> match true with
+    | _ when sp_starts_lit data i len (str.bytes "let env.core") -> true
+    | _ when sp_starts_lit data i len (str.bytes "let {") -> (
+      let at := i + 5 + word_size data (i + 5) (len - 5) 0;
+      sp_starts_lit data at (i + len - at) (str.bytes "} env.core")
+    )
+    | _                                                   -> false
+
+let word_size : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | data i left n when 0 < left ∧ i < slice.len data -> (
+    match data[i] with
+      | 10  -> n
+      | 125 -> n
+      | _   -> word_size data (i + 1) (left - 1) (n + 1)
+  )
+  | _ _ _ n -> n
 
 // The splitter also compares package prefixes and signature keywords
 // against short literals. A header must fit before the next declaration.
@@ -355,18 +371,24 @@ let ct_equal : ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
   )
   | _ _ _ _ -> false
 
-// ex_add_item_import always ends the text in the exported name and
-// ")\n". Count "let ", ".(" and ")\n" around the path and local name.
-// An alias adds " := " and the remote name. A whole module has no item.
+// ex_add_item_import always ends the text in "(name)", or in " := name)"
+// for an alias, and a line feed. A whole module has no item.
 let ct_remote_length : ref (slice u8) -> ref (slice u8) -> u32 -> u32 :=
+  | ibuf c ir when ct_whole_import ibuf c ir -> 0
   | ibuf c ir -> (
-    let path  := ct_word ibuf (ct_word c (ir + 8) - 4);
-    let local := ct_word c (ir + 4);
-    match ct_word ibuf (ct_word c (ir + 16) - 4) - path with
-      | 5 -> 0
-      | n when n = local + 8 -> local
-      | n -> n - local - 12
+    let text := ct_word c (ir + 16);
+    let end  := text + ct_word ibuf (text - 4) - 2;
+    end - name_start ibuf end
   )
+
+let name_start : ref (slice u8) -> u32 -> u32 :=
+  | data end when 0 < end ∧ end ≤ slice.len data -> (
+    match data[end - 1] with
+      | 32 -> end
+      | 40 -> end
+      | _  -> name_start data (end - 1)
+  )
+  | _ end -> end
 
 let ct_leaf_matches : ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
   | ibuf c ir at left -> match left with
@@ -434,26 +456,6 @@ let {pub} ct_clear_keys : mut (slice u8) -> u32 -> u32 -> u32 / state :=
   )
   | c start _ -> (
     ct_put_word c ct_keys_end start;
-    0
-  )
-
-// Each binding head can name a declaration beyond the first 255.
-// Unlike a target flag, each bucket head needs a full word reset.
-let {pub} ct_clear_heads : mut (slice u8) -> u32 -> u32 -> u32 / state :=
-  | c at left when 0 < left -> (
-    ct_put_word c at 0;
-    ct_clear_heads c (at + 4) (left - 1)
-  )
-  | _ _ _ -> 0
-
-// After several changing passes, index the first name of each declaration.
-// Every row has one link. Grouped declarations can still be reached by any
-// of their other names in the ordinary pass. Zero ends each bucket.
-let {pub} ct_link_binding : mut (slice u8) -> u32 -> u32 -> u32 -> u32 / state :=
-  | c head link tag -> (
-    let next := ct_word c head;
-    ct_put_word c link next;
-    ct_put_word c head tag;
     0
   )
 
