@@ -130,50 +130,45 @@ let diagnostics : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> u32
     fd
   )
 
-// Request I writes a tree image or a limit failure. Request V sends
-// lsp_syntax a verdict (length byte and up to 32 bytes) and the image.
-// Recovered trees skip checking. A failure sends up to 32 bytes and the
-// snapshot text instead of an image. Keep the image for later queries.
-// When the checker needs imports, ask the driver to resolve them.
+// Slot 16 holds either local JSON items (empty or starting with a brace)
+// or the checker's "unsupported import" line. Only the latter needs new
+// rows from the driver on every accepted version.
 let next_items : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | server label uri slot snapshot -> (
-    let parsed := match tree_of slot with
-      | 0     -> parse_snapshot server label slot snapshot
-      | image -> accepted image;
-    let src := io_result (host_memfd label);
-    let _   := match parsed with
-      | accepted image -> (
-        let verdict := match repair_count image with
-          | 0 -> local_verdict server label slot image
-          | _ -> 0;
-        let _ := match imports_files verdict with
-          | true  -> send_rows server label src uri snapshot slot
-          | false -> send_verdict src verdict;
-        emit_data src image
+  | server label uri slot snapshot ->
+    match load_word (scratch 0) (slot + 16) with
+      | 0    -> (
+        let parsed := match tree_of slot with
+          | 0     -> parse_snapshot server label slot snapshot
+          | image -> accepted image;
+        match parsed with
+          | accepted image -> (
+            let repairs := repair_count image;
+            let verdict := match repairs with
+              | 0 -> next_verdict server label image
+              | _ -> 0;
+            let imports := imports_files verdict;
+            let src     := io_result (host_memfd label);
+            let _       := match imports with
+              | true  -> send_rows server label src uri snapshot slot
+              | false -> send_verdict src verdict;
+            let items := image_items server label src image;
+            let _     := match tree_of slot with
+              | 0              -> 0
+              | _ when imports -> keep_cached (slot + 16) verdict
+              | _ when 0 < repairs           -> keep_cached (slot + 16) items
+              | _ when 0 < length_of verdict -> keep_cached (slot + 16) items
+              | _                            -> 0;
+            items
+          )
+          | rejected limit -> limit_items server label limit snapshot
       )
-      | rejected limit -> (
-        let n := chunk (length limit, 32);
-        let _ := send_byte src 70;
-        let _ := send_byte src n;
-        let _ := transfer (data_fd 0) (limit + 4) src 0 n;
-        transfer (data_fd 0) (snapshot + 8) src 0 (length snapshot - 4)
-      );
-    required (invoke_next server label next_items_tool src)
-  )
-
-// Only the verdict on the tree alone is stable. An import verdict still
-// sends the current snapshot to the driver on every accepted version.
-// Keep no result of a failed filter or a tree that did not fit.
-let local_verdict : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | server label slot image -> match load_word (scratch 0) (slot + 16) with
-    | 0    -> (
-      let verdict := next_verdict server label image;
-      let _       := match tree_of slot with
-        | 0 -> 0
-        | _ -> keep_cached (slot + 16) verdict;
-      verdict
-    )
-    | kept -> kept
+      | kept -> match imports_files kept with
+        | false -> kept
+        | true  -> (
+          let src := io_result (host_memfd label);
+          let _   := send_rows server label src uri snapshot slot;
+          image_items server label src (tree_of slot)
+        )
 
 // Charge a tree to the slot only once.
 let parse_snapshot : bytes -> bytes -> u32 -> u32 -> outcome :=
@@ -183,35 +178,6 @@ let parse_snapshot : bytes -> bytes -> u32 -> u32 -> outcome :=
       | accepted image -> keep_cached (slot + 8) image
       | rejected _     -> 0;
     parsed
-  )
-
-let send_verdict : u32 -> u32 -> u32 :=
-  | src verdict -> (
-    let n := chunk (length verdict, 255);
-    let _ := send_byte src 86;
-    let _ := send_byte src n;
-    transfer (data_fd 0) (verdict + 4) src 0 n
-  )
-
-// Whether the checker stopped at an import.
-let imports_files : u32 -> bool :=
-  | verdict -> (
-    let word := "unsupported import";
-    match verdict with
-      | 0 -> false
-      | _ when length verdict < size word -> false
-      | _                                 -> is (slice verdict 0 (size word)) word
-  )
-
-// Request T of lsp_syntax takes the rows of the driver, none for an accepted unit.
-let send_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | server label src uri snapshot slot -> (
-    let _ := send_byte src 84;
-    match watch_driver server label driver_unit_tool uri snapshot slot with
-      | accepted _    -> packet src 0
-      | rejected rows -> match length rows with
-        | 0 -> packet src (literal "N33@0 lyr lsp unit stopped early\n")
-        | _ -> packet src rows
   )
 
 // An LTI5 image, which lyren/elaborate/tree.lyr describes, holds the repair
