@@ -82,7 +82,10 @@ After building the native compiler, filter, binder, and linker,
 [compactor](tools/compact.lyr) (single-line named imports and strings; keep under 256 KiB).
 
 [The resolver](tools/join.lyr) runs per unit, reading literal workspace members and the
-nearest dialect declaration in [paths](tools/paths.lyr). [Resolution](tools/resolve.lyr)
+nearest dialect declaration in [paths](tools/paths.lyr). The search stops at the
+workspace. An unmarked workspace defaults to Full, even inside this S0 checkout.
+The resolver copies configuration sources and all inputs to `--raw` as S0.
+[Resolution](tools/resolve.lyr)
 expands nested file lists in order, visiting imports before users; files after the
 separator share the last module. [Emission](tools/source.lyr) puts the memory declaration
 first and preserves comments in multiline strings. Full modules also pass through parse,

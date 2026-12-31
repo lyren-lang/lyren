@@ -178,11 +178,18 @@ let module_path : members -> bytes -> bytes :=
         | true  -> root
         | false -> module_path more name
 
-// The nearest explicit dialect wins. The root and unmarked units use S0. A raw_text of the
-// root has a dialect as well, which is that of the text alone.
+// Configurations stay in S0. For sources the nearest explicit choice wins
+// up to the workspace boundary. Unmarked workspaces and loose sources use Full.
 let is_full : bytes -> bytes -> bool :=
   | buf path -> (
-    let at   := previous path (size path) 47;
+    let at := previous path (size path) 47;
+    match size path - at with
+      | 11 when starts path at ".config.lyr" -> false
+      | _                                    -> full_in buf path at
+  )
+
+let full_in : bytes -> bytes -> u32 -> bool :=
+  | buf path at -> (
     let dir  := span path 0 at;
     let file := append_bytes dir ".config.lyr";
     let n    := read_file file buf;
@@ -191,7 +198,8 @@ let is_full : bytes -> bytes -> bool :=
       | _ when host_error n -> stop_build "cannot read" file
       | _                   -> dialect_read buf n;
     match mode with
-      | 0 when 0 < at -> is_full buf (span dir 0 (at - 1))
+      | 0 when 1 < at -> full_in buf path (previous path (at - 1) 47)
+      | 0             -> true
       | _             -> mode = 2
   )
 
@@ -202,36 +210,69 @@ let dialect_read : bytes -> u32 -> u32 :=
     let _ := match n < size buf with
       | true  -> put (buf, n, 10)
       | false -> stop_build "too long" ".config.lyr";
-    dialect buf 0 n
+    dialect buf 0 n 0
   )
 
-let dialect : bytes -> u32 -> u32 -> u32 :=
-  | s i n -> match true with
-    | _ when n < i + 7 -> 0
+// A workspace call supplies the default only after we have looked for its
+// explicit choice. Imports, strings and raw_text entries do not choose it.
+let dialect : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | s i n fallback -> match true with
+    | _ when n < i + 7 -> fallback
     | _ -> match get (s, i) with
-      | 47 when starts s i "//" -> dialect s (find_byte s i n 10 + 1) n
-      | 100 when keyword s i "dialect"  -> (
-        let a := skip_space s (i + 7) n;
-        let b := match n < a + 2 with
-          | true  -> n
-          | false -> skip_space s (a + 2) n;
-        match starts s a ":=" with
-          | false -> dialect s (i + 7) n
-          | true  -> match b with
-            | _ when keyword s b "full" -> 2
-            | _ when keyword s b "s0"   -> 1
-            | _                         -> dialect s (i + 7) n
+      | 34 -> dialect s (after_string s (i + 1) n) n fallback
+      | 47 when starts s i "//" -> dialect s (find_byte s i n 10 + 1) n fallback
+      | 119 when keyword s i "workspace" -> (
+        let at := config_space s (i + 9) n;
+        match starts s at "(" with
+          | true  -> dialect s (at + 1) n 2
+          | false -> dialect s at n fallback
       )
-      | 114 when keyword s i "raw_text" -> dialect s (find_byte s i n 41) n
-      | _                               -> dialect s (i + 1) n
+      | 100 when keyword s i "dialect"   ->
+        choice s (config_space s (i + 7) n) n fallback
+      | 114 when keyword s i "raw_text"  -> dialect s (find_byte s i n 41) n fallback
+      | c when name_byte c -> dialect s (config_word s (i + 1) n) n fallback
+      | _                  -> dialect s (i + 1) n fallback
+
+let choice : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | s i n fallback -> match starts s i ":=" with
+    | false -> dialect s i n fallback
+    | true  -> match config_space s (i + 2) n with
+      | b when keyword s b "full" -> 2
+      | b when keyword s b "s0"   -> 1
+      | b -> dialect s b n fallback
+
+let after_string : bytes -> u32 -> u32 -> u32 :=
+  | s i n -> match i with
+    | _ when i = n -> n
+    | _ -> match get (s, i) with
+      | 34                -> i + 1
+      | 92 when i + 1 < n -> after_string s (i + 2) n
+      | _                 -> after_string s (i + 1) n
+
+let config_space : bytes -> u32 -> u32 -> u32 :=
+  | s i n -> match i with
+    | _ when i = n           -> n
+    | _ when get (s, i) < 33 -> config_space s (i + 1) n
+    | _ when starts s i "//" -> config_space s (find_byte s i n 10) n
+    | _                      -> i
+
+let config_word : bytes -> u32 -> u32 -> u32 :=
+  | s i n -> match i with
+    | _ when i = n -> n
+    | _ when name_byte (get (s, i)) -> config_word s (i + 1) n
+    | _                             -> i
+
+let name_byte : u32 -> bool :=
+  | 95                 -> true
+  | c when c - 97 < 26 -> true
+  | c when c - 65 < 26 -> true
+  | c -> c - 48 < 10
 
 let keyword : bytes -> u32 -> bytes -> bool :=
   | s i word -> match starts s i word with
     | false -> false
     | true  -> match i + size word = size s with
       | true  -> true
-      | false -> match get (s, i + size word) with
-        | 95 -> false
-        | _ when get (s, i + size word) - 97 < 26 -> false
-        | _ when get (s, i + size word) - 48 < 10 -> false
-        | _                                       -> true
+      | false -> match name_byte (get (s, i + size word)) with
+        | true  -> false
+        | false -> true
