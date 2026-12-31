@@ -207,7 +207,10 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
   [Worker chapters](guide/index.json) and the rest to [static pages](guide/static.json).
   Both use the same
   [Full labels](core/chapter_labels.lyr) for search and navigation. Bit 5 selects
-  Japanese for 0–30. Commands 64/65 search. Later chapters
+  Japanese for 0–30. Commands 64/65 use [Full chapter search](core/chapter_search.lyr).
+  It matches the title and slug separated by one space, or the topic list
+  with a trailing space. The response follows the eleven navigation sections
+  in display order, with a final byte for the empty result. Later chapters
   use byte pairs from 128 (English first). Tag `tutorial` has matching source/input in
   both locales; `program` shows multi-file/host projects with no Playground button
   ([pages.lyr](../tests/next/guide/pages.lyr)). Dependent-type pages (from 66) use

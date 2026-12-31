@@ -1,0 +1,236 @@
+// The host supplies NFKC text. Only ASCII letters have case in this
+// catalog. Keep the response before the query in a single driver buffer.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(state),
+  mem.(mut, ref),
+  num.(u8, u32),
+  text.(str),
+)
+let env.site.(
+  core.chapter_catalog.(chapter_slug, library_start, page_count),
+  core.chapter_labels.(label),
+)
+
+// One byte per page, eleven section labels and the empty result row.
+let {pub} search_size : u32 := page_count + 12
+
+let {pub} visibility : mut (slice u8) -> bool -> u32 -> () / state :=
+  | b ja end when search_size ≤ end ∧ end ≤ slice.len b -> (
+    let count := groups b ja end 0 0;
+    match search_size - 1 with
+      | at when at < slice.len b -> (
+        b[at] := visible (decide_bool (count = 0));
+        ()
+      )
+      | _                        -> ()
+  )
+  | _ _ _ -> ()
+
+// DOM order differs from chapter order. Every group starts with its label.
+let groups : mut (slice u8) -> bool -> u32 -> u32 -> u32 -> u32 / state :=
+  | b ja end at i when i < 11 -> (
+    let (first, last) := group i;
+    let count := matches b ja end (at + 1) first last;
+    set_label b at count;
+    count + groups b ja end (at + 1 + last - first) (i + 1)
+  )
+  | _ _ _ _ _ -> 0
+
+let set_label : mut (slice u8) -> u32 -> u32 -> () / state :=
+  | b at count when at < slice.len b -> (
+    b[at] := present count;
+    ()
+  )
+  | _ _ _ -> ()
+
+let present : u32 -> u8 :=
+  | 0 -> 0
+  | _ -> 1
+
+let group : u32 -> (u32, u32) :=
+  | 0 -> (0, 6)
+  | 1 -> (6, 12)
+  | 2 -> (66, library_start)
+  | 3 -> (library_start, page_count)
+  | 4 -> (12, 18)
+  | 5 -> (18, 31)
+  | 6 -> (31, 37)
+  | 7 -> (37, 45)
+  | 8 -> (45, 53)
+  | 9 -> (53, 59)
+  | _ -> (59, 66)
+
+let matches : mut (slice u8) -> bool -> u32 -> u32 -> u32 -> u32 -> u32 / state :=
+  | b ja end at i last when i < last ∧ at < slice.len b -> (
+    let hit := match includes b end (label i ja) (chapter_slug i) with
+      | true  -> 1
+      | false -> visible (includes b end (topics i) (str.bytes ""));
+    b[at] := hit;
+    u32 hit + matches b ja end (at + 1) (i + 1) last
+  )
+  | _ _ _ _ _ _ -> 0
+
+let visible : bool -> u8 :=
+  | true  -> 1
+  | false -> 0
+
+// Compare against "title slug" and "topics " without constructing keys.
+// The space is searchable even for a topic list with no slug.
+let includes : ref (slice u8) -> u32 -> ref (slice u8) -> ref (slice u8) -> bool :=
+  | _ end _ _ when end = search_size -> true
+  | b end title slug -> (
+    let size := slice.len title + 1 + slice.len slug;
+    let n    := end - search_size;
+    match search_size with
+      | q when n ≤ size ∧ q < slice.len b ->
+        seek b end title slug 0 (size - n + 1) (fold (u32 b[q]))
+      | _                                 -> false
+  )
+
+let seek :
+  ref (slice u8) -> u32 -> ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 ->
+    bool :=
+  | b end title slug i left first -> (
+    match i + 3 with
+      | p when 3 ≤ p ∧ 4 ≤ left ∧ p < slice.len title -> (
+        let q := search_size + 1;
+        match true with
+          | _
+            when decide_bool (fold (u32 title[p - 3]) = first)
+              ∧ rest b q end title slug (p - 2) -> true
+          | _
+            when decide_bool (fold (u32 title[p - 2]) = first)
+              ∧ rest b q end title slug (p - 1) -> true
+          | _
+            when decide_bool (fold (u32 title[p - 1]) = first)
+              ∧ rest b q end title slug p -> true
+          | _
+            when decide_bool (fold (u32 title[p]) = first)
+              ∧ rest b q end title slug (p + 1) -> true
+          | _ -> seek b end title slug (p + 1) (left - 4) first
+      )
+      | _ when 0 < left -> (
+        match fold (letter title slug i) with
+          | c
+            when decide_bool (c = first)
+              ∧ rest b (search_size + 1) end title slug (i + 1) -> true
+          | _ -> seek b end title slug (i + 1) (left - 1) first
+      )
+      | _               -> false
+  )
+
+let rest :
+  ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> ref (slice u8) -> u32 -> bool :=
+  | b q end title slug i when q < end ∧ q < slice.len b -> (
+    match decide_bool (fold (letter title slug i) = fold (u32 b[q])) with
+      | true  -> rest b (q + 1) end title slug (i + 1)
+      | false -> false
+  )
+  | _ q end _ _ _ -> decide_bool (q = end)
+
+let letter : ref (slice u8) -> ref (slice u8) -> u32 -> u32 :=
+  | title _ i when i < slice.len title -> u32 title[i]
+  | title _ i when i = slice.len title -> 32
+  | title slug i -> (
+    match i - slice.len title - 1 with
+      | j when j < slice.len slug -> u32 slug[j]
+      | _                         -> 0
+  )
+
+let fold : u32 -> u32 :=
+  | c when c - 65 < 26 -> c + 32
+  | c -> c
+
+let topics : u32 -> slice u8 :=
+  | i -> match i with
+    | 0  -> str.bytes "write stdout ASCII 改行 出力"
+    | 1  -> str.bytes "let bool true false pattern パターン"
+    | 2  -> str.bytes "when match 順序 条件分岐"
+    | 3  -> str.bytes "wrapper unit newtype 単位"
+    | 4  -> str.bytes "read EOF recursion 再帰 入力"
+    | 5  -> str.bytes "missing complete packet 欠損"
+    | 6  -> str.bytes "dialect 入門 モード"
+    | 7  -> str.bytes "slice.len guard N30 境界"
+    | 8  -> str.bytes "handler with rate 効果"
+    | 9  -> str.bytes "ref move 所有権"
+    | 10 -> str.bytes "vec append refl 正規化"
+    | 11 -> str.bytes "check exec install インストール"
+    | 12 -> str.bytes "sum product enum record option exhaustiveness 列挙 網羅性 構造体"
+    | 13 -> str.bytes "compose pipeline map |> 高階関数"
+    | 14 -> str.bytes "fail attempt err ok 例外"
+    | 15 -> str.bytes "index mask 配列"
+    | 16 -> str.bytes "alloc box 解放"
+    | 17 -> str.bytes "scope future spawn await concurrency 並行"
+    | 18 -> str.bytes "let match when clause 宣言"
+    | 19 -> str.bytes "u8 u16 u32 div shift 整数"
+    | 20 -> str.bytes "ref mut lifetime borrow 借用"
+    | 21 -> str.bytes "hash_map hash_set lookup 辞書"
+    | 22 -> str.bytes "type level 宇宙"
+    | 23 -> str.bytes "refl path circle cubical 等式"
+    | 24 -> str.bytes "read write alloc EOF byte"
+    | 25 -> str.bytes "env import pub 公開"
+    | 26 -> str.bytes "N30 error エラー"
+    | 27 -> str.bytes "str string UTF-8 bytes 文字列"
+    | 28 -> str.bytes "list iter map fold 反復"
+    | 29 -> str.bytes "std option result 関数一覧"
+    | 30 -> str.bytes "spec ABI toolchain 仕様"
+    | 31 -> str.bytes "std library 標準ライブラリ"
+    | 32 -> str.bytes "std csv table parse"
+    | 33 -> str.bytes "coda IR verifier block wire"
+    | 34 -> str.bytes "coda optimizer pass 最適化"
+    | 35 -> str.bytes "tono solver proof 証明"
+    | 36 -> str.bytes "tono certificate replay"
+    | _ when i < 45 -> str.bytes "repair exercises 修理 演習"
+    | _ when i < 53 -> str.bytes "by example 作例 サンプル"
+    | _ when i < 59 -> str.bytes "soundness 健全性 safety 安全性"
+    | _ when i < 66 -> str.bytes "by example 実践作例 projects"
+    | 66            -> str.bytes "refl nat even proof pair 組 偶数 等しさ"
+    | 67            -> str.bytes "vec append elim nil cons length 長さ 個数 連結"
+    | 68            -> str.bytes "head tail zip open parts empty 先頭 空"
+    | 69 ->
+      str.bytes
+        "index bound out of range proof array list refinement 添字 範囲 境界 証明 配列 リスト"
+    | 70 ->
+      str.bytes
+        "sorted order insertion sort insert compare invariant 整列 ソート 順序 挿入 比較 不変条件"
+    | 71 ->
+      str.bytes
+        "case elim sum constructor motive light 場合分け コンストラクタ 直和型 命題"
+    | 72 ->
+      str.bytes
+        "induction nat elim formula step base closed form 帰納法 自然数 公式 漸化式"
+    | 73 ->
+      str.bytes
+        "equality rewrite transport symmetry path equation 等式 書き換え 等しい 対称 移す"
+    | 74 ->
+      str.bytes
+        "refinement type condition runtime erased evidence exec 篩型 条件付きの型 実行 証拠 消える"
+    | 75 ->
+      str.bytes
+        "universe level type max implicit polymorphism 宇宙 レベル 型の型 多相 暗黙の入力"
+    | 76 ->
+      str.bytes
+        "path point function extensionality equality パス 点 関数の外延性 等しい関数"
+    | 77 ->
+      str.bytes
+        "circle loop higher inductive type path constructor reverse 円周 ループ 高次帰納型 パスコンストラクタ"
+    | _ when i < library_start -> str.bytes "proof 証明"
+    | 78 -> str.bytes "option result none some fail attempt 失敗 省略 null"
+    | 79 -> str.bytes "list slice array sum sort filter map fold 配列 合計 並べ替え"
+    | 80 -> str.bytes "map set dictionary key count words 辞書 キー 数える"
+    | 81 ->
+      str.bytes "string split join trim parse format line word 文字列 分割 連結 整形"
+    | 82 ->
+      str.bytes "div rem decimal round date calendar duration 整数 小数 丸め 時間 計算"
+    | 83 ->
+      str.bytes
+        "argument path directory exit status read write append フォルダ 読み書き コマンド"
+    | 84 ->
+      str.bytes "parse encode table object array member 表 配列 オブジェクト 読み書き"
+    | 85 -> str.bytes "test suite expect coverage mutate sample random 期待 網羅 無作為"
+    | 86 -> str.bytes "regex pattern match replace split group 検索 置換 一致 パターン"
+    | 87 ->
+      str.bytes "html server request reply markup port サーバー 要求 応答 ブラウザ"
+    | _  -> str.bytes "std library 標準ライブラリ"
