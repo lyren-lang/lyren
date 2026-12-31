@@ -1,14 +1,16 @@
 // Whether a `nat` or an `int` is used behind the place that takes it. Chapter 15 moves such
 // a number, and also a product that holds one. The checker lets it copy only where it knows
 // the range, as for `nat b` with a `u32`. If the range fits a small number of
-// exact_ints.lyr, the word has no block and every owner may take it. This lowering refuses
-// a second owner of any other number.
+// exact_ints.lyr, the word has no block and every owner may take it. Another number has its
+// digits copied where something behind may use the name again, and its last use takes them.
+// So `(n, n)` asks for one block if `n` has one. This is a request that chapter 15 has not,
+// as the one of `nat b` for a `u64` is.
 //
 // The table holds a count, for each open match how long the table was in front of it, and
 // for each name that was taken its binder and whether this happened in an earlier arm.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 
 let exact_limit := 256
 
@@ -44,49 +46,248 @@ let exact_watches : bytes -> bytes -> u32 -> u32 -> bool :=
         | 30 -> false
         | k  -> opposite (is_counted_kind k)
 
-// The owner of a name moves. A loop would take it once more in its next turn, and a name
-// without an entry on the drop stack only lends what somebody else has.
-let exact_note_taken : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e f binder ty at -> match true with
-    | _ when opposite (exact_watches e f ty at) -> dr_mark_moved e f binder at
+// The words at `vs` of a name that goes to a new owner. They are those of the name itself,
+// or a copy of its digits.
+let exact_take : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node binder ty vs at -> match true with
     // The end of this name gives nothing back, so it can keep the word as well.
-    | _ when 0 < exact_known_bits f binder      -> 0
+    | _ when 0 < exact_known_bits f binder -> vs
+    | _ when opposite (exact_watches e f ty at) -> (
+      let _ := dr_mark_moved e f binder at;
+      vs
+    )
+    | _ when exact_stays b e f node binder ty   -> (
+      let word := exact_copied e f (ir_vlist_at f vs) at;
+      ir_vlist_push e f word at
+    )
     | _ -> (
-      let n     := load_word f exact_table;
-      let entry := dr_find_binder f binder (load_word f dr_count_off);
-      let outer := match load_word f fr_loop_off with
-        | 0 -> false
-        | _ -> entry < load_word f fr_loop_mark_off + 1;
-      match true with
-        | _ when entry = 0 -> unsupported e missing_memory at
-        | _ when outer     -> unsupported e missing_memory at
-        | _ when exact_was_taken f binder n -> unsupported e missing_memory at
-        | _ when opposite (n < exact_limit) -> exhausted e limit_bindings at
-        | _ -> (
-          let _ := store_word f (exact_row n) binder;
-          let _ := store_word f (exact_row n + 4) 0;
-          let _ := store_word f exact_table (n + 1);
-          dr_mark_moved e f binder at
-        )
+      let _ := exact_note_taken e f binder at;
+      vs
     )
 
-// A name whose value is below 2^n for an n up to 62 has n above this as its flag.
-let exact_flag := 64
+// Whether a number has to stay in its name: something may use it again, or the name only
+// lends what somebody else has. The checker asks for a known range in all of these cases.
+let exact_stays : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f node binder ty -> match true with
+    | _ when opposite (exact_type e (resolve e ty)) -> false
+    | _ when opposite (exact_owned_here f binder)   -> true
+    | _ -> match load_word f dr_clause_off with
+      | 0 -> false
+      | clause ->
+        number_uses b e (clause_body b clause) node binder 0 = number_used_behind
+
+// Whether the function at hand owns the name, and no loop that runs again uses it.
+let exact_owned_here : bytes -> u32 -> bool :=
+  | f binder -> (
+    let entry := dr_find_binder f binder (load_word f dr_count_off);
+    match true with
+      | _ when entry = 0 -> false
+      | _ when load_word f fr_loop_off = 0 -> true
+      | _                                  -> load_word f fr_loop_mark_off < entry
+  )
+
+// The owner of a name moves.
+let exact_note_taken : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f binder at -> (
+    let n := load_word f exact_table;
+    match true with
+      | _ when opposite (exact_owned_here f binder) -> unsupported e missing_memory at
+      | _ when exact_was_taken f binder n           -> unsupported e missing_memory at
+      | _ when opposite (n < exact_limit)           -> exhausted e limit_bindings at
+      | _ -> (
+        let _ := store_word f (exact_row n) binder;
+        let _ := store_word f (exact_row n + 4) 0;
+        let _ := store_word f exact_table (n + 1);
+        dr_mark_moved e f binder at
+      )
+  )
+
+// How a node uses the number of a local, where one name is the use in question. A use
+// leaves no loan of the digits, so only one behind the name counts.
+let number_unused      := 0
+
+let number_used        := 1
+
+let number_taken       := 2
+
+let number_used_behind := 3
+
+let number_uses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e node name binder depth -> match true with
+    | _ when node = name -> number_taken
+    | _ when 96 < depth  -> number_used_behind
+    | _ -> (
+      let first := first_child b node;
+      match node_kind b node with
+        | 1  -> match text_names e node binder with
+          | true  -> number_used
+          | false -> number_unused
+        // A function can run more than once.
+        | 12 -> (
+          let found := number_uses_parts b e first name binder depth number_unused;
+          match true with
+            | _ when opposite (found = number_taken) -> found
+            | _ when text_holds_node b node binder   -> found
+            | _                                      -> number_used_behind
+        )
+        | 17 -> (
+          let arms  := first_child b (next_sibling b first);
+          let asked := number_uses b e first name binder (depth + 1);
+          number_uses_arms b e arms name binder depth asked number_unused
+        )
+        | _  -> number_uses_parts b e first name binder depth number_unused
+    )
+
+let number_uses_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e part name binder depth found -> match part with
+    | 0 -> found
+    | _ -> (
+      let more := number_uses b e part name binder (depth + 1) |> number_behind found;
+      number_uses_parts b e (next_sibling b part) name binder depth more
+    )
+
+// `asked` is what ran before the body of this arm, and `found` the most of all arms.
+let number_uses_arms :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e arm name binder depth asked found -> match arm with
+    | 0 -> larger asked found
+    | _ -> (
+      let guard := match coda_arm_guard b arm with
+        | 0    -> number_unused
+        | slot -> number_uses b e slot name binder (depth + 1);
+      let test  := number_behind asked guard;
+      let body  := number_uses b e (clause_body b arm) name binder (depth + 1);
+      let whole := number_behind test body;
+      match number_used < body with
+        | true  -> whole
+        | false -> number_uses_arms b e (next_sibling b arm) name binder depth test
+          (larger found whole)
+    )
+
+// Two uses in their order.
+let number_behind : u32 -> u32 -> u32 :=
+  | found more -> match found = number_taken with
+    | false -> larger found more
+    | true  -> match more with
+      | 0 -> number_taken
+      | _ -> number_used_behind
+
+// The range of a name lies above its flag, see fr_set_bflag: 0 if the source does not tell
+// it, k if the value is below 2^(2 * k), and 31 if it may need a block. exact_scan reads it
+// once for the whole unit. A binding whose type is a letter there stays unread.
+let exact_wide_range := 31
 
 let exact_known_bits : bytes -> u32 -> u32 :=
-  | f binder -> match fr_get_bflag f binder with
-    | flag when exact_flag < flag -> flag - exact_flag
-    | _                           -> 0
+  | f binder -> match exact_range f binder with
+    | 31 -> 0
+    | k  -> 2 * k
 
-// Behind the binding of a name: keep the range of its value. An instance of the same
-// function for a wider type takes it away again.
-let exact_note_range : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e f pat value ty -> match exact_type e ty with
+let exact_range : bytes -> u32 -> u32 :=
+  | f binder -> get (f, fr_bflag_idx binder) / 8
+
+let exact_scan : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node last -> match node < last with
     | false -> 0
-    | true  -> match exact_bits b e f value with
-      | n when n - 1 < 62                 -> fr_set_bflag f pat (exact_flag + n)
-      | _ when 0 < exact_known_bits f pat -> fr_set_bflag f pat fr_flag_value
-      | _                                 -> 0
+    | true  -> (
+      let first := first_child b node;
+      let _     := match node_kind b node with
+        | k when k = tree_binding -> exact_scan_binding b e f node first
+        | k when k = tree_apply   -> exact_scan_call    b e f node first
+        | _                       -> 0;
+      exact_scan b e f (node + 20) last
+    )
+
+let exact_scan_binding : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f step patterns -> (
+    let pat   := first_child b patterns;
+    let after := next_sibling b patterns;
+    let value := match node_kind b after = tree_signature with
+      | true  -> next_sibling b after
+      | false -> after;
+    match true with
+      | _ when value = 0              -> 0
+      | _ when 0 < next_sibling b pat -> 0
+      | _ when opposite (coda_binds_name b e pat)    -> 0
+      | _ when 0 < only_clause b (unwrapped b value) ->
+        exact_only_called b e (next_sibling b step) pat
+          |> exact_scan_closure f (only_clause b (unwrapped b value))
+      | _ when opposite (exact_type e (resolve e (coda_node_type b e value))) -> 0
+      | _ -> put (f, fr_bflag_idx pat, 8 * exact_range_of (exact_bits b e f value))
+  )
+
+// A call gets no closure of its inputs out if neither its result nor a place that it writes
+// has room for one.
+let exact_scan_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node head -> (
+    let given := next_sibling b head;
+    match exact_has_closure b given with
+      | false -> 0
+      | true  -> (
+        let ty := coda_node_type b e head;
+        match true with
+          | _ when ty = 0 -> 0
+          | _ when fr_ty_has_arrow e f (coda_node_type b e node)            -> 0
+          | _ when fr_params_mut_arrow e f ty (coda_count_explicit b given) -> 0
+          | _ -> exact_scan_inputs b f given
+      )
+  )
+
+let exact_has_closure : bytes -> u32 -> bool :=
+  | b input -> match input with
+    | 0 -> false
+    | _ -> match only_clause b (unwrapped b input) with
+      | 0 -> exact_has_closure b (next_sibling b input)
+      | _ -> true
+
+let exact_scan_inputs : bytes -> bytes -> u32 -> u32 :=
+  | b f input -> match input with
+    | 0 -> 0
+    | _ -> (
+      let clause := only_clause b (unwrapped b input);
+      let _      := exact_scan_closure f clause (0 < clause);
+      exact_scan_inputs b f (next_sibling b input)
+    )
+
+let exact_range_of : u32 -> u32 :=
+  | bits -> match bits < 61 with
+    | true  -> (bits + 1) / 2
+    | false -> exact_wide_range
+
+let exact_scan_closure : bytes -> u32 -> bool -> u32 :=
+  | f clause stays -> match stays with
+    | false -> 0
+    | true  -> put (f, fr_bflag_idx clause, 8)
+
+// Whether a closure that only reads a number may leave the frame around, which keeps the
+// block of that number. The checker lets it do so for a known range. One that has a name
+// and is only called stays, and so does an input of most calls. exact_scan marks the
+// clauses of these.
+let exact_leaves : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f clause binder ty -> match true with
+    | _ when opposite (exact_type e (resolve e ty))             -> false
+    | _ when opposite (exact_range f binder = exact_wide_range) -> false
+    | _ -> exact_range f clause = 0
+
+// Whether each use of a function from this node on is a call that gives no function.
+let exact_only_called : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node binder -> match true with
+    | _ when node = 0 -> true
+    | _ when text_names_at b e node binder -> false
+    | _ -> (
+      let first := first_child b node;
+      let inner := match exact_calls b e node first binder with
+        | true  -> next_sibling b first
+        | false -> first;
+      match exact_only_called b e inner binder with
+        | true  -> exact_only_called b e (next_sibling b node) binder
+        | false -> false
+    )
+
+let exact_calls : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e node head binder -> match true with
+    | _ when opposite (node_kind b node = tree_apply) -> false
+    | _ when opposite (text_names_at b e head binder) -> false
+    | _ -> opposite (type_kind e (resolve e (coda_node_type b e node)) = type_arrow)
 
 // How many bits the size of a number takes at most, or 0 if the source does not tell it.
 let exact_bits : bytes -> bytes -> bytes -> u32 -> u32 :=
@@ -94,10 +295,13 @@ let exact_bits : bytes -> bytes -> bytes -> u32 -> u32 :=
     let node := unwrapped b written;
     let left := first_child b node;
     match node_kind b node with
-      | k when k = tree_name  -> match marked_meaning e node with
-        | means_local binder -> exact_known_bits f binder
-        | _                  -> 0
-      | k when k = tree_apply -> match exact_converts b e node with
+      | k when k = tree_name     -> match marked_meaning e node with
+        | means_local binder -> 2 * exact_range f binder
+        // The range of a constant is known, but not read here.
+        | means_declared _   -> 2 * exact_wide_range
+        | means_prelude      -> 0
+        | means_nothing      -> 0
+      | k when k = tree_apply    -> match exact_converts b e node with
         | false -> 0
         | true  -> (
           let from := next_sibling b left;
@@ -107,8 +311,9 @@ let exact_bits : bytes -> bytes -> bytes -> u32 -> u32 :=
             | _ when coda_is_int e ty -> coda_int_width e ty
             | _                       -> 0
         )
-      | k when k = tree_infix -> exact_both_bits b node (exact_bits b e f left)
+      | k when k = tree_infix    -> exact_both_bits b node (exact_bits b e f left)
         (exact_bits b e f (next_sibling b left))
+      | k when k = tree_sequence -> exact_bits b e f (last_sibling b left)
       | _ when numeral_node b node -> exact_digit_bits b (node_start b node)
         (node_end b node) 0
       | _                          -> 0
