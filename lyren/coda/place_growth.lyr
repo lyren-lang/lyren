@@ -1,0 +1,127 @@
+// A write of a text that starts with the old one, as made := "${made}, ${name}"; for a
+// `mut` place, or with "${string.view made}, ..." for a `mut` input. The old text ends with
+// the write, and the checker lets no loan of it live on behind that. So its block can hold
+// the new one, see text_growth.lyr.
+//
+// The other holes run before the block grows. A hole that lends a part of the old text
+// would read it behind that, so each text of another hole has to come from elsewhere.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The value of a write, and whether it took the block of the old one. The address of the
+// place and the literal wait for the end of the holes, see place_growing.
+let lower_place_value :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, bool) :=
+  | b e f target rhs addr ty -> match place_grows b e f target rhs addr ty with
+    | false -> (
+      let (vs, _) := lower_expr b e f rhs false;
+      (vs, false)
+    )
+    | true  -> (
+      let (vs, _) := lower_expr b e f rhs false;
+      let grown := load_word f dr_literal_off = place_grown;
+      let _     := store_word f dr_literal_off 0;
+      (vs, grown)
+    )
+
+// The mark of a literal that took the old text. No node has this address.
+let place_grown := 1
+
+// The new text stands in the place, and nobody drops the old one again.
+let place_keeps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f ty addr vs at -> (
+    let _ := coda_layout_store e f ty addr 0 vs at;
+    (0, 0)
+  )
+
+let place_grows : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f target rhs addr ty -> (
+    let literal := unwrapped b rhs;
+    let grows   := match true with
+      | _ when opposite (type_kind e (resolve e ty) = type_string) -> false
+      | _ when opposite (node_kind b literal = 3)        -> false
+      | _ when first_child b literal = 0                 -> false
+      | _ when opposite (text_can_ask e f)               -> false
+      | _ when opposite (node_kind b target = tree_name) -> false
+      | _ -> match marked_meaning e target with
+        | means_local binder -> (
+          let hole := first_child b literal;
+          let old  := unwrapped b (first_child b hole);
+          match true with
+            | _ when text_names_at b e old binder ->
+              holes_apart b e f (next_sibling b hole) binder
+            | _ when text_views b e old binder    ->
+              holes_apart b e f (next_sibling b hole) binder
+            | _                                   -> false
+        )
+        | means_declared _   -> false
+        | means_prelude -> false
+        | means_nothing -> false;
+    let _ := match grows with
+      | true  -> (
+        let _ := store_word f dr_place_off addr;
+        store_word f dr_literal_off literal
+      )
+      | false -> 0;
+    grows
+  )
+
+// Whether the text of each hole from here on is none of the old one.
+let holes_apart : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f hole binder -> match hole with
+    | 0 -> true
+    | _ -> match hole_apart b e f (first_child b hole) binder with
+      | true  -> holes_apart b e f (next_sibling b hole) binder
+      | false -> false
+
+let hole_apart : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f node binder -> (
+    let value := unwrapped b node;
+    let ty    := resolve e (coda_node_type b e node);
+    match true with
+      | _ when opposite (is_text e (coda_unloan e ty)) -> true
+      | _ when node_kind b value = tree_name -> match marked_meaning e value with
+        | means_local other -> bound_before b f other binder
+        | means_declared _  -> true
+        | means_prelude     -> false
+        | means_nothing     -> false
+      | _ when node_kind b value = 3 -> true
+      | _ when opposite (type_kind e ty = type_string) -> false
+      | _ -> text_uses b e value 0 binder 0 = text_unused
+  )
+
+// A local from before the place holds no loan of what the place has, unless it is a place
+// itself. A loan that a call takes beside an exclusive one is of something else, too.
+let bound_before : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b f other binder -> match true with
+    | _ when fr_get_bflag f other = fr_flag_mut_local -> false
+    | _ when other < binder -> true
+    | _ when opposite (fr_get_bflag f binder = fr_flag_mut_param) -> false
+    | _ -> match load_word f dr_clause_off with
+      | 0      -> false
+      | clause -> node_start b other < node_start b (clause_body b clause)
+
+// The text of `whole` bytes that a literal builds behind the bytes of its first hole, or 0
+// if it needs a block of its own. `count` tells the bytes in front of that hole.
+let text_grown_room : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f hole count whole at -> match place_growing b f hole count with
+    | 0     -> match text_growing b e f hole count with
+      | 0    -> 0
+      | slot -> text_emit_growth e f slot whole at
+    | place -> place_emit_growth e f place whole at
+
+// The address of the place that a literal grows, or 0.
+let place_growing : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b f hole count -> match true with
+    | _ when 0 < count -> 0
+    | _ when load_word f dr_literal_off < syntax_node_base                -> 0
+    | _ when opposite (first_child b (load_word f dr_literal_off) = hole) -> 0
+    | _ -> load_word f dr_place_off
+
+let place_emit_growth : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr whole at -> (
+    let old := emit_load32 e f addr at;
+    let _   := store_word f dr_literal_off place_grown;
+    text_emit_grown e f old whole at
+  )
