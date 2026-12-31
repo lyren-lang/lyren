@@ -103,7 +103,8 @@ let next_on_text : bytes -> bytes -> u32 -> u32 -> u32 -> outcome :=
     invoke_next server label tool src
   )
 
-let diagnostics : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> u32 :=
+let diagnostic_items :
+  u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> (u32, u32, u32) :=
   | op uri slot snapshot server label tools -> (
     let analyzers (_, lint, _, _, _, _, _) := tools;
     let b    := scratch 0;
@@ -121,12 +122,40 @@ let diagnostics : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> u32
         | _  -> check_snapshot op label slot snapshot tools;
     let _        := watched_operation b slot op;
     let warnings := required (local_result (slot + 32) lint label snapshot);
-    let fd       := io_result (host_memfd label);
-    let _        := send_byte fd mode;
-    let _        := packet fd uri;
-    let _        := packet fd snapshot;
-    let _        := packet fd error;
-    let _        := packet fd warnings;
+    (mode, error, warnings)
+  )
+
+let render_diagnostics :
+  bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) -> u32 :=
+  | render label uri snapshot (mode, error, warnings) -> (
+    let fd  := diagnostic_packet label mode uri snapshot error warnings;
+    let ran := invoke (render, label, fd);
+    // Only these packets run the dependent checker inside the renderer.
+    // It can stop after writing the JSON header. Discard that partial reply
+    // and ask mode 6 to format a diagnostic without checking again.
+    let checked := match mode with
+      | 8  -> error = 0
+      | 29 -> true
+      | _  -> false;
+    match ran with
+      | accepted reply -> reply
+      | rejected _     -> match checked with
+        | false -> required ran
+        | true  -> (
+          let why   := literal "lyr lsp dependent check stopped early";
+          let input := diagnostic_packet label 6 uri snapshot why warnings;
+          required (invoke (render, label, input))
+        )
+  )
+
+let diagnostic_packet : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | label mode uri snapshot error warnings -> (
+    let fd := io_result (host_memfd label);
+    let _  := send_byte fd mode;
+    let _  := packet fd uri;
+    let _  := packet fd snapshot;
+    let _  := packet fd error;
+    let _  := packet fd warnings;
     fd
   )
 

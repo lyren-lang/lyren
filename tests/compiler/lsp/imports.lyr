@@ -4,13 +4,14 @@
 // lyren/build/tests/modules with an empty directory drafts in it.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, size)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 let main : u32 -> u32 :=
   | _ -> (
     let _      := initialize_driver 0;
     let usage  := "Usage: lsp_import_tests /absolute/tool/dir /absolute/workspace\n";
     let _      := io_ensure (argc 0 = 3) usage;
+    let _      := proof_recovery (tool (arg 1, "lsp"));
     let c      := placed (tool (arg 1, "lsp"));
     let folder := append (literal "file://") (escaped (exact_copy (arg 2)) 0 0);
     let _     := edited_program c (exact_copy (append folder (literal "/app/run.lyr")));
@@ -29,6 +30,45 @@ let main : u32 -> u32 :=
     let _ := stop c;
     out (literal "LSP import tests passed.\n")
   )
+
+// The Darwin renderer can stop partway through a large proof. Other builds
+// can finish the same check. Either way the next edit must get a fresh reply.
+let proof_recovery : bytes -> u32 :=
+  | path -> (
+    let c     := initialized path;
+    let uri   := "untitled:batch.lyr";
+    let batch := file (literal "tests/dependent/cache_batch.lyr");
+    let text  := proof_text (buffer batch) (alloc (2 * length batch)) 0 0;
+    let _     := open_document c uri "1" text;
+    let first := receive c;
+    let _     := contains first "\"version\":1,\"diagnostics\":[";
+    let _     := change c uri 2 (replacement "let n : nat := 7");
+    let _     := contains (receive c) "\"version\":2,\"diagnostics\":[]";
+    let client (_, writer, _, _) := c;
+    let _      := io_result (host_close writer);
+    let errors := await_exit (c, 0);
+    match length errors with
+      | 0 -> contains first "\"diagnostics\":[]"
+      | _ -> (
+        let _ := contains errors "Out of fuel";
+        let _ := contains first  "\"code\":\"check\"";
+        contains first "lyr lsp dependent check stopped early"
+      )
+  )
+
+// Only line feeds need escaping in cache_batch.lyr.
+let proof_text : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | src dst i j -> match get (src, i) with
+    | 0  -> record_bytes dst 0 j
+    | 10 -> (
+      let _ := put (dst, j, 92);
+      let _ := put (dst, j + 1, 110);
+      proof_text src dst (i + 1) (j + 2)
+    )
+    | x  -> (
+      let _ := put (dst, j, x);
+      proof_text src dst (i + 1) (j + 1)
+    )
 
 // This client leaves the choice of the dialect to the place of a document.
 let placed : bytes -> client :=

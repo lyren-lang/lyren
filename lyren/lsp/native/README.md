@@ -229,4 +229,13 @@ again. Closing a document moves the last slot's operation with that slot.
 
 **Child processes and instruction budget.** Child stdin/stdout use separate anonymous files. The host checks wait status before replying and discards child output over 16 MiB after exit (so transient child storage is not bounded by 16 MiB). Native traps share exit status 1; ordinary checker rejections retain located diagnostics, whereas traps without diagnostic bytes report no specific reason.
 
+When the renderer itself checks a dependent snapshot (operations 8 and 29),
+it can stop after starting the JSON reply. On rejection the host discards
+those bytes and sends the renderer a supplied error (operation 6) with the
+same URI, snapshot and lint results. The client gets a `check` diagnostic
+saying `lyr lsp dependent check stopped early` and can edit the document.
+This does not retry the proof or identify the cause of the interruption.
+Failure to render the supplied error still stops the session.
+See [the import tests](../../../tests/compiler/lsp/imports.lyr).
+
 One instruction budget covers the parent session and scales with requested memory: [memory.lyr](memory.lyr) requests 15 MiB (C0's maximum), providing at least 75 billion instructions (~610,000 per next-dialect edit, ~430,000 per S0 edit, or ~120,000 / 170,000 edits per session). The transport test's long ASCII header costs ~9 million instructions per request on macOS.
