@@ -1,0 +1,84 @@
+// Decode only complete ASCII groups within the caller's chunk.
+let env.core.(
+  array.(slice),
+  effect.(state),
+  mem.(mut),
+  num.(u8, u32, u64),
+  text.(bytes),
+)
+let env.std.text.utf8
+
+// Stop before the first group of four containing a non-ASCII unit.
+// The scalar decoder resumes there with the same chunk space and error
+// offsets. A rejected first word saves the other three loads.
+let {package} run :
+  u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 -> u32 -> u64 -> u32 ->
+    u32 / state s :=
+  | rem at data buf limit out mask shift
+    when 0 < rem
+      ∧ 32 ≤ slice.len data
+      ∧ at ≤ slice.len data - 32
+      ∧ limit ≤ slice.len buf
+      ∧ 16 ≤ limit
+      ∧ out ≤ limit - 16 -> (
+        let w0 := utf8.byte_word data[at..at + 8];
+        match w0 & mask with
+          | 0 -> (
+            let w1 := utf8.byte_word data[at + 8..at  + 16];
+            let w2 := utf8.byte_word data[at + 16..at + 24];
+            let w3 := utf8.byte_word data[at + 24..at + 32];
+            match (w1 | w2 | w3) & mask with
+              | 0 -> (
+                write_four (shrink w0 shift) buf out;
+                write_four (shrink w1 shift) buf (out + 4);
+                write_four (shrink w2 shift) buf (out + 8);
+                write_four (shrink w3 shift) buf (out + 12);
+                run (rem - 1) (at + 32) data buf limit (out + 16) mask shift
+              )
+              | _ -> ascii_tail rem at data buf limit out mask shift
+          )
+          | _ -> out
+      )
+  | rem at data buf limit out mask shift ->
+    ascii_tail rem at data buf limit out mask shift
+
+let ascii_tail :
+  u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 -> u32 -> u64 -> u32 ->
+    u32 / state s :=
+  | rem at data buf limit out mask shift
+    when 0 < rem
+      ∧ 8 ≤ slice.len data
+      ∧ at ≤ slice.len data - 8
+      ∧ limit ≤ slice.len buf
+      ∧ 4 ≤ limit
+      ∧ out ≤ limit - 4 -> (
+        let w0 := utf8.byte_word data[at..at + 8];
+        match w0 & mask with
+          | 0 -> (
+            write_four (shrink w0 shift) buf out;
+            ascii_tail (rem - 1) (at + 8) data buf limit (out + 4) mask shift
+          )
+          | _ -> out
+      )
+  | _ _ _ _ _ out _ _ -> out
+
+// If all four units are ASCII, each has a zero byte. Bring the
+// characters together in pairs, then join those pairs in the low word.
+let shrink : u64 -> u32 -> u32 :=
+  | raw_word shift -> (
+    let word  := raw_word >> (shift & 63);
+    let pairs := (word | (word >> 8)) & 0x0000ffff0000ffff;
+    u32 ((pairs | (pairs >> 16)) & 0xffffffff)
+  )
+
+let write_four : u32 -> mut {s} (slice u8) -> u32 -> () / state s :=
+  | x buf i when 4 ≤ slice.len buf ∧ i ≤ slice.len buf - 4 -> (
+    buf[i] := u8 (x & 255);
+    buf[i + 1] := u8 ((x >> 8) & 255);
+    buf[i + 2] := u8 ((x >> 16) & 255);
+    buf[i + 3] := u8 ((x >> 24) & 255);
+    ()
+  )
+  | _ _ _ -> ()
+
+let env.module := env.std.encoding.utf16.ascii

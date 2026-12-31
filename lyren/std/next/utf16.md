@@ -63,3 +63,34 @@ a [check of all 1,112,064 scalars](../../../tests/next/encoding/utf16/every.lyr)
 It builds big-endian pages from the surrogate formula, checks the scalar
 sequence and verifies every byte in both orders. On a mismatch it returns
 the start of the first failing page plus one instead of the count.
+
+## Decoding ASCII runs
+
+[The decoder](encoding/utf16.lyr) limits each chunk to the available
+space in its 256-byte buffer and the next growth boundary of the
+destination. [The ASCII loop](encoding/utf16/ascii.lyr) reads four
+units in a little-endian word. The mask leaves only seven character
+bits per unit unchecked, in the low byte for little endian and the high
+byte for big endian. It checks the first word before fetching three
+more. Shift and mask the bytes into pairs, then pack each pair of
+pairs into a 32-bit store. If any word fails, resume in groups of four
+units up to the first failing group. The scalar decoder handles that
+whole group, preserving error order and positions.
+
+To measure, read a UTF-16 version of a file once without a mark,
+call `decode` with the given byte order repeatedly, then write the
+last result as UTF-8 and compare it with the original bytes. On an
+M2 Max, release builds based on `f1b6a59584` gave these median paired
+changes to elapsed time over 31 alternating pairs after two warm-up
+pairs, including startup and I/O.
+
+| Source | Decodes per process | Little endian | Big endian |
+| --- | ---: | ---: | ---: |
+| lyren/syntax/lexer.lyr | 74 | −8.0% | −7.3% |
+| lyren/std/next/text.lyr | 58 | −7.2% | −7.0% |
+| lyren/std/next/num/f64_bytes.lyr | 50 | −6.9% | −7.4% |
+| lyren/std/README.md | 128 | −7.7% | −5.0% |
+
+Retired instructions fell 28–33% on these files. The Japanese and
+emoji control took 0.7–1.7% longer. Median peak footprint stayed the
+same. These are repeated conversions on this machine.
