@@ -53,7 +53,7 @@ let {pub} line : u32 -> str -> str :=
 let {pub} mark : u32 -> str -> string / alloc, fail oom :=
   | offset whole -> (
     let front := before 3 offset (str.bytes whole);
-    last_run (slice.len front) 0 front
+    mark_blocks (slice.len front) 0 front
   )
 
 // A character has at most three continuation bytes and none can stand at 0.
@@ -162,6 +162,27 @@ let trim_return : u32 -> u32 -> bytes -> u32 :=
       | _  -> to
   )
   | _ to _ -> to
+
+// Scan backwards until a block may contain a tab or LF. XOR maps 8..11 to
+// 0..3, so subtracting four sets a high bit for any of those low bytes.
+// Backspace, vertical tab and any extra marks from borrows take the same
+// scalar path. Only skip a block when no lane matches.
+let mark_blocks : u32 -> u32 -> bytes -> string / alloc, fail oom :=
+  | at run data when 8 ≤ at ∧ at ≤ slice.len data -> (
+    let word  := utf8.byte_word data[at - 8..at];
+    let group := word ^ 0x0808080808080808;
+    match (group - 0x0404040404040404) & ~group & 0x8080808080808080 with
+      | 0 -> (
+        // Count lead bytes even when the block splits a character.
+        // Each continuation (10xxxxxx) adds one to the high byte of the sum.
+        let ones : u64 := 0x0101010101010101;
+        let tails := (word >> 7) & ((word >> 6) ^ ones) & ones;
+        let count := u32 ((tails * ones) >> 56);
+        mark_blocks (at - 8) (run + 8 - count) data
+      )
+      | _ -> last_run at run data
+  )
+  | at run data -> last_run at run data
 
 // Count back to the last tab while looking for the start of the line. Only the
 // part before that tab needs a forward pass to put earlier tabs in order.

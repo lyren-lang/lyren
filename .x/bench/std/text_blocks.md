@@ -295,3 +295,34 @@ The long query with no escapes won 10. The short `foo=100%25`
 control took 0.1% more time. Both native programs were 33,896 bytes
 and median peak footprint fell by 16 KiB. The Wasm export checking
 decoded bytes and error offsets grew from 3,910 to 4,194 bytes.
+
+## Diagnostic marks on Apple M2 Max
+
+Compare `place.mark` at `3898661b7b` with an eight-byte reverse
+scan using the Full release setup above. On AArch64 each complete
+group takes one 64-bit load. A mask tests for bytes 8 through 11,
+including tab and LF. If none match, reduce the UTF-8 continuation
+bits and add the number of leading bytes to the width of the mark.
+Leave the first possible hit and the short tail to the byte loop.
+
+Use the line display inputs and offset formula above with 131,072
+calls. Sum the lengths of the returned marks and check the sum and
+call count. In Python take the bytes between the previous LF and
+the offset, decode UTF-8 dropping an incomplete final character,
+and count one byte per character plus one for the caret. Include
+startup and input. Use two warm-up pairs then 25 alternating pairs.
+Times are medians in ms and changes are paired medians.
+
+| File | Before | After | Time | Cycles | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| lyren/syntax/lexer.lyr | 15.93 | 10.61 | -34.1% | -45.6% | -31.4% |
+| lyren/std/next/text.lyr | 16.10 | 10.29 | -36.9% | -47.5% | -32.4% |
+| lyren/std/README.md | 21.36 | 11.41 | -46.6% | -56.1% | -42.5% |
+
+All three won every pair. Repeating `日本語の文、élève 👩‍💻.\n` 350
+times took 26.6% less time. Repeating `\tlet v := a + b\t\t// note\n`
+350 times took 2.1% less time. Eight ASCII letters took 2.2% more
+time and 4,096 line feeds took 2.7% more. Both native executables
+were 33,896 bytes. Median peak footprint fell by 16 KiB. A Wasm
+export comparing the mark with expected text grew from 1,490 to
+1,628 bytes.
