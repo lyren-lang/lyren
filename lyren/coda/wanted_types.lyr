@@ -1,0 +1,131 @@
+// The types of the places where function values go, see fail_values.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// A generic function used as a value has letters too. No argument tells them there, but
+// the place does: what a body gives, or an input of a call. The types of such places are
+// noted before the body or the argument is lowered. So is the clause, for text_growth.lyr.
+let fv_want_body : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f clause pats ty -> (
+    let _ := text_within f clause;
+    fv_want b e f (clause_body b clause)
+      (cl_arrow_after e ty (coda_count_explicit b pats)) 0
+  )
+
+let fv_want : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node ty depth -> match true with
+    | _ when opposite (fv_on f) -> 0
+    | _ when 32 < depth         -> 0
+    | _ when opposite (fv_may_hold e ty) -> 0
+    | _ -> (
+      let inner := unwrapped b node;
+      match node_kind b inner with
+        | 1  -> fv_want_note f inner ty
+        | 7  -> fv_want_held b e f inner (resolve e ty) (depth + 1)
+        | 9  -> fv_want_parts b e f (first_child b inner) (resolve e ty) (depth + 1)
+        | 10 -> fv_want b e f (last_sibling b (first_child b inner)) ty (depth + 1)
+        | 17 -> fv_want_arms b e f
+          (first_child b (next_sibling b (first_child b inner))) ty (depth + 1)
+        | 29 -> fv_want_items b e f (joined_first b (first_child b inner))
+          (type_first e (resolve e ty)) (depth + 1)
+        | _  -> 0
+    )
+
+// The type of a declared sum does not show what its constructors hold.
+let fv_may_hold : bytes -> u32 -> bool :=
+  | e ty -> match type_kind e (resolve e ty) = type_sum with
+    | true  -> true
+    | false -> fv_has_arrow e ty
+
+// What a constructor holds has its place in the type of the sum.
+let fv_want_held : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node ty depth -> (
+    let held := fv_held_type b e (first_child b node) ty;
+    match held with
+      | 0 -> fv_want_note f node ty
+      | _ -> fv_want b e f (second_child b node) held depth
+  )
+
+let fv_held_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e head ty -> match type_kind e ty with
+    | 7  -> match coda_prelude_code b e head with
+      | 1 -> type_first e ty
+      | _ -> 0
+    | 33 -> match coda_prelude_code b e head with
+      | 69 -> type_first  e ty
+      | 70 -> type_second e ty
+      | _  -> 0
+    | 43 -> match coda_declared_ctor b e head with
+      | 0    -> 0
+      | ctor -> coda_ctor_payload e (ctor - 1) ty (node_start b head)
+    | _  -> 0
+
+let fv_want_items : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f item ty depth -> match item with
+    | 0 -> 0
+    | _ -> (
+      let _ := fv_want b e f item ty depth;
+      fv_want_items b e f (next_sibling b item) ty depth
+    )
+
+// A place whose type has no letters tells an argument before the call is an instance.
+let fv_want_told : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node ty -> match true with
+    | _ when opposite (fv_on f)      -> 0
+    | _ when fv_is_loose e ty        -> 0
+    | _ when coda_type_has_open e ty -> 0
+    | _                              -> fv_want b e f node ty 0
+
+let fv_want_parts : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f part ty depth -> match part with
+    | 0 -> 0
+    | _ when opposite (type_kind e ty = type_product) -> 0
+    | _ -> (
+      let (_, value) := labeled_value b part;
+      let _ := fv_want b e f value (type_first e ty) depth;
+      fv_want_parts b e f (next_sibling b part) (resolve e (type_second e ty)) depth
+    )
+
+let fv_want_arms : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f arm ty depth -> match arm with
+    | 0 -> 0
+    | _ -> (
+      let _ := fv_want b e f (clause_body b arm) ty depth;
+      fv_want_arms b e f (next_sibling b arm) ty depth
+    )
+
+let fv_want_note : bytes -> u32 -> u32 -> u32 :=
+  | f node ty -> (
+    let count := load_word f fv_want_off;
+    let row   := fv_want_rows + count % fv_want_limit * 8;
+    let _     := store_word f row node;
+    let _     := store_word f (row + 4) ty;
+    store_word f fv_want_off (count + 1)
+  )
+
+// The type of the place of a node, or its own one. The letters of a declared function
+// stay open then.
+let fv_wanted_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f node ty declared at -> match fv_on f with
+    | false -> ty
+    | true  -> (
+      let count := load_word f fv_want_off;
+      let row   := fv_want_row f node count (count - fv_want_limit);
+      match row with
+        | 0 -> match fv_is_loose e declared with
+          | true  -> fv_note_loose f ty at
+          | false -> ty
+        | _ -> load_word f (row + 4)
+    )
+
+let fv_want_row : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f node i stop -> match true with
+    | _ when i = 0    -> 0
+    | _ when i = stop -> 0
+    | _ -> (
+      let row := fv_want_rows + (i - 1) % fv_want_limit * 8;
+      match load_word f row = node with
+        | true  -> row
+        | false -> fv_want_row f node (i - 1) stop
+    )
