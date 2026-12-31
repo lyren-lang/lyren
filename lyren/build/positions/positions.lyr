@@ -44,7 +44,7 @@ let indexed_row : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> row / state :=
       | 0 -> 0
       | _ -> count - 1;
     let last := match known < limit with
-      | true  -> index_lines (limit - known) b index end target known
+      | true  -> index_rows (limit - known) b index end target known
       | false -> known;
     let _ := match count ≤ last with
       | true  -> put_cell b index (last + 1)
@@ -62,7 +62,7 @@ let recorded : ref (slice u8) -> u32 -> u32 -> row :=
     row (start := read_cell b cell, line := read_cell b (cell + 4))
   )
 
-let index_lines : u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 / state :=
+let index_rows : u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 / state :=
   | left b index end target block when 0 < left -> (
     let current := recorded b index block;
     match 0 < target ∧ target ≤ current.line with
@@ -74,7 +74,7 @@ let index_lines : u32 -> mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 / sta
         let cell  := index + (block + 1) * 8;
         put_cell b cell found.start;
         put_cell b (cell + 4) found.line;
-        index_lines (left - 1) b index end target (block + 1)
+        index_rows (left - 1) b index end target (block + 1)
       )
   )
   | _ _ _ _ _ block -> block
@@ -204,7 +204,7 @@ let {pub} shown_end : mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 / state 
       | _ when start = read_cell b recent -> read_cell b (recent + 4)
       | _ when start = read_cell b wide   -> read_cell b (wide   + 4)
       | _ -> (
-        let stop := line_end b start end;
+        let stop := source_row_end b start end;
         let cell := match stop - start < block_size with
           | true  -> recent
           | false -> wide;
@@ -271,7 +271,7 @@ let scan_rows : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> row :=
       | _ -> (
         let stop := match b[start] with
           | 13 -> start
-          | _  -> line_end b (start + 1) end;
+          | _  -> source_row_end b (start + 1) end;
         match stop with
           | _ when stop = end -> row (start := start, line := line)
           | _ -> (
@@ -285,7 +285,7 @@ let scan_rows : u32 -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> row :=
   | _ _ start line _ _ -> row (start := start, line := line)
 
 // Inspect up to eight bytes per call. The end can fall inside a CRLF.
-let line_end : ref (slice u8) -> u32 -> u32 -> u32 :=
+let source_row_end : ref (slice u8) -> u32 -> u32 -> u32 :=
   | b i end when i < end -> until_break (end - i) b end
   | _ _ end              -> end
 
@@ -422,3 +422,44 @@ let width : u32 -> u32 :=
     | _ when x - 129280 < 512    -> 2 // 1F900 to 1FAFF
     | _ when x - 131072 < 131070 -> 2 // 20000 to 3FFFD
     | _                          -> 1
+
+// CLI columns count scalars, unlike UTF-16 positions sent by an editor.
+// A cursor may sit at the end of the line but cannot cross either CR or LF.
+let {pub} completion_column : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | _ at 0 -> at
+  | b at left when 4 ≤ left ∧ plain_four b at -> completion_column b (at + 4) (left - 4)
+  | b at left when at < slice.len b -> (
+    match b[at] with
+      | 10 -> slice.len b + 1
+      | 13 -> slice.len b + 1
+      | _  -> completion_column b (behind b at) (left - 1)
+  )
+  | b _ _ -> slice.len b + 1
+
+// A byte offset inside a valid scalar still belongs to its first column.
+let {pub} utf8_column : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | b i point col when i < point -> count_to b i point col (point - i)
+  | _ _ _ col -> col
+
+let count_to : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | _ _ _ col 0 -> col
+  | b i point col left when i + 4 ≤ point ∧ plain_four b i ->
+    count_to b (i + 4) point (col + 4) (left - 1)
+  | b i point col left when i < point ∧ i < slice.len b    -> (
+    match behind b i with
+      | next when next ≤ point -> count_to b next point (col + 1) (left - 1)
+      | _                      -> col
+  )
+  | _ _ _ col _ -> col
+
+// Bytes 32 through 127 each occupy one column and exclude CR and LF.
+// Each caller checks that four steps fit before its own stopping point.
+let plain_four : ref (slice u8) -> u32 -> bool :=
+  | b i -> (
+    match i + 3 with
+      | p when 3 ≤ p ∧ p < slice.len b -> (
+        let a := u32 b[p - 3] - 32 < 96 ∧ u32 b[p - 2] - 32 < 96;
+        a ∧ u32 b[p - 1] - 32 < 96 ∧ u32 b[p] - 32 < 96
+      )
+      | _                              -> false
+  )
