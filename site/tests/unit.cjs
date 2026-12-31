@@ -100,3 +100,24 @@ test('joining a library blanks only its leading byte order mark', () => {
     assert.ok(twice.endsWith(source))
   }
 })
+
+test('library lookup keeps the first match with or without space for an index', () => {
+  const file = (name, body) => 'lyren/std/next/' + name + '.lyr\n' + body + '\0'
+  const source = 'let env.std.a\nlet main := | () -> a.left\n'
+  const first = 'let {pub} left : u32 := 11\n'
+  const last = 'let {pub} left : u32 := 12\n'
+  const library = file('ab', last) + file('a', first) + file('a', last)
+  const expected = join(library, source)
+  assert.ok(expected.includes(first) && !expected.includes(last))
+  assert.ok(expected.endsWith(source))
+
+  // The records at the end of a full input have to be scanned.
+  const room = 3 * 1024 * 1024
+  const size = Buffer.byteLength(file('pad', '') + library + '\0' + source)
+  for (const free of [0, 3, 4, 11, 12]) {
+    const pad = file('pad', 'x'.repeat(room - size - free))
+    assert.equal(join(pad + library, source), expected)
+  }
+  const tooLong = file('pad', 'x'.repeat(room - size + 1))
+  assert.throws(() => join(tooLong + library, source), WebAssembly.RuntimeError)
+})

@@ -11,7 +11,7 @@ let env.memory := 15
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes, get, put, size)
+let env.s0.mem.(bytes, get, put)
 
 // Room for all records, and behind them for the library and the source. The modules that a
 // unit takes from it are copies again, and whatever C0 allocates stays.
@@ -19,59 +19,64 @@ let record_room  := 3145728
 
 let library_room := 3145728
 
+// Keep the input limit unchanged. One extra word holds the input end.
+let input_limit : u32 := record_room + library_room
+
 let main : u32 -> u32 :=
   | _ -> (
-    let _    := open_store (record_room + library_room);
-    let end  := receive (store ()) record_room;
-    let from := source_place 0;
-    let unit := case_unit (record_bytes (store ()) from end);
-    send (store ()) (unit + 4) (unit + 4 + length_only unit)
+    let _    := open_store (input_limit + 4);
+    let b    := store ();
+    let from := receive b record_room input_limit;
+    let end  := receive_source b from;
+    let _    := store_word b input_limit end;
+    let unit := case_unit (record_bytes b from end);
+    send b (unit + 4) (unit + 4 + length_only unit)
   )
 
-let receive : bytes -> u32 -> u32 :=
-  | b i -> match read 0 with
-    | 4294967295 -> i
-    | byte -> match i < size b with
+// Write a pointer behind each module while reading it. Later input
+// may overwrite pointers. Only complete words beyond the input survive.
+let receive : bytes -> u32 -> u32 -> u32 :=
+  | b i slot -> match read 0 with
+    | 4294967295 -> io_ensure false "Missing library terminator."
+    | byte -> match i < input_limit with
       | false -> io_ensure false "The library is too long for the Playground."
       | true  -> (
         let _ := put (b, i, byte);
-        receive b (i + 1)
+        match byte with
+          | 0 when i = record_room    -> i + 1
+          | 0 when get (b, i - 1) = 0 -> i + 1
+          | 0 when i + 4 < slot -> (
+            let _ := store_word b (slot - 4) (i + 1);
+            receive b (i + 1) (slot - 4)
+          )
+          | _                   -> receive b (i + 1) slot
       )
 
-// Where the source starts: behind the NUL that ends the library.
-let source_place : u32 -> u32 :=
-  | _ -> behind_modules record_room
-
-let behind_modules : u32 -> u32 :=
-  | i -> match get (store (), i) with
-    | 0 -> i + 1
-    | _ -> behind_modules (behind_text (store ()) i)
-
-let behind_text : bytes -> u32 -> u32 :=
-  | b i -> match get (b, i) with
-    | 0 -> i + 1
-    | _ -> behind_text b (i + 1)
+let receive_source : bytes -> u32 -> u32 :=
+  | b i -> match read 0 with
+    | 4294967295 -> i
+    | byte -> match i < input_limit with
+      | false -> io_ensure false "The library is too long for the Playground."
+      | true  -> (
+        let _ := put (b, i, byte);
+        receive_source b (i + 1)
+      )
 
 let file_exists : u32 -> bool :=
-  | path -> match text_of path record_room with
-    | 0 -> false
-    | _ -> true
+  | path -> (
+    let (from, _) := text_of path;
+    0 < from
+  )
 
 let file : u32 -> u32 :=
   | path -> (
-    let from := text_of path record_room;
-    record_bytes (store ()) from (behind_text (store ()) from - 1)
+    let (from, end) := text_of path;
+    record_bytes (store ()) from end
   )
 
-// The place of the text of a module, or 0 for a path that the library does not have.
-let text_of : u32 -> u32 -> u32 :=
-  | path i -> (
+let text_of : u32 -> (u32, u32) :=
+  | path -> (
     let b := store ();
-    let n := length_only path;
-    match get (b, i) with
-      | 0 -> 0
-      | _ when get (b, i + n) = 10 -> match equal_chunk b i b (path + 4) n with
-        | true  -> i + n + 1
-        | false -> text_of path (behind_text b i)
-      | _                          -> text_of path (behind_text b i)
+    module_span b (path + 4) (length_only path) record_room input_limit
+      (load_word b input_limit)
   )

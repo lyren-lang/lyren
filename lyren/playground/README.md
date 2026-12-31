@@ -123,6 +123,14 @@ NUL, and one more NUL ends it. The filters share [links.lyr](../cli/links.lyr),
 driver. [store.lyr](store.lyr) holds the records in memory that the driver keeps in a file
 of the host.
 
+The unit filter records the end of each module while reading the library. The
+offsets grow backwards from the end of the 3 MiB input area. The input takes
+priority and can overwrite them. [Full library lookup](library/library.lyr) uses
+only complete offsets beyond the final input byte, then scans the remaining
+modules for NUL. Paths are compared in file order, so the first match wins.
+The source follows the library with the same byte offsets. A leading byte order
+mark becomes three spaces if a module precedes the source.
+
 The hosted Workshops menu pairs each example below with a
 [full program](../../site/guide/examples/std) of the same file name.
 Use `?example=full/postfix` on the Playground to open the full calculator.
