@@ -41,7 +41,8 @@ let main :=
     let bits  := generated tools (file (program_path (literal "bits.lyr"))) "\x18";
     let _     := expect_dns tools runtime (arg 2) bits;
     let _     := expect_joined tools runtime bits;
-    let _     := expect_call_chain tools runtime (arg 2);
+    let _     := expect_call_chain   tools runtime (arg 2);
+    let _     := expect_folded_chain tools runtime (arg 2);
     let _     := all_leaving tools;
     let libs  := prepare_libraries tools runtime;
     let start := (0, 0, 0);
@@ -252,6 +253,38 @@ let chain_links :=
       append (chain_links lo mid) (chain_links mid hi)
     )
 
+// List even functions first, then odd ones in reverse. The next callee
+// switches sides on every link. A full sweep per link ran out of fuel
+// reading the additions before each call. Both draft modes must finish.
+let expect_folded_chain :=
+  | (tools runtime work : u32) : u32 -> (
+    let head := literal "let env.core.num.(u32)\n\n";
+    let tail := append (literal "let f999 : u32 -> u32 :=\n  | n -> n\n\n")
+      (literal "let main :=\n  | () -> f0 1\n");
+    let text := generated tools (cat head (folded_links 0 999) tail) "\x18";
+    let code := linked tools (append runtime text);
+    let (output, errors, status) := ended_program work (literal "folded_chain") code;
+    let ok := same_run output errors status (literal "value 11989\n") 0 0;
+    ensure ok "Unexpected folded chain result.\n"
+  )
+
+let folded_links :=
+  | (lo hi : u32) : u32 -> match hi - lo with
+    | 1 -> (
+      let i := match lo < 500 with
+        | true  -> lo * 2
+        | false -> (999 - lo) * 2 - 1;
+      let sig  := literal " : u32 -> u32 :=\n  | n -> (let m := n";
+      let add  := literal " + 1 + 1 + 1 + 1 + 1 + 1";
+      let step := cat add add (literal "; f");
+      let name := cat (literal "let f") (digits i) sig;
+      cat name step (append (digits (i + 1)) (literal " m)\n\n"))
+    )
+    | _ -> (
+      let mid := lo + (hi - lo) / 2;
+      append (folded_links lo mid) (folded_links mid hi)
+    )
+
 // How many tasks of a program may go to another worker. Its output does not tell.
 let expect_leaving :=
   | (tools : u32) (name : bytes) (want : u32) : u32 -> (
@@ -452,11 +485,7 @@ let must_do_same :=
       let (out2, errors2, code2) := ended_program work name program;
       let equal := match ran_out errors with
         | true  -> given_more_fuel name |> same (told out2 errors2 code2)
-        | false -> match same out2 output with
-          | false -> false
-          | true  -> match same errors2 errors with
-            | false -> false
-            | true  -> code2 = code;
+        | false -> same_run out2 errors2 code2 output errors code;
       match equal with
         | true  -> 1
         | false -> (
@@ -464,6 +493,14 @@ let must_do_same :=
           fail "A program does something else through Coda.\n"
         )
     )
+
+let same_run :=
+  | (out2 errors2 code2 output errors code : u32) : bool ->
+    match same out2 output with
+      | false -> false
+      | true  -> match same errors2 errors with
+        | false -> false
+        | true  -> code2 = code
 
 let ran_out :=
   | (errors : u32) : bool -> (

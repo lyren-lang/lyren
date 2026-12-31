@@ -24,6 +24,10 @@ Both generator passes used to stop at limit 15 before executing the read.
 `expect_call_chain` in [replay.lyr](replay.lyr) generates a chain of 1,002
 functions plus one unreachable declaration, checks that both draft modes agree
 and drop the unreachable function, and runs the native binary for `value 1002`.
+`expect_folded_chain` lists the even functions of a second chain in increasing
+order and the odd ones in decreasing order before the last function. Each
+of the 999 tail calls adds 12 to its input. Both draft modes must produce
+the same text and the program must print `value 11989` from an input of 1.
 
 [arguments.lyr](arguments.lyr) receives a 144-byte word, `x`, an empty word and
 `end`. Repeated reads used to fill the name area after 2,218 copies of that

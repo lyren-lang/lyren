@@ -112,10 +112,14 @@ added once for each declaration in question, which a program with
 asks a question that spreads along the calls too. It goes over the nodes a fixed number of
 times, notes who hands a record to whom and then follows these notes backwards from each
 function that is out. A round for each link of a chain of 300 functions ran out of steps.
-[recursion.lyr](recursion.lyr) ranks the functions from the last callee up, and its rounds
-go through them from the first one and from the last one in turns. So a chain takes a few
-of them in whichever direction it goes. When all rounds went one way, a chain of 870
-functions took one for each link and ended without fuel. Reachability from `main` walks
+[recursion.lyr](recursion.lyr) ranks each function after the functions it
+names. At the first missing rank, the walk follows that name, keeping
+the caller in the space for recursive groups until typing starts.
+A cycle and its callers stay unranked. Earlier rounds in alternating
+directions still took a round per link when successive calls changed
+direction. The [program replay](../../tests/compiler/program/README.md)
+checks a chain of 1,000 such functions that exhausted the generator's fuel.
+Reachability from `main` walks
 callees through an explicit queue in `group_caller`, so a chain of 1,002 calls runs in
 constant host stack space instead of overflowing the filter's 64,512-byte frame stack.
 

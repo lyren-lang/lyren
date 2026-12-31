@@ -304,45 +304,60 @@ let type_ranked : bytes -> bytes -> u32 :=
   | g b -> (
     let deepest := match generation_failed g with
       | true  -> 0
-      | false -> rank_functions g b false;
+      | false -> (
+        let n := declared_count g;
+        let _ := rank_functions g b 0;
+        let _ := clear_registers g generate_group_base (group_joined n);
+        greatest_rank g n 0
+      );
     match generate_ranked_chain < deepest with
       | true  -> type_ranks g b 1 deepest
       | false -> 0
   )
 
-// The greatest rank. Each round ranks the functions whose callees have ranks. A
-// round from the first function on ranks a whole chain in which each function names
-// the one above it, and a round from the last one ranks a chain that goes down. A
-// round in the other direction ranks one function of it, so the rounds take turns:
-// 870 functions in a chain ran out of fuel. The order does not change a rank.
-let rank_functions : bytes -> bytes -> bool -> u32 :=
-  | g b falling -> match rank_round g b falling (declared_count g) 0 with
-    | 0 -> greatest_rank g (declared_count g) 0
-    | _ -> rank_functions g b (opposite falling)
-
-let rank_round : bytes -> bytes -> bool -> u32 -> u32 -> u32 :=
-  | g b falling left found -> match left with
-    | 0 -> found
-    | _ -> (
-      let index := match falling with
-        | true  -> left - 1
-        | false -> declared_count g - left;
-      let rank := match true with
-        | _ when 0 < load_word g (group_caller index) -> 0
+// Visit each function once from the outside. Until typing starts, group_joined
+// is free to hold the return path. Zero means unvisited, 1 a root and index + 2
+// a caller. Keep these marks until the last walk, then clear them for join_to.
+let rank_functions : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> match index < declared_count g with
+    | false -> 0
+    | true  -> (
+      let _ := match true with
+        | _ when 0 < load_word g (group_joined index) -> 0
         | _ when ranked_kind g index -> (
-          let count := known_place (load_word b 52) + 16;
-          let _     := store_word g count (load_word g count + 1);
-          ranks_below g b index (first_child b (declared_value g index)) 1
+          let _ := store_word g (group_joined index) 1;
+          rank_path g b index
         )
         | _                          -> 0;
-      let more := match rank with
-        | 0 -> found
-        | _ -> (
-          let _ := store_word g (group_caller index) rank;
-          found + 1
-        );
-      rank_round g b falling (left - 1) more
+      rank_functions g b (index + 1)
     )
+
+// A rank fits in the declaration count. Above the limit is the first
+// missing callee, numbered from one. Follow it and retry the caller once
+// its rank is known. A visited callee without a rank is on this path or
+// already blocked by a cycle. Either way the entire path stays unranked.
+let rank_path : bytes -> bytes -> u32 -> u32 :=
+  | g b index -> (
+    let count := known_place (load_word b 52) + 16;
+    let _     := store_word g count (load_word g count + 1);
+    let rank  := ranks_below g b index (first_child b (declared_value g index)) 1;
+    match generate_declaration_limit < rank with
+      | true  -> (
+        let next := rank - generate_declaration_limit - 1;
+        match load_word g (group_joined next) with
+          | 0 -> (
+            let _ := store_word g (group_joined next) (index + 2);
+            rank_path g b next
+          )
+          | _ -> 0
+      )
+      | false -> (
+        let _ := store_word g (group_caller index) rank;
+        match load_word g (group_joined index) with
+          | 1      -> 0
+          | parent -> rank_path g b (parent - 2)
+      )
+  )
 
 // A template is typed only for the types of a call, within its caller. It has a rank
 // all the same, so that the caller waits for the functions that the template calls.
@@ -366,12 +381,12 @@ let ranked_clause : bytes -> bytes -> u32 -> bool :=
     )
 
 // The rank so far, after the functions that a node, what it holds and its later
-// siblings name, or 0 once one of them has none.
+// siblings name, or the first missing callee as in rank_path.
 let ranks_below : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b index node rank -> match node with
-    | 0               -> rank
-    | _ when rank = 0 -> 0
-    | _ when ranked_clause g b node -> rank
+    | 0 -> rank
+    | _ when generate_declaration_limit < rank -> rank
+    | _ when ranked_clause g b node            -> rank
     | _ -> (
       let own   := rank_over g b index node rank;
       let inner := ranks_below g b index (dependency_child b node) own;
@@ -390,7 +405,7 @@ let rank_over : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> (
         let below := load_word g (group_caller (named - 1));
         match true with
-          | _ when below = 0    -> 0
+          | _ when below = 0    -> generate_declaration_limit + named
           | _ when below < rank -> rank
           | _                   -> below + 1
       )
