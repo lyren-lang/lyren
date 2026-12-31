@@ -4,7 +4,7 @@
 the same checked [tree](../../lyren/elaborate/tree.lyr) for evaluation and
 [translation](finite.lyr). The translator runs outside the trusted path.
 Nothing here authorizes a build to erase a check or to assume a theorem.
-The experiment reads an `LTI5` tree. Its input, including the verdict or
+The experiment reads an `LTI6` tree. Its input, including the verdict or
 catalogue prefix, must fit in fewer than 262,144 bytes. This bound applies
 to the whole packet even when the parser accepts a larger source.
 

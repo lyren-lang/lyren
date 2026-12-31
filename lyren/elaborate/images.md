@@ -139,7 +139,9 @@ for them either. A `let` that takes a value apart stays an element of its sequen
 [rule](rules.md#bindings-of-a-pattern).
 [integers.lyr](../syntax/integers.lyr) counts the bits, for the editor's
 hover too, and the checker compares them with the width of the type. An
-image starts with `LTI5`. The [19-bit span end](names.md) lets a unit hold
+image starts with `LTI6`. Reject `LTI5` even though its records have the same
+layout. It grouped [equality](../.x/spec/02-language.md#equality-and-comparison-precedence)
+below pipelines and logical connectives. The [19-bit span end](names.md) lets a unit hold
 524,287 bytes without moving the node records or reducing the 16,383 available
 name numbers. Readers reject earlier images, including `LTI4`, where the low
 bit of the number occupied the new end bit. Rebuild readers and writers together.

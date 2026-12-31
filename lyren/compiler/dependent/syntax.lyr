@@ -7,7 +7,6 @@ let env.package.dependent.arena.(at_pos, here, node, reject, source, store32, to
 let env.package.dependent.modules
 let env.package.dependent.pairs
 let env.package.dependent.paths
-let env.package.dependent.paths.(equality)
 let env.package.dependent.sums
 let env.package.dependent.written_rows.(requested)
 let env.package.steps
@@ -123,45 +122,6 @@ let {super} same_bytes : bytes -> u32 -> u32 -> u32 -> bool :=
     | 2 -> arena.load32 b (62 + i) / 65536 = arena.load32 b (62 + j) / 65536
     | 1 -> source b i = source b j
     | _ -> true
-
-// Token and leaf tags 1..8 are name, numeral, type, level, u32, bool, true and false.
-// Token 9 is max, which reads two levels, left first, into a maximum (16). Application
-// (10) associates left. Parentheses delimit a full expression even inside a result
-// annotation. A projection .0 or .1 binds most tightly.
-let {super} atom : bytes -> u32 :=
-  | b -> (
-    let start  := here b;
-    let kind   := token b;
-    let depth  := arena.nest b;
-    let result := match kind with
-      | _ when arena.failed b -> 0
-      | 1  -> name b
-      | 2  -> (
-        let n    := arena.load32 b 16;
-        let next := advance b;
-        node b 2 start n 0 0
-      )
-      | 3  -> (
-        let next := advance b;
-        node b 3 start (atom b) 0 0
-      )
-      | 9  -> (
-        let next := advance b;
-        node b 16 start (atom b) (atom b) 0
-      )
-      | 40 -> (
-        let next  := advance b;
-        let inner := pairs.grouped b start (expression b true);
-        let close := expect b 41;
-        inner
-      )
-      | _ when kind - 4 < 5 -> (
-        let next := advance b;
-        node b kind start 0 0 0
-      )
-      | _                   -> reject b 31 start;
-    projections b (arena.unnest b result)
-  )
 
 let {super} name : bytes -> u32 :=
   | b -> (
@@ -394,30 +354,6 @@ let keyword : u32 -> u32 -> u32 :=
       | 37       -> 24
       | _        -> 1
 
-let {super} expression : bytes -> bool -> u32 :=
-  | b arrows -> (
-    let depth  := arena.nest b;
-    let result := match token b with
-      | _ when arena.failed b -> 0
-      | 124 when arrows       -> clauses b
-      | 21 -> (
-        let start := here b;
-        let _     := advance b;
-        quantified b start arrows
-      )
-      | _ when pairs.starts_input b -> quantified b (here b) arrows
-      | _ -> (
-        let head := paths.disjunction b |> pipeline b |> equality b;
-        match arrow_allowed b arrows with
-          | false -> head
-          | true  -> (
-            let next := advance b;
-            node b 11 (at_pos b head) 0 head (requested b (expression b true))
-          )
-      );
-    arena.unnest b result
-  )
-
 // The groups of a function type. They read alike behind a sign and without one.
 let quantified : bytes -> u32 -> bool -> u32 :=
   | b start arrows -> restart b (group b 11 (opening b) arrows) start
@@ -447,6 +383,30 @@ let named : bytes -> u32 -> u32 -> u32 :=
         further_clause b start (restart b (bind_group b 12 41 chain 0 body) start)
       )
       | _  -> sums.declared b chain
+  )
+
+let {super} expression : bytes -> bool -> u32 :=
+  | b arrows -> (
+    let depth  := arena.nest b;
+    let result := match token b with
+      | _ when arena.failed b -> 0
+      | 124 when arrows       -> clauses b
+      | 21 -> (
+        let start := here b;
+        let _     := advance b;
+        quantified b start arrows
+      )
+      | _ when pairs.starts_input b -> quantified b (here b) arrows
+      | _ -> (
+        let head := pipeline b (paths.disjunction b);
+        match arrow_allowed b arrows with
+          | false -> head
+          | true  -> (
+            let next := advance b;
+            node b 11 (at_pos b head) 0 head (requested b (expression b true))
+          )
+      );
+    arena.unnest b result
   )
 
 // Take the arrow of a clause or the := of a value. What stands behind it can open a
@@ -527,6 +487,45 @@ let quantity : bytes -> u32 :=
     )
     | _  -> reject b 31 (here b)
 
+// Token and leaf tags 1..8 are name, numeral, type, level, u32, bool, true and false.
+// Token 9 is max, which reads two levels, left first, into a maximum (16). Application
+// (10) associates left. Parentheses delimit a full expression even inside a result
+// annotation. A projection .0 or .1 binds most tightly.
+let {super} atom : bytes -> u32 :=
+  | b -> (
+    let start  := here b;
+    let kind   := token b;
+    let depth  := arena.nest b;
+    let result := match kind with
+      | _ when arena.failed b -> 0
+      | 1  -> name b
+      | 2  -> (
+        let n    := arena.load32 b 16;
+        let next := advance b;
+        node b 2 start n 0 0
+      )
+      | 3  -> (
+        let next := advance b;
+        node b 3 start (atom b) 0 0
+      )
+      | 9  -> (
+        let next := advance b;
+        node b 16 start (atom b) (atom b) 0
+      )
+      | 40 -> (
+        let next  := advance b;
+        let inner := pairs.grouped b start (expression b true);
+        let close := expect b 41;
+        inner
+      )
+      | _ when kind - 4 < 5 -> (
+        let next := advance b;
+        node b kind start 0 0 0
+      )
+      | _                   -> reject b 31 start;
+    projections b (arena.unnest b result)
+  )
+
 // 11 = Pi, 12 = clause, 13 = result ascription.
 let more_groups : bytes -> u32 -> bool -> u32 :=
   | b kind arrows -> (
@@ -582,12 +581,12 @@ let {super} bind_group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       bind_group b kind close (arena.second b names) domain binder
     )
 
-// x |> f a is the application f a x. Each stage is a whole application.
-let {super} pipeline : bytes -> u32 -> u32 :=
+// x |> f a is the application f a x. Each stage ends before the next pipe.
+let pipeline : bytes -> u32 -> u32 :=
   | b input -> match token b with
     | 25 -> (
       let pipe  := advance b;
-      let stage := application b (atom b);
+      let stage := paths.disjunction b;
       pipeline b (node b 10 (at_pos b stage) stage input 0)
     )
     | _  -> input

@@ -70,19 +70,18 @@ import      = "let" "env." path [".(" name ("," name)* ")"]
 path        = name ("." name)*
 initializer = "axiom" | ["opaque"] expr | sum | "|" group+ ":" result "->" sum
 sum         = "(" alternative+ ")"
-alternative = "|" name implicit* [atom] [":" equality]
+alternative = "|" name implicit* [atom] [":" pipeline]
 clause      = "|" (group+ [":" result] | name+) "->" expr
 group       = "(" binder+ ":" (expr | "level") ")" | implicit
 implicit    = "{" binder+ ":" (expr | "level") "}"
 binder      = name ["@" quantity]
 quantity    = "0" | "1" | name | "(" quantity ")"
-expr        = clause [clause] | ["∀"] group+ "->" codomain | equality ["->" codomain]
-result      = ["∀"] group+ "->" result | equality
-equality    = pipeline ["=" pipeline]
-pipeline    = join ("|>" application)*
+expr        = clause [clause] | ["∀"] group+ "->" codomain | pipeline ["->" codomain]
+result      = ["∀"] group+ "->" result | pipeline
+pipeline    = join ("|>" join)*
 join        = meet ("∨" meet)*
-meet        = order ("∧" order)*
-order       = total [("≤" | "<" | "≥" | ">") total]
+meet        = comparison ("∧" comparison)*
+comparison  = total [("=" | "≤" | "<" | "≥" | ">") total]
 total       = product ("+" product)*
 product     = negation ("*" negation)*
 negation    = "¬" negation | application

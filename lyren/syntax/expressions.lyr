@@ -1,6 +1,6 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get)
+let env.s0.mem.(bytes, get, put)
 
 // The small functions that the parser calls for every token stand first. C0
 // copies a small function only into the calls below it, see
@@ -80,14 +80,9 @@ let value_start : u32 -> bool :=
     | 124 -> true
     | _   -> operand_start kind
 
-// Binding power of a binary operator, zero for any other token. From the
-// loosest: the path former =, |>, ||, &&, the comparisons, |, ^, &, the
-// shifts << and >>, + and -, then *, / and %, and tightest **, the only
-// one that associates right. The draft puts = just above an arrow and the
-// pipeline below arithmetic. The rest follows Rust for both languages.
+// Binding power of a binary operator, zero for any other token.
 let binding_power : u32 -> u32 :=
   | kind -> match kind with
-    | 61  -> 1
     | 12  -> 2
     | 11  -> 3
     | 17  -> 4
@@ -96,6 +91,7 @@ let binding_power : u32 -> u32 :=
     | 15  -> 5
     | 16  -> 5
     | 60  -> 5
+    | 61  -> 5
     | 62  -> 5
     | 124 -> 6
     | 94  -> 7
@@ -111,16 +107,20 @@ let binding_power : u32 -> u32 :=
     | 22  -> 12
     | _   -> 0
 
-// A path is non-associative and cannot join a comparison chain, so the
-// second = of true = true = true is left for the enclosing list to keep as
-// junk.
+// parse_joined takes all adjacent orders, so any remaining comparison involves =.
 let chained : bytes -> u32 -> u32 -> bool :=
-  | b kind left -> match binding_power kind with
-    | 1 when node_kind b left = tree_infix -> binding_power (node_detail b left) = 1
-    | _                                    -> false
+  | b power left -> match power with
+    | 5 when node_kind b left = tree_infix ->
+      match binding_power (node_detail b left) with
+        | 5 -> opposite (node_kind b (second_child b left) = tree_missing)
+        | _ -> false
+    | 5 -> node_kind b left = tree_chain
+    | _ -> false
 
-let comparison : u32 -> bool :=
-  | kind -> binding_power kind = 5
+let chain_power : u32 -> u32 :=
+  | kind -> match kind with
+    | 61 -> 0
+    | _  -> binding_power kind
 
 // ** associates right, so its right operand may hold another **, as rule
 // R232 reads a ** b ** c as a ** (b ** c). Every other operator leaves
@@ -431,7 +431,11 @@ let parse_infix_rest : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when 127 < kind -> match step b (cursor_start b) with
         | false -> left
         | true  -> parse_infix_rest b mode floor (parse_operation b mode kind left)
-      | _ when chained b kind left     -> left
+      | _ when chained b power left    -> (
+        // Otherwise a looser caller could take the sign, as in x && a = b < c.
+        let _ := put (b, token_row (cursor b), token_path_chain);
+        left
+      )
       | _ when step b (cursor_start b) -> (
         let start   := cursor_start b;
         let token   := cursor b;
@@ -551,15 +555,13 @@ let parse_operation_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _   -> count_repair b (cursor_start b)
     )
 
-// An operator joins its operands into an infix node, unless comparisons
-// follow one another. Then they chain and share each middle operand, so
 // a < b <= c reads (chain a (< b) (<= c)), which evaluates b once and stops
 // at the first false comparison.
 let parse_joined : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b mode kind start left right -> (
-    let power := binding_power kind;
+    let power := chain_power kind;
     match power with
-      | 5 when comparison (cursor_kind b) -> (
+      | 5 when chain_power (cursor_kind b) = 5 -> (
         let first := adopt b (new_node b tree_link kind start (cursor_after b)) right;
         let _     := parse_links b mode (link_after b left first);
         adopt b (new_node b tree_chain 0 (node_start b left) (cursor_after b)) left
@@ -572,7 +574,7 @@ let parse_joined : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 let parse_links : bytes -> u32 -> u32 -> u32 :=
-  | b mode last -> match binding_power (cursor_kind b) with
+  | b mode last -> match chain_power (cursor_kind b) with
     | 5 when step b (cursor_start b) ->
       parse_links b mode (link_after b last (parse_link b mode))
     | _                              -> last

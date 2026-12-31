@@ -100,11 +100,11 @@ sum         = ("|" atom* [":" result])+      -- first ends at | or )
 18. Effect rows after `/` in signatures/clause results/constructor results chain on `,` (`(effects ...)` for >= 2 effects; single effect stays `(/ u8 log)`), stopping at `->`; elsewhere `,` keeps its group/guard role (`let v := a / b, c` errors on `, c`).
 19. Top-level `let` may omit `:= value` when its signature is a function type ending in an effect row ([operation](../.x/spec/28-computation.md#operations), e.g., `let read_file : string -> string / fs.read`); non-arrow types, rowless signatures, and local bindings still require `:=`.
 
-This stage still parses `=` at the lowest precedence. The
-[full language](../.x/spec/02-language.md#equality-and-comparison-precedence)
-groups it with comparisons. Write parentheses for either reading during migration.
+[Equality](../.x/spec/02-language.md#equality-and-comparison-precedence)
+shares the comparison level but cannot occur in a chain. Write `(x |> f) = y`
+to compare the result. Without parentheses `x |> f = y` pipes into `(f = y)`.
 
-**Stage precedence (loosest to tightest):** `=` (non-associative; `true = true = true` errors), `|>`, `||`, `&&`, comparisons ([chained](../.x/spec/02-language.md#operators-and-extension-scopes): `0 < mark 3 < mark 5` -> `(chain 0 (< (app mark 3)) (< (app mark 5)))`; R229), `|`, `^`, `&`, `<<`/`>>`, `+`/`-`, `*`/`/`/`%`, `**` (right-associative, R232; prefix binds tighter: `-x ** 2` = `(** (- x) 2)`). `->` associates right outside slots.
+**Stage precedence (loosest to tightest):** `|>`, `||`, `&&`, comparisons ([chained](../.x/spec/02-language.md#operators-and-extension-scopes): `0 < mark 3 < mark 5` -> `(chain 0 (< (app mark 3)) (< (app mark 5)))`; R229), `|`, `^`, `&`, `<<`/`>>`, `+`/`-`, `*`/`/`/`%`, `**` (right-associative, R232; prefix binds tighter: `-x ** 2` = `(** (- x) 2)`). `->` associates right outside slots.
 
 ## Blocks
 
