@@ -380,7 +380,9 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     from the value in it, reads the value for a use or for a closure, moves arrays and
     cells out of a place, [lent_ends.lyr](lent_ends.lyr) does the first for the ends of
     a match or a block, [lent_elements.lyr](lent_elements.lyr) copies what a pattern names
-    of an element that owns something, and
+    of an element that owns something,
+    [lent_records.lyr](lent_records.lyr) passes the address of a large record for an
+    input `ref r`, and
     [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let` bindings,
     tuples and calls. [node_forms.source.lyr](node_forms.source.lyr) picks what lowers a
     node by its form in `coda_lower`, and
@@ -390,8 +392,9 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     [field_inputs.lyr](field_inputs.lyr) looks at a direct callee before writing
     the call. For an ordinary or layout record of up to 32 like scalars it tracks
     the fields read by a simple expression, including the arguments of a call.
-    Shared loans pass the same words as the record. An exclusive loan of a
-    record passes an address and ends the walk.
+    A shared loan of a small record passes the same words as the record, and one of
+    a large record its address. An exclusive loan of a record passes an address and
+    ends the walk.
     The call can repeat a needed word in place of
     an unused one. This leaves [wire2_unused.lyr](wire2_unused.lyr) free to omit
     loads at their source. A whole-record use or an unknown expression keeps

@@ -1,0 +1,382 @@
+// A loan of a large record as an input. A loan `ref r` is a copy of the words of r, as
+// nothing can change these while it lives. An input of more than eight words takes the
+// address of its place instead, as `mut r` does, so a call passes one word and the
+// callee loads what it reads. Only the inputs of arrows do so. What a call gives, what a
+// closure keeps and what stands in memory are the words as before.
+//
+// The rule looks at nothing but the type of the input, so a caller, a callee, a function
+// value and another unit of the same program all agree. An argument that has no place
+// gets one in the frame of its caller.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// The most words of a value that go to a call by themselves.
+let lent_most_words := 8
+
+// A place of somebody else with a record that nobody changes. The name has its address.
+let fr_flag_lent := 6
+
+// A value whose words also lie in this frame or in an environment. The address follows
+// the words of the name.
+let fr_flag_kept := 7
+
+// Where the place of an argument is.
+let lent_nowhere : u32 := 0
+
+let lent_here    : u32 := 1
+
+let lent_outside : u32 := 2
+
+// It is a part of an input that comes as an address.
+let lent_within : u32 := 3
+
+// The words that a call passes for an input, among the inputs of a signature.
+let lent_flatten : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f dom at -> match lent_record e f dom at with
+    | true  -> ir_push_atype e f coda_i32 at
+    | false -> coda_flatten_type e f dom at
+
+// The words of the values that `n` inputs lend, for a reader that wants no address.
+let lent_spread :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f ty n vs acc_s acc_c at -> match n with
+    | 0 -> ir_finish_parts e f acc_s acc_c
+    | _ -> (
+      let arrow := resolve e ty;
+      let dom   := type_first e arrow;
+      let count := lent_words e f dom at;
+      let (ps, pc) := match lent_record e f dom at with
+        | true  -> coda_layout_load e f dom (ir_vlist_at f vs) 0 false at
+        | false -> (vs, count);
+      let merged := ir_collect_part e f acc_s acc_c ps pc at;
+      lent_spread e f (type_second e arrow) (n - 1) (vs + count) merged (acc_c + pc) at
+    )
+
+// The number of these words.
+let lent_words : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f dom at -> match lent_record e f dom at with
+    | true  -> 1
+    | false -> coda_flat_count e f dom at
+
+// Bind the pattern of such an input, whose address is the word at vstart.
+let lent_bind : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f pat dom vstart at -> (
+    let (head, held) := pattern_parts b pat;
+    let addr := ir_vlist_at f vstart;
+    match held with
+      | 0 when wildcard b head          -> 0
+      | 0 when coda_binds_name b e head -> fr_bind_place e f head addr fr_flag_lent at
+      | _ -> (
+        let (vs, _) := coda_layout_load e f dom addr 0 false at;
+        dr_bind_pattern_with b e f pat dom vs false at
+      )
+  )
+
+// A name for such a loan or for a part of one, as in `let s := ref r.part`. It takes the
+// address, so nothing is loaded before the name is read.
+let lent_let : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f pat value ty at -> match true with
+    | _ when 0 < next_sibling b pat             -> false
+    | _ when opposite (coda_binds_name b e pat) -> false
+    | _ when opposite (lent_record e f ty at)   -> false
+    | _ when opposite (lent_place b e f value = lent_within) -> false
+    | _ -> (
+      let (addr, _) := lower_place_addr b e f value at;
+      let _ := match ir_goes_on e f with
+        | false -> 0
+        | true  -> fr_bind_place e f pat addr fr_flag_lent at;
+      true
+    )
+
+// The address for an argument. A call that gives a place has one already.
+let lent_argument : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg dom at -> match lent_place b e f arg with
+    | 0 -> (
+      let (vs, vc) := lower_lent b e f arg false;
+      match true with
+        | _ when opposite (ir_goes_on e f) -> (0, 0)
+        | _ when vc = 1 -> (vs, vc)
+        | _             -> ir_vlist_one e f (lent_spill e f (type_first e dom) vs at) at
+    )
+    | _ -> (
+      let (addr, _) := lower_place_addr b e f arg at;
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> ir_vlist_one e f addr at
+    )
+
+// Give the words of a value a place in the frame.
+let lent_spill : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty vs at -> (
+    let addr := fr_alloc_slot e f (larger 1 (coda_layout_size e ty at))
+      (coda_layout_align e ty at) at;
+    let _ := coda_layout_store e f ty addr 0 vs at;
+    addr
+  )
+
+// Where the place of an argument is, or lent_nowhere if it has none that can be lent. A
+// part with the type of an exclusive loan has the address of the value, and a part of a
+// packed record can start inside of a byte.
+let lent_place : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f node -> (
+    let inner := unwrapped b node;
+    let first := first_child b inner;
+    match node_kind b inner with
+      | 1 -> match marked_meaning e inner with
+        | means_local binder -> match fr_get_bflag f binder with
+          | 1 -> lent_here
+          | 3 -> lent_outside
+          | 6 -> lent_within
+          | 7 -> lent_here
+          | _ -> lent_nowhere
+        | means_declared _   -> lent_nowhere
+        | means_prelude -> lent_nowhere
+        | means_nothing -> lent_nowhere
+      | 7 when place_shares b e inner -> lent_place b e f (next_sibling b first)
+      | 26 -> (
+        let held   := coda_labeled_type e (coda_unloan e (coda_node_type b e first));
+        let labels := match type_kind e held = type_product with
+          | true  -> component_label e held
+          | false -> coda_fields_of e held;
+        match true with
+          | _ when type_kind e (resolve e (coda_node_type b e inner)) = type_mut ->
+            lent_nowhere
+          | _ when labels = 0 -> lent_nowhere
+          | _ when placing_code e held = layout_packed -> lent_nowhere
+          | _                                          -> lent_place b e f first
+      )
+      // An element of what this frame has may lie here as well.
+      | 30 when type_kind e (resolve e (coda_node_type b e inner)) = type_mut ->
+        lent_nowhere
+      | 30 when opposite (selects_range b inner) ->
+        larger lent_here (lent_place b e f first)
+      | _                                        -> lent_nowhere
+  )
+
+let fr_name_borrows_local : bytes -> bytes -> u32 -> bool :=
+  | e f inner -> match marked_meaning e inner with
+    | means_local binder -> (
+      let fl := fr_get_bflag f binder;
+      match fl = fr_flag_borrowed with
+        | true  -> false
+        | false -> match fl = fr_flag_lent with
+          | true  -> false
+          | false -> opposite (fl = fr_flag_mut_param)
+    )
+    | means_declared _   -> false
+    | means_prelude -> false
+    | means_nothing -> true
+
+// Bind a name to its words and to a place that has these too, whose address follows them.
+// What a closure captured lies in its environment, and `place` is one more than the
+// number of that address. Any other large value gets a place if some call takes it as a
+// loan, so all of these calls share it. lent_scan has marked its name then, and `place`
+// is 0.
+let lent_keep_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f name ty place at -> match true with
+    | _ when place + exact_range f name = 0        -> 0
+    | _ when 0 < fr_get_bflag f name               -> 0
+    | _ when type_kind e (resolve e ty) = type_mut -> 0
+    | _ when opposite (lent_large e f (coda_unloan e ty) at) -> 0
+    | _ -> (
+      let (vs, vc) := ir_lookup_node f name;
+      let addr := match place with
+        | 0 -> lent_spill e f ty vs at
+        | _ -> place - 1;
+      let start := ir_vlist_start f;
+      let _     := ir_vlist_push_range e f vs vc at;
+      let _     := ir_vlist_push e f addr at;
+      let _     := ir_bind_node f name start vc;
+      fr_set_bflag f name fr_flag_kept
+    )
+
+// Whether an input takes the address of a value. Only a program has such inputs, since
+// the signatures of a library belong to its callers.
+let lent_record : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty at -> (
+    let t := resolve e ty;
+    match type_kind e t = type_ref with
+      | false -> false
+      | true  -> lent_large e f (type_first e t) at
+  )
+
+let lent_large : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty at -> match true with
+    | _ when opposite (fr_is_prog f)    -> false
+    | _ when opposite (lent_shape e ty) -> false
+    | _ when coda_flat_count e f ty at < lent_most_words + 1 -> false
+    | _ when elaborate_failed e -> false
+    | _                         -> lent_stores e ty 0
+
+// Whether values of a type can have many words.
+let lent_shape : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | 6  -> true
+      | 27 -> true
+      | 43 -> family_record e (type_second e t)
+      | 44 -> true
+      | _  -> false
+  )
+
+// Whether a value can lie in memory and a copy of it there means the same. A cell can
+// change behind a loan, and a function reference has no bytes. A loan in memory is a
+// copy of what it lends, so an array inside of it would get another address.
+let lent_stores : bytes -> u32 -> u32 -> bool :=
+  | e ty depth -> (
+    let t    := resolve e ty;
+    let deep := depth + 1;
+    match type_kind e t with
+      | _ when t = 0             -> true
+      | _ when 12 < depth        -> false
+      | _ when is_sized e t      -> false
+      | 6 when 0 < fields_of e t -> lent_fields_store e (fields_of   e t) deep
+      | 6  -> lent_stores       e (type_second e t) deep
+      | 7  -> lent_stores       e (type_first  e t) deep
+      | 8  -> match type_kind e (resolve e (type_first e t)) with
+        | 15 -> true
+        | 30 -> true
+        | 46 -> true
+        | _ when coda_holds_place e (type_first e t) true true 0 -> false
+        | _ -> lent_stores e (type_first e t) deep
+      | 10 -> false
+      | 15 -> false
+      | 27 -> lent_fields_store e (coda_fields_of e t) deep
+      | 33 -> lent_pair_stores e t deep
+      | 43 -> lent_sum_stores  e t deep
+      | 44 -> lent_pair_stores e t deep
+      | 46 -> lent_stores e (type_first e t) deep
+      | 89 -> false
+      | 90 -> false
+      | _  -> true
+  )
+
+let lent_pair_stores : bytes -> u32 -> u32 -> bool :=
+  | e t depth -> match lent_stores e (type_first e t) depth with
+    | false -> false
+    | true  -> lent_stores e (type_second e t) depth
+
+let lent_sum_stores : bytes -> u32 -> u32 -> bool :=
+  | e t depth -> (
+    let index := type_second e t;
+    match true with
+      | _ when family_record e index -> lent_fields_store e (fields_of e t) depth
+      | _ when 0 < sum_shape e index -> true
+      | _ -> lent_ctors_store e t (first_constructor e index) depth
+  )
+
+let lent_ctors_store : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e t ctor depth -> match ctor with
+    | 0 -> true
+    | _ -> match lent_stores e (coda_ctor_payload e ctor t 0) depth with
+      | false -> false
+      | true  -> lent_ctors_store e t
+        (later_constructor e (type_second e t) ctor) depth
+
+let lent_fields_store : bytes -> u32 -> u32 -> bool :=
+  | e field depth -> match field with
+    | 0 -> true
+    | _ -> match lent_stores e (field_type e field) depth with
+      | false -> false
+      | true  -> lent_fields_store e (next_field e field) depth
+
+// Mark the names of records that a call takes as a loan, see lent_keep_place. The bits belong
+// to exact_uses.lyr, which has none for a record. The mark is the range of any value, since
+// closure_owners.lyr takes a smaller one for a number that ends nothing. A letter may stand
+// for a number, so its names get no mark.
+let lent_scan : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node = tree_apply with
+        | false -> 0
+        | true  -> (
+          let head := first_child b node;
+          lent_scan_inputs b e f (next_sibling b head) (coda_node_type b e head)
+        )
+      ;
+      lent_scan b e f (node + 20) last
+    )
+
+let lent_scan_inputs : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f arg ty -> (
+    let cur   := coda_explicit_from b arg;
+    let arrow := resolve e ty;
+    match true with
+      | _ when cur = 0 -> 0
+      | _ when ty = 0  -> 0
+      | _ when opposite (type_kind e arrow = type_arrow) -> 0
+      | _ -> (
+        let _ := match type_kind e (resolve e (type_first e arrow)) = type_ref with
+          | true  -> lent_mark_root b e f cur
+          | false -> 0;
+        lent_scan_inputs b e f (next_sibling b cur) (type_second e arrow)
+      )
+  )
+
+let lent_mark_root : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f node -> (
+    let inner := unwrapped b node;
+    let first := first_child b inner;
+    match node_kind b inner with
+      | 1 -> match marked_meaning e inner with
+        | means_local binder ->
+          match lent_shape e (coda_unloan e (coda_node_type b e inner)) with
+            | true  -> put (f, fr_bflag_idx binder, 8 * exact_open_range)
+            | false -> 0
+        | means_declared _   -> 0
+        | means_prelude -> 0
+        | means_nothing -> 0
+      | 7 when place_shares b e inner -> lent_mark_root b e f (next_sibling b first)
+      | 26 -> lent_mark_root b e f first
+      | _  -> 0
+  )
+
+// Whether an argument for a loan can get a place in the frame of `caller`, before any name
+// has a flag. Then the call waits, also at the end of the function. Only an input or a
+// part of one comes from outside for sure. The types of an instance are not known yet, so
+// each record counts as large, and so does a letter.
+let lent_waits : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f caller arg dom -> (
+    let t := resolve e dom;
+    match true with
+      | _ when opposite (fr_is_prog f)             -> false
+      | _ when opposite (type_kind e t = type_ref) -> false
+      | _ when lent_shape e (type_first e t) -> opposite (lent_given b e caller arg)
+      | _ when type_kind e (resolve e (type_first e t)) = type_parameter ->
+        opposite (lent_given b e caller arg)
+      | _                                                                -> false
+  )
+
+let lent_given : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e caller node -> (
+    let inner := unwrapped b node;
+    let first := first_child b inner;
+    match node_kind b inner with
+      | 1 -> match marked_meaning e inner with
+        | means_local binder -> lent_from_input b e caller binder
+        | means_declared _   -> false
+        | means_prelude      -> false
+        | means_nothing      -> false
+      | 7 when place_shares b e inner -> lent_given b e caller (next_sibling b first)
+      | 26 -> lent_given b e caller first
+      | _  -> false
+  )
+
+let lent_from_input : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e caller binder -> (
+    let clause := place_clause b e caller;
+    let kind   := type_kind e (resolve e (coda_node_type b e binder));
+    match true with
+      | _ when clause = 0          -> false
+      | _ when 1 < kind - type_ref -> false
+      | _ -> (
+        let (at, path) := place_input_path b e
+          (first_child b (first_child b clause)) binder 0;
+        match path with
+          | 0 -> 0 < at
+          | _ -> false
+      )
+  )
