@@ -46,18 +46,19 @@ display() {
 darwin_units() {
     local linker joins=()
     linker=("$1/arm64.lyr" "$n"/{process_table,darwin_threads,darwin_files,darwin_sockets,darwin_process}.lyr)
-    # Both linkers must fit the plain compiler and binder.
+    # Apply dense once per complete linker. Both the shared prefix and
+    # the process modules count against the plain C0 source limit.
     {
         cat "$n"/{darwin_macho,darwin_helpers,darwin_segment,darwin_leaves}.lyr
         sed '/^let main :/,$d' "$n/darwin_arm64.lyr"
         cat "$n/darwin_host.lyr"
-    } | dense > "$1/arm64.lyr"
+    } > "$1/arm64.lyr"
     binder layout | dense > "$1/plain_bind.lyr" & joins+=($!)
-    join "${linker[@]}" > "$1/plain_link.lyr" & joins+=($!)
+    join "${linker[@]}" | dense > "$1/plain_link.lyr" & joins+=($!)
     # The packer binds every unit with the wide limits of C0 and links the
     # longest images.
     binder layout_wide "$n/process.lyr" | dense > "$1/bind.lyr" & joins+=($!)
-    join "$n/memory.lyr" "${linker[@]}" "$n/process.lyr" > "$1/link.lyr" & joins+=($!)
+    join "$n/memory.lyr" "${linker[@]}" "$n/process.lyr" | dense > "$1/link.lyr" & joins+=($!)
     # The first line of the packer asks for memory, as in the driver. One worker
     # can build every tool.
     join lyren/cli/memory.lyr "${api[@]}" \

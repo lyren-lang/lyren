@@ -10,33 +10,35 @@ emits arm64 Mach-O objects for `ld`. The [process linker](#process-boundary) sup
 
 ## Build lyr
 
-From the repository root using `c0` and `darwin_arm64` from a boot's `workspace-tools`
-and the [wide binder](../bootstrap/c0/core/README.md#units-with-more-tokens).
-The driver exceeds plain C0's 122,879-byte limit. [join.sh](../../.x/join.sh)
-blanks comment-only lines. Use the boot script's dense prefix to fit the linker
-into plain C0. The [shim generator](../../.x/darwin_units.lyr) reads only
-the Mach-O and host modules of the backend before its four tool modules.
+Run these blocks in the same Bash session at the repository root on
+Apple silicon with the macOS SDK and command line tools. Use a successful
+local boot or set `LYREN_NEXT_TOOLS` to its `workspace-tools` directory.
+If the boot path is missing or stale, run `./x boot --jobs 1` first.
 
-```sh
-set -e
-work=$(mktemp -d)
-boot=$(dirname "$(cat .work/boot-path)")/workspace-tools
-ln -s "$boot/c0" "$work/compiler"; ln -s "$boot/darwin_arm64" "$work/lower"
-core=lyren/bootstrap/c0/core; native=lyren/compiler/backends/native
+Ask [the boot script](../../.x/boot.sh) for the same binder and linker
+sources that it compiles on a Mac. The script applies
+[`dense`](../../.x/first_stage.sh) once to each complete unit so the
+process modules also fit within plain C0's 122,879-byte limit. The
+[wide binder](../bootstrap/c0/core/README.md#units-with-more-tokens)
+then accepts the larger driver. The [shim generator](../../.x/darwin_units.lyr)
+reads only the Mach-O and host modules before its four tool modules.
+
+```bash
+set -eo pipefail
+boot=${LYREN_NEXT_TOOLS:-$(dirname "$(cat .work/boot-path)")/workspace-tools}
+boot=$(cd "$boot" && pwd)
+mkdir -p .work
+work=$(mktemp -d "$PWD/.work/darwin.XXXXXXXX")
+printf 'Work directory %s\n' "$work"
+ln -s "$boot/c0" "$work/compiler"
+ln -s "$boot/darwin_arm64" "$work/lower"
+core=lyren/bootstrap/c0/core
+native=lyren/compiler/backends/native
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 link_arm64() { /usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 \
   -syslibroot "$sdk" -lSystem -o "$1" "$2"; }
 
-source .x/first_stage.sh
-{
-  cat "$native"/{darwin_macho,darwin_helpers,darwin_segment,darwin_leaves}.lyr
-  sed '/^let main :/,$d' "$native/darwin_arm64.lyr"
-  cat "$native/darwin_host.lyr"
-} | dense > "$work/arm64.lyr"
-bash .x/join.sh "$core"/{layout_wide,lexer,modules,image,signatures,expressions,variants,emit,clauses}.lyr \
-  "$native/process_entry.lyr" > "$work/bind.lyr"
-bash .x/join.sh "$native/memory.lyr" "$work/arm64.lyr" \
-  "$native"/{process_table,darwin_threads,darwin_files,darwin_sockets,darwin_process}.lyr > "$work/link.lyr"
+bash .x/boot.sh --mac-units "$work" --tools "$boot"
 bash .x/join.sh "$core"/{layout,lexer,modules,image,signatures,expressions,variants,emit,clauses}.lyr \
   "$native"/{linux_x64,process}.lyr lyren/build/native.lyr > "$work/lyr.lyr"
 
@@ -48,11 +50,14 @@ done
 PATH= "$work/bind" < "$work/lyr.lyr" > "$work/lyr.link"
 PATH= "$work/link" < "$work/lyr.link" > "$work/lyr.o"
 otool -hrv "$work/lyr.o"
-lyr="$work/lyr"; link_arm64 "$lyr" "$work/lyr.o"; otool -L "$lyr"
+lyr="$work/lyr"
+link_arm64 "$lyr" "$work/lyr.o"
+otool -L "$lyr"
 ```
 
-Expect `MH_OBJECT` with `10` external branch relocations and an executable linked only
-against `libSystem`.
+Expect an arm64 `MH_OBJECT` with 12 external branch relocations and a
+driver linked only against `libSystem`. If a compiler stops before linking,
+inspect the redirected output for its error code and byte offset.
 
 ## Build a Mac program
 
