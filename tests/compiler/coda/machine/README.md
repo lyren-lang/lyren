@@ -90,7 +90,10 @@ answer on the machine model.
 For [population counts](../graph/modules/populations.coda), the model counts
 bits in each of eight bytes for `cnt.8b` and sums the bytes for `addv.8b`.
 The narrow-input mutation drops the high half of the word. Replacing the
-count with a second sum exposes the split shift used by the lifter.
+count with a second sum exposes the split shift used by the lifter. Trailing
+zeros reverse with `rbit` at the instruction width and count with `clz`; the
+narrow mutation reverses only the low half, so a high bit reports 64 instead
+of 63.
 
 Because the suite runs on Linux x86-64, [processor.lyr](processor.lyr) models AArch64 independently of the encoder using [state.lyr](state.lyr), [memory.lyr](memory.lyr), and interpreter arithmetic (verified vs. Python in [suite 3](../graph/runs.md)). It stops on unknown words or out-of-bounds memory accesses, initializes registers/stack to odd values, and enforces callee-saved registers and zeroed upper `i32` halves.
 
