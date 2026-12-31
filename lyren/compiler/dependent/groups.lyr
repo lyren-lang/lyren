@@ -59,6 +59,7 @@ let {super} waiting : bytes -> u32 -> u32 -> u32 :=
     let env   := node b 18 0 id item 0;
     let term  := second b item;
     let found := needs b env term (needs_inside b env (first b item) 0);
+    let _     := restore b (start + 20) (arena.load32 b 20);
     let _     := match found with
       | 0 -> store32 b 20 start
       | _ -> 0;
@@ -68,6 +69,19 @@ let {super} waiting : bytes -> u32 -> u32 -> u32 :=
       | 0 -> stepped b path item item found
       | _ -> stepped b path item (node b 18 0 id item 0) found
   )
+
+// Only scope cells (18) and dependency links (14) were allocated here.
+// Even on exhaustion the allocated range survives until the rewind,
+// whereas a failed walk may have lost the head of its list.
+let restore : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match at < end with
+    | false -> 0
+    | true  -> (
+      let _ := match tag_of b at with
+        | 14 -> store32 b (first b at + 16) (arena.at_pos b at)
+        | _  -> 0;
+      restore b (at + 20) end
+    )
 
 let alone : bytes -> u32 -> u32 -> u32 :=
   | b path item -> (
@@ -140,18 +154,38 @@ let need_of : bytes -> u32 -> u32 -> u32 -> u32 :=
     | item when lookup b env 0 id = 0 -> scheduled b item found
     | _                               -> found
 
-// Only the first visit to a pending declaration can open it. For
-// A, B, A visit A then B. The last A would already be open or settled.
-// Both links still belong to the current walk. Nothing follows them
-// until the walk has finished gathering this declaration's needs.
+// Only the first visit can open a declaration. Since needs prepends,
+// move a repeated link to the front. While gathering, a declaration's
+// state is its link (14) instead of zero, a path step, a result or an
+// error. The position word saves that state. Field 3 of each non-head
+// link points to its predecessor.
 let scheduled : bytes -> u32 -> u32 -> u32 :=
-  | b item found -> match second b found with
-    | next when first b next = item -> (
-      let _ := store32 b (next + 8) (first b found);
-      let _ := store32 b (found + 8) item;
-      found
-    )
-    | _                             -> node b 14 0 item found 0
+  | b item found -> (
+    let state := third b item;
+    let link  := match tag_of b state with
+      | 14 -> (
+        let prev := third b state;
+        let next := second b state;
+        let _    := store32 b (prev + 12) next;
+        let _    := set_previous b next prev;
+        let _    := store32 b (state + 12) found;
+        state
+      )
+      | _  -> (
+        let fresh := node b 14 state item found 0;
+        let _     := match fresh with
+          | 0 -> 0
+          | _ -> store32 b (item + 16) fresh;
+        fresh
+      );
+    let _ := set_previous b found link;
+    link
+  )
+
+let set_previous : bytes -> u32 -> u32 -> u32 :=
+  | b link prev -> match link with
+    | 0 -> 0
+    | _ -> store32 b (link + 16) prev
 
 let below_binder : bytes -> u32 -> u32 -> u32 :=
   | b env term -> match first b term with
