@@ -56,7 +56,7 @@ let {pub} choose : bytes -> u32 -> u32 -> bool -> u32 :=
       let eligible := match multi with
         | false -> false
         | true  -> known;
-      let cost := scored b table f list count raw eligible;
+      let cost := scored b table at list count raw eligible;
       let _    := match cost with
         | 0 -> guarded b at f list count
         | _ -> (
@@ -71,8 +71,11 @@ let {pub} choose : bytes -> u32 -> u32 -> bool -> u32 :=
 // Charge ceil(cost * (n - 1) / n) per site and keep at least half
 // the original weight even at a sole call. Do not stack the credit
 // with the argument bonus. The writer still pays for each whole copy.
+// Give each of the next two results the weight of an argument. The
+// ordinary call price covers the first result. A branch taking just
+// one arm can leave the others in the registers of that arm.
 let scored : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b table f list count cost eligible -> (
+  | b table at list count cost eligible -> (
     let normal := match true with
       | _ when 10 < count -> 0
       | _ when 24 < cost  -> 0
@@ -80,17 +83,27 @@ let scored : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
     match eligible with
       | false -> normal
       | true  -> (
+        let credit := match cells.load b (at + 2) with
+          | 0 -> 0
+          | 1 -> 0
+          | 2 -> 3
+          | _ -> 6;
+        let f := cells.load b at;
         let n := cells.load b (outgoing.calls_of table f);
         match n with
           | 0 -> normal
+          | _ when 28 + credit < cost -> normal
           | _ when outgoing.copies b table f < n -> (
             let saved := match n with
               | 1 -> cost / 2
               | _ -> cost / n;
             let price := 6 + 3 * cells.load b (list + 2);
-            match cost - saved < price with
-              | true  -> cost - saved
-              | false -> normal
+            // Store a positive cost below the ordinary threshold.
+            // pays checks that threshold again under register pressure.
+            match cost - saved with
+              | net when net < price          -> net
+              | net when net < price + credit -> price - 1
+              | _                             -> normal
           )
           | _                                    -> normal
       )
@@ -103,7 +116,7 @@ let blocks :
   bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> path -> bool -> (u32, u32, bool) :=
   | b at n count cost values way returns -> match true with
     | _ when 48 < values -> (0, 0, false)
-    | _ when 28 < cost   -> (0, 0, false)
+    | _ when 34 < cost   -> (0, 0, false)
     | _ when n = count   -> match returns with
       | false -> (0, 0, false)
       | true  -> match way with
@@ -153,7 +166,7 @@ let body : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
         | _ when op - 22 < 3 -> (at, cost, values)
         | _                  -> (0, 0, 0)
       | _ when op = 0    -> body b next cost size
-      | _ when op < 18   -> body b next (cost + 1) size
+      | _ when op < 21   -> body b next (cost + 1) size
       | _ when op - 27 < 2 -> body b next (cost + 1) size
       | _ when op - 31 < 7 -> body b next (cost + 1) size
       | _ when op - 40 < 4 -> body b next (cost + 1) size

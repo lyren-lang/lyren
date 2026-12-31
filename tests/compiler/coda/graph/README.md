@@ -269,6 +269,14 @@ The [edits](forwarding.txt) add one block at equal weight, add one
 instruction, export the search or change the number of calls. Exercise
 all three result formats, a wrapped offset and a skipped invalid load.
 
+[probe_results](modules/probe_results.coda) returns a tag, slot and
+payload. Two keys, 1 and 257, have the same low hash byte. A mismatch
+on either the hash or the full key skips the payload read. At weight
+34, the sole call costs 17 against a price of 18. The
+[edits](forwarding.txt) cover both extensions, weight 35, a public
+callee, a single retry and three call sites. The [runs](rewrites.txt)
+check a collision, a missing key, and faults on the selected arm.
+
 [steady_reads](modules/steady_reads.coda) checks the
 [entry edge](../../../../coda/graph/reduction.md#a-read-on-the-entry-edge).
 Compare [the split edges](modules/steady_reads_less.coda) after one and

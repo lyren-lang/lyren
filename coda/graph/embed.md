@@ -176,7 +176,8 @@ entry into a caller. The existing [graft](graft.lyr) maps each edge and
 sends returns to the continuation. Keep all effects and frame charges.
 
 The cost is the number of blocks plus nonliteral instructions before
-their endings. Normally require 2–10 blocks and cost at most 24.
+their endings. A word conversion (`wrap`, `zext` or `sext`) costs one,
+like a word addition. Normally require 2–10 blocks and cost at most 24.
 Always keep the limits of 48 values and 384 work units.
 Only consider a regular call inside a loop with at
 most five arguments and 48 spare value slots under the [pressure
@@ -193,11 +194,21 @@ block, consider the cost of all sites together. [Count](outgoing.lyr)
 the ordinary calls `n` just as for `embed`. If the last call goes,
 `uncalled` can save one copy. Skip this estimate if any list was
 incomplete or an export, tail call, reference or thread needs the
-definition. Otherwise try up to 12 blocks and cost 28. Subtract
+definition. Otherwise try up to 12 blocks. Subtract
 `floor(cost / max(n, 2))` per site, keeping at least half the weight.
-Use the estimate only if it beats the ordinary call without a bonus.
-Otherwise try the original limits and price. This is an estimate.
-A cold site may remain, and every copy still needs the full work budget.
+
+An ordinary call pays for one returned word. Allow another three
+units per extra result, capped at six. A caller can use the tag to
+branch and take the payload only on the matching arm. With this
+credit `r`, cap the original cost at `28 + r` and require the reduced
+cost to be strictly below `6 + 3 * arguments + r`. Never add the
+specialization bonus to this comparison. Otherwise try the original
+limits and price. A cold site may remain, and every copy still needs
+the full work budget.
+
+In [tally](../../.x/bench/std/tally.lyr) the table probe returns three
+words to three calls with four arguments each. The cost of 34 becomes
+23 per site, below 24. A fourth call would raise it to 26.
 
 In Full Havlak the dictionary search has 11 blocks at this point,
 weight 25 and two ordinary calls with three arguments. Its estimated
