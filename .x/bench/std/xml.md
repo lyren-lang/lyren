@@ -75,3 +75,29 @@ tail uses `dup.2d` on a bounded word.
 
 Both Coda executables stayed at 50,408 bytes. Median peak footprint
 was unchanged for text and fell by 16 KiB for attributes.
+
+## Reading literal content
+
+Compare `ffb08a9355` with the shared plain and buffered content scan
+using the same packed compiler, parser driver, inputs and 25 pairs
+above. The four comparisons cover CR, ampersand, less-than and right
+bracket. If a bracket or CR comes first, keep scanning to the actual
+markup boundary. The close check still precedes line normalization.
+See the [tests](../../../tests/next/encoding/xml/read.lyr) for byte
+offsets after CRLF, an earlier bracket and a reference.
+
+On M2 Max the generator emitted `ldr q`, four `cmeq.16b` tests and
+three `orr.16b` combinations. The eight-byte tail uses `dup.2d`.
+
+| Input | Before (ms) | After (ms) | Time | Cycles | Retired |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| site/vectors.svg | 69.60 | 65.99 | −5.3% | −5.2% | −3.6% |
+| site/public/assets/mark.svg | 10.36 | 10.27 | −0.4% | −1.4% | −0.3% |
+| lyren/std/README.md | 15.06 | 14.92 | −0.6% | −0.8% | −1.1% |
+| lyren/syntax/lexer.lyr | 33.85 | 28.85 | −15.2% | −16.8% | −23.2% |
+| One x | 22.49 | 22.49 | +0.3% | +0.4% | +0.4% |
+| 16,384 copies of x | 11.34 | 10.43 | −9.3% | −14.1% | −19.9% |
+
+For 4,096 copies of `x]y`, time fell 0.3%. With a single right
+bracket before 16,384 copies of x, it fell 0.1%. Both programs
+occupied 83,432 bytes. Median peak footprint fell 16 KiB.
