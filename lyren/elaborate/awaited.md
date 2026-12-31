@@ -87,7 +87,9 @@ A constant such as `let x := 5` keeps its number open for its uses too. Once it 
 calls fix, of a table or [of a function](../../tests/soundness/types/number_before_function.lyr),
 `close_kept` leaves it to `close_held`, which decides both. A default given before would
 look like a type that a call told. So a number has the same verdict in any order of the
-declarations.
+declarations. A use as [a length](../../tests/soundness/types/number_before_length.lyr)
+gives the default at once (`constant_now` in [numerals.lyr](numerals.lyr)), and is
+`unsupported expression` where a computation has already taken the number.
 
 ## A number that the calls fix
 
