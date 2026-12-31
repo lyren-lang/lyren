@@ -43,6 +43,12 @@ test](../../tests/compiler/placement/values/bit_branches.lyr) uses all five.
 Equality remains a proposition. A shift only takes its value type from the
 left operand, and division does not wrap.
 
+[Shift scales and low masks](scalars/masks.lyr) enter through [parts.files](parts.files).
+A word has only low bits set exactly when it shares no bits with its wrapping
+successor. The [mask test](../../tests/compiler/placement/values/bit_masks.lyr)
+covers both endpoints, a sparse mask and a dynamic operand. The writer handles
+an all-ones mask before taking any remainder, since its successor is zero.
+
 The Full word reader scans decimal and hexadecimal
 literals within the syntax arena. It reports overflow at the first digit that cannot
 fit. [names.lyr](names.lyr) converts arena offsets to source positions and asks the
