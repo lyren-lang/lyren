@@ -218,6 +218,8 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
 25. [columns.lyr](columns.lyr) borrows the value number table to count words by
     kind for the result and each failure. It keeps the largest count of each kind
     and takes consecutive columns in field order for packing and unpacking.
+    [failure_columns.lyr](failure_columns.lyr) shares one integer word between
+    the variants of a wide failure sum and expands it at the handler.
 26. [failures.lyr](failures.lyr) implements canonical failure-row sorting
     and structural type equality.
 27. [effects.lyr](effects.lyr) lowers catchable `fail e`, prelude failures,

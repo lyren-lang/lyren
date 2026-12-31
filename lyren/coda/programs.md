@@ -403,6 +403,18 @@ Whole-unit lowering is required for closed `switch`es and monomorphization, whil
 
 Prelude failures (`zero_divisor`, `bounds`, `invalid_shift`, `out_of_range`, `oom`) become ordinary failures: results start with `tag` (`0` = `ok`, canonical failure tags, [non-returning op](suspension.md#what-a-clause-does) tags) + shared payload columns. `with attempt` builds right-nested sums; `check` remains only for checker-discharged proofs ([overview](../../coda/.x/spec/overview.md#5-duties-of-the-lowering)). Data `result` keeps its own tag (converting at `?`/`attempt`). `main` runs all drops, prints `main failed with <v>` to stderr (ordered after stdout via `send`) and exits `1`, or exits with `exit`'s code.
 
+[Failure columns](failure_columns.lyr) can carry a non-generic inline sum in two words
+when at least seven constructors take an integer, all payloads use the same
+integer word kind, and the other constructors take nothing. With both tags the
+ordinary return would exceed the eight integer registers used by x86-64.
+All targets use the same rule. The outer tag still identifies the failure.
+The first i32 column holds the constructor tag and one more column carries the
+payload. A forwarding call maps both into its own row after cleanup.
+A handler restores the ordinary representation with zero in every inactive
+payload. Successful values, stored sums and other failures keep their layouts.
+See `payload_shared_word` in the
+[payload tests](../../tests/compiler/coda/next/payload_programs.txt).
+
 Memory page count lives in the module: none if unneeded, else 256 MiB (4,096 pages; 136 KB resident on Linux x86-64 when touching 2 pages, same as 16 pages), overridable via the byte after `P`. [Suite 75](../../tests/compiler/coda/next/README.md) requests small sizes (the [interpreter](../../coda/graph/README.md) stores at most 216 pages and allows at most 3,000,000 steps, with no stream 2 or imports).
 
 ## 9. Order of work

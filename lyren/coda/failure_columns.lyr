@@ -1,0 +1,170 @@
+// Shared columns for large integer failure sums. See programs.md and columns.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let eff_add_error : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f cs ty at -> match eff_shared_word e ty with
+    | 0    -> eff_cols_add e f cs ty at
+    | word -> (
+      let ts := load_word f ir_atype_count_off;
+      let _  := ir_push_atype e f coda_i32 at;
+      let _  := ir_push_atype e f (word - 1) at;
+      match elaborate_failed e with
+        | true  -> 0
+        | false -> store_word f ir_atype_count_off (eff_join_cols e f cs ts 2 at)
+    )
+
+// A non-generic inline failure sum with integer payloads of
+// the same machine kind can send the constructor tag and one shared word.
+// Return the word kind plus one, or zero to retain the ordinary layout.
+let eff_shared_word : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let t := resolve e ty;
+    match true with
+      | _ when opposite (coda_is_inline_sum e t) -> 0
+      | _ when 0 < type_first e t                -> 0
+      | _ when 0 < type_first e (declaration_type e (type_second e t)) -> 0
+      | _ -> eff_shared_from e t (first_constructor e (type_second e t)) 0 0
+  )
+
+let eff_shared_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e t ctor kind n -> match ctor with
+    // Keep small rows as they are. Through six payloads both tags and
+    // all the words fit in the eight passing registers of arch/x64/bank.
+    // Use the same threshold for every target and every caller.
+    | 0 when n < 7 -> 0
+    | 0            -> kind
+    | _ -> (
+      let next := later_constructor e (type_second e t) ctor;
+      let ty   := coda_ctor_payload e ctor t 0;
+      match true with
+        | _ when ty = 0 -> eff_shared_from e t next kind n
+        | _ when opposite (coda_is_int e ty) -> 0
+        | _ -> (
+          let word := coda_word_of_scalar e ty + 1;
+          match true with
+            | _ when kind = 0    -> eff_shared_from e t next word 1
+            | _ when kind = word -> eff_shared_from e t next word (n + 1)
+            | _                  -> 0
+        )
+    )
+
+let eff_pack_error : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty vs cs cn at -> match eff_shared_word e ty with
+    | 0    -> eff_pack_cols e f ty vs cs cn at
+    | word -> (
+      let n := coda_flat_count e f ty at;
+      match elaborate_failed e with
+        | true  -> 0
+        | false -> (
+          let v := eff_combine_words e f (vs + 2) (n - 2) (ir_vlist_at f (vs + 1)) at;
+          eff_push_pair e f (ir_vlist_at f vs, v, word) cs cn at
+        )
+    )
+
+// An inline constructor writes zero for every absent integer payload.
+// This is also true after load and after the expansion below.
+let eff_combine_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f vs left value at -> match left with
+    | 0 -> value
+    | _ -> (
+      let next := emit_binary e f op_or value (ir_vlist_at f vs) at;
+      eff_combine_words e f (vs + 1) (left - 1) next at
+    )
+
+let eff_push_pair :
+  bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | e f (tag, v, word) cs cn at -> (
+    let col := eff_shared_column f cs cn word;
+    let _   := ir_vlist_push e f tag at;
+    let _   := eff_pad_error e f cs 1 col at;
+    let _   := ir_vlist_push e f v at;
+    let _   := eff_pad_error e f cs (col + 1) cn at;
+    cn
+  )
+
+let eff_pad_error : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f cs i stop at -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let _ := ir_vlist_push e f (eff_zero_word e f (ir_atype_get f (cs + i)) at) at;
+      eff_pad_error e f cs (i + 1) stop at
+    )
+
+// Column zero is the i32 tag. A second i32 follows it, an i64
+// follows all i32 columns, including those of the successful result.
+let eff_shared_column : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f cs cn word -> match word with
+    | 1 -> 1
+    | _ -> eff_kind_count f cs (cs + cn) coda_i32
+
+// A shared integer payload has nothing in the callee's frame. If the
+// enclosing function returns the failure, keep it packed across cleanup.
+// Its row may give the failure a different tag or a different column.
+let eff_raise_columns : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty tag cs cn at -> (
+    let word    := eff_shared_word e ty;
+    let depth   := load_word f eff_depth_off;
+    let t       := resolve e ty;
+    let forward := match true with
+      | _ when word = 0 -> false
+      | _ when 0 < load_word f (eff_slot_row 0 + 8) -> false
+      | _                                           -> eff_find_handler e f t depth = 1;
+    match forward with
+      | false -> (
+        let (vs, vc) := eff_unpack_error e f ty tag cs cn at;
+        eff_raise_error e f ty vs vc at
+      )
+      | true  -> (
+        let _    := lost_crossed e f t 1 depth at;
+        let _    := eff_cleanup e f 0 at;
+        let code := eff_find_fn_tag e f t 0 (load_word f eff_fn_meta_base);
+        let out  := ir_vlist_push e f (emit_const32 e f code at) at;
+        let v    := tag + eff_shared_column f cs cn word;
+        let next := load_word f (eff_fn_meta_base + 8);
+        let n    := load_word f (eff_fn_meta_base + 12);
+        let _    := eff_push_pair e f (tag, v, word) next n at;
+        ir_end_return f out (n + 1)
+      )
+  )
+
+let eff_cleanup : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f idx at -> (
+    let _ := lock_failing f 1;
+    let _ := dr_emit_drops_keep e f (dr_get_eff_mark f idx) at;
+    lock_failing f 0
+  )
+
+let eff_unpack_error :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f ty tag cs cn at -> match eff_shared_word e ty with
+    | 0    -> eff_unpack_cols e f ty tag cs cn at
+    | word -> (
+      let t     := resolve e ty;
+      let first := first_constructor e (type_second e t);
+      let vs    := ir_vlist_push e f tag at;
+      let v     := tag + eff_shared_column f cs cn word;
+      let _     := eff_expand_words e f t first 0 (tag, v, word) at;
+      (vs, ir_vlist_start f - vs)
+    )
+
+let eff_expand_words :
+  bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
+  | e f t ctor i cols at -> match ctor with
+    | 0 -> 0
+    | _ -> (
+      let (tag, v, word) := cols;
+      let _ := match coda_ctor_payload e ctor t at with
+        | 0 -> 0
+        | _ -> (
+          let yes  := emit_binary e f op_eq tag (emit_const32 e f i at) at;
+          let low  := emit_binary e f op_sub (emit_const32 e f 0 at) yes at;
+          let mask := match word with
+            | 1 -> low
+            | _ -> emit_unary e f op_extend_s low at;
+          ir_vlist_push e f (emit_binary e f op_and v mask at) at
+        );
+      let next := later_constructor e (type_second e t) ctor;
+      eff_expand_words e f t next (i + 1) cols at
+    )
