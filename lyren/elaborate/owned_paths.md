@@ -323,9 +323,20 @@ cover the order among other owners, loans, failure and the effect row.
 `mut (vec.empty_in r ())`. It bounds the number of live elements by
 counting straight-line pushes of fresh owners of a direct `new u32` type.
 It accepts measurements and discarded pops, and refuses to plan if any
-other expression names the vec. In particular a pop that escapes,
-truncation, a transfer to another binding and growth in a loop still
-need a different plan.
+other expression names the vec. The native generator needs this plan,
+since it ends no elements of its own.
+
+Any other insertion keeps the element in the vec: a pop that escapes, a
+truncation, a transfer to another binding, growth in a loop, and `write`
+or `put` through a tail guard. There the plan marks only the call as the
+[holder](owned_locals.lyr) of the new owner, or of the local that moves
+into it. The evaluator and Coda end what a vec or a guard holds by its
+type, the last element first, and the checker counts the effects of the
+destructor where the vec may end
+([vec_takes_owners](../../tests/compiler/coda/next/owned_cleanup_programs.txt),
+[destructor_vec_quiet_push.lyr](../../tests/soundness/ownership/destructor_vec_quiet_push.lyr)).
+A new owner in `box`, or a push inside an arm that moves an outer local,
+still has no plan.
 
 Every push whose result is discarded becomes a match. Only its error
 arm calls the declared destructor on the returned element. A discarded
