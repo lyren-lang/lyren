@@ -141,14 +141,15 @@ in registers that stay unused:
 | AAPCS64 | The same, but later inputs do not take the free registers | The address of a copy, as a range. Up to four equal floats are floats |
 | AAPCS32 | Words, in registers and then on the stack | The same |
 
-*Tried* against functions compiled by a C compiler for x86-64: 16 bytes behind five words, with
-and without an input behind it, and 24 bytes.
+[c_records.lyr](c_records.lyr) does what the first row says and refuses the larger records on
+AAPCS64. [c_programs.txt](../../tests/compiler/coda/next/c_programs.txt) runs against functions
+that a C compiler made.
 
 | Result | Lowering |
 | --- | --- |
 | At most 8 bytes | One word |
 | 9 to 16 bytes | [Two results](../../coda/graph/imports.md#records-of-c) of the import, *built* |
-| Larger than 16 bytes, System V | The address of the place as the first input, a range. *Tried* |
+| Larger than 16 bytes, System V | The address of the place as the first input, a range, *built* |
 | Larger ones on AAPCS64 | Refused: their address goes in a register that no import reaches. A function of C with an output address helps |
 
 ### Exports
