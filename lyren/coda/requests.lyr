@@ -189,47 +189,67 @@ let req_emit_free_dyn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
     let tot_b  := match extra with
       | 0 -> base_b
       | _ -> emit_binary e f op_add base_b (emit_const32 e f extra at) at;
-    let cls := match is_command f with
-      | true  -> emit_rt_call_n e f req_rt_class
-        (ir_vlist_push e f tot_b at) 1 1 at
-      | false -> req_emit_class_fast e f tot_b at;
-    let raw := match 8 < al with
-      | false -> buf
-      | true  -> emit_load32 e f (emit_binary e f op_sub buf
-        (emit_const32 e f 4 at) at) at;
-    let vl := ir_vlist_start f;
-    let _  := ir_vlist_push e f raw at;
-    let _  := ir_vlist_push e f cls at;
-    let _  := emit_rt_call_n e f req_rt_free vl 2 0 at;
-    let _  := ir_end_jump f done_b 0 0;
+    let _ := match 8 < al with
+      | false -> (match is_command f with
+        | false -> (
+          let slot := req_emit_slot_fast e f tot_b at;
+          let head := emit_load32 e f slot at;
+          let _    := emit_store32 e f buf  head at;
+          let _    := emit_store32 e f slot buf  at;
+          ir_end_jump f done_b 0 0
+        )
+        | true  -> (
+          let cls := emit_rt_call_n e f req_rt_class
+            (ir_vlist_push e f tot_b at) 1 1 at;
+          let vl := ir_vlist_start f;
+          let _  := ir_vlist_push e f buf at;
+          let _  := ir_vlist_push e f cls at;
+          let _  := emit_rt_call_n e f req_rt_free vl 2 0 at;
+          ir_end_jump f done_b 0 0
+        )
+      )
+      | true  -> (
+        let cls := emit_rt_call_n e f req_rt_class
+          (ir_vlist_push e f tot_b at) 1 1 at;
+        let raw := emit_load32 e f (emit_binary e f op_sub buf
+          (emit_const32 e f 4 at) at) at;
+        let vl := ir_vlist_start f;
+        let _  := ir_vlist_push e f raw at;
+        let _  := ir_vlist_push e f cls at;
+        let _  := emit_rt_call_n e f req_rt_free vl 2 0 at;
+        ir_end_jump f done_b 0 0
+      );
     ir_enter_block f done_b
   )
 
-let req_emit_class_fast : bytes -> bytes -> u32 -> u32 -> u32 :=
+// The free list slot of a byte count for the four smallest classes, without a call.
+// Anything larger asks the shared helper for its class.
+let req_emit_slot_fast : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f n at -> (
     let join := ir_new_i32_block e f 1;
-    let _    := req_emit_small_classes e f n join 0 8 at;
-    let _    := ir_enter_block f join;
+    let _    := req_emit_slot_classes e f n join 0 8
+      (fr_base_addr f - req_hdr_size + 4) at;
+    let _ := ir_enter_block f join;
     ir_blk_args_vstart f join
   )
 
-// The size class of a byte count for the four smallest classes, without a call.
-// Anything larger asks the shared helper.
-let req_emit_small_classes :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f n join k cap at -> match k with
+let req_emit_slot_classes :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f n join k cap base at -> match k with
     | 4 -> (
       let cls := emit_rt_call_n e f req_rt_class
         (ir_vlist_push e f n at) 1 1 at;
-      ir_end_jump f join (ir_vlist_push e f cls at) 1
+      let slot := emit_binary e f op_add (emit_const32 e f base at)
+        (emit_binary e f op_shl cls (emit_const32 e f 2 at) at) at;
+      ir_end_jump f join (ir_vlist_push e f slot at) 1
     )
     | _ -> (
       let less := emit_binary e f op_lt_u n (emit_const32 e f (cap + 1) at) at;
       let next := ir_empty_block_at e f at;
       let _    := ir_end_test e f less join
-        (ir_vlist_push e f (emit_const32 e f k at) at) 1 next 0 0;
+        (ir_vlist_push e f (emit_const32 e f (base + 4 * k) at) at) 1 next 0 0;
       let _ := ir_enter_block f next;
-      req_emit_small_classes e f n join (k + 1) (cap * 2) at
+      req_emit_slot_classes e f n join (k + 1) (cap * 2) base at
     )
 
 let req_align_nonnull : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
