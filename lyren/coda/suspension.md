@@ -158,10 +158,10 @@ The compiler adds a shared node for `()` on first use. A program without a
 future can fill the last slot in the syntax tree and still compile, as in
 the [JSPI test](../../tests/compiler/wasm/poll/jspi.test.mjs).
 
-A future with a name keeps the limits of a function value. An owner that its body does not
-use up is lent to it, so its environment has the words and drops nothing. It is refused if
-the body uses one up, or if it leaves the function whose places it names. One that can fail
-is a [value that can fail](programs.md#values-that-can-fail), also as a task or a child.
+A future keeps the [ownership rules for functions](programs.md#functions-that-own).
+Dropping it unpolled drops its moved captures. Borrowed places must outlive it.
+A future that can fail is a [value that can fail](programs.md#values-that-can-fail),
+also as a task or a child.
 
 ### States on one worker
 

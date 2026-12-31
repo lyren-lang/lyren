@@ -80,8 +80,9 @@ let push_empty : bytes -> u32 -> u32 -> u32 -> u32 :=
       push_empty g ty (i + 1) at
     )
 
-// Only an unfinished record with at least two live owners can need a different
-// drop order. Give its unwind entry a separate range above the ten spread rows.
+// An unfinished record remembers initialization order. A record with
+// nominal owners instead remembers which fields have moved out.
+// Give its unwind entry a separate range above the ten spread rows.
 // The cell just past its words follows them across branches, but is never lent.
 let unfinished_offset := 16777216
 
@@ -92,14 +93,27 @@ let assembling : u32 -> bool :=
 // byte 1 of generate_writers.
 let generate_uninit := 60673
 
-let begin_fields : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b name ty -> match true with
-    | _ when opposite (is_product ty) -> 0
-    | _ when part_count g ty < 3      -> 0
-    | _ when 8 < part_count g ty      -> 0
-    | _ when owners_of g ty < 2       -> 0
-    | _ when first_field g b ty = 0   -> 0
-    | _ when local_count g = 0        -> 0
+let tracks_fields : bytes -> u32 -> bool -> bool :=
+  | g ty empty -> match true with
+    | _ when opposite (is_product ty)    -> false
+    | _ when 0 < nominal_drop_index g ty -> false
+    | _ when 8 < part_count g ty         -> false
+    | _ when opposite empty              -> nominal_field_from g ty 0
+    | _ when part_count g ty < 3         -> false
+    | _                                  -> 1 < owners_of g ty
+
+let nominal_field_from : bytes -> u32 -> u32 -> bool :=
+  | g ty i -> match true with
+    | _ when i = part_count g ty -> false
+    | _ when 0 < nominal_drop_index g (part_type g ty i) -> true
+    | _ -> nominal_field_from g ty (i + 1)
+
+let begin_fields : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | g b name ty empty -> match true with
+    | _ when generation_failed g                 -> 0
+    | _ when opposite (tracks_fields g ty empty) -> 0
+    | _ when first_field g b ty = 0              -> 0
+    | _ when local_count g = 0 -> 0
     | _ -> (
       let index := local_count g - 1;
       let entry := local_entry g index;
@@ -108,14 +122,17 @@ let begin_fields : bytes -> bytes -> u32 -> u32 -> u32 :=
         | _ when entry = 0 -> 0
         | _ when opposite (places_owner (local_type g index)) -> 0
         | _ -> (
-          let _     := keep_answer g generate_uninit true;
           let order := fresh_variable g (node_start b name);
           let _     := emit_binding g order;
-          // cell_new adds one. Keep the form above the states of plain cells
-          // so that two fields beginning at the same word can be told apart.
-          let _ := emit_text g "cell_new m ";
-          let _ := emit_decimal g (7 + dropped_form ty);
-          let _ := emit_text g " 1;";
+          let _     := match empty with
+            | false -> emit_text g "cell_new m 0 0;"
+            | true  -> (
+              let _ := keep_answer g generate_uninit true;
+              // cell_new adds one. Keep the form above the states of plain cells.
+              let _ := emit_text g "cell_new m ";
+              let _ := emit_decimal g (7 + dropped_form ty);
+              emit_text g " 1;"
+            );
           store_word g (unwind_record entry) (unwind_action g entry + unfinished_offset)
         )
     )
@@ -129,13 +146,19 @@ let order_cell : bytes -> u32 -> u32 :=
         | false -> 0
         | true  -> local_operand g (local - 1) + words_of (local_type g (local - 1))
 
+let direct_field : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node = tree_select with
+    | false -> false
+    | true  -> node_kind b (unwrapped b (first_child b node)) = tree_name
+
 // A direct write or move changes which top-level fields have arrived. A
 // write through a loan can only renew a live field, see note_field_write.
 let change_order : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
   | g b local node cell written -> match true with
     | _ when cell = 0 -> 0
-    | _ when opposite (node_kind b node = tree_select) -> 0
-    | _ when opposite (node_kind b (unwrapped b (first_child b node)) = tree_name) -> 0
+    | _ when opposite (direct_field b node) -> 0
+    | _ when opposite (only_slots g (owned_in (local_type g (local - 1)))) ->
+      change_mask g b local node cell written
     | _ -> (
       let ty    := owned_in (local_type g (local - 1));
       let label := second_child b node;
@@ -155,8 +178,35 @@ let change_order : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
       let _ := match written with
         | false -> 0
         | true  -> link_field g b node cell i;
-      emit_byte g 59
+      let _ := emit_byte g 59;
+      0
     )
+
+// A nominal owner uses every possible payload. Save the previous bit on
+// a write so the caller only drops a value that was still there.
+let change_mask : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | g b local node cell written -> (
+    let ty  := owned_in (local_type g (local - 1));
+    let i   := field_position b (first_field g b ty) (second_child b node) 0;
+    let at  := node_start b node;
+    let old := match written with
+      | true  -> fresh_variable g at
+      | false -> 0;
+    let _ := match written with
+      | true  -> emit_binding g old
+      | false -> (
+        let _ := reserve_wildcard g at;
+        emit_on_line g 0 "let _ := "
+      );
+    let _ := emit_text     g "field_moved m (cell_word ";
+    let _ := emit_variable g cell;
+    let _ := emit_text     g ") ";
+    let _ := emit_decimal  g i;
+    let _ := match written with
+      | true  -> emit_text g " 0;"
+      | false -> emit_text g " 1;";
+    old
+  )
 
 let field_position : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b field label i -> match true with
@@ -183,8 +233,17 @@ let emit_field_finish : bytes -> u32 -> u32 -> u32 :=
   | g ty cell -> (
     let _ := note_cell_use g uses_read;
     let _ := call_helper g helper_finish (dropped_form ty);
-    let _ := emit_text     g " m (cell_read m ";
+    let _ := match only_slots g ty with
+      | true  -> emit_text g " m (cell_read m "
+      | false -> (
+        let _ := emit_text g " m (live_fields ";
+        let _ := emit_decimal g (part_count g ty);
+        emit_text g " 0 1 (cell_read m "
+      );
     let _ := emit_variable g cell;
+    let _ := match only_slots g ty with
+      | true  -> 0
+      | false -> emit_byte g 41;
     emit_byte g 41
   )
 

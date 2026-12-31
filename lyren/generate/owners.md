@@ -256,6 +256,14 @@ do, see [field_moves.lyr](field_moves.lyr). The move leaves the records of `p.x`
 - `p.x := e;` fills the empty records again
 - each arm of a match may move another field, and the end of `p` drops what is there then
 
+A nominal field with a destructor can use every payload word. For a local
+record with up to eight fields, [empty_places.lyr](empty_places.lyr) uses
+the extra cell after the words to track moved fields. A bit is set when
+its field moves. A write clears the bit and drops the old value only if
+the bit was clear. At scope exit [live_fields](runtime_vecs.lyr) gives
+the finisher the remaining fields in reverse declaration order. A place
+that starts empty still uses that cell for initialization order.
+
 In a unit without a destructor nobody can tell when the other fields end. There the last
 move of a field takes the whole of `p` along, so nothing of `p` is left to drop behind a
 call in the last place. In a unit with one, `p` has its records also for a single move, and

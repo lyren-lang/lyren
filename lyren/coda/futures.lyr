@@ -253,7 +253,9 @@ let future_groups : bytes -> bytes -> u32 -> u32 -> u32 :=
     | true  -> (
       let word := load_word b node;
       let _    := match true with
-        | _ when opposite (node_kind b node = tree_apply) -> 0
+        | _ when node_with b node tree_clauses future_detail ->
+          future_nested b e node
+        | _ when opposite (node_kind b node = tree_apply)    -> 0
         | _ when word % 65536 / 256 = awaited_detail ->
           (
             let _ := future_unlabel b e (group_children b node);
@@ -268,6 +270,86 @@ let future_groups : bytes -> bytes -> u32 -> u32 -> u32 :=
         );
       future_groups b e last (node + 20)
     )
+
+// A future returning another future must not return an environment in
+// its own frame. Bind the inner future alongside the outer one and move
+// it into the outer closure. Neither body runs at construction.
+let future_nested : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let pats := first_child b (first_child b node);
+    match future_result b e pats with
+      | 0 -> 0
+      | before -> (
+        let name := future_hold b e node (next_sibling b before);
+        let _    := record_capture_move b name;
+        store_word b (before + 16) name
+      )
+  )
+
+// Leave a prefix such as give_turn () in the outer body. If it binds
+// or uses locals, the inner environment can depend on running it first.
+let future_result : bytes -> bytes -> u32 -> u32 :=
+  | b e pats -> (
+    let work := next_sibling b pats;
+    let body := unwrapped b work;
+    let ty   := resolve e (marked_type b e work);
+    match true with
+      | _ when opposite (type_kind e ty = type_arrow) -> 0
+      | _ when future_only b body -> pats
+      | _ when node_with b body tree_sequence 0 ->
+        future_after b e (first_child b body)
+      | _                                       -> 0
+  )
+
+let future_after : bytes -> bytes -> u32 -> u32 :=
+  | b e step -> match step with
+    | 0 -> 0
+    | _ -> (
+      let rest := next_sibling b step;
+      match true with
+        | _ when rest = 0                -> 0
+        | _ when future_local b e step   -> 0
+        | _ when 0 < next_sibling b rest -> future_after b e rest
+        | _ when future_only b rest      -> step
+        | _                              -> 0
+    )
+
+let future_local : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node with
+    | 22 -> true
+    | 1  -> match marked_meaning e node with
+      | means_local _ -> true
+      | _             -> false
+    | _  -> future_locals b e (first_child b node)
+
+let future_locals : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node with
+    | 0 -> false
+    | _ when future_local b e node -> true
+    | _                            -> future_locals b e (next_sibling b node)
+
+// Field captures add zero-width patterns around the inner future. A
+// deeper nesting may already have a binding made by future_bind.
+let future_only : bytes -> u32 -> bool :=
+  | b work -> (
+    let inner := unwrapped b work;
+    match true with
+      | _ when 0 < future_work b inner -> true
+      | _ when opposite (node_with b inner tree_sequence 0) -> false
+      | _ -> (
+        let step := first_child b inner;
+        let pats := first_child b step;
+        let rest := next_sibling b step;
+        match true with
+          | _ when opposite (node_kind b step = tree_binding) -> false
+          | _ when node_start b pats < node_end b pats        -> false
+          | _ when rest = 0                -> false
+          | _ when 0 < next_sibling b rest -> false
+          | _ when opposite (future_only b rest)                 -> false
+          | _ when node_kind b (next_sibling b pats) = tree_name -> true
+          | _ -> future_only b (next_sibling b pats)
+      )
+  )
 
 // The labels of the children are in the type of the results already.
 let future_unlabel : bytes -> bytes -> u32 -> u32 :=
@@ -321,13 +403,21 @@ let future_built : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e last node -> (
     let tuple := unwrapped b (second_child b node);
     let _     := future_group b e last node;
-    let held  := future_node b e (load_word b node) (first_child b node) 0;
-    let _     := future_place b node held;
-    let _     := mark_type e held (marked_type b e node);
-    let (steps, names) := future_bind b e (first_child b tuple) held;
-    let _ := store_word b (tuple + 12) names;
+    let names := future_hold b e node (first_child b tuple);
+    store_word b (tuple + 12) names
+  )
+
+// Replace a future by a sequence that binds its children before it.
+// The caller replaces the original children with the returned names.
+let future_hold : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node children -> (
+    let held := future_node b e (load_word b node) (first_child b node) 0;
+    let _    := future_place b node held;
+    let _    := mark_type e held (marked_type b e node);
+    let (steps, names) := future_bind b e children held;
     let _ := store_word b node tree_sequence;
-    store_word b (node + 12) steps
+    let _ := store_word b (node + 12) steps;
+    names
   )
 
 let future_bind : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=

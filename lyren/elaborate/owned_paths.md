@@ -194,6 +194,13 @@ See [MEM.OWN.384 and 385](../.x/tests/ownership/owners/called_rests.lyr) and the
 
 ## Moving a field
 
+For a fresh nominal value in a named field, as in `left := file 7`,
+[owned_locals.lyr](owned_locals.lyr) marks the constructor as a transfer
+to the aggregate. The checker still verifies the resolved constructor.
+If a later initializer fails, the initialized prefix owns the cleanup.
+Once a future captures the field, its cleanup goes with the future.
+See [RUN.UNIT.705–707](../.x/tests/evaluation/units/other_fields.lyr).
+
 [Chapter 26](../.x/spec/26-destruction.md#the-checked-interface) requires
 the fields used by the destructor to remain available. For a destructor
 `| s -> close s.file s.key`, [owned_fields.lyr](owned_fields.lyr) schedules

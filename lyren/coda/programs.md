@@ -348,6 +348,17 @@ A lambda takes along each owner that its body uses up and is lent the others. A 
 - A [known callee](known_callees.lyr) has no value, and its name stands for its environment. That word has the type of the function wherever it goes: whoever takes it along owns the environment, and a drop goes directly to the code for its tag. A function that holds two function values of its own type has no such way, and its drop is refused with `unsupported recursion`. There is one environment for each name, also where a lambda that cannot fail goes to an input that allows a failure.
 - A call takes the environment before its arguments run, but after the input of a pipe. If an argument fails, the function thus ends first ([`capture_callee_first`](../../tests/compiler/coda/next/capture_programs.txt)).
 
+For `future (future work)`, [futures.lyr](futures.lyr) binds the inner
+future in the frame that builds the outer one. The outer future owns it
+until it returns it. Neither body runs at construction. The generated
+bindings for captured fields can move with the inner future. A prefix
+such as `give_turn ()` stays in the outer body. If that prefix uses or
+binds locals, the compiler leaves the tree alone because constructing
+the inner environment may depend on those locals. The ordinary limits
+on escaping closures and failures before the last arrow still apply.
+See `capture_nested_field_prefix` in
+[the capture tests](../../tests/compiler/coda/next/capture_turns.txt).
+
 ### Functions that a call makes
 
 An environment lies in a frame and may not outlive it. So a function whose result holds functions that it makes, as `map f source` of an iterator does, has no body of its own in a program: [inlined.lyr](inlined.lyr) lowers it at each call, as if a `let` bound its inputs. What its functions capture then lies in the frame of the caller, who does the same if its own result holds them. A pipeline of stages thus takes a fixed part of one frame.
