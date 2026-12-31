@@ -395,17 +395,16 @@ The second table has what is only not built. No chapter speaks against it.
 | A cleanup of a cancelled child that fails with an owner of more than 64 bytes, or with one that has other parts than `bool` and `u32` | None yet |
 | A `join` or a `race` with tasks that a function or a value gets. One that has a name or a `match` around it [runs](suspension.md#tasks-of-a-scope) if each use awaits it, or each one is a child of a group | None yet |
 | An owner with a destructor in an arm of a `match`, in a unit that also has a `nat` or an `int` of no known range, such as `1 < 2` | None yet |
-| A closure that outlives the block of the array or the provider that it reads, and one that composes functions with functions as inputs | `TYP.ARRAY.337`, `EFF.HANDLE.255`, `MEM.OWN.053` |
-| A function that gives a provider, alone or in a value | `MEM.ALLOC.072`, `MEM.ALLOC.084`, `RUN.STORE.047`, `kept_counter` |
-| A `with` whose block makes the provider | `MEM.PLACE.332` |
+| A closure that composes functions with functions as inputs | `MEM.OWN.053` |
+| A function at all types that gives a provider, one that gives it as a future, and one that takes a loan beside it. Any other call [runs in its own place](providers.md#functions-that-give-a-provider) | `MEM.ALLOC.084` |
 | A `spawn` in a turn that may go on without its result. The scope needs [room for each turn](suspension.md#9-what-stays-open) ([#3582](https://github.com/lyren-lang/lyren/issues/3582)). In an arm without `next` it runs | `MEM.BORROW.427`, `scope_repeated_spawn`, [`scope_spawn_around_last_turn`, `scope_spawn_before_next`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A function at all types in a tuple, in another function without a name, or as a local name that calls take at two types | `INF.RANK.018`, `INF.RANK.042`, `INF.NAME.040` |
 | A function with a failure behind a letter or as a lambda that is called at once, and `string.copy` as a value | `EFF.FAIL.291`, `INF.APP.654`, `MEM.OWN.365`, `MEM.TEXT.038` |
 | An operation of the host that the program declares itself, and `oom` as the name of a declared function | `EFF.HOST.014` to `029`, `EFF.JOIN.058` |
 | The name of a scalar as an input, clauses that a pipe fills, a decimal constant without a type at `float 16` and `float 128` | `TYP.ARITH.066`, `TYP.CLAUSE.351`, `RUN.NUM.684` |
 | A pair with its size whose array has the length `size + 1`, owns something or lies in another type than a new box, and one of indices | `sized_longer`, `sized_owners`, `sized_owners_matched`, `sized_boxed_before`, `indices_in_a_pair` |
-| A recursion whose measure goes both ways, stays in a frame or is another input, or whose frames take more than 1 MiB, and a record that lends a text of the frame to a last call | `depth_both_ways`, `depth_kept_measure`, `depth_other_number`, `depth_too_wide`, `record_lends_a_local` |
-| A partial application that outlives a block whose box it reads. The checker and the evaluator take it | `kept_lent`, `partial_outlives_block` |
+| For `next_coda` without the word that lets a [recursion run](depth.md) unchecked, which the driver adds on a second try: a recursion whose measure goes both ways, stays in a frame or is another input, or whose frames take more than 1 MiB, and a record that lends a text of the frame to a last call | `depth_both_ways`, `depth_kept_measure`, `depth_other_number`, `depth_too_wide`, `record_lends_a_local` |
+| A function that outlives a block whose values it lends, in a program with a destructor, a guard or a channel. Without one the values [last longer](programs.md#functions-that-outlive-a-block) | None yet |
 | A sum of decimals with a name that is used at another format | `ratio_named_sum` |
 | [Type descriptions](programs.md#types-without-an-instance-of-their-own) for a recursion whose types grow at each turn. No program that ends needs them | `ends_at_larger_type`, which `lyr check` rejects, and `lacking_end`, a sum whose constructor holds it at a larger type |
 | Pointers to boxes and sums that hold themselves. The evaluator does not run these either, so nothing says yet what they give | `ptr_box`, `lent_written` |
