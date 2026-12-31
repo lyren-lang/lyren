@@ -54,7 +54,8 @@ let lend_steps : bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// Name every such owner of one expression, the first one first.
+// Name every such owner of one expression, the first one first, and each call that runs
+// before one of them.
 let lend_end : bytes -> u32 -> u32 -> u32 :=
   | b unit link -> (
     let end  := load_word b link;
@@ -65,15 +66,23 @@ let lend_end : bytes -> u32 -> u32 -> u32 :=
       | 0 -> 0
       | _ when tight b lent_nodes (node_start b end) -> 0
       | _ -> (
-        let value := load_word b lent |> lent_construction b;
+        let value := grouped_call b (load_word b lent);
         let inner := name_lent b end lent value;
         let start := first_child b (first_child b end);
         lend_end b unit (start + 16)
       )
   )
 
-// The word that leads to the first owner of an expression, or zero if anything else but
-// a name or a literal would run before it. ends is true for the whole expression, whose
+// The call in a group, which gets one if it has none.
+let grouped_call : bytes -> u32 -> u32 :=
+  | b arg -> match node_kind b arg * 256 + node_detail b arg with
+    | 2088 -> match lent_construction b arg with
+      | 0     -> first_child b arg
+      | value -> value
+    | _    -> group_call b arg
+
+// The word that leads to the first owner of an expression or the first call before it. Zero
+// if anything else but a name or a literal would run before it. ends is true for the whole expression, whose
 // value leaves it.
 let lent_inside : bytes -> u32 -> u32 -> bool -> bool -> u32 :=
   | b unit node named ends -> match node_kind b node * 256 + node_detail b node with
@@ -82,17 +91,25 @@ let lent_inside : bytes -> u32 -> u32 -> bool -> bool -> u32 :=
         lent_inside b unit (first_child b node) named ends
       | _                             -> 0
     | word -> match node_kind b node with
-      | 6 when counts (word % 256) -> (
-        let left  := first_child b node;
-        let right := next_sibling b left;
-        match node_kind b (input_place b left) with
-          | 1 -> lent_inside b unit right true  false
-          | 2 -> lent_inside b unit right named false
-          | _ -> lent_inside b unit left  named false
-      )
-      | 7 when word % 256 < 2 -> lent_called b unit node named ends
-      | 17 when ends          -> lent_inside b unit (first_child b node) named false
-      | _                     -> 0
+      | 6 when counts (word % 256) -> lent_operand b unit node named
+      | 7 when word % 256 < 2      -> lent_called b unit node named ends
+      | 17 when ends -> lent_inside b unit (first_child b node) named false
+      | _            -> 0
+
+let lent_operand : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b unit node named -> (
+    let left  := first_child b node;
+    let right := next_sibling b left;
+    match node_kind b (input_place b left) with
+      | 1 -> lent_inside b unit right true  false
+      | 2 -> lent_inside b unit right named false
+      | _ -> match lent_inside b unit left named false with
+        | 0     -> (
+          let later := lent_inside b unit right named false;
+          run_before b unit (node + 12) named later
+        )
+        | found -> found
+  )
 
 // The same for a call. Its result leaves the whole expression, so it may hold no loan.
 let lent_called : bytes -> u32 -> u32 -> bool -> bool -> u32 :=
@@ -146,9 +163,73 @@ let lent_argument : bytes -> u32 -> u32 -> u32 -> bool -> bool -> u32 :=
         | 1 -> lent_argument b unit later (arg + 16) true  ends
         | 2 -> lent_argument b unit later (arg + 16) named ends
         | _ -> match opened_by b unit input arg with
-          | 0 -> lent_inside b unit arg named false
+          | 0 -> lent_or_behind b unit later link named ends
           | value when may_write b unit value named -> 0
           | _                                       -> given_link b later link ends
+  )
+
+// An owner in the argument at the link, or in one behind it.
+let lent_or_behind : bytes -> u32 -> u32 -> u32 -> bool -> bool -> u32 :=
+  | b unit ty link named ends -> (
+    let arg := load_word b link;
+    match lent_inside b unit arg named false with
+      | 0     -> (
+        let later := lent_argument b unit ty (arg + 16) named ends;
+        run_before b unit link named later
+      )
+      | found -> found
+  )
+
+// What stands at the link runs before the owner that later leads to. It gets a name first
+// if it is a call that tells its result, or a sum with one, and writes no place that a name
+// in front of it may read. Without an owner nothing needs a name.
+let run_before : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b unit link named later -> match later with
+    | 0 -> 0
+    | _ -> match told_before b unit (load_word b link) named with
+      | true  -> link
+      | false -> 0
+
+let told_before : bytes -> u32 -> u32 -> bool -> bool :=
+  | b unit node named -> (
+    let first := first_child b node;
+    match node_kind b node * 256 + node_detail b node with
+      | 2088 when 0 < first -> match next_sibling b first with
+        | 0 -> told_before b unit first named
+        | _ -> false
+      | 1579 -> told_sides b unit first named // a + b
+      | 1581 -> told_sides b unit first named
+      | 1578 -> told_sides b unit first named
+      | word when word / 256 = 7 -> match node_kind b first with
+        | 1 -> told_by_call b unit node named
+        | _ -> false
+      | _                        -> false
+  )
+
+// One side may be a name or a literal, whose type the other one tells.
+let told_sides : bytes -> u32 -> u32 -> bool -> bool :=
+  | b unit left named -> (
+    let right := next_sibling b left;
+    match simple_kind b left with
+      | true  -> told_before b unit right named
+      | false -> match told_before b unit left named with
+        | false -> false
+        | true  -> match simple_kind b right with
+          | true  -> true
+          | false -> told_before b unit right named
+  )
+
+let simple_kind : bytes -> u32 -> bool :=
+  | b node -> node_kind b (input_place b node) - tree_name < 2
+
+let told_by_call : bytes -> u32 -> u32 -> bool -> bool :=
+  | b unit call named -> (
+    let head := first_child b call;
+    match written_type b (first_child b unit) head with
+      | 0 -> false
+      | _ when may_write b unit call named                -> false
+      | ty when plain_end b ty (next_sibling b head) head -> true
+      | ty -> gives_on b ty (next_sibling b head)
   )
 
 let given_link : bytes -> u32 -> u32 -> bool -> u32 :=

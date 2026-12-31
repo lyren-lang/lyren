@@ -313,21 +313,25 @@ would run after it now. Behind a name the owner must write no place, as in
 `both n (set n)`, and what makes it no `async`, since another task could write there. A
 call that suspends keeps the owner in its frame, so a lost race ends it. Everything else
 stays `unsupported destructor`. See
-[RUN.PROG.833 to 842](../.x/tests/evaluation/programs/unnamed_owners.lyr) and the attacks
+[RUN.PROG.833 to 843](../.x/tests/evaluation/programs/unnamed_owners.lyr) and the attacks
 `unnamed_owner_*` in [tests/soundness/ownership](../../tests/soundness/ownership).
 
 In `look (view (file 3))` for a `view : ref file -> ref file` the owner lives to the end
 of the expression around. [lent_ends.lyr](lent_ends.lyr) puts the name in front of that
-one, as in `(let t := file 3; look (view t))`. The expression is the value of a binding or
-an assignment, a step, a body, a guard, or the right side of `∧` and `∨`. The way from
-there to the owner goes through arithmetic, calls and the subject of a match, whose owner
-lasts through the arms. Nothing but names and literals may stand on its left. So
-`look (view (file 3)) + other ()` works and `other () + look (view (file 3))` is not
-supported yet. The type of `view` must show the loan in its result, as `ref file` and
-`option (ref file)` do. For a named region or a type of the program the owner might have
-to end with the call, so that stays unsupported, too. So does
-`future (slow (view (file 3)))`, as chapter 26 does not say whether the owner goes with the
-future ([#10244](https://github.com/lyren-lang/lyren/issues/10244)).
+one, as in `(let t := file 3; look (view t))`. The expression is the value of a binding
+or an assignment, a step, a body, a guard, or the right side of `∧` and `∨`. The way
+from there to the owner goes through arithmetic, calls and the subject of a match, whose
+owner lasts through the arms. A call on its left runs first, so it gets a name in front
+of the owner: `other () + look (view (file 3))` becomes `(let a := other (); let t :=
+file 3; a + look (view t))`, and `both (view (file 3)) (view (file 4))` names both
+owners and the first view. Such a call has a written type without type parameters in its
+result. Sums, differences and products with one get a name as well. Anything else than
+that, a name or a literal on the left is not supported yet, nor is a call that writes a
+place while a name in front of it may read it. The type of `view` must show the loan in
+its result, as `ref file` and `option (ref file)` do. For a named region or a type of
+the program the owner might have to end with the call, so that stays unsupported, too.
+So does `future (slow (view (file 3)))`, as chapter 26 does not say whether the owner
+goes with the future ([#10244](https://github.com/lyren-lang/lyren/issues/10244)).
 
 The input of a pipeline is lent in the same way, as in `file 3 |> look` or `open 3 |> view |>
 look`. It runs before the other inputs of its call, so it ends behind their owners, and nothing
