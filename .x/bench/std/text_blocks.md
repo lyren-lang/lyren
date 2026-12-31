@@ -173,3 +173,35 @@ search. On 24,000 copies of x, time rose 0.7%, or 3.3% with two line
 feeds prepended. The executable remained 33,896 bytes. Median peak
 footprint fell by 16 KiB. The small standalone Wasm test exporting
 line and column packed into a word grew from 1,354 to 1,998 bytes.
+
+## Hexadecimal output on Apple M2 Max
+
+The [hex encoder](../../../lyren/std/next/encoding/hex.lyr) reads
+eight bytes and writes sixteen ASCII digits per step inside the same
+128-byte chunks. For each group of four bytes the AArch64 release
+build uses one 32-bit load and one 64-bit store. Up to seven final
+bytes use the same digit table as before.
+
+With the packed tools including #9344, build a Full minimal package
+with `lyr build --release` at `26679c9b0b` and with this change. Read
+the input followed by its lowercase spelling from Python's
+`bytes.hex()`. Split at one third of the buffer length. Compare every
+`hex.encode hex.lower` result to that spelling and check the hit count.
+Use the 21,377 bytes of `lyren/syntax/lexer.lyr`, the same file after
+Python's `zlib.compress(source, 6)`, four copies of `bytes(range(256))`
+and short prefixes of the lexer. Alternate 25 process pairs after two
+warm-up pairs. Times include startup and input. Report medians in ms,
+median paired percentage changes and `/usr/bin/time -l` counters.
+
+| Input | Calls | Before | After | Time | Cycles | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Compressed lexer, 5,867 bytes | 384 | 11.79 | 10.30 | -12.6% | -18.4% | -32.1% |
+| Lexer | 384 | 58.33 | 52.45 | -9.8% | -11.0% | -25.8% |
+| All bytes, 1 KiB | 12,000 | 25.19 | 17.29 | -32.2% | -37.4% | -42.6% |
+| 64 bytes | 120,000 | 16.88 | 12.85 | -24.9% | -31.7% | -38.6% |
+
+The four rows won 25, 23, 25 and 24 pairs. Four bytes took 0.2%
+more time and one byte took 1.4% more. Both native executables were
+33,896 bytes with unchanged median peak footprint. A Wasm comparison
+export taking the case, input and expected string grew from 1,490
+to 1,826 bytes with the explicit oom handler at `7cda914c0d`.

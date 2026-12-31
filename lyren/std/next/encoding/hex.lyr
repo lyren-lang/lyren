@@ -13,7 +13,7 @@ let env.core.(
   effect.(fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref, stack),
-  num.(u8, u32),
+  num.(u8, u32, u64),
   result.(err, ok),
   text.(bytes, str, string),
 )
@@ -122,13 +122,66 @@ let write_runs :
     let take := match slice.len data - at with
       | rem when 128 < rem -> 128
       | rem                -> rem;
-    let out  := fill_hex take digits data at buf 0;
+    let out  := fill_hex (u64 (digits[10] - 58)) take digits data at buf 0;
     let more := "${made}${chunk_of out buf}";
     write_runs digits (left - 1) (at + take) more buf data
   )
   | _ _ _ made _ _ -> made
 
+// Convert two independent groups per step. Keep the 128-byte input
+// limit and append schedule. Use the digit table for the final one to seven bytes.
 let fill_hex :
+  u64 -> u32 -> ref (array u8 16) -> bytes -> u32 -> mut {s} (slice u8) -> u32 ->
+    u32 / state s :=
+  | extra rem digits data at buf out
+    when 8 ≤ rem
+      ∧ 8 ≤ slice.len data
+      ∧ at ≤ slice.len data - 8
+      ∧ 16 ≤ slice.len buf
+      ∧ out ≤ slice.len buf - 16 -> (
+        let raw  := pack data[at] data[at + 1] data[at + 2] data[at + 3];
+        let code := hex_word extra raw;
+        let more := pack data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+        let next := hex_word extra more;
+        store_word out code buf;
+        store_word (out + 8) next buf;
+        fill_hex extra (rem - 8) digits data (at + 8) buf (out + 16)
+      )
+  | _ rem digits data at buf out -> tail_hex rem digits data at buf out
+
+let pack : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
+
+// Space four input bytes two lanes apart, then interleave their high
+// and low digits. Adding six sets bit four only for digits 10 to 15.
+// The extra distance from ':' to 'A' or 'a' stays within each byte.
+let hex_word : u64 -> u32 -> u64 :=
+  | extra raw -> (
+    let pair  := (u64 raw | (u64 raw << 16)) & 0x0000ffff0000ffff;
+    let lanes := (pair | (pair << 8)) & 0x00ff00ff00ff00ff;
+    let nibs  := ((lanes >> 4) | (lanes << 8)) & 0x0f0f0f0f0f0f0f0f;
+    let high  := ((nibs + 0x0606060606060606) & 0x1010101010101010) >> 4;
+    nibs + 0x3030303030303030 + high * extra
+  )
+
+// Split through u32 halves so native code can combine the byte stores.
+let store_word : u32 -> u64 -> mut {s} (slice u8) -> () / state s :=
+  | out code buf when 8 ≤ slice.len buf ∧ out ≤ slice.len buf - 8 -> (
+    let low := u32 (code & 0xffffffff);
+    let top := u32 (code >> 32);
+    buf[out] := u8 (low & 255);
+    buf[out + 1] := u8 ((low >> 8) & 255);
+    buf[out + 2] := u8 ((low >> 16) & 255);
+    buf[out + 3] := u8 ((low >> 24) & 255);
+    buf[out + 4] := u8 (top & 255);
+    buf[out + 5] := u8 ((top >> 8) & 255);
+    buf[out + 6] := u8 ((top >> 16) & 255);
+    buf[out + 7] := u8 ((top >> 24) & 255);
+    ()
+  )
+  | _ _ _ -> ()
+
+let tail_hex :
   u32 -> ref (array u8 16) -> bytes -> u32 -> mut {s} (slice u8) -> u32 ->
     u32 / state s :=
   | rem digits data at buf out
@@ -139,7 +192,7 @@ let fill_hex :
         let b := data[at];
         buf[out] := digits[u32 (b >> 4)];
         buf[out + 1] := digits[u32 (b & 15)];
-        fill_hex (rem - 1) digits data (at + 1) buf (out + 2)
+        tail_hex (rem - 1) digits data (at + 1) buf (out + 2)
       )
   | _ _ _ _ _ out -> out
 
