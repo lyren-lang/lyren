@@ -428,7 +428,10 @@ let lower_lanes_question : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32,
       | true  -> (
         let lanes := lanes_held e ty;
         let (ms, width) := mask_first f vs lanes;
-        let v := ask_words e f how ms (128 / width) lanes at;
+        let v := match how with
+          | _ when how = lanes_any -> ask_joined e f how ms width lanes at
+          | _ when how = lanes_all -> ask_joined e f how ms width lanes at
+          | _                      -> ask_words e f how ms (128 / width) lanes at;
         ir_vlist_one e f v at
       )
   )
@@ -451,6 +454,43 @@ let ask_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
       | false -> own
   )
+
+// Join complete mask words before asking any/all, so the reduction runs once.
+let ask_joined :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f how vs width lanes at -> (
+    let per  := 128 / width;
+    let full := lanes / per;
+    let rest := lanes - full * per;
+    match full < 2 with
+      | true  -> ask_words e f how vs per lanes at
+      | false -> (
+        let joined := join_mask_words e f how vs full at;
+        let own    := ask_word e f how joined per per at;
+        match rest with
+          | 0 -> own
+          | _ -> (
+            let tail := ask_words e f how (vs + full) per rest at;
+            match how with
+              | _ when how = lanes_any -> emit_binary e f op_or  own tail at
+              | _                      -> emit_binary e f op_and own tail at
+          )
+      )
+  )
+
+let join_mask_words :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f how vs count at -> match count with
+    | 1 -> ir_vlist_at f vs
+    | _ -> (
+      let half  := count / 2;
+      let left  := join_mask_words e f how vs half at;
+      let right := join_mask_words e f how (vs + half) (count - half) at;
+      let does  := match how with
+        | _ when how = lanes_any -> does_vor
+        | _                      -> does_vand;
+      emit_lanes_bits e f does left right at
+    )
 
 // Only so many lanes of a word belong to the mask.
 let ask_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=

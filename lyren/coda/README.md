@@ -221,7 +221,7 @@ A handler is for Program mode too, see [links.md](links.md).
 | `<<`, `>>` on integer vectors | `vshl`, `vshr_u` or `vshr_s` with one shared `i32`; a count that is no numeral takes the scalar `lt_u` guard first |
 | `simd.shuffle` | One `shuffle` if `<= 2` source `v128`s, else several |
 | `simd.bitmask` | Join the masked `vbits` results in lane order, low word first |
-| `simd.any`, `simd.all`, `simd.count_true` comparisons | `vbits` masking unused lanes; [lanes.lyr](lanes.lyr) pairwise-adds counts for direct `<= 32`-bit comparisons; any other use gives a small `nat`, so only a program has it |
+| `simd.any`, `simd.all`, `simd.count_true` comparisons | `vbits` masking unused lanes; [lanes.lyr](lanes.lyr) joins complete mask words with `vor`/`vand` before one `vbits` for `any`/`all`, and pairwise-adds counts for direct `<= 32`-bit comparisons; any other use gives a small `nat`, so only a program has it |
 | `simd.load`, `simd.store` | `load128`/`store128` plus lane-by-lane tail |
 | In record/cell/array/closure; `xs[at..at + 4]` | 16 bytes per `v128`; bounds check before access (dropped by optimizer when provable, e.g. `at := x & 60` on 64-element array) |
 
