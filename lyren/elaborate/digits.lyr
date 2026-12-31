@@ -1,0 +1,160 @@
+// The digits of a nat, an int or a rational have one owner, chapter 15. Such a number
+// copies only where its known range gives each copy a form in line. What computes,
+// compares, converts or shows a number reads the digits where they are:
+//
+//   let f : nat -> (nat, nat) / alloc, fail oom :=
+//     | n -> (n + n, n)
+//
+// The last field takes n itself, and (n, n) needs nat.copy.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Whether a name keeps a number whose known range lets each copy lie in line.
+let keeps_digits : bytes -> u32 -> bool :=
+  | e index -> match dynamic_digits e (resolve e (binding_type e index)) with
+    | false -> false
+    | true  -> zero_state e (index + 1) = known_range
+
+// Whether a proof could still bound the digits that keep the value of a name from
+// copying. An input that no guard speaks of has no bound.
+let unread_digits : bytes -> u32 -> bool :=
+  | e index -> match copied_whole e (binding_type e index) with
+    | true  -> opposite (zero_state e (index + 1) = 1)
+    | false -> false
+
+// Whether the use at hand only reads the digits of a value of this type.
+let reads_digits : bytes -> u32 -> u32 -> bool :=
+  | e ty how -> match load_word e digits_read = 1 with
+    | false -> false
+    | true  -> match how = use_consume with
+      | true  -> dynamic_digits e (resolve e ty)
+      | false -> false
+
+// Begin to check an operand, which reads the digits of the place that it names. Every
+// other expression makes a number of its own. This gives what to restore behind it.
+let begin_reading : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let around := load_word e digits_read;
+    let place  := unwrapped b node;
+    let named  := match true with
+      | _ when node_kind b place = tree_name -> true
+      | _ when opposite (projects b place)   -> false
+      | _ -> node_kind b (projected_place b e place) = tree_name;
+    let _ := match named with
+      | true  -> store_word e digits_read 1
+      | false -> store_word e digits_read 0;
+    around
+  )
+
+let end_reading : bytes -> u32 -> u32 -> u32 :=
+  | e around ty -> (
+    let _ := store_word e digits_read around;
+    ty
+  )
+
+let synth_read : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node how -> (
+    let around := begin_reading b e node;
+    synth b e node how |> end_reading e around
+  )
+
+// Whether a use of a declared number leaves it there: a read, or a copy of a known range.
+let keeps_constant : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node ty -> match true with
+    | _ when reads_digits e ty use_consume   -> true
+    | _ when dynamic_digits e (resolve e ty) -> range_of b e node 0 = 0
+    | _ when opposite (copied_whole e ty)    -> false
+    | _ when copyable e ty -> false
+    | _                    -> fixed_digits b e (constant_value b e node)
+
+// Whether every part of a constant has a known range, as in (3, [7, 8, 9]).
+let fixed_digits : bytes -> bytes -> u32 -> bool :=
+  | b e value -> (
+    let node := unwrapped b value;
+    match node_kind b node with
+      | _ when value = 0 -> false
+      | _ when opposite (has_room e (node_start b node)) -> false
+      | 9  -> fixed_parts b e (first_child b node)
+      | 29 -> fixed_parts b e (first_child b node)
+      | _  -> range_of b e node 1 = 0
+  )
+
+let fixed_parts : bytes -> bytes -> u32 -> bool :=
+  | b e part -> match part with
+    | 0 -> true
+    | _ -> match fixed_digits b e part with
+      | true  -> fixed_parts b e (next_sibling b part)
+      | false -> false
+
+// Every use of a declared value shares it, with types in braces or without.
+let share_declared : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e node declared ty how at -> (
+    let kept := match how = use_consume with
+      | true  -> keeps_constant b e node ty
+      | false -> false;
+    let _ := match kept with
+      | true  -> 0
+      | false -> use_declared e ty how at;
+    let _ := count_shared e ty;
+    lost_value b e node declared ty at
+  )
+
+// A note asks that the type of an unknown copies. An exact number meets it only where its
+// own range is known, which the argument tells, so gives_copy leaves a mark. This is the
+// argument that fixes the type, or one of a type that an expected result has fixed:
+//
+//   let dup : a -> (a, a) := | x -> (x, x)
+//   let f : u8 -> (nat, nat) := | b -> dup (nat b)
+//
+// Where the type stands inside of another one, as in a list, no range is at hand.
+let begin_owed : bytes -> u32 :=
+  | e -> (
+    let around := load_word e digits_owed;
+    let _      := store_word e digits_owed 0;
+    around
+  )
+
+let end_owed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e domain argument around -> (
+    let ty   := resolve e domain;
+    let owes := match type_kind e domain = type_meta with
+      | false -> false
+      | true  -> match has_note e domain note_copies with
+        | false -> false
+        | true  -> copied_whole e ty;
+    let direct := match owes with
+      | true  -> opposite (copyable e ty)
+      | false -> false;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when direct -> (
+        let _ := store_word e digits_owed 0;
+        match argument_range b e ty argument with
+          | 0 -> 0
+          | 2 -> refuse_copy e ty (node_start b argument)
+          | _ -> unsupported e missing_generic (node_start b argument)
+      )
+      | _ when 0 < load_word e digits_owed ->
+        unsupported e missing_generic (node_start b argument)
+      | _                                  -> store_word e digits_owed around
+  )
+
+// The range of an argument as range_of ranks it. The digits inside of an input may be any.
+let argument_range : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e ty argument -> match dynamic_digits e ty with
+    | true  -> range_of b e argument 0
+    | false -> match named_local b e argument with
+      | 0     -> 1
+      | found -> match zero_state e found = 1 with
+        | true  -> 2
+        | false -> 1
+
+// What a declaration still owes at its end, as map dup does, stays unread.
+let settle_owed : bytes -> bytes -> u32 -> u32 :=
+  | b e at -> match load_word e digits_owed with
+    | 0 -> 0
+    | _ -> (
+      let _ := store_word e digits_owed 0;
+      unsupported e missing_generic at
+    )

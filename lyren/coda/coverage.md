@@ -83,7 +83,7 @@ waits for code, not for an answer.
 | A recursion without a bound, memory for work behind `k`, a place of run-time size | The inferred [`fail stack_full`](../.x/spec/31-cost.md#depth-and-effects) | Lyren, the checker. Decided in [#3575](https://github.com/lyren-lang/lyren/issues/3575) |
 | Recursive `async` functions, `spawn` in a helper | A check of the states that are kept. It accepts a function that awaits itself today | Lyren, the checker. Decided in [#3582](https://github.com/lyren-lang/lyren/issues/3582) |
 | Texts with holes | `oom` for a full text space, and the provider of `with alloc` | Coda and the generator. The checker asks for `alloc, fail oom` ([#3566](https://github.com/lyren-lang/lyren/issues/3566)) |
-| A second owner of a `nat` | The check of its bounds. It accepts `\| x -> (x, x)` on any `nat` today | Lyren, the checker. Decided in [#3597](https://github.com/lyren-lang/lyren/issues/3597) |
+| A second owner of a `nat` whose range the checker knows, as `let n := nat b; (n, n)` | A copy in place of a number that may have a block. The checker refuses any other second owner ([#3597](https://github.com/lyren-lang/lyren/issues/3597)) | Coda (`exact_twice`). The generator runs it |
 | `dyn` | How a program makes, calls and stores one. A use is rejected | Lyren, [#9318](https://github.com/lyren-lang/lyren/issues/9318) |
 | `ref_cell` | Its operations, its guards and the answer on a conflict. A use is rejected | Lyren, [#9316](https://github.com/lyren-lang/lyren/issues/9316) |
 | `mem.reserve`, pinned places | The form of a layout, the use of a block and its end. A use is `unsupported type` | Lyren, [#9317](https://github.com/lyren-lang/lyren/issues/9317) |

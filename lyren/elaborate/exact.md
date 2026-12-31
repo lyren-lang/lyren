@@ -21,13 +21,33 @@ more of both kinds.
 
 ## A second owner
 
+By [chapter 15](../.x/spec/15-numeric.md#ownership-of-digits) the digits of a `nat`, an
+`int` or a `rational` have one owner. So does each value that holds such a number.
+[copies.lyr](copies.lyr) says that these types do not copy, and [digits.lyr](digits.lyr)
+adds what belongs to the use:
+
+- An operator, an order, a hole, a conversion, an index and a `match` whose patterns
+  bind nothing read the digits and leave the owner in its name, also behind a loan.
+- A name or a constant with a known range, by the list above, copies.
+- A second use of any other name is an error if the number comes from an input that no
+  guard speaks of, and unsupported `effects` where the range is unread.
+- A function that copies its argument leaves a [note](copied.lyr) on the type. The range
+  of the argument has to answer it. Where the type stands inside of another one, as in
+  `list.map dup xs`, the call is unsupported `generic`.
+- Erased uses and types need no owner.
+
+A closure that only reads an outer number borrows it, so it cannot leave the block of
+that number. A closure over a number of known range takes a copy.
+
 `nat.copy` and `int.copy` borrow a number and give a second one, under the row
-`alloc, fail oom`, see [chapter 15](../.x/spec/15-numeric.md#ownership-of-digits). The
-rule stands with those of `string.copy` in [text_operations.lyr](text_operations.lyr),
-and a program may pass the bare name as a function. The evaluator and the generator let
-both owners share what lies inline, as their sums ask for no storage either.
-[Coda](../coda/exact_convert.lyr) asks the provider in place for a block if the digits
-have one.
+`alloc, fail oom`. The rule stands with those of `string.copy` in
+[text_operations.lyr](text_operations.lyr), and a program may pass the bare name as a
+function. The evaluator and the generator let both owners share what lies inline, as
+their sums ask for no storage either. [Coda](../coda/exact_convert.lyr) asks the
+provider in place for a block if the digits have one.
+
+A function whose clause leaves the width of its input open, as `| n -> (n, n + 1)` may,
+still copies it. [Coda](../coda/exact_uses.lyr) refuses such a program with a `nat`.
 
 ## Natural subtraction
 
