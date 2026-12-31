@@ -11,6 +11,7 @@ let env.core.(
   result.(err, ok),
   text.(bytes, str, string),
 )
+let env.alloc.vec.(reserve)
 let env.std.(
   list,
   list.(cons, list, nil),
@@ -310,12 +311,41 @@ let {pub} chosen : ref glob -> list string -> list string / alloc, fail oom, div
 // before ASCII preserves every character boundary of a valid text.
 let {pub} escape : str -> string / alloc, fail oom :=
   | text -> (
-    let room   := arena 4294967295;
-    let quoted := escape_in room (str.bytes text);
-    match str.from_utf8 (vec.view quoted) with
+    let data := str.bytes text;
+    match needs_escape 0 data with
+      | false -> "${text}"
+      | true  -> escaped data
+  )
+
+// A sign needs at least one extra byte. Reserve the minimum before quoting.
+let escaped : bytes -> string / alloc, fail oom :=
+  | data when slice.len data < 4294967295 -> (
+    let room := arena 4294967295;
+    let out : vec u8 := mut (vec.empty_in room ());
+    match reserve (slice.len data + 1) out with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    quote 0 data out;
+    match str.from_utf8 (vec.view out) with
       | ok made -> "${made}"
       | err _   -> ""
   )
+  | _                                     -> fail (oom ())
+
+let needs_escape : u32 -> bytes -> bool :=
+  | at data when at < slice.len data -> (
+    match is_sign data[at] with
+      | true  -> true
+      | false -> needs_escape (at + 1) data
+  )
+  | _ _ -> false
+
+let is_sign : u8 -> bool :=
+  | 42 -> true
+  | 63 -> true
+  | 91 -> true
+  | 92 -> true
+  | _  -> false
 
 let {pub} escape_in : provider -> bytes -> vec u8 / alloc, fail oom :=
   | room data -> (
@@ -327,12 +357,9 @@ let {pub} escape_in : provider -> bytes -> vec u8 / alloc, fail oom :=
 let quote : u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | at data out when at < slice.len data -> (
     let next := data[at];
-    match next with
-      | 42 -> put 92 out
-      | 63 -> put 92 out
-      | 91 -> put 92 out
-      | 92 -> put 92 out
-      | _  -> ();
+    match is_sign next with
+      | true  -> put 92 out
+      | false -> ();
     put next out;
     quote (at + 1) data out
   )
