@@ -19,6 +19,16 @@ as `(_ + _) x`, requests on the arrow that takes it.
 `/ alloc, fail oom` repairs it. [TYP.ARITH](../.x/tests/types/arithmetic/storage.lyr) has
 more of both kinds.
 
+## A second owner
+
+`nat.copy` and `int.copy` borrow a number and give a second one, under the row
+`alloc, fail oom`, see [chapter 15](../.x/spec/15-numeric.md#ownership-of-digits). The
+rule stands with those of `string.copy` in [text_operations.lyr](text_operations.lyr),
+and a program may pass the bare name as a function. The evaluator and the generator let
+both owners share what lies inline, as their sums ask for no storage either.
+[Coda](../coda/exact_convert.lyr) asks the provider in place for a block if the digits
+have one.
+
 ## Natural subtraction
 
 [Chapter 15](../.x/spec/15-numeric.md#natural-subtraction) fixes the

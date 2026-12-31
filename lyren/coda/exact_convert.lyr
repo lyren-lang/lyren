@@ -206,3 +206,55 @@ let exact_nearest : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       | false -> emit_unary e f op_wrap word at;
     ir_vlist_one e f (emit_unary e f op_from_bits bits at) at
   )
+
+// `nat.copy n` and `int.copy n` borrow n and give it a second owner. A small number is its
+// own word. The digits of a larger one get a block of their own from the provider in place,
+// which has room for them alone, and the sign stands in the upper half of the word.
+let lower_digits_copy :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f head argument at -> match true with
+    | _ when argument = 0                -> (unsupported e missing_expression at, 0)
+    | _ when 0 < next_sibling b argument -> (unsupported e missing_expression at, 0)
+    | _ when opposite (copies_digits_member b head) ->
+      (unsupported e missing_expression at, 0)
+    | _ -> (
+      let mark := dr_mark f;
+      let from := lower_exact b e f argument at;
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> (
+          let word := exact_copied e f from at;
+          let _    := dr_emit_drops_to e f mark at;
+          ir_vlist_one e f word at
+        )
+    )
+
+let exact_copied : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f from at -> (
+    let old   := emit_unary e f op_wrap from at;
+    let small := emit_binary e f op_and old (emit_const32 e f 1 at) at;
+    let join  := exact_join e f 1 at;
+    let large := ir_new_block e f 0 0 at;
+    let _     := ir_end_test e f small join (ir_vlist_push e f from at) 1 large 0 0;
+    let _     := ir_enter_block f large;
+    // The count of the digits and the digits stand behind the class of the block.
+    let four  := emit_const32 e f 4 at;
+    let start := emit_binary e f op_add old four at;
+    let count := emit_load32 e f start at;
+    let both  := emit_binary e f op_add count (emit_const32 e f 1 at) at;
+    let bytes := emit_binary e f op_shl both  (emit_const32 e f 2 at) at;
+    let whole := emit_binary e f op_add bytes four at;
+    let k     := emit_rt_call_n e f req_rt_class (ir_vlist_push e f whole at) 1 1 at;
+    let block := exact_request e f k at;
+    let _     := emit_copy e f (emit_binary e f op_add block four at) start bytes at;
+    let sign  := emit_binary e f op_and from (emit_const64 e f 0 4294967295 at) at;
+    let word  := emit_binary e f op_or sign (emit_unary e f op_extend_u block at) at;
+    let _     := ir_end_jump f join (ir_vlist_push e f word at) 1;
+    let _     := ir_enter_block f join;
+    ir_blk_args_vstart f join
+  )
+
+let copies_digits_member : bytes -> u32 -> bool :=
+  | b head -> match text_member_of b (first_child b head) with
+    | copies_digits -> true
+    | _             -> false

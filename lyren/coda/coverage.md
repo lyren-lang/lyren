@@ -133,6 +133,7 @@ owner, as for both parts of `(x, x)`, needs checked bounds that give each copy a
 inline form, see [chapter 15](../.x/spec/15-numeric.md#ownership-of-digits), decided in
 [#3597](https://github.com/lyren-lang/lyren/issues/3597). Without them the value
 moves. So the lowering counts no owners of digits and asks for no block to copy them.
+Only [`nat.copy` and `int.copy`](exact_convert.lyr) do, from the provider in place.
 
 | Type or operation | Lowering |
 | --- | --- |
