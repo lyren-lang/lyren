@@ -3,9 +3,9 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <mach/vm_page_size.h>
-#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "commands.h"
 
 __asm__(".section __TEXT,__const\n"
         ".globl _lyren_linalg_kernels, _lyren_linalg_kernels_end\n"
@@ -13,24 +13,9 @@ __asm__(".section __TEXT,__const\n"
         "_lyren_linalg_kernels_end:\n.byte 0\n.text\n");
 extern const char lyren_linalg_kernels[], lyren_linalg_kernels_end[];
 
-// The numbers of commands.lyr.
-enum {
-    SKIP, FILL, MULTIPLY, PLUS, MINUS, TIMES, OVER, SCALE, GATE, GATHER, GATHER_TIMES,
-    GATHER_OVER, RESIDUAL, RELU, EXP, LOGARITHM, LOGISTIC, SWISH, SMOOTH, SUM, SQUARED,
-    CLASSIFY, CODES,
-    // From here on only for join.
-    UPDATE = CODES,
-};
-enum { ADD = 1, FLIP_X = 2, FLIP_Y = 4, SINGLE = 8, BANKS = 16 };
 enum { DECLINED, DONE, FAILED };
 enum { AHEAD = 2 };
 enum { TEAM = 256, FOLD = 16 * TEAM, LANES = 32 };
-
-typedef struct {
-    uint32_t code, rows, cols, inner, width, flags, dst, x, y, z;
-    float real;
-} command;
-_Static_assert(sizeof(command) == 44, "eleven words");
 
 typedef struct {
     uint32_t rows, cols, inner, width;
@@ -45,7 +30,7 @@ typedef struct {
 
 typedef struct {
     uint32_t code, rows, cols, parts;
-    bool add, single, flip_a, flip_b, edge, tail;
+    bool add, single, flip_a, flip_b, edge, tail, row, rectify, gated;
 } variant;
 
 static id<MTLDevice> device;
@@ -77,8 +62,9 @@ static bool ready(void) {
 }
 
 static id<MTLComputePipelineState> pipeline(NSString *name, variant v) {
-    NSString *key = [NSString stringWithFormat:@"%@ %u %u %u %u %d%d%d%d%d%d", name, v.code, v.rows, v.cols,
-                                               v.parts, v.add, v.single, v.flip_a, v.flip_b, v.edge, v.tail];
+    NSString *key = [NSString stringWithFormat:@"%@ %u %u %u %u %d%d%d%d%d%d%d%d%d", name, v.code, v.rows, v.cols,
+                                               v.parts, v.add, v.single, v.flip_a, v.flip_b, v.edge, v.tail,
+                                               v.row, v.rectify, v.gated];
     id<MTLComputePipelineState> state = pipelines[key];
     if (state) return state;
     MTLFunctionConstantValues *values = [MTLFunctionConstantValues new];
@@ -92,6 +78,9 @@ static id<MTLComputePipelineState> pipeline(NSString *name, variant v) {
     [values setConstantValue:&v.edge type:MTLDataTypeBool atIndex:7];
     [values setConstantValue:&v.tail type:MTLDataTypeBool atIndex:8];
     [values setConstantValue:&v.parts type:MTLDataTypeUInt atIndex:9];
+    [values setConstantValue:&v.row type:MTLDataTypeBool atIndex:10];
+    [values setConstantValue:&v.rectify type:MTLDataTypeBool atIndex:11];
+    [values setConstantValue:&v.gated type:MTLDataTypeBool atIndex:12];
     NSError *error = nil;
     id<MTLFunction> function = [library newFunctionWithName:name constantValues:values error:&error];
     if (function) state = [device newComputePipelineStateWithFunction:function error:&error];
@@ -190,14 +179,17 @@ static variant tiled(variant v, uint32_t m, uint32_t k, uint32_t n) {
 static void product(pass *p, const span spans[4], const command *c) {
     uint32_t m = c->rows, k = c->inner, n = c->cols;
     shape s = {m, n, k, 0, c->real};
-    variant v = {.add = c->flags & ADD, .single = c->code == UPDATE, .flip_a = c->flags & FLIP_X, .flip_b = c->flags & FLIP_Y};
+    variant v = {
+        .add = c->flags & ADD, .single = c->flags & SCALED, .flip_a = c->flags & FLIP_X, .flip_b = c->flags & FLIP_Y,
+        .row = c->flags & ROW, .rectify = c->flags & RECTIFY, .gated = c->flags & GATED,
+    };
     if (m < 8 || n < 8) {
         dispatch(p, @"dots", v, spans, false, s, MTLSizeMake(n, m, 1), line(LANES), 0, false);
         return;
     }
     v = tiled(v, m, k, n);
     // One block for the ends of the operands, then the sums of each part.
-    unsigned blocks = v.parts > 1 ? 1 + v.rows * v.cols * v.parts : v.edge || v.tail;
+    unsigned blocks = v.parts > 1 || v.row || v.rectify || v.gated ? 1 + v.rows * v.cols * v.parts : v.edge || v.tail;
     dispatch(p, @"product", v, spans, false, s, MTLSizeMake(tiles(n, v.cols), tiles(m, v.rows), 1),
              line(LANES * v.parts), 256 * blocks, false);
 }
@@ -226,62 +218,6 @@ static void fold(pass *p, uint32_t code, span x, span y, uint64_t at, span out, 
     }
 }
 
-typedef struct {
-    uint64_t dst, x, y, z;
-} extent;
-
-// The items behind each operand. A wrong list must not reach the GPU.
-static extent extents(const command *c) {
-    uint64_t n = (uint64_t)c->rows * c->cols, small = (uint64_t)c->inner * c->width;
-    uint64_t left = c->flags & SINGLE ? 1 : n;
-    switch (c->code) {
-    case FILL: return (extent){n, 0, 0, 0};
-    case MULTIPLY: case UPDATE: return (extent){n, (uint64_t)c->rows * c->inner, (uint64_t)c->inner * c->cols, 0};
-    case PLUS: case MINUS: case TIMES: case OVER: return (extent){n, left, small, 0};
-    case SCALE: return (extent){n, left, 0, 0};
-    case GATE: return (extent){n, left, n, 0};
-    case GATHER: return (extent){small, n, 0, 0};
-    case GATHER_TIMES: return (extent){small, n, n, 0};
-    case GATHER_OVER: return (extent){small, n, n, small};
-    case RESIDUAL: return (extent){n, n, n, 1};
-    case RELU: case EXP: return (extent){n, n, 0, 0};
-    case LOGARITHM: case LOGISTIC: case SWISH: case SMOOTH: return (extent){2 * n, n, 0, 0};
-    case SUM: return (extent){1, n, 0, 0};
-    case SQUARED: return (extent){1, n, n, 0};
-    case CLASSIFY: return (extent){n + 1, n, c->rows, 0};
-    default: return (extent){0};
-    }
-}
-
-static unsigned bank(const command *c, int operand) { return c->flags / BANKS >> operand & 1; }
-
-static bool repeats(const command *c) {
-    return c->width && c->cols % c->width == 0 && (c->inner == 1 || c->inner == c->rows);
-}
-
-static bool valid(const command *c, const size_t counts[2]) {
-    if (c->code >= CODES) return false;
-    if (c->code == SKIP) return true;
-    extent e = extents(c);
-    uint64_t sizes[4] = {e.dst, e.x, e.y, e.z};
-    uint32_t starts[4] = {c->dst, c->x, c->y, c->z};
-    for (int i = 0; i < 4; i++)
-        if (sizes[i] > UINT32_MAX || (sizes[i] && starts[i] + sizes[i] > counts[bank(c, i)])) return false;
-    // The threads of one dispatch have no order, so no operand may overlap the result.
-    for (int i = 1; i < 4; i++)
-        if (sizes[i] && bank(c, i) == bank(c, 0) && starts[i] < c->dst + e.dst && c->dst < starts[i] + sizes[i]) return false;
-    if (c->code == CLASSIFY && c->flags & ADD) return false;
-    bool pairs = c->code >= PLUS && c->code <= OVER, gathers = c->code >= GATHER && c->code <= GATHER_OVER;
-    return e.dst && e.x + (c->code == FILL) && (!(pairs || gathers) || repeats(c));
-}
-
-static bool classed(const command *c, const uint32_t *labels) {
-    if (c->code != CLASSIFY) return true;
-    for (uint32_t i = 0; i < c->rows; i++)
-        if (labels[c->y + i] >= c->cols) return false;
-    return true;
-}
-
 static void encode(pass *p, const command *c, const span banks[2]) {
     extent e = extents(c);
     uint64_t sizes[4] = {e.dst, e.x, e.y, e.z};
@@ -298,7 +234,7 @@ static void encode(pass *p, const command *c, const span banks[2]) {
     variant v = {.code = c->code, .add = add, .single = (c->flags & SINGLE) != 0};
     switch (c->code) {
     case SKIP: return;
-    case MULTIPLY: case UPDATE:
+    case MULTIPLY:
         product(p, spans, c);
         return;
     case SUM: case SQUARED:
@@ -343,56 +279,6 @@ static bool measure(const command *commands, size_t count, const size_t counts[2
     }
     *bytes = 4 * spare;
     return true;
-}
-
-typedef struct {
-    unsigned bank;
-    uint64_t from, to;
-} area;
-
-static area touched(const command *c, int operand) {
-    extent e = extents(c);
-    uint64_t at = (const uint32_t[4]){c->dst, c->x, c->y, c->z}[operand];
-    return (area){bank(c, operand), at, at + (const uint64_t[4]){e.dst, e.x, e.y, e.z}[operand]};
-}
-
-static bool meets(area a, area b) { return a.bank == b.bank && a.from < b.to && b.from < a.to; }
-
-static bool reads(const command *c, area a) {
-    for (int i = 1; i < 4; i++)
-        if (meets(touched(c, i), a)) return true;
-    return c->flags & ADD && meets(touched(c, 0), a);
-}
-
-static bool uses(const command *c, area a) { return reads(c, a) || meets(touched(c, 0), a); }
-
-// The next command from i on that uses an area.
-static size_t next_use(const command *list, size_t count, size_t i, area a) {
-    while (i < count && !uses(&list[i], a)) i++;
-    return i;
-}
-
-// Let a product change the weights itself if nothing but their update reads
-// it. That holds if a later command writes over it before the list ends.
-static void join(command *list, size_t count) {
-    for (size_t i = 0; i < count; i++) {
-        command *c = &list[i];
-        if (c->code != MULTIPLY || c->flags & ADD || c->rows < 8 || c->cols < 8) continue;
-        area result = touched(c, 0);
-        size_t j = next_use(list, count, i + 1, result);
-        if (j == count || list[j].code != SCALE || !(list[j].flags & ADD)) continue;
-        area from = touched(&list[j], 1), weights = touched(&list[j], 0);
-        if (from.from != result.from || from.to != result.to || next_use(list, count, i, weights) != j) continue;
-        size_t k = next_use(list, count, j + 1, result);
-        if (k == count || reads(&list[k], result)) continue;
-        area over = touched(&list[k], 0);
-        if (over.from > result.from || over.to < result.to) continue;
-        c->code = UPDATE;
-        c->flags = (c->flags & ~BANKS) | (list[j].flags & BANKS) | ADD;
-        c->dst = list[j].dst;
-        c->real = list[j].real;
-        list[j].code = SKIP;
-    }
 }
 
 static bool encode_all(id<MTLCommandBuffer> buffer, const command *commands, size_t count, const span banks[2],

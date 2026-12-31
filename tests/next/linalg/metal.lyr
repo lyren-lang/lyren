@@ -14,7 +14,7 @@ let env.core.(
 )
 let env.std.(
   linalg.commands,
-  linalg.commands.(blank, command, grad, value),
+  linalg.commands.(blank, command, grad, place, value),
   linalg.host, linalg.metal, linalg.stream, vec,
 )
 
@@ -38,7 +38,8 @@ let main :=
         vec.grow 90000 (| _ -> f32 0) c;
         vec.grow 90000 (| _ -> f32 0) d;
         let long  := exercise sums (shapes + others) a b c d w;
-        let joint := updates (3 * 9 * 4 * 9 * 2) a b c d w;
+        let list  := mut (vec.empty_in room ());
+        let joint := joins 4000 list a b c d w;
         (true, plain + long + joint + ahead metal.on_gpu)
       )
       | false -> (false, 0)
@@ -71,81 +72,193 @@ let exercise :
         | false -> case
   )
 
-// Metal lets a product change the weights itself where only their update reads
-// it. Put every kind of use before, instead of and after that update. The
-// answer is 0, or the number of the first list that differs plus 300000.
-let updates :
-  u32 -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) ->
-    mut (vec f32) -> u32 / alloc, fail oom, fail bounds, state :=
-  | 0 _ _ _ _ _ -> 0
-  | n a b c d w -> (
-    let i     := n - 1;
-    let shape := mod i 3;
-    let list  := [
-      use 1 shape,
-      use (mod (div i 3) 9) shape,
-      update (mod (div i 27) 4) shape,
-      use (mod (div i 108) 9) shape,
-      use (div i 972) shape,
-    ];
-    draw 33000 n a;
-    draw 33000 (n + 77) b;
-    draw 33000 n c;
-    draw 33000 (n + 77) d;
-    host.run list[0..5] a b w;
-    match metal.offer list[0..5] c d w with
+// Metal joins commands where no other one needs what lies between them. Run
+// random lists as they are, and once more with a command after each that reads
+// everything, so that nothing can join. The bits have to be equal. The answer
+// is 0, or the number of the first list that differs plus 300000.
+let joins :
+  u32 -> mut (vec command) -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) ->
+    mut (vec f32) -> mut (vec f32) -> u32 / alloc, fail oom, fail bounds, state :=
+  | 0 _ _ _ _ _ _    -> 0
+  | n list a b c d w -> (
+    draw 15000 n a;
+    draw 15000 (n + 77) b;
+    draw 15000 n c;
+    draw 15000 (n + 77) d;
+    vec.truncate 0 list;
+    compose 0 n false list;
+    let joined := metal.offer (vec.view list) a b w;
+    vec.truncate 0 list;
+    compose 0 n true list;
+    let apart := metal.offer (vec.view list) c d w;
+    match joined ∧ apart ∧ same 15000 0 a c ∧ same 15000 0 b d with
+      | true  -> joins (n - 1) list a b c d w
       | false -> 300000 + n
-      | true  -> match same 33000 0.0002 a c ∧ same 33000 0.0002 b d with
-        | true  -> updates (n - 1) a b c d w
-        | false -> 300000 + n
   )
 
-let extent : u32 -> (u32, u32, u32) :=
-  | 0 -> (16, 8, 8)
-  | 1 -> (33, 41, 20)
-  | _ -> (24, 48, 389)
+let compose : u32 -> u32 -> bool -> mut (vec command) -> () / alloc, fail oom, state :=
+  | k n apart list when k < 18 -> (
+    join_up (random k n) list;
+    match apart with
+      | true  -> (
+        let all := mut (blank commands.gate 1 15000 (value 20000));
+        all.x := value 0;
+        all.y := grad 0;
+        join_up all list
+      )
+      | false -> ();
+    compose (k + 1) n apart list
+  )
+  | _ _ _ _ -> ()
 
-// The gradient lies at 100, the weights at 29000 and other results at 31000.
-let use : u32 -> u32 -> command :=
-  | kind shape -> (
-    let (rows, cols, inner) := extent shape;
-    let c := mut (
+let join_up : command -> mut (vec command) -> () / alloc, fail oom, state :=
+  | c list -> match vec.push c list with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// A random number for a use of command k in list n.
+let pick : u32 -> u32 -> u32 -> u32 :=
+  | use k n -> mixed (mixed (n * 18 + k) + use)
+
+let mixed : u32 -> u32 :=
+  | x -> (
+    let y := (x ^ (x >> 16)) * 0x45d9f3b;
+    let z := (y ^ (y >> 16)) * 0x45d9f3b;
+    z ^ (z >> 16)
+  )
+
+// Six places for results. No command writes to the place of the last one.
+let slot : u32 -> u32 -> u32 :=
+  | 0 n -> mod (pick 0 0 n) 6
+  | k n -> mod (slot (k - 1) n + 1 + mod (pick 0 k n) 5) 6
+
+let held : u32 -> place :=
+  | i when i < 3 -> value (3000 + 2000 * i)
+  | i            -> grad (3000 + 2000 * (i - 3))
+
+// The last result, or any place but the one that the command changes.
+let last : u32 -> u32 -> place :=
+  | k n -> held (mod (slot k n + 5 - mod (pick 0 k n) 5) 6)
+
+let other : u32 -> u32 -> place :=
+  | k n -> held (mod (slot k n + 1 + mod (pick 1 k n) 5) 6)
+
+// Twelve commands of a layer or its gradient, often with one thing changed.
+// Then most places lose what they hold.
+let random : u32 -> u32 -> command :=
+  | k n when k < 12 -> (
+    let (rows, cols, inner) := match mod n 4 with
+      | 0 -> (16, 8, 8)
+      | 1 -> (33, 41, 20)
+      | 2 -> (4, 12, 8)
+      | _ -> (24, 24, 17);
+    let kind := mod (pick 2 k n) 16;
+    let into := held (slot k n);
+    let c    := mut (
       match kind with
-        | 0 -> blank commands.skip     1    1    (value 0)
-        | 1 -> blank commands.multiply rows cols (grad  100)
-        | 2 -> blank commands.multiply rows cols (grad  100)
-        | 3 -> blank commands.fill     2    cols (grad  100)
-        | 4 -> blank commands.fill     rows cols (grad  100)
-        | 5 -> blank commands.relu     rows cols (value 31000)
-        | 6 -> blank commands.relu     rows cols (value 31000)
-        | 7 -> blank commands.fill     2    cols (value 29000)
-        | _ -> blank commands.scale    rows cols (value 31000)
+        | 4  -> blank (commands.zip commands.plus) rows cols into
+        | 5  -> blank (commands.zip commands.plus) rows cols into
+        | 6  -> blank (commands.zip commands.plus) rows cols into
+        | 7  -> blank commands.relu  rows cols into
+        | 8  -> blank commands.relu  rows cols into
+        | 9  -> blank commands.gate  rows cols into
+        | 10 -> blank commands.gate  rows cols into
+        | 11 -> blank commands.scale rows cols into
+        | 12 -> blank commands.scale rows cols into
+        | 13 -> blank commands.scale  rows cols (value 10000)
+        | 14 -> blank commands.gather rows cols (grad  12000)
+        | 15 -> blank commands.fill     2    cols into
+        | _  -> blank commands.multiply rows cols into
     );
-    c.add := decide_bool ((kind = 2) ∨ (kind = 8));
-    c.inner := inner;
-    c.real := 0.25;
     c.x := match kind with
-      | 5 -> grad 100
-      | 6 -> value 29000
-      | 8 -> grad 100
-      | _ -> value 0;
-    c.y := value 10000;
+      | _ when kind < 3                -> value 0
+      | _ when mod (pick 4 k n) 12 = 0 -> other k n
+      | _                              -> last k n;
+    c.y := match kind with
+      | 0 -> value 1000
+      | 1 -> value 1000
+      | 4 -> value 2000
+      | _ -> other k n;
+    c.width := cols;
+    c.inner := match kind with
+      | 4  -> 1
+      | 5  -> 1
+      | 6  -> rows
+      | 14 -> 1
+      | _  -> inner;
+    c.add := decide_bool ((kind = 13) ∨ (kind = 14));
+    c.real := match kind with
+      | 11 -> 1
+      | 12 -> 1
+      | 14 -> 1
+      | _  -> -0.5;
+    match mod (pick 3 k n) 32 with
+      | 0  -> (
+        c.rows := rows - 1;
+        ()
+      )
+      | 1  -> (
+        c.rows := rows + 1;
+        ()
+      )
+      | 10 -> (
+        c.add := true;
+        ()
+      )
+      | 11 -> (
+        c.real := 2;
+        ()
+      )
+      | 2  -> (
+        c.add := true;
+        ()
+      )
+      | 3  -> (
+        c.single := true;
+        ()
+      )
+      | 4  -> (
+        c.x := moved c.x;
+        ()
+      )
+      | 5  -> (
+        c.dst := moved c.dst;
+        ()
+      )
+      | 6  -> (
+        c.y := c.x;
+        ()
+      )
+      | 7  -> (
+        c.width := 1;
+        ()
+      )
+      | 8  -> (
+        c.rows := cols;
+        c.cols := rows;
+        c.width := rows;
+        ()
+      )
+      | 9  -> (
+        c.x := moved c.x;
+        c.rows := rows - 1;
+        ()
+      )
+      | _  -> ();
+    match kind with
+      | 6 -> (
+        c.inner := c.rows;
+        ()
+      )
+      | _ -> ();
     c
   )
+  | k n -> match mod (pick 1 k n) 4 with
+    | 0 -> blank commands.skip 1 1 (value 0)
+    | _ -> blank commands.fill 1 1500 (held (k - 12))
 
-// Subtract the gradient, or do something that only looks like it.
-let update : u32 -> u32 -> command :=
-  | kind shape -> (
-    let (rows, cols, _) := extent shape;
-    let c := mut (blank commands.scale rows cols (value 29000));
-    c.add := decide_bool (¬(kind = 1));
-    c.single := decide_bool (kind = 2);
-    c.x := match kind with
-      | 3 -> grad 101
-      | _ -> grad 100;
-    c.real := -0.5;
-    c
-  )
+let moved : place -> place :=
+  | p -> place (grads := p.grads, at := p.at + 1)
 
 let copies := arena 4000
 

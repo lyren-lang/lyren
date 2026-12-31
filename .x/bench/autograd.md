@@ -320,18 +320,18 @@ steps on the same Mac, with the [kernels below](#kernels-on-the-gpu).
 
 | Batch × inputs × hidden | Accelerate | Metal, K = 1 | K = 4 | K = 16 |
 | --- | ---: | ---: | ---: | ---: |
-| 8 × 16 × 16 | 4 | 185 | 78 | 53 |
-| 64 × 128 × 256 | 48 | 186 | 85 | 62 |
-| 128 × 128 × 256 | 82 | 198 | 93 | 68 |
-| 256 × 256 × 256 | 176 | 233 | 118 | 89 |
-| 256 × 256 × 512 | 278 | 308 | 159 | 123 |
-| 256 × 512 × 512 | 386 | 366 | 204 | 156 |
-| 128 × 784 × 1,024 | 586 | 474 | 266 | 201 |
+| 8 × 16 × 16 | 4 | 191 | 78 | 51 |
+| 64 × 128 × 256 | 48 | 189 | 86 | 63 |
+| 128 × 128 × 256 | 82 | 202 | 93 | 67 |
+| 256 × 256 × 256 | 176 | 236 | 118 | 90 |
+| 256 × 256 × 512 | 278 | 299 | 151 | 116 |
+| 256 × 512 × 512 | 386 | 364 | 194 | 146 |
+| 128 × 784 × 1,024 | 586 | 467 | 250 | 187 |
 
 A submission costs the GPU about 150 µs and the twelve commands of a step about 50 µs.
 `metal.run` counts 0.25 ms for a submission, since the GPU answers more slowly after a
 pause. With that it chose the faster device for K = 1. For K = 4 and 16 it took up to
-1.25 times as long as the other device near the limit.
+1.3 times as long as the other device near the limit.
 
 ### Batches ahead
 
@@ -381,15 +381,38 @@ runs that repeat one command 64 times.
   takes on average 5% longer than the best tile for a shape and at most 36% longer.
 - **Repeated operands.** For `gather` eight SIMD groups share the rows, and each lane has
   a column. `plus` runs over rows and columns and needs no division.
-- **Joined updates.** The product that gives the gradient of the large weights and their
-  update take 102 µs apart and 59 µs as one command.
 - **Whole epochs.** The [example](../../lyren/examples/autograd/README.md) went from
   152 [151, 159] to 94 [93, 105] ms with 128 images in a batch, and from 96 [96, 104] to
   80 [80, 87] ms with 1,024. MLX took 105 and 67 ms in the same rounds. The sums have
-  another order now, which changed a loss by up to 0.022%.
+  another order now, which changed a loss by up to 0.022%. These numbers include the
+  joined updates of the next section.
 - **What is left.** With 1,024 images the two large products take 363 and 352 µs, against
-  318 and 336 µs in MLX. Commands on single items take about 250 µs of a step, and most
-  of that is reading and writing memory.
+  318 and 336 µs in MLX.
+
+### Joined commands
+
+Most time of a command on single items goes to reading and writing memory. With 1,024
+images such commands took about 250 of the 1,250 µs of a step. The adapter
+[joins them](../../lyren/std/linalg/README.md#metal) with the product in front.
+
+| Commands of a step | Apart | Joined |
+| --- | ---: | ---: |
+| Product for the gradient of the large weights, update | 102 | 59 |
+
+The rest saves a whole epoch of the [example](../../lyren/examples/autograd/README.md)
+this many milliseconds, as the median and [min, max] of the epochs 2 to 5 in three runs.
+
+| Images in a batch | Only updates joined | Bias, relu, gate and copies as well |
+| --- | ---: | ---: |
+| 128 | 94 [93, 102] | 79 [78, 83] |
+| 1,024 | 80 [80, 83] | 71 [71, 78] |
+
+- **Results.** Losses and right answers of all epochs have the same bits.
+- **Last step.** Nothing in the last step of a list is joined, since its results stay on
+  the tape. The larger batch gains less because its lists have two steps instead of
+  twelve.
+- **Cost.** Looking for commands to join takes 2.8 ms of CPU time in an epoch of 468 steps.
+  The GPU did not wait for it.
 
 ### Commands on the CPU
 

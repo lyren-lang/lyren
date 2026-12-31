@@ -141,9 +141,11 @@ whether the GPU ran the list.
   to each threadgroup, which reads both operands in place. Up to eight SIMD groups
   share the terms if these are many or the tiles few. A tile past the edge moves
   back inside the matrix.
-- A product whose result only a `scale` with `add` reads, as for the gradient of
-  weights, changes the weights itself. The adapter does this if a later command of the
-  list writes over that result, so a program sees no difference.
+- The adapter [joins commands](darwin/commands.h) if nobody can see what lies between
+  them, because a later command of the list writes over it. A product then adds a
+  repeated row, applies `relu` or `gate`, or changes weights by `scale` with `add`.
+  Readers of a copy, which is a `scale` by one, take the original. The results have the
+  same bits.
 - The GPU works on the pages of the two buffers without a copy. An import
   [may not keep an address](../../coda/README.md#native-calls), so every call maps
   the pages again. That took about 0.2 ms for 30 MB on an M3 Pro.
@@ -179,9 +181,10 @@ export LYREN_LD="$PWD/lyren/std/linalg/darwin/ld.sh"
 "$lyr" test //std/linalg:spec
 ```
 
-The first program compares the GPU with the host on 3,768 commands and 1,944
-lists, the second trains a network on both. For a Mac without a suitable GPU they
-print `false` in front. The Macs of CI have none, so run both programs after a
+The first program compares the GPU with the host on 3,768 commands. It also runs
+4,000 random lists as they are and once more so that nothing can join, and wants equal
+bits. The second program trains a network on both. For a Mac without a suitable GPU
+they print `false` in front. The Macs of CI have none, so run both programs after a
 change to the adapter. To let Metal check the calls and the memory accesses of a
 built program, set `MTL_DEBUG_LAYER=1` and `MTL_SHADER_VALIDATION=1`.
 

@@ -13,7 +13,12 @@ constant uint COLS [[function_constant(6)]];
 constant bool EDGE [[function_constant(7)]];
 constant bool TAIL [[function_constant(8)]];
 constant uint PARTS [[function_constant(9)]];
-constant bool SHARED = EDGE || TAIL || PARTS > 1;
+// What a product does with each item: add a row, relu, keep it under a gate.
+constant bool ROW [[function_constant(10)]];
+constant bool RECTIFY [[function_constant(11)]];
+constant bool GATED [[function_constant(12)]];
+constant bool BY_ITEM = PARTS > 1 || ROW || RECTIFY || GATED;
+constant bool SHARED = EDGE || TAIL || BY_ITEM;
 
 // The numbers of commands.lyr.
 enum : uint {
@@ -26,6 +31,10 @@ struct shape {
   float real;
 };
 
+static float rectified(float v) { return v <= 0 ? 0 : v; }
+
+static float gated(float v, float gate) { return v * (gate <= 0 ? 0.f : 1.f); }
+
 #define UNROLL _Pragma("clang loop unroll(full)")
 
 // One threadgroup computes one tile of 8 ROWS by 8 COLS outputs, reading both
@@ -33,7 +42,8 @@ struct shape {
 // the end moves back inside the matrix and stores only the outputs that its
 // neighbors leave out.
 kernel void product(device const float *a [[buffer(0)]], device const float *b [[buffer(1)]],
-                    device float *c [[buffer(3)]], constant shape &s [[buffer(4)]],
+                    device const float *z [[buffer(2)]], device float *c [[buffer(3)]],
+                    constant shape &s [[buffer(4)]],
                     threadgroup float *spare [[threadgroup(0), function_constant(SHARED)]],
                     uint2 group [[threadgroup_position_in_grid]],
                     uint part [[simdgroup_index_in_threadgroup]],
@@ -82,7 +92,7 @@ kernel void product(device const float *a [[buffer(0)]], device const float *b [
       UNROLL for (uint q = 0; q < COLS; q++)
         simdgroup_multiply_accumulate(sums[r][q], x[r], y[q], sums[r][q]);
   }
-  if (PARTS > 1) {
+  if (BY_ITEM) {
     threadgroup float *all = spare + 64;
     UNROLL for (uint r = 0; r < ROWS; r++)
       UNROLL for (uint q = 0; q < COLS; q++)
@@ -96,8 +106,12 @@ kernel void product(device const float *a [[buffer(0)]], device const float *b [
           float sum = 0;
           UNROLL for (uint p = 0; p < PARTS; p++)
             sum += all[64 * ((p * ROWS + r) * COLS + q) + 8 * w + u];
-          if (!EDGE || (i + 8 * r + w >= top && j + 8 * q + u >= left))
-            out[w * n + u] = (SINGLE ? sum * s.real : sum) + (ADD ? out[w * n + u] : 0);
+          if (EDGE && (i + 8 * r + w < top || j + 8 * q + u < left)) continue;
+          if (SINGLE) sum *= s.real;
+          if (ROW) sum += z[j + 8 * q + u];
+          if (RECTIFY) sum = rectified(sum);
+          if (GATED) sum = gated(sum, z[(i + 8 * r + w) * n + j + 8 * q + u]);
+          out[w * n + u] = ADD ? sum + out[w * n + u] : sum;
         }
       }
     return;
@@ -174,14 +188,14 @@ kernel void items(device const float *x [[buffer(0)]], device const float *y [[b
     const float q = y[j];
     r = CODE == PLUS ? p + q : CODE == MINUS ? p - q : CODE == TIMES ? p * q : p / q;
   } else if (CODE == SCALE) r = x[SINGLE ? 0 : i] * s.real;
-  else if (CODE == GATE) r = x[SINGLE ? 0 : i] * (y[i] <= 0 ? 0.f : 1.f);
+  else if (CODE == GATE) r = gated(x[SINGLE ? 0 : i], y[i]);
   else if (CODE == GATHER) r = s.real * x[i];
   else if (CODE == GATHER_TIMES) r = s.real * (x[i] * y[i]);
   else if (CODE == GATHER_OVER) r = s.real * (x[i] * (y[i] / z[i]));
   else if (CODE == RESIDUAL) {
     const float term = z[0] * (x[i] - y[i]);
     r = term + term;
-  } else if (CODE == RELU) r = x[i] <= 0 ? 0 : x[i];
+  } else if (CODE == RELU) r = rectified(x[i]);
   else if (CODE == EXP) r = precise::exp(x[i]);
   else {
     const float2 both = bend(x[i]);
