@@ -90,8 +90,8 @@ the distances grow with the epochs, and their order says little about a library.
 
 ## Speed
 
-On the same GPU, Lyren takes 1.3 to 1.5 times as long as MLX and PyTorch. On the CPU it
-takes 1.3 to 1.8 times as long as PyTorch.
+On the same GPU, Lyren takes 10% less time than MLX with 128 images in a batch and 19%
+more with 1,024. On the CPU it takes 1.3 to 1.8 times as long as PyTorch.
 
 These are milliseconds for one epoch of Fashion-MNIST, as the median and [min, max] of
 the epochs 2 to 5 in three runs. The programs ran one at a time in a rotating order on
@@ -100,9 +100,9 @@ the Mac.
 
 | Program | 128 images in a batch | 1,024 images in a batch |
 | --- | ---: | ---: |
-| MLX | 105 [105, 106] | 67 [66, 67] |
-| PyTorch, MPS | 116 [115, 119] | 70 [70, 74] |
-| Lyren, Metal | 151 [151, 159] | 97 [96, 101] |
+| Lyren, Metal | 94 [93, 105] | 80 [80, 87] |
+| MLX | 105 [104, 106] | 67 [66, 67] |
+| PyTorch, MPS | 116 [115, 117] | 70 [69, 70] |
 | PyTorch, CPU | 324 [322, 332] | 200 [196, 211] |
 | Lyren, Accelerate | 405 [404, 417] | 357 [355, 360] |
 
@@ -111,9 +111,10 @@ and `group` to 2. Larger ones would leave the
 [heap of 256 MiB](../../../.x/bench/autograd.md#training-on-the-gpu).
 
 Lyren reads twelve batches while the GPU trains on the twelve before. The GPU did not
-rest between two lists and computed for 148 of the 151 ms, so what still separates Lyren
-from MLX is the time of its [kernels](../../std/linalg/darwin/kernels.metal). Reading takes
-48 ms on the CPU at the same time.
+rest between two lists. Reading takes about 45 ms on the CPU at the same time. In eleven
+of the twelve steps the GPU also
+[joins the product and the update](../../../.x/bench/autograd.md#kernels-on-the-gpu)
+of the weights. With 1,024 images a list has only two steps, so half of them do.
 
 On the CPU about a third of the time goes to the products, for which PyTorch uses
 Accelerate too.

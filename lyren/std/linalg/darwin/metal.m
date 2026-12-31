@@ -4,6 +4,7 @@
 #import <Metal/Metal.h>
 #include <mach/vm_page_size.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 __asm__(".section __TEXT,__const\n"
@@ -17,6 +18,8 @@ enum {
     SKIP, FILL, MULTIPLY, PLUS, MINUS, TIMES, OVER, SCALE, GATE, GATHER, GATHER_TIMES,
     GATHER_OVER, RESIDUAL, RELU, EXP, LOGARITHM, LOGISTIC, SWISH, SMOOTH, SUM, SQUARED,
     CLASSIFY, CODES,
+    // From here on only for join.
+    UPDATE = CODES,
 };
 enum { ADD = 1, FLIP_X = 2, FLIP_Y = 4, SINGLE = 8, BANKS = 16 };
 enum { DECLINED, DONE, FAILED };
@@ -184,9 +187,10 @@ static variant tiled(variant v, uint32_t m, uint32_t k, uint32_t n) {
     return v;
 }
 
-static void product(pass *p, const span spans[4], uint32_t m, uint32_t k, uint32_t n, bool ta, bool tb, bool add) {
-    shape s = {m, n, k, 0, 0};
-    variant v = {.add = add, .flip_a = ta, .flip_b = tb};
+static void product(pass *p, const span spans[4], const command *c) {
+    uint32_t m = c->rows, k = c->inner, n = c->cols;
+    shape s = {m, n, k, 0, c->real};
+    variant v = {.add = c->flags & ADD, .single = c->code == UPDATE, .flip_a = c->flags & FLIP_X, .flip_b = c->flags & FLIP_Y};
     if (m < 8 || n < 8) {
         dispatch(p, @"dots", v, spans, false, s, MTLSizeMake(n, m, 1), line(LANES), 0, false);
         return;
@@ -232,7 +236,7 @@ static extent extents(const command *c) {
     uint64_t left = c->flags & SINGLE ? 1 : n;
     switch (c->code) {
     case FILL: return (extent){n, 0, 0, 0};
-    case MULTIPLY: return (extent){n, (uint64_t)c->rows * c->inner, (uint64_t)c->inner * c->cols, 0};
+    case MULTIPLY: case UPDATE: return (extent){n, (uint64_t)c->rows * c->inner, (uint64_t)c->inner * c->cols, 0};
     case PLUS: case MINUS: case TIMES: case OVER: return (extent){n, left, small, 0};
     case SCALE: return (extent){n, left, 0, 0};
     case GATE: return (extent){n, left, n, 0};
@@ -294,8 +298,8 @@ static void encode(pass *p, const command *c, const span banks[2]) {
     variant v = {.code = c->code, .add = add, .single = (c->flags & SINGLE) != 0};
     switch (c->code) {
     case SKIP: return;
-    case MULTIPLY:
-        product(p, spans, c->rows, c->inner, c->cols, c->flags & FLIP_X, c->flags & FLIP_Y, add);
+    case MULTIPLY: case UPDATE:
+        product(p, spans, c);
         return;
     case SUM: case SQUARED:
         fold(p, c->code, spans[0], spans[1], 0, spans[3], n, 1, add);
@@ -341,11 +345,69 @@ static bool measure(const command *commands, size_t count, const size_t counts[2
     return true;
 }
 
+typedef struct {
+    unsigned bank;
+    uint64_t from, to;
+} area;
+
+static area touched(const command *c, int operand) {
+    extent e = extents(c);
+    uint64_t at = (const uint32_t[4]){c->dst, c->x, c->y, c->z}[operand];
+    return (area){bank(c, operand), at, at + (const uint64_t[4]){e.dst, e.x, e.y, e.z}[operand]};
+}
+
+static bool meets(area a, area b) { return a.bank == b.bank && a.from < b.to && b.from < a.to; }
+
+static bool reads(const command *c, area a) {
+    for (int i = 1; i < 4; i++)
+        if (meets(touched(c, i), a)) return true;
+    return c->flags & ADD && meets(touched(c, 0), a);
+}
+
+static bool uses(const command *c, area a) { return reads(c, a) || meets(touched(c, 0), a); }
+
+// The next command from i on that uses an area.
+static size_t next_use(const command *list, size_t count, size_t i, area a) {
+    while (i < count && !uses(&list[i], a)) i++;
+    return i;
+}
+
+// Let a product change the weights itself if nothing but their update reads
+// it. That holds if a later command writes over it before the list ends.
+static void join(command *list, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        command *c = &list[i];
+        if (c->code != MULTIPLY || c->flags & ADD || c->rows < 8 || c->cols < 8) continue;
+        area result = touched(c, 0);
+        size_t j = next_use(list, count, i + 1, result);
+        if (j == count || list[j].code != SCALE || !(list[j].flags & ADD)) continue;
+        area from = touched(&list[j], 1), weights = touched(&list[j], 0);
+        if (from.from != result.from || from.to != result.to || next_use(list, count, i, weights) != j) continue;
+        size_t k = next_use(list, count, j + 1, result);
+        if (k == count || reads(&list[k], result)) continue;
+        area over = touched(&list[k], 0);
+        if (over.from > result.from || over.to < result.to) continue;
+        c->code = UPDATE;
+        c->flags = (c->flags & ~BANKS) | (list[j].flags & BANKS) | ADD;
+        c->dst = list[j].dst;
+        c->real = list[j].real;
+        list[j].code = SKIP;
+    }
+}
+
 static bool encode_all(id<MTLCommandBuffer> buffer, const command *commands, size_t count, const span banks[2],
                        id<MTLBuffer> spare) {
     pass p = {.encoder = [buffer computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent], .scratch = spare};
-    if (!p.encoder) return false;
-    for (size_t i = 0; i < count && !p.broken; i++) encode(&p, &commands[i], banks);
+    command *list = malloc((count + 1) * sizeof *list);
+    if (!p.encoder || !list) {
+        [p.encoder endEncoding];
+        free(list);
+        return false;
+    }
+    memcpy(list, commands, count * sizeof *list);
+    join(list, count);
+    for (size_t i = 0; i < count && !p.broken; i++) encode(&p, &list[i], banks);
+    free(list);
     [p.encoder endEncoding];
     return !p.broken;
 }

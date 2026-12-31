@@ -315,31 +315,30 @@ rounds.
 ### Several steps in one submission
 
 `replay.train_each_on` sends the commands of several steps at once. These are the median
-microseconds per step for K steps in a list that repeats one batch, from six rounds of 64
-steps on the same Mac.
+microseconds per step for K steps in a list that repeats one batch, from 18 rounds of 64
+steps on the same Mac, with the [kernels below](#kernels-on-the-gpu).
 
 | Batch × inputs × hidden | Accelerate | Metal, K = 1 | K = 4 | K = 16 |
 | --- | ---: | ---: | ---: | ---: |
-| 8 × 16 × 16 | 4 | 216 | 114 | 88 |
-| 64 × 128 × 256 | 48 | 214 | 119 | 97 |
-| 128 × 128 × 256 | 82 | 248 | 155 | 122 |
-| 256 × 256 × 256 | 176 | 252 | 140 | 110 |
-| 256 × 256 × 512 | 278 | 297 | 169 | 138 |
-| 256 × 512 × 512 | 386 | 358 | 217 | 182 |
-| 128 × 784 × 1,024 | 586 | 497 | 319 | 276 |
+| 8 × 16 × 16 | 4 | 185 | 78 | 53 |
+| 64 × 128 × 256 | 48 | 186 | 85 | 62 |
+| 128 × 128 × 256 | 82 | 198 | 93 | 68 |
+| 256 × 256 × 256 | 176 | 233 | 118 | 89 |
+| 256 × 256 × 512 | 278 | 308 | 159 | 123 |
+| 256 × 512 × 512 | 386 | 366 | 204 | 156 |
+| 128 × 784 × 1,024 | 586 | 474 | 266 | 201 |
 
-A fit to 44 such medians gives the GPU 143 µs for a submission, 71 µs for the twelve
-commands of a step, 0.5 ps for a term of a product and 40 ps for an item. It stays within
-20% of each. `metal.run` counts 0.25 ms for a submission, since the GPU answers more
-slowly after a pause. With that it chose the faster device for K = 1. For larger K it
-took up to 1.5 times as long as the other device near the limit.
+A submission costs the GPU about 150 µs and the twelve commands of a step about 50 µs.
+`metal.run` counts 0.25 ms for a submission, since the GPU answers more slowly after a
+pause. With that it chose the faster device for K = 1. For K = 4 and 16 it took up to
+1.25 times as long as the other device near the limit.
 
 ### Batches ahead
 
 `autograd.ahead` sends the next list while the GPU runs the one before. Both versions of
 the [example](../../lyren/examples/autograd/README.md) trained on Fashion-MNIST in turns
 with the other programs of its table. These are the milliseconds of an epoch, as the
-median and [min, max] of the epochs 2 to 5 in three runs.
+median and [min, max] of the epochs 2 to 5 in three runs, with earlier kernels.
 
 | Device, images in a batch | One list, then the next batches | Batches ahead |
 | --- | ---: | ---: |
@@ -355,12 +354,42 @@ median and [min, max] of the epochs 2 to 5 in three runs.
   240 [165, 330] to 99 [96, 134] ms with the larger batch.
 - **Length of a list.** With 1, 2, 4, 6, 12 or 24 steps in a list the medians stayed
   between 150 and 155 ms. The example keeps twelve, which leaves the program 4 ms to
-  prepare the next list.
+  prepare the next list, or 2.4 ms with the [kernels below](#kernels-on-the-gpu).
 - **Memory.** The GPU works on a copy outside the heap of the program. A stream of
   `at_once` works on the buffers of the tape.
 - **On the CPU.** Accelerate took 4% longer with the larger batch. The cause is not
   known.
 - **Results.** Losses and right answers of all epochs were the same in both versions.
+
+### Kernels on the GPU
+
+These are the microseconds that the GPU of the M3 Pro needs for the commands of a step
+with 128 images, 784 inputs and 1,024 hidden values. Each number is the median of nine
+runs that repeat one command 64 times.
+
+| Command | Before | After |
+| --- | ---: | ---: |
+| Product 128 × 784 × 1,024 | 74 | 56 |
+| Product 1,024 × 128 × 784 | 58 | 56 |
+| Product 128 × 1,024 × 10 | 31 | 7 |
+| Products 128 × 10 × 1,024 and 10 × 128 × 1,024 | 16 | 8 |
+| Sum of a repeated row, `gather` | 29 | 6 |
+| Sum with a repeated row, `plus` | 17 | 4 |
+
+- **Products.** A tile was 24 × 24 outputs for one SIMD group. A sweep of 30 shapes with
+  all tiles up to 32 × 32 and 1 to 8 groups for each tile led to the present choice. It
+  takes on average 5% longer than the best tile for a shape and at most 36% longer.
+- **Repeated operands.** For `gather` eight SIMD groups share the rows, and each lane has
+  a column. `plus` runs over rows and columns and needs no division.
+- **Joined updates.** The product that gives the gradient of the large weights and their
+  update take 102 µs apart and 59 µs as one command.
+- **Whole epochs.** The [example](../../lyren/examples/autograd/README.md) went from
+  152 [151, 159] to 94 [93, 105] ms with 128 images in a batch, and from 96 [96, 104] to
+  80 [80, 87] ms with 1,024. MLX took 105 and 67 ms in the same rounds. The sums have
+  another order now, which changed a loss by up to 0.022%.
+- **What is left.** With 1,024 images the two large products take 363 and 352 µs, against
+  318 and 336 µs in MLX. Commands on single items take about 250 µs of a step, and most
+  of that is reading and writing memory.
 
 ### Commands on the CPU
 

@@ -137,9 +137,13 @@ whether the GPU ran the list.
 - The whole list becomes one command buffer. Dispatches run concurrently
   unless one touches what an earlier one wrote. Only then does the
   [adapter](darwin/metal.m) insert a barrier.
-- The [product kernel](darwin/kernels.metal) gives a tile of 24 × 24 outputs
-  to each SIMD group, which reads both operands in place. Narrow matrices get
-  tiles of 8 or 16. A tile past the edge moves back inside the matrix.
+- The [product kernel](darwin/kernels.metal) gives a tile of up to 32 × 32 outputs
+  to each threadgroup, which reads both operands in place. Up to eight SIMD groups
+  share the terms if these are many or the tiles few. A tile past the edge moves
+  back inside the matrix.
+- A product whose result only a `scale` with `add` reads, as for the gradient of
+  weights, changes the weights itself. The adapter does this if a later command of the
+  list writes over that result, so a program sees no difference.
 - The GPU works on the pages of the two buffers without a copy. An import
   [may not keep an address](../../coda/README.md#native-calls), so every call maps
   the pages again. That took about 0.2 ms for 30 MB on an M3 Pro.
@@ -175,9 +179,10 @@ export LYREN_LD="$PWD/lyren/std/linalg/darwin/ld.sh"
 "$lyr" test //std/linalg:spec
 ```
 
-The first program compares the GPU with the host on 3,072 commands, the
-second trains a network on both. For a Mac without a suitable GPU they print
-`false` in front. To let Metal check the calls and the memory accesses of a
+The first program compares the GPU with the host on 3,768 commands and 1,944
+lists, the second trains a network on both. For a Mac without a suitable GPU they
+print `false` in front. The Macs of CI have none, so run both programs after a
+change to the adapter. To let Metal check the calls and the memory accesses of a
 built program, set `MTL_DEBUG_LAYER=1` and `MTL_SHADER_VALIDATION=1`.
 
 The [build cache](../../build/README.md) keys the linker by its path. After an

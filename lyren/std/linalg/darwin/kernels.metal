@@ -97,11 +97,16 @@ kernel void product(device const float *a [[buffer(0)]], device const float *b [
           UNROLL for (uint p = 0; p < PARTS; p++)
             sum += all[64 * ((p * ROWS + r) * COLS + q) + 8 * w + u];
           if (!EDGE || (i + 8 * r + w >= top && j + 8 * q + u >= left))
-            out[w * n + u] = sum + (ADD ? out[w * n + u] : 0);
+            out[w * n + u] = (SINGLE ? sum * s.real : sum) + (ADD ? out[w * n + u] : 0);
         }
       }
     return;
   }
+  // The factor of an update.
+  if (SINGLE)
+    UNROLL for (uint r = 0; r < ROWS; r++)
+      UNROLL for (uint q = 0; q < COLS; q++)
+        simdgroup_multiply(sums[r][q], sums[r][q], simdgroup_float8x8(s.real));
   const bool inside = !EDGE || (i == top && j == left);
   UNROLL for (uint r = 0; r < ROWS; r++)
     UNROLL for (uint q = 0; q < COLS; q++) {

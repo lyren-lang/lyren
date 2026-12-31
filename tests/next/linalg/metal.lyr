@@ -37,8 +37,9 @@ let main :=
         vec.grow 90000 (| _ -> f32 0) b;
         vec.grow 90000 (| _ -> f32 0) c;
         vec.grow 90000 (| _ -> f32 0) d;
-        let long := exercise sums (shapes + others) a b c d w;
-        (true, plain + long + ahead metal.on_gpu)
+        let long  := exercise sums (shapes + others) a b c d w;
+        let joint := updates (3 * 9 * 4 * 9 * 2) a b c d w;
+        (true, plain + long + joint + ahead metal.on_gpu)
       )
       | false -> (false, 0)
 
@@ -68,6 +69,82 @@ let exercise :
       | true  -> match same all (slack one[0]) a c ∧ same all (slack one[0]) b d with
         | true  -> exercise (n - 1) first a b c d w
         | false -> case
+  )
+
+// Metal lets a product change the weights itself where only their update reads
+// it. Put every kind of use before, instead of and after that update. The
+// answer is 0, or the number of the first list that differs plus 300000.
+let updates :
+  u32 -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) ->
+    mut (vec f32) -> u32 / alloc, fail oom, fail bounds, state :=
+  | 0 _ _ _ _ _ -> 0
+  | n a b c d w -> (
+    let i     := n - 1;
+    let shape := mod i 3;
+    let list  := [
+      use 1 shape,
+      use (mod (div i 3) 9) shape,
+      update (mod (div i 27) 4) shape,
+      use (mod (div i 108) 9) shape,
+      use (div i 972) shape,
+    ];
+    draw 33000 n a;
+    draw 33000 (n + 77) b;
+    draw 33000 n c;
+    draw 33000 (n + 77) d;
+    host.run list[0..5] a b w;
+    match metal.offer list[0..5] c d w with
+      | false -> 300000 + n
+      | true  -> match same 33000 0.0002 a c ∧ same 33000 0.0002 b d with
+        | true  -> updates (n - 1) a b c d w
+        | false -> 300000 + n
+  )
+
+let extent : u32 -> (u32, u32, u32) :=
+  | 0 -> (16, 8, 8)
+  | 1 -> (33, 41, 20)
+  | _ -> (24, 48, 389)
+
+// The gradient lies at 100, the weights at 29000 and other results at 31000.
+let use : u32 -> u32 -> command :=
+  | kind shape -> (
+    let (rows, cols, inner) := extent shape;
+    let c := mut (
+      match kind with
+        | 0 -> blank commands.skip     1    1    (value 0)
+        | 1 -> blank commands.multiply rows cols (grad  100)
+        | 2 -> blank commands.multiply rows cols (grad  100)
+        | 3 -> blank commands.fill     2    cols (grad  100)
+        | 4 -> blank commands.fill     rows cols (grad  100)
+        | 5 -> blank commands.relu     rows cols (value 31000)
+        | 6 -> blank commands.relu     rows cols (value 31000)
+        | 7 -> blank commands.fill     2    cols (value 29000)
+        | _ -> blank commands.scale    rows cols (value 31000)
+    );
+    c.add := decide_bool ((kind = 2) ∨ (kind = 8));
+    c.inner := inner;
+    c.real := 0.25;
+    c.x := match kind with
+      | 5 -> grad 100
+      | 6 -> value 29000
+      | 8 -> grad 100
+      | _ -> value 0;
+    c.y := value 10000;
+    c
+  )
+
+// Subtract the gradient, or do something that only looks like it.
+let update : u32 -> u32 -> command :=
+  | kind shape -> (
+    let (rows, cols, _) := extent shape;
+    let c := mut (blank commands.scale rows cols (value 29000));
+    c.add := decide_bool (¬(kind = 1));
+    c.single := decide_bool (kind = 2);
+    c.x := match kind with
+      | 3 -> grad 101
+      | _ -> grad 100;
+    c.real := -0.5;
+    c
   )
 
 let copies := arena 4000
