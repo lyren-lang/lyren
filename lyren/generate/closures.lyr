@@ -120,16 +120,18 @@ let shape_owns : bytes -> u32 -> u32 -> bool :=
     | _ when owned (load_word g (record + 24 + i * 8)) -> true
     | _                                                -> shape_owns g record (i + 1)
 
-// Compare only shapes of the same size. A header represents an empty
-// tail, so it cannot equal a shape with a held value or a known key.
-let find_shape : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g code number stop record stride width -> match true with
-    | _ when number = stop -> stop
-    | _ when load_word g record = code ->
-      match same_words g record shape_draft 4 width with
+// Each chain holds immutable shapes of one width. Its links are numbers
+// plus one, newest first. Only a complete comparison can reuse a number.
+let find_shape : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g link stop width -> match link with
+    | 0 -> stop
+    | _ -> (
+      let number := link - 1;
+      let record := shape_record number;
+      match same_words g record shape_draft 0 width with
         | true  -> number
-        | false -> find_shape g code (number + 1) stop (record + stride) stride width
-    | _ -> find_shape g code (number + 1) stop (record + stride) stride width
+        | false -> find_shape g (load_word g (shape_link number)) stop width
+    )
 
 // The type of the function values that the draft describes.
 let close_shape : bytes -> u32 -> u32 -> u32 :=
@@ -137,13 +139,12 @@ let close_shape : bytes -> u32 -> u32 -> u32 :=
     let counts := load_word g generate_shape_base;
     let held   := load_word g (draft + 16);
     let key    := load_word g (draft + 84);
-    let (first, stop, width, next) :=
-      shape_plan counts held key generate_shape_limit generate_shape_size;
-    let stride := match first with
-      | 0 -> width
-      | _ -> 0 - width;
     let code   := load_word g draft;
-    let number := find_shape g code first stop (shape_record first) stride width;
+    let (bucket, stop, width, next) :=
+      shape_plan counts code held key generate_shape_limit generate_shape_size;
+    let head   := shape_heads + bucket * 4;
+    let link   := load_word g head;
+    let number := find_shape g link stop width;
     let words  := shape_words g draft 0;
     let mark   := match shape_owns g draft 0 with
       | true  -> owned_function_step
@@ -156,6 +157,8 @@ let close_shape : bytes -> u32 -> u32 -> u32 :=
       | _ when next = 0            -> exceeded g exceeded_instances at
       | _ -> (
         let _ := copy_words g draft (shape_record number) 0 width;
+        let _ := store_word g (shape_link number) link;
+        let _ := store_word g head (number + 1);
         let _ := store_word g generate_shape_base next;
         base + number * 64
       )
