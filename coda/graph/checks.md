@@ -88,6 +88,25 @@ level check use the ordinary affine proof. A disjointness proof only
 permits looking through a write. Every charge and the original
 possibly trapping access remain. See [examples](../../tests/compiler/coda/graph/forward.md#frame-addresses).
 
+## Copies and fills
+
+In single-threaded modules, [`copies`](copies.lyr) optimizes `mcpy` and
+`mfill` while preserving exact bounds traps (including `n = 0` when
+`addr > end`) and snapshot overlap semantics:
+
+- Drops zero-length `mcpy`/`mfill` and self-copy `mcpy [a], [a], n` only when
+  bounds are proven by declared minimum memory, bit facts, dominating `chk`
+  guards, or dominating successful accesses.
+- Turns `mcpy [dst], [src], n` into `mfill [dst], byte, n` when a dominating,
+  unmutated `mfill` covers `[src, src + n)` (already checking `src` bounds),
+  and drops redundant identical fills.
+- Forwards small fixed-size `mcpy` (1/2/4/8/16 bytes) from a dominating,
+  unmutated load/store of matching width at `src` into a plain store, and
+  scalarizes remaining 1/2/4/8-byte `mcpy` into `ld` + `st`.
+- Drops unread in-block `mcpy`/`mfill` overwritten by a covering `mfill`,
+  plain store, or source-disjoint `mcpy` with no intervening read or
+  observable trap.
+
 ## Redundant and implied checks
 
 A dominated duplicate check is dropped (without `ranges`'s per-block capacity limit). Checks on related fields also imply one another using dominating per-base comparisons and [fixed low bits](../../tests/compiler/coda/graph/forward.md#field-residues): in [aligned_fields.coda](../../tests/compiler/coda/graph/modules/aligned_fields.coda), `16*i + 18 < 64` allows groups `0..3` so `16*i + 24 ≤ 56` drops `< 61` (keeps `< 56`, keeps intervening writes).
@@ -277,7 +296,7 @@ In the lowerer, [spans.lyr](../machine/spans.lyr) re-recognizes 64-bit pre-loop 
 
 | File(s) | Contents |
 | --- | --- |
-| [loads.lyr](loads.lyr), [checks.lyr](checks.lyr), [stand.lyr](stand.lyr) | Memory states/dominating facts, check merging/elision & dead loads, action/limit rewrites |
+| [loads.lyr](loads.lyr), [copies.lyr](copies.lyr), [checks.lyr](checks.lyr), [stand.lyr](stand.lyr) | Memory states/dominating facts, copy/fill optimization, check merging/elision & dead loads, action/limit rewrites |
 | [gather.lyr](gather.lyr), [scatter.lyr](scatter.lyr) | Multi-byte/halfword load and store coalescing |
 | [ahead.lyr](ahead.lyr), [even.lyr](even.lyr), [fast.lyr](fast.lyr) | Pre-loop check hoisting, affine induction tracking, loop cloning |
 

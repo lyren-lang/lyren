@@ -259,21 +259,24 @@ let instructions :
 // Whether a later check can still join the open one behind this instruction.
 let goes_on : bytes -> u32 -> u32 -> bool :=
   | b n at -> match code.form b at with
-    | words.literal     -> true
-    | words.single      -> true
-    | words.referring   -> true
-    | words.testing     -> true
-    | words.pair        -> keeps_going b at
-    | words.on_vectors  -> true
-    | words.on_floats   -> keeps_going b at
-    | words.charging    -> gives_back b at
+    | words.literal    -> true
+    | words.single     -> true
+    | words.referring  -> true
+    | words.testing    -> true
+    | words.pair       -> keeps_going b at
+    | words.on_vectors -> true
+    | words.on_floats  -> keeps_going b at
+    | words.charging    -> match code.operation b at |> words.charge_of with
+      | words.leave -> true
+      | words.spend -> false
+      | words.enter -> false
     | words.calling     -> false
     | words.calling_ref -> false
-    | words.atomic      -> false
-    | words.spawning    -> false
-    | words.joining     -> false
-    | words.formless    -> false
-    | words.acting      -> acts b n at
+    | words.atomic   -> false
+    | words.spawning -> false
+    | words.joining  -> false
+    | words.formless -> false
+    | words.acting   -> acts b n at
 
 // Let a load go that nobody reads and that is inside of the memory. The last check
 // holds here also if its comparison has to stay as it is. Return how many loads go.
@@ -293,12 +296,6 @@ let keeps_going : bytes -> u32 -> bool :=
   | b at -> match dead.may_trap b at with
     | true  -> false
     | false -> true
-
-let gives_back : bytes -> u32 -> bool :=
-  | b at -> match code.operation b at |> words.charge_of with
-    | words.leave -> true
-    | words.spend -> false
-    | words.enter -> false
 
 let acts : bytes -> u32 -> u32 -> bool :=
   | b n at -> match code.operation b at |> words.action_of with
@@ -346,27 +343,38 @@ let join :
   | b n at last v asks base times far limit found -> (
     let next := code.after b at;
     let this := operand b (at + 2) |> stand.definition b;
-    match this with
-      | 0 -> closed b n next last v found
-      | _ -> match is_below b this with
-        | false -> closed b n next last v found
-        | true  -> (
-          let most := cells.load b (this + 4) |> constant_low b;
-          let (from, scale, there) := affine.field b (operand b (this + 2));
-          let more := there - far;
-          match can_join asks (differs from base scale times) limit most more with
-            | true  -> (
-              let new := lesser limit (most - more);
-              let _   := tighten b asks limit new;
-              let _   := stand.settle b at;
-              instructions b n next last v asks base times far new (found + 1)
-            )
-            | false -> (
-              let _    := remember b n at from;
-              let open := opened b at this;
-              instructions b n next last v open from scale there most found
-            )
-        )
+    let ok   := match this with
+      | 0 -> false
+      | _ -> is_below b this;
+    match ok with
+      | false -> closed b n next last v found
+      | true  -> (
+        let most := cells.load b (this + 4) |> constant_low b;
+        let (from, scale, there) := affine.field b (operand b (this + 2));
+        let more := there - far;
+        let diff := match from = base with
+          | false -> true
+          | true  -> match scale = times with
+            | true  -> false
+            | false -> true;
+        match can_join asks diff limit most more with
+          | true  -> (
+            let new := lesser limit (most - more);
+            let _   := match new = limit with
+              | true  -> 0
+              | false -> stand.compare_with b asks new;
+            let _ := stand.settle b at;
+            instructions b n next last v asks base times far new (found + 1)
+          )
+          | false -> (
+            let _    := remember b n at from;
+            let uses := cells.load b (at + 2) |> stand.carrier b |> readers_of b;
+            let open := match uses with
+              | 1 -> this
+              | _ -> 0;
+            instructions b n next last v open from scale there most found
+          )
+      )
   )
 
 // A call or branch stops a later check from joining this one. It
@@ -381,17 +389,6 @@ let remember : bytes -> u32 -> u32 -> u32 -> u32 :=
       cells.store b (stand.spare + 2 * (base - 1)) (v + 1)
     )
 
-let tighten : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b asks limit new -> match new = limit with
-    | true  -> 0
-    | false -> stand.compare_with b asks new
-
-// The open check from here on. Its comparison can only change if nobody else reads it.
-let opened : bytes -> u32 -> u32 -> u32 :=
-  | b at this -> match cells.load b (at + 2) |> stand.carrier b |> readers_of b with
-      | 1 -> this
-      | _ -> 0
-
 let readers_of : bytes -> u32 -> u32 :=
   | b v -> get (b, readers + v)
 
@@ -400,13 +397,6 @@ let is_below : bytes -> u32 -> bool :=
   | b at -> match code.operation b at with
     | 16 when code.type b at = 0 -> cells.load b (at + 4) |> is_constant b
     | _                          -> false
-
-let differs : u32 -> u32 -> u32 -> u32 -> bool :=
-  | from base scale times -> match from with
-    | _ when from = base -> match scale = times with
-      | true  -> false
-      | false -> true
-    | _                  -> true
 
 // If `x < limit`, then `x + more` does not wrap, and it is below `most` if `x` is below
 // `most - more`.

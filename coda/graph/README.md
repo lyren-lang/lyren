@@ -203,7 +203,7 @@ cmp "$D/sum.cw" "$D/passed.cw"
 | `unroll` | [Fully unroll a short search](assured.md#a-short-search) with a call and several latches | [L5](../optimizations/loops.md) |
 | `prune` | [Dead-loop deletion](prune.lyr): delete single-entry pure, non-trapping, non-charging, call-free loops whose exit test proves finite termination when no loop value escapes | [L8](../optimizations/loops.md) |
 | `charges`, `frames`, `once` | Combine `spend`/`enter`/`leave` (≤ 2,147,483,647) per [charge rules](../.x/spec/semantics.md#charges); [defer/cancel room](frames.md); [hoist loop-invariant test](frames.md#a-question-asked-once) | K5, [L7](../optimizations/loops.md) |
-| `loads`, `checks`, `gather` | [Forward/kill stores/loads](checks.md#what-a-load-knows) (`ld16`/`ld64` stay); [elide/merge checks & dead loads](checks.md#one-check-for-two); [merge byte/half loads/stores](checks.md#bytes-that-make-a-word) | [M6](../optimizations/memory.md), K1 |
+| `loads`, `copies`, `checks`, `gather` | [Forward/kill stores/loads](checks.md#what-a-load-knows) (`ld16`/`ld64` stay); [optimize `mcpy`/`mfill`](checks.md#copies-and-fills); [elide/merge checks & dead loads](checks.md#one-check-for-two); [merge byte/half loads/stores](checks.md#bytes-that-make-a-word) | [M6, M9](../optimizations/memory.md), K1 |
 | `bare` | Replaces [`cpu`](features.md#who-answers) with `0` (alone = `bare` + `all`) | – |
 | `fuse`, `plan` | [Fuse adjacent equal-counter loops](fusion.md); `plan` keeps SIMD maps separate | – |
 | `hoist`, `ahead`, `seek`, `seek_x64`, `seek_a64`, `assured` | Hoist invariants/[quiet calls](#quiet-calls)/[header loads](reduction.md#a-read-on-the-entry-edge)/[scaled bases](reduction.md#a-base-that-a-loop-scales)/[demanded literals](assured.md#what-a-loop-demands), sink [rarely read values](reduction.md#a-value-that-few-ways-read), shift [exit counters](reduction.md#a-counter-that-only-stops-the-loop), [reductions](reduction.md); [loop check hoisting](checks.md#checks-in-front-of-a-loop); [8-byte search](reduction.md#a-byte-that-a-loop-looks-for), on x86-64 and AArch64 [16-byte](reduction.md#sixteen-bytes-in-a-vector); [bounds-guarded loop clone](assured.md), [shrinking intervals](assured.md#a-shrinking-interval), [ordered indices](assured.md#ordered-indices), [adjacent reads](assured.md#adjacent-reads) | [L2, L3, L5, L13, L14, K1, L7](../optimizations/loops.md) |
@@ -221,7 +221,7 @@ Default `all` sequence (used by `./x boot` and [`lyr build`](../arch/x64/README.
 ranges halt answers unread inputs inline share thread line absorb uncalled fold share thread line embed inline
 uncalled loads given unread wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead
 line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled fuse inputs share ranges dead thread
-loads fold share dead absorb uncalled thread line frames fold given wholes once loads inputs fold share ranges callers line
+loads fold share dead absorb uncalled thread line frames fold given wholes once copies loads inputs fold share ranges callers line
 checks gather checks dead unroll inputs fold dead nest retest nest hoist ahead seek assured dead prune share hoist line cases charges dead
 merge uncalled
 ```

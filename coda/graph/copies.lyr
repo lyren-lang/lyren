@@ -1,0 +1,662 @@
+// Optimize memory copies and fills (M9 in memory.md): drop in-bounds
+// zero-length ops and self-copies, forward fills and scalar loads/stores
+// into copies, drop redundant fills, scalarize small copies, and drop
+// unread overwritten copies/fills. Skips threaded modules.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.stand.(constant_low, is_constant, operand)
+
+let env.package.graph.affine
+
+let env.package.graph.affine_gaps
+
+let env.package.graph.expression_bits
+
+let env.package.graph.memory_versions
+
+let env.package.graph.memory_versions.(store_width)
+
+let env.package.graph.loads
+
+let env.package.graph.regroup
+
+let env.package.graph.dead
+
+// Tables in stand.charge_stop .. evolution.stop: dominator stack (4096 x 16B:
+// 1 chk, 2 const/3 dyn range, 4 dyn/5 const fill, 6 scalar), unread (8 x 16B),
+// edits (1024 x 12B), ctrl (+0 top, +4 edits, +8 added, +12 unread, +16 vals).
+let heights := stand.charge_stop
+
+let stack   := heights + 2 * places.block_room
+
+let unread  := stack + 65536
+
+let edits   := unread + 128
+
+let ctrl    := edits + 12288
+
+// Return how many copy or fill instructions changed or went.
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> (
+    let ok := match get (b, places.threads) with
+      | 0 -> 0 < cells.load4 b places.memory
+      | _ -> false;
+    let has := match ok with
+      | true  -> 0 < blocks b 0 reached 0 0
+      | false -> false;
+    match has with
+      | false -> 0
+      | true  -> (
+        let _ := cells.clear b heights (heights + 2 * count);
+        let _ := cells.clear b ctrl (ctrl + 20);
+        let _ := cells.store4 b (ctrl + 16) values;
+        let _ := memory_versions.begin b;
+        let _ := loads.open_states b reached count;
+        blocks b 1 reached 0 0
+      )
+  )
+
+// Phase 0: scan for mcpy/mfill. Phase 1: walk blocks. Phase 2: apply edits.
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b phase reached k dropped -> match phase with
+    | 0 -> match k = reached with
+      | true  -> 0
+      | false -> (
+        let n    := flow.nth b reached k;
+        let list := flow.start b n;
+        let (hit, _) :=
+          instructions b 0 (code.after_list b list) (flow.ending b n) 0 0 0;
+        match hit with
+          | 0 -> blocks b 0 reached (k + 1) 0
+          | _ -> 1
+      )
+    | 1 -> match k = reached with
+      | true  -> blocks b 2 (cells.load4 b (ctrl + 4)) 0 dropped
+      | false -> (
+        let n     := flow.nth b reached k;
+        let list  := flow.start b n;
+        let v     := flow.first_value b n + cells.load b list;
+        let state := loads.enter_state b n;
+        let top   := match k with
+          | 0 -> 0
+          | _ -> cells.load b (heights + 2 * flow.parent b n);
+        let _ := cells.store4 b ctrl top;
+        let _ := cells.clear b unread (unread + 128);
+        let _ := cells.store4 b (ctrl + 12) 0;
+        let (after, more) :=
+          instructions b 1 (code.after_list b list) (flow.ending b n) v state dropped;
+        let _ := cells.load4 b ctrl |> cells.store b (heights + 2 * n);
+        let _ := loads.leave_state b (flow.ending b n) after;
+        blocks b 1 reached (k + 1) more
+      )
+    | _ -> match k = reached with
+      | true  -> dropped
+      | false -> (
+        let slot := edits + 12 * k;
+        let at   := cells.load4 b slot;
+        let more := match stand.is_settled b at with
+          | true  -> 0
+          | false -> (
+            let note := stand.note_place b at;
+            let _    := cells.load b (slot + 6) |> cells.store b note;
+            let _    := cells.load b (slot + 8) |> cells.store b (note + 2);
+            let _    := cells.load b (slot + 4) |> regroup.move_to b at;
+            stand.shape b
+          );
+        blocks b 2 reached (k + 1) (dropped + more)
+      )
+
+let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b mode at last v state dropped -> (
+    let done := at = last;
+    let op   := match done with
+      | true  -> 0
+      | false -> code.operation b at;
+    match true with
+      | _ when done     -> (state, dropped)
+      | _ when mode = 0 -> match op - 44 < 2 with
+        | true  -> (1, 0)
+        | false -> instructions b 0 (code.after b at) last 0 0 0
+      | _ -> (
+        let (next, more) := code.step b at v;
+        let load_w  := code.width_of_load b at;
+        let store_w := store_width op;
+        let (after, add) := match op with
+          | _ when op - 44 < 2 -> on_bulk b at op (operand b (at + 2))
+                                    (operand b (at + 4)) (operand b (at + 6)) state
+          | 31 -> (
+            let _    := kill_unread b 0 0 0 0 0 0 0 0;
+            let test := operand b (at + 2) |> stand.definition b;
+            let rhs  := match test with
+              | 0 -> 0
+              | _ -> operand b (test + 4);
+            let ok := match test with
+              | 0 -> false
+              | _ when cells.load b test = 16 -> is_constant b rhs
+              | _                             -> false;
+            let _ := match ok with
+              | false -> 0
+              | true  -> (
+                let (base, scale, offset) := affine.field b (operand b (test + 2));
+                push_stack b (0 < base * scale) 1 base scale offset
+                  (constant_low b rhs)
+              );
+            (state, 0)
+          )
+          | 21 -> (
+            let _ := cells.clear b unread (unread + 128);
+            (memory_versions.call b at state (loads.new_state b), 0)
+          )
+          | 30 -> (state, 0)
+          | 37 -> (state, 0)
+          | _ when op - 38 < 2 -> (
+            let _ := cells.clear b unread (unread + 128);
+            (state, 0)
+          )
+          | 29                 -> (let _ := kill_unread b 0 0 0 0 0 0 0 0; (state, 0))
+          | 32                 -> (let _ := kill_unread b 0 0 0 0 0 0 0 0; (state, 0))
+          | _ when op - 35 < 2 -> (let _ := kill_unread b 0 0 0 0 0 0 0 0; (state, 0))
+          | _ when 0 < load_w  -> (
+            let _    := cells.clear b unread (unread + 128);
+            let addr := operand b (at + 2);
+            let pv   := addr + 65536 * v;
+            let _    := push_stack b true 6 load_w pv     state 0;
+            let _    := push_stack b true 2 addr   load_w 0     0;
+            (state, 0)
+          )
+          | _ when 0 < store_w -> (
+            let addr   := operand b (at + 2);
+            let val    := operand b (at + 4);
+            let safe   := proven_range b addr 0 1 store_w;
+            let killed := kill_unread b 1 addr 0 0 1 store_w 0 0;
+            let _      := match safe with
+              | true  -> 0
+              | false -> kill_unread b 0 0 0 0 0 0 0 0;
+            let after := loads.new_state b;
+            let _     := memory_versions.define b after state addr store_w;
+            let pv    := addr + 65536 * val;
+            let _     := push_stack b true 6 store_w pv after 0;
+            let _     := push_stack b true 2 addr store_w 0 0;
+            (after, killed)
+          )
+          | _ when memory_versions.changes b at -> (
+            let _ := cells.clear b unread (unread + 128);
+            (loads.new_state b, 0)
+          )
+          | _ -> (
+            let _ := match dead.may_trap b at with
+              | true  -> kill_unread b 0 0 0 0 0 0 0 0
+              | false -> 0;
+            (state, 0)
+          );
+        instructions b 1 next last more after (dropped + add)
+      )
+  )
+
+let on_bulk : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at op dst arg len state -> (
+    let is_c := match is_constant b len with
+      | true  -> 1
+      | false -> 0;
+    let k := match is_c with
+      | 1 -> constant_low b len
+      | _ -> 0;
+    let sm := match op with
+      | 45 -> 0
+      | _  -> match range_covers b dst 0 1 0 arg 0 1 0 with
+        | true  -> 1
+        | false -> 0;
+    let ds := match proven_range b dst len is_c k with
+      | true  -> 1
+      | false -> 0;
+    let ss := match op with
+      | 45 -> 1
+      | _  -> match sm with
+        | 1 -> ds
+        | _ -> match proven_range b arg len is_c k with
+          | true  -> 1
+          | false -> 0;
+    let kz := match k with
+      | 0 -> 1
+      | _ -> 0;
+    let drop_op := is_c * ds * ss * kz + sm * ds;
+    let try_c   := match drop_op with
+      | 0 -> match cells.load4 b (ctrl + 4) < 1024 with
+        | true  -> 1
+        | false -> 0
+      | _ -> 0;
+    let f_hit := match op with
+      | 44 when try_c = 1   ->
+        scan_stack b 3 arg len is_c k state (cells.load4 b ctrl) 128
+      | 45 when drop_op = 0 ->
+        scan_stack b 3 dst len is_c k state (cells.load4 b ctrl) 128
+      | _                   -> 0;
+    let same_b := match op with
+      | 45 when 0 < f_hit -> (
+        let rx   := stand.resolve b (f_hit - 1);
+        let ry   := stand.resolve b arg;
+        let k_ok := match stand.meaning_of rx with
+          | stand.other_value -> false
+          | stand.known -> match stand.meaning_of ry with
+            | stand.other_value -> false
+            | stand.known       -> stand.low b rx % 256 = stand.low b ry % 256;
+        match stand.same b rx ry with
+          | true  -> true
+          | false -> k_ok
+      )
+      | _                 -> false;
+    let is_sw := match is_c with
+      | 0 -> 0
+      | _ -> match k with
+        | 1  -> 1
+        | 2  -> 1
+        | 4  -> 1
+        | 8  -> 1
+        | 16 -> 1
+        | _  -> 0;
+    let scal_hit := match op with
+      | 44 when try_c * is_sw = 1 -> match f_hit with
+        | 0 -> scan_stack b 4 arg 0 1 k state (cells.load4 b ctrl) 128
+        | _ -> 0
+      | _                         -> 0;
+    let ver_ok := match is_c with
+      | 1 -> k - 1 < 1024
+      | _ -> false;
+    let rval := match is_c with
+      | 1 -> k
+      | _ -> len;
+    match true with
+      | _ when 0 < drop_op -> (let _ := stand.settle b at; (state, 1))
+      | _ when same_b      -> (let _ := stand.settle b at; (state, 1))
+      | _ when op = 45   -> (
+        let killed := kill_unread b 1 dst 0 len is_c k 0 0;
+        let _      := match ds with
+          | 1 -> 0
+          | _ -> kill_unread b 0 0 0 0 0 0 0 0;
+        let after := loads.new_state b;
+        let _     := match ver_ok with
+          | true  -> memory_versions.define b after state dst k
+          | false -> 0;
+        let _ := push_stack b true (4 + is_c) dst (arg + 65536 * len) after k;
+        let _ := push_stack b true (3 - is_c) dst rval 0 0;
+        let _ := push_stack b true 7 dst at (len + 65536 * (4 + is_c + 2 * ds)) k;
+        (after, killed)
+      )
+      | _ when 0 < f_hit -> (
+        let _ := push_stack b true 9 regroup.with_fill at (f_hit - 1) 0;
+        on_bulk b at 45 dst (f_hit - 1) len state
+      )
+      | _ when 0 < scal_hit -> (
+        let val := scal_hit - 1;
+        let sop := match k with
+          | 1 -> 33
+          | 2 -> 42
+          | 4 -> 34
+          | 8 -> 43
+          | _ -> 99;
+        let _      := push_stack b true 9 regroup.with_copy_store at sop val;
+        let killed := kill_unread b 1 dst 0 len 1 k 0 0;
+        let _      := match ds with
+          | 1 -> 0
+          | _ -> kill_unread b 0 0 0 0 0 0 0 0;
+        let after := loads.new_state b;
+        let _     := memory_versions.define b after state dst k;
+        let _     := push_stack b true 6 k (dst + 65536 * val) after 0;
+        let _     := push_stack b true 2 dst k 0 0;
+        let _     := push_stack b true 7 dst at (len + 65536 * (5 + 2 * ds)) k;
+        (after, killed)
+      )
+      | _ -> (
+        let killed := kill_unread b 2 dst arg len is_c k 0 0;
+        let _      := cells.clear b unread (unread + 128);
+        let _      := cells.store4 b (ctrl + 12) 0;
+        let added  := cells.load4 b (ctrl + 8);
+        let can_s  := match is_sw * try_c with
+          | 1 when k < 16 -> cells.load4 b (ctrl + 16) + added < places.value_room
+          | _             -> false;
+        let lop := match k with
+          | 1 -> 27
+          | 2 -> 40
+          | 4 -> 28
+          | _ -> 41;
+        let sop := match k with
+          | 1 -> 33
+          | 2 -> 42
+          | 4 -> 34
+          | _ -> 43;
+        let _ := push_stack b can_s 9 regroup.with_copy_scalar at lop sop;
+        let _ := match can_s with
+          | true  -> cells.store4 b (ctrl + 8) (added + 1)
+          | false -> 0;
+        let after := loads.new_state b;
+        let _     := match ver_ok with
+          | true  -> memory_versions.define b after state dst k
+          | false -> 0;
+        let fl := is_c + 2 * ds * ss + 4 * ss;
+        let _  := push_stack b true (3 - is_c) dst rval 0 0;
+        let _  := push_stack b true (3 - is_c) arg rval 0 0;
+        let _  := push_stack b true 8 dst at (len + 65536 * fl) k;
+        (after, killed)
+      )
+  )
+
+// Kind 1..6: stack entry. Kind 7: next unread slot. Kind 8: unread[0].
+// Kind 9: deferred edit (a = mark, c = at, d = arg1, e = arg2).
+let push_stack : bytes -> bool -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b ok kind a c d e -> match ok with
+    | false -> 0
+    | true  -> match kind with
+      | _ when kind - 7 < 2 -> (
+        let idx := match kind with
+          | 7 -> cells.load4 b (ctrl + 12) % 8
+          | _ -> 0;
+        let us := unread + 16 * idx;
+        let _  := cells.store4 b us c;
+        let _  := cells.store b (us + 4) a;
+        let _  := cells.store b (us + 6) (d % 65536);
+        let _  := cells.store b (us + 8) (d / 65536);
+        let _  := cells.store4 b (us + 12) e;
+        cells.store4 b (ctrl + 12) (idx + 1)
+      )
+      | 9 -> (
+        let ei := cells.load4 b (ctrl + 4);
+        let es := edits + 12 * ei;
+        let _  := cells.store4 b es c;
+        let _  := cells.store b (es + 4) a;
+        let _  := cells.store b (es + 6) d;
+        let _  := cells.store b (es + 8) e;
+        cells.store4 b (ctrl + 4) (ei + 1)
+      )
+      | _ -> (
+        let n := cells.load4 b ctrl;
+        match n < 4096 with
+          | false -> 0
+          | true  -> (
+            let s := stack + 16 * n;
+            let _ := cells.store b s kind;
+            let _ := cells.store  b (s + 2)  a;
+            let _ := cells.store4 b (s + 4)  c;
+            let _ := cells.store4 b (s + 8)  d;
+            let _ := cells.store4 b (s + 12) e;
+            cells.store4 b ctrl (n + 1)
+          )
+      )
+
+// Prove holds(addr, len) using declared memory only as a lower bound.
+let proven_range : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b addr len is_c k -> (
+    let eff_k := match is_c with
+      | 1 -> k
+      | _ -> (
+        let (_, max_len) := expression_bits.of_value b len;
+        max_len
+      );
+    let pages := cells.load4 b places.memory;
+    let mem   := pages * 65536;
+    let full  := pages = 65536;
+    let triv  := match full with
+      | true  -> eff_k < 2
+      | false -> false;
+    let fits := match full with
+      | true  -> true
+      | false -> match mem < eff_k with
+        | true  -> false
+        | false -> true;
+    let limit := match full with
+      | true  -> 0 - eff_k + 1
+      | false -> mem - eff_k + 1;
+    let top   := cells.load4 b ctrl;
+    let by_lt := match fits with
+      | false -> false
+      | true  -> match is_constant b addr with
+        | true  -> constant_low b addr < limit
+        | false -> (
+          let (_, may) := expression_bits.of_value b addr;
+          let (base, scale, offset) := affine.field b addr;
+          match true with
+            | _ when may < limit -> true
+            | _ when scale = 0   -> offset < limit
+            | _ when base = 0    -> false
+            | _                  -> 0 < scan_stack b 0 addr 0 1 limit 0 top 128
+        );
+    match true with
+      | _ when triv  -> true
+      | _ when by_lt -> true
+      | _ when 0 < scan_stack b 1 addr 0 1 eff_k 0 top 128 -> true
+      | _ when is_c = 1 -> false
+      | _               -> 0 < scan_stack b 2 addr len 0 0 0 top 128
+  )
+
+// Mode 0: check addr < k. Mode 1: const range (addr, k). Mode 2: dyn
+// range (addr, len). Mode 3: unmutated fill (byte + 1). Mode 4:
+// unmutated scalar of width k at addr (val + 1).
+let scan_stack :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b mode addr len is_c k state n left -> (
+    let m := match n * left with
+      | 0 -> 9
+      | _ -> mode;
+    let slot := stack + 16 * (n - 1);
+    let kind := match m with
+      | 9 -> 0
+      | _ -> cells.load b slot;
+    match m with
+      | 9 -> 0
+      | 0 -> (
+        let (base, scale, offset) := affine.field b addr;
+        let hit := match kind = 1 with
+          | false -> false
+          | true  -> match cells.load b (slot + 2) = base with
+            | false -> false
+            | true  -> affine_gaps.covers (cells.load4 b (slot + 4))
+                         (cells.load4 b (slot + 8)) (cells.load4 b (slot + 12))
+                         scale offset k;
+        match hit with
+          | true  -> 1
+          | false -> scan_stack b mode addr len is_c k state (n - 1) (left - 1)
+      )
+      | 1 -> (
+        let a0  := cells.load b (slot + 2);
+        let hit := match kind with
+          | 2            -> range_covers b a0 0 1 (cells.load4 b (slot + 4)) addr 0 1 k
+          | 3 when k = 0 -> range_covers b a0 0 1 0 addr 0 1 0
+          | _            -> false;
+        match hit with
+          | true  -> 1
+          | false -> scan_stack b mode addr len is_c k state (n - 1) (left - 1)
+      )
+      | 2 -> (
+        let a0  := cells.load b (slot + 2);
+        let hit := match kind = 3 with
+          | true  -> range_covers b a0 (cells.load4 b (slot + 4)) 0 0 addr len 0 0
+          | false -> false;
+        match hit with
+          | true  -> 1
+          | false -> scan_stack b mode addr len is_c k state (n - 1) (left - 1)
+      )
+      | 3 -> (
+        let packed := cells.load4 b (slot + 4);
+        let cov    := match kind - 4 < 2 with
+          | false -> false
+          | true  -> range_covers b (cells.load b (slot + 2)) (packed / 65536)
+                       (kind - 4) (cells.load4 b (slot + 12)) addr len is_c k;
+        let prior  := cells.load4 b (slot + 8);
+        let need_r := match cov with
+          | false -> false
+          | true  -> match prior = state with
+            | true  -> false
+            | false -> is_c = 1;
+        let reach := match need_r with
+          | false -> false
+          | true  -> match k - 1 < 65535 with
+            | true  -> memory_versions.reaches b addr k state prior
+            | false -> false;
+        let intact := match cov with
+          | false -> false
+          | true  -> match prior = state with
+            | true  -> true
+            | false -> reach;
+        match intact with
+          | true  -> packed % 65536 + 1
+          | false -> scan_stack b mode addr len is_c k state (n - 1) (left - 1)
+      )
+      | _ -> (
+        let packed := cells.load4 b (slot + 4);
+        let a_ok   := match kind = 6 with
+          | false -> false
+          | true  -> match cells.load b (slot + 2) = k with
+            | false -> false
+            | true  -> range_covers b (packed % 65536) 0 1 0 addr 0 1 0;
+        let prior := cells.load4 b (slot + 8);
+        let ok    := match a_ok with
+          | false -> false
+          | true  -> match prior = state with
+            | true  -> true
+            | false -> memory_versions.reaches b addr k state prior;
+        match a_ok with
+          | false -> scan_stack b mode addr len is_c k state (n - 1) (left - 1)
+          | true  -> match ok with
+            | true  -> packed / 65536 + 1
+            | false -> 0
+      )
+  )
+
+// Mode 0: clear unsafe unread entries. Mode 1: kill entries covered by write.
+// Mode 2: kill entries covered by copy with disjoint source.
+let kill_unread :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b mode dst src len is_c k i killed -> (
+    let slot   := unread + 16 * i;
+    let before := match i = 8 with
+      | true  -> 0
+      | false -> cells.load4 b slot;
+    let act := match i = 8 with
+      | true  -> 9
+      | false -> match before with
+        | 0 -> 8
+        | _ -> mode;
+    let flags := match act < 8 with
+      | true  -> cells.load b (slot + 8)
+      | false -> 0;
+    let c1     := flags % 2;
+    let safe1  := flags / 2 % 2;
+    let dst_on := flags / 4 % 2;
+    let d1     := match act < 8 with
+      | true  -> cells.load b (slot + 4)
+      | false -> 0;
+    let n1 := match act < 8 with
+      | true  -> cells.load b (slot + 6)
+      | false -> 0;
+    let k1 := match act < 8 with
+      | true  -> cells.load4 b (slot + 12)
+      | false -> 0;
+    match act with
+      | 9 -> killed
+      | 8 -> kill_unread b mode dst src len is_c k (i + 1) killed
+      | 0 -> (
+        let _ := match safe1 with
+          | 1 -> 0
+          | _ -> cells.store4 b slot 0;
+        kill_unread b mode dst src len is_c k (i + 1) killed
+      )
+      | _ -> (
+        let both_c := is_c * c1;
+        let len_ok := match both_c with
+          | 1 -> match k < k1 with
+            | true  -> false
+            | false -> true
+          | _ -> stand.same b (stand.resolve b len) (stand.resolve b n1);
+        let trap_ok := match safe1 with
+          | 1                 -> true
+          | _ when dst_on = 0 -> false
+          | _ -> match range_covers b dst 0 1 0 d1 0 1 0 with
+            | true  -> len_ok
+            | false -> false;
+        let cov := match trap_ok with
+          | true  -> range_covers b dst len is_c k d1 n1 c1 k1
+          | false -> false;
+        let need_s := match cov with
+          | false -> false
+          | true  -> match mode with
+            | 2 when both_c = 1 -> 0 < k1
+            | _                 -> false;
+        let nz_s := match need_s with
+          | true  -> 0 < k
+          | false -> false;
+        let small := match nz_s with
+          | false -> false
+          | true  -> match k1 < 65536 with
+            | true  -> k < 65536
+            | false -> false;
+        let diff := match nz_s with
+          | false -> affine.unknown
+          | true  -> affine.difference b (affine.address b src) (affine.address b d1);
+        let sep := match diff with
+          | affine.fixed d -> match k1 - 1 < d with
+            | true  -> k - 1 < 0 - d
+            | false -> false
+          | affine.unknown -> match small with
+            | true  -> memory_versions.separate b d1 src (k - 1) k1
+            | false -> false;
+        let disj := match mode with
+          | 1                 -> true
+          | _ when both_c = 0 -> false
+          | _ when k1 = 0     -> true
+          | _ when k = 0      -> true
+          | _                 -> sep;
+        let clean := match cov with
+          | true  -> disj
+          | false -> false;
+        let more := match clean with
+          | false -> 0
+          | true  -> (
+            let _ := stand.settle b before;
+            let _ := cells.store4 b slot 0;
+            1
+          );
+        kill_unread b mode dst src len is_c k (i + 1) (killed + more)
+      )
+  )
+
+// Whether [outer, outer + o_len) covers [inner, inner + i_len).
+// With o_c = i_c = 1 and o_k = i_k = 0, tests outer == inner.
+let range_covers :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b outer o_len o_c o_k inner i_len i_c i_k -> (
+    let eq_val := stand.same b (stand.resolve b outer) (stand.resolve b inner);
+    let eq_len := stand.same b (stand.resolve b o_len) (stand.resolve b i_len);
+    let diff   := affine.difference b (affine.address b inner) (affine.address b outer);
+    let diff0  := match diff with
+      | affine.fixed d -> d = 0
+      | affine.unknown -> false;
+    let same_a := match eq_val with
+      | true  -> true
+      | false -> diff0;
+    let fits_d := match diff with
+      | affine.unknown -> false
+      | affine.fixed d -> match o_k - i_k < d with
+        | true  -> false
+        | false -> true;
+    let cov_a := match eq_val with
+      | true  -> true
+      | false -> fits_d;
+    let cov_c := match o_k < i_k with
+      | true  -> false
+      | false -> cov_a;
+    match o_c * i_c with
+      | 1 -> cov_c
+      | _ -> match eq_len with
+        | true  -> same_a
+        | false -> false
+  )
