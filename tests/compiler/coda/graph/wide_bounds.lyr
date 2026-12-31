@@ -1,0 +1,164 @@
+// Check the ranges and masks of 64-bit operations against number.lyr on pairs of
+// sampled words, forth and back. Print each fault and exit with status 1 on failure.
+let env.memory := 15
+
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read, write)
+let env.deps.coda.graph.text
+
+let env.deps.coda.graph.number
+
+let env.deps.coda.graph.wide_bounds
+
+// One run has the memory for one operation. The letters a to q stand for the
+// numbers 1 to 17, r for the upper half of a product and s for `fitted`.
+let main : u32 -> u32 :=
+  | _ -> (
+    let faults := match read 0 - 96 with
+      | 18 -> boxes 191 0 0 0 0 0
+      | 19 -> fits 0 0 0 0 0
+      | op when op - 1 < 17 -> boxes op 0 0 0 0 0
+      | _                   -> 1;
+    match faults with
+      | 0 -> 0
+      | _ -> write 256
+  )
+
+let ends := 12
+
+// All pairs of intervals between two ends.
+let boxes : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | op a b c d faults -> match a with
+    | _ when a = ends -> faults
+    | _ when b = ends -> boxes op (a + 1) (a + 1) 0 0 faults
+    | _ when c = ends -> boxes op a (b + 1) 0 0 faults
+    | _ when d = ends -> boxes op a b (c + 1) (c + 1) faults
+    | _               -> box op a b c d a c faults |> boxes op a b c (d + 1)
+
+// All sampled words of one pair of intervals. Those at the ends also give masks.
+let box : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | op a b c d i j faults -> match true with
+    | _ when b < i -> faults
+    | _ when d < j -> box op a b c d (i + 1) c faults
+    | _ -> (
+      let (p, q) := end i;
+      let (r, s) := end j;
+      let (how, low, high) := number.pair op 1 p q r s;
+      let left  := (end a, end b);
+      let right := (end c, end d);
+      let wrong := match how with
+        | number.trapped -> 0
+        | number.defined -> match op - 14 with
+          | test when test < 4 -> compared op left right (end i) (end j) low
+          | _ -> computed op left right (end i) (end j) (low, high)
+            + shared op a b c d i j (low, high);
+      fault op i j wrong + faults |> box op a b c d i (j + 1)
+    )
+
+// Words around each place where a half, a sign or the whole word turns over.
+let end : u32 -> (u32, u32) :=
+  | 0  -> (0,  0)
+  | 1  -> (1,  0)
+  | 2  -> (32, 0)
+  | 3  -> (64, 0)
+  | 4  -> (4294967295, 0)
+  | 5  -> (0, 1)
+  | 6  -> (3, 1)
+  | 7  -> (4294967295, 2147483647)
+  | 8  -> (0, 2147483648)
+  | 9  -> (1, 2147483648)
+  | 10 -> (4294967294, 4294967295)
+  | _  -> (4294967295, 4294967295)
+
+// The words at the ends also have the bits that the masks of both ends allow.
+let shared : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | op a b c d i j r -> match (i - a) * (i - b) + (j - c) * (j - d) with
+    | 0 -> wide_bounds.masked op (common a b) (common c d) |> misses r
+    | _ -> 0
+
+// An interval of the result has to lead back to each pair of inputs behind it.
+let computed :
+  u32 -> ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) -> (u32, u32) ->
+  (u32, u32) -> (u32, u32) -> u32 :=
+  | op left right x y r -> (
+    let (xl, xh) := left;
+    let (yl, yh) := right;
+    let whole := wide_bounds.result op xl xh yl yh;
+    let some  := (wide_bounds.lesser r xl, wide_bounds.greater r xl);
+    outside r whole + returned op left right x y whole
+      + returned op left right x y (r, r) + returned op left right x y some
+  )
+
+let returned :
+  u32 -> ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) -> (u32, u32) ->
+  (u32, u32) -> ((u32, u32), (u32, u32)) -> u32 :=
+  | op left right x y span -> outside x (wide_bounds.back op true span right)
+    + outside y (wide_bounds.back op false span left)
+
+let compared :
+  u32 -> ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) -> (u32, u32) ->
+  (u32, u32) -> u32 -> u32 :=
+  | op left right x y answer -> (
+    let (xl, xh)    := left;
+    let (yl, yh)    := right;
+    let (low, high) := wide_bounds.tested op xl xh yl yh;
+    outside (answer, 0) ((low, 0), (high, 0))
+      + outside x (wide_bounds.answered op answer true  left right)
+      + outside y (wide_bounds.answered op answer false right left)
+  )
+
+let outside : (u32, u32) -> ((u32, u32), (u32, u32)) -> u32 :=
+  | x span -> (
+    let (low, high) := span;
+    match true with
+      | _ when wide_bounds.is_less x low  -> 1
+      | _ when wide_bounds.is_less high x -> 1
+      | _                                 -> 0
+  )
+
+// The bits that two words share.
+let common : u32 -> u32 -> ((u32, u32), (u32, u32)) :=
+  | a b -> (wide_bounds.made 8 (end a) (end b), wide_bounds.made 9 (end a) (end b))
+
+let misses : (u32, u32) -> ((u32, u32), (u32, u32)) -> u32 :=
+  | x masks -> match wide_bounds.agree (x, x) masks with
+    | true  -> 0
+    | false -> 1
+
+// Two words between the ends a and b keep their place once order and bits meet.
+// They also stay in the masks that hold both of them and any other end.
+let fits : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b c d faults -> match true with
+    | _ when a = ends -> faults
+    | _ when b = ends -> fits (a + 1) (a + 1) (a + 1) (a + 1) faults
+    | _ when b < c    -> fits a (b + 1) a a faults
+    | _ when b < d    -> fits a b (c + 1) (c + 1) faults
+    | _ -> (
+      let (span, masks) := wide_bounds.fitted (end a) (end b) (common c d);
+      let wrong := outside (end c) span + outside (end d) span + misses (end c) masks
+        + misses (end d) masks;
+      fault 0 c d wrong + faults |> fits a b c (d + 1)
+    )
+
+// Report what went wrong for two words, if anything did.
+let fault : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | op i j wrong -> match wrong with
+    | 0 -> 0
+    | _ -> (
+      let _ := text.decimal op;
+      let _ := write 32;
+      let _ := show_word (end i);
+      let _ := show_word (end j);
+      let _ := write 10;
+      1
+    )
+
+let show_word : (u32, u32) -> u32 :=
+  | x -> (
+    let (low, high) := x;
+    let _ := text.decimal high;
+    let _ := write 58;
+    let _ := text.decimal low;
+    write 32
+  )

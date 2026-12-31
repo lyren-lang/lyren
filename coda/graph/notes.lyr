@@ -2,7 +2,10 @@
 // bounds, and a list of notes about the numbers that it is not. A note also
 // keeps the bounds from before it. So what holds in a block and the blocks
 // that it dominates can be taken back after them.
-let env.core.bool.(false, true)
+//
+// A word of 64 bits has the number of a row in the place of its bounds, or 0 and
+// the greatest word if nothing is known about it.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.places
@@ -18,6 +21,8 @@ let env.package.graph.flow
 let env.package.graph.stand
 
 let env.package.graph.bounds
+
+let env.package.graph.wide_bounds
 
 // Eight bytes for each value: its least and its greatest number.
 let limits := places.notes
@@ -49,6 +54,13 @@ let for_a_note := 5
 // The first place behind the notes.
 let {pub} stop := patience + 4
 
+// The first row has the number of rows in use, and each other one 32 bytes: the
+// bounds and the masks of a word of 64 bits. It stays until the next function.
+// Once all rows are in use, later words have no facts.
+let wide_rows := places.wide_facts
+
+let last_wide := 2047
+
 // A note says what the value is not, or it only keeps the old bounds.
 let {pub} exclusion := (
   | none
@@ -58,7 +70,8 @@ let {pub} exclusion := (
 
 let {pub} begin : bytes -> u32 :=
   | b -> (
-    let _ := cells.store4 b patience 0;
+    let _ := cells.store4 b patience  0;
+    let _ := cells.store4 b wide_rows 0;
     let _ := cells.store b (rows + 6) 0;
     cells.store4 b last_note 0
   )
@@ -209,29 +222,28 @@ let {pub} checks : bytes -> (u32, u32) :=
       (checked_at b n, checked_at b previous)
     )
 
-// Learn that a value lies between two numbers.
+// Learn that a value lies between two numbers. If the new bounds hold no number, no run
+// comes to this place.
 let {pub} learn : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v low high steps -> (
     let x := stand.resolve b v;
     match stand.meaning_of x with
       | stand.known -> 0
-      | stand.other_value ->
-        greatest b x |> bounds.lesser high
-          |> narrow b x steps (least b x |> bounds.greater low)
-  )
-
-// If the new bounds hold no number, no run comes to this place.
-let narrow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b x steps low high -> match steps with
-    | 0                 -> 0
-    | _ when high < low -> 0
-    | _ when high - low = greatest b x - least b x -> 0
-    | _ -> match write_note b x none 0 with
-      | full    -> 0
-      | written -> (
-        let _ := set_limits b x low high;
-        trace b x low high (steps - 1)
+      | stand.other_value -> (
+        let first := least b x |> bounds.greater low;
+        let last  := greatest b x |> bounds.lesser high;
+        match steps with
+          | 0 -> 0
+          | _ when last < first -> 0
+          | _ when last - first = greatest b x - least b x -> 0
+          | _ -> match write_note b x none 0 with
+            | full    -> 0
+            | written -> (
+              let _ := set_limits b x first last;
+              trace b x first last (steps - 1)
+            )
       )
+  )
 
 // Go from a result to what gave it.
 let trace : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -242,9 +254,10 @@ let trace : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ -> match code.form b at with
         | words.pair     -> match code.type b at with
           | 0 -> operands b at low high steps
+          | 1 -> compared b at low high steps
           | _ -> 0
         | words.literal  -> 0
-        | words.single   -> 0
+        | words.single   -> wrapped b at low high steps
         | words.calling  -> 0
         | words.acting   -> 0
         | words.charging -> 0
@@ -258,6 +271,19 @@ let trace : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | words.joining     -> 0
         | words.formless    -> 0
   )
+
+// The low half of a word says something if the high one is known.
+let wrapped : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at low high steps -> match code.operation b at with
+    | 18 -> (
+      let x := cells.load b (at + 2);
+      let (span, _) := stand.resolve b x |> wide b;
+      let ((_, first), (_, last)) := span;
+      match last - first with
+        | 0 -> learn_wide b x ((low, first), (high, first)) steps
+        | _ -> 0
+    )
+    | _  -> 0
 
 let operands : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at low high steps -> (
@@ -301,8 +327,8 @@ let {pub} exclude : bytes -> u32 -> u32 -> exclusion -> u32 -> u32 :=
 // Move the bounds over numbers that are left out.
 let shrink : bytes -> u32 -> u32 -> u32 :=
   | b x steps -> (
-    let low  := rise b x 32 (greatest b x) (least b x);
-    let high := fall b x 32 low (greatest b x);
+    let low  := move b x 32 1 (greatest b x) (least b x);
+    let high := move b x 32 (0 - 1) low (greatest b x);
     match steps with
       | 0 -> 0
       | _ when high - low = greatest b x - least b x -> 0
@@ -312,21 +338,13 @@ let shrink : bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-let rise : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b x left end low -> match left with
-    | 0                -> low
-    | _ when low = end -> low
-    | _ -> match look b x low with
-      | possible -> low
-      | left_out -> rise b x (left - 1) end (low + 1)
-
-let fall : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b x left end high -> match left with
-    | 0                 -> high
-    | _ when high = end -> high
-    | _ -> match look b x high with
-      | possible -> high
-      | left_out -> fall b x (left - 1) end (high - 1)
+let move : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x left step end k -> match left with
+    | 0              -> k
+    | _ when k = end -> k
+    | _ -> match look b x k with
+      | possible -> k
+      | left_out -> move b x (left - 1) step end (k + step)
 
 let {pub} chance := (
   | possible
@@ -397,3 +415,140 @@ let {pub} can_be_zero : bytes -> u32 -> chance :=
           )
       )
     | _ -> left_out
+
+// Fill the row i.
+let {pub} wide_row :
+  bytes -> u32 -> ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) -> u32 :=
+  | b i span masks -> (
+    let at := wide_rows + 32 * i;
+    let ((a, c), (d, e)) := span;
+    let ((f, g), (h, k)) := masks;
+    let _ := cells.store4 b at a;
+    let _ := cells.store4 b (at + 4)  c;
+    let _ := cells.store4 b (at + 8)  d;
+    let _ := cells.store4 b (at + 12) e;
+    let _ := cells.store4 b (at + 16) f;
+    let _ := cells.store4 b (at + 20) g;
+    let _ := cells.store4 b (at + 24) h;
+    cells.store4 b (at + 28) k
+  )
+
+let ends_at : bytes -> u32 -> ((u32, u32), (u32, u32)) :=
+  | b at -> (
+    (cells.load4 b at, cells.load4 b (at + 4)),
+    (cells.load4 b (at + 8), cells.load4 b (at + 12))
+  )
+
+// The number of a new row, or 0 if there is nothing to say or no room.
+let add_wide : bytes -> ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) -> u32 :=
+  | b span masks -> (
+    let n := cells.load4 b wide_rows + 1;
+    let (low, high)    := span;
+    let (inner, known) := wide_bounds.fitted low high masks;
+    let ((a, c), (d, e)) := inner;
+    match bounds.greater a c with
+      | _ when last_wide < n -> 0
+      // The bounds have taken over what the masks say, so these allow each word.
+      | 0 when bounds.lesser d e = bounds.most -> 0
+      | _ -> (
+        let _ := cells.store4 b wide_rows n;
+        let _ := wide_row b n inner known;
+        n
+      )
+  )
+
+// The row of a word that no literal stands for, or 0 if nothing is known. An
+// input has the greatest word and 0 before the first edge.
+let {pub} row_of : bytes -> u32 -> u32 :=
+  | b x -> (
+    let at := limits + 8 * x;
+    let i  := cells.load4 b at;
+    match cells.load4 b (at + 4) with
+      | 0 when i < bounds.most -> i
+      | _                      -> 0
+  )
+
+// The bounds and the masks of an i64 at this place.
+let {pub} wide : bytes -> u32 -> (((u32, u32), (u32, u32)), ((u32, u32), (u32, u32))) :=
+  | b x -> match stand.meaning_of x with
+    | stand.known -> (
+      let k := (stand.low b x, stand.high b x);
+      ((k, k), (k, k))
+    )
+    | stand.other_value -> match row_of b x with
+      | 0 -> (wide_bounds.every 0, wide_bounds.every 0)
+      | i -> (ends_at b (wide_rows + 32 * i), ends_at b (wide_rows + 32 * i + 16))
+
+let {pub} define_wide :
+  bytes -> u32 -> ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) -> u32 :=
+  | b x span masks -> match add_wide b span masks with
+    | 0 -> define b x 0 bounds.most
+    | i -> define b x i 0
+
+// Learn that an i64 lies in an interval too. A new row has what holds here, and
+// the one from before comes back with the note.
+let learn_wide : bytes -> u32 -> ((u32, u32), (u32, u32)) -> u32 -> u32 :=
+  | b v span steps -> (
+    let x := stand.resolve b v;
+    let (known, masks) := wide b x;
+    let inner := wide_bounds.within known span;
+    let (low, high)   := inner;
+    let (first, last) := known;
+    let is_old := match wide_bounds.is_same first low with
+      | true  -> wide_bounds.is_same high last
+      | false -> false;
+    match true with
+      | _ when steps = 0 -> 0
+      | _ when is_old    -> 0
+      | _ when wide_bounds.is_less high low -> 0
+      | _ -> match add_wide b inner masks with
+        | 0 -> 0
+        | i -> match write_note b x none 0 with
+          | full    -> 0
+          | written -> (
+            let _ := set_limits b x i 0;
+            trace_wide b x (stand.definition b x) (steps - 1)
+          )
+  )
+
+// Go from an i64 to what gave it.
+let trace_wide : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v at steps -> match at with
+    | 0 -> 0
+    | _ -> match code.operation b at with
+      | op when words.is_pair op   -> (
+        let x := cells.load b (at + 2) |> stand.resolve b;
+        let y := cells.load b (at + 4) |> stand.resolve b;
+        let (span, _)  := wide b v;
+        let (right, _) := wide b y;
+        let _ := learn_wide b x (wide_bounds.back op true span right) steps;
+        let (left, _)  := wide b x;
+        learn_wide b y (wide_bounds.back op false span left) steps
+      )
+      // Words with one high half have the order of the low halves, which are
+      // what was widened. A high half can also hold copies of a sign.
+      | op when words.is_single op -> (
+        let x := cells.load b (at + 2) |> stand.resolve b;
+        let (span, _) := wide b v;
+        let ((first, above), (last, beyond)) := span;
+        match beyond - above with
+          | 0 -> learn b x first last steps
+          | _ -> 0
+      )
+      | _                          -> 0
+
+// What a fixed answer of a comparison says about two i64.
+let compared : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at answer high steps -> (
+    let op := code.operation b at;
+    let x  := cells.load b (at + 2) |> stand.resolve b;
+    let y  := cells.load b (at + 4) |> stand.resolve b;
+    let (left, _)  := wide b x;
+    let (right, _) := wide b y;
+    match high - answer with
+      | 0 -> (
+        let _ := learn_wide b x (wide_bounds.answered op answer true left right) steps;
+        learn_wide b y (wide_bounds.answered op answer false right left) steps
+      )
+      | _ -> 0
+  )

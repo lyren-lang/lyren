@@ -2,7 +2,7 @@
 
 [Coda graphs](README.md#optimize-a-module)
 
-The `ranges` pass tracks unsigned `[min, max]` bounds for `i32` values. [bounds.lyr](bounds.lyr) transfers intervals across ops, `load8` (`0..255`), `load16` (`0..65535`), `check` (nonzero), and switch edges (propagating up to 5 ops back, e.g., `x < 10 == 1` → `x ≤ 9`; default excludes all cases). Facts hold in single-predecessor targets and dominated blocks; block params join incoming edges in one pass ([scalar evolution](#scalar-evolution) handles single back-edges).
+The `ranges` pass tracks unsigned `[min, max]` bounds for `i32` and [`i64`](#words-of-64-bits) values. [bounds.lyr](bounds.lyr) transfers intervals across ops, `load8` (`0..255`), `load16` (`0..65535`), `check` (nonzero), and switch edges (propagating up to 5 ops back, e.g., `x < 10 == 1` → `x ≤ 9`; default excludes all cases). Facts hold in single-predecessor targets and dominated blocks; block params join incoming edges in one pass ([scalar evolution](#scalar-evolution) handles single back-edges).
 
 | Derived fact | Rewrite |
 | --- | --- |
@@ -12,13 +12,13 @@ The `ranges` pass tracks unsigned `[min, max]` bounds for `i32` values. [bounds.
 | `check` operand nonzero | Remove `check` |
 | Switch case impossible | Drop edge; collapse if 1 edge remains |
 
-Divisions stay while divisor can be `0`. For `wrap (x & mask)`, the low 32 bits of a constant mask bound the result. A word of 64 bits has no bounds, but `(x & mask) <u limit` is true where both literals have no high half and the mask is below the limit, as in the [wide masks](../../tests/compiler/coda/graph/modules/wide_masks.coda) that guard a shift count. Per-block work caps may leave some tests undecided.
+Divisions stay while divisor can be `0`. An `i64` mask can guard a shift count, as in the [wide masks](../../tests/compiler/coda/graph/modules/wide_masks.coda). Per-block work caps may leave some tests undecided.
 
 ## Bounds from callers
 
 `callers` walks the module twice. The first walk starts every function
 with unrestricted inputs. At each direct call or tail call it reads the
-unsigned interval of each `i32` argument under the current path conditions.
+unsigned interval of each `i32` or `i64` argument under the current path conditions.
 The [input table](interface.lyr) keeps the smallest lower bound and the
 largest upper bound across those sites. The facts of one argument do
 not constrain another. An unrestricted argument rules out a bound even
@@ -35,7 +35,8 @@ Exports, imports, references and thread starts keep unrestricted inputs.
 An input without a known caller also stays unrestricted. If the input
 rows run out or a caller is too large to inspect, discard the whole
 summary. The second walk gives entry values the completed bounds without
-changing signatures. It keeps a rewrite only when it removes a check or
+changing signatures. The upper halves of an `i64` interval stand in a table
+beside the rows. It keeps a rewrite only when it removes a check or
 decides a switch. In the usual order this runs after the last `ranges`,
 before `line` and `checks`. The small order stays local at that point.
 
@@ -43,6 +44,49 @@ The pass reuses the rows of [given.lyr](given.lyr) and the block scratch
 space of [ranges.lyr](ranges.lyr). It has no per-function memo entry.
 [Resuming a pass](groups.md#a-pass-in-several-requests) rebuilds the
 summary from all callers, including those before the resume position.
+
+## Words of 64 bits
+
+An `i64` has an unsigned interval and a pair of masks, each made of whole words.
+[wide_bounds.lyr](wide_bounds.lyr) has the rules from two inputs to a result and
+back. [notes.lyr](notes.lyr) keeps both facts in a row of 32 bytes. A function has
+room for 2,047 rows, and later words have no facts. A branch adds a row, and the
+number of the old one comes back behind it.
+
+| Operation | What the result keeps |
+| --- | --- |
+| `+`, `-` | The interval, unless the widths of the operands add up to `2^64` or the result crosses zero |
+| `×` | The interval if the upper half of the greatest product is zero. That half is also the result of `mul_high_u`, so a [checked product](../../tests/compiler/coda/graph/modules/wide_guards.coda) of two widened `i32` needs no check |
+| `&`, `\|`, `⊕`, shifts by a known count | Each bit that the inputs fix |
+| `÷u`, `remu` | The interval for a divisor that is not zero. A division stays where the divisor can be zero |
+| `÷s`, `rems`, `≫s` | The unsigned rule where no operand has the first bit |
+| `zext`, `sext`, `wrap` | The low half. `zext (wrap x)` is `x` if the upper half of `x` is zero |
+
+A comparison folds where its answer is the same for all words that both facts allow.
+Its edges narrow both operands and up to five operations behind them. `<s` is
+`<u` with the first bit of both words the other way round. It says nothing about the
+unsigned interval of a word that can have either sign: `x <s 10` allows `-1`.
+A sum `x + y <u x` is 0 if the greatest operands do not wrap, and in
+[wide_guards](../../tests/compiler/coda/graph/modules/wide_guards.coda) two words below
+`2^63` pass, while `2^63 - 1` and `2^63 + 1` keep the test.
+
+[wide_loops.lyr](wide_loops.lyr) takes a header with one edge back that adds a
+literal `k` to an input or subtracts it. All visits keep the bits below the lowest one
+of `k`, also behind a wrap. An order needs more. The comparison at the end of the
+header has to guard the way to the edge back, and its other operand has to come from
+in front of the loop:
+
+- **`v <u limit`, `v <s limit`:** If the last word that enters the body plus `k` does not
+  wrap, no visit does. So `v` lies between the first word and that sum. Signed words need
+  a first word without a sign and a sum below `2^63`. A step down is the mirror image.
+- **`v ≠ limit`:** `v` cannot pass the limit if `k` is 1 or both words are known and `k`
+  divides their distance. The first word has to stand on the right side.
+
+In [wide_loops.coda](../../tests/compiler/coda/graph/modules/wide_loops.coda), a step of 3
+below `2^64 - 3` ends at `2^64 - 1` at most and one below `2^64 - 2` can wrap, so only
+`up_near` loses its test. `moving` changes the limit too, `doubled` has no fixed step and
+`wrong_way` walks away from its limit. They keep their tests. Loops with several edges
+back have no facts about an `i64`, and neither have trip counts.
 
 ## Bits of a word
 

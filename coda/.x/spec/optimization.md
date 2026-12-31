@@ -64,7 +64,7 @@ keeps its facts. An instruction that moves above the block of a fact loses it.
 | F2 Independent memory | Grants. A loan to a call is a grant in its signature. A loan inside of a function becomes a `split`, its end a `merge` | Pointers that were loaded from memory have no grant ([open](memory.md)). Data in flat memory has no such fact |
 | F3 Erased evidence | Before Coda | The front end shows that erasing kept the meaning ([ADR-063](decisions.md#adr-063)) |
 | F4 Index in range | A comparison of index and length on a dominating edge | Certificates for `i < n` |
-| F5 Range of a number | Constants, comparisons and masks | Ranges of inputs, results, loops and `i64`. Lemmas for products |
+| F5 Range of a number | Constants, comparisons and masks | Ranges of results. Lemmas for products |
 | F6 Effects of a call | A summary, and the `state` in the signature | The record of section 3. No effect row enters a module |
 | F7 Parallel calls | Nothing | Q1 and Q2 |
 | F8 Small layouts | Before Coda. A tag and payload words in registers, fixed offsets in memory | – |
@@ -326,7 +326,8 @@ For the programs of step P1 (`next_coda`), which carry failures as tags and data
 memory (with 8 x86-64 result registers, multi-block `embed`, `loads` and jump
 threading with `thread` already on main), the next highest-impact passes are:
 
-1. `ranges` for `i64` and for two varying values (today it covers `i32` vs literals).
+1. `ranges` for two varying `i64` values (it has [intervals](../../graph/bounds.md#words-of-64-bits)
+   for them, and an order between two values only for `i32`).
 2. Inter-block / loop `load-elimination` and store forwarding in flat memory.
 
 After step F2 come the [rules for bounds](memory.md#12-open-points), then

@@ -24,9 +24,9 @@ let env.package.graph.bounds
 
 let env.package.graph.value_facts
 
-// 1 while a pass takes inputs away, 2 while wholes.lyr makes one word of two inputs or
-// results, and 3 while unread.lyr takes results away. The two walks of
-// callers use 4 and 5 and never change a signature.
+let env.package.graph.wide_bounds
+
+// What the rows are for now.
 let active    := stand.rest + 12
 
 let row_count := graft.extent
@@ -39,7 +39,9 @@ let rows           := firsts + 2 * places.name_room
 
 let {pub} row_room := 32768
 
-// The first place behind the tables.
+// The first place behind the tables. While callers has its turn, eight bytes for each input
+// of 64 bits follow, the high halves of its bounds. The links of given.lyr are there too,
+// but only `given` uses them.
 let {pub} stop := rows + 12 * row_room
 
 // What the calls that were seen so far give an input.
@@ -136,44 +138,46 @@ let {pub} forget : bytes -> u32 -> u32 :=
     set_given b r one_number
   )
 
-// From now on the inputs with one number go.
-let {pub} activate : bytes -> u32 :=
-  | b -> cells.store4 b active 1
+// Nobody reads the rows.
+let {pub} idle := 0
 
-let {pub} is_active : bytes -> bool :=
-  | b -> cells.load4 b active = 1
+// The inputs with one number go.
+let {pub} constants := 1
 
-let {pub} activate_wholes : bytes -> u32 :=
-  | b -> cells.store4 b active 2
+// wholes.lyr makes one word of two inputs or results.
+let {pub} wholes := 2
 
-let {pub} makes_wholes : bytes -> bool :=
-  | b -> cells.load4 b active = 2
-
-let {pub} shorten : bytes -> u32 :=
-  | b -> cells.store4 b active 3
-
-let {pub} is_shorter : bytes -> bool :=
-  | b -> cells.load4 b active = 3
-
-let {pub} deactivate : bytes -> u32 :=
-  | b -> cells.store4 b active 0
+// unread.lyr takes results away.
+let {pub} results := 3
 
 // Reuse the input rows for unsigned intervals. The first walk starts
 // every function with unknown inputs. Only after all calls have been
 // seen may the second walk use the bounds, even for a recursive call.
 // In these two modes one_number holds inclusive endpoints in low and
 // high. A single unknown argument permanently sets its row to several.
-let {pub} collect : bytes -> u32 :=
-  | b -> cells.store4 b active 4
+// The walks never change a signature.
+let {pub} first_walk  := 4
+
+let {pub} second_walk := 5
+
+// From now on the rows are for this.
+let {pub} activate : bytes -> u32 -> u32 :=
+  | b turn -> cells.store4 b active turn
+
+let {pub} is_active : bytes -> bool :=
+  | b -> cells.load4 b active = constants
+
+let {pub} makes_wholes : bytes -> bool :=
+  | b -> cells.load4 b active = wholes
+
+let {pub} is_shorter : bytes -> bool :=
+  | b -> cells.load4 b active = results
 
 let {pub} collecting : bytes -> bool :=
-  | b -> cells.load4 b active = 4
-
-let {pub} apply : bytes -> u32 :=
-  | b -> cells.store4 b active 5
+  | b -> cells.load4 b active = first_walk
 
 let {pub} applying : bytes -> bool :=
-  | b -> cells.load4 b active = 5
+  | b -> cells.load4 b active = second_walk
 
 // References and thread starts have callers outside the direct list.
 let {pub} escape : bytes -> u32 -> u32 :=
@@ -209,6 +213,7 @@ let arguments : bytes -> u32 -> u32 -> u32 -> u32 :=
       let v := cells.load b at;
       let _ := match homes.type b v with
         | 0 -> include b r (stand.resolve b v)
+        | 1 -> include_wide b r (stand.resolve b v)
         | _ -> give_other b r;
       arguments b (r + 1) (at + 2) (left - 1)
     )
@@ -231,13 +236,49 @@ let include : bytes -> u32 -> u32 -> u32 :=
         )
     )
 
+// The same for an i64. No value has an empty interval here, and one that covers all
+// words says nothing.
+let include_wide : bytes -> u32 -> u32 -> u32 :=
+  | b r x -> match given_to b r with
+    | several -> 0
+    | _ -> (
+      let (span, _) := notes.wide b x;
+      let (lo, hi)  := span;
+      let (a, z)   := match given_to b r with
+        | one_number -> (
+          let (low, high) := wide_ends b r;
+          (wide_bounds.lesser lo low, wide_bounds.greater hi high)
+        )
+        | _          -> (lo, hi);
+      let (first, above)  := a;
+      let (last,  beyond) := z;
+      match bounds.greater first above with
+        | 0 when bounds.lesser last beyond = bounds.most -> give_other b r
+        | _ -> (
+          let at := stop + 8 * r;
+          let _  := cells.store4 b (place r + 4) first;
+          let _  := cells.store4 b at above;
+          let _  := cells.store4 b (place r + 8) last;
+          let _  := cells.store4 b (at + 4) beyond;
+          set_given b r one_number
+        )
+    )
+
+let wide_ends : bytes -> u32 -> ((u32, u32), (u32, u32)) :=
+  | b r -> (
+    let at := stop + 8 * r;
+    ((low b r, cells.load4 b at), (high b r, cells.load4 b (at + 4)))
+  )
+
 let {pub} inputs : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b f v last -> match v with
     | _ when v = last -> 0
     | _ -> (
       let r := row_of b f v;
       let _ := match given_to b r with
-        | one_number -> notes.define b v (low b r) (high b r)
+        | one_number -> match homes.type b v with
+          | 1 -> notes.define_wide b v (wide_ends b r) (wide_bounds.every 0)
+          | _ -> notes.define b v (low b r) (high b r)
         | _          -> notes.define b v 0 bounds.most;
       let _ := value_facts.forget b v;
       inputs b f (v + 1) last

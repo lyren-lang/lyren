@@ -1,0 +1,360 @@
+// What a word of 64 bits can be. A word is a pair of halves, the low one first.
+// Its bounds are its least and its greatest number without a sign, and its masks
+// are the bits that it always has and those that it can have. As in bounds.lyr
+// and bit_facts.lyr the functions go from two inputs to the result, or back from
+// the result to an input. They can allow too much, but never leave out a word
+// that number.lyr computes.
+//
+// A tool for the passes has few free numbers for functions, see the lifter. So
+// one function here often answers for several operations.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.package.graph.number
+
+let env.package.graph.bit_facts
+
+let half := 2147483648
+
+// Bounds or masks that allow each word.
+let {pub} every : u32 -> ((u32, u32), (u32, u32)) :=
+  | _ -> ((0, 0), (4294967295, 4294967295))
+
+// The result of an operation on two i64. The caller keeps a divisor from being 0.
+let {pub} made : u32 -> (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | op x y -> (
+    let (a, b) := x;
+    let (c, d) := y;
+    let (_, low, high) := number.pair op 1 a b c d;
+    (low, high)
+  )
+
+let {pub} is_less : (u32, u32) -> (u32, u32) -> bool :=
+  | x y -> (
+    let (a, b) := x;
+    let (c, d) := y;
+    match d - b with
+      | 0 -> a < c
+      | _ -> b < d
+  )
+
+let {pub} is_same : (u32, u32) -> (u32, u32) -> bool :=
+  | x y -> (
+    let (a, b) := x;
+    let (c, d) := y;
+    match d - b with
+      | 0 -> a = c
+      | _ -> false
+  )
+
+let {pub} lesser : (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | x y -> match is_less y x with
+    | true  -> y
+    | false -> x
+
+let {pub} greater : (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | x y -> match is_less x y with
+    | true  -> y
+    | false -> x
+
+let {pub} is_positive : (u32, u32) -> bool :=
+  | x -> is_less x (0, half)
+
+// The words in both intervals. If there are none, the ends change places.
+let {pub} within :
+  ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) :=
+  | x y -> (
+    let (xl, xh) := x;
+    let (yl, yh) := y;
+    (greater xl yl, lesser xh yh)
+  )
+
+// Whether one word can fit two pairs of masks: no bit is always set by one and
+// never by the other.
+let {pub} agree : ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) -> bool :=
+  | x y -> (
+    let (must, may)    := x;
+    let (always, ever) := y;
+    match made 8 must ever |> is_same must with
+      | false -> false
+      | true  -> made 8 always may |> is_same always
+  )
+
+// Join the order and the bits of one word. Move the ends inward to the nearest
+// words with the known low bits. If nothing is left, no run comes to this place.
+// Then keep the interval as it was.
+let {pub} fitted :
+  (u32, u32) -> (u32, u32) -> ((u32, u32), (u32, u32)) ->
+  (((u32, u32), (u32, u32)), ((u32, u32), (u32, u32))) :=
+  | low high masks -> (
+    // All words of an interval share the leading bits of its ends. The low half
+    // has such bits only if the high half is fixed.
+    let (a, b) := low;
+    let (c, d) := high;
+    let (always, ever) := match d - b with
+      | 0 -> bit_facts.between a c
+      | _ -> (0, 4294967295);
+    let (top, reach) := bit_facts.between b d;
+    let prefix := ((always, top), (ever, reach));
+    let known  := match agree masks prefix with
+      | true  -> halved meeting masks prefix
+      | false -> masks;
+    let (must, may)   := known;
+    let (first, last) := within (low, high) known;
+    let (r, _)        := must;
+    let (s, _)        := may;
+    let (up, _)       := first;
+    let (down, _)     := last;
+    // One less than the lowest bit that varies has all bits below it. If the
+    // low half is fixed, that takes all of its bits.
+    let (_, unit) := bit_facts.progression (r, s);
+    let start := made 1 first (bit_facts.both (r    - up) (unit - 1), 0);
+    let stop  := made 2 last  (bit_facts.both (down - r)  (unit - 1), 0);
+    match true with
+      | _ when is_less start first -> ((low,   high), known)
+      | _ when is_less last stop   -> ((low,   high), known)
+      | _ when is_less stop start  -> ((low,   high), known)
+      | _                          -> ((start, stop), known)
+  )
+
+// Two rules beside those for AND, OR and XOR: a word that comes from either
+// side, and one that fits both.
+let {pub} joining := 0
+
+let meeting       := 4294967295
+
+// Neither half needs the other one for a rule about single bits.
+let {pub} halved :
+  u32 -> ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) ->
+  ((u32, u32), (u32, u32)) :=
+  | op x y -> (
+    let ((a, b), (c, d)) := x;
+    let ((p, q), (r, s)) := y;
+    let (low, last)  := of_half op (a, c) (p, r);
+    let (high, most) := of_half op (b, d) (q, s);
+    ((low, high), (last, most))
+  )
+
+let of_half : u32 -> (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | op x y -> match op with
+    | 0  -> bit_facts.join     x y
+    | 8  -> bit_facts.and_bits x y
+    | 9  -> bit_facts.or_bits  x y
+    | 10 -> bit_facts.xor_bits x y
+    | _  -> (
+      let (must, _) := bit_facts.or_bits x y;
+      let (_, may)  := bit_facts.and_bits x y;
+      (must, may)
+    )
+
+// The masks of a result. Only the bits speak here, and `result` has the order.
+let {pub} masked :
+  u32 -> ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) ->
+  ((u32, u32), (u32, u32)) :=
+  | op x y -> (
+    let (a, b) := x;
+    let (c, d) := y;
+    match op with
+      | 1  -> carried op x y
+      | 2  -> carried op x y
+      // For words u of x and v of y, u*v - a*c = (u-a)*v + a*(v-c).
+      | 3  -> made 9 (made 3 (made 2 b a) d) (made 3 b (made 2 d c))
+        |> residue (made 3 a c)
+      | 8  -> halved op x y
+      | 9  -> halved op x y
+      | 10 -> halved op x y
+      | _ when op - 11 < 3 -> (
+        // Each bit copies one of x or is zero if the count is known modulo 64.
+        let (least, _)    := c;
+        let (greatest, _) := d;
+        match (greatest - least) % 64 with
+          | 0 -> (made op a c, made op b c)
+          | _ -> every 0
+      )
+      | _                  -> every 0
+  )
+
+// The least and the greatest operands of a sum have the two extreme carries into
+// each bit. A bit that no operand varies is fixed if both sums agree on it. A
+// borrow is greatest for the least left and the greatest right operand.
+let {pub} carried :
+  u32 -> ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) ->
+  ((u32, u32), (u32, u32)) :=
+  | op x y -> (
+    let (a, b)      := x;
+    let (c, d)      := y;
+    let (near, far) := match op with
+      | 1 -> (c, d)
+      | _ -> (d, c);
+    let start := made op a near;
+    let last  := made op b far;
+    let free  := made 9 (made 2 b a) (made 2 d c);
+    let same  := made 8 start last;
+    (made 8 same free |> made 2 same, made 9 start last |> made 9 free)
+  )
+
+// Base plus any multiple of a word modulo 2^64. The bits below the lowest one of
+// the word stay those of base, also behind a wrap.
+let {pub} residue : (u32, u32) -> (u32, u32) -> ((u32, u32), (u32, u32)) :=
+  | base unit -> (
+    let (low, high) := base;
+    let (a, b)      := unit;
+    match a with
+      | 0 -> (
+        let (must, may) := bit_facts.residue high b 0;
+        ((low, must), (low, may))
+      )
+      | _ -> (
+        let (must, may) := bit_facts.residue low a 0;
+        ((must, 0), (may, 4294967295))
+      )
+  )
+
+// The bounds of the result of an operation on two i64 that gives an i64. A
+// divisor of 0 gives no result.
+let {pub} result :
+  u32 -> (u32, u32) -> (u32, u32) -> (u32, u32) -> (u32, u32) ->
+  ((u32, u32), (u32, u32)) :=
+  | op xl xh yl yh -> match op with
+    | 1   -> arc op xl xh yl yh
+    | 2   -> arc op xl xh yl yh
+    // The upper half of the whole product tells if the lower one is all of it.
+    | 3   -> match made 191 xh yh |> is_same (0, 0) with
+      | true  -> (made 3 xl yl, made 3 xh yh)
+      | false -> every 0
+    | 191 -> (made 191 xl yl, made 191 xh yh)
+    | 4   -> (greater yh (1, 0) |> made 4 xl, greater yl (1, 0) |> made 4 xh)
+    | 5 when is_less xh yl -> (xl, xh)
+    | 5 -> ((0, 0), made 2 (greater yh (1, 0)) (1, 0) |> lesser xh)
+    | 6 when is_positive (greater xh yh) -> result 4 xl xh yl yh
+    | 7 when is_positive (greater xh yh) -> result 5 xl xh yl yh
+    | 8 -> ((0, 0), lesser xh yh)
+    | 9 -> (greater xl yl, (4294967295, 4294967295))
+    | 11 when is_same yl yh -> scaled xl xh yl
+    | 12 when is_same yl yh -> (made op xl yl, made op xh yl)
+    | 12 -> ((0, 0), xh)
+    | 13 when is_positive xh -> result 12 xl xh yl yh
+    // Within one sign the order stays.
+    | 13 when is_positive xl -> every 0
+    | 13 when is_same yl yh  -> (made op xl yl, made op xh yl)
+    | _                      -> every 0
+
+// A sum or a difference runs over an arc as wide as both operands together. That
+// is an interval if the arc is shorter than all words and does not cross zero.
+let arc :
+  u32 -> (u32, u32) -> (u32, u32) -> (u32, u32) -> (u32, u32) ->
+  ((u32, u32), (u32, u32)) :=
+  | op xl xh yl yh -> (
+    let (near, far) := match op with
+      | 1 -> (yl, yh)
+      | _ -> (yh, yl);
+    let first := made op xl near;
+    let last  := made op xh far;
+    let width := made 2  xh xl;
+    match is_less (made 2 yh yl |> made 1 width) width with
+      | true  -> every 0
+      | false -> match is_less last first with
+        | true  -> every 0
+        | false -> (first, last)
+  )
+
+// A left shift keeps the order if no bit of the greatest word goes.
+let scaled : (u32, u32) -> (u32, u32) -> (u32, u32) -> ((u32, u32), (u32, u32)) :=
+  | low high count -> (
+    let last := made 11 high count;
+    match made 12 last count |> is_same high with
+      | true  -> (made 11 low count, last)
+      | false -> every 0
+  )
+
+// What a comparison of two i64 gives, as the bounds of an i32. Signed numbers
+// have the order of unsigned ones once their first bit is the other way round.
+let {pub} tested :
+  u32 -> (u32, u32) -> (u32, u32) -> (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | op xl xh yl yh -> match op with
+    | 14 when is_less xh yl -> (0, 0)
+    | 14 when is_less yh xl -> (0, 0)
+    | 14 when is_less xl xh -> (0, 1)
+    | 14 when is_less yl yh -> (0, 1)
+    | 14 -> (1, 1)
+    | 15 -> (
+      let (low, high) := tested 14 xl xh yl yh;
+      (1 - high, 1 - low)
+    )
+    | 16 when is_less xh yl -> (1, 1)
+    | 16 when is_less xl yh -> (0, 1)
+    | 16 -> (0, 0)
+    | _  -> (
+      let (sl, sh) := turned (xl, xh);
+      let (tl, th) := turned (yl, yh);
+      tested 16 sl sh tl th
+    )
+
+// Bounds with both signs turn into all numbers.
+let turned : ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) :=
+  | x -> (
+    let ((a, b), (c, d)) := x;
+    match d / half - b / half with
+      | 0 -> ((a, b + half), (c, d + half))
+      | _ -> every 0
+  )
+
+// One input of an operation that gives an i64, by the bounds of the result and of
+// the other input.
+let {pub} back :
+  u32 -> bool -> ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) ->
+  ((u32, u32), (u32, u32)) :=
+  | op is_left span other -> (
+    let (low, high) := span;
+    let (yl, yh)    := other;
+    match op with
+      | 1 -> arc 2 low high yl yh
+      | 2 -> match is_left with
+        | true  -> arc 1 low high yl  yh
+        | false -> arc 2 yl  yh   low high
+      | 8 -> (low, (4294967295, 4294967295))
+      | 9 -> ((0, 0), high)
+      // The greatest word with a given quotient by a power of two ends in ones.
+      | 12 when is_same yl yh -> match is_left with
+        | false -> every 0
+        | true  -> (
+          let (first, last) := scaled low high yl;
+          let ones := made 2 (made 11 (1, 0) yl) (1, 0);
+          (first, made 9 last ones)
+        )
+      | _                     -> every 0
+  )
+
+// The bounds of one input of a comparison that has the answer 0 or 1. The bounds
+// from before go in, since a signed order only helps where the sign is known. An
+// answer that no words give can leave an interval without any.
+let {pub} answered :
+  u32 -> u32 -> bool -> ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) ->
+  ((u32, u32), (u32, u32)) :=
+  | op answer is_left x y -> (
+    let (xl, xh)  := x;
+    let (yl, yh)  := y;
+    let gap       := (answer, 0);
+    let is_lesser := match is_left with
+      | true  -> answer = 1
+      | false -> answer = 0;
+    match op with
+      | _ when op - 14 = 1 - answer -> within x y
+      // The two differ, which moves an end of x if y is one word.
+      | _ when op < 16 -> match is_same yl yh with
+        | false -> x
+        | true  -> match true with
+          | _ when is_same xl xh -> x
+          | _ when is_same xl yl -> (made 1 xl (1, 0), xh)
+          | _ when is_same xh yl -> (xl, made 2 xh (1, 0))
+          | _                    -> x
+      | 17 -> turned y |> answered 16 answer is_left (turned x) |> turned |> within x
+      // Strict order leaves a gap of one, and the end that has no place for it is
+      // no input of this answer.
+      | _  -> match is_lesser with
+        | true  -> match is_less yh gap with
+          | true  -> x
+          | false -> (xl, made 2 yh gap |> lesser xh)
+        | false -> match is_less (made 1 yl gap) yl with
+          | true  -> x
+          | false -> (made 1 yl gap |> greater xl, xh)
+  )

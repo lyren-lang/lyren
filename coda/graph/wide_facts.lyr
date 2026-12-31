@@ -1,0 +1,217 @@
+// What `ranges` finds out about operations on words of 64 bits. A result of one
+// word becomes a literal, and an operation that changes nothing gives way to its
+// input, as for words of 32 bits in ranges.lyr. The functions return how many
+// values something else stands for now.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.stand
+
+let env.package.graph.bit_facts
+
+let env.package.graph.bounds
+
+let env.package.graph.notes
+
+let env.package.graph.value_facts
+
+let env.package.graph.wide_bounds
+
+let env.package.graph.wide_bounds.(is_less, is_same)
+
+// The cells of two operations, with the type of their inputs in the upper byte.
+let wide_sum := 257
+
+let wrap     := 274
+
+// An edge gives x to the input v of a block. Before the first edge no word is
+// possible. An input that has lost its row stays unknown.
+let {pub} give : bytes -> u32 -> u32 -> u32 :=
+  | b v x -> (
+    let (span, masks) := notes.wide b x;
+    match notes.greatest b v with
+      | 0 -> match notes.row_of b v with
+        | 0 -> notes.define_wide b v span masks
+        | i -> (
+          let (known, bits) := notes.wide b v;
+          let (low, high)   := span;
+          let (first, last) := known;
+          let both := (wide_bounds.lesser low first, wide_bounds.greater high last);
+          wide_bounds.halved wide_bounds.joining masks bits |> notes.wide_row b i both
+        )
+      | _ -> 0
+  )
+
+// A literal takes the place of a value that can only be one word.
+let {pub} settle : bytes -> u32 -> u32 :=
+  | b v -> (
+    let (span, _)   := notes.wide b v;
+    let (low, high) := span;
+    let (a, c)      := low;
+    match is_same low high with
+      | false -> 0
+      | true  -> match stand.is_original b v with
+        | true  -> stand.set_literal b v a c
+        | false -> 0
+  )
+
+let stand_for : bytes -> u32 -> u32 -> u32 :=
+  | b v x -> match stand.is_original b v with
+    | false -> 0
+    | true  -> (
+      let _ := stand.set b v x;
+      1
+    )
+
+// An operation on two i64.
+let {pub} pair : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> (
+    let op := code.operation b at;
+    let x  := cells.load b (at + 2) |> stand.resolve b;
+    let y  := cells.load b (at + 4) |> stand.resolve b;
+    let (left,  of_x) := notes.wide b x;
+    let (right, of_y) := notes.wide b y;
+    let (xl, xh)      := left;
+    let (yl, yh)      := right;
+    match words.tells op with
+      | true  -> (
+        let (low, high) := match op with
+          | 16 when has_not_wrapped b x y -> (0, 0)
+          // The masks can tell two words apart whose bounds overlap.
+          | _ when op < 16 -> match wide_bounds.agree of_x of_y with
+            | true  -> wide_bounds.tested op xl xh yl yh
+            | false -> (op - 14, op - 14)
+          | _              -> wide_bounds.tested op xl xh yl yh;
+        let _ := notes.define b v low high;
+        match high - low with
+          | 0 when stand.is_original b v -> stand.set_literal b v low 0
+          | _                            -> 0
+      )
+      | false -> (
+        let (low, high) := wide_bounds.result op xl xh yl yh;
+        let _ := wide_bounds.masked op of_x of_y |> notes.define_wide b v (low, high);
+        // The divisor can be 0. Then a division has to stay.
+        let divides := op - 4 < 4;
+        let is_left := match op with
+          | 5 -> is_less xh yl
+          | 7 when wide_bounds.is_positive yh -> is_less xh yl
+          | _ when divides -> false
+          | _              -> keeps op of_x of_y;
+        let is_right := match op with
+          | 1                 -> keeps op of_y of_x
+          | _ when op - 8 < 3 -> keeps op of_y of_x
+          | _                 -> false;
+        let must_stay := match divides with
+          | true  -> is_same yl (0, 0)
+          | false -> false;
+        match true with
+          | _ when is_left   -> stand_for b v x
+          | _ when is_right  -> stand_for b v y
+          | _ when must_stay -> 0
+          | _                -> settle b v
+      )
+  )
+
+// Whether the result is always x, by the masks of x and of the other operand.
+let keeps : u32 -> ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) -> bool :=
+  | op x other -> (
+    let (must, _) := x;
+    let (_, may)  := other;
+    match op with
+      | 3              -> false
+      // Each bit that x can have is always set in the other one.
+      | 8              -> keeps 9 other x
+      | 9              -> wide_bounds.made 8 must may |> is_same may
+      | _ when op < 14 -> is_same may (0, 0)
+      | _              -> false
+  )
+
+// A sum is below one of its parts only if it has wrapped.
+let has_not_wrapped : bytes -> u32 -> u32 -> bool :=
+  | b x part -> match stand.meaning_of x with
+    | stand.known -> false
+    | stand.other_value -> (
+      let at := stand.definition b x;
+      match stand.is_operation b at wide_sum with
+        | false -> false
+        | true  -> (
+          let p := cells.load b (at + 2) |> stand.resolve b;
+          let q := cells.load b (at + 4) |> stand.resolve b;
+          let (left,  _) := notes.wide b p;
+          let (right, _) := notes.wide b q;
+          let (_, a) := left;
+          let (_, c) := right;
+          match true with
+            | _ when is_less (wide_bounds.made 1 a c) a -> false
+            | _ when stand.same b part p                -> true
+            | _                                         -> stand.same b part q
+        )
+    )
+
+// A change between the two widths.
+let {pub} single : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> (
+    let x := cells.load b (at + 2) |> stand.resolve b;
+    match code.operation b at with
+      // The low half of a word. Its order is the one of the words if they all have
+      // the same high half.
+      | 18 -> (
+        let (span, masks)          := notes.wide b x;
+        let ((a, top), (z, end))   := span;
+        let ((must, _), (may, _))  := masks;
+        let (low, high) := match end - top with
+          | 0 -> (a, z)
+          | _ -> (must, may);
+        let (c, d) := bit_facts.between low high;
+        let _ := notes.define b v low high;
+        // The interval may already tell these bits.
+        let _ := match may - must with
+          | free when free = d - c -> 0
+          | _                      -> value_facts.save b v (must, may);
+        match high - low with
+          | 0 when stand.is_original b v -> stand.set_literal b v low 0
+          | _                            -> 0
+      )
+      | 19 -> widen b v x 0
+      | _  -> (
+        let (low, high) := value_facts.interval b x;
+        match high / 2147483648 - low / 2147483648 with
+          | 0 -> widen b v x (0 - low / 2147483648)
+          | _ -> (
+            // The high half is a copy of either sign.
+            let masks := value_facts.bits b x;
+            let (must, may) := masks;
+            let _ := notes.define_wide b v (wide_bounds.every 0)
+              ((must, 0), (may, bounds.most));
+            0
+          )
+      )
+  )
+
+// All words that come from x have the same high half. Widening the low half of a
+// word gives that word again if it had this high half.
+let widen : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v x top -> (
+    let (low, high) := value_facts.interval b x;
+    let (must, may) := value_facts.bits b x;
+    let _  := notes.define_wide b v ((low, top), (high, top)) ((must, top), (may, top));
+    let at := match stand.meaning_of x with
+      | stand.known       -> 0
+      | stand.other_value -> stand.definition b x;
+    match stand.is_operation b at wrap with
+      | false -> settle b v
+      | true  -> (
+        let w := cells.load b (at + 2) |> stand.resolve b;
+        let (span, _) := notes.wide b w;
+        let ((a, first), (z, last)) := span;
+        match last - first with
+          | 0 when first = top -> stand_for b v w
+          | _                  -> settle b v
+      )
+  )

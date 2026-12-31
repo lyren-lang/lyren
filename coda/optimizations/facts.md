@@ -10,7 +10,7 @@ Unlike compilers that infer or assume properties late, Lyren establishes ownersh
 | [F2](#f2-independent-memory-from-loans) | Reorder or eliminate loads/stores | next checker, one call at a time |
 | [F3](#f3-erased-evidence) | No runtime code for proofs, types, indices | dependent checker |
 | [F4](#f4-indexing-without-a-check) | Omit bounds check | nothing yet |
-| [F5](#f5-arithmetic-without-a-check) | Omit overflow check, narrower words | `ranges` in Coda, inside one function |
+| [F5](#f5-arithmetic-without-a-check) | Omit overflow check, narrower words | `ranges` in Coda, and `callers` for the arguments of direct calls |
 | [F6](#f6-calls-removed-shared-and-moved) | Remove, CSE, or hoist calls | next checker |
 | [F7](#f7-parallel-and-memoized-calls) | Parallel work, cached results | next checker, but see [Q1 and Q2](order.md#questions) |
 | [F8](#f8-smaller-layouts-and-unboxed-values) | Niche tags, register-resident sums | layout engine, no producer |
@@ -120,7 +120,7 @@ Target form from [chapter 30](../../lyren/.x/spec/30-execution.md#indexing) (not
 ## F5. Arithmetic without a check
 
 - **Fact:** A point-local value interval, e.g., `0 <= n < 1000`.
-- **Today / Missing:** Next checker types guards and [`checked.add`](../../lyren/elaborate/rules.md) without retaining ranges; Coda's [`ranges`](../graph/bounds.md) finds intraprocedural intervals and drops non-wrapping sum checks. Missing: interprocedural/loop intervals and nonlinear lemmas.
+- **Today / Missing:** Next checker types guards and [`checked.add`](../../lyren/elaborate/rules.md) without retaining ranges; Coda's [`ranges`](../graph/bounds.md) finds the intervals of `i32` and `i64` values, also in loops with a fixed step and from the arguments of direct calls, and drops the checks of sums and products that cannot wrap. Missing: intervals of results and nonlinear lemmas.
 - **In Coda / Recheck:** Verifier recomputes intervals from constants, widths, and dominating branches; only lemmas need certificates.
 - **If wrong / Prior work:** Dropped carry produces wrong numbers. [ABCD][abcd].
 

@@ -1,0 +1,210 @@
+// The words of 64 bits that a loop changes by a fixed step. The header needs one
+// edge back, whose block adds a literal to an input or takes one from it. Then
+// all visits keep the low bits that the first word and the step share, also
+// behind a wrap.
+//
+// An order needs the comparison that ends the header. Say that each way to the
+// edge back leads through its body, and that the body only runs for v <= g. If
+// g + step does not wrap, no visit wraps, so v stays between the least first
+// word and the greater one of g + step and the first words. A step down is the
+// mirror image. Without such a test any word can follow.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.stand
+
+let env.package.graph.bounds
+
+let env.package.graph.notes
+
+let env.package.graph.evolution.(door, enters)
+
+let env.package.graph.wide_bounds
+
+let env.package.graph.wide_bounds.(is_less, is_same, made)
+
+// The cell of an addition of two i64. That of a subtraction follows.
+let wide_sum := 257
+
+// Give each i64 input of a header its facts, while the others still have the
+// ones of the edges from outside. Return 0.
+let {pub} header : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h first last -> (
+    let row  := door h;
+    let seen := cells.load b (row + 2);
+    let back := cells.load b (row + 6);
+    let at   := match back with
+      | 0               -> 0
+      | _ when h = 0    -> 0
+      | _ when seen = 0 -> 0
+      | _ when seen + 1 = cells.load b row -> flow.ending b (back - 1) + 6 - 2 * first
+      | _                                  -> 0;
+    inputs b h first last at
+  )
+
+// Behind `at` the edge back has two bytes for each value, as if it gave them all.
+let inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h v last at -> match v with
+    | _ when v = last -> 0
+    | _ when homes.type b v = 1 -> (
+      let next := match at with
+        | 0 -> 32768
+        | _ -> cells.load b (at + 2 * v) |> stand.resolve b;
+      // The word that the edge back has added to v, or 0 if nobody knows.
+      let from := match stand.meaning_of next with
+        | stand.known       -> 0
+        | stand.other_value -> stand.definition b next;
+      let step := match from with
+        | 0 -> (0, 0)
+        | _ when 1 < cells.load b from - wide_sum -> (0, 0)
+        | _ -> (
+          let is_minus := cells.load b from - wide_sum;
+          let x        := cells.load b (from + 2) |> stand.resolve b;
+          let y        := cells.load b (from + 4) |> stand.resolve b;
+          let k        := match is_minus with
+            | _ when x = v -> y
+            | 0 when y = v -> x
+            | _            -> v;
+          let word := match stand.meaning_of k with
+            | stand.known       -> (stand.low b k, stand.high b k)
+            | stand.other_value -> (0, 0);
+          match is_minus with
+            | 0 -> word
+            | _ -> made 2 (0, 0) word
+        );
+      let (a, c) := step;
+      let _ := match a with
+        // An input that goes round as it is keeps its facts.
+        | 0 when next = v -> 0
+        | 0 when c    = 0 -> notes.define b v 0 bounds.most
+        | _               -> visits b h v step;
+      inputs b h (v + 1) last at
+    )
+    | _                         -> inputs b h (v + 1) last at
+
+// A step with the first bit goes down by what is missing to 2^64.
+let visits : bytes -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | b h v step -> (
+    let (seeds, bits) := notes.wide b v;
+    let rises := wide_bounds.is_positive step;
+    let k     := match rises with
+      | true  -> step
+      | false -> made 2 (0, 0) step;
+    let (op, answer, x, y) := guard b h;
+    let is_left := x = v;
+    let limit   := match is_left with
+      | true  -> y
+      | false -> x;
+    // The other operand has to be the same on all visits. So it is a literal or
+    // comes from a block in front of the header. Another input can change.
+    let is_fixed := match stand.meaning_of limit with
+      | stand.known       -> 1
+      | stand.other_value -> homes.block b limit - h;
+    let others := match is_left with
+      | true  -> 0
+      | false -> y - v;
+    let (stops, _) := notes.wide b limit;
+    let span := match op with
+      | 0 -> wide_bounds.every 0
+      | _ when is_fixed = 0     -> wide_bounds.every 0
+      | _ when 0 < others       -> wide_bounds.every 0
+      | _ when 15 < op          -> passes op answer is_left seeds stops k rises
+      // The body runs while the two differ.
+      | _ when op - 14 = answer -> meets seeds stops k rises
+      | _                       -> wide_bounds.every 0;
+    wide_bounds.residue (0, 0) k |> wide_bounds.carried 1 bits
+      |> notes.define_wide b v span
+  )
+
+// The comparison of two i64 at the end of a header and its answer that lets a run
+// into the body, then its operands. The operation is 0 if there is none.
+let guard : bytes -> u32 -> (u32, u32, u32, u32) :=
+  | b h -> (
+    let at := flow.ending b h;
+    match code.operation b at with
+      | 24 when cells.load b (at + 4) = 1 -> (
+        let latch  := cells.load b (door h + 6) - 1;
+        let key    := cells.load4 b (at + 6);
+        let other  := code.after_edge b (at + 10) |> cells.load b;
+        let answer := match enters b h latch (cells.load b (at + 10)) with
+          | true  -> key
+          | false -> match enters b h latch other with
+            | true  -> 1 - key
+            | false -> 2;
+        let d := cells.load b (at + 2) |> stand.resolve b;
+        match stand.meaning_of d with
+          | stand.known -> (0, 0, 0, 0)
+          | stand.other_value -> (
+            let from := stand.definition b d;
+            match from with
+              | 0                 -> (0, 0, 0, 0)
+              | _ when 1 < answer -> (0, 0, 0, 0)
+              | _ when 0 < stand.way b h -> (0, 0, 0, 0)
+              | _ when cells.load b from - 270 < 4 -> (
+                code.operation b from,
+                answer,
+                cells.load b (from + 2) |> stand.resolve b,
+                cells.load b (from + 4) |> stand.resolve b
+              )
+              | _                                  -> (0, 0, 0, 0)
+          )
+      )
+      | _                                 -> (0, 0, 0, 0)
+  )
+
+// Up to a visit that wraps, no word is below the first ones on the way up, nor
+// above them on the way down. So the comparison only has to bound such words.
+// Signed words go up from 0 to the greatest one without a sign, and like a wrap
+// a step past that ends the proof.
+let passes :
+  u32 -> u32 -> bool -> ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) ->
+  (u32, u32) -> bool -> ((u32, u32), (u32, u32)) :=
+  | op answer is_left seeds stops k rises -> (
+    let (low, high) := seeds;
+    let top := match op with
+      | 17 when wide_bounds.is_positive high -> (4294967295, 2147483647)
+      | _                                    -> (4294967295, 4294967295);
+    let some := match rises with
+      | true  -> (low, top)
+      | false -> ((0, 0), high);
+    let (least, peak) := wide_bounds.answered op answer is_left some stops;
+    match rises with
+      | true  -> match is_less (made 2 top k) peak with
+        | true  -> wide_bounds.every 0
+        | false -> (low, made 1 peak k |> wide_bounds.greater high)
+      | false -> match is_less least k with
+        | true  -> wide_bounds.every 0
+        | false -> (made 2 least k |> wide_bounds.lesser low, high)
+  )
+
+// Steps toward a word that they hit cannot pass it. A step of one hits each word
+// on its side. For another step both ends have to be known.
+let meets :
+  ((u32, u32), (u32, u32)) -> ((u32, u32), (u32, u32)) -> (u32, u32) -> bool ->
+  ((u32, u32), (u32, u32)) :=
+  | seeds stops k rises -> (
+    let (first, last) := seeds;
+    let (low, high)   := stops;
+    let (near, far)   := match rises with
+      | true  -> (last, low)
+      | false -> (high, first);
+    let path := match rises with
+      | true  -> (first, high)
+      | false -> (low, last);
+    let rest := made 5 (made 2 far near) k;
+    match true with
+      | _ when is_less far near    -> wide_bounds.every 0
+      | _ when is_same k (1, 0)    -> path
+      | _ when is_less first last  -> wide_bounds.every 0
+      | _ when is_less low high    -> wide_bounds.every 0
+      | _ when is_same rest (0, 0) -> path
+      | _                          -> wide_bounds.every 0
+  )

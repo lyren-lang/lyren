@@ -23,9 +23,10 @@ let env.package.graph.affine
 // ranges owns these two scratch tables until the next pass. One index per
 // value, zero if no extra information. Row zero holds the count. On running
 // out of rows keep using intervals. Never evict a partially joined input.
-let rows       := stand.grafted
+let rows := stand.grafted
 
-let last       := places.value_room / 4 - 1
+// As many rows as 2 * value_room bytes hold, less the count.
+let last       := 4095
 
 let {pub} stop := rows + 2 * places.value_room
 
@@ -82,18 +83,15 @@ let {pub} save : bytes -> u32 -> (u32, u32) -> u32 :=
     match may - must with
       | _ when may - must = bounds.most -> forget b v
       | _ -> match cells.load b (tag v) with
-        | 0 -> fresh b v must may (cells.load b rows)
+        | 0 -> match cells.load b rows with
+          | n when n = last -> 0
+          | n -> (
+            let _ := cells.store b rows (n + 1);
+            let _ := cells.store b (tag v) (n + 1);
+            write_row b (n + 1) must may
+          )
         | i -> write_row b i must may
   )
-
-let fresh : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v must may n -> match n with
-    | _ when n = last -> 0
-    | _ -> (
-      let _ := cells.store b rows (n + 1);
-      let _ := cells.store b (tag v) (n + 1);
-      write_row b (n + 1) must may
-    )
 
 let write_row : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i must may -> (
@@ -320,9 +318,17 @@ let combined : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 8                 -> masked b x y low
       | 5 when low = high -> packed b x y low
       | _                 -> 0;
+    // At a power of two stride, a fitting offset and the product occupy
+    // disjoint bits. OR and XOR then give their sum. For other strides
+    // even a small offset can overlap, as in (1 * 3) xor 1.
+    let is_sum := match op with
+      | _ when cells.load b at = 1 -> true
+      | 12                -> true
+      | 4 when low = high -> bit_facts.power_of_two low
+      | _                 -> false;
     match result with
       | 0 when op = 8 -> 0
-      | 0 when as_sum (cells.load b at) op low high -> (
+      | 0 when is_sum -> (
         // Try both orders, but only one level of packing.
         let size := units b op d low high;
         match field b x y op d size with
@@ -333,19 +339,8 @@ let combined : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | 0 -> field b y x op d size
           | v -> v
       )
-      | _                                           -> result
+      | _             -> result
   )
-
-// At a power of two stride, a fitting offset and the product occupy
-// disjoint bits. OR and XOR then give their sum. For other strides
-// even a small offset can overlap, as in (1 * 3) xor 1.
-let as_sum : u32 -> u32 -> u32 -> u32 -> bool :=
-  | packed_by op low high -> match packed_by with
-    | 1 -> true
-    | _ -> match op with
-      | 12                -> true
-      | 4 when low = high -> bit_facts.power_of_two low
-      | _                 -> false
 
 // For a low mask, keep using the current path's upper bound on the
 // tag. For any other mask require complete separation of the bits.
@@ -556,46 +551,4 @@ let tighten : u32 -> u32 -> (u32, u32) -> (u32, u32) :=
   | low high masks -> (
     let (must, may) := masks;
     (bounds.greater low must, bounds.lesser high may)
-  )
-
-// An unsigned comparison can have a known result even when neither
-// operand fits the interval table. All other operations keep their bounds.
-let {pub} wide_result : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b at op -> match op with
-    | 16 when masked_below b at -> (1, 1)
-    | _                         -> bounds.result op 0 bounds.most 0 bounds.most
-
-// For either order of the AND, the result is at most the literal mask.
-// Compare only low words after checking that both high words are zero.
-let masked_below : bytes -> u32 -> bool :=
-  | b at -> (
-    let limit := cells.load b (at + 4) |> stand.resolve b;
-    match stand.meaning_of limit with
-      | stand.other_value -> false
-      | stand.known -> match stand.high b limit with
-        | 0 -> masked_word b (cells.load b (at + 2) |> stand.resolve b)
-          (stand.low b limit)
-        | _ -> false
-  )
-
-let masked_word : bytes -> u32 -> u32 -> bool :=
-  | b x limit -> match stand.meaning_of x with
-    | stand.known -> false
-    | stand.other_value -> (
-      let at := stand.definition b x;
-      match stand.is_operation b at 264 with
-        | false -> false
-        | true  -> match mask_below b (cells.load b (at + 2)) limit with
-          | true  -> true
-          | false -> mask_below b (cells.load b (at + 4)) limit
-    )
-
-let mask_below : bytes -> u32 -> u32 -> bool :=
-  | b value limit -> (
-    let mask := stand.resolve b value;
-    match stand.meaning_of mask with
-      | stand.other_value -> false
-      | stand.known -> match stand.high b mask with
-        | 0 -> stand.low b mask < limit
-        | _ -> false
   )

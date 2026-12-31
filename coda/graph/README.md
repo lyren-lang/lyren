@@ -193,7 +193,7 @@ cmp "$D/sum.cw" "$D/passed.cw"
 | `dead` | Drops unused non-trapping ops, pure total calls, unused `room`, dead block params | S5, I6 |
 | `share` | Dominated CSE fitting [frame limit](tails.md#values-kept-by-sharing), [rem from div](reduction.md#quotient-and-remainder), [divisibility tests](reduction.md#divisibility), [reassociated inner sums](shorter.md#sums-of-an-inner-sum) (≤ 3 hash probes/value) | S4 |
 | `pure` | Dominated CSE of pure total calls (incl. across actions and multi-result) | S4, I6 |
-| `ranges` | Unsigned [bounds & bit facts](bounds.md); folds ops, checks, and switches | S7, S12, C4, K1 |
+| `ranges` | Unsigned [bounds & bit facts](bounds.md) of `i32` and [`i64`](bounds.md#words-of-64-bits); folds ops, checks, and switches | S7, S12, C4, K1 |
 | `callers` | [Combine argument bounds](bounds.md#bounds-from-callers) across direct calls to remove checks and branches | S7, I6 |
 | `inputs` | Uniform/self-loop block-param elimination (worklist + reverse-round chain collapse); merges [word halves](shorter.md#halves-that-a-block-gets) and [float bits](shorter.md#floats-that-a-block-gets) | C3 |
 | `line` | Identical [switch arms](arms.lyr) → jump, 0/1 comparison arms, [`x<y`/`y<x` → `x≠y`](either.lyr), [tag and payload](#testing-a-packed-word), [scaled results](#a-scaled-result), [conditional increments](#conditional-increments), [guarded joins](#guarded-joins), single-pred block merge, empty jump-block elision | C1 |

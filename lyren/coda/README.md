@@ -104,6 +104,8 @@ C0 compiles each of the four filters as one unit, for which it emits at most [55
 
 The functions are those that [the lifter](../../coda/lift/README.md) makes of the image, some of which C0 adds. It refuses more than 8,190. Then `./x boot` only prints `Coda refuses coda_lower: lift unsupported size` and takes the larger image of C0, so `./x room` ends with 1.
 
+To free functions, look at the constants of a layout first. The lifter only expands one that takes up to four literals with `+`, `-` and `*` behind at most one name of another constant. `lists + 2 * count` for a `count` that comes from others, or a `/`, stays a function, and so can each constant that is laid out behind it. Give the part a name of its own, or a literal in [places.lyr](../../coda/graph/places.lyr) that [suite 85](../../tests/compiler/coda/wire/places.lyr) checks.
+
 `./x room` takes the tools of the last `./x boot` and the sources as they are, and needs less than ten seconds. It also ends with 1 if fewer than 8,000 instructions are free, and `./x check` runs it, so main still builds when it warns. Only what `main` reaches counts, since the line `--used` in [coda.files](coda.files), [lower.files](lower.files), [close.files](close.files) and [finish.files](finish.files) lets the [join](../../.x/used.awk) leave out the rest. C0 checks nothing there, so remove what no filter uses. A unit that reads many words with `load_word` can have the line `--called` too, as `coda_lower`, [the checker](../elaborate/README.md#add-a-file) and the generator do.
 
 A new source needs a line in [parts.files](parts.files), which all four units take. Where new code goes follows from what it needs:

@@ -5,8 +5,8 @@
 // bounds.lyr has the numbers that an operation can give, and an edge tells
 // more. The edge of a case says what the switch reads, and the default says
 // what it does not read. That holds in the block behind the edge if no other
-// edge leads there, and in the blocks that this one dominates. Words of 64
-// bits have no bounds.
+// edge leads there, and in the blocks that this one dominates. wide_facts.lyr
+// has the operations on words of 64 bits.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -39,6 +39,10 @@ let env.package.graph.evolution
 let env.package.graph.evolution.(current, door)
 
 let env.package.graph.interface
+
+let env.package.graph.wide_facts
+
+let env.package.graph.wide_loops
 
 // Limit the search for comparisons that dominate the operation.
 let levels := 32
@@ -111,21 +115,17 @@ let access := (
   | barred   // Not at all
 )
 
-let access_of : bytes -> u32 -> access :=
-  | b n -> match n with
-    | 0 -> unseen
-    | _ -> match cells.load b (door n) with
-      | 0 -> barred
-      | _ when cells.load b (door n) = cells.load b (door n + 2) -> seen
-      | _                                                        -> unseen
-
 let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b reached k depth found -> match k with
     | _ when k = reached -> found
     | _ -> (
       let n     := flow.nth b reached k;
       let inner := notes.enter b depth n;
-      let how   := access_of b n;
+      let how   := match cells.load b (door n) with
+        | _ when n = 0 -> unseen
+        | 0            -> barred
+        | count when count = cells.load b (door n + 2) -> seen
+        | _                                            -> unseen;
       let _     := cells.store b current n;
       let list  := flow.start b n;
       let first := flow.first_value b n;
@@ -143,12 +143,15 @@ let inputs : bytes -> u32 -> u32 -> u32 -> access -> u32 :=
       let _     := listen b n;
       given
     )
-    | unseen -> match evolution.header b n first last with
-      | 0 when n = 0 -> match interface.applying b with
-        | true  -> interface.inputs b (stand.name b) first last
-        | false -> unknown b first last
-      | 0 -> unknown b first last
-      | _ -> settle b first last 0
+    | unseen -> (
+      let _ := wide_loops.header b n first last;
+      match evolution.header b n first last with
+        | 0 when n = 0 -> match interface.applying b with
+          | true  -> interface.inputs b (stand.name b) first last
+          | false -> unknown b first last
+        | 0 -> unknown b first last
+        | _ -> settle b first last 0
+    )
     | barred -> unknown b first last
 
 let unknown : bytes -> u32 -> u32 -> u32 :=
@@ -172,6 +175,7 @@ let settle : bytes -> u32 -> u32 -> u32 -> u32 :=
             | 0 when stand.is_original b v -> stand.set_literal b v low 0
             | _                            -> 0
         )
+        | 1 -> wide_facts.settle b v
         | _ -> unknown b v (v + 1);
       settle b (v + 1) last (found + more)
     )
@@ -186,16 +190,17 @@ let listen : bytes -> u32 -> u32 :=
     let kind := cells.load  b (at + 4);
     let _    := match kind with
       | 1 -> notes.learn b (cells.load b (from + 2)) low high notes.far
-      | 2 -> miss b from (cells.load b (from + 2)) (cells.load b (from + 4))
+      // The default says that the switch reads none of its cases.
+      | 2 -> (
+        let key := cells.load b (from + 2);
+        match cells.load b (from + 4) with
+          | 1 ->
+            cells.load4 b (from + 6) |> notes.exclude b key notes.far notes.number
+          | _ -> notes.exclude b key notes.far notes.cases from
+      )
       | _ -> 0;
     evolution.listen b n from kind
   )
-
-// The default says that the switch reads none of its cases.
-let miss : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b from key count -> match count with
-    | 1 -> cells.load4 b (from + 6) |> notes.exclude b key notes.far notes.number
-    | _ -> notes.exclude b key notes.far notes.cases from
 
 // If an earlier pass found what stands for a value, everybody asks about that one.
 let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -211,7 +216,7 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let more := match cell / 256 with
             | 0 when stand.is_original b v -> pair b at v
             | 0 -> 0
-            | _ -> wide_pair b at v;
+            | _ -> wide_facts.pair b at v;
           instructions b (at + 6) last (v + 1) (found + more)
         )
         | _ when words.is_charge op -> instructions b (at + 6) last v found
@@ -229,14 +234,12 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let other : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v next -> match code.form b at with
-    | words.literal  -> 0
-    | words.pair     -> 0
-    | words.single   -> match code.operation b at with
-      | 18 -> cells.load b (at + 2) |> stand.definition b |> wrapped b v
-      | _  -> unknown b v next
-    | words.calling  -> unknown b v next
-    | words.acting   -> action b at v
-    | words.charging -> 0
+    | words.literal     -> 0
+    | words.pair        -> 0
+    | words.single      -> wide_facts.single b at v
+    | words.calling     -> unknown b v next
+    | words.acting      -> action b at v
+    | words.charging    -> 0
     | words.on_vectors  -> unknown b v next
     | words.on_floats   -> unknown b v next
     | words.referring   -> escape b at v next
@@ -259,6 +262,12 @@ let literal : bytes -> u32 -> u32 -> u32 :=
       let k := cells.load4 b (at + 2);
       let _ := notes.define b v k k;
       0
+    )
+    | 1 -> (
+      let k := (cells.load4 b (at + 2), cells.load4 b (at + 6));
+      match stand.is_original b v with
+        | true  -> notes.define_wide b v (k, k) (k, k) * 0
+        | false -> 0
     )
     | _ -> unknown b v (v + 1)
 
@@ -426,31 +435,6 @@ let wrap_test : bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ when part = q -> stand.set_literal b v 0 0
         | _               -> 0
     )
-
-// Truncation commutes with AND, even when the mask has high bits set.
-let wrapped : bytes -> u32 -> u32 -> u32 :=
-  | b v at -> match stand.is_operation b at 264 with
-    | false -> unknown b v (v + 1)
-    | true  -> (
-      let x    := cells.load b (at + 2);
-      let y    := cells.load b (at + 4);
-      let high := match stand.is_constant b y with
-        | true  -> stand.constant_low b y
-        | false -> match stand.is_constant b x with
-          | true  -> stand.constant_low b x
-          | false -> bounds.most;
-      let _ := notes.define b v 0 high;
-      let _ := value_facts.forget b v;
-      0
-    )
-
-// Only a comparison of 64 bits gives a value with bounds.
-let wide_pair : bytes -> u32 -> u32 -> u32 :=
-  | b at v -> (
-    let (low, high) := value_facts.wide_result b at (code.operation b at);
-    let _ := notes.define b v low high;
-    0
-  )
 
 let stand_for : bytes -> u32 -> u32 -> u32 :=
   | b v x -> (
@@ -646,15 +630,17 @@ let give : bytes -> u32 -> u32 -> u32 -> u32 -> word -> u32 :=
     | _ when at = last -> 0
     | _ -> (
       let x := cells.load b at |> stand.resolve b;
-      let _ := match says with
-        | silence  -> value_facts.give b v x
-        | no_case  -> value_facts.give b v x
-        | number k -> cells.load b (from + 2) |> stand.resolve b |> give_case b v x k;
+      let _ := give_one b v x from says;
       give b (at + 2) last (v + 1) from says
     )
 
-// If the switch itself reads the value, the edge of a case knows it.
-let give_case : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v x k key -> match x with
-    | _ when x = key -> value_facts.include b v k k (k, k)
-    | _              -> value_facts.give b v x
+let give_one : bytes -> u32 -> u32 -> u32 -> word -> u32 :=
+  | b v x from says -> match homes.type b v with
+    | 1 -> wide_facts.give b v x
+    | _ -> match says with
+      | silence  -> value_facts.give b v x
+      | no_case  -> value_facts.give b v x
+      // If the switch itself reads the value, the edge of a case knows it.
+      | number k -> match cells.load b (from + 2) |> stand.resolve b with
+        | key when x = key -> value_facts.include b v k k (k, k)
+        | _                -> value_facts.give b v x
