@@ -145,6 +145,8 @@ the final valid index, the next index and a frame underflow. A write at
 47 replaces the first byte of the saved result with B. A write at 13
 copies A over the remaining scratch bytes. At 0 the write changes the
 frame pointer before the result is reloaded and the frame advances.
+Changing record 220 from Const 44 to Jump 44 must enter the middle of
+the slot store and trap without output on the last valid index.
 
 The two word writes in `word_copies` use the same address register. The
 first writes ABCD at 15, leaving BCA at 16 through 18. The second writes
