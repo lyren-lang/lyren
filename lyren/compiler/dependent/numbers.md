@@ -243,6 +243,14 @@ product walk starts with zero and adds the product to it. That addition
 copies a record for every limb below the most significant one. The
 direct path also keeps the original limbs when one factor is one.
 
+In [multi-row multiplication](arithmetic.lyr), the running sum starts at
+zero. Each nonzero row builds its own list and sets aside one low digit.
+The high part belongs only to the next row. Read each addend digit and
+its successor before reusing the cell on the pending list. A zero row
+only shifts the sum. Neither factor enters the list, even when the two
+factors share limbs. The separate `multiply_add` entry takes a borrowed
+addend, so it always builds fresh cells.
+
 For a product of two numerals greater than one with a numeral addend,
 take either single-limb factor as the multiplier and start the one
 row with the addend. This avoids retaining a separate product and its
