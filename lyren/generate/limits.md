@@ -214,8 +214,9 @@ more. Therefore work on the speed of programs goes into
 the generator takes repairs and what the language needs in both. A larger change says in
 its pull request what it adds to the rows `C0 wide next_generate` of the job `report`.
 
-So the generator is two units. `next_load` reads and checks the input, and
-`next_generate` lowers it. The second list has the line `--called`, with which the
+So the generator is three units. `next_load` reads and checks the input,
+`next_generate` lowers it, and `next_finish` adds the entry and the helpers behind the
+last run. The list of `next_generate` has the line `--called`, with which the
 [join](../../.x/called.awk) keeps `load_word` and the readers of one word functions
 instead of copying 14 instructions to each place that reads a word. On 31 December 2026
 that took the unit from 547,000 instructions to 485,038, and `next_load` has 22,435. It
@@ -229,4 +230,6 @@ take places. At `e4a17c605` the generator alone had 4,096 functions.
 Sharing [second_child](names.lyr) for calls, named fields, sealed values
 and ascriptions brought it to 4,093. A change can fit all three C0 limits
 above and still lose the [Coda build](../build/tests/README.md), as at `494ccd1bc2`,
-where the boot packaged 4.6 MB from the direct lowerer. `next_generate` has 4,030 now.
+where the boot packaged 4.6 MB from the direct lowerer. `next_finish` took 169 functions
+out of `next_generate`, which had 4,030. `./x room` tells 102,983 instructions free there
+and 427,565 in `next_finish`.

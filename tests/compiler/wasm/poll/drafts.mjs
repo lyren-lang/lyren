@@ -29,7 +29,9 @@ export function testDrafts({ build, bytes, lyr, run }) {
     const table = output('next_collect', '', image)
     function generate(letter) {
       const loaded = filter('next_load', letter, image, table, solved)
-      return loaded.status ? loaded : filter('next_generate', '', loaded.stdout)
+      if (loaded.status) return loaded
+      const lowered = filter('next_generate', '', loaded.stdout)
+      return lowered.status ? lowered : filter('next_finish', '', lowered.stdout)
     }
 
     // The resting program reaches the variable limit. Without the S bit

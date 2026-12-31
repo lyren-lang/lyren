@@ -71,7 +71,7 @@ Each filter's `*.files` list gives source paths in join order for [join.sh](../.
 | --- | --- |
 | [parse](parse.files), [groups](groups.files), [check](check.files), [settle](settle.files) | `lsp_parse`, `next_groups`, `lsp_check`, `lsp_settle` |
 | [run](../interpret/run.files), [observe](../interpret/observe.files) | `next_run`, `next_observe` |
-| [collect](../generate/collect.files), [load](../generate/load.files), [generate](../generate/generate.files), [program](../generate/program.files) | `next_collect`, `next_load`, `next_generate`, generated-program runtime |
+| [collect](../generate/collect.files), [load](../generate/load.files), [generate](../generate/generate.files), [finish](../generate/finish.files), [program](../generate/program.files) | `next_collect`, `next_load`, `next_generate`, `next_finish`, generated-program runtime |
 | [module](../modules/module.files) | `next_module` |
 | [syntax](../lsp/syntax.files), [hover](../lsp/hover.files), [occurrences](../lsp/occurrences.files), [pattern_types](../lsp/pattern_types.files), [next](../fmt/next.files) | `lsp_syntax`, `lsp_hover`, `lsp_names`, `lsp_types`, `fmt_next` |
 

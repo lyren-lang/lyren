@@ -45,11 +45,13 @@ bash .x/join.sh "${common[@]}" "${helpers[@]}" lyren/.x/runner/matrix.lyr |
   "$work/c0_wide" | "$work/lower" > "$work/matrix"
 t=$(dirname "$(cat .work/boot-path)")/workspace-tools
 # The generator has more code than these lowerers take, so its filters are the ones
-# of the boot. The last two work as one.
+# of the boot. The last three work as one.
 cp "$t/next_collect" "$work/collect"
 cp "$t/next_load" "$work/load"
 cp "$t/next_generate" "$work/lower_unit"
-printf '#!/bin/sh\n"%s/load" | "%s/lower_unit"\n' "$work" "$work" > "$work/generate"
+cp "$t/next_finish" "$work/finish"
+printf '#!/bin/sh\n"%s/load" | "%s/lower_unit" | "%s/finish"\n' "$work" "$work" "$work" \
+  > "$work/generate"
 g=lyren/generate
 # The boot already builds executable_unit, with the same inputs as the document suite.
 cp "$t/specialize" "$work/dependent"

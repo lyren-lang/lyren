@@ -207,7 +207,6 @@ taking it.
 | `ref_cell`, `mem.reserve` and `dyn` | The chapters do not say how a program writes them. Decide [#9316](https://github.com/lyren-lang/lyren/issues/9316), [#9317](https://github.com/lyren-lang/lyren/issues/9317) and [#9318](https://github.com/lyren-lang/lyren/issues/9318) first |
 | `decimal`, named rounding, `f16` conversions, chapter 31 bounds | The checker lacks each, see [coverage](../lyren/coda/coverage.md#2-what-has-to-come-from-elsewhere) |
 | Step 0, the ownership input of `next_coda` | Not useful as written: steps 1 to 11 find ownership themselves, and no bounds read the loop counts. Decide in [#8665](https://github.com/lyren-lang/lyren/issues/8665) |
-| Cut a back filter out of `next_generate` (69,962 instructions free, 4,030 of 4,094 functions) | [`next_load`](../lyren/generate/limits.md#room-for-the-generator-itself) stands in front. The end of `lower_loaded` has 241 functions of its own, but a failure there can start a second pass. `./x room` fails below 8,000 |
 | macOS for step 11 | Sockets and programs are refused there (`net_on_macos`, `reads_and_runs_macos`), and a Mac only verifies the network programs without running them |
 | Division above 1,024 bits | It makes [one bit of the quotient in each turn](../lyren/coda/tall_divide.lyr). Measure it, then take a word at a time |
 | Lookup of a name, `find_host` | `next_coda` refuses it with `unsupported expression`; names that need a lookup stay with the generator |
