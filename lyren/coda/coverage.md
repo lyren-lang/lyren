@@ -275,8 +275,9 @@ A pass must preserve the guarantee even when it changes the calls.
   Count the block until the work runs or the handler discards it.
 - A bound can be a formula over the inputs, as `requests <= n`. The sum is then a formula
   too, and is compared for all values, as an index is.
-- The state of a loop is passed by value, owners included. A state with a loan, a cell or an
-  array is refused with `unsupported expression`, since a turn would copy it.
+- The state of a loop is passed by value, owners and loans included. A state with a cell, an
+  array or a vec has a room around the loop, and [each turn moves its own](iterations.lyr)
+  into it. One with a function is refused with `unsupported expression`.
 - The number of turns of a loop is not visible here. [Step 0](programs.md#9-order-of-work)
   hands over those that the proof used. A loop without one makes the quantity unknown.
 - An import counts as unknown for each quantity that its reviewed contract does not name.
@@ -332,7 +333,6 @@ stay refused as long as the chapter reads as it does.
 | A write of a function through a pointer. What it captured may end before the place | [23](../.x/spec/23-provenance.md) |
 | A rest of `comptime` (`stages`, `built`, `width`). It belongs to the stage before this one | [52](../.x/spec/52-comptime.md) |
 | An owner that a handler wants back from a clause that is cancelled, but for one box. No chapter says yet what it has then ([#9674](https://github.com/lyren-lang/lyren/issues/9674)) | [28](../.x/spec/28-computation.md) |
-| A state of a loop with a loan, a cell or the header of a vec, which are places of the frame (`loan_past_turn_twin`, `loop_next_cell_mutated_twin`, `loop_next_vec_arena_twin`). A box or a recursion does it instead | None. The limit is [ours](iterations.lyr) |
 | More than a table holds: 512 instances of a function (`generic_many`), a type that triples at each call (`partial_grown_twin`), 65 nested boxes (`box_levels`), the steps of a text or a record (`text_full`, `record_many_parts_twin`) | None. The limits are ours |
 
 The second table has what is only not built. No chapter speaks against it.
@@ -345,10 +345,9 @@ The second table has what is only not built. No chapter speaks against it.
 | An `async` function whose state would hold itself ([#3582](https://github.com/lyren-lang/lyren/issues/3582)) | `turn_words`, [`task_recursion`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A letter that hides a failure of a function behind another letter. A value of the letter's type is called without a column for that failure, so it would be lost. To take it, the lowering has to show that each function that reaches the letter has the same failures in its row, and that each call of it, also in another instance, asks for exactly these | `letter_hides_failure_composed_twin`, `letter_input_hides_failure_twin` |
 | A function as a value whose input is a function at all types. An instance knows one type of each input, and the maker of the value does not know which types its body asks for | `type_above_its_place_twin` |
-| A `spawn` in a turn of a loop whose task gets a name. Nothing shows that its place is free at the next turn. `(spawn f).await` runs | `task_left_by_turn_twin`, `task_of_last_turn_twin` |
+| A `spawn` in a turn of a loop whose task gets a name, if the turn may leave it behind. Each turn that goes on has to await it first, and not in an arm or behind a handler of its own. The next turn uses its place again | [`scope_task_kept_by_turn`, `scope_task_kept_by_arm`, `scope_task_kept_by_failure`, `scope_task_of_inner_turn`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A task that takes an owner out of a place that others use later | `exchange_beside_task_twin`, `lent_then_taken_by_task_twin` |
 | `join` of a task that `spawn` made, in place of a future | `task_abandoned_join_text_copy_twin` |
-| A reader of an `rw_lock` beside a future or in the rest of a scope | `rw_reader_beside_future_twin`, `rw_reader_in_rest_twin` |
 | A loan of a record that a pattern takes out of a lent record with other parts | `rows_lent` |
 | A vec whose elements have one value only but a word each. The evaluator does not run it either | `vec_sole` |
 | A numeral with an exponent of more than 64 bits. The evaluator reads none either | `wide` |

@@ -1,0 +1,170 @@
+// A task that a turn of a loop makes and gives a name. Its place is in the frame, so
+// the next turn uses it again. That is right if no turn leaves its task behind. The
+// tree shows it for `let t := spawn f` where a later step of the same sequence has
+// `t.await`, no step before that can go on with `next`, and no handler stands between
+// the scope and the turn. A failure then ends the whole scope. Any other task in a
+// loop is refused.
+//
+// `next` takes the tasks of the turn, which are all gone, out of the list of the scope.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// What the steps from a node on do with the task.
+let turn_task := (
+  | turn_task_waits
+  | turn_task_gone
+  | turn_task_lost
+)
+
+// Note the work of a task that a `let` names, if each turn ends it.
+let scope_note_named : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f step value -> match load_word f st_scope_off with
+    | 0 -> 0
+    | _ -> match task_argument b e value word_spawn with
+      | 0    -> 0
+      | work -> match scope_ends_task b e f step with
+        | false -> 0
+        | true  -> store_word f fr_loop_work_off work
+
+let scope_ends_task : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f step -> (
+    let name := first_child b (first_child b step);
+    match true with
+      | _ when opposite (scope_repeats f)          -> false
+      | _ when 0 < next_sibling b name             -> false
+      | _ when opposite (coda_binds_name b e name) -> false
+      | _ when opposite (scope_handles_next f)     -> false
+      | _ -> match turn_task_steps b e (next_sibling b step) name with
+        | turn_task_gone  -> true
+        | turn_task_waits -> false
+        | turn_task_lost  -> false
+  )
+
+// Whether the innermost handler is that of a scope.
+let scope_handles_next : bytes -> bool :=
+  | f -> match load_word f eff_depth_off with
+    | 0     -> false
+    | depth ->
+      load_word f (eff_slot_row (depth - 1) + 4) = load_word f st_cancel_off
+
+let turn_task_steps : bytes -> bytes -> u32 -> u32 -> turn_task :=
+  | b e node name -> match node with
+    | 0 -> turn_task_waits
+    | _ -> match turn_task_in b e node name with
+      | turn_task_waits -> turn_task_steps b e (next_sibling b node) name
+      | turn_task_gone  -> turn_task_gone
+      | turn_task_lost  -> turn_task_lost
+
+// Only what runs in any case, and in the order of the tree, can end the task.
+let turn_task_in : bytes -> bytes -> u32 -> u32 -> turn_task :=
+  | b e node name -> (
+    let first := first_child b node;
+    match node_kind b node with
+      | 6  -> match node_detail b node with
+        | 11 -> turn_task_first b e first name
+        | 17 -> turn_task_first b e first name
+        | _  -> turn_task_steps b e first name
+      | 7  -> match loop_word b first with
+        | 0 -> turn_task_steps b e first name
+        | 2 -> match turn_task_steps b e (next_sibling b first) name with
+          | turn_task_gone  -> turn_task_gone
+          | turn_task_waits -> turn_task_lost
+          | turn_task_lost  -> turn_task_lost
+        | _ -> turn_task_loop b e (next_sibling b first) name
+      | 8  -> turn_task_steps b e first name
+      | 9  -> turn_task_steps b e first name
+      | 10 -> turn_task_steps b e first name
+      | 17 -> turn_task_first b e first name
+      | 22 -> turn_task_steps b e (next_sibling b first) name
+      | 26 when st_awaits_task b e node -> match names_input_of b e first name with
+        | true  -> turn_task_gone
+        | false -> turn_task_in b e first name
+      | 26 -> turn_task_in   b e first name
+      | _  -> turn_task_rest b e node  name
+  )
+
+// The first part runs in any case, and those behind it may not.
+let turn_task_first : bytes -> bytes -> u32 -> u32 -> turn_task :=
+  | b e first name -> match turn_task_in b e first name with
+    | turn_task_waits -> turn_task_rest_of b e (next_sibling b first) name
+    | turn_task_gone  -> turn_task_gone
+    | turn_task_lost  -> turn_task_lost
+
+// Its own `next` goes on with that loop.
+let turn_task_loop : bytes -> bytes -> u32 -> u32 -> turn_task :=
+  | b e input name -> match turn_task_in b e input name with
+    | turn_task_gone  -> turn_task_gone
+    | turn_task_lost  -> turn_task_lost
+    | turn_task_waits ->
+      match turn_task_seen_from b e (next_sibling b input) name false with
+        | true  -> turn_task_lost
+        | false -> turn_task_waits
+
+// Any other place must not have the name, and must not go on with the next turn.
+let turn_task_rest : bytes -> bytes -> u32 -> u32 -> turn_task :=
+  | b e node name -> match turn_task_seen b e node name true with
+    | true  -> turn_task_lost
+    | false -> turn_task_waits
+
+let turn_task_rest_of : bytes -> bytes -> u32 -> u32 -> turn_task :=
+  | b e node name -> match node with
+    | 0 -> turn_task_waits
+    | _ -> match turn_task_seen b e node name true with
+      | true  -> turn_task_lost
+      | false -> turn_task_rest_of b e (next_sibling b node) name
+
+// A `next` in the arms of another loop goes on with that one.
+let turn_task_seen : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | b e node name nexts -> match true with
+    | _ when names_input_of b e node name -> true
+    | _ when own_next b node nexts        -> true
+    | _ when loop_word b (first_child b node) = 1 ->
+      turn_task_seen_from b e (first_child b node) name false
+    | _ -> turn_task_seen_from b e (first_child b node) name nexts
+
+let own_next : bytes -> u32 -> bool -> bool :=
+  | b node nexts -> match nexts with
+    | true  -> loop_word b node = 2
+    | false -> false
+
+let turn_task_seen_from : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | b e node name nexts -> match node with
+    | 0 -> false
+    | _ -> match turn_task_seen b e node name nexts with
+      | true  -> true
+      | false -> turn_task_seen_from b e (next_sibling b node) name nexts
+
+let names_input_of : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node name -> match node_kind b (unwrapped b node) = tree_name with
+    | true  -> names_input e (unwrapped b node) name
+    | false -> false
+
+// The last task and the place of the next state, as the header of a loop with a `spawn`
+// in it finds them.
+let scope_turn_begin : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f node at -> match true with
+    | _ when load_word f st_scope_off = 0 -> (0, 0)
+    | _ when opposite (has_spawn b e (first_child b node)) -> (0, 0)
+    | _ -> (
+      let rec := scope_address e f at;
+      (emit_load32 e f rec at, scope_get e f rec scope_place at)
+    )
+
+let has_spawn : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node with
+    | 0 -> false
+    | _ -> match true with
+      | _ when coda_prelude_code b e node = word_spawn -> true
+      | _ when has_spawn b e (first_child b node)      -> true
+      | _ -> has_spawn b e (next_sibling b node)
+
+let scope_turn_end : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match load_word f fr_loop_last_off with
+    | 0    -> 0
+    | last -> (
+      let rec := scope_address e f at;
+      let _   := scope_put e f last 4 (emit_const32 e f 0 at) at;
+      let _   := emit_store32 e f rec last at;
+      scope_put e f rec scope_place (load_word f fr_loop_place_off) at
+    )

@@ -689,3 +689,128 @@ let main :=
   ) with
     | ok _    -> log "ended"
     | err why -> log "caught ${why}"
+
+=== scope_named_turns
+// Each turn ends the tasks that it names, so the next one has their places again. Others
+// wait before, behind and inside.
+let give_turn : () -> () / async
+
+let work : u32 -> u32 / async, log, alloc, fail oom :=
+  | n -> (
+    log "in ${n}";
+    give_turn ();
+    log "out ${n}";
+    n * 2
+  )
+
+let main :=
+  | () -> with scope (
+    let n := loop (u32 0, u32 0) with
+      | (3, s) -> s
+      | (i, s) -> (
+        let a := spawn (future (work i));
+        let m := loop (u32 0, u32 0) with
+          | (2, t) -> t
+          | (j, t) -> (
+            let b := spawn (future (work (i * 10 + j + 100)));
+            let c := spawn (future (work (j + 200)));
+            let y := c.await;
+            next (j + 1, t + b.await + y)
+          );
+        next (i + 1, s + m + a.await)
+      );
+    n
+  )
+
+=== scope_named_turn_fails
+// The task of the turn is still there when another one fails, and ends with the scope.
+let give_turn : () -> () / async
+
+let work : u32 -> u32 / async, log, alloc, fail oom :=
+  | n -> (
+    log "in ${n}";
+    give_turn ();
+    log "out ${n}";
+    n * 2
+  )
+
+let fails : u32 -> u32 / async, fail u32 :=
+  | n -> (
+    give_turn ();
+    match n with
+      | 2 -> fail 9
+      | _ -> n
+  )
+
+let main :=
+  | () -> with attempt (with scope (
+    let all := spawn (future (work 50));
+    let sum := loop (u32 0, u32 0) with
+      | (4, s) -> s
+      | (i, s) -> (
+        let a := spawn (future (work i));
+        let b := spawn (future (fails i));
+        next (i + 1, s + b.await + a.await)
+      );
+    sum + all.await
+  ))
+
+=== scope_named_turns_part
+// A turn whose task is gone may go on in more than one way, or not at all.
+let give_turn : () -> () / async
+
+let work : u32 -> u32 / async, log, alloc, fail oom :=
+  | n -> (
+    log "in ${n}";
+    give_turn ();
+    log "out ${n}";
+    n * 2
+  )
+
+let main :=
+  | () -> with scope
+    loop (u32 0) with
+      | 3 -> u32 77
+      | i -> (
+        let a := spawn (future (work i));
+        match a.await with
+          | 0 -> next 2
+          | _ -> next (i + 1)
+      )
+
+=== scope_without_tasks
+// Nothing waits, so the body runs where it stands. Its owners end as in any other one.
+let file := new u32
+
+let drop : file -> () / log, alloc :=
+  | (file n) -> match with attempt (log "closed ${n}") with
+    | _ -> ()
+
+let count : u32 -> u32 / log :=
+  | n -> (log "count"; n)
+
+let read : ref (rw_lock u32) -> u32 / state :=
+  | m -> match rw_lock.try_read_lock m with
+    | ok g  -> rw_lock.get g
+    | err _ -> 9
+
+let look :=
+  | () -> with scope (
+    let m := rw_lock.new (u32 7);
+    match (future (read m), u32 1) with
+      | _ -> match rw_lock.try_write_lock m with
+        | ok w  -> rw_lock.get w
+        | err _ -> u32 1
+  )
+
+let f : u32 -> u32 / log, alloc, state, diverge, fail oom, fail u32 :=
+  | n -> with (scope (count 2)) (
+    let a := file n;
+    log "b";
+    match n with
+      | 1 -> fail 7
+      | _ -> with scope (log "inner"; n + look ())
+  )
+
+let main :=
+  | () -> (with attempt (f 1), with attempt (f 2))

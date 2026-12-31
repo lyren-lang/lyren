@@ -294,6 +294,8 @@ other in the order of the spawns.
 - The scope is an entry of the [list of drops](programs.md#5-drops). Whichever way leaves
   the body closes its tasks in the order of the spawns. The value of the body waits until
   no task does.
+- In a function whose row has no `async` the body of a scope can make no task. It then runs
+  as if the scope were not there. See `scope_without_tasks`.
 - Of two scopes in one function the inner one gives the turns, unless the body awaits a task
   of the other one.
 
@@ -314,6 +316,12 @@ Restore the tail and the address and take the result before the next
 turn. This also applies to a final binding immediately followed by
 `next t.await`. See `future_repeated_task`, `future_repeated_failure`
 and `future_repeated_cancel`.
+
+A task with a name keeps its place until its await. [scope_loops.lyr](scope_loops.lyr) looks
+in the tree of a turn for `let t := spawn f` with a `t.await` that runs in any case before the
+first `next`, and with no handler between the scope and the turn. Then no turn leaves its task
+behind, and `next` restores the tail and the address. An inner loop does the same for its own
+turns. See `scope_named_turns` and `scope_named_turn_fails`.
 
 A discarded handle can leave its task running. Refuse a repeated spawn
 without that proof of retirement, and a spawn outside the text of a scope.

@@ -1,8 +1,19 @@
 // The arguments of the header are the state of one turn. An ordinary
 // arm gives the result of the loop. Only next jumps back to the header.
+//
+// A cell, an array or the header of a vec is a place of the frame, and one that a turn
+// makes is where the last turn made its own. So a state with such a place has a room
+// around the loop. next first stores the new state aside, since that may hold places of
+// the old one, ends the locals of the turn and then moves it to the room.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+
+let loop_way := (
+  | loop_refused
+  | loop_words
+  | loop_room
+)
 
 let lower_transition : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
   | b e f node tail at -> match loop_word b (first_child b node) with
@@ -12,58 +23,40 @@ let lower_transition : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u3
 
 let lower_loop : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
   | b e f node tail at -> (
-    let input := match_input b node;
-    let ty    := coda_node_type b e input;
+    let ty := coda_node_type b e (match_input b node);
     match loop_state e f ty at with
-      | false -> (unsupported e missing_expression at, 0)
-      | true  -> (
-        let (vs, vc) := lower_expr b e f input false;
-        // An outer binding mentioned in the arms needs its live flag
-        // initialized once, before any turn can move or replace it.
-        let _ := match ir_goes_on e f with
-          | true  -> dr_prepare_branch b e f (matching_arms b node) at
-          | false -> 0;
-        match ir_goes_on e f with
-          | false -> (0, 0)
-          | true  -> enter_loop b e f node (vs, vc, ty) tail at
-      )
+      | loop_refused -> (unsupported e missing_expression at, 0)
+      | loop_words   -> lower_loop_from b e f node ty false tail at
+      | loop_room    -> lower_loop_from b e f node ty true  tail at
   )
 
-// A turn passes its words by value, owners included. Do not turn a loan into a copy or
-// keep a place in the frame alive across a back edge.
-let loop_state : bytes -> bytes -> u32 -> u32 -> bool :=
-  | e f ty at -> (
-    let t := resolve e ty;
+let lower_loop_from :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> (u32, u32) :=
+  | b e f node ty placed tail at -> (
+    let (vs, vc) := lower_expr b e f (match_input b node) false;
+    // An outer binding mentioned in the arms needs its live flag
+    // initialized once, before any turn can move or replace it.
+    let _ := match ir_goes_on e f with
+      | true  -> dr_prepare_branch b e f (matching_arms b node) at
+      | false -> 0;
     match true with
-      | _ when t = 0           -> false
-      | _ when loop_owns e f t -> true
-      | _ when type_kind e t = type_product -> loop_parts e f t at
-      | _ -> match coda_fixed_word e t with
-        | coda_unit     -> true
-        | coda_single _ -> true
-        | coda_inspect  -> match coda_is_multiword e t with
-          | true  -> true
-          | false -> coda_is_int e t
+      | _ when opposite (ir_goes_on e f) -> (0, 0)
+      | _ when placed -> enter_loop_room b e f node (vs, vc, ty) tail at
+      | _             -> enter_loop b e f node (vs, vc, ty) tail at
   )
 
-// Whether all of a value lies in its words and behind blocks of the heap.
-let loop_owns : bytes -> bytes -> u32 -> bool :=
-  | e f t -> match fr_ty_carries_borrow e f t with
-    | true  -> false
-    | false -> opposite (coda_holds_place e t true true 0)
-
-let loop_parts : bytes -> bytes -> u32 -> u32 -> bool :=
-  | e f t at -> match descend_by e 4 at with
-    | false -> false
-    | true  -> (
-      let ok := match loop_state e f (type_first e t) at with
-        | false -> false
-        | true  -> match type_second e t with
-          | 0    -> true
-          | rest -> loop_state e f rest at;
-      let _ := ascend_by e 4 0;
-      ok
-    )
+// Functions can have an environment in the frame, which no room keeps. A loan goes to the
+// next turn as its words. The checker sees that its place does not end with a turn.
+let loop_state : bytes -> bytes -> u32 -> u32 -> loop_way :=
+  | e f ty at -> (
+    let (size, _, _) := fr_owned_stats e ty at;
+    match true with
+      | _ when fr_ty_has_arrow e f ty            -> loop_refused
+      | _ when fr_walk_type e f ty fr_walk_sized -> loop_refused
+      | _ when size = 0 -> loop_words
+      | _ when coda_holds_place e ty true false 0 -> loop_refused
+      | _                                         -> loop_room
+  )
 
 let enter_loop :
   bytes -> bytes -> bytes -> u32 -> (u32, u32, u32) -> bool -> u32 -> (u32, u32) :=
@@ -79,15 +72,61 @@ let enter_loop :
         let _     := ir_enter_block f header;
         let state := ir_vlist_start f;
         let _     := ir_vlist_push_seq e f (ir_blk_args_vstart f header) n at;
-        let outer := load_word f fr_loop_off;
-        let mark  := load_word f fr_loop_mark_off;
-        let _     := store_word f fr_loop_off header;
-        let _     := store_word f fr_loop_mark_off (dr_mark f);
-        let res   := lower_matched b e f node state tail at;
-        let _     := store_word f fr_loop_mark_off mark;
-        let _     := store_word f fr_loop_off outer;
-        res
+        loop_turn b e f node (header, state, 0, ty) tail at
       )
+  )
+
+let enter_loop_room :
+  bytes -> bytes -> bytes -> u32 -> (u32, u32, u32) -> bool -> u32 -> (u32, u32) :=
+  | b e f node (vs, vc, ty) tail at -> (
+    let room   := loop_new_room e f ty vs at;
+    let header := ir_new_block e f 0 0 at;
+    match true with
+      | _ when elaborate_failed e -> (0, 0)
+      | _ -> (
+        let _ := ir_end_jump f header 0 0;
+        let _ := ir_enter_block f header;
+        let (state, n) := coda_layout_load e f ty room 0 false at;
+        match true with
+          | _ when elaborate_failed e -> (0, 0)
+          | _ when opposite (n = vc)  -> (unsupported e missing_expression at, 0)
+          | _ -> loop_turn b e f node (header, state, room, ty) tail at
+      )
+  )
+
+// A room for a state, with these words in it.
+let loop_new_room : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty vs at -> (
+    let size := larger 1 (coda_layout_size e ty at);
+    let room := fr_alloc_slot e f size (coda_layout_align e ty at) at;
+    let _    := coda_layout_store e f ty room 0 vs at;
+    room
+  )
+
+let loop_turn :
+  bytes -> bytes -> bytes -> u32 -> (u32, u32, u32, u32) -> bool -> u32 -> (u32, u32) :=
+  | b e f node (header, state, room, ty) tail at -> (
+    let outer := load_word f fr_loop_off;
+    let mark  := load_word f fr_loop_mark_off;
+    let place := load_word f fr_loop_room_off;
+    let given := load_word f fr_loop_type_off;
+    let last  := load_word f fr_loop_last_off;
+    let below := load_word f fr_loop_place_off;
+    let (tasks, free) := scope_turn_begin b e f node at;
+    let _   := store_word f fr_loop_off header;
+    let _   := store_word f fr_loop_mark_off (dr_mark f);
+    let _   := store_word f fr_loop_room_off  room;
+    let _   := store_word f fr_loop_type_off  ty;
+    let _   := store_word f fr_loop_last_off  tasks;
+    let _   := store_word f fr_loop_place_off free;
+    let res := lower_matched b e f node state tail at;
+    let _   := store_word f fr_loop_place_off below;
+    let _   := store_word f fr_loop_last_off  last;
+    let _   := store_word f fr_loop_type_off  given;
+    let _   := store_word f fr_loop_room_off  place;
+    let _   := store_word f fr_loop_mark_off  mark;
+    let _   := store_word f fr_loop_off       outer;
+    res
   )
 
 // Compute the next state before dropping the locals of the current turn.
@@ -101,13 +140,27 @@ let lower_next : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _ when 0 < next_sibling b arg -> (unsupported e missing_expression at, 0)
       | _ -> (
         let (vs, vc) := lower_expr b e f arg false;
-        let _ := match true with
-          | _ when opposite (ir_goes_on e f) -> 0
-          | _ when vc = ir_blk_args_count f header -> (
-            let _ := dr_emit_drops_keep e f (load_word f fr_loop_mark_off) at;
-            ir_end_jump f header vs vc
-          )
-          | _ -> unsupported e missing_expression at;
+        let _ := match ir_goes_on e f with
+          | false -> 0
+          | true  -> loop_next e f header vs vc at;
         (0, 0)
       )
   )
+
+let loop_next : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f header vs vc at -> match load_word f fr_loop_room_off with
+    | 0 when opposite (vc = ir_blk_args_count f header) ->
+      unsupported e missing_expression at
+    | 0    -> (
+      let _ := dr_emit_drops_keep e f (load_word f fr_loop_mark_off) at;
+      let _ := scope_turn_end e f at;
+      ir_end_jump f header vs vc
+    )
+    | room -> (
+      let ty    := load_word f fr_loop_type_off;
+      let aside := loop_new_room e f ty vs at;
+      let _     := dr_emit_drops_keep e f (load_word f fr_loop_mark_off) at;
+      let _     := coda_copy_bytes e f room aside (coda_layout_size e ty at) false at;
+      let _     := scope_turn_end e f at;
+      ir_end_jump f header 0 0
+    )
