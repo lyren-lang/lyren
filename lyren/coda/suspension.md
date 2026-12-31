@@ -354,8 +354,8 @@ Only the task can accept a caller. Cancellation leaves it for the next
 ### Ends of a line
 
 [Linux lines](lines.md) carry bytes or whole texts on one thread. A wait
-gives its turn without putting the end in a descriptor row. Waking a
-second worker is tracked in [#9430](https://github.com/lyren-lang/lyren/issues/9430).
+gives its turn without putting the end in a descriptor row. Tasks on other
+threads never have an end, as they [ask no host](#what-still-stays-with-the-parent).
 
 ### Waits for a program
 

@@ -1,4 +1,4 @@
-# Lines on one thread
+# Lines
 
 On Linux, [pair_peers](line_ends.lyr) takes one of 96 places before the
 constants. Its word holds a generation and a bit per live end. Reuse the
@@ -33,8 +33,14 @@ of room. A take reserves the destination before releasing any charge.
   offsets. A withdrawing sender also removes the offer. A receiver cannot
   undo an acknowledgement. No pointer to another task lives in the ring.
 
-The [programs](../../tests/compiler/coda/next/net_programs.txt) exercise
+The [programs](../../tests/compiler/coda/next/line_programs.txt) exercise
 exhaustion, stale numbers, raw bytes, cancellation on both sides and a
-failed allocation before a retry. [Controls](../../tests/compiler/coda/next/line_refusals.txt)
-keep transfers with workers unsupported in either call order. Those need
-a wake for a sleeping thread, tracked in [#9430](https://github.com/lyren-lang/lyren/issues/9430).
+failed allocation before a retry.
+
+## Beside workers
+
+A task that asks the host [stays](suspension.md#what-still-stays-with-the-parent) on the
+thread of its parent, which is the first one. So both ends of a line are used on
+that thread only, and a line needs neither a lock nor a wake of its own there. If the
+others compute for that thread, their answers [wake](suspension.md#6-workers) it, and what
+its tasks then do to a line clears its sleep deadline as before.
