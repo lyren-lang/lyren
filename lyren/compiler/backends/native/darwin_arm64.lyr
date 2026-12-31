@@ -88,38 +88,25 @@ let template : bytes -> u32 -> u32 :=
     | 12 -> require_carry t op
     | _ when cached_zero op -> require_carry t op
     | 13 -> pop t op
-    | 14 -> call_template t op
-    | 15 -> (
-      // ccmp x21,x24,#0,hs / b.hi / trap / ldr x9,[x21,#-8]! / br x9
-      let _ := append t op "\xa0\x22\x58\xfa\x48\x00\x00\x54\x40\x03\x1f\xd6";
-      append t op "\xa9\x8e\x5f\xf8\x20\x01\x1f\xd6"
-    )
+    | 14 -> append t op "\xa2\x22\x59\xfa"
+    | 15 -> append t op "\xa0\x22\x58\xfa"
     | 18 -> room t op
     | 19 -> (
       let _ := pop t op;
       append t op "\x3f\x01\x04\x71\x43\x00\x00\x54\x40\x03\x1f\xd6"
     )
-    | 25 -> call_template t op
+    | 25 -> append t op "\x82\x22\x58\xfa\xa2\x32\x59\xfa"
     | _  -> 0
 
-// A fused Const also needs room on the operand stack. Chain the two
-// comparisons so either overflow traps before the first push.
-let call_room : bytes -> u32 -> u32 :=
-  | t op -> (
-    let _ := match op with
-      | 25 -> append t op "\x82\x22\x58\xfa\xa2\x32\x59\xfa"
-      | _  -> append t op "\xa2\x22\x59\xfa";
-    append t op "\x43\x00\x00\x54\x40\x03\x1f\xd6"
-  )
-
-// Save the address after B, including the two extra words for Const.
-let call_template : bytes -> u32 -> u32 :=
-  | t op -> (
-    let _ := call_room t op;
-    match op with
-      | 14 -> append t op "\x69\x00\x00\x10\xa9\x86\x00\xf8"
-      | _  -> append t op "\xa9\x00\x00\x10\xa9\x86\x00\xf8"
-  )
+// Finish a Call or Return after SUBS and CCMP. A fused Const checks both
+// stacks first. On success, save the address after B (two words farther
+// for Const), or pop the checked address and branch through x9.
+let transfer : bytes -> u32 -> u32 -> u32 :=
+  | t op pos -> match op with
+    | 14 -> segment_trap t 3248 pos 3 + gen (t, 268435561)  + gen (t, 4160784041)
+    | 15 -> segment_trap t 3248 pos 8 + gen (t, 4167012009) + gen (t, 3592356128)
+    | 25 -> segment_trap t 3248 pos 3 + gen (t, 268435625)  + gen (t, 4160784041)
+    | _  -> 0
 
 // Dup, Const and Eq take three records. Zero remains a separate record.
 let span : u32 -> u32 :=
@@ -276,7 +263,11 @@ let segment_trap : bytes -> u32 -> u32 -> u32 -> u32 :=
     let to := load_word t slot;
     match true with
       | _ when 0 < to -> match pos - to < 1048577 with
-        | true  -> gen (t, 1409286144 + (5 - pass) + (to - pos) / 4 % 524288 * 32)
+        | true  -> (
+          // Invert HS/LO (2/3) and HI/LS (8/9).
+          let fail := pass + 1 - 2 * (pass % 2);
+          gen (t, 1409286144 + fail + (to - pos) / 4 % 524288 * 32)
+        )
         | false -> new_trap t slot pos pass
       | _             -> new_trap t slot pos pass
   )
@@ -509,7 +500,10 @@ let layout : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
         | _ -> save_word t 3244 (pos + flush);
       let body := match cached id with
         | true  -> cache_body t image p id (pos + flush)
-        | false -> get (t, template_stride * id) + extra image p id;
+        | false -> (
+          let prefix := get (t, template_stride * id);
+          prefix + transfer t id (pos + flush + prefix) + extra image p id
+        );
       layout image t offsets codes (pc + span id) (pos + (flush + body))
     )
 
@@ -614,7 +608,8 @@ let lower_from : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ when cached op              -> at + cache_body t image p op at
         | _ when direct_jump image p op -> at + jump_nearby image offsets p at
         | _ -> (
-          let end := at + emit_template t op;
+          let check := at + emit_template t op;
+          let end   := check + transfer t op check;
           end + suffix image offsets op p end
         );
       lower_from image t offsets (pc + span op) n next

@@ -298,11 +298,13 @@ the previous test to pass. The three- and five-slot tests succeed on HS and
 clear carry when skipped. The others succeed on LO and set carry
 when skipped.
 
-The first header branches over BR x26 on success. When that BR is
-at most 1 MiB behind a later header's conditional branch, the branch
-goes back to it on failure and success falls through. Otherwise the
-header supplies another BR x26. Each pass starts with no such address
-and remembers the most recent one. The header takes 8 bytes plus 4
+Segment headers, Call (including a fused Const) and Return share a
+BR x26. The first check branches over it on success. When the BR is at
+most 1 MiB behind a later conditional branch, the branch goes back to it
+on failure and success falls through. Otherwise the check supplies a new
+BR x26. Call fails on HS after the space check and Return fails on LS
+after checking for a saved address. Both passes start without an address
+and remember the most recent one. The header takes 8 bytes plus 4
 per comparison, 4 per adjustment for multiple slots and 4 for a new BR.
 Layout counts it when the segment closes, before recording the next
 target. Every branch target starts a segment or runs its own checks.

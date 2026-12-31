@@ -99,7 +99,7 @@ These arguments must end the program with status 1 and both streams empty.
 ## Malformed images and runtime guards
 
 [images.lyr](images.lyr) is a plain native generator. The selector is one ASCII
-byte. The generator itself must always succeed for A–N. A rejection means that
+byte. The generator itself must always succeed for A–Q. A rejection means that
 the linker exits 1 with no object bytes. The other images link, and both streams
 of the program stay empty.
 
@@ -113,6 +113,8 @@ of the program stay empty.
 | L | Runtime exit 0 | One byte at the last legal offset |
 | M | Runtime exit 0 | Exactly 557056 records |
 | N | Reject | 557057 records |
+| O, P | Runtime exit 0, 1 | Fused and plain calls return before Halt or an empty Return |
+| Q | Runtime exit 0 | Return over a MiB of Halts to the first Halt |
 
 The linker must also refuse the tables of the four programs above if they end
 one byte before the header of the image, at 23, 63, 67 and 135 bytes, and if their tag
