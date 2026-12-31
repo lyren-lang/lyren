@@ -182,12 +182,89 @@ let {pub} into :
   | style fill out source -> (
     let before := vec.len out;
     let input  := str.bytes source;
-    match with (attempt problem) (read 0 0 0 input style fill out) with
+    match with (
+      attempt problem
+    ) (read_groups (slice.len input) 0 input style fill out) with
       | ok ()   -> ()
       | err why -> (
         vec.truncate before out;
         fail why
       )
+  )
+
+// Each full group starts and ends with no pending bits. On a filler
+// or a stray byte replay the group from its first sign. A refusal
+// to grow the output may come before the syntax error.
+let read_groups :
+  u32 -> u32 -> bytes -> alphabet -> padding -> mut {r} (vec u8) ->
+    () / alloc, fail problem, state r :=
+  | left at data style fill out
+    when 0 < left ∧ 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+      let low := u32 data[
+        at
+      ] | (u32 data[at + 1] << 8) | (u32 data[at + 2] << 16) | (u32 data[at + 3] << 24);
+      let high := u32 data[
+        at + 4
+      ] | (u32 data[at + 5] << 8) | (u32 data[at + 6] << 16) | (u32 data[at + 7] << 24);
+      match unpack style (u64 low | (u64 high << 32)) with
+        | bits when bits < invalid -> (
+          // At a growth boundary keep all five original pushes and
+          // their failure offsets. The slice ends at a full group.
+          match 5 ≤ vec.capacity out - vec.len out with
+            | true  -> (
+              let buf := mut (stack.array u8 5);
+              buf[0] := u8 ((bits >> 32) & 255);
+              buf[1] := u8 ((bits >> 24) & 255);
+              buf[2] := u8 ((bits >> 16) & 255);
+              buf[3] := u8 ((bits >> 8) & 255);
+              buf[4] := u8 (bits & 255);
+              match vec.append buf[0..5] out with
+                | ok _  -> ()
+                | err _ -> wrong (at + 1) no_room
+            )
+            | false -> read at 0 0 data[0..at + 8] style fill out;
+          read_groups (left - 1) (at + 8) data style fill out
+        )
+        | _                        -> read at 0 0 data style fill out
+    )
+  | _ at data style fill out -> read at 0 0 data style fill out
+
+// No decoded group has a bit above the low forty.
+let invalid : u64 := 0x10000000000
+
+let top : u64 := 0x8080808080808080
+
+// On ASCII bytes a bias of 128 minus a threshold sets the top bit
+// exactly at and above it. XOR two thresholds to select an interval.
+let unpack : alphabet -> u64 -> u64 :=
+  | _ word when 0 < (word & top) -> invalid
+  | standard word -> (
+    let letters := (word + 0x3f3f3f3f3f3f3f3f) ^ (word + 0x2525252525252525);
+    let numbers := (word + 0x4e4e4e4e4e4e4e4e) ^ (word + 0x4848484848484848);
+    combine word letters numbers 0x1818181818181818 41
+  )
+  | extended word -> (
+    let letters := (word + 0x3f3f3f3f3f3f3f3f) ^ (word + 0x2929292929292929);
+    let numbers := (word + 0x5050505050505050) ^ (word + 0x4646464646464646);
+    combine word letters numbers 0x3030303030303030 7
+  )
+
+// Require every lane to hold a letter or a number before subtracting.
+// Both offsets then fit, so no lane borrows from a neighbour.
+let combine : u64 -> u64 -> u64 -> u64 -> u64 -> u64 :=
+  | word letters numbers base delta when ((letters | numbers) & top) = top ->
+    join (word - base - ((letters & top) >> 7) * delta)
+  | _ _ _ _ _ -> invalid
+
+// The first sign is in the low byte but contributes the high
+// five bits. Join adjacent fields in that order at every step.
+let join : u64 -> u64 :=
+  | digits -> (
+    let one    := 0x001f001f001f001f;
+    let two    := 0x000003ff000003ff;
+    let pairs  := ((digits & one) << 5) | ((digits >> 8) & one);
+    let halves := ((pairs & two) << 10) | ((pairs >> 16) & two);
+    ((halves & 0xfffff) << 20) | (halves >> 32)
   )
 
 let read :
