@@ -241,6 +241,12 @@ row with the addend. This avoids retaining a separate product and its
 limbs. When both factors need several limbs, multiply first. Otherwise
 each row could copy most of a long addend.
 
+The checker builds a single row from the high end on return from each
+column. Repeated products can share an immutable suffix by its low digit
+and remaining limbs. Keep the outer limb fresh so equal results still
+export separate numeral records. When stack space runs low, pass the
+carry to the ordinary row walk. It reverses only its own private list.
+
 When adding two checked numerals, a positive single-limb addend can
 change only the low limb if there is no carry. Reuse the immutable high
 part in that case. A zero addend keeps the original sharing rule, and
