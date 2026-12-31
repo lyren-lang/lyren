@@ -326,6 +326,8 @@ in [soundness tests](../../tests/soundness/README.md).
   `append`, and `reserve`. Calls require a named owner with copyable, loan-free,
   owner-free elements (or an [in-place loan](../.x/tests/operations/storage/loans.lyr)
   like `vec.len (ref xs)` or `vec.pop (mut xs)`; mutating calls reject `ref xs`).
+  `reserve` also takes a [field](../../tests/next/vecs/storage/reserved_field.lyr) of a
+  record, but no [element](../../tests/next/vecs/storage/reserved_element.lyr) of a vec.
 - **Pouring.** `vec.pour n ys xs` [moves
   elements](../.x/tests/operations/storage/pours.lyr) from fixed `ys` into growable `xs`
   (inferring `xs`'s element type if omitted). A fixed `xs` is a type error even if
@@ -384,8 +386,9 @@ in [soundness tests](../../tests/soundness/README.md).
 
 - `reserve` needs a known element layout in the
   [evaluator](../interpret/storage.md#vecs) and
-  [generator](../generate/vecs.md#fixed-storage-and-tail-guards).
-  [Collectors](../std/next/iter.md#collecting-into-a-vec) take slices or explicit folds.
+  [generator](../generate/vecs.md#fixed-storage-and-tail-guards), so a
+  [first use](../../tests/next/vecs/storage/reserved_first.lyr) that leaves the element
+  open runs through Coda alone. [Collectors](../std/next/iter.md#collecting-into-a-vec) take slices or explicit folds.
 - Partially applied or first-class primitive members are unsupported. `alloc_error` has
   no specified constructors or copyability, so only a name or `_` matches it and a
   second use is unsupported.
