@@ -153,6 +153,7 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     [ask_queues.lyr](ask_queues.lyr) lets requests wait for them, and
     [ask_holds.lyr](ask_holds.lyr) holds the box of a handler meanwhile.
     [scopes.lyr](scopes.lyr) lowers `with scope`, `spawn` and the `await` of a task, and
+    [scope_loops.lyr](scope_loops.lyr) finds the tasks that each turn of a loop ends, and
     [scope_turns.lyr](scope_turns.lyr) gives turns to tasks and closes them, and
     [group_tasks.lyr](group_tasks.lyr) has those that a group waits for.
     [workers.lyr](workers.lyr) decides whether a program has [workers](suspension.md#6-workers),
@@ -230,7 +231,8 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     array the row of the whole.
 28. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
     [arm_names.lyr](arm_names.lyr) lets the name of a clause mean an input that lends.
-    A `mut` name inside a sum pattern points into that input. In an inline sum
+    A `mut` name inside the pattern of a sum or of a record points into that input. In an
+    inline sum
     the payload follows the tag at the alignment of all alternatives. A single
     constructor needs no tag. The word offsets for testing patterns in
     [matches.lyr](matches.lyr) are not byte offsets into the input.

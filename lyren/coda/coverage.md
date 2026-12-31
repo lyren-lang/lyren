@@ -346,11 +346,8 @@ The second table has what is only not built. No chapter speaks against it.
 | A letter that hides a failure of a function behind another letter. A value of the letter's type is called without a column for that failure, so it would be lost. To take it, the lowering has to show that each function that reaches the letter has the same failures in its row, and that each call of it, also in another instance, asks for exactly these | `letter_hides_failure_composed_twin`, `letter_input_hides_failure_twin` |
 | A function as a value whose input is a function at all types. An instance knows one type of each input, and the maker of the value does not know which types its body asks for | `type_above_its_place_twin` |
 | A `spawn` in a turn of a loop whose task gets a name, if the turn may leave it behind. Each turn that goes on has to await it first, and not in an arm or behind a handler of its own. The next turn uses its place again | [`scope_task_kept_by_turn`, `scope_task_kept_by_arm`, `scope_task_kept_by_failure`, `scope_task_of_inner_turn`](../../tests/compiler/coda/next/program_refusals.txt) |
-| A task that takes an owner out of a place that others use later | `exchange_beside_task_twin`, `lent_then_taken_by_task_twin` |
 | `join` of a task that `spawn` made, in place of a future | `task_abandoned_join_text_copy_twin` |
-| A loan of a record that a pattern takes out of a lent record with other parts | `rows_lent` |
 | A vec whose elements have one value only but a word each. The evaluator does not run it either | `vec_sole` |
-| A numeral with an exponent of more than 64 bits. The evaluator reads none either | `wide` |
 | [Type descriptions](programs.md#types-without-an-instance-of-their-own) for a recursion whose types grow at each turn. No program that ends needs them | `ends_at_larger_type`, which `lyr check` rejects, and `lacking_end`, a sum whose constructor holds it at a larger type |
 | Pointers to boxes and sums that hold themselves, to integers of an odd width and to what a task captured. The evaluator does not run these either, so nothing says yet what they give | `ptr_box`, `lent_written`, `ptr_odd_width`, `ptr_child_captured` |
 | A pointer to an input `ref t` of a partial application | `ptr_kept_loan_first` |
