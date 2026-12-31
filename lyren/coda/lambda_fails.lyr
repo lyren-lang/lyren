@@ -95,7 +95,10 @@ let inst_scan_apply_fails : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | 12 -> inst_scan_function_fails b e f (unwrapped b head) depth
       | _ when node_kind b head = tree_name ->
         inst_scan_head_fails b e f head arg depth
-      | _                                   -> inst_scan_expr_fails b e f head depth;
+      // Another expression gives the function, whose type says what a call of it does.
+      | _ -> inst_last_effects e (inst_head_type b e f head)
+        |> inst_kept_fails e f
+        |> coda_merge_eff_words e (inst_scan_expr_fails b e f head depth);
     coda_merge_eff_words e sub own
   )
 
@@ -105,7 +108,7 @@ let inst_scan_head_fails : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :
     | means_local binder -> (
       let krow := coda_subst_lookup_known e binder;
       match krow with
-        | 0 -> st_stopping f (inst_last_effects e (coda_node_type b e head))
+        | 0 -> inst_kept_fails e f (inst_last_effects e (coda_node_type b e head))
         | _ -> inst_kept_fails e f (load_word e (krow + 20))
     )
     | means_declared idx ->
@@ -161,18 +164,40 @@ let inst_scan_passed_fails :
         let given := inst_scan_function_fails b e f (unwrapped b arg) depth;
         let left  := match given with
           | 0 -> 0
-          | _ -> inst_eff_diff e given (inst_last_effects e (type_first e arrow));
+          | _ -> inst_eff_diff e given (inst_held_effects e (type_first e arrow));
         inst_scan_passed_fails b e f (type_second e arrow) (coda_next_explicit b arg)
           (coda_merge_eff_words e acc left) depth
       )
   )
 
-// The failures of a function that is an argument: a lambda or the name of a known one.
+// The failures of a function that is an argument. A lambda and the name of a known one
+// tell them, and any other expression does so by its type, which can also hold functions.
 let inst_scan_function_fails : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e f node depth -> match node_kind b node with
     | 12 -> inst_scan_expr_fails b e f (clause_body b (only_clause b node)) depth
     | 1  -> inst_scan_head_fails b e f node 0 depth
-    | _  -> 0
+    | _  -> inst_kept_fails e f (inst_held_effects e (inst_head_type b e f node))
+
+// The effects of the function that a type is, or of all those that it holds.
+let inst_held_effects : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when t = 0             -> 0
+      | _ when kind = type_arrow -> inst_last_effects e t
+      | _ when opposite (holds_part kind)  -> 0
+      | _ when opposite (descend_by e 4 0) -> 0
+      | _ -> (
+        let first := inst_held_effects e (type_first e t);
+        let all   := match holds_second kind with
+          | true  -> coda_merge_eff_words e first
+            (inst_held_effects e (type_second e t))
+          | false -> first;
+        let _ := ascend_by e 4 0;
+        all
+      )
+  )
 
 let inst_last_effects : bytes -> u32 -> u32 :=
   | e ty -> (

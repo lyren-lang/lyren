@@ -399,6 +399,7 @@ The second table has what is only not built. No chapter speaks against it.
 | A `spawn` in a turn that may go on without its result. The scope needs [room for each turn](suspension.md#9-what-stays-open) ([#3582](https://github.com/lyren-lang/lyren/issues/3582)). In an arm without `next` it runs | `MEM.BORROW.427`, `scope_repeated_spawn`, [`scope_spawn_around_last_turn`, `scope_spawn_before_next`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A function at all types in a tuple, in another function without a name, or as a local name that calls take at two types | `INF.RANK.018`, `INF.RANK.042`, `INF.NAME.040` |
 | A lambda called at once in another one, where nothing tells the letter in the row of its input | `INF.APP.654` |
+| A generic function that gives a partial call behind a failure, such as `f (g x)` where `f x y` takes two inputs and `g` can fail | [`fail_before_kept_call`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A call of a generic function that gives one with a letter in its row, such as `let h := same again`, in a program whose function values can fail | None yet |
 | An operation of the host that the program declares itself, and `oom` as the name of a declared function | `EFF.HOST.014` to `029`, `EFF.JOIN.058` |
 | The name of a scalar as an input, clauses that a pipe fills, a decimal constant without a type at `float 16` and `float 128` | `TYP.ARITH.066`, `TYP.CLAUSE.351`, `RUN.NUM.684` |

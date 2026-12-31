@@ -1,0 +1,74 @@
+// A call of a known callee with more inputs than its clause takes, as f x x where f is
+// (| x -> next). The clause gives a function value, and that gets the later inputs. The
+// call of a declared function does the same.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let lower_known_over :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 ->
+    (u32, u32) :=
+  | b e f node krow arg arg_n ty tail at -> (
+    let binder  := load_word e krow;
+    let has_env := load_word e (krow + 8) = 1;
+    let cty     := load_word e (krow + 12);
+    let arity   := load_word e (krow + 16);
+    let rem_ty  := cl_arrow_after  e cty arity;
+    let after   := cl_nth_explicit b arg arity;
+    let last    := match node_detail b node = call_piped with
+      | true  -> coda_last_explicit b arg
+      | false -> 0;
+    let held := dr_mark f;
+    let (ls, lc) := match last with
+      | 0 -> (0, 0)
+      | _ -> lower_piped_arg b e f last (coda_input_of b e arg last cty) 0 0 at;
+    let env := match has_env with
+      | false -> 0
+      | true  -> (
+        let (vs, vc) := own_hand_on e f binder at;
+        let _ := dr_push_inflight e f cty vs vc at;
+        ir_vlist_at f vs
+      );
+    let (as_, ac) := lower_args_lr b e f node arg after cty (dr_mark f) at;
+    let made := match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> eff_call_direct b e f (load_word e (krow + 4)) arg cty arity as_ ac
+        rem_ty (load_word e (krow + 20)) has_env env false at;
+    let stays     := fr_env_stays f binder has_env;
+    let last_call := match stays with
+      | true  -> false
+      | false -> tail;
+    let res := lower_later_inputs b e f (after, last, ls, lc) rem_ty made
+      (arg_n - arity) (fr_args_borrow_frame b e f arg cty) held ty last_call at;
+    match stays with
+      | true  -> finish_tail e f res tail
+      | false -> res
+  )
+
+// Call what the first part of a call gave with the inputs from `after` on. The value
+// that a pipe gives, if any, is there and comes last.
+let lower_later_inputs :
+  bytes -> bytes -> bytes -> (u32, u32, u32, u32) -> u32 -> (u32, u32) -> u32 -> bool ->
+    u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f (after, last, ls, lc) fn_ty (fvs, fvc) count lent held ty tail at -> (
+    let _ := dr_push_inflight e f fn_ty fvs fvc at;
+    let (es, ec) := lower_args_lr b e f 0 after last fn_ty held at;
+    let is_p2 := p2_is_p2_arrow e f fn_ty;
+    let words := match is_p2 with
+      | true  -> 2
+      | false -> 1;
+    match true with
+      | _ when elaborate_failed e            -> (0, 0)
+      | _ when ir_blk_ended f (ir_cur_blk f) -> (0, 0)
+      | _ when opposite (fvc = words)        -> (unsupported e missing_type_form at, 0)
+      | _ -> (
+        let all_s := ir_vlist_start f;
+        let _     := ir_vlist_push_range e f es ec at;
+        let _     := ir_vlist_push_range e f ls lc at;
+        match is_p2 with
+          | true -> p2_emit_call e f false (ir_vlist_at f fvs) (ir_vlist_at f (fvs + 1))
+            all_s (ec + lc) ty lent tail at
+          | false -> cl_emit_dispatch_call b e f (ir_vlist_at f fvs) fn_ty count all_s
+            (ec + lc) ty tail at
+      )
+  )
