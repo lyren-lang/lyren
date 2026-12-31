@@ -31,9 +31,12 @@ functions and the parameters of all callers, until a constant stands first in th
 What is added behind it only leads through a table. `size b - 16` in a function is a register at
 the end of the state with the name of the function.
 
-Only the name tells the search what an access is. So do not give one of these names to a
-function that does something else. The search would take the number of a register for a
-place.
+The search counts arguments to distinguish a memory access from an instruction
+encoder. It follows calls of `load_word` and `load_half` with up to two arguments,
+and of `store_word` and `store_half` with up to three. A pipe supplies the last
+argument. An encoder can have the same name and take more arguments, with a
+register number where an access would have an address. Keep the shorter forms
+for memory accesses.
 
 Many modules have a constant with the same name, as `memory` is a register in one and a
 place in another one. [links.lyr](links.lyr) reads the imports of each file and gives a
@@ -90,6 +93,9 @@ in a comment why neither is needed while the other one is.
   is taken for a place, and a place below 128 is missed if only a later parameter
   brings it to its access.
 - A state that is a part of a record or a tuple.
+- A match arm can bind a name that also names a constant of the module. The
+  search can mistake a use in the guard for that constant. Give the two
+  different names, as in the guards of [previous](../../../coda/arch/aarch64/floats.lyr).
 
 ## Pairs on purpose
 
