@@ -1,7 +1,8 @@
 // Whether a `nat` or an `int` is used behind the place that takes it. Chapter 15 moves such
 // a number, and also a product that holds one. The checker lets it copy only where it knows
-// the range, as for `nat b` with a `u32`. This lowering has no copy in place yet, so it
-// refuses a second owner there.
+// the range, as for `nat b` with a `u32`. If the range fits a small number of
+// exact_ints.lyr, the word has no block and every owner may take it. This lowering refuses
+// a second owner of any other number.
 //
 // The table holds a count, for each open match how long the table was in front of it, and
 // for each name that was taken its binder and whether this happened in an earlier arm.
@@ -46,9 +47,11 @@ let exact_watches : bytes -> bytes -> u32 -> u32 -> bool :=
 // The owner of a name moves. A loop would take it once more in its next turn, and a name
 // without an entry on the drop stack only lends what somebody else has.
 let exact_note_taken : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e f binder ty at -> match exact_watches e f ty at with
-    | false -> dr_mark_moved e f binder at
-    | true  -> (
+  | e f binder ty at -> match true with
+    | _ when opposite (exact_watches e f ty at) -> dr_mark_moved e f binder at
+    // The end of this name gives nothing back, so it can keep the word as well.
+    | _ when 0 < exact_known_bits f binder      -> 0
+    | _ -> (
       let n     := load_word f exact_table;
       let entry := dr_find_binder f binder (load_word f dr_count_off);
       let outer := match load_word f fr_loop_off with
@@ -66,6 +69,90 @@ let exact_note_taken : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           dr_mark_moved e f binder at
         )
     )
+
+// A name whose value is below 2^n for an n up to 62 has n above this as its flag.
+let exact_flag := 64
+
+let exact_known_bits : bytes -> u32 -> u32 :=
+  | f binder -> match fr_get_bflag f binder with
+    | flag when exact_flag < flag -> flag - exact_flag
+    | _                           -> 0
+
+// Behind the binding of a name: keep the range of its value. An instance of the same
+// function for a wider type takes it away again.
+let exact_note_range : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f pat value ty -> match exact_type e ty with
+    | false -> 0
+    | true  -> match exact_bits b e f value with
+      | n when n - 1 < 62                 -> fr_set_bflag f pat (exact_flag + n)
+      | _ when 0 < exact_known_bits f pat -> fr_set_bflag f pat fr_flag_value
+      | _                                 -> 0
+
+// How many bits the size of a number takes at most, or 0 if the source does not tell it.
+let exact_bits : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f written -> (
+    let node := unwrapped b written;
+    let left := first_child b node;
+    match node_kind b node with
+      | k when k = tree_name  -> match marked_meaning e node with
+        | means_local binder -> exact_known_bits f binder
+        | _                  -> 0
+      | k when k = tree_apply -> match exact_converts b e node with
+        | false -> 0
+        | true  -> (
+          let from := next_sibling b left;
+          let ty   := resolve e (coda_node_type b e from);
+          match true with
+            | _ when exact_type e ty  -> exact_bits b e f from
+            | _ when coda_is_int e ty -> coda_int_width e ty
+            | _                       -> 0
+        )
+      | k when k = tree_infix -> exact_both_bits b node (exact_bits b e f left)
+        (exact_bits b e f (next_sibling b left))
+      | _ when numeral_node b node -> exact_digit_bits b (node_start b node)
+        (node_end b node) 0
+      | _                          -> 0
+  )
+
+// Whether a node is a conversion such as nat x.
+let exact_converts : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
+    let head := first_child b node;
+    match node_kind b head = tree_name with
+      | false -> false
+      | true  -> match marked_meaning e head with
+        | means_prelude -> match word_code b head with
+          | 0    -> integer_scalar b head
+          | code -> coda_is_scalar_word code
+        | _             -> false
+  )
+
+// The larger of two sizes and a carry for a sum or a difference, and both together for a
+// product.
+let exact_both_bits : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node left right -> match true with
+    | _ when left = 0  -> 0
+    | _ when right = 0 -> 0
+    | _ -> match node_detail b node with
+      | 42 -> left + right
+      | 43 -> exact_carried left right
+      | 45 -> exact_carried left right
+      | _  -> 0
+
+let exact_carried : u32 -> u32 -> u32 :=
+  | left right -> match left < right with
+    | true  -> right + 1
+    | false -> left + 1
+
+// Ten bits for three decimal digits. A numeral with anything else in it stays unread.
+let exact_digit_bits : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end count -> match i < end with
+    | false -> (10 * count + 2) / 3
+    | true  -> match source_byte b i with
+      | 45 -> exact_digit_bits b (i + 1) end count
+      | 95 -> exact_digit_bits b (i + 1) end count
+      | digit when digit - 48 < 10 -> exact_digit_bits b (i + 1) end (count + 1)
+      | _                          -> 0
 
 let exact_row : u32 -> u32 :=
   | i -> exact_table + 8 + 4 * dr_snap_limit + 8 * i

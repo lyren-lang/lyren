@@ -418,7 +418,7 @@ Each step adds cross-checked cases (evaluator, Coda interpreter for small runs, 
 | Heap full, arena not | Decided: `oom` ([#3567](https://github.com/lyren-lang/lyren/issues/3567)). A refused push answers `err`. |
 | Step 2 vs. 4 order | Old [README](README.md) assumed call-end freeing (valid for frames, wrong for `mut` vec buffers outliving calls). |
 | Room exhausted | [Ch. 31](../.x/spec/31-cost.md#depth-and-effects) names `stack_full` where no bound is proved ([#3575](https://github.com/lyren-lang/lyren/issues/3575)), not yet inferred; [recursion beside frames](recursion.md) exits `3` without cleanup, frameless recursion exits `2` (`Out of stack`), [work behind `k`](links.md#work-behind-k) exits `3` too, and dynamic-size exhaustion waits on the same checker. |
-| Copying `nat` | The checker lets a number copy only where its range is known ([#3597](https://github.com/lyren-lang/lyren/issues/3597), see [numbers](coverage.md#numbers)). `next_coda` has no such copy yet and refuses it (`exact_twice`, `exact_pair`). |
+| Copying `nat` | The checker lets a number copy only where its range is known ([#3597](https://github.com/lyren-lang/lyren/issues/3597), see [numbers](coverage.md#numbers)). `next_coda` copies the word of a name that takes at most 62 bits (`exact_known`) and refuses a wider one (`exact_twice`). |
 | `room` vs. `N` | Measure so suite 75 recursion depth does not regress relative to machine stack (`Out of stack`, exit `2`). |
 | macOS | The [system](../../coda/graph/imports.md#services-of-the-process) side has `send`, `stop` and the bound of the stack. A board has no bound yet. |
 | Large array arg | Staging copies bytes twice (count both in cost); loans copy nothing. |
