@@ -3,59 +3,115 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get4, put4)
-let env.package.compiler.places.desk.(cleared, edges_base, edges_used, marks_base)
+let env.package.compiler.places.desk.(back_base, cleared, edges_base, edges_used)
+let env.package.compiler.places.desk.(marks_base, turned_base)
 let env.package.compiler.places.desk.(marks_most, most_edges, most_nodes, node_row)
 let env.package.compiler.places.desk.(nodes_base, nodes_used, room, walk_base)
 let env.package.compiler.places.desk.(walk_used)
-let env.package.compiler.places.flow.(find_word)
+let env.package.compiler.places.flow.(find_count, find_word)
 let env.package.compiler.places.shapes.(argument, means, parameter)
 let env.package.compiler.places.units.(before_it, code_at, first_name)
 let env.package.compiler.places.units.(last_token, name_token, row_of)
 
 // The roots of a find. Each is a variable and its declaration, counted from one, or
-// zero for a function that nobody calls. They are the nodes of the walk without edges.
-// If functions only call each other, none has a root, and one is made for them.
-let {super} walked : bytes -> u32 -> u32 :=
-  | m find -> (
-    let state := find_word m find 3;
-    let first := node_of m state (find_word m find 4 + 1);
-    let _     := put4 (m, walk_used, 0);
-    let _     := join_walk m (find + 1) first;
-    match walk m (find + 1) 0 0 with
-      | 0 -> (
-        let next := walk_count m;
-        let _    := join_walk m (find + 1) (node_of m state 0);
-        walk m (find + 1) next 0
-      )
-      | _ -> 0
+// zero for a function that nobody calls. They are the nodes without edges that lie behind
+// its start. A program has few of them, so a walk goes back from each root and marks what
+// comes to it. If functions only call each other, none has a root, and one is made.
+let {super} mapped : bytes -> u32 :=
+  | m -> (
+    let _ := forget_nodes m;
+    let _ := starts_from m 0;
+    let _ := expand_from m 0;
+    let _ := cleared m back_base (back_base + most_nodes * 4);
+    turn_from m 0
   )
 
-let {super} forget_nodes : bytes -> u32 :=
+let starts_from : bytes -> u32 -> u32 :=
+  | m find -> match find_count m - find with
+    | 0 -> 0
+    | _ -> (
+      let _ := start_of m find;
+      starts_from m (find + 1)
+    )
+
+let {super} start_of : bytes -> u32 -> u32 :=
+  | m find -> node_of m (find_word m find 3) (find_word m find 4 + 1)
+
+// An expanded node can add others behind it.
+let expand_from : bytes -> u32 -> u32 :=
+  | m node -> match node_count m - node with
+    | 0 -> 0
+    | _ -> (
+      let _ := expanded m node;
+      expand_from m (node + 1)
+    )
+
+let {super} node_count : bytes -> u32 :=
+  | m -> get4 (m, nodes_used)
+
+// Each node gets the list of the edges that lead to it.
+let turn_from : bytes -> u32 -> u32 :=
+  | m node -> match node_count m - node with
+    | 0 -> 0
+    | _ -> (
+      let _ := turn_edges m node (node_word m node 3) (node_word m node 4);
+      turn_from m (node + 1)
+    )
+
+let turn_edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m node edge end -> match end - edge with
+    | 0 -> 0
+    | _ -> (
+      let first := back_base + get4 (m, edges_base + edge * 4) * 4;
+      let row   := turned_base + edge * 8;
+      let _     := put4 (m, row, node);
+      let _     := put4 (m, row + 4, get4 (m, first));
+      let _     := put4 (m, first, edge + 1);
+      turn_edges m node (edge + 1) end
+    )
+
+// Mark every node that comes to this root with the number of the root plus one.
+let {super} marked_from : bytes -> u32 -> u32 :=
+  | m root -> (
+    let _ := put4 (m, walk_used, 0);
+    let _ := join_walk m (root + 1) root;
+    walk m (root + 1) 0
+  )
+
+let walk : bytes -> u32 -> u32 -> u32 :=
+  | m stamp i -> match get4 (m, walk_used) - i with
+    | 0 -> 0
+    | _ -> (
+      let node := get4 (m, walk_base + i * 4);
+      let _    := join_back m stamp (get4 (m, back_base + node * 4));
+      walk m stamp (i + 1)
+    )
+
+let join_back : bytes -> u32 -> u32 -> u32 :=
+  | m stamp edge -> match edge with
+    | 0 -> 0
+    | _ -> (
+      let row := turned_base + (edge - 1) * 8;
+      let _   := join_walk m stamp (get4 (m, row));
+      join_back m stamp (get4 (m, row + 4))
+    )
+
+let join_walk : bytes -> u32 -> u32 -> u32 :=
+  | m stamp node -> match node_word m node 5 = stamp with
+    | true  -> 0
+    | false -> (
+      let n := get4 (m, walk_used);
+      let _ := put4 (m, nodes_base + node * node_row + 20, stamp);
+      let _ := put4 (m, walk_base + n * 4, node);
+      put4 (m, walk_used, n + 1)
+    )
+
+let forget_nodes : bytes -> u32 :=
   | m -> (
     let _ := cleared m marks_base edges_base;
     let _ := put4 (m, nodes_used, 0);
     put4 (m, edges_used, 0)
   )
-
-let {super} walk_count : bytes -> u32 :=
-  | m -> get4 (m, walk_used)
-
-// Go on from each node of the walk, and count the roots.
-let walk : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m stamp i roots -> match walk_count m - i with
-    | 0 -> roots
-    | _ -> (
-      let node := walk_node m i;
-      let _    := expanded m node;
-      let edge := node_word m node 3;
-      let end  := node_word m node 4;
-      match edge = end with
-        | true  -> walk m stamp (i + 1) (roots + 1)
-        | false -> (
-          let _ := join_edges m stamp edge end;
-          walk m stamp (i + 1) roots
-        )
-    )
 
 let {super} node_word : bytes -> u32 -> u32 -> u32 :=
   | m node i -> get4 (m, nodes_base + node * node_row + i * 4)
@@ -63,51 +119,26 @@ let {super} node_word : bytes -> u32 -> u32 -> u32 :=
 let {super} is_root : bytes -> u32 -> bool :=
   | m node -> node_word m node 3 = node_word m node 4
 
-let {super} walk_node : bytes -> u32 -> u32 :=
-  | m i -> get4 (m, walk_base + i * 4)
-
-let join_edges : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | m stamp edge end -> match end - edge with
-    | 0 -> 0
-    | _ -> (
-      let _ := join_walk m stamp (get4 (m, edges_base + edge * 4));
-      join_edges m stamp (edge + 1) end
-    )
-
-let join_walk : bytes -> u32 -> u32 -> u32 :=
-  | m stamp node -> match node_word m node 5 = stamp with
-    | true  -> 0
-    | false -> (
-      let n := walk_count m;
-      let _ := put4 (m, nodes_base + node * node_row + 20, stamp);
-      let _ := put4 (m, walk_base + n * 4, node);
-      put4 (m, walk_used, n + 1)
-    )
-
-// Find where a node can come from, once. Until then its first edge has no number.
-let unknown := 4294967295
-
+// Find where a node can come from.
 let expanded : bytes -> u32 -> u32 :=
-  | m node -> match node_word m node 3 = unknown with
-    | true  -> (
-      let state := node_word m node 0;
-      let row   := node_word m node 1;
-      let at    := nodes_base + node * node_row;
-      let _     := put4 (m, at + 12, get4 (m, edges_used));
-      let p     := match row with
-        | 0 -> 0
-        | _ -> parameter m (row - 1) state;
-      let _ := match p with
-        | 0 -> 0
-        | _ -> (
-          let code := code_at m (name_token m (row - 1));
-          match from_calls m (row - 1) code p (last_token m code) false with
-            | true  -> 0
-            | false -> add_edge m state 0
-        );
-      put4 (m, at + 16, get4 (m, edges_used))
-    )
-    | false -> 0
+  | m node -> (
+    let state := node_word m node 0;
+    let row   := node_word m node 1;
+    let at    := nodes_base + node * node_row;
+    let _     := put4 (m, at + 12, get4 (m, edges_used));
+    let p     := match row with
+      | 0 -> 0
+      | _ -> parameter m (row - 1) state;
+    let _ := match p with
+      | 0 -> 0
+      | _ -> (
+        let code := code_at m (name_token m (row - 1));
+        match from_calls m (row - 1) code p (last_token m code) false with
+          | true  -> 0
+          | false -> add_edge m state 0
+      );
+    put4 (m, at + 16, get4 (m, edges_used))
+  )
 
 let from_calls : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
   | m row code p call used -> match call with
@@ -162,7 +193,7 @@ let add_node : bytes -> u32 -> u32 -> u32 -> u32 :=
     let _    := put4 (m, at, state);
     let _    := put4 (m, at + 4, row);
     let _    := put4 (m, at + 8, get4 (m, bucket));
-    let _    := put4 (m, at + 12, unknown);
+    let _    := put4 (m, at + 12, 0);
     let _    := put4 (m, at + 16, 0);
     let _    := put4 (m, at + 20, 0);
     let _    := put4 (m, bucket,     node + 1);

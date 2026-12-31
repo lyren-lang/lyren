@@ -17,9 +17,9 @@ Give one of the two another place. The others stand in the `arena.lyr` of the fi
 ## What it reads
 
 Every `.files` list below `coda`, `lyren` and `tono` is a program, so a new list needs
-no entry. Only the [optimizer](../../../coda/graph/README.md) is left out, as
-[cases.lyr](cases.lyr) says: its passes take turns in the same tables on purpose. A list
-can be three files long and make a unit of eighty, since the imports bring the rest along.
+no entry. Only the [optimizer](../../../coda/graph/README.md) and its variant for
+[origins](../../../lyren/coda/origins.md) are left out, as [cases.lyr](cases.lyr) says:
+the passes take turns in the same tables on purpose. A list can be three files long and make a unit of eighty, since the imports bring the rest along.
 The suite reads the whole unit: `.x/join.sh --files LIST` prints its files, as the boot
 joins them, each with its module and package. C0 with either layout, the dependent
 checker, the native tools, Tono and this suite have no list, and cases.lyr names their
