@@ -32,10 +32,18 @@ Generation runs in four filters (fitting C0 limits) over the parse filter's tree
 tables on again. `next_finish` ([finish.files](finish.files)) adds the entry, the helpers
 and all else that follows from the tables, and writes the S0. Each passes on a refusal in
 front of it and ends with 1 too, so the pages here say `next_generate` for all three
-([adding a file](../elaborate/README.md#add-a-file)). Sequential bootstrap builds `next_module` first, lowering [hex.lyr](../std/num/words/hex.lyr) and
-[indices/words.lyr](indices/words.lyr) for all four filters and
+([adding a file](../elaborate/README.md#add-a-file)). Sequential bootstrap builds
+`next_module` first, lowering [hex.lyr](../std/num/words/hex.lyr),
+[indices/words.lyr](indices/words.lyr) and
+[scalars/binary.lyr](scalars/binary.lyr) for all four filters and
 [phases/phases.lyr](phases/phases.lyr) for `generate` (kept first so their imports
-precede S0 declarations). The Full word reader scans decimal and hexadecimal
+precede S0 declarations). The Full classifier distinguishes order, logic, bit
+joins, shifts and arithmetic. The [mixed operator
+test](../../tests/compiler/placement/values/bit_branches.lyr) uses all five.
+Equality remains a proposition. A shift only takes its value type from the
+left operand, and division does not wrap.
+
+The Full word reader scans decimal and hexadecimal
 literals within the syntax arena. It reports overflow at the first digit that cannot
 fit. [names.lyr](names.lyr) converts arena offsets to source positions and asks the
 syntax reader to decode characters. See the [word boundary
