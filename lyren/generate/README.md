@@ -45,6 +45,11 @@ test](../../tests/compiler/placement/values/int_boundary.lyr).
 start with the digit that caused the carry, using the same radix. The S0
 adapter still owns the multiword registers and step counter.
 
+The Full reader also checks the cached integer's extension against the requested
+width. This covers the [partial byte and sign bit](../../tests/compiler/placement/values/int_extra_width.lyr)
+as well as the [internal width of exact integers](exact.lyr). A `fin` still
+checks its low word against the bound before requiring all higher bits to be zero.
+
 The lists of all parts of the generator use `--used` to keep shared helpers that their
 entry points reach. That of `next_generate` has the line `--called` too, see
 [limits.md](limits.md#room-for-the-generator-itself). What the generator finds out once

@@ -1,8 +1,8 @@
 // Word literals and type indexes in the generator.
 let env.core.(
-  arith.(checked, div),
+  arith.(checked, div, mod),
   array.(slice),
-  bool.(bool, false, true),
+  bool.(bool, decide_bool, false, true),
   mem.(ref),
   num.(u8, u32),
   option.(none, option, some),
@@ -77,3 +77,59 @@ let hexadecimal : ref (slice u8) -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
   )
   | _ at end word when at < end -> (2, word, at, 16)
   | _ at _ word                 -> (0, word, at, 16)
+
+// The generator caches a little-endian, sign-extended integer. An unsigned
+// type needs all bits above its width clear. A signed type also checks its
+// sign bit against the extension. Include the internal width for exact
+// nat and int. Return 0 for a fit and 1 for overflow.
+let {pub} extension_status : ref (slice u8) -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b start end bits signed
+    when start < end
+      ∧ end ≤ slice.len b
+      ∧ 0 < bits
+      ∧ div (bits - 1) 8 < end - start -> (
+        let keep := match signed with
+          | true  -> bits - 1
+          | false -> bits;
+        let fill := match signed with
+          | true when 127 < b[end - 1] -> 255
+          | _                          -> 0;
+        let at := start + div keep 8;
+        match mod keep 8 with
+          | 0 when at ≤ end -> extension_from b at (end - at) fill
+          | low when at < end ∧ at < slice.len b -> (
+            let mismatch := match fill with
+              | 0 -> u32 b[at]
+              | _ -> 255 - u32 b[at];
+            match mismatch < bit_scale low with
+              | true  -> extension_from b (at + 1) (end - at - 1) fill
+              | false -> 1
+          )
+          | _                                    -> 1
+      )
+  | _ _ _ _ _ -> 1
+
+let bit_scale : u32 -> u32 :=
+  | 1 -> 2
+  | 2 -> 4
+  | 3 -> 8
+  | 4 -> 16
+  | 5 -> 32
+  | 6 -> 64
+  | _ -> 128
+
+// Only eight zero bytes or eight maximum bytes can reach the two
+// possible sums. No byte can compensate for a mismatch in another.
+let extension_from : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | _ _ 0 _ -> 0
+  | b at left fill -> match at + 7 with
+    | p when 7 ≤ p ∧ 8 ≤ left ∧ p < slice.len b -> (
+      let low  := u32 b[p - 7] + u32 b[p - 6] + u32 b[p - 5] + u32 b[p - 4];
+      let high := u32 b[p - 3] + u32 b[p - 2] + u32 b[p - 1] + u32 b[p];
+      match low + high with
+        | sum when sum = 8 * fill -> extension_from b (at + 8) (left - 8) fill
+        | _                       -> 1
+    )
+    | _ when 0 < left ∧ at < slice.len b ∧ decide_bool (u32 b[at] = fill) ->
+      extension_from b (at + 1) (left - 1) fill
+    | _                                                                   -> 1
