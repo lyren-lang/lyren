@@ -232,6 +232,14 @@ aliases the written field. The second load can trap after a successful
 store. Edits add effects before the guard and change its edges, the
 comparison, the retry or an argument known to force the fallback.
 
+[steady_reads](modules/steady_reads.coda) checks the
+[entry edge](../../../../coda/graph/reduction.md#a-read-on-the-entry-edge).
+Compare [the split edges](modules/steady_reads_less.coda) after one and
+two passes. The run cases skip a bad address, take the same edge and
+trap, wrap an offset to zero and exercise two latches. Edits in
+[bounds.txt](bounds.txt) vary the incoming edges, the source
+of the address, the length of the prefix and which paths change memory.
+
 ### Bounds, masks, switches, lanes, shelf, and work budgets
 
 - **Interval & bit-fact exhaustive tests**: [bounds.lyr](bounds.lyr) checks

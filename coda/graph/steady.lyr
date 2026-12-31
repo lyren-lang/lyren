@@ -1,0 +1,157 @@
+// Move an invariant read at the very start of a loop onto its one
+// outside edge. Even a conditional predecessor is safe: the new block
+// runs exactly when the header would have executed for the first time.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.stand
+
+let env.package.graph.rings
+
+let env.package.graph.memory_versions
+
+let env.package.graph.detours
+
+// Choose at most one prefix per function. Leave room for the extra block
+// and for a value live through the loop. No other movement is pending.
+let {pub} find : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match true with
+    | _ when 96 < count   -> 0
+    | _ when 384 < values -> 0
+    | _ when 0 < get (b, places.threads) -> 0
+    | _ when 0 < get (b, places.spends)  -> 0
+    | _                                  -> headers b reached count 1
+
+let headers : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let h     := flow.nth b reached k;
+      let found := match rings.is_header b h with
+        | false -> 0
+        | true  -> match rings.way_in b h with
+          | 0 -> 0
+          | n -> candidate b count h (n - 1) (reached + k + 1);
+      match found with
+        | 0 -> headers b reached count (k + 1)
+        | _ -> found
+    )
+
+let candidate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b count h p stamp -> match true with
+    | _ when 24 < code.operation b (flow.ending b p) -> 0
+    | _ when flow.dominates b p h -> (
+      let list  := flow.start b h;
+      let first := flow.first_value b h + cells.load b list;
+      let at    := code.after_list b list;
+      match prefix b p at first 0 with
+        | 0    -> 0
+        | load -> (
+          let (way, left) := flow.ending b p |> code.first_edge b;
+          match unique b h way left 0 with
+            | 0    -> 0
+            | edge -> move b count h p stamp edge first load
+        )
+    )
+    | _                           -> 0
+
+// All guards on the way to this edge stay ahead of the load. Two arms
+// of one switch can name the same header, so check the edge count too.
+let unique : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h way left found -> match left with
+    | 0 -> found
+    | _ -> (
+      let (next, rest) := code.next_edge b way left;
+      match cells.load b way with
+        | n when n = h -> match found with
+          | 0 -> unique b h next rest way
+          | _ -> 0
+        | _            -> unique b h next rest found
+    )
+
+// Return the place of the first load. Before it allow only i32
+// literals and total sums. No loop parameter can enter its address.
+let prefix : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p at first n -> match cells.load b at with
+    | _ when 3 < n -> 0
+    | 0            -> prefix b p (at + 6) first (n + 1)
+    | 1 -> (
+      let left  := cells.load b (at + 2);
+      let right := cells.load b (at + 4);
+      match available b p first n left with
+        | false -> 0
+        | true  -> match available b p first n right with
+          | false -> 0
+          | true  -> prefix b p (at + 6) first (n + 1)
+    )
+    | _ -> match code.width_of_load b at with
+      | 0  -> 0
+      | 16 -> 0
+      | _  -> match available b p first n (cells.load b (at + 2)) with
+        | true  -> at
+        | false -> 0
+
+let available : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b p first n v -> match v - first < n with
+    | true  -> true
+    | false -> flow.dominates b (homes.block b v) p
+
+// Use the same barrier test as load forwarding. The members include
+// every latch and every block on any path back to the header.
+let stable : bytes -> u32 -> bool :=
+  | b left -> match left with
+    | 0 -> true
+    | _ -> (
+      let n     := rings.member b (left - 1);
+      let start := flow.start b n |> code.after_list b;
+      match reads b start (flow.ending b n) with
+        | false -> false
+        | true  -> stable b (left - 1)
+    )
+
+let reads : bytes -> u32 -> u32 -> bool :=
+  | b at last -> match at with
+    | _ when at = last -> code.operation b at < 25
+    | _ when memory_versions.changes b at -> false
+    | _                                   -> reads b (code.after b at) last
+
+let move : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b count h p stamp edge first load -> match rings.members b h stamp with
+    | total when 16 < total -> 0
+    | total -> match stable b total with
+      | false -> 0
+      | true  -> (
+        let stop := flow.ending b (count - 1) |> code.after_ending b;
+        let _    := detours.take_prefix b edge stop first;
+        let _    := stand.set_guests b p 1;
+        let _    := stand.mark_hoists b;
+        let _    := stand.settle b load;
+        moved b p first (flow.start b h |> code.after_list b) load
+      )
+
+// The edge owns this list. The header omits the simple definitions by
+// their destinations and omits the read by its settled instruction.
+let moved : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p v at load -> (
+    let _    := cells.store b (stand.hoist_dest + 2 * v) (p + 1);
+    let next := stand.hoist_next + 2 * v;
+    match at with
+      | _ when at = load -> (
+        let _ := cells.store b next 0;
+        1
+      )
+      | _ -> (
+        let _ := cells.store b next (v + 2);
+        1 + moved b p (v + 1) (at + 6) load
+      )
+  )

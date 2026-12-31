@@ -205,6 +205,29 @@ footprint was unchanged in this run. The object grew from 9,094 to
 
 [hoist.lyr](hoist.lyr) + [spread.lyr](spread.lyr) distribute single-use in-loop sums out of literal scales (`< 4,096`, incl. shifts; combining `(base + i*2)*4` → `i*8 + base*4`) and literal offsets (`k + (base + i)` → `i + (base + k)`), leaving 1 `lea` on x86-64 / shifted `add` on AArch64 (always wrap-safe; [scaled_return.coda](../../tests/compiler/coda/graph/modules/scaled_return.coda); up to 32 sums/fn, ≤ 4 extra values each, call-free loops only; shared per `(base, factor)`). Runs after [`assured`](assured.md) + `dead` + `share` (which remove checks reading `s`); outer-loop indices hoist out of inner loops too. On Apple M5: scaled bases cut instructions 7.0% (`heapsort`), 6.4% (`fannkuch-redux`), 2.0% (`spectral-norm`); offset literals cut another 9.8% (`heapsort`), 6.8% (`nbody`), 4.8% (`sieve`), 4.8% (`fannkuch-redux`); cycles flat within noise.
 
+## A read on the entry edge
+
+[steady.lyr](steady.lyr) moves the first ordinary scalar load of a loop
+header into a new block on its unique outside edge. The header dominates
+all its latches and the outside predecessor dominates the header. A switch
+can skip the loop entirely. Splitting just the entering edge preserves
+that choice even when the address would trap. The new block takes no
+parameters and forwards the original edge arguments.
+
+Only up to three i32 literals and wrapping additions may precede the read.
+Each operand must already dominate the outside edge or come from that
+prefix. This excludes loop parameters. Every path back to the header must
+preserve memory. Check all members with the same
+[barrier test](memory_versions.lyr) as load forwarding. A store confined
+to an exit is harmless. A store on any latch rules out the move.
+
+Skip threaded or metered modules. Bound the search to 96 blocks and 384
+values per function and 16 blocks per loop. Try one prefix per function
+only when ordinary loop motion found nothing. The [edge table](detours.lyr)
+reuses scratch space after loop analysis, so that rewrite runs alone.
+See [steady_reads](../../tests/compiler/coda/graph/modules/steady_reads.coda)
+for a conditional entry, two latches and a wide load.
+
 ## A counter that only stops the loop
 
 [remaining.lyr](remaining.lyr) converts a single-entry, direct-backedge loop with literal start `a < n` (`i <u n`, step `i + 1` or `1 + i`, only read by compare and step; [regroup.lyr](regroup.lyr) counts up to 3 readers; `even.without` strips ≤ 1 add—see `remaining_two_adds` in [remaining.txt](../../tests/compiler/coda/graph/remaining.txt) and `remaining_large_case` in [remaining.coda](../../tests/compiler/coda/graph/modules/remaining.coda)) into a countdown from `n - a` (`i - 1`, switching directly on `0`, safe even at `n = 2^32 - 1`; recognized by [ahead](ahead.lyr) and [abreast](abreast.lyr)).
