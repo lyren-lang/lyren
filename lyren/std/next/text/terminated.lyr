@@ -8,10 +8,12 @@ let env.core.(
   effect.(fail, state),
   failure.(oom),
   mem.(alloc, arena, mut),
-  num.(u8, u32, u64),
+  num.(u8, u32),
   result.(err, ok, result),
   text.(bytes, str),
 )
+
+let env.alloc.vec.(reserve)
 
 // The bytes of a text and a zero behind them.
 let {pub} terminated := (octets : vec u8,)
@@ -24,10 +26,10 @@ let {pub} of : str -> result terminated u32 / alloc, fail oom :=
   | text -> (
     let data := str.bytes text;
     let len  := slice.len data;
-    match first_zero 0 len data with
+    match first_zero 0 data with
       | zero when zero < len -> err zero
       | _ -> (
-        let octets := mut (vec.empty_in desk ());
+        let octets : vec u8 := mut (vec.empty_in desk ());
         match len with
           | 0 -> ()
           | _ -> put_all data octets;
@@ -36,46 +38,30 @@ let {pub} of : str -> result terminated u32 / alloc, fail oom :=
       )
   )
 
-// Fixed indices let one slice bound cover all eight reads. The decreasing length
-// proves termination, and at counts the bytes skipped so far.
-let first_zero : u32 -> u32 -> bytes -> u32 :=
-  | at left data when 7 < left ∧ 7 < slice.len data -> (
-    let low  := half_word data[0] data[1] data[2] data[3];
-    let high := half_word data[4] data[5] data[6] data[7];
-    match zero_mask (u64 low | (u64 high << 32)) with
-      | 0    -> first_zero (at + 8) (left - 8) data[8..slice.len data]
-      | mask -> at + first_zero_in mask
-  )
-  | at _ data -> at + first_zero_tail 0 data
-
-let first_zero_tail : u32 -> bytes -> u32 :=
+// One bound lets the native scanner check whole blocks before the tail.
+let first_zero : u32 -> bytes -> u32 :=
   | at data when at < slice.len data -> (
     match data[at] with
       | 0 -> at
-      | _ -> first_zero_tail (at + 1) data
+      | _ -> first_zero (at + 1) data
   )
   | at _ -> at
 
-// A high bit set at each byte where word is 0 (possibly also above the lowest zero).
-// No borrow reaches a byte below the first zero, so the lowest set bit is exact.
-let zero_mask : u64 -> u64 :=
-  | word ->
-    (word - 0x0101010101010101) & (word ^ 0xffffffffffffffff) & 0x8080808080808080
-
-// The index 0..7 of the lowest set byte in a nonzero zero_mask result.
-let first_zero_in : u64 -> u32 :=
-  | mask -> (
-    let below := ((mask - 1) ^ mask) & 0x0101010101010101;
-    u32 ((below * 0x0101010101010101) >> 56) - 1
-  )
-
-let half_word : u8 -> u8 -> u8 -> u8 -> u32 :=
-  | b0 b1 b2 b3 -> (u32 b0 | (u32 b1 << 8) | (u32 b2 << 16) | (u32 b3 << 24))
-
+// Appending a nonempty slice fills the first allocation. The final push
+// doubles its capacity. Reserve that much before copying, keeping ordinary
+// growth for lengths whose double would overflow.
 let put_all : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
-  | data octets -> match vec.append data octets with
-    | ok _  -> ()
-    | err _ -> fail (oom ())
+  | data octets -> (
+    let room := match slice.len data with
+      | n when n < 2147483648 -> n * 2
+      | _                     -> 0;
+    match reserve room octets with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    match vec.append data octets with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
 
 let put : u8 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | c octets -> match vec.push c octets with
