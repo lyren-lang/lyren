@@ -13,8 +13,9 @@ let env.std.(
   cmp.(equal, greater, less, ordering, texts),
   num.f64,
   sqlite.(integer, null, real, value, words),
-  sqlite.parser.(atom, has, identifier, need, prepared, take, wrong),
-  sqlite.store.(absent, duplicate_value, empty, field, problem, push, table),
+  sqlite.parser.(atom, constant, has, identifier, need, prepared, take, wrong),
+  sqlite.store.(work, absent, duplicate_value, empty, field, problem, push, table),
+  text.ascii,
 )
 
 let {package} operation := (
@@ -38,22 +39,26 @@ let {package} term := (
 )
 
 let {package} conditions :
-  ref table -> ref (vec value) -> mut prepared ->
-    vec term / alloc, fail oom, fail problem, state, diverge :=
-  | t args q ->
+  ref table -> ref (vec value) -> mut prepared -> vec term / work :=
+  | t args q -> filter false t args q
+
+// With joined, a column can stand on the right too. A search by key or index
+// reads that side before any row, so only upsert.lyr asks for it.
+let {package} filter :
+  bool -> ref table -> ref (vec value) -> mut prepared -> vec term / work :=
+  | joined t args q ->
     let terms := mut (empty ())
     match take "where" q with
-      | true  -> more t args q terms
+      | true  -> more joined t args q terms
       | false -> ()
     terms
 
 let more :
-  ref table -> ref (vec value) -> mut prepared -> mut (vec term) ->
-    () / alloc, fail oom, fail problem, state, diverge :=
-  | t args q terms ->
-    let pair   := take "(" q
-    let first  := column_number t q
-    let second := match pair with
+  bool -> ref table -> ref (vec value) -> mut prepared -> mut (vec term) -> () / work :=
+  | joined t args q terms ->
+    let pair  := take "(" q
+    let first := column_number t q
+    let other := match pair with
       | true  -> (
         need "," q;
         let k := column_number t q;
@@ -61,7 +66,11 @@ let more :
         k
       )
       | false -> absent
-    let op   := operator pair q
+    let op     := operator pair q
+    let across := joined ∧ single op ∧ ¬(constant q)
+    let second := match across with
+      | true  -> column_number t q
+      | false -> other
     let slot := match q.at with
       | i when i < vec.len q.tokens -> q.tokens[i].number
       | _                           -> 0
@@ -73,23 +82,38 @@ let more :
         need ")" q
       | missing  -> ()
       | present  -> ()
-      | _        -> push (atom args q) xs
+      | _ when across -> ()
+      | _             -> push (atom args q) xs
     push (
       term (first := first, second := second, op := op, slot := slot, args := xs)
     ) terms
     match take "and" q with
-      | true  -> more t args q terms
+      | true  -> more joined t args q terms
       | false -> ()
 
-let {package} column_number :
-  ref table -> mut prepared -> u32 / fail problem, state, diverge, alloc, fail oom :=
+let single : operation -> bool :=
+  | contains -> false
+  | missing  -> false
+  | present  -> false
+  | _        -> true
+
+let {package} column_number : ref table -> mut prepared -> u32 / work :=
+  | t q ->
+    let name := identifier q
+    match take "." q with
+      | false -> field (string.view name) t
+      | true when ascii.same (string.view name) (string.view t.name) -> declared t q
+      | true ->
+        let column := identifier q
+        let whole  := "${name}.${column}"
+        field (string.view whole) t
+
+let {package} declared : ref table -> mut prepared -> u32 / work :=
   | t q ->
     let name := identifier q
     field (string.view name) t
 
-let list :
-  bool -> ref (vec value) -> mut prepared -> mut (vec value) ->
-    () / alloc, fail oom, fail problem, state, diverge :=
+let list : bool -> ref (vec value) -> mut prepared -> mut (vec value) -> () / work :=
   | pair args q xs ->
     match pair with
       | true  ->
@@ -147,7 +171,8 @@ let holds : ref term -> ref (vec value) -> bool / diverge, alloc, fail oom :=
       | present -> ¬(is_null x)
       | contains when t.second = absent -> member 0 x t.args
       | contains -> paired 0 x (cell t.second row) t.args
-      | op       -> test op x (cell 0 t.args)
+      | op when t.second = absent -> test op x (cell 0 t.args)
+      | op -> test op x (cell t.second row)
 
 let {package} is_null : ref value -> bool :=
   | null -> true

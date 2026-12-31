@@ -8,7 +8,7 @@ let env.core.(
   failure.(oom),
   mem.(alloc, mut, ref),
   num.(i64, u32),
-  option.(none, some),
+  option.(none, option, some),
   result.(err, ok),
   text.(str, string),
 )
@@ -16,7 +16,8 @@ let env.std.(
   num.exact_f64, num.i64,
   sqlite.(integer, null, real, value, words),
   sqlite.store.(
-    bindings, duplicate_value, empty, problem, push, syntax, unsupported, overflow
+    filling, reading, work, bindings, duplicate_value, empty, problem, push, syntax,
+    unsupported, overflow
   ),
   text.ascii,
 )
@@ -60,8 +61,7 @@ let {pub} prepare : str -> prepared / alloc, fail oom, fail problem, state, dive
     q
   | _                                    -> fail unsupported
 
-let scan :
-  u32 -> str -> mut prepared -> () / alloc, fail oom, fail problem, state, diverge :=
+let scan : u32 -> str -> mut prepared -> () / work :=
   | i s q when i < str.len s -> (
     let c    := byte i s;
     let j    := i + 1;
@@ -76,14 +76,7 @@ let scan :
       | 91 -> quote j i 93 quoted  "" s q
       | 63 -> (
         let end := digits j s;
-        let n   := parameter_number j end s q.parameters;
-        match q.parameters < n with
-          | true  -> (
-            q.parameters := n;
-            ()
-          )
-          | false -> ();
-        save i end parameter "?" n q
+        save_parameter i end "?" (parameter_number j end s q.parameters) q
       )
       | _ when c - 48 < 10 ∨ ((c = 46) ∧ byte j s - 48 < 10) -> (
         let end := number_end (digits i s) s;
@@ -93,6 +86,14 @@ let scan :
         let end := name_end j s;
         save i end plain (ascii.lower (part i end s)) 0 q
       )
+      | _ when sign c ∧ in_name (byte j s) -> (
+        let end  := name_end j s;
+        let name := part i end s;
+        let n    := match slot name q with
+          | some k -> k + 1
+          | none   -> parameter_number j j s q.parameters;
+        save_parameter i end "${name}" n q
+      )
       | _ -> (
         let end := operator_end c j (byte j s);
         save i end symbol "${part i end s}" 0 q
@@ -100,6 +101,28 @@ let scan :
     scan stop s q
   )
   | _ _ _ -> ()
+
+let save_parameter : u32 -> u32 -> string -> u32 -> mut prepared -> u32 / filling :=
+  | start end spelling n q ->
+    match q.parameters < n with
+      | true  ->
+        q.parameters := n
+        ()
+      | false -> ()
+    save start end parameter spelling n q
+
+// The place among the values of a named parameter, such as :id, @id or $id. The name
+// has its sign, and capitals count.
+let {pub} slot : str -> ref prepared -> option u32 / diverge :=
+  | name q -> named 0 name q.tokens
+
+let named : u32 -> str -> ref (vec token) -> option u32 / diverge :=
+  | i name ts when i < vec.len ts -> (
+    match ts[i].number with
+      | n when 0 < n ∧ (string.view ts[i].spelling = name) -> some (n - 1)
+      | _                                                  -> named (i + 1) name ts
+  )
+  | _ _ _ -> none
 
 let byte : u32 -> str -> u32 :=
   | i s -> match str.get i s with
@@ -127,9 +150,7 @@ let comment : u32 -> str -> u32 / fail problem, diverge :=
     | 0   -> fail (syntax i)
     | _   -> comment (i + 1) s
 
-let quote :
-  u32 -> u32 -> u32 -> kind -> string -> str -> mut prepared ->
-    u32 / alloc, fail oom, fail problem, state, diverge :=
+let quote : u32 -> u32 -> u32 -> kind -> string -> str -> mut prepared -> u32 / work :=
   | i start delimiter form prefix s q ->
     let end  := delimiter_at i delimiter s
     let text := "${prefix}${part i end s}"
@@ -171,6 +192,16 @@ let parameter_number : u32 -> u32 -> str -> u32 -> u32 / fail problem :=
     | ok n when 0 < n ∧ n ≤ 32766 -> u32 (n & 65535)
     | _                           -> fail (syntax i)
 
+let sign : u32 -> bool :=
+  | 36 -> true
+  | 58 -> true
+  | 64 -> true
+  | _  -> false
+
+let in_name : u32 -> bool :=
+  | c when c - 48 < 10 -> true
+  | c -> letter c
+
 let letter : u32 -> bool :=
   | c -> decide_bool ((c | 32) - 97 < 26 ∨ (c = 95) ∨ (128 ≤ c ∧ c < 256))
 
@@ -193,8 +224,7 @@ let save :
 
 // A default cannot capture bindings. Preserve the spelling of each numeric
 // token for sqlite_schema, including its sign, point and exponent.
-let {package} initial :
-  mut prepared -> (value, string) / alloc, fail problem, state, diverge, fail oom :=
+let {package} initial : mut prepared -> (value, string) / work :=
   | q ->
     let group := take "(" q
     let sign  := match take "-" q with
@@ -276,9 +306,7 @@ let constant_at : u32 -> ref prepared -> bool :=
   )
   | _ _ -> false
 
-let {package} atom :
-  ref (vec value) -> mut prepared ->
-    value / fail problem, state, diverge, alloc, fail oom :=
+let {package} atom : ref (vec value) -> mut prepared -> value / work :=
   | args q ->
     let minus := take "-" q
     match q.at with
@@ -288,17 +316,14 @@ let {package} atom :
         v
       | _                           -> wrong q
 
-let initial_token :
-  u32 -> str -> mut prepared ->
-    (value, string) / alloc, fail problem, state, diverge, fail oom :=
+let initial_token : u32 -> str -> mut prepared -> (value, string) / work :=
   | i sign q when i < vec.len q.tokens ->
     let result := literal_value sign q.tokens[i]
     q.at := i + 1
     result
   | _ _ q -> wrong q
 
-let literal_value :
-  str -> ref token -> (value, string) / alloc, fail problem, diverge, fail oom :=
+let literal_value : str -> ref token -> (value, string) / reading :=
   | sign t -> match t.form with
     | parameter -> fail (syntax t.start)
     | numeric   ->
@@ -310,8 +335,7 @@ let literal_value :
 
 // Recheck a stored numeric spelling at the file boundary. A column record
 // can also be constructed directly, outside the statement parser.
-let {package} numeric_literal :
-  str -> string / fail problem, diverge, alloc, fail oom :=
+let {package} numeric_literal : str -> string / reading :=
   | s ->
     let start : u32 := match byte 0 s with
       | 43 -> 1
@@ -325,9 +349,7 @@ let {package} numeric_literal :
       | true when (first = 46) ∧ byte (start + 1) s - 48 < 10 -> "${s}"
       | _                                                     -> fail unsupported
 
-let read :
-  bool -> ref (vec value) -> ref token ->
-    value / fail problem, diverge, alloc, fail oom :=
+let read : bool -> ref (vec value) -> ref token -> value / reading :=
   | minus args t -> match t.form with
     | numeric ->
       let digits := match minus with

@@ -8,32 +8,73 @@ let env.core.(
   failure.(oom),
   mem.(alloc, mut, ref),
   num.(u32),
-  option.(none, some),
   text.(str, string),
 )
 let env.std.(
   cmp.(equal, less, ordering),
-  sqlite.(value),
-  sqlite.parser.(finish, identifier, need, prepared),
-  sqlite.predicate.(accepts, cell, compare, eq, ge, gt, le, lt, term),
+  sqlite.(null, value),
+  sqlite.parser.(finish, identifier, need, prepared, take),
+  sqlite.predicate.(accepts, cell, compare, eq, ge, gt, le, lt, same, term),
   sqlite.store.(
-    absent, answer, changed, database, duplicate, empty, find, index, no_column,
-    no_table, position, problem, push, table
+    filling, reading, work, absent, answer, changed, constraint, no_index, database,
+    duplicate, empty, find, index, no_column, no_table, position, problem, push, table
   ),
   text.ascii, vec,
 )
 
-let {package} create_index :
-  mut prepared -> mut database ->
-    answer / alloc, fail oom, fail problem, state, diverge :=
-  | q db ->
+let {package} create_index : bool -> mut prepared -> mut database -> answer / work :=
+  | unique q db ->
+    need "index" q
+    let optional := take "if" q
+    match optional with
+      | true  ->
+        need "not"    q
+        need "exists" q
+      | false -> ()
     let name := identifier q
-    free name db
     need "on" q
     let source := identifier q
-    match find (string.view source) db.tables 0 with
-      | i when i < vec.len db.tables -> define name q db.tables[i]
-      | _                            -> fail no_table
+    need "(" q
+    let field := identifier q
+    need ")" q
+    finish q
+    match holder 0 (string.view name) db.tables with
+      | (i, _) when optional ∧ i < vec.len db.tables -> changed 0
+      | _ ->
+        free name db
+        match find (string.view source) db.tables 0 with
+          | i when i < vec.len db.tables -> define name unique field db.tables[i]
+          | _                            -> fail no_table
+
+let {package} drop_index : mut prepared -> mut database -> answer / work :=
+  | q db ->
+    need "index" q
+    let optional := take "if" q
+    match optional with
+      | true  -> need "exists" q
+      | false -> ()
+    let name := identifier q
+    finish q
+    match holder 0 (string.view name) db.tables with
+      | (i, j) when i < vec.len db.tables ->
+        let _ := vec.remove j db.tables[i].indexes
+        changed 0
+      | _ when optional -> changed 0
+      | _               -> fail no_index
+
+// The table of an index and the place of the index in it.
+let holder : u32 -> str -> ref (vec table) -> (u32, u32) / diverge :=
+  | i name ts when i < vec.len ts -> (
+    match named 0 name ts[i].indexes with
+      | j when j < vec.len ts[i].indexes -> (i, j)
+      | _                                -> holder (i + 1) name ts
+  )
+  | _ _ _ -> (absent, absent)
+
+let named : u32 -> str -> ref (vec index) -> u32 / diverge :=
+  | j name xs when j < vec.len xs ∧ ascii.same name (string.view xs[j].name) -> j
+  | j name xs when j < vec.len xs -> named (j + 1) name xs
+  | _ _ _ -> absent
 
 let {package} free : ref string -> ref database -> () / fail problem, diverge :=
   | name db -> available 0 (string.view name) db.tables
@@ -55,23 +96,36 @@ let distinct : str -> str -> () / fail problem :=
   | a b when ascii.same a b -> fail duplicate
   | _ _ -> ()
 
-let define :
-  string -> mut prepared -> mut table ->
-    answer / alloc, fail oom, fail problem, state, diverge :=
-  | name q t ->
-    need "(" q
-    let field := identifier q
-    let k     := match position (string.view field) t.columns 0 with
+let define : string -> bool -> string -> mut table -> answer / work :=
+  | name unique field t ->
+    let k := match position (string.view field) t.columns 0 with
       | i when i < vec.len t.columns -> i
       | _                            -> fail no_column
-    need ")" q
-    finish q
-    let ix := build name k t.rows
+    let ix := build name k unique t.rows
+    match unique with
+      | true  -> different 1 ix t.rows
+      | false -> ()
     push ix t.indexes
     changed 0
 
-let {package} replace :
-  vec (vec value) -> mut table -> () / alloc, fail oom, state, diverge :=
+// Equal values stand side by side in an index. A null is like no other value.
+let different : u32 -> ref index -> ref (vec (vec value)) -> () / reading :=
+  | j ix rows when j < vec.len ix.ids -> (
+    match same (at (j - 1) ix rows) (at j ix rows) with
+      | true  -> fail constraint
+      | false -> different (j + 1) ix rows
+  )
+  | _ _ _ -> ()
+
+let at : u32 -> ref index -> ref (vec (vec value)) -> value / alloc, fail oom :=
+  | j ix rows when j < vec.len ix.ids -> (
+    match ix.ids[j] with
+      | i when i < vec.len rows -> cell ix.key rows[i]
+      | _                       -> null
+  )
+  | _ _ _ -> null
+
+let {package} replace : vec (vec value) -> mut table -> () / filling :=
   | rows t ->
     let indexes := mut (empty ())
     rebuild 0 t.indexes rows indexes
@@ -80,22 +134,20 @@ let {package} replace :
     ()
 
 let rebuild :
-  u32 -> ref (vec index) -> ref (vec (vec value)) -> mut (vec index) ->
-    () / alloc, fail oom, state, diverge :=
+  u32 -> ref (vec index) -> ref (vec (vec value)) -> mut (vec index) -> () / filling :=
   | i xs rows out when i < vec.len xs ->
-    push (build "${xs[i].name}" xs[i].key rows) out
+    push (build "${xs[i].name}" xs[i].key xs[i].unique rows) out
     rebuild (i + 1) xs rows out
   | _ _ _ _ -> ()
 
-let build :
-  string -> u32 -> ref (vec (vec value)) -> index / alloc, fail oom, state, diverge :=
-  | name k rows ->
+let build : string -> u32 -> bool -> ref (vec (vec value)) -> index / filling :=
+  | name k unique rows ->
     let ids := mut (empty ())
     enumerate 0 (vec.len rows) ids
     sort k false rows ids
-    index (name := name, key := k, ids := ids)
+    index (name := name, key := k, unique := unique, ids := ids)
 
-let enumerate : u32 -> u32 -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+let enumerate : u32 -> u32 -> mut (vec u32) -> () / filling :=
   | i n ids when i < n ->
     push i ids
     enumerate (i + 1) n ids
@@ -103,8 +155,7 @@ let enumerate : u32 -> u32 -> mut (vec u32) -> () / alloc, fail oom, state, dive
 
 // Use the same stable row order for index creation and unindexed queries.
 let {package} sort :
-  u32 -> bool -> ref (vec (vec value)) -> mut (vec u32) ->
-    () / state, diverge, alloc, fail oom :=
+  u32 -> bool -> ref (vec (vec value)) -> mut (vec u32) -> () / filling :=
   | k reverse rows ids -> vec.sort (
     | a b -> match reverse with
       | true  -> by k rows (b + 0) (a + 0)
@@ -118,14 +169,13 @@ let by : u32 -> ref (vec (vec value)) -> u32 -> u32 -> ordering / alloc, fail oo
 
 let {package} ordered :
   u32 -> bool -> u32 -> ref (vec term) -> ref table -> mut (vec u32) ->
-    bool / alloc, fail oom, state, diverge :=
+    bool / filling :=
   | _ true _ _ _ _              -> false
   | k _ _ _ _ _ when k = absent -> false
   | k _ limit tests t out       -> choose 0 k limit tests t out
 
 let choose :
-  u32 -> u32 -> u32 -> ref (vec term) -> ref table -> mut (vec u32) ->
-    bool / alloc, fail oom, state, diverge :=
+  u32 -> u32 -> u32 -> ref (vec term) -> ref table -> mut (vec u32) -> bool / filling :=
   | i k limit tests t out when i < vec.len t.indexes ∧ (k = t.indexes[i].key) ->
     let ix := ref t.indexes[i]
     let (start, end) := seek 0 0 (vec.len ix.ids) tests ix t
@@ -190,8 +240,7 @@ let before :
   | _ _ _ _ _ -> false
 
 let {package} replace_row :
-  u32 -> vec value -> mut (vec (vec value)) -> mut (vec index) ->
-    () / state, diverge, alloc, fail oom :=
+  u32 -> vec value -> mut (vec (vec value)) -> mut (vec index) -> () / filling :=
   | i row rows indexes when i < vec.len rows ->
     reposition 0 i row rows indexes
     rows[i] := row
@@ -202,7 +251,7 @@ let {package} replace_row :
 // so no allocation or constraint check can fail once publication starts.
 let reposition :
   u32 -> u32 -> ref (vec value) -> ref (vec (vec value)) -> mut (vec index) ->
-    () / state, diverge, alloc, fail oom :=
+    () / filling :=
   | j i row rows xs when j < vec.len xs ∧ i < vec.len rows ->
     let k := xs[j].key
     move_entry i (cell k rows[i]) (cell k row) rows xs[j]
@@ -210,8 +259,7 @@ let reposition :
   | _ _ _ _ _ -> ()
 
 let move_entry :
-  u32 -> ref value -> ref value -> ref (vec (vec value)) -> mut index ->
-    () / state, diverge, alloc, fail oom :=
+  u32 -> ref value -> ref value -> ref (vec (vec value)) -> mut index -> () / filling :=
   | i old new rows ix -> match compare old new with
     | equal -> ()
     | _     ->
@@ -225,8 +273,7 @@ let move_entry :
 
 // Append only the validated suffix. All fallible work extends vectors at
 // their ends, so a refusal needs only truncation. Move entries after that.
-let {package} extend :
-  mut (vec (vec value)) -> mut table -> () / alloc, fail oom, state, diverge :=
+let {package} extend : mut (vec (vec value)) -> mut table -> () / filling :=
   | pending t ->
     let n    := vec.len t.rows
     let done := with attempt oom
@@ -239,8 +286,7 @@ let {package} extend :
         fail why
       | ok _    -> arrange 0 n t.rows t.indexes
 
-let grow_indexes :
-  u32 -> u32 -> u32 -> mut (vec index) -> () / alloc, fail oom, state, diverge :=
+let grow_indexes : u32 -> u32 -> u32 -> mut (vec index) -> () / filling :=
   | j n end xs when j < vec.len xs ->
     enumerate n end xs[j].ids
     grow_indexes (j + 1) n end xs
@@ -254,9 +300,7 @@ let undo : u32 -> u32 -> mut (vec index) -> () / state, diverge :=
 
 // Repeated rotations can move the same prefix for every inserted row.
 // Bound that work for large batches by switching to the stable sort.
-let arrange :
-  u32 -> u32 -> ref (vec (vec value)) -> mut (vec index) ->
-    () / state, diverge, alloc, fail oom :=
+let arrange : u32 -> u32 -> ref (vec (vec value)) -> mut (vec index) -> () / filling :=
   | j n rows xs when j < vec.len xs ->
     match vec.len rows - n with
       | count when count ≤ 128 -> merge_tail n rows xs[j]
@@ -266,8 +310,7 @@ let arrange :
 
 // The index prefix is sorted. Each new position breaks ties after every
 // equal key in that prefix. Only the intervening entries have to move.
-let merge_tail :
-  u32 -> ref (vec (vec value)) -> mut index -> () / state, diverge, alloc, fail oom :=
+let merge_tail : u32 -> ref (vec (vec value)) -> mut index -> () / filling :=
   | i rows ix when i < vec.len rows ->
     let pos := lower 0 i (cell ix.key rows[i]) i ix rows
     vec.turn pos i (i + 1) ix.ids
@@ -276,15 +319,14 @@ let merge_tail :
 
 // The rowid stays stable. The dense table positions behind the deleted
 // slot decrease by one. Keep each index in order without sorting it again.
-let {package} erase : u32 -> mut table -> () / state, diverge, alloc, fail oom :=
+let {package} erase : u32 -> mut table -> () / filling :=
   | i t ->
     remove_entries 0 i t.rows t.indexes
     let _ := vec.remove i t.rows
     ()
 
 let remove_entries :
-  u32 -> u32 -> ref (vec (vec value)) -> mut (vec index) ->
-    () / state, diverge, alloc, fail oom :=
+  u32 -> u32 -> ref (vec (vec value)) -> mut (vec index) -> () / filling :=
   | j i rows xs when j < vec.len xs ∧ i < vec.len rows ->
     let n   := vec.len rows
     let ix  := mut xs[j]
@@ -308,15 +350,13 @@ let renumber : u32 -> u32 -> mut (vec u32) -> () / state, diverge :=
 
 let scan :
   u32 -> u32 -> u32 -> ref (vec u32) -> ref (vec term) -> ref table -> mut (vec u32) ->
-    () / alloc, fail oom, state, diverge :=
+    () / filling :=
   | j end limit ids tests t out when j < end ∧ j < vec.len ids ∧ vec.len out < limit ->
     collect ids[j] tests t out
     scan (j + 1) end limit ids tests t out
   | _ _ _ _ _ _ _ -> ()
 
-let collect :
-  u32 -> ref (vec term) -> ref table -> mut (vec u32) ->
-    () / alloc, fail oom, state, diverge :=
+let collect : u32 -> ref (vec term) -> ref table -> mut (vec u32) -> () / filling :=
   | i tests t out when i < vec.len t.rows -> (
     match accepts 0 tests t.rows[i] with
       | true  -> push i out

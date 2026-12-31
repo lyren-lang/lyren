@@ -19,7 +19,7 @@ let env.std.(
   ),
   sqlite.predicate.(cell, column_number),
   sqlite.store.(
-    absent, counters, duplicate_value, mismatch, no_table, problem, push, table,
+    work, absent, counters, duplicate_value, mismatch, no_table, problem, push, table,
     argument, negative, literal_value, operand, formula, scalar_value, uppercase,
     addition, subtraction, cache, constants, formulas, answer, empty
   ),
@@ -35,6 +35,7 @@ let {package} expression := (
   | field   u32
   | fixed   value
   | shift   (u32, operation, value)
+  | pair    (u32, operation, u32)
   | extreme (u32, bool)
   | total   u32
   | count   u32
@@ -44,8 +45,7 @@ let {package} expression := (
 )
 
 let {package} columns :
-  ref table -> ref (vec value) -> mut prepared -> mut (vec expression) ->
-    () / alloc, fail oom, fail problem, state, diverge :=
+  ref table -> ref (vec value) -> mut prepared -> mut (vec expression) -> () / work :=
   | t args q cols ->
     match take "*" q with
       | true  -> star 0 (vec.len t.columns) cols
@@ -56,18 +56,14 @@ let {package} columns :
       | true  -> columns t args q cols
       | false -> ()
 
-let star :
-  u32 -> u32 -> mut (vec expression) ->
-    () / alloc, fail oom, fail problem, state, diverge :=
+let star : u32 -> u32 -> mut (vec expression) -> () / work :=
   | _ 0 _ -> fail no_table
   | i n cols when i < n ->
     push (field i) cols
     star (i + 1) n cols
   | _ _ _ -> ()
 
-let item :
-  ref table -> ref (vec value) -> mut prepared ->
-    expression / fail problem, state, diverge, alloc, fail oom :=
+let item : ref table -> ref (vec value) -> mut prepared -> expression / work :=
   | t _ q when has "count" q ∧ at_word "(" (q.at + 1) q ->
     need "count" q
     need "("     q
@@ -91,8 +87,7 @@ let item :
   | t args q -> scalar t args q
 
 let {package} scalar :
-  ref table -> ref (vec value) -> mut prepared ->
-    expression / fail problem, state, diverge, alloc, fail oom :=
+  ref table -> ref (vec value) -> mut prepared -> expression / work :=
   | _ _ q when has "last_insert_rowid" q ∧ at_word "(" (q.at + 1) q -> counter last_id q
   | _ _ q when has "changes" q ∧ at_word "(" (q.at + 1) q -> counter changed_rows q
   | _ _ q when has "total_changes" q ∧ at_word "(" (q.at + 1) q ->
@@ -112,8 +107,9 @@ let {package} scalar :
   | t args q ->
     let k := column_number t q
     match operation_of q with
-      | some op -> shift (k, op, atom args q)
-      | none    -> field k
+      | some op when constant q -> shift (k, op, atom args q)
+      | some op                 -> pair (k, op, column_number t q)
+      | none -> field k
 
 let counter :
   expression -> mut prepared -> expression / fail problem, state, alloc, fail oom :=
@@ -181,7 +177,7 @@ let {package} aggregate : u32 -> ref (vec expression) -> bool / diverge :=
 
 let {package} fill :
   u32 -> ref (vec expression) -> ref counters -> ref (vec value) -> mut (vec value) ->
-    () / alloc, fail oom, fail problem, state, diverge :=
+    () / work :=
   | i cols counts source row when i < vec.len cols -> (
     let v := evaluate cols[i] counts source;
     push v row;
@@ -194,6 +190,7 @@ let {package} evaluate :
     value / fail problem, alloc, fail oom :=
   | (field k) _ source          -> cell k source
   | (shift (k, op, x)) _ source -> calculate op (cell k source) (duplicate_value x)
+  | (pair  (k, op, j)) _ source -> calculate op (cell k source) (cell j source)
   | (fixed x) _ _               -> duplicate_value x
   | last_id counts _            -> integer counts.last
   | changed_rows counts _       -> integer (i64 counts.changes)
@@ -204,7 +201,7 @@ let {package} evaluate :
 // counters, aggregates and any trailing clause, including a bound LIMIT.
 let {package} remember :
   ref (vec expression) -> ref (vec value) -> mut prepared -> mut (vec cache) ->
-    () / alloc, fail oom, fail problem, state, diverge :=
+    () / work :=
   | cols args q cached when q.end ≤ 4096 ->
     let end := q.at
     q.at := 1
@@ -221,7 +218,7 @@ let {package} remember :
 
 let collect :
   u32 -> ref (vec expression) -> ref (vec value) -> mut prepared -> mut (vec formula) ->
-    bool / alloc, fail oom, fail problem, state, diverge :=
+    bool / work :=
   | i cols args q out when i < vec.len cols -> (
     match cols[i] with
       | fixed _ ->
@@ -235,9 +232,7 @@ let collect :
     let _ := take ";" q
     true
 
-let parse :
-  ref (vec value) -> mut prepared ->
-    formula / fail problem, state, diverge, alloc, fail oom :=
+let parse : ref (vec value) -> mut prepared -> formula / work :=
   | args q when has "upper" q ->
     need "upper" q
     need "("     q
@@ -251,9 +246,7 @@ let parse :
       | some subtract -> subtraction (x, input args q)
       | none          -> scalar_value x
 
-let input :
-  ref (vec value) -> mut prepared ->
-    operand / fail problem, state, diverge, alloc, fail oom :=
+let input : ref (vec value) -> mut prepared -> operand / work :=
   | args q ->
     let minus := has "-" q
     let i     := match minus with
@@ -270,9 +263,7 @@ let input :
         )
       | _ -> literal_value (atom args q)
 
-let {package} compute :
-  ref (vec value) -> ref (vec formula) ->
-    answer / alloc, fail oom, fail problem, state, diverge :=
+let {package} compute : ref (vec value) -> ref (vec formula) -> answer / work :=
   | args program ->
     let rows := mut (empty ())
     let row  := mut (empty ())
@@ -281,8 +272,7 @@ let {package} compute :
     answer (changes := 0, width := vec.len program, rows := rows)
 
 let compute_row :
-  u32 -> ref (vec value) -> ref (vec formula) -> mut (vec value) ->
-    () / alloc, fail oom, fail problem, state, diverge :=
+  u32 -> ref (vec value) -> ref (vec formula) -> mut (vec value) -> () / work :=
   | i args program row when i < vec.len program ->
     push (solve args program[i]) row
     compute_row (i + 1) args program row
