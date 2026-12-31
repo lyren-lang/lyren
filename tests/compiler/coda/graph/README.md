@@ -255,6 +255,13 @@ function swaps the incoming arms and stores only on the case path.
 [Edits](bounds.txt) vary incoming edges, case labels, escaping values,
 traps, effects and the number of switch cases.
 
+[searching](modules/searching.coda) and its [rewrite](modules/searched.coda)
+exercise [full unrolling](../../../../coda/graph/assured.md#a-short-search).
+Compare calls, charges, memory and early exits when a turn skips a call,
+returns a match or traps. [Edits](bounds.txt) vary the trip count, the
+two increments, escaping values and header effects. The second function
+wraps on the final increment unless the bound is lowered by one.
+
 [arguments](modules/arguments.coda) and its [rewrite](modules/arguments_less.coda)
 test [bounds from callers](../../../../coda/graph/bounds.md#bounds-from-callers).
 The recursion spends three units per call and stores every visited value.

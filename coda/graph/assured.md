@@ -115,6 +115,41 @@ each of those 8.66 million calls saved one more register. Without the copy it ta
 5.2 % fewer instructions and 7.8 % fewer cycles on an Apple M4, the median of 12 pairs.
 The other 11 programs have the same code.
 
+## A short search
+
+`unroll` looks for a counted loop with a call and two or more ways to try
+the next index. A successful call can leave early. A failed test can skip
+the call entirely. Keeping these edges lets the later passes fold addresses
+and checks without speculating a call. Run it after `retest` and before
+`inputs fold dead` in the usual sequence. Size builds omit it.
+
+* One unconditional edge enters with a literal `a`. The header takes one
+  `i32` and tests `i <u b` for a literal `b`. Only literals may precede
+  the comparison. The zero arm leaves, the default enters the body and
+  neither passes arguments.
+* Check every back edge. Each must jump unconditionally with the same
+  [affine increment](affine.lyr) `s` greater than zero. For `a < b` the
+  last possible body index has ordinal `k = (b - a - 1) / s`. Require
+  `1 <= k <= 7` and `s <= (4294967295 - a) / (k + 1)`. That last test
+  includes the increment that leaves the loop. Without it the counter
+  could wrap back below the bound.
+* Keep the first turn. Each later copy accepts the same input as the
+  header and uses the known literal `a + j * s` for turn `j`. The last
+  back edges jump through a new block to the original zero arm. Copy
+  every check, charge, memory action and call in order. Side exits keep
+  their edge arguments. Reject direct uses outside the loop except for
+  `i32` literals in the first body block, which dominates every copy.
+* Consider one candidate in a function of 5 to 64 blocks without owned
+  values. Charge 48 units per unit of work. Bound the additional copies
+  by 3,072 bytes of original loop code and check block and value room
+  including the final jump. The normal writer and verifier still apply.
+
+On an Apple M4 Max, the eight turns of `try_row` in [Queens](../../.x/bench/awfy/README.md)
+took 35.95% fewer instructions, 39.90% fewer cycles and 30.90% less elapsed
+time for the whole program. These are paired medians across 12 placements
+with 14 timed rounds each, using `wide bare lanes aarch64`. The object grew
+by 844 bytes. The other 12 programs produced identical optimized modules.
+
 ## Files
 
 | File | Contents |

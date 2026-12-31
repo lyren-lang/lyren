@@ -33,6 +33,8 @@ let env.package.graph.stand
 
 let env.package.graph.stand.(is_operation)
 
+let env.package.graph.affine
+
 let env.package.graph.dead
 
 let env.package.graph.rings
@@ -99,6 +101,11 @@ let few_bytes   := 64
 
 let for_a_check := 160
 
+// A guarded copy can bypass every original block. During unrolling
+// only, the first body block dominates all copies. Its i32 literals
+// keep the same value even when a side exit reads them directly.
+let inherited := rows + 16
+
 // Return how many loops get a copy.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached count values -> match get (b, places.has_owned) with
@@ -108,6 +115,7 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _     := cells.clear b nested rows;
         let _     := cells.clear b ways (ways + 2 * count);
         let _     := gather_all b reached 0;
+        let _     := cells.store b inherited 0;
         let _     := leaks b reached 0;
         let _     := rings.forget b count;
         let _     := cells.store b block_sum 0;
@@ -208,8 +216,17 @@ let read_all : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let read_one : bytes -> u32 -> u32 -> u32 :=
   | b n v -> (
-    let stamp := homes.block b v |> rings.stamp_of b;
-    read_from b (rings.stamp_of b n) stamp levels
+    let home  := homes.block b v;
+    let stamp := rings.stamp_of b home;
+    let here  := rings.stamp_of b n;
+    match stamp with
+      | 0 -> 0
+      | _ when stamp = here -> 0
+      | _ when home + 1 = cells.load b inherited ->
+        match is_operation b (stand.definition b v) 0 with
+          | true  -> 0
+          | false -> read_from b here stamp levels
+      | _                                        -> read_from b here stamp levels
   )
 
 // A value leaves each loop around its definition up to the first one that
@@ -437,3 +454,163 @@ let among : bytes -> u32 -> u32 -> bool :=
     | 0 -> false
     | _ when cells.load4 b (gone + 4 * (left - 1)) = at -> true
     | _                                                 -> among b at (left - 1)
+
+// Skip the full read for functions outside the code growth policy.
+let {pub} skip_search : bytes -> u32 -> bool :=
+  | b at -> match code.blocks b at |> cells.load b with
+    | n when n < 5 -> true
+    | n            -> 64 < n
+
+// A short counted search may try another index from several blocks.
+// Keep the first iteration in place. Specialize the following ones,
+// preserving each side exit. Try at most one loop in a small function.
+// The unused rows of the guarded copies hold the plan for twice.lyr.
+let {pub} repeated := rows
+
+let {pub} copies   := rows + 2
+
+let {pub} width    := rows + 4
+
+let {pub} seed     := rows + 8
+
+let {pub} stride   := rows + 12
+
+// Keep the size test here too for a group with pending changes.
+let {pub} unroll : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match true with
+    | _ when 0 < get (b, places.has_owned) -> 0
+    | _ when count < 5  -> 0
+    | _ when 64 < count -> 0
+    | _ when rings.find b reached count < 2 -> 0
+    | _                                     -> searches b reached count values 1
+
+let searches : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let h := flow.nth b reached k;
+      match true with
+        | _ when misses (rings.is_header b h) -> searches b reached count values (k + 1)
+        | _ when guard_of b h -> match rings.way_in b h with
+          | 0 -> 0
+          | p -> search b reached count values h (p - 1)
+        | _                   -> searches b reached count values (k + 1)
+    )
+
+// The only instructions skipped on later visits must be literals
+// and the unsigned comparison of the single input against a constant.
+// The zero arm leaves. Neither arm passes an argument.
+let guard_of : bytes -> u32 -> bool :=
+  | b h -> (
+    let at    := flow.ending b h;
+    let list  := flow.start  b h;
+    let first := list + 4;
+    match true with
+      | _ when misses (cells.load4 b list = 1)    -> false
+      | _ when misses (cells.load b at = 24)      -> false
+      | _ when misses (cells.load b (at + 4) = 1) -> false
+      | _ when 0 < cells.load4 b (at + 6)         -> false
+      | _ when 0 < cells.load b (at + 12)         -> false
+      | _ when 0 < cells.load b (at + 16)         -> false
+      | _ when at < first + 6 -> false
+      | _ when misses (stand.definition b (cells.load b (at + 2)) = at - 6) -> false
+      | _ when misses (is_operation b (at - 6) 16) -> false
+      | _ when misses (cells.load b (at - 4) = flow.first_value b h) -> false
+      | _ when is_literal b (at - 2) -> literals_only b first (at - 6)
+      | _                            -> false
+  )
+
+let literals_only : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match at with
+    | _ when at = stop -> true
+    | _ when at + 6 < stop + 1 -> match cells.load b at with
+      | 0 -> literals_only b (at + 6) stop
+      | _ -> false
+    | _                        -> false
+
+let search : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values h p -> (
+    let at := flow.ending b p;
+    match cells.load b at with
+      | 23 when is_literal b (at + 6) -> (
+        let first := number_at b (at + 6);
+        let bound := number_at b (flow.ending b h - 2);
+        let step  := steps b h p (rings.first_way b h) 0 0;
+        match copies_for first bound step with
+          | 0     -> 0
+          | extra -> (
+            let _ := cells.store4 b seed   first;
+            let _ := cells.store4 b stride step;
+            price b reached count values h extra
+          )
+      )
+      | _                             -> 0
+  )
+
+// The last index still below bound has ordinal (bound-first-1)/step.
+// Prove that even the following increment fits before multiplying.
+let copies_for : u32 -> u32 -> u32 -> u32 :=
+  | first bound step -> match true with
+    | _ when step = 0 -> 0
+    | _ when first < bound -> match (bound - first - 1) / step with
+      | extra when 7 < extra -> 0
+      | extra when (4294967295 - first) / (extra + 1) < step -> 0
+      | extra -> extra
+    | _                    -> 0
+
+// Each latch must jump unconditionally and advance by the same
+// positive amount. Never infer a step from just one of the paths.
+let steps : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h p edge step seen -> match edge with
+    | 0 when 1 < seen -> step
+    | 0               -> 0
+    | _ -> (
+      let n    := rings.way_from b edge;
+      let next := rings.next_way b edge;
+      let at   := flow.ending b n;
+      match true with
+        | _ when n = p -> steps b h p next step seen
+        | _ when n = h -> 0
+        | _ when cells.load b at = 23 -> (
+          let v      := cells.load b (at + 6);
+          let offset := match affine.increment b (flow.first_value b h) v with
+            | affine.unknown -> 0
+            | affine.fixed d -> d;
+          match offset with
+            | 0               -> 0
+            | _ when step = 0 -> steps b h p next offset 1
+            | _ when step = offset -> steps b h p next step (seen + 1)
+            | _                    -> 0
+        )
+        | _                           -> 0
+    )
+
+// Count the same blocks and values the writer will visit. Each new
+// header uses one input and one literal in place of at least one input
+// and one comparison. The last jump needs one additional block input.
+let price : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values h extra -> (
+    let total := rings.members b h (h + 1);
+    let at    := flow.ending b h;
+    let _     := cells.clear b nested rows;
+    let _     := cells.store b inherited (cells.load b (at + 14) + 1);
+    let _     := leaks b reached 0;
+    let _     := looks b h;
+    let _     := cells.store b gone_count 0;
+    match true with
+      | _ when ends_in_old b h -> 0
+      | _ when is_inside b h (cells.load b (at + 10))          -> 0
+      | _ when misses (is_inside b h (cells.load b (at + 14))) -> 0
+      | _ when misses (cells.load b blocks_there = total)      -> 0
+      | _ when cells.load b calls_there = 0             -> 0
+      | _ when 3072 < extra * cells.load4 b bytes_there -> 0
+      | _ when places.block_room < count + extra * total + 1 -> 0
+      | _ when places.value_room < values + extra * cells.load4 b values_there + 1 -> 0
+      | _ -> (
+        let _ := cells.store b repeated h;
+        let _ := cells.store b copies   extra;
+        let _ := cells.store b width    total;
+        let _ := stand.mark_loops b 46;
+        1
+      )
+  )
