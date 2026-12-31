@@ -109,6 +109,30 @@ r = add p 12; y = load32 r
 
 A successful `w`-byte access at `p` proves `p < mem_size - w + 1` for [scaled fields](#scaled-fields) (vacuous for `w = 1` at 4 GiB). Skipped when no unread load exists; otherwise stores `(block, width)` per address, linking bases via reused comparison slots with dominance checks (exact-address sufficient-width matches bypass field math). [access_fields.coda](../../tests/compiler/coda/graph/modules/access_fields.coda) ([result](../../tests/compiler/coda/graph/modules/access_fields_less.coda), [calls](../../tests/compiler/coda/graph/access_actions.txt), [steps](../../tests/compiler/coda/graph/steps.txt)): `tail` (high half), `after` (+1 byte crosses end), `whole` (`8*i` byte proves `8*i+4` word; `8*i+5` can trap).
 
+### Unread fields between two accesses
+
+Consider an access at `a` that succeeded on every path to an unread
+load at `a + d`. Suppose the next load starts at `a + e`. Require a
+common base and scale in [affine.lyr](affine.lyr). Subtract offsets
+modulo 2^32 to get the two unsigned displacements, even for fields
+on opposite sides of the base.
+
+For a memory of M bytes, success implies `a < M`. If both displacements
+are at most `2^32 - M`, neither address wraps. For widths w and v,
+`d + w <= e + v` then proves that any trap in the middle implies a
+trap on the next load. The end offsets fit in a word since a nonempty
+memory has at least one page. At 4 GiB there is no positive displacement
+to use. Keep the first load even if its result has no readers.
+
+[accesses.lyr](accesses.lyr) looks through at most four i32 literals,
+adds, subtracts or multiplies. No branch, charge or effect can intervene.
+An omitted load supplies no facts for the next one. In a longer sequence
+each removal has its own proof against a retained earlier access. The
+last read must still check the upper end unless independently proven
+safe. Skip modules with threads. See the
+[examples](../../tests/compiler/coda/graph/modules/middle_reads.coda)
+and [measurement](../../.x/bench/passes.md#skipping-unread-fields).
+
 ### Dominating checks
 
 Calls and branches end check-merging, but dominating checks still cover later accesses. After counting readers, [checks.lyr](checks.lyr) clears and refills comparison slots in instruction order (recording the check's block and reading [updated merged limits](stand.lyr); checks dominance against sibling overwrites). [guarded_loads.coda](../../tests/compiler/coda/graph/modules/guarded_loads.coda) ([result](../../tests/compiler/coda/graph/modules/guarded_loads_less.coda), [calls](../../tests/compiler/coda/graph/access_actions.txt), [steps](../../tests/compiler/coda/graph/steps.txt)): `both`, `arm`, `after`, `narrow`, `loop`.

@@ -21,7 +21,7 @@ let env.package.graph.regroup
 
 let env.package.graph.affine_gaps
 
-let env.package.graph.number.(power)
+let env.package.graph.number.(misses, power)
 
 let env.package.graph.places
 
@@ -87,7 +87,7 @@ let consider : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let gone := match unused with
           | false -> false
           | true  -> match true with
-            | _ when covered b n table size base scale offset -> true
+            | _ when covered b n table size base scale offset at -> true
             | _ when kind = 3 -> joined_pair b readers at v address
             | _               -> false;
         match gone with
@@ -183,8 +183,8 @@ let {pub} limit : bytes -> u32 -> u32 :=
 // A successful access implies an unsigned bound on its start even
 // after a write or a call. One address per base names a fact in the
 // exact address table. Recheck its block before using its width.
-let covered : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b n table size base scale offset -> (
+let covered : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n table size base scale offset at -> (
     let previous := match base with
       | 0 -> 0
       | _ -> cells.load b (stand.spare + 2 * (base - 1));
@@ -202,10 +202,51 @@ let covered : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
             match next with
               | 0                -> true
               | _ when prior = 0 -> false
-              | _                -> affine_gaps.covers m p prior scale offset next
+              | _ when affine_gaps.covers m p prior scale offset next -> true
+              | _ when m = scale -> between b at base m p (offset - p) size
+              | _                -> false
           )
       )
   )
+
+// With M bytes of memory, a successful access starts below M. Adding
+// at most 2^32 - M to that start cannot wrap. The two displacements
+// are differences of offsets in the same affine expression, even
+// when the offsets themselves wrap. A zero gap admits no later field.
+let between : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at base m p distance size -> (
+    let gap := 0 - cells.load4 b places.memory * 65536;
+    match distance with
+      | 0 -> false
+      | _ when gap < distance -> false
+      | _ -> (
+        let end := distance + power (size - 1);
+        following b (code.after b at) 4 base m p gap end
+      )
+  )
+
+// Look only through i32 literals, adds, subtracts and multiplies.
+// If the next load ends at least as far out, it must trap whenever
+// the unread one would have trapped. No effect can come between them.
+// Each end fits in a word since the largest positive gap leaves one
+// page and a load spans at most sixteen bytes.
+let following : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at left base m p gap end -> match cells.load b at with
+    | op when op < 4 -> match left with
+      | 0 -> false
+      | _ -> following b (code.after b at) (left - 1) base m p gap end
+    | _ -> match code.width_of_load b at with
+      | 0 -> false
+      | _ when stand.is_settled b at -> false
+      | width -> (
+        let address := stand.operand b (at + 2);
+        let (other, scale, offset) := affine.field b address;
+        match true with
+          | _ when misses (other = base) -> false
+          | _ when misses (scale = m)    -> false
+          | _ when gap < offset - p      -> false
+          | _                            -> misses (offset - p + width < end)
+      )
 
 let is_known : bytes -> u32 -> u32 -> u32 -> bool :=
   | b n size before -> match before with

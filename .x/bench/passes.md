@@ -585,3 +585,29 @@ instrumented run of Havlak, the loop appended 7,823,536 words and
 took the capacity failure arm 2,466 times. The check for four available
 words avoids entering the fill for the shortest spans. Those appends
 still pay for the selection of the span and its size test.
+
+## Skipping unread fields
+
+Keep the append rule. Compare the same Full inputs with and without
+the [field proof](../../coda/graph/checks.md#unread-fields-between-two-accesses)
+in `checks`. The rule removed 78 load instructions in the optimized
+Havlak module, 29 in JSON and five in CD. Ten other programs produced
+identical Wire. These are static counts. An unread field still needs
+a load when only the fault matters and neither bound is known.
+
+Use the same placements and paired rounds as above, including the
+same AArch64 emitter from before f4702e3e4a. Repeat compares cycles
+for two runs of the original executable. Times include startup.
+
+| Program | Before ms | After ms | Time | Instructions | Cycles | Repeat | Object bytes saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Havlak | 29.310 | 28.951 | −1.14% | −1.89% | −1.27% | +0.04% | 444 |
+| JSON | 9.673 | 9.702 | +0.42% | +0.01% | +0.77% | +0.38% | 120 |
+| CD | 22.114 | 22.115 | −0.09% | −0.03% | +0.06% | +0.09% | 16 |
+
+Only Havlak showed a consistent cycle saving across all eight placements.
+In a second run with f4702e3e4a, only CD had different objects, both
+32 bytes larger. Havlak again saved 1.89% of instructions and 1.35% of
+cycles. The second run had more background load. The CD and JSON cycle
+changes of −0.22% and +0.90% were smaller than their repeat differences
+of −1.03% and +1.84% in magnitude.

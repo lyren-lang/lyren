@@ -133,6 +133,16 @@ checks [the rewrite](../../../../coda/graph/frames.md#one-frame-for-a-loop)
 and cases with a conditional edge, a different charge, an intervening
 `room` or `spend`, or an unbalanced function elsewhere in the module.
 
+In [middle_reads](modules/middle_reads.coda) the last of four words
+holds `0x12345678` at base zero and −2 at base 65,520. Starting one
+byte later must trap. In [middle_reads_less](modules/middle_reads_less.coda)
+the first and last word still enforce both ends of the record. At
+base 65,524 the eight bytes in `tail` end at 65,536, just like the last
+two. Shortening the last read by one byte breaks that proof.
+[bounds.txt](bounds.txt) also varies the scale, effects and memory size.
+[slot_actions.txt](slot_actions.txt) runs both versions of the
+[field test](../../../../coda/graph/checks.md#unread-fields-between-two-accesses).
+
 In [appends](modules/appends.coda) the buffer describes its pointer,
 length and capacity in three words. [appended](modules/appended.coda)
 can [fill several words](../../../../coda/graph/checks.md#filling-the-available-part-of-a-buffer)
