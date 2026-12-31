@@ -228,17 +228,28 @@ let known_end : bytes -> u32 -> u32 :=
 
 // Whether a `let` gives a name to a function that can fail. A lambda that cannot is kept
 // in mind, for a call that wants one that can.
-let names_callee : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b e pattern value ty -> match next_sibling b pattern with
-    | 0 when coda_binds_name b e pattern -> match inst_arrow_has_fail e ty with
-      | true  -> true
-      | false -> (
+let names_callee : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f pattern value ty -> match next_sibling b pattern with
+    | 0 when coda_binds_name b e pattern -> match true with
+      | _ when inst_arrow_has_fail e ty            -> true
+      | _ when known_failing_future b e f value ty -> true
+      | _ -> (
         let _ := match node_kind b (unwrapped b value) = tree_clauses with
           | true  -> known_note_lambda e pattern (unwrapped b value)
           | false -> 0;
         false
       )
     | _                                  -> false
+
+// A handler can make a failure of the language visible even if the
+// written row omits it. Use the same scan as closure registration.
+let known_failing_future : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f value ty -> match true with
+    | _ when opposite (type_kind e ty = type_arrow) -> false
+    | _ when opposite (type_kind e (resolve e (type_second e ty)) = type_arrow) -> false
+    | _ -> match future_lambda b value true with
+      | 0   -> false
+      | lam -> row_has (inst_scan_lambda_fails b e f lam) effect_fail
 
 let known_note_lambda : bytes -> u32 -> u32 -> u32 :=
   | e name lambda -> (
@@ -273,7 +284,8 @@ let known_lambda : bytes -> bytes -> u32 -> u32 :=
   )
 
 let lower_named_callee : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e f name value at -> (
+  | b e f name given at -> (
+    let value := known_future b e f given (future_lambda b given true);
     let (ok, id, has_env, ty, arity, row) := inst_resolve_known_arg b e f value at;
     let count := load_word e known_count;
     match true with
@@ -294,6 +306,20 @@ let lower_named_callee : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         ir_bind_node f name vs vc
       )
   )
+
+// A captured field or a nested future can put generated bindings before
+// the lambda. Lower those bindings here so that a failure on the outer
+// await still belongs to a known callee, before the returned arrow.
+let known_future : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f value lambda -> match true with
+    | _ when lambda = 0                 -> value
+    | _ when elaborate_failed e         -> value
+    | _ when unwrapped b value = lambda -> lambda
+    | _ -> (
+      let step := first_child b (unwrapped b value);
+      let _    := lower_let_binding b e f step (node_start b step);
+      known_future b e f (next_sibling b step) lambda
+    )
 
 // Each captured local callee needs its target and signature after the next
 // start_source_function clears the names. Tag the binder word of the capture

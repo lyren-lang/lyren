@@ -354,9 +354,14 @@ until it returns it. Neither body runs at construction. The generated
 bindings for captured fields can move with the inner future. A prefix
 such as `give_turn ()` stays in the outer body. If that prefix uses or
 binds locals, the compiler leaves the tree alone because constructing
-the inner environment may depend on those locals. The ordinary limits
-on escaping closures and failures before the last arrow still apply.
-See `capture_nested_field_prefix` in
+the inner environment may depend on those locals.
+
+When a named outer future can fail, [known_callees.lyr](known_callees.lyr)
+lowers those generated bindings before registering the outer function.
+The outer await then has its own failure row. A failure drops the inner
+future without polling it. A function value whose callee is unknown
+still cannot fail before its last arrow.
+See `capture_nested_field_prefix` and `capture_outer_field_failed` in
 [the capture tests](../../tests/compiler/coda/next/capture_turns.txt).
 
 ### Functions that a call makes
