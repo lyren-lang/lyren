@@ -266,6 +266,11 @@ not. With a first stack of 48 KiB and no environment the program of Coda says th
 out of stack, before it reads. It asks for three pages of 16 KiB below what it has used.
 With 64 KiB the answer would depend on the size of the environment.
 
+The [lifted test driver](lifted.lyr) keeps absolute paths and reads back
+the three executables it builds to check for `memcpy`. Allow 2 MiB for
+the driver so its final child can assemble the arguments even in deep
+worktrees. The programs under test keep their own memory declarations.
+
 [opened.lyr](opened.lyr) opens files by name, also as two programs. Each run has a new
 directory. A new file has to get the mode that the program asks for, as `stat` tells it,
 so the third input of `open` arrives. The eight words for the flags do what they say,
