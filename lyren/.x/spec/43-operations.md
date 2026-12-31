@@ -140,6 +140,12 @@ For [`env.std.num.T`](15-numeric.md#one-module-for-each-type) (`T` in `u8..u64`,
 
 Also `least highest = same`, `greatest lowest = same`, `clamp a b x = greatest (least a b) (least (greatest a b) x)`, `clamp a b = clamp b a`, `least x y + distance x y = greatest x y`, and `gcd x y` is the greatest common divisor. Exhaustive [u8](../../../tests/next/num/unsigned_laws.lyr) and [i8](../../../tests/next/num/signed_laws.lyr) laws live under [numbers](../../std/next/README.md#numbers).
 
+The pure [HTTP path extractor](../../std/next/http.md#requests)
+`http.segment_u32 : str -> option u32` gives `some n` exactly when
+`num.u32.parse` gives `ok n` on the whole input. Every parse error gives
+`none`. Like [`segment`](14-data.md#matching-path-segments), the extractor
+does no URL decoding.
+
 ## Storage, text and services
 
 [Indexing](30-execution.md#indexing) may `fail bounds`; `slice.get`/`slice.at` cannot. See [prelude text](14-data.md#operations-of-the-prelude), [text ops](14-data.md#text-operations), [Unicode](49-unicode.md#fields-trimming-and-word-boundaries), [regex](50-regex.md) and [globs](../../std/next/text.md#globs).

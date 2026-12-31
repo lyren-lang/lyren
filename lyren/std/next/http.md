@@ -62,6 +62,27 @@ test. With `(get "/notes/${id}")` it gives `id` the value `"a/b"`.
 A [directly constructed request](../../../tests/next/text/captures/segment.lyr)
 does not run the decoder again.
 
+For an unsigned decimal identifier, import `segment_u32` from `env.std.http`.
+This [handler](../../../tests/next/http/parameters.lyr) can take a text and
+a number in the same path pattern.
+
+```lyren full
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+)
+let env.std.(http, http.(get, missing, reply, request, segment, segment_u32))
+
+let app : request -> ref s -> reply s / alloc, fail oom :=
+  | (get "/${segment group}/notes/${segment_u32 id}") _ -> http.text "${group} ${id}"
+  | _ _ -> missing
+```
+
+`GET /tea/notes/%37?page=2` binds `"tea"` and the number `7`. The extractor
+sees the decoded path. It accepts leading zeros. Empty parts, signs, extra
+slashes and values above 4294967295 let the next clause try.
+
 Two effects tell the rest, so only a handler that needs it says so. `query "cup"` is the
 first value of a name behind the `?`, and `field "Accept"` is a header field, whose name
 may have any case. Both give an `option`.

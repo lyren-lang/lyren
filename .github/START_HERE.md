@@ -102,6 +102,10 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
 - Settling request `I` shows [use/binder indices](../lyren/elaborate/indices.md#reading-the-index-of-a-use); with checker `M`, `J` adds [argument equations](../lyren/elaborate/indices.md#reading-the-argument-equations); `K`+`J` shows [which argument fixed an index](../lyren/elaborate/indices.md#which-argument-fixed-the-index) and [matrix dimensions](../lyren/elaborate/indices.md#matrix-dimensions).
 - [`hex.lyr`](../lyren/std/num/words/hex.lyr) returns `option u4` ([literal_hex](../tests/compiler/placement/values/literal_hex.lyr)); [reactive library](../lyren/std/reactive/README.md#checked-transitions) runs via `lyr test //std/web:client_spec`.
 
+- [Numeric HTTP parameters](../lyren/std/next/http.md#requests) bind a
+  `u32` in a path pattern. Run `lyr exec --native tests/next/http/parameters.lyr`
+  for mixed captures and decimal bounds after URL decoding.
+
 #### Generator, bootstrap, syntax, and S0 modules
 - [Growable vecs](../lyren/generate/vecs.md#runtime) keep 16 bytes beside
   the header in generated programs. With `lyr build --dialect full --memory 16`,
