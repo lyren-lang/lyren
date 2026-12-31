@@ -1,0 +1,223 @@
+// Loans whose place a function points to, beside the inputs of place_inputs.lyr. A loan
+// `ref u32` is the number itself. Where a pointer is made from one, each step on the way
+// from the place has to give its address instead, as `mut u32` does:
+//
+//   let s := r        the name s, and then r
+//   (let t := r; t)   the end of a block, and each arm of a match
+//   same r            the result of same, and then what its body ends with
+//   o.k               the record o
+//
+// What is no loan on that way, or takes a function value, keeps its type, and the pointer
+// stays refused.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// A name that gives its place takes it from its value.
+let place_named : bytes -> bytes -> u32 -> bool :=
+  | b e step -> (
+    let name  := place_only_name b step;
+    let value := next_sibling b (first_child b step);
+    match true with
+      | _ when name = 0  -> false
+      | _ when value = 0 -> false
+      | _ -> match type_kind e (resolve e (marked_type b e name)) = type_mut with
+        | true  -> place_value b e value
+        | false -> false
+  )
+
+// A function that gives its place ends with it.
+let place_ends : bytes -> bytes -> u32 -> bool :=
+  | b e index -> match index < declaration_count e with
+    | false -> false
+    | true  -> (
+      let clause := place_clause b e index;
+      let found  := match clause with
+        | 0 -> false
+        | _ -> (
+          let count := coda_count_explicit b (first_child b (first_child b clause));
+          let given := place_given_type e (declaration_type e index) count;
+          match type_kind e given = type_mut with
+            | true  -> place_value b e (clause_body b clause)
+            | false -> false
+        );
+      match found with
+        | true  -> true
+        | false -> place_ends b e (index + 1)
+    )
+
+// Let an expression give its place, and tell whether something changed.
+let place_value : bytes -> bytes -> u32 -> bool :=
+  | b e given -> (
+    let node  := place_of b e given;
+    let first := written_child b node;
+    let inner := match node_kind b node with
+      | 1  -> place_name b e node
+      | 7  -> place_call b e node
+      | 10 -> place_value b e (last_sibling b first)
+      | 17 -> place_arms  b e (first_arm    b node)
+      | 26 -> place_value b e first
+      | _  -> false;
+    let here  := place_mark b e given;
+    let there := place_mark b e node;
+    match true with
+      | _ when inner -> true
+      | _ when here  -> true
+      | _            -> there
+  )
+
+// What stands in parentheses and behind `ref`.
+let place_of : bytes -> bytes -> u32 -> u32 :=
+  | b e given -> (
+    let node := unwrapped b given;
+    match place_shares b e node with
+      | false -> node
+      | true  -> place_of b e (second_child b node)
+  )
+
+// Whether a node is `ref x`.
+let place_shares : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node = tree_apply with
+    | false -> false
+    | true  -> coda_prelude_code b e (first_child b node) = word_ref
+
+let place_arms : bytes -> bytes -> u32 -> bool :=
+  | b e arm -> match arm with
+    | 0 -> false
+    | _ -> match place_value b e (arm_value b arm) with
+      | true  -> true
+      | false -> place_arms b e (next_sibling b arm)
+
+let place_mark : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
+    let old := marked_type b e node;
+    let new := place_loan e old;
+    match new = old with
+      | true  -> false
+      | false -> (
+        let _ := mark_type e node new;
+        true
+      )
+  )
+
+// The loan of the place for a shared loan of a value, or the type itself.
+let place_loan : bytes -> u32 -> u32 :=
+  | e ty -> match place_lent e ty with
+    | false -> ty
+    | true  -> new_type e type_mut (type_first e (resolve e ty)) 0 0 0
+
+let place_lent : bytes -> u32 -> bool :=
+  | e ty -> match type_kind e (resolve e ty) = type_ref with
+    | false -> false
+    | true  -> (
+      let held := resolve e (type_first e (resolve e ty));
+      match type_kind e held = type_parameter with
+        | true  -> true
+        | false -> coda_ptr_holds e held
+    )
+
+// A name of a loan is an input or stands in a let.
+let place_name : bytes -> bytes -> u32 -> bool :=
+  | b e name -> match marked_meaning e name with
+    | means_local binder -> match place_lent e (marked_type b e binder) with
+      | false -> false
+      | true  -> match place_bound b syntax_node_base (load_word b 20) binder with
+        | true  -> place_mark b e binder
+        | false -> place_find b e binder 0
+    | means_declared _   -> false
+    | means_prelude -> false
+    | means_nothing -> false
+
+let place_bound : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b node last binder -> match true with
+    | _ when opposite (node < last) -> false
+    | _ when opposite (node_with b node tree_binding 0) ->
+      place_bound b (node + 20) last binder
+    | _ when place_only_name b node = binder -> true
+    | _                                      -> place_bound b (node + 20) last binder
+
+// The name in `let name := …`, or zero for another pattern.
+let place_only_name : bytes -> u32 -> u32 :=
+  | b step -> (
+    let name := first_child b (first_child b step);
+    match true with
+      | _ when 0 < next_sibling b name                 -> 0
+      | _ when opposite (node_kind b name = tree_name) -> 0
+      | _                                              -> name
+  )
+
+let place_clause : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> match declaration_kind e index with
+    | 2 -> only_clause b (declaration_value e index)
+    | 5 -> only_clause b (declaration_value e index)
+    | _ -> 0
+
+let place_given_type : bytes -> u32 -> u32 -> u32 :=
+  | e ty count -> (
+    let here := resolve e ty;
+    match true with
+      | _ when count = 0 -> here
+      | _ when opposite (type_kind e here = type_arrow) -> 0
+      | _ -> place_given_type e (type_second e here) (count - 1)
+  )
+
+// A call gives a place if its function does.
+let place_call : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match marked_meaning e (first_child b node) with
+    | means_declared index -> match opposite (declaration_type e index = 0) with
+      | false -> false
+      | true  -> place_result b e index (place_clause b e index)
+    | means_local _ -> false
+    | means_prelude -> false
+    | means_nothing -> false
+
+let place_result : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e index clause -> match true with
+    | _ when clause = 0 -> false
+    | _ -> (
+      let mark  := declared_mark + index + 1;
+      let last  := load_word b 20;
+      let count := coda_count_explicit b (first_child b (first_child b clause));
+      let old   := declaration_type e index;
+      let ty    := place_result_type e old count;
+      match true with
+        | _ when ty = old -> false
+        | _ when opposite (place_calls b e mark count syntax_node_base last 0) -> false
+        | _ -> (
+          let _ := set_declaration e index (declaration_state e index)
+            (declaration_kind e index) ty;
+          let _ := mark_type e (declaration_value e index) ty;
+          let _ := place_results b e mark count syntax_node_base last;
+          true
+        )
+    )
+
+let place_result_type : bytes -> u32 -> u32 -> u32 :=
+  | e ty count -> match count with
+    | 0 -> place_loan e ty
+    | _ -> (
+      let arrow := resolve e ty;
+      match type_kind e arrow = type_arrow with
+        | false -> ty
+        | true  -> (
+          let after := type_second e arrow;
+          let rest  := place_result_type e after (count - 1);
+          match rest = after with
+            | true  -> ty
+            | false ->
+              new_type e type_arrow (type_first e arrow) rest (type_effects e arrow) 0
+        )
+    )
+
+let place_results : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e mark count node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match true with
+        | _ when place_names b e mark node -> mark_type e node
+          (place_result_type e (marked_type b e node) count)
+        | _ when place_called b e mark count node ->
+          mark_type e node (place_loan e (marked_type b e node))
+        | _                                       -> 0;
+      place_results b e mark count (node + 20) last
+    )

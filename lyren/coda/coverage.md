@@ -43,7 +43,7 @@ language has to decide first, and what these designs leave out themselves. And a
 | | `ref_cell` | Open: [#9316](https://github.com/lyren-lang/lyren/issues/9316) has to name its operations. Then the [design below](#places-without-a-value-bit-fields-and-ref_cell) |
 | | Pinned places, `mem.reserve` | Open: [#9317](https://github.com/lyren-lang/lyren/issues/9317) has to say how a layout is written and a block is used. Then the design of [raw blocks](programs.md#operations-on-raw-blocks) |
 | [22](../.x/spec/22-memory.md) | Atomic access | Now for [atomic operations](../../coda/graph/atomics.md). A cell lies where a `cell` does |
-| [23](../.x/spec/23-provenance.md) | Pointers into the own memory | Now for places in flat memory: [an address with the bounds of its origin](pointers.lyr), compared as the chapter says. [Step](#what-can-be-built-now) for records, arrays and options as a whole, and for a loan that a call gives |
+| [23](../.x/spec/23-provenance.md) | Pointers into the own memory | Now for places in flat memory: [an address with the bounds of its origin](pointers.lyr), compared as the chapter says. Records, arrays, options and sums of such parts are read and written [as a whole](pointed_wholes.lyr), and a loan that a call or another name gives [leads to its place](place_loans.lyr). [Step](#what-can-be-built-now) for one that an arm or a tuple names |
 | | Pointers of C | [Step](#what-can-be-built-now): [by copies](hosts.md#3-pointers-of-the-program-and-of-c), so not without a copy |
 | | Devices | Open: [#3537](https://github.com/lyren-lang/lyren/issues/3537), then [one form each](hosts.md#devices) |
 | [24](../.x/spec/24-layout.md) | Sizes, niches, explicit layouts | Now for [layout](programs.md#layout). [Step](#what-can-be-built-now) for [native addresses of 8 bytes](hosts.md#2-addresses-in-memory) |
@@ -100,8 +100,7 @@ In `next_coda` and `coda_lower`:
 | `comptime` with a value that is no number: an option, a tuple, a record, an array, a text or a function. The evaluator has it, and the lowering has to write it as `data` or as a call | `EFF.STAGE.032` to `067`, `610` to `629`, `INF.KIND.036`, `MEM.ALLOC.415`, `ABI.CPU.010` |
 | Evidence of a processor feature as a value, given on, stored or shown | `ABI.CPU.016` to `038`, `feature_default` |
 | Constants of a library that several threads of a host call: the word goes to *busy* by `atomic_cas` | None yet |
-| Pointers to a record, an array or an option as a whole | `RUN.PTR.021` to `030` |
-| A pointer from a loan that a call or an alias gives | `MEM.ADDR.079` to `131`, `ptr_from_ref_call` |
+| A pointer from a loan that an arm of a `match` or a part of a tuple names, or that a function value gives | `MEM.ADDR.086` to `094`, [`ptr_from_tuple_input`, `ptr_from_arm`](../../tests/compiler/coda/next/program_refusals.txt) |
 | Pointers of C [by copies](hosts.md#3-pointers-of-the-program-and-of-c), and calls that name [`!memory`](../../coda/graph/imports.md#what-a-module-promises) | None yet |
 | [Addresses of 8 bytes](hosts.md#2-addresses-in-memory) in a unit that can see them | None yet |
 | Sockets, names and programs, and files with `async`, on macOS | `net_on_macos`, `reads_and_runs_macos` |
@@ -403,7 +402,6 @@ The second table has what is only not built. No chapter speaks against it.
 | A function that gives a provider, alone or in a value | `MEM.ALLOC.072`, `MEM.ALLOC.084`, `RUN.STORE.047`, `kept_counter` |
 | A pattern that names a part of a `mut` record as a place, and a call in a closure that takes one of two places | `MEM.BORROW.378` to `382`, `MEM.OWN.283`, `MEM.PLACE.086` |
 | A `with` whose block makes the provider | `MEM.PLACE.332` |
-| `ref (u32 4)` for an input that the function takes as a place | `MEM.SHARE.604`, `MEM.SHARE.606` |
 | A `spawn` in a turn that may go on without its result. The scope needs [room for each turn](suspension.md#9-what-stays-open) ([#3582](https://github.com/lyren-lang/lyren/issues/3582)). In an arm without `next` it runs | `MEM.BORROW.427`, `scope_repeated_spawn`, [`scope_spawn_around_last_turn`, `scope_spawn_before_next`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A function at all types that is stored or handed on | `INF.RANK.018`, `INF.RANK.019`, `INF.RANK.033`, `INF.RANK.042`, `INF.NAME.040`, `INF.NAME.617`, `TYP.CLAUSE.196` |
 | A function with a failure behind a letter or as a lambda that is called at once, and `string.copy` as a value | `EFF.FAIL.291`, `INF.APP.654`, `MEM.OWN.365`, `MEM.TEXT.038` |

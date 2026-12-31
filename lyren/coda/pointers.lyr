@@ -4,7 +4,7 @@
 //   - Both `ptr t` and `ptr_mut t` are 2 `i32` words: `(cur_addr, origin_base)`.
 //   - `origin_base` is the flat-memory base address of the origin place, with
 //     byte extent `[origin_base, origin_base + stride]` where `stride` is the
-//     Chapter 24 byte size of scalar `t`.
+//     Chapter 24 byte size of `t`, a scalar or a value of pointed_wholes.lyr.
 //   - `cur_addr` lies in `[origin_base, origin_base + stride]`.
 //   - Chapter 24 layout is 8 bytes, 8-byte aligned (matching sysv64), stored via
 //     `coda_load_pair32` / `coda_store_pair32`.
@@ -23,10 +23,10 @@
 //   - A closure or a task with a pointer to a local around it holds the address of the
 //     place, see closure_writers.lyr.
 //   - In a program an input `ref t` that `ptr.from_ref` reads takes the place of the
-//     caller, see place_inputs.lyr. Elsewhere, and for a `ref t`-returning call, there
-//     is no caller address in `next_coda`, so it refuses cleanly (`unsupported
-//     expression`) without creating a dangling pointer or reading a scalar as
-//     an address.
+//     caller, see place_inputs.lyr, and so does a name or a call between the place and
+//     the pointer, see place_loans.lyr. Elsewhere there is no caller address in
+//     `next_coda`, so it refuses cleanly (`unsupported expression`) without creating a
+//     dangling pointer or reading a scalar as an address.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -137,7 +137,9 @@ let coda_ptr_mark_args : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     )
 
 let coda_ptr_mark_target : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e f target -> match node_kind b target with
+  | b e f given -> (
+    let target := place_of b e given;
+    match node_kind b target with
     | 26 -> coda_ptr_mark_target b e f (unwrapped b (first_child b target))
     | 1  -> match marked_meaning e target with
       | means_local binder -> match coda_ptr_holds e (coda_node_type b e binder) with
@@ -147,21 +149,13 @@ let coda_ptr_mark_target : bytes -> bytes -> bytes -> u32 -> u32 :=
       | means_prelude -> 0
       | means_nothing -> 0
     | _  -> 0
+  )
 
-// Whether a type is a scalar that a pointer reads, or a record of nothing else.
+// Whether a pointer reads a type that is no place already. An array is its address.
 let coda_ptr_holds : bytes -> u32 -> bool :=
-  | e ty -> match 0 < coda_ptr_stride e ty with
-    | true  -> true
-    | false -> match fields_of e (resolve e ty) with
-      | 0     -> false
-      | first -> coda_ptr_holds_all e first
-
-let coda_ptr_holds_all : bytes -> u32 -> bool :=
-  | e field -> match field with
-    | 0 -> true
-    | _ -> match coda_ptr_holds e (field_type e field) with
-      | false -> false
-      | true  -> coda_ptr_holds_all e (next_field e field)
+  | e ty -> match coda_is_heap_mut_target e ty with
+    | true  -> false
+    | false -> 0 < coda_ptr_stride e ty
 
 // If `pat` was marked by `coda_ptr_mark_refs` and holds a supported scalar,
 // spill its words into a fresh frame slot and bind `pat` as `fr_flag_mut_local`.
@@ -183,9 +177,16 @@ let coda_ptr_promote_local :
       )
   )
 
-// Byte stride of a scalar pointee supported for pointer arithmetic and access,
+// Byte stride of a pointee supported for pointer arithmetic and access,
 // matching `interpret/addresses.lyr` and Chapter 24 (`sysv64`), or 0.
 let coda_ptr_stride : bytes -> u32 -> u32 :=
+  | e ty -> match ptr_scalar_bytes e ty with
+    | 0 -> match ptr_whole e ty 0 with
+      | false -> 0
+      | true  -> coda_layout_size e (resolve e ty) 0
+    | n -> n
+
+let ptr_scalar_bytes : bytes -> u32 -> u32 :=
   | e ty -> (
     let t := resolve e ty;
     match type_kind e t with
@@ -266,7 +267,7 @@ let lower_ptr_read : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) 
           let base := ir_vlist_at f (vs + 1);
           let ok   := emit_binary e f op_eq cur base at;
           let _    := emit_check e f ok at;
-          coda_layout_load e f ty cur 0 false at
+          coda_layout_load e f ty cur 0 true at
         )
     )
 
