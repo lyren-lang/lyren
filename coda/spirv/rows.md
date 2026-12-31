@@ -160,6 +160,41 @@ On M2 Max no median fell forward and five fell in reverse. Keep one
 group per row above the input limit and for widths above 512 with an
 incomplete batch.
 
+### Fewer sum rows
+
+Compare against `99b173991c`. At 159 × 129 the old dispatch used
+129 groups. Now nine groups suffice. Each lane sums 39 words and
+the first lane adds the last three. Only one row is live in group
+eight. At 127 rows the original tree still runs.
+
+Use the loop and reverse sweep above with this list. The first
+36 shapes have whole batches. The next 93 cover all nonzero
+remainders modulo 32 at three widths each.
+
+```bash
+{
+  for ((n = 160; n <= 512; n += 32)); do
+    for r in 129 293 479; do echo "$n $((r + n / 32 % 16))"; done
+  done
+  for ((i = 1; i <= 31; ++i)); do
+    for base in 128 288 480; do
+      echo "$((base + i)) $((128 + (base + 13 * i) % 384))"
+    done
+  done
+} > "$D/batches"
+```
+
+All 129 medians fell in each direction on the M2 Max via MoltenVK
+and on SwiftShader. The median ratio of old to new medians was 1.06
+and 1.07 on M2 Max, 7.11 and 7.33 on SwiftShader. At 288 × 302 the
+M2 Max median fell from 223 to 207 µs and from 204.5 to 191 µs in
+reverse. Both launch positions improved on 128 shapes per sweep.
+Individual runs varied. A pilot at 302 × 214 rose from 479 to 486.5 µs
+forward and fell from 222.5 to 213 µs in reverse. Wider rows keep the
+512-row threshold. For widths 544–1,024 at the same three row counts
+per width, only 31 of 48 improved in both positions forward and 26 in
+reverse on M2 Max.
+
 ## Wide native float sums
 
 Continue with the same trusted tools as above. Build `before` from

@@ -153,12 +153,12 @@ static int compare_rows(char **paths, enum operation op) {
   if (!rows || rows > 65535 || !words || words > max_count || words % rows)
     return 2;
   uint32_t width = words / rows;
-  int packed_sum = width >= 129 &&
-                   (width <= 512 || (words <= 524288 && width % 32 == 0));
+  int packed_sum = width >= 129 && rows >= 128 &&
+                   (width <= 512 || (rows >= 512 && words <= 524288 && width % 32 == 0));
+  int packed_scan = rows >= 512 && width >= 25 && width <= 96;
   int compact = !tuned && header[1][2] == 1 &&
                 (header[1][1] == rows ||
-                 (rows >= 512 && header[1][1] == 4 * rows &&
-                  (sum ? packed_sum : width >= 25 && width <= 96)));
+                 (header[1][1] == 4 * rows && (sum ? packed_sum : packed_scan)));
   if (memcmp(h, tuned ? "LGA1" : "LGP2", 4) || memcmp(h, header[1], 4) ||
       memcmp(h + 3, header[1] + 3, 13 * 4) ||
       !row_grid(h, rows, sum) ||
