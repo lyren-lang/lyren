@@ -38,8 +38,8 @@ fingerprint; bump its design version when changing artwork, masks, or layout so 
 `/og/` cards get immutable caching. Keep the two previous JPEG URLs.
 
 Worker KV regeneration can change a live heading, while image and alt stay on the
-published edition; update [catalog titles](ui/titles.lyr) and Markdown together and
-rebuild to change art. Static and regenerated HTML must match byte for byte
+published edition. Update the [catalog titles](core/chapter_labels.lyr) and
+Markdown together and rebuild to change art. Static and regenerated HTML must match byte for byte
 ([server tests](tests/server.mjs): 12 Worker chapters per language plus KV edit).
 
 After building, run `node --test site/tests/preview.mjs site/tests/server.mjs`.
@@ -172,8 +172,9 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
   Join all three programs with `--full` so the resolver checks and lowers
   their Full dependencies before the S0 entry points run.
 - [catalog.lyr](ui/catalog.lyr) maps 0–11 to [Worker chapters](guide/index.json) and the
-  rest to [static pages](guide/static.json) (all share [titles](ui/titles.lyr), search,
-  nav, locales). Bit 5 selects Japanese for 0–30; commands 64/65 search; later chapters
+  rest to [static pages](guide/static.json). Both use the same
+  [Full labels](core/chapter_labels.lyr) for search and navigation. Bit 5 selects
+  Japanese for 0–30. Commands 64/65 search. Later chapters
   use byte pairs from 128 (English first). Tag `tutorial` has matching source/input in
   both locales; `program` shows multi-file/host projects with no Playground button
   ([pages.lyr](../tests/next/guide/pages.lyr)). Dependent-type pages (from 66) use
