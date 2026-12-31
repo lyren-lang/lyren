@@ -128,7 +128,8 @@ runs alongside it in a private directory. Both must pass. See the
 The job [mac](workflows/mac.yml) boots on Apple silicon, runs `./x check` and
 `./x build` and then the [suites of a Mac](../tests/compiler/darwin/README.md). A Mac
 is expensive, so a pull request gets it only for files that are about the Mac
-alone. On main the first push in each half hour starts it beside the job `check`.
+alone. On main the first push in each half hour [starts it](workflows/main_on_a_mac.yml)
+in a run of its own, so the other checks of main do not wait for a Mac.
 A schedule takes the newest commit if no Mac has tested it, and once a week an
 older and a newer macOS. GitHub starts scheduled runs hours late at times. If the
 job is red on main, the reason is a commit since the green run before it.

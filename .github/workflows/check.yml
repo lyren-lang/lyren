@@ -9,9 +9,10 @@ permissions: {contents: read}
 # A new push to a pull request ends the run of the push before it. Closing the pull
 # request starts a run that ends the last one and skips every job. Pushes to main
 # share a group: one run goes to its end while only the newest push waits, since
-# runners are few and a run for each push would queue for hours.
+# runners are few and a run for each push would queue for hours. So no job here may wait
+# for a Mac, see main_on_a_mac.yml.
 concurrency:
-  group: checks-${{ github.event.pull_request.number || github.event_name == 'push' && 'main' || github.run_id }}
+  group: checks-${{ github.event.pull_request.number || github.event_name == 'push' && 'on-main' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   bootstrap:
@@ -101,24 +102,6 @@ jobs:
           wait "$inline" || { status=$?; echo "::error::Inline cache replay failed ($status)"; }
           wait "$checks" || exit $?
           exit "$status"
-  # The first push to main in each half hour also runs on a Mac. A key can be
-  # saved only once, so of several pushes one finds its own number behind it.
-  # This decision runs beside the checks, so the Mac starts at once.
-  slot:
-    if: github.event_name == 'push'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 2
-    steps:
-      - {id: slot, run: 'echo "$GITHUB_RUN_ID" > mac-slot; echo "key=mac-slot-$(($(date +%s) / 1800))" >> "$GITHUB_OUTPUT"'}
-      - {uses: actions/cache/save@v5, with: {path: mac-slot, key: '${{ steps.slot.outputs.key }}'}}
-      - {id: saved, uses: actions/cache/restore@v5, with: {path: mac-slot, key: '${{ steps.slot.outputs.key }}'}}
-      - {id: turn, if: steps.saved.outputs.cache-hit == 'true', run: 'echo "mac=$(cat mac-slot)" >> "$GITHUB_OUTPUT"'}
-    outputs: {mac: '${{ steps.turn.outputs.mac }}'}
-  main-on-a-mac:
-    needs: slot
-    if: github.event_name == 'push' && needs.slot.outputs.mac == github.run_id
-    concurrency: {group: main-on-a-mac, cancel-in-progress: false}
-    uses: ./.github/workflows/mac.yml
   native:
     if: github.event.action != 'closed'
     runs-on: ubuntu-24.04
@@ -554,17 +537,14 @@ jobs:
           cat "$RUNNER_TEMP/watcher.log" && exit "$(cat "$RUNNER_TEMP/watcher.code")"
 
   nightly:
-    needs: [bootstrap, check, slot, native, processors, main-on-a-mac, report, differential, components]
+    needs: [bootstrap, check, native, processors, report, differential, components]
     if: >-
       ${{ !cancelled() && github.repository == 'lyren-lang/lyren' &&
           github.event_name == 'push' && github.ref == 'refs/heads/main' &&
           needs.bootstrap.result == 'success' && needs.check.result == 'success' &&
-          needs.slot.result == 'success' &&
           needs.native.result == 'success' && needs.processors.result == 'success' &&
           needs.report.result == 'success' && needs.differential.result == 'success' &&
-          needs.components.result == 'success' &&
-          (needs.main-on-a-mac.result == 'success' ||
-           (needs.main-on-a-mac.result == 'skipped' && needs.slot.outputs.mac != github.run_id)) }}
+          needs.components.result == 'success' }}
     permissions: {contents: write, actions: read}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
