@@ -1,7 +1,7 @@
 # Lines
 
-On Linux, [pair_peers](line_ends.lyr) takes one of 96 places before the
-constants. Its word holds a generation and a bit per live end. Reuse the
+On Linux and macOS, [pair_peers](line_ends.lyr) takes one of 96 places
+before the constants. Its word holds a generation and a bit per live end. Reuse the
 place only once both ends close. Retire it before the generation wraps.
 A deferred close uses the same operation. A peer can drain the queue after
 a close. A stale number cannot read, write or close a later pair.
@@ -10,7 +10,13 @@ When a program declares both pairs and byte operations, reserve two
 41,008-byte ways per place. Each has a 48-byte header, 32,768 bytes of data
 and 8,192 bytes of lengths. Only the headers need clearing on reuse. The first
 transfer selects raw bytes or [whole texts](../.x/spec/51-channels.md#text-lines)
-for the pair. Ordinary descriptors still use [poll](suspension.md#waits-for-a-connection).
+for the pair.
+
+On Linux ordinary descriptors still use [poll](suspension.md#waits-for-a-connection).
+On macOS a program that declares a pair can drop, read and write its ends.
+These operations return error 9 for ordinary descriptor numbers. They use
+no system socket. [Opening a port](../../tests/compiler/coda/next/net_refusals.txt)
+still fails at compile time.
 
 [Transfers](line_transfers.lyr) on the same thread cannot interleave between
 the readiness test and saving the continuation. The continuation registers
@@ -37,7 +43,7 @@ The [programs](../../tests/compiler/coda/next/line_programs.txt) exercise
 exhaustion, stale numbers, raw bytes, cancellation on both sides and a
 failed allocation before a retry.
 
-## Beside workers
+## Beside workers on Linux
 
 A task that asks the host [stays](suspension.md#what-still-stays-with-the-parent) on the
 thread of its parent, which is the first one. So both ends of a line are used on
