@@ -262,15 +262,10 @@ out. A larger multiplier still has to scale that factor. This keeps
 [short additions to long indices](../../../tests/compiler/evidence/indices.lyr)
 from allocating a copy of the unchanged high part on each step.
 
-When adding two checked numerals, a positive single-limb addend can
-change only the low limb if there is no carry. Reuse the immutable high
-part in that case. With a carry, keep the computed low digit and start
-the checked row at the next limb with carry one. Repeated increments
-through a run of nines can share the resulting upper limbs. A zero
-addend keeps the original sharing rule.
-
-When both addends need several limbs, use the same row as for a product
-with multiplier one. An ordinary column is at most 2B − 1 for B = 10^9.
+Two positive checked numerals use a row with multiplier one, even when
+one fits in a single limb. With a short addend and no carry the row
+stops after the low limb. A zero addend keeps the original sharing rule.
+An ordinary column is at most 2B − 1 for B = 10^9.
 In `(x + name) + digit`, a positive literal below B can start the low
 column as its carry. The column is at most 3B − 3 and the next at most
 2B, so a word still holds each sum. This saves the intermediate numeral
