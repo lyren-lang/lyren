@@ -41,7 +41,8 @@ to be in the copy too.
 [place of a table](../../../../coda/graph/wire.md#places-in-a-boot) in coda/graph follows
 from the ones in front of it, and prints the name of a literal that is wrong with the number
 that it should have and the one that it has. It also looks whether the messages of
-[several processes](../../../../coda/graph/crew.md) have room for all functions.
+[several processes](../../../../coda/graph/crew.md) have room for all functions. A copy with
+rows of the functions that end four bytes early has to name the two places around them.
 
 In a dump a constant is its type and its two halves. A function has the eight fields of its
 row in the directory. The tables of constants do not outlive the names of values.
@@ -167,6 +168,6 @@ A line of [assembled.txt](assembled.txt) is `NAME | TEXT | EDITS | ANSWER`:
 - Anything else is the whole refusal, and nothing may stand beside it.
 
 At the end stand names of 1,024 and 1,025 bytes, a text of 10 MiB and one with a byte more,
-4,097 names of functions, names that all want the same slot of a table, 2,500 imports with
+8,193 names of functions, names that all want the same slot of a table, 2,500 imports with
 10,000 grants, and a function with a state, 2,500 blocks and 2,800 sums. That one fills the
 tables of the rules of ownership, and `coda_dis` has to print each name in ASCII behind them.

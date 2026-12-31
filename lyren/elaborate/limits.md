@@ -256,7 +256,7 @@ list with its own entry point. Check both images for that entry as well.
 
 A refusal while building `lsp_check` can precede any check of a source.
 The [lifter](../../coda/lift/README.md#wire-v2) gives functions and imports
-4,096 names together. The entry and allocator take two. C0 emits a function
+8,192 names together. The entry and allocator take two. C0 emits a function
 even for an offset computed at the top level. Keep the equations for literal
 offsets in the [layout test](../../tests/compiler/judgments/README.md#walks)
 so a change to a capacity still has to agree with every following table.

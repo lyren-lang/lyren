@@ -301,7 +301,7 @@ that the framing reaches exactly EOF.
 | `memory_pages` / `DATA` bytes | 65,536 (4 GiB) / 16 MiB | Inherited from F0 |
 
 - **Work budget.** Smaller tools may cap
-  functions and blocks at 4,096 each, values at 16,384 and nesting at 16.
+  functions at 8,192, blocks at 4,096, values at 16,384 and nesting at 16.
   Report unsupported size within the wire limits and D7 beyond them.
   Charge work linearly for `STRTAB`, `TYPETAB`, `CONSTPOOL`,
   `SHAPETAB`, `TRAILER`, and `NAMES` alongside instructions, blocks, imports, and `DATA`, reporting

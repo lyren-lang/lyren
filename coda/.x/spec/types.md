@@ -337,7 +337,7 @@ what upstream may have to raise when a program reaches a limit.
 
 | Limit | Tools | Old number |
 | --- | ---: | ---: |
-| Functions of a module | 4,096 | 65,536 |
+| Functions of a module | 8,192 | 65,536 |
 | Blocks of a function | 4,096 | 65,536 |
 | Values of a function | 16,384 | 1,000,000 instructions |
 | Size of a module | 1,200,000 cells (240,000 per function; 65,535 instructions per block) | 16,777,216 instructions, 64 MiB |
@@ -353,7 +353,7 @@ The new forms need these besides.
 | Depth of `fn` types inside each other | 64 in the format. The tools stop at 16 with `unsupported size`. A type without parts has depth 1 |
 | `size` of `slot` | 2147483647. A larger number is T5 in a text |
 | `align` | The largest alignment of the target, as in [section 4.1](#41-single-values). The lowering refuses more |
-| Imports | 65,536 in the format. With the functions, 4,096 for the tools |
+| Imports | 65,536 in the format. With the functions, 8,192 for the tools |
 
 ## 7. Resource bounds
 

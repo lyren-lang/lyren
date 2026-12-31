@@ -26,42 +26,43 @@ stand alone, with no part of a module before it.
 ## Boundary cases
 
 Copies of the first function of
-[turns.lyr](programs/turns.lyr) fill the table. The module with 4,094 functions
-in its image must verify. One more unused copy must give `unsupported size`.
+[turns.lyr](programs/turns.lyr) fill the table. The module with 8,190 functions
+in its image must verify, and so must one with 4,095, where the lifter starts
+to share. One more unused copy than the full table must give `unsupported size`.
 Redirect the call at 243 to the first or last appended copy, at record
-299 or 73,955. Both share the function at 246 and the module fits.
+299 or 147,683. Both share the function at 246 and the module fits.
 With input `three.` the image and module must write `5` and spend the
 same units. With a budget of 100 they must both run out before writing.
 A different operand in the called copy must again exceed the limit.
 
-Two nine-record wrappers at 73,955 and 73,964 bring the full image
-to 4,096 functions. They pass zero to 246 and 299 respectively. The
+Two nine-record wrappers at 147,683 and 147,692 bring the full image
+to 8,192 functions. They pass zero to 246 and 299 respectively. The
 second wrapper is called. Both the earlier callee and its caller must
 share for this image to fit. With input `three.` the image and module
 write `5` and spend 1,838 units. Changing the second wrapper's argument
-at 73,968 to one must give `unsupported size` again.
+at 147,696 to one must give `unsupported size` again.
 
-For another 4,096-function image the initial count at 253 comes from
-two eight-record bodies. The leaf at 73,955 multiplies 65,537 by 65,536
-modulo 2^32. Its caller at 73,963 subtracts 65,536. Both must expand.
+For another 8,192-function image the initial count at 253 comes from
+two eight-record bodies. The leaf at 147,683 multiplies 65,537 by 65,536
+modulo 2^32. Its caller at 147,691 subtracts 65,536. Both must expand.
 With the same input the result is `5` and the cost is 1,827 units.
-Replacing the subtraction at 73,967 with division must leave the caller
+Replacing the subtraction at 147,695 with division must leave the caller
 numbered and give `unsupported size`.
 
-Append one more wrapper at 73,971. It multiplies the previous zero by
-65,536. The 4,097-function image must still write `5` and spend 1,875
-units. Replacing the multiplication at 73,975 with division leaves
+Append one more wrapper at 147,699. It multiplies the previous zero by
+65,536. The 8,193-function image must still write `5` and spend 1,875
+units. Replacing the multiplication at 147,703 with division leaves
 one body too many.
 
-In a separate 4,096-function image the leaf at 73,955 computes
-`65537 * 65536 - 65515` modulo 2^32. Its caller at 73,965 subtracts
+In a separate 8,192-function image the leaf at 147,683 computes
+`65537 * 65536 - 65515` modulo 2^32. Its caller at 147,693 subtracts
 `3 * 7` to give zero. Fifteen more distinct bodies call that wrapper.
 Expanding both at sixteen sites must preserve the output `5` and cost of
 1,831 units. Changing the inner product in the wrapper to division
 or adding a seventeenth call must give `unsupported size`.
 
-With four frames at eight sites, the 4,098-function image starts at
-73,955 with `65537 * 65536 - (65535 + 1)`, zero in the word ring.
+With four frames at eight sites, the 8,194-function image starts at
+147,683 with `65537 * 65536 - (65535 + 1)`, zero in the word ring.
 The next three bodies subtract `3 * (7 - 2)`, add 12 and add 3.
 Check output `5` and 1,931 units against the independent B0 interpreter.
 A ninth site still fits. Adding a wrapper that adds zero costs 48 units.
@@ -72,24 +73,24 @@ or a ninth frame at one site must each give `unsupported size` on the
 full table.
 
 For a [wrapper around a numbered call](../../../../coda/lift/README.md),
-leave room for one more function. The body at 73,937 computes
+leave room for one more function. The body at 147,665 computes
 `65537 * 65536 - 65515 + 21 - 21`, or 21 modulo 2^32. Five operands
-keep it in the table. Its caller at 73,951 computes `x * 3 - (7 * 9)`,
+keep it in the table. Its caller at 147,679 computes `x * 3 - (7 * 9)`,
 giving zero. At one and eight sites the module must write `5` and
 spend 1,837 units as the B0 machine does. A division in either
 expression or a ninth site must leave the table too large. With two
 unused copies of the inner body, the second must still have zero sites
 when the lifter decides whether to share it.
 
-Three further wrappers at 73,963, 73,971 and 73,979 add 17, multiply
+Three further wrappers at 147,691, 147,699 and 147,707 add 17, multiply
 by three and subtract 51. At one and eight sites the four wrappers
 must still leave room for the numbered call, write `5` and spend 1,981
 units. A fifth wrapper, division in the third wrapper or a ninth site
 of the fourth must leave the table too large.
 
-With two slots free, a leaf at 73,919 supplies −28. The unary function
-at 73,925 computes `(-28 + 5) + 6 * x`. Its caller at 73,940 releases
-its frame and jumps there with 4, returning one to a wrapper at 73,949
+With two slots free, a leaf at 147,647 supplies −28. The unary function
+at 147,653 computes `(-28 + 5) + 6 * x`. Its caller at 147,668 releases
+its frame and jumps there with 4, returning one to a wrapper at 147,677
 that subtracts one. Keep the unary function and its tail caller numbered.
 At one and eight sites the image and module must write `5` and spend
 2,018 units. Loading slot one, releasing the wrong frame size or adding
@@ -98,8 +99,8 @@ extra addition, the result costs 2,016 units. Redirecting that tail jump
 to the nullary leaf must lose the proof.
 
 For an [ordinary address call](../../../../coda/lift/README.md#wire-v2),
-keep the table full. Add a constant at 73,955 and an address calculation
-at 73,961. With one or eight sites, `(-29 + 5) + 6 * 4` returns the
+keep the table full. Add a constant at 147,683 and an address calculation
+at 147,689. With one or eight sites, `(-29 + 5) + 6 * 4` returns the
 initial zero, writes `5` on `three.` and spends 1,924 units. Without the
 adjustment use −24 and spend 1,922. When the base takes 64,496 bytes,
 the two outer frames must still force a trap. Replacing the last filler
@@ -109,31 +110,31 @@ or one taking an argument.
 
 In [readers.lyr](readers.lyr) the
 [checked readers](../../../../coda/lift/README.md#wire-v2) at
-73,961 get a base and a length. The filler at 299 now allocates four
+147,689 get a base and a length. The filler at 299 now allocates four
 bytes and stores 0x123456ab. The word at zero modulo 97 is 24, and the
 byte at one equals 86. Adjust the digit to print `5` for each, spending
 2,456 and 2,420 units respectively. The word read at one must trap.
 Changing the length slot or the address call must lose the expansion
 and leave the table too large.
 
-The reader at 73,968 takes a third argument and calls the unary
-leaf at 73,955. For index three, `-12 + 4 * 3` wraps to zero. Reading
+The reader at 147,696 takes a third argument and calls the unary
+leaf at 147,683. For index three, `-12 + 4 * 3` wraps to zero. Reading
 the same word modulo 97 at one or eight sites costs 2,559 units.
 Adding one before the byte read and comparing with 86 costs 2,525.
 Both must print `5`. Adding four instead must trap. Changing the index
 slot, subtracting the displacement or adding a ninth site must leave
 the image too large.
 
-Move the calculation into the reader at 73,955 and keep the same
+Move the calculation into the reader at 147,683 and keep the same
 word and remainder. One and eight calls in the image both print `5`
 and spend 2,417 units. Refuse a load from slot one, a subtraction
 in place of multiplication or a ninth call. For the byte case the
-reader at 73,961 calls a nullary function returning -2 and adds the
+reader at 147,689 calls a nullary function returning -2 and adds the
 index directly. It prints `5` and spends 2,425 units. A recursive
 call must lose the expansion. Returning one makes index three trap.
 
 In the affine cases use the call at 251 to supply the initial count.
-The leaf at 73,955 saves its one argument to slot zero. First it returns
+The leaf at 147,683 saves its one argument to slot zero. First it returns
 `0 + x` with input zero. Then it returns `(0 - 12) + x * 3` with input
 four. Both write `5` on `three.`, spending 1,874 and 1,878 units
 respectively. Compare with the B0 interpreter, also at a budget of 100.
@@ -150,7 +151,7 @@ At one and eight call sites the image and module both write `5` on
 `three.` and spend 1,876 units. Loading slot one, subtracting instead
 of multiplying or adding a ninth site must each keep the table too large.
 
-The extra wrapper at 73,955 saves two arguments, takes them in reverse
+The extra wrapper at 147,683 saves two arguments, takes them in reverse
 order, multiplies the second by three and jumps to the counter at 264.
 The main function supplies zero and the first input byte. With `three.`
 both the image and the module print `5` and spend 1,970 units. Neither
@@ -166,23 +167,23 @@ seventeen-record limit. With eight sites this writes `5` and costs 1,880
 units. Replacing the comparison with equality, introducing division
 into the width or adding a ninth site must each give `unsupported size`.
 
-Replace the final filler with two ten-record functions at 73,937 and
-73,947. Each has a conditional jump to offset six and an unconditional
+Replace the final filler with two ten-record functions at 147,665 and
+147,675. Each has a conditional jump to offset six and an unconditional
 jump to offset seven. The second function provides the starting zero
 at 253. Sharing it with the first must preserve the output `5` and
 the cost of 1,779 units. Moving its conditional target to offset four
 would supply 123. That change must prevent sharing and exceed the limit.
 
-In [reenter.lyr](programs/reenter.lyr), append 4,093 copies of the entry
+In [reenter.lyr](programs/reenter.lyr), append 8,189 copies of the entry
 body and redirect the recursive call at 295 to the first copy at 313.
 The two buffers must remain distinct. For input `AB` the image, `F` and
 `FE` must all write `BA`. An incorrect single allocation writes `BB`.
 
-With 4,093 copies of the single function in [takes.lyr](programs/takes.lyr)
+With 8,189 copies of the single function in [takes.lyr](programs/takes.lyr)
 behind [pieces.lyr](programs/pieces.lyr), both `F` and `FE` must give valid
 modules. They must differ. The last entry of the table holds the end of
 the image, so writing it must leave the request for `E` intact. Keep the low
-byte of that record count (57 for 78,137 records) different from 1. Otherwise
+byte of that record count (57 for 155,961 records) different from 1. Otherwise
 an overlap would leave the flag set and the test would miss it.
 
 On macOS the table for [asks](programs/asks.lyr) adds the imports

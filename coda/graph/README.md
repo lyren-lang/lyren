@@ -125,7 +125,7 @@ Decode errors start with `D` ([wire.md](wire.md#answers)), text errors with `T` 
 | `G10` / `G11` | Reference to import or in export signature / invalid [atomic order](atomics.md#orders) (checked before `G7`) |
 | `G12`–`G14` | Invalid [thread](threads.md#refusals) (import, non-void, or with `spend`), [vector](vectors.md#instructions) export (`G13@exports.NAME`), or unguarded/exported [feature-gated](features.md#guarded-functions) function |
 
-**Format limits:** 4,096 functions/names; 65,536 name bytes (+1/name); 4,096 blocks/fn; 65,535 instrs/block; 16,384 values/fn; 1,024 switch cases; 240,000 cells/fn (2-byte cells, [code.lyr](code.lyr); `sum` takes 45); 1,200,000 cells/module; 65,536 memory pages (4 GiB); 16,777,216 start-data bytes.
+**Format limits:** 8,192 functions/names; 81,920 name bytes (+1/name); 4,096 blocks/fn; 65,535 instrs/block; 16,384 values/fn; 1,024 switch cases; 240,000 cells/fn (2-byte cells, [code.lyr](code.lyr); `sum` takes 45); 1,200,000 cells/module; 65,536 memory pages (4 GiB); 16,777,216 start-data bytes.
 
 **Work budget:** Native tools get 5B instruction units per MiB requested. Work = cells + 16×(blocks + imports) + call results + [signatures](references.md#limits). `verify` requests 13 MiB and refuses > 1,900,000 work (counting 1 per 25 [start-data](data.md) bytes) as `unsupported size` (≤ 28,000 units/work). In Dec 2026, the largest repo tool ([generator](../../lyren/generate/README.md), 249,693 records) took 532,000 cells / 808,000 work (642,000 / 992,000 post-passes); [C0's max image](../../lyren/bootstrap/b0/README.md#length) (557,056 records) scales to ~1,430,000 cells / 2,220,000 work. Native lowerers can split across [several runs](../machine/README.md#several-runs).
 
@@ -145,14 +145,14 @@ Program stdout prints first (ending with newline), then answer, then `spent N` i
 | `return A...` / `return_as K A...` | 0 | Signed results (`i64` as two halves); [multi-outcome](owned.md#in-the-interpreter) |
 | `trap` / `stop N` / `race N` / `exhausted` | 0 | Trap / exit status / [thread data race](threads.md#in-the-interpreter) at byte `N` / budget exhausted |
 | `inconclusive fuel` | 0 | Out of fuel or interpreter step limit |
-| `inconclusive room` | 0 | Frame stack > 342,304 B (16 + 8/value; tail calls reuse frames), code/block-table overflow (> 750,000 B code shares 40,000×6 B table), flat memory > 240 pages or use of bytes beyond page 216 (210 pages with [vectors](vectors.md#in-the-interpreter), 191 with [owned](owned.md#in-the-interpreter), less with [threads](threads.md#in-the-interpreter)), or start data overflow |
+| `inconclusive room` | 0 | Frame stack > 342,304 B (16 + 8/value; tail calls reuse frames), code/block-table overflow (> 750,000 B code shares 40,000×6 B table), flat memory > 240 pages or use of bytes beyond page 214 (210 pages with [vectors](vectors.md#in-the-interpreter), 191 with [owned](owned.md#in-the-interpreter), less with [threads](threads.md#in-the-interpreter)), or start data overflow |
 | `inconclusive import` / `stream` | 0 | Foreign [import](imports.md) present / `send` to stream other than 1 |
 | `D...`, `P...`, `G...`, `unsupported size` | 1 | Module [refusal](#refusals) (offsets from module start) |
 | `malformed request` / `unknown export` / `wrong number of inputs` | 1 | Request error |
 
 For a scalar module without threads or owned memory, the interpreter can
 run a small input even when the module reserves up to 15 MiB for larger
-ones. Only the first 216 pages have storage. The declared size decides
+ones. Only the first 214 pages have storage. The declared size decides
 whether an access traps. A valid access beyond the stored prefix gives
 `inconclusive room` before any byte of the action is read or written.
 An empty range at the declared end fits. Start data must fit the prefix

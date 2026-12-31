@@ -95,14 +95,14 @@ C0 compiles each of the four filters as one unit, for which it emits at most [55
 ```bash
 ./x room
 # next_coda: 174300 of 555000 instructions, 380700 free
-# next_coda: 1758 of 4094 functions, 2336 free
-# coda_lower: 469611 of 555000 instructions, 85389 free
-# coda_lower: 4034 of 4094 functions, 60 free
-# optimize: 418258 of 555000 instructions, 136742 free
-# optimize: 4080 of 4094 functions, 14 free
+# next_coda: 1758 of 8190 functions, 6432 free
+# coda_lower: 472045 of 555000 instructions, 82955 free
+# coda_lower: 4048 of 8190 functions, 4142 free
+# optimize: 421488 of 555000 instructions, 133512 free
+# optimize: 4075 of 8190 functions, 4115 free
 ```
 
-The functions are those that [the lifter](../../coda/lift/README.md) makes of the image, some of which C0 adds. It refuses more than 4,094. Then `./x boot` only prints `Coda refuses coda_lower: lift unsupported size` and takes the larger image of C0, so `./x room` ends with 1.
+The functions are those that [the lifter](../../coda/lift/README.md) makes of the image, some of which C0 adds. It refuses more than 8,190. Then `./x boot` only prints `Coda refuses coda_lower: lift unsupported size` and takes the larger image of C0, so `./x room` ends with 1.
 
 `./x room` takes the tools of the last `./x boot` and the sources as they are, and needs less than ten seconds. It also ends with 1 if fewer than 8,000 instructions are free, and `./x check` runs it, so main still builds when it warns. Only what `main` reaches counts, since the line `--used` in [coda.files](coda.files), [lower.files](lower.files), [close.files](close.files) and [finish.files](finish.files) lets the [join](../../.x/used.awk) leave out the rest. C0 checks nothing there, so remove what no filter uses. A unit that reads many words with `load_word` can have the line `--called` too, as `coda_lower`, [the checker](../elaborate/README.md#add-a-file) and the generator do.
 

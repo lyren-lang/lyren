@@ -38,7 +38,7 @@ Each reader takes up to 65536 pages, and so do the compiler for WebAssembly and 
 Linux and macOS. The compiler for WASI declines 65536 as `unsupported memory` if the module
 reads, writes or imports argument start services (`argc`, `arg_size`, `arg_copy`), since the
 exchange with the host has a page of its own. A lowerer for a board declines what the board
-does not have. The interpreter has room for 216 pages and reports no verdict on a larger memory.
+does not have. The interpreter has room for 214 pages and reports no verdict on a larger memory.
 
 Use 1 through 65536 fixed pages of 65536 bytes for a declared memory.
 An initial backend may admit only 16384. Wasm32 subtracts all private

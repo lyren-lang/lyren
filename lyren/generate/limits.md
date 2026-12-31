@@ -300,9 +300,9 @@ costs steps, 35 % more in the unit that took the most. The packaged filter has t
 again, since [Coda](../../coda/README.md) makes them.
 
 Check the number of functions left after C0 drops unreachable code too.
-The [Coda lifter](../../coda/lift/README.md#wire-v2) reserves two of 4,096
+The [Coda lifter](../../coda/lift/README.md#wire-v2) reserves two of 8,192
 places for the entry and the allocator. Imports and optional helpers also
-take places. At `e4a17c605` the generator alone had 4,096 functions.
+take places. At `e4a17c605` the generator alone had 4,096 functions, the limit until January 2027.
 Sharing [second_child](names.lyr) for calls, named fields, sealed values
 and ascriptions brought it to 4,093. A change can fit all three C0 limits
 above and still lose the [Coda build](../build/tests/README.md), as at `494ccd1bc2`,

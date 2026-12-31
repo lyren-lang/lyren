@@ -30,9 +30,9 @@ Optional request prefixes may precede the image in the strict order `[F][M|W|I][
 
 Output uses [Wire v2](../graph/wire.md), matching [`coda_asm`](../graph/asm.md). [out.lyr](out.lyr) records instructions while walking the image, buffering bodies until the name, signature, and constant tables (5 MiB) are finalized so any refusal stands alone before emitting bytes.
 
-The [graph](../graph/places.lyr) holds at most 4,096 functions and imports combined. Every module has an entry (`main`) and an allocator (`alloc`), leaving up to 4,094 image functions; [lift_main.lyr](lift_main.lyr) counts only needed imports and optional helpers before walking bodies (e.g., 3 imports and 0 optional helpers leave 4,091 function slots).
+The [graph](../graph/places.lyr) holds at most 8,192 functions and imports combined. Every module has an entry (`main`) and an allocator (`alloc`), leaving up to 8,190 image functions; [lift_main.lyr](lift_main.lyr) counts only needed imports and optional helpers before walking bodies (e.g., 3 imports and 0 optional helpers leave 8,187 function slots).
 
-If definitions exceed 4,094, numbering retries once:
+If definitions exceed 4,094 (`most_unshared` in [room.lyr](room.lyr)), numbering retries once, so smaller images keep every function:
 - **Body sharing ([identical.lyr](identical.lyr)):** Deduplicate called bodies of <= 64 records with identical opcodes, operands, frames, and call targets (internal jumps after the two frame records hashed/compared as offsets from the head; exclude external jumps and import stubs). Calls to earlier heads compare final retained numbers so wrappers share transitively; forward/recursive calls stay as written, and hash misses or unused copies stay separate. B0 positions and charges are preserved; the high 12 bits of each head count omitted preceding records, capping sharing if that counter would overflow. Temporary tables reuse empty value and join rows.
 - **Leaf inlining:** On the same retry, a called leaf with one to four literals combined by add/sub/mul between matching frame moves expands at call sites. Reduce a right operand up to its first unconsumed operator, then combine it with the left value in B0 stack order using wrapping word arithmetic. The closing frame literal stops the walk. Require exactly one result there.
 - **Constant wrappers:** The first operand may call an earlier expanded body. Including the leaf, allow at most eight frames. For each wrapper, require at most sixteen direct call sites and at most 64 for its frame count times its direct site count. Thus a four-frame chain fits at sixteen sites and an eight-frame chain at eight. This retry keeps the macOS optimizer within the existing function table. The target-marking byte saturates at seventeen calls. Entry, imports, unused functions and jump targets stay numbered. [body.lyr](body.lyr) preserves frame moves and charges the original records in separate segments. See the [limit cases](../../tests/compiler/coda/lift/README.md#boundary-cases).
@@ -299,7 +299,7 @@ On error, the lifter prints no partial module, ends with the line below, and exi
 | `malformed image` | Bad prefix order, `P` page count outside `1..65536` or missing LF, invalid header, truncated/unknown record, or out-of-image branch |
 | `unsupported import N` | Reached LRPE import `N` (LRP5 workers mapped to `41+`) has no lowering for [macOS](#on-macos), [Windows](#on-windows), or [WASI](#in-a-command-of-wasi) (printed as first line) |
 | `unsupported record N` | Unexpected/unsupported record `N` (e.g., 1,025th stack word, 129th join word; `N = 0` means the first 246 records do not match C0) |
-| `unsupported size` | Over 557,056 records, 4,094 image functions, [4,096 module names](#wire-v2), 56 imports, or per-function limits: 4,000 joins, 4,095 blocks, 16,000 segments, 60,000 values |
+| `unsupported size` | Over 557,056 records, 8,190 image functions, [8,192 module names](#wire-v2), 56 imports, or per-function limits: 4,000 joins, 4,095 blocks, 16,000 segments, 60,000 values |
 
 ## Files
 

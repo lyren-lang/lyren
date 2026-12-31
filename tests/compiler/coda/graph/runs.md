@@ -11,7 +11,7 @@ For fixed fixtures, `compiled_fixture` in [modules.lyr](modules.lyr) caches the 
 [pages.txt](pages.txt) edits a module before running it in the interpreter.
 Each line gives the name, module, edit, request and answer. It checks
 the 16-page limit for threads and the 240-page declaration limit for
-scalar modules that touch only the first 216 pages. The 225-page
+scalar modules that touch only the first 214 pages. The 225-page
 `large` module touches none, so the interpreter completes it while the
 reference Wasm engine still reports its memory limit.
 

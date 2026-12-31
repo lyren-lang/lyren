@@ -92,7 +92,7 @@ cycle + shortcut edge (idom 4,094 -> 0), and repeated-edge checks
 [compile.txt](compile.txt) tests [Wasm](../../../../coda/graph/README.md#compile-a-module),
 and [spirv.txt](spirv.txt) / [kernels.txt](kernels.txt) test
 [SPIR-V](../../../../coda/spirv/README.md#tests) (both verify first). `functions_most`
-fills all 4,096 function slots; [wasi_late_ref](wasi.txt) takes a late reference to
+fills all 8,192 function slots; [wasi_late_ref](wasi.txt) takes a late reference to
 function 0 and writes final `B`.
 
 ## Operand places
