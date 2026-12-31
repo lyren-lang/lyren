@@ -313,6 +313,34 @@ module, so the code is the same with and without it.
 | `optimization` | Map the existing [pass reports](../../coda/graph/README.md#optimize-a-module) and refusals back to source ranges |
 | `build` | The keys of instances and lowered functions that were used again |
 
+### What a program is still refused for
+
+These programs pass the checker and get a refusal here. The first table has what should
+stay refused as long as the chapter reads as it does.
+
+| Refused on purpose | Chapter |
+| --- | --- |
+| A `main` with an input, or one that gives a function, a cell or a provider. The host has nothing to give it and no way to show it | [30](../.x/spec/30-execution.md) |
+| A second use of a `nat` or an `int` without checked bounds. The first one took the digits ([#3597](https://github.com/lyren-lang/lyren/issues/3597)) | [15](../.x/spec/15-numeric.md#ownership-of-digits) |
+| A pointer to a place that has ended or has no name, and one to a register | [23](../.x/spec/23-provenance.md), [36](../.x/spec/36-freestanding.md) |
+| A write of a function through a pointer. What it captured may end before the place | [23](../.x/spec/23-provenance.md) |
+| A rest of `comptime`. It belongs to the stage before this one | [52](../.x/spec/52-comptime.md) |
+| More than a table holds: 512 instances of a function, the steps of a text or a record | None. The limits are ours |
+
+The second table has what is only not built. No chapter speaks against it.
+
+| Not built | Example |
+| --- | --- |
+| An owner that a handler wants back from a clause that is cancelled | `turns_over_a_box` |
+| A function whose captures would outlive the frame of its maker, as in a list or a text that a future stores | [`made_over_an_owner`](../../tests/compiler/coda/next/program_refusals.txt) |
+| A letter that hides a failure of a function in a record or behind another letter | `letter_hides_failure_composed` |
+| A letter for `mut t` beside an input with a function | [above](#places-without-a-value-bit-fields-and-ref_cell) |
+| [Type descriptions](programs.md#types-without-an-instance-of-their-own) for a recursion whose types grow at each turn | `ends_at_larger_type`, which never ends |
+| A dependent pair at an instance that a frame opens | `dependent_field_write_fin` |
+| A tail call that passes an array of its own frame | `tail_call_keeps_array` |
+| Some destructors of recursive holders, of sums and of types that a local name hides | `destructor_recursive_holder` |
+| Pointers to boxes, to integers of an odd width and to what a task captured | `ptr_box`, `ptr_odd_width` |
+
 ## 4. How this list was made
 
 Six readers compared the original designs with the chapters. Two reviewed
