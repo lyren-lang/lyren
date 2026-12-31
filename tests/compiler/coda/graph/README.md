@@ -234,7 +234,8 @@ The `u` and `v` cases from [crowded](crowded.lyr) test the
 [leaf loop pressure bound](../../../../coda/graph/embed.md#leaf-loops)
 in [forwarding.txt](forwarding.txt). Each input byte stays live until the exit.
 The loop counter crosses a block boundary and the local peak adds one
-more place. With 150 bytes, only `down` fits the cost without a bonus
+more place. Export `extra` to keep its body even after inlining it.
+With 150 bytes, only `down` fits the cost without a bonus
 and the caller leaves exactly 48 places. One more byte rules it out.
 A vector elsewhere in the module lowers that boundary to 50 bytes.
 
@@ -272,6 +273,14 @@ the definition](modules/loop_sites_less.coda), a cold call that keeps
 it, exports, references, tail calls, a single backward edge and two
 copies that exceed the budget. The [runs](rewrites.txt) cover both
 edges and a second load that can trap after a successful first one.
+
+[single_roll](modules/single_roll.coda) folds words in an inner loop
+called from a second loop. At one call, check the exact
+[splice](modules/single_roll_less.coda) and removal of the definition.
+In [result_paths.txt](result_paths.txt), another regular call, an
+export, a tail call or a reference keeps the original price. The
+[runs](rewrites.txt) test zero trips in either loop, two full runs,
+wrapping arithmetic and a trap on the second read at the page limit.
 
 [lookup_paths](modules/lookup_paths.coda) walks a short chain, skipping
 nodes on a tag or key mismatch. At 12 blocks and weight 28 it fits

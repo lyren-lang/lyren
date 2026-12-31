@@ -189,9 +189,10 @@ earlier passes. In [nested_calls](../../tests/compiler/coda/graph/modules/nested
 the cost of 9 breaks even on a plain word. The halfword makes it pay
 inside `hot`. The call in `cold` stays.
 
-For a leaf with at least two edges back to the same or an earlier
-block, consider the cost of all sites together. [Count](outgoing.lyr)
-the ordinary calls `n` just as for `embed`. If the last call goes,
+Consider the cost of all sites together in either of two cases.
+The leaf has at least two edges back to the same or an earlier
+block, or it returns one result and has just one ordinary call.
+[Count](outgoing.lyr) the ordinary calls `n` as for `embed`. If the last call goes,
 `uncalled` can save one copy. Skip this estimate if any list was
 incomplete or an export, tail call, reference or thread needs the
 definition. Otherwise try up to 12 blocks. Subtract
@@ -205,6 +206,21 @@ cost to be strictly below `6 + 3 * arguments + r`. Never add the
 specialization bonus to this comparison. Otherwise try the original
 limits and price. A cold site may remain, and every copy still needs
 the full work budget.
+
+In [single_roll](../../tests/compiler/coda/graph/modules/single_roll.coda)
+one word is folded into the previous result each iteration. Four blocks
+and nine nonliteral instructions cost 13. The only call takes one
+argument, so the unadjusted price exceeds 9. The removable body brings
+it down to 7. A second site or an exported definition keeps the full
+price. Applying the same discount to procedures with no result changed
+the inlining order of other calls in [Names](../../.x/bench/std/names.lyr)
+and left two calls to a loop previously inlined at both sites.
+
+On an M4 Max the two [batch programs](../../.x/bench/std/batches.lyr)
+each lost one function and 16 object bytes. Across eight placements
+and ten measured rounds the paired median elapsed time fell 1.68%
+for fresh storage and 2.67% with retained capacity. Cycles fell 1.72%
+and 3.55% respectively. The other 35 captured programs stayed identical.
 
 In [tally](../../.x/bench/std/tally.lyr) the table probe returns three
 words to three calls with four arguments each. The cost of 34 becomes
