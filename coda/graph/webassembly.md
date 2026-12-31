@@ -70,6 +70,7 @@ end
 | Load/store at `x + n` proven `< 2^32` by [reach.lyr](reach.lyr)/[spans.lyr](spans.lyr) | `x` with `offset=n` (avoids 33-bit Wasm offset mismatch) |
 | `from_bits(ld32/ld64)` / `st32/st64(bits)` | `f32.load`, `f64.load`, `f32.store`, `f64.store` |
 | `zext`/`sext` of load; store of `wrap` | Narrow `i64` load/store |
+| `wrap (x & 0xffffffff)` | `wrap x`, or a narrow store of `x` |
 | `st8 p (x & 255)`, `st16 p (x & 65535)` / `write x` (`x < 256` per `spans.lyr`) | Unmasked store / `write` |
 | `x = 0` / `x = 1` (boolean) / `switch`/`chk` on nonzero | `eqz` / no-op (or `eqz` for `x = 0`) / word directly |
 | `× 2^k`, `÷u 2^k`, `remu 2^k` / `(x >> k) << k`, `(x / 2^k) * 2^k` | `shl`, `shr_u`, `and` / single `and` |
