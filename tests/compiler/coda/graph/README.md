@@ -228,6 +228,14 @@ branch polarity independently. The exported `checked` function traps if
 either result changes. Use the whole-program model for these cases
 because the C export path excludes memory.
 
+The `u` and `v` cases from [crowded](crowded.lyr) test the
+[leaf loop pressure bound](../../../../coda/graph/embed.md#leaf-loops)
+in [forwarding.txt](forwarding.txt). Each input byte stays live until the exit.
+The loop counter crosses a block boundary and the local peak adds one
+more place. With 150 bytes, only `down` fits the cost without a bonus
+and the caller leaves exactly 48 places. One more byte rules it out.
+A vector elsewhere in the module lowers that boundary to 50 bytes.
+
 [guarded_calls](modules/guarded_calls.coda) checks the
 [return path](../../../../coda/graph/embed.md#guarded-return-paths)
 of a loop that calls out before retrying. Compare the

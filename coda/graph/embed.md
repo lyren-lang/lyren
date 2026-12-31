@@ -187,6 +187,21 @@ earlier passes. In [nested_calls](../../tests/compiler/coda/graph/modules/nested
 the cost of 9 breaks even on a plain word. The halfword makes it pay
 inside `hot`. The call in `cold` stays.
 
+First reserve 48 places on top of the caller's total value count.
+If that would exceed the frame, consider only copies that pay without
+the specialization bonus. Use the same [peak](pressure.lyr) as guarded
+copies, computed at most once per caller. A value read in a different
+block counts for the whole function. For the rest, take the largest
+number live together. Leave 48 places above that bound too. A vector
+in the module halves the available places from 200 to 100.
+
+On an Apple M4 Max this inlined four further loop calls in Full Havlak.
+The object grew by 116 bytes. At eight placements and 12 timed rounds,
+the paired medians fell 0.98% in retired instructions, 1.96% in cycles
+and 1.56% in elapsed time. Applying the bonus at high pressure also
+changed CD and JSON, with no clear gain. Without the bonus all twelve
+other optimized modules stayed byte-identical.
+
 Charge the full work at every site. Limit growth to half the incoming
 work, the available space and the request budget. Apply the existing
 block budget as well. Both counting and writing consult
