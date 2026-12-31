@@ -46,11 +46,12 @@ display() {
 darwin_units() {
     local linker joins=()
     linker=("$1/arm64.lyr" "$n"/{process_table,darwin_threads,darwin_files,darwin_sockets,darwin_process}.lyr)
+    # Keep the shared prefix short enough for the plain C0 that builds the shim.
     {
         cat "$n"/{darwin_macho,darwin_helpers,darwin_segment}.lyr
         sed '/^let main :/,$d' "$n/darwin_arm64.lyr"
         cat "$n/darwin_host.lyr"
-    } > "$1/arm64.lyr"
+    } | dense > "$1/arm64.lyr"
     binder layout | dense > "$1/plain_bind.lyr" & joins+=($!)
     join "${linker[@]}" > "$1/plain_link.lyr" & joins+=($!)
     # The packer binds every unit with the wide limits of C0 and links the
