@@ -9,8 +9,8 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // Above the rest marks there are 314,128 bytes of retired tokens.
-// The callee table uses 49,164 bytes. Three cursors and one word
-// per node need at most 262,092 more, for a total of 311,256.
+// The callee table uses 49,164 bytes. Three cursors, a flag and one word
+// per node need at most 262,096 more, for a total of 311,260.
 // Declarations grow up, possible bindings down. No row is both.
 let call_queries : u32 := not_rest_marks + syntax_node_limit
 
@@ -24,14 +24,17 @@ let call_links : u32 := call_buckets + 4096 * 4
 
 let call_cursor : u32 := call_links + 4096 * 8
 
-let call_decls : u32 := call_cursor + 12
+let call_unordered : u32 := call_cursor + 12
+
+let call_decls : u32 := call_cursor + 16
 
 let call_locals : u32 := syntax_parse_size
 
 let start_call_index : bytes -> u32 :=
   | b -> (
-    let _ := store_word b call_queries 0;
-    let _ := store_word b call_cursor  syntax_node_base;
+    let _ := store_word b call_queries   0;
+    let _ := store_word b call_unordered 0;
+    let _ := store_word b call_cursor    syntax_node_base;
     let _ := store_word b (call_cursor + 4) call_decls;
     store_word b (call_cursor + 8) call_locals
   )
@@ -52,15 +55,27 @@ let index_call_nodes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _  -> false;
       match true with
         | _ when kind = tree_declaration -> (
+          let _ := check_call_order b node (up - 4) (up = call_decls);
           let _ := store_word b up node;
           index_call_nodes b (node + 20) last (up + 4) down
         )
         | _ when binding -> (
+          let _ := check_call_order b node down (down = call_locals);
           let _ := store_word b (down - 4) node;
           index_call_nodes b (node + 20) last up (down - 4)
         )
         | _              -> index_call_nodes b (node + 20) last up down
     )
+
+// End offsets stay fixed through prepare_calls. Generated nodes can
+// arrive out of order. In that case retain both ordinary scans.
+let check_call_order : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b node prev first -> match true with
+    | _ when node_end b node < node_start b node -> store_word b call_unordered 1
+    | _ when first -> 0
+    | _ when node_end b node < node_end b (load_word b prev) ->
+      store_word b call_unordered 1
+    | _                                                      -> 0
 
 let call_may_be_local : bytes -> u32 -> bool :=
   | b name -> (
@@ -74,11 +89,42 @@ let call_may_be_local : bytes -> u32 -> bool :=
     match stop = call_locals with
       | true  -> false
       | false -> (
-        let top := call_owner b (node_start b name) (node_end b name)
-          call_decls (load_word b (call_cursor + 4));
-        call_shadow b name (node_start b top) (node_end b top) call_locals stop
+        let up      := load_word b (call_cursor + 4);
+        let n       := (up - call_decls) / 4;
+        let local   := (call_locals - stop) / 4;
+        let ordered := load_word b call_unordered = 0;
+        let at      := match true with
+          | _ when n < 32  -> call_decls
+          | _ when ordered -> call_bound b call_decls n 4 (node_end b name)
+          | _              -> call_decls;
+        let top   := call_owner b (node_start b name) (node_end b name) at up;
+        let start := node_start b top;
+        let end   := node_end   b top;
+        match true with
+          | _ when local < 32 -> call_shadow b name start end call_locals stop
+          | _ when ordered    -> (
+            let base := call_locals - 4;
+            let low  := call_bound b base local (0 - 4) start;
+            let high := call_bound b base local (0 - 4) (end + 1);
+            call_shadow b name start end (low + 4) (high + 4)
+          )
+          | _                 -> call_shadow b name start end call_locals stop
       )
   )
+
+// First address in arena order whose node ends at or after offset.
+// Containment requires an owner to end no earlier than the name,
+// and each candidate binding to end within the owner, inclusively.
+let call_bound : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b base count step offset -> match count with
+    | 0 -> base
+    | _ -> (
+      let half := count / 2;
+      let mid  := base + half * step;
+      match node_end b (load_word b mid) < offset with
+        | true  -> call_bound b (mid + step) (count - half - 1) step offset
+        | false -> call_bound b base half step offset
+    )
 
 let call_owner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b start end at stop -> match at < stop with
