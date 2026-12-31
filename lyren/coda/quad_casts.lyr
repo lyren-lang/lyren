@@ -1,0 +1,105 @@
+// Conversions of a `float 128`: to `f32` and `f64`, rounded once, and to an integer by the
+// direction that the source names. Both open the number as in quad_rt.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The function that rounds takes a NaN for an infinity, so a NaN gets its bits here.
+let lower_quad_narrowed :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f dst_ty argument at -> (
+    let words := lower_wide b e f argument 2 at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let kind  := type_kind e dst_ty;
+        let x     := quad_open_words e f words at;
+        let args  := exact_four e f x (x + 1) (x + 2) (x + 3);
+        let near  := quad_called e f rt_quad_close args 4 kind at;
+        let quiet := match kind = type_f32 with
+          | true  -> 2143289344
+          | false -> 2146959360;
+        let nan  := emit_const64 e f 0 quiet at;
+        let mask := exact_mask e f (quad_is_nan e f x);
+        let bits := wide_chosen e f mask nan (ir_vlist_at f (near + 1)) at;
+        let high := ir_vlist_push e f bits at;
+        ir_vlist_one e f (quad_lowest e f high kind at) at
+      )
+  )
+
+let lower_quad_rounded :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f mode dst_ty argument at -> (
+    let words := lower_wide b e f argument 2 at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> quad_rounded_to e f mode dst_ty words at
+  )
+
+// The whole number and the 64 bits behind it, the last of which tells whether anything is
+// lost. A number of 2^64 or more, an infinity and a NaN are outside of every range.
+let quad_rounded_to :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f mode dst_ty words at -> (
+    let x      := quad_open_words e f words at;
+    let zero   := exact_l e f 0;
+    let inside := exact_do e f op_lt_s (x + 1) (exact_l e f 64);
+    let down   := exact_do e f op_sub (exact_l e f 63) (x + 1);
+    let given  := exact_list e f (x + 2) (x + 3);
+    let moved  := quad_jammed e f given 2 (quad_least e f down 127);
+    let whole  := ir_vlist_at f (moved + 1);
+    let up     := quad_step e f mode x (ir_vlist_at f moved) whole;
+    let sum    := exact_do e f op_add  whole up;
+    let wraps  := exact_do e f op_lt_u sum   up;
+    let most   := quad_limit e f dst_ty x;
+    let past   := exact_do e f op_or wraps (exact_do e f op_lt_u most sum);
+    let ok     := exact_do e f op_and inside (emit_bool_not e f past 0);
+    let _      := eff_guard_failure e f ok (fixed_failure failure_out_of_range) at;
+    let turn   := exact_do e f op_sub zero x;
+    let own    := exact_do e f op_add (exact_do e f op_xor sum turn) x;
+    let word   := match coda_int_width e dst_ty = 64 with
+      | true  -> dst_ty
+      | false -> later_scalar (type_i8 + 4);
+    ir_vlist_one e f (lower_convert_width e f own word dst_ty at) at
+  )
+
+// What the direction adds to the magnitude, 0 or 1. A sign is 1 below zero.
+let quad_step : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f mode sign rest whole -> (
+    let zero := exact_l e f 0;
+    let one  := exact_l e f 1;
+    let some := emit_unary e f op_extend_u (exact_do e f op_ne rest zero) 0;
+    match mode with
+      | 1 -> zero
+      | 2 -> exact_do e f op_and some sign
+      | 3 -> exact_do e f op_and some (exact_do e f op_xor sign one)
+      | _ -> (
+        let half := quad_top e f;
+        let odd  := exact_do e f op_and whole one;
+        let past := exact_do e f op_sub half  odd;
+        emit_unary e f op_extend_u (exact_do e f op_lt_u past rest) 0
+      )
+  )
+
+// The greatest magnitude in the range on the side of the sign.
+let quad_limit : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f dst_ty sign -> (
+    let width := coda_int_width e dst_ty;
+    match coda_int_signed e dst_ty with
+      | true  -> exact_do e f op_add (quad_ones e f (width - 1)) sign
+      | false -> exact_do e f op_and (quad_ones e f width)
+        (exact_do e f op_sub sign (exact_l e f 1))
+  )
+
+// The number whose lowest bits, 1 to 64 of them, are set.
+let quad_ones : bytes -> bytes -> u32 -> u32 :=
+  | e f count -> match count < 33 with
+    | true  -> emit_const64 e f (power_of_two count - 1) 0 0
+    | false -> emit_const64 e f 4294967295 (power_of_two (count - 32) - 1) 0
+
+let quad_open_words : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f words at -> (
+    let args := quad_words_one e f words at;
+    let _    := ir_vlist_push e f (exact_l e f 15) at;
+    emit_rt_call_n e f rt_quad_open args 3 4 at
+  )

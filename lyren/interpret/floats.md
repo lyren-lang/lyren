@@ -22,7 +22,8 @@ through a machine float.
 
 A float that is known only at run time changes its format in
 [reals.lyr](reals.lyr) by one rounding of its significand, and
-[rounding.lyr](rounding.lyr) turns it into an integer.
+[rounding.lyr](rounding.lyr) turns it into an integer. Of a number of 128 bits both
+take the highest 64 and what the bits below them say about a tie.
 
 The checker tells the evaluator the [type of a numeral](operators.md) that
 its uses gave, as in `0.5 + 1 < x`. The evaluator learns that of any other one

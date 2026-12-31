@@ -31,7 +31,7 @@ language has to decide first, and what these designs leave out themselves. And a
 | [14](../.x/spec/14-data.md) | Texts | Now in part, then [below](#texts). The checker asks for `alloc, fail oom` at a text with holes, and a program can [catch](providers.md#a-request) that `oom` ([#3566](https://github.com/lyren-lang/lyren/issues/3566)) |
 | [15](../.x/spec/15-numeric.md) | Integers up to 64 bits | Now |
 | | Refined numbers and tuples | Now in a program as the [value below](bare_types.lyr). A library refuses them with `unsupported type`, since a host could give a value that breaks the condition |
-| | Floats, wide integers, `nat` and `int` | Now for the four formats of chapter 15, also as `fast` ones, `fma`, integers up to 65,535 bits, and `nat` and `int` in a program: [below](#numbers). [Step](#what-can-be-built-now) in the checker for conversions from `f128` |
+| | Floats, wide integers, `nat` and `int` | Now for the four formats of chapter 15, also as `fast` ones, `fma`, integers up to 65,535 bits, and `nat` and `int` in a program: [below](#numbers) |
 | | `rational`, `decimal`, rounding | Now for `rational` in a program and for [conversions of floats](float_casts.lyr) in the directions of `T.trunc`, `floor`, `ceil` and `nearest`. Open for [`decimal`](https://github.com/lyren-lang/lyren/issues/9354) and [other rounding modes](https://github.com/lyren-lang/lyren/issues/9353) |
 | [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Now for implicit dictionaries, passed as records of functions, with [direct calls](#erasure-and-evidence) where a call gives a constant. Open for `dyn`, which has no form for making or calling one: [#9318](https://github.com/lyren-lang/lyren/issues/9318) |
 | [19](../.x/spec/19-services.md) | Operations of the host | Now in a program for [output, input and files](host.md), and for [times](suspension.md#waits-for-a-time). On Linux also [connections](suspension.md#waits-for-a-connection), [names of hosts](host.md#the-addresses-of-a-name) and [programs](suspension.md#waits-for-a-program). [Step](#what-can-be-built-now) for these three on macOS |
@@ -76,7 +76,6 @@ In the checker, `lsp_check`. Coda follows once the program gets through:
 | --- | --- |
 | Take `transport`, `ua`, `glue` and `cast h t` in a program ([#4838](https://github.com/lyren-lang/lyren/issues/4838)). In Coda a map that computes is then a call | `RUN.PROG.148` |
 | Take an [array of a computed length](../.x/spec/10-elaboration.md#runtime-indices). Its place waits for the room of [#10014](https://github.com/lyren-lang/lyren/issues/10014) | None yet |
-| Conversions from `f128` | None yet. Numeral patterns at every float wait for [#10074](https://github.com/lyren-lang/lyren/issues/10074) |
 | A destructor with effects beyond `log` and `alloc` for an owner without a name | None yet |
 | Let a helper `spawn` into the scope of its caller ([#3582](https://github.com/lyren-lang/lyren/issues/3582)). The scope is a request of the helper, and it has to count the places of its tasks | `EFF.TASK.892` to `897` |
 
@@ -125,8 +124,9 @@ The single forms that are not built stand [at the end](#what-a-program-is-still-
 | `ref_cell` | Its operations, its guards and the answer on a conflict. A use is rejected | [#9316](https://github.com/lyren-lang/lyren/issues/9316) |
 | `mem.reserve`, pinned places | The form of a layout, the use of a block and its end. A use is `unsupported type` | [#9317](https://github.com/lyren-lang/lyren/issues/9317) |
 | `decimal p s` | How a program makes and computes one. A use is `unsupported type` | [#9354](https://github.com/lyren-lang/lyren/issues/9354) |
+| Numeral patterns at a float | What such a pattern compares. Every format waits for it | [#10074](https://github.com/lyren-lang/lyren/issues/10074) |
 | Rounding with a mode that the source names | The names of the operations and modes. `T.round` is nearest with ties to even | [#9353](https://github.com/lyren-lang/lyren/issues/9353) |
-| Conversions to `float 16` | A name for that destination. Conversions from it work | [#9352](https://github.com/lyren-lang/lyren/issues/9352) |
+| Conversions to `float 16` and to `float 128` | A name for that destination. Conversions from them work | [#9352](https://github.com/lyren-lang/lyren/issues/9352) |
 | Bounds that a source states, chapter 31 | How a source writes a contract on a subject | [#9355](https://github.com/lyren-lang/lyren/issues/9355) |
 
 Room for text is decided and built: `oom` for a full text space on both paths
@@ -163,7 +163,7 @@ alone.
 | --- | --- |
 | `f32`, `f64` | The [floats of Coda](../../coda/graph/floats.md), one operation for one. A [conversion to an integer](float_casts.lyr) is compared first and is a failure outside of the range |
 | `f16` | [Now](half_floats.lyr) for the operators, comparisons and places that the checker takes. Computed in `f32` and rounded to 16 bits after each `+`, `-`, `*`, `/` and square root. 24 bits are enough for that to be the same as rounding once. Not so for `fma`, and not for a conversion from `f64` or a wide integer, which works on the bits directly |
-| `f128`, `fma` | [Now](quads.lyr), as far as the checker takes `f128`: no conversion and no pattern. Its [texts](float_text.lyr) take a workspace of 34,800 bytes in the frame. A value is two words. [One function](quad_rt.lyr) computes `x * y + z` for every format, with a product of 256 bits, and rounds once. Sums and products of `f128` are cases of it. A division takes one bit of the quotient in each of 128 turns |
+| `f128`, `fma` | [Now](quads.lyr) for operators, comparisons and [conversions](quad_casts.lyr) from `f128`. Its [texts](float_text.lyr) take a workspace of 34,800 bytes in the frame. A value is two words. [One function](quad_rt.lyr) computes `x * y + z` for every format, with a product of 256 bits, and rounds once. Sums and products of `f128` are cases of it. A division takes one bit of the quotient in each of 128 turns |
 | Integers of 65 to 65,535 bits | [Now](README.md#supported-fragment). Words of 64 bits, the lowest first. Up to 16 words are values, and more are a place in the frame. Products use halves, since Coda has no high half for 64 bits |
 | `nat`, `int` | [Now in a program](README.md#supported-fragment), also for [`div`, `mod`, `quot` and `rem`](exact_divide.lyr). One word for a small number, else the address of a block with length and digits. The digits never change |
 

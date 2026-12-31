@@ -30,32 +30,43 @@ let opened_float : u32 -> (u32, u32) -> (u32, u32, u32) :=
       | _  -> raised_bits high (low - taken) unit
   )
 
-// The two bits below the unit distinguish exact, below half, tie and above half.
-// With fewer than two bits to spare the number is already integral, since even
-// f64 has only 53 significant bits.
-let integral_magnitude : u32 -> bool -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | mode negative high low places -> match places with
-    | 0 -> (high, low)
-    | 1 -> lowered high low 1
-    | _ -> (
-      let (top, bottom) := lowered high low (places - 2);
-      let whole := top % 4 * 1073741824 + bottom / 4;
-      let up    := match bottom % 4 with
-        | 0 -> 0
-        | _ when mode = round_floor   -> match negative with
-          | true  -> 1
-          | false -> 0
-        | _ when mode = round_ceil    -> match negative with
-          | true  -> 0
-          | false -> 1
-        | 2 when mode = round_nearest -> whole % 2
-        | 3 when mode = round_nearest -> 1
-        | _                           -> 0;
-      let carry := match whole + up < up with
+// The two bits below the unit distinguish exact, below half, tie and above half. The
+// third word has those below the two others, which only an f128 needs.
+let integral_magnitude : u32 -> bool -> (u32, u32, u32) -> u32 -> (u32, u32) :=
+  | mode negative words places -> (
+    let (top, whole, rest) := integral_parts words places;
+    let up := match rest with
+      | 0 -> 0
+      | _ when mode = round_floor   -> match negative with
         | true  -> 1
-        | false -> 0;
-      (top / 4 + carry, whole + up)
-    )
+        | false -> 0
+      | _ when mode = round_ceil    -> match negative with
+        | true  -> 0
+        | false -> 1
+      | 2 when mode = round_nearest -> whole % 2
+      | 3 when mode = round_nearest -> 1
+      | _                           -> 0;
+    let carry := match whole + up < up with
+      | true  -> 1
+      | false -> 0;
+    (top + carry, whole + up)
+  )
+
+// The two words above the unit, and the two bits below it.
+let integral_parts : (u32, u32, u32) -> u32 -> (u32, u32, u32) :=
+  | words places -> (
+    let (high, low, below) := words;
+    match places with
+      | 0 -> (high, low, below)
+      | 1 -> (
+        let (top, bottom) := lowered high (low - low % 2) 1;
+        (top, bottom, low % 2 * 2 + jammed 0 below)
+      )
+      | _ -> (
+        let (top, bottom) := lowered high (jammed low below) (places - 2);
+        (top / 4, top % 4 * 1073741824 + bottom / 4, bottom % 4)
+      )
+  )
 
 // Only the negative end of a signed range includes the power of two itself.
 let integral_fits : u32 -> bool -> u32 -> u32 -> bool :=
@@ -78,8 +89,7 @@ let integral_fits : u32 -> bool -> u32 -> u32 -> bool :=
       | _                -> high < limit
   )
 
-// Return the sign-extended words of the integer, low first. A non-finite
-// magnitude has an exponent above every supported destination.
+// Return the sign-extended words of the integer, low first.
 let rounded_integer :
   u32 -> u32 -> u32 -> u32 -> u32 -> (bool, u32, u32) :=
   | mode target source least most -> (
@@ -91,17 +101,26 @@ let rounded_integer :
       | 0 -> (true, 0, 0)
       | _ -> (
         let (x, y, exponent) := opened_float source (high, low);
-        let (exponents, _) := float_shape source;
-        let top := float_offset + power_of_two (exponents - 1) - 1 + 63;
-        match top < exponent with
-          | true  -> (false, 0, 0)
-          | false -> (
-            let (hi, lo) := integral_magnitude mode negative x y (top - exponent);
-            let fits := integral_fits target negative hi lo;
-            match true with
-              | _ when opposite negative -> (fits, lo, hi)
-              | _ when lo = 0            -> (fits, 0, 0 - hi)
-              | _                        -> (fits, 0 - lo, 4294967295 - hi)
-          )
+        let (exponents, _)   := float_shape source;
+        let one := float_offset + power_of_two (exponents - 1) - 1;
+        rounded_opened mode target negative (x, y, 0) exponent one
       )
   )
+
+// The same for an opened magnitude. A non-finite one has an exponent above every supported
+// destination, and one that rounds up to 2^64 leaves two words of zero.
+let rounded_opened :
+  u32 -> u32 -> bool -> (u32, u32, u32) -> u32 -> u32 -> (bool, u32, u32) :=
+  | mode target negative words exponent one -> match one + 63 < exponent with
+    | true  -> (false, 0, 0)
+    | false -> (
+      let places := one + 63 - exponent;
+      let (hi, lo) := integral_magnitude mode negative words places;
+      let fits := match jammed hi lo + places with
+        | 0 -> false
+        | _ -> integral_fits target negative hi lo;
+      match true with
+        | _ when opposite negative -> (fits, lo, hi)
+        | _ when lo = 0            -> (fits, 0, 0 - hi)
+        | _                        -> (fits, 0 - lo, 4294967295 - hi)
+    )
