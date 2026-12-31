@@ -248,6 +248,16 @@ aliases the written field. The second load can trap after a successful
 store. Edits add effects before the guard and change its edges, the
 comparison, the retry or an argument known to force the fallback.
 
+[Shared update](modules/shared_update.coda) takes a short path to the
+same return as a refill. The [copy](modules/shared_update_less.coda)
+must skip a two-result call and two block arguments when numbering
+the final load. Check the refill counter, aliased source, zero length,
+early failure and faults on both arms. [Reserve](modules/reserve_result.coda)
+returns only a tag. Its [rewrite](modules/reserve_result_less.coda)
+passes the success test and keeps just one fallback after a second
+`nest`. See the [rules](../../../../coda/graph/embed.md#shared-returns),
+[edits](result_paths.txt) and [execution cases](rewrites.txt).
+
 [joined_calls](modules/joined_calls.coda) bypasses a call on one
 edge and passes both results into the join on the other. Compare
 [the copy](modules/joined_calls_less.coda) after one and two passes

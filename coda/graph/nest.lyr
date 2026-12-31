@@ -1,9 +1,8 @@
-// A late inlining decision for a small leaf loop or the returning
-// arm of a loop header. Charge the copy at each site. Never copy a
-// call from the callee.
+// A late inlining decision for a small leaf loop or a guarded return.
+// Charge the copy at each site. Never copy a call from the callee.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -28,6 +27,14 @@ let env.package.graph.pressure
 // Then six bits of cost and eight of block count. All other guest
 // marks use only the low half.
 let {pub} flag := 32768
+
+// A guarded retry copies at least four blocks. Three identifies an
+// entry, a shared return and the fallback call in graft.lyr.
+let {pub} direct_blocks := 3
+
+// The writer walks all cells to locate the last block. Include three
+// block rows and the same allowance for the fallback as in arm.
+let extra_work := 16 * direct_blocks + 32
 
 // A whole leaf needs a backward edge. In a guarded copy such an
 // edge would either leave the arm or introduce a second loop.
@@ -58,7 +65,7 @@ let {pub} choose : bytes -> u32 -> u32 -> bool -> u32 :=
         | true  -> known;
       let cost := scored b table at list count raw eligible;
       let _    := match cost with
-        | 0 -> guarded b at f list count
+        | 0 -> guarded b at f list count (work - 16 * count)
         | _ -> (
           let _ := names.set_values b f work;
           names.set_mark b f (flag + 256 * cost + count)
@@ -177,8 +184,8 @@ let body : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
 // comparison there takes the fast edge to block two or falls back to
 // the original call. Repeating the entry and comparison cannot trap,
 // charge a frame or repeat an effect.
-let guarded : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at f list count -> match count with
+let guarded : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at f list count space -> match count with
     | _ when count < 5                 -> 0
     | _ when 64 < count                -> 0
     | _ when 4 < cells.load b (at + 2) -> 0
@@ -193,8 +200,82 @@ let guarded : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             | 16 -> guard_edges b at f count (first + 6) v
             | _  -> 0
         )
-        | _                     -> 0
+        | _ when 384 < space + extra_work    -> 0
+        | _ when 0 < get (b, places.threads) -> 0
+        | _ -> returning_edge b f list count (space + extra_work)
     )
+
+// The zero edge goes straight to a shared return. The other edge enters
+// a slower path with a call. Repeating plain loads on a failed guard is
+// safe only without threads or effects between the two reads.
+let returning_edge : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f list count work -> (
+    let given := cells.load b (list + 2);
+    let entry := code.after_list b (list + 2);
+    let (at, v, cost) := condition b entry given 0 false;
+    match true with
+      | _ when at = 0 -> 0
+      | _ when misses (cells.load b (at + 2) = v - 1) -> 0
+      | _ when misses (cells.load b (at + 4) = 1)     -> 0
+      | _ when 0 < cells.load4 b (at + 6)             -> 0
+      | _ when misses (cells.load4 b (at + 10) = count - 1) -> 0
+      | _ when misses (cells.load4 b (at + 14) = 1)         -> 0
+      | _ -> (
+        let start := code.after_ending b at;
+        let (last, _, called) := exit_block b start (count - 2) v false;
+        match cells.load b last with
+          | 0 when called -> match finish_cost b (last + 2) (cost + 3) v false with
+            | 0 -> 0
+            | n -> (
+              let _ := names.set_values b f work;
+              names.set_mark b f (stand.guarded_prefix + 256 * n + direct_blocks)
+            )
+          | _             -> 0
+      )
+  )
+
+// Only the last comparison may choose the arm. Literals still count
+// towards the limit on copied values.
+let condition : bytes -> u32 -> u32 -> u32 -> bool -> (u32, u32, u32) :=
+  | b at v cost read -> match cells.load b at with
+    | _ when 12 < v -> (0, 0, 0)
+    | 0             -> condition b (at + 6) (v + 1) cost read
+    | 1             -> condition b (at + 6) (v + 1) (cost + 1) read
+    | 2             -> condition b (at + 6) (v + 1) (cost + 1) read
+    | 28            -> condition b (at + 4) (v + 1) (cost + 1) true
+    | 16 when read -> match code.operation b (at + 6) with
+      | 24 -> (at + 6, v + 1, cost + 1)
+      | _  -> (0, 0, 0)
+    | _            -> (0, 0, 0)
+
+// The copy can change memory after taking the successful edge. Require
+// an update there. The fallback call runs only on the other edge.
+let finish_cost : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b at cost v writes -> match code.operation b at with
+    | _ when 24 < v    -> 0
+    | 0                -> finish_cost b (code.after b at) cost (v + 1) writes
+    | n when n - 1 < 3 -> finish_cost b (at + 6) (cost + 1) (v + 1) writes
+    | 28               -> finish_cost b (at + 4) (cost + 1) (v + 1) writes
+    | 34               -> finish_cost b (at + 6) (cost + 1) (v + 1) true
+    | 44               -> finish_cost b (code.after b at) (cost + 1) (v + 1) true
+    | 22 when writes   -> cost
+    | _                -> 0
+
+// Skip the omitted blocks, including their arguments and all results of
+// each call. The writer needs the original value number at the return.
+let {pub} exit_block : bytes -> u32 -> u32 -> u32 -> bool -> (u32, u32, bool) :=
+  | b at left v called -> match left with
+    | 0 -> (at, v, called)
+    | _ -> skip_body b (code.after_list b at) left (v + cells.load b at) called
+
+let skip_body : bytes -> u32 -> u32 -> u32 -> bool -> (u32, u32, bool) :=
+  | b at left v called -> (
+    let (next, size) := code.step b at v;
+    match next with
+      | _ when next = at -> exit_block b (code.after_ending b at) (left - 1) v called
+      | _ when code.operation b at = 21 -> skip_body b next left size true
+      | _                               -> skip_body b next left size called
+  )
 
 let guard_edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at f count test v -> match cells.load4 b test with
@@ -257,8 +338,8 @@ let to_header : bytes -> u32 -> u32 -> bool :=
 // only once per site, using the actual graph after both passes.
 // Match the loop call and input weights in embed. Credit at most
 // one more call for specialization, regardless of argument count.
-let {pub} pays : bytes -> u32 -> u32 -> bool :=
-  | b at mark -> (
+let {pub} pays : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at mark n -> (
     let count := cells.load b (at + 4);
     let cost  := mark % 16384 / 256;
     let room  := pressure.room b;
@@ -268,7 +349,7 @@ let {pub} pays : bytes -> u32 -> u32 -> bool :=
         | _ when cells.load b (at + 2) = stand.name b -> false
         | _ when again b at           -> false
         | _ when 5 + 3 * count < cost -> false
-        | _ when fails b at           -> false
+        | _ when loses b at mark n    -> false
         | _ -> match room < cells.load b places.value_count + 48 with
           | true  -> pressure.current b + 48 < room + 1
           | false -> true
@@ -282,6 +363,30 @@ let {pub} pays : bytes -> u32 -> u32 -> bool :=
           | true  -> pressure.current b + 48 < room + 1
       | _ -> cost < 6 + 3 * count + bonus b (at + 6) count
   )
+
+// After retest removes a known result the fallback may itself end
+// with a switch. Do not insert a second copy on the default edge of
+// an unsigned comparison, even when the original jump has gone.
+let loses : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at mark n -> match mark % 256 with
+    | k when k = direct_blocks -> match n with
+      | 0 -> false
+      | _ -> guarded_default b n
+    | _                        -> fails b at
+
+let guarded_default : bytes -> u32 -> bool :=
+  | b n -> (
+      let parent := flow.parent b n;
+      let last   := flow.ending b parent;
+      match true with
+        | _ when misses (code.operation b last = 24)    -> false
+        | _ when misses (cells.load b (last + 4) = 1)   -> false
+        | _ when 0 < cells.load4 b (last + 6)           -> false
+        | _ when 0 < cells.load b (last + 12)           -> false
+        | _ when misses (cells.load4 b (last + 14) = n) -> false
+        | _ when last < code.after_list b (flow.start b parent) + 6 -> false
+        | _ -> cells.load b (last - 6) = 16
+    )
 
 // Grafting ends the fallback with a jump to the next block. A call
 // on one arm can have the same ending when the other arm skips it.

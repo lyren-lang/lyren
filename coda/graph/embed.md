@@ -287,3 +287,57 @@ AArch64 the additional changes were −4.20% and −2.18%. Each comparison
 saved cycles at seven placements and added 496 object bytes. Repeating
 the original executable changed cycles by −0.75%. The other eleven
 Full ports and the connected components program kept identical Wire.
+
+### Shared returns
+
+In [Documents](../../.x/bench/std/documents.lyr) many small writes fit
+the available space. The same block writes the bytes after an allocation
+or directly from the first test. A call to the writer saves registers
+for the allocation even when there is plenty of space.
+
+At a call in a loop, [nest.lyr](nest.lyr) can copy the entry and final
+return block of such a function. Require at least one plain word load
+and allow only i32 literals, additions and subtractions before the final
+unsigned comparison. It must switch on this result, with a zero edge
+to the last block and the default edge to block one. Neither edge passes
+arguments. A failure calls the original function. Repeating these reads
+is safe because no effect intervenes, the first fault still stops the
+program and the module has no threads.
+
+Require a call in the omitted blocks. The copied return can compute
+with words, read fields and update memory by a word store or a copy.
+It must include an update. Only the successful arm executes this copy
+of the block. A direct edge from the entry ensures that every nonlocal
+value the block needs comes from the entry. [graft.lyr](graft.lyr)
+counts the arguments and definitions of the omitted blocks, including
+all results of their calls, to map the original numbers.
+
+Use the same 5–64 blocks, argument, result and pressure limits as for
+the retry case. Charge the full function size for the walk, three block
+rows and 32 extra cells, at most 384 together. Count up to twelve inputs
+and definitions before the comparison, and up to 24 including the
+comparison and the instructions on the return arm. The weight is three
+plus the number of nonliteral operations. A call pays up to five plus
+three per argument.
+
+Three blocks distinguish this plan from a guarded retry. Once
+[retest](thread.md#a-known-result-tag) bypasses the success tag, the
+fallback call can lose its jump with results. Use the current loop block
+in [guest_marks.lyr](guest_marks.lyr) to recognize the default successor
+of the unsigned test and avoid copying the guard again.
+
+Using the [paired measurement](../../.x/bench/paired.md) on M4 Max,
+three of 32 programs changed. Run two sets of ten rounds at each of
+eight placements, changing the order between sets. Check the result
+at every launch. Elapsed time includes startup. The changes below are
+medians of the 160 paired differences in percent.
+
+| Program | Object bytes | Elapsed | Instructions | Cycles | Repeat cycles |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Documents | +1,416 | −2.78 | −3.48 | −3.39 | −0.01 |
+| Finds | +696 | −1.84 | −2.57 | −2.14 | +0.12 |
+| Havlak | −188 | −0.86 | −0.61 | −0.91 | +0.01 |
+
+Documents and Finds saved cycles at every placement in both sets.
+Havlak benefited from the [single tag](thread.md#a-known-result-tag)
+change and saved cycles at seven placements in each set.

@@ -97,11 +97,13 @@ by the other arm, retaining its arguments and all uses of the payload.
 The private block can still trap, write or charge only on its original
 path. Report both decisions and stop looking in this function.
 
-If neither split applies, look for jumps passing two to four values
+If neither split applies, look for jumps passing one to four values
 to a join with at least two incoming edges. Allow 6 to 96 blocks, at
 least six reachable and at most 512 values. After inlining a table
 probe, a jump can carry a literal i32 tag followed by a slot and a
-payload. A miss often needs neither.
+payload. A miss often needs neither. A [shared return](embed.md#shared-returns)
+can pass just the success tag. The next `nest` still recognizes the
+call on the opposite arm after removing this jump through the join.
 
 Require an empty join outside the entry and loop headers. Its switch
 must test the first parameter against one case. Use the same [case

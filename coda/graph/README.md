@@ -239,7 +239,7 @@ Max request price is `72,000,000` (32× with [`wide`](groups.md#a-wide-request))
 | --- | --- | --- |
 | `inline` | Inlines single-block non-calling `return` leaves (≤ 32 instrs, or ≤ 128 literals/charges, plus pure derived words if no inputs) using pre-pass bodies | [I1](../optimizations/program.md) |
 | `given` | Drops unused or constant-across-all-callers params of unreferenced non-exports (chains/rings up to 32,768 module params; also propagates single-export `main` arena-start store→load); re-verifies whole module (`given refused`) | [I3](../optimizations/program.md) |
-| `nest` | Inlines a [leaf loop](embed.md#leaf-loops) or its [guarded return path](embed.md#guarded-return-paths) at a call in a loop | [I1](../optimizations/program.md) |
+| `nest` | Inlines a [leaf loop](embed.md#leaf-loops), [guarded retry](embed.md#guarded-return-paths) or [shared return](embed.md#shared-returns) at a call in a loop | [I1](../optimizations/program.md) |
 | `embed`, `spare`, `absorb` | Inlines acyclic multi-block callees (≤ 20 blocks) using pre-pass bodies ([limits](embed.md); `spare` for [short modules](embed.md#a-module-that-stays-short), `absorb` for [small modules](embed.md#small-modules); `all` runs [4×](../../.x/bench/optimizer.md#a-row-with-two-ends--2026-12-26)) | [I1](../optimizations/program.md) |
 | `move`, `bring` | Inlines sole call/[tail call](tails.md) or trivial return-only tail calls; `bring` keeps [loop functions](webassembly.md#a-loop-that-stays-a-function) separate | [C9](../optimizations/values.md) |
 | `jumps`, `loop` | `jumps`: [polynomial countdown](reduction.md#polynomial-sums) closed form & self tail calls → jumps; `loop`: profitable [Wasm loops](tails.md#loops) | [C9](../optimizations/values.md) |
