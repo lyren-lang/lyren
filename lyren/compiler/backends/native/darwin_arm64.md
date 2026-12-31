@@ -143,6 +143,23 @@ that holds it gets the code in place:
 | 72, 73 | Call returning a constant or a sum | Check the frame with CMP and push the result |
 | 74, 75 | Call computing a scaled address | Preserve the argument stores and use ADD with LSL or MADD |
 | 76 | Call returning the result of put4 | Store four arguments with STP and reload the result after the write |
+| 77, 78 | Call reading a byte | Check offset + i or offset + i × factor and use LDRB |
+
+Groups 77 and 78 recognize direct calls to a checked C0 byte reader.
+Match both frame moves, the constants, every helper and the ending
+Load and Return. A retreat by 16 puts the base, length and index at
+slots 32, 36 and 40. Save all three with STP and STR before reusing
+the index register. Leave the base at 12. Add the offset in 32 bits,
+using a shifted ADD or MADD for a scaled index. Check the resulting
+index against the length and store it at 4. Check the wrapping address
+separately. The byte read may see any of those stores or the retreated
+frame pointer. Only restore the pointer after LDRB.
+
+Three inputs become one byte. Reserve four spare operand slots and
+two return slots. Charge 44 records for the frame moves, 180 for the
+stores, 108 for the loads, 51 for the checked index, one for Load,
+two for Call and Return and two or four for the arithmetic. The total
+is 388 or 390.
 
 Group 76 recognizes the 40 records of a direct wrapper around
 [put4](../../../bootstrap/c0/core/calling-convention.md). Check each
@@ -304,9 +321,9 @@ to the lower address and the first to the higher address.
 
 A group charges all its records and needs as much room on both stacks as they do.
 It also leaves the lowest 16 bytes of the memory as they do, since a program can
-read them. The word at 12 is the only exception: ids 66, 69 and 76 omit it where a later
-store replaces it before anything reads it. Inspect at most 32 more
-records. If the last record starts a slot read or a frame move, stop
+read them. Groups 66, 69 and 76 through 78 may omit a store at 12 when a
+later store replaces it before anything reads it. Groups 66 and 69 inspect
+at most 32 more records. If the last record starts a slot read or a frame move, stop
 there. Skipping both records would wrap the remaining count.
 
 When both operands are constants, id 65 uses STR from x19 for a

@@ -128,20 +128,21 @@ let frame_test : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     load + cmp + check + spare
   )
 
-// A direct call of a C0 wrapper that returns put4 (buffer, index, value).
+// A direct call of a C0 wrapper for a checked byte read or word write.
 // Match before layout while codes still describes the original records.
-// A dot can stand for several opcodes. Every large Const below has a
+// A dot can stand for several opcodes. Every large Const in the writer has a
 // nonzero operand. Drop at record 34 needs its own opcode test.
 let helper_at : bytes -> bytes -> bytes -> u32 -> u32 :=
   | image codes texts i -> match get (codes, i) with
-    | 46 when i + 39 < size codes -> (
-      let body := ".C.C.C.C.C.C.C.C.C.C3AD3T3M-C.A.CC..C.Cr";
-      match spells codes body i 0 40 with
-        | true  -> match get (image, 4 + 5 * (i + 34)) with
-          | 2 -> writer_match image codes texts i 0
-          | _ -> 1
-        | false -> 1
-    )
+    | 46 when i + 20 < size codes -> match load_word image (5 * i + 5) with
+      | 4294967280 -> reader_id image codes texts i
+      | 4294967276 when i + 39 < size codes -> (
+        let body := ".C.C.C.C.C.C.C.C.C.C3AD3T3M-C.A.CC..C.Cr";
+        match get (image, 4 + 5 * (i + 34)) with
+          | 2 when spells codes body i 0 40 -> writer_match image codes texts i 0
+          | _                               -> 1
+      )
+      | _                                   -> 1
     | _                           -> primitive_helper image codes texts i
 
 // The eight records from 20 and the Add at 30 are already exact.
@@ -213,4 +214,84 @@ let put_word : bytes -> u32 -> u32 :=
     let result := slot_load t 48;
     let end    := at + store + drop + result;
     end + frame_move t 20 (pos + end)
+  )
+
+// Direct C0 byte reads at base + i or base + i * factor. Inspect the
+// original tokens even when a backward target has grouped slot calls.
+// At 12 and 15 the literal can have any value. Neither is followed by
+// Call, so the two Const opcodes are still available in the image.
+let reader_id : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | image codes texts i -> match spells codes ".C.C.C.C.C.C" i 0 12 with
+    | false -> 1
+    | true  -> match get (image, 5 * (i + 12) + 4) with
+      | 1 when spells codes ".C" (i + 13) 0 2 ->
+        match get (image, 5 * (i + 15) + 4) with
+          | 5 when spells codes "ACL.Cr" (i + 15) 0 6  ->
+            reader_fields image codes texts i 0 16
+          | 1 when spells codes "MACL.Cr" (i + 16) 0 7 ->
+            reader_fields image codes texts i 0 18
+          | _                                          -> 1
+      | _                                     -> 1
+
+// Check every slot and resolve the two moves, three stores, three
+// loads and checked index. The last move restores the initial frame.
+let reader_fields : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | image codes texts i j index -> (
+    let p := 5 * (i + j) + 5;
+    let (arg, op) := match j with
+      | 0  -> (4294967280, 62)
+      | 2  -> (40, 61)
+      | 4  -> (36, 61)
+      | 6  -> (32, 61)
+      | 8  -> (32, 60)
+      | 10 -> (36, 60)
+      | 13 -> (40, 60)
+      | _  -> (16, 62);
+    let target := load_word image (p + 5);
+    let valid  := match load_word image p = arg with
+      | true  -> primitive_helper image codes texts target = op
+      | false -> false;
+    match valid with
+      | true  -> match j with
+        | 10 -> reader_fields image codes texts i 13 index
+        | 13 -> reader_fields image codes texts i (index + 2) index
+        | _ when 13 < j -> (
+          let check := load_word image (p - 10);
+          match primitive_helper image codes texts check with
+            | 63 when index = 16 -> 77
+            | 63                 -> 78
+            | _                  -> 1
+        )
+        | _             -> reader_fields image codes texts i (j + 2) index
+      | false -> 1
+  )
+
+// Store all three arguments before overwriting the index register.
+// The load can observe the frame pointer, either scratch word or any
+// slot. Restore the frame only after the byte has been read. No
+// intervening store can touch the pointer, so adding 16 cannot wrap.
+let read_byte : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | t image at pos id -> (
+    let p     := 5 * load_word image (at + 1) + 5;
+    let enter := frame_move t 4294967280 pos;
+    let args  := ensure t 3;
+    let high  := store_pair t 36;
+    let low   := slot_store t 32;
+    let left  := word_left t;
+    let _     := push_entry t 1 0;
+    let _     := push_entry t 1 0;
+    let r     := get (t, 2562) % 9;
+    let _     := push_entry t 1 0;
+    let base  := load_word image (p + 60);
+    let sum   := match id with
+      | 77 when base < 4096 -> with_immediate t 45 r base
+      | 77 -> gen_const t 9 base + with_register t 45 r 9
+      | _  -> gen_const t 9 base + scale_add t r (load_word image (p + 75));
+    let pre   := enter + args + high + low + left + sum;
+    let index := index_add t (pos + pre) 0;
+    let load  := cache_load t (pos + pre + index);
+    let end   := pre + index + load;
+    let _     := put (t, 2564, 1);
+    let back  := step t 285212672 184549376 16;
+    end + back + gen (t, 2030043757)
   )

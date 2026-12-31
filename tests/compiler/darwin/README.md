@@ -34,7 +34,7 @@ stands for all suites.
 
 | Suite | Program | What it checks |
 | --- | --- | --- |
-| `tables` | [tables.lyr](tables.lyr) | The [calls of a process](#calls-of-a-process), [malformed images](#malformed-images-and-runtime-guards) and the [word reader](#word-reader-leaf) |
+| `tables` | [tables.lyr](tables.lyr) and [byte_calls.lyr](byte_calls.lyr) | The [calls of a process](#calls-of-a-process), [malformed images](#malformed-images-and-runtime-guards) and the [word reader](#word-reader-leaf) |
 | `loaded` | [loaded.lyr](loaded.lyr) | [Programs in memory](#programs-in-memory) |
 | `lifted` | [lifted.lyr](lifted.lyr) | [Calls through Coda](#calls-through-coda) |
 | `threads` | [threads.lyr](threads.lyr) | [Programs with threads](#programs-with-threads) |
@@ -153,6 +153,14 @@ first writes ABCD at 15, leaving BCA at 16 through 18. The second writes
 ABCD at 11 through 15 in separate runs. Check both returned addresses and
 the seven bytes at 12 through 18, respectively BCDDBCA, ABCDBCA, AAAAACA,
 ABABABA and ABCABCA.
+
+The byte readers add a wrapping offset of −1 to the first index and
+compute 2 + 12 × i for the second. With frame 16 the first read sees
+the checked index at 4 and the second sees the saved argument at 40.
+Check both results, the restored frame, bytes 4 and 12 and the low bytes
+at 32, 36 and 40. With frame 20 the first read sees the temporary
+frame pointer at 0. Check a failed retreat, a wrapped index beyond
+the length and a second index at the length after a successful write.
 
 The scaled address test calls two functions with opposite operand
 orders. A frame of 16 places the saved index at address 32 during
