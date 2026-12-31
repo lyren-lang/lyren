@@ -93,6 +93,20 @@ reuses temporary storage, each key pairs a record index with a round number
 above all plain addresses. Lowering uses the fresh root parameter list as
 its key and can reuse the same two words.
 
+A single-input transparent call can return a pair whose components contain
+large functions. For example, several fields in a result type can each
+project from `from_state s`. In the wide arena, [`finish`](calls.lyr) can
+reuse the opened pair from an earlier call with the same lambda, argument
+and local scope. The lookup shares slots with neutral applications. It
+checks the live range, tag and both children, then requires a completed
+entry pointing back to the earlier call. A pending prefix never qualifies.
+
+Each occurrence still gets a fresh call record, result type check and
+[kernel replay](kernel_calls.lyr). [Cases 242–245](../../../tests/compiler/evidence/mutations.md)
+change either saved input or one result without changing its type. The
+[theorem tests](../../../tests/compiler/evidence/theorems.lyr) repeat the
+projection under one budget and check a final field with a different state.
+
 In [`fits`](check.lyr), the checked value and both types predate conversion.
 On success only the value is needed. If comparison allocated more than eight
 records, start a new round before reclaiming them. Smaller comparisons keep

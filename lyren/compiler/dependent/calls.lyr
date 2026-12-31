@@ -2,7 +2,7 @@
 // and next lambda (92). Either kind of head can wait to open its type (105).
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, size)
 let env.package.dependent.arena
 let env.package.dependent.arena.(failed, first, node, second, tag_of, third)
 let env.package.dependent.kernel_calls.(bind_argument, verify_call)
@@ -168,20 +168,66 @@ let clause : bytes -> u32 -> u32 :=
 // For a single input it is itself the substitution environment.
 let finish : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b env head arg result body -> (
-    let cell     := node b 32 0 head arg 0;
-    let redex    := verify_call b head arg cell;
-    let bindings := match tag_of b head with
-      | 92 -> collect b head arg 0
-      | _  -> redex;
-    let normal := substitution.subst b bindings body;
+    let cell   := node b 32 0 head arg 0;
+    let redex  := verify_call b head arg cell;
     let scope  := inserted_locals b (arena.load32 b (arena.levels b)) env;
-    let entry  := node b 19 redex normal result scope;
+    let normal := match tag_of b head with
+      | _ when failed b -> 0
+      | 92              -> subst b (collect b head arg 0) body
+      | _ when tag_of b body = 47 -> pair_result b scope redex body
+      | _                         -> subst b redex body;
+    let entry := node b 19 redex normal result scope;
     match failed b with
       | true  -> 0
       | false -> (
         let _ := arena.store32 b (redex + 16) entry;
         entry
       )
+  )
+
+// Reuse only a completed pair value. Each source call keeps its own
+// argument, result type and evidence for independent replay.
+let pair_result : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b scope redex body -> match size b = arena.wide with
+    | false -> subst b redex body
+    | true  -> (
+      let head := first b redex;
+      let arg  := second b redex;
+      let (slot, prev) := find_call b 32 head arg redex;
+      let entry := third b prev;
+      let saved := match entry with
+        | 0 -> false
+        | _ when entry < redex -> match tag_of b entry with
+          | 19 when arena.at_pos b entry = prev -> third b entry = scope
+          | _                                   -> false
+        | _                    -> false;
+      match saved with
+        | true  -> first b entry
+        | false -> (
+          let value := subst b redex body;
+          let _     := arena.store32 b slot redex;
+          value
+        )
+    )
+
+// Wide arena only. Drop the two alignment bits to select one of 8192 slots.
+// After a rewind only candidates in [base, stop) are live. Compare the tag
+// and both children, ignoring the cache words of a neutral application.
+let {super} find_call : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b kind head arg stop -> (
+    let top  := arena.load32 b (arena.base b);
+    let slot := arena.data_size b + (head * 2654435761 + arg) / 4 % 8192 * 4;
+    let cand := arena.load32 b slot;
+    let same := match cand - top < stop - top with
+      | false -> false
+      | true  -> match get (b, cand) with
+        | tag when tag = kind -> match arena.load32 b (cand + 8) with
+          | x when x = head -> arena.load32 b (cand + 12) = arg
+          | _               -> false
+        | _                   -> false;
+    match same with
+      | true  -> (slot, cand)
+      | false -> (slot, 0)
   )
 
 let collect : bytes -> u32 -> u32 -> u32 -> u32 :=

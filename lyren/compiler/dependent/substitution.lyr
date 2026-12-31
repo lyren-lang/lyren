@@ -184,19 +184,22 @@ let subst_composite : bytes -> u32 -> u32 -> u32 -> u32 :=
       (subst_sides b env (third b term))
     | _  -> subst_fields b env term
 
+// These reads are on known applications (10), so the record is non-null.
+// Fetch the children once and read the cache key directly on every probe.
 let subst_application : bytes -> u32 -> u32 -> u32 :=
   | b env term -> match cached_application b term env with
     | 0 -> (
-      let head  := first b term;
+      let head  := load32 b (term + 8);
+      let arg   := load32 b (term + 12);
       let value := match tag_of b head with
-        | 10 when load32 b 44 = 0 -> calls.reduce b env head (second b term)
-        | _ -> apply b (subst b env head) (subst b env (second b term));
+        | 10 when load32 b 44 = 0 -> calls.reduce b env head arg
+        | _                       -> apply b (subst b env head) (subst b env arg);
       save_application b term env value
     )
     | cached -> cached
 
 let {super} cached_application : bytes -> u32 -> u32 -> u32 :=
-  | b term key -> match third b term = application_key b key with
+  | b term key -> match load32 b (term + 16) = application_key b key with
       | true  -> arena.load32 b (term + 4)
       | false -> 0
 
@@ -226,30 +229,18 @@ let {super} save_application : bytes -> u32 -> u32 -> u32 -> u32 :=
       result
     )
 
-// Both addresses are word aligned. Drop the two constant bits before
-// selecting one of 8192 slots in the wide arena's sharing table.
-// After a rewind only candidates in [base, cursor) are live. Compare
-// both children of an application (10), ignoring its two cache words.
 let {super} apply : bytes -> u32 -> u32 -> u32 :=
   | b head arg -> match true with
     | _ when tag_of b head = 12  -> instance b head arg
     | _ when size b = arena.wide -> (
-      let p    := arena.load32 b 20;
-      let top  := arena.load32 b 3900016;
-      let slot := 3904136 + (head * 2654435761 + arg) / 4 % 8192 * 4;
-      let cand := arena.load32 b slot;
-      let hit  := match true with
-        | _ when cand - top < p - top -> match get (b, cand) with
-          | 10 when arena.load32 b (cand + 8) = head ->
-            arena.load32 b (cand + 12) = arg
-          | _                                        -> false
-        | _                           -> false;
+      let p := arena.load32 b 20;
+      let (slot, hit) := calls.find_call b 10 head arg p;
       match hit with
-        | true  -> cand
-        | false -> (
+        | 0 -> (
           let _ := arena.store32 b slot p;
           node b 10 0 head arg 0
         )
+        | _ -> hit
     )
     | _                          -> node b 10 0 head arg 0
 
