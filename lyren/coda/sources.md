@@ -434,7 +434,7 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     `wire2_lanes.lyr` if it is about vectors.
 44. [lower.lyr](lower.lyr) closes the dispatchers and lowers the request wrappers with
     [closure_emit.lyr](closure_emit.lyr) after the last reachable lambda.
-    [later.lyr](later.lyr) lists what stands between them and needs no expression of the
+    [later.lyr](later.lyr) lists what follows them and needs no expression of the
     source. `coda_finish` emits that at the number which `coda_lower` keeps for it.
     [closing.lyr](closing.lyr) adds drops, the program entry and frame space in
     `coda_finish`.
