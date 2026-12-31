@@ -40,7 +40,7 @@ backup: absent.txt: there is no such file
 | `read_into path data` | `fs.read` and those of `vec.append` | Puts all bytes of a file behind those of `data`, a `mut (vec u8)`, and gives their number. If its provider has no room for all of them, it fails with `oom` |
 | `read_to_string path` | `fs.read` | The text of a file, or `no_text` if it is no UTF-8 |
 | `open path body` | `fs.read` and those of `body` | Opens a file, lends it to `body` and closes it again, see [below](#a-file-piece-by-piece) |
-| `read_from file most data` | `fs.read` and those of `vec.append` | Puts the next bytes of an open file, at most `most` or 65,536, behind those of `data`, and gives their number. 0 is the end |
+| `read_from file most data` | `fs.read` and those of `vec.append` | Puts the next bytes of an open file, at most `most` or 262,144, behind those of `data`, and gives their number. 0 is the end |
 | `write path data`, `write_text path text` | `fs.write` | The bytes or the text become the whole file |
 | `append path data`, `append_text path text` | `fs.write` | They go to the end of the file, which is new if there is none |
 | `create_new path data`, `create_new_text path text` | `fs.write` | They become a new file, or `taken` if something stands there |

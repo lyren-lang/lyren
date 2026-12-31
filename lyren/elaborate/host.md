@@ -34,7 +34,7 @@ at its colon, as [EFF.HOST.002](../.x/tests/effects/host/operations.lyr) shows.
 | `run_command` | `u32 -> u32 -> ref string -> result (u32, string) u32 / process` | Runs a program as `run_program` does. In the first input 1 passes the environment on, 2 more takes what the program writes to its output, which is empty otherwise, and other flags select input and output files, see [below](#how-a-program-starts) |
 | `take_time` | `() -> (u32, u32) / clock` | Seconds and nanoseconds of a clock that never goes back |
 | `pour_file` | `ref string -> mut (vec u8) -> result u32 u32 / alloc, fs.read, state` | How many bytes a file has, which lie behind those of the vec then |
-| `pour_input` | `u32 -> mut (vec u8) -> result u32 u32 / alloc, io, state` | The same for the next bytes of the standard input, at most as many as the first input says and at most 65,536. 0 is the end |
+| `pour_input` | `u32 -> mut (vec u8) -> result u32 u32 / alloc, io, state` | The same for the next bytes of the standard input, at most as many as the first input says and at most 262,144. 0 is the end |
 | `open_file` | `ref string -> result u32 u32 / fs.read` | Opens a file to read it, and gives the number that stands for it |
 | `pour_open` | `u32 -> u32 -> mut (vec u8) -> result u32 u32 / alloc, fs.read, state` | As `pour_input`, for the open file with the first number |
 | `close_file` | `u32 -> result () u32 / fs.read` | Closes the file, and the number may stand for another one later |
@@ -126,7 +126,7 @@ A port and a connection are numbers, which the system gives. A program should us
 | `pair_peers` | `() -> result (u32, u32) u32 / net` | Two connected ends within this program, for tasks on different workers. A program should use [`env.std.channel`](../std/next/channel.md) |
 | `take_peer` | `u32 -> result u32 u32 / async, net` | The next caller of a listener |
 | `call_peer` | `ref string -> u32 -> result u32 u32 / async, net` | A connection to an address and a port |
-| `pour_peer` | `u32 -> u32 -> mut (vec u8) -> result u32 u32 / alloc, async, net, state` | How many bytes came, at most 65,536, which lie behind those of the vec then. 0 is the end, or that none were wanted. `err 12` says that the vec got no room for as many more as the second input says, or for 65,536 if that is less, and then none is taken. A task that is given up while it waits leaves the bytes of the vec as they were, but the room that it asked for stays with the vec. A recorded run has the bytes, as in `pour_peer 5 9 = ok (bytes "hey")` |
+| `pour_peer` | `u32 -> u32 -> mut (vec u8) -> result u32 u32 / alloc, async, net, state` | How many bytes came, at most 262,144, which lie behind those of the vec then. 0 is the end, or that none were wanted. `err 12` says that the vec got no room for as many more as the second input says, or for 262,144 if that is less, and then none is taken. A task that is given up while it waits leaves the bytes of the vec as they were, but the room that it asked for stays with the vec. A recorded run has the bytes, as in `pour_peer 5 9 = ok (bytes "hey")` |
 | `tell_peer` | `u32 -> bytes -> result u32 u32 / async, net` | How many of the bytes the system took. 0 means that there was no room and now there is |
 
 `tell_peer` and `pour_peer` on ordinary descriptors complete one byte request
@@ -208,7 +208,7 @@ machine. Without one they stop at the first operation.
 | | In a native program |
 | --- | --- |
 | An argument that is no UTF-8 | The program ends with status 1 and `An argument is not text`, since a `string` holds text |
-| The input | Comes in pieces of at most 64 KiB |
+| The input | Comes in pieces of at most 256 KiB |
 | A path with a NUL | `err 22`, without asking the system, which would open the file of the part before it |
 | A name in a directory or a link that is no UTF-8 | `err 84` |
 | A stream other than 1 and 2 | `err 9` |

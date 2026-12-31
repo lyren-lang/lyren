@@ -32,7 +32,7 @@ let answered :
 | `port_of listener` | The number of the port |
 | `accept listener body` | Waits for the next caller and lends `body` the `stream` to it |
 | `connect host port body` | Calls a port and lends `body` the `stream` |
-| `read_into stream most data` | Puts the next bytes, at least one, behind those of the vec `data`. The answer is how many came, and 0 is the end. If `most` is 0, the answer is 0 at once. The vec first makes room for `most` more bytes, or for 65,536 if that is less. If its provider refuses that, `read_into` fails with `oom` and has taken nothing |
+| `read_into stream most data` | Puts the next bytes, at least one, behind those of the vec `data`. The answer is how many came, and 0 is the end. If `most` is 0, the answer is 0 at once. The vec first makes room for `most` more bytes, or for 262,144 if that is less. If its provider refuses that, `read_into` fails with `oom` and has taken nothing |
 | `write stream data` | Sends all bytes, and waits while the other end has no room |
 
 `listen`, `accept` and `connect` give what `body` gives, or the error that kept it from
