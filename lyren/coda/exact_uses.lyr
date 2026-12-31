@@ -3,8 +3,8 @@
 // the range, as for `nat b` with a `u32`. If the range fits a small number of
 // exact_ints.lyr, the word has no block and every owner may take it. Another number has its
 // digits copied where something behind may use the name again, and its last use takes them.
-// So `(n, n)` asks for one block if `n` has one. This is a request that chapter 15 has not,
-// as the one of `nat b` for a `u64` is.
+// The provider in place is not asked for such a block, see exact_request, as chapter 15 has
+// no request there. A closure holds the digits in its environment, see exact_captures.lyr.
 //
 // The table holds a count, for each open match how long the table was in front of it, and
 // for each name that was taken its binder and whether this happened in an earlier arm.
@@ -57,7 +57,7 @@ let exact_take : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u
       vs
     )
     | _ when exact_stays b e f node binder ty   -> (
-      let word := exact_copied e f (ir_vlist_at f vs) at;
+      let word := exact_copied e f (ir_vlist_at f vs) true at;
       ir_vlist_push e f word at
     )
     | _ -> (
@@ -173,14 +173,21 @@ let number_behind : u32 -> u32 -> u32 :=
       | _ -> number_used_behind
 
 // The range of a name lies above its flag, see fr_set_bflag: 0 if the source does not tell
-// it, k if the value is below 2^(2 * k), and 31 if it may need a block. exact_scan reads it
-// once for the whole unit. A binding whose type is a letter there stays unread.
-let exact_wide_range := 31
+// it, k below 16 if the value is below 2^(4 * k), k up to 30 if it is below 2^(2^(k - 10)),
+// and 31 if the value may be any. exact_scan reads it once for the whole unit. A binding
+// whose type is a letter there stays unread.
+let exact_small_range := 16
 
+let exact_open_range  := 31
+
+// More bits than any range that is read.
+let exact_open_bits := 16777216
+
+// How many bits a small number of a known range takes, or 0.
 let exact_known_bits : bytes -> u32 -> u32 :=
   | f binder -> match exact_range f binder with
-    | 31 -> 0
-    | k  -> 2 * k
+    | k when k < exact_small_range -> 4 * k
+    | _                            -> 0
 
 let exact_range : bytes -> u32 -> u32 :=
   | f binder -> get (f, fr_bflag_idx binder) / 8
@@ -278,8 +285,20 @@ let exact_scan_inputs : bytes -> bytes -> u32 -> u32 :=
 
 let exact_range_of : u32 -> u32 :=
   | bits -> match bits < 61 with
-    | true  -> (bits + 1) / 2
-    | false -> exact_wide_range
+    | true  -> (bits + 3) / 4
+    | false -> exact_wide_range bits exact_small_range
+
+let exact_wide_range : u32 -> u32 -> u32 :=
+  | bits range -> match true with
+    | _ when range = exact_open_range      -> range
+    | _ when exact_range_bits range < bits -> exact_wide_range bits (range + 1)
+    | _                                    -> range
+
+let exact_range_bits : u32 -> u32 :=
+  | range -> match true with
+    | _ when range < exact_small_range -> 4 * range
+    | _ when range = exact_open_range  -> exact_open_bits
+    | _                                -> 64 * coda_pow2 (range - exact_small_range)
 
 let exact_scan_closure : bytes -> u32 -> bool -> u32 :=
   | f clause stays -> match stays with
@@ -287,14 +306,14 @@ let exact_scan_closure : bytes -> u32 -> bool -> u32 :=
     | true  -> put (f, fr_bflag_idx clause, 8)
 
 // Whether a closure that only reads a number may leave the frame around, which keeps the
-// block of that number. The checker lets it do so for a known range. One that has a name
-// and is only called stays, and so does an input of most calls. exact_scan marks the
-// clauses of these.
+// block of that number. The checker lets it do so for a known range, and the closure takes
+// the digits along then. One that has a name and is only called stays, and so does an input
+// of most calls. exact_scan marks the clauses of these.
 let exact_leaves : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | e f clause binder ty -> match true with
-    | _ when opposite (exact_type e (resolve e ty))             -> false
-    | _ when opposite (exact_range f binder = exact_wide_range) -> false
-    | _ -> exact_range f clause = 0
+    | _ when opposite (exact_type e (resolve e ty))   -> false
+    | _ when exact_range f binder < exact_small_range -> false
+    | _                                               -> exact_range f clause = 0
 
 // Whether each use of a function from this node on is a call that gives no function.
 let exact_only_called : bytes -> bytes -> u32 -> u32 -> bool :=
@@ -324,25 +343,26 @@ let exact_bits : bytes -> bytes -> bytes -> u32 -> u32 :=
     let left := first_child b node;
     match node_kind b node with
       | k when k = tree_name     -> match marked_meaning e node with
-        | means_local binder -> 2 * exact_range f binder
-        // The range of a constant is known, but not read here.
-        | means_declared _   -> 2 * exact_wide_range
-        | means_prelude      -> 0
-        | means_nothing      -> 0
+        | means_local binder   -> exact_range f binder |> exact_range_bits
+        | means_declared index -> match unwrapped b (declaration_value e index) with
+          | value when numeral_node b value ->
+            exact_digit_bits b (node_start b value) (node_end b value) 0
+          | _                               -> exact_open_bits
+        | means_prelude -> 0
+        | means_nothing -> 0
       | k when k = tree_apply    -> match exact_converts b e node with
         | false -> 0
         | true  -> (
           let from := next_sibling b left;
           let ty   := resolve e (coda_node_type b e from);
           match true with
-            | _ when exact_type e ty  -> exact_bits b e f from
-            | _ when coda_is_int e ty -> coda_int_width e ty
-            | _                       -> 0
+            | _ when exact_type e ty -> exact_bits b e f from
+            | _                      -> coda_int_width e ty
         )
       | k when k = tree_infix    -> exact_both_bits b node (exact_bits b e f left)
         (exact_bits b e f (next_sibling b left))
       | k when k = tree_sequence -> exact_bits b e f (last_sibling b left)
-      | k when k = tree_match    -> 2 * exact_wide_range
+      | k when k = tree_match    -> exact_arms_bits b e f (matching_arms b node) 1
       | _ when numeral_node b node -> exact_digit_bits b (node_start b node)
         (node_end b node) 0
       | _                          -> 0
@@ -361,16 +381,31 @@ let exact_converts : bytes -> bytes -> u32 -> bool :=
         | _             -> false
   )
 
+let exact_arms_bits : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f arm most -> match arm with
+    | 0 -> most
+    | _ -> match exact_bits b e f (clause_body b arm) with
+      | 0    -> exact_open_bits
+      | bits -> exact_arms_bits b e f (next_sibling b arm) (larger most bits)
+
+// Whether the checker knows the range of an expression by what is read here.
+let exact_bounded : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f node -> (
+    let bits := exact_bits b e f node;
+    bits - 1 < exact_open_bits - 1
+  )
+
 // The larger of two sizes and a carry for a sum or a difference, and both together for a
 // product. The checker also knows the range of what a guard bounds, which is not read here.
 let exact_both_bits : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b node left right -> match node_detail b node with
-    | _ when left = 0  -> 2 * exact_wide_range
-    | _ when right = 0 -> 2 * exact_wide_range
-    | 42               -> left + right
-    | 43               -> exact_carried left right
-    | 45               -> exact_carried left right
-    | _                -> 0
+    | _ when left = 0  -> exact_open_bits
+    | _ when right = 0 -> exact_open_bits
+    | _ when exact_open_bits - 1 < larger left right -> exact_open_bits
+    | 42 -> left + right
+    | 43 -> exact_carried left right
+    | 45 -> exact_carried left right
+    | _  -> 0
 
 let exact_carried : u32 -> u32 -> u32 :=
   | left right -> match left < right with

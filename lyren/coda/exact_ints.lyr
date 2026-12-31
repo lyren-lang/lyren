@@ -89,9 +89,12 @@ let lower_exact_arith :
     match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> (
-        let signed := 0 < integer_form e ty / integer_signed % 2;
-        let word   := exact_operate e f x y op signed at;
-        let _      := dr_emit_drops_to e f mark at;
+        let signed  := 0 < integer_form e ty / integer_signed % 2;
+        let bounded := match exact_bounded b e f left with
+          | true  -> exact_bounded b e f right
+          | false -> false;
+        let word := exact_operate e f x y op signed bounded at;
+        let _    := dr_emit_drops_to e f mark at;
         ir_vlist_one e f word at
       )
   )
@@ -102,8 +105,9 @@ let lower_exact : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     | false -> unsupported e missing_type_form at
     | true  -> lower_scalar b e f node at
 
-let exact_operate : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
-  | e f x y op signed at -> (
+let exact_operate :
+  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool -> u32 -> u32 :=
+  | e f x y op signed bounded at -> (
     let odd := emit_binary e f op_and x y at;
     let (short, ok) := match op = op_mul with
       | true  -> exact_short_product e f x y at
@@ -122,7 +126,7 @@ let exact_operate : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
     let pair  := command_pair e f x y;
     let _     := ir_vlist_push e f many at;
     let k     := emit_rt_call_n e f rt_exact_room pair 3 1 at;
-    let block := exact_request e f k at;
+    let block := exact_request e f k bounded at;
     let args  := command_pair e f x y;
     let word  := match op = op_mul with
       | true  -> (
@@ -193,17 +197,24 @@ let exact_check_order : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       eff_guard_failure e f ok (fixed_failure failure_out_of_range) at
     )
 
-// Ask the provider in place for a block of a class, and note the class there. A bounded
-// number may be made where no failure is allowed, and then no room ends the program.
-let exact_request : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f k at -> (
-    let _     := exact_needs_heap f;
-    let block := req_from_provider e f k 4 at;
-    let made  := ir_new_block e f 0 0 at;
-    let full  := ir_new_block e f 0 0 at;
-    let _     := host_when e f block made full;
-    let _     := ir_enter_block f full;
-    let _     := match eff_has_handler e f (fixed_failure failure_oom) with
+// Ask the provider in place for a block of a class, and note the class there. By chapter 15
+// a bounded number has no request. It gets a block of the heap, which charges no provider.
+// So does one that is made where the row allows no failure, since the checker found its
+// bound. No room for it ends the program, as at the end of the call stack.
+let exact_request : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | e f k bounded at -> (
+    let _    := exact_needs_heap f;
+    let asks := match bounded with
+      | true  -> false
+      | false -> eff_has_handler e f (fixed_failure failure_oom);
+    let block := match asks with
+      | true  -> req_from_provider e f k 4 at
+      | false -> req_alloc_class   e f k 4 at;
+    let made := ir_new_block e f 0 0 at;
+    let full := ir_new_block e f 0 0 at;
+    let _    := host_when e f block made full;
+    let _    := ir_enter_block f full;
+    let _    := match asks with
       | true  -> eff_raise_or_trap e f (fixed_failure failure_oom) at
       | false -> (
         let _ := emit_rt_call_n e f rt_exact_full 0 0 0 at;

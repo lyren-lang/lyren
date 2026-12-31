@@ -83,7 +83,7 @@ waits for code, not for an answer.
 | A recursion without a bound, memory for work behind `k`, a place of run-time size | The inferred [`fail stack_full`](../.x/spec/31-cost.md#depth-and-effects) | Lyren, the checker. Decided in [#3575](https://github.com/lyren-lang/lyren/issues/3575) |
 | Recursive `async` functions, `spawn` in a helper | A check of the states that are kept. It accepts a function that awaits itself today | Lyren, the checker. Decided in [#3582](https://github.com/lyren-lang/lyren/issues/3582) |
 | Texts with holes | `oom` for a full text space | Done for the holes of an owned text on both paths. A text from the host and the digits that `debug` prints still end the program ([data.md](data.md)). Both paths ask the provider of `with alloc` ([#3566](https://github.com/lyren-lang/lyren/issues/3566)) |
-| A copy without a request of a `nat` whose range the checker knows but which may take more than 62 bits, as in `let n := nat b; (n, n)` for a `u64` | A number of a wider form in line. [exact_uses.lyr](exact_uses.lyr) copies the digits into a block for each owner but the last, and asks the provider in place for it, as `nat b` itself does. A closure that may leave the block of such a number is refused. The checker refuses any other second owner ([#3597](https://github.com/lyren-lang/lyren/issues/3597)) | Coda (`exact_left_closure`) |
+| A closure that leaves its frame with a `nat` of a known range that [exact_uses.lyr](exact_uses.lyr) does not read, as `n * n` below a guard on `n`, or with one of more than 8,192 bits | The bound of the checker for the name, as a mark of the tree. The closure has [room for the digits](exact_captures.lyr) that it reads otherwise ([#3597](https://github.com/lyren-lang/lyren/issues/3597)) | Coda (`exact_left_closure`) |
 | `dyn` | How a program makes, calls and stores one. A use is rejected | Lyren, [#9318](https://github.com/lyren-lang/lyren/issues/9318) |
 | `ref_cell` | Its operations, its guards and the answer on a conflict. A use is rejected | Lyren, [#9316](https://github.com/lyren-lang/lyren/issues/9316) |
 | `mem.reserve`, pinned places | The form of a layout, the use of a block and its end. A use is `unsupported type` | Lyren, [#9317](https://github.com/lyren-lang/lyren/issues/9317) |
@@ -133,8 +133,9 @@ owner, as for both parts of `(x, x)`, needs checked bounds that give each copy a
 inline form, see [chapter 15](../.x/spec/15-numeric.md#ownership-of-digits), decided in
 [#3597](https://github.com/lyren-lang/lyren/issues/3597). Without them the value
 moves. So the lowering counts no owners of digits. Only `nat.copy`, `int.copy` and a
-second owner of more than 60 bits [copy them](exact_convert.lyr), into a block of the
-provider in place.
+second owner of more than 60 bits [copy them](exact_convert.lyr). The first two ask the
+provider in place. A number of a known range has no request, so its block comes from the
+heap and charges [no provider](exact_ints.lyr) (`exact_no_request`).
 
 | Type or operation | Lowering |
 | --- | --- |

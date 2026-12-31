@@ -198,9 +198,10 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     comparison, logical and checked conversion operations. [products.lyr](products.lyr) has
     the upper half of a product and the division by a power of two,
     [exact_ints.lyr](exact_ints.lyr) `nat` and `int`, [exact_convert.lyr](exact_convert.lyr)
-    their conversions, whose helpers [exact_rt.lyr](exact_rt.lyr),
-    [exact_digits_rt.lyr](exact_digits_rt.lyr) and [exact_words_rt.lyr](exact_words_rt.lyr)
-    write, [ratios.lyr](ratios.lyr) `rational` and [ratio_rt.lyr](ratio_rt.lyr) its helpers,
+    their conversions, [exact_captures.lyr](exact_captures.lyr) those in closures,
+    [exact_rt.lyr](exact_rt.lyr), [exact_digits_rt.lyr](exact_digits_rt.lyr) and
+    [exact_words_rt.lyr](exact_words_rt.lyr) their helpers,
+    [ratios.lyr](ratios.lyr) `rational` and [ratio_rt.lyr](ratio_rt.lyr) its helpers,
     [ratio_text.lyr](ratio_text.lyr) its text,
     [tall_ints.lyr](tall_ints.lyr) integers of more than 1024 bits and
     [tall_rt.lyr](tall_rt.lyr) their helpers,

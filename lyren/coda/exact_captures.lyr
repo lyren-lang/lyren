@@ -1,0 +1,68 @@
+// The digits of a `nat` or an `int` within the environment of a closure.
+//
+// Chapter 15 lets a closure take a number along that copies, whose range is known then. If
+// it may leave the frame around, that number may need more room than its word has, see
+// exact_uses.lyr. The environment has that room itself:
+//
+//   0   the word of a small number, or only the sign of a larger one
+//   8   the class, the count and the digits, as in a block of exact_ints.lyr
+//
+// So a copy of the environment is a copy of the number, and nobody gives a block back. No
+// address stands in it, since it may move to the frame of the caller. The body borrows the
+// digits there and copies them where it gives the number away.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The type of the room: words of 64 bits, at most 16 in each part.
+let exact_held_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f binder at -> match exact_range f binder |> exact_range_bits with
+    | bits when 8192 < bits -> unsupported e missing_memory at
+    | bits -> exact_room_type e (bits / 64 + 2) at
+
+let exact_room_type : bytes -> u32 -> u32 -> u32 :=
+  | e words at -> match words < 17 with
+    | true  -> new_scalar e type_integer (64 * words) at
+    | false -> (
+      let rest := exact_room_type e (words - 16) at;
+      new_type e type_product (exact_room_type e 16 at) rest 0 at
+    )
+
+let exact_hold : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f word room at -> (
+    let old    := emit_unary e f op_wrap word at;
+    let small  := emit_binary e f op_and old (emit_const32 e f 1 at) at;
+    let done   := ir_new_block e f 0 0 at;
+    let one    := ir_new_block e f 0 0 at;
+    let large  := ir_new_block e f 0 0 at;
+    let _      := host_when e f small one large;
+    let _      := ir_enter_block f one;
+    let _      := emit_store64 e f room word at;
+    let _      := ir_end_jump f done 0 0;
+    let _      := ir_enter_block f large;
+    let sign   := emit_binary e f op_and word (emit_const64 e f 0 4294967295 at) at;
+    let _      := emit_store64 e f room sign at;
+    let four   := emit_const32 e f 4 at;
+    let from   := emit_binary e f op_add old four at;
+    let digits := emit_binary e f op_shl (emit_load32 e f from at)
+      (emit_const32 e f 2 at) at;
+    let bytes := emit_binary e f op_add digits four at;
+    let _     := emit_copy e f (heap_addr_at e f room 12 at) from bytes at;
+    let _     := ir_end_jump f done 0 0;
+    ir_enter_block f done
+  )
+
+let exact_held : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f room at -> (
+    let word  := emit_load64 e f room at;
+    let block := emit_unary e f op_extend_u (heap_addr_at e f room 8 at) at;
+    let large := emit_binary e f op_or word block at;
+    let one   := emit_const64 e f 1 0 at;
+    let small := emit_binary e f op_and word one at;
+    // All bits for a larger number, and none for a small one.
+    let mask := emit_binary e f op_sub small one  at;
+    let kept := emit_binary e f op_and large mask at;
+    let zero := emit_const64 e f 0 0 at;
+    let odd  := emit_binary e f op_and word (emit_binary e f op_sub zero small at) at;
+    ir_vlist_one e f (emit_binary e f op_or kept odd at) at
+  )
