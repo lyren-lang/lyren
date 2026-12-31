@@ -127,3 +127,90 @@ let frame_test : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _     := push_entry t 2 (load_word image (p + 11) + extra);
     load + cmp + check + spare
   )
+
+// A direct call of a C0 wrapper that returns put4 (buffer, index, value).
+// Match before layout while codes still describes the original records.
+// A dot can stand for several opcodes. Every large Const below has a
+// nonzero operand. Drop at record 34 needs its own opcode test.
+let helper_at : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | image codes texts i -> match get (codes, i) with
+    | 46 when i + 39 < size codes -> (
+      let body := ".C.C.C.C.C.C.C.C.C.C3AD3T3M-C.A.CC..C.Cr";
+      match spells codes body i 0 40 with
+        | true  -> match get (image, 4 + 5 * (i + 34)) with
+          | 2 -> writer_match image codes texts i 0
+          | _ -> 1
+        | false -> 1
+    )
+    | _                           -> primitive_helper image codes texts i
+
+// The eight records from 20 and the Add at 30 are already exact.
+// Check each remaining constant and resolve each Call independently.
+let writer_match : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | image codes texts i j -> match j with
+    | 20 -> writer_match image codes texts i 28
+    | 30 -> writer_match image codes texts i 31
+    | 34 -> writer_match image codes texts i 35
+    | 39 -> 76
+    | _  -> (
+      let arg      := load_word image (5 * (i + j) + 5);
+      let expected := writer_operand j;
+      let actual   := match get (codes, i + j) with
+        | 67 -> primitive_helper image codes texts arg
+        | _  -> arg;
+      match actual = expected with
+        | true  -> writer_match image codes texts i (j + 1)
+        | false -> 1
+    )
+
+// The stores descend from slot 44 through 32. The loads ascend.
+// Save the value again at 48 before the index and word helpers.
+let writer_operand : u32 -> u32 :=
+  | 0             -> 4294967276
+  | 1             -> 62
+  | 2             -> 44
+  | 4             -> 40
+  | 6             -> 36
+  | 8             -> 32
+  | 10            -> 32
+  | 12            -> 36
+  | 14            -> 40
+  | 16            -> 44
+  | 18            -> 48
+  | 19            -> 61
+  | 28            -> 63
+  | 29            -> 4294967293
+  | 31            -> 48
+  | 33            -> 65
+  | 35            -> 48
+  | 37            -> 20
+  | 38            -> 62
+  | j when j < 10 -> 61
+  | _             -> 60
+
+// Two STPs leave all four arguments in their original registers.
+// The slot stores at 12 are hidden by the word helper's store there.
+// Its destination can overlap the frame pointer or the saved result,
+// so reload the slot and check the final frame move even on success.
+let put_word : bytes -> u32 -> u32 :=
+  | t pos -> (
+    let enter  := frame_move t 4294967276 pos;
+    let args   := ensure t 4;
+    let high   := store_pair t 40;
+    let low    := store_pair t 32;
+    let _      := push_entry t 1 0;
+    let _      := push_entry t 1 0;
+    let _      := push_entry t 1 0;
+    let rv     := get (t, 2562) % 9;
+    let saved  := gen (t, 3103785280 + 256 * 48 + rv);
+    let check  := last_byte t;
+    let pre    := enter + args + high + low + saved + check;
+    let index  := index_add t (pos + pre) 3;
+    let value  := slot_load t 48;
+    let at     := pre + index + value;
+    let store  := word_store t (pos + at);
+    let drop   := cache_drop t;
+    let result := slot_load t 48;
+    let end    := at + store + drop + result;
+    end + frame_move t 20 (pos + end)
+  )

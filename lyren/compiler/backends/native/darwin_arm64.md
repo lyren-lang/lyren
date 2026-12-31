@@ -142,6 +142,24 @@ that holds it gets the code in place:
 | 71 | Store a byte and return it | Keep the value in its register across the index check |
 | 72, 73 | Call returning a constant or a sum | Check the frame with CMP and push the result |
 | 74, 75 | Call computing a scaled address | Preserve the argument stores and use ADD with LSL or MADD |
+| 76 | Call returning the result of put4 | Store four arguments with STP and reload the result after the write |
+
+Group 76 recognizes the 40 records of a direct wrapper around
+[put4](../../../bootstrap/c0/core/calling-convention.md). Check each
+operand and each helper body before layout. The callee and its interior
+entries remain available. The offset retreats by 20. Two descending
+stores leave the four arguments in registers in the order needed for
+the index check and the extra save at slot 48. The word helper replaces
+the scratch word at 12 before any possible read of it. Keep its ordered
+copy for destinations below 16. The destination can overwrite the frame
+pointer or slot 48. Read the new offset and slot before moving forward
+by 20, checking for overflow.
+
+Require four inputs, three spare operand slots and two return slots.
+One word replaces the four arguments. Charge 677 records. The two frame
+moves cost 44, five slot stores cost 300 and six slot reads cost 216.
+Add 8 for the last byte, 53 for the checked index with its adjustment,
+53 for the word write, 1 for Drop and 2 for Call and Return.
 
 Groups 72 and 73 replace only a direct Call. Its target must start
 with a group 62 retreat by 0 through 65,535, compute the result, move
@@ -275,7 +293,7 @@ to the lower address and the first to the higher address.
 
 A group charges all its records and needs as much room on both stacks as they do.
 It also leaves the lowest 16 bytes of the memory as they do, since a program can
-read them. The word at 12 is the only exception: ids 66 and 69 omit it where a later
+read them. The word at 12 is the only exception: ids 66, 69 and 76 omit it where a later
 store replaces it before anything reads it. Inspect at most 32 more
 records. If the last record starts a slot read or a frame move, stop
 there. Skipping both records would wrap the remaining count.

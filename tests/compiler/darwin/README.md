@@ -140,6 +140,12 @@ both preserve the initial frame. With only one slot the first call
 must trap. The last call enters at A, bypassing the retreat. Advancing
 by 16 then gives 4112 from 4096 and traps from 65535.
 
+The word wrapper writes ABCD to an eight-byte region. The test checks
+the final valid index, the next index and a frame underflow. A write at
+47 replaces the first byte of the saved result with B. A write at 13
+copies A over the remaining scratch bytes. At 0 the write changes the
+frame pointer before the result is reloaded and the frame advances.
+
 The scaled address test calls two functions with opposite operand
 orders. A frame of 16 places the saved index at address 32 during
 each call. The test prints the returned address, the low byte at
