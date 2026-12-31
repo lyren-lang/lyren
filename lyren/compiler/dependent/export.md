@@ -82,6 +82,12 @@ the export table. The
 - `bound <order> <given_or_0>`, `joint <a> <b>`, `scaled <a> <b>`,
   `refuted <motive> <proof>`
 
+When instantiating a function type, a `path` carrier can become an order
+(`le`). Check both endpoints at that order. They then convert as
+[proofs of the same order](numbers.md), even if they were bare applications
+or projections in the generic type. A `bound` retains the original proof
+for checking. A missing path endpoint cannot serve as a proof.
+
 ### Cubical Paths, Composition and Glue
 
 - `refl <x>`, `path <carrier> <left> <right>`,

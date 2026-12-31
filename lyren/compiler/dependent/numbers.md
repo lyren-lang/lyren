@@ -35,8 +35,15 @@ The checker puts each proof into a record 72 that states its order. Conversion c
 two of these by their orders alone. It also takes a proof and the record around it for
 one, as in `f = (| h -> f h)`. If a substitution makes an order out of the type of an
 input, the input gets its record there. So `| h k -> refl` proves `is_prop (m ≤ n)` for
-`is_prop a = ∀ (x y : a) -> x = y`. The call `f 0` of an input `f : nat -> a` gets none,
-and `f 0 = f 1` needs such a proof of `is_prop (m ≤ n)`.
+`is_prop a = ∀ (x y : a) -> x = y`.
+
+For `f : nat -> a`, the calls in `f 0 = f 1` have no order to record until
+the carrier `a` becomes `m ≤ n`. At that point [path substitution](kernel_paths.lyr)
+records both ends as proofs, keeping the calls for the kernel to check.
+The same rule applies to projections. It does not identify the ends of
+a path at `nat` or at another path type. See
+[PRF.NUMBER.084–085 and 110–111](../../.x/tests/evidence/numbers/orders.lyr)
+and the [damaged proofs](../../../tests/compiler/evidence/mutations.md).
 
 - A sum lists each product once. So `x + 2 * x` has one product that counts three times.
 - Products and factors have no order. Two sums are one number if each product of the
