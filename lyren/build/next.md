@@ -228,11 +228,12 @@ header contributes only empty frames. The driver includes such leading
 groups before the first group that could need a prefix.
 
 Each prefix includes a given interface range and the package header at
-most once. The [Full helper](capacity/cuts.lyr) allows up to 32 rows
-after the leading groups if all framed interfaces and the package header
-fit in 256 KiB, or 16 rows if they fit in 512 KiB. Otherwise the group
-of eight stands. In every case prefix payloads together fit in 8 MiB,
-the space for eight individual 1 MiB limits. A failed longer request
+most once. The [Full helper](capacity/cuts.lyr) budgets 8 MiB of
+prefix payloads after the leading groups. For a framed interface table
+and package header of at most 256 KiB together, divide this budget by
+their combined size, up to 128 rows. This caps the work sharing one
+filter's fuel. Up to 512 KiB allow 16 rows. Above that keep eight rows,
+since one prefix can take at most 1 MiB. A failed longer request
 retries the first eight rows alone. The [frame tests](tests/separate_frames.lyr)
 compare an exported constant with a function whose body stays out of
 the interface.
