@@ -13,11 +13,16 @@ let env.package.graph.notes
 
 let env.package.graph.affine
 
-// Follow at most one intermediate word during the walk up the tree of dominators.
+let env.package.graph.value_facts
+
+// Keep one intermediate word on each side of x < y. Each slot holds
+// twice a resolved value number plus two and a gap bit. Zero is empty.
+// Value numbers and literal rows fit in 16 bits.
+// Most queries miss. Keep the empty state nullary and return the
+// same state on a miss to bound allocation during self-compilation.
 let {pub} search := (
-  | seeking
-  | need_left  (u32, u32)
-  | need_right (u32, u32)
+  | empty
+  | seeking (u32, u32)
   | proved
   | refuted
 )
@@ -78,7 +83,13 @@ let forward : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> search -> search :=
   | b a c x y gap seen -> (
     let delta := affine.difference b (affine.address b x) (affine.address b a);
     let next  := match delta with
-      | affine.unknown    -> join a c y 2 gap seen
+      // The interior point preserves x + gap <= c, even with
+      // a variable offset from a. Only that inequality is needed.
+      | affine.unknown    -> match value_facts.interior b a c x with
+        | false -> join a c y 2 gap seen
+        | true  -> match gap with
+          | 1 when c = y -> proved
+          | _            -> join a c y 0 gap seen
       | affine.fixed step -> match reaches b a c x y step gap with
         | true  -> proved
         | false -> join a c y step gap seen;
@@ -106,14 +117,18 @@ let remaining : bytes -> u32 -> u32 -> u32 -> u32 -> search -> search :=
         | affine.fixed step -> match last < step with
           | true  -> false
           | false -> end = y;
-      let need := need_right (start, 0);
       match fits with
         | false -> seen
-        | true  -> match seen with
-          | proved             -> proved
-          | need_left (m, gap) -> finish need (m = start) (gap = 1)
-          | _                  -> need
+        | true  -> require_order start seen
     )
+
+let require_order : u32 -> search -> search :=
+  | start seen -> match seen with
+    | empty -> seeking (2 * (start + 1), 0)
+    | seeking (_, right) -> match right = 2 * (start + 1) + 1 with
+      | true  -> proved
+      | false -> seeking (2 * (start + 1), right)
+    | _                  -> seen
 
 // Try at most the last two checked comparisons on the current path.
 // Keep any intermediate word found at a switch.
@@ -167,21 +182,26 @@ let reaches : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
 // A strict comparison contributes a gap of one, a weak one zero.
 // With x = a + step we need a total gap greater than step.
 // Two stands for an unknown step too. No pair can cover it.
+// Keep the first relevant edge on each side. For example, proving
+// x < y from x < mid, c <= y and x < c needs room for both mid and c.
 let join : u32 -> u32 -> u32 -> u32 -> u32 -> search -> search :=
   | a c y step gap seen -> match seen with
-    | seeking -> match true with
-      | _ when c = y          -> need_left (a, gap)
-      | _ when step < gap + 1 -> need_right (c, gap - step)
-      | _                     -> seeking
-    | need_left  (m, right) -> finish seen (m = c) (step < gap + right)
-    | need_right (m, left)  -> match m = a with
-      | true  -> finish seen (c = y) (0 < left + gap)
-      | false -> seen
+    | empty -> extend a c y step gap 0 0 seen
+    | seeking (left, right) -> match true with
+      | _ when right / 2 = c + 1 -> match step < gap + right % 2 with
+        | true  -> proved
+        | false -> extend a c y step gap left right seen
+      | _                        -> extend a c y step gap left right seen
     | _                     -> seen
 
-let finish : search -> bool -> bool -> search :=
-  | seen fits same -> match fits with
-    | false -> seen
-    | true  -> match same with
-      | true  -> proved
-      | false -> seen
+let extend : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> search -> search :=
+  | a c y step gap left right seen -> match c = y with
+    | true  -> match true with
+      | _ when left / 2 = a + 1 -> match 0 < left % 2 + gap with
+        | true  -> proved
+        | false -> seen
+      | _ when right = 0 -> seeking (left, 2 * (a + 1) + gap)
+      | _                -> seen
+    | false -> match left with
+      | 0 when step < gap + 1 -> seeking (2 * (c + 1) + gap - step, right)
+      | _                     -> seen

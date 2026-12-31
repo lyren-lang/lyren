@@ -169,7 +169,41 @@ include wrap, a join with an unguarded path and a zero divisor.
 
 ## Transitive bounds
 
-The walk tracks one shared middle word `m` (either order; negated unsigned tests reverse with `≤`): `a < m ≤ n` and `a ≤ m < n` imply `a < n` ([mixed orders](../../tests/compiler/coda/graph/runs.md#mixed-orders); two `≤` do not). Each strict `<` adds `1` to minimum gap: two strict comparisons prove `a + 1 < n` (preventing wrap since `a + 1 ≤ m < n`, while `a=4, m=5, n=6` blocks `a+2`; `i+1 < m < n` proves `i+2 < n` even though `i` itself can wrap: [between.coda](../../tests/compiler/coda/graph/modules/between.coda)).
+The walk keeps one candidate from each end of the comparison.
+For `x < y`, a left candidate needs an upper bound on a middle word
+and a right candidate needs a lower bound on one. Match the middle
+words exactly. Each strict comparison adds a gap of one, a negated
+unsigned comparison adds zero in the reverse direction. A path
+through `x < m ≤ y` or `x ≤ m < y` proves the result. Two weak
+comparisons allow equality. See the
+[mixed orders](../../tests/compiler/coda/graph/runs.md#mixed-orders).
+
+A gap of two also proves `a + 1 < y` since `a + 1 ≤ m < y` precludes
+wrap. With `a = 4, m = 5, y = 6` the same argument fails for `a + 2`.
+Likewise `i + 1 < m < y` proves `i + 2 < y` even if the first sum
+wrapped. See [between.coda](../../tests/compiler/coda/graph/modules/between.coda).
+
+## Points inside an interval
+
+On a path with `a ≤ c`, consider the unsigned word
+
+    x = a + floor((c - a) / d)
+
+For a known `d > 1`, the difference is exact and the quotient is
+between zero and `c - a`. The sum cannot wrap. If `a < c`, the
+quotient is strictly less than `c - a`, so `x < c`. On a weak edge
+the proof gives only `x ≤ c`. Either result carries the original
+gap to the next comparison. A logical right shift by `k` divides
+by `2^(k mod 32)`. Counts 0 and 32 give no strict improvement.
+
+[value_facts.lyr](value_facts.lyr) checks the sum in either order
+and both endpoints of the subtraction. [window.lyr](window.lyr)
+uses the relation at the comparison, leaving the computation and
+any earlier traps in place. In a two-probe search the walk from
+the second probe can see `quarter < middle` before `c ≤ length`.
+Keep the latter as well, so the earlier `a < c` can establish
+`quarter < c ≤ length` directly. See the
+[split point tests](../../tests/compiler/coda/graph/runs.md#split-points).
 
 ## Guards that wrap
 

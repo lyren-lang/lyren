@@ -85,3 +85,21 @@ The [runs](slot_actions.txt) for `wrapped -4 5` and `wrapped -8 -1` pass
 that check but return zero at different callee checks, before and after
 optimization. [Bounds](../../../../coda/graph/bounds.md#guards-that-wrap)
 works through both examples.
+
+## Split points
+
+In [split_points](modules/split_points.coda) the first probe checks
+the midpoint and the next checks the quarter point against the array
+length. Both [disappear](modules/split_points_less.coda) even when
+the midpoint check no longer supplies a bound. The third-point case
+also drops a quotient and a remainder after checking that the interval
+is nonempty. See the [proof](../../../../coda/graph/bounds.md#points-inside-an-interval).
+
+The [pass tests](subranges.txt) vary the guard, numerator, operation
+and divisor. The [runs](rewrites.txt) cover the full unsigned span and
+a one-element interval next to the largest word. Equal endpoints under
+weak guards, a shift by 32, reversed subtraction and unrelated middle
+words can still trap.
+In `early`, the branch fixes the divisor to three only after the division.
+Keep the original operation so that a zero divisor still traps before
+the switch.
