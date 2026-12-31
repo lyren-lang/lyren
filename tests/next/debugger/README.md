@@ -25,5 +25,7 @@ request belong to it.
 | [failures](failures.txt) | Programs that do not start, and one that fails |
 | [refusals](refusals.txt) | Requests out of turn, unknown ones and `noDebug` |
 | [broken](broken.txt) | A header without a length |
+| [wrong_length](wrong_length.txt) | A bad digit after 65536 is still checked |
+| [oversized](oversized.txt) | After 65537 the size error takes precedence |
 
 To change one, edit its requests, run the test and compare the session that it prints.
