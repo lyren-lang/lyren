@@ -13,11 +13,21 @@ index($0, "\"\"\"") {
     exit 1
 }
 
-# A sum starts with a parenthesis, sometimes on the next line. The
-# bars of an inferred function introduce clauses instead of constructors.
+# C0 allows := next to the name or on a later line. Only a parenthesis
+# after := starts a sum. An inferred function can also have bars.
+function sum_head(rest) {
+    waiting_assign = rest ~ /^[ \t\r]*(\/\/|$)/
+    waiting_sum = rest ~ /^[ \t\r]*:=[ \t\r]*(\/\/|$)/
+    sum = rest ~ /^[ \t\r]*:=[ \t\r]*[(]/
+}
+
 waiting_sum && !/^[ \t\r]*(\/\/|$)/ {
-    sum = /^[ \t]*[(]/
+    sum = /^[ \t\r]*[(]/
     waiting_sum = 0
+}
+
+waiting_assign && !/^[ \t\r]*(\/\/|$)/ {
+    sum_head($0)
 }
 
 /^let / {
@@ -26,9 +36,9 @@ waiting_sum && !/^[ \t\r]*(\/\/|$)/ {
     from[++count] = blocks + 1
     name = $0
     sub(/^let ([{][^}]*[}] )?/, "", name)
-    # Constructors keep a sum reachable regardless of its visibility.
-    sum = name ~ /^[a-z0-9_]+[ \t]+:=[ \t]*[(]/
-    waiting_sum = name ~ /^[a-z0-9_]+[ \t]+:=[ \t\r]*(\/\/|$)/
+    rest = name
+    sub(/^[a-z0-9_]+/, "", rest)
+    sum_head(rest)
     sub(/[^a-z0-9_].*/, "", name)
     if (name ~ /^host_/) host[count] = 1
     # bind_common in process_entry.lyr binds these five imports by name,
