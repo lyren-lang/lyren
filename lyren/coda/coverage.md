@@ -398,7 +398,6 @@ The second table has what is only not built. No chapter speaks against it.
 | A numeral for an owner whose destructor has a name, in a place with a type | `RUN.PROG.825` to `828`, `array_owner_numerals` |
 | A closure over a loan of a record or an option that holds a cell, a vec or an array | `TYP.ARRAY.337`, `TYP.ARRAY.376` to `384`, `EFF.HANDLE.255`, `MEM.OWN.053` |
 | A function that gives a provider, alone or in a value | `MEM.ALLOC.072`, `MEM.ALLOC.084`, `RUN.STORE.047`, `kept_counter` |
-| A pattern that names a part of a `mut` record as a place, and a call in a closure that takes one of two places | `MEM.BORROW.378` to `382`, `MEM.OWN.283`, `MEM.PLACE.086` |
 | A `with` whose block makes the provider | `MEM.PLACE.332` |
 | A `spawn` in a turn that may go on without its result. The scope needs [room for each turn](suspension.md#9-what-stays-open) ([#3582](https://github.com/lyren-lang/lyren/issues/3582)). In an arm without `next` it runs | `MEM.BORROW.427`, `scope_repeated_spawn`, [`scope_spawn_around_last_turn`, `scope_spawn_before_next`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A function at all types that is stored or handed on | `INF.RANK.018`, `INF.RANK.019`, `INF.RANK.033`, `INF.RANK.042`, `INF.NAME.040`, `INF.NAME.617`, `TYP.CLAUSE.196` |
