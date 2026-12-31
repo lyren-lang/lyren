@@ -327,7 +327,7 @@ supported yet. The type of `view` must show the loan in its result, as `ref file
 `option (ref file)` do. For a named region or a type of the program the owner might have
 to end with the call, so that stays unsupported, too. So does
 `future (slow (view (file 3)))`, as chapter 26 does not say whether the owner goes with the
-future.
+future ([#10244](https://github.com/lyren-lang/lyren/issues/10244)).
 
 The input of a pipeline is lent in the same way, as in `file 3 |> look` or `open 3 |> view |>
 look`. It runs before the other inputs of its call, so it ends behind their owners, and nothing
