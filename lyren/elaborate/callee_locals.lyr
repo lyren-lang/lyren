@@ -22,7 +22,9 @@ let call_buckets : u32 := call_patterns + 4
 
 let call_links : u32 := call_buckets + 4096 * 4
 
-let call_cursor : u32 := call_links + 4096 * 8
+let call_link_limit := 8192
+
+let call_cursor : u32 := call_links + call_link_limit * 4
 
 let call_unordered : u32 := call_cursor + 12
 
@@ -194,33 +196,40 @@ let call_shadow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
 
 // Only existence matters to name_callee. Index the unit list, which is
 // stable through prepare_calls. Local declarations in the arena are not
-// members of that list. Skip setup for isolated queries and keep the
-// original scan for NFC names, which can match a different spelling.
+// members of that list. Skip setup for isolated queries. A binding
+// can match by source bytes or by a nonzero normalization number.
 let missing_unit_callee : bytes -> u32 -> u32 -> bool :=
-  | b first name -> match name_number b name with
-    | 0 -> (
-      let n := load_word b call_queries;
-      match n < 4 with
-        | true  -> (
-          let _ := store_word b call_queries (n + 1);
-          declaration_of b name first = 0
-        )
-        | false -> (
-          let _ := match n with
-            | 4 -> (
-              let _ := clear_call_words b call_patterns call_links;
-              let _ := index_unit_names b first call_links;
-              store_word b call_queries 5
-            )
-            | _ -> 0;
-          let head := load_word b (call_bucket b name);
-          match true with
-            | _ when call_match b name head -> false
-            | _ when call_match b name (load_word b call_patterns) -> false
-            | _ -> declaration_of b name (load_word b call_tail) = 0
-        )
-    )
-    | _ -> declaration_of b name first = 0
+  | b first name -> (
+    let n := load_word b call_queries;
+    match n < 4 with
+      | true  -> (
+        let _ := store_word b call_queries (n + 1);
+        declaration_of b name first = 0
+      )
+      | false -> (
+        let _ := match n with
+          | 4 -> (
+            let _ := clear_call_words b call_patterns call_links;
+            let _ := index_unit_names b first 1;
+            store_word b call_queries 5
+          )
+          | _ -> 0;
+        let head := load_word b (call_bucket b name);
+        match true with
+          | _ when call_match b name head     -> false
+          | _ when numbered_call_match b name -> false
+          | _ when call_match b name (load_word b call_patterns) -> false
+          | _ -> declaration_of b name (load_word b call_tail) = 0
+      )
+  )
+
+let numbered_call_match : bytes -> u32 -> bool :=
+  | b name -> match name_number b name with
+    | 0 -> false
+    | n -> call_match b name (load_word b (call_number_bucket n))
+
+let call_number_bucket : u32 -> u32 :=
+  | n -> call_buckets + n % 4096 * 4
 
 let clear_call_words : bytes -> u32 -> u32 -> u32 :=
   | b at end -> match at = end with
@@ -230,22 +239,36 @@ let clear_call_words : bytes -> u32 -> u32 -> u32 :=
       clear_call_words b (at + 4) end
     )
 
-// Only a plain name has an immutable spelling. Read other patterns
-// afresh and leave any suffix beyond the link capacity to declaration_of.
+// Each of 4,096 declarations can need two links. A word holds
+// a zero-based node index (below 65,520) and the next one-based
+// link (at most 8,192, zero ends the chain). Leave a suffix that
+// might need more space to declaration_of. Non-name patterns can
+// change during preparation, so always check them afresh.
 let index_unit_names : bytes -> u32 -> u32 -> u32 :=
-  | b decl at -> match true with
-    | _ when decl = 0         -> store_word b call_tail 0
-    | _ when at = call_cursor -> store_word b call_tail decl
+  | b decl link -> match true with
+    | _ when decl = 0 -> store_word b call_tail 0
+    | _ when call_link_limit < link + 1 -> store_word b call_tail decl
     | _ -> (
       let pattern := bound_pattern b decl;
-      let head    := match node_kind b pattern = tree_name with
-        | true  -> call_bucket b pattern
-        | false -> call_patterns;
-      let _ := store_word b at decl;
-      let _ := store_word b (at + 4) (load_word b head);
-      let _ := store_word b head at;
-      index_unit_names b (next_sibling b decl) (at + 8)
+      let next    := match node_kind b pattern = tree_name with
+        | false -> link_call b decl link call_patterns
+        | true  -> (
+          let more := link_call b decl link (call_bucket b pattern);
+          match name_number b pattern with
+            | 0 -> more
+            | n -> link_call b decl more (call_number_bucket n)
+        );
+      index_unit_names b (next_sibling b decl) next
     )
+
+let link_call : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b decl link head -> (
+    let index := (decl - syntax_node_base) / 20;
+    let row   := index + load_word b head * 65536;
+    let _     := store_word b (call_links + (link - 1) * 4) row;
+    let _     := store_word b head link;
+    link + 1
+  )
 
 let call_bucket : bytes -> u32 -> u32 :=
   | b name -> (
@@ -254,7 +277,12 @@ let call_bucket : bytes -> u32 -> u32 :=
   )
 
 let call_match : bytes -> u32 -> u32 -> bool :=
-  | b name at -> match at with
+  | b name link -> match link with
     | 0 -> false
-    | _ when same_binding b (bound_pattern b (load_word b at)) name -> true
-    | _ -> call_match b name (load_word b (at + 4))
+    | _ -> (
+      let row  := load_word b (call_links + (link - 1) * 4);
+      let decl := syntax_node_base + row % 65536 * 20;
+      match same_binding b (bound_pattern b decl) name with
+        | true  -> true
+        | false -> call_match b name (row / 65536)
+    )

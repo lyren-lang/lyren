@@ -77,14 +77,13 @@ inputs or indexing appended nodes discards those answers. The
 [unit limits test](../build/tests/limits.lyr) puts 1,024 bindings
 and 8,192 grouped calls in one declaration and shadows the callee
 in another.
-After four unnumbered lookups it also indexes up to 4,096 declarations
-from the unit list. Only plain names enter spelling buckets. The lookup
-checks the module and spelling on each hit, scans other patterns and
-the remaining declarations, and uses the original scan for NFC names
-that can match a different spelling.
-[The unit limits test](../build/tests/limits.lyr) runs 10,240 grouped
-calls to a function after 960 bindings, then uses it and a local
-function with the same name on both execution paths.
+After four lookups it also indexes the unit list. A plain name
+has a link by spelling and, if numbered, another by normalization
+number. These cover both ways that names [compare equal](names_alike.lyr).
+Every hit still checks the module and the actual names. Other patterns
+and any suffix beyond the 8,192 links are searched directly.
+The limits test runs 10,240 grouped calls after 960 bindings with
+both an ASCII name and two spellings of `é`.
 When a closure was already
 consumed, the diagnostic points at the whole stage, even with a declaration
 of the same name. See
