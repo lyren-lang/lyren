@@ -513,6 +513,9 @@ only runs after rejection. A proof of `x <= x` still proves `y <= y`.
   [solutions.lyr](solutions.lyr) takes two limbs at a time, most significant
   first. Each pair contributes one base-`10^9` digit to the candidate root
   `r`. Multiplication checks `r*r = q` before supplying it, including zero.
+  On success the checker can release the multiplication scratch while
+  keeping the root. On failure it can also release the candidate and its
+  remainders before the independent check for an impossible index.
   Only `r*r < q < (r+1)*(r+1)` rules out a natural root of the quotient
   `q` (E37). Pair convertible factors in any order. Thus `4*a*b*b*a`
   gives `2*a*b`. At all ones the sum must still be a square. Skip this
