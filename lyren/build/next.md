@@ -142,7 +142,10 @@ Each object has its own offset in the shared data area. Large `nat` and
 for their bytes. The splitter counts long numerals when reserving space.
 
 A cut with `comptime` expressions uses the solution from `lsp_settle u`,
-which admits the generated foreign declarations. As in a joined unit,
+which admits the generated foreign declarations. On a native build a
+successful solution also proves the cut passed settlement. If it stops,
+the driver asks `U` for the reason. Checks still use `U` first for
+warnings. Unstaged cuts only need `U`. As in a joined unit,
 `next_run S` checks even unreachable expressions. Failures are reported
 at the original source location. A native build passes the valued tree
 from `next_run K` to Coda. A separate object has no generator fallback,

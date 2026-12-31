@@ -1,13 +1,10 @@
 // Separate compilation for multi-file full-dialect units exceeding the
 // byte, token, node or declaration limit of a joined unit.
 //
-// Extracts compact interface summaries (`next_split 'X'` or `'I'`), builds
-// minimal topologically ordered cut units (`next_split 'B'` or `'C'`) for each package
-// module, checks each cut unit with `lsp_parse`/`next_groups`/`lsp_check`/
-// `lsp_settle 'U'`, emits per-module Wire v2 objects (`next_coda 'O'`),
-// performs safe local optimization (`optimize`), links them (`coda_link`),
-// and hands the linked module to `lowered_coda` for full optimization and
-// native code generation.
+// Extract interfaces (X or I), select dependencies (B or C), then
+// check each cut. Staged native cuts can use the solution as a verdict.
+// Emit per-module Wire v2 objects, optimize locally and link them for
+// the usual optimizer and native backends.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get)
@@ -239,8 +236,7 @@ let sep_check_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       sep_check_all mods (m + 1) mcnt pkg_hdr ifaces_blob
     )
 
-// Build the cut unit for module `m`, parse, check scopes/types/settle, and
-// return `(lti, marked)`. Any finding is mapped back to module `m`'s file.
+// Check the cut and map findings back to the original file.
 let sep_check_one :
   bytes -> u32 -> u32 -> u32 -> u32 -> unit_aim -> (u32, u32) :=
   | mods mcnt pkg_hdr ifaces_blob m aim -> (
@@ -262,27 +258,29 @@ let sep_check_one :
     let known := match end_of types with
       | finished found -> [found, lti]
       | stopped _      -> [sep_explain_file origin source (framed "v" 0 lti) prefix];
-    let verdict  := start_tool next_settler "U" known |> finish_tool |> end_of;
-    let told     := sep_accept origin source lti prefix verdict;
-    let _        := sep_check_unimported origin source prefix (lines_before decided);
+    let staged   := has_stages line;
     let for_prog := match aim with
       | for_verdict -> false
       | _           -> true;
-    let _ := match for_prog with
+    let (verdict, ready) := settle_cut known staged for_prog;
+    let told := sep_accept origin source lti prefix (end_of verdict);
+    let _    := sep_check_unimported origin source prefix (lines_before decided);
+    let _    := match for_prog with
       | true  -> 0
       | false -> sep_show_warnings origin source lti prefix told;
-    let image := match has_stages line with
+    let image := match staged with
       | false -> lti
       | true  -> (
-        let solved := start_tool next_settler "u" known |> finish_tool;
-        let unit   := accepted (lti, line, solved, marked);
+        let solved := match for_prog with
+          | true  -> ready
+          | false -> start_tool next_settler "u" known |> finish_tool;
+        let unit := accepted (lti, line, solved, marked);
         sep_stages origin source prefix unit for_prog
       );
     (image, marked)
   )
 
-// Use the solution that admits the cut's foreign stubs. As in a joined
-// unit, evaluate even unreachable expressions before emitting any code.
+// Evaluate even unreachable expressions, as in a joined unit.
 // Only native objects need a tree with the resulting literals.
 let sep_stages : sep_origin -> u32 -> u32 -> accepted -> bool -> u32 :=
   | origin source prefix unit for_prog -> (
