@@ -263,9 +263,13 @@ through a run of nines can share the resulting upper limbs. A zero
 addend keeps the original sharing rule.
 
 When both addends need several limbs, use the same row as for a product
-with multiplier one. Each column is at most 2B − 1 for B = 10^9, so a
-word holds the sum including the carry. Repeated additions can then
-share upper limbs. These shortcuts are local to checking source terms.
+with multiplier one. An ordinary column is at most 2B − 1 for B = 10^9.
+In `(x + name) + digit`, a positive literal below B can start the low
+column as its carry. The column is at most 3B − 3 and the next at most
+2B, so a word still holds each sum. This saves the intermediate numeral
+and its entry. Check both operands first and still visit the literal at
+its written position. A product in place of the name keeps its own
+multiply-add path. These shortcuts are local to checking source terms.
 Kernel arithmetic is unchanged.
 
 Multiplying a sum by zero returns zero and multiplying by one reuses
