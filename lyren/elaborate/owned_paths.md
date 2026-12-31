@@ -5,6 +5,22 @@ for every construction. The following cases extend ordinary locals and
 owned inputs. See [RUN.PROG.404–415](../.x/tests/evaluation/programs/owned_paths.lyr)
 and [416–423](../.x/tests/evaluation/programs/required_paths.lyr) for the calls, drops and order observed by the two runtimes.
 
+## Discarding a named owner
+
+In `let _ := h`, the wildcard takes the whole value at that step.
+[owned_discards.lyr](owned_discards.lyr) recognizes the local through
+parentheses. For a `new` type the ordinary wildcard move runs the destructor.
+The planner leaves no second call at scope exit. If a future captures
+the local for that discard, cancellation before the step closes the capture.
+Cancellation after the step finds it already gone.
+
+For a record, the planner turns a plain discard into the same call as
+`drop h`. It can cross calls before that step, so the existing cleanup
+scope covers failure in the prefix. It stops at other bindings and leaves
+explicit type annotations in place for the checker.
+[RUN.UNIT.420–429](../.x/tests/evaluation/units/discards.lyr) check the
+order, capture, failure, cancellation, repeated use and cleanup effect.
+
 ## Linear patterns
 
 Only an explicit operation can discharge a [linear duty](rules.md).

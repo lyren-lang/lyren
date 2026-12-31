@@ -311,26 +311,6 @@ let plan_elements : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
           plan_elements b unit (next_sibling b element) trailing name owner nominal
     )
 
-// A discarded construction ends before the next statement. Keep its
-// original child links on a copy and put the call in the old node.
-let discard_owner : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b element name owner -> (
-    let value := construction b element owner;
-    match value with
-      | 0 -> 0
-      | _ when tight b 2 (node_start b element) -> 0
-      | _ -> (
-        let _        := put (b, value + 3, cleanup_value);
-        let argument := copy_node b element;
-        let head     := copy_node b name;
-        let _        := store_word b (head + 16) argument;
-        let _        := put (b, element, tree_apply);
-        let _        := put (b, element + 1, 0);
-        let _        := put (b, element + 3, cleanup_call);
-        hold b element head
-      )
-  )
-
 let same_owner : bytes -> u32 -> u32 -> bool :=
   | b node owner -> match node_kind b node with
     | 1 -> same_binding b node owner
@@ -380,6 +360,7 @@ let owner_action : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
 let transfer_in_steps : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b unit ty next owner -> match next with
     | 0 -> 0
+    | _ when discards_local b next owner -> next
     | _ -> (
       let call := explicit_cleanup b unit next;
       let site := transfer_site b unit ty call owner;
@@ -480,6 +461,7 @@ let captured_by : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let captured_step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b unit ty call step owner -> match step with
     | 0 -> 0
+    | _ when discards_local b step owner      -> call
     | _ when takes_input b unit ty step owner -> call
     | _ -> captured_step b unit ty call (next_owner_step b unit step owner) owner
 
@@ -494,7 +476,10 @@ let grouped_site : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // sibling of a local binding or the first step of a function's body.
 let follow_owner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b unit name owner span link nominal -> (
-    let next   := load_word b link;
+    let next := load_word b link;
+    let _    := match nominal with
+      | true  -> 0
+      | false -> record_discard b next name owner;
     let local  := local_owner b next;
     let call   := explicit_cleanup b unit next;
     let action := owner_action b unit name owner call nominal;
@@ -510,10 +495,7 @@ let follow_owner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
       | _                        -> same_owner b (local_source b next) owner;
     match true with
       | _ when 0 < action -> put (b, call + 3, action)
-      | _ when 0 < site   -> match denoted_word b (first_child b site) with
-        | 15 -> put (b, site + 3, cleanup_holder)
-        | 20 -> put (b, site + 3, cleanup_capture)
-        | _  -> 0
+      | _ when 0 < site   -> mark_transfer b site
       | _ when branches_owner b next ->
         plan_owner_arms b unit name owner
           (first_child b (next_sibling b (first_child b next))) nominal
@@ -527,6 +509,16 @@ let follow_owner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
           | _ -> transfer_after b unit link found name owner nominal
       )
   )
+
+// Discarding a nominal uses the ordinary move and drop of the wildcard.
+// A binding is already a complete transfer site and needs no call mark.
+let mark_transfer : bytes -> u32 -> u32 :=
+  | b site -> match node_kind b site = tree_binding with
+    | true  -> 0
+    | false -> match denoted_word b (first_child b site) with
+      | 15 -> put (b, site + 3, cleanup_holder)
+      | 20 -> put (b, site + 3, cleanup_capture)
+      | _  -> 0
 
 // A temporary binding between the owning let and the rest of its sequence.
 // Its handler has the span of the let, which contains no identifier of the
