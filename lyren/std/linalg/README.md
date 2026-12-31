@@ -105,10 +105,10 @@ run the cases of [metal.lyr](../../../tests/next/linalg/metal.lyr) on it.
 
 ## Metal
 
-`metal.run` estimates the time of a list on the CPU. Short lists go to
-Accelerate, because one submission costs about as much as 0.4 ms of CPU work.
-The [measurements](../../../.x/bench/autograd.md#training-on-the-gpu) give
-the limit. `metal.submit` always asks the GPU first, and `metal.offer` says
+`metal.run` estimates what the GPU saves for a list. A submission costs about
+0.25 ms and each command 6 µs more, so short lists go to Accelerate. The
+[measurements](../../../.x/bench/autograd.md#several-steps-in-one-submission) give
+these numbers. Near the limit the choice can take 1.5 times as long as the other one. `metal.submit` always asks the GPU first, and `metal.offer` says
 whether the GPU ran the list.
 
 - The whole list becomes one command buffer. Dispatches run concurrently

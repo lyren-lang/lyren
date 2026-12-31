@@ -37,10 +37,13 @@ let classes : u32 := 10
 
 let rate : f32 := 0.1
 
+// Steps in one submission. The device starts and stops once for all of them.
+let group : u32 := 12
+
 // Images in one pass of the test. It divides their number.
 let trial : u32 := 1000
 
-// The files, the current batch and the tapes for training and testing.
+// The files, the batches of a group and the tapes for training and testing.
 // Shades holds the f32 for each byte of an image.
 let session := (
   images      : vec u8,
@@ -53,6 +56,13 @@ let session := (
   marks       : vec u32,
   training    : tape,
   testing     : tape,
+)
+
+// Leaves for the pixels, the classes and the losses of a group of steps.
+let queue := (
+  pixels : variable,
+  marks  : variable,
+  losses : variable,
 )
 
 let network := (
@@ -114,8 +124,8 @@ let work :
     load "${dir}/test_labels.u8"  s.test_labels;
     load "${dir}/order.u32"       s.order;
     vec.grow 256 (| i -> f64.to_f32 (f64.of_i64 (i64 i) / 255)) s.shades;
-    vec.grow (larger batch trial * inputs) (| _ -> f32 0) s.pixels;
-    vec.grow batch (| _ -> u32 0) s.marks;
+    vec.grow (larger (group * batch) trial * inputs) (| _ -> f32 0) s.pixels;
+    vec.grow (group * batch) (| _ -> u32 0) s.marks;
     let first  := mut (vec.empty_in room ());
     let second := mut (vec.empty_in room ());
     let blank  := mut (vec.empty_in room ());
@@ -125,8 +135,16 @@ let work :
     let pixels := front (batch * inputs) (vec.view s.pixels);
     let net    := layers batch pixels (vec.view first) (vec.view blank)
       (vec.view second) blank[0..classes] s.training;
-    let loss := autograd.cross_entropy net.scores (vec.view s.marks) s.training;
-    epochs_from 0 epochs run net loss s
+    let labels := front_marks batch (vec.view s.marks);
+    let loss   := autograd.cross_entropy net.scores labels s.training;
+    let zeros  := front (group * batch) (vec.view s.pixels);
+    let ahead  := queue (
+      pixels := autograd.leaf (group * batch) inputs
+        (front (group * batch * inputs) (vec.view s.pixels)) s.training,
+      marks  := autograd.leaf (group * batch) 1 zeros s.training,
+      losses := autograd.leaf 1 group zeros[0..group] s.training,
+    );
+    epochs_from 0 epochs run net loss ahead s
   )
 
 let larger : u32 -> u32 -> u32 :=
@@ -134,47 +152,61 @@ let larger : u32 -> u32 -> u32 :=
   | a _            -> a
 
 let epochs_from :
-  u32 -> u32 -> device -> ref network -> ref variable -> mut session ->
+  u32 -> u32 -> device -> ref network -> variable -> ref queue -> mut session ->
     () / alloc, clock, diverge, fail bounds, fail oom, io, state :=
-  | i end run net loss s when i < end -> (
+  | i end run net loss ahead s when i < end -> (
     let count := vec.len s.labels;
     let steps := div count batch;
     let start := now ();
-    let (sum, reading) := train 0 steps (i * count) run net loss 0 0 s;
+    let (sum, reading) := train steps (i * count) run net loss ahead 0 0 s;
     let spent := now () - start;
     let mean  := f64.shown (sum / f64.of_i64 (i64 steps));
     let right := correct 0 net 0 s;
     let _     := print "${i + 1} ${millis spent} ${millis reading} ${mean} ${right}\n";
-    epochs_from (i + 1) end run net loss s
+    epochs_from (i + 1) end run net loss ahead s
   )
-  | _ _ _ _ _ _ -> ()
+  | _ _ _ _ _ _ _ -> ()
 
 let millis : u64 -> u64 :=
   | t -> div (t + 500000) 1000000
 
 // The sum of the losses, and the time for reading the batches.
 let train :
-  u32 -> u32 -> u32 -> device -> ref network -> ref variable -> f64 -> u64 ->
-    mut session ->
-    (f64, u64) / alloc, clock, diverge, fail bounds, fail oom, state :=
-  | i n from run net loss sum reading s when i < n -> (
+  u32 -> u32 -> device -> ref network -> variable -> ref queue -> f64 -> u64 ->
+    mut session -> (f64, u64) / alloc, clock, diverge, fail bounds, fail oom, state :=
+  | 0 _ _ _ _ _ sum reading _ -> (sum, reading)
+  | left from run net loss ahead sum reading s -> (
+    let n     := smaller left group;
     let start := now ();
-    gather batch (from + i * batch) s;
-    autograd.write net.x (front (batch * inputs) (vec.view s.pixels)) s.training;
-    autograd.relabel loss (vec.view s.marks) s.training;
+    gather (n * batch) from s;
+    autograd.write ahead.pixels
+      (front (group * batch * inputs) (vec.view s.pixels)) s.training;
+    autograd.write_classes ahead.marks (vec.view s.marks) s.training;
     let read    := now () - start;
     let weights := [net.w, net.b, net.v, net.c];
-    replay.train_on run loss weights[0..4] rate s.training;
-    let error := f64.of_f32 (first_of (autograd.value loss s.training));
-    train (i + 1) n from run net loss (sum + error) (reading + read) s
+    let feeds   := [
+      replay.feed (into := net.x, from := ahead.pixels),
+      replay.feed (into := loss,  from := ahead.marks),
+    ];
+    replay.train_each_on run n loss weights[0..4] rate feeds[0..2] ahead.losses
+      s.training;
+    let more := total 0 n sum (autograd.value ahead.losses s.training);
+    train (left - n) (from + n * batch) run net loss ahead more (reading + read) s
   )
-  | _ _ _ _ _ _ sum reading _ -> (sum, reading)
+
+let total : u32 -> u32 -> f64 -> slice f32 -> f64 / fail bounds :=
+  | i n acc xs when i < n -> total (i + 1) n (acc + f64.of_f32 xs[i]) xs
+  | _ _ acc _             -> acc
+
+let smaller : u32 -> u32 -> u32 :=
+  | a b when a < b -> a
+  | _ b            -> b
+
+let front_marks : u32 -> slice u32 -> slice u32 / fail bounds :=
+  | n xs -> xs[0..n]
 
 let front : u32 -> slice f32 -> slice f32 / fail bounds :=
   | n xs -> xs[0..n]
-
-let first_of : slice f32 -> f32 / fail bounds :=
-  | xs -> xs[0]
 
 let gather : u32 -> u32 -> mut session -> () / fail bounds, state :=
   | 0 _ _    -> ()

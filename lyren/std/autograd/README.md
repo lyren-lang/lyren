@@ -157,6 +157,7 @@ tape. [replay.lyr](replay.lyr) turns the steps into one list of
 | --- | --- |
 | `replay.gradients loss t` | Evaluate the scalar loss again and compute all gradients below it |
 | `replay.train loss weights rate t` | The same for the weights only, then subtract rate × gradient from each |
+| `train_each_on device count loss weights rate feeds losses t` | The same as `train_on` for count steps, each with its own part of the feeds |
 | `gradients_on device loss t`, `train_on device loss weights rate t` | The same on a chosen device |
 
 ```lyren full
@@ -183,6 +184,15 @@ let {pub} step :
 The plain calls use the portable CPU code. For Apple silicon pass
 `accelerate.run` or `metal.run`, and see how to
 [link them](../linalg/README.md#link-the-adapters).
+
+Every replay waits for the device. To wait once for several steps, put their data on the
+tape first and train with `train_each_on`. A `feed` says which leaf holds the items for
+all steps, one step after another, and what they stand for: another leaf, or the classes
+of a cross entropy, stored with `autograd.write_classes`. The leaf `losses` receives the
+loss of each step. The steps give the same bits as one `train_on` for each. The
+[example](../../examples/autograd/train.lyr) trains twelve batches at a time, and the
+[benchmark](../../../.x/bench/autograd.md#several-steps-in-one-submission) shows what
+that saves.
 
 - After `train`, `value loss t` is the loss before the update. The gradients of
   the weights and of steps on the way to them are defined. Other leaves, such

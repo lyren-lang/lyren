@@ -10,7 +10,7 @@ let env.core.(
   result.(err, ok, result),
 )
 let env.std.(
-  autograd, autograd.replay, linalg.products,
+  autograd, autograd.replay, linalg.host, linalg.products,
   testing.(expect, it, missed, suite),
 )
 
@@ -290,6 +290,86 @@ let main :=
       single (autograd.value w t) 3.25
       single (autograd.grad w t) (-36)
       single (autograd.grad x t) 0
+    with it "trains several steps in one list like one replay for each"
+      let t := mut (autograd.empty_in room)
+      let u := mut (autograd.empty_in room)
+      let data : array f32 18 := [
+        0.5, -1, 2, 1.5, 0.25, -0.5, 1, 2, -0.5, 0.75, 3, 1.25, -0.25, 1, 0.5, 2, -1.5,
+        1
+      ]
+      let first   : array f32 6 := [0.5, 1.5, 1, -2, 0.75, 2]
+      let targets : array u32 6 := [1, 0, 0, 1, 1, 1]
+      let (x, w, y) := classifier data[0..6] first[0..6] targets[0..2] t
+      let (p, q, z) := classifier data[0..6] first[0..6] targets[0..2] u
+      let none : array f32 6 := [0, 0, 0, 0, 0, 0]
+      let batches := autograd.leaf 6 3 data[0..18] t
+      let marks   := autograd.leaf 6 1 none[0..6]  t
+      let losses  := autograd.leaf 1 3 none[0..3]  t
+      autograd.write_classes marks targets[0..6] t
+      let feeds := [
+        replay.feed (into := x, from := batches),
+        replay.feed (into := y, from := marks),
+      ]
+      let weights := [w]
+      let others  := [q]
+      replay.train_each_on host.run 3 y weights[0..1] 0.25 feeds[0..2] losses t
+      replay.train z others[0..1] 0.25 u
+      kept 0 (autograd.value losses t) (autograd.value z u)
+      autograd.write   p data[6..12]   u
+      autograd.relabel z targets[2..4] u
+      replay.train z others[0..1] 0.25 u
+      kept 1 (autograd.value losses t) (autograd.value z u)
+      autograd.write   p data[12..18]  u
+      autograd.relabel z targets[4..6] u
+      replay.train z others[0..1] 0.25 u
+      kept 2 (autograd.value losses t) (autograd.value z u)
+      same (autograd.value w t) (autograd.value q u)
+      same (autograd.grad  w t) (autograd.grad  q u)
+      same (autograd.value x t) data[0..6]
+    with it "refuses feeds that are short, computed, weights or no classes"
+      let t := mut (autograd.empty_in room)
+      let data : array f32 12 := [
+        0.5, -1, 2, 1.5, 0.25, -0.5, 1, 2, -0.5, 0.75, 3, 1.25
+      ]
+      let first  : array f32 6 := [0.5, 1.5, 1, -2, 0.75, 2]
+      let labels : array u32 4 := [1, 0, 0, 2]
+      let (x, w, y) := classifier data[0..6] first[0..6] labels[0..2] t
+      let batches := autograd.leaf 4 3 data[0..12] t
+      let marks   := autograd.leaf 4 1 data[0..4]  t
+      let losses  := autograd.leaf 1 3 data[0..3]  t
+      let weights := [w]
+      autograd.write_classes marks labels[0..4] t
+      let good  := [replay.feed (into := x, from := batches)]
+      let wrong := [replay.feed (into := y, from := marks)]
+      let onto  := [replay.feed (into := w, from := batches)]
+      let out   := [replay.feed (into := x, from := w)]
+      refused (
+        with (
+          attempt bounds
+        ) (replay.train_each_on host.run 3 y weights[0..1] 1 good[0..1] losses t)
+      )
+      refused (
+        with (
+          attempt bounds
+        ) (replay.train_each_on host.run 2 y weights[0..1] 1 wrong[0..1] losses t)
+      )
+      refused (
+        with (
+          attempt bounds
+        ) (replay.train_each_on host.run 1 y weights[0..1] 1 onto[0..1] losses t)
+      )
+      refused (
+        with (
+          attempt bounds
+        ) (replay.train_each_on host.run 1 y weights[0..1] 1 out[0..1] losses t)
+      )
+      refused (
+        with (
+          attempt bounds
+        ) (replay.train_each_on host.run 2 y weights[0..1] 1 good[0..1] y t)
+      )
+      same (autograd.value w t) first[0..6]
+      replay.train_each_on host.run 2 y weights[0..1] 1 good[0..1] losses t
     with it "refuses to replay a custom rule, a matrix or a computed weight"
       let t := mut (autograd.empty_in room)
       let a : array f32 2 := [2, 3]
@@ -307,6 +387,21 @@ let main :=
       same (autograd.grad x t) dx[0..2]
       replay.gradients y t
       same (autograd.grad x t) dx[0..2]
+
+let kept : u32 -> slice f32 -> slice f32 -> () / missed, alloc, fail oom, fail bounds :=
+  | k losses loss -> same losses[k..k + 1] loss
+
+// Two rows of three inputs and two classes.
+let classifier :
+  slice f32 -> slice f32 -> slice u32 -> mut autograd.tape ->
+    (autograd.variable, autograd.variable, autograd.variable)
+      / alloc, fail oom, fail bounds, state :=
+  | data first labels t -> (
+    let x    := autograd.leaf 2 3 data  t;
+    let w    := autograd.leaf 2 3 first t;
+    let loss := autograd.cross_entropy (autograd.linear x w t) labels t;
+    (x, w, loss)
+  )
 
 // Every operation that a replay supports, with shared, repeated and
 // skipped operands. The product with an infinite scalar is not reached.

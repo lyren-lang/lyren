@@ -312,9 +312,31 @@ rounds.
 - **Other hosts.** The M5 of the [KPIs](#performance-kpis) and other GPUs have not
   run this benchmark.
 
+### Several steps in one submission
+
+`replay.train_each_on` sends the commands of several steps at once. These are the median
+microseconds per step for K steps in a list that repeats one batch, from six rounds of 64
+steps on the same Mac.
+
+| Batch × inputs × hidden | Accelerate | Metal, K = 1 | K = 4 | K = 16 |
+| --- | ---: | ---: | ---: | ---: |
+| 8 × 16 × 16 | 4 | 216 | 114 | 88 |
+| 64 × 128 × 256 | 48 | 214 | 119 | 97 |
+| 128 × 128 × 256 | 82 | 248 | 155 | 122 |
+| 256 × 256 × 256 | 176 | 252 | 140 | 110 |
+| 256 × 256 × 512 | 278 | 297 | 169 | 138 |
+| 256 × 512 × 512 | 386 | 358 | 217 | 182 |
+| 128 × 784 × 1,024 | 586 | 497 | 319 | 276 |
+
+A fit to 44 such medians gives the GPU 143 µs for a submission, 71 µs for the twelve
+commands of a step, 0.5 ps for a term of a product and 40 ps for an item. It stays within
+20% of each. `metal.run` counts 0.25 ms for a submission, since the GPU answers more
+slowly after a pause. With that it chose the faster device for K = 1. For larger K it
+took up to 1.5 times as long as the other device near the limit.
+
 ### Commands on the CPU
 
-`metal.run` adds up the time of a list from these prices. The products come from a fit
+`metal.run` weighs these prices against those of the GPU. The products come from a fit
 to the first 13 networks above, which stayed within 15% of each measurement. The
 others are medians of five runs of 40 commands with 65,536 items, in picoseconds per
 item.

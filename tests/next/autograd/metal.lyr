@@ -1,5 +1,6 @@
 // Apple silicon only. Use the linker in lyren/std/linalg/darwin. Train the
-// same network on the GPU and on the CPU. The answer tells whether Metal is
+// same network on the GPU and on the CPU, first with one list for each step
+// and then with one for three steps. The answer tells whether Metal is
 // available, ran every step, and gave the same loss, weights and gradients.
 let env.core.(
   arith.(bits),
@@ -28,7 +29,7 @@ let compare : () -> bool / alloc, fail oom, fail bounds, state :=
     let room := arena 40000000;
     let (a, b, c, d) := train strict room;
     let (e, f, g, h) := train host.run room;
-    near 1 (vec.view a) (vec.view e)
+    near 3 (vec.view a) (vec.view e)
       ∧ near 24000 (vec.view b) (vec.view f)
       ∧ near 2400 (vec.view c) (vec.view g)
       ∧ near 24000 (vec.view d) (vec.view h)
@@ -42,7 +43,7 @@ let strict :
     | true  -> ()
     | false -> fail (bounds ())
 
-// Return the loss, both weights and the gradient of the first.
+// Return the losses of the last three steps, both weights and the gradient of the first.
 let train :
   device -> provider ->
     (vec f32, vec f32, vec f32, vec f32) / alloc, fail oom, fail bounds, state :=
@@ -50,27 +51,35 @@ let train :
     let t      := mut (autograd.empty_in room);
     let data   := mut (vec.empty_in room ());
     let labels := mut (vec.empty_in room ());
-    draw 30000 7 data;
-    classes 300 labels;
-    let x       := autograd.leaf 300 100 (vec.view data) t;
+    draw 90000 7 data;
+    classes 900 labels;
+    let x       := autograd.leaf 300 100 data[0..30000]    t;
     let w       := autograd.leaf 240 100 data[3000..27000] t;
     let v       := autograd.leaf 10  240 data[100..2500]   t;
     let bias    := autograd.leaf 1   240 data[500..740]    t;
     let sum     := autograd.add (autograd.linear x w t) bias t;
     let hidden  := autograd.silu (autograd.relu sum t) t;
     let scores  := autograd.linear hidden v t;
-    let error   := autograd.cross_entropy scores (vec.view labels) t;
+    let error   := autograd.cross_entropy scores labels[0..300] t;
     let decay   := autograd.scale (autograd.sum (autograd.mul w w t) t) 0.0001 t;
     let loss    := autograd.add error decay t;
     let weights := [w, v, bias];
     replay.train_on run loss weights[0..3] 0.05 t;
     replay.train_on run loss weights[0..3] 0.05 t;
-    replay.train_on run loss weights[0..3] 0.05 t;
+    let batches := autograd.leaf 900 100 (vec.view data) t;
+    let marks   := autograd.leaf 900 1 data[0..900] t;
+    let losses  := autograd.leaf 1   3 data[0..3]   t;
+    let feeds   := [
+      replay.feed (into := x,     from := batches),
+      replay.feed (into := error, from := marks),
+    ];
+    autograd.write_classes marks (vec.view labels) t;
+    replay.train_each_on run 3 loss weights[0..3] 0.05 feeds[0..2] losses t;
     (
-      copy (autograd.value loss t) room,
-      copy (autograd.value w    t) room,
-      copy (autograd.value v    t) room,
-      copy (autograd.grad  w    t) room,
+      copy (autograd.value losses t) room,
+      copy (autograd.value w      t) room,
+      copy (autograd.value v      t) room,
+      copy (autograd.grad  w      t) room,
     )
   )
 

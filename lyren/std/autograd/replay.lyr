@@ -2,6 +2,7 @@
 // commands, so a device can take the forward and the backward pass, and the
 // update of the weights, in a single submission.
 let env.core.(
+  arith.(bits, checked),
   array.(slice, vec),
   bool.(bool, false, true),
   effect.(fail, state),
@@ -15,7 +16,7 @@ let env.std.(
   autograd,
   autograd.(derivative, operation, step, tape, variable),
   linalg.commands,
-  linalg.commands.(blank, command, device, grad, opcode, value),
+  linalg.commands.(blank, command, device, grad, opcode, place, value),
   linalg.host, vec,
 )
 
@@ -51,6 +52,140 @@ let {pub} train_on :
     lower i t;
     descend 0 weights rate t;
     run (vec.view t.plan) t.values t.grads t.work
+  )
+
+// What several steps read in place of the items of a leaf, or of the classes
+// of a cross entropy. From is a leaf that holds the items for all steps, one
+// step after another, and classes as autograd.write_classes stores them.
+let {pub} feed := (
+  into : variable,
+  from : variable,
+)
+
+// Train for count steps in one list, so that a device starts and stops once.
+// Losses is a leaf that receives the loss of each step.
+let {pub} train_each_on :
+  device -> u32 -> ref variable -> slice variable -> f32 -> slice feed ->
+    ref variable -> mut tape -> () / alloc, fail oom, fail bounds, state :=
+  | _ 0 _ _ _ _ _ _ -> ()
+  | run count loss weights rate feeds losses t -> (
+    let i := scalar_root loss t;
+    every_want (vec.len t.steps) false t.steps;
+    choose (slice.len weights) weights t;
+    let record := autograd.index losses t;
+    let start  := t.steps[record].start;
+    supply count (t.steps[record]) 1;
+    fits (slice.len feeds) count feeds t;
+    let most := t.active + 3 * (i + 1) + vec.len t.steps + slice.len weights + 1;
+    match checked.mul count most with
+      | some all -> (
+        vec.truncate 0 t.plan;
+        reserve all t.plan
+      )
+      | none     -> fail (oom ());
+    spread 0 (i + 1) t.steps;
+    lower i t;
+    descend 0 weights rate t;
+    let keep := mut (blank commands.sum 1 1 (value start));
+    keep.x := value t.steps[i].start;
+    push keep t.plan;
+    let n := vec.len t.plan;
+    copies 1 count n feeds t.steps t.plan;
+    redirect n 0 feeds t.steps t.plan;
+    run (vec.view t.plan) t.values t.grads t.work
+  )
+
+// A leaf outside the weights with enough items for all steps.
+let supply : u32 -> ref step -> u32 -> () / fail bounds :=
+  | count s each -> match (s.op, s.want, checked.mul count each) with
+    | (autograd.input, false, some n) when n ≤ s.rows * s.cols -> ()
+    | _                                                        -> fail (bounds ())
+
+let fits : u32 -> u32 -> slice feed -> ref tape -> () / fail bounds :=
+  | 0 _ _ _ -> ()
+  | n count feeds t -> (
+    let f    := feeds[n - 1];
+    let into := t.steps[autograd.index f.into t];
+    let from := t.steps[autograd.index f.from t];
+    let (_, each) := region into t.steps;
+    supply count from each;
+    match (into.op, into.want) with
+      | (_, true) -> fail (bounds ())
+      | (autograd.classified x, _) -> (
+        let cols := t.steps[x].cols;
+        let all  := vec.view t.values;
+        classes (count * each) cols all[from.start..from.start + count * each]
+      )
+      | _                          -> ();
+    fits (n - 1) count feeds t
+  )
+
+let classes : u32 -> u32 -> slice f32 -> () / fail bounds :=
+  | 0 _ _ -> ()
+  | n cols marks -> match bits.u32 marks[n - 1] with
+    | mark when mark < cols -> classes (n - 1) cols marks
+    | _                     -> fail (bounds ())
+
+// Where a step keeps the items that a feed stands for, and how many.
+let region : ref step -> ref (vec step) -> (u32, u32) / fail bounds :=
+  | s steps -> match s.op with
+    | autograd.input -> (s.start, s.rows * s.cols)
+    | autograd.classified x -> (
+      let a := steps[x];
+      (s.start + 1 + a.rows * a.cols, a.rows)
+    )
+    | _                     -> fail (bounds ())
+
+// Append the first n commands again for the steps from k to count. The last
+// of them keeps the loss.
+let copies :
+  u32 -> u32 -> u32 -> slice feed -> ref (vec step) -> mut (vec command) ->
+    () / alloc, fail oom, fail bounds, state :=
+  | k count n feeds steps list when k < count -> (
+    again 0 n list;
+    redirect n k feeds steps list;
+    let last := vec.len list - 1;
+    list[last].dst.at := list[last].dst.at + k;
+    copies (k + 1) count n feeds steps list
+  )
+  | _ _ _ _ _ _ -> ()
+
+let again :
+  u32 -> u32 -> mut (vec command) -> () / alloc, fail oom, fail bounds, state :=
+  | i n list when i < n -> (
+    let c := list[i];
+    push c list;
+    again (i + 1) n list
+  )
+  | _ _ _ -> ()
+
+// Let the n commands of step k read its part of the feeds. They are the last
+// ones for a copy and the first ones for step 0.
+let redirect :
+  u32 -> u32 -> slice feed -> ref (vec step) -> mut (vec command) ->
+    () / fail bounds, state :=
+  | 0 _ _ _ _ -> ()
+  | n k feeds steps list -> (
+    let j := match k with
+      | 0 -> n - 1
+      | _ -> vec.len list - n;
+    let c := list[j];
+    list[j].x := moved (slice.len feeds) k c.x feeds steps;
+    list[j].y := moved (slice.len feeds) k c.y feeds steps;
+    list[j].z := moved (slice.len feeds) k c.z feeds steps;
+    redirect (n - 1) k feeds steps list
+  )
+
+let moved :
+  u32 -> u32 -> place -> slice feed -> ref (vec step) -> place / fail bounds :=
+  | 0 _ p _ _ -> p
+  | n k p feeds steps -> (
+    let f := feeds[n - 1];
+    let (start, each) := region steps[f.into.id] steps;
+    match p.grads with
+      | false when start ≤ p.at ∧ p.at - start < each ->
+        value (steps[f.from.id].start + k * each + (p.at - start))
+      | _                                             -> moved (n - 1) k p feeds steps
   )
 
 let scalar_root : ref variable -> ref tape -> u32 / fail bounds :=
