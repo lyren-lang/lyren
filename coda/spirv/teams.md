@@ -419,12 +419,12 @@ so on. Guard both operands at the tail. Combine the 64 partials with
 the [integer tree](#row-schedules) and let lane zero store the result.
 Each group waits at six barriers regardless of k.
 
-When k ≥ 8,192 and k is not a multiple of 64, the loop processes
-512 terms at a time. Every lane reads eight pairs in bounds, spaced
-64 terms apart. Emit the remaining complete rounds directly, then
-guard both loads in the final partial round. Each lane keeps the
-same order of additions. Shorter or aligned products keep the compact
-loop with one term per lane and iteration.
+For k ≥ 8,192, process batches of 512 terms. At 6,144–8,191 use
+[batches of 128](matrix.md#pairs-in-a-column-product) only for n = 1.
+In either case keep the compact loop if 64 divides k. Each lane in a
+full batch reads eight or two pairs, spaced 64 terms apart. Emit the
+remaining complete rounds directly and guard both loads in the final
+partial round. Each lane keeps the same order of additions.
 
 A vector uses the group row as the only free output index. Longer
 vectors would exceed the height limit and keep the square schedule.

@@ -435,7 +435,7 @@ let check_bundle : bytes -> bytes -> bytes -> u32 :=
       | _ when starts_with input "DP tune 349525 3 1 sum\n" -> (1048575, 3, "349525 3")
       | _ when starts_with input "DP tune 65537 15 1 sum\n" -> (983055, 15, "65537 15")
       | _                                                   -> (258, 2, "129 2");
-    let head  := sum_record 826361676 64 rows inputs rows; // LGA1
+    let head  := row_record 826361676 64 rows inputs rows 0; // LGA1
     let tail  := append_bytes (append_bytes dims " 1 sum\n") wire;
     let tree  := shader_bytes dir (append_bytes "KP sum " tail);
     let group := shader_bytes dir (append_bytes "KP subgroup " tail);
@@ -443,20 +443,26 @@ let check_bundle : bytes -> bytes -> bytes -> u32 :=
     require (same (shader_bytes dir input) full) "tuned reduction bundle"
   )
 
-// Fix every byte of the two-binding sum record independently of the compiler.
-let sum_record : u32 -> u32 -> u32 -> u32 -> u32 -> bytes :=
-  | magic x y inputs rows -> (
-    let b := alloc 64;
+// A sum writes the second binding. A matrix product writes a nonempty third.
+let row_record : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes :=
+  | magic x y first second third -> (
+    let b     := alloc 64;
+    let count := match third with
+      | 0 -> 2
+      | _ -> 3;
     let _ := put4 (b, 0,  magic);
     let _ := put4 (b, 4,  x);
     let _ := put4 (b, 8,  y);
     let _ := put4 (b, 12, 1);
-    let _ := put4 (b, 16, 2);
+    let _ := put4 (b, 16, count);
     let _ := put4 (b, 20, 1);
-    let _ := put4 (b, 32, inputs);
-    let _ := put4 (b, 36, rows);
+    let _ := put4 (b, 32, first);
+    let _ := put4 (b, 36, second);
+    let _ := put4 (b, 40, third);
     let _ := put4 (b, 48, 1);
-    let _ := put4 (b, 52, 2);
+    let _ := match count with
+      | 2 -> put4 (b, 52, 2)
+      | _ -> (let _ := put4 (b, 52, 1); put4 (b, 56, 2));
     b
   )
 
@@ -501,8 +507,13 @@ let check_math : bytes -> bytes -> bytes -> u32 :=
 let matrix_header : bytes -> bytes -> u32 :=
   | name bytes -> (
     let (x, y, left, right, out) := match true with
-      | _ when same name "tile_last_row"   -> (192, 2, 3840, 6144, 360)
-      | _ when same name "tile_last_col"   -> (192, 2, 4096, 5888, 368)
+      | _ when same name "dot_before"      -> (64,  2, 12286, 6143,  2)
+      | _ when same name "dot_column"      -> (64,  2, 12290, 6145,  2)
+      | _ when same name "dot_aligned"     -> (64,  2, 12416, 6208,  2)
+      | _ when same name "dot_pair_tail"   -> (64,  2, 12418, 6209,  2)
+      | _ when same name "dot_row"         -> (64,  2, 6145,  12290, 2)
+      | _ when same name "tile_last_row"   -> (192, 2, 3840,  6144,  360)
+      | _ when same name "tile_last_col"   -> (192, 2, 4096,  5888,  368)
       | _ when same name "float_guard"     -> (512, 8, 129024, 129024, 3969)
       | _ when same name "float_direct"    -> (512, 8, 131072, 131072, 4096)
       | _ when same name "float_ceiling"   -> (1024, 16, 32768, 32768, 16384)
@@ -541,19 +552,7 @@ let matrix_header : bytes -> bytes -> u32 :=
       | _ when same name "float_corner"    -> (1088, 17, 8481, 8547, 66563)
       | _ when same name "float_last"      -> (1024, 16, 9984, 9984, 65536)
       | _                                  -> (fail name, 0, 0, 0, 0);
-    let header := alloc 64;
-    let _      := put4 (header, 0,  844121932); // LGP2
-    let _      := put4 (header, 4,  x);
-    let _      := put4 (header, 8,  y);
-    let _      := put4 (header, 12, 1);
-    let _      := put4 (header, 16, 3);
-    let _      := put4 (header, 20, 1);
-    let _      := put4 (header, 32, left);
-    let _      := put4 (header, 36, right);
-    let _      := put4 (header, 40, out);
-    let _      := put4 (header, 48, 1);
-    let _      := put4 (header, 52, 1);
-    let _      := put4 (header, 56, 2);
+    let header := row_record 844121932 x y left right out;
     let _      := require (starts_with bytes header) "matrix dispatch";
     64
   )
@@ -570,7 +569,8 @@ let sum_header : bytes -> bytes -> u32 :=
       | _ when same name "batch_wide"  -> (64,   511, 376096, 511)
       | _ when same name "batch_over"  -> (64,   513, 525312, 513)
       | _                              -> (fail name, 0, 0, 0);
-    let _ := require (starts_with bytes (sum_record 844121932 x y n r)) "sum dispatch";
+    let head := row_record 844121932 x y n r 0;
+    let _    := require (starts_with bytes head) "sum dispatch";
     64
   )
 
@@ -586,7 +586,7 @@ let dispatch_header : bytes -> u32 :=
 let typed_header : bytes -> u32 :=
   | bytes -> (
     let tag  := octets "4c 47 54 31 02 00 00 00 81 00 00 00";
-    let full := append_bytes tag (sum_record 844121932 64 1 1 1);
+    let full := append_bytes tag (row_record 844121932 64 1 1 1 0);
     let _    := require (starts_with bytes full) "typed dispatch header";
     76
   )

@@ -115,6 +115,56 @@ shapes also favored the new loop. Forcing it at 2 × 524,288 × 2 cost
 about 3% on M2 Max in both runs. This aligned case keeps the original
 shader and serves as a control.
 
+### Pairs in a column product
+
+For an integer product with one output column, adjacent lanes read
+adjacent words from both operands. At depths 6,144–8,191 with a partial
+round, each lane now takes two terms per loop iteration. At depth 6,209,
+for example, 48 iterations cover the first 6,144 terms. All 64 lanes
+take one more term, then only lane zero takes the final term. A multiple
+of 64 keeps the original loop. The grid, six barriers and final tree
+stay the same.
+
+Repeat the dispatch comparison above against `25560cdf7b` with these
+48 shapes. Run again in reverse order, swapping the two files passed
+to `--dispatch` and reading the time columns accordingly.
+
+```bash
+rows=(2 3 7 16 31 64 100)
+for ((i=0; i<24; i++)); do
+  k=$((6144 + (83*i + 29) % 2048))
+  if (( k % 64 == 0 )); then k=$((k + 1)); fi
+  m=${rows[i%8]:-$((1048576 / k))}
+  printf '1 %d 1\n%d %d 1\n' "$k" "$m" "$k"
+done
+```
+
+The median of the 48 ratios of old to new dispatch medians was 1.078
+forward and 1.096 in reverse on M2 Max via MoltenVK, with 40 lower
+medians in each order. SwiftShader gave 1.090 in both orders, with
+48 and 46 lower medians. The replay checks changing inputs and every
+output against a wrapping host product. Times include transfers and
+completion. For 64 × 6,588 × 1, MoltenVK took 350.5 → 287 µs and
+363 → 300 µs. Some losses repeated. At 1 × 7,667 × 1 the same driver
+took 220.5 → 231 µs and 223.5 → 233.5 µs.
+
+The dispatch grew from 2,488 bytes to 2,920 or 3,120. To include setup,
+use two fresh sessions in the replay, one per shader. Sum each side's
+trial times from the first call through 4,096, without warmups. Keep
+alternating the order and updating the inputs. Run once in each order
+for (m, k) of (1, 6145), (2, 6173), (16, 6422), (64, 6588), (1, 7169),
+(1, 8191) and (128, 8191), always with n = 1. Driver caches may persist.
+
+| Driver | First call (ms) | Through 1,024 (ms) | Through 4,096 (ms) | Lower totals |
+| --- | ---: | ---: | ---: | ---: |
+| MoltenVK | 23.75 → 23.81 | 327.49 → 255.91 | 1184.46 → 901.28 | 14/14 |
+| SwiftShader | 47.45 → 58.79 | 136.41 → 128.70 | 307.55 → 286.56 | 11/14 |
+
+These are medians over the 14 pairs. MoltenVK startup depended on launch
+order. SwiftShader paid more on every first call and still lost six
+pairs after 1,024. Eight terms per lane improved warm times but lost
+all 14 SwiftShader pairs after 1,024. Two terms limit that setup cost.
+
 ### Strip loops
 
 Repeat the dispatch comparison with `previous` built at `5b7a262643` and
