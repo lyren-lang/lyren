@@ -1,0 +1,83 @@
+// env.std.packed_vector. Fixed-width unsigned integers in consecutive bits.
+// A field can straddle one word boundary. Width zero needs no storage.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32),
+  option.(none, option, some),
+)
+let env.std.vec.fill.(fill)
+
+let {pub} packed_vector := (
+  width  : u32,
+  length : u32,
+  words  : vec u32,
+)
+
+let {pub} zeros_in :
+  provider -> u32 -> u32 ->
+    packed_vector / alloc, fail oom, fail bounds, state, diverge :=
+  | p width n when width ≤ 32 -> (
+    let words := mut (vec.empty_in p ());
+    let size  := (n >> 5) * width + (((n & 31) * width + 31) >> 5);
+    fill (u32 0) size words;
+    packed_vector (width := width, length := n, words := words)
+  )
+  | _ _ _ -> fail (bounds ())
+
+let {pub} len : ref packed_vector -> u32 :=
+  | v -> v.length
+
+let {pub} width : ref packed_vector -> u32 :=
+  | v -> v.width
+
+let {pub} at : u32 -> ref packed_vector -> option u32 :=
+  | i v when i < v.length -> (
+    let j     := start i v.width;
+    let shift := (i * v.width) & 31;
+    let first := read j v >> shift;
+    match shift + v.width ≤ 32 with
+      | true  -> some (first & low v.width)
+      | false -> (
+        let rest := read (j + 1) v << ((32 - shift) & 31);
+        some ((first + rest) & low v.width)
+      )
+  )
+  | _ _ -> none
+
+// Split i before multiplying. The word number fits even when the bit number
+// exceeds the range of u32.
+let start : u32 -> u32 -> u32 :=
+  | i w -> (i >> 5) * w + (((i & 31) * w) >> 5)
+
+let low : u32 -> u32 :=
+  | 32 -> 4294967295
+  | w  -> (u32 1 << (w & 31)) - 1
+
+let read : u32 -> ref packed_vector -> u32 :=
+  | j v when j < vec.len v.words -> v.words[j]
+  | _ _ -> 0
+
+// Refuse either invalid input before touching the first word.
+let {pub} set : u32 -> u32 -> mut packed_vector -> bool / state :=
+  | i x v when i < v.length ∧ x ≤ low v.width -> (
+    let j     := start i v.width;
+    let shift := (i * v.width) & 31;
+    write j (low v.width << shift) (x << shift) v;
+    match 32 < shift + v.width with
+      | true  -> write (j + 1) (low (shift + v.width - 32)) (x >> ((32 - shift) & 31)) v
+      | false -> ();
+    true
+  )
+  | _ _ _ -> false
+
+let write : u32 -> u32 -> u32 -> mut packed_vector -> () / state :=
+  | j mask bits v when j < vec.len v.words -> (
+    v.words[j] := (v.words[j] & ~mask) + bits;
+  )
+  | _ _ _ _ -> ()
+
+let env.module := env.std.packed_vector

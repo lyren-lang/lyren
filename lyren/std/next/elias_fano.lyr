@@ -1,0 +1,125 @@
+// env.std.elias_fano. Split each value into a high bucket and a low field.
+// One at i + bucket encodes the bucket of item i. A zero ends each bucket
+// except the last. Equal values therefore have distinct consecutive ones.
+let env.core.(
+  arith.(checked, div),
+  array.(slice),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32),
+  option.(none, option, some),
+)
+let env.std.(
+  bit_set,
+  bit_set.(bit_set),
+  bit_vector,
+  bit_vector.(bit_vector),
+  num.u32, packed_vector,
+  packed_vector.(packed_vector),
+)
+
+let {pub} elias_fano := (
+  high : bit_vector,
+  low  : packed_vector,
+)
+
+let {pub} from_in :
+  provider -> slice u32 -> elias_fano / alloc, fail oom, fail bounds, state, diverge :=
+  | p xs -> (
+    let top  := validate 0 0 xs;
+    let n    := slice.len xs;
+    let w    := low_width top n;
+    let size := high_length n (top >> (w & 31));
+    let high := mut (bit_set.empty_in p size);
+    let low  := mut (packed_vector.zeros_in p w n);
+    encode 0 w xs high low;
+    elias_fano (high := bit_vector.freeze_in p high, low := low)
+  )
+
+// Obtain the maximum and reject a descending pair before allocating.
+let validate : u32 -> u32 -> slice u32 -> u32 / fail bounds, diverge :=
+  | i prev xs when i < slice.len xs -> (
+    match prev ≤ xs[i] with
+      | true  -> validate (i + 1) xs[i] xs
+      | false -> fail (bounds ())
+  )
+  | _ prev _ -> prev
+
+let low_width : u32 -> u32 -> u32 :=
+  | _ 0   -> 0
+  | top n -> match u32.width (div top n) with
+    | 0 -> 0
+    | k -> k - 1
+
+let high_length : u32 -> u32 -> u32 / fail bounds :=
+  | n last -> match checked.add n last with
+    | some size -> size
+    | none      -> fail (bounds ())
+
+let encode :
+  u32 -> u32 -> slice u32 -> mut bit_set -> mut packed_vector -> () / state, diverge :=
+  | i w xs high low when i < slice.len xs -> (
+    let x := xs[i];
+    let _ := bit_set.insert (i + (x >> (w & 31))) high;
+    let _ := packed_vector.set i (remainder x w) low;
+    encode (i + 1) w xs high low
+  )
+  | _ _ _ _ _ -> ()
+
+let remainder : u32 -> u32 -> u32 :=
+  | x w -> x & ((u32 1 << (w & 31)) - 1)
+
+let {pub} len : ref elias_fano -> u32 :=
+  | xs -> packed_vector.len xs.low
+
+let {pub} at : u32 -> ref elias_fano -> option u32 / diverge :=
+  | i xs -> match (bit_vector.select1 i xs.high, packed_vector.at i xs.low) with
+    | (some pos, some rest) ->
+      some (((pos - i) << (packed_vector.width xs.low & 31)) + rest)
+    | _                     -> none
+
+// Count values strictly below x. Only the low fields of one bucket take
+// part in the binary search.
+let {pub} rank : u32 -> ref elias_fano -> u32 / diverge :=
+  | x xs -> (
+    let w  := packed_vector.width xs.low;
+    let h  := x >> (w & 31);
+    let lo := first h xs;
+    match lo < len xs with
+      | false -> lo
+      | true  -> (
+        // The previous delimiter was at h + lo - 1. Find the next
+        // one locally instead of selecting twice from the root.
+        let hi := match bit_vector.next0 (h + lo) xs.high with
+          | some pos -> pos - h
+          | none     -> len xs;
+        bound (remainder x w) lo hi xs.low
+      )
+  )
+
+let first : u32 -> ref elias_fano -> u32 / diverge :=
+  | 0 _  -> 0
+  | h xs -> match bit_vector.select0 (h - 1) xs.high with
+    | some pos -> pos - (h - 1)
+    | none     -> len xs
+
+let bound : u32 -> u32 -> u32 -> ref packed_vector -> u32 / diverge :=
+  | x lo hi low when lo < hi -> (
+    let mid := lo + ((hi - lo) >> 1);
+    match packed_vector.at mid low with
+      | some y when y < x -> bound x (mid + 1) hi low
+      | _                 -> bound x lo mid low
+  )
+  | _ lo _ _ -> lo
+
+let {pub} next_geq : u32 -> ref elias_fano -> option u32 / diverge :=
+  | x xs -> at (rank x xs) xs
+
+let {pub} predecessor : u32 -> ref elias_fano -> option u32 / diverge :=
+  | x xs -> match rank x xs with
+    | 0 -> none
+    | n -> at (n - 1) xs
+
+let env.module := env.std.elias_fano

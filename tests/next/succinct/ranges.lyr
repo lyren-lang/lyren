@@ -1,0 +1,99 @@
+// Check each occurrence and every quantile of every nonempty interval by
+// counting directly in the source. The 32 planes cross a 512-bit boundary.
+let env.core.(
+  array.(slice),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32),
+  option.(none, option, some),
+)
+let env.std.(vec, wavelet_matrix, wavelet_matrix.(wavelet_matrix))
+
+let r := arena 100000
+
+let main :=
+  | () -> (
+    let row := [
+      u32 5,
+      3,
+      4294967295,
+      3,
+      1,
+      0,
+      0,
+      4,
+      7,
+      2,
+      17,
+      0,
+      3,
+      1,
+      4294967295,
+      1,
+      8,
+    ];
+    let xs    := row[0..17];
+    let m     := wavelet_matrix.from_in r xs;
+    let edges := planes 31 + planes 32 + planes 33;
+    (edges + positions 0 xs m, intervals 0 1 xs m)
+  )
+
+// Adjacent levels end one bit short of a word, on a boundary or one bit over.
+let planes : u32 -> u32 / alloc, fail bounds, fail oom, state, diverge :=
+  | n -> (
+    let items := mut (vec.empty_in r ());
+    vec.grow n (| (i : u32) -> i * 2654435761) items;
+    let xs := vec.view items;
+    let m  := wavelet_matrix.from_in r xs;
+    positions 0 xs m
+  )
+
+let positions : u32 -> slice u32 -> ref wavelet_matrix -> u32 / diverge :=
+  | i xs m when i < slice.len xs -> (
+    let x := xs[i];
+    let (_, k) := counts x 0 i 0 0 xs;
+    let a := mismatch x (wavelet_matrix.at i m);
+    let b := mismatch i (wavelet_matrix.select x k m);
+    let c := mismatch k (some (wavelet_matrix.rank x i m));
+    a + b + c + positions (i + 1) xs m
+  )
+  | _ _ _ -> 0
+
+let mismatch : u32 -> option u32 -> u32 :=
+  | x (some y) when x = y -> 0
+  | _ _ -> 1
+
+let intervals : u32 -> u32 -> slice u32 -> ref wavelet_matrix -> u32 / diverge :=
+  | lo hi xs m when hi ≤ slice.len xs    -> (
+    let (a, _) := counts 2 lo hi 0 0 xs;
+    let (b, _) := counts 8 lo hi 0 0 xs;
+    let errors := mismatch (b - a) (wavelet_matrix.range_freq lo hi 2 8 m);
+    errors + quantiles lo hi 0 xs m + intervals lo (hi + 1) xs m
+  )
+  | lo _ xs m when lo + 1 < slice.len xs -> intervals (lo + 1) (lo + 2) xs m
+  | _ _ _ _ -> 0
+
+let quantiles : u32 -> u32 -> u32 -> slice u32 -> ref wavelet_matrix -> u32 / diverge :=
+  | lo hi k xs m when k < hi - lo -> (
+    let errors := match wavelet_matrix.quantile lo hi k m with
+      | none   -> 1
+      | some x -> (
+        let (less, same) := counts x lo hi 0 0 xs;
+        match less ≤ k ∧ k < less + same with
+          | true  -> 0
+          | false -> 1
+      );
+    errors + quantiles lo hi (k + 1) xs m
+  )
+  | _ _ _ _ _ -> 0
+
+let counts : u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> (u32, u32) / diverge :=
+  | x i hi a b xs when i < hi ∧ i < slice.len xs -> (
+    match xs[i] with
+      | y when y < x -> counts x (i + 1) hi (a + 1) b xs
+      | y when y = x -> counts x (i + 1) hi a (b + 1) xs
+      | _            -> counts x (i + 1) hi a b xs
+  )
+  | _ _ _ a b _ -> (a, b)

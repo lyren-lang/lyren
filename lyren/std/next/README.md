@@ -23,6 +23,8 @@ Modules in the [full dialect](../../build/next.md). Their S0 counterparts remain
 | [memo.lyr](memo.lyr) | `env.std.memo`, see [answers that stay](map.md#answers-that-stay) |
 | [heap.lyr](heap.lyr) | `env.std.heap`, see [the first of many](heap.md) |
 | [deque.lyr](deque.lyr) | `env.std.deque`, see [a row with two ends](deque.md) |
+| [bit_set.lyr](bit_set.lyr) and [bit_vector.lyr](bit_vector.lyr) | `env.std.bit_set` and `env.std.bit_vector`, see [membership, rank and select](succinct.md) |
+| [packed_vector.lyr](packed_vector.lyr), [elias_fano.lyr](elias_fano.lyr) and [wavelet_matrix.lyr](wavelet_matrix.lyr) | `env.std.packed_vector`, `env.std.elias_fano` and `env.std.wavelet_matrix`, see [integer sequences](succinct.md#integer-sequences) |
 | [num.lyr](num.lyr) | `env.std.num` |
 | [num/u8.lyr](num/u8.lyr) and neighbors | `env.std.num.u8`–`u64` (also [bits](bits.md), [bytes](bytes.md)), `env.std.num.i8`–`i64` |
 | [num/arithmetic.lyr](num/arithmetic.lyr) | `env.std.num.arithmetic`, see [steps that fail](#steps-that-fail) |

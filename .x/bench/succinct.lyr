@@ -1,0 +1,231 @@
+// Native timings in nanoseconds. Each line ends with a check on the work.
+// See succinct.md for input sizes, expected answers and paired runs.
+let env.core.(
+  arith.(mod),
+  array.(vec),
+  effect.(diverge, fail, log, state),
+  failure.(bounds, oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32, u64),
+  option.(none, option, some),
+)
+
+let env.std.(
+  bit_set, bit_vector, elias_fano,
+  host.(now),
+  io.(println),
+  packed_vector, vec, wavelet_matrix,
+)
+
+let room := arena 50000000
+
+let main :=
+  | () -> (
+    sets ();
+    uneven ();
+    packed ();
+    ordered ();
+    matrix ()
+  )
+
+let sets : () -> () / alloc, fail oom, state, diverge, clock, log :=
+  | () -> (
+    let a     := mut (bit_set.empty_in room 1048576);
+    let b     := mut (bit_set.empty_in room 1048576);
+    let start := now ();
+    populate 0 3 a;
+    populate 0 5 b;
+    let built   := now ();
+    let sizes   := combine 128 0 b a;
+    let joined  := now ();
+    let v       := bit_vector.freeze_in room a;
+    let indexed := now ();
+    println "insert ${built - start} ${bit_vector.count_ones v}";
+    println "xor_size ${joined - built} ${sizes}";
+    println "freeze ${indexed - joined} ${bit_vector.len v}";
+    queries v
+  )
+
+let populate : u32 -> u32 -> mut bit_set.bit_set -> () / state, diverge :=
+  | i step s when i < 1048576 -> (
+    let _ := bit_set.insert i s;
+    populate (i + step) step s
+  )
+  | _ _ _ -> ()
+
+let combine :
+  u32 -> u32 -> ref bit_set.bit_set -> mut bit_set.bit_set -> u32 / state, diverge :=
+  | 0 sum _ _ -> sum
+  | n sum b a -> (
+    let _ := bit_set.symmetric_difference b a;
+    combine (n - 1) (sum + bit_set.size a) b a
+  )
+
+let queries : ref bit_vector.bit_vector -> () / clock, log, alloc, fail oom, diverge :=
+  | v -> (
+    let start     := now ();
+    let ranks     := ranks_of 262144 0 v;
+    let ranked    := now ();
+    let positions := selected 131072 0 v;
+    let found     := now ();
+    let neighbors := next_bits 131072 0 v;
+    let end       := now ();
+    println "rank1 ${ranked - start} ${ranks}";
+    println "select1 ${found - ranked} ${positions}";
+    println "next1 ${end - found} ${neighbors}"
+  )
+
+let ranks_of : u32 -> u32 -> ref bit_vector.bit_vector -> u32 / diverge :=
+  | 0 h _ -> h
+  | n h v -> (
+    let x := bit_vector.rank1 (sample n >> 12) v;
+    ranks_of (n - 1) (31 * h + x) v
+  )
+
+let sample : u32 -> u32 :=
+  | i -> i * 2654435761
+
+let selected : u32 -> u32 -> ref bit_vector.bit_vector -> u32 / diverge :=
+  | 0 h _ -> h
+  | n h v -> (
+    let x := bit_vector.select1 (sample n >> 14) v;
+    selected (n - 1) (31 * h + item x) v
+  )
+
+let item : option u32 -> u32 :=
+  | some x -> x
+  | none   -> 4294967295
+
+let next_bits : u32 -> u32 -> ref bit_vector.bit_vector -> u32 / diverge :=
+  | 0 h _ -> h
+  | n h v -> (
+    let x := bit_vector.next1 (sample n >> 12) v;
+    next_bits (n - 1) (31 * h + item x) v
+  )
+
+// The first half holds every third bit. A long gap precedes the sparse tail.
+let uneven : () -> () / alloc, fail oom, state, diverge, clock, log :=
+  | () -> (
+    let s := mut (bit_set.empty_in room 1048576);
+    dense 0 s;
+    populate 786432 509 s;
+    let v         := bit_vector.freeze_in room s;
+    let start     := now ();
+    let positions := uneven_select 65536 0 v;
+    let found     := now ();
+    let neighbors := next_bits 65536 0 v;
+    let end       := now ();
+    println "skew_select ${found - start} ${positions}";
+    println "skew_next ${end - found} ${neighbors}"
+  )
+
+let dense : u32 -> mut bit_set.bit_set -> () / state, diverge :=
+  | i s when i < 524288 -> (
+    let _ := bit_set.insert i s;
+    dense (i + 3) s
+  )
+  | _ _ -> ()
+
+let uneven_select : u32 -> u32 -> ref bit_vector.bit_vector -> u32 / diverge :=
+  | 0 h _ -> h
+  | n h v -> (
+    let x := bit_vector.select1 (mod (sample n) 175279) v;
+    uneven_select (n - 1) (31 * h + item x) v
+  )
+
+let packed : () -> () / alloc, fail oom, fail bounds, state, diverge, clock, log :=
+  | () -> (
+    let v     := mut (packed_vector.zeros_in room 13 262144);
+    let start := now ();
+    write 262144 v;
+    let written := now ();
+    let sum     := read 262144 0 v;
+    let end     := now ();
+    println "set13 ${written - start} ${packed_vector.len v}";
+    println "at13 ${end - written} ${sum}"
+  )
+
+let write : u32 -> mut packed_vector.packed_vector -> () / state, diverge :=
+  | 0 _ -> ()
+  | n v -> (
+    let _ := packed_vector.set (n - 1) (sample n >> 19) v;
+    write (n - 1) v
+  )
+
+let read : u32 -> u32 -> ref packed_vector.packed_vector -> u32 / diverge :=
+  | 0 h _ -> h
+  | n h v -> (
+    let x := packed_vector.at (sample n >> 14) v;
+    read (n - 1) (31 * h + item x) v
+  )
+
+let ordered : () -> () / alloc, fail oom, fail bounds, state, diverge, clock, log :=
+  | () -> (
+    let row := mut (vec.empty_in room ());
+    vec.grow 65536 (| (i : u32) -> i * 101) row;
+    let start  := now ();
+    let s      := elias_fano.from_in room (vec.view row);
+    let built  := now ();
+    let sum    := lower 65536 0 s;
+    let ranked := now ();
+    let values := decoded 65536 0 s;
+    let end    := now ();
+    println "ef_build ${built - start} ${elias_fano.len s}";
+    println "ef_rank ${ranked - built} ${sum}";
+    println "ef_at ${end - ranked} ${values}"
+  )
+
+let lower : u32 -> u32 -> ref elias_fano.elias_fano -> u32 / diverge :=
+  | 0 h _ -> h
+  | n h s -> (
+    let x := elias_fano.rank ((sample n >> 16) * 101 + 1) s;
+    lower (n - 1) (31 * h + x) s
+  )
+
+let decoded : u32 -> u32 -> ref elias_fano.elias_fano -> u32 / diverge :=
+  | 0 h _ -> h
+  | n h s -> (
+    let x := elias_fano.at (sample n >> 16) s;
+    decoded (n - 1) (31 * h + item x) s
+  )
+
+let matrix : () -> () / alloc, fail oom, fail bounds, state, diverge, clock, log :=
+  | () -> (
+    let row := mut (vec.empty_in room ());
+    vec.grow 65659 (| (i : u32) -> sample i >> 16) row;
+    let start  := now ();
+    let m      := wavelet_matrix.from_in room (vec.view row);
+    let built  := now ();
+    let sum    := medians 8192 0 m;
+    let chosen := now ();
+    let values := accessed 8192 0 m;
+    let read   := now ();
+    let hits   := occurrences 4096 0 m;
+    let end    := now ();
+    println "wm_build ${built - start} ${wavelet_matrix.len m}";
+    println "wm_quantile ${chosen - built} ${sum}";
+    println "wm_at ${read - chosen} ${values}";
+    println "wm_select ${end - read} ${hits}"
+  )
+
+let medians : u32 -> u32 -> ref wavelet_matrix.wavelet_matrix -> u32 / diverge :=
+  | 0 h _ -> h
+  | n h m -> (
+    let i := sample n >> 17;
+    let x := wavelet_matrix.quantile i (i + 8192) 4096 m;
+    medians (n - 1) (31 * h + item x) m
+  )
+
+let accessed : u32 -> u32 -> ref wavelet_matrix.wavelet_matrix -> u32 / diverge :=
+  | 0 h _ -> h
+  | n h m -> (
+    let x := wavelet_matrix.at (sample n >> 16) m;
+    accessed (n - 1) (31 * h + item x) m
+  )
+
+let occurrences : u32 -> u32 -> ref wavelet_matrix.wavelet_matrix -> u32 / diverge :=
+  | 0 h _ -> h
+  | n h m -> (
+    let x := wavelet_matrix.select (sample n >> 16) 0 m;
+    occurrences (n - 1) (31 * h + item x) m
+  )

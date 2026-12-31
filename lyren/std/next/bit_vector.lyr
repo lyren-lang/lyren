@@ -1,0 +1,263 @@
+// env.std.bit_vector. Freeze the set by moving its words into a read-only
+// index. Each complete block of 512 bits adds one cumulative count.
+let env.core.(
+  arith.(div),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+)
+let env.std.(bit_set, bit_set.(bit_set), num.u32)
+
+let {pub} bit_vector := (
+  bits   : bit_set,
+  counts : vec u32,
+  ones   : u32,
+)
+
+let {pub} freeze_in : provider -> bit_set -> bit_vector / alloc, fail oom, diverge :=
+  | p bits -> (
+    let counts := mut (vec.empty_in p ());
+    let ones   := index_words 0 0 bits counts;
+    bit_vector (bits := bits, counts := counts, ones := ones)
+  )
+
+let index_words :
+  u32 -> u32 -> ref bit_set -> mut {r} (vec u32) ->
+    u32 / alloc, fail oom, state r, diverge :=
+  | i n bits counts when i < vec.len bits.words -> (
+    let total := n + u32.count_ones bits.words[i];
+    match i & 15 with
+      | 15 -> (
+        match vec.push total counts with
+          | ok _  -> ()
+          | err _ -> fail (oom ())
+      )
+      | _  -> ();
+    index_words (i + 1) total bits counts
+  )
+  | _ n _ _ -> n
+
+let {pub} len : ref bit_vector -> u32 :=
+  | v -> bit_set.len v.bits
+
+let {pub} count_ones : ref bit_vector -> u32 :=
+  | v -> v.ones
+
+let {pub} get : u32 -> ref bit_vector -> bool :=
+  | i v -> bit_set.contains i v.bits
+
+// Count in [0, end), clipping the endpoint to the length.
+let {pub} rank1 : u32 -> ref bit_vector -> u32 / diverge :=
+  | end v when end < len v -> (
+    let b  := end >> 9;
+    let i  := end >> 5;
+    let ws := vec.view v.bits.words;
+    let w  := bit_set.word i v.bits;
+    let m  := (u32 1 << (end & 31)) - 1;
+    // Use the closer boundary when both counts are available.
+    match 8 ≤ (i & 15) ∧ b < vec.len v.counts with
+      | true  -> (
+        let right := count (i + 1) ((b + 1) << 4) (u32.count_ones (w & ~m)) ws;
+        prefix (b + 1) v - right
+      )
+      | false -> count (b << 4) i (prefix b v + u32.count_ones (w & m)) ws
+  )
+  | _ v -> v.ones
+
+// Number of ones before block b.
+let prefix : u32 -> ref bit_vector -> u32 :=
+  | b v when 0 < b ∧ b ≤ vec.len v.counts -> v.counts[b - 1]
+  | _ _ -> 0
+
+let count : u32 -> u32 -> u32 -> slice u32 -> u32 / diverge :=
+  | i stop n ws when i < stop ∧ i < slice.len ws ->
+    count (i + 1) stop (n + u32.count_ones ws[i]) ws
+  | _ _ n _ -> n
+
+let {pub} rank0 : u32 -> ref bit_vector -> u32 / diverge :=
+  | end v -> u32.least end (len v) - rank1 end v
+
+let {pub} select1 : u32 -> ref bit_vector -> option u32 / diverge :=
+  | k v when k < v.ones -> select true k v
+  | _ _                 -> none
+
+let {pub} select0 : u32 -> ref bit_vector -> option u32 / diverge :=
+  | k v when k < len v - v.ones -> select false k v
+  | _ _ -> none
+
+let select : bool -> u32 -> ref bit_vector -> option u32 / diverge :=
+  | one k v -> (
+    let b := locate one k v;
+    scan one (k - before one b v) (b << 4) (vec.view v.bits.words)
+  )
+
+// Approximate the position by density. On a miss, use the count at
+// the middle boundary to estimate within the chosen half. Check both
+// estimates against actual counts and finish with binary search.
+let locate : bool -> u32 -> ref bit_vector -> u32 / diverge :=
+  | _ _ v when len v ≤ 512 -> 0
+  | one k v -> (
+    let total := matches one v;
+    let b     := estimate k (len v) (u64 total);
+    match before one b v ≤ k ∧ k < limit one b v with
+      | true  -> b
+      | false -> refine one k total v
+  )
+
+let matches : bool -> ref bit_vector -> u32 :=
+  | true v  -> v.ones
+  | false v -> len v - v.ones
+
+// Cumulative matches through b. A word containing padding can complete
+// a directory entry, but the last logical block still ends at len v.
+let limit : bool -> u32 -> ref bit_vector -> u32 :=
+  | one b v when b < (len v >> 9) -> before one (b + 1) v
+  | one _ v -> matches one v
+
+let refine : bool -> u32 -> u32 -> ref bit_vector -> u32 / diverge :=
+  | one k total v -> (
+    let middle := len v >> 10;
+    let first  := before one middle v;
+    let (lo, hi, b) := match k < first with
+      | true  -> (0, middle - 1, estimate k (middle << 9) (u64 first))
+      | false -> (
+        let n     := len v - (middle << 9);
+        let right := estimate (k - first) n (u64 (total - first));
+        (middle, (len v - 1) >> 9, middle + right)
+      );
+    match k < before one b v with
+      | true              -> block one k lo (b - 1) v
+      | false when b = hi -> b
+      | false when k < before one (b + 1) v -> b
+      | false -> block one k (b + 1) hi v
+  )
+
+// k < total, so the full-width product gives a position below n.
+let estimate : u32 -> u32 -> u64 -> u32 :=
+  | _ _ 0     -> 0
+  | k n total -> u32 ((div (u64 k * u64 n) total >> 9) & 0xffffffff)
+
+let before : bool -> u32 -> ref bit_vector -> u32 :=
+  | true b v  -> prefix b v
+  | false b v -> (b << 9) - prefix b v
+
+// Last block with at most k matches before it, even across empty blocks.
+let block : bool -> u32 -> u32 -> u32 -> ref bit_vector -> u32 / diverge :=
+  | one k lo hi v when lo < hi -> (
+    let mid := lo + ((hi - lo + 1) >> 1);
+    match before one mid v ≤ k with
+      | true  -> block one k mid hi v
+      | false -> block one k lo (mid - 1) v
+  )
+  | _ _ lo _ _ -> lo
+
+// k counts only logical bits. Padding follows the last valid match.
+let scan : bool -> u32 -> u32 -> slice u32 -> option u32 / diverge :=
+  | one k i ws when i < slice.len ws -> (
+    let w := matching one ws[i];
+    let n := u32.count_ones w;
+    match k < n with
+      | true  -> some ((i << 5) + offset k w)
+      | false -> scan one (k - n) (i + 1) ws
+  )
+  | _ _ _ _ -> none
+
+let matching : bool -> u32 -> u32 :=
+  | true w  -> w
+  | false w -> ~w
+
+let offset : u32 -> u32 -> u32 :=
+  | 0 w -> u32.trailing_zeros w
+  | k w -> offset (k - 1) (w & (w - 1))
+
+// Test the remainder of this word first. Across an empty stretch the
+// directory still bounds the work. A complemented word can hit padding.
+let {pub} next1 : u32 -> ref bit_vector -> option u32 / diverge :=
+  | i v -> forward true i v
+
+let {pub} next0 : u32 -> ref bit_vector -> option u32 / diverge :=
+  | i v -> forward false i v
+
+let forward : bool -> u32 -> ref bit_vector -> option u32 / diverge :=
+  | one i v when i < len v -> (
+    let w := matching one (bit_set.word (i >> 5) v.bits);
+    match w >> (i & 31) with
+      | 0    -> ahead one ((i >> 5) + 1) v
+      | rest -> found (i + u32.trailing_zeros rest) v
+  )
+  | _ _ _ -> none
+
+// A run of empty blocks has a single prefix count. Skip to its end
+// and check at most the remainder of this block and one more block.
+let ahead : bool -> u32 -> ref bit_vector -> option u32 / diverge :=
+  | one i v when i < vec.len v.bits.words -> (
+    let b     := i >> 4;
+    let k     := before one b v;
+    let total := matches one v;
+    let end   := limit one b v;
+    let ws    := vec.view v.bits.words;
+    match k < total with
+      | false             -> none
+      | true when k = end -> jump one b k ws v
+      | true -> (
+        match seek one i ((b + 1) << 4) ws with
+          | some j                -> found j v
+          | none when end < total -> jump one b end ws v
+          | none -> none
+      )
+  )
+  | _ _ _ -> none
+
+let jump : bool -> u32 -> u32 -> slice u32 -> ref bit_vector -> option u32 / diverge :=
+  | one b k ws v -> (
+    let next := match k < limit one (b + 1) v with
+      | true  -> b + 1
+      | false -> block one k (b + 1) ((len v - 1) >> 9) v;
+    // k < total ensures a logical match in this block.
+    seek one (next << 4) ((next + 1) << 4) ws
+  )
+
+let seek : bool -> u32 -> u32 -> slice u32 -> option u32 / diverge :=
+  | one i stop ws when i < stop ∧ i < slice.len ws -> (
+    match matching one ws[i] with
+      | 0 -> seek one (i + 1) stop ws
+      | w -> some ((i << 5) + u32.trailing_zeros w)
+  )
+  | _ _ _ _ -> none
+
+let found : u32 -> ref bit_vector -> option u32 :=
+  | j v when j < len v -> some j
+  | _ _                -> none
+
+let {pub} prev1 : u32 -> ref bit_vector -> option u32 / diverge :=
+  | i v -> backward true (after i v) v
+
+let {pub} prev0 : u32 -> ref bit_vector -> option u32 / diverge :=
+  | i v -> backward false (after i v) v
+
+let after : u32 -> ref bit_vector -> u32 :=
+  | i v when i < len v -> i + 1
+  | _ v                -> len v
+
+let backward : bool -> u32 -> ref bit_vector -> option u32 / diverge :=
+  | _ 0 _     -> none
+  | one end v -> (
+    let w := matching one (bit_set.word ((end - 1) >> 5) v.bits);
+    match w << ((0 - end) & 31) with
+      | 0    -> (
+        let n := match one with
+          | true  -> rank1 end v
+          | false -> rank0 end v;
+        match n with
+          | 0 -> none
+          | _ -> select one (n - 1) v
+      )
+      | rest -> some (end - 1 - u32.leading_zeros rest)
+  )
+
+let env.module := env.std.bit_vector

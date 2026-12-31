@@ -185,6 +185,53 @@ at n d = nth item (or none); first d = at 0 d; last d = at (size d - 1) d (none 
 
 Out-of-bounds `rotate`/`swap`/`truncate` are no-ops; out-of-bounds `replace` returns `none` and drops `x`; refused pushes fail with `oom` preserving `items d`. Tested up to 20 items across 10 start slots against [items in place](#items-in-place) ([laws.lyr](../../../tests/next/deques/laws.lyr)); unproven.
 
+## Packed sets and sequences
+
+The [modules](../../std/next/succinct.md) count from zero. The laws assume values
+made and updated through the modules. Construction uses the given provider and
+fails with `oom` on refusal. Queries take shared loans and allocate nothing.
+
+For `bit_set.empty_in p n`, the universe is [0, n) and initially no index belongs.
+`insert` and `remove` give true exactly when membership changes. An index outside
+the universe never belongs. `clear` removes all members. `size` counts members and
+`next i` finds the least member at least i, or none. For equal universes the four
+updates apply union, intersection, difference (destination minus source) and
+symmetric difference pointwise. Unequal lengths give false without an update and
+`intersection_size` gives none instead of the size of the intersection.
+
+`bit_vector.freeze_in p s` consumes s. For the resulting v, bit i is one exactly
+when i belonged to s. Write B for either bit, and R for its rank.
+
+```text
+R(0) = 0
+R(i + 1) = R(i) + 1 if i < len v and bit i is B, otherwise R(i)
+selectB k v = some i iff i < len v, bit i is B and R(i) = k
+nextB i v = selectB (R(i)) v
+prevB i v = selectB (R(i + 1) - 1) v if R(i + 1) > 0, otherwise none
+```
+
+A missing occurrence gives none. Padding contributes to neither rank.
+`packed_vector.zeros_in p w n` has n zeros for 0 ≤ w ≤ 32. A successful
+`set i x` changes just item i to x. It gives false without change when i ≥ n
+or x ≥ 2^w. A larger width fails with `bounds`.
+
+For `elias_fano.from_in p xs` and `wavelet_matrix.from_in p xs`, `at i` gives
+item i of xs or none. Both fail with `bounds` if the indexed bit length exceeds
+the range of u32. Elias–Fano requires nondecreasing input or fails with `bounds`.
+Its rank counts values strictly below x, including duplicates. Its predecessor
+is the greatest such value and `next_geq` the least value at least x.
+
+In a wavelet matrix, `rank x end` counts x before end, and `select x k` gives
+the position of occurrence k of x. In xs[lo..hi], `range_freq` counts values
+in [min, max), `quantile` takes item k in sorted order and `predecessor` finds
+the greatest value strictly below x. Reversed ranges, positions past the end
+of a range query and missing answers give none.
+
+The [prefixes](../../../tests/next/succinct/laws.lyr),
+[packed fields](../../../tests/next/succinct/packed.lyr),
+[ordered sequences](../../../tests/next/succinct/ordered.lyr) and
+[ranges](../../../tests/next/succinct/ranges.lyr) have finite checks. Proofs are pending.
+
 ## Lines of what comes in pieces
 
 `env.std.text.scan` reads chunks from `more` (concatenation `t`, empty scanner `s`, `parts c t` = bytes between `c` including nonempty tail, `all n` = fold `n` until `none`):

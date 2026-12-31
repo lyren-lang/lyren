@@ -1,0 +1,117 @@
+// Walk every prefix of an empty, full or mixed set. Count each kind of bit
+// by hand and check the inverse at each occurrence, including block edges.
+let env.core.(
+  arith.(mod),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32),
+  option.(none, option, some),
+)
+let env.std.(bit_set, bit_set.(bit_set), bit_vector, bit_vector.(bit_vector))
+
+let r := arena 100000
+
+let main :=
+  | () -> (
+    let runs  := trial 3 4097 + trial 4 4097;
+    let tails := trial 5 3067 + trial 6 5103 + trial 7 505;
+    let mixed := trial 2 1537 + runs + tails;
+    (trial 0 0, trial 0 1024, trial 1 1024, mixed,)
+  )
+
+let trial : u32 -> u32 -> u32 / alloc, fail oom, state, diverge :=
+  | pattern n -> (
+    let src := mut (bit_set.empty_in r n);
+    let s   := mut (bit_set.empty_in r n);
+    fill pattern 0 n src;
+    let _      := bit_set.symmetric_difference src s;
+    let size   := bit_set.size s;
+    let shared := check size (bit_set.intersection_size src s);
+    let v      := bit_vector.freeze_in r s;
+    let counts := shared + different size (bit_vector.count_ones v);
+    let errors := walk pattern 0 n 0 counts v;
+    let left   := neighbors pattern true n none none errors v;
+    neighbors pattern false n none none left v
+  )
+
+let member : u32 -> u32 -> bool :=
+  | 0 _ -> false
+  | 1 _ -> true
+  // Both directions of an interpolation miss, including empty blocks.
+  | 3 i -> i < 512 ∨ 3584 ≤ i
+  | 4 i -> 512 ≤ i ∧ i < 3584
+  // Empty prefixes and suffixes off the middle boundary. The last
+  // physical word fills a directory entry but contains padding.
+  | 5 i -> i < 703 ∧ mod i 3 < 1
+  | 6 i -> 2026 ≤ i ∧ mod i 3 < 1
+  | 7 i -> i < 71 ∨ 477 ≤ i
+  | _ i when mod (i * 13 + 5) 37 < 19 -> true
+  | _ _ -> false
+
+let fill : u32 -> u32 -> u32 -> mut bit_set -> () / state, diverge :=
+  | pattern i n s when i < n -> (
+    match member pattern i with
+      | true  -> (
+        let _ := bit_set.insert i s;
+      )
+      | false -> ();
+    fill pattern (i + 1) n s
+  )
+  | _ _ _ _ -> ()
+
+let walk : u32 -> u32 -> u32 -> u32 -> u32 -> ref bit_vector -> u32 / diverge :=
+  | pattern i n ones errors v -> (
+    let zeros := i - ones;
+    let a     := errors + different (bit_vector.rank1 i v) ones;
+    let b     := a + different (bit_vector.rank0 i v) zeros;
+    match i < n with
+      | false -> (
+        match (bit_vector.select1 ones v, bit_vector.select0 zeros v) with
+          | (none, none) -> b
+          | _            -> b + 1
+      )
+      | true  -> (
+        match member pattern i with
+          | true  -> (
+            let missed := check i (bit_vector.select1 ones v);
+            walk pattern (i + 1) n (ones + 1) (b + missed) v
+          )
+          | false -> (
+            let missed := check i (bit_vector.select0 zeros v);
+            walk pattern (i + 1) n ones (b + missed) v
+          )
+      )
+  )
+
+let different : u32 -> u32 -> u32 :=
+  | x y when x = y -> 0
+  | _ _            -> 1
+
+let check : u32 -> option u32 -> u32 :=
+  | i (some pos) -> different i pos
+  | _ none       -> 1
+
+// Record the most recent zero and one in each direction, including i.
+let neighbors :
+  u32 -> bool -> u32 -> option u32 -> option u32 -> u32 -> ref bit_vector ->
+    u32 / diverge :=
+  | _ _ 0 _ _ errors _ -> errors
+  | pattern forward left zero one errors v -> (
+    let i := match forward with
+      | true  -> bit_vector.len v - left
+      | false -> left - 1;
+    let (z, o) := match member pattern i with
+      | true  -> (zero, some i)
+      | false -> (some i, one);
+    let (a, b) := match forward with
+      | true  -> (bit_vector.prev0 i v, bit_vector.prev1 i v)
+      | false -> (bit_vector.next0 i v, bit_vector.next1 i v);
+    neighbors pattern forward (left - 1) z o (errors + miss z a + miss o b) v
+  )
+
+let miss : option u32 -> option u32 -> u32 :=
+  | none none         -> 0
+  | (some x) (some y) -> different x y
+  | _ _               -> 1

@@ -1,0 +1,257 @@
+// env.std.wavelet_matrix. Store all levels in one bit vector, most significant
+// bit first. Level d begins at d * length. A stable partition puts its zeros
+// before its ones in the next level. Leading all-zero levels are omitted.
+let env.core.(
+  arith.(checked),
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+)
+let env.std.(
+  bit_set,
+  bit_set.(bit_set),
+  bit_vector,
+  bit_vector.(bit_vector),
+  num.u32,
+  vec.fill.(fill),
+)
+
+let {pub} wavelet_matrix := (
+  length : u32,
+  levels : u32,
+  bits   : bit_vector,
+)
+
+let {pub} from_in :
+  provider -> slice u32 ->
+    wavelet_matrix / alloc, fail oom, fail bounds, state, diverge :=
+  | p xs -> (
+    let n      := slice.len xs;
+    let levels := u32.width (maximum 0 0 xs);
+    let bits   := mut (bit_set.empty_in p (size n levels));
+    match levels with
+      | 0 -> ()
+      | _ -> build p levels xs bits;
+    wavelet_matrix (length := n, levels := levels, bits := bit_vector.freeze_in p bits)
+  )
+
+let maximum : u32 -> u32 -> slice u32 -> u32 / diverge :=
+  | i top xs when i < slice.len xs -> maximum (i + 1) (u32.greatest top xs[i]) xs
+  | _ top _ -> top
+
+let size : u32 -> u32 -> u32 / fail bounds :=
+  | n levels -> match checked.mul n levels with
+    | some total -> total
+    | none       -> fail (bounds ())
+
+// Reuse two rows of scratch space, regardless of the number of levels.
+let build :
+  provider -> u32 -> slice u32 -> mut bit_set -> () / alloc, fail oom, state, diverge :=
+  | p levels xs bits -> (
+    let a := mut (vec.empty_in p ());
+    let b := mut (vec.empty_in p ());
+    match vec.append xs a with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    fill (u32 0) (slice.len xs) b;
+    write_levels levels 0 a b bits
+  )
+
+let write_levels :
+  u32 -> u32 -> mut (vec u32) -> mut (vec u32) -> mut bit_set -> () / state, diverge :=
+  | left base a b bits -> (
+    let shift := (left - 1) & 31;
+    let ones  := mark shift base 0 0 0 (vec.view a) bits;
+    let zeros := vec.len a - ones;
+    match left with
+      | 1 -> ()
+      | _ -> (
+        let mask := u32 1 << (shift & 31);
+        partition mask 0 0 zeros (vec.view a) (mut b[0..vec.len b]);
+        write_levels (left - 1) (base + vec.len a) b a bits
+      )
+  )
+
+// Pack each level a word at a time. Adjacent levels may share a word,
+// so merge the first partial word with the preceding level.
+let mark :
+  u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> mut bit_set -> u32 / state, diverge :=
+  | shift base i w ones a bits when i < slice.len a -> (
+    let pos    := base + i;
+    let x      := (a[i] >> (shift & 31)) & 1;
+    let packed := w + (x << (pos & 31));
+    match pos & 31 with
+      | 31 -> (
+        merge (pos >> 5) packed bits;
+        mark shift base (i + 1) 0 (ones + x) a bits
+      )
+      | _  -> mark shift base (i + 1) packed (ones + x) a bits
+  )
+  | _ _ _ 0 ones _ _ -> ones
+  | _ base i w ones _ bits -> (
+    merge ((base + i) >> 5) w bits;
+    ones
+  )
+
+let merge : u32 -> u32 -> mut bit_set -> () / state :=
+  | j w bits when j < vec.len bits.words -> (
+    bits.words[j] := (bits.words[j] | w);
+  )
+  | _ _ _ -> ()
+
+let partition :
+  u32 -> u32 -> u32 -> u32 -> slice u32 -> mut (slice u32) -> () / state, diverge :=
+  | mask i z o a b when i < slice.len a -> (
+    match a[i] & mask with
+      | 0 -> (
+        put z a[i] b;
+        partition mask (i + 1) (z + 1) o a b
+      )
+      | _ -> (
+        put o a[i] b;
+        partition mask (i + 1) z (o + 1) a b
+      )
+  )
+  | _ _ _ _ _ _ -> ()
+
+let put : u32 -> u32 -> mut (slice u32) -> () / state :=
+  | i x b when i < slice.len b -> (
+    b[i] := x;
+  )
+  | _ _ _ -> ()
+
+let {pub} len : ref wavelet_matrix -> u32 :=
+  | m -> m.length
+
+let {pub} rank : u32 -> u32 -> ref wavelet_matrix -> u32 / diverge :=
+  | x end m -> (
+    let (lo, hi, _) := locate x 0 (u32.least end m.length) m;
+    hi - lo
+  )
+
+// Descend along x. Return its interval in the final partition together
+// with the number of smaller items skipped on the way.
+let locate : u32 -> u32 -> u32 -> ref wavelet_matrix -> (u32, u32, u32) / diverge :=
+  | x lo hi m when m.levels < u32.width x -> (0, 0, hi - lo)
+  | x lo hi m -> descend m.levels x lo hi 0 0 m
+
+let descend :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> ref wavelet_matrix ->
+    (u32, u32, u32) / diverge :=
+  | 0 _ lo hi less _ _              -> (lo, hi, less)
+  | _ _ lo hi less _ _ when lo = hi -> (lo, hi, less)
+  | left x lo hi less start m -> (
+    let base := (m.levels - left) * m.length;
+    let (a, b, c, d, finish) := split base start lo hi m;
+    match (x >> ((left - 1) & 31)) & 1 with
+      | 0 -> descend (left - 1) x a b less finish m
+      | _ -> descend (left - 1) x c d (less + (b - a)) finish m
+  )
+
+// Project [lo, hi) onto the zero and one parts of the next level. Subtract
+// all ones before this level since the rank directory spans all levels.
+let split :
+  u32 -> u32 -> u32 -> u32 -> ref wavelet_matrix ->
+    (u32, u32, u32, u32, u32) / diverge :=
+  | base start lo hi m -> (
+    let finish := bit_vector.rank1 (base + m.length) m.bits;
+    let a      := bit_vector.rank1 (base + lo) m.bits - start;
+    let b      := bit_vector.rank1 (base + hi) m.bits - start;
+    let zeros  := m.length - (finish - start);
+    (lo - a, hi - b, zeros + a, zeros + b, finish)
+  )
+
+let {pub} select : u32 -> u32 -> ref wavelet_matrix -> option u32 / diverge :=
+  | x k m -> (
+    let (lo, hi, _) := locate x 0 m.length m;
+    match k < hi - lo with
+      | true  -> ascend m.levels (lo + k) (bit_vector.count_ones m.bits) m
+      | false -> none
+  )
+
+// Invert each stable partition. A position below the split came from a zero.
+let ascend : u32 -> u32 -> u32 -> ref wavelet_matrix -> option u32 / diverge :=
+  | 0 i _ _ -> some i
+  | level i finish m -> (
+    let base  := (level - 1) * m.length;
+    let start := bit_vector.rank1 base m.bits;
+    let zeros := m.length - (finish - start);
+    let pos   := match i < zeros with
+      | true  -> bit_vector.select0 (base - start + i) m.bits
+      | false -> bit_vector.select1 (start + (i - zeros)) m.bits;
+    match pos with
+      | some j -> ascend (level - 1) (j - base) start m
+      | none   -> none
+  )
+
+let {pub} quantile : u32 -> u32 -> u32 -> ref wavelet_matrix -> option u32 / diverge :=
+  | lo hi k m when lo < hi ∧ hi ≤ m.length ∧ k < hi - lo ->
+    some (choose m.levels k lo hi 0 0 m)
+  | _ _ _ _ -> none
+
+let choose :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> ref wavelet_matrix -> u32 / diverge :=
+  | 0 _ _ _ x _ _ -> x
+  | left k lo hi x start m -> (
+    let base := (m.levels - left) * m.length;
+    let (a, b, c, d, finish) := split base start lo hi m;
+    match k < b - a with
+      | true  -> choose (left - 1) k a b (x << 1) finish m
+      | false -> choose (left - 1) (k - (b - a)) c d ((x << 1) + 1) finish m
+  )
+
+let {pub} at : u32 -> ref wavelet_matrix -> option u32 / diverge :=
+  | i m when i < m.length -> some (access m.levels i 0 0 m)
+  | _ _ -> none
+
+// Only one position moves at each level. Its bit chooses the partition.
+let access : u32 -> u32 -> u32 -> u32 -> ref wavelet_matrix -> u32 / diverge :=
+  | 0 _ x _ _ -> x
+  | 1 i x _ m -> (
+    let pos := (m.levels - 1) * m.length + i;
+    match bit_vector.get pos m.bits with
+      | true  -> (x << 1) + 1
+      | false -> x << 1
+  )
+  | left i x start m -> (
+    let base   := (m.levels - left) * m.length;
+    let finish := bit_vector.rank1 (base + m.length) m.bits;
+    let ones   := bit_vector.rank1 (base + i) m.bits - start;
+    match bit_vector.get (base + i) m.bits with
+      | false -> access (left - 1) (i - ones) (x << 1) finish m
+      | true  -> (
+        let zeros := m.length - (finish - start);
+        access (left - 1) (zeros + ones) ((x << 1) + 1) finish m
+      )
+  )
+
+// Wide value bounds allow an exclusive upper bound of 2^32.
+let {pub} range_freq :
+  u32 -> u32 -> u64 -> u64 -> ref wavelet_matrix -> option u32 / diverge :=
+  | lo hi min max m when lo ≤ hi ∧ hi ≤ m.length ∧ min ≤ max ->
+    some (below max lo hi m - below min lo hi m)
+  | _ _ _ _ _ -> none
+
+let below : u64 -> u32 -> u32 -> ref wavelet_matrix -> u32 / diverge :=
+  | x lo hi _ when 4294967295 < x -> hi - lo
+  | x lo hi m -> (
+    let (_, _, n) := locate (u32 x) lo hi m;
+    n
+  )
+
+let {pub} predecessor :
+  u32 -> u32 -> u32 -> ref wavelet_matrix -> option u32 / diverge :=
+  | lo hi x m when lo < hi ∧ hi ≤ m.length -> (
+    let (_, _, n) := locate x lo hi m;
+    match n with
+      | 0 -> none
+      | _ -> quantile lo hi (n - 1) m
+  )
+  | _ _ _ _ -> none
+
+let env.module := env.std.wavelet_matrix
