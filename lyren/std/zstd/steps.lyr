@@ -1,6 +1,7 @@
 // env.std.zstd.steps: the sequences of a block as sequences.lyr reads them, chapter
 // 3.1.1.3.2 of RFC 8878. A step is a number of literals, the length of the copy behind
-// them and its distance. See README.md.
+// them and what tells its distance: 1 to 3 for one of the last three, or 3 more than it.
+// See README.md.
 let env.core.(
   array.(array, slice, vec),
   bool.(bool, false, true),
@@ -12,7 +13,7 @@ let env.core.(
 let env.std.(
   zstd.codes, zstd.fitted, zstd.fse, zstd.turns,
   zstd.turns.(turns),
-  zstd.writer.(begin, close, number, patch, put),
+  zstd.writer.(begin, close, eight, number, patch, put),
 )
 
 let tables := (
@@ -82,10 +83,10 @@ let chosen :
 
 let counted : u32 -> ref (vec (u32, u32, u32)) -> mut {c} counts -> () / state c :=
   | at steps seen when at < vec.len steps -> (
-    let (plain, count, back) := steps[at];
-    let run   := codes.run_of  plain & 63;
-    let copy  := codes.copy_of count & 63;
-    let place := codes.place_of (back + 3) & 63;
+    let (plain, count, far) := steps[at];
+    let run   := codes.run_of   plain & 63;
+    let copy  := codes.copy_of  count & 63;
+    let place := codes.place_of far   & 63;
     seen.runs[run] := seen.runs[run] + 1;
     seen.copies[copy] := seen.copies[copy] + 1;
     seen.places[place] := seen.places[place] + 1;
@@ -101,36 +102,87 @@ let stream :
   | n t steps xs -> (
     let pen := mut (stack.array u64 3);
     begin pen xs;
-    let (run, copy, place) := written n true 0 0 0 t steps pen xs;
+    let (run, copy, place) := written n n n 0 0 0 t steps pen xs;
     put copy  t.copies.log pen xs;
     put place t.places.log pen xs;
     put run   t.runs.log   pen xs;
     close pen xs
   )
 
+// Each of n steps puts one in any case, and quick before it all that the vec has room for.
 let written :
-  u32 -> bool -> u32 -> u32 -> u32 -> ref tables -> ref (vec (u32, u32, u32)) ->
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> ref tables -> ref (vec (u32, u32, u32)) ->
     mut {w} (array u64 3) -> mut {r} (vec u8) ->
     (u32, u32, u32) / alloc, fail oom, state r, state w :=
-  | n last run copy place t steps pen xs when 0 < n ∧ n ≤ vec.len steps -> (
-    let (plain, count, back) := steps[n - 1];
-    let run_code   := codes.run_of  plain;
-    let copy_code  := codes.copy_of count;
-    let far        := back + 3;
-    let place_code := codes.place_of far;
-    let (place_at, bits1, size1) := turned last place_code place t.places;
-    let (copy_at, bits2, size2) := turned last copy_code copy t.copies;
-    let (run_at, bits3, size3) := turned last run_code run t.runs;
-    // Three states take 26 bits at most, and a run and a copy 32.
-    let low := bits1 | (bits2 << (size1 & 31));
-    put (low | (bits3 << (size1 + size2 & 31))) (size1 + size2 + size3) pen xs;
-    let (more1, wide1) := ranged run_code plain codes.runs[0..36];
-    let (more2, wide2) := ranged copy_code count codes.copies[0..53];
-    put (more1 | (more2 << (wide1 & 31))) (wide1 + wide2) pen xs;
-    put (far - (u32 1 << (place_code & 31))) place_code pen xs;
-    written (n - 1) false run_at copy_at place_at t steps pen xs
+  | n all left run copy place t steps pen xs
+    when 0 < n ∧ 0 < left ∧ left ≤ vec.len steps -> (
+      let last := match left with
+        | m when m = all -> true
+        | _              -> false;
+      let (plain, count, far) := steps[left - 1];
+      let run_code   := codes.run_of   plain;
+      let copy_code  := codes.copy_of  count;
+      let place_code := codes.place_of far;
+      let (place_at, bits1, size1) := turned last place_code place t.places;
+      let (copy_at, bits2, size2) := turned last copy_code copy t.copies;
+      let (run_at, bits3, size3) := turned last run_code run t.runs;
+      // Three states take 26 bits at most, and a run and a copy 32.
+      let low := bits1 | (bits2 << (size1 & 31));
+      put (low | (bits3 << (size1 + size2 & 31))) (size1 + size2 + size3) pen xs;
+      let (more1, wide1) := ranged run_code plain codes.runs[0..36];
+      let (more2, wide2) := ranged copy_code count codes.copies[0..53];
+      put (more1 | (more2 << (wide1 & 31))) (wide1 + wide2) pen xs;
+      put (far - (u32 1 << (place_code & 31))) place_code pen xs;
+      let (rest, run2, copy2, place2) := quick (
+        left - 1
+      ) run_at copy_at place_at (pen[0]) (u32 (pen[1] & 31)) (
+        u32 (pen[2] & 0xffffffff)
+      ) t steps pen xs[0..vec.len xs];
+      written (n - 1) all rest run2 copy2 place2 t steps pen xs
+    )
+  | _ _ _ run copy place _ _ _ _ -> (run, copy, place)
+
+// The same for the steps behind the last one, up to the last bytes of the vec. The loop
+// calls nothing and has the bits that wait in one word, so all of it stays in registers.
+let quick :
+  u32 -> u32 -> u32 -> u32 -> u64 -> u32 -> u32 -> ref tables ->
+    ref (vec (u32, u32, u32)) -> mut {w} (array u64 3) -> mut {r} (slice u8) ->
+    (u32, u32, u32, u32) / state r, state w :=
+  | n run copy place bits wait at t steps pen xs
+    when 0 < n ∧ n ≤ vec.len steps ∧ at < 4294967200 ∧ at + 23 < slice.len xs -> (
+      let (plain, count, far) := steps[n - 1];
+      let run_code   := codes.run_of   plain;
+      let copy_code  := codes.copy_of  count;
+      let place_code := codes.place_of far;
+      let (place_at, bits1, size1) := turns.before place_code place t.places;
+      let (copy_at, bits2, size2) := turns.before copy_code copy t.copies;
+      let (run_at, bits3, size3) := turns.before run_code run t.runs;
+      let (more1, wide1) := ranged run_code plain codes.runs[0..36];
+      let (more2, wide2) := ranged copy_code count codes.copies[0..53];
+      // Fewer than 8 bits wait. Three states and a run take 42 at most, and a copy and
+      // a distance 39.
+      let low   := bits1 | (bits2 << (size1 & 31)) | (bits3 << (size1 + size2 & 31));
+      let first := wait + size1 + size2 + size3;
+      let word  := bits | (u64 low << (wait & 63)) | (u64 more1 << (first & 63));
+      let full  := first + wide1;
+      eight at word xs;
+      let second     := (full & 7) + wide2;
+      let more3      := u64 (far - (u32 1 << (place_code & 31)));
+      let count_bits := u64 more2 << (full & 7);
+      let next       := word >> (full & 56) | count_bits | (more3 << (second & 63));
+      let to         := at + (full >> 3);
+      let end        := second + place_code;
+      eight to next xs;
+      quick (n - 1) run_at copy_at place_at (
+        next >> (end & 56)
+      ) (end & 7) (to + (end >> 3)) t steps pen xs
+    )
+  | n run copy place bits wait at _ _ pen _ -> (
+    pen[0] := bits;
+    pen[1] := u64 wait;
+    pen[2] := u64 at;
+    (n, run, copy, place)
   )
-  | _ _ run copy place _ _ _ _ -> (run, copy, place)
 
 // The last step has any state with its symbol, and no bits lead on from there.
 let turned : bool -> u32 -> u32 -> ref turns -> (u32, u32, u32) :=

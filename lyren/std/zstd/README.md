@@ -85,7 +85,8 @@ the program. It fails with one of these, and `xs` then has what it had before:
   that has one.
 - A frame of a kind to skip gives no bytes. `frame` steps over it as well.
 - The window can have any size, since the unpacked bytes themselves are the window. A
-  program that wants to refuse a large one sets the limit.
+  program that wants to refuse a large one sets the limit. A copy from beyond the window,
+  which zstd takes for damage, is read as long as the data has the bytes.
 - `into` takes bytes behind the last frame that are no frame as damage.
 - The literals of a block wait in a vec of their own, which takes up to 131,072 bytes from
   `alloc`. The tables are on the stack.
@@ -99,8 +100,10 @@ streams that miss it by a few bits. The sum of a frame, if it has one, shows suc
 - The frame has the size of the data and its sum. Up to 8 MiB the window is the data. For
   more the head names a window of 8 MiB, and no copy reaches farther back.
 - Five bytes or more that stood before in the window become a copy. The writer remembers
-  one earlier place for each of 16,384 groups of four bytes, the last one. That takes
-  65,536 bytes of the stack.
+  one earlier place for each of 16,384 groups of six bytes, the last one. That takes
+  65,536 bytes of the stack, or 4,096 if the data has no more than 4,096 bytes.
+- It tries the distance of the last copy first, and names one of the last three distances
+  by its number. Where it finds nothing for long, it looks at fewer places.
 - The [literals](coded.lyr) get Huffman codes of 11 bits at most, made for each block. They
   stay as they are if there are fewer than 32 or if codes save nothing.
 - The three tables of the [sequences](steps.lyr) are chosen for each block: the one that the
@@ -111,13 +114,12 @@ streams that miss it by a few bits. The sum of a frame, if it has one, shows suc
 
 | Data | Bytes | This writer | zstd 1.6.0, level 1 |
 | --- | --- | --- | --- |
-| Random words | 300,000 | 82,005 | 69,159 |
-| Sources of this package | 64,880 | 21,004 | 20,672 |
-| A page in Japanese | 10,050 | 4,507 | 4,379 |
-| `/bin/ls` of macOS | 154,208 | 30,990 | 30,879 |
+| Random words | 300,000 | 74,529 | 69,159 |
+| A page in Japanese | 10,050 | 4,582 | 4,383 |
+| `/bin/ls` of macOS | 154,208 | 31,272 | 30,883 |
 
-The writer takes the first copy that it finds. It does not look for a longer one, use the
-last three distances again or keep a table for the next block.
+The writer takes the first copy that it finds. It does not look for a longer one or keep a
+table for the next block.
 
 ## How it works
 
@@ -140,30 +142,33 @@ zstd at level 3 with a sum.
 
 | Read | Lyren | libzstd, C | Node.js | klauspost, Go | Go `internal/zstd` | ruzstd, Rust | Zig `std` |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Lyren sources, 4,055,010 bytes | 545 | 1,512 | 1,216 | 1,495 | 309 | 539 | 143 |
-| A program of macOS, 5,634,880 bytes | 458 | 1,187 | 1,033 | 1,159 | 234 | 267 | 26 |
-| Random words, 4,000,000 bytes | 562 | 1,515 | 1,346 | 1,568 | 365 | 813 | 228 |
-| A page in Japanese, 10,050 bytes | 396 | 1,037 | 752 | 972 | 299 | 382 | 52 |
-| A part of a source, 1,000 bytes | 189 | 499 | 207 | 411 | 165 | 210 | 29 |
+| Lyren sources, 4,055,010 bytes | 796 | 1,520 | 1,219 | 1,495 | 312 | 541 | 142 |
+| A program of macOS, 5,634,880 bytes | 602 | 1,171 | 1,027 | 1,149 | 235 | 265 | 26 |
+| Random words, 4,000,000 bytes | 799 | 1,548 | 1,360 | 1,604 | 372 | 832 | 232 |
+| A page in Japanese, 10,050 bytes | 527 | 1,059 | 786 | 1,007 | 311 | 388 | 52 |
+| A part of a source, 1,000 bytes | 199 | 495 | 201 | 409 | 164 | 211 | 29 |
 
 For writing, the size of the frame stands behind the speed. libzstd and Node.js have level 1
 and the others their fastest one. Go `internal/zstd` and Zig `std` only read.
 
 | Write | Lyren | libzstd, C | Node.js | klauspost, Go | ruzstd, Rust |
 | --- | --- | --- | --- | --- | --- |
-| Lyren sources | 152 (1,181,975) | 542 (1,152,949) | 486 (1,152,952) | 345 (1,165,618) | 118 (1,581,105) |
-| A program of macOS | 132 (3,336,966) | 585 (3,415,414) | 465 (3,420,931) | 346 (3,331,176) | 88 (3,942,550) |
-| Random words | 128 (1,090,763) | 569 (914,466) | 526 (914,466) | 367 (994,209) | 137 (1,593,323) |
-| A page in Japanese | 166 (4,507) | 500 (4,383) | 367 (4,383) | 407 (4,639) | 145 (4,818) |
-| A part of a source | 68 (606) | 264 (608) | 128 (608) | 217 (607) | 59 (865) |
+| Lyren sources | 222 (1,148,334) | 549 (1,152,949) | 495 (1,152,952) | 349 (1,165,618) | 121 (1,581,105) |
+| A program of macOS | 176 (3,353,648) | 625 (3,415,414) | 507 (3,420,931) | 361 (3,331,176) | 94 (3,942,550) |
+| Random words | 259 (988,491) | 600 (914,466) | 574 (914,466) | 401 (994,209) | 147 (1,593,323) |
+| A page in Japanese | 170 (4,582) | 505 (4,383) | 374 (4,383) | 414 (4,639) | 147 (4,818) |
+| A part of a source | 86 (624) | 262 (608) | 126 (608) | 218 (607) | 59 (865) |
 
 - The versions are libzstd 1.6.0, Node.js 24.24.0 with the same libzstd, klauspost/compress
   1.20.3, Go 1.27.3, ruzstd 0.9.1 and Zig 0.17.1.
 - ruzstd and Zig `std` took a frame with a wrong sum here. The others refuse it.
 - Node.js makes a new buffer for each call, which counts most for small data.
 
-Lanes of `simd` in [moves.lyr](moves.lyr) made the reader about a fifth faster. They are
-not there, since a program built with `--memory` cannot have them yet.
+The loops that take most of the time call nothing, so what they need stays in registers.
+Reading goes in turns of 64 sequences: [one loop](sequences.lyr) takes their numbers from
+the bits, and the next one puts their bytes. Longer or unusual sequences leave these loops
+for slower ones that check each thing. There are no lanes of `simd`, since a program built
+with `--memory` cannot have them yet.
 
 ## How it is tested
 
@@ -174,19 +179,19 @@ The [suite of the written frames](write_spec.lyr) reads each frame again, and ha
 of the short ones and the size and the sum of the long ones. zstd unpacked the same frames
 to the same data.
 
-`lyr test --mutate` stops at a limit of the evaluator here. Of 95 changes of the modules, each
-tried alone and as a native program, the suites show 93. One of the others lets the writer
-copy from beyond the window of 8 MiB, which needs more data than a suite should have. zstd
-read a frame of 20 MB of this writer that has such repeats. The other one drops the limit of
-127 bytes for the packed weights, and no data that reaches it has been found.
+`lyr test --mutate` stops at a limit of the evaluator here. Of 42 changes of the fast loops
+and of the search for copies, each tried alone and as a native program, the suites show 41.
+The other one lets the writer copy from beyond the window of 8 MiB, which needs more data
+than a suite should have.
 
 Beside the suites, zstd and this module read and wrote the same data for six kinds of bytes
 with up to 700,000 of them: 1,818 frames of zstd at levels from -5 to 22 and 174 frames of
-this writer, without a difference. So did 14,270 more frames of this writer, for literals
+this writer, without a difference. So did 11,770 more frames of this writer, for literals
 of each number of different bytes, sizes around the limits of the format and copies of many
 lengths and distances.
-120,000 frames of zstd, cut or changed, stopped no program. None that zstd takes for damaged
-was read, and where both read one, the data was the same.
+120,000 frames of zstd, cut or changed, stopped no program. Where both read one,
+the data was the same. This module read one that zstd refuses: a changed window size put a
+copy beyond the window, but not beyond the data.
 
 The [transcript](../../../tests/next/zstd/transcript.txt) runs the program of this page with
 the evaluator and as a native program.

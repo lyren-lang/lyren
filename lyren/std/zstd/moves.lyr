@@ -7,7 +7,7 @@ let env.core.(
   effect.(fail, state),
   failure.(oom),
   mem.(alloc, mut, stack),
-  num.(u8, u32),
+  num.(u8, u32, u64),
   result.(err, ok),
   text.(bytes),
 )
@@ -18,7 +18,7 @@ let env.alloc.vec.(reserve)
 // there: the first back bytes, twice as many, and so on up to 256.
 let {pub} stretch :
   u32 -> u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
-  | to count _ xs when to + count + 8 ≤ vec.len xs -> ()
+  | to count _ xs when to + count + 16 ≤ vec.len xs -> ()
   | to count back xs -> (
     match vec.capacity xs < to + count with
       | true  -> stepped count to count back xs
@@ -46,7 +46,7 @@ let smaller : u32 -> u32 -> u32 :=
 // Make a vec long enough for count bytes at an index. It gets more bytes only where that
 // takes no storage, so an arena that has room for the data is enough.
 let {pub} ready : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
-  | to count xs when to + count + 8 ≤ vec.len xs -> ()
+  | to count xs when to + count + 16 ≤ vec.len xs -> ()
   | to count xs -> (
     match vec.len xs < to + count with
       | true  -> asked (to + count - vec.len xs) xs
@@ -78,35 +78,44 @@ let zeros : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   )
   | _ _ -> ()
 
-// Move count bytes of other data, from one index to another. Lanes of simd would take
-// fewer steps, but a program built with --memory cannot have them yet.
+// Move count bytes of other data, from one index to another. The words go from one step
+// to the next as an input. Then Coda makes one load and one store of the eight bytes.
 let {pub} take : u32 -> u32 -> u32 -> bytes -> mut {r} (slice u8) -> () / state r :=
-  | count from to data xs
-    when from < 4294967200
-      ∧ from + 7 < slice.len data
-      ∧ to < 4294967200
-      ∧ to + 7 < slice.len xs -> (
-        let b0 := data[from];
-        let b1 := data[from + 1];
-        let b2 := data[from + 2];
-        let b3 := data[from + 3];
-        let b4 := data[from + 4];
-        let b5 := data[from + 5];
-        let b6 := data[from + 6];
-        let b7 := data[from + 7];
-        xs[to] := b0;
-        xs[to + 1] := b1;
-        xs[to + 2] := b2;
-        xs[to + 3] := b3;
-        xs[to + 4] := b4;
-        xs[to + 5] := b5;
-        xs[to + 6] := b6;
-        xs[to + 7] := b7;
-        match count ≤ 8 with
-          | true  -> ()
-          | false -> take (count - 8) (from + 8) (to + 8) data xs
-      )
+  | count from to data xs -> moved (guessed count) from to data xs
+
+// How many bytes a move takes for so many. No processor can guess whether 8 are enough, so
+// each move takes more than that.
+let guessed : u32 -> u32 :=
+  | count when count < 9 -> 9
+  | count                -> count
+
+let moved : u32 -> u32 -> u32 -> bytes -> mut {r} (slice u8) -> () / state r :=
+  | count from to data xs when from < 4294967200 ∧ from + 7 < slice.len data -> (
+    let a := u64 data[from] | (u64 data[from + 1] << 8);
+    let b := (u64 data[from + 2] << 16) | (u64 data[from + 3] << 24);
+    let c := (u64 data[from + 4] << 32) | (u64 data[from + 5] << 40);
+    let d := (u64 data[from + 6] << 48) | (u64 data[from + 7] << 56);
+    taken count from to (a | b | c | d) data xs
+  )
   | count from to data xs -> singles count from to data xs
+
+let taken : u32 -> u32 -> u32 -> u64 -> bytes -> mut {r} (slice u8) -> () / state r :=
+  | count from to word data xs when to < 4294967200 ∧ to + 7 < slice.len xs -> (
+    let lower := u32 (word & 0xffffffff);
+    let upper := u32 (word >> 32);
+    xs[to] := u8 (lower & 255);
+    xs[to + 1] := u8 (lower >> 8 & 255);
+    xs[to + 2] := u8 (lower >> 16 & 255);
+    xs[to + 3] := u8 (lower >> 24 & 255);
+    xs[to + 4] := u8 (upper & 255);
+    xs[to + 5] := u8 (upper >> 8 & 255);
+    xs[to + 6] := u8 (upper >> 16 & 255);
+    xs[to + 7] := u8 (upper >> 24 & 255);
+    match count ≤ 8 with
+      | true  -> ()
+      | false -> moved (count - 8) (from + 8) (to + 8) data xs
+  )
+  | count from to _ data xs -> singles count from to data xs
 
 let singles : u32 -> u32 -> u32 -> bytes -> mut {r} (slice u8) -> () / state r :=
   | count from to data xs
@@ -120,7 +129,7 @@ let singles : u32 -> u32 -> u32 -> bytes -> mut {r} (slice u8) -> () / state r :
 // this move wrote. If back is below 8, the first ones go one by one, up to a multiple of
 // back that is not. The same bytes stand that far back as well.
 let {pub} again : u32 -> u32 -> u32 -> mut {r} (slice u8) -> () / state r :=
-  | count back to xs when 8 ≤ back -> whole count (to - back) to xs
+  | count back to xs when 8 ≤ back -> whole (guessed count) (to - back) to xs
   | count back to xs -> (
     let far := match back with
       | n when 4 ≤ n -> n + n
@@ -130,7 +139,7 @@ let {pub} again : u32 -> u32 -> u32 -> mut {r} (slice u8) -> () / state r :=
       | true  -> near count (to - back) to xs
       | false -> (
         near far (to - back) to xs;
-        whole (count - far) to (to + far) xs
+        whole (guessed (count - far)) to (to + far) xs
       )
   )
 
@@ -142,29 +151,29 @@ let near : u32 -> u32 -> u32 -> mut {r} (slice u8) -> () / state r :=
   | _ _ _ _ -> ()
 
 let whole : u32 -> u32 -> u32 -> mut {r} (slice u8) -> () / state r :=
-  | count from to xs
-    when from < 4294967200
-      ∧ from + 7 < slice.len xs
-      ∧ to < 4294967200
-      ∧ to + 7 < slice.len xs -> (
-        let b0 := xs[from];
-        let b1 := xs[from + 1];
-        let b2 := xs[from + 2];
-        let b3 := xs[from + 3];
-        let b4 := xs[from + 4];
-        let b5 := xs[from + 5];
-        let b6 := xs[from + 6];
-        let b7 := xs[from + 7];
-        xs[to] := b0;
-        xs[to + 1] := b1;
-        xs[to + 2] := b2;
-        xs[to + 3] := b3;
-        xs[to + 4] := b4;
-        xs[to + 5] := b5;
-        xs[to + 6] := b6;
-        xs[to + 7] := b7;
-        match count ≤ 8 with
-          | true  -> ()
-          | false -> whole (count - 8) (from + 8) (to + 8) xs
-      )
+  | count from to xs when from < 4294967200 ∧ from + 7 < slice.len xs -> (
+    let a := u64 xs[from] | (u64 xs[from + 1] << 8);
+    let b := (u64 xs[from + 2] << 16) | (u64 xs[from + 3] << 24);
+    let c := (u64 xs[from + 4] << 32) | (u64 xs[from + 5] << 40);
+    let d := (u64 xs[from + 6] << 48) | (u64 xs[from + 7] << 56);
+    put count from to (a | b | c | d) xs
+  )
   | count from to xs -> near count from to xs
+
+let put : u32 -> u32 -> u32 -> u64 -> mut {r} (slice u8) -> () / state r :=
+  | count from to word xs when to < 4294967200 ∧ to + 7 < slice.len xs -> (
+    let lower := u32 (word & 0xffffffff);
+    let upper := u32 (word >> 32);
+    xs[to] := u8 (lower & 255);
+    xs[to + 1] := u8 (lower >> 8 & 255);
+    xs[to + 2] := u8 (lower >> 16 & 255);
+    xs[to + 3] := u8 (lower >> 24 & 255);
+    xs[to + 4] := u8 (upper & 255);
+    xs[to + 5] := u8 (upper >> 8 & 255);
+    xs[to + 6] := u8 (upper >> 16 & 255);
+    xs[to + 7] := u8 (upper >> 24 & 255);
+    match count ≤ 8 with
+      | true  -> ()
+      | false -> whole (count - 8) (from + 8) (to + 8) xs
+  )
+  | count from to _ xs -> near count from to xs

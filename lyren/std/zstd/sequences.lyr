@@ -6,11 +6,14 @@ let env.core.(
   bool.(bool, false, true),
   effect.(fail, state),
   failure.(oom),
-  mem.(alloc, mut),
+  mem.(alloc, mut, ref, stack),
   num.(u8, u32, u64),
+  option.(none, some),
   text.(bytes),
 )
 let env.std.(
+  encoding.binary,
+  encoding.binary.(little),
   zstd.bits.(ahead, below, damaged, flaw, high, keep, nowhere, piece, too_large, top),
   zstd.codes, zstd.fse,
   zstd.fse.(table),
@@ -53,38 +56,53 @@ let {pub} run :
   | at part literals room t xs -> (
     let (count, from) := count_of part;
     match count with
-      | 0 when from = slice.len part -> rest 0 (vec.len xs) literals at room xs
+      | 0 when from = slice.len part ->
+        rest 0 (vec.len xs) literals at room xs
       | 0 -> fail (damaged at)
       | _ when slice.len part ≤ from -> fail (damaged at)
       | _ -> (
-        let modes := u32 part[from];
-        match modes & 3 with
-          | 0 -> ()
-          | _ -> fail (damaged at);
-        let known  := t.known;
-        let first  := from + 1;
-        let second := match modes >> 6 with
-          | 0    -> (
-            codes.usual_runs t.runs;
-            first
-          )
-          | mode -> brought mode 9 36 first part known at t.runs;
-        let third := match modes >> 4 & 3 with
-          | 0    -> (
-            codes.usual_places t.places;
-            second
-          )
-          | mode -> brought mode 8 32 second part known at t.places;
-        let fourth := match modes >> 2 & 3 with
-          | 0    -> (
-            codes.usual_copies t.copies;
-            third
-          )
-          | mode -> brought mode 9 53 third part known at t.copies;
-        t.known := true;
-        begun count at (piece fourth (slice.len part) part) literals room t xs
+        let stream := tabled at part from t;
+        begun count at (piece stream (slice.len part) part) literals room t xs
       )
   )
+
+// Take the three tables that start at an index, and give the index behind them.
+let tabled : u32 -> bytes -> u32 -> mut {s} tables -> u32 / fail flaw, state s :=
+  | at part from t when from < slice.len part -> (
+    let modes := u32 part[from];
+    match modes & 3 with
+      | 0 -> ()
+      | _ -> fail (damaged at);
+    let known  := t.known;
+    let first  := from + 1;
+    let second := match modes >> 6 with
+      | 0    -> (
+        codes.usual_runs t.runs;
+        first
+      )
+      | mode -> brought mode 9 36 first part known at t.runs;
+    let third := match modes >> 4 & 3 with
+      | 0    -> (
+        codes.usual_places t.places;
+        second
+      )
+      | mode -> brought mode 8 32 second part known at t.places;
+    let fourth := match modes >> 2 & 3 with
+      | 0    -> (
+        codes.usual_copies t.copies;
+        third
+      )
+      | mode -> brought mode 9 53 third part known at t.copies;
+    match modes >> 6 with
+      | 3 -> ()
+      | _ -> fse.note (u32 1 << (t.runs.log & 15)) codes.runs[0..36] t.runs;
+    match modes >> 2 & 3 with
+      | 3 -> ()
+      | _ -> fse.note (u32 1 << (t.copies.log & 15)) codes.copies[0..53] t.copies;
+    t.known := true;
+    fourth
+  )
+  | at _ _ _ -> fail (damaged at)
 
 // The number of sequences and the index behind it, which is 0 if the bytes end before.
 let count_of : bytes -> (u32, u32) :=
@@ -122,81 +140,366 @@ let begun :
   u32 -> u32 -> bytes -> bytes -> room -> mut {s} tables -> mut {r} (vec u8) ->
     () / alloc, fail oom, fail flaw, state r, state s :=
   | count at stream literals room t xs -> (
+    let now := mut (opened at stream t);
+    rounds (count + 63 >> 6) count now 0 (vec.len xs) at stream literals room t xs
+  )
+
+// The highest bits of a block are the first states of the three tables.
+let opened : u32 -> bytes -> ref tables -> cursor / fail flaw :=
+  | at stream t -> (
     let bit    := top stream;
     let first  := t.runs.log;
-    let second := t.places.log;
-    let third  := t.copies.log;
+    let second := first + t.places.log;
+    let third  := second + t.copies.log;
     match bit with
-      | n when (n = nowhere) ∨ n < first + second + third -> fail (damaged at)
-      | _ -> (
-        let run   := below first bit stream;
-        let place := below second (bit - first) stream;
-        let copy  := below third (bit - first - second) stream;
-        let next  := bit - first - second - third;
-        each count next run place copy 0 (vec.len xs) at stream literals room t xs
-      )
+      | n when (n = nowhere) ∨ n < third -> fail (damaged at)
+      | _ ->
+        unread (bit - third) (below t.runs.log bit stream) (
+          below t.places.log (bit - first) stream
+        ) (below t.copies.log (bit - second) stream)
+  )
+
+// Where the bits of a block go on, whether all sequences so far had theirs, and the last
+// ones that were read: the numbers of their distances, the bytes to copy and the literals.
+let cursor := (
+  bit    : u32,
+  run    : u32,
+  place  : u32,
+  copy   : u32,
+  whole  : bool,
+  fars   : array u32 64,
+  counts : array u32 64,
+  plains : array u32 64,
+)
+
+let unread : u32 -> u32 -> u32 -> u32 -> cursor :=
+  | bit run place copy -> (
+    let fars   := stack.array u32 64;
+    let counts := stack.array u32 64;
+    let plains := stack.array u32 64;
+    cursor (
+      bit    := bit,
+      run    := run,
+      place  := place,
+      copy   := copy,
+      whole  := true,
+      fars   := fars,
+      counts := counts,
+      plains := plains,
+    )
+  )
+
+// Read up to 64 sequences, then put their bytes, n times. Each of the two loops has few
+// enough values to keep them in registers. The bytes go to the index to, and the vec may
+// be longer than that until the last one.
+let rounds :
+  u32 -> u32 -> mut {c} cursor -> u32 -> u32 -> u32 -> bytes -> bytes -> room ->
+    mut {s} tables -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail flaw, state c, state r, state s :=
+  | 0 _ now used to at _ literals room _ xs -> (
+    match now.bit with
+      | 0 -> rest used to literals at room xs
+      | _ -> fail (damaged at)
+  )
+  | n left now used to at stream literals room t xs -> (
+    let size := match left < 64 with
+      | true  -> left
+      | false -> 64;
+    let got := decoded 65 0 size left stream t now;
+    let (used2, to2) := put 65 0 got used to at literals room now t xs;
+    match now.whole with
+      | true  -> rounds (n - 1) (left - size) now used2 to2 at stream literals room t xs
+      | false -> fail (damaged at)
+  )
+
+// Read sequences up to the number size, and give how many had all their bits. Most of them
+// go through quick, and each other one takes one of n steps.
+let decoded :
+  u32 -> u32 -> u32 -> u32 -> bytes -> ref tables -> mut {c} cursor -> u32 / state c :=
+  | 0 at _ _ _ _ _ -> at
+  | n at size left stream t now -> (
+    // The last sequence of the block has no next states, so quick cannot take it.
+    let stop := match size < left with
+      | true  -> size
+      | false -> size - 1;
+    let got := quick at stop now.bit now.run now.place now.copy stream t now;
+    match got < size with
+      | false -> got
+      | true  -> match careful got (left - (got - at)) stream t now with
+        | true  -> decoded (n - 1) (got + 1) size (left - (got - at) - 1) stream t now
+        | false -> (
+          now.whole := false;
+          got
+        )
   )
 
 // Each sequence reads the place in the range of its distance, its copy and its run, and
-// then the three next states. The last one has no next states, and no bits are left. The
-// bytes go to the index to, and the vec may be longer than that until the last one.
-let each :
-  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> room ->
-    mut {s} tables -> mut {r} (vec u8) ->
-    () / alloc, fail oom, fail flaw, state r, state s :=
-  | 0 0 _ _ _ used to at _ literals room _ xs -> rest used to literals at room xs
-  | 0 _ _ _ _ _ _ at _ _ _ _ _                -> fail (damaged at)
-  | left bit run place copy used to at stream literals room t xs -> (
-    let run_cell   := fse.cell run   t.runs;
-    let place_cell := fse.cell place t.places;
-    let copy_cell  := fse.cell copy  t.copies;
-    let run_entry  := run_of (fse.symbol run_cell);
-    let copy_entry := copy_of (fse.symbol copy_cell);
+// then the three next states. Here one word has all these bits. The loop calls nothing, so
+// what it needs stays in registers.
+let quick :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> ref tables -> mut {c} cursor ->
+    u32 / state c :=
+  | at stop bit run place copy stream t now when at < stop ∧ at < 64 ∧ 64 ≤ bit -> (
+    let front := before bit stream;
+    let a     := fse.cell run   t.runs;
+    let b     := fse.cell copy  t.copies;
+    let c     := fse.cell place t.places;
+    let wide  := fse.symbol c & 31;
+    let extra := wide + fse.noted b + fse.noted a;
+    let next  := bit - extra - fse.bits a - fse.bits b - fse.bits c;
+    match bit - next ≤ 56 with
+      | false -> leave at bit run place copy now
+      | true  -> (
+        now.fars[at] := (u32 1 << wide) + high wide front;
+        now.counts[at] := (copy_of (fse.symbol b) >> 5)
+          + high (fse.noted b) (front << (wide & 63));
+        now.plains[at] := (run_of (fse.symbol a) >> 5)
+          + high (fse.noted a) (front << (wide + fse.noted b & 63));
+        let third  := front << (extra & 63);
+        let fourth := third << (fse.bits a & 63);
+        let fifth  := fourth << (fse.bits b & 63);
+        quick (at + 1) stop next (moved a third) (moved c fifth) (
+          moved b fourth
+        ) stream t now
+      )
+  )
+  | at _ bit run place copy _ _ now -> leave at bit run place copy now
+
+// The next state behind a cell, from the highest bits of a word.
+let moved : u32 -> u64 -> u32 :=
+  | cell word -> fse.base cell + high (fse.bits cell) word
+
+// The bits below a place, which is 64 at least, the last one highest. At least 57 count.
+let before : u32 -> bytes -> u64 :=
+  | bit stream -> match binary.u64_at little ((bit + 7 >> 3) - 8) stream with
+    | some word -> word << (0 - bit & 7)
+    | none      -> 0
+
+let leave : u32 -> u32 -> u32 -> u32 -> u32 -> mut {c} cursor -> u32 / state c :=
+  | at bit run place copy now -> (
+    now.bit := bit;
+    now.run := run;
+    now.place := place;
+    now.copy := copy;
+    at
+  )
+
+// The same for one sequence near the start of the bits, for one with a very large distance
+// and for the last one. It is false if the bits are not there.
+let careful : u32 -> u32 -> bytes -> ref tables -> mut {c} cursor -> bool / state c :=
+  | at left stream t now -> (
+    let bit        := now.bit;
+    let run_cell   := fse.cell now.run   t.runs;
+    let place_cell := fse.cell now.place t.places;
+    let copy_cell  := fse.cell now.copy  t.copies;
+    let run_bits   := fse.noted run_cell;
+    let copy_bits  := fse.noted copy_cell;
     let wide       := fse.symbol place_cell & 31;
-    let extra      := wide + (copy_entry & 31) + (run_entry & 31);
-    let run_bits   := fse.bits run_cell;
-    let copy_bits  := fse.bits copy_cell;
-    let place_bits := fse.bits place_cell;
+    let extra      := wide + copy_bits + run_bits;
     let more       := match left with
       | 1 -> 0
-      | _ -> run_bits + copy_bits + place_bits;
+      | _ -> fse.bits run_cell + fse.bits copy_cell + fse.bits place_cell;
     match extra + more ≤ bit with
-      | true  -> ()
-      | false -> fail (damaged at);
-    // One word has all the bits, unless the distance is very large.
-    let word := ahead bit stream;
-    let (second, third) := match extra + more ≤ 56 with
-      | true  -> (word << (wide & 63), word << (extra & 63))
-      | false -> (ahead (bit - wide) stream, ahead (bit - extra) stream);
-    let far   := (u32 1 << wide) + high wide word;
-    let count := (copy_entry >> 5) + high (copy_entry & 31) second;
-    let plain := (run_entry >> 5) + high (run_entry & 31) (second << (copy_entry & 31));
-    let back  := distance far plain t;
+      | false -> false
+      | true  -> (
+        let word   := ahead bit stream;
+        let second := ahead (bit - wide)  stream;
+        let third  := ahead (bit - extra) stream;
+        let fourth := third << (fse.bits run_cell & 31);
+        let fifth  := fourth << (fse.bits copy_cell & 31);
+        now.fars[at & 63] := (u32 1 << wide) + high wide word;
+        now.counts[at & 63] := (copy_of (fse.symbol copy_cell) >> 5)
+          + high copy_bits second;
+        now.plains[at & 63] := (run_of (fse.symbol run_cell) >> 5)
+          + high run_bits (second << (copy_bits & 31));
+        now.bit := bit - extra - more;
+        now.run := fse.base run_cell + high (fse.bits run_cell) third;
+        now.copy := fse.base copy_cell + high (fse.bits copy_cell) fourth;
+        now.place := fse.base place_cell + high (fse.bits place_cell) fifth;
+        true
+      )
+  )
+
+// Put the bytes of so many sequences, and give the number of literals that are used and
+// the index behind the bytes. Most sequences go through short, and each other one takes
+// one of n steps.
+let put :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> room -> ref cursor ->
+    mut {s} tables -> mut {r} (vec u8) ->
+    (u32, u32) / alloc, fail oom, fail flaw, state r, state s :=
+  | 0 _ _ used to _ _ _ _ _ _ -> (used, to)
+  | n from got used to at literals room now t xs -> (
+    let (next, used2, begin) :=
+      short from got used to room.first room.end literals now t xs[
+        0..vec.len xs
+      ];
+    match next < got with
+      | false -> (used2, begin)
+      | true  -> (
+        let i := next & 63;
+        long now.counts[i] now.plains[i] used2 begin (
+          distance now.fars[i] now.plains[i] t
+        ) at literals room xs;
+        put (n - 1) (next + 1) got (used2 + now.plains[i]) (
+          begin + now.plains[i] + now.counts[i]
+        ) at literals room now t xs
+      )
+  )
+
+// One sequence of any lengths, if the block and the room have what it asks for.
+let long :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> room -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail flaw, state r :=
+  | count plain used to back at literals room xs -> (
+    allowed count plain used to back at literals room;
+    ready to plain xs;
+    stretch (to + plain) count back xs;
+    take plain used to literals xs[0..vec.len xs];
+    again count back (to + plain) xs[0..vec.len xs]
+  )
+
+let allowed :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> room -> () / fail oom, fail flaw :=
+  | count plain used to back at literals room -> (
     match plain ≤ slice.len literals ∧ used ≤ slice.len literals - plain with
       | true  -> fits plain to at room
       | false -> fail (damaged at);
-    let from := to + plain;
-    match 0 < back ∧ back ≤ from - room.first with
-      | true  -> fits count from at room
-      | false -> fail (damaged at);
-    ready to plain xs;
-    stretch from count back xs;
-    placed plain used to literals count back xs;
-    let next  := from + count;
-    let taken := used + plain;
-    match left with
-      | 1 -> each (left - 1) (bit - extra) 0 0 0 taken next at stream literals room t xs
-      | _ -> (
-        let run2   := fse.base run_cell + high run_bits third;
-        let fourth := third << (run_bits & 31);
-        let copy2  := fse.base copy_cell + high copy_bits fourth;
-        let place2 := fse.base place_cell
-          + high place_bits (fourth << (copy_bits & 31));
-        each (left - 1) (
-          bit - extra - more
-        ) run2 place2 copy2 taken next at stream literals room t xs
-      )
+    match 0 < back ∧ back ≤ to + plain - room.first with
+      | true  -> fits count (to + plain) at room
+      | false -> fail (damaged at)
   )
+
+// The sequences up to the first one that is long, that repeats less than four bytes, that
+// has a flaw or that stands near an end. This loop calls nothing either. It puts 16 bytes
+// or 32, since no processor can guess how many there are.
+let short :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> ref cursor -> mut {s} tables ->
+    mut {r} (slice u8) -> (u32, u32, u32) / state r, state s :=
+  | n got used to first end literals now t xs when n < got ∧ n < 64 -> (
+    let count := now.counts[n];
+    let plain := now.plains[n];
+    let copy  := to + plain;
+    match plain ≤ 16 ∧ count ≤ 32 ∧ to + 48 < end ∧ to + 48 < slice.len xs with
+      | false -> (n, used, to)
+      | true  -> match literal used to literals xs with
+        | false -> (n, used, to)
+        | true  -> (
+          let old  := t.far;
+          let back := distance now.fars[n] plain t;
+          match 3 < back ∧ back ≤ copy - first ∧ twice count (copy - back) copy xs with
+            | false -> (
+              t.far := old;
+              (n, used, to)
+            )
+            | true  ->
+              short (n + 1) got (used + plain) (
+                copy + count
+              ) first end literals now t xs
+        )
+  )
+  | n _ used to _ _ _ _ _ _ -> (n, used, to)
+
+let twice : u32 -> u32 -> u32 -> mut {r} (slice u8) -> bool / state r :=
+  | count from to xs -> match earlier from to xs with
+    | false -> false
+    | true  -> match count ≤ 16 with
+      | true  -> true
+      | false -> earlier (from + 16) (to + 16) xs
+
+// Put 16 bytes of the literals, or of the data itself, four at a time. Coda makes one load
+// and one store of each four, but only if more than those four are read. It is false if
+// the bytes are not there.
+let literal : u32 -> u32 -> bytes -> mut {r} (slice u8) -> bool / state r :=
+  | from to data xs
+    when from < 4294967200
+      ∧ from + 19 < slice.len data
+      ∧ to < 4294967200
+      ∧ to + 15 < slice.len xs -> (
+        let a    := u64 data[from] | (u64 data[from + 1] << 8);
+        let b    := (u64 data[from + 2] << 16) | (u64 data[from + 3] << 24);
+        let c    := (u64 data[from + 4] << 32) | (u64 data[from + 5] << 40);
+        let d    := (u64 data[from + 6] << 48) | (u64 data[from + 7] << 56);
+        let word := u32 ((a | b | c | d) & 0xffffffff);
+        xs[to] := u8 (word & 255);
+        xs[to + 1] := u8 (word >> 8 & 255);
+        xs[to + 2] := u8 (word >> 16 & 255);
+        xs[to + 3] := u8 (word >> 24 & 255);
+        let a    := u64 data[from + 4] | (u64 data[from + 5] << 8);
+        let b    := (u64 data[from + 6]  << 16) | (u64 data[from + 7]  << 24);
+        let c    := (u64 data[from + 8]  << 32) | (u64 data[from + 9]  << 40);
+        let d    := (u64 data[from + 10] << 48) | (u64 data[from + 11] << 56);
+        let word := u32 ((a | b | c | d) & 0xffffffff);
+        xs[to + 4] := u8 (word & 255);
+        xs[to + 5] := u8 (word >> 8 & 255);
+        xs[to + 6] := u8 (word >> 16 & 255);
+        xs[to + 7] := u8 (word >> 24 & 255);
+        let a    := u64 data[from + 8] | (u64 data[from + 9] << 8);
+        let b    := (u64 data[from + 10] << 16) | (u64 data[from + 11] << 24);
+        let c    := (u64 data[from + 12] << 32) | (u64 data[from + 13] << 40);
+        let d    := (u64 data[from + 14] << 48) | (u64 data[from + 15] << 56);
+        let word := u32 ((a | b | c | d) & 0xffffffff);
+        xs[to + 8] := u8 (word & 255);
+        xs[to + 9] := u8 (word >> 8 & 255);
+        xs[to + 10] := u8 (word >> 16 & 255);
+        xs[to + 11] := u8 (word >> 24 & 255);
+        let a    := u64 data[from + 12] | (u64 data[from + 13] << 8);
+        let b    := (u64 data[from + 14] << 16) | (u64 data[from + 15] << 24);
+        let c    := (u64 data[from + 16] << 32) | (u64 data[from + 17] << 40);
+        let d    := (u64 data[from + 18] << 48) | (u64 data[from + 19] << 56);
+        let word := u32 ((a | b | c | d) & 0xffffffff);
+        xs[to + 12] := u8 (word & 255);
+        xs[to + 13] := u8 (word >> 8 & 255);
+        xs[to + 14] := u8 (word >> 16 & 255);
+        xs[to + 15] := u8 (word >> 24 & 255);
+        true
+      )
+  | _ _ _ _ -> false
+
+let earlier : u32 -> u32 -> mut {r} (slice u8) -> bool / state r :=
+  | from to xs
+    when from < 4294967200
+      ∧ from + 19 < slice.len xs
+      ∧ to < 4294967200
+      ∧ to + 15 < slice.len xs -> (
+        let a    := u64 xs[from] | (u64 xs[from + 1] << 8);
+        let b    := (u64 xs[from + 2] << 16) | (u64 xs[from + 3] << 24);
+        let c    := (u64 xs[from + 4] << 32) | (u64 xs[from + 5] << 40);
+        let d    := (u64 xs[from + 6] << 48) | (u64 xs[from + 7] << 56);
+        let word := u32 ((a | b | c | d) & 0xffffffff);
+        xs[to] := u8 (word & 255);
+        xs[to + 1] := u8 (word >> 8 & 255);
+        xs[to + 2] := u8 (word >> 16 & 255);
+        xs[to + 3] := u8 (word >> 24 & 255);
+        let a    := u64 xs[from + 4] | (u64 xs[from + 5] << 8);
+        let b    := (u64 xs[from + 6]  << 16) | (u64 xs[from + 7]  << 24);
+        let c    := (u64 xs[from + 8]  << 32) | (u64 xs[from + 9]  << 40);
+        let d    := (u64 xs[from + 10] << 48) | (u64 xs[from + 11] << 56);
+        let word := u32 ((a | b | c | d) & 0xffffffff);
+        xs[to + 4] := u8 (word & 255);
+        xs[to + 5] := u8 (word >> 8 & 255);
+        xs[to + 6] := u8 (word >> 16 & 255);
+        xs[to + 7] := u8 (word >> 24 & 255);
+        let a    := u64 xs[from + 8] | (u64 xs[from + 9] << 8);
+        let b    := (u64 xs[from + 10] << 16) | (u64 xs[from + 11] << 24);
+        let c    := (u64 xs[from + 12] << 32) | (u64 xs[from + 13] << 40);
+        let d    := (u64 xs[from + 14] << 48) | (u64 xs[from + 15] << 56);
+        let word := u32 ((a | b | c | d) & 0xffffffff);
+        xs[to + 8] := u8 (word & 255);
+        xs[to + 9] := u8 (word >> 8 & 255);
+        xs[to + 10] := u8 (word >> 16 & 255);
+        xs[to + 11] := u8 (word >> 24 & 255);
+        let a    := u64 xs[from + 12] | (u64 xs[from + 13] << 8);
+        let b    := (u64 xs[from + 14] << 16) | (u64 xs[from + 15] << 24);
+        let c    := (u64 xs[from + 16] << 32) | (u64 xs[from + 17] << 40);
+        let d    := (u64 xs[from + 18] << 48) | (u64 xs[from + 19] << 56);
+        let word := u32 ((a | b | c | d) & 0xffffffff);
+        xs[to + 12] := u8 (word & 255);
+        xs[to + 13] := u8 (word >> 8 & 255);
+        xs[to + 14] := u8 (word >> 16 & 255);
+        xs[to + 15] := u8 (word >> 24 & 255);
+        true
+      )
+  | _ _ _ -> false
 
 let run_of : u32 -> u32 :=
   | symbol when symbol < 36 -> codes.runs[symbol]
@@ -209,42 +512,39 @@ let copy_of : u32 -> u32 :=
 // The numbers up to 3 name one of the last three distances. Without literals before the
 // copy the last one would only make the copy before longer, so they then name the next
 // ones, and 3 the last one less 1. That can give 0, which is no distance.
+// No processor can guess which of these it is, so the numbers are chosen without a branch.
 let distance : u32 -> u32 -> mut {s} tables -> u32 / state s :=
-  | far _ t when 3 < far -> (
-    let (a, b, _) := t.far;
-    t.far := (far - 3, a, b);
-    far - 3
-  )
   | far plain t -> (
     let (a, b, c) := t.far;
-    let named := match plain with
-      | 0 -> far + 1
-      | _ -> far;
-    match named with
-      | 1 -> a
-      | 2 -> (
-        t.far := (b, a, c);
-        b
-      )
-      | 3 -> (
-        t.far := (c, a, b);
-        c
-      )
-      | _ -> (
-        t.far := (a - 1, a, b);
-        a - 1
-      )
+    // 1 to 4 for the last three distances and the last one less 1, 5 for a new one.
+    let named := match far < 4 with
+      | true  -> far + same plain 0
+      | false -> 5;
+    let less := a - same named 4;
+    let one  := match named with
+      | 2 -> b
+      | _ -> less;
+    let two := match named with
+      | 3 -> c
+      | _ -> one;
+    let back := match named with
+      | 5 -> far - 3
+      | _ -> two;
+    let next := match named with
+      | 1 -> b
+      | _ -> a;
+    let last := match named < 3 with
+      | true  -> c
+      | false -> b;
+    t.far := (back, next, last);
+    back
   )
+
+let same : u32 -> u32 -> u32 :=
+  | a b when a = b -> 1
+  | _ _            -> 0
 
 // Put the bytes of a sequence into a vec that is long enough.
-let placed :
-  u32 -> u32 -> u32 -> bytes -> u32 -> u32 -> mut {r} (vec u8) -> () / state r :=
-  | plain used to literals count back xs -> (
-    let size := vec.len xs;
-    take plain used to literals xs[0..size];
-    again count back (to + plain) xs[0..size]
-  )
-
 // The literals behind the last copy.
 let rest :
   u32 -> u32 -> bytes -> u32 -> room -> mut {r} (vec u8) ->

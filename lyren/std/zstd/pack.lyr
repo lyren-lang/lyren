@@ -26,12 +26,29 @@ let env.std.(
 let {pub} frame : mut {r} (vec u8) -> bytes -> () / alloc, fail oom, state r :=
   | xs data -> (
     head (slice.len data) xs;
-    let heads := mut (stack.array u32 16384);
-    let parts := mut (vec.empty ());
-    let plain := mut (vec.empty ());
-    blocks ((slice.len data >> 17) + 1) 0 data heads parts plain xs;
+    // A small table for little data, since its places have to be 0 at the start.
+    match slice.len data ≤ 4096 with
+      | true  -> (
+        let heads := mut (stack.array u32 1024);
+        packed heads[0..1024] data xs
+      )
+      | false -> (
+        let heads := mut (stack.array u32 16384);
+        packed heads[0..16384] data xs
+      );
     let sum := xxh64.of data;
     number 4 (u32 (sum & 0xffffffff)) xs
+  )
+
+// The blocks of some bytes. heads has the last place for each key, or 0.
+let packed :
+  mut {h} (slice u32) -> bytes -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state h, state r :=
+  | heads data xs -> (
+    let far   := mut (last (one := 1, two := 4, three := 8));
+    let parts := mut (vec.empty ());
+    let plain := mut (vec.empty ());
+    blocks ((slice.len data >> 17) + 1) 0 data heads far parts plain xs
   )
 
 // The head has the size of the data and says that a sum follows. Up to 8 MiB the window
@@ -61,13 +78,20 @@ let head : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
 
 let window : u32 := 8388608
 
+// The last three distances, as a reader has them.
+let last := (
+  one   : u32,
+  two   : u32,
+  three : u32,
+)
+
 // Blocks of 131,072 bytes and a last one with the rest. A block that would not get
 // smaller has its bytes as they are.
 let blocks :
-  u32 -> u32 -> bytes -> mut {h} (array u32 16384) -> mut {q} (vec (u32, u32, u32)) ->
-    mut {l} (vec u8) -> mut {r} (vec u8) ->
-    () / alloc, fail oom, state h, state l, state q, state r :=
-  | left from data heads parts plain xs when 0 < left ∧ from ≤ slice.len data -> (
+  u32 -> u32 -> bytes -> mut {h} (slice u32) -> mut {f} last ->
+    mut {q} (vec (u32, u32, u32)) -> mut {l} (vec u8) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state f, state h, state l, state q, state r :=
+  | left from data heads far parts plain xs when 0 < left ∧ from ≤ slice.len data -> (
     let size := match slice.len data - from ≤ 131072 with
       | true  -> slice.len data - from
       | false -> 131072;
@@ -78,91 +102,155 @@ let blocks :
     let start := vec.len xs;
     number 3 0 xs;
     vec.truncate 0 parts;
-    let used := scan size from from stop data heads parts;
+    let (one, two, three) := (far.one, far.two, far.three);
+    let used := scan size from from stop data heads far parts;
     body from used stop data parts plain xs;
     let made := vec.len xs - start - 3;
     match made < size with
       | true  -> patch 3 start (u64 (final | 4 | made << 3)) xs
       | false -> (
+        // A reader sees no distances of a block that has its bytes as they are.
+        far.one := one;
+        far.two := two;
+        far.three := three;
         vec.truncate start xs;
         number 3 (final | size << 3) xs;
         keep (piece from stop data) xs
       );
     match final with
       | 1 -> ()
-      | _ -> blocks (left - 1) stop data heads parts plain xs
+      | _ -> blocks (left - 1) stop data heads far parts plain xs
   )
-  | _ _ _ _ _ _ _ -> ()
+  | _ _ _ _ _ _ _ _ -> ()
 
 // Look for copies up to the end of a block. A step is a number of literals, the length of
-// a copy and its distance. since is where the literals start that no step has yet, and
-// the answer is where the last ones do. A place takes at most one step of the first
-// number, so the size of the block bounds them.
+// a copy and what tells its distance. since is where the literals start that no step has
+// yet, and the answer is where the last ones do. A step takes a byte at least, so the size
+// of the block bounds them.
 let scan :
-  u32 -> u32 -> u32 -> u32 -> bytes -> mut {h} (array u32 16384) ->
-    mut {q} (vec (u32, u32, u32)) -> u32 / alloc, fail oom, state h, state q :=
-  | left at since stop data heads parts
-    when 0 < left ∧ stop ≤ slice.len data ∧ 4 ≤ stop ∧ at ≤ stop - 4 -> (
-      let word   := four at data;
-      let key    := key_of word;
-      let before := heads[key & 16383];
-      heads[key & 16383] := at + 1;
-      let count := match 0 < before ∧ before ≤ at ∧ at - before < window with
-        | true  -> from_four (before - 1) at word (stop - at) data
-        | false -> 0;
-      match count < 5 with
-        | true  -> scan (left - 1) (at + 1) since stop data heads parts
-        | false -> (
-          match vec.push (at - since, count, at - (before - 1)) parts with
-            | ok _  -> ()
-            | err _ -> fail (oom ());
-          noted (count - 1) (at + 1) data heads;
-          scan (left - 1) (at + count) (at + count) stop data heads parts
-        )
+  u32 -> u32 -> u32 -> u32 -> bytes -> mut {h} (slice u32) -> mut {f} last ->
+    mut {q} (vec (u32, u32, u32)) -> u32 / alloc, fail oom, state f, state h, state q :=
+  | 0 _ since _ _ _ _ _ -> since
+  | left at since stop data heads far parts -> (
+    let (found, before) := look left at since far.one stop data heads;
+    match before < found ∧ found < stop with
+      | false -> since
+      | true  -> (
+        let size  := same before found 5 (stop - found) data;
+        let more  := earlier (found - since) before found data;
+        let start := found - more;
+        let next  := found + size;
+        let plain := start - since;
+        match vec.push (plain, more + size, told (found - before) plain far) parts with
+          | ok _  -> ()
+          | err _ -> fail (oom ());
+        // Two places inside a copy are enough for a later one to start there.
+        mark (start + 2) data heads;
+        mark (next - 2) data heads;
+        scan (left - 1) next next stop data heads far parts
+      )
+  )
+
+// The next place whose five bytes stood before, and where. Both are 0 if there is none.
+// The loop calls nothing, so what it needs stays in registers. It takes longer steps the
+// longer it finds nothing, since such data often goes on that way.
+let look :
+  u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> mut {h} (slice u32) ->
+    (u32, u32) / state h :=
+  | left at since one stop data heads
+    when 0 < left ∧ at < 4294967200 ∧ at + 9 < stop ∧ at + 9 < slice.len data -> (
+      let all    := word at data;
+      let key    := key_of all;
+      let before := swapped key (at + 1) heads;
+      match one ≤ at ∧ five (word (at + 1 - one) data ^ (all >> 8)) with
+        | true  -> (at + 1, at + 1 - one)
+        | false ->
+          match before - 1 < at ∧ at - before < window - 1 ∧ five (
+            word (before - 1) data ^ all
+          ) with
+            | true  -> (at, before - 1)
+            | false ->
+              look (left - 1) (
+                at + 1 + stride (at - since >> 6) key
+              ) since one stop data heads
     )
-  | _ _ since _ _ _ _ -> since
+  | _ _ _ _ _ _ _ -> (0, 0)
 
-// Remember the places inside a copy as well, so that a later copy can start there.
-// Eight bytes have the keys of five places.
-let noted : u32 -> u32 -> bytes -> mut {h} (array u32 16384) -> () / state h :=
-  | left at data heads when 5 ≤ left ∧ 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
-    let all := word at data;
-    mark (u32 (all & 0xffffffff)) (at + 1) heads;
-    mark (u32 (all >> 8  & 0xffffffff)) (at + 2) heads;
-    mark (u32 (all >> 16 & 0xffffffff)) (at + 3) heads;
-    mark (u32 (all >> 24 & 0xffffffff)) (at + 4) heads;
-    mark (u32 (all >> 32)) (at + 5) heads;
-    noted (left - 5) (at + 5) data heads
-  )
-  | 0 _ _ _ -> ()
-  | left at data heads -> (
-    mark (four at data) (at + 1) heads;
-    noted (left - 1) (at + 1) data heads
+// How many places to leave out after so many without a copy. It differs from place to place
+// but is the same for the same bytes. So if noise comes again, the places of both soon meet.
+let stride : u32 -> u32 -> u32 :=
+  | far key -> (
+    let most := match far < 16 with
+      | true  -> far
+      | false -> 16;
+    most * (key & 15) >> 3
   )
 
-// Remember a place, which is one more than its index, for the four bytes that stand there.
-let mark : u32 -> u32 -> mut {h} (array u32 16384) -> () / state h :=
-  | word place heads -> (
-    heads[key_of word & 16383] := place;
+// Whether the lowest five bytes of a word are 0.
+let five : u64 -> bool :=
+  | word -> match word & 0xffffffffff with
+    | 0 -> true
+    | _ -> false
+
+let key_of : u64 -> u32 :=
+  | word -> u32 ((word << 16) * 227718039650203 >> 50)
+
+// Remember a place, which is one more than its index, for the six bytes that stand there.
+let mark : u32 -> bytes -> mut {h} (slice u32) -> () / state h :=
+  | at data heads -> (
+    let _ := swapped (key_of (word at data)) (at + 1) heads;
+    ()
   )
 
-let key_of : u32 -> u32 :=
-  | word -> word * 2654435761 >> 18
+// Put a place for a key, and give the one that was there. The table has a power of two.
+let swapped : u32 -> u32 -> mut {h} (slice u32) -> u32 / state h :=
+  | key place heads -> match key & slice.len heads - 1 with
+    | i when i < slice.len heads -> (
+      let before := heads[i];
+      heads[i] := place;
+      before
+    )
+    | _                          -> 0
 
-let four : u32 -> bytes -> u32 :=
-  | at data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
-    let low  := u32 data[at] | (u32 data[at + 1] << 8);
-    let high := (u32 data[at + 2] << 16) | (u32 data[at + 3] << 24);
-    low | high
+// How many bytes in front of two places are the same, up to most.
+let earlier : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | most before at data -> preceding 0 most before at data
+
+let preceding : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | n most before at data
+    when n < most ∧ n < before ∧ before < at ∧ at ≤ slice.len data -> (
+      match data[before - n - 1] with
+        | byte when byte = data[at - n - 1] -> preceding (n + 1) most before at data
+        | _                                 -> n
+    )
+  | n _ _ _ _ -> n
+
+// The number for a distance in a step: 1 to 3 for one of the last three, or 3 more than
+// the distance. Without literals the last one cannot come again, so the numbers then tell
+// the other two and the last one less 1. sequences.lyr has the same rule.
+let told : u32 -> u32 -> mut {f} last -> u32 / state f :=
+  | back plain far -> (
+    let (one, two, three) := (far.one, far.two, far.three);
+    match back with
+      | n when (n = one) ∧ 0 < plain -> 1
+      | n when n = two -> (
+        far.one := two;
+        far.two := one;
+        2 - same_as plain 0
+      )
+      | n -> (
+        far.one := n;
+        far.two := one;
+        far.three := two;
+        match n with
+          | _ when n = three -> 3 - same_as plain 0
+          | _                -> n + 3
+      )
   )
-  | _ _ -> 0
 
-// The same for a place whose first four bytes are known, and 0 if these differ. Most
-// places that share a key do, and one look tells.
-let from_four : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
-  | before at first most data -> match four before data with
-    | other when other = first -> same before at 4 most data
-    | _                        -> 0
+let same_as : u32 -> u32 -> u32 :=
+  | a b when a = b -> 1
+  | _ _            -> 0
 
 // How many bytes from two places on are the same, up to most. Eight at a time count while
 // there are as many, and the lowest bit that differs tells the byte.

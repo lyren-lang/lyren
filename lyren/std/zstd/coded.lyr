@@ -14,7 +14,8 @@ let env.std.(
   zstd.bits.(keep),
   zstd.fse, zstd.turns,
   zstd.turns.(turns),
-  zstd.writer.(begin, close, four, number, patch, put),
+  zstd.moves.(ready),
+  zstd.writer.(begin, close, eight, four, number, patch, put),
 )
 
 // Put the section of some literals behind the bytes of a vec. Fewer than 32 are not worth
@@ -204,7 +205,7 @@ let packed :
       | _                -> (5, 3, 22);
     number size 0 xs;
     let told := weights top log codes xs;
-    weighed 1 0 log codes;
+    weighed log codes;
     match form with
       | 0 -> stream 0 n data codes xs
       | _ -> quarters data codes xs;
@@ -304,24 +305,48 @@ let weight : u32 -> u32 -> ref (array u32 256) -> u32 :=
 // Put the code of each byte before its number of bits. The codes count up from the
 // smallest weight, and in it from the lowest byte. A code of one more weight takes twice
 // as many cells of the table that the reader makes.
-let weighed : u32 -> u32 -> u32 -> mut {o} (array u32 256) -> () / state o :=
-  | weight place log codes when weight < 12 ∧ weight ≤ log ->
-    weighed (weight + 1) (coded 0 (log + 1 - weight) weight place codes) log codes
+let weighed : u32 -> mut {o} (array u32 256) -> () / state o :=
+  | log codes -> (
+    let places := mut (stack.array u32 16);
+    tallied 0 log codes places;
+    begun 1 0 places;
+    coded 0 log codes places
+  )
+
+// How many bytes have each weight.
+let tallied :
+  u32 -> u32 -> ref (array u32 256) -> mut {p} (array u32 16) -> () / state p :=
+  | at log codes places when at < 256 -> (
+    let weight := weight at log codes & 15;
+    places[weight] := places[weight] + 1;
+    tallied (at + 1) log codes places
+  )
   | _ _ _ _ -> ()
 
-// Give the bytes with so many bits their codes, and give the cell behind them. The codes
-// that are done have a bit above the lowest four.
-let coded : u32 -> u32 -> u32 -> u32 -> mut {o} (array u32 256) -> u32 / state o :=
-  | at bits weight place codes when at < 256 -> (
-    let shift := weight - 1 & 15;
-    match codes[at] with
-      | n when n = bits -> (
-        codes[at] := place >> shift << 8 | 16 | bits;
-        coded (at + 1) bits weight (place + (u32 1 << shift)) codes
-      )
-      | _               -> coded (at + 1) bits weight place codes
+// The cell where each weight starts.
+let begun : u32 -> u32 -> mut {p} (array u32 16) -> () / state p :=
+  | weight place places when 0 < weight ∧ weight < 16 -> (
+    let count := places[weight];
+    places[weight] := place;
+    begun (weight + 1) (place + (count << (weight - 1 & 15))) places
   )
-  | _ _ _ place _ -> place
+  | _ _ _ -> ()
+
+let coded :
+  u32 -> u32 -> mut {o} (array u32 256) -> mut {p} (array u32 16) ->
+    () / state o, state p :=
+  | at log codes places when at < 256 -> (
+    match weight at log codes & 15 with
+      | 0 -> ()
+      | weight -> (
+        let shift := weight - 1 & 15;
+        let place := places[weight];
+        places[weight] := place + (u32 1 << shift);
+        codes[at] := place >> shift << 8 | codes[at];
+      );
+    coded (at + 1) log codes places
+  )
+  | _ _ _ _ -> ()
 
 // Three sizes, and four streams, of which each but the last one has a quarter of the
 // literals, rounded up.
@@ -350,9 +375,65 @@ let stream :
   | from stop data codes xs -> (
     let pen := mut (stack.array u64 3);
     begin pen xs;
-    backward (stop - from) from data codes 0 0 pen xs;
+    let size := stop - from;
+    // Eleven bits a code at most, so the vec gets no more than it would without this.
+    let left := quick (size + 1) size from data codes 0 0 (vec.len xs) pen xs;
+    backward left from data codes pen[0] pen[1] pen xs;
     close pen xs
   )
+
+// Four codes a step while the vec has room for eight bytes, and more room for it when it has
+// none. The answer is how many bytes are left, and the pen has the bits that wait.
+let quick :
+  u32 -> u32 -> u32 -> bytes -> ref (array u32 256) -> u64 -> u32 -> u32 ->
+    mut {w} (array u64 3) -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, state r, state w :=
+  | n left from data codes word wait at pen xs when 0 < n ∧ 4 ≤ left -> (
+    let (rest, word2, wait2, at2) := fours left from data codes word wait at xs[
+      0..vec.len xs
+    ];
+    pen[0] := word2;
+    pen[1] := u64 wait2;
+    pen[2] := u64 at2;
+    match rest < 4 with
+      | true  -> rest
+      | false -> (
+        ready at2 8 xs;
+        quick (n - 1) rest from data codes word2 wait2 at2 pen xs
+      )
+  )
+  | _ left _ _ _ _ _ _ _ _ -> left
+
+let fours :
+  u32 -> u32 -> bytes -> ref (array u32 256) -> u64 -> u32 -> u32 ->
+    mut {r} (slice u8) -> (u32, u64, u32, u32) / state r :=
+  | left from data codes word wait at xs
+    when 4 ≤ left
+      ∧ from + (left - 1) < slice.len data
+      ∧ from + (left - 2) < slice.len data
+      ∧ from + (left - 3) < slice.len data
+      ∧ from + (left - 4) < slice.len data
+      ∧ at < 4294967200
+      ∧ at + 7 < slice.len xs -> (
+        let a      := codes[u32 data[from + (left - 1)] & 255];
+        let b      := codes[u32 data[from + (left - 2)] & 255];
+        let c      := codes[u32 data[from + (left - 3)] & 255];
+        let d      := codes[u32 data[from + (left - 4)] & 255];
+        let first  := wait + (a & 15);
+        let second := first + (b & 15);
+        let third  := second + (c & 15);
+        let end    := third + (d & 15);
+        let all    := word | (
+          u64 (a >> 8) << (wait & 63)
+        ) | (
+          u64 (b >> 8) << (first & 63)
+        ) | (u64 (c >> 8) << (second & 63)) | (u64 (d >> 8) << (third & 63));
+        eight at all xs;
+        fours (left - 4) from data codes (
+          all >> (end & 56)
+        ) (end & 7) (at + (end >> 3)) xs
+      )
+  | left _ _ _ word wait at _ -> (left, word, wait, at)
 
 // Two codes have 22 bits at most, and fewer than 32 wait, so 64 bits have room for them.
 let backward :
