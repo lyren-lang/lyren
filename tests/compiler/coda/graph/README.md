@@ -47,8 +47,12 @@ Generated stress modules:
   dedups to pass `j8` dropping 3,001 inputs/fn), `rN` (reverse-order chain; `r4094` hits
   4,096 blocks, only first block gains literal), `sN` (63-block [quick dominator](../../../../coda/graph/flow.lyr)
   path to 1,024-case switch -> blocks 2/3; `s240` keeps 4,354 cells/fn), `nN` (128-input
-  3-call chain -> 7; [given.lyr](../../../../coda/graph/given.lyr) fits `n171`, stops
-  `n172`; second table ends `n256`/`n257`), `cN` (up to 128 charged instructions inlined),
+  3-call chain -> 7; [given.lyr](../../../../coda/graph/given.lyr) stores one
+  link for three identical destinations. At `n256`, 255 steps need 32,640
+  links. Replacing inputs and call arguments with literals in all 256
+  functions saves 32,512 cells. Rotating the middle call in `d256` needs 97,920
+  links and exercises the 65,535-link fallback. The input table still
+  ends between `n256` and `n257`), `cN` (up to 128 charged instructions inlined),
   `lN` (7,900-number pass slots; `l7900` sum must not become 7,901), `bN` (`b60` -> 96
   blocks, `b61` keeps largest), `oN` (10,000-charge fns;
   [move](../../../../coda/graph/tails.md#what-a-move-costs) writes 30, 10 behind `share`,
