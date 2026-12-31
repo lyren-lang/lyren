@@ -52,3 +52,26 @@ and the way back from each.
 
 No other command has a tree from before: each parse is a process of its own, and it takes
 about a millisecond for 20 KB.
+
+### Finding an edit
+
+The prefix and suffix walks compare complete four-byte words within the
+shorter text, excluding the prefix from the suffix budget. A differing
+word leaves at most three equal bytes in the direction of the walk.
+[Request R](../elaborate/rereading.lyr) also reads the old source through
+the counted frame reader and copies the new one a word at a time for the
+independent parse. Both operations finish with individual bytes.
+
+On an M2 Max, compare the optimized parse filter at `5639efdf80` with
+these changes. Take [fit](../../.x/bench/syntax_limits.md) without padding,
+then repeat with the old source padded to 524,286 bytes. Insert one LF
+at the start of the line containing the middle byte. Send R, the old
+length in four little-endian bytes, the old bytes and the new bytes.
+Compare the entire reply including the final `+`.
+
+Over 25 alternating pairs following two warm-up pairs, the median paired
+elapsed change including startup was −0.8% without padding and −3.3% at
+the byte limit. Retired instructions fell 1.4% and 4.5%. The same edit
+on `std/next/num/f64_bytes.lyr` took 2.2% less time and on
+`examples/editor/tests.lyr` took 0.2% more. Median peak footprint was
+unchanged. These results cover R, which also parses from scratch.
