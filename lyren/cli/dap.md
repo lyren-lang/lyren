@@ -80,6 +80,11 @@ files in memory. [dap_messages.lyr](dap_messages.lyr) reads and writes messages,
 [dap_unit.lyr](dap_unit.lyr) loads the program and finds its lines,
 [dap_run.lyr](dap_run.lyr) runs it and [dap.lyr](dap.lyr) answers the requests.
 The filter [json_rows](../build/json_rows.lyr) reads the JSON of a request.
+It sends the driver a JSON Pointer and the corresponding value for each
+leaf. The [Full writer](../std/encoding/quoted/json_output.lyr) escapes
+a tilde as `~0` and a slash as `~1` in a member name. Array indices use
+decimal digits. For example, the first item of a member named `a/b` has
+the path `/a~1b/0`.
 
 ## Limits
 
