@@ -10,7 +10,7 @@
 let env.core.(
   array.(slice),
   bool.(false, true),
-  num.(u32),
+  num.(u32, u64),
   result.(err, ok),
   text.(bytes, str, string),
 )
@@ -27,7 +27,7 @@ let {pub} at : u32 -> str -> spot :=
   | offset whole -> (
     let front := before 3 offset (str.bytes whole);
     let n     := slice.len front;
-    let (ln, from) := lines_from n 0 1 front;
+    let (ln, from) := grouped n 0 1 0 front;
     let width := match from < n with
       | false -> 0
       | true  -> utf8.count (between from n whole);
@@ -66,6 +66,49 @@ let clamp : u32 -> u32 -> u32 :=
   | offset len when offset < len -> offset
   | _ len -> len
 
+// Remember the end of the last block containing a line feed. A
+// reverse scan there needs at most one block to find its position.
+// On an empty block seek straight to the next line feed. Each step
+// consumes at least 64 bytes, so left bounds the remaining tail.
+let grouped : u32 -> u32 -> u32 -> u32 -> bytes -> (u32, u32) :=
+  | left at line end data
+    when 64 ≤ left ∧ 64 ≤ slice.len data ∧ at ≤ slice.len data - 64 -> (
+      let w0 := newlines data[at..at + 8];
+      let w1 := newlines data[at + 8..at  + 16];
+      let w2 := newlines data[at + 16..at + 24];
+      let w3 := newlines data[at + 24..at + 32];
+      let w4 := newlines data[at + 32..at + 40];
+      let w5 := newlines data[at + 40..at + 48];
+      let w6 := newlines data[at + 48..at + 56];
+      let w7 := newlines data[at + 56..at + 64];
+      // Each byte holds at most eight marks and their sum is at most 64.
+      let sum  := w0 + w1 + w2 + w3 + w4 + w5 + w6 + w7;
+      let hits := u32 ((sum * 0x0101010101010101) >> 56);
+      match hits with
+        | 0 -> (
+          match next_nl (at + 64) data with
+            | i when i < slice.len data ->
+              grouped (left - 64) (i + 1) (line + 1) (i + 1) data
+            | _                         -> (line, line_start end data)
+        )
+        | _ -> grouped (left - 64) (at + 64) (line + hits) (at + 64) data
+    )
+  | left at line end data -> (
+    let (ln, from) := lines_from left at line data;
+    match from with
+      | i when i = at -> (ln, line_start end data)
+      | _             -> (ln, from)
+  )
+
+// After XOR with LF, adding 127 to the low seven bits sets the high
+// bit for any nonzero low part without a carry into another byte.
+let newlines : bytes -> u64 :=
+  | data -> (
+    let word := utf8.byte_word data ^ 0x0a0a0a0a0a0a0a0a;
+    let low : u64 := 0x7f7f7f7f7f7f7f7f;
+    ~(((word & low) + low) | word | low) >> 7
+  )
+
 // The line number and the start of its line. It is safe to cut there because
 // it is 0 or just past a line feed. There are at most left line feeds to go.
 let lines_from : u32 -> u32 -> u32 -> bytes -> (u32, u32) :=
@@ -78,7 +121,7 @@ let lines_from : u32 -> u32 -> u32 -> bytes -> (u32, u32) :=
   )
 
 // A loop that looks for a line feed alone stays apart so a native program can read
-// eight bytes at a time.
+// a block at a time.
 let next_nl : u32 -> bytes -> u32 :=
   | at data when at < slice.len data -> (
     match data[at] with

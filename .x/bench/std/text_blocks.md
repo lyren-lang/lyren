@@ -143,3 +143,33 @@ both eight ASCII bytes and the guide, and -0.2% for mixed Japanese
 text. All three executables stayed at 33,896 bytes. Median peak
 footprint increased by 16 KiB on the individual long-cut driver and
 fell by 16 KiB on the other two.
+
+## Line and column lookup on Apple M2 Max
+
+For [place.at](../../../lyren/std/next/text/place.lyr), build a minimal
+Full package with `lyr build --release` on both sides of the change
+at `d730ea0d9e`, using the same packed tools including #9344. Read the
+file once with `gather_input` and decode it as UTF-8. For i from 2,048
+down to 1, look up byte offset `(length * (i & 255)) >> 8`. Sum the
+lines and columns separately. Independently decode each byte prefix
+without the incomplete last character. Expect one plus the number of
+line feeds and one plus the character count after the last line feed.
+
+Alternate process order for 25 pairs after two warm-up pairs. Times
+are median milliseconds including startup. Changes are medians of the
+paired percentages. Read counters from `/usr/bin/time -l`.
+
+| Input | Before | After | Time | Cycles | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| lyren/syntax/lexer.lyr | 13.14 | 9.43 | -28.8% | -41.1% | +14.5% |
+| lyren/std/next/text.lyr | 14.39 | 10.01 | -30.9% | -41.9% | +16.9% |
+| lyren/std/README.md | 7.92 | 7.20 | -9.5% | -18.0% | +17.3% |
+| lyren/std/next/text/normal/forms.lyr | 7.65 | 7.38 | -2.8% | -6.4% | +3.5% |
+
+All 25 pairs improved for the first three rows and 19 for the last.
+Counting line feeds in eight words adds instructions but avoids a
+loop restart at each match. A block without a match resumes the NEON
+search. On 24,000 copies of x, time rose 0.7%, or 3.3% with two line
+feeds prepended. The executable remained 33,896 bytes. Median peak
+footprint fell by 16 KiB. The small standalone Wasm test exporting
+line and column packed into a word grew from 1,354 to 1,998 bytes.
