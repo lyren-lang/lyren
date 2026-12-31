@@ -23,7 +23,7 @@ type.
 
 Request `E` writes, for a unit that `C` accepts, what the reference evaluator reads
 after the tree image and the generator after its table. After `LTR9` comes a count of
-resolutions and a pair for each. First come [fields captured by futures](owned_paths.md#fields-in-futures),
+resolutions and a pair for each. First come [fields captured by futures and closures](owned_paths.md#fields-in-futures-and-closures),
 each selection and its future call plus two. Replay these in order before reading
 marks or moves. Request `K` of the evaluator already includes the bindings.
 A `default` call names its node and the nominal declaration whose unit entry it runs.

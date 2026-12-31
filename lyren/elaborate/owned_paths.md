@@ -171,7 +171,7 @@ owner. A transfer hands it on. An arm that keeps it runs its cleanup even
 if the arm fails. The decision precedes these scopes, so evaluating the
 subject must be unable to fail.
 
-## Fields in futures
+## Fields in futures and closures
 
 When a future consumes `p.left`, it takes that field at construction. A
 sibling such as `p.right` can move into another child of the same `join`.
@@ -185,8 +185,16 @@ local before reading the receiver, which may already lack a sibling.
 construction site, as in `(let a := p.left; future (use a))`. The ordinary
 move rules check the initializer and the future takes the local through
 the same capture path as a written name. A shared use or a copy does
-not introduce that binding. Guards, counted inputs, loans and repeatable
-closures keep their existing restrictions.
+not introduce that binding. Guards, counted inputs and loans keep their
+existing restrictions.
+
+A closure takes a field in the same way: `| () -> use p.left` reads as
+`(let a := p.left; | () -> use a)`. So it runs at most once, and a call that may
+run it more often refuses it. Every other `p.left` in the body reads `a`, too, as
+in `| () -> look p.left + use p.left`. The binding is no place to write to and
+has nothing of the rest of `p`. So the check stops as unsupported if `p` is
+a `mut` place and the body names the field again, or if the body uses `p` as a
+whole. See [RUN.UNIT.621–625](../.x/tests/evaluation/units/closure_fields.lyr).
 
 The [resolution](requests.md#what-the-later-stages-read) lets each reader
 [build the same binding](field_captures.lyr) before using node numbers.

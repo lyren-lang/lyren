@@ -2,11 +2,13 @@
 // construction: future (... p.x ...) becomes (let t := p.x; future (... t ...)).
 // The name spans the selection including its dot, so no written name can bind
 // it. Keep the two original addresses for the group and the use. Append the
-// same six nodes in every reader so all later marks still address their nodes.
+// same six nodes in every reader so all later marks still address their nodes. A clause
+// value takes the field in the same way: (let t := p.x; | () -> ... t ...). Every other
+// p.x in the body has the letters of that name and reads it, too.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(bytes, size)
+let env.s0.mem.(bytes, put, size)
 
 // Field resolutions precede all other rows.
 let bind_capture_fields : bytes -> bytes -> u32 -> u32 :=
@@ -28,8 +30,8 @@ let bind_capture_field : bytes -> u32 -> u32 -> bool :=
     // The tree from request K has already bound the field.
     | _ when node_kind b field = tree_name              -> node_kind b call = tree_group
     | _ when opposite (node_kind b field = tree_select) -> false
-    | _ when opposite (node_kind b call = tree_apply)   -> false
-    | _ when syntax_node_end < load_word b 20 + 120     -> false
+    | _ when opposite (keeps_captures (node_kind b call)) -> false
+    | _ when syntax_node_end < load_word b 20 + 120       -> false
     | _ -> (
       let sequence := load_word b 20;
       let binding  := sequence + 20;
@@ -50,6 +52,7 @@ let bind_capture_field : bytes -> u32 -> u32 -> bool :=
       let _ := capture_node b value (load_word b field) at past (first_child b field) 0;
       let _ := capture_node b body (load_word b call) from stop (first_child b call) 0;
       let _ := capture_node b field named at past 0 (next_sibling b field);
+      let _ := name_taken_field b field (first_child b body);
       let _ := capture_node b call (tree_group + 40 * 256) from stop sequence
         (next_sibling b call);
       true
@@ -63,3 +66,30 @@ let capture_node : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _ := store_word b (node + 12) child;
     store_word b (node + 16) next
   )
+
+let keeps_captures : u32 -> bool :=
+  | kind -> match kind = tree_apply with
+    | true  -> true
+    | false -> kind = tree_clauses
+
+// Each selection from here on that has the letters of the field becomes its name.
+let name_taken_field : bytes -> u32 -> u32 -> u32 :=
+  | b field node -> match node with
+    | 0 -> 0
+    | _ when same_field_text b field node -> (
+      let _ := put (b, node, tree_name);
+      let _ := put (b, node + 1, 1);
+      let _ := store_word b (node + 12) 0;
+      name_taken_field b field (next_sibling b node)
+    )
+    | _ -> (
+      let _ := name_taken_field b field (first_child b node);
+      name_taken_field b field (next_sibling b node)
+    )
+
+let same_field_text : bytes -> u32 -> u32 -> bool :=
+  | b field node -> match true with
+    | _ when node = field -> false
+    | _ when opposite (node_kind b node = tree_select) -> false
+    | _ -> one_spelling b (node_start b field) (node_end b field)
+      (node_start b node) (node_end b node)

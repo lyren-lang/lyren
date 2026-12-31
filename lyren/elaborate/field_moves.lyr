@@ -212,13 +212,13 @@ let owns_fields : bytes -> u32 -> bool :=
     | _ when mask_has (name_state e index) state_counted -> false
     | _ -> loan_free e (binding_type e index)
 
-// Ask before reading the receiver: another future may already own a
+// Ask before reading the receiver: another future or clause value may already own a
 // disjoint field. The move in the enclosing scope will check for overlap.
 let takes_outer_field : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e node how -> match true with
-    | _ when opposite (how = use_consume)    -> false
-    | _ when opposite (in_future_crossing e) -> false
-    | _ when elaborate_failed e              -> false
+    | _ when opposite (how = use_consume) -> false
+    | _ when opposite (in_crossing e)     -> false
+    | _ when elaborate_failed e           -> false
     | _ -> (
       let found := local_behind b e node;
       match true with
@@ -230,12 +230,63 @@ let takes_outer_field : bytes -> bytes -> u32 -> u32 -> bool :=
           | ty -> opposite (copies_as_read e ty)
     )
 
-let propose_capture : bytes -> u32 -> u32 -> u32 :=
-  | e node at -> (
-    let _ := store_word e field_proposal node;
-    let _ := store_word e (field_proposal + 4) (load_word e field_future);
-    unsupported e missing_expression at
+let propose_capture : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let body := load_word e field_future;
+    let _    := match can_name b e node (first_child b body) with
+      | true  -> store_word e field_proposal node
+      | false -> 0;
+    let _ := store_word e (field_proposal + 4) body;
+    unsupported e missing_expression (node_start b node)
   )
+
+// The other uses in the body read the field through its new name. That name is no
+// place to write to, and a use of the whole local would come after the move.
+let can_name : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e field body -> match true with
+    | _ when whole_uses b field body -> false
+    | _ when opposite (is_mutable e (local_behind b e field)) -> true
+    | _ -> opposite (named_again b field body)
+
+let whole_uses : bytes -> u32 -> u32 -> bool :=
+  | b field node -> match node with
+    | 0 -> false
+    | _ when whole_use b field node -> true
+    | _                             -> whole_uses b field (next_sibling b node)
+
+let whole_use : bytes -> u32 -> u32 -> bool :=
+  | b field node -> match node_kind b node with
+    | _ when holds_path b (first_child b field) node -> true
+    | kind when kind = tree_select -> path_start b node |> whole_uses_of b field
+    | _                            -> whole_uses b field (first_child b node)
+
+let whole_uses_of : bytes -> u32 -> u32 -> bool :=
+  | b field start -> match node_kind b start with
+    | 1 -> false
+    | _ -> whole_use b field start
+
+let path_start : bytes -> u32 -> u32 :=
+  | b node -> match node_kind b node = tree_select with
+    | true  -> path_start b (first_child b node)
+    | false -> node
+
+let holds_path : bytes -> u32 -> u32 -> bool :=
+  | b path node -> match true with
+    | _ when opposite (node_kind b node = node_kind b path) ->
+      match node_kind b path = tree_select with
+        | true  -> holds_path b (first_child b path) node
+        | false -> false
+    | _ when one_spelling b (node_start b path) (node_end b path)
+      (node_start b node) (node_end b node) -> true
+    | _ when node_kind b path = tree_select -> holds_path b (first_child b path) node
+    | _                                     -> false
+
+let named_again : bytes -> u32 -> u32 -> bool :=
+  | b field node -> match node with
+    | 0 -> false
+    | _ when same_field_text b field node             -> true
+    | _ when named_again b field (first_child b node) -> true
+    | _ -> named_again b field (next_sibling b node)
 
 // The local, counted from one, that a path of fields starts with, or zero for any other
 // place. A loan that lies on the path holds no field itself.

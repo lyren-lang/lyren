@@ -74,7 +74,7 @@ After 16 further readings a row that still changes gives `limit steps`.
 A provisional error type in an attempt requires a final reading without that
 assumption. A change of order starts row inference again.
 
-A [field captured by a future](owned_paths.md#fields-in-futures) takes a
+A [field captured by a future or a closure](owned_paths.md#fields-in-futures-and-closures) takes a
 resolution and a new reading. Each adds six nodes and reserves four levels
 against the original tree height. The checker leaves the projection
 unsupported if either tree bound would be exceeded or if it has used the
