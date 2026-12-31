@@ -179,8 +179,12 @@ the caller and the right one names the first field. This is display
 notation. Rename the caller's variable to write the type in source.
 The [CLI cases](../../../tests/compiler/evidence/library.lyr) distinguish
 a change of label alone from a change of endpoint. The printer compares
-saved references, primitive types, closed universes, applications and
-paths to a bounded depth before saying only labels differ.
+saved references, primitive types, closed universes, applications, paths
+and numeric bounds to a bounded depth before saying only labels differ.
+For example, `(n : nat, n < 5)` and `(m : nat, m < 5)` differ only in the
+label. The [diagnostic checks](../../../tests/compiler/evidence/binders.lyr)
+compare the stored products, coefficients, tails and exact numerals. A
+different bound or an unfinished comparison leaves the two previews alone.
 
 In `((nat, a), b)` the printer reaches `nat` by following the first
 component twice. Each step uses one preview node. When the component
