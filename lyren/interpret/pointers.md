@@ -50,6 +50,8 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
 - **Origin.** A loan of a place and a pointer to it form a tree under the
   owner. `ptr.from_ref` derives a pointer that reads and `ptr.from_mut` one that
   also writes. A copy of a pointer is the same origin.
+  In a tuple such as `(ref x, 0)`, the loan of a number or a truth value is in that tree
+  as well, so a pointer from it names `x`. In an option it is not yet.
 - **Conflicts.** A write through one origin ends every other one that is not
   above it in the tree, and a read ends the exclusive ones among them. Making an
   origin that writes counts as a write and making one that reads as a read. A
