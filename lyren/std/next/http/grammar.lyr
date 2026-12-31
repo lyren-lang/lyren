@@ -3,7 +3,6 @@
 // neither lets through what the other one would refuse.
 let env.core.(
   array.(array, slice),
-  bool.(false, true),
   num.(u8, u32),
   text.(bytes, str),
 )
@@ -39,6 +38,7 @@ let {pub} value : str -> verdict :=
 
 // The target of a request: visible ASCII without the start of a fragment.
 let {pub} target : str -> verdict :=
+  | text when str.len text < 8 -> short_target 0 (str.bytes text)
   | text -> target_all 0 (str.bytes text)
 
 let name_all : u32 -> bytes -> verdict :=
@@ -49,34 +49,45 @@ let name_all : u32 -> bytes -> verdict :=
   )
   | _ _ -> fits
 
+// Skip ordinary bytes in one scan. Each restart consumes at least one tab,
+// so the original byte length bounds the number of restarts.
 let value_all : u32 -> u32 -> bytes -> verdict :=
-  | left at data when 0 < left ∧ at < slice.len data ∧ 3 < slice.len data - at -> (
-    let b0 := data[at];
-    let b1 := data[at + 1];
-    let b2 := data[at + 2];
-    let b3 := data[at + 3];
-    match (b0 - 32 < 95) ∧ (b1 - 32 < 95) ∧ (b2 - 32 < 95) ∧ (b3 - 32 < 95) with
-      | true  -> value_all (left - 1) (at + 4) data
-      | false -> match data[at] with
-        | c when c - 32 < 95 -> value_all (left - 1) (at + 1) data
-        | 9              -> value_all (left - 1) (at + 1) data
-        | c when 127 < c -> value_all (left - 1) (at + 1) data
-        | _              -> breaks
-  )
+  | left at data when 0 < left ∧ at < slice.len data ∧ (data[at] = 9) ->
+    value_all (left - 1) (at + 1) data
   | left at data when 0 < left ∧ at < slice.len data -> (
-    match data[at] with
-      | c when c - 32 < 95 -> value_all (left - 1) (at + 1) data
-      | 9              -> value_all (left - 1) (at + 1) data
-      | c when 127 < c -> value_all (left - 1) (at + 1) data
-      | _              -> breaks
+    let stop := value_break at data;
+    match stop with
+      | i when i = slice.len data                 -> fits
+      | i when i < slice.len data ∧ (data[i] = 9) -> value_all (left - 1) (i + 1) data
+      | _                                         -> breaks
   )
   | _ _ _ -> fits
+
+let value_break : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 127           -> at
+      | c when c < 32 -> at
+      | _             -> value_break (at + 1) data
+  )
+  | at _ -> at
 
 let target_all : u32 -> bytes -> verdict :=
   | at data when at < slice.len data -> (
     match data[at] with
+      | 35             -> breaks
+      | c when c < 33  -> breaks
+      | c when c < 127 -> target_all (at + 1) data
+      | _              -> breaks
+  )
+  | _ _ -> fits
+
+// Below one word, keep the single range test and skip vector setup.
+let short_target : u32 -> bytes -> verdict :=
+  | at data when at < slice.len data -> (
+    match data[at] with
       | 35                 -> breaks
-      | c when c - 33 < 94 -> target_all (at + 1) data
+      | c when c - 33 < 94 -> short_target (at + 1) data
       | _                  -> breaks
   )
   | _ _ -> fits
