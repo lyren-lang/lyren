@@ -1,12 +1,20 @@
 // Which types Program mode can print, see program_print.lyr. A constant of a type that
 // prints without owners may make its value again at each use, see properties.lyr. So these
-// two questions differ in `own`, which admits boxes and octets.
+// two questions differ in `own`. It is 0 for the first one. Else it admits boxes, octets and
+// sums that hold themselves, and lists such sums that the walk is in.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // Whether Program mode can format values of type `ty`.
-let can_show : bytes -> bool -> u32 -> u32 -> bool :=
+let coda_can_print : bytes -> u32 -> u32 -> bool :=
+  | e ty at -> can_show e 0 ty at
+
+// Whether main, a failure or debug can show a type.
+let shows_result : bytes -> u32 -> u32 -> bool :=
+  | e ty at -> can_show e (prim type_unit) ty at
+
+let can_show : bytes -> u32 -> u32 -> u32 -> bool :=
   | e own ty at -> (
     let t := resolve e ty;
     match true with
@@ -19,19 +27,19 @@ let can_show : bytes -> bool -> u32 -> u32 -> bool :=
       )
   )
 
-let show_in : bytes -> bool -> u32 -> u32 -> bool :=
+let show_in : bytes -> u32 -> u32 -> u32 -> bool :=
   | e own t at -> match type_kind e t with
-    | 1           -> true
-    | 3           -> true
-    | 4           -> true
-    | 86          -> true
-    | 8           -> can_show_lent e own (type_first e t) at
-    | 28 when own -> can_show_octets e t
-    | 29 when own -> can_show e own (type_first e t) at
-    | 6           -> show_nominal e own t at
-    | 7           -> can_show e own (type_first e t) at
-    | 18          -> true
-    | 27          -> can_show e own (type_first e t) at
+    | 1               -> true
+    | 3               -> true
+    | 4               -> true
+    | 86              -> true
+    | 8               -> can_show_lent e own (type_first e t) at
+    | 28 when 0 < own -> can_show_octets e t
+    | 29 when 0 < own -> can_show e own (type_first e t) at
+    | 6               -> show_nominal e own t at
+    | 7               -> can_show e own (type_first e t) at
+    | 18              -> true
+    | 27              -> can_show e own (type_first e t) at
     | 33 -> match can_show e own (type_first e t) at with
       | true  -> can_show e own (type_second e t) at
       | false -> false
@@ -52,7 +60,7 @@ let show_in : bytes -> bool -> u32 -> u32 -> bool :=
       | true  -> true
       | false -> coda_is_multiword e t
 
-let show_nominal : bytes -> bool -> u32 -> u32 -> bool :=
+let show_nominal : bytes -> u32 -> u32 -> u32 -> bool :=
   | e own t at -> (
     let fields := fields_of e t;
     match 0 < fields with
@@ -60,23 +68,35 @@ let show_nominal : bytes -> bool -> u32 -> u32 -> bool :=
       | false -> can_show e own (type_second e t) at
   )
 
-let show_sum : bytes -> bool -> u32 -> u32 -> bool :=
+let show_sum : bytes -> u32 -> u32 -> u32 -> bool :=
   | e own t at -> (
     let index := type_second e t;
     match true with
       | _ when family_record e index -> show_fields e own (fields_of e t) at
-      | _ when 0 < sum_shape e index -> false
-      | _ -> show_ctors e own t (first_constructor e index) at
+      | _ when own = 0 -> match true with
+        | _ when coda_is_heap_sum e t  -> false
+        | _ when 0 < sum_shape e index -> false
+        | _ -> show_ctors e own t (first_constructor e index) at
+      | _ when show_met e own t -> true
+      | _ -> show_ctors e (new_type e type_arrow t own 0 0) t
+        (first_constructor e index) at
   )
 
-let show_fields : bytes -> bool -> u32 -> u32 -> bool :=
+let show_met : bytes -> u32 -> u32 -> bool :=
+  | e own t -> match type_kind e own = type_arrow with
+    | false -> false
+    | true  -> match inst_same_type e (type_first e own) t with
+      | true  -> true
+      | false -> show_met e (type_second e own) t
+
+let show_fields : bytes -> u32 -> u32 -> u32 -> bool :=
   | e own field at -> match field with
     | 0 -> true
     | _ -> match can_show e own (field_type e field) at with
       | true  -> show_fields e own (next_field e field) at
       | false -> false
 
-let show_ctors : bytes -> bool -> u32 -> u32 -> u32 -> bool :=
+let show_ctors : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | e own t ctor at -> match ctor with
     | 0 -> true
     | _ -> (
@@ -90,17 +110,17 @@ let show_ctors : bytes -> bool -> u32 -> u32 -> u32 -> bool :=
           (later_constructor e (type_second e t) ctor) at
     )
 
-let show_tuple : bytes -> bool -> u32 -> u32 -> bool :=
+let show_tuple : bytes -> u32 -> u32 -> u32 -> bool :=
   | e own t at -> match true with
     | _ when opposite (can_show e own (type_first e t) at) -> false
     | _ when type_second e t = 0 -> true
     | _                          -> can_show e own (type_second e t) at
 
 // A loan has the words of what it lends, unless it is the address of a place.
-let can_show_lent : bytes -> bool -> u32 -> u32 -> bool :=
+let can_show_lent : bytes -> u32 -> u32 -> u32 -> bool :=
   | e own ty at -> match own with
-    | false -> false
-    | true  -> match coda_lends_address e ty with
+    | 0 -> false
+    | _ -> match coda_lends_address e ty with
       | true  -> false
       | false -> can_show e own ty at
 
@@ -109,10 +129,32 @@ let can_show_octets : bytes -> u32 -> bool :=
     | 0 -> resolve e (type_first e t) = prim type_u8
     | _ -> false
 
-let coda_can_print : bytes -> u32 -> u32 -> bool :=
-  | e ty at -> can_show e false ty at
+// Whether `main`'s result type is `let exit := ( | success | failure u8 )`,
+// which lowers in Program mode via the F0 `["start", "exit"]` process service.
+let coda_says_status : bytes -> bytes -> u32 -> bool :=
+  | b e ty -> (
+    let t := resolve e ty;
+    match type_kind e t with
+      | 43 -> (
+        let index := type_second e t;
+        let name  := declaration_name e index;
+        0 < exit_alternatives b name (declaration_value e index)
+      )
+      | _  -> false
+  )
 
+// What a box holds can lead back to its type, so a function prints a box of anything but
+// a number.
 let emit_print_box :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 :=
+  | b e f t word parens to_err at -> (
+    let inner := resolve e (type_first e t);
+    match coda_is_int e inner with
+      | true  -> print_box_here b e f t word parens to_err at
+      | false -> emit_print_node e f t word parens to_err at
+  )
+
+let print_box_here :
   bytes -> bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 :=
   | b e f t word parens to_err at -> (
     let inner := resolve e (type_first e t);
@@ -175,4 +217,56 @@ let octet_differs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f v octet known at -> (
     let other := emit_binary e f op_ne v (emit_const32 e f octet at) at;
     emit_binary e f op_and known other at
+  )
+
+// A sum that holds itself or a box has a function for each stream and with or without parentheses.
+// It calls itself for the parts. The functions stand among those that drop, with these
+// marks at the offset, since they too are asked for while others are written.
+let shown_mark   := 2147483648
+
+let shown_aside  := 1073741824
+
+let shown_parens := 536870912
+
+let emit_print_node :
+  bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 :=
+  | e f t word parens to_err at -> (
+    let stream := match to_err with
+      | true  -> shown_mark + shown_aside
+      | false -> shown_mark;
+    let mark := match parens with
+      | true  -> stream + shown_parens
+      | false -> stream;
+    let id := dr_intern_marked e f t mark at;
+    let vs := ir_vlist_push e f (ir_vlist_at f word) at;
+    let _  := match elaborate_failed e with
+      | true  -> 0
+      | false -> emit_call e f id vs 1 0 at;
+    word + 1
+  )
+
+// The body of such a function, whose input is the handle.
+let shown_body : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f ty vs mark -> (
+    let t      := resolve e ty;
+    let at     := mark % shown_parens;
+    let parens := 0 < mark / shown_parens % 2;
+    let to_err := 0 < mark / shown_aside  % 2;
+    match type_kind e t = type_box with
+      | true  -> print_box_here b e f t vs parens to_err at
+      | false -> shown_node_body b e f t vs parens to_err at
+  )
+
+let shown_node_body :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 :=
+  | b e f t vs parens to_err at -> (
+    let index := type_second e t;
+    let first := first_constructor e index;
+    let node  := ir_vlist_at f vs;
+    let tag   := heap_read_sum_tag e f t node at;
+    let words := ir_vlist_push e f tag  at;
+    let _     := ir_vlist_push e f node at;
+    match later_constructor e index first with
+      | 0 -> coda_emit_print_ctor b e f t first (words + 1) parens to_err at
+      | _ -> coda_emit_print_sum_switch b e f t index first words parens to_err at
   )

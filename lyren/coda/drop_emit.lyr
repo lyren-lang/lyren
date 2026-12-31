@@ -48,14 +48,15 @@ let dr_emit_all_drop_fns : bytes -> bytes -> bytes -> bytes -> u32 :=
 
 let dr_emit_one_drop_fn : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o f idx -> (
-    let row := dr_fn_row idx;
-    let ty  := load_word f row;
-    let at  := load_word f (row + 4);
-    let _   := ir_reset f;
-    let _   := eff_reset f;
-    let _   := coda_subst_clear e;
-    let a0  := load_word f ir_atype_count_off;
-    let ac  := match type_kind e (resolve e ty) = type_arrow with
+    let row  := dr_fn_row idx;
+    let ty   := load_word f row;
+    let mark := load_word f (row + 4);
+    let at   := mark % shown_parens;
+    let _    := ir_reset f;
+    let _    := eff_reset f;
+    let _    := coda_subst_clear e;
+    let a0   := load_word f ir_atype_count_off;
+    let ac   := match type_kind e (resolve e ty) = type_arrow with
       | true  -> ir_push_atype e f coda_i32 at
       | false -> coda_flatten_type e f ty at;
     match true with
@@ -68,9 +69,21 @@ let dr_emit_one_drop_fn : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
         let _   := ir_enter_block f blk;
         let vs  := ir_vlist_start f;
         let _   := ir_vlist_push_seq e f (ir_blk_args_vstart f blk) ac at;
-        let _   := dr_emit_body e f ty vs at;
-        let _   := dr_end_owner f;
-        let _   := des_record e f (dr_fn_base + idx) at;
+        let _   := match mark < shown_mark with
+          | false -> (
+            let id := dr_fn_base + idx;
+            let _  := fr_begin_func e f id 0 (prim type_unit) false at;
+            let _  := shown_body b e f ty vs mark;
+            let _  := ir_end_return f 0 0;
+            match elaborate_failed e with
+              | true  -> 0
+              | false -> fr_finalize_func e f id at
+          )
+          | true  -> (
+            let _ := dr_emit_body e f ty vs at;
+            let _ := dr_end_owner f;
+            des_record e f (dr_fn_base + idx) at
+          );
         match elaborate_failed e with
           | true  -> 0
           | false -> (
@@ -381,3 +394,33 @@ let dr_drop_sum_arms :
       let nxt := later_constructor e (type_second e t) ctor;
       dr_drop_sum_arms e f t nxt sbase (i + 1) done_b (vs + cnt) at
     )
+
+let dr_intern_fn : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty at -> dr_intern_marked e f ty 0 at
+
+// The function for a type and a mark. Zero is a drop, and see shown_types.lyr.
+let dr_intern_marked : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty mark at -> (
+    let t     := resolve e ty;
+    let cnt   := load_word f dr_fn_count_off;
+    let found := dr_find_fn e f t mark 0 cnt;
+    match 0 < found with
+      | true  -> dr_fn_base + found - 1
+      | false -> match cnt < dr_fn_limit with
+        | false -> exhausted e limit_steps at
+        | true  -> (
+          let row := dr_fn_row cnt;
+          let _   := store_word f row t;
+          let _   := store_word f (row + 4) (at + mark);
+          let _   := store_word f dr_fn_count_off (cnt + 1);
+          dr_fn_base + cnt
+        )
+  )
+
+let dr_find_fn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f t mark i cnt -> match true with
+    | _ when i = cnt -> 0
+    | _ when 0 < load_word f (dr_fn_row i + 4) / shown_parens - mark / shown_parens ->
+      dr_find_fn e f t mark (i + 1) cnt
+    | _ when inst_same_type e (load_word f (dr_fn_row i)) t -> i + 1
+    | _ -> dr_find_fn e f t mark (i + 1) cnt
