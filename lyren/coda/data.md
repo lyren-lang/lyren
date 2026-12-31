@@ -106,11 +106,11 @@ joins no text keeps no such drops.
   that adds to a text copies each byte a constant number of times.
   [text_growth.lyr](text_growth.lyr) asks for this only if the frame owns `made` and no
   other use of the name can run before or behind this one, except `str.len` of its view
-  and a hole that copies its bytes before. This holds for a function that waits, and for a
-  text that a closure took, if the closure ends with its call. A text that a future took
-  and a literal with bytes in front of the first hole get a new block. The longer text
-  pays its provider as any other does. A refusal leaves `made` with its owner, whose end
-  drops it.
+  and a hole that copies its bytes before. This holds for a function that waits, for a
+  text that a closure took, if the closure ends with its call, and for a future of a
+  `join` or `race` that has the last use. That future takes the text along. A literal with
+  bytes in front of the first hole gets a new block. The longer text pays its provider as
+  any other does. A refusal leaves `made` with its owner, whose end drops it.
 - `made := "${made}, ${n}"` for a `mut` place does the same with the block of the place, see
   [place_growth.lyr](place_growth.lyr). The checker lets no loan of the old text live on
   behind the write. A later hole whose text may be a part of the old one gives the new
