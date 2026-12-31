@@ -324,8 +324,11 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     Only a miss can consume a row or type codes, even at either limit.
     The [collision case](../../tests/compiler/coda/next/ref_programs.txt)
     exercises two different callbacks with the same hash.
-32. [ref_plan.lyr](ref_plan.lyr) runs the pre-pass P2 eligibility analysis over
-    exports, flat-memory containers, captures, and curried arities.
+32. [ref_plan.lyr](ref_plan.lyr) runs the P2 eligibility analysis over exports,
+    flat-memory containers, captures, and curried arities. [The lowerer](lower.lyr)
+    runs it once after reading the declarations and before it saves the
+    state for a possible second lowering. This keeps the analysis out of
+    the planner executable and preserves the first refusal offset.
     Outside flat memory, a prefix of plain inputs cannot move a frame
     or contain another function. Find the first arrow that needs a frame
     check once. Repeat that check for each skipped input because looking
