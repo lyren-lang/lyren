@@ -218,7 +218,8 @@ The first use of a number, or of an option, result, tuple or record of numbers, 
 recursion.
 
 Only values without an identity can be constants: numbers, texts, arrays, functions, and records, tuples and options of those, such as
-a dictionary. A function that captures, as `adds 2`, is
+a dictionary. So can `bytes "…"`, alone or as a part, if the constant has only literals and
+constructors. The bytes that a call hands out could lie in the frame of the constant. A function that captures, as `adds 2`, is
 [made where it is named](programs.md#functions-that-a-call-makes).
 
 - If the build can evaluate it, as it does for `comptime`, its bytes are `data` or a literal.
