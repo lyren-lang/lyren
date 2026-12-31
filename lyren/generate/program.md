@@ -160,7 +160,7 @@ What it writes is written from there without a copy, so `cat` moves each byte on
 The room of a text comes [back](runtime.md#room-of-texts) with the end of its owner.
 `pour_file`, `pour_input`, `pour_open`, `pour_random` and `pour_peer` let
 the system write to the room of a vec, so nothing stays. Only while that is full, the
-next 64 KiB of a file go behind the built texts first, and from there to the vec.
+next 256 KiB of a file go behind the built texts first, and from there to the vec.
 
 The paths of a call that finishes at once share the room of a wait. There is space
 for two paths of up to 4,095 bytes or one path and the answer of `take_facts` or
