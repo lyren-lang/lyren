@@ -65,7 +65,12 @@ as `u32 x`. In `x |> (f a)` the callee is a call, so the group stays.
 A possible local binding also keeps the group. On the first such lookup
 the [parser](callee_locals.lyr) indexes declarations and potential
 bindings in the retired token rows. It reads spans and children from
-the current tree and includes bindings appended by earlier pipelines.
+the current tree. A projection pipeline appends one binding whose name
+is the unnumbered dot at the start of the path. When the index already
+covers every earlier row, it can skip that batch and keep its answers.
+Only a single dot can match that name, so such a query always scans the
+whole arena. The [projection test](../build/tests/diagnostic_limits.lyr)
+exercises 2,048 such pipelines inside grouped calls.
 While both lists have nondecreasing end offsets and no span is
 reversed, it can skip declarations ending before the name and
 bindings ending outside its declaration. It still checks both ends
