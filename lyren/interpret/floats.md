@@ -174,6 +174,12 @@ integer below 2^64 in decimal, as `16777216`, and any other in hex, as
 and has the least normal exponent, so `f64 5e-324` is
 `0x0.0000000000001p-1022`. The rest prints as `-0`, `inf`, `-inf` and `nan`.
 
+The [display module](words/display.lyr) extracts the exponent and fraction
+in Full. It checks every discarded bit before printing a normal number in
+decimal. [Whole and fractional neighbors](../../tests/compiler/execution/cases/float_display.lyr)
+exercise shifts by zero and by a whole word, including the largest unsigned
+64-bit integer and the half step above it in binary128.
+
 The [RUN.NUM cases](../.x/tests/evaluation/numbers/rounding.lyr) pin these.
 
 ### Inside a text
