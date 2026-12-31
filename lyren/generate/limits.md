@@ -130,6 +130,13 @@ constant host stack space instead of overflowing the filter's 64,512-byte frame 
 
 ## Local names
 
+The generator uses [callee ranks](recursion.lyr)
+when a chain exceeds eight functions. On shorter chains a caller
+can hold locals below the floor of a callee and leave it too few of
+the 512 rows. At that limit the [next pass](taken.lyr) also types
+ranked callees first. A full table within a single function still
+ends with limit 2.
+
 Each push records the new stack height in one of 1,024 buckets chosen
 by the [name sum](known.lyr). A pop removes a suffix, so no live match
 can lie above that height. The [search](expressions.lyr) starts at
