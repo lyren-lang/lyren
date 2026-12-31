@@ -330,7 +330,18 @@ Both use the depth checked at segment entry. Const pushes a known value.
 Arithmetic folds two constants, except for division and
 remainder by zero. A constant divisor of 2^n gives an unsigned shift
 or a low-bit mask. Division by one keeps the input and remainder by
-one gives zero. A factor of 2^n on either side of Mul gives a 32-bit
+one gives zero.
+
+For any other known positive divisor and a register dividend, Div
+uses the [word quotient rule](../../../../coda/arch/aarch64/quotients.lyr).
+MOVZ and MOVK put the multiplier in w9 and clear the upper half of x9.
+UMULL or UMADDL forms the product in the dividend register. The latter
+adds x9 to include one more copy of the multiplier without incrementing
+the dividend. LSR by 33 to 63 bits leaves the quotient in the low word.
+The X fixture divides 165 by 3 and 55, checking both forms at exact
+multiples. Rem keeps its usual path. A zero divisor still traps.
+
+A factor of 2^n on either side of Mul gives a 32-bit
 left shift. For 2^n + 1 with n from 1 through 31, ADD reads the same
 word twice, shifting its second input left by n. For −2^n and
 1 − 2^n, SUB takes the shifted word away from zero or the original
