@@ -22,9 +22,30 @@ no reference needs it.
 [answers.lyr](answers.lyr) goes over the blocks of a function from its entry on, and follows an
 edge only if what it knows so far lets the function take it. The inputs of the function can be
 anything. It knows literals, the results of calls, the inputs of blocks and what `eq`, `ne` and
-`lt_u` say of two numbers. With `add`, `sub`, `mul`, `and`, `or` and `xor` it found no more
-in the programs of [Are We Fast Yet](../../.x/bench/awfy/README.md), and without the comparisons
-nearly nothing.
+`lt_u` say of two numbers. Without these comparisons it finds nearly nothing in the programs
+of [Are We Fast Yet](../../.x/bench/awfy/README.md). With `and`, `or` and `xor` it found no
+more there.
+
+It also adds, subtracts and multiplies two numbers of 32 bits, if the result fits in them. In a
+filter each table starts where another one ends, and such a place is a function without
+inputs that adds to the answer of the one before. So the size of a state is known only at the
+end of a chain, and with it where the next piece of memory starts.
+
+| Native tool on 2027-01-01 | Bytes before | With sums |
+| --- | ---: | ---: |
+| `lsp_check` | 1,516,700 | 1,289,829 |
+| `coda_lower` | 1,210,366 | 1,129,409 |
+| `compile_wasi` | 452,401 | 401,195 |
+| `optimize` | 877,260 | 843,661 |
+| `lsp_settle` | 754,688 | 737,232 |
+| `coda_finish` | 814,024 | 797,012 |
+| All 80 tools of a boot | 19,746,749 | 19,274,832 |
+
+Without the sums the length of the chain decided whether the place of a state was a number.
+Behind a call [`loads`](imports.md#what-a-pass-may-assume) follows only a few more, and one
+constant too many took the number from [`given`](README.md#passes-on-calls) for the whole
+module. So 36 new functions of `lsp_check` took 232,564 bytes, and 13 of `coda_finish`
+108,656.
 
 At first no function has an answer, and nothing behind a call counts before the function that it
 calls has one. So a function that fails only if a call of itself fails never does. An answer can
