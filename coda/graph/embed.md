@@ -113,6 +113,12 @@ for small accessors:
 - Small leaf functions (no calls, up to 8 blocks and weight 28) count at a third of their
   weight so bounds-guarded `vec` and table accessors still inline everywhere and take priority
   in tight budgets.
+- A function that only counts the bits of a word weighs 3, in `embed` too.
+  [tally.lyr](tally.lyr) knows it by its last operations, the product and the shift that add
+  up the bytes. A lowerer makes one or two instructions of it, so no copy is dear, and a
+  call costs more. `leading_zeros` of `u64` weighs 27 by its instructions and a third of
+  that as a leaf, which the budget of a large module often refused. The operations stay
+  arithmetic, so each target still finds them in [bit_counts](../machine/bit_counts.lyr).
 - Heavier small accessors without regular calls (up to 10 blocks and weight 40, such as
   accessors whose cold error paths end in tail calls) keep their mark for calls inside loops
   (`guest_marks.in_loops`) when they have too many calls to inline everywhere.
