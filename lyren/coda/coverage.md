@@ -85,7 +85,6 @@ In Coda, its lowerers and tools:
 | [Further features](../../coda/graph/features.md#what-is-not-there) of processors, with their tests | None yet |
 | For a board: a copy of `data` at the start, the base of flat memory, a status for a failure, and the bound of the stack, which the lowerer only checks at run time | None yet |
 | Object files for C with a memory, and a tool that reads [exports with a signature](../../coda/.x/spec/host.md#32-exports-with-a-signature) | None yet |
-| Two libraries linked into one memory: data that can move, and a convention. Until then each has its own, and they meet at exports | None yet |
 | The bytes of each [place](#from-code-back-to-the-source) on other targets than `x64_linux`, and a list of the variables, then DWARF, source maps and the views of chapter 45 | None yet |
 
 In `next_coda` and `coda_lower`:
@@ -124,6 +123,7 @@ The single forms that are not built stand [at the end](#what-a-program-is-still-
 | Rounding with a mode that the source names | The names of the operations and modes. `T.round` is nearest with ties to even | [#9353](https://github.com/lyren-lang/lyren/issues/9353) |
 | Conversions to `float 16` and to `float 128` | A name for that destination. Conversions from them work | [#9352](https://github.com/lyren-lang/lyren/issues/9352) |
 | `cast h t`, `transport`, `ua` and `glue` in a program, `RUN.PROG.148` | A declaration of `cast`, which index it rewrites, and a form for the evidence that `ua` keeps owners | [#10255](https://github.com/lyren-lang/lyren/issues/10255) |
+| Two libraries in one memory. Until then each has its own, and they meet at exports | What they share: data that moves, one heap, numbers of failures and functions, and the version of the convention | [#10256](https://github.com/lyren-lang/lyren/issues/10256) |
 | Bounds that a source states, chapter 31 | How a source writes a contract on a subject | [#9355](https://github.com/lyren-lang/lyren/issues/9355) |
 
 Room for text is decided and built: `oom` for a full text space on both paths

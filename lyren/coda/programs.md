@@ -409,7 +409,7 @@ Growing polymorphic recursion (`nest a` -> `nest (a, a)`, `wrap (n - 1) (box x)`
 
 ### Several units
 
-Whole-unit lowering is required for closed `switch`es and monomorphization, while type-checking stays modular via [interfaces](../.x/spec/34-artifacts.md) and instance keys enable caching. Separate linking awaits a calling convention and relocatable flat data ([gap 3](../../coda/.x/spec/overview.md#10-what-is-missing-for-all-of-lyren)).
+Whole-unit lowering is required for closed `switch`es and monomorphization, while type-checking stays modular via [interfaces](../.x/spec/34-artifacts.md) and instance keys enable caching. A program that is too large for that is [built in objects](separate.lyr), whose places in memory the driver knows before, and [`coda_link`](link/main.lyr) joins them. Linking what other builds made awaits a calling convention and relocatable flat data ([gap 3](../../coda/.x/spec/overview.md#10-what-is-missing-for-all-of-lyren), [#10256](https://github.com/lyren-lang/lyren/issues/10256)).
 
 ## 7. Failures and memory size
 
