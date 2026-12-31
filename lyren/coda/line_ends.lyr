@@ -1,0 +1,121 @@
+// The ends of a line, as in ../generate/program_lines.lyr. In a native program
+// with pair_peers the first 96 places are words, one per pair, initially zero.
+// Bits 8..27 count uses. Bits 0 and 1 say which ends are still open. Changing
+// one word takes a pair or closes one end, also when two workers close at once.
+// Never give out the same number twice.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let line_slots := 96
+
+let line_mark  := 2147483648
+
+// clock_find reserves the words before fr_find_places. Only reached calls
+// decide whether the program needs lines. Until a transfer can wait on one,
+// refuse a program that uses both pairs and byte operations in either order.
+let line_reserved := 1
+
+let line_used     := 2
+
+let line_bytes    := 3
+
+let line_byte_call : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match load_word f line_use_off with
+    | 0 -> 0
+    | n when n = line_used -> unsupported e missing_expression at
+    | _                    -> store_word f line_use_off line_bytes
+
+let lower_line_pair : bytes -> bytes -> u32 -> (u32, u32) :=
+  | e f at -> match load_word f line_use_off with
+    | 0 -> (unsupported e missing_expression at, 0)
+    | n when n = line_bytes -> (unsupported e missing_expression at, 0)
+    | _ -> (
+      let _ := store_word f line_use_off line_used;
+      line_pair e f at
+    )
+
+let line_mask : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f value mask -> emit_binary e f op_and value (emit_const32 e f mask 0) 0
+
+// The low byte of an end holds twice the slot and one bit for the side.
+let line_slot : bytes -> bytes -> u32 -> u32 :=
+  | e f slot -> file_plus e f (emit_binary e f op_add slot slot 0) (fr_place_at f 1)
+
+let line_pair : bytes -> bytes -> u32 -> (u32, u32) :=
+  | e f at -> (
+    let loop  := ir_new_i32_block e f 1;
+    let take  := ir_new_block e f 0 0 at;
+    let pass  := ir_new_block e f 0 0 at;
+    let got   := ir_new_block e f 0 0 at;
+    let full  := ir_new_block e f 0 0 at;
+    let done  := ir_new_i32_block e f 3;
+    let zero  := emit_const32 e f 0 at;
+    let _     := ir_end_jump f loop (ir_vlist_push e f zero at) 1;
+    let _     := ir_enter_block     f loop;
+    let slot  := ir_blk_args_vstart f loop;
+    let place := line_slot e f slot;
+    let old   := emit_atomic_load e f 2 order_relaxed place at;
+    let busy  := line_mask e f old 3;
+    let last  := socket_is e f old 268435200;
+    let _     := host_when e f (emit_binary e f op_or busy last at) pass take;
+    let _     := ir_enter_block f take;
+    let next  := file_plus e f old 259;
+    let won   := emit_atomic_cas e f 2 order_acq_rel order_relaxed place old next at;
+    let _     := host_when e f (won + 1) got pass;
+    let _     := ir_enter_block f pass;
+    let more  := file_plus e f slot 2;
+    let end   := socket_is e f more (2 * line_slots);
+    let _     := ir_end_test e f end full 0 0 loop (ir_vlist_push e f more at) 1;
+    let _     := ir_enter_block f full;
+    let err   := socket_triple e f zero zero (emit_const32 e f 24 at);
+    let _     := ir_end_jump f done err 3;
+    let _     := ir_enter_block f got;
+    let first := file_plus e f (emit_binary e f op_add old slot at) (line_mark + 256);
+    let ok    := socket_triple e f first (file_plus e f first 1) zero;
+    let _     := ir_end_jump f done ok 3;
+    let _     := ir_enter_block     f done;
+    let n     := ir_blk_args_vstart f done;
+    let fine  := emit_binary e f op_eq (n + 2) zero at;
+    let words := socket_triple e f fine n (n + 1);
+    let _     := ir_vlist_push e f (n + 2) at;
+    (words, 4)
+  )
+
+// In rt_net_drop, leave ordinary descriptors to the existing close. Check
+// generation and side on every retry before giving back the last end.
+let line_drop : bytes -> bytes -> u32 -> u32 :=
+  | e f peer -> match load_word f line_use_off = line_used with
+    | false -> 0
+    | true  -> (
+      let file  := ir_new_block e f 0 0 0;
+      let line  := ir_new_block e f 0 0 0;
+      let loop  := ir_new_block e f 0 0 0;
+      let take  := ir_new_block e f 0 0 0;
+      let bad   := ir_new_block e f 0 0 0;
+      let done  := ir_new_block e f 0 0 0;
+      let zero  := emit_const32 e f 0 0;
+      let _     := host_when e f (emit_binary e f op_lt_s peer zero 0) line file;
+      let _     := ir_enter_block f line;
+      let slot  := line_mask e f peer 254;
+      let limit := emit_const32 e f (2 * line_slots) 0;
+      let place := line_slot e f slot;
+      let side  := line_mask e f peer 1;
+      let bit   := emit_binary e f op_shl (emit_const32 e f 1 0) side 0;
+      let key   := line_mask e f peer 2147483392;
+      let want  := emit_binary e f op_or key bit 0;
+      let mask  := emit_binary e f op_or (emit_const32 e f 268435200 0) bit 0;
+      let _     := host_when e f (emit_binary e f op_lt_u slot limit 0) loop bad;
+      let _     := ir_enter_block f loop;
+      let old   := emit_atomic_load e f 2 order_relaxed place 0;
+      let had   := emit_binary e f op_and old mask 0;
+      let _     := host_when e f (emit_binary e f op_eq had want 0) take bad;
+      let _     := ir_enter_block f take;
+      let next  := emit_binary e f op_sub old bit 0;
+      let ok    := emit_atomic_cas e f 2 order_acq_rel order_relaxed place old next 0;
+      let _     := host_when e f (ok + 1) done loop;
+      let _     := ir_enter_block f done;
+      let _     := host_return e f zero;
+      let _     := ir_enter_block f bad;
+      let _     := host_return e f (emit_const32 e f 4294967287 0);
+      ir_enter_block f file
+    )

@@ -357,6 +357,21 @@ The operations of [tcp](../std/next/tcp.md) in a program for Linux are
 With no task beside it, the operation waits in its place. A call of a name that is no
 address needs the generator, and so do programs for macOS.
 
+### Ends of a line
+
+On Linux, [pair_peers](line_ends.lyr) takes one of 96 places in front of the
+constants. Its word holds the generation and a bit per live end. Closing the
+last end makes the place available again, until the generation reaches its
+limit. A deferred close on cancellation uses the same operation. The
+[programs](../../tests/compiler/coda/next/net_programs.txt) exercise exhaustion,
+stale numbers and cancellation.
+
+[Transfers](../.x/spec/51-channels.md) still need the generator. A program
+that reaches both a pair and a byte send or receive is
+[refused](../../tests/compiler/coda/next/line_refusals.txt). A line must wake
+its waiters and commit a whole text before giving the sender its answer.
+See [#9430](https://github.com/lyren-lang/lyren/issues/9430).
+
 ### Waits for a program
 
 A program for Linux starts others with [system calls](programs_rt.lyr), and `run_command`
