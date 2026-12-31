@@ -317,7 +317,8 @@ A module with threads can have neither [workers](#workers) nor symbols of a link
 A short jump or conditional branch takes two bytes, including its signed
 one-byte displacement. A backward jump already knows its target. For a
 forward edge, [shorts.lyr](shorts.lyr) uses the size of the intervening
-blocks in the graph to choose candidates. This estimate never establishes
+blocks in the graph to choose candidates, in the order that
+[rare.lyr](../../machine/rare.lyr) gives. This estimate never establishes
 that a jump fits. After writing the function, the lowerer measures from the
 end of each candidate to the target in machine code. Only distances from
 0 through 127 bytes are accepted.

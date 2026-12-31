@@ -1,13 +1,18 @@
 // Rare arms out of line. In the order of flow.lyr a block follows the one that
-// dominates it, so a switch falls into its first arm and the common way jumps over
+// dominates it, so a switch falls into one of its arms and the other way jumps over
 // it. An arm of a two-way switch that is probably rare is written behind all other
 // blocks of its function instead. Its blocks leave only to the other way of the
-// switch, and it either traps or stores where the comparison of the switch is
-// unlikely, as in the heuristics of Ball and Larus. Only the writing changes: the
-// choice of spots and all passes before it still see the order of flow.lyr.
+// switch, and one of these holds:
 //
-// A place in the writing order is the number of a block in the order of flow.lyr,
-// plus 65536 times the end of the rare arm that it belongs to, or 0 for a common block.
+// - It traps, and never returns.
+// - It stores where the comparison of the switch is unlikely, as in the heuristics of
+//   Ball and Larus.
+// - It returns or ends in a tail call. Either it leaves a loop that the other way stays
+//   in, or the comparison is unlikely. The other way has to come next then, and the
+//   edge to the arm needs no moves. Otherwise the common way would jump as before.
+//
+// Only the writing changes: the choice of spots and all passes before it still see the
+// order of flow.lyr.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -21,61 +26,114 @@ let env.package.graph.words
 
 let env.package.machine.constants
 
-let {pub} first := 0
+let env.package.machine.edges
 
-let {pub} done  := 65535
+let env.package.machine.tables
 
-// The longest arm that moves, in blocks.
-let longest  := 32
+let {pub} no_block := 65535
 
-let no_block := 65535
+// The block that is written after this one, or no_block. The entry is the first one.
+let {pub} after : bytes -> u32 -> u32 :=
+  | b n -> follower_of n |> cells.load b
 
-let {pub} block : bytes -> u32 -> u32 -> u32 :=
-  | b reached at -> flow.nth b reached (at % 65536)
+let follower_of : u32 -> u32 :=
+  | n -> tables.follows + 2 * n
 
-// The place that is written after this one, or `done`.
-let {pub} next : bytes -> u32 -> u32 -> u32 :=
-  | b reached at -> (
-    let k    := at % 65536 + 1;
-    let stop := at / 65536;
-    match stop with
-      | 0               -> common b reached k
-      | _ when k < stop -> k + 65536 * stop
-      | _               -> rare b reached k
+// Choose the writing order of the reached blocks once their values have spots.
+let {pub} arrange : bytes -> u32 -> u32 :=
+  | b reached -> (
+    let _ := find_loops b reached reached;
+    line_up b reached 1 (flow.nth b reached 0) no_block no_block
   )
 
-let common : bytes -> u32 -> u32 -> u32 :=
-  | b reached k -> match k with
-    | _ when k = reached -> rare b reached 1
-    | _ -> match length b reached k with
-      | 0    -> k
-      | size -> common b reached (k + size)
+// The earliest block that block k of the order gets back to over an edge that closes a
+// loop, or `reached` if there is none. Both are numbers in the order.
+let earliest : u32 -> u32 :=
+  | k -> tables.returns + 2 * k
 
-let rare : bytes -> u32 -> u32 -> u32 :=
-  | b reached k -> match k with
-    | _ when reached < k + 1 -> done
-    | _ -> match length b reached k with
-      | 0    -> rare b reached (k + 1)
-      | size -> k + 65536 * (k + size)
+// Walk backwards, so the blocks that an edge leads forward to are known.
+let find_loops : bytes -> u32 -> u32 -> u32 :=
+  | b reached left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let k := left - 1;
+      let (way, count) := flow.nth b reached k |> flow.ending b |> code.first_edge b;
+      let _ := back b reached k way count reached |> cells.store b (earliest k);
+      find_loops b reached k
+    )
+
+let back : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k way left best -> match left with
+    | 0 -> best
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let to   := reached - (cells.load b way |> flow.order b);
+      let seen := match k < to with
+        | true  -> earliest to |> cells.load b
+        | false -> to;
+      let next := match seen < best with
+        | true  -> seen
+        | false -> best;
+      back b reached k following rest next
+    )
+
+// Go through the order from block k on. The last common block so far waits for the one
+// after it. The rare arms are a chain of their own from `first` to `end`, which follows
+// the last common block of the function.
+let line_up : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k last first end -> match k with
+    | _ when k = reached -> match first with
+      | _ when first = no_block -> put_after b last no_block
+      | _ -> (
+        let _ := put_after b last first;
+        put_after b end no_block
+      )
+    | _ -> (
+      let n := flow.nth b reached k;
+      match length b reached k with
+        | 0    -> (
+          let _ := put_after b last n;
+          line_up b reached (k + 1) n first end
+        )
+        | size -> (
+          let stop := chain b reached n (k + 1) (k + size);
+          match first with
+            | _ when first = no_block -> line_up b reached (k + size) last n stop
+            | _ -> (
+              let _ := put_after b end n;
+              line_up b reached (k + size) last first stop
+            )
+        )
+    )
+
+let put_after : bytes -> u32 -> u32 -> u32 :=
+  | b n next -> cells.store b (follower_of n) next
+
+// The blocks of an arm keep their order. Return the last one.
+let chain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached n k stop -> match k with
+    | _ when k = stop -> n
+    | _ -> (
+      let next := flow.nth b reached k;
+      let _    := put_after b n next;
+      chain b reached next (k + 1) stop
+    )
 
 // How many blocks the rare arm at block k of the order has, or 0 if none starts
 // there.
 let length : bytes -> u32 -> u32 -> u32 :=
-  | b reached k -> match k with
-    | 0 -> 0
-    | _ -> (
-      let over := flow.nth b reached (k - 1);
-      let n    := flow.nth b reached k;
-      match flow.parent b n = over with
-        | false -> 0
-        | true  -> (
-          let c := other_way b (flow.ending b over) n;
-          match c with
-            | _ when c = no_block -> 0
-            | _ ->
-              flow.ending b over |> unlikely b n |> arm b reached k n c
-        )
-    )
+  | b reached k -> (
+    let over := flow.nth b reached (k - 1);
+    let n    := flow.nth b reached k;
+    match flow.parent b n = over with
+      | false -> 0
+      | true  -> (
+        let c := other_way b (flow.ending b over) n;
+        match c with
+          | _ when c = no_block -> 0
+          | _                   -> arm b reached k n c
+      )
+  )
 
 // The target of the other edge of a two-way switch with an edge to n.
 let other_way : bytes -> u32 -> u32 -> u32 :=
@@ -93,6 +151,94 @@ let other_way : bytes -> u32 -> u32 -> u32 :=
         | _              -> no_block
     )
     | _            -> no_block
+
+// The longest arm that moves, in blocks.
+let longest := 32
+
+let arm : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k n c -> match extent b reached n (k + 1) (k + longest) with
+    | 0    -> 0
+    | stop -> (
+      let last  := flow.nth b reached (k - 1) |> flow.ending b;
+      let moves := match exits b reached n c k stop joins with
+        | strays  -> false
+        | traps   -> true
+        | joins   -> match unlikely b n last with
+          | true  -> stores b n
+          | false -> false
+        | returns -> moves_return b reached last n c k stop;
+      match moves with
+        | true  -> stop - k
+        | false -> 0
+    )
+
+// The end of the blocks that n dominates, which follow it in the order, or 0 if they
+// are more than `longest`.
+let extent : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached n i last -> match i with
+    | _ when i = reached -> i
+    | _ -> match flow.nth b reached i |> flow.dominates b n with
+      | false -> i
+      | true  -> match i with
+        | _ when i = last -> 0
+        | _               -> extent b reached n (i + 1) last
+
+// How an arm ends: with an edge to somewhere else, only on the other way, with a trap,
+// or with a return or a tail call. The later one of the last three counts.
+let way_out := (
+  | strays
+  | joins
+  | traps
+  | returns
+)
+
+// Look at the blocks from k to stop, which may leave to c and to one of themselves.
+let exits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> way_out -> way_out :=
+  | b reached n c k stop found -> match k with
+    | _ when k = stop -> found
+    | _ -> (
+      let last := flow.nth b reached k |> flow.ending b;
+      let next := match code.finish b last with
+        | words.trap     -> trapping found
+        | words.jump     -> within b n c last found
+        | words.switch   -> within b n c last found
+        | words.return   -> returns
+        | words.tail     -> returns
+        | words.tail_ref -> returns
+        | words.endless  -> strays;
+      match next with
+        | strays  -> strays
+        | joins   -> exits b reached n c (k + 1) stop next
+        | traps   -> exits b reached n c (k + 1) stop next
+        | returns -> exits b reached n c (k + 1) stop next
+    )
+
+let trapping : way_out -> way_out :=
+  | found -> match found with
+    | returns -> returns
+    | strays  -> strays
+    | joins   -> traps
+    | traps   -> traps
+
+let within : bytes -> u32 -> u32 -> u32 -> way_out -> way_out :=
+  | b n c last found -> (
+    let (way, left) := code.first_edge b last;
+    match stays b n c way left with
+      | true  -> found
+      | false -> strays
+  )
+
+let stays : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n c way left -> match left with
+    | 0 -> true
+    | _ -> (
+      let t := cells.load b way;
+      let (following, rest) := code.next_edge b way left;
+      match t with
+        | _ when t = c                -> stays b n c following rest
+        | _ when flow.dominates b n t -> stays b n c following rest
+        | _                           -> false
+    )
 
 // Whether the switch that ends here probably does not take its edge to n. As in the
 // opcode heuristic of Ball and Larus, a signed comparison or an equality with a
@@ -129,61 +275,6 @@ let has_literal : bytes -> u32 -> bool :=
     | true  -> true
     | false -> cells.load b (at + 4) |> constants.is_known b
 
-let arm : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b reached k n c rare -> (
-    let stop := extent b reached n (k + 1) (k + longest);
-    match stop with
-      | 0 -> 0
-      | _ -> match exits b reached n c k stop 1 with
-        | 2 -> stop - k
-        | 1 when rare -> match stores b n with
-          | true  -> stop - k
-          | false -> 0
-        | _           -> 0
-  )
-
-// The end of the blocks that n dominates, which follow it in the order, or 0 if they
-// are more than `longest`.
-let extent : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b reached n i last -> match i with
-    | _ when i = reached -> i
-    | _ -> match flow.nth b reached i |> flow.dominates b n with
-      | false -> i
-      | true  -> match i with
-        | _ when i = last -> 0
-        | _               -> extent b reached n (i + 1) last
-
-// Whether the blocks from k to stop end in a jump, a switch or a trap and leave only to
-// c or to one of themselves: 0 if not, else 1, or 2 if one of them traps.
-let exits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b reached n c k stop found -> match k with
-    | _ when k = stop -> found
-    | _ -> (
-      let last := flow.nth b reached k |> flow.ending b;
-      let (way, left) := code.first_edge b last;
-      match code.finish b last with
-        | words.trap   -> exits b reached n c (k + 1) stop 2
-        | words.jump   -> match stays b n c way left with
-          | true  -> exits b reached n c (k + 1) stop found
-          | false -> 0
-        | words.switch -> match stays b n c way left with
-          | true  -> exits b reached n c (k + 1) stop found
-          | false -> 0
-        | _            -> 0
-    )
-
-let stays : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b n c way left -> match left with
-    | 0 -> true
-    | _ -> (
-      let t := cells.load b way;
-      let (following, rest) := code.next_edge b way left;
-      match t with
-        | _ when t = c                -> stays b n c following rest
-        | _ when flow.dominates b n t -> stays b n c following rest
-        | _                           -> false
-    )
-
 let stores : bytes -> u32 -> bool :=
   | b n -> flow.start b n |> code.after_list b |> stores_from b (flow.ending b n)
 
@@ -202,3 +293,53 @@ let is_store : u32 -> bool :=
     | 43 -> true
     | 99 -> true
     | _  -> false
+
+let moves_return : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached last n c k stop -> match clears_the_way b reached last n c stop with
+    | false -> false
+    | true  -> match leaves_loop b reached n c k stop with
+      | true  -> true
+      | false -> unlikely_equal b n last
+
+// Whether the switch gets to c without a jump if the arm to n, which ends at `stop`, is
+// gone. With moves on the edge to the arm, a jump around these would take its place.
+let clears_the_way : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached last n c stop -> match stop with
+    | _ when stop = reached -> false
+    | _ when flow.nth b reached stop = c -> (
+      let (way, left) := code.first_edge b last;
+      let to_n := match cells.load b way = n with
+        | true  -> way
+        | false -> (
+          let (following, _) := code.next_edge b way left;
+          following
+        );
+      match edges.has_moves b 0 to_n with
+        | true  -> false
+        | false -> true
+    )
+    | _                                  -> false
+
+// Whether c can get back to the switch or in front of it, and no block of the arm goes
+// to c. The switch is part of that loop, since only its first block leads into one.
+let leaves_loop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached n c k stop -> match earliest stop |> cells.load b with
+    | first when first < k -> match exits b reached n no_block k stop joins with
+      | returns -> true
+      | strays  -> false
+      | joins   -> false
+      | traps   -> false
+    | _                    -> false
+
+// For a return only an equality counts as unlikely. A signed comparison such as 0 < n
+// can also ask whether there is anything to do.
+let unlikely_equal : bytes -> u32 -> u32 -> bool :=
+  | b n last -> match unlikely b n last with
+    | false -> false
+    | true  -> (
+      let at := cells.load b (last + 2) |> constants.definition b;
+      match code.operation b at with
+        | 14 -> true
+        | 15 -> true
+        | _  -> false
+    )

@@ -63,7 +63,28 @@ Shown for aarch64 (`s0` = slot; unspotted literals `1` and `5` are omitted; `%1`
 
 ## Branches
 
-Blocks emit in [flow.lyr](../graph/flow.lyr) order to maximize fall-through; functions without a short latch or a chain of loop corrections put rare arms last, see [rare.lyr](rare.lyr). [jumps.lyr](jumps.lyr) chains unresolved forward branches until the target address is known. For targets with short conditional/forward branches, [nearby.lyr](nearby.lyr) lowers each function twice: pass 1 uses long branches to record conservative block positions, and pass 2 narrows branches whose targets fit (shrinking cannot invalidate reach). Targets without short branches emit once.
+Blocks emit in [flow.lyr](../graph/flow.lyr) order to maximize fall-through; functions without a short latch or a chain of loop corrections put [rare arms](#rare-arms) last, and x86-64 always does. [jumps.lyr](jumps.lyr) chains unresolved forward branches until the target address is known. For targets with short conditional/forward branches, [nearby.lyr](nearby.lyr) lowers each function twice: pass 1 uses long branches to record conservative block positions, and pass 2 narrows branches whose targets fit (shrinking cannot invalidate reach). Targets without short branches emit once.
+
+### Rare arms
+
+[rare.lyr](rare.lyr) picks the arms of two-way switches that stand behind all other blocks
+of their function. The writers of all targets follow its list, `rare.after`. Such an arm
+has at most 32 blocks and leaves only to the other way of its switch. It is rare if it
+
+- traps and never returns,
+- stores behind an unlikely comparison, or
+- returns or ends in a tail call, and either leaves a loop that the other way stays in or
+  stands behind an unlikely equality with a literal.
+
+A returning arm moves only where that saves the common way a jump: the other way has to
+come next in the order, and the edge to the arm needs no moves. With moves the common way
+would jump around those instead. An equality of two values, or a comparison such as
+`0 < n`, says nothing about a return outside of a loop, so those arms stay in line. No
+profile takes part in this.
+
+In `search` of [cold_returns.coda](../../tests/compiler/coda/graph/modules/cold_returns.coda)
+the return for a match stood between the test and the next step of the loop. Each turn
+jumped over it. Now a turn has only the jump that closes the loop.
 
 ## Moves
 

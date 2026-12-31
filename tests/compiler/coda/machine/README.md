@@ -277,6 +277,15 @@ Compare the local multiplier in `digit` with the hoisted divisor in
 - [framing.coda](../graph/modules/framing.coda): a self-calling function opens its frame only in blocks that [need it](../../../../coda/machine/framing.lyr) (`both` joins two light blocks, `into` passes a kept value, `hop` ends its light path with a tail call; `plain` and `back` keep the frame from the start; `kept_forgotten`, `call_forgotten`).
 - [modes.txt](modes.txt) & [entries.txt](entries.txt): corrupt `fpcr` instructions ([floats-and-vectors](../../../../coda/arch/aarch64/README.md#floats-and-vectors)) and `x19`–`x28` save/restore pairs to verify only needed registers/modes are emitted.
 - [rare_arms.coda](../graph/modules/rare_arms.coda) checks both orders of a trap and a return. `rare_falls_through` incorrectly names the trap as the physical successor and returns 7.
+- [cold_returns.coda](../graph/modules/cold_returns.coda) tests which returns move behind
+  their function. The mistake names the next block in the order of flow.lyr as the
+  physical successor, so a function changes its answer only if an arm of it has moved.
+  The returns of `search`, `seven` and `other`, the tail call of `handed` and the return
+  behind two tests in `partly` move and give wrong answers. The controls keep the right
+  ones: `usual` returns on the likely way, `equal` compares two values, `positive` asks
+  for `0 < x`, and `filled` hands a literal to its return. On x86-64 the
+  [same mistake](../linux/x64_linux.wrong.txt) runs in `checks_*`, which trap on a wrong
+  answer, and in `guarded`, whose trap moves as well.
 - [delayed_save.coda](../graph/modules/delayed_save.coda): `maybe_down` stores x30 only in the block with the call, see [late.lyr](../../../../coda/machine/late.lyr); `restored_unsaved` makes the early return load x30 from a slot nobody wrote.
 
 ## Programs
