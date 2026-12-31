@@ -7,142 +7,174 @@ let env.core.(
 )
 
 let env.std.proof.tla.temporal.(
-  action, after, always, angle, behaviour, by_case, either, enabled, eventually,
-  formula, leads_to, left, never, now, right, square, step, strongly_fair, weakly_fair
+  action, after, always, always_always, angle, behaviour, by_case, can, does, either,
+  enabled, eventually, follows, formula, leads_to, never, now, square, step,
+  strongly_fair, weakly_fair
 )
 let env.std.proof.truth.(absurd)
 
 let {pub} excluded : type 1 := ∀ (a : type 0) -> either a (a -> never)
 
+// The premises of both rules: a step of next keeps p or gives q, and one of a gives q.
+let {pub} keeps_or :=
+  | {s t : type 0} (next : action s) (v : s -> t) (p q : s -> type 0) : type 0 ->
+    ∀ (x y : s) -> p x -> square next v x y -> either (p y) (q y)
+
+let {pub} gives :=
+  | {s t : type 0} (a : action s) (v : s -> t) (p q : s -> type 0) : type 0 ->
+    ∀ (x y : s) -> p x -> angle a v x y -> q y
+
+let kept_once :
+  ∀ {s t : type 0} (next : action s) (v : s -> t) (p q : s -> type 0) ->
+    keeps_or next v p q -> ∀ (x y : s) -> p x -> square next v x y ->
+    (q y -> never) -> p y := opaque
+      | {s t : type 0} (next : action s) (v : s -> t) (p q : s -> type 0)
+        (kept : keeps_or next v p q) (x y : s) (h : p x) (g : square next v x y)
+        (no : q y -> never) ->
+          by_case (kept x y h g) (| (w : p y) -> w) (
+            | (w : q y) -> absurd (p y) (no w)
+          )
+
 // p goes on as long as q does not hold.
 let stays :
   ∀ {s t : type 0} (next : action s) (v : s -> t) (p q : s -> type 0) ->
-    (∀ (x y : s) -> p x -> square next v x y -> either (p y) (q y)) ->
-    ∀ (b : behaviour s) ->
-    always (step (square next v)) b ->
-    ∀ (n : nat) ->
-    p (b n) -> (eventually (now q) (after n b) -> never) ->
-    ∀ (m : nat) -> p (b (n + m)) := opaque
-      | {s t : type 0} (next : action s) (v : s -> t) (p q : s -> type 0) (
-        kept :
-          ∀ (x y : s) ->
-            p x -> square next v x y -> either (p y) (q y)
-      ) (b : behaviour s)
-        (goes : always (step (square next v)) b)
-        (n : nat) (h : p (b n))
-        (no : eventually (now q) (after n b) -> never)
-        (m : nat) ->
-          elim (| (m : nat) -> p (b (n + m))) h (
-            | (m : nat) (r : p (b (n + m))) ->
-              by_case (
-                kept (b (n + m)) (b (n + m + 1)) r (goes (n + m))
-              ) (| (y : p (b (n + m + 1))) -> y) (
-                | (y : q (b (n + m + 1))) ->
-                  absurd (p (b (n + m + 1))) (no (steps := m + 1, holds := y))
-              )
-          ) m
+    keeps_or next v p q -> ∀ (b : behaviour s) -> follows next v b -> p (b 0) ->
+    (eventually (now q) b -> never) -> always (now p) b := opaque
+      | {s t : type 0} (next : action s) (v : s -> t) (p q : s -> type 0)
+        (kept : keeps_or next v p q) (b : behaviour s) (goes : follows next v b)
+        (h : p (b 0)) (no : eventually (now q) b -> never) (n : nat) ->
+          elim (| (n : nat) -> p (b n)) h (
+            | (n : nat) (r : p (b n)) ->
+              kept_once next v p q kept (b n) (b (n + 1)) r (goes n) (not_at q b no (n + 1))
+          ) n
+
+let not_at :
+  ∀ {s : type 0} (q : s -> type 0) (b : behaviour s) ->
+    (eventually (now q) b -> never) -> ∀ (n : nat) -> q (b n) -> never := opaque
+      | {s : type 0} (q : s -> type 0) (b : behaviour s)
+        (no : eventually (now q) b -> never) (n : nat) (h : q (b n)) ->
+          no (steps := n, holds := h)
 
 let found_step :
   ∀ {s t : type 0} (a : action s) (v : s -> t) (p q : s -> type 0) ->
-    (∀ (x y : s) -> p x -> angle a v x y -> q y) ->
-    ∀ (n : nat) (b : behaviour s) ->
-    (∀ (m : nat) -> p (b (n + m))) ->
-    eventually (step (angle a v)) (after n b) ->
-    eventually (now q) (after n b) := opaque
+    gives a v p q -> ∀ (b : behaviour s) -> always (now p) b ->
+    eventually (does a v) b -> eventually (now q) b := opaque
       | {s t : type 0} (a : action s) (v : s -> t) (p q : s -> type 0)
-        (done : ∀ (x y : s) -> p x -> angle a v x y -> q y) (n : nat)
-        (b : behaviour s) (holding : ∀ (m : nat) -> p (b (n + m))) (
-          e : eventually (step (angle a v)) (after n b)
-        ) -> (
+        (done : gives a v p q) (b : behaviour s) (holding : always (now p) b)
+        (e : eventually (does a v) b) -> (
           steps := e.steps + 1,
-          holds := done (b (n + e.steps)) (
-            b (n + e.steps + 1)
-          ) (holding e.steps) e.holds,
+          holds := done (b e.steps) (b (e.steps + 1)) (holding e.steps) e.holds,
         )
 
-// The rule WF1: a step of next keeps p or gives q, one of a gives q, and p makes a step of
-// a possible. If a is treated fairly, p leads to q.
+// If p would go on for ever, a step of a would come. So q holds at some time.
+let not_for_ever :
+  excluded ->
+    ∀ {s t : type 0} (next a : action s) (v : s -> t) (p q : s -> type 0) ->
+    keeps_or next v p q -> gives a v p q -> ∀ (b : behaviour s) ->
+    follows next v b -> p (b 0) ->
+    (always (now p) b -> eventually (does a v) b) -> eventually (now q) b := opaque
+      | (cases : excluded) {s t : type 0} (next a : action s) (v : s -> t)
+        (p q : s -> type 0) (kept : keeps_or next v p q) (done : gives a v p q)
+        (b : behaviour s) (goes : follows next v b) (h : p (b 0))
+        (comes : always (now p) b -> eventually (does a v) b) ->
+          by_case (cases (eventually (now q) b)) (
+            | (e : eventually (now q) b) -> e
+          ) (
+            | (no : eventually (now q) b -> never) ->
+              found_step_if a v p q done b (stays next v p q kept b goes h no) comes
+          )
+
+let found_step_if :
+  ∀ {s t : type 0} (a : action s) (v : s -> t) (p q : s -> type 0) ->
+    gives a v p q -> ∀ (b : behaviour s) -> always (now p) b ->
+    (always (now p) b -> eventually (does a v) b) -> eventually (now q) b := opaque
+      | {s t : type 0} (a : action s) (v : s -> t) (p q : s -> type 0)
+        (done : gives a v p q) (b : behaviour s) (holding : always (now p) b)
+        (comes : always (now p) b -> eventually (does a v) b) ->
+          found_step a v p q done b holding (comes holding)
+
+// The rule WF1: p also makes a step of a possible. If a is treated fairly, p leads to q.
 let {pub} fair_step :
   excluded ->
     ∀ {s t : type 0} (next a : action s) (v : s -> t) (p q : s -> type 0) ->
-    (∀ (x y : s) -> p x -> square next v x y -> either (p y) (q y)) ->
-    (∀ (x y : s) -> p x -> angle a v x y -> q y) ->
+    keeps_or next v p q -> gives a v p q ->
     (∀ (x : s) -> p x -> enabled (angle a v) x) ->
     ∀ (b : behaviour s) ->
-    always (step (square next v)) b ->
-    weakly_fair a v b ->
-    leads_to (now p) (now q) b := opaque
+    follows next v b -> weakly_fair a v b -> leads_to (now p) (now q) b := opaque
       | (cases : excluded) {s t : type 0} (next a : action s) (v : s -> t)
-        (p q : s -> type 0) (
-          kept :
-            ∀ (x y : s) ->
-              p x -> square next v x y -> either (p y) (q y)
-        ) (done : ∀ (x y : s) -> p x -> angle a v x y -> q y)
-        (able : ∀ (x : s) -> p x -> enabled (angle a v) x)
-        (b : behaviour s)
-        (goes : always (step (square next v)) b)
-        (fair : weakly_fair a v b) (n : nat) (h : p (b n)) ->
-          by_case (
-            cases (eventually (now q) (after n b))
-          ) (| (e : eventually (now q) (after n b)) -> e) (
-            | (no : eventually (now q) (after n b) -> never) ->
-              found_step a v p q done n b (stays next v p q kept b goes n h no) (
-                fair n (
-                  | (m : nat) ->
-                    able (b (n + m)) (stays next v p q kept b goes n h no m)
-                )
-              )
+        (p q : s -> type 0) (kept : keeps_or next v p q) (done : gives a v p q)
+        (able : ∀ (x : s) -> p x -> enabled (angle a v) x) (b : behaviour s)
+        (goes : follows next v b) (fair : weakly_fair a v b) (n : nat) (h : p (b n)) ->
+          not_for_ever cases next a v p q kept done (after n b) (
+            always_always (step (square next v)) b goes n
+          ) h (
+            | (hold : always (now p) (after n b)) ->
+              fair n (all_able a v p able (after n b) hold)
           )
 
-// The rule SF1: as WF1, but a step of a only has to be possible at some later time, as long
-// as p holds. What else is known about the behaviour, such as that another part goes on, can
-// help with that as f. Here a has to be treated strongly fairly.
+let all_able :
+  ∀ {s t : type 0} (a : action s) (v : s -> t) (p : s -> type 0) ->
+    (∀ (x : s) -> p x -> enabled (angle a v) x) ->
+    ∀ (b : behaviour s) -> always (now p) b -> always (can a v) b := opaque
+      | {s t : type 0} (a : action s) (v : s -> t) (p : s -> type 0)
+        (able : ∀ (x : s) -> p x -> enabled (angle a v) x) (b : behaviour s)
+        (hold : always (now p) b) (n : nat) -> able (b n) (hold n)
+
+// What else is known, such as that another part goes on, can help to show that a step of a
+// is possible at some later time.
+let {pub} comes_up :=
+  | {s t : type 0} (next a : action s) (v : s -> t) (p : s -> type 0) (f : formula s)
+    : type 0 ->
+      ∀ (c : behaviour s) ->
+        always (now p) c -> follows next v c -> always f c -> eventually (can a v) c
+
+let again :
+  ∀ {s t : type 0} (next a : action s) (v : s -> t) (p : s -> type 0) (f : formula s) ->
+    comes_up next a v p f -> ∀ (b : behaviour s) ->
+    follows next v b -> always f b -> always (now p) b ->
+    always (eventually (can a v)) b := opaque
+      | {s t : type 0} (next a : action s) (v : s -> t) (p : s -> type 0)
+        (f : formula s) (able : comes_up next a v p f) (b : behaviour s)
+        (goes : follows next v b) (known : always f b) (hold : always (now p) b)
+        (n : nat) ->
+          able (after n b) (always_always (now p) b hold n) (
+            always_always (step (square next v)) b goes n
+          ) (always_always f b known n)
+
+// The rule SF1: as WF1, but a step of a only has to come up as long as p holds. Here a has
+// to be treated strongly fairly.
 let {pub} strong_step :
   excluded ->
     ∀ {s t : type 0} (next a : action s) (v : s -> t) (p q : s -> type 0)
       (f : formula s) ->
-    (∀ (x y : s) -> p x -> square next v x y -> either (p y) (q y)) ->
-    (∀ (x y : s) -> p x -> angle a v x y -> q y) ->
-    (
-      ∀ (c : behaviour s) ->
-        always (now p) c ->
-        always (step (square next v)) c ->
-        always f c ->
-        eventually (now (enabled (angle a v))) c
-    ) ->
+    keeps_or next v p q -> gives a v p q -> comes_up next a v p f ->
     ∀ (b : behaviour s) ->
-    always (step (square next v)) b ->
-    strongly_fair a v b -> always f b ->
+    follows next v b -> strongly_fair a v b -> always f b ->
     leads_to (now p) (now q) b := opaque
       | (cases : excluded) {s t : type 0} (next a : action s) (v : s -> t)
-        (p q : s -> type 0) (f : formula s) (
-          kept :
-            ∀ (x y : s) ->
-              p x -> square next v x y -> either (p y) (q y)
-        ) (done : ∀ (x y : s) -> p x -> angle a v x y -> q y) (
-          able :
-            ∀ (c : behaviour s) ->
-              always (now p) c ->
-              always (step (square next v)) c ->
-              always f c ->
-              eventually (now (enabled (angle a v))) c
-        ) (b : behaviour s)
-        (goes : always (step (square next v)) b)
-        (fair : strongly_fair a v b) (known : always f b)
+        (p q : s -> type 0) (f : formula s) (kept : keeps_or next v p q)
+        (done : gives a v p q) (able : comes_up next a v p f) (b : behaviour s)
+        (goes : follows next v b) (fair : strongly_fair a v b) (known : always f b)
         (n : nat) (h : p (b n)) ->
-          by_case (
-            cases (eventually (now q) (after n b))
-          ) (| (e : eventually (now q) (after n b)) -> e) (
-            | (no : eventually (now q) (after n b) -> never) ->
-              found_step a v p q done n b (stays next v p q kept b goes n h no) (
-                fair n (
-                  | (m : nat) ->
-                    able (after (n + m) b) (
-                      | (k : nat) ->
-                        stays next v p q kept b goes n h no (m + k)
-                    ) (| (k : nat) -> goes (n + m + k)) (
-                      | (k : nat) -> known (n + m + k)
-                    )
-                )
-              )
+          strong_now cases next a v p q f kept done able (after n b) (
+            always_always (step (square next v)) b goes n
+          ) (fair n) (always_always f b known n) h
+
+let strong_now :
+  excluded ->
+    ∀ {s t : type 0} (next a : action s) (v : s -> t) (p q : s -> type 0)
+      (f : formula s) ->
+    keeps_or next v p q -> gives a v p q -> comes_up next a v p f ->
+    ∀ (b : behaviour s) ->
+    follows next v b -> (always (eventually (can a v)) b -> eventually (does a v) b) ->
+    always f b -> p (b 0) -> eventually (now q) b := opaque
+      | (cases : excluded) {s t : type 0} (next a : action s) (v : s -> t)
+        (p q : s -> type 0) (f : formula s) (kept : keeps_or next v p q)
+        (done : gives a v p q) (able : comes_up next a v p f) (b : behaviour s)
+        (goes : follows next v b)
+        (fair : always (eventually (can a v)) b -> eventually (does a v) b)
+        (known : always f b) (h : p (b 0)) ->
+          not_for_ever cases next a v p q kept done b goes h (
+            | (hold : always (now p) b) ->
+              fair (again next a v p f able b goes known hold)
           )
