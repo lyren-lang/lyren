@@ -54,7 +54,8 @@ An instance is made of a declaration, but a handler of a function's own has lett
 type. So [local_functions.lyr](local_functions.lyr) makes a declaration of every local
 function with letters. What it takes from around it are its first inputs, and each use
 gives them. `let h := caught` lets `h` mean `caught`, and in `let h := caught 10` the name
-keeps the `10`, which runs once. An owner that such a function reads is lent to the
+keeps the `10`, which runs once. A call with all of its inputs that has an effect stays
+where it is, since it would run at each use. An owner that such a function reads is lent to the
 declaration, and one that the function uses up is refused.
 
 ### Functions that work at many types
@@ -110,7 +111,8 @@ A request that never comes back needs a handler that is known at the scope. Afte
 `let h := match n with | 1 -> near | _ -> far`, [chosen_handlers.lyr](chosen_handlers.lyr)
 lets `h` mean `n`, and each `with h (e)` becomes the match with `near (e)` and `far (e)`
 in its arms. So the choice looks at `n` once more for each scope, but `n` stays as it was
-at the `let`. Each arm names a function, which may have numerals and names behind it. What
+at the `let`. If making the handler of an arm has an effect, the `match` stays where it
+is. Each arm names a function, which may have numerals and names behind it. What
 the match looks at has to be a value that a use copies.
 
 ## A request
