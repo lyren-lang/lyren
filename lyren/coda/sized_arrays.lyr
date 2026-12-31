@@ -6,8 +6,9 @@
 // before the first function is lowered, and a place for it always fits. Such an array is
 // the product (array t most, u32), whose second part counts the elements in use. Its two
 // words are those of a slice, and layouts, results, boxes and closures need no case of
-// their own. The records of the types change in place, as for the integers of
-// tall_ints.lyr, so no later pass meets an open length.
+// their own. A loan of an array in a pair gets such words too, see sized_lent. The records
+// of the types change in place, as for the integers of tall_ints.lyr, so no later pass
+// meets an open length.
 //
 // The inputs of functions stay as they are, since an instance gives them a number. For
 // such an array that number is sized_index. An index of the pair, as in (n : nat, fin n),
@@ -256,7 +257,9 @@ let lower_sized_part :
     match true with
       | _ when wanted = 0                -> (vs, vc)
       | _ when opposite (ir_goes_on e f) -> (0, 0)
-      | _ when opposite (is_sized e wanted) -> match true with
+      | _ when 0 < sized_lent e wanted given ->
+        sized_loan e f (ir_vlist_at f vs) (sized_lent e wanted given - 1) at
+      | _ when opposite (is_sized e wanted)  -> match true with
         | _ when sized_fits e f wanted given -> (vs, vc)
         | _                                  -> (unsupported e missing_memory at, 0)
       | _ when is_sized e given -> (vs, vc)
@@ -280,6 +283,22 @@ let lower_sized_part :
           )
       )
   )
+
+// One more than the length of an array that a pair borrows, or 0. A shared loan has the
+// address of the elements, which no value moves, so only the count is new.
+let sized_lent : bytes -> u32 -> u32 -> u32 :=
+  | e wanted given -> (
+    let array := coda_unloan e given;
+    match true with
+      | _ when opposite (type_kind e (resolve e wanted) = type_ref) -> 0
+      | _ when opposite (is_sized e (coda_unloan e wanted))         -> 0
+      | _ when opposite (type_kind e array = type_array)            -> 0
+      | _ when closed_index (index_of e array) -> index_of e array + 1
+      | _                                      -> 0
+  )
+
+let sized_loan : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f place count at -> coda_two_i32 e f place (emit_const32 e f count at) at
 
 // A tuple in a pair takes the type of its place there, so its arrays count too.
 let sized_inner : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -324,17 +343,25 @@ let sized_words : bytes -> u32 -> u32 -> bool :=
   )
 
 // A pattern can open a pair that the value was not made as. So match (n, xs) with, where
-// xs has the length n, gives the name in an arm an array that counts its elements.
+// xs has the length n, gives the name in an arm an array that counts its elements. A loan
+// of xs gets the count here.
 let bind_counted_name :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e f name ty vstart count at -> (
-    let fits := match load_word e sized_count_off with
-      | 0 -> true
-      | _ -> sized_fits e f (coda_unloan_value e (coda_node_type b e name)) ty;
-    let _ := match fits with
-      | true  -> 0
-      | false -> unsupported e missing_memory at;
-    ir_bind_node f name vstart count
+    let wanted := coda_node_type b e name;
+    match load_word e sized_count_off with
+      | 0 -> ir_bind_node f name vstart count
+      | _ when 0 < sized_lent e wanted ty -> (
+        let length := sized_lent e wanted ty - 1;
+        let (vs, vc) := sized_loan e f (ir_vlist_at f vstart) length at;
+        ir_bind_node f name vs vc
+      )
+      | _ -> (
+        let _ := match sized_fits e f (coda_unloan_value e wanted) ty with
+          | true  -> 0
+          | false -> unsupported e missing_memory at;
+        ir_bind_node f name vstart count
+      )
   )
 
 // The type of a part of a pair, if any array of the program counts its elements.
