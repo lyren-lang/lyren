@@ -230,6 +230,11 @@ or if space runs out. Insertion and long probe chains can take quadratic time.
 
 ### Single multipliers and addition
 
+For two numerals, use the result of `times_nat` directly. The general
+product walk starts with zero and adds the product to it. That addition
+copies a record for every limb below the most significant one. The
+direct path also keeps the original limbs when one factor is one.
+
 Multiplying a sum by zero returns zero and multiplying by one reuses
 the sum. For a larger numeral, link the terms in reverse order and
 scale only their coefficients. Start with the constant, if present.
