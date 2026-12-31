@@ -39,7 +39,7 @@ language has to decide first, and what these designs leave out themselves. And a
 | | `linear` | Now in a program, where a value is what it holds. The checker has seen to its end |
 | | `lazy` | Now as a [function](programs.md#6-instances) without an input that runs at most once. An unforced one [drops](programs.md#functions-that-own) what it took |
 | | `mem.uninit` | Now for a `mut` local, its fields and its drops, not for a cell. See [empty_places.lyr](empty_places.lyr) |
-| | Bit fields | Now for reads. [Step](#what-can-be-built-now) in the checker for writes |
+| | Bit fields | Now for [reads and writes](#places-without-a-value-bit-fields-and-ref_cell). A local with `mut` may hold a record with a layout |
 | | `ref_cell` | Open: [#9316](https://github.com/lyren-lang/lyren/issues/9316) has to name its operations. Then the [design below](#places-without-a-value-bit-fields-and-ref_cell) |
 | | Pinned places, `mem.reserve` | Open: [#9317](https://github.com/lyren-lang/lyren/issues/9317) has to say how a layout is written and a block is used. Then the design of [raw blocks](programs.md#operations-on-raw-blocks) |
 | [22](../.x/spec/22-memory.md) | Atomic access | Now for [atomic operations](../../coda/graph/atomics.md). A cell lies where a `cell` does |
@@ -77,7 +77,6 @@ In the checker, `lsp_check`. Coda follows once the program gets through:
 | Take `transport`, `ua`, `glue` and `cast h t` in a program ([#4838](https://github.com/lyren-lang/lyren/issues/4838)). In Coda a map that computes is then a call | `RUN.PROG.148` |
 | Take an [array of a computed length](../.x/spec/10-elaboration.md#runtime-indices). Its place waits for the room of [#10014](https://github.com/lyren-lang/lyren/issues/10014) | None yet |
 | Texts, conversions and patterns of `f128`, and texts of `f16` | None yet |
-| Writes of a bit field | None yet |
 | A destructor with effects beyond `log` and `alloc` for an owner without a name | None yet |
 | Let a helper `spawn` into the scope of its caller ([#3582](https://github.com/lyren-lang/lyren/issues/3582)). The scope is a request of the helper, and it has to count the places of its tasks | `EFF.TASK.892` to `897` |
 

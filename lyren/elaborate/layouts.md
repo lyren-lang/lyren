@@ -43,7 +43,8 @@ the type of the field has the alignment one. The settling filter decides
 that, and a loan of a field whose alignment is not known is
 `unsupported expression`. A bit field, an integer such as a `u5` whose width is
 no multiple of eight, shares its byte and has no address, so a loan of it is
-rejected too. A `let` copies it out first. Two tasks may not use
+rejected too. A `let` copies it out first. `w.red := 9;` writes one and leaves the
+fields beside it, also through a `mut` loan of the whole record. Two tasks may not use
 bit fields of one byte if one of them writes, see
 [loans](loans.md#fields-of-one-byte).
 

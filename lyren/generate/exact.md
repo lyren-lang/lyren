@@ -13,6 +13,10 @@ same number there. The absolute value of a remainder is less than that of its di
 and an unsigned quotient is no more than its dividend, so neither is cut. A signed
 quotient is, for the least number by -1.
 
+A place of such an integer has a record for each of its words, as that of a `u64`, so
+`mut u5` and `mut i70` lend it. A bit field of a packed record is a value of its own here
+and shares no word, so writing it is no different.
+
 The numerals of a type below eight bits can cover it, so a match on a `u1` with arms for
 0 and 1 needs no other one.
 
