@@ -121,3 +121,17 @@ test('library lookup keeps the first match with or without space for an index', 
   const tooLong = file('pad', 'x'.repeat(room - size + 1))
   assert.throws(() => join(tooLong + library, source), WebAssembly.RuntimeError)
 })
+
+test('library word hashes resume after a scalar and stop before an operator', () => {
+  const declaration = name => 'let {pub} ' + name + ' : u32 := 4\n'
+  for (const name of ['Mix_9', 'a·b', 'abc猫a', 'e\u0301x', 'πX1', 'x١']) {
+    const used = declaration(name)
+    const spare = declaration(name + 'x')
+    const library = 'lyren/std/next/names.lyr\n' + used + spare + '\0'
+    const source = 'let env.std.names\nlet main := | () -> names.' + name + '≤7\n'
+    const unit = join(library, source)
+    assert.ok(unit.includes(used))
+    assert.ok(!unit.includes(spare))
+    assert.ok(unit.endsWith(source))
+  }
+})

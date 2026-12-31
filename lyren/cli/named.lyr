@@ -17,38 +17,31 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
-let env.deps.driver.names.word_set.(names_word, note_word)
+let env.deps.driver.names.word_set.(
+  hash_ascii, hash_letter, in_word, names_word, note_word,
+)
 let env.deps.driver.names.source_lines.(has_comment, solid_from)
 
-// The hash of the word from i on. This and note_line take each byte of a unit, and a call
-// costs more than what they do with one. So they look for the most common letters first.
+// Collect the ASCII part in one call. A non-ASCII letter can extend
+// the same word, but a sign such as ≤ in pi≤x ends it.
 let hash_from : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end hash -> match i < end with
-    | false -> hash
-    | true  -> (
-      let c := get (b, i);
-      match c - 97 < 26 with
-        | true  -> hash_from b (i + 1) end ((hash + c) * 2654435769)
-        | false -> match in_word c with
-          | true  -> hash_from b (i + 1) end ((hash + c) * 2654435769)
-          | false -> hash_beyond b i end hash
-    )
-
-// Go on with a letter outside of ASCII, or with a mark of one. Any other sign ends the
-// word, as ≤ does in pi≤x and ¬ does in ¬flag.
-let hash_beyond : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b i end hash -> (
-    let next := letter_end b i end;
-    match i < next with
-      | false -> hash
-      | true  -> hash_from b next end (hash_letter b i next hash)
+    let (_, value) := hash_run b i end hash;
+    value
   )
 
-let hash_letter : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end hash -> match i < end with
-    | false -> hash
-    | true  ->
-      hash_letter b (i + 1) end ((hash + get (b, i)) * 2654435769)
+let hash_run : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b i end hash -> (
+    let (at, taken) := hash_ascii b i end hash;
+    match at < end with
+      | false -> (at, taken)
+      | true  -> (
+        let next := letter_end b at end;
+        match at < next with
+          | false -> (at, taken)
+          | true  -> hash_run b next end (hash_letter b at next taken)
+      )
+  )
 
 // Behind the letter that lyren/syntax/names.lyr finds at i, or i. A unit ends without a
 // zero, so look only where its lead byte has room.
@@ -72,15 +65,6 @@ let word_step : bytes -> u32 -> u32 -> u32 :=
     | true  -> i + 1
     | false -> letter_end b i end
 
-// Whether a byte of ASCII can be part of a word.
-let in_word : u32 -> bool :=
-  | c -> match true with
-    | _ when c - 97 < 26 -> true
-    | _ when c - 48 < 10 -> true
-    | _ when c = 95      -> true
-    | _ when c - 65 < 26 -> true
-    | _                  -> false
-
 // Note the words of a line for its file, and one behind a dot for the module in front of
 // it as well. front is that module, or whose if no dot is there. Return where the next
 // line starts and the module if a dot stood last before its break.
@@ -89,31 +73,26 @@ let note_line : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) 
     | false -> (note_either words whose hash front i, trailing_dot whose hash front)
     | true  -> (
       let c := get (b, i);
-      match c - 97 < 26 with
-        | true  -> (
-          let longer := (hash + c) * 2654435769;
-          note_line b words whose (i + 1) end longer front
+      match c with
+        | 10 -> (
+          note_either words whose hash front (i + 1),
+          trailing_dot whose hash front
         )
-        | false -> match c with
-          | 10 -> (
-            note_either words whose hash front (i + 1),
-            trailing_dot whose hash front
-          )
-          | 32 when hash = 0 -> note_line b words whose (i + 1) end 0 front
-          | 9 when hash = 0  -> note_line b words whose (i + 1) end 0 front
-          | 13 when hash = 0 -> note_line b words whose (i + 1) end 0 front
-          | 47 when hash = 0 -> note_slash b words whose i end front
-          | 40 when hash = 0 -> note_group b words whose i end front
-          | _ when in_word c -> (
-            let longer := (hash + c) * 2654435769;
-            note_line b words whose (i + 1) end longer front
-          )
-          | _ when 127 < c   -> note_beyond b words whose i end hash front
-          | _ -> (
-            let next := note_either words whose hash front (i + 1);
-            note_line b words whose next end 0 (module_before c whose hash)
-          )
-      )
+        | 32 when hash = 0 -> note_line b words whose (i + 1) end 0 front
+        | 9 when hash = 0  -> note_line b words whose (i + 1) end 0 front
+        | 13 when hash = 0 -> note_line b words whose (i + 1) end 0 front
+        | 47 when hash = 0 -> note_slash b words whose i end front
+        | 40 when hash = 0 -> note_group b words whose i end front
+        | _ -> (
+          let (next, longer) := hash_run b i end hash;
+          match i < next with
+            | true  -> note_line b words whose next end longer front
+            | false -> (
+              let after := note_either words whose hash front (i + 1);
+              note_line b words whose after end 0 (module_before c whose hash)
+            )
+        )
+    )
 
 // The module that the next word belongs to: the one with this name if the sign is a dot.
 let module_before : u32 -> u32 -> u32 -> u32 :=
@@ -138,13 +117,10 @@ let note_grouped :
   | b words whose i end hash from front parents -> match i < end with
     | false -> note_either words whose hash front end
     | true  -> (
-      let next := word_step b i end;
+      let (next, longer) := hash_run b i end hash;
       match i < next with
-        | true  -> (
-          let longer := hash_letter b i next hash;
-          note_grouped b words whose next end longer from front parents
-        )
-        | false -> note_group_sign b words whose i end hash from front parents
+        | true  -> note_grouped    b words whose next end longer from front parents
+        | false -> note_group_sign b words whose i    end hash   from front parents
     )
 
 let note_group_sign :
@@ -195,21 +171,6 @@ let trailing_dot : u32 -> u32 -> u32 -> u32 :=
   | whose hash front -> match hash with
     | 0 -> front
     | _ -> whose
-
-// note_line at a byte outside of ASCII, see hash_beyond.
-let note_beyond : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b words whose i end hash front -> (
-    let last := letter_end b i end;
-    match i < last with
-      | true  -> (
-        let longer := hash_letter b i last hash;
-        note_line b words whose last end longer front
-      )
-      | false -> (
-        let next := note_either words whose hash front (i + 1);
-        note_line b words whose next end 0 whose
-      )
-  )
 
 let note_either : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | words whose hash front next -> match hash with
