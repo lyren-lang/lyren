@@ -270,6 +270,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [arms_deep](cases/arms_deep.lyr) | judgments_sort | Eight arms split a tree of three levels, and an arm meets a case 7,371 times: accepted, with the program of [pattern_steps](../placement/values/pattern_steps.lyr). |
 | [arms_budget](cases/arms_budget.lyr) | arms_deep | Six arms split a deeper tree, and an arm would meet a case 15,047 times: `limit steps`, where the checker used to run out of native fuel and print nothing. |
 | [many_types](cases/many_types.lyr) | arms_deep | 120 calls of a generic function make more than 4,096 types: accepted, where they used to end with `limit types`. |
+| [many_fields](cases/many_fields.lyr) | many_types | 64 uses of the fields of a record with parameters make 501 types: accepted, where each used to make those of all eight fields anew and the case ended with `limit types`. |
 | [parameter_piped](cases/parameter_piped.lyr) | applied_parameter | `x \|> x` for an `x : a` is unsupported, as every stage whose type is no function known before the input. |
 | [callback_told](cases/callback_told.lyr) | parameter_piped | `stepped (\| sum n -> sum + n) (log "start"; u8 1) (log "last"; u8 41)` checks its last argument first, which tells the type of `n`, and still runs it last: the run logs `start`, then `last`. |
 | [callback_untold](cases/callback_untold.lyr) | callback_told | No argument tells what the `n` of `\| n -> 1` is: unsupported at `n`. |
