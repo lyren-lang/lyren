@@ -51,29 +51,30 @@ let lower_lent_element :
 let lent_arms_copy : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
   | b e f arm at -> match arm with
     | 0 -> true
-    | _ -> match lent_names_copy b e f (first_child b (first_child b arm)) false at with
+    | _ -> match lent_pattern_copies b e f (first_child b arm) false at with
       | false -> false
       | true  -> lent_arms_copy b e f (next_sibling b arm) at
 
 // The names of a pattern behind a box or in a recursive sum read memory of the element,
-// so an array there would change with it. No name may stand for an owner. The list goes on
-// behind the first node.
+// so an array there gets a copy as well, see lent_own_pattern. No name may stand for an
+// owner.
+let lent_pattern_copies : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> bool :=
+  | b e f pat deep at -> (
+    let (head, held) := pattern_parts b (coda_labeled_part b pat);
+    match true with
+      | _ when 0 < held -> lent_names_copy b e f held (lent_behind b e head deep) at
+      | _ when coda_binds_name b e head -> lent_name_copies b e f head deep at
+      | _ -> match node_kind b head with
+        | 21 -> lent_name_copies b e f (first_child     b head) deep at
+        | _  -> lent_names_copy  b e f (coda_first_part b head) deep at
+  )
+
 let lent_names_copy : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> bool :=
   | b e f pat deep at -> match pat with
     | 0 -> true
-    | _ -> (
-      let (head, held) := pattern_parts b (coda_labeled_part b pat);
-      let names := match true with
-        | _ when 0 < held -> lent_names_copy b e f held (lent_behind b e head deep) at
-        | _ when coda_binds_name b e head ->
-          lent_name_copies b e f head deep at
-        | _ -> match node_kind b head with
-          | 21 -> lent_name_copies b e f (first_child     b head) deep at
-          | _  -> lent_names_copy  b e f (coda_first_part b head) deep at;
-      match names with
-        | false -> false
-        | true  -> lent_names_copy b e f (next_sibling b pat) deep at
-    )
+    | _ -> match lent_pattern_copies b e f pat deep at with
+      | false -> false
+      | true  -> lent_names_copy b e f (next_sibling b pat) deep at
 
 // Whether what a head opens is memory that a copy of the value would still name. A copy
 // has the parts of an option, a result and a sum without itself inside.
@@ -92,9 +93,54 @@ let lent_name_copies : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> bool :=
     match true with
       | _ when ty = 0                 -> false
       | _ when dr_type_owns e f ty at -> false
-      | _ when deep -> coda_is_words e ty at
+      | _ when deep -> match coda_is_words e ty at with
+        | true  -> true
+        | false -> lent_array e ty
       | _           -> true
   )
+
+let lent_array : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t = type_array with
+      | false -> false
+      | true  -> copied_whole e t
+  )
+
+// Give each array that a name reads in memory of the element a place in this frame. The
+// element may get another box while the name is in use.
+let lent_own_pattern : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | b e f pat deep at -> (
+    let (head, held) := pattern_parts b (coda_labeled_part b pat);
+    match true with
+      | _ when 0 < held -> lent_own_names b e f held (lent_behind b e head deep) at
+      | _ when coda_binds_name b e head -> lent_own_name b e f head deep at
+      | _ -> match node_kind b head with
+        | 21 -> lent_own_name  b e f (first_child     b head) deep at
+        | _  -> lent_own_names b e f (coda_first_part b head) deep at
+  )
+
+let lent_own_names : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | b e f pat deep at -> match pat with
+    | 0 -> 0
+    | _ -> (
+      let _ := lent_own_pattern b e f pat deep at;
+      lent_own_names b e f (next_sibling b pat) deep at
+    )
+
+let lent_own_name : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | b e f name deep at -> match deep with
+    | false -> 0
+    | true  -> (
+      let ty := coda_node_type b e name;
+      match lent_array e ty with
+        | false -> 0
+        | true  -> (
+          let (vs, vc)   := ir_lookup_node f name;
+          let (own, own_n) := lower_own_room e f ty vs vc at;
+          ir_bind_node f name own own_n
+        )
+    )
 
 // The value of a `let` whose rest is the end of the function, or 0. A partial application
 // there may keep loans of owners that it makes, since nothing carries it out of the

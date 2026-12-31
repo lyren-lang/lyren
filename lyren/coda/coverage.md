@@ -232,7 +232,8 @@ answers the operation, that is called instead.
   lowered as a place, and the ends join in one word ([lent_ends.lyr](lent_ends.lyr)).
 - A pattern over an element or a field behind a loan that owns something leaves the part
   there. Each name gets a copy with its own arrays ([lent_elements.lyr](lent_elements.lyr)).
-  A name of an array behind a box or in a case is refused with `unsupported memory`.
+  That goes for an array behind a box and in a case, too. A name for an owner or a cell
+  is refused with `unsupported memory`.
 - A letter for `mut t` stands for `ref (mut t)`, the loan as a value of one word
   ([lent_letters.lyr](lent_letters.lyr)). A function with `mut t` in its own type takes and
   gives the same word, so it can go to such a letter.
@@ -337,8 +338,11 @@ The second table has what is only not built. No chapter speaks against it.
 | Not built | Example |
 | --- | --- |
 | A function that leaves the frame of its maker, [with a function in its environment](programs.md#functions-that-a-call-makes), with more than 512 bytes or with a loan of a place in that frame | [`left_inside`, `left_too_large`, `left_with_a_loan`](../../tests/compiler/coda/next/program_refusals.txt) |
+| A function value that goes through a generic `same : a -> a` in the recursion that makes it. Without the recursion, or with the type written out, it runs | `closure_same` |
+| An array with a letter for its count that a pattern takes out of a tuple with the number | `nat_identity_from_tuple_twin` |
+| An `async` function whose state would hold itself ([#3582](https://github.com/lyren-lang/lyren/issues/3582)) | `turn_words`, [`task_recursion`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A letter that hides a failure of a function behind another letter | `letter_hides_failure_composed_twin` |
-| [Type descriptions](programs.md#types-without-an-instance-of-their-own) for a recursion whose types grow at each turn. No program that ends needs them | `ends_at_larger_type`, which `lyr check` rejects |
+| [Type descriptions](programs.md#types-without-an-instance-of-their-own) for a recursion whose types grow at each turn. No program that ends needs them | `ends_at_larger_type`, which `lyr check` rejects, and `lacking_end`, a sum whose constructor holds it at a larger type |
 | Pointers to boxes, to integers of an odd width and to what a task captured. The evaluator does not run these either, so nothing says yet what they give | `ptr_box`, `ptr_odd_width`, `ptr_child_captured` |
 | A pointer to an input `ref t` of a partial application | `ptr_kept_loan_first` |
 
