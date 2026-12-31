@@ -1,0 +1,181 @@
+// env.std.zstd.frames: the head and the blocks of a frame, chapter 3.1.1 of RFC 8878, for
+// zstd.lyr, which has a frame as a whole, and stream.lyr, which gets it in parts.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  text.(bytes),
+)
+let env.std.(
+  zstd.bits.(cut, damaged, dictionary, flaw, keep, piece),
+  zstd.dict.(start),
+  zstd.huffman, zstd.literals,
+  zstd.moves.(again, stretch),
+  zstd.sequences,
+  zstd.sequences.(fits, room),
+)
+
+// What the blocks of a frame share, and the room for the literals of one.
+let {pub} work := (
+  code     : huffman.code,
+  tables   : sequences.tables,
+  literals : vec u8,
+)
+
+// What bounds the blocks of a frame: the limit of the program, where the data starts in
+// the vec, the largest size of a block, and the bytes of the dictionary.
+let {pub} bounds := (
+  limit  : u32,
+  first  : u32,
+  most   : u32,
+  before : bytes,
+)
+
+// The first block of a frame can use what the dictionary brings.
+let {pub} fresh : ref start -> work / alloc :=
+  | from -> work (code := from.code, tables := from.tables, literals := vec.empty ())
+
+// A byte that is not there counts as right, so that a head that ends early is cut and
+// not damaged.
+let {pub} is : u8 -> u32 -> bytes -> () / fail flaw :=
+  | wanted at data -> match byte_or wanted at data with
+    | found when found = wanted -> ()
+    | _                         -> fail (damaged at)
+
+let {pub} byte_or : u8 -> u32 -> bytes -> u8 :=
+  | _ at data when at < slice.len data -> data[at]
+  | other _ _ -> other
+
+// The index a number of bytes behind another one, if the data has that many.
+let {pub} past : u32 -> u32 -> bytes -> u32 / fail flaw :=
+  | count at data when at ≤ slice.len data ∧ count ≤ slice.len data - at -> at + count
+  | _ _ _ -> fail cut
+
+// The index behind the head, whether a sum follows the blocks, the size of the
+// window and that of the data, if the head has it. The first byte says which parts the
+// head has: the window, the number of a dictionary and the size.
+let {pub} head : u32 -> u32 -> bytes -> (u32, bool, u64, option u64) / fail flaw :=
+  | known at data -> (
+    let first := past 1 at data;
+    let flags := u32 (byte_or 0 at data);
+    match flags & 8 with
+      | 0 -> ()
+      | _ -> fail (damaged at);
+    let single := flags >> 5 & 1;
+    let second := past (1 - single) first data;
+    let third  := past (dictionary_size (flags & 3)) second data;
+    let fourth := past (size_size (flags >> 6) single) third data;
+    match number (piece second third data) with
+      | 0 -> ()
+      | id when id = u64 known -> ()
+      | id -> fail (dictionary (u32 (id & 0xffffffff)));
+    let size := match (flags >> 6, single) with
+      | (0, 0) -> none
+      | (1, _) -> some (number (piece third fourth data) + 256)
+      | _      -> some (number (piece third fourth data));
+    let window := match size with
+      | some n when single = 1 -> n
+      | _ -> (
+        let byte := u32 (byte_or 0 first data);
+        let base := u64 1 << (10 + (byte >> 3));
+        base + (base >> 3) * u64 (byte & 7)
+      );
+    let summed := match flags & 4 with
+      | 0 -> false
+      | _ -> true;
+    (fourth, summed, window, size)
+  )
+
+// The largest size of a block.
+let {pub} largest : u64 -> u32 :=
+  | window when window < 131072 -> u32 (window & 0xffffffff)
+  | _                           -> 131072
+
+let dictionary_size : u32 -> u32 :=
+  | 3 -> 4
+  | n -> n
+
+let size_size : u32 -> u32 -> u32 :=
+  | 0 single -> single
+  | n _      -> u32 1 << (n & 3)
+
+// The number in up to eight bytes, the lowest one first.
+let {pub} number : bytes -> u64 :=
+  | part -> added (slice.len part) part 0
+
+let added : u32 -> bytes -> u64 -> u64 :=
+  | n part sum when 0 < n ∧ n ≤ slice.len part ->
+    added (n - 1) part (sum << 8 | u64 part[n - 1])
+  | _ _ sum -> sum
+
+// Unpack so many blocks, or fewer up to the last one, and give the index behind them. Each
+// has a head of three bytes: whether it is the last one, its kind and its size. So the
+// number of bytes is more than enough.
+let {pub} blocks :
+  u32 -> bounds -> mut {s} work -> mut {r} (vec u8) -> u32 -> bytes ->
+    u32 / alloc, fail oom, fail flaw, state r, state s :=
+  | left all work xs at data when 0 < left -> (
+    let from := past 3 at data;
+    let head := u32 (number (piece at from data) & 0xffffff);
+    let size := head >> 3;
+    match size ≤ all.most with
+      | true  -> ()
+      | false -> fail (damaged at);
+    let free := all.limit - (vec.len xs - all.first);
+    let room := match free < all.most with
+      | true  ->
+        room (
+          first   := all.first,
+          end     := vec.len xs + free,
+          limited := true,
+          before  := all.before
+        )
+      | false ->
+        room (
+          first   := all.first,
+          end     := vec.len xs + all.most,
+          limited := false,
+          before  := all.before
+        );
+    let stop := match head >> 1 & 3 with
+      | 0 -> (
+        let stop := past size from data;
+        fits size (vec.len xs) at room;
+        keep (piece from stop data) xs;
+        stop
+      )
+      | 1 -> (
+        let stop := past 1 from data;
+        fits size (vec.len xs) at room;
+        match size with
+          | 0 -> ()
+          | _ -> (
+            keep (piece from stop data) xs;
+            let to := vec.len xs;
+            stretch to (size - 1) 1 xs;
+            let end := vec.len xs;
+            again (size - 1) 1 to xs[0..end];
+            vec.truncate (to + size - 1) xs
+          );
+        stop
+      )
+      | 2 -> (
+        let stop := past size from data;
+        vec.truncate 0 work.literals;
+        let part := piece from stop data;
+        let used := literals.read all.most from part work.code work.literals;
+        sequences.run (from + used) (piece used size part) (
+          vec.view work.literals
+        ) room work.tables xs;
+        stop
+      )
+      | _ -> fail (damaged at);
+    match head & 1 with
+      | 0 -> blocks (left - 1) all work xs stop data
+      | _ -> stop
+  )
+  | _ _ _ _ at _ -> at

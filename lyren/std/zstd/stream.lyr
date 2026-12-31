@@ -1,0 +1,495 @@
+// env.std.zstd.stream: frames of Zstandard whose bytes come in parts, as from a socket or
+// a large file. The reader keeps the window and unpacks one block at a time. See
+// README.md.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, box, mut, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(bytes),
+)
+let env.std.(
+  encoding.binary,
+  encoding.binary.(little),
+  zstd.bits.(cut, damaged, flaw, keep, piece, too_large),
+  zstd.dict,
+  zstd.dict.(dict, start),
+  zstd.frames,
+  zstd.frames.(byte_or, is, number, work),
+  zstd.moves.(whole),
+  zstd.xxh64,
+  zstd.xxh64.(lanes),
+)
+
+// What comes next: a frame, a block of one, its sum, or bytes to step over.
+let {pub} phase := (
+  | outside
+  | inside
+  | ending
+  | passing
+)
+
+// The bytes that wait start at used in packed, and gone bytes came before packed. The last
+// block starts at new in data. bad has the flaw that ended it all.
+let {pub} flow := (
+  most   : u32,
+  packed : vec u8,
+  used   : u32,
+  gone   : u32,
+  data   : vec u8,
+  new    : u32,
+  phase  : phase,
+  left   : u32,
+  any    : bool,
+  bad    : option flaw,
+)
+
+// The frame that the blocks belong to. In front of the last one stands the window, or all
+// of the frame so far if whole says so. The hash has the data up to hashed. id, start and
+// before are what the dictionary brings to each frame, and first asks for them.
+let {pub} frame := (
+  id     : u32,
+  start  : box start,
+  before : vec u8,
+  window : u32,
+  summed : bool,
+  size   : option u64,
+  count  : u64,
+  whole  : bool,
+  first  : bool,
+  hashed : u32,
+  lanes  : lanes,
+)
+
+// Each vec has one item. The generator could not take all of it as one record.
+let {pub} reader := (
+  flows  : vec flow,
+  frames : vec frame,
+  works  : vec work,
+)
+
+// A reader that is ready to keep a window of so many bytes.
+let {pub} open : u32 -> reader / alloc, fail oom :=
+  | most -> open_with (dict.empty ()) most
+
+// The same for frames that may need a dictionary. The reader copies its bytes.
+let {pub} open_with : ref dict -> u32 -> reader / alloc, fail oom :=
+  | known most -> (
+    let flows  := one (flow_of  most);
+    let frames := one (frame_of known);
+    let works  := one (frames.fresh known.start);
+    reader (flows := flows, frames := frames, works := works)
+  )
+
+let one : a -> vec a / alloc, fail oom :=
+  | x -> (
+    let xs := mut (vec.empty ());
+    match vec.push x xs with
+      | ok _  -> xs
+      | err _ -> fail (oom ())
+  )
+
+let flow_of : u32 -> flow / alloc :=
+  | most ->
+    flow (
+      most   := most,
+      packed := vec.empty (),
+      used   := 0,
+      gone   := 0,
+      data   := vec.empty (),
+      new    := 0,
+      phase  := outside,
+      left   := 0,
+      any    := false,
+      bad    := none
+    )
+
+let frame_of : ref dict -> frame / alloc, fail oom :=
+  | known -> (
+    let before := mut (vec.empty ());
+    keep known.data before;
+    frame (
+      id     := known.id,
+      start  := box known.start,
+      before := before,
+      window := 0,
+      summed := false,
+      size   := none,
+      count  := 0,
+      whole  := true,
+      first  := true,
+      hashed := 0,
+      lanes  := xxh64.start ()
+    )
+  )
+
+// Give the reader the next packed bytes. It keeps them until next takes them.
+let {pub} add : bytes -> mut {s} reader -> () / alloc, fail oom, state s :=
+  | part r -> match 0 < vec.len r.flows with
+    | true  -> added part r.flows[0]
+    | false -> ()
+
+let added : bytes -> mut {s} flow -> () / alloc, fail oom, state s :=
+  | part r -> (
+    // Move the bytes that wait to the front once at least as many are used.
+    match vec.len r.packed ≤ r.used + r.used with
+      | true  -> (
+        let used := r.used;
+        shift used r.packed;
+        r.gone := r.gone + used;
+        r.used := 0;
+      )
+      | false -> ();
+    keep part r.packed
+  )
+
+// Drop so many bytes at the start of a vec.
+let shift : u32 -> mut {r} (vec u8) -> () / state r :=
+  | 0 _ -> ()
+  | count xs -> (
+    let left := vec.len xs - count;
+    match left with
+      | 0 -> ()
+      | _ -> moved left count 0 xs[0..vec.len xs];
+    vec.truncate left xs
+  )
+
+let moved : u32 -> u32 -> u32 -> mut {r} (slice u8) -> () / state r :=
+  | count from to xs when 8 ≤ from -> whole count from to xs
+  | count from to xs when 0 < count ∧ from < slice.len xs ∧ to < slice.len xs -> (
+    xs[to] := xs[from];
+    moved (count - 1) (from + 1) (to + 1) xs
+  )
+  | _ _ _ _ -> ()
+
+// Unpack the next block that has bytes. It is false if that needs more packed bytes, or
+// if there are no more.
+let {pub} next : mut reader -> bool / alloc, fail oom, fail flaw, state :=
+  | r -> lent r.works r.frames r.flows
+
+let lent :
+  mut (vec work) -> mut (vec frame) -> mut (vec flow) ->
+    bool / alloc, fail oom, fail flaw, state :=
+  | works frames flows -> match 0 < vec.len frames ∧ 0 < vec.len flows with
+    | true  -> taken works frames[0] flows[0]
+    | false -> false
+
+let taken :
+  mut (vec work) -> mut frame -> mut flow -> bool / alloc, fail oom, fail flaw, state :=
+  | works f r -> (
+    sound r;
+    match tried works f r with
+      | ok more -> more
+      | err why -> fail (noted why r)
+  )
+
+let tried :
+  mut (vec work) -> mut frame -> mut flow ->
+    result bool flaw / alloc, fail oom, state :=
+  | works f r -> with attempt flaw
+    steps (rest r) works f r
+
+// Each step uses a byte at least, so the bytes that wait bound them.
+let rest : ref flow -> u32 :=
+  | r -> vec.len r.packed - r.used + 1
+
+let sound : ref flow -> () / fail flaw :=
+  | r -> match r.bad with
+    | some why -> fail why
+    | none     -> ()
+
+// Keep the flaw, with its place in all of the packed bytes.
+let noted : flaw -> mut flow -> flaw / state :=
+  | why r -> (
+    let told := match why with
+      | damaged at -> damaged (r.gone + at)
+      | other      -> other;
+    r.bad := some told;
+    r.new := vec.len r.data;
+    told
+  )
+
+// The bytes of the block that next unpacked. They stay until next is called again.
+let {pub} fresh : ref reader -> bytes :=
+  | r -> match 0 < vec.len r.flows with
+    | true  -> piece r.flows[0].new (vec.len r.flows[0].data) (vec.view r.flows[0].data)
+    | false -> bytes ""
+
+// Say that no more bytes come. It fails if a frame has not ended or none was there.
+let {pub} finish : ref reader -> () / fail flaw :=
+  | r -> match 0 < vec.len r.flows with
+    | true  -> closed r.flows[0]
+    | false -> fail cut
+
+let closed : ref flow -> () / fail flaw :=
+  | r -> match r.bad with
+    | some why -> fail why
+    | none     -> match r.phase with
+      | outside when r.used = vec.len r.packed -> (
+        match r.any with
+          | true  -> ()
+          | false -> fail cut
+      )
+      | _                                      -> fail cut
+
+// What a step leads to: it needs more bytes, neither that nor new data, or a block is there
+// that has this head.
+let turn := (
+  | wait
+  | on
+  | block u32
+)
+
+// The blocks are unpacked from here, since the generator takes no deeper nest of calls.
+let steps :
+  u32 -> mut (vec work) -> mut frame -> mut flow ->
+    bool / alloc, fail oom, fail flaw, state :=
+  | 0 _ _ _     -> false
+  | n works f r -> match step f r with
+    | wait -> false
+    | on   -> steps (n - 1) works f r
+    | block head -> (
+      let at := r.used;
+      renew f works;
+      unpack (bounds_of f) works r;
+      match settled head at f r with
+        | true  -> true
+        | false -> steps (n - 1) works f r
+    )
+
+let step : mut frame -> mut flow -> turn / fail flaw, state :=
+  | f r -> match r.phase with
+    | outside -> begin f r
+    | inside  -> waiting f r
+    | ending  -> ended f r
+    | passing -> pass r
+
+let waiting : mut frame -> mut flow -> turn / state :=
+  | f r -> match ready f.window r with
+    | none -> wait
+    | some head -> (
+      trim f r;
+      block head
+    )
+
+let begin : mut frame -> mut flow -> turn / fail flaw, state :=
+  | f r -> match kind r with
+    | none   -> wait
+    | some 5 -> skip r
+    | some _ -> open_frame f r
+
+// The upper half of the first byte, which is 5 for bytes to step over.
+let kind : ref flow -> option u8 :=
+  | r when r.used < vec.len r.packed ->
+    some (byte_or 0x28 r.used (vec.view r.packed) >> 4)
+  | _                                -> none
+
+let skip : mut flow -> turn / fail flaw, state :=
+  | r -> (
+    let at := r.used;
+    is 0x2a (at + 1) (vec.view r.packed);
+    is 0x4d (at + 2) (vec.view r.packed);
+    is 0x18 (at + 3) (vec.view r.packed);
+    match binary.u32_at little (at + 4) (vec.view r.packed) with
+      | none -> wait
+      | some size -> (
+        r.any := true;
+        r.used := at + 8;
+        r.left := size;
+        r.phase := passing;
+        on
+      )
+  )
+
+// The head of a frame, if all of it is there. What an earlier frame left goes away.
+let open_frame : mut frame -> mut flow -> turn / fail flaw, state :=
+  | f r -> match with (attempt flaw) (opening f.id r.used (vec.view r.packed)) with
+    | err cut -> wait
+    | err why -> fail why
+    | ok (from, summed, window, size) -> match window ≤ u64 (least r.most) with
+      | false -> fail too_large
+      | true  -> (
+        f.first := true;
+        f.window := u32 (window & 0xffffffff);
+        f.summed := summed;
+        f.size := size;
+        f.count := 0;
+        f.whole := true;
+        f.hashed := 0;
+        f.lanes := xxh64.start ();
+        vec.truncate 0 r.data;
+        r.new := 0;
+        r.any := true;
+        r.used := from;
+        r.phase := inside;
+        on
+      )
+
+// No window is larger than 2 GiB, so sums of its size stay below 2^32.
+let least : u32 -> u32 :=
+  | most when most < 2147483648 -> most
+  | _                           -> 2147483648
+
+// The first block of a frame starts with what the dictionary brings.
+let renew : mut frame -> mut (vec work) -> () / state :=
+  | f works when f.first ∧ 0 < vec.len works -> (
+    f.first := false;
+    match f.start with
+      | box start -> again start works[0]
+  )
+  | _ _ -> ()
+
+let again : ref start -> mut work -> () / state :=
+  | start w -> (
+    w.code := start.code;
+    w.tables := start.tables;
+  )
+
+let opening : u32 -> u32 -> bytes -> (u32, bool, u64, option u64) / fail flaw :=
+  | known at data -> (
+    is 0x28 at data;
+    is 0xb5 (at + 1) data;
+    is 0x2f (at + 2) data;
+    is 0xfd (at + 3) data;
+    frames.head known (at + 4) data
+  )
+
+// The head of the block, once all bytes of the block are there.
+let ready : u32 -> ref flow -> option u32 :=
+  | window r -> (
+    let head := u32 (number (piece r.used (r.used + 3) (vec.view r.packed)) & 0xffffff);
+    let size := sized head (frames.largest (u64 window));
+    match size ≤ vec.len r.packed - r.used with
+      | true  -> some head
+      | false -> none
+  )
+
+let unpack :
+  frames.bounds -> mut (vec work) -> mut flow ->
+    () / alloc, fail oom, fail flaw, state :=
+  | bounds works r when 0 < vec.len works -> (
+    r.new := vec.len r.data;
+    r.used := frames.blocks 1 bounds works[0] r.data r.used (vec.view r.packed);
+  )
+  | _ _ _ -> ()
+
+let bounds_of : ref frame -> frames.bounds :=
+  | f ->
+    frames.bounds (
+      limit  := 4294967295,
+      first  := 0,
+      most   := frames.largest (u64 f.window),
+      before := reached f.whole (vec.view f.before)
+    )
+
+// Whether the block gave bytes.
+let settled : u32 -> u32 -> mut frame -> mut flow -> bool / fail flaw, state :=
+  | head at f r -> (
+    counted at f r;
+    match head & 1 with
+      | 0 -> ()
+      | _ -> last f r;
+    r.new < vec.len r.data
+  )
+
+// How many bytes a block has with its head. One that is too large fails for its head.
+let sized : u32 -> u32 -> u32 :=
+  | head most -> match (head >> 1 & 3, head >> 3) with
+    | (1, _) -> 4
+    | (_, size) when size ≤ most -> size + 3
+    | _                          -> 3
+
+// The dictionary stands in front of the data until some of the data is dropped.
+let reached : bool -> bytes -> bytes :=
+  | true data  -> data
+  | false data -> piece 0 0 data
+
+// Drop what is behind the window once that is half as much again. The hash has yet to take
+// up to 31 bytes, so these stay as well.
+let trim : mut frame -> mut flow -> () / state :=
+  | f r -> (
+    let stays := greater f.window 32;
+    let end   := vec.len r.data;
+    match stays + greater (stays >> 1) 131072 ≤ end with
+      | false -> ()
+      | true  -> (
+        shift (end - stays) r.data;
+        f.hashed := f.hashed - (end - stays);
+        f.whole := false;
+      )
+  )
+
+let greater : u32 -> u32 -> u32 :=
+  | a b when b < a -> a
+  | _ b            -> b
+
+// Count the new bytes and take them into the sum. There cannot be more than the head says.
+let counted : u32 -> mut frame -> ref flow -> () / fail flaw, state :=
+  | at f r -> (
+    f.count := f.count + u64 (vec.len r.data - r.new);
+    match f.size with
+      | some size when size < f.count -> fail (damaged at)
+      | _                             -> ();
+    match f.summed with
+      | false -> ()
+      | true  -> hash (vec.view r.data) f
+  )
+
+let hash : bytes -> mut frame -> () / state :=
+  | data f -> (
+    let (hashed, now) := xxh64.stripes data f.hashed f.lanes;
+    f.hashed := hashed;
+    f.lanes := now;
+  )
+
+// Behind the last block. The size has to be the one of the head.
+let last : ref frame -> mut flow -> () / fail flaw, state :=
+  | f r -> (
+    match f.size with
+      | some size when size > f.count -> fail (damaged r.used)
+      | _                             -> ();
+    match f.summed with
+      | true  -> (
+        r.phase := ending;
+      )
+      | false -> (
+        r.phase := outside;
+      )
+  )
+
+// The lower half of the hash.
+let ended : ref frame -> mut flow -> turn / fail flaw, state :=
+  | f r -> match binary.u32_at little r.used (vec.view r.packed) with
+    | none -> wait
+    | some wanted -> (
+      let sum := xxh64.ended (vec.view r.data) f.hashed f.count f.lanes;
+      match u32 (sum & 0xffffffff) with
+        | found when found = wanted -> (
+          r.used := r.used + 4;
+          r.phase := outside;
+          on
+        )
+        | _                         -> fail (damaged r.used)
+    )
+
+// Step over bytes that no one asked for, as many as are there.
+let pass : mut flow -> turn / state :=
+  | r -> (
+    let there := vec.len r.packed - r.used;
+    match r.left ≤ there with
+      | true  -> (
+        r.used := r.used + r.left;
+        r.left := 0;
+        r.phase := outside;
+        on
+      )
+      | false -> (
+        r.used := r.used + there;
+        r.left := r.left - there;
+        wait
+      )
+  )

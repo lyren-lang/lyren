@@ -3,10 +3,12 @@
 [zstd.lyr](zstd.lyr) · [literals.lyr](literals.lyr) · [sequences.lyr](sequences.lyr) ·
 [huffman.lyr](huffman.lyr) · [fse.lyr](fse.lyr) · [codes.lyr](codes.lyr) ·
 [bits.lyr](bits.lyr) · [moves.lyr](moves.lyr) · [xxh64.lyr](xxh64.lyr) ·
+[frames.lyr](frames.lyr) · [stream.lyr](stream.lyr) ·
 [dict.lyr](dict.lyr) · [pack.lyr](pack.lyr) ·
 [coded.lyr](coded.lyr) · [steps.lyr](steps.lyr) · [fitted.lyr](fitted.lyr) ·
 [turns.lyr](turns.lyr) · [writer.lyr](writer.lyr) ·
 [Suite](spec.lyr) · [Suite of dictionaries](dict_spec.lyr) ·
+[Suite of streams](stream_spec.lyr) ·
 [Suite of the written frames](write_spec.lyr) ·
 [Standard library](../README.md)
 
@@ -117,6 +119,78 @@ look alike, such as answers of one server.
 - A copy reaches the bytes behind the head, as RFC 8878 says. zstd also reads damaged
   frames whose copies reach the head itself.
 
+## Streams
+
+`env.std.zstd.stream` reads frames whose bytes come in parts, as from a file or a socket.
+It unpacks one block at a time and keeps only the window.
+
+| Name | Type | Meaning |
+| --- | --- | --- |
+| `open most` | `reader / alloc, fail oom` | A reader for frames with a window of at most so many bytes |
+| `open_with dict most` | as `open` | The same for frames that may need a [dictionary](#dictionaries), which the reader copies |
+| `add part r` | `() / alloc, fail oom, state r` | Gives the reader the next packed bytes |
+| `next r` | `bool / alloc, fail oom, fail flaw, state` | Unpacks the next block that has bytes. It is `false` if that needs more packed bytes |
+| `fresh r` | `bytes` | The bytes of that block, until `next` runs again |
+| `finish r` | `() / fail flaw` | Says that no more bytes come. It fails with `cut` within a frame and if there was none |
+
+```lyren full
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  result.(err, ok),
+)
+
+let env.std.(
+  fs,
+  fs.(handle),
+  zstd.(flaw),
+  zstd.stream,
+  zstd.stream.(reader),
+)
+
+// How many bytes the frames of an open file stand for.
+let size :
+  ref handle -> mut (vec u8) -> mut reader -> u64 ->
+    u64 / alloc, diverge, fail oom, fail flaw, fs.read, state :=
+  | file part r so_far -> (
+    vec.truncate 0 part;
+    match fs.read_from file 65536 part with
+      | err _ -> so_far
+      | ok 0  -> (
+        stream.finish r;
+        so_far
+      )
+      | ok _  -> (
+        stream.add (vec.view part) r;
+        let more := blocks r so_far;
+        size file part r more
+      )
+  )
+
+let blocks : mut reader -> u64 -> u64 / alloc, diverge, fail oom, fail flaw, state :=
+  | r so_far -> match stream.next r with
+    | false -> so_far
+    | true  -> blocks r (so_far + u64 (slice.len (stream.fresh r)))
+```
+
+- A frame whose window is larger than `most` fails with `too_large`. zstd takes 128 MiB
+  unless told otherwise. No reader takes more than 2 GiB.
+- The reader holds up to one and a half windows, or a window and 128 KiB if that is more,
+  one block, and the packed bytes that wait. A program that calls `next` until it is
+  `false` after each `add` leaves less than one block waiting.
+- The data of a block comes before the sum of the frame is read. Only `finish` says that
+  all of it was right.
+- The place in `damaged` counts from the first byte that the reader got, modulo 2^32.
+- After a flaw each `next` and `finish` gives the same flaw.
+- A copy from beyond the window fails once the reader dropped those bytes. `into` has
+  all bytes and reads it.
+- The type of `next` has `state` without a region, so a function that calls it has `state`
+  in its type as well. With a named region the program would pass the limits of `--memory`.
+
 ## Writing
 
 - The frame has the size of the data and its sum. Up to 8 MiB the window is the data. For
@@ -189,6 +263,10 @@ and the others their fastest one. Go `internal/zstd` and Zig `std` only read.
 - The tables are from before the dictionaries. The room for their tables makes 1,000 bytes
   take about 3 percent longer to read and 7 to write. For megabytes nothing changed.
 
+`stream` with parts of 64 KiB took 4 percent longer than `into` for the sources, 8 for the
+program and 20 for the 1,000 bytes, where each frame had a new reader. It unpacked a file
+of 48,000,000 bytes with a window of 1 MiB in 4 MB of memory, and `into` took 93.
+
 The loops that take most of the time call nothing, so what they need stays in registers.
 Reading goes in turns of 64 sequences: [one loop](sequences.lyr) takes their numbers from
 the bits, and the next one puts their bytes. Longer or unusual sequences leave these loops
@@ -224,6 +302,11 @@ both read 4,502, to the same data. Of 30,000 changed dictionaries both took the 
 with the same data. zstd unpacked 6,000 frames that this writer made with these dictionaries
 or without one, and all were right. For data below 1,000 bytes and a trained dictionary
 they were as large as those of level 1, within a hundredth in sum.
+
+For [streams](#streams), the reader got 4,000 frames of zstd in parts of 1 byte to 16,383
+and gave the same data. So it did for 80,000 changed frames that `into` reads, but for those
+whose head names a window above 128 MiB, and for frames of up to 1,500,000 bytes with
+windows from 1 KiB to 1 MiB, with dictionaries and without.
 
 The [transcript](../../../tests/next/zstd/transcript.txt) runs the program of this page with
 the evaluator and as a native program.

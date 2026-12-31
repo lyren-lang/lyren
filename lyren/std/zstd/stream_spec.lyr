@@ -1,0 +1,253 @@
+// What env.std.zstd.stream reads. The frames are those of spec.lyr, but they come in parts.
+// zstd 1.5.7 reads the ones made by hand in the same way, one block at a time.
+let env.core.(
+  arith.(rem),
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  zstd.bits.(keep, piece),
+  checksum.crc32, encoding.hex,
+  testing.(expect, it, missed, suite),
+  zstd,
+  zstd.(cut, damaged, dictionary, flaw, too_large),
+  zstd.stream,
+  zstd.stream.(reader),
+)
+
+let main :=
+  | () -> with suite
+    with it "gives the same for parts of any size"
+      each_size 32 rose "a rose is a rose is a rose|"
+      let three := "${rose}5a2a4d1803000000616263${rose}"
+      each_size 32 (
+        string.view three
+      ) "a rose is a rose is a rose|a rose is a rose is a rose|"
+    with it "unpacks a block as soon as all of it is there"
+      expect (first 12 same) ""
+      expect (first 13 same) "tea |"
+      expect (first 18 same) "tea |"
+      expect (first 19 same) "tea |aaaaa|"
+    with it "says cut if the bytes end too early"
+      cut_short 28 rose
+      cut_short 18 same
+    with it "steps over bytes to skip that come in parts"
+      each_size 32 "5a2a4d1803000000616263" ""
+    with it "takes no window that is larger than the program wants"
+      expect (parts 9 26 rose) "a rose is a rose is a rose|"
+      expect (parts 9 25 rose) "too large"
+    with it "counts the place of damage from the first byte of all parts"
+      let two := "${rose}28b52ffe"
+      each_size 32 (string.view two) "damaged 32"
+      each_size 32 wrong "damaged 25"
+    with it "gives the same flaw again"
+      expect (again wrong) "damaged 25, damaged 25, damaged 25"
+    with it "copies from the window after it dropped older bytes"
+      // 160 blocks of 1,024 letters, and a copy from as far back as the window.
+      let near := letters "8500004074656120206375700154040a271920"
+      expect (sized 7    (string.view near)) "163908 1166037598"
+      expect (sized 5000 (string.view near)) "163908 1166037598"
+    with it "refuses a copy from bytes that it dropped"
+      // zstd.into has all of the data, and so also what is 140,000 bytes back.
+      let far := letters "8d00004074656120206375700154041127191711"
+      expect (sized 5000 (string.view far)) "damaged 658"
+      expect (whole (string.view far)) "163908 1464992132"
+    with it "starts each frame with the dictionary"
+      let double := "${over}${over}"
+      let once   := "a rose is a rose is a rose is a rose is a rose|"
+      expect (behind "a rose is a rose" (string.view double)) "${once}${once}"
+      expect (behind "s a rose" over) "damaged 11"
+
+let rose  := "28b52ffd241a850000506120726f7365206973200100450a12ea67ab79"
+
+let wrong := "28b52ffd241a850000506120726f7365206973200100450a12ea67ab78"
+
+let same  := "28b52ffd2009200000746561201d0000296100"
+
+let over  := "28b52ffd202e4d0000086102005b088c36af"
+
+// 160 blocks that repeat a letter in a frame with a window of 1,024 bytes, and one more.
+let letters : str -> string / alloc, fail oom :=
+  | last -> (
+    let xs := mut (vec.empty ());
+    from_hex "28b52ffd0000" xs;
+    repeats 160 xs;
+    from_hex last xs;
+    hex.encode hex.lower (vec.view xs)
+  )
+
+let repeats : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _  -> ()
+  | n xs -> (
+    from_hex "022000" xs;
+    let letter := 97 + rem (160 - n) 26;
+    match vec.push (u8 letter) xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    repeats (n - 1) xs
+  )
+
+let each_size : u32 -> str -> str -> () / alloc, fail oom, missed, state :=
+  | 0 _ _ -> ()
+  | n source wanted -> (
+    expect (parts n 1000 source) "${wanted}";
+    each_size (n - 1) source wanted
+  )
+
+// The data of parts with so many bytes each, with a bar behind each block.
+let parts : u32 -> u32 -> str -> string / alloc, fail oom, state :=
+  | n most source -> (
+    let packed := mut (vec.empty ());
+    let xs     := mut (vec.empty ());
+    from_hex source packed;
+    let r := mut (stream.open most);
+    match with (attempt flaw) (all n (bytes "|") (vec.view packed) xs r) with
+      | ok ()   -> text_of (vec.view xs)
+      | err why -> told why
+  )
+
+let sized : u32 -> str -> string / alloc, fail oom, state :=
+  | n source -> (
+    let packed := mut (vec.empty ());
+    let xs     := mut (vec.empty ());
+    from_hex source packed;
+    let r := mut (stream.open 1024);
+    match with (attempt flaw) (all n (bytes "") (vec.view packed) xs r) with
+      | ok ()   -> "${vec.len xs} ${crc32.of (vec.view xs)}"
+      | err why -> told why
+  )
+
+let whole : str -> string / alloc, fail oom :=
+  | source -> (
+    let packed := mut (vec.empty ());
+    let xs     := mut (vec.empty ());
+    from_hex source packed;
+    match with (attempt flaw) (zstd.into 1000000 xs (vec.view packed)) with
+      | ok ()   -> "${vec.len xs} ${crc32.of (vec.view xs)}"
+      | err why -> told why
+  )
+
+let behind : str -> str -> string / alloc, fail oom, state :=
+  | known source -> (
+    let packed := mut (vec.empty ());
+    let xs     := mut (vec.empty ());
+    from_hex source packed;
+    match with (attempt flaw) (known_by (str.bytes known) (vec.view packed) xs) with
+      | ok ()   -> text_of (vec.view xs)
+      | err why -> told why
+  )
+
+let known_by :
+  bytes -> bytes -> mut {x} (vec u8) -> () / alloc, fail oom, fail flaw, state :=
+  | known packed xs -> (
+    let r := mut (stream.open_with (zstd.dict_of known) 1000);
+    all 5 (bytes "|") packed xs r
+  )
+
+// Put the data of all parts into a vec, and more bytes behind each block.
+let all :
+  u32 -> bytes -> bytes -> mut (vec u8) -> mut reader ->
+    () / alloc, fail oom, fail flaw, state :=
+  | n bar packed xs r -> (
+    every (slice.len packed) n 0 bar packed xs r;
+    stream.finish r
+  )
+
+let every :
+  u32 -> u32 -> u32 -> bytes -> bytes -> mut (vec u8) -> mut reader ->
+    () / alloc, fail oom, fail flaw, state :=
+  | left n at bar packed xs r when 0 < left ∧ at < slice.len packed -> (
+    let stop := match at + n with
+      | stop when stop ≤ slice.len packed -> stop
+      | _                                 -> slice.len packed;
+    stream.add (piece at stop packed) r;
+    pull 1000 bar xs r;
+    every (left - 1) n stop bar packed xs r
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let pull :
+  u32 -> bytes -> mut (vec u8) -> mut reader ->
+    () / alloc, fail oom, fail flaw, state :=
+  | 0 _ _ _    -> ()
+  | n bar xs r -> match stream.next r with
+    | false -> ()
+    | true  -> (
+      keep (stream.fresh r) xs;
+      keep bar xs;
+      pull (n - 1) bar xs r
+    )
+
+// The data of the first bytes, without the end.
+let first : u32 -> str -> string / alloc, fail oom, state :=
+  | n source -> (
+    let packed := mut (vec.empty ());
+    let xs     := mut (vec.empty ());
+    from_hex source packed;
+    let r := mut (stream.open 1000);
+    stream.add (piece 0 n (vec.view packed)) r;
+    match with (attempt flaw) (pull 1000 (bytes "|") xs r) with
+      | ok ()   -> text_of (vec.view xs)
+      | err why -> told why
+  )
+
+// The parts of a frame with so many bytes, and with each number below.
+let cut_short : u32 -> str -> () / alloc, fail oom, missed, state :=
+  | n source -> (
+    expect (ended n source) "cut";
+    match n with
+      | 0 -> ()
+      | _ -> cut_short (n - 1) source
+  )
+
+let ended : u32 -> str -> string / alloc, fail oom, state :=
+  | n source -> (
+    let packed := mut (vec.empty ());
+    from_hex source packed;
+    vec.truncate n packed;
+    let source := hex.encode hex.lower (vec.view packed);
+    parts 9 1000 (string.view source)
+  )
+
+// What next says three times, the last two without more bytes.
+let again : str -> string / alloc, fail oom, state :=
+  | source -> (
+    let packed := mut (vec.empty ());
+    from_hex source packed;
+    let r := mut (stream.open 1000);
+    stream.add (vec.view packed) r;
+    let one   := said r;
+    let two   := said r;
+    let three := said r;
+    "${one}, ${two}, ${three}"
+  )
+
+let said : mut reader -> string / alloc, fail oom, state :=
+  | r -> (
+    let xs := mut (vec.empty ());
+    match with (attempt flaw) (pull 1000 (bytes "") xs r) with
+      | ok ()   -> "no flaw"
+      | err why -> told why
+  )
+
+let text_of : bytes -> string / alloc, fail oom :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "${text}"
+    | err _   -> "no text"
+
+let told : flaw -> string / alloc, fail oom :=
+  | cut           -> "cut"
+  | damaged at    -> "damaged ${at}"
+  | too_large     -> "too large"
+  | dictionary id -> "dictionary ${id}"
+
+let from_hex : str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | source xs -> match with (attempt hex.problem) (hex.into xs source) with
+    | ok () -> ()
+    | err _ -> fail (oom ())
