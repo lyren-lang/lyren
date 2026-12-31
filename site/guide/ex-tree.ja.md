@@ -7,7 +7,11 @@
 :::
 
 ```lyren
-let env.core.(effect.(log), io.(print, println), text.(string))
+let env.core.(
+  effect.(log),
+  io.(print, println),
+  text.(string),
+)
 
 let tree := (
   | leaf   string

@@ -111,12 +111,15 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
 
 ### Full-dialect lessons and workshops
 
-- **Ported lessons** (`hello`, `functions`, `wrappers`, `ex-tree`, `ex-count`, `ex-run`,
-  `ex-letter`, `ex-hex`, `ex-rotate`, `ex-pair`, `ex-buffer`, and 8 repair exercises) run
-  in full Lyren at the same URLs. Counting/ASCII/byte workshops read from `main` (empty
-  `.in`). [lessons.js](public/playground/lessons.js) selects dialect for reader and
-  Playground (preserve when sharing). `guards` and `packets` use `slice.get` in full
-  Lyren.
+- [Guide examples](guide/examples/.config.lyr) use Full in the CLI, the reader and
+  the Playground. Keep [lessons.js](public/playground/lessons.js) in sync when adding
+  a lesson. Run `lyr check site/guide/examples/hello.lyr` without a dialect override.
+  [The asset test](tests/assets.lyr) compares the rendered listings in both languages
+  with the exact source bytes. [Workspace formatting](../.config.lyr) preserves the
+  six listings with type notes at fixed byte offsets and the JavaScript workshop
+  whose highlighted listing must fit in 12 KiB. Check edits to those seven against
+  both translations. Counting, ASCII and byte workshops read from `main` (empty
+  `.in`).
 - **[Streams](guide/streams.en.md)**: runs in full Lyren; keep `streams.in` equal to
   `input` so `lessonProgram` quotes it initially while edits/shared links use source
   alone. [Reader journey](tests/journey.mjs) retries failed requests with alternate text;

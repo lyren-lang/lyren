@@ -7,7 +7,11 @@ Every input byte lies between 0 and 255. Can the first byte match the initial va
 :::
 
 ```lyren
-let env.core.(array.(slice), num.(u8, u32), text.(str))
+let env.core.(
+  array.(slice),
+  num.(u8, u32),
+  text.(str),
+)
 
 let env.std.io.(println)
 

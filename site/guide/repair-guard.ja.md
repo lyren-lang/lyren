@@ -7,7 +7,11 @@
 :::
 
 ```lyren
-let env.core.(bool.(bool, false, true), io.(print), num.(u32))
+let env.core.(
+  bool.(bool, false, true),
+  io.(print),
+  num.(u32),
+)
 
 let main :=
   | () -> match (fits 7, fits 8, fits 9) with

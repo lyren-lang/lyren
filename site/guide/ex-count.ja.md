@@ -7,7 +7,12 @@
 :::
 
 ```lyren
-let env.core.(bool.(bool, false, true), mem.(ref), num.(u8), text.(str))
+let env.core.(
+  bool.(bool, false, true),
+  mem.(ref),
+  num.(u8),
+  text.(str),
+)
 
 let env.std.(io.(println), slice)
 

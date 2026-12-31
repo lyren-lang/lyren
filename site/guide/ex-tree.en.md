@@ -7,7 +7,11 @@ The left child of `root` is another branch. Follow its left child to find the fi
 :::
 
 ```lyren
-let env.core.(effect.(log), io.(print, println), text.(string))
+let env.core.(
+  effect.(log),
+  io.(print, println),
+  text.(string),
+)
 
 let tree := (
   | leaf   string

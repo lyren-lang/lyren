@@ -7,7 +7,11 @@
 :::
 
 ```lyren
-let env.core.(array.(slice), num.(u8, u32), text.(str))
+let env.core.(
+  array.(slice),
+  num.(u8, u32),
+  text.(str),
+)
 
 let env.std.io.(println)
 
