@@ -349,8 +349,8 @@ module, so the code is the same with and without it. [origins.md](origins.md) ha
   frame holds one, or which part of it. Where nothing holds it, it is not available.
 - A pass of `optimize` moves and removes places. Each one has to give a list from old to new
   ones, and the lists are applied one after the other. A place that is gone has no
-  range, and is reported as such. Until the passes do that, a build that wants the list
-  leaves them out.
+  range, and is reported as such. [An optimizer](../../coda/graph/origins.md) writes such a
+  list for each request. The driver does not apply them yet.
 - The lowerer adds which bytes of the code belong to which place. It already
   [prints](../../coda/machine/README.md#print-the-spots) where a value lives.
 - From these lists a tool writes DWARF, a source map, or the views of

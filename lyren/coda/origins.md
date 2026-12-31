@@ -101,7 +101,9 @@ numbers of the places are those of the module in front of the passes. A unit tha
 
 - An instance does not name its types or the calls that asked for it.
 - A pass of [optimize](../../coda/graph/README.md#optimize-a-module) moves and removes
-  places, so the list fits only the module as `coda_finish` writes it.
+  places, so the list fits only the module as `coda_finish` writes it. An
+  [optimizer of its own](../../coda/graph/origins.md) lists the old place of each new one.
+  The driver does not ask it yet.
 - No lowerer adds the bytes of the code.
 - The views of `lyr inspect` in [chapter 45](../.x/spec/45-inspection.md), which should read
   such a list.

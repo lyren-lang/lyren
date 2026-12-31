@@ -1,0 +1,373 @@
+// The module lyr for a tool that keeps where each instruction comes from and writes
+// that in front of its answer, see origins.md. Nothing here changes the code.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.text
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.starts
+
+let env.package.graph.stand
+
+let env.package.graph.flow
+
+let env.package.graph.wire_layout
+
+let {pub} saying := (
+  | opens
+  | comes
+  | copies
+  | moves
+  | enters
+  | leaves
+  | closes
+)
+
+// Where the tables stand.
+let base := stand.rest + 952
+
+// The tables start with numbers of four bytes: how many functions the module had that the
+// tool has read and how many instructions, where the scratch space of way.lyr starts, and
+// the tables for the code of the first space and the second one.
+let functions     := 0
+
+let instructions  := 4
+
+let scratch_start := 8
+
+let first_space   := 12
+
+let second_space  := 16
+
+// Then the place of the pairs, the number of those and the end of all tables.
+let pairs := 20
+
+let count := 24
+
+let end   := 28
+
+// The origin of what is written now, the place up to which each cell has its own, and the
+// origin of the call that the code at hand takes the place of, or 0.
+let current := 32
+
+let done    := 36
+
+let use     := 40
+
+// Eight bytes for each function of the module that was read: the number of its first
+// instruction and its name.
+let function_rows := 48
+
+// Four bytes for each cell of the scratch space.
+let scratch := function_rows + 8 * places.name_room
+
+// Four bytes for each instruction of the module that was read: its block, and 4,096 times
+// its index there. Four bytes for each cell of both spaces come behind that.
+let rows := scratch + 2 * places.most_code + 256
+
+// An origin is the number of an instruction in that module and one, 0 for none, or behind
+// `pair` a row: an origin in a function, and that of the call which it was written for.
+let pair := 2147483648
+
+let table : bytes -> u32 :=
+  | b -> cells.load4 b base
+
+let entry : bytes -> u32 -> u32 :=
+  | b n -> cells.load4 b (table b + n)
+
+let set_entry : bytes -> u32 -> u32 -> u32 :=
+  | b n x -> cells.store4 b (table b + n) x
+
+// The tables are between two places, and a function stands at a third one between two
+// passes. The module has so many functions and instructions. A fifth of the room behind
+// their rows is for the pairs.
+let ask : bytes -> (u32, u32) -> u32 -> (u32, u32) -> u32 :=
+  | b (at, stop) between (names, amount) -> (
+    let _     := cells.store4 b base at;
+    let _     := cells.clear b at (at + function_rows);
+    let _     := set_entry b functions     names;
+    let _     := set_entry b instructions  amount;
+    let _     := set_entry b scratch_start between;
+    let from  := at + rows + 4 * amount;
+    let _     := must_be_below from (stop - 80);
+    let share := (stop - from) / 40 * 8;
+    let _     := set_entry b first_space from;
+    let _     := set_entry b second_space (from + 2 * share);
+    let _     := set_entry b pairs (from + 4 * share);
+    set_entry b end (from + 5 * share)
+  )
+
+let must_be_below : u32 -> u32 -> u32 :=
+  | at stop -> match at < stop with
+    | true  -> at
+    | false -> text.stop "unsupported size"
+
+// The tables hold about a megabyte of code for each space.
+let row : bytes -> u32 -> u32 :=
+  | b at -> match true with
+    | _ when at < places.other_code -> entry b second_space
+      |> must_be_below (entry b first_space + 2 * (at - places.code))
+    | _ when at < places.other_data -> entry b pairs
+      |> must_be_below (entry b second_space + 2 * (at - places.other_code))
+    | _ -> table b + scratch + 2 * (at - entry b scratch_start)
+
+let of : bytes -> u32 -> u32 :=
+  | b at -> cells.load4 b (row b at)
+
+let set : bytes -> u32 -> u32 -> u32 :=
+  | b at origin -> cells.store4 b (row b at) origin
+
+let {pub} say : bytes -> saying -> u32 -> u32 -> u32 -> u32 :=
+  | b what at last to -> match what with
+    | opens  -> (
+      let _ := set_entry b current 0;
+      let _ := set_entry b use     0;
+      set_entry b done to
+    )
+    | comes  -> comes_from b at to
+    | copies -> (
+      let _ := reach b to;
+      let _ := each_copied b at last to;
+      set_entry b done (to + last - at)
+    )
+    | moves  -> (
+      let _ := set_entry b use 0;
+      each_copied b at last to
+    )
+    | enters -> (
+      let _ := comes_from b at to;
+      entry b current |> set_entry b use
+    )
+    | leaves -> (
+      let _ := reach b to;
+      let _ := entry b use |> set_entry b current;
+      set_entry b use 0
+    )
+    | closes -> reach b to
+
+// The runs would leave out what says where each instruction comes from.
+let {pub} copies_runs : bytes -> bool :=
+  | _ -> false
+
+let comes_from : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
+    let _ := reach b to;
+    of b at |> with_use b |> set_entry b current
+  )
+
+let reach : bytes -> u32 -> u32 :=
+  | b to -> (
+    let _ := fill b (entry b done) to (entry b current);
+    set_entry b done to
+  )
+
+// A writer without room stays where it is, and one that starts over goes back.
+let fill : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at to origin -> match at < to with
+    | false -> 0
+    | true  -> (
+      let _ := set b at origin;
+      fill b (at + 2) to origin
+    )
+
+let each_copied : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at last to -> match at < last with
+    | false -> 0
+    | true  -> (
+      let _ := of b at |> with_use b |> set b to;
+      each_copied b (at + 2) last (to + 2)
+    )
+
+let with_use : bytes -> u32 -> u32 :=
+  | b origin -> match entry b use with
+    | 0    -> origin
+    | call -> (
+      let n := entry b count;
+      match true with
+        | _ when origin = 0              -> call
+        | _ when is_last b n origin call -> pair + n - 1
+        | _ -> (
+          let to := row_of b n;
+          let _  := must_be_below (to + 7) (entry b end);
+          let _  := cells.store4 b to origin;
+          let _  := cells.store4 b (to + 4) call;
+          let _  := set_entry b count (n + 1);
+          pair + n
+        )
+    )
+
+let is_last : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n origin call -> match n with
+    | 0 -> false
+    | _ -> (
+      let last := row_of b (n - 1);
+      match cells.load4 b last = origin with
+        | false -> false
+        | true  -> cells.load4 b (last + 4) = call
+    )
+
+let row_of : bytes -> u32 -> u32 :=
+  | b n -> entry b pairs + 8 * n
+
+let is_pair : u32 -> bool :=
+  | origin -> pair - 1 < origin
+
+// The origin of the instruction itself, and that of the call.
+let parts : bytes -> u32 -> (u32, u32) :=
+  | b origin -> (
+    let at := row_of b (origin - pair);
+    (cells.load4 b at, cells.load4 b (at + 4))
+  )
+
+// The index of an ending in the rows.
+let ending := 65535
+
+// Number the instructions of the module that was read. The tables and the scratch space are
+// those of `ask`. The numbers are those of verify, which do not count literals.
+let {pub} begin : bytes -> (u32, u32) -> u32 -> u32 :=
+  | b room between -> match between with
+    | 0 -> text.stop "malformed request"
+    | _ -> (
+      let amount := each_function b counting 0 0;
+      let _      := ask b room between (starts.count b, amount);
+      each_function b numbering 0 0
+    )
+
+let {pub} write_all : bytes -> u32 :=
+  | b -> (
+    let _ := show_functions b 0;
+    write 10
+  )
+
+// The blocks have the numbers that wire_writer.lyr gives them.
+let show_functions : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = starts.count b -> 0
+    | _ -> (
+      let at    := starts.at b k;
+      let _     := write 64;
+      let _     := cells.load b at |> names.print b;
+      let _     := write 10;
+      let count := wire_layout.find b at;
+      let _     := show_blocks b 0 count;
+      show_functions b (k + 1)
+    )
+
+let show_blocks : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let at := wire_layout.block b n |> flow.start b |> code.after_list b;
+      let (last, _) := body b showing n at 0 0;
+      let _ := place b showing last (n, ending) 0;
+      show_blocks b (n + 1) count
+    )
+
+let mode := (
+  | counting
+  | numbering
+  | showing
+)
+
+// Return how many instructions there are up to the end, with `made` in front of function k.
+let each_function : bytes -> mode -> u32 -> u32 -> u32 :=
+  | b how k made -> match k with
+    | _ when k = starts.count b -> made
+    | _ -> (
+      let at   := starts.at b k;
+      let name := cells.load b at;
+      let row  := table b + function_rows + 8 * k;
+      let _    := match how with
+        | numbering -> (
+          let _ := cells.store4 b row made;
+          cells.store4 b (row + 4) name
+        )
+        | _         -> 0;
+      let list := code.blocks b at;
+      each_block b how (list + 2) 0 (cells.load b list) made
+        |> each_function b how (k + 1)
+    )
+
+let each_block : bytes -> mode -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b how at n left made -> match n with
+    | _ when n = left -> made
+    | _ -> (
+      let (last, index) := body b how n (code.after_list b at) 0 made;
+      let _ := place b how last (n, ending) (made + index);
+      each_block b how (code.after_ending b last) (n + 1) left (made + index + 1)
+    )
+
+// Return the place of the ending and its index.
+let body : bytes -> mode -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b how n at index made -> match code.is_literal b at with
+    | true  -> body b how n (code.after b at) index made
+    | false -> match code.after b at with
+      | next when next = at -> (at, index)
+      | next -> (
+        let _ := place b how at (n, index) (made + index);
+        body b how n next (index + 1) made
+      )
+
+let place : bytes -> mode -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b how at (n, index) made -> match how with
+    | counting  -> 0
+    | numbering -> (
+      let row := table b + rows + 4 * made;
+      let _   := cells.store4 b row (n + 4096 * index);
+      set b at (made + 1)
+    )
+    | showing   -> (
+      let _ := show_place n index;
+      let _ := match of b at with
+        | 0      -> text.show " none"
+        | origin -> show_origin b origin;
+      write 10
+    )
+
+let show_place : u32 -> u32 -> u32 :=
+  | n index -> (
+    let _ := text.decimal n;
+    let _ := write 46;
+    match index with
+      | _ when index = ending -> text.show    "end"
+      | _                     -> text.decimal index
+  )
+
+// The instruction itself first, and behind it the calls that led there from the inner one.
+let show_origin : bytes -> u32 -> u32 :=
+  | b origin -> match is_pair origin with
+    | true  -> (
+      let (own, call) := parts b origin;
+      let _ := show_origin b own;
+      show_origin b call
+    )
+    | false -> (
+      let table  := table b;
+      let packed := cells.load4 b (table + rows + 4 * (origin - 1));
+      let _      := text.show " @";
+      let _      := cells.load4 b (table + functions)
+        |> name_at b (table + function_rows) (origin - 1) 0
+        |> names.print b;
+      let _ := write 32;
+      show_place (packed % 4096) (packed / 4096)
+    )
+
+// The name of the last function whose instructions start with a number or in front of it.
+let name_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b table made low high -> match low + 1 < high with
+    | false -> cells.load4 b (table + 8 * low + 4)
+    | true  -> (
+      let mid := (low + high) / 2;
+      match made < cells.load4 b (table + 8 * mid) with
+        | true  -> name_at b table made low mid
+        | false -> name_at b table made mid high
+    )

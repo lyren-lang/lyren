@@ -45,6 +45,17 @@ A module needs some more bytes than its small functions have, since the optimize
 the log alone if there is [little room](../../../../coda/graph/memo.md#what-it-remembers). The
 function `fills` in the modules is there for that.
 
+## Where instructions come from
+
+The optimizer that [lists the origins](../../../../coda/graph/origins.md) of its instructions
+answers each of those texts too. Behind the list its answer has to be the one of the usual
+optimizer. The lines of [origins.txt](origins.txt) have the list of a small module, with `; `
+in place of each line feed:
+
+```text
+NAME | MODULE | EDIT | REQUEST | LIST
+```
+
 ## Short records
 
 With the index limited to 512 records, run `all lanes` on

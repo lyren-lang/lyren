@@ -223,7 +223,7 @@ loads fold share dead absorb uncalled thread line frames fold given wholes once 
 checks gather checks dead unroll inputs fold dead nest retest nest hoist ahead seek assured dead share hoist line charges dead uncalled
 ```
 
-Exit `1` errors: `D...`/`P...`/`G...`, `malformed request` (bad mode/prefix, `write`/`report` after [`memo`](memo.md), `core` with `memo`/`crew`; [`wide`](groups.md#a-wide-request) may precede any mode), `unknown pass`, `unsupported size`. `optimize` requests 15 MiB (more via `wide`), supports incremental [memo logs](memo.md) and parallel [crew](crew.md).
+Exit `1` errors: `D...`/`P...`/`G...`, `malformed request` (bad mode/prefix, `write`/`report` after [`memo`](memo.md), `core` with `memo`/`crew`; [`wide`](groups.md#a-wide-request) may precede any mode), `unknown pass`, `unsupported size`. `optimize` requests 15 MiB (more via `wide`), supports incremental [memo logs](memo.md) and parallel [crew](crew.md). Another build of it lists [where instructions come from](origins.md).
 
 ### Size of a request
 
