@@ -69,6 +69,32 @@ may have any case. Both give an `option`.
 A handler can have no other effect than these two, room and `diverge`. One that writes a
 line is [refused](../../../tests/next/http/impure.lyr).
 
+## Request cookies
+
+Use [`env.std.http.cookie`](http/cookie.lyr) with the value of `field "Cookie"`.
+The [guest book](../examples/guest_book.lyr) reads a visitor's name this way.
+
+```lyren full
+let env.core.mem.(ref)
+let env.std.http.cookie
+
+let main :=
+  | () -> (
+    let pairs := cookie.parse_sent "name=Mio; theme=dark; name=Kai";
+    cookie.value_of "name" (ref pairs)
+  )
+```
+
+The result is `some "Mio"`. Names are case-sensitive. An empty value gives
+`some ""` and a missing name gives `none`. Parsing and lookup can fail with `oom`.
+
+- Split at semicolons, then at the first equals sign. Trim blanks around
+  each name and value. Quotes, plus signs and percent escapes stay literal.
+- A bare token has an empty name. Skip a pair if both halves are empty.
+- Repeated Cookie fields join in wire order with `; ` between them.
+  [Tests](../../../tests/next/http/cookies.lyr) also check the comma between
+  ordinary repeated fields.
+
 ## Replies
 
 | Reply | What goes back |
@@ -158,7 +184,6 @@ and the port 80 may stand there or not. `serve` alone answers to every name.
 One worker serves 64 connections at a time, and the next ones wait. A handler runs
 without a pause, so it has the state for itself, and a slow one holds up all others.
 
-Not there yet: TLS, HTTP/2, bodies in pieces or as bytes, files, cookies, and a pattern
-for a part of a path, as the 7 of `/notes/7`. A handler has to [cut](text.md) that out
-itself. Nothing checks which site a form came from, except in
+The server still lacks TLS, HTTP/2, bodies in pieces or as bytes, files and a
+writer for Set-Cookie attributes. Nothing checks which site a form came from, except in
 [a page of env.std.html](html.md#a-page-that-people-use).

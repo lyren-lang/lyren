@@ -1,0 +1,61 @@
+// Observe the pairs directly, including tokens without a name.
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.std.(
+  http, http.cookie,
+  http.(field, reply, request),
+  list.(cons, list, nil),
+  option,
+  testing.(expect, it, suite),
+  text,
+)
+
+let main :=
+  | () -> with suite
+    with it "splits at semicolons and the first equals sign"
+      expect (shown (cookie.parse_sent "a=b=c;d = e ;; f")) "[a|b=c][d|e][|f]"
+      expect (shown (cookie.parse_sent " ;\t= ; ; ")) ""
+      expect (shown (cookie.parse_sent "")) ""
+      expect (shown (cookie.parse_sent "\ta\t=\tb\t; =v; k=")) "[a|b][|v][k|]"
+    with it "keeps quotes, escapes, plus signs and duplicate names"
+      expect (shown (cookie.parse_sent "a=\"x\"; a=2; =")) "[a|\"x\"][a|2]"
+      expect (shown (cookie.parse_sent "q=日+%3B&x=1"))    "[q|日+%3B&x=1]"
+    with it "finds the first exact name and keeps an empty value"
+      let pairs := cookie.parse_sent "id=first; ID=other; id=last; token="
+      expect (found (cookie.value_of "id"    (ref pairs))) "[first]"
+      expect (found (cookie.value_of "ID"    (ref pairs))) "[other]"
+      expect (found (cookie.value_of "token" (ref pairs))) "[]"
+      expect (found (cookie.value_of "Id"    (ref pairs))) "missing"
+    with it "combines Cookie fields in wire order and leaves other fields alone"
+      let first := "GET / HTTP/1.1\r\nHost: a\r\ncOoKiE: id=1\r\nX: a\r\n"
+      let sent  := "${first}Cookie: name=Mio; id=2\r\nX: b\r\n\r\n"
+      let (back, _) := http.talk app () (str.bytes (string.view sent))
+      expect (body (string.view back)) "[1][Mio] a, b"
+
+let app : request -> ref s -> reply s / field, alloc, fail oom :=
+  | _ _ -> (
+    let sent  := field "Cookie" |> option.or_value "";
+    let pairs := cookie.parse_sent (string.view sent);
+    let id    := found (cookie.value_of "id"   (ref pairs));
+    let name  := found (cookie.value_of "name" (ref pairs));
+    let x     := field "X" |> option.or_value "";
+    http.text "${id}${name} ${x}"
+  )
+
+let body : str -> string / alloc, fail oom :=
+  | reply -> match text.cut "\r\n\r\n" reply with
+    | some (_, data) -> "${data}"
+    | none           -> "no reply"
+
+let shown : list (string, string) -> string / alloc, fail oom :=
+  | nil -> ""
+  | cons ((name, value), rest) -> "[${name}|${value}]${shown rest}"
+
+let found : option string -> string / alloc, fail oom :=
+  | none       -> "missing"
+  | some value -> "[${value}]"

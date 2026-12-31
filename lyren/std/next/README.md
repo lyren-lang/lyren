@@ -39,7 +39,7 @@ Modules in the [full dialect](../../build/next.md). Their S0 counterparts remain
 | [process.lyr](process.lyr) | `env.std.process`, see [programs beside the tasks](process.md) |
 | [net/query.lyr](net/query.lyr), [net/url.lyr](net/url.lyr) | `env.std.net.query` ([query pairs](url.md#query-pairs)), `env.std.net.url` ([URLs](url.md)) |
 | [net/tcp.lyr](net/tcp.lyr), [net/dns.lyr](net/dns.lyr), [net/address.lyr](net/address.lyr), [net/block.lyr](net/block.lyr) | `env.std.net.tcp` ([TCP](tcp.md)), `dns` ([hosts](dns.md)), `address` ([IPs](address.md)), `block` ([blocks](address.md#blocks)) |
-| [http.lyr](http.lyr) and [nine below it](http/) | `env.std.http`, see [programs that answer over HTTP](http.md) |
+| [http.lyr](http.lyr) and [its modules](http/) | `env.std.http` ([server](http.md)), `env.std.http.cookie` ([request cookies](http.md#request-cookies)) |
 | [html.lyr](html.lyr) and [eleven below it](html/) | `env.std.html`, see [pages as programs](html.md) |
 | [pin.lyr](pin.lyr) | `env.std.pin`, see [values that stay in place](pin.md) |
 | [ptr/device.lyr](ptr/device.lyr), [ptr/code.lyr](ptr/code.lyr) | `env.std.ptr.device` ([device registers](device.md)), `env.std.ptr.code` ([machine code addresses](code.md)) |

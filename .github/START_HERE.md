@@ -91,6 +91,10 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
 - Handler suites: [EFF.HANDLE.859–866, 884–885](../lyren/.x/tests/effects/handlers/meetings.lyr), [867–876](../lyren/.x/tests/effects/handlers/answers.lyr), [877–883](../lyren/.x/tests/effects/handlers/requests.lyr) ([shared copyable inputs](../lyren/elaborate/handlers.md#turns-of-a-clause)), [886–894](../lyren/.x/tests/effects/handlers/owned.lyr), [895–906](../lyren/.x/tests/effects/handlers/replacements.lyr), [907–915](../lyren/.x/tests/effects/handlers/handoffs.lyr), [916–924](../lyren/.x/tests/effects/handlers/chains.lyr), and [925–938](../lyren/.x/tests/effects/handlers/pending.lyr) (keeps the committed box across a pending replacement or answer; a payload with owners still needs its original binding at every pause).
 
 #### Checker names, loans, indices, and libraries
+
+- [Request cookies](../lyren/std/next/http.md#request-cookies) keep duplicate
+  names and join repeated fields in order. Run `lyr exec --native tests/next/http/cookies.lyr`
+  for parsing and lookup. Writing Set-Cookie attributes remains separate.
 - [Checker local names](../lyren/elaborate/limits.md#local-names) index by spelling (suite 43 checks collisions, binding 512, caller hiding).
 - Expected exclusive loans reach grouped call prefixes and typed local functions ([MEM.PLACE.046–047](../lyren/.x/tests/ownership/places/temporaries.lyr) and [controls](../lyren/.x/tests/ownership/places/call_results.lyr) give `(6, 6)` after `./x boot --jobs 1`; inferred locals still need a loan marker for the generator).
 - The [evaluator](../lyren/interpret/ownership.md) keeps owners lent into options/results/letters ([RUN.UNIT.318–329](../lyren/.x/tests/evaluation/units/lent_owners.lyr), control `327`).

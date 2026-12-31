@@ -170,6 +170,14 @@ Keep resident keys on map replacement, returning old values; capacity failures r
 
 **URL parts.** For [valid URLs/relative links](../../std/next/url.md), `net.url.parse` borrows all parts as written (escapes intact, no alloc/net); path is text; [optional parts](../../../tests/next/net/url/choices.lyr) are `none` if absent or `some` (even empty); failure gives kind + 0-based byte offset. [`net.query.parse (net.query.encode p) = p`](../../std/next/url.md#query-pairs); lookup returns first match or `none`, `values_of` returns all in order.
 
+**[Request cookies](../../std/next/http.md#request-cookies).**
+`http.cookie.parse_sent : str -> list (string, string) / alloc, fail oom`
+keeps field order and duplicates. Split on `;`, then the first `=`. A bare
+token has an empty name. Apply `text.trim` to both parts, drop pairs with
+two empty parts and keep every other character literally.
+`value_of : str -> ref (list (string, string)) -> option string / alloc, fail oom`
+gives the first exact match, including an empty value, or `none`.
+
 ## Collection storage
 
 A `vec` owns a live prefix (`len`) and remaining slots (`capacity`); an exclusive writer may hold an unpublished tail. Storage policy selects slot origin without altering ownership, order or insertion semantics:
