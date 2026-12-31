@@ -194,6 +194,8 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
   below zero then. If only the mask `k` is proved not to be below zero, `x & k` still
   lies between 0 and `k`. A numeral is a mask on either side, and another number only as
   the right operand.
+  A mask of 33 to 64 bits arrives as a sum of [limbs](../elaborate/limbs.lyr), so it
+  bounds the result too.
 - Such a sum is too much for `x ^ 1 < 4` where `x < 4`. If Tono finds no proof that
   `x | y` or `x ^ y` is below a numeral `n`, [bitwise.lyr](bitwise.lyr) asks about the
   operands. A numeral `y` below `2^m` changes no bit from `m` on, so it is enough that
