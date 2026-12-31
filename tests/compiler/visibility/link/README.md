@@ -40,7 +40,7 @@ On arm64 macOS run these commands with `name=interfaces` and again with
   -lSystem -o "$D/$name" "$D/$name.o"
 ```
 
-Use the digits 0 and 1 and each letter A through U and a through x as
+Use the digits 0 and 1 and each letter A through V and a through x as
 `id`. The fixture generator
 takes two bytes. I selects the request and O selects expected stdout.
 Check the filter exit code independently, even when stdout matches.
@@ -64,6 +64,7 @@ cmp "$D/expected" "$D/actual"
 | M–P | Restricted library, root order, ordinary names, CRLF and same package |
 | Q–S | A public value and the constructors of a scoped sum |
 | T–U | A block, whose steps are no declarations, and a type on two lines, which is none |
+| V | Digits and underscores in names, tab, CRLF and a final comment without LF |
 | 0–1 | A constructor of an unmarked sum and one outside its ancestor |
 | a–h | Module and package boundaries, absent and transitive edges |
 | i | Root underflow |

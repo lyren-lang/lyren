@@ -2,7 +2,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(bytes, get, put, size)
+let env.s0.mem.(bytes, get, get4, put, size)
 let env.package.interfaces.input.(at_memory, emit, load, stop, store)
 
 let {super} equal : bytes -> u32 -> u32 -> bool :=
@@ -20,12 +20,13 @@ let {super} equal : bytes -> u32 -> u32 -> bool :=
 
 let {super} part : u32 -> bool :=
   | x -> match x with
-    | _ when initial x -> true
-    | _                -> x - 48 < 10
+    | _ when x - 97 < 26 -> true
+    | _                  -> suffix x
 
-let {super} initial : u32 -> bool :=
-  | 95 -> true
-  | x  -> x - 97 < 26
+let suffix : u32 -> bool :=
+  | x -> match x with
+    | 95 -> true
+    | _  -> x - 48 < 10
 
 let {super} common_prefix : bytes -> u32 -> u32 -> u32 -> bool :=
   | b i j n -> match n with
@@ -54,8 +55,29 @@ let {super} path_hash : bytes -> u32 -> u32 -> u32 -> u32 :=
 let {super} emit_name : bytes -> u32 -> u32 :=
   | b i -> emit b i (finish b i)
 
+// Subtract four copies of 'a' (0x61616161). Before the first lane
+// outside a..z no borrow can propagate. Test that lane in the original
+// word for a digit or underscore and discard the rest on a miss.
 let {super} finish : bytes -> u32 -> u32 :=
-  | b i -> match i with
+  | b i -> match true with
+    | _ when i + 3 < size b    -> (
+      let w := get4 (b, i);
+      let d := w - 1633771873;
+      match true with
+        | _ when 25 < d % 256 -> match suffix (w % 256) with
+          | true  -> finish b (i + 1)
+          | false -> i
+        | _ when 25 < d / 256 % 256   -> match suffix (w / 256 % 256) with
+          | true  -> finish b (i + 2)
+          | false -> i + 1
+        | _ when 25 < d / 65536 % 256 -> match suffix (w / 65536 % 256) with
+          | true  -> finish b (i + 3)
+          | false -> i + 2
+        | _ when 25 < d / 16777216    -> match suffix (w / 16777216) with
+          | true  -> finish b (i + 4)
+          | false -> i + 3
+        | _                           -> finish b (i + 4)
+    )
     | _ when part (get (b, i)) -> finish b (i + 1)
     | _                        -> i
 
@@ -90,11 +112,23 @@ let {super} skip : bytes -> u32 -> u32 :=
     | _ when get (b, i) < 33 -> skip b (i + 1)
     | _                      -> i
 
+// Subtract 0x0b0b0b0b and stop at the first byte below 11. Recheck
+// it directly to distinguish a sentinel or LF from other controls.
+// The size guard covers the load even at the end of the arena.
 let comment : bytes -> u32 -> u32 :=
   | b i -> match get (b, i) with
     | 0  -> i
     | 10 -> i + 1
-    | _  -> comment b (i + 1)
+    | _ when i + 4 < size b -> (
+      let d := get4 (b, i + 1) - 185273099;
+      match true with
+        | _ when 244 < d % 256         -> comment b (i + 1)
+        | _ when 244 < d / 256 % 256   -> comment b (i + 2)
+        | _ when 244 < d / 65536 % 256 -> comment b (i + 3)
+        | _ when 244 < d / 16777216    -> comment b (i + 4)
+        | _                            -> comment b (i + 5)
+    )
+    | _                     -> comment b (i + 1)
 
 // The place of the value of the header at start, or 0 without a header.
 let header_value : bytes -> u32 -> u32 -> u32 :=
@@ -276,6 +310,10 @@ let path_tail : bytes -> u32 -> u32 :=
   | b end -> match get (b, end) with
     | 46 when initial (get (b, end + 1)) -> path_tail b (finish b (end + 1))
     | _                                  -> end
+
+let {super} initial : u32 -> bool :=
+  | 95 -> true
+  | x  -> x - 97 < 26
 
 // Ignore dots in comments, quoted text and the two dots of a spread.
 let {super} next_dot : bytes -> u32 -> u32 :=

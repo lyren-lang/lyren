@@ -4,6 +4,35 @@ Measurements of `lyr`, the process that reads configurations, finds sources, com
 keys and starts the tools. [optimize.md](optimize.md) has the time of the largest tool,
 and [latency.md](latency.md) that of whole commands on a Mac.
 
+## Scanning names and comments in interfaces · 2026-12-31
+
+The build filter reads every source in dependency order. Read four bytes at a
+time where the arena allows it. A lowercase run cannot borrow across byte
+boundaries when subtracting four copies of its lower bound. At the first
+exception use the original byte. For comments the lower bound is 11 so both LF
+and the zero sentinel stop the run.
+
+On an Apple M2 Max, use the plans at `ccb2a5d117` for these dev targets.
+Take the rows after the plan's NUL, remove the first field and its TAB and
+frame the remaining metadata and each file as in the
+[visibility replay](../../tests/compiler/visibility/link/README.md).
+Use mode `B`. Compare the packed `interfaces` filter with the same build
+through Coda (`wide all`, AArch64 macOS) changing only the scanner. Check
+exit status and every output byte against the packed tool on each run.
+
+| Target | Input bytes | Median ms before / after | Paired time | Retired |
+| --- | ---: | ---: | ---: | ---: |
+| `//compiler:native` | 170457 | 9.91 / 9.51 | −4.1% | −6.9% |
+| `//coda/graph:verify` | 531523 | 18.30 / 16.83 | −8.0% | −8.7% |
+| `//coda/graph:optimize` | 1789271 | 49.12 / 44.51 | −9.6% | −9.1% |
+
+Alternate the order for two warmup pairs and 25 measured pairs. Time the
+whole filter including process start, file input and pipe output. Use
+`/usr/bin/time -l` for retired instructions and peak footprint. The last two
+columns give median changes within pairs. Median peak footprint stayed the
+same. The object grew from 73,798 to 74,366 bytes. These times cover the
+interface step alone.
+
 ## bind and link through Coda on a Mac · 2026-12-28
 
 An Apple M5 Max with macOS 27.2, at `f7453e661` alone and with this change. A boot on
