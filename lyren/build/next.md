@@ -438,6 +438,13 @@ Default output is `.work/next/<last-file>` (`--out` refuses `.lyr` or unit sourc
 memoizes [Coda passes per function](../../coda/graph/memo.md) (reset if corrupt or tool
 changes).
 
+An explicit `--dialect full` skips dialect discovery. Naming a bare module can
+still need the workspace. Native file builds with the default output and native
+runs reuse the root rows under `.work/.config` when launched at the workspace
+root. They save newly evaluated rows only after building the program and with
+a nonzero cache budget. A custom `--out` could name the slot itself, so it
+does not trigger this write.
+
 `lyr run FILE... [-- ARGS...]` executes natively with live args/stdin/files via
 [host module](../std/next/host.md) (e.g. `lyr run tests/next/host/cat.lyr -- tests/next/host/cat.txt`).
 Generator [machine](../generate/program.md) defaults to `256` MiB (`15` MiB with
