@@ -1,0 +1,275 @@
+// Only a user command can change this preference. The driver never asks the
+// planner for a directory or includes its spelling in an action key.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get)
+let env.deps.compiler.backends.native.file_process.(host_lstat, host_make_folder)
+
+let cache_command : u32 -> u32 :=
+  | action -> (
+    let _ := ensure (is (option 3) "--user") "Expected --user after the cache action.";
+    let path := preference_path 0;
+    let _    := ensure (0 < path) "Set an absolute XDG_CONFIG_HOME or HOME.";
+    match action with
+      | _ when is action "set"   -> (
+        let _ := nothing_at 6;
+        set_preference path (option 4) (option 5)
+      )
+      | _ when is action "show"  -> (
+        let _ := nothing_at 4;
+        show_preference (read_preference path)
+      )
+      | _ when is action "unset" -> (
+        let _ := nothing_at 4;
+        forget_preference path
+      )
+      | _                        -> fail "Expected lyr cache set, show or unset."
+  )
+
+let preference_path : u32 -> u32 :=
+  | _ -> (
+    let xdg    := environment_value "XDG_CONFIG_HOME=";
+    let config := match absolute_directory xdg with
+      | true  -> xdg
+      | false -> (
+        let home := environment_value "HOME=";
+        match absolute_directory home with
+          | true  -> entry_path home (literal ".config")
+          | false -> 0
+      );
+    match config with
+      | 0 -> 0
+      | _ -> entry_path config (literal "lyren/shared-cache")
+  )
+
+// One bounded row, MODE TAB DIR LF. No escaping, evaluation or expansion.
+let absolute_directory : u32 -> bool :=
+  | path -> match record_byte path 0 with
+    | 47 when length path < 3073 -> (
+      let b := buffer path;
+      match all_above b 31 0 with
+        | false -> false
+        | true  -> cache_components b 1 64
+    )
+    | _                          -> false
+
+// Bound the parent walk, including when the saved record is damaged.
+let cache_components : bytes -> u32 -> u32 -> bool :=
+  | b i left -> match get (b, i) with
+    | 0               -> true
+    | _ when left = 0 -> false
+    | _ -> (
+      let end := component_end b i;
+      match end - i with
+        | 0 -> false
+        | 1 when get (b, i) = 46          -> false
+        | 2 when equal_chunk b i ".." 0 2 -> false
+        | _ when get (b, end) = 0         -> true
+        | _                               -> cache_components b (end + 1) (left - 1)
+    )
+
+let cache_mode : bool -> u32 :=
+  | true  -> literal "read-write"
+  | false -> literal "read-only"
+
+let set_preference : u32 -> u32 -> u32 -> u32 :=
+  | path mode dir -> (
+    let writer := is mode "read-write";
+    let _      := match writer with
+      | true  -> 0
+      | false -> ensure (is mode "read-only") "Expected read-only or read-write.";
+    let _ := ensure (absolute_directory dir) "Expected an absolute directory.";
+    let _ := ensure (trusted_store dir writer)
+      "Expected a trusted cache directory outside a checkout.";
+    let _ := ensure (private_folder (parent_dir path) true)
+      "Cannot use the user configuration directory.";
+    let row := cat mode (literal "\t") (append dir (lf 0));
+    ensure (replace_private path row) "Could not save the shared cache setting."
+  )
+
+let forget_preference : u32 -> u32 :=
+  | path -> match path_status path with
+    | absent_path -> 0
+    | _ -> (
+      let _ := ensure (private_folder (parent_dir path) false)
+        "Cannot use the user configuration directory.";
+      ensure (remove_file path = 0) "Could not forget the shared cache setting."
+    )
+
+let show_preference : sharing -> u32 :=
+  | access -> match access with
+    | use_shared (dir, writer) -> (
+      let mode := cache_mode writer;
+      match read_by 0 with
+        | person -> out (cat mode (literal " ") (append dir (lf 0)))
+        | agent  -> (
+          let head := cat (literal "{\"mode\":") (json_text mode)
+            (literal ",\"directory\":");
+          out (cat head (json_text dir) (literal "}\n"))
+        )
+    )
+    | _ -> match read_by 0 with
+      | person -> out (literal "off\n")
+      | agent  -> out (literal "{\"mode\":\"off\"}\n")
+
+let read_preference : u32 -> sharing :=
+  | 0    -> local_only
+  | path -> match path_status path with
+    | absent_path  -> local_only
+    | blocked_path -> ignored_cache 0
+    | present_path -> match private_setting path with
+      | false -> ignored_cache 0
+      | true  -> parse_preference (read_slot (buffer path) 3100)
+
+let parse_preference : u32 -> sharing :=
+  | row -> (
+    let end := length row - 1;
+    match record_byte row end with
+      | 10 when starts row "read-only\t"  -> saved_store (slice row 10 end) false
+      | 10 when starts row "read-write\t" -> saved_store (slice row 11 end) true
+      | _                                 -> ignored_cache 0
+  )
+
+let saved_store : u32 -> bool -> sharing :=
+  | dir writer -> match absolute_directory dir with
+    | false -> ignored_cache 0
+    | true  -> match trusted_store dir false with
+      | true  -> use_shared (dir, writer)
+      | false -> ignored_cache 0
+
+let ignored_cache : u32 -> sharing :=
+  | _ -> (
+    let _ := match read_by 0 with
+      | person -> note "lyr: Ignoring an invalid or unavailable user cache.\n"
+      | agent -> note "{\"warning\":\"Ignoring an invalid or unavailable user cache.\"}\n";
+    local_only
+  )
+
+// Command flags fill these words before dispatch. Otherwise read at the
+// first shared lookup, once for all actions including a read-only miss.
+let shared_access : u32 -> sharing :=
+  | _ -> (
+    let b   := scratch 0;
+    let dir := load_word b sharing_cell;
+    match load_word b (sharing_cell + 4) with
+      | 0 -> (
+        let access := read_preference (preference_path 0);
+        let _      := remember_access access;
+        access
+      )
+      | 1 -> local_only
+      | 2 -> use_shared (dir, false)
+      | 3 -> use_shared (dir, true)
+      | _ -> batch_reads dir
+  )
+
+let remember_access : sharing -> u32 :=
+  | access -> (
+    let (dir, mode) := match access with
+      | local_only -> (0, 1)
+      | use_shared (dir, writer) -> match writer with
+        | false -> (dir, 2)
+        | true  -> (dir, 3)
+      | batch_reads dir -> (dir, 4);
+    let b := scratch 0;
+    let _ := store_word b sharing_cell dir;
+    store_word b (sharing_cell + 4) mode
+  )
+
+// The native stat record starts with the mode offset (file_process.lyr).
+// Linux x86-64 keeps the uid at 28 and Darwin arm64 at 16.
+let cache_metadata : u32 -> (u32, u32) :=
+  | path -> (
+    let n    := length path;
+    let at   := n + 1;
+    let room := alloc (at + 144);
+    let _    := read_store (path + 4) room 0 n;
+    match host_lstat (at, room) with
+      | 0 -> (
+        let offset := get (room, at);
+        let owner  := match offset with
+          | 4 -> at + 16
+          | _ -> at + 28;
+        (load_word room (at + offset) % 65536, load_word room owner)
+      )
+      | _ -> (0, 0)
+  )
+
+// A private regular file must have the same owner as its trusted directory.
+let private_setting : u32 -> bool :=
+  | path -> (
+    let (mode, owner) := cache_metadata path;
+    let parent := parent_dir path;
+    match mode / 4096 with
+      | 8 when mode % 64 = 0 -> match private_folder parent false with
+        | false -> false
+        | true  -> (
+          let (_, user) := cache_metadata parent;
+          owner = user
+        )
+      | _                    -> false
+  )
+
+// Check the directory on every invocation. Never create one on a read.
+let trusted_store : u32 -> bool -> bool :=
+  | dir create -> match length dir with
+    | _ when length dir < 2       -> false
+    | _ when outside_checkout dir -> private_folder dir create
+    | _                           -> false
+
+let outside_checkout : u32 -> bool :=
+  | dir -> match length dir with
+    | 0 -> true
+    | _ when 0 < standing_kind (entry_path dir (literal ".git"))        -> false
+    | _ when 0 < standing_kind (entry_path dir (literal ".config.lyr")) -> false
+    | _ -> outside_checkout (parent_dir dir)
+
+// The leaf must pass the same ownership check as a packaged tool directory.
+// Ancestors must also be stable. Allow the system's sticky temporary directory
+// and root-owned aliases such as /var on macOS.
+let trusted_parents : u32 -> u32 -> bool :=
+  | dir user -> match length dir with
+    | 0 -> true
+    | 1 -> true
+    | _ -> (
+      let (mode, owner) := cache_metadata dir;
+      let parent := parent_dir dir;
+      match owner with
+        | 0 when mode / 4096 = 10 -> length parent = 1
+        | 0 -> check_parent parent user mode
+        | _ when owner = user -> check_parent parent user mode
+        | _                   -> false
+    )
+
+let check_parent : u32 -> u32 -> u32 -> bool :=
+  | parent user mode -> match mode / 4096 with
+    | 4 when mode / 512 % 2 = 1 -> trusted_parents parent user
+    | 4 when mode / 2   % 2 = 1 -> false
+    | 4 when mode / 16  % 2 = 1 -> false
+    | 4 -> trusted_parents parent user
+    | _ -> false
+
+let trusted_folder : u32 -> bool :=
+  | dir -> match entry_kind dir with
+    | 1 -> (
+      let (mode, user) := cache_metadata dir;
+      match mode / 4096 with
+        | 4 -> trusted_parents (parent_dir dir) user
+        | _ -> false
+    )
+    | _ -> false
+
+let private_folder : u32 -> bool -> bool :=
+  | dir create -> match dir with
+    | 0 -> false
+    | _ -> match path_status dir with
+      | blocked_path -> false
+      | present_path -> trusted_folder dir
+      | absent_path  -> match create with
+        | false -> false
+        | true  -> match private_folder (parent_dir dir) true with
+          | false -> false
+          | true  -> (
+            let _ := host_make_folder (448, buffer dir);
+            trusted_folder dir
+          )

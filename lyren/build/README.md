@@ -167,7 +167,8 @@ declarations for inferred composites; rechecked under lock without updating keys
 shared lookup; libraries/dependent programs require exact match; see
 [timings](../../.x/bench/workspace.md#rebuilds-after-library-edits)).
 
-Shared/distributed features: [shared B0 cache](shared_cache.md) (`--shared-cache`,
+Shared/distributed features: [shared B0 cache](shared_cache.md#set-a-directory-once)
+(`lyr cache set --user`, `--no-shared-cache`, `--shared-cache`,
 `--write-shared-cache`, `--batch-shared-cache`),
 [save/resume B0](distributed.md#save-and-resume-b0),
 [delegate compilation](distributed.md#delegate-a-b0-compilation), and

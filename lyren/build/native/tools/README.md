@@ -25,7 +25,7 @@ command modules relative to `lyren/`):
 5. `component.lyr`, `workspace_graph.lyr`, `module_lanes.lyr`, `budget.lyr`, `plans.lyr`,
    `optimize.lyr`, `workspace.lyr`, `single.lyr`, `cli/pool.lyr`, `lint_tasks.lyr`,
    `lint_groups.lyr`, `rules.lyr`
-6. `packages.lyr`, `body_keys.lyr`, `shared_cache.lyr`, `http_cache.lyr`,
+6. `packages.lyr`, `body_keys.lyr`, `shared_cache.lyr`, `user_cache.lyr`, `http_cache.lyr`,
    `cache_selection.lyr`, `test_results.lyr`, `receipts.lyr`, `toolchain.lyr`,
    `cli/{runtime,editor,unit,spellings,links,named,joined,next,proofs,kept,program,lanes,steps,profile}.lyr`,
    `syntax/{reorder,names}.lyr`, lint/fmt/docs/fuzz command modules, `build/{new,commands}.lyr`,
@@ -37,7 +37,8 @@ numbers, offsets refer to joined file) and bind under
 layout: driver dir and kernel exe path at offsets `4` and `8`; child-binding list head at
 `32784` (between transfer buffer and image cache), followed by 3 read-once words (cwd,
 command word slot, `LYREN_TEST_CASE`), 8 folder roots/dialects ([dialect.lyr](../../dialect.lyr)),
-image cache, and final `2` KiB for [record](../records.lyr) lengths. Only cross-process
+trace, checkpoint and worker state, two words for the shared cache directory
+and mode, image cache, and final `2` KiB for [record](../records.lyr) lengths. Only cross-process
 requests carry operation numbers.
 
 ## Stage trusted siblings

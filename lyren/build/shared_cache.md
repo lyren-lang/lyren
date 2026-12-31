@@ -7,27 +7,57 @@ the compiler**. Checksums detect corruption. A malicious writer can still supply
 Keep a personal directory private. In CI, enforce read-only access for consumers
 and allow only trusted jobs to write.
 
-## Try two checkouts
+## Set a directory once
 
-Pass the same absolute directory in both workspaces. This also works in
-linked Git worktrees. Each checkout keeps its own `.work`. Saving the
-directory [once per user](../.x/spec/34-artifacts.md#a-shared-build-cache-for-one-user)
-is a proposal. Today each command that uses the store needs a flag.
-
-From the repository root after `./x boot`, try two clean copies of the
-[package fixture](tests/packages/) with the same driver.
+Run these commands outside or inside a workspace. Only enable sharing
+for builds you trust with the same store.
 
 ```sh
-set -e
-lyr=$(cat .work/boot-path)
-work=$(mktemp -d)
-mkdir "$work/store"
-cp -R lyren/build/tests/packages "$work/first"
-cp -R lyren/build/tests/packages "$work/second"
-(cd "$work/first" && "$lyr" --write-shared-cache "$work/store" build //app:run)
-(cd "$work/second" && "$lyr" --shared-cache "$work/store" build //app:run)
-cmp "$work/first/.work/dev/app/run.b0" "$work/second/.work/dev/app/run.b0"
-(cd "$work/second" && "$lyr" build //app:run)
+lyr cache set --user read-write "$HOME/.cache/lyren/build"
+lyr cache show --user
+```
+
+Run `lyr build` as usual in each workspace or linked Git worktree.
+The driver checks local products first. Each checkout keeps its own
+`.work`. The store holds one file per [action digest](#action-key-and-directory-format),
+for example `~/.cache/lyren/build/<64 hex digits>`. Two builds of the
+same target with different inputs can coexist. The directory flags and
+the [user setting](../.x/spec/34-artifacts.md#a-shared-build-cache-for-one-user)
+use exactly the same entries.
+
+- Use `read-only` to restore from an existing directory without publishing.
+  Only `read-write` can create a missing directory, with mode `0700`.
+- An explicit shared cache flag replaces the saved choice for that command.
+  Use `lyr --no-shared-cache build` for a local build.
+- Run `lyr cache unset --user` to stop sharing. It leaves existing entries intact.
+
+The [driver](user_cache.lyr) saves a private file at
+`$XDG_CONFIG_HOME/lyren/shared-cache` (default `~/.config/lyren/shared-cache`).
+Use an absolute local path with trusted parents, outside trees with
+`.git` or `.config.lyr`. A missing preference leaves sharing off. If a
+saved setting becomes unusable, the driver warns and continues locally.
+HTTP stores always require an explicit flag.
+
+## Try two checkouts
+
+From the repository root after `./x boot`, try two clean copies of the
+[package fixture](tests/packages/) with a temporary configuration.
+
+```sh
+(
+  set -e
+  lyr=$(cat .work/boot-path)
+  work=$(mktemp -d)
+  export XDG_CONFIG_HOME="$work/config"
+  cp -R lyren/build/tests/packages "$work/first"
+  cp -R lyren/build/tests/packages "$work/second"
+  "$lyr" cache set --user read-write "$work/store"
+  (cd "$work/first" && "$lyr" build //app:run)
+  (cd "$work/second" && "$lyr" build //app:run)
+  cmp "$work/first/.work/dev/app/run.b0" "$work/second/.work/dev/app/run.b0"
+  (cd "$work/second" && "$lyr" build //app:run)
+  "$lyr" cache unset --user
+)
 ```
 
 Expect `Built`, `Restored` (`"build":"hit","through":"shared"` under `--ai`), and `Reused`.

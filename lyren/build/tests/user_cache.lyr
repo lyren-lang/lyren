@@ -1,0 +1,139 @@
+// One user, independent processes and cold copies of the same packages.
+// Never read or change the preferences of the user running this suite.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let _      := initialize_driver 0;
+    let work   := under (arg 2) "user-cache";
+    let _      := system_call "mkdir\t-m\t700\t" work;
+    let driver := under (arg 1) "lyr";
+    let home   := under work "private home";
+    let _      := system_call "mkdir\t-m\t700\t" home;
+    let prefix := cat (literal "-i\tHOME=") home (literal "\t");
+    let cli    := append prefix driver;
+    let store  := under home "cache/build results";
+    let _      := prints cli home "\tcache\tshow\t--user" "off\n";
+    let _      := setting cli home "read-write" store;
+    let _      := check_preference cli home store;
+    let _      := reuse_across_roots cli work;
+    let _      := reader_misses cli work store;
+    let _      := independent_entries cli work store;
+    let _      := fallback cli home work store;
+    out (literal "User cache passed.\n")
+  )
+
+let setting : u32 -> u32 -> bytes -> u32 -> u32 :=
+  | cli home mode dir -> (
+    let set := append cli (literal "\tcache\tset\t--user\t");
+    let cmd := cat set (literal mode) (literal "\t");
+    let _   := prints (append cmd dir) home "" "";
+    let (shown, _) := answered cli home "\tcache\tshow\t--user" 0;
+    let row := cat (literal mode) (literal " ") dir;
+    ensure (same shown (append row (lf 0))) "Wrong saved cache preference.\n"
+  )
+
+let check_preference : u32 -> u32 -> u32 -> u32 :=
+  | cli home store -> (
+    let set := append cli (literal "\tcache\tset\t--user");
+    let _   := refuses set home "\tread-only\t.work" "absolute directory";
+    let _ := refuses set home "\tread-write\thttps://cache.example" "absolute directory";
+    let _ := refuses set home "\twrite\t/tmp" "read-only";
+    let _ := refuses cli home "\tcache\tunset\t--user\textra" "extra";
+    let _ := refuses cli home "\tcache\tset\tread-only\t/tmp" "--user";
+    let _ := refuses cli home "\t--no-shared-cache\t--shared-cache\t/tmp\tbuild"
+      "shared cache";
+    let xdg     := cat (literal "-i\tXDG_CONFIG_HOME=") home (literal "/other\t");
+    let other   := append xdg (under (arg 1) "lyr");
+    let _       := prints other home "\tcache\tshow\t--user" "off\n";
+    let _       := setting other home "read-only" store;
+    let write   := append set (literal "\tread-write\t");
+    let _       := refuses (append write home) home "\tmore"    "more";
+    let _       := refuses (append write home) home "/../store" "absolute directory";
+    let missing := under home "absent";
+    let read    := append other (literal "\tcache\tset\t--user\tread-only\t");
+    let _       := refuses (append read missing) home "" "trusted cache directory";
+    let _       := ensure (standing_kind missing = 0) "A reader created its store.\n";
+    let (shown, _) := answered cli home "\tcache\tshow\t--user" 0;
+    let row := cat (literal "read-write ") store (lf 0);
+    ensure (same row shown) "A rejected command changed the setting.\n"
+  )
+
+let builds : u32 -> u32 -> bytes -> u32 :=
+  | cli dir expected -> (
+    let (_, err) := answered cli dir "\tbuild\t//app:run" 0;
+    reports err expected
+  )
+
+let reuse_across_roots : u32 -> u32 -> u32 :=
+  | cli work -> (
+    let first   := copy_fixture work "packages" "first";
+    let second  := copy_fixture work "packages" "second";
+    let write   := append cli (literal "\tcache\tset\t--user\tread-write\t");
+    let local   := under first ".work";
+    let _       := refuses (append write local) first "" "outside a checkout";
+    let _       := ensure (standing_kind local = 0) "Created a cache in a checkout.\n";
+    let _       := builds cli first  "Built  ";
+    let _       := builds cli second "Restored  ";
+    let _       := builds cli second "Reused  ";
+    let image   := ".work/dev/app/run.b0";
+    let image_a := file (under first image);
+    let _       := ensure (same image_a (file (under second image))) "Wrong B0.\n";
+    let off     := append cli (literal "\t--no-shared-cache");
+    let _       := builds off (copy_fixture work "packages" "off") "Built  ";
+    let other   := cat cli (literal "\t--shared-cache\t") (under work "other");
+    let _       := builds other (copy_fixture work "packages" "other-store") "Built  ";
+    let ai      := append cli (literal "\t--ai\t--cache\t64MiB");
+    builds ai (copy_fixture work "packages" "third") "\"through\":\"shared\""
+  )
+
+let reader_misses : u32 -> u32 -> u32 -> u32 :=
+  | cli work store -> (
+    let _    := setting cli work "read-only" store;
+    let dir  := copy_fixture work "packages" "reader";
+    let _    := builds cli dir "Restored  ";
+    let _    := edit dir "app/main.lyr" "write 65" "write 66";
+    let _    := builds cli dir "Built  ";
+    let _    := prints cli dir "\ttask\tcheck" "B";
+    let next := copy_fixture work "packages" "next";
+    let _    := edit next "app/main.lyr" "write 65" "write 66";
+    builds cli next "Built  "
+  )
+
+// The same label at two different inputs must keep both entries. A reader
+// with the original explicit flag sees the same store as a saved reader.
+let independent_entries : u32 -> u32 -> u32 -> u32 :=
+  | cli work store -> (
+    let _       := setting cli work "read-write" store;
+    let changed := copy_fixture work "packages" "changed";
+    let _       := edit changed "app/main.lyr" "write 65" "write 66";
+    let _       := builds cli changed "Built  ";
+    let a       := copy_fixture work "packages" "original";
+    let _       := builds cli a "Restored  ";
+    let _       := prints cli a "\ttask\tcheck" "A";
+    let b       := copy_fixture work "packages" "variant";
+    let _       := edit b "app/main.lyr" "write 65" "write 66";
+    let reader  := cat cli (literal "\t--shared-cache\t") store;
+    let _       := builds reader b "Restored  ";
+    prints cli b "\ttask\tcheck" "B"
+  )
+
+let fallback : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | cli home work store -> (
+    let config := under home ".config/lyren/shared-cache";
+    let _      := system_call "chmod\t666\t" config;
+    let _      := prints cli home "\tcache\tshow\t--user" "off\n";
+    let _      := system_call "chmod\t600\t" config;
+    let _      := save config (literal "read-write\thttps://cache.example\n");
+    let dir    := copy_fixture work "packages" "bad";
+    let (_, err) := answered cli dir "\tbuild\t//app:run" 0;
+    let _      := reports err "Built  ";
+    let _      := reports err "Ignoring";
+    let _      := prints cli home "\tcache\tunset\t--user" "";
+    let _      := prints cli home "\tcache\tunset\t--user" "";
+    let _      := prints cli home "\tcache\tshow\t--user"  "off\n";
+    let _      := builds cli (copy_fixture work "packages" "local") "Built  ";
+    let reader := cat cli (literal "\t--shared-cache\t") store;
+    builds reader (copy_fixture work "packages" "retained") "Restored  "
+  )

@@ -77,10 +77,9 @@ select a different optimization. Recheck revisions at publication.
 
 ## A shared build cache for one user
 
-**Proposal.** The [current driver](../../build/shared_cache.md) takes a
-shared directory on each invocation. Let a user choose it once for builds
-in separate workspaces, independent checkouts and linked Git worktrees.
-Keep sharing off until the user opts in.
+The [current driver](../../build/shared_cache.md#set-a-directory-once) lets
+a user choose a directory once for builds in separate workspaces, independent
+checkouts and linked Git worktrees. Keep sharing off until the user opts in.
 
 ```sh
 lyr cache set --user read-write "$HOME/.cache/lyren/build"
@@ -117,7 +116,7 @@ For each invocation choose exactly one policy, in this order.
 
 1. An explicit `--shared-cache`, `--write-shared-cache` or
    `--batch-shared-cache` replaces the whole preference for this command.
-   The proposed `--no-shared-cache` selects local reuse only. Reject
+   The flag `--no-shared-cache` selects local reuse only. Reject
    conflicting flags. Never fall through to another store on a miss.
 2. Otherwise use the saved directory. Read-only access permits restoration
    into the workspace. Only read-write access can publish freshly computed
@@ -151,8 +150,8 @@ A missing or corrupt entry causes local work. A failed build publishes
 nothing. Apply [storage pressure](#storage-pressure) separately to the
 shared store and each workspace. The `--cache SIZE` budget governs only
 the workspace. Local eviction or removal of one worktree cannot delete
-a shared entry. See the
-[user cache cases](../tests/build/cache/user.lyr).
+a shared entry. See the [native driver tests](../../build/tests/user_cache.lyr)
+and [user cache cases](../tests/build/cache/user.lyr).
 
 ## Storage pressure
 
