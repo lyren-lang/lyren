@@ -2,11 +2,15 @@
 // byte. A read beyond the backing slice is a separate caller error.
 let env.core.(
   array.(slice),
+  bool.(bool, decide_bool, false, true),
   mem.(ref),
   num.(u8, u32),
-  option.(none, some),
+  option.(none, option, some),
 )
-let env.std.(num.words.hex.(hex_digit), text.rules.code_units.(decode, no_pair, scalar))
+let env.std.(
+  num.words.hex.(hex_digit),
+  text.rules.code_units.(decode, matches, no_pair, scalar, width),
+)
 
 let {pub} reading := (
   | value u32
@@ -107,3 +111,66 @@ let {pub} escape_width : ref (slice u8) -> u32 -> u32 -> u32 :=
       | _   -> 2
   )
   | _ _ _ -> 0
+
+// The following operations start at the opening quote of a checked
+// string. A missing closing quote is a caller error. As in decode_into,
+// an invalid escape in unchecked input stands for the replacement scalar.
+let {pub} decoded_width : ref (slice u8) -> u32 -> option u32 :=
+  | text at -> measure text (at + 1) 0 (slice.len text)
+
+let measure : ref (slice u8) -> u32 -> u32 -> u32 -> option u32 :=
+  | text at sum left when 0 < left ∧ at < slice.len text -> (
+    match text[at] with
+      | 34 -> some sum
+      | 92 -> (
+        let code := escaped text at;
+        match escape_width text at code with
+          | 0 -> none
+          | n -> measure text (at + n) (sum + width code) (left - 1)
+      )
+      | _  -> measure text (at + 1) (sum + 1) (left - 1)
+  )
+  | _ _ _ _ -> none
+
+let {pub} escaped : ref (slice u8) -> u32 -> u32 :=
+  | text at -> match read_escape text at (slice.len text) with
+    | value code -> code
+    | _          -> 65533
+
+// Compare the decoded bytes without allocating a copy of the name.
+// Keep an ordinary mismatch separate from an out-of-bounds read.
+let {pub} means_part :
+  ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> u32 -> option bool :=
+  | words start stop text at -> compare words start stop text (at + 1) (slice.len text)
+
+let compare :
+  ref (slice u8) -> u32 -> u32 -> ref (slice u8) -> u32 -> u32 -> option bool :=
+  | words i stop text at left when 0 < left ∧ at < slice.len text -> (
+    match text[at] with
+      | 34              -> some (decide_bool (i = stop))
+      | _ when i = stop -> some false
+      | 92 -> (
+        let code := escaped text at;
+        let next := i + width code;
+        match same_scalar words i stop next code with
+          | some true -> (
+            match escape_width text at code with
+              | 0 -> none
+              | n -> compare words next stop text (at + n) (left - 1)
+          )
+          | other     -> other
+      )
+      | byte when i < slice.len words -> (
+        match decide_bool (byte = words[i]) with
+          | false -> some false
+          | true  -> compare words (i + 1) stop text (at + 1) (left - 1)
+      )
+      | _                             -> none
+  )
+  | _ _ _ _ _ _ -> none
+
+let same_scalar : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> option bool :=
+  | words _ stop next _ when stop < next ∨ slice.len words < next -> some false
+  | words i _ _ code when i < slice.len words ->
+    some (matches code (u32 words[i]) words (i + 1))
+  | _ _ _ _ _ -> none
