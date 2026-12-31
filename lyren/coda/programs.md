@@ -211,11 +211,40 @@ Fields drop in the order of a recursive drop. Only the block of a last way goes 
 
 Starting from `main` (or library exports), the [worklist](instances.lyr) specializes reachable declarations in discovery order (unused code like [inst_dead_code](../../tests/compiler/coda/next/instance_programs.txt) needs no instance; identical code merging awaits [ch. 32](../.x/spec/32-toolchain.md#optimization-budgets)). Each instance key includes: declaration, resolved type args (minus aliases/regions), build-time type numbers (runtime numbers get a [description](#types-without-an-instance-of-their-own)), canonical effect failures ([21](../.x/spec/21-resources.md#typed-failure-composition)), effect operations/non-returning ops ([links](suspension.md#links)), static interface evidence ([18](../.x/spec/18-interfaces.md)), erased `0`-quantity params ([10](../.x/spec/10-elaboration.md#checking-relevance); effectful args still evaluate), and statically known function-input code ([28](../.x/spec/28-computation.md#functions)).
 
-A pre-pass over the *use graph* detects growing cycles (e.g., `(a, a)`, `box a`, closures) and excludes those type params (using descriptions) and function params (using values) from keys. Existential function packages ([28](../.x/spec/28-computation.md#functions)) and `dyn` use `(tag, addr, loan/duty)` with unit-wide `switch`es for calls and drops.
+A pre-pass over the *use graph* detects growing cycles (e.g., `(a, a)`, `box a`, closures) and excludes those type params (using descriptions) and function params (using values) from keys.
+
+The proposed representation for existential function packages and
+[`dyn`](https://github.com/lyren-lang/lyren/issues/9318) is a tag, an address
+and a loan or duty. Calls and drops would switch on the tag. The source
+forms for these packages remain open.
 
 ### Functions as values
 
-Unknown-code function inputs carry `(tag, captures)` across reachable closures. If a closure set is self-referential (`sum (n - 1) (| r -> k (r + n))`, or `ping`/`pong`), non-escaping callees take a **lent** `(tag, captures_addr)` (disabling tail calls; stack check bounds depth; owned captures transfer duty while bytes stay in caller frame), whereas escaping into a result/cell/block/task is refused ([28](../.x/spec/28-computation.md#functions) forbids hidden allocation, unlike the [generator](../generate/program.md); use an explicit package). Polymorphic function inputs (`({a} -> a -> a)`) that a call names get [copies](links.md#functions-that-work-at-many-types). Others are refused: they need type descriptions per alternative.
+A finite set of closures can share a tag and space for the largest set
+of captures. In [`fn_containers`](../../tests/compiler/coda/next/closure_programs.txt)
+an array stores several functions. The interpreter and Coda both give 224.
+
+A closure can also take another function of its own kind. When that
+function stays in its caller, Coda can lend the tag and the address of
+the captures. The bytes stay in the caller's frame even when ownership
+passes to the callee. The call keeps the frame, so it cannot be a tail
+call and the stack check bounds recursion.
+
+In [`made_by_recursion`](../../tests/compiler/coda/next/program_refusals.txt)
+each call returns a closure that holds the previous one. The interpreter
+gives 16. Coda reports `unsupported memory` at `| x -> f x + n`. No fixed
+capture size covers every depth, and returning the address of a departed
+frame would leave a dangling loan. The same restriction applies when a
+self-referential closure escapes into a cell, block or task.
+
+[Chapter 28](../.x/spec/28-computation.md#functions) rules out hidden
+allocation. It requires explicit storage, a lifetime and operations to
+call and drop an open package. [Issue #9428](https://github.com/lyren-lang/lyren/issues/9428)
+tracks how to express that contract. There is no package syntax to use yet.
+
+Polymorphic function inputs (`({a} -> a -> a)`) that a call names get
+[copies](links.md#functions-that-work-at-many-types). Coda refuses the
+others because they need type descriptions for each alternative.
 
 For a declared function, [preparation](local_functions.lyr) turns
 `(add x) y` into `add x y` before planning frames when the prefix holds

@@ -97,7 +97,7 @@ These are refused by the designs themselves:
 
 | Program | Why | What does it instead |
 | --- | --- | --- |
-| A function that [holds one of its own kind](programs.md#functions-as-values) and leaves its caller | It has no finite size, and nobody named a storage | A package with storage |
+| A function that [holds one of its own kind](programs.md#functions-as-values) and leaves its caller | Its captures have no fixed size and no storage was supplied | A package with explicit storage, pending [#9428](https://github.com/lyren-lang/lyren/issues/9428) |
 | A place in a state whose size is [found while it runs](programs.md#places-of-a-size-that-is-an-input) | The state would grow after somebody has its address | A vec |
 | A cleanup whose need of room does not follow from its value | It could be refused in the middle | A bound in the type |
 | A pointer that is [computed without a known origin](hosts.md#3-pointers-of-the-program-and-of-c) | Its bounds are not known | A loan or a mapping as the origin |
@@ -150,7 +150,8 @@ moves. So the lowering counts no owners of digits and asks for no block to copy 
   Today it is passed. Where a type has one dictionary, the dispatcher of a method has one
   arm, and `optimize` leaves the direct call and drops the input.
 - Evidence that comes as a value is a record of functions, in the tagged form.
-- `dyn` is a [package](programs.md#6-instances) with one `switch` for each method.
+- The proposed [package](programs.md#6-instances) for `dyn` would use one
+  `switch` for each method.
 
 ### Constants
 
