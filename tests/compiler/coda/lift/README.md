@@ -81,6 +81,12 @@ expression or a ninth site must leave the table too large. With two
 unused copies of the inner body, the second must still have zero sites
 when the lifter decides whether to share it.
 
+Three further wrappers at 73,963, 73,971 and 73,979 add 17, multiply
+by three and subtract 51. At one and eight sites the four wrappers
+must still leave room for the numbered call, write `5` and spend 1,981
+units. A fifth wrapper, division in the third wrapper or a ninth site
+of the fourth must leave the table too large.
+
 In the affine cases use the call at 251 to supply the initial count.
 The leaf at 73,955 saves its one argument to slot zero. First it returns
 `0 + x` with input zero. Then it returns `(0 - 12) + x * 3` with input

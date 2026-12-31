@@ -44,8 +44,14 @@ If definitions exceed 4,094, numbering retries once:
   call and expand the rest. Each operation after the call combines its
   running result with a constant on the right, so the suffix is affine.
   Evaluate it at zero and one to get the intercept and the slope modulo
-  2^32. Even with zero slope the call, frame and segment boundaries
-  stay. Never nest this expansion in another one.
+  2^32. Follow at most four such wrappers back to the numbered call.
+  The ordinary call path emits the inner result before applying each
+  suffix. Even with zero slope the call, frame and segment boundaries
+  stay. A fifth wrapper stays numbered and can start a new chain.
+  On the macOS optimizer image at `128d6f4995` this reduces the counts
+  from 4,083 functions and 4,090 names to 4,060 and 4,067, adding 740
+  bytes to the 833,540-byte module. A limit of five saved only two
+  more names at a further 1,992 bytes.
 - **Affine leaves:** At one through eight ordinary call sites, expand a
   single argument used as `base + x` or `base + x * stride` modulo 2^32.
   Match the complete 11 to 17 records, including the store and load of
