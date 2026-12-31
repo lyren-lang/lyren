@@ -40,7 +40,11 @@ If definitions exceed 4,094, numbering retries once:
   single argument used as `base + x` or `base + x * stride` modulo 2^32.
   Match the complete 11 to 17 records, including the store and load of
   slot zero and a matching frame release. The base is a literal expression
-  as above. The stride is a single literal. [affine.lyr](affine.lyr)
+  as above. The stride is a single literal. With a single literal
+  base, `base + stride * x` also fits. The slot load follows the two
+  literals in this thirteen-record form. Check its slot and both
+  operations before exchanging the factors. Multiplication commutes
+  modulo 2^32, including when the product wraps. [affine.lyr](affine.lyr)
   uses the caller's argument directly and charges both slot operations
   without writing a caller slot. The two frame moves remain, even for a
   zero stride.

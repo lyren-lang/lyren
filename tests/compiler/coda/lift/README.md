@@ -83,6 +83,12 @@ With the caller's sixteen bytes already in use, a leaf requesting all
 64,512 bytes must trap without writing. The module can charge the rest
 of its segment as described in [the lift contract](../../../../coda/lift/README.md#what-stays-the-same).
 
+The stride case puts two literals before the slot load. Its thirteen
+records compute `4294967284 + 3 * x` at x = 4. The sum wraps to zero.
+At one and eight call sites the image and module both write `5` on
+`three.` and spend 1,876 units. Loading slot one, subtracting instead
+of multiplying or adding a ninth site must each keep the table too large.
+
 The interval leaf computes `(x - (-3)) <u 5` in 32 bits. Both −4 and 2
 are outside this interval, which crosses zero. Each case writes `5` and
 costs 1,876 units. At zero the result is one. Decrease the digit bias by
