@@ -6,26 +6,25 @@ let env.core.(
   bool.(bool, false, true),
   effect.(fail, state),
   failure.(oom),
-  mem.(alloc, mut, ref, stack),
+  mem.(alloc, mut),
   num.(u8, u32, u64),
-  result.(err, ok),
   text.(bytes),
 )
 let env.std.(
-  zstd.bits.(below, damaged, flaw, keep, nowhere, piece, too_large, top),
+  zstd.bits.(ahead, below, damaged, flaw, high, keep, nowhere, piece, too_large, top),
   zstd.codes, zstd.fse,
   zstd.fse.(table),
+  zstd.moves.(again, ready, stretch, take),
 )
 
 // What stays from one block of a frame to the next: the three tables, whether there are
-// some yet, the last three distances and a room for the bytes of a copy.
+// some yet, and the last three distances.
 let {pub} tables := (
   runs   : table,
   places : table,
   copies : table,
   known  : bool,
   far    : (u32, u32, u32),
-  copy   : array u8 256,
 )
 
 // Where the data of the frame starts in the vec, where the block has to end at the
@@ -37,17 +36,14 @@ let {pub} room := (
 )
 
 let {pub} empty : () -> tables :=
-  | () -> (
-    let copy := stack.array u8 256;
+  | () ->
     tables (
       runs   := fse.empty (),
       places := fse.empty (),
       copies := fse.empty (),
       known  := false,
       far    := (1, 4, 8),
-      copy   := copy,
     )
-  )
 
 // Put the bytes of a block behind those of the vec. The section is all of part, and at
 // is its index in the frame.
@@ -57,7 +53,7 @@ let {pub} run :
   | at part literals room t xs -> (
     let (count, from) := count_of part;
     match count with
-      | 0 when from = slice.len part -> rest 0 literals at room xs
+      | 0 when from = slice.len part -> rest 0 (vec.len xs) literals at room xs
       | 0 -> fail (damaged at)
       | _ when slice.len part ≤ from -> fail (damaged at)
       | _ -> (
@@ -137,19 +133,20 @@ let begun :
         let place := below second (bit - first) stream;
         let copy  := below third (bit - first - second) stream;
         let next  := bit - first - second - third;
-        each count next run place copy 0 at stream literals room t xs
+        each count next run place copy 0 (vec.len xs) at stream literals room t xs
       )
   )
 
 // Each sequence reads the place in the range of its distance, its copy and its run, and
-// then the three next states. The last one has no next states, and no bits are left.
+// then the three next states. The last one has no next states, and no bits are left. The
+// bytes go to the index to, and the vec may be longer than that until the last one.
 let each :
-  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> room ->
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> room ->
     mut {s} tables -> mut {r} (vec u8) ->
     () / alloc, fail oom, fail flaw, state r, state s :=
-  | 0 0 _ _ _ used at _ literals room _ xs -> rest used literals at room xs
-  | 0 _ _ _ _ _ at _ _ _ _ _               -> fail (damaged at)
-  | left bit run place copy used at stream literals room t xs -> (
+  | 0 0 _ _ _ used to at _ literals room _ xs -> rest used to literals at room xs
+  | 0 _ _ _ _ _ _ at _ _ _ _ _                -> fail (damaged at)
+  | left bit run place copy used to at stream literals room t xs -> (
     let run_cell   := fse.cell run   t.runs;
     let place_cell := fse.cell place t.places;
     let copy_cell  := fse.cell copy  t.copies;
@@ -157,42 +154,47 @@ let each :
     let copy_entry := copy_of (fse.symbol copy_cell);
     let wide       := fse.symbol place_cell & 31;
     let extra      := wide + (copy_entry & 31) + (run_entry & 31);
+    let run_bits   := fse.bits run_cell;
+    let copy_bits  := fse.bits copy_cell;
+    let place_bits := fse.bits place_cell;
     let more       := match left with
       | 1 -> 0
-      | _ -> fse.bits run_cell + fse.bits copy_cell + fse.bits place_cell;
+      | _ -> run_bits + copy_bits + place_bits;
     match extra + more ≤ bit with
       | true  -> ()
       | false -> fail (damaged at);
-    let far   := (u32 1 << wide) + below wide bit stream;
-    let bit1  := bit - wide;
-    let count := (copy_entry >> 5) + below (copy_entry & 31) bit1 stream;
-    let bit2  := bit1 - (copy_entry & 31);
-    let plain := (run_entry >> 5) + below (run_entry & 31) bit2 stream;
-    let bit3  := bit2 - (run_entry & 31);
+    // One word has all the bits, unless the distance is very large.
+    let word := ahead bit stream;
+    let (second, third) := match extra + more ≤ 56 with
+      | true  -> (word << (wide & 63), word << (extra & 63))
+      | false -> (ahead (bit - wide) stream, ahead (bit - extra) stream);
+    let far   := (u32 1 << wide) + high wide word;
+    let count := (copy_entry >> 5) + high (copy_entry & 31) second;
+    let plain := (run_entry >> 5) + high (run_entry & 31) (second << (copy_entry & 31));
     let back  := distance far plain t;
     match plain ≤ slice.len literals ∧ used ≤ slice.len literals - plain with
-      | true  -> (
-        fits plain at room xs;
-        keep literals[used..used + plain] xs
-      )
+      | true  -> fits plain to at room
       | false -> fail (damaged at);
-    match 0 < back ∧ back ≤ vec.len xs - room.first with
-      | true  -> ()
+    let from := to + plain;
+    match 0 < back ∧ back ≤ from - room.first with
+      | true  -> fits count from at room
       | false -> fail (damaged at);
-    fits count at room xs;
-    again count back t.copy xs;
+    ready to plain xs;
+    stretch from count back xs;
+    placed plain used to literals count back xs;
+    let next  := from + count;
+    let taken := used + plain;
     match left with
-      | 1 -> each (left - 1) bit3 0 0 0 (used + plain) at stream literals room t xs
+      | 1 -> each (left - 1) (bit - extra) 0 0 0 taken next at stream literals room t xs
       | _ -> (
-        let bit4   := bit3 - fse.bits run_cell;
-        let bit5   := bit4 - fse.bits copy_cell;
-        let bit6   := bit5 - fse.bits place_cell;
-        let run2   := fse.base run_cell   + below (fse.bits run_cell)   bit3 stream;
-        let copy2  := fse.base copy_cell  + below (fse.bits copy_cell)  bit4 stream;
-        let place2 := fse.base place_cell + below (fse.bits place_cell) bit5 stream;
-        each (left - 1) bit6 run2 place2 copy2 (
-          used + plain
-        ) at stream literals room t xs
+        let run2   := fse.base run_cell + high run_bits third;
+        let fourth := third << (run_bits & 31);
+        let copy2  := fse.base copy_cell + high copy_bits fourth;
+        let place2 := fse.base place_cell
+          + high place_bits (fourth << (copy_bits & 31));
+        each (left - 1) (
+          bit - extra - more
+        ) run2 place2 copy2 taken next at stream literals room t xs
       )
   )
 
@@ -208,82 +210,56 @@ let copy_of : u32 -> u32 :=
 // copy the last one would only make the copy before longer, so they then name the next
 // ones, and 3 the last one less 1. That can give 0, which is no distance.
 let distance : u32 -> u32 -> mut {s} tables -> u32 / state s :=
+  | far _ t when 3 < far -> (
+    let (a, b, _) := t.far;
+    t.far := (far - 3, a, b);
+    far - 3
+  )
   | far plain t -> (
     let (a, b, c) := t.far;
     let named := match plain with
       | 0 -> far + 1
       | _ -> far;
-    match far with
-      | _ when 3 < far -> (
-        t.far := (far - 3, a, b);
-        far - 3
+    match named with
+      | 1 -> a
+      | 2 -> (
+        t.far := (b, a, c);
+        b
       )
-      | _ -> match named with
-        | 1 -> a
-        | 2 -> (
-          t.far := (b, a, c);
-          b
-        )
-        | 3 -> (
-          t.far := (c, a, b);
-          c
-        )
-        | _ -> (
-          t.far := (a - 1, a, b);
-          a - 1
-        )
+      | 3 -> (
+        t.far := (c, a, b);
+        c
+      )
+      | _ -> (
+        t.far := (a - 1, a, b);
+        a - 1
+      )
+  )
+
+// Put the bytes of a sequence into a vec that is long enough.
+let placed :
+  u32 -> u32 -> u32 -> bytes -> u32 -> u32 -> mut {r} (vec u8) -> () / state r :=
+  | plain used to literals count back xs -> (
+    let size := vec.len xs;
+    take plain used to literals xs[0..size];
+    again count back (to + plain) xs[0..size]
   )
 
 // The literals behind the last copy.
 let rest :
-  u32 -> bytes -> u32 -> room -> mut {r} (vec u8) ->
+  u32 -> u32 -> bytes -> u32 -> room -> mut {r} (vec u8) ->
     () / alloc, fail oom, fail flaw, state r :=
-  | used literals at room xs when used ≤ slice.len literals -> (
-    fits (slice.len literals - used) at room xs;
+  | used to literals at room xs when used ≤ slice.len literals -> (
+    fits (slice.len literals - used) to at room;
+    vec.truncate to xs;
     keep literals[used..slice.len literals] xs
   )
-  | _ _ at _ _ -> fail (damaged at)
+  | _ _ _ at _ _ -> fail (damaged at)
 
-let {pub} fits : u32 -> u32 -> room -> mut {r} (vec u8) -> () / fail flaw, state r :=
-  | count at room xs -> match count ≤ room.end - vec.len xs with
+// Whether so many bytes from an index on are still in the block.
+let {pub} fits : u32 -> u32 -> u32 -> room -> () / fail flaw :=
+  | count to at room -> match count ≤ room.end - to with
     | true  -> ()
     | false -> match room.limited with
       | true  -> fail too_large
       | false -> fail (damaged at)
-
-// Put so many bytes again that stand so far back. The copy can reach bytes that it wrote
-// itself. After a whole step of back bytes the same bytes stand twice as far back as
-// well, so the steps of a short distance grow up to the room.
-let {pub} again :
-  u32 -> u32 -> mut {c} (array u8 256) -> mut {r} (vec u8) ->
-    () / alloc, fail oom, state c, state r :=
-  | count back copy xs -> stepped count count back copy xs
-
-// A step puts a byte at least, so the number of bytes bounds the steps, which left
-// counts down.
-let stepped :
-  u32 -> u32 -> u32 -> mut {c} (array u8 256) -> mut {r} (vec u8) ->
-    () / alloc, fail oom, state c, state r :=
-  | left count back copy xs
-    when 0 < left ∧ 0 < count ∧ 0 < back ∧ back ≤ vec.len xs -> (
-      let step := smaller count (smaller back 256);
-      staged 0 step (vec.len xs - back) (vec.view xs) copy;
-      match step ≤ 256 with
-        | true  -> keep copy[0..step] xs
-        | false -> ();
-      match step with
-        | n when n = back -> stepped (left - 1) (count - step) (back + back) copy xs
-        | _               -> stepped (left - 1) (count - step) back copy xs
-    )
-  | _ _ _ _ _ -> ()
-
-let smaller : u32 -> u32 -> u32 :=
-  | a b when a < b -> a
-  | _ b            -> b
-
-let staged : u32 -> u32 -> u32 -> bytes -> mut {c} (array u8 256) -> () / state c :=
-  | at count from data copy when at < count ∧ at < 256 ∧ from < slice.len data -> (
-    copy[at] := data[from];
-    staged (at + 1) count (from + 1) data copy
-  )
-  | _ _ _ _ _ -> ()

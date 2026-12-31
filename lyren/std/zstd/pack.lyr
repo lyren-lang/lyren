@@ -8,10 +8,14 @@ let env.core.(
   failure.(oom),
   mem.(alloc, mut, ref, stack),
   num.(u8, u32, u64),
+  option.(none, some),
   result.(err, ok),
   text.(bytes),
 )
 let env.std.(
+  encoding.binary,
+  encoding.binary.(little),
+  num.u64.(trailing_zeros),
   zstd.bits.(keep, piece),
   zstd.coded, zstd.steps,
   zstd.writer.(number, patch),
@@ -104,7 +108,7 @@ let scan :
       let before := heads[key & 16383];
       heads[key & 16383] := at + 1;
       let count := match 0 < before ∧ before ≤ at ∧ at - before < window with
-        | true  -> same (before - 1) at 0 (stop - at) data
+        | true  -> from_four (before - 1) at word (stop - at) data
         | false -> 0;
       match count < 5 with
         | true  -> scan (left - 1) (at + 1) since stop data heads parts
@@ -119,11 +123,27 @@ let scan :
   | _ _ since _ _ _ _ -> since
 
 // Remember the places inside a copy as well, so that a later copy can start there.
+// Eight bytes have the keys of five places.
 let noted : u32 -> u32 -> bytes -> mut {h} (array u32 16384) -> () / state h :=
+  | left at data heads when 5 ≤ left ∧ 8 ≤ slice.len data ∧ at ≤ slice.len data - 8 -> (
+    let all := word at data;
+    mark (u32 (all & 0xffffffff)) (at + 1) heads;
+    mark (u32 (all >> 8  & 0xffffffff)) (at + 2) heads;
+    mark (u32 (all >> 16 & 0xffffffff)) (at + 3) heads;
+    mark (u32 (all >> 24 & 0xffffffff)) (at + 4) heads;
+    mark (u32 (all >> 32)) (at + 5) heads;
+    noted (left - 5) (at + 5) data heads
+  )
   | 0 _ _ _ -> ()
   | left at data heads -> (
-    heads[key_of (four at data) & 16383] := at + 1;
+    mark (four at data) (at + 1) heads;
     noted (left - 1) (at + 1) data heads
+  )
+
+// Remember a place, which is one more than its index, for the four bytes that stand there.
+let mark : u32 -> u32 -> mut {h} (array u32 16384) -> () / state h :=
+  | word place heads -> (
+    heads[key_of word & 16383] := place;
   )
 
 let key_of : u32 -> u32 :=
@@ -137,12 +157,33 @@ let four : u32 -> bytes -> u32 :=
   )
   | _ _ -> 0
 
-// How many bytes from two places on are the same, up to most.
+// The same for a place whose first four bytes are known, and 0 if these differ. Most
+// places that share a key do, and one look tells.
+let from_four : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | before at first most data -> match four before data with
+    | other when other = first -> same before at 4 most data
+    | _                        -> 0
+
+// How many bytes from two places on are the same, up to most. Eight at a time count while
+// there are as many, and the lowest bit that differs tells the byte.
 let same : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | before at n most data when n < 4294967288 ∧ n + 7 < most -> (
+    match word (before + n) data ^ word (at + n) data with
+      | 0    -> same before at (n + 8) most data
+      | bits -> n + (trailing_zeros bits >> 3)
+  )
+  | before at n most data -> singles before at n most data
+
+let word : u32 -> bytes -> u64 :=
+  | at data -> match binary.u64_at little at data with
+    | some word -> word
+    | none      -> 0
+
+let singles : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
   | before at n most data
     when n < most ∧ before < at ∧ at < slice.len data ∧ n < slice.len data - at -> (
       match data[before + n] with
-        | byte when byte = data[at + n] -> same before at (n + 1) most data
+        | byte when byte = data[at + n] -> singles before at (n + 1) most data
         | _                             -> n
     )
   | _ _ n _ _ -> n

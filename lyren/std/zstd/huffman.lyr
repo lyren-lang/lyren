@@ -2,13 +2,11 @@
 // comes from the weight of each byte: one more weight means one bit less. The streams are
 // read from their end. See README.md.
 let env.core.(
-  array.(array, slice, vec),
+  array.(array, slice),
   bool.(bool, false, true),
-  effect.(fail, state),
-  failure.(oom),
-  mem.(alloc, mut, ref, stack),
+  effect.(state),
+  mem.(mut, ref, stack),
   num.(u8, u16, u32, u64),
-  result.(err, ok),
   text.(bytes),
 )
 let env.std.(num.u32.(width), zstd.bits.(below, nowhere, peek, top), zstd.fse)
@@ -174,18 +172,60 @@ let same : u32 -> u32 -> u16 -> mut {s} code -> () / state s :=
   )
   | _ _ _ _ -> ()
 
-// Put so many bytes of a stream behind those of a vec. The answer says whether the stream
-// has exactly these. A code has 11 bits at most, so one look is enough for five.
+// Put so many bytes of a stream at an index of a slice, which is long enough for them. The
+// answer says whether the stream has exactly these.
 let {pub} stream :
-  u32 -> ref code -> bytes -> mut {r} (vec u8) -> bool / alloc, fail oom, state r :=
-  | count made part xs -> match top part with
+  u32 -> u32 -> ref code -> bytes -> mut {r} (slice u8) -> bool / state r :=
+  | count to made part xs -> match top part with
     | bit when bit = nowhere -> false
-    | bit -> five count bit made part xs
+    | bit -> five count to bit made part xs
+
+// The same for four streams. Each has as many bytes as the last one and over more, but
+// the last one. None waits for another, so a processor works on all of them at a time.
+let {pub} streams :
+  u32 -> u32 -> u32 -> ref code -> (bytes, bytes, bytes, bytes) -> mut {r} (slice u8) ->
+    bool / state r :=
+  | last over to made parts xs -> (
+    let (a, b, c, d) := parts;
+    let i := top a;
+    let j := top b;
+    let k := top c;
+    let l := top d;
+    match i < nowhere ∧ j < nowhere ∧ k < nowhere ∧ l < nowhere with
+      | true  -> twenty last over (last + over) to i j k l made a b c d xs
+      | false -> false
+  )
+
+let twenty :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> ref code -> bytes -> bytes ->
+    bytes -> bytes -> mut {r} (slice u8) -> bool / state r :=
+  | left over each to i j k l made a b c d xs
+    when 5 ≤ left ∧ 56 ≤ i ∧ 56 ≤ j ∧ 56 ≤ k ∧ 56 ≤ l -> (
+      let used1 := fifth to i made a xs;
+      let used2 := fifth (to + each) j made b xs;
+      let used3 := fifth (to + each * 2) k made c xs;
+      let used4 := fifth (to + each * 3) l made d xs;
+      twenty (left - 5) over each (to + 5) (i - used1) (j - used2) (k - used3) (
+        l - used4
+      ) made a b c d xs
+    )
+  | left over each to i j k l made a b c d xs -> (
+    five (left + over) to i made a xs
+      ∧ five (left + over) (to + each) j made b xs
+      ∧ five (left + over) (to + each * 2) k made c xs
+      ∧ five left (to + each * 3) l made d xs
+  )
 
 let five :
-  u32 -> u32 -> ref code -> bytes -> mut {r} (vec u8) ->
-    bool / alloc, fail oom, state r :=
-  | left bit made part xs when 5 ≤ left ∧ 56 ≤ bit -> (
+  u32 -> u32 -> u32 -> ref code -> bytes -> mut {r} (slice u8) -> bool / state r :=
+  | left to bit made part xs when 5 ≤ left ∧ 56 ≤ bit ->
+    five (left - 5) (to + 5) (bit - fifth to bit made part xs) made part xs
+  | left to bit made part xs -> one left to bit made part xs
+
+// Put five bytes, and give the number of their bits. A code has 11 at most, so one look
+// is enough.
+let fifth : u32 -> u32 -> ref code -> bytes -> mut {r} (slice u8) -> u32 / state r :=
+  | to bit made part xs -> (
     let word := peek (bit - 56) part << 8;
     let log  := made.log;
     let a    := first word log made;
@@ -195,38 +235,36 @@ let five :
     let c    := first w2 log made;
     let w3   := w2 << (c & 15);
     let d    := first w3 log made;
-    let w4   := w3 << (d & 15);
-    let e    := first w4 log made;
-    put (a >> 8) xs;
-    put (b >> 8) xs;
-    put (c >> 8) xs;
-    put (d >> 8) xs;
-    put (e >> 8) xs;
-    let used := (a & 15) + (b & 15) + (c & 15) + (d & 15) + (e & 15);
-    five (left - 5) (bit - used) made part xs
+    let e    := first (w3 << (d & 15)) log made;
+    placed to (a >> 8) (b >> 8) (c >> 8) (d >> 8) (e >> 8) xs;
+    (a & 15) + (b & 15) + (c & 15) + (d & 15) + (e & 15)
   )
-  | left bit made part xs -> one left bit made part xs
+
+let placed :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u8) -> () / state r :=
+  | to a b c d e xs when to < 4294967200 ∧ to + 4 < slice.len xs -> (
+    xs[to] := u8 (a & 255);
+    xs[to + 1] := u8 (b & 255);
+    xs[to + 2] := u8 (c & 255);
+    xs[to + 3] := u8 (d & 255);
+    xs[to + 4] := u8 (e & 255);
+  )
+  | _ _ _ _ _ _ _ -> ()
 
 // The cell for the highest bits of a word.
 let first : u64 -> u32 -> ref code -> u32 :=
   | word log made -> u32 made.cells[u32 (word >> 53) >> (11 - log & 15) & 2047]
 
 let one :
-  u32 -> u32 -> ref code -> bytes -> mut {r} (vec u8) ->
-    bool / alloc, fail oom, state r :=
-  | 0 0 _ _ _ -> true
-  | 0 _ _ _ _ -> false
-  | left bit made part xs -> (
+  u32 -> u32 -> u32 -> ref code -> bytes -> mut {r} (slice u8) -> bool / state r :=
+  | 0 _ 0 _ _ _ -> true
+  | left to bit made part xs when 0 < left ∧ to < slice.len xs -> (
     let cell := u32 made.cells[below made.log bit part & 2047];
     match cell & 15 ≤ bit with
       | false -> false
       | true  -> (
-        put (cell >> 8) xs;
-        one (left - 1) (bit - (cell & 15)) made part xs
+        xs[to] := u8 (cell >> 8 & 255);
+        one (left - 1) (to + 1) (bit - (cell & 15)) made part xs
       )
   )
-
-let put : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
-  | byte xs -> match vec.push (u8 (byte & 255)) xs with
-    | ok _  -> ()
-    | err _ -> fail (oom ())
+  | _ _ _ _ _ _ -> false

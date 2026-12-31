@@ -10,10 +10,9 @@ let env.core.(
   num.(u8, u32, u64),
 )
 let env.std.(
-  num.u32.(width),
   zstd.codes, zstd.fitted, zstd.fse, zstd.turns,
   zstd.turns.(turns),
-  zstd.writer.(close, number, patch, put),
+  zstd.writer.(begin, close, number, patch, put),
 )
 
 let tables := (
@@ -84,9 +83,9 @@ let chosen :
 let counted : u32 -> ref (vec (u32, u32, u32)) -> mut {c} counts -> () / state c :=
   | at steps seen when at < vec.len steps -> (
     let (plain, count, back) := steps[at];
-    let run   := code_of 35 plain codes.runs[0..36]   & 63;
-    let copy  := code_of 52 count codes.copies[0..53] & 63;
-    let place := width (back + 3) - 1 & 63;
+    let run   := codes.run_of  plain & 63;
+    let copy  := codes.copy_of count & 63;
+    let place := codes.place_of (back + 3) & 63;
     seen.runs[run] := seen.runs[run] + 1;
     seen.copies[copy] := seen.copies[copy] + 1;
     seen.places[place] := seen.places[place] + 1;
@@ -100,50 +99,48 @@ let stream :
   u32 -> ref tables -> ref (vec (u32, u32, u32)) -> mut {r} (vec u8) ->
     () / alloc, fail oom, state r :=
   | n t steps xs -> (
-    let held := mut (stack.array u64 2);
-    let (run, copy, place) := written n true 0 0 0 t steps held xs;
-    put copy  t.copies.log held xs;
-    put place t.places.log held xs;
-    put run   t.runs.log   held xs;
-    close held xs
+    let pen := mut (stack.array u64 3);
+    begin pen xs;
+    let (run, copy, place) := written n true 0 0 0 t steps pen xs;
+    put copy  t.copies.log pen xs;
+    put place t.places.log pen xs;
+    put run   t.runs.log   pen xs;
+    close pen xs
   )
 
 let written :
   u32 -> bool -> u32 -> u32 -> u32 -> ref tables -> ref (vec (u32, u32, u32)) ->
-    mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    mut {w} (array u64 3) -> mut {r} (vec u8) ->
     (u32, u32, u32) / alloc, fail oom, state r, state w :=
-  | n last run copy place t steps held xs when 0 < n ∧ n ≤ vec.len steps -> (
+  | n last run copy place t steps pen xs when 0 < n ∧ n ≤ vec.len steps -> (
     let (plain, count, back) := steps[n - 1];
-    let run_code   := code_of 35 plain codes.runs[0..36];
-    let copy_code  := code_of 52 count codes.copies[0..53];
+    let run_code   := codes.run_of  plain;
+    let copy_code  := codes.copy_of count;
     let far        := back + 3;
-    let place_code := width far - 1;
-    let place_at   := turned last place_code place t.places held xs;
-    let copy_at    := turned last copy_code  copy  t.copies held xs;
-    let run_at     := turned last run_code   run   t.runs   held xs;
-    ranged run_code  plain codes.runs[0..36]   held xs;
-    ranged copy_code count codes.copies[0..53] held xs;
-    put (far - (u32 1 << (place_code & 31))) place_code held xs;
-    written (n - 1) false run_at copy_at place_at t steps held xs
+    let place_code := codes.place_of far;
+    let (place_at, bits1, size1) := turned last place_code place t.places;
+    let (copy_at, bits2, size2) := turned last copy_code copy t.copies;
+    let (run_at, bits3, size3) := turned last run_code run t.runs;
+    // Three states take 26 bits at most, and a run and a copy 32.
+    let low := bits1 | (bits2 << (size1 & 31));
+    put (low | (bits3 << (size1 + size2 & 31))) (size1 + size2 + size3) pen xs;
+    let (more1, wide1) := ranged run_code plain codes.runs[0..36];
+    let (more2, wide2) := ranged copy_code count codes.copies[0..53];
+    put (more1 | (more2 << (wide1 & 31))) (wide1 + wide2) pen xs;
+    put (far - (u32 1 << (place_code & 31))) place_code pen xs;
+    written (n - 1) false run_at copy_at place_at t steps pen xs
   )
   | _ _ run copy place _ _ _ _ -> (run, copy, place)
 
-let turned :
-  bool -> u32 -> u32 -> ref turns -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
-    u32 / alloc, fail oom, state r, state w :=
-  | true symbol _ t _ _         -> turns.last symbol t
-  | false symbol next t held xs -> turns.before symbol next t held xs
+// The last step has any state with its symbol, and no bits lead on from there.
+let turned : bool -> u32 -> u32 -> ref turns -> (u32, u32, u32) :=
+  | true symbol _ t     -> (turns.last symbol t, 0, 0)
+  | false symbol next t -> turns.before symbol next t
 
-// The last code whose range starts at a number or before it.
-let code_of : u32 -> u32 -> slice u32 -> u32 :=
-  | 0 _ _ -> 0
-  | code n entries when code < slice.len entries ∧ entries[code] >> 5 ≤ n -> code
-  | code n entries -> code_of (code - 1) n entries
-
-// Put the place of a number in the range of its code.
-let ranged :
-  u32 -> u32 -> slice u32 -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
-    () / alloc, fail oom, state r, state w :=
-  | code n entries held xs when code < slice.len entries ->
-    put (n - (entries[code] >> 5)) (entries[code] & 31) held xs
-  | _ _ _ _ _ -> ()
+// The place of a number in the range of its code, and how many bits that takes.
+let ranged : u32 -> u32 -> slice u32 -> (u32, u32) :=
+  | code n entries when code < slice.len entries -> (
+    n - (entries[code] >> 5),
+    entries[code] & 31
+  )
+  | _ _ _ -> (0, 0)

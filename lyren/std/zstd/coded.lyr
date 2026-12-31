@@ -14,7 +14,7 @@ let env.std.(
   zstd.bits.(keep),
   zstd.fse, zstd.turns,
   zstd.turns.(turns),
-  zstd.writer.(close, number, patch, put),
+  zstd.writer.(begin, close, four, number, patch, put),
 )
 
 // Put the section of some literals behind the bytes of a vec. Fewer than 32 are not worth
@@ -73,10 +73,15 @@ let lengths :
   u32 -> mut {c} (array u32 256) -> mut {o} (array u32 256) -> u32 / state c, state o :=
   | 0 _ _ -> 0
   | rounds counts codes -> (
-    let sums  := mut (stack.array u32 512);
+    let keys  := mut (stack.array u32 256);
     let above := mut (stack.array u32 512);
-    copied 0 counts sums;
-    joined 256 sums above;
+    let n     := listed 0 0 counts keys;
+    sorted 40 40 n keys;
+    sorted 13 13 n keys;
+    sorted 4  4  n keys;
+    sorted 1  1  n keys;
+    let sums := mut (stack.array u32 256);
+    joined (n - 1) 0 0 0 n keys sums above;
     let log := deep 512 above codes 0;
     match log ≤ 11 with
       | true  -> log
@@ -86,12 +91,42 @@ let lengths :
       )
   )
 
-let copied : u32 -> ref (array u32 256) -> mut {s} (array u32 512) -> () / state s :=
-  | at counts sums when at < 256 -> (
-    sums[at] := counts[at];
-    copied (at + 1) counts sums
+// The bytes that occur, each below its count, so that their order is that of the counts.
+let listed :
+  u32 -> u32 -> ref (array u32 256) -> mut {k} (array u32 256) -> u32 / state k :=
+  | at n counts keys when at < 256 -> (
+    match counts[at] with
+      | 0     -> listed (at + 1) n counts keys
+      | count -> (
+        keys[n & 255] := count << 8 | at;
+        listed (at + 1) (n + 1) counts keys
+      )
   )
-  | _ _ _ -> ()
+  | _ n _ _ -> n
+
+// A round of Shell's sort: the numbers that stand a gap apart come in order.
+let sorted : u32 -> u32 -> u32 -> mut {k} (array u32 256) -> () / state k :=
+  | at gap n keys when at < n ∧ at < 256 -> (
+    slid 256 at gap keys[at] keys;
+    sorted (at + 1) gap n keys
+  )
+  | _ _ _ _ -> ()
+
+// Each step goes a gap down, so 256 are enough.
+let slid : u32 -> u32 -> u32 -> u32 -> mut {k} (array u32 256) -> () / state k :=
+  | steps at gap key keys when 0 < steps ∧ gap ≤ at ∧ at < 256 -> (
+    match keys[at - gap] with
+      | other when key < other -> (
+        keys[at] := other;
+        slid (steps - 1) (at - gap) gap key keys
+      )
+      | _ -> (
+        keys[at] := key;
+      )
+  )
+  | _ at _ key keys -> (
+    keys[at & 255] := key;
+  )
 
 let halved : u32 -> mut {c} (array u32 256) -> () / state c :=
   | at counts when at < 256 -> (
@@ -100,35 +135,35 @@ let halved : u32 -> mut {c} (array u32 256) -> () / state c :=
   )
   | _ _ -> ()
 
-// Join the two smallest nodes until one is left. The bytes are the nodes below 256. A
-// node that is joined has the sum 0 and knows the one above it.
+// Join the two smallest nodes until one is left. The bytes wait in the order of their
+// counts, and the sums only grow, so the smallest node is the first of one of the two
+// rows. Both numbers tell where these rows start. The nodes of the bytes are those below
+// 256, and a sum has the one 256 behind its place.
 let joined :
-  u32 -> mut {s} (array u32 512) -> mut {a} (array u32 512) -> () / state a, state s :=
-  | next sums above when next < 512 -> (
-    let first := smallest 0 next 512 sums;
-    let one   := sums[first & 511];
-    sums[first & 511] := 0;
-    match smallest 0 next 512 sums with
-      | 512    -> ()
-      | second -> (
-        sums[next] := one + sums[second & 511];
-        sums[second & 511] := 0;
-        above[first & 511] := next;
-        above[second & 511] := next;
-        joined (next + 1) sums above
-      )
+  u32 -> u32 -> u32 -> u32 -> u32 -> ref (array u32 256) -> mut {s} (array u32 256) ->
+    mut {a} (array u32 512) -> () / state a, state s :=
+  | 0 _ _ _ _ _ _ _ -> ()
+  | left byte node next n keys sums above -> (
+    let (a, one, byte1, node1) := least byte node next n keys sums;
+    let (b, two, byte2, node2) := least byte1 node1 next n keys sums;
+    sums[next & 255] := one + two;
+    above[a & 511] := next + 256;
+    above[b & 511] := next + 256;
+    joined (left - 1) byte2 node2 (next + 1) n keys sums above
   )
-  | _ _ _ -> ()
 
-// The node with the smallest sum above 0, or 512 if there is none.
-let smallest : u32 -> u32 -> u32 -> ref (array u32 512) -> u32 :=
-  | at stop best sums when at < stop ∧ at < 512 -> (
-    match sums[at] with
-      | 0 -> smallest (at + 1) stop best sums
-      | n when best < 512 ∧ sums[best & 511] ≤ n -> smallest (at + 1) stop best sums
-      | _                                        -> smallest (at + 1) stop at   sums
+// The smallest node, its number and where the rows start behind it. A byte goes before a
+// sum that is not smaller.
+let least :
+  u32 -> u32 -> u32 -> u32 -> ref (array u32 256) -> ref (array u32 256) ->
+    (u32, u32, u32, u32) :=
+  | byte node next n keys sums -> (
+    let key := keys[byte & 255];
+    let sum := sums[node & 255];
+    match byte < n ∧ (next ≤ node ∨ key >> 8 ≤ sum) with
+      | true  -> (key & 255, key >> 8, byte + 1, node)
+      | false -> (node + 256, sum, byte, node + 1)
   )
-  | _ _ best _ -> best
 
 // Turn the node above each one into its depth, from the root down, since a node always
 // has a lower index than the one above it. A byte that does not occur has none above it,
@@ -172,7 +207,7 @@ let packed :
     weighed 1 0 log codes;
     match form with
       | 0 -> stream 0 n data codes xs
-      | _ -> four data codes xs;
+      | _ -> quarters data codes xs;
     let made := vec.len xs - start - size;
     match told ∧ made < n with
       | true  ->
@@ -222,25 +257,27 @@ let paired :
     let t      := mut (turns.empty ());
     turns.take table t;
     keep shares xs;
-    let held   := mut (stack.array u64 2);
+    let pen := mut (stack.array u64 3);
+    begin pen xs;
     let last   := turns.last (weight (top - 1) log codes) t;
     let before := turns.last (weight (top - 2) log codes) t;
-    let (first, second) := turned (top - 2) before last log codes t held xs;
-    put second 6 held xs;
-    put first  6 held xs;
-    close held xs
+    let (first, second) := turned (top - 2) before last log codes t pen xs;
+    put second 6 pen xs;
+    put first  6 pen xs;
+    close pen xs
   )
   | _ _ _ _ -> ()
 
 // now is the state of the weight at n, and behind the one of the weight after it.
 let turned :
   u32 -> u32 -> u32 -> u32 -> ref (array u32 256) -> ref turns ->
-    mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    mut {w} (array u64 3) -> mut {r} (vec u8) ->
     (u32, u32) / alloc, fail oom, state r, state w :=
   | 0 now behind _ _ _ _ _ -> (now, behind)
-  | n now behind log codes t held xs -> (
-    let at := turns.before (weight (n - 1) log codes) behind t held xs;
-    turned (n - 1) at now log codes t held xs
+  | n now behind log codes t pen xs -> (
+    let (at, bits, count) := turns.before (weight (n - 1) log codes) behind t;
+    put bits count pen xs;
+    turned (n - 1) at now log codes t pen xs
   )
 
 let pairs :
@@ -288,7 +325,7 @@ let coded : u32 -> u32 -> u32 -> u32 -> mut {o} (array u32 256) -> u32 / state o
 
 // Three sizes, and four streams, of which each but the last one has a quarter of the
 // literals, rounded up.
-let four :
+let quarters :
   bytes -> ref (array u32 256) -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | data codes xs -> (
     let each  := slice.len data + 3 >> 2;
@@ -311,18 +348,40 @@ let stream :
   u32 -> u32 -> bytes -> ref (array u32 256) -> mut {r} (vec u8) ->
     () / alloc, fail oom, state r :=
   | from stop data codes xs -> (
-    let held := mut (stack.array u64 2);
-    backward (stop - from) from data codes held xs;
-    close held xs
+    let pen := mut (stack.array u64 3);
+    begin pen xs;
+    backward (stop - from) from data codes 0 0 pen xs;
+    close pen xs
   )
 
+// Two codes have 22 bits at most, and fewer than 32 wait, so 64 bits have room for them.
 let backward :
-  u32 -> u32 -> bytes -> ref (array u32 256) -> mut {w} (array u64 2) ->
+  u32 -> u32 -> bytes -> ref (array u32 256) -> u64 -> u64 -> mut {w} (array u64 3) ->
     mut {r} (vec u8) -> () / alloc, fail oom, state r, state w :=
-  | 0 _ _ _ _ _ -> ()
-  | left from data codes held xs when from + (left - 1) < slice.len data -> (
-    let code := codes[u32 data[from + (left - 1)] & 255];
-    put (code >> 8) (code & 15) held xs;
-    backward (left - 1) from data codes held xs
+  | left from data codes word count pen xs
+    when 2 ≤ left
+      ∧ from + (left - 1) < slice.len data
+      ∧ from + (left - 2) < slice.len data -> (
+        let a    := codes[u32 data[from + (left - 1)] & 255];
+        let b    := codes[u32 data[from + (left - 2)] & 255];
+        let some := count + u64 (a & 15);
+        let low  := word | (u64 (a >> 8) << (count & 63));
+        let more := low | (u64 (b >> 8) << (some & 63));
+        let all  := some + u64 (b & 15);
+        match all < 32 with
+          | true  -> backward (left - 2) from data codes more all pen xs
+          | false -> (
+            four (u32 (more & 0xffffffff)) pen xs;
+            backward (left - 2) from data codes (more >> 32) (all - 32) pen xs
+          )
+      )
+  | left from data codes word count pen xs -> (
+    pen[0] := word;
+    pen[1] := count;
+    match 0 < left ∧ from < slice.len data with
+      | true  -> (
+        let code := codes[u32 data[from] & 255];
+        put (code >> 8) (code & 15) pen xs
+      )
+      | false -> ()
   )
-  | _ _ _ _ _ _ -> ()

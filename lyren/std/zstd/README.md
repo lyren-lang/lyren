@@ -2,7 +2,8 @@
 
 [zstd.lyr](zstd.lyr) · [literals.lyr](literals.lyr) · [sequences.lyr](sequences.lyr) ·
 [huffman.lyr](huffman.lyr) · [fse.lyr](fse.lyr) · [codes.lyr](codes.lyr) ·
-[bits.lyr](bits.lyr) · [xxh64.lyr](xxh64.lyr) · [pack.lyr](pack.lyr) ·
+[bits.lyr](bits.lyr) · [moves.lyr](moves.lyr) · [xxh64.lyr](xxh64.lyr) ·
+[pack.lyr](pack.lyr) ·
 [coded.lyr](coded.lyr) · [steps.lyr](steps.lyr) · [fitted.lyr](fitted.lyr) ·
 [turns.lyr](turns.lyr) · [writer.lyr](writer.lyr) ·
 [Suite](spec.lyr) · [Suite of the written frames](write_spec.lyr) ·
@@ -128,6 +129,25 @@ stand in the bits as states of three [tables](fse.lyr). Both are read from their
 Each step takes a byte, a symbol or a sequence, so a number that is known before bounds the
 steps, and the type of `into` has no `diverge`.
 
+The bytes of a block go into the vec [eight at a time](moves.lyr). The vec may be longer
+than its data for that moment, but only within its capacity, so this takes no storage.
+
+## Speed
+
+Megabytes of unpacked data in a second, on one core of an Apple M3 Pro. The frames to read
+come from zstd at level 3, and zstd writes at level 1. All frames have a sum, which is checked.
+
+| Data | Bytes | Read | zstd 1.6.0 | Write | zstd 1.6.0 |
+| --- | --- | --- | --- | --- | --- |
+| Lyren sources | 4,055,010 | 544 | 1,475 | 156 | 550 |
+| A program of macOS | 5,634,880 | 448 | 1,210 | 143 | 649 |
+| Random words | 4,000,000 | 576 | 1,547 | 138 | 606 |
+| A page in Japanese | 10,050 | 405 | 1,058 | 167 | 508 |
+| A part of a source | 1,000 | 189 | 479 | 69 | 267 |
+
+Lanes of `simd` in [moves.lyr](moves.lyr) made the reader about a fifth faster. They are
+not there, since a program built with `--memory` cannot have them yet.
+
 ## How it is tested
 
 The [suite](spec.lyr) has frames of zstd 1.6.0 and some made by hand, for each kind of
@@ -137,8 +157,8 @@ The [suite of the written frames](write_spec.lyr) reads each frame again, and ha
 of the short ones and the size and the sum of the long ones. zstd unpacked the same frames
 to the same data.
 
-`lyr test --mutate` stops at a limit of the evaluator here. Of 57 changes of the modules, each
-tried alone and as a native program, the suites show 55. One of the others lets the writer
+`lyr test --mutate` stops at a limit of the evaluator here. Of 95 changes of the modules, each
+tried alone and as a native program, the suites show 93. One of the others lets the writer
 copy from beyond the window of 8 MiB, which needs more data than a suite should have. zstd
 read a frame of 20 MB of this writer that has such repeats. The other one drops the limit of
 127 bytes for the packed weights, and no data that reaches it has been found.
@@ -148,9 +168,8 @@ with up to 700,000 of them: 1,818 frames of zstd at levels from -5 to 22 and 174
 this writer, without a difference. So did 14,270 more frames of this writer, for literals
 of each number of different bytes, sizes around the limits of the format and copies of many
 lengths and distances.
-125,000 frames of zstd, cut or changed, stopped no program. None that zstd takes for damaged
-was read, and where both read one, the data was the same. For 1.8 MB that stand for 8 MB of
-words, a program that reads them takes 30 ms on an Apple M3 Pro.
+120,000 frames of zstd, cut or changed, stopped no program. None that zstd takes for damaged
+was read, and where both read one, the data was the same.
 
 The [transcript](../../../tests/next/zstd/transcript.txt) runs the program of this page with
 the evaluator and as a native program.

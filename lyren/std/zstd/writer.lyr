@@ -1,15 +1,16 @@
 // env.std.zstd.writer: how the parts of a frame are written. Bits go into bytes from the
-// lowest one on. Those that do not fill a byte yet wait in the first of two numbers, and
-// the second says how many they are.
+// lowest one on. A pen has three numbers: the bits that no byte has yet, how many they
+// are, and the index of the next byte. The vec may be longer than that until the end.
 let env.core.(
-  array.(array, vec),
+  array.(array, slice, vec),
   bool.(false, true),
   effect.(fail, state),
   failure.(oom),
-  mem.(alloc, mut),
+  mem.(alloc, mut, ref, stack),
   num.(u8, u32, u64),
   result.(err, ok),
 )
+let env.std.zstd.moves.(ready)
 
 // The lowest bytes of a number, the lowest one first.
 let {pub} number : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
@@ -29,40 +30,67 @@ let {pub} patch : u32 -> u32 -> u64 -> mut {r} (vec u8) -> () / state r :=
   )
   | _ _ _ _ -> ()
 
+// Bits start behind the bytes of a vec.
+let {pub} begin : mut {w} (array u64 3) -> ref (vec u8) -> () / state w :=
+  | pen xs -> (
+    pen[0] := 0;
+    pen[1] := 0;
+    pen[2] := u64 (vec.len xs);
+  )
+
 // End the bits with a 1, by which a reader finds the last one. Zeros fill the byte.
 let {pub} close :
-  mut {w} (array u64 2) -> mut {r} (vec u8) -> () / alloc, fail oom, state r, state w :=
-  | held xs -> (
-    put 1 1 held xs;
-    fill held xs
+  mut {w} (array u64 3) -> mut {r} (vec u8) -> () / alloc, fail oom, state r, state w :=
+  | pen xs -> (
+    put 1 1 pen xs;
+    fill pen xs
   )
 
-// Give the bits that wait to the vec, with zeros above them.
+// Give the bits that wait to the vec, with zeros above them, and end it there.
 let {pub} fill :
-  mut {w} (array u64 2) -> mut {r} (vec u8) -> () / alloc, fail oom, state r, state w :=
-  | held xs -> match held[1] with
-    | 0 -> ()
-    | _ -> number 1 (u32 (held[0] & 255)) xs
-
-// Add some bits behind those that wait, and give each whole byte to the vec. At most 23
-// bits come at once and fewer than 8 wait, so three bytes leave at most.
-let {pub} put :
-  u32 -> u32 -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
-    () / alloc, fail oom, state r, state w :=
-  | bits count held xs -> (
-    held[0] := held[0] | (u64 bits << (held[1] & 63));
-    held[1] := held[1] + u64 count;
-    given held xs;
-    given held xs;
-    given held xs
+  mut {w} (array u64 3) -> mut {r} (vec u8) -> () / alloc, fail oom, state r, state w :=
+  | pen xs -> (
+    let size := u32 (pen[1] + 7 >> 3 & 7);
+    let at   := u32 (pen[2] & 0xffffffff);
+    vec.truncate at xs;
+    number size (u32 (pen[0] & 0xffffffff)) xs
   )
 
-let given :
-  mut {w} (array u64 2) -> mut {r} (vec u8) -> () / alloc, fail oom, state r, state w :=
-  | held xs -> match 8 ≤ held[1] with
-    | true  -> (
-      number 1 (u32 (held[0] & 255)) xs;
-      held[0] := held[0] >> 8;
-      held[1] := held[1] - 8;
-    )
-    | false -> ()
+// Add some bits, 32 at most, behind those that wait, of which there are fewer than 32.
+let {pub} put :
+  u32 -> u32 -> mut {w} (array u64 3) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state w :=
+  | bits count pen xs -> (
+    let word := pen[0] | (u64 bits << (pen[1] & 63));
+    let all  := pen[1] + u64 count;
+    match all < 32 with
+      | true  -> (
+        pen[0] := word;
+        pen[1] := all;
+      )
+      | false -> (
+        four (u32 (word & 0xffffffff)) pen xs;
+        pen[0] := word >> 32;
+        pen[1] := all - 32;
+      )
+  )
+
+// Write four bytes.
+let {pub} four :
+  u32 -> mut {w} (array u64 3) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state w :=
+  | x pen xs -> (
+    let at := u32 (pen[2] & 0xffffffff);
+    pen[2] := pen[2] + 4;
+    ready at 4 xs;
+    placed x at xs
+  )
+
+let placed : u32 -> u32 -> mut {r} (vec u8) -> () / state r :=
+  | x at xs when at < 4294967292 ∧ at + 3 < vec.len xs -> (
+    xs[at] := u8 (x & 255);
+    xs[at + 1] := u8 (x >> 8 & 255);
+    xs[at + 2] := u8 (x >> 16 & 255);
+    xs[at + 3] := u8 (x >> 24);
+  )
+  | _ _ _ -> ()

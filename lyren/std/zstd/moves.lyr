@@ -1,0 +1,170 @@
+// env.std.zstd.moves: bytes that go to a place in a vec, eight at a time. A move may write
+// up to seven bytes behind its last one if the vec has them. Whoever moves knows where the
+// bytes end, and cuts the vec there.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, stack),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes),
+)
+let env.alloc.vec.(reserve)
+
+// The same as ready for count bytes that come again from back bytes before the index. If
+// they need storage, the vec asks for it in steps, as it would if each step copied what is
+// there: the first back bytes, twice as many, and so on up to 256.
+let {pub} stretch :
+  u32 -> u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | to count _ xs when to + count + 8 ≤ vec.len xs -> ()
+  | to count back xs -> (
+    match vec.capacity xs < to + count with
+      | true  -> stepped count to count back xs
+      | false -> ();
+    ready to count xs
+  )
+
+// Each step has a byte at least, so left bounds them.
+let stepped :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | left to count back xs when 0 < left ∧ 0 < count ∧ 0 < back -> (
+    let step := smaller count (smaller back 256);
+    ready to step xs;
+    match step with
+      | n when n = back ->
+        stepped (left - 1) (to + step) (count - step) (back + back) xs
+      | _               -> stepped (left - 1) (to + step) (count - step) back xs
+  )
+  | _ _ _ _ _ -> ()
+
+let smaller : u32 -> u32 -> u32 :=
+  | a b when a < b -> a
+  | _ b            -> b
+
+// Make a vec long enough for count bytes at an index. It gets more bytes only where that
+// takes no storage, so an arena that has room for the data is enough.
+let {pub} ready : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | to count xs when to + count + 8 ≤ vec.len xs -> ()
+  | to count xs -> (
+    match vec.len xs < to + count with
+      | true  -> asked (to + count - vec.len xs) xs
+      | false -> ();
+    match vec.capacity xs - vec.len xs with
+      | spare when spare < 1024 -> longer spare xs
+      | _                       -> longer 1024  xs
+  )
+
+let asked : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | more xs -> match reserve more xs with
+    | ok _  -> longer more xs
+    | err _ -> fail (oom ())
+
+let longer : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ -> ()
+  | left xs when 1024 < left -> (
+    zeros 1024 xs;
+    longer (left - 1024) xs
+  )
+  | left xs -> zeros left xs
+
+let zeros : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | n xs when n ≤ 1024 -> (
+    let some := stack.array u8 1024;
+    match vec.append some[0..n] xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+  | _ _ -> ()
+
+// Move count bytes of other data, from one index to another. Lanes of simd would take
+// fewer steps, but a program built with --memory cannot have them yet.
+let {pub} take : u32 -> u32 -> u32 -> bytes -> mut {r} (slice u8) -> () / state r :=
+  | count from to data xs
+    when from < 4294967200
+      ∧ from + 7 < slice.len data
+      ∧ to < 4294967200
+      ∧ to + 7 < slice.len xs -> (
+        let b0 := data[from];
+        let b1 := data[from + 1];
+        let b2 := data[from + 2];
+        let b3 := data[from + 3];
+        let b4 := data[from + 4];
+        let b5 := data[from + 5];
+        let b6 := data[from + 6];
+        let b7 := data[from + 7];
+        xs[to] := b0;
+        xs[to + 1] := b1;
+        xs[to + 2] := b2;
+        xs[to + 3] := b3;
+        xs[to + 4] := b4;
+        xs[to + 5] := b5;
+        xs[to + 6] := b6;
+        xs[to + 7] := b7;
+        match count ≤ 8 with
+          | true  -> ()
+          | false -> take (count - 8) (from + 8) (to + 8) data xs
+      )
+  | count from to data xs -> singles count from to data xs
+
+let singles : u32 -> u32 -> u32 -> bytes -> mut {r} (slice u8) -> () / state r :=
+  | count from to data xs
+    when 0 < count ∧ from < slice.len data ∧ to < slice.len xs -> (
+      xs[to] := data[from];
+      singles (count - 1) (from + 1) (to + 1) data xs
+    )
+  | _ _ _ _ _ -> ()
+
+// Put count bytes again that stand back bytes before an index. They can be bytes that
+// this move wrote. If back is below 8, the first ones go one by one, up to a multiple of
+// back that is not. The same bytes stand that far back as well.
+let {pub} again : u32 -> u32 -> u32 -> mut {r} (slice u8) -> () / state r :=
+  | count back to xs when 8 ≤ back -> whole count (to - back) to xs
+  | count back to xs -> (
+    let far := match back with
+      | n when 4 ≤ n -> n + n
+      | n when 2 ≤ n -> n << 2
+      | n            -> n << 3;
+    match count ≤ far with
+      | true  -> near count (to - back) to xs
+      | false -> (
+        near far (to - back) to xs;
+        whole (count - far) to (to + far) xs
+      )
+  )
+
+let near : u32 -> u32 -> u32 -> mut {r} (slice u8) -> () / state r :=
+  | count from to xs when 0 < count ∧ from < slice.len xs ∧ to < slice.len xs -> (
+    xs[to] := xs[from];
+    near (count - 1) (from + 1) (to + 1) xs
+  )
+  | _ _ _ _ -> ()
+
+let whole : u32 -> u32 -> u32 -> mut {r} (slice u8) -> () / state r :=
+  | count from to xs
+    when from < 4294967200
+      ∧ from + 7 < slice.len xs
+      ∧ to < 4294967200
+      ∧ to + 7 < slice.len xs -> (
+        let b0 := xs[from];
+        let b1 := xs[from + 1];
+        let b2 := xs[from + 2];
+        let b3 := xs[from + 3];
+        let b4 := xs[from + 4];
+        let b5 := xs[from + 5];
+        let b6 := xs[from + 6];
+        let b7 := xs[from + 7];
+        xs[to] := b0;
+        xs[to + 1] := b1;
+        xs[to + 2] := b2;
+        xs[to + 3] := b3;
+        xs[to + 4] := b4;
+        xs[to + 5] := b5;
+        xs[to + 6] := b6;
+        xs[to + 7] := b7;
+        match count ≤ 8 with
+          | true  -> ()
+          | false -> whole (count - 8) (from + 8) (to + 8) xs
+      )
+  | count from to xs -> near count from to xs
