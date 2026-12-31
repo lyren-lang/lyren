@@ -1,15 +1,12 @@
 // Base64 of RFC 4648. Three bytes become four characters of six bits.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, put, put4, size)
-let env.package.cmp.(common, same, smaller)
+let env.s0.mem.(alloc, bytes, put, put4, size)
 
-let env.package.encoding.sextets.(encode_group, sextet, sign)
+let env.package.encoding.sextets.(decode_group, encode_group, payload_end, sextet, sign)
 let {pub} env.package.encoding.sextets.(encoded_size, standard, url, variant)
 
 let env.package.num.digits.(digit, mark, other)
-
-let env.package.text.copy.(drop, take)
 
 let {pub} encode : variant -> bytes -> bytes :=
   | form data -> (
@@ -63,57 +60,29 @@ let {pub} decoded := (
 
 let {pub} decode : variant -> bytes -> decoded :=
   | form text -> (
-    let stop   := symbols_end form text 0;
-    let ending := drop stop text;
-    let filler := filler_of form (stop % 4);
-    match stop with
-      | _ when stop % 4 = 1 -> wrong stop
-      | _ when same ending filler ->
-        decode_from form text stop (alloc (stop * 3 / 4)) 0 0
-      | _                         -> wrong (stop + common ending filler)
+    let (valid, stop) := payload_end form text;
+    match valid with
+      | true  -> decode_from form text stop (alloc (stop * 3 / 4)) 0 0
+      | false -> wrong stop
   )
-
-let filler_of : variant -> u32 -> bytes :=
-  | form used -> match form with
-    | url -> ""
-    | standard -> match used with
-      | 0 -> ""
-      | _ -> take (4 - used) "=="
-
-let symbols_end : variant -> bytes -> u32 -> u32 :=
-  | form text at -> match at with
-    | _ when at < size text -> match value form (get (text, at)) with
-      | digit _ -> symbols_end form text (at + 1)
-      | other   -> at
-    | _                     -> at
 
 let decode_from : variant -> bytes -> u32 -> bytes -> u32 -> u32 -> decoded :=
   | form text stop region start at -> match start with
-      | _ when start < stop -> (
-        let high := number_at form text stop start * 64;
-        let half := (high + number_at form text stop (start + 1)) * 4096;
-        let low  := number_at form text stop (start + 2) * 64;
-        let word := half + low + number_at form text stop (start + 3);
-        let used := smaller 4 (stop - start) - 1;
-        match put_bytes region used word at with
-          | 0 -> decode_from form text stop region (start + 4) (at + 3)
-          | _ -> wrong (stop - 1)
-      )
-      | _                   -> means region
-
-// A character past the last one counts as zero.
-let number_at : variant -> bytes -> u32 -> u32 -> u32 :=
-  | form text stop at -> match at with
-    | _ when at < stop -> match value form (get (text, at)) with
-      | digit number -> number
-      | other        -> 0
-    | _                -> 0
-
-// Put the highest of 24 bits as bytes. The answer is what is left of them.
-let put_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | region used word at -> match used with
-    | 0 -> word
-    | _ -> (
-      let _ := put (region, at, word / 65536);
-      put_bytes region (used - 1) (word % 65536 * 256) (at + 1)
+    | _ when start < stop -> (
+      let (n, word) := decode_group form text start stop;
+      match n with
+        | 0 -> wrong (stop - 1)
+        | 1 -> (let _ := put (region, at, word); means region)
+        | 2 -> (
+          let _ := put (region, at, word / 256);
+          let _ := put (region, at + 1, word % 256);
+          means region
+        )
+        | _ -> (
+          let _ := put (region, at, word / 65536);
+          let _ := put (region, at + 1, word / 256 % 256);
+          let _ := put (region, at + 2, word % 256);
+          decode_from form text stop region (start + 4) (at + 3)
+        )
     )
+    | _                   -> means region

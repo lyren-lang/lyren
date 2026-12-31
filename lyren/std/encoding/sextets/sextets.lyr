@@ -2,6 +2,7 @@
 let env.core.(
   arith.(div, rem),
   array.(slice),
+  bool.(bool, false, true),
   mem.(ref),
   num.(u8, u32),
   option.(none, option, some),
@@ -72,3 +73,64 @@ let pad : variant -> u32 -> u32 -> (u32, u32) :=
   | url prefix count  -> (count, prefix)
   | standard prefix 2 -> (4, prefix + 65536 * 61 + 16777216 * 61)
   | standard prefix _ -> (4, prefix + 16777216 * 61)
+
+// Validate the alphabet and the entire suffix before examining unused
+// bits. Report the first wrong or missing filler, even on a short tail.
+let {pub} payload_end : variant -> ref (slice u8) -> (bool, u32) :=
+  | form text -> (
+    let stop := symbols_end form text 0;
+    match rem stop 4 with
+      | 1    -> (false, stop)
+      | used -> (
+        let expected := match form with
+          | standard when 0 < used -> 4 - used
+          | _                      -> 0;
+        let end := padding_end text stop expected;
+        match end with
+          | _ when (end = slice.len text) ∧ (end - stop = expected) -> (true, stop)
+          | _                                                       -> (false, end)
+      )
+  )
+
+let symbols_end : variant -> ref (slice u8) -> u32 -> u32 :=
+  | form text i when i < slice.len text -> (
+    match sextet form (u32 text[i]) with
+      | some _ -> symbols_end form text (i + 1)
+      | none   -> i
+  )
+  | _ _ i -> i
+
+let padding_end : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | text i left when 0 < left ∧ i < slice.len text ∧ (text[i] = 61) ->
+    padding_end text (i + 1) (left - 1)
+  | _ i _ -> i
+
+// Decode the next group from the validated prefix. Return its length
+// and bytes, most significant first. Zero bytes means an invalid group.
+let {pub} decode_group : variant -> ref (slice u8) -> u32 -> u32 -> (u32, u32) :=
+  | form text i end when i < end ∧ end ≤ slice.len text ∧ 2 ≤ end - i -> (
+    let n := end - i;
+    let a := digit_at form text i;
+    let b := digit_at form text (i + 1);
+    let c := match n with
+      | 2 -> 0
+      | _ -> digit_at form text (i + 2);
+    let d := match n with
+      | _ when n < 4 -> 0
+      | _            -> digit_at form text (i + 3);
+    match n with
+      | _ when 63 < a ∨ 63 < b ∨ 63 < c ∨ 63 < d -> (0, 0)
+      | 2 when rem b 16 = 0 -> (1, a * 4 + div b 16)
+      | 3 when rem c 4 = 0  -> (2, a * 1024 + b * 16 + div c 4)
+      | _ when 4 ≤ n        -> (3, a * 262144 + b * 4096 + c * 64 + d)
+      | _                   -> (0, 0)
+  )
+  | _ _ _ _ -> (0, 0)
+
+let digit_at : variant -> ref (slice u8) -> u32 -> u32 :=
+  | form text i when i < slice.len text -> (
+    match sextet form (u32 text[i]) with
+      | some n -> u32 n
+      | none   -> 64
+  )
+  | _ _ _ -> 64

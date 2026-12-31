@@ -71,6 +71,9 @@ interface converts the result to `digit` or `other`.
 
 `base64.decode` accepts one text for each region. It refuses a missing or
 extra filler, a line break, and bits that the last character has too many.
+The Full reader checks the complete suffix before the unused bits of the
+last group. For example, standard Base64 rejects `Zh=!` at byte 3 and
+`Zh==` at byte 1. The offsets start at zero.
 
 [The full-dialect helpers](../num/words/words.lyr) read two `u4` digits and
 return the byte or the offset of the first invalid or missing digit. They
