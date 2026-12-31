@@ -255,6 +255,7 @@ arm copies a text in front of the clause, in a program whose texts go back.
 | --- | --- |
 | A handler in a library or a world, which has no such header | `unsupported effects` |
 | An owner in a lambda inside of the work behind `k`, as in any other lambda | `unsupported type` |
+| Work behind `k` that gives a function which it makes, whose [environment](programs.md#functions-that-a-call-makes) would lie in its frame | `unsupported memory` |
 | An operation of the host with `async` that has a clause and still reaches the host | `unsupported effects` |
 | A vec, an array or a cell as an input of a request, which the checker does not take either | `unsupported memory` |
 
