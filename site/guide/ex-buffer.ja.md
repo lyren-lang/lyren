@@ -9,8 +9,9 @@
 ```lyren
 let env.core.(
   array.(array, slice),
-  effect.(log, state),
-  mem.(mut),
+  effect.(fail, log, state),
+  failure.(oom),
+  mem.(alloc, mut),
   num.(u8, u32),
   option.(none, some),
   result.(err, ok),
@@ -49,7 +50,7 @@ let reverse : mut (array u8 16) -> u32 -> u32 -> () / state :=
   )
   | _ _ _ -> ()
 
-let show : bytes -> u32 -> () / log :=
+let show : bytes -> u32 -> () / log, alloc, fail oom :=
   | data n when n ≤ slice.len data -> (
     let result := data[0..n];
     match str.from_utf8 result with

@@ -7,7 +7,14 @@ A line feed has value 10. Divide by 16 and keep both the quotient and the remain
 :::
 
 ```lyren
-let env.core.(arith.(div, mod), effect.(log), mem.(ref), num.(u8), text.(str))
+let env.core.(
+  arith.(div, mod),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u8),
+  text.(str),
+)
 
 let env.std.(encoding.hex, io.(print, println), slice)
 
@@ -18,7 +25,7 @@ let main :=
     println ""
   )
 
-let emit : hex.letters -> ref u8 -> () / log :=
+let emit : hex.letters -> ref u8 -> () / log, alloc, fail oom :=
   | style b -> (
     print "${hex.digit style (div b 16)}";
     print "${hex.digit style (mod b 16)}"

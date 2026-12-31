@@ -11,7 +11,12 @@
 ```lyren full
 // A poll that anybody can ask over HTTP. app says what each request means, and main puts
 // it behind a port.
-let env.core.(mem.(ref), num.(u32))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+)
 let env.std.(http, http.(get, missing, post, reply, request))
 
 let votes := (
@@ -22,14 +27,14 @@ let votes := (
 let main :=
   | () -> votes (tea := 0, coffee := 0) |> http.serve 8080 app
 
-let app : request -> ref votes -> reply votes :=
+let app : request -> ref votes -> reply votes / alloc, fail oom :=
   | (get "/score") v             -> http.text "tea ${v.tea}, coffee ${v.coffee}\n"
   | (post ("/vote", "tea"))    v -> voted (votes (..v, tea    := v.tea    + 1))
   | (post ("/vote", "coffee")) v -> voted (votes (..v, coffee := v.coffee + 1))
   | (post ("/vote", other))    _ -> http.wrong "no ${other} here"
   | _ _ -> missing
 
-let voted : votes -> reply votes :=
+let voted : votes -> reply votes / alloc, fail oom :=
   | v -> http.moved "/score" |> http.keeping v
 ```
 

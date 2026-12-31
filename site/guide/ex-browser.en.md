@@ -12,8 +12,9 @@ Follow a CSS declaration through layout to the painted pixels.
 ```lyren
 let env.core.(
   bool.(bool, false, true),
-  effect.(log),
-  mem.(ref),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
   num.(u8, u32),
   option.(none, some),
   result.(err, ok),
@@ -47,7 +48,7 @@ let main :=
       | false -> start pages keys
   )
 
-let start : str -> str -> () / log :=
+let start : str -> str -> () / log, alloc, fail oom :=
   | pages keys -> match text.lines valid true pages with
     | false -> println "Bad page or line too long."
     | true -> match page pages "A" with
@@ -87,7 +88,7 @@ let session := (
   | tab (string, u32, u32, string)
 )
 
-let display : str -> string -> u32 -> u32 -> session / log :=
+let display : str -> string -> u32 -> u32 -> session / log, alloc, fail oom :=
   | pages trail cursor width -> (
     let id := part cursor (cursor + 1) (string.view trail);
     let body := page pages id;
@@ -101,7 +102,7 @@ let part : u32 -> u32 -> str -> str :=
     | ok piece -> piece
     | err _ -> ""
 
-let browse : str -> session -> str -> u32 -> () / log :=
+let browse : str -> session -> str -> u32 -> () / log, alloc, fail oom :=
   | _ _ _ 0 -> ()
   | pages state keys left -> match utf8.next keys with
     | none -> ()
@@ -113,7 +114,7 @@ let browse : str -> session -> str -> u32 -> () / log :=
     )
     | some (_, rest) -> browse pages state rest (left - 1)
 
-let command : str -> session -> u32 -> session / log :=
+let command : str -> session -> u32 -> session / log, alloc, fail oom :=
   | pages state key -> (
     let tab (trail, cursor, width, links) := state;
     let history := string.view trail;
@@ -132,7 +133,7 @@ let command : str -> session -> u32 -> session / log :=
       )
   )
 
-let follow : str -> session -> u32 -> session / log :=
+let follow : str -> session -> u32 -> session / log, alloc, fail oom :=
   | pages old index -> (
     let tab (trail, cursor, width, links) := old;
     let target := part index (index + 1) (string.view links);
@@ -165,7 +166,7 @@ let line := (
   | pending (str, u32, string, string)
 )
 
-let layout : str -> u32 -> string / log :=
+let layout : str -> u32 -> string / log, alloc, fail oom :=
   | body width -> (
     let start := pending (body, 0, "", "");
     let pending (_, col, word, links) := scan 9 width start;
@@ -175,7 +176,7 @@ let layout : str -> u32 -> string / log :=
 
 // Every token consumes at least one byte. Nine splits cover 512 tokens
 // with only nine calls on the stack above the current token.
-let scan : u32 -> u32 -> line -> line / log :=
+let scan : u32 -> u32 -> line -> line / log, alloc, fail oom :=
   | 0 width state -> advance width state
   | depth width state -> (
     let pending (body, col, word, links) := state;
@@ -188,7 +189,7 @@ let scan : u32 -> u32 -> line -> line / log :=
       )
   )
 
-let advance : u32 -> line -> line / log :=
+let advance : u32 -> line -> line / log, alloc, fail oom :=
   | width state -> (
     let pending (body, col, word, links) := state;
     let (item, rest) := next_token body;
@@ -218,7 +219,7 @@ let end_line : u32 -> () / log :=
   | _ -> println ""
 
 // Delay the space until we know whether the next word fits.
-let place : str -> u32 -> u32 -> u32 / log :=
+let place : str -> u32 -> u32 -> u32 / log, alloc, fail oom :=
   | "" col _ -> col
   | word 0 width -> paint word width (str.len word)
   | word col width when width < col + 1 + str.len word -> (
@@ -230,7 +231,7 @@ let place : str -> u32 -> u32 -> u32 / log :=
     col + 1 + str.len word
   )
 
-let paint : str -> u32 -> u32 -> u32 / log :=
+let paint : str -> u32 -> u32 -> u32 / log, alloc, fail oom :=
   | word width left when width < str.len word ∧ 0 < left -> (
     println "${part 0 width word}";
     paint (part width (str.len word) word) width (left - 1)

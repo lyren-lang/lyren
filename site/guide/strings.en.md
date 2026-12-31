@@ -15,7 +15,7 @@ let title : ref book -> str :=
 
 The [run](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) logs `Lyra` twice before `shred novel` consumes the book and returns 212. A caller that needs only the byte length can use `str.len (title novel)` while the book is available.
 
-A literal supplied directly to a `str` parameter can be borrowed. Interpolation produces a `string`. For a plain literal bound without an expected type, the [checker guide](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/rules.md) describes a `string` default while the [language specification](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/14-data.md) specifies `str`. Write the intended type at the binding. Use `string.view` explicitly to pass an owner to a reader.
+A literal supplied directly to a `str` parameter can be borrowed. Interpolation produces a `string` and asks for its storage, so the row of the function names `alloc, fail oom`, also when the text only goes to `log`. For a plain literal bound without an expected type, the [checker guide](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/rules.md) describes a `string` default while the [language specification](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/14-data.md) specifies `str`. Write the intended type at the binding. Use `string.view` explicitly to pass an owner to a reader.
 
 ## bytes literals and UTF-8 validation {#bytes}
 
@@ -40,10 +40,16 @@ Import `let env.std.text.utf8` for [scalar operations](https://github.com/lyren-
 With `let env.std.text`, [text.find and text.find_last](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/text.lyr) return optional byte offsets. For `"é"` in `"café été"` the [searches](https://github.com/lyren-lang/lyren/blob/main/tests/next/text/places.lyr) give 3 and 9. Use `text.cut` when you need the two views around the first match.
 
 ```lyren full
-let env.core.(option.(none, some), text.(str, string))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  option.(none, some),
+  text.(str, string),
+)
 let env.std.text
 
-let setting : string -> str -> string :=
+let setting : string -> str -> string / alloc, fail oom :=
   | shown line -> match text.cut "=" line with
     | none               -> shown
     | some (name, value) -> "${shown}[${text.trim name}: ${text.trim value}]"

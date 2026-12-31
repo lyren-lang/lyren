@@ -1,6 +1,8 @@
 // Suite 39. A failed run must name the right row and reason.
 let env.core.(
   effect.(attempt, diverge, fail),
+  failure.(oom),
+  mem.(alloc),
   num.(u8),
   option.(none, option, some),
   result.(err, ok),
@@ -14,8 +16,8 @@ let env.plan.(
 )
 
 let env.probes.(
-  bad_count, bad_offset, double, expect_file, expect_output, extra_detail, no_detail,
-  refusals, requests, scenario_keys, wrong_id, wrong_rule
+  bad_count, bad_offset, checked, double, expect_file, expect_output, extra_detail,
+  no_detail, refusals, requests, runs, scenario_keys, wrong_id, wrong_rule
 )
 
 let env.(seed.(binding), stages.(verdict))
@@ -28,7 +30,7 @@ let env.std.(
   process,
 )
 
-let main : () -> exit / async, diverge, io, process :=
+let main : () -> exit / diverge, runs :=
   | () -> match argument 0 with
     | none -> failure 1
     | some mode when string.view mode = "--suite" -> (
@@ -45,7 +47,7 @@ let main : () -> exit / async, diverge, io, process :=
 
 // Leave the raw listing for the independent native comparison. A failed
 // fixture can have written even the entire expected file before exiting.
-let pins : str -> exit / async, diverge, io, process :=
+let pins : str -> exit / diverge, runs :=
   | dir -> (
     let file    := "${dir}defaults-pins.out";
     let collect :=
@@ -61,17 +63,17 @@ let pins : str -> exit / async, diverge, io, process :=
       | ok code -> failure code
   )
 
-let pin_listing : str -> string -> exit / async, diverge, io, process :=
+let pin_listing : str -> string -> exit / diverge, runs :=
   | dir file -> (
     let child := verifier "${dir}defaults-prefix" "pins" |> with_input_from file;
     match verify child with
       | failure code -> failure code
-      | success -> match with attempt (pin_checks dir) with
+      | success -> match with (attempt str) (pin_checks dir) with
         | ok ()   -> success
         | err why -> control_failure why
   )
 
-let pin_checks : str -> () / async, diverge, fail str, process :=
+let pin_checks : str -> () / diverge, checked :=
   | dir -> (
     let traces :=
       program "${dir}defaults-groups"
@@ -84,7 +86,7 @@ let pin_checks : str -> () / async, diverge, fail str, process :=
 
 // A writer that exits 37 has already written a whole line. A failed
 // reader can leave the start of an acceptance. Neither is a verdict.
-let failed_stages : str -> () / async, fail str, process :=
+let failed_stages : str -> () / checked :=
   | dir -> (
     let failed :=
       program "/bin/sh"
@@ -97,7 +99,7 @@ let failed_stages : str -> () / async, fail str, process :=
     partial_verdict dir
   )
 
-let partial_verdict : str -> () / async, fail str, process :=
+let partial_verdict : str -> () / checked :=
   | dir -> (
     let write :=
       program "${dir}defaults-prefix"
@@ -113,13 +115,13 @@ let partial_verdict : str -> () / async, fail str, process :=
     short_request dir
   )
 
-let short_request : str -> () / async, fail str, process :=
+let short_request : str -> () / checked :=
   | dir ->
     expect_file "${dir}defaults-prefix" "${dir}defaults-settle.in" "short request" "C"
 
 // Stage the group's binary output before starting the controls. A failed
 // group may already have written valid rows. Never compare that prefix.
-let suite : str -> exit / async, diverge, io, process :=
+let suite : str -> exit / diverge, runs :=
   | dir -> (
     let collect :=
       program "${dir}defaults-groups"
@@ -135,7 +137,7 @@ let suite : str -> exit / async, diverge, io, process :=
       )
   )
 
-let check_suite : str -> exit / async, diverge, io, process :=
+let check_suite : str -> exit / diverge, runs :=
   | dir -> (
     let path    := "${dir}defaults-compare";
     let input   := some "${dir}defaults-input";
@@ -153,9 +155,8 @@ let check_suite : str -> exit / async, diverge, io, process :=
   )
 
 let run :
-  str -> option string -> option string -> option string ->
-    exit / async, diverge, io, process :=
-  | path input request verifier -> match with attempt (controls path request) with
+  str -> option string -> option string -> option string -> exit / diverge, runs :=
+  | path input request verifier -> match with (attempt str) (controls path request) with
     | ok ()   -> (
       match input with
         | none      -> success
@@ -163,7 +164,7 @@ let run :
     )
     | err why -> control_failure why
 
-let control_failure : str -> exit / io :=
+let control_failure : str -> exit / io, alloc, fail oom :=
   | why -> (
     let _ := print_error "defaults control failed: ${why}\n";
     failure 1
@@ -171,7 +172,7 @@ let control_failure : str -> exit / io :=
 
 // Only the full listing has a verifier and all the neighboring scenarios.
 // Send the comparator output to the error stream on failure.
-let replay : str -> string -> option string -> exit / async, io, process :=
+let replay : str -> string -> option string -> exit / runs :=
   | path input verifier -> (
     let child := program "${path}" |> with_input_from input;
     match verifier with
@@ -179,7 +180,7 @@ let replay : str -> string -> option string -> exit / async, io, process :=
       | some filter -> finish_replay (child |> with_argument "--catalog") (some filter)
   )
 
-let finish_replay : command -> option string -> exit / async, io, process :=
+let finish_replay : command -> option string -> exit / runs :=
   | command verifier -> (
     match process.output command with
       | err _ -> failure 1
@@ -195,7 +196,7 @@ let report_failure : finished -> exit / io :=
 
 // The standalone comparator can replay a partial input. Only --suite
 // expects the complete listing and has a verifier beside the comparator.
-let listing : option string -> string -> exit / async, io, process :=
+let listing : option string -> string -> exit / runs :=
   | none text -> output text
   | (some path) text -> (
     match verify (verifier path "rows" |> with_input "${text}") with
@@ -203,13 +204,13 @@ let listing : option string -> string -> exit / async, io, process :=
       | failure code -> failure code
   )
 
-let verifier : string -> str -> command :=
+let verifier : string -> str -> command / alloc, fail oom :=
   | path name ->
     program path
       |> with_argument "--verify"
       |> with_argument "tests/compiler/defaults/${name}.txt"
 
-let verify : command -> exit / async, process :=
+let verify : command -> exit / async, process, alloc, fail oom :=
   | child -> match process.run child with
     | err _   -> failure 1
     | ok 0    -> success
@@ -220,7 +221,7 @@ let output : string -> exit / io :=
     | ok () -> success
     | err _ -> failure 1
 
-let controls : str -> option string -> () / async, diverge, fail str, io, process :=
+let controls : str -> option string -> () / diverge, io, checked :=
   | path request -> (
     replay_status 37;
     replay_status 143;
@@ -240,7 +241,7 @@ let controls : str -> option string -> () / async, diverge, fail str, io, proces
 
 // Unlike a subset, the complete collection must include the scenario
 // itself. It can be pending, and it can come after the adjacent row.
-let scenario_links : str -> () / async, diverge, fail str, process :=
+let scenario_links : str -> () / diverge, checked :=
   | path -> (
     let row :=
       "x accepted\n{\"id\":\"x\",\"neighbor\":\"p\",\"status\":\"accepted\"}\n";
@@ -252,7 +253,7 @@ let scenario_links : str -> () / async, diverge, fail str, process :=
     refused_links path row 0
   )
 
-let refused_links : str -> str -> u8 -> () / async, diverge, fail str, process :=
+let refused_links : str -> str -> u8 -> () / diverge, checked :=
   | _ _ 8 -> ()
   | path row i -> (
     let (input, message) := link_case row i;
@@ -260,7 +261,7 @@ let refused_links : str -> str -> u8 -> () / async, diverge, fail str, process :
     refused_links path row (i + 1)
   )
 
-let link_case : str -> u8 -> (string, str) :=
+let link_case : str -> u8 -> (string, str) / alloc, fail oom :=
   | row i -> (
     let other := "{\"id\":\"px\",\"scenario\":\"different id\"}\n";
     let mixed := "{\"id\":\"p\",\"neighbor\":\"px\",\"scenario\":\"both\"}\n";
@@ -278,7 +279,7 @@ let link_case : str -> u8 -> (string, str) :=
       | _ -> ("${head}${both}{\"id\":\"p\",\"scenario\":\"pending\"}\n", bad)
   )
 
-let linked : str -> string -> u8 -> string -> () / async, fail str, process :=
+let linked : str -> string -> u8 -> string -> () / checked :=
   | path input code expected -> (
     let child :=
       program "${path}"
@@ -294,7 +295,7 @@ let replay_status : u8 -> () / fail str, io :=
     | failure got when got = code -> ()
     | _                           -> fail "comparator status"
 
-let row_fields : str -> () / async, diverge, fail str, process :=
+let row_fields : str -> () / diverge, checked :=
   | path -> (
     verdicts path;
     scenario_detail path;
@@ -308,7 +309,7 @@ let row_fields : str -> () / async, diverge, fail str, process :=
     escapes path
   )
 
-let verdicts : str -> () / async, fail str, process :=
+let verdicts : str -> () / checked :=
   | path -> (
     let said     := "x accepted\n";
     let row      := "{\"id\":\"x\",\"status\":\"accepted\"}\n";
@@ -330,7 +331,7 @@ let verdicts : str -> () / async, fail str, process :=
   )
 
 // Scenario rows describe the observation without naming a rule.
-let scenario_detail : str -> () / async, diverge, fail str, process :=
+let scenario_detail : str -> () / diverge, checked :=
   | path -> (
     let tail := "\n{\"id\":\"x\",\"status\":\"rejected\"}\n// row x\n";
     let bad  := "x replay FAIL verdict: missing detail\n";
@@ -342,7 +343,7 @@ let scenario_detail : str -> () / async, diverge, fail str, process :=
 
 // An observation may be cut off just after the entries label. Check
 // the whole count without losing any following observation bytes.
-let run_counts : str -> () / async, diverge, fail str, process :=
+let run_counts : str -> () / diverge, checked :=
   | path -> (
     let end := "\n{\"id\":\"x\",\"status\":\"accepted\"}\n// row x\n";
     let bad := "x replay FAIL run: did not complete\n";
@@ -354,7 +355,7 @@ let run_counts : str -> () / async, diverge, fail str, process :=
   )
 
 // An adjacent acceptance ends at the status. Only a scenario has a run.
-let accepted_neighbor : str -> () / async, diverge, fail str, process :=
+let accepted_neighbor : str -> () / diverge, checked :=
   | path -> (
     let row := "{\"id\":\"x\",\"neighbor\":\"b\",\"status\":\"accepted\"}\n";
     let end := "\n${row}// row x\n";
@@ -367,7 +368,7 @@ let accepted_neighbor : str -> () / async, diverge, fail str, process :=
 
 // Keep the actual verdict fixed. Swapping the key used to leave the
 // entire listing unchanged, including the diagnostic word.
-let diagnostic_keys : str -> () / async, fail str, process :=
+let diagnostic_keys : str -> () / checked :=
   | path -> (
     let row  := "{\"id\":\"x\",\"neighbor\":\"y\",\"status\":";
     let bad  := "x rejected type@103\n${row}\"rejected\"";
@@ -382,8 +383,7 @@ let diagnostic_keys : str -> () / async, fail str, process :=
     unsupported_keys path gap end both
   )
 
-let unsupported_keys :
-  str -> string -> str -> string -> () / async, fail str, process :=
+let unsupported_keys : str -> string -> str -> string -> () / checked :=
   | path gap end both -> (
     let feature := "x replay FAIL rows: expected a feature\n";
     check path "no feature" "${gap}${end}" 1 "${feature}";
@@ -394,7 +394,7 @@ let unsupported_keys :
 
 // A correct listing alone cannot tell whether the comparator checked
 // the rule or feature. Change one word of the observed verdict at a time.
-let adjacent_verdicts : str -> () / async, diverge, fail str, process :=
+let adjacent_verdicts : str -> () / diverge, checked :=
   | path -> (
     let start := "{\"id\":\"byte\",\"neighbor\":\"scalar\",\"expect\":{";
     let row   := "\"status\":\"rejected\",\"rule\":\"type\"}}\n// row byte: example\n";
@@ -414,7 +414,7 @@ let adjacent_verdicts : str -> () / async, diverge, fail str, process :=
     unsupported_neighbor path
   )
 
-let unsupported_neighbor : str -> () / async, fail str, process :=
+let unsupported_neighbor : str -> () / checked :=
   | path -> (
     let start := "{\"id\":\"generalized\",\"neighbor\":\"unknown\",\"expect\":{";
     let row   := "\"status\":\"unsupported\",\"feature\":\"generic\"}}\n";
@@ -435,7 +435,7 @@ let unsupported_neighbor : str -> () / async, fail str, process :=
 
 // The same input as native/checker.lyr's bare_id_refused. The verdict
 // starts on another line and cannot complete the id above it.
-let bare_id : str -> () / async, fail str, process :=
+let bare_id : str -> () / checked :=
   | path -> (
     let said   := "x\nrejected ownership@3\n{\"id\": \"x\", \"neighbor\": \"a\", ";
     let row    := "\"status\": \"rejected\", \"rule\": \"ownership\"}\n";
@@ -445,7 +445,7 @@ let bare_id : str -> () / async, fail str, process :=
       "x replay FAIL verdict: differs from the status\n"
   )
 
-let fields : str -> str -> () / async, fail str, process :=
+let fields : str -> str -> () / checked :=
   | path source -> (
     let start := "x rejected type@4\n{\"id\":\"x\",\"other\":\"status\",";
     let end   := "\"rule\":\"type\"}\n${source}";
@@ -461,7 +461,7 @@ let fields : str -> str -> () / async, fail str, process :=
       "x replay FAIL rows: unterminated string\n"
   )
 
-let spaced : str -> str -> string -> () / async, fail str, process :=
+let spaced : str -> str -> string -> () / checked :=
   | path start end -> (
     let key  := "\"status\" : \"rejected\",";
     let tab  := "\"status\"\u{9}:\u{d}\"rejected\",";
@@ -474,7 +474,7 @@ let spaced : str -> str -> string -> () / async, fail str, process :=
   )
 
 // The listing drops the offset, so malformed digits could go unnoticed.
-let offsets : str -> () / async, diverge, fail str, process :=
+let offsets : str -> () / diverge, checked :=
   | path -> (
     let row := "{\"id\":\"x\",\"status\":\"rejected\",\"rule\":\"type\"}\n";
     let end := "\n${row}// row x: example\n";
@@ -486,7 +486,7 @@ let offsets : str -> () / async, diverge, fail str, process :=
     valid_offsets path end
   )
 
-let valid_offsets : str -> string -> () / async, fail str, process :=
+let valid_offsets : str -> string -> () / checked :=
   | path end -> (
     let good := "x rejected type\ndefaults: every fixture checked against its row\n";
     check path "zero offset" "x rejected type@0${end}" 0 "${good}";
@@ -494,7 +494,7 @@ let valid_offsets : str -> string -> () / async, fail str, process :=
   )
 
 // Empty spans are also how the reader reports a missing key.
-let empty_parts : str -> () / async, fail str, process :=
+let empty_parts : str -> () / checked :=
   | path -> (
     let start := "x  type@4\n{\"id\":\"x\",\"neighbor\":\"b\",\"rule\":\"type\"";
     let end   := "}\n// row x: example\n";
@@ -510,7 +510,7 @@ let empty_parts : str -> () / async, fail str, process :=
 
 // These are valid JSON escapes, outside the row reader's literal subset.
 // A bad id stops before the id prints. Later fields fail after it prints.
-let escapes : str -> () / async, fail str, process :=
+let escapes : str -> () / checked :=
   | path -> (
     let head  := "x rejected type@4\n{\"id\":\"p\",\"status\":\"accepted\"}\n";
     let start := "{\"id\":\"x\",\"status\":\"";
@@ -529,7 +529,7 @@ let escapes : str -> () / async, fail str, process :=
 
 // The order of the sources need not be the order of the rows. Only a
 // whole id at the start of a fixture counts, even when ids share a prefix.
-let headers : str -> () / async, fail str, process :=
+let headers : str -> () / checked :=
   | path -> (
     let row   := "{\"id\":\"x\",\"neighbor\":\"y\",\"status\":\"accepted\"}\n";
     let other := "{\"id\":\"xy\",\"neighbor\":\"y\",\"status\":\"accepted\"}\n";
@@ -548,7 +548,7 @@ let headers : str -> () / async, fail str, process :=
 
 // Equal totals can hide a missing row. A pending row in between must
 // not let the second x claim the first fixture again.
-let repeated_row : str -> () / async, fail str, process :=
+let repeated_row : str -> () / checked :=
   | path -> (
     let row     := "{\"id\":\"x\",\"neighbor\":\"y\",\"status\":\"accepted\"}\n";
     let pending := "{\"id\":\"p\",\"status\":\"rejected\"}\n";
@@ -561,7 +561,7 @@ let repeated_row : str -> () / async, fail str, process :=
 
 // A matching first verdict cannot excuse another reply for the same id.
 // The intervening xy must remain distinct from x.
-let repeated_verdict : str -> () / async, fail str, process :=
+let repeated_verdict : str -> () / checked :=
   | path -> (
     let row   := "{\"id\":\"x\",\"neighbor\":\"y\",\"status\":\"accepted\"}\n";
     let other := "{\"id\":\"xy\",\"neighbor\":\"y\",\"status\":\"accepted\"}\n";
@@ -573,7 +573,7 @@ let repeated_verdict : str -> () / async, fail str, process :=
   )
 
 // A pending row has no fixture and cannot consume a verdict.
-let stray_verdict : str -> () / async, fail str, process :=
+let stray_verdict : str -> () / checked :=
   | path -> (
     let row     := "{\"id\":\"x\",\"neighbor\":\"y\",\"status\":\"accepted\"}\n";
     let tail    := "${row}{\"id\":\"p\",\"status\":\"rejected\"}\n// row x\n";
@@ -586,7 +586,7 @@ let stray_verdict : str -> () / async, fail str, process :=
       "${listing}defaults: every fixture checked against its row\n"
   )
 
-let verdict_id_space : str -> () / async, fail str, process :=
+let verdict_id_space : str -> () / checked :=
   | path -> (
     let row  := "{\"id\":\"x\",\"neighbor\":\"y\",\"status\":\"accepted\"}\n";
     let tail := "${row}// row x: example\n";
@@ -603,7 +603,7 @@ let verdict_id_space : str -> () / async, fail str, process :=
 
 // The last byte completes the fixture id. Dropping even that byte
 // makes this row pending. Another byte must fail before any row prints.
-let bounds : str -> () / async, fail str, process :=
+let bounds : str -> () / checked :=
   | path -> (
     let said := "x accepted\n";
     let row  := "{\"id\":\"x\",\"neighbor\":\"y\",\"status\":\"accepted\"}";
@@ -661,6 +661,6 @@ let short_replies : () -> () / diverge, fail str :=
       | _              -> fail "one byte verdict"
   )
 
-let check : str -> str -> string -> u8 -> string -> () / async, fail str, process :=
+let check : str -> str -> string -> u8 -> string -> () / checked :=
   | path name input status expected ->
     expect_output (program "${path}" |> with_input input) name status expected

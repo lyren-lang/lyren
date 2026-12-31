@@ -123,7 +123,7 @@ let tell : bytes -> () / alloc, fail oom, log :=
       | err why -> println "${deflate.explain why}"
   )
 
-let text_of : bytes -> string :=
+let text_of : bytes -> string / alloc, fail oom :=
   | data -> match str.from_utf8 data with
     | ok text -> "${text}"
     | err at  -> "no text from byte ${at} on"

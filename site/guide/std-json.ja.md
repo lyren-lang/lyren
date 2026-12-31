@@ -124,8 +124,9 @@ let main :=
 
 ```lyren
 let env.core.(
-  effect.(log),
-  mem.(ref),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
   text.(string),
 )
 let env.std.(encoding.csv, io.(println), list, list.(cons, list))
@@ -142,7 +143,7 @@ let stock := """
   salt,12,cellar
   """
 
-let told : ref (list string) -> () / log :=
+let told : ref (list string) -> () / log, alloc, fail oom :=
   | cons (name, cons (pieces, _)) -> println "${pieces} ${name}"
   | _                             -> ()
 ```
@@ -212,7 +213,7 @@ let entry : list string -> json / alloc, fail oom :=
 | `json.put` | `str -> json -> list (string, json) -> list (string, json) / alloc, fail oom` | メンバーを足すか，値を変える |
 | `json.encode` | `ref json -> string / alloc, fail oom` | 値を 1 行で書く |
 | `json.indented` | `u32 -> ref json -> string / alloc, fail oom` | メンバーごとに改行して書く |
-| `json.message` | `problem -> string` | テキストのどこがおかしいかを言葉にする |
+| `json.message` | `problem -> string / alloc, fail oom` | テキストのどこがおかしいかを言葉にする |
 
 `json.parse` は，標準が認めるものだけを受け付けます．最後の項目の後ろにコンマがあるときや，同じ名前のメンバーが 2 つあるときは問題として知らせます．
 
@@ -223,7 +224,7 @@ let entry : list string -> json / alloc, fail oom :=
 | `csv.rows` | `separator -> str -> list (list string) / alloc, fail oom, fail problem` | すべての行．行はセルのリスト |
 | `csv.fold` | `separator -> (b -> u32 -> u32 -> str -> b / e) -> b -> str -> b / alloc, fail oom, fail problem, e` | 途中の答えを持って，セルを順に見る |
 | `csv.encode` | `separator -> ref (list (list string)) -> string / alloc, fail oom` | 表を書く |
-| `csv.message` | `problem -> string` | テキストのどこがおかしいかを言葉にする |
+| `csv.message` | `problem -> string / alloc, fail oom` | テキストのどこがおかしいかを言葉にする |
 
 どの行にも，最初の行と同じ数のセルが必要です．行の長さが違う表には `csv.fold_uneven` を使います．[CSV と文字の表](/ja/learn/std-data/)では，`csv.fold` で支出を合計します．
 

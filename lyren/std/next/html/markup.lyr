@@ -5,7 +5,10 @@
 // characters again and no markup.
 let env.core.(
   bool.(false, true),
-  effect.(diverge),
+  effect.(attempt, diverge, fail),
+  failure.(oom),
+  mem.(alloc),
+  result.(err, ok, result),
   text.(str, string),
 )
 let env.std.(encoding.html.(encode), text.(has, replace))
@@ -33,7 +36,7 @@ let {pub} told : part a -> () / html a :=
   )
 
 // Words, as they are. Nothing in them is markup.
-let {pub} text : string -> () / html a :=
+let {pub} text : string -> () / html a, alloc, fail oom :=
   | words -> told (made (encode (string.view words)))
 
 // Markup that the program vouches for, such as the output of another library. A text
@@ -43,7 +46,7 @@ let {pub} trusted : string -> () / html a :=
 
 // The page as markup. () as the type of its messages says that nothing in it waits for
 // a click, so no button is written that does nothing.
-let {pub} render : (() -> () / (html (), e)) -> string / e :=
+let {pub} render : (() -> () / (html (), e)) -> string / alloc, fail oom, e :=
   | body -> (
     let (_, _, inner) := with whole "" "" ""
       body ();
@@ -54,17 +57,35 @@ let {pub} render : (() -> () / (html (), e)) -> string / e :=
 // text once, and its markup.
 let {pub} whole :
   string -> string -> string -> (() -> () / (html a, e)) ->
-    (string, string, string) / e :=
-  | attributes sheet inner (html (attribute more) k) ->
-    k (append attributes more) sheet inner ""
-  | attributes sheet inner (html (made more) k) ->
-    k attributes sheet (append inner more) ""
-  | attributes sheet inner (html (look more) k) ->
-    k attributes (once sheet more) inner ""
-  | attributes sheet inner (html _ k) -> k attributes sheet inner ""
-  | attributes sheet inner _          -> (attributes, finish_sheet sheet, inner)
+    (string, string, string) / alloc, fail oom, e :=
+  | attributes sheet inner body -> with gathered (ok attributes) (ok sheet) (ok inner)
+    body ()
 
-let finish_sheet : string -> string :=
+// A block has been promised an answer to each part. So a text that found no room stays
+// refused until the block has ended, and only then the whole fails.
+let gathered :
+  result string oom -> result string oom -> result string oom ->
+    (() -> () / (html a, e)) -> (string, string, string) / alloc, fail oom, e :=
+  | attributes sheet inner (html (attribute more) k) ->
+    k (longer attributes more) sheet inner ""
+  | attributes sheet inner (html (made more) k) ->
+    k attributes sheet (longer inner more) ""
+  | attributes sheet inner (html (look more) k) ->
+    k attributes (styled sheet more) inner ""
+  | attributes sheet inner (html _ k) -> k attributes sheet inner ""
+  | attributes sheet inner _          -> (attributes?, finish_sheet (sheet?), inner?)
+
+let longer : result string oom -> string -> result string oom / alloc :=
+  | (ok start) more -> with attempt
+    append start more
+  | lost _ -> lost
+
+let styled : result string oom -> string -> result string oom / alloc :=
+  | (ok sheet) more -> with attempt
+    once sheet more
+  | lost _ -> lost
+
+let finish_sheet : string -> string / alloc, fail oom :=
   | sheet -> match string.view sheet with
     | "" -> ""
     | s  -> replace "</" "" s
@@ -72,7 +93,7 @@ let finish_sheet : string -> string :=
 // No style sheet has </ in it or ends with <, see css in page.lyr. So here </ stands
 // around each of them, and a text counts as known only if it is the whole of an earlier
 // one.
-let once : string -> string -> string :=
+let once : string -> string -> string / alloc, fail oom :=
   | sheet more -> (
     let known := "</${more}\n</";
     match string.view sheet with
@@ -85,7 +106,7 @@ let once : string -> string -> string :=
   )
 
 // An element with the attributes and the content that its block tells.
-let {pub} element : str -> (() -> b / (html a, e)) -> b / (html a, e) :=
+let {pub} element : str -> (() -> b / (html a, e)) -> b / html a, alloc, fail oom, e :=
   | name body -> (
     let (attributes, inner, value) := with within "" ""
       body ();
@@ -96,18 +117,25 @@ let {pub} element : str -> (() -> b / (html a, e)) -> b / (html a, e) :=
 // The attributes and the content of a block, and its value. An attribute may also come
 // behind the content. What waits for a click or asks goes on to the elements around.
 let {pub} within :
-  string -> string -> (() -> b / (html a, e)) -> (string, string, b) / (html a, e) :=
-  | attributes inner (html (attribute more) k) -> k (append attributes more) inner ""
-  | attributes inner (html (made more) k)      -> k attributes (append inner more) ""
+  string -> string -> (() -> b / (html a, e)) ->
+    (string, string, b) / html a, alloc, fail oom, e :=
+  | attributes inner body -> with nested (ok attributes) (ok inner)
+    body ()
+
+let nested :
+  result string oom -> result string oom -> (() -> b / (html a, e)) ->
+    (string, string, b) / html a, alloc, fail oom, e :=
+  | attributes inner (html (attribute more) k) -> k (longer attributes more) inner ""
+  | attributes inner (html (made more) k)      -> k attributes (longer inner more) ""
   | attributes inner (html other k) -> (
     let answer := html other;
     k attributes inner answer
   )
-  | attributes inner value -> (attributes, inner, value)
+  | attributes inner value -> (attributes?, inner?, value)
 
 // A separate call lets the first parameter be consumed as the sole owner so the
 // generator emits text_extend instead of copying the accumulator on every chunk.
-let append : string -> string -> string :=
+let append : string -> string -> string / alloc, fail oom :=
   | start more -> "${start}${more}"
 
 let env.module := env.std.html.markup

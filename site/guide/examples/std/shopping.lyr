@@ -1,6 +1,7 @@
 let env.core.(
-  effect.(log),
-  mem.(ref),
+  effect.(attempt, fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
   num.(u32),
   option.(none, option, some),
   result.(err, ok, result),
@@ -28,27 +29,34 @@ let main :=
   )
 
 let command :
-  list string -> option string -> option string / fs.read, fs.write, io, log :=
+  list string -> option string ->
+    option string / fs.read, fs.write, io, log, alloc, fail oom :=
   | args before -> with disk before
     with arguments args
       shop ()
 
-let arguments : ref (list string) -> (() -> a / (io, e)) -> a / (io, e) :=
+let arguments : ref (list string) -> (() -> a / (io, e)) -> a / (io, alloc, e) :=
   | args -> (
     | (argument i k) -> k (item_at args i)
     | x              -> x
   )
 
-let item_at : ref (list string) -> u32 -> option string :=
+let item_at : ref (list string) -> u32 -> option string / alloc :=
   | args i -> match list.at i args with
-    | some word -> some "${word}"
+    | some word -> copied word
     | none      -> none
+
+// The handlers here have to answer, so a copy that finds no room counts as nothing.
+let copied : ref string -> option string / alloc :=
+  | text -> match with attempt ("${text}") with
+    | ok copy -> some copy
+    | err _   -> none
 
 // A shop command makes at most one file request. Keep the previous
 // contents on a read or a usage error. Only append and remove change them.
 let disk :
   ref (option string) -> (() -> () / (fs.read, fs.write, e)) ->
-    option string / (fs.read, fs.write, e) :=
+    option string / (fs.read, fs.write, alloc, e) :=
   | items -> (
     | (take_text _ k) -> k (read items)
     | (save_text _ _ line k) -> (
@@ -70,31 +78,41 @@ let save_text : u32 -> ref string -> ref string -> result () u32 / fs.write
 
 let drop_file : ref string -> result () u32 / fs.write
 
-let copy : ref (option string) -> option string :=
-  | some all -> some "${all}"
+let copy : ref (option string) -> option string / alloc :=
+  | some all -> copied all
   | none     -> none
 
-let read : ref (option string) -> result string u32 :=
-  | some all -> ok "${all}"
+let read : ref (option string) -> result string u32 / alloc :=
+  | some all -> (
+    match with attempt ("${all}") with
+      | ok copy -> ok copy
+      | err _   -> err 12
+  )
   | none     -> err 2
 
-let append : ref (option string) -> ref string -> string :=
-  | (some all) line -> "${all}${line}"
-  | none line       -> "${line}"
+let append : ref (option string) -> ref string -> string / alloc :=
+  | items line -> (
+    let before := match items with
+      | some all -> string.view all
+      | none     -> "";
+    match with attempt ("${before}${line}") with
+      | ok all -> all
+      | err _  -> ""
+  )
 
 let remove : ref (option string) -> result () u32 :=
   | some _ -> ok ()
   | none   -> err 2
 
 // The body of main in shop.lyr, followed by the same helpers.
-let shop : () -> () / fs.read, fs.write, io, log :=
+let shop : () -> () / fs.read, fs.write, io, log, alloc, fail oom :=
   | () -> match (argument 0, argument 1, argument 2) with
     | (none, none, none)            -> show ()
     | (some "add", some item, none) -> add item
     | (some "clear", none, none)    -> clear ()
     | _                             -> println "shop [add ITEM | clear]"
 
-let show : () -> () / fs.read, log :=
+let show : () -> () / fs.read, log, alloc, fail oom :=
   | () -> match fs.read_to_string "shop.txt" with
     | ok items    ->
       let count := text.lines numbered 0 (string.view items)
@@ -102,12 +120,12 @@ let show : () -> () / fs.read, log :=
     | err missing -> println "nothing to buy"
     | err cause   -> println (reason cause)
 
-let numbered : u32 -> str -> u32 / log :=
+let numbered : u32 -> str -> u32 / log, alloc, fail oom :=
   | before item ->
     println "${before + 1}. ${item}"
     before + 1
 
-let add : ref string -> () / fs.write, log :=
+let add : ref string -> () / fs.write, log, alloc, fail oom :=
   | item when str.len (string.view item) = 0   -> println "give one nonempty line"
   | item when text.has "\n" (string.view item) -> println "give one nonempty line"
   | item when text.has "\r" (string.view item) -> println "give one nonempty line"

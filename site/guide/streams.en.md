@@ -12,8 +12,10 @@ hashes the program will print there.
 ```lyren
 let env.core.(
   array.(slice),
-  effect.(diverge, log),
+  effect.(diverge, fail, log),
+  failure.(oom),
   io.(print),
+  mem.(alloc),
   num.(u32),
   option.(none, some),
   result.(err, ok),
@@ -25,7 +27,7 @@ let input := "A..B.\n"
 let main :=
   | () -> example input
 
-let example : str -> () / log, diverge :=
+let example : str -> () / log, diverge, alloc, fail oom :=
   | text -> (
     let count := scan text 0 0;
               // ^?
@@ -34,7 +36,7 @@ let example : str -> () / log, diverge :=
 
 // The bytes before start are already on the screen.
 // The bytes from start to i contain no dots.
-let scan : str -> u32 -> u32 -> u32 / log, diverge :=
+let scan : str -> u32 -> u32 -> u32 / log, diverge, alloc, fail oom :=
   | text start i -> match slice.get i (str.bytes text) with
     | none -> (emit text start i; i)
     | some b when b = 46 -> (
@@ -44,7 +46,7 @@ let scan : str -> u32 -> u32 -> u32 / log, diverge :=
     )
     | some _ -> scan text start (i + 1)
 
-let emit : str -> u32 -> u32 -> () / log :=
+let emit : str -> u32 -> u32 -> () / log, alloc, fail oom :=
   | text start end -> match str.slice start end text with
     | ok part -> print "${part}"
     | err _   -> ()

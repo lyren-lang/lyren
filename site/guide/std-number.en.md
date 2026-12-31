@@ -15,6 +15,9 @@ Save this as `minutes.lyr`.
 ```lyren full
 let env.core.(
   arith.(div, rem),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
   num.(u32),
   text.(string),
 )
@@ -25,7 +28,7 @@ let main :=
     println (clock 450)
     println (clock 1350)
 
-let clock : u32 -> string :=
+let clock : u32 -> string / alloc, fail oom :=
   | minutes -> "${div minutes 60} hours and ${rem minutes 60} minutes"
 ```
 
@@ -48,6 +51,9 @@ A `u32` counts from 0 to 4,294,967,295. If you add 1 to that with `+`, the answe
 ```lyren full
 let env.core.(
   arith.(checked),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
   num.(u32),
   option.(none, some),
   text.(string),
@@ -59,7 +65,7 @@ let main :=
     println (sum 4000000000 294967295)
     println (sum 4000000000 294967296)
 
-let sum : u32 -> u32 -> string :=
+let sum : u32 -> u32 -> string / alloc, fail oom :=
   | x y -> match checked.add x y with
     | some n -> "${n}"
     | none   -> "too large for a u32"
@@ -79,7 +85,8 @@ A decimal keeps the digits of the text, so `12.90` is exactly 12.90.
 ```lyren full
 let env.core.(
   effect.(attempt, fail),
-  mem.(ref),
+  failure.(oom),
+  mem.(alloc, ref),
   result.(err, ok),
   text.(str, string),
 )
@@ -95,7 +102,7 @@ let main :=
     println (bill "12.90")
     println (bill "12,90")
 
-let bill : str -> string :=
+let bill : str -> string / alloc, fail oom :=
   | price -> match decimal.read price with
     | err what -> "${price} ${parse.message what}"
     | ok meal  -> match with (attempt cause) (with_tax meal) with
@@ -122,6 +129,9 @@ This program adds a month to a date. February has no 31st day, and `calendar.las
 
 ```lyren full
 let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
   option.(none, some),
   result.(err, ok),
   text.(str, string),
@@ -133,7 +143,7 @@ let main :=
     println (due "2026-01-31")
     println (due "2026-02-30")
 
-let due : str -> string :=
+let due : str -> string / alloc, fail oom :=
   | sent -> match calendar.read sent with
     | err _  -> "there is no ${sent}"
     | ok day -> match day |> calendar.add_months calendar.last_day 1 with
@@ -153,6 +163,9 @@ This program takes a departure in Tokyo and a landing in Berlin, each with the o
 ```lyren full
 let env.core.(
   arith.(div, rem),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
   option.(none, option, some),
   result.(err, ok),
   text.(str, string),
@@ -164,12 +177,12 @@ let main :=
     // From Tokyo to Berlin, with the clocks of both cities.
     println (flight "2026-12-28T10:00:00+09:00" "2026-12-28T15:30:00+01:00")
 
-let flight : str -> str -> string :=
+let flight : str -> str -> string / alloc, fail oom :=
   | leaves lands -> match (time.read leaves, time.read lands) with
     | (ok start, ok end) -> told (time.between start end)
     | _                  -> "this is no time"
 
-let told : option duration -> string :=
+let told : option duration -> string / alloc, fail oom :=
   | none -> "longer than 292 years"
   | some long ->
     let minutes := time.whole time.minutes long
@@ -187,7 +200,7 @@ let told : option duration -> string :=
 | Name | Type | What it does |
 | --- | --- | --- |
 | `decimal.read` | `str -> result decimal problem` | Reads a decimal |
-| `decimal.shown` | `ref decimal -> string` | Writes it with all its places |
+| `decimal.shown` | `ref decimal -> string / alloc, fail oom` | Writes it with all its places |
 | `decimal.plus` | `ref decimal -> ref decimal -> result decimal cause` | Adds |
 | `decimal.less` | `ref decimal -> ref decimal -> result decimal cause` | Subtracts |
 | `decimal.times` | `ref decimal -> ref decimal -> result decimal cause` | Multiplies, with the places of both |
@@ -200,13 +213,13 @@ let told : option duration -> string :=
 | Name | Type | What it does |
 | --- | --- | --- |
 | `calendar.read` | `str -> result date problem` | Reads a date such as `2026-12-28` |
-| `calendar.show` | `ref date -> string` | Writes it |
+| `calendar.show` | `ref date -> string / alloc, fail oom` | Writes it |
 | `calendar.add_days` | `i64 -> ref date -> option date` | The given number of days later |
 | `calendar.add_months` | `short_month -> i64 -> ref date -> option date` | The given number of months later |
 | `calendar.days_between` | `ref date -> ref date -> option i64` | How many days lie between two dates |
 | `calendar.day_of_week` | `ref date -> weekday` | The day of the week |
 | `time.read` | `str -> result instant problem` | Reads an instant with its offset |
-| `time.show` | `ref instant -> string` | Writes it in UTC |
+| `time.show` | `ref instant -> string / alloc, fail oom` | Writes it in UTC |
 | `time.later` | `ref duration -> ref instant -> option instant` | The instant after the given duration |
 | `time.between` | `ref instant -> ref instant -> option duration` | How long it is from one instant to the other |
 | `time.of` | `unit -> i64 -> option duration` | A duration of the given number of units |

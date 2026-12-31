@@ -6,8 +6,9 @@
 // line that starts with a tab for what the plain output does not say: plan and the
 // steps of a check, or total and the number of programs that a build makes.
 let env.core.bool.(bool, decide_bool, false, true)
-let env.core.effect.(diverge)
-let env.core.mem.(ref)
+let env.core.effect.(diverge, fail)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, ref)
 let env.core.num.(u8, u32)
 let env.core.option.(none, option, some)
 let env.core.result.(err, ok, result)
@@ -19,7 +20,7 @@ let env.std.host.(with_argument, with_environment)
 let env.std.process
 let env.std.text.(cut, ends, lines)
 
-let main : () -> exit / async, io, process, diverge :=
+let main : () -> exit / async, io, process, diverge, alloc, fail oom :=
   | () -> match (argument 0, argument 1) with
     | (some mode, some lyr) -> dispatch (decide_bool (mode = "live")) lyr (word 2)
     | _                     -> refused "arguments" "it needs a mode and a driver"
@@ -30,7 +31,8 @@ let word : u32 -> string / io :=
     | none      -> ""
     | some text -> text
 
-let dispatch : bool -> ref string -> string -> exit / async, io, process, diverge :=
+let dispatch :
+  bool -> ref string -> string -> exit / async, io, process, diverge, alloc, fail oom :=
   | _ lyr first when asks_help (string.view first) -> help lyr
   | live lyr "build" -> build live lyr (word 3)
   | live lyr "check" -> check live lyr
@@ -42,7 +44,7 @@ let asks_help : str -> bool :=
   | "--help" -> true
   | _        -> false
 
-let help : ref string -> exit / async, io, process :=
+let help : ref string -> exit / async, io, process, alloc, fail oom :=
   | lyr -> (
     let _ := print "build\nprogress\ndashboard\ntui\n";
     driver lyr "tasks"
@@ -50,14 +52,15 @@ let help : ref string -> exit / async, io, process :=
       |> left
   )
 
-let run_task : ref string -> exit / async, io, process, diverge :=
+let run_task : ref string -> exit / async, io, process, diverge, alloc, fail oom :=
   | lyr ->
     driver lyr "run"
       |> with_arguments 2
       |> process.run
       |> left
 
-let build : bool -> ref string -> string -> exit / async, io, process, diverge :=
+let build :
+  bool -> ref string -> string -> exit / async, io, process, diverge, alloc, fail oom :=
   | _ lyr "--dry-run" -> planned lyr named_build
   | _ lyr "--explain" -> planned lyr told_build
   | live lyr _ -> (
@@ -70,7 +73,7 @@ let build : bool -> ref string -> string -> exit / async, io, process, diverge :
       |> left
   )
 
-let tell_total : ref string -> () / async, io, process, diverge :=
+let tell_total : ref string -> () / async, io, process, diverge, alloc, fail oom :=
   | lyr -> match driver lyr "plan" |> process.output with
     | err _    -> ()
     | ok ended -> (
@@ -98,7 +101,9 @@ let first_field : str -> str :=
     | some (field, _) -> field
 
 // Say what a build would make, and make nothing.
-let planned : ref string -> (str -> string) -> exit / async, io, process, diverge :=
+let planned :
+  ref string -> (str -> string / (alloc, fail oom)) ->
+    exit / async, io, process, diverge, alloc, fail oom :=
   | lyr form -> match argument 4 with
     | some _ -> failure 2
     | none   -> match driver lyr "plan" |> process.output with
@@ -110,19 +115,20 @@ let planned : ref string -> (str -> string) -> exit / async, io, process, diverg
         status_of ended.status
       )
 
-let say_build : (str -> string) -> str -> () / io :=
+let say_build :
+  (str -> string / (alloc, fail oom)) -> str -> () / io, alloc, fail oom :=
   | form row -> match binary_label row with
     | none       -> ()
     | some label -> said (form label)
 
-let named_build : str -> string :=
+let named_build : str -> string / alloc, fail oom :=
   | label -> "build\t${label}\tdev\n"
 
-let told_build : str -> string :=
+let told_build : str -> string / alloc, fail oom :=
   | label -> "  build ${label} using profile dev\n"
 
 // The driver runs the steps of a check side by side and reports them in order.
-let check : bool -> ref string -> exit / async, io, process, diverge :=
+let check : bool -> ref string -> exit / async, io, process, diverge, alloc, fail oom :=
   | false lyr -> run_task lyr
   | true lyr  -> (
     let dry :=
@@ -136,7 +142,8 @@ let check : bool -> ref string -> exit / async, io, process, diverge :=
         | status -> failure status
   )
 
-let tell_steps : ref string -> ref string -> exit / async, io, process, diverge :=
+let tell_steps :
+  ref string -> ref string -> exit / async, io, process, diverge, alloc, fail oom :=
   | lyr plan -> (
     let _ := said (lines step_after "\tplan" (string.view plan));
     let _ := said "\n";
@@ -144,23 +151,23 @@ let tell_steps : ref string -> ref string -> exit / async, io, process, diverge 
   )
 
 // A row of a group only names what other rows do.
-let step_after : string -> str -> string :=
+let step_after : string -> str -> string / alloc, fail oom :=
   | told row -> match ends "\tgroup" row with
     | true  -> told
     | false -> "${told} ${first_field row}"
 
-let driver : ref string -> ref string -> command :=
+let driver : ref string -> ref string -> command / alloc, fail oom :=
   | lyr name ->
     program lyr
       |> with_argument name
       |> with_environment
 
-let with_arguments : u32 -> command -> command / io, diverge :=
+let with_arguments : u32 -> command -> command / io, diverge, alloc, fail oom :=
   | i start -> match argument i with
     | none      -> start
     | some text -> with_arguments (i + 1) (with_argument text start)
 
-let left : result u8 io_error -> exit / io :=
+let left : result u8 io_error -> exit / io, alloc, fail oom :=
   | ok status -> status_of status
   | err cause -> refused "the driver" (reason cause)
 
@@ -172,7 +179,7 @@ let said : ref string -> () / io :=
   | text -> match print text with
     | _ -> ()
 
-let refused : ref string -> ref string -> exit / io :=
+let refused : ref string -> ref string -> exit / io, alloc, fail oom :=
   | what why -> (
     let _ := print_error "tasks: ${what}: ${why}\n";
     failure 1

@@ -9,8 +9,9 @@ Try replacing `play note` with `play loud`. The type names let the compiler catc
 ```lyren
 let env.core.(
   effect.(fail, log),
-  failure.(out_of_range),
+  failure.(oom, out_of_range),
   io.(print, println),
+  mem.(alloc),
   num.(u8, u32),
   result.(err, ok),
   text.(str, string),
@@ -33,7 +34,7 @@ let main :=
     println (level loud)
   )
 
-let play : pitch -> () / log, fail out_of_range :=
+let play : pitch -> () / log, fail out_of_range, alloc, fail oom :=
   | (note_of n) -> (
     let data := [u8 n];
     match str.from_utf8 data[0..1] with

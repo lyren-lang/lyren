@@ -8,13 +8,15 @@ Open [tasks.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/ex
 
 ```lyren full
 let env.core.(
-  effect.(log),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc),
   num.(u32),
   text.(string),
 )
 let env.std.io.(println)
 
-let work : string -> u32 -> u32 / log :=
+let work : string -> u32 -> u32 / log, alloc, fail oom :=
   | name n ->
     println "${name} works"
     n * n

@@ -11,7 +11,9 @@
 ```lyren
 // A poll as a web page. view says what stands on it, and change what a click does.
 let env.core.(
-  mem.(ref),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
   num.(u32),
   text.(string),
 )
@@ -34,7 +36,7 @@ let change : message -> ref votes -> votes :=
   | tea v    -> votes (..v, tea    := v.tea    + 1)
   | coffee v -> votes (..v, coffee := v.coffee + 1)
 
-let view : ref votes -> () / html message :=
+let view : ref votes -> () / html message, alloc, fail oom :=
   | v ->
     looks ()
     show """
@@ -45,7 +47,7 @@ let view : ref votes -> () / html message :=
       </ul>
       """
 
-let row : string -> message -> u32 -> u32 -> element / html message :=
+let row : string -> message -> u32 -> u32 -> element / html message, alloc, fail oom :=
   | name vote count all -> markup """
     <li>
       <button ${on vote}>${name}</button>
@@ -54,7 +56,7 @@ let row : string -> message -> u32 -> u32 -> element / html message :=
     </li>
     """
 
-let looks : () -> () / html a :=
+let looks : () -> () / html a, alloc, fail oom :=
   | () -> css """
     body     { font: 20px system-ui; margin: 4em auto; width: 20em }
     ul       { display: grid; gap: 1em; padding: 0 }

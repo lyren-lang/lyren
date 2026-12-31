@@ -10,7 +10,10 @@ A small lyre has five strings. Give each its name.
 
 ```lyren
 let env.core.(
+  effect.(fail),
+  failure.(oom),
   io.(println),
+  mem.(alloc),
   num.(u32),
   text.(string),
 )
@@ -53,7 +56,7 @@ A `sound` is one of these: a rest with a number, or a tone with a pitch. Build o
 The value comes out where its case is named. A clause can also ask for one particular value, and the first clause that fits is taken.
 
 ```lyren
-let spoken : sound -> string :=
+let spoken : sound -> string / alloc, fail oom :=
   | rest 1 -> "a short rest"
   | rest n -> "a rest of ${n}"
   | tone p -> name p

@@ -15,7 +15,13 @@ even though it never tries one apple. Use the CLI below to see coverage.
 Save this as `plural.lyr`.
 
 ```lyren full
-let env.core.(num.(u32), text.(str, string))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  text.(str, string),
+)
 let env.std.testing.(expect, it, suite)
 
 let main :=
@@ -26,7 +32,7 @@ let main :=
       expect (plural 2 "apple") "2 apples"
       expect (plural 0 "apple") "0 apples"
 
-let plural : u32 -> str -> string :=
+let plural : u32 -> str -> string / alloc, fail oom :=
   | 1 word -> "1 ${word}"
   | n word -> "${n} ${word}s"
 ```
@@ -48,7 +54,13 @@ ok adds an s to several things
 This program has one more case.
 
 ```lyren full
-let env.core.(num.(u32), text.(str, string))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  text.(str, string),
+)
 let env.std.testing.(expect, it, suite)
 
 let main :=
@@ -61,7 +73,7 @@ let main :=
     with it "knows words that end in x"
       expect (plural 2 "box") "2 boxes"
 
-let plural : u32 -> str -> string :=
+let plural : u32 -> str -> string / alloc, fail oom :=
   | 1 word -> "1 ${word}"
   | n word -> "${n} ${word}s"
 ```
@@ -95,6 +107,8 @@ A function with `fail` in its type can end without an answer. `attempt` makes a 
 let env.core.(
   arith.(div),
   effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc),
   num.(u32),
   result.(err, ok),
   text.(string),
@@ -108,7 +122,7 @@ let main :=
     with it "refuses to share with nobody"
       expect (told 0) "nobody is here"
 
-let told : u32 -> string :=
+let told : u32 -> string / alloc, fail oom :=
   | people -> match with (attempt string) (share 10 people) with
     | ok each    -> "${each} for each"
     | err reason -> reason
@@ -129,7 +143,13 @@ ok refuses to share with nobody
 `each 1000` runs a check a thousand times. `up_to` draws the numbers for it.
 
 ```lyren full
-let env.core.(arith.(div), num.(u64))
+let env.core.(
+  arith.(div),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u64),
+)
 let env.std.(testing.(it, missed, suite), testing.sample.(draw, each, up_to))
 
 let main :=
@@ -137,7 +157,7 @@ let main :=
     with it "the middle of two numbers lies between them"
       each 1000 between
 
-let between : () -> () / draw, missed :=
+let between : () -> () / draw, missed, alloc, fail oom :=
   | () ->
     let a := up_to greatest
     let b := a + up_to (greatest - a)
@@ -204,7 +224,13 @@ wraps to zero. The first case still passes, and the other two fail.
 This program tests only one of the two lines of `plural`.
 
 ```lyren full
-let env.core.(num.(u32), text.(str, string))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  text.(str, string),
+)
 let env.std.testing.(expect, it, suite)
 
 let main :=
@@ -212,7 +238,7 @@ let main :=
     with it "adds an s to several things"
       expect (plural 2 "apple") "2 apples"
 
-let plural : u32 -> str -> string :=
+let plural : u32 -> str -> string / alloc, fail oom :=
   | 1 word -> "1 ${word}"
   | n word -> "${n} ${word}s"
 ```
@@ -224,7 +250,7 @@ lyr test --coverage gaps.lyr
 ```text
 ok adds an s to several things
 1 passed
-missed branch plural gaps.lyr:10:3
+missed branch plural gaps.lyr:16:3
 file 1 of 2 gaps.lyr
 functions 1 of 1 (100%)
 branches 1 of 2 (50%)
@@ -236,10 +262,10 @@ branches 1 of 2 (50%)
 
 | Name | Type | What it does |
 | --- | --- | --- |
-| `testing.suite` | `(() -> () / (ended, e)) -> exit / log, e` | Runs the cases and prints the report |
-| `testing.it` | `string -> (() -> () / (missed, note, e)) -> () / log, ended, e` | One case with its title |
+| `testing.suite` | `(() -> () / (ended, e)) -> exit / log, alloc, fail oom, e` | Runs the cases and prints the report |
+| `testing.it` | `string -> (() -> () / (missed, note, e)) -> () / log, alloc, ended, e` | One case with its title |
 | `testing.expect` | `string -> string -> () / missed` | Compares two texts |
-| `sample.each` | `u32 -> (() -> () / (missed, note, draw, e)) -> () / missed, note, alloc, diverge, e` | Runs a check with the given number of random inputs |
+| `sample.each` | `u32 -> (() -> () / (missed, note, draw, e)) -> () / missed, note, alloc, diverge, fail oom, e` | Runs a check with the given number of random inputs |
 | `sample.up_to` | `u64 -> u64 / draw` | A number from 0 to a limit |
 | `sample.between` | `i64 -> i64 -> i64 / draw` | A number between two limits |
 | `sample.flag` | `() -> bool / draw` | `true` or `false` |

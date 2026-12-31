@@ -80,7 +80,8 @@ let {package} insert :
 // A second UNIQUE constraint could evict another row. Only reuse the slot
 // when the proposed integer rowid is the sole possible conflict.
 let replacement :
-  conflict -> ref (vec (vec value)) -> ref table -> option u32 / diverge :=
+  conflict -> ref (vec (vec value)) -> ref table ->
+    option u32 / diverge, alloc, fail oom :=
   | overwrite rows t when 0 < vec.len rows ∧ vec.len rows < 2 -> (
     let key  := cell t.key rows[0];
     let sole := sole_key 0 t;
@@ -111,7 +112,8 @@ let sole_key : u32 -> ref table -> bool / diverge :=
 // only append. Assign implicit keys in order. A later out-of-order key
 // can still use this prefix in the general path, since no row can be skipped.
 let append_only :
-  conflict -> mut (vec (vec value)) -> ref table -> bool / state, diverge :=
+  conflict -> mut (vec (vec value)) -> ref table ->
+    bool / state, diverge, alloc, fail oom :=
   | abort rows t -> (
     let last := match vec.len t.rows - 1 with
       | i when i < vec.len t.rows -> cell t.key t.rows[i]
@@ -231,7 +233,7 @@ let parse_rows :
 
 let values :
   u32 -> ref (vec u32) -> ref (vec value) -> mut prepared -> mut (vec value) ->
-    () / fail problem, state, diverge :=
+    () / fail problem, state, diverge, alloc, fail oom :=
   | i order args q row when i < vec.len order -> (
     match i with
       | 0 -> ()
@@ -284,14 +286,16 @@ let append :
       append policy t pending staged
 
 let allocate :
-  u32 -> ref (vec (vec value)) -> mut (vec value) -> () / fail problem, state :=
+  u32 -> ref (vec (vec value)) -> mut (vec value) ->
+    () / fail problem, state, alloc, fail oom :=
   | k rows row when k < vec.len row ∧ is_null row[k] ->
     let id := successor (vec.len rows - 1) k rows
     row[k] := integer id
     ()
   | _ _ _ -> ()
 
-let successor : u32 -> u32 -> ref (vec (vec value)) -> i64 / fail problem :=
+let successor :
+  u32 -> u32 -> ref (vec (vec value)) -> i64 / fail problem, alloc, fail oom :=
   | i k rows when i < vec.len rows -> increment (rowid k rows[i])
   | _ _ _ -> 1
 
@@ -300,7 +304,7 @@ let increment : i64 -> i64 / fail problem :=
     | some m -> m
     | none   -> fail overflow
 
-let rowid : u32 -> ref (vec value) -> i64 / fail problem :=
+let rowid : u32 -> ref (vec value) -> i64 / fail problem, alloc, fail oom :=
   | k row -> match cell k row with
     | integer n -> n
     | _         -> fail mismatch
@@ -309,7 +313,7 @@ let rowid : u32 -> ref (vec value) -> i64 / fail problem :=
 // expression failure aborts the entire statement regardless of policy.
 let position :
   conflict -> ref table -> mut (vec value) -> mut (vec (vec value)) ->
-    option u32 / fail problem, state, diverge :=
+    option u32 / fail problem, state, diverge, alloc, fail oom :=
   | policy t row rows -> match with (attempt problem) (checked_slot t row rows) with
     | ok at          -> some at
     | err constraint -> resolve policy t row rows
@@ -317,7 +321,7 @@ let position :
 
 let resolve :
   conflict -> ref table -> mut (vec value) -> mut (vec (vec value)) ->
-    option u32 / fail problem, state, diverge :=
+    option u32 / fail problem, state, diverge, alloc, fail oom :=
   | abort _ _ _  -> fail constraint
   | ignore _ _ _ -> none
   | overwrite t row rows ->
@@ -326,7 +330,8 @@ let resolve :
     some (checked_slot t row rows)
 
 let required :
-  u32 -> ref (vec column) -> mut (vec value) -> () / fail problem, state, diverge :=
+  u32 -> ref (vec column) -> mut (vec value) ->
+    () / fail problem, state, diverge, alloc, fail oom :=
   | i cs row when i < vec.len cs ∧ i < vec.len row ->
     match cs[i].required ∧ is_null row[i] with
       | true  -> put i (duplicate_value cs[i].initial) row
@@ -337,7 +342,8 @@ let required :
 // One proposed row can conflict with several different rows. Walk backward
 // so removing one never changes the positions still to be examined.
 let evict :
-  u32 -> ref table -> ref (vec value) -> mut (vec (vec value)) -> () / state, diverge :=
+  u32 -> ref table -> ref (vec value) -> mut (vec (vec value)) ->
+    () / state, diverge, alloc, fail oom :=
   | 0 _ _ _ -> ()
   | n t row rows -> match n - 1 with
     | i when i < vec.len rows ->
@@ -350,7 +356,8 @@ let evict :
     | _                       -> ()
 
 let conflicts :
-  u32 -> ref table -> ref (vec value) -> ref (vec value) -> bool / diverge :=
+  u32 -> ref table -> ref (vec value) -> ref (vec value) ->
+    bool / diverge, alloc, fail oom :=
   | i t row old when i < vec.len t.columns ∧ i < vec.len row ∧ i < vec.len old -> (
     match t.columns[i].unique ∧ same row[i] old[i] with
       | true  -> true
@@ -360,7 +367,7 @@ let conflicts :
 
 let checked_slot :
   ref table -> ref (vec value) -> ref (vec (vec value)) ->
-    u32 / fail problem, diverge :=
+    u32 / fail problem, diverge, alloc, fail oom :=
   | t row rows ->
     // A rowid type error takes precedence over ignorable constraints.
     let at := slot 0 t.key row rows
@@ -369,7 +376,7 @@ let checked_slot :
 
 let slot :
   u32 -> u32 -> ref (vec value) -> ref (vec (vec value)) ->
-    u32 / fail problem, diverge :=
+    u32 / fail problem, diverge, alloc, fail oom :=
   | start k row rows when k < vec.len row -> (
     match row[k] with
       | integer _ -> (
@@ -387,7 +394,8 @@ let slot :
   | _ _ _ rows -> vec.len rows
 
 let {package} lower :
-  u32 -> ref value -> u32 -> u32 -> ref (vec (vec value)) -> u32 / diverge :=
+  u32 -> ref value -> u32 -> u32 -> ref (vec (vec value)) ->
+    u32 / diverge, alloc, fail oom :=
   | k x lo hi rows when lo < hi -> (
     let mid := lo + ((hi - lo) >> 1);
     match mid with
@@ -404,7 +412,7 @@ let {package} lower :
 // An unchanged UNIQUE value already belongs to this row alone.
 let validate :
   u32 -> u32 -> ref table -> ref (vec value) -> ref (vec (vec value)) ->
-    () / fail problem, diverge :=
+    () / fail problem, diverge, alloc, fail oom :=
   | i old t row rows when i < vec.len t.columns ∧ i < vec.len row ->
     check t.columns[i] row[i]
     match i with
@@ -415,7 +423,8 @@ let validate :
   | _ _ _ _ _ -> ()
 
 let unique :
-  u32 -> u32 -> ref value -> ref (vec (vec value)) -> () / fail problem, diverge :=
+  u32 -> u32 -> ref value -> ref (vec (vec value)) ->
+    () / fail problem, diverge, alloc, fail oom :=
   | j i v rows when j < vec.len rows -> (
     match same v (cell i rows[j]) with
       | true  -> ()
@@ -430,7 +439,8 @@ let {package} check : ref column -> ref value -> () / fail problem :=
   | _ _ -> ()
 
 let ensure_new :
-  u32 -> u32 -> ref value -> ref (vec (vec value)) -> () / fail problem, diverge :=
+  u32 -> u32 -> ref value -> ref (vec (vec value)) ->
+    () / fail problem, diverge, alloc, fail oom :=
   | j k v rows when j < vec.len rows -> (
     match same v (cell k rows[j]) with
       | true  -> fail constraint
@@ -510,7 +520,8 @@ let {package} change :
 
 // One equality in the conjunction bounds the update to at most one row.
 // Its lower bound may be the successor, so patch checks every predicate.
-let point : u32 -> ref (vec term) -> ref table -> option u32 / diverge :=
+let point :
+  u32 -> ref (vec term) -> ref table -> option u32 / diverge, alloc, fail oom :=
   | j tests t when j < vec.len tests ∧ (tests[j].first = t.key) -> (
     match tests[j].op with
       | eq ->
@@ -586,7 +597,7 @@ let update :
 
 let apply :
   u32 -> ref (vec assignment) -> ref counters -> ref (vec value) -> mut (vec value) ->
-    () / fail problem, state, diverge :=
+    () / fail problem, state, diverge, alloc, fail oom :=
   | i edits counts old row when i < vec.len edits ->
     put edits[i].index (evaluate edits[i].item counts old) row
     apply (i + 1) edits counts old row
@@ -596,7 +607,7 @@ let apply :
 // earlier rows, so also check the unchanged suffix before accepting an edit.
 let remaining :
   u32 -> u32 -> ref (vec assignment) -> ref table -> ref (vec value) ->
-    () / fail problem, diverge :=
+    () / fail problem, diverge, alloc, fail oom :=
   | i next edits t row when i < vec.len edits ->
     match edits[i].index with
       | k when k = t.key ->

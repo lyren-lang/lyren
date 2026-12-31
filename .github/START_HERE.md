@@ -195,7 +195,7 @@ the refusals. Check open PRs before taking it.
 | --- | --- |
 | [Tasks that log on other threads](../lyren/coda/suspension.md#what-still-stays-with-the-parent) | Decide the order of their lines first ([#9277](https://github.com/lyren-lang/lyren/issues/9277)). `run_held` in suite 93 holds up each new step |
 | `fail stack_full` in the checker ([#3575](https://github.com/lyren-lang/lyren/issues/3575)) | It rejects the name today. Infer it for [recursion beside frames](../lyren/coda/recursion.md#what-is-left), work behind `k` and sizes known at run time |
-| `alloc, fail oom` for a text with holes ([#3566](https://github.com/lyren-lang/lyren/issues/3566)) | It accepts `"${n}"` without them |
+| `oom` from a literal with holes ([#3566](https://github.com/lyren-lang/lyren/issues/3566)) | The checker asks for `alloc, fail oom`. A full text space still ends the program, and `with alloc` does not serve these texts. `MEM.TEXT.054` and `MEM.TEXT.055` wait for that. An owned literal without a hole does not ask for the row yet (`MEM.TEXT.053`) |
 | Bounds for a second owner of a `nat` ([#3597](https://github.com/lyren-lang/lyren/issues/3597)) | Until then `exact_twice`, `exact_pair` and `ratio_twice` stay refused |
 | Where the state of a recursive `async` function lies ([#3582](https://github.com/lyren-lang/lyren/issues/3582)) | The checker accepts a function that awaits itself; `task_recursion` shows the refusal of the lowering |
 | `ref_cell`, `mem.reserve` and `dyn` | The chapters do not say how a program writes them. Decide [#9316](https://github.com/lyren-lang/lyren/issues/9316), [#9317](https://github.com/lyren-lang/lyren/issues/9317) and [#9318](https://github.com/lyren-lang/lyren/issues/9318) first |

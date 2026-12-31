@@ -225,7 +225,7 @@ The [reference](https://github.com/lyren-lang/lyren/blob/main/lyren/std/regex/RE
 | Name | Type | What it does |
 | --- | --- | --- |
 | `regex.parse_in` | `provider -> str -> regex / alloc, fail oom, fail problem, state, diverge` | Reads an expression. The first argument is the room for it |
-| `regex.message` | `problem -> string` | Says what is wrong with an expression |
+| `regex.message` | `problem -> string / alloc, fail oom` | Says what is wrong with an expression |
 | `regex.occurs` | `str -> mut regex -> bool / alloc, fail oom, state, diverge` | Whether there is a match |
 | `regex.whole` | `str -> mut regex -> bool / alloc, fail oom, state, diverge` | Whether the whole text is a match |
 | `regex.first` | `str -> mut regex -> option hit / alloc, fail oom, state, diverge` | The place of the first match |

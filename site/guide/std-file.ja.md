@@ -35,8 +35,9 @@ value ()
 
 ```lyren full
 let env.core.(
-  effect.(log),
-  mem.(ref),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
   num.(u32),
   option.(none, some),
   result.(err, ok, result),
@@ -51,7 +52,7 @@ let main :=
     | (some "clear", none, none)    -> clear ()
     | _                             -> println "shop [add ITEM | clear]"
 
-let show : () -> () / fs.read, log :=
+let show : () -> () / fs.read, log, alloc, fail oom :=
   | () -> match fs.read_to_string "shop.txt" with
     | ok items    ->
       let count := text.lines numbered 0 (string.view items)
@@ -59,12 +60,12 @@ let show : () -> () / fs.read, log :=
     | err missing -> println "nothing to buy"
     | err cause   -> println (reason cause)
 
-let numbered : u32 -> str -> u32 / log :=
+let numbered : u32 -> str -> u32 / log, alloc, fail oom :=
   | before item ->
     println "${before + 1}. ${item}"
     before + 1
 
-let add : ref string -> () / fs.write, log :=
+let add : ref string -> () / fs.write, log, alloc, fail oom :=
   | item when str.len (string.view item) = 0   -> println "give one nonempty line"
   | item when text.has "\n" (string.view item) -> println "give one nonempty line"
   | item when text.has "\r" (string.view item) -> println "give one nonempty line"
@@ -138,8 +139,9 @@ option で表します．ファイルがないときは `none`，あるときは
 
 ```lyren full
 let env.core.(
-  effect.(log),
-  mem.(ref),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
   num.(u32),
   result.(err, ok),
   text.(str, string),
@@ -154,7 +156,7 @@ let env.std.(
 let main :=
   | () -> arguments () |> list.look counted success
 
-let counted : exit -> ref string -> exit / fs.read, io, log :=
+let counted : exit -> ref string -> exit / fs.read, io, log, alloc, fail oom :=
   | status path -> match fs.read_to_string path with
     | ok all    ->
       let n := text.lines another 0 (string.view all)
@@ -218,9 +220,9 @@ wed.txt: there is no such file
 | `fs.copy` | `ref string -> ref string -> result () io_error / fs.read, fs.write` | ファイルをコピーする |
 | `fs.rename` | `ref string -> ref string -> result () io_error / fs.write` | 移動するか，名前を変える |
 | `fs.remove_file` | `ref string -> result () io_error / fs.write` | ファイルを消す |
-| `fs.create_dir_all` | `ref string -> result () io_error / fs.read, fs.write` | フォルダを上の階層ごと作る |
+| `fs.create_dir_all` | `ref string -> result () io_error / fs.read, fs.write, alloc, fail oom` | フォルダを上の階層ごと作る |
 | `fs.read_dir` | `ref string -> result listing io_error / fs.read` | フォルダの中身．`fs.entries` で順に見る |
-| `path.join` | `str -> str -> string` | フォルダのパスに名前をつなぐ |
+| `path.join` | `str -> str -> string / alloc, fail oom` | フォルダのパスに名前をつなぐ |
 | `path.name` | `str -> str` | パスの最後の部分 |
 
 `io_error` は，`missing`，`denied`，`full` のように，失敗の理由を表します．
@@ -231,7 +233,7 @@ wed.txt: there is no such file
 | --- | --- | --- |
 | `host.arguments` | `() -> list string / alloc, fail oom, io` | すべての引数のリスト |
 | `host.variable` | `ref string -> result (option string) io_error / process` | 環境変数 |
-| `host.warn` | `ref string -> () / io` | エラー出力に 1 行書く |
+| `host.warn` | `ref string -> () / io, alloc, fail oom` | エラー出力に 1 行書く |
 | `host.reason` | `io_error -> string` | 失敗の理由を言葉にする |
 
 `--seed 4` のようなオプションは `env.std.flags` で読みます．メモリに収まらないほど大きなファイルは，[`env.std.text.scan`](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/scan.md) で 1 行ずつ読みます．

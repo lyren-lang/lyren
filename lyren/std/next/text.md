@@ -114,7 +114,12 @@ Note that combining sequences count per scalar (`e` + U+0301 is 2; `é` is 1). L
 [`env.std.str`](str.lyr) provides lazy, zero-allocation [pull iterators](iter.md): `chars` (scalars) and `graphemes` (nonempty extended grapheme cluster views; empty text emits nothing).
 
 ```lyren full
-let env.core.text.(str, string)
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  text.(str, string),
+)
 let env.std.(iter.pull.(fold, take), str.(graphemes))
 
 let main :=
@@ -124,7 +129,7 @@ let main :=
       |> take 1
       |> fold "" append
 
-let append : string -> str -> string :=
+let append : string -> str -> string / alloc, fail oom :=
   | made part -> "${made}${part}"
 ```
 

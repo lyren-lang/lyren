@@ -168,7 +168,7 @@ let compile :
   )
   | _ _ _ _ _ stack -> pop stack
 
-let glyph : u8 -> string / fail string :=
+let glyph : u8 -> string / fail string, alloc, fail oom :=
   | b -> (
     let one := [b];
     match str.from_utf8 one[0..1] with
@@ -177,7 +177,7 @@ let glyph : u8 -> string / fail string :=
   )
 
 // Keep ties stable. Subtraction always preserves the operand order.
-let schedule : u8 -> str -> ref plan -> ref plan -> bool -> plan :=
+let schedule : u8 -> str -> ref plan -> ref plan -> bool -> plan / alloc, fail oom :=
   | op mark l r opt -> (
     let a := string.view l.code;
     let b := string.view r.code;
@@ -193,13 +193,13 @@ let schedule : u8 -> str -> ref plan -> ref plan -> bool -> plan :=
   )
 
 // Normalize the two children by spelling, independently of their costs.
-let branch : u8 -> str -> str -> str -> bool -> string :=
+let branch : u8 -> str -> str -> str -> bool -> string / alloc, fail oom :=
   | op mark l r opt -> match (opt, op) with
     | (true, 43) -> sorted mark l r
     | (true, 42) -> sorted mark l r
     | _ -> "${mark}${l}${r}"
 
-let sorted : str -> str -> str -> string :=
+let sorted : str -> str -> str -> string / alloc, fail oom :=
   | mark l r -> match compare (str.bytes l) (str.bytes r) 0 with
     | 2 -> "${mark}${r}${l}"
     | _ -> "${mark}${l}${r}"

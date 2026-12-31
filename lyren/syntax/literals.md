@@ -56,9 +56,12 @@ stop` in [fragments.lyr](fragments.lyr) appends the text of the fragment
 from `from` to `stop` of the string token from `start` to `end` to `out`.
 
 ```lyren
+let env.core.effect.(fail)
+let env.core.failure.(oom)
+let env.core.mem.(alloc)
 let env.core.text.(str, string)
 
-let title : str -> str -> str -> string :=
+let title : str -> str -> str -> string / alloc, fail oom :=
   | id name law -> """
     ${id}: ${name}
       law ${law}

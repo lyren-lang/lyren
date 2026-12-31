@@ -25,7 +25,7 @@ numerals without a width never wraps. The
 | [exact_callee](cases/exact_callee.lyr) | parameter_piped | `a \|> b` for two `nat` is unsupported, as every stage whose type is no function. Before: no verdict either. |
 | [exact_unread](cases/exact_unread.lyr) | exact_widened | Nothing bounds `same n`, and a proof could, so `same n + 1` under a pure row is unsupported and no rejection. |
 | [exact_served](cases/exact_served.lyr) | exact_unread | `with (alloc r) (twice 3)` would give a `nat` whose digits end with `r`, which its type cannot say. |
-| [exact_built](cases/exact_built.lyr) | exact_unread | `comptime twice 4` still encounters `alloc, fail oom`. [Chapter 52](../../../lyren/.x/spec/52-comptime.md#effects-and-private-storage) permits private digit storage. |
+| [exact_built](cases/exact_built.lyr) | exact_unread | `comptime twice 4` gives 8, though `twice` asks for `alloc, fail oom`: [chapter 52](../../../lyren/.x/spec/52-comptime.md#effects-and-private-storage) permits private digit storage. |
 | [default_sum](cases/default_sum.lyr) | plus_numerals | `greatest () + 1` for a function that gives the numeral 4294967295 is an exact sum, which this fragment lacks. Before: it ran and wrapped to 0. |
 | [default_word](cases/default_word.lyr) | default_sum | `greatest () + u32 1` wraps at the width of its right operand. |
 | [default_constant](cases/default_constant.lyr) | default_sum | The declaration `let greatest := 4294967295` has no width either. The exact sum is 4294967296, so `greatest + 1 < 5` is false. |

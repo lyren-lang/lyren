@@ -9,6 +9,8 @@
 ```lyren
 let env.core.(
   effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc),
   num.(u32),
   result.(err, ok, result),
   text.(string),
@@ -16,7 +18,7 @@ let env.core.(
 
 let env.std.io.(println)
 
-let halve : u32 -> u32 / fail string :=
+let halve : u32 -> u32 / fail string, alloc, fail oom :=
   | n -> match n & 1 with
     | 0 -> n >> 1
     | _ -> fail "${n} is odd"
@@ -31,7 +33,7 @@ let halve : u32 -> u32 / fail string :=
 `halve` の上に次の定義を置きます．両方の型で，スラッシュの後ろを読んでみましょう．どちらの関数も，成功すれば `u32` を返し，失敗したときには `string` で理由を伝えます．
 
 ```lyren
-let quarter : u32 -> u32 / fail string :=
+let quarter : u32 -> u32 / fail string, alloc, fail oom :=
   | n -> halve (halve n)
 ```
 
@@ -46,9 +48,9 @@ let quarter : u32 -> u32 / fail string :=
 ```lyren
 let main :=
   | () ->
-    let twelve := with attempt
+    let twelve := with attempt string
       quarter 12
-    let six := with attempt
+    let six := with attempt string
       quarter 6
     println (told twelve)
     println (told six)
@@ -63,7 +65,7 @@ let main :=
 `main` と `quarter` の間に，残っていた `told` の定義を入れます．先ほど書き留めた 2 つの値が，それぞれどの節に進むかを追います．
 
 ```lyren
-let told : result u32 string -> string :=
+let told : result u32 string -> string / alloc, fail oom :=
   | ok n      -> "a quarter is ${n}"
   | err cause -> cause
 ```

@@ -13,7 +13,9 @@ Playground で[メニュー](/ja/playground/?example=full/menu)を開き，`Tea 
 
 ```lyren full
 let env.core.(
-  mem.(ref),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
   num.(u32),
   text.(string),
 )
@@ -22,7 +24,7 @@ let env.std.(html, html.(element, html, markup, render, show), io.(println))
 let main :=
   | () -> println (with render (menu ()))
 
-let menu : () -> () / html a :=
+let menu : () -> () / html a, alloc, fail oom :=
   | () -> show """
     <h1>Menu</h1>
     <ul>
@@ -31,7 +33,7 @@ let menu : () -> () / html a :=
     </ul>
     """
 
-let row : string -> u32 -> element / html a :=
+let row : string -> u32 -> element / html a, alloc, fail oom :=
   | name price -> markup "<li>${name}, ${price} yen</li>"
 ```
 
@@ -58,7 +60,9 @@ value ()
 
 ```lyren
 let env.core.(
-  mem.(ref),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
   option.(none, option, some),
   text.(string),
 )
@@ -74,12 +78,12 @@ let requests := """
   GET /tea
   """
 
-let app : request -> ref s -> reply s / query :=
+let app : request -> ref s -> reply s / query, alloc, fail oom :=
   | (get "/") _      -> http.text "Welcome\n"
   | (get "/hello") _ -> hello (query "name")
   | _ _              -> missing
 
-let hello : option string -> reply s :=
+let hello : option string -> reply s / alloc, fail oom :=
   | some name -> http.text  "Hello, ${name}\n"
   | none      -> http.wrong "a name is missing"
 ```
@@ -108,7 +112,11 @@ nothing is here
 `html.page` は題名の付いた文書全体を作り，`http.html` がそれを送ります．
 
 ```lyren
-let env.core.mem.(ref)
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+)
 let env.std.(
   html,
   html.(html, show),
@@ -120,12 +128,12 @@ let env.std.(
 let main :=
   | () -> http.play app () "GET /" |> print
 
-let app : request -> ref s -> reply s :=
+let app : request -> ref s -> reply s / alloc, fail oom :=
   | (get "/")    _ -> http.html (with (html.page "Welcome") (welcome ()))
   | (get "/tea") _ -> http.text "Tea is 450 yen\n"
   | _ _            -> missing
 
-let welcome : () -> () / html a :=
+let welcome : () -> () / html a, alloc, fail oom :=
   | () -> show """
     <h1>Welcome</h1>
     <p><a href="tea">What is tea?</a></p>
@@ -164,27 +172,27 @@ let main :=
 
 | 名前 | 型 | 送るもの |
 | --- | --- | --- |
-| `http.text` | `string -> reply s` | ただのテキスト |
-| `http.html` | `string -> reply s` | ページ |
-| `http.json` | `string -> reply s` | JSON のテキスト |
-| `http.sent` | `string -> string -> reply s` | `"text/css"` のような，ほかの種類のテキスト |
-| `http.moved` | `string -> reply s` | ブラウザを別のパスへ移動させる |
-| `http.wrong` | `string -> reply s` | 要求のどこが間違っているかを伝える |
-| `http.status` | `u32 -> reply s -> reply s` | ステータスを変えた応答 |
-| `http.with_field` | `string -> string -> reply s -> reply s` | ヘッダーフィールドを 1 つ足した応答 |
-| `http.keeping` | `s -> reply s -> reply s` | 応答と，次の要求のための新しい状態 |
+| `http.text` | `string -> reply s / alloc, fail oom` | ただのテキスト |
+| `http.html` | `string -> reply s / alloc, fail oom` | ページ |
+| `http.json` | `string -> reply s / alloc, fail oom` | JSON のテキスト |
+| `http.sent` | `string -> string -> reply s / alloc, fail oom` | `"text/css"` のような，ほかの種類のテキスト |
+| `http.moved` | `string -> reply s / alloc, fail oom` | ブラウザを別のパスへ移動させる |
+| `http.wrong` | `string -> reply s / alloc, fail oom` | 要求のどこが間違っているかを伝える |
+| `http.status` | `u32 -> reply s -> reply s / alloc, fail oom` | ステータスを変えた応答 |
+| `http.with_field` | `string -> string -> reply s -> reply s / alloc, fail oom` | ヘッダーフィールドを 1 つ足した応答 |
+| `http.keeping` | `s -> reply s -> reply s / alloc, fail oom` | 応答と，次の要求のための新しい状態 |
 
 ## ページの関数 {#html}
 
 | 名前 | 型 | すること |
 | --- | --- | --- |
-| `html.show` | `{n : nat} -> template part n -> () / html a` | `${ }` を含む HTML をページに書く |
-| `html.markup` | `{n : nat} -> template part n -> element / html a` | ほかの HTML の `${ }` に置く HTML |
+| `html.show` | `{n : nat} -> template part n -> () / html a, alloc, fail oom` | `${ }` を含む HTML をページに書く |
+| `html.markup` | `{n : nat} -> template part n -> element / html a, alloc, fail oom` | ほかの HTML の `${ }` に置く HTML |
 | `html.on` | `a -> click / html a` | ボタンが送るメッセージ．`button` タグの中の `${ }` に置く |
-| `html.url` | `str -> address` | アドレス．`href="${ }"` に置く |
-| `html.css` | `string -> () / html a` | ページのスタイルシート |
-| `html.render` | `(() -> () / (html (), e)) -> string / e` | ブロックが書く HTML |
-| `html.page` | `string -> (() -> () / (html (), e)) -> string / e` | 題名の付いた文書全体 |
+| `html.url` | `str -> address / alloc, fail oom` | アドレス．`href="${ }"` に置く |
+| `html.css` | `string -> () / html a, alloc, fail oom` | ページのスタイルシート |
+| `html.render` | `(() -> () / (html (), e)) -> string / alloc, fail oom, e` | ブロックが書く HTML |
+| `html.page` | `string -> (() -> () / (html (), e)) -> string / alloc, fail oom, e` | 題名の付いた文書全体 |
 
 `h1`，`p`，`ul`，`table` など，要素ごとの関数もあります．`with h1` がブロックを開き，その下の行が要素の中身になります．
 

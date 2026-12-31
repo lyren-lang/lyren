@@ -9,8 +9,9 @@ three items of an array or a vec, and no function here copies one of them.
 let env.core.(
   array.(slice),
   bool.(bool),
-  effect.(log),
-  mem.(ref),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
   num.(u32),
   text.(string),
 )
@@ -32,7 +33,7 @@ let main :=
     told team[1..2]
   )
 
-let told : slice person -> () / log :=
+let told : slice person -> () / log, alloc, fail oom :=
   | people -> (
     println "${slice.len people} worked ${slice.look with_hours 0 people} hours";
     println "${slice.count busy people} of them more than 30"

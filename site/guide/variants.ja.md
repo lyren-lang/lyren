@@ -10,7 +10,10 @@
 
 ```lyren
 let env.core.(
+  effect.(fail),
+  failure.(oom),
   io.(println),
+  mem.(alloc),
   num.(u32),
   text.(string),
 )
@@ -53,7 +56,7 @@ let sound := (
 持たせた値は，その場合の名前を書いたところで取り出せます．特定の値だけを受け取る節も書けます．上から見て最初に当てはまった節が選ばれます．
 
 ```lyren
-let spoken : sound -> string :=
+let spoken : sound -> string / alloc, fail oom :=
   | rest 1 -> "a short rest"
   | rest n -> "a rest of ${n}"
   | tone p -> name p

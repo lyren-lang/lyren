@@ -14,7 +14,13 @@ Playground で[最初のテスト](/ja/playground/?example=full/plural)，
 次のプログラムを `plural.lyr` として保存します．
 
 ```lyren full
-let env.core.(num.(u32), text.(str, string))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  text.(str, string),
+)
 let env.std.testing.(expect, it, suite)
 
 let main :=
@@ -25,7 +31,7 @@ let main :=
       expect (plural 2 "apple") "2 apples"
       expect (plural 0 "apple") "0 apples"
 
-let plural : u32 -> str -> string :=
+let plural : u32 -> str -> string / alloc, fail oom :=
   | 1 word -> "1 ${word}"
   | n word -> "${n} ${word}s"
 ```
@@ -47,7 +53,13 @@ ok adds an s to several things
 次のプログラムには，ケースが 1 つ増えています．
 
 ```lyren full
-let env.core.(num.(u32), text.(str, string))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  text.(str, string),
+)
 let env.std.testing.(expect, it, suite)
 
 let main :=
@@ -60,7 +72,7 @@ let main :=
     with it "knows words that end in x"
       expect (plural 2 "box") "2 boxes"
 
-let plural : u32 -> str -> string :=
+let plural : u32 -> str -> string / alloc, fail oom :=
   | 1 word -> "1 ${word}"
   | n word -> "${n} ${word}s"
 ```
@@ -94,6 +106,8 @@ lyr: Test failed.
 let env.core.(
   arith.(div),
   effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc),
   num.(u32),
   result.(err, ok),
   text.(string),
@@ -107,7 +121,7 @@ let main :=
     with it "refuses to share with nobody"
       expect (told 0) "nobody is here"
 
-let told : u32 -> string :=
+let told : u32 -> string / alloc, fail oom :=
   | people -> match with (attempt string) (share 10 people) with
     | ok each    -> "${each} for each"
     | err reason -> reason
@@ -128,7 +142,13 @@ ok refuses to share with nobody
 `each 1000` は，同じ検査を 1000 回実行します．`up_to` は，そのための数を選びます．
 
 ```lyren full
-let env.core.(arith.(div), num.(u64))
+let env.core.(
+  arith.(div),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u64),
+)
 let env.std.(testing.(it, missed, suite), testing.sample.(draw, each, up_to))
 
 let main :=
@@ -136,7 +156,7 @@ let main :=
     with it "the middle of two numbers lies between them"
       each 1000 between
 
-let between : () -> () / draw, missed :=
+let between : () -> () / draw, missed, alloc, fail oom :=
   | () ->
     let a := up_to greatest
     let b := a + up_to (greatest - a)
@@ -204,7 +224,13 @@ let middle : u64 -> u64 -> u64 :=
 次のプログラムは，`plural` の 2 行のうち 1 行しかテストしていません．
 
 ```lyren full
-let env.core.(num.(u32), text.(str, string))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  text.(str, string),
+)
 let env.std.testing.(expect, it, suite)
 
 let main :=
@@ -212,7 +238,7 @@ let main :=
     with it "adds an s to several things"
       expect (plural 2 "apple") "2 apples"
 
-let plural : u32 -> str -> string :=
+let plural : u32 -> str -> string / alloc, fail oom :=
   | 1 word -> "1 ${word}"
   | n word -> "${n} ${word}s"
 ```
@@ -224,7 +250,7 @@ lyr test --coverage gaps.lyr
 ```text
 ok adds an s to several things
 1 passed
-missed branch plural gaps.lyr:10:3
+missed branch plural gaps.lyr:16:3
 file 1 of 2 gaps.lyr
 functions 1 of 1 (100%)
 branches 1 of 2 (50%)
@@ -236,10 +262,10 @@ branches 1 of 2 (50%)
 
 | 名前 | 型 | すること |
 | --- | --- | --- |
-| `testing.suite` | `(() -> () / (ended, e)) -> exit / log, e` | ケースを実行し，結果を出力する |
-| `testing.it` | `string -> (() -> () / (missed, note, e)) -> () / log, ended, e` | 題名の付いた 1 つのケース |
+| `testing.suite` | `(() -> () / (ended, e)) -> exit / log, alloc, fail oom, e` | ケースを実行し，結果を出力する |
+| `testing.it` | `string -> (() -> () / (missed, note, e)) -> () / log, alloc, ended, e` | 題名の付いた 1 つのケース |
 | `testing.expect` | `string -> string -> () / missed` | 2 つのテキストを比べる |
-| `sample.each` | `u32 -> (() -> () / (missed, note, draw, e)) -> () / missed, note, alloc, diverge, e` | 指定した回数だけ，無作為の入力で調べる |
+| `sample.each` | `u32 -> (() -> () / (missed, note, draw, e)) -> () / missed, note, alloc, diverge, fail oom, e` | 指定した回数だけ，無作為の入力で調べる |
 | `sample.up_to` | `u64 -> u64 / draw` | 0 から上限までの数 |
 | `sample.between` | `i64 -> i64 -> i64 / draw` | 指定した範囲内の数 |
 | `sample.flag` | `() -> bool / draw` | `true` か `false` |

@@ -1,11 +1,12 @@
 // env.std.html.clicks: what a click on a page does to its state.
 let env.core.(
   bool.(bool, false, true),
-  effect.(diverge, fail),
+  effect.(attempt, diverge, fail),
   failure.(oom),
   mem.(alloc, ref),
   num.(u32),
   option.(none, option, some),
+  result.(err, ok),
   text.(str, string),
 )
 let env.std.(html.fields, html.markup.(asked, called, html, waits), option, text)
@@ -17,9 +18,9 @@ let {pub} turned :
     (a -> ref s -> s / (alloc, fail oom, diverge)) -> string -> string -> ref s ->
     turn s / alloc, fail oom, diverge :=
   | view change name typed state -> (
-    let numbers := with named name "${typed}" 0 " "
+    let numbers := with named name "${typed}" 0 " " false
       view state;
-    let found := with pressed numbers typed 0 none
+    let found := with pressed numbers typed 0 none false
       view state;
     match found with
       | none         -> stays
@@ -34,45 +35,65 @@ let {pub} turn :=
   )
 
 // The numbers of the messages whose buttons have a name, with a blank around each. A
-// button may say its name after others have come, so nobody knows the message before.
+// button may say its name after others have come, so nobody knows the message before. The
+// page has been promised an answer to each question. So lost keeps that a text found no
+// room, and the search fails when the page has ended.
 let named :
-  string -> string -> u32 -> string -> (() -> () / (html a, e)) -> string / alloc, e :=
-  | name typed n found (html (called (number, said)) k) -> (
-    let more := match text.equal (string.view said) (string.view name) with
-      | true  -> noted found number
-      | false -> found;
-    k name typed n more ""
+  string -> string -> u32 -> string -> bool -> (() -> () / (html a, e)) ->
+    string / alloc, fail oom, e :=
+  | name typed n found lost (html (called (number, said)) k) -> (
+    match text.equal (string.view said) (string.view name) with
+      | true  -> (
+        match with attempt (noted found number) with
+          | ok more -> k name typed n more lost ""
+          | err _   -> k name typed n ""   true ""
+      )
+      | false -> k name typed n found lost ""
   )
-  | name typed n found (html (waits _)     k) -> k name typed (n + 1) found "${n}"
-  | name typed n found (html (asked field) k) -> (
-    let words := stands (string.view typed) field;
-    k name typed n found words
+  | name typed n found lost (html (waits _) k)     -> (
+    match with attempt ("${n}") with
+      | ok number -> k name typed (n + 1) found lost number
+      | err _     -> k name typed (n + 1) found true ""
   )
-  | name typed n found (html _ k) -> k name typed n found ""
-  | _ _ _ found _                 -> found
+  | name typed n found lost (html (asked field) k) -> (
+    match with attempt (stands (string.view typed) field) with
+      | ok words -> k name typed n found lost words
+      | err _    -> k name typed n found true ""
+  )
+  | name typed n found lost (html _ k) -> k name typed n found lost ""
+  | _ _ _ _ true _      -> fail (oom ())
+  | _ _ _ found false _ -> found
 
 // A separate call takes found as its only owner, so a native program appends in place
 // and does not copy all numbers for each button of the name.
-let noted : string -> string -> string :=
+let noted : string -> string -> string / alloc, fail oom :=
   | found number -> "${found}${number} "
 
-// The first message with one of these numbers.
+// The first message with one of these numbers. lost is as above.
 let pressed :
-  string -> string -> u32 -> option a -> (() -> () / (html a, e)) ->
-    option a / alloc, e :=
-  | numbers typed n found (html (waits message) k) -> (
-    let chosen := first_of found message numbers n;
-    k numbers typed (n + 1) chosen "${n}"
+  string -> string -> u32 -> option a -> bool -> (() -> () / (html a, e)) ->
+    option a / alloc, fail oom, e :=
+  | numbers typed n found lost (html (waits message) k) -> (
+    match with attempt (numbered found message numbers n) with
+      | ok (chosen, number) -> k numbers typed (n + 1) chosen lost number
+      | err _               -> k numbers typed (n + 1) none   true ""
   )
-  | numbers typed n found (html (asked field) k)   -> (
-    let words := stands (string.view typed) field;
-    k numbers typed n found words
+  | numbers typed n found lost (html (asked field) k)   -> (
+    match with attempt (stands (string.view typed) field) with
+      | ok words -> k numbers typed n found lost words
+      | err _    -> k numbers typed n found true ""
   )
-  | numbers typed n found (html _ k) -> k numbers typed n found ""
-  | _ _ _ found _ -> found
+  | numbers typed n found lost (html _ k) -> k numbers typed n found lost ""
+  | _ _ _ _ true _      -> fail (oom ())
+  | _ _ _ found false _ -> found
+
+// The message to keep, and the number of this one.
+let numbered :
+  option a -> a -> ref string -> u32 -> (option a, string) / alloc, fail oom :=
+  | found message numbers n -> (first_of found message numbers n, "${n}")
 
 // Only a message without one before it needs the search.
-let first_of : option a -> a -> ref string -> u32 -> option a :=
+let first_of : option a -> a -> ref string -> u32 -> option a / alloc, fail oom :=
   | none message numbers n -> (
     match is_among numbers n with
       | true  -> some message
@@ -81,7 +102,7 @@ let first_of : option a -> a -> ref string -> u32 -> option a :=
   | found _ _ _ -> found
 
 // The blank alone means that no button has the name.
-let is_among : ref string -> u32 -> bool :=
+let is_among : ref string -> u32 -> bool / alloc, fail oom :=
   | numbers _ when str.len (string.view numbers) = 1 -> false
   | numbers n -> (
     let number := " ${n} ";
@@ -89,7 +110,7 @@ let is_among : ref string -> u32 -> bool :=
   )
 
 // What stands in a field of the form.
-let stands : str -> string -> string / alloc :=
+let stands : str -> string -> string / alloc, fail oom :=
   | typed field -> (
     let name := string.view field;
     match str.get 0 name with

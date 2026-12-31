@@ -2,6 +2,9 @@
 // knows of a connection, so every function is pure. env.std.http passes on what a
 // program needs.
 let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
   num.(u32),
   option.(none, option, some),
   text.(str, string),
@@ -47,34 +50,34 @@ let {pub} reply :=
     | made (answer, option s)
   )
 
-let {pub} text : string -> reply s :=
+let {pub} text : string -> reply s / alloc, fail oom :=
   | words -> sent "text/plain; charset=utf-8" words
 
-let {pub} html : string -> reply s :=
+let {pub} html : string -> reply s / alloc, fail oom :=
   | page -> sent "text/html; charset=utf-8" page
 
-let {pub} json : string -> reply s :=
+let {pub} json : string -> reply s / alloc, fail oom :=
   | value -> sent "application/json" value
 
 // A body of any other kind, as "text/css".
-let {pub} sent : string -> string -> reply s :=
+let {pub} sent : string -> string -> reply s / alloc, fail oom :=
   | kind body -> made (bare 200 body |> lined "Content-Type" kind, none)
 
 // Look at that place instead, with GET. What a form gets after it changed something.
-let {pub} moved : string -> reply s :=
+let {pub} moved : string -> reply s / alloc, fail oom :=
   | place -> made (noted 303 "see ${place}\n" |> lined "Location" place, none)
 
 // The request can be read and makes no sense, and why.
-let {pub} wrong : string -> reply s :=
+let {pub} wrong : string -> reply s / alloc, fail oom :=
   | why -> made (noted 422 "${why}\n", none)
 
 // The same reply, after which the state is another one.
-let {pub} keeping : s -> reply s -> reply s :=
+let {pub} keeping : s -> reply s -> reply s / alloc, fail oom :=
   | state said -> made (answer_of said, some state)
 
 // The same reply with another status, a number of RFC 9110 as 201. Below 200 no reply
 // ends and above 599 there is none, so such a number makes the reply 500.
-let {pub} status : u32 -> reply s -> reply s :=
+let {pub} status : u32 -> reply s -> reply s / alloc, fail oom :=
   | number said -> (
     let (whole, later) := parts said;
     made (numbered number whole, later)
@@ -90,7 +93,7 @@ let numbered : u32 -> answer -> answer :=
 // the reply 500, so no text of a client can add a field or a second reply. So does a
 // field that the library writes, since two lengths would let two readers see different
 // replies.
-let {pub} with_field : string -> string -> reply s -> reply s :=
+let {pub} with_field : string -> string -> reply s -> reply s / alloc, fail oom :=
   | name value said -> (
     let (whole, later) := parts said;
     let small := ascii.lower (string.view name);
@@ -114,25 +117,35 @@ let writer_of : str -> writer :=
   | _                   -> program
 
 // A reply in the one form that goes over the wire, and the state behind it.
-let {pub} parts : reply s -> (answer, option s) :=
+let {pub} parts : reply s -> (answer, option s) / alloc, fail oom :=
   | made (whole, later) -> (whole, later)
   | missing             -> (noted 404 "nothing is here\n", none)
 
-let answer_of : reply s -> answer :=
+let answer_of : reply s -> answer / alloc, fail oom :=
   | said -> (
     let (whole, _) := parts said;
     whole
   )
 
 // An answer with a few words for a person.
-let {pub} noted : u32 -> string -> answer :=
+let {pub} noted : u32 -> string -> answer / alloc, fail oom :=
   | number words ->
     bare number words |> lined "Content-Type" "text/plain; charset=utf-8"
+
+// The answer when the server itself cannot serve now. It needs no room, so it is there also
+// when a text found none.
+let {pub} unavailable : string -> answer :=
+  | words ->
+    answer (
+      status := 503,
+      fields := "Content-Type: text/plain; charset=utf-8\r\n",
+      body   := words
+    )
 
 let {pub} bare : u32 -> string -> answer :=
   | number body -> answer (status := number, fields := "", body := body)
 
-let {pub} lined : string -> string -> answer -> answer :=
+let {pub} lined : string -> string -> answer -> answer / alloc, fail oom :=
   | name value (answer (status := number, fields := fields, body := body)) ->
     match (grammar.name (string.view name), grammar.value (string.view value)) with
       | (fits, fits) ->

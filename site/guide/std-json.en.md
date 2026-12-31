@@ -124,8 +124,9 @@ let main :=
 
 ```lyren
 let env.core.(
-  effect.(log),
-  mem.(ref),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
   text.(string),
 )
 let env.std.(encoding.csv, io.(println), list, list.(cons, list))
@@ -142,7 +143,7 @@ let stock := """
   salt,12,cellar
   """
 
-let told : ref (list string) -> () / log :=
+let told : ref (list string) -> () / log, alloc, fail oom :=
   | cons (name, cons (pieces, _)) -> println "${pieces} ${name}"
   | _                             -> ()
 ```
@@ -212,7 +213,7 @@ A cell is a text, so `pieces` is a text in the JSON too. [Texts](/learn/std-text
 | `json.put` | `str -> json -> list (string, json) -> list (string, json) / alloc, fail oom` | Adds a member or changes its value |
 | `json.encode` | `ref json -> string / alloc, fail oom` | Writes a value on one line |
 | `json.indented` | `u32 -> ref json -> string / alloc, fail oom` | Writes it with a line for each member |
-| `json.message` | `problem -> string` | Says what is wrong with a text |
+| `json.message` | `problem -> string / alloc, fail oom` | Says what is wrong with a text |
 
 `json.parse` accepts only what the standard allows. A comma after the last item is a problem, and so are two members with the same name.
 
@@ -223,7 +224,7 @@ A cell is a text, so `pieces` is a text in the JSON too. [Texts](/learn/std-text
 | `csv.rows` | `separator -> str -> list (list string) / alloc, fail oom, fail problem` | All rows, each a list of cells |
 | `csv.fold` | `separator -> (b -> u32 -> u32 -> str -> b / e) -> b -> str -> b / alloc, fail oom, fail problem, e` | Goes from cell to cell with an answer so far |
 | `csv.encode` | `separator -> ref (list (list string)) -> string / alloc, fail oom` | Writes a table |
-| `csv.message` | `problem -> string` | Says what is wrong with a text |
+| `csv.message` | `problem -> string / alloc, fail oom` | Says what is wrong with a text |
 
 Each row must have as many cells as the first one. `csv.fold_uneven` takes tables with rows of different lengths. [CSV and text tables](/learn/std-data/) uses `csv.fold` to add up expenses.
 

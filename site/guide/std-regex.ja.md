@@ -225,7 +225,7 @@ let told : str -> string / alloc, fail oom, state, diverge :=
 | 名前 | 型 | すること |
 | --- | --- | --- |
 | `regex.parse_in` | `provider -> str -> regex / alloc, fail oom, fail problem, state, diverge` | 式を読む．最初の引数は，式を置く場所 |
-| `regex.message` | `problem -> string` | 式のどこが間違っているかを言葉にする |
+| `regex.message` | `problem -> string / alloc, fail oom` | 式のどこが間違っているかを言葉にする |
 | `regex.occurs` | `str -> mut regex -> bool / alloc, fail oom, state, diverge` | 一致する所があるか |
 | `regex.whole` | `str -> mut regex -> bool / alloc, fail oom, state, diverge` | テキスト全体が一致するか |
 | `regex.first` | `str -> mut regex -> option hit / alloc, fail oom, state, diverge` | 最初に一致する位置 |

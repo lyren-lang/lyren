@@ -12,8 +12,9 @@ Save this as `prices.lyr`.
 
 ```lyren full
 let env.core.(
-  effect.(log),
-  mem.(ref),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
   num.(u32),
   option.(none, some),
   text.(string),
@@ -34,7 +35,7 @@ let main :=
     asked "tea"   prices
     asked "juice" prices
 
-let asked : string -> ref (map string u32) -> () / log :=
+let asked : string -> ref (map string u32) -> () / log, alloc, fail oom :=
   | name prices -> match map.get by_name name prices with
     | some price -> println "${name} costs ${price} euros"
     | none       -> println "there is no ${name}"
@@ -87,7 +88,7 @@ let count : map string u32 -> str -> map string u32 / alloc, fail oom :=
 let one_more : u32 -> u32 :=
   | n -> n + 1
 
-let show : () -> ref string -> ref u32 -> () / log :=
+let show : () -> ref string -> ref u32 -> () / log, alloc, fail oom :=
   | () word n -> println "${word}: ${n}"
 
 let by_name := texts |> by (| (name : ref string) -> string.view name)
@@ -146,7 +147,7 @@ let one_more : u32 -> u32 :=
 let entered : list entry -> ref string -> ref u32 -> list entry / alloc, fail oom :=
   | entries word n -> cons (entry (word := "${word}", times := u32 n), entries)
 
-let show : ref entry -> () / log :=
+let show : ref entry -> () / log, alloc, fail oom :=
   | e -> println "${e.word}: ${e.times}"
 
 let by_name := texts |> by (| (name : ref string) -> string.view name)
@@ -214,7 +215,7 @@ let one_more : u32 -> u32 :=
   | n -> n + 1
 
 // The later key wins a tie, just as in the list built with cons.
-let select : leaders -> ref string -> ref u32 -> leaders :=
+let select : leaders -> ref string -> ref u32 -> leaders / alloc, fail oom :=
   | empty word n -> one (item word n)
   | (one a) word n when a.times ≤ u32 n -> two (item word n, a)
   | (one a) word n -> two (a, item word n)
@@ -222,10 +223,10 @@ let select : leaders -> ref string -> ref u32 -> leaders :=
   | (two (a, b)) word n when b.times ≤ u32 n -> two (a, item word n)
   | pair _ _ -> pair
 
-let item : ref string -> ref u32 -> entry :=
+let item : ref string -> ref u32 -> entry / alloc, fail oom :=
   | word n -> entry (word := "${word}", times := u32 n)
 
-let show : leaders -> () / log :=
+let show : leaders -> () / log, alloc, fail oom :=
   | empty   -> ()
   | (one a) -> line a
   | (two (a, b)) -> (
@@ -233,7 +234,7 @@ let show : leaders -> () / log :=
     line b
   )
 
-let line : entry -> () / log :=
+let line : entry -> () / log, alloc, fail oom :=
   | e -> println "${e.word}: ${e.times}"
 
 let by_name := texts |> by (| (name : ref string) -> string.view name)
@@ -276,7 +277,7 @@ let main :=
 let learn : set string -> str -> set string / alloc, fail oom :=
   | known word -> set.insert by_name "${word}" known
 
-let told : ref (set string) -> () -> str -> () / log :=
+let told : ref (set string) -> () -> str -> () / log, alloc, fail oom :=
   | known () word -> match set.contains by_name "${word}" known with
     | true  -> ()
     | false -> println "${word} is new"

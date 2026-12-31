@@ -14,6 +14,9 @@ Playground で[分を時間と分に分け](/ja/playground/?example=full/minutes
 ```lyren full
 let env.core.(
   arith.(div, rem),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
   num.(u32),
   text.(string),
 )
@@ -24,7 +27,7 @@ let main :=
     println (clock 450)
     println (clock 1350)
 
-let clock : u32 -> string :=
+let clock : u32 -> string / alloc, fail oom :=
   | minutes -> "${div minutes 60} hours and ${rem minutes 60} minutes"
 ```
 
@@ -47,6 +50,9 @@ value ()
 ```lyren full
 let env.core.(
   arith.(checked),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
   num.(u32),
   option.(none, some),
   text.(string),
@@ -58,7 +64,7 @@ let main :=
     println (sum 4000000000 294967295)
     println (sum 4000000000 294967296)
 
-let sum : u32 -> u32 -> string :=
+let sum : u32 -> u32 -> string / alloc, fail oom :=
   | x y -> match checked.add x y with
     | some n -> "${n}"
     | none   -> "too large for a u32"
@@ -78,7 +84,8 @@ decimal はテキストの桁をそのまま持つので，`12.90` は正確に 
 ```lyren full
 let env.core.(
   effect.(attempt, fail),
-  mem.(ref),
+  failure.(oom),
+  mem.(alloc, ref),
   result.(err, ok),
   text.(str, string),
 )
@@ -94,7 +101,7 @@ let main :=
     println (bill "12.90")
     println (bill "12,90")
 
-let bill : str -> string :=
+let bill : str -> string / alloc, fail oom :=
   | price -> match decimal.read price with
     | err what -> "${price} ${parse.message what}"
     | ok meal  -> match with (attempt cause) (with_tax meal) with
@@ -121,6 +128,9 @@ let with_tax : ref decimal -> decimal / fail cause :=
 
 ```lyren full
 let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
   option.(none, some),
   result.(err, ok),
   text.(str, string),
@@ -132,7 +142,7 @@ let main :=
     println (due "2026-01-31")
     println (due "2026-02-30")
 
-let due : str -> string :=
+let due : str -> string / alloc, fail oom :=
   | sent -> match calendar.read sent with
     | err _  -> "there is no ${sent}"
     | ok day -> match day |> calendar.add_months calendar.last_day 1 with
@@ -152,6 +162,9 @@ there is no 2026-02-30
 ```lyren full
 let env.core.(
   arith.(div, rem),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
   option.(none, option, some),
   result.(err, ok),
   text.(str, string),
@@ -163,12 +176,12 @@ let main :=
     // From Tokyo to Berlin, with the clocks of both cities.
     println (flight "2026-12-28T10:00:00+09:00" "2026-12-28T15:30:00+01:00")
 
-let flight : str -> str -> string :=
+let flight : str -> str -> string / alloc, fail oom :=
   | leaves lands -> match (time.read leaves, time.read lands) with
     | (ok start, ok end) -> told (time.between start end)
     | _                  -> "this is no time"
 
-let told : option duration -> string :=
+let told : option duration -> string / alloc, fail oom :=
   | none -> "longer than 292 years"
   | some long ->
     let minutes := time.whole time.minutes long
@@ -186,7 +199,7 @@ let told : option duration -> string :=
 | 名前 | 型 | すること |
 | --- | --- | --- |
 | `decimal.read` | `str -> result decimal problem` | 小数を読む |
-| `decimal.shown` | `ref decimal -> string` | すべての桁を書く |
+| `decimal.shown` | `ref decimal -> string / alloc, fail oom` | すべての桁を書く |
 | `decimal.plus` | `ref decimal -> ref decimal -> result decimal cause` | 足す |
 | `decimal.less` | `ref decimal -> ref decimal -> result decimal cause` | 引く |
 | `decimal.times` | `ref decimal -> ref decimal -> result decimal cause` | 掛ける．小数点以下の桁数は両方の和になる |
@@ -199,13 +212,13 @@ let told : option duration -> string :=
 | 名前 | 型 | すること |
 | --- | --- | --- |
 | `calendar.read` | `str -> result date problem` | `2026-12-28` のような日付を読む |
-| `calendar.show` | `ref date -> string` | 日付を書く |
+| `calendar.show` | `ref date -> string / alloc, fail oom` | 日付を書く |
 | `calendar.add_days` | `i64 -> ref date -> option date` | 指定した日数だけ後の日付 |
 | `calendar.add_months` | `short_month -> i64 -> ref date -> option date` | 指定した月数だけ後の日付 |
 | `calendar.days_between` | `ref date -> ref date -> option i64` | 2 つの日付の間の日数 |
 | `calendar.day_of_week` | `ref date -> weekday` | 曜日 |
 | `time.read` | `str -> result instant problem` | 時差の付いた時刻を読む |
-| `time.show` | `ref instant -> string` | UTC で書く |
+| `time.show` | `ref instant -> string / alloc, fail oom` | UTC で書く |
 | `time.later` | `ref duration -> ref instant -> option instant` | その長さだけ後の時刻 |
 | `time.between` | `ref instant -> ref instant -> option duration` | 2 つの時刻の間の長さ |
 | `time.of` | `unit -> i64 -> option duration` | 単位と数から長さを作る |

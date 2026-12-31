@@ -30,9 +30,15 @@ full arena raises `oom`. A text that starts with a hole goes on behind
 the text in that hole if nothing was written since:
 
 ```lyren full
-let env.core.(num.(u32), text.(string))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  text.(string),
+)
 
-let stars : u32 -> string -> string :=
+let stars : u32 -> string -> string / alloc, fail oom :=
   | n made -> match n with
     | 0 -> made
     | _ -> stars (n - 1) "${made}*"

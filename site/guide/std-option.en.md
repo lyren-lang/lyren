@@ -11,7 +11,13 @@ Then [repair the missing case](/playground/?example=full/forgotten) at the end o
 Save this as `parts.lyr`.
 
 ```lyren full
-let env.core.(option.(none, some), text.(str, string))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  option.(none, some),
+  text.(str, string),
+)
 let env.std.(io.(println), text)
 
 let main :=
@@ -19,7 +25,7 @@ let main :=
     println (parts "7:30")
     println (parts "7")
 
-let parts : str -> string :=
+let parts : str -> string / alloc, fail oom :=
   | time -> match text.cut ":" time with
     | some (hour, minute) -> "hour ${hour}, minute ${minute}"
     | none                -> "no colon in ${time}"
@@ -41,8 +47,13 @@ value ()
 
 A time without minutes is on the hour. `option.or_value` takes the pair to use in that case:
 
-```lyren
-let env.core.text.(str, string)
+```lyren full
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  text.(str, string),
+)
 let env.std.(io.(println), option, text)
 
 let main :=
@@ -50,7 +61,7 @@ let main :=
     println (parts "7:30")
     println (parts "7")
 
-let parts : str -> string :=
+let parts : str -> string / alloc, fail oom :=
   | time ->
     let (hour, minute) := text.cut ":" time |> option.or_value (time, "0")
     "hour ${hour}, minute ${minute}"
@@ -68,7 +79,13 @@ If the option holds a pair, `option.or_value` gives that one. If it holds nothin
 `parse.natural 23` reads a number from 0 to 23. It gives a `result`, so the program can say what is wrong with `7x`:
 
 ```lyren full
-let env.core.(result.(err, ok), text.(str, string))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  result.(err, ok),
+  text.(str, string),
+)
 let env.std.(io.(println), parse)
 
 let main :=
@@ -77,7 +94,7 @@ let main :=
     println (told "7x")
     println (told "24")
 
-let told : str -> string :=
+let told : str -> string / alloc, fail oom :=
   | hour -> match parse.natural 23 hour with
     | ok n     -> "${hour} o'clock is minute ${n * 60} of the day"
     | err what -> "${hour} ${parse.message what}"
@@ -98,6 +115,8 @@ The clock needs an hour and a minute, and each of them can be wrong. A `match` i
 ```lyren full
 let env.core.(
   effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc),
   num.(u64),
   result.(err, ok),
   text.(str, string),
@@ -111,7 +130,7 @@ let main :=
     println (told "7:3o")
     println (told "7:90")
 
-let told : str -> string :=
+let told : str -> string / alloc, fail oom :=
   | time -> match with (attempt problem) (minutes time) with
     | ok passed -> "${time} is minute ${passed} of the day"
     | err what  -> "${time} ${parse.message what}"

@@ -13,7 +13,9 @@ Save this as `menu.lyr`.
 
 ```lyren full
 let env.core.(
-  mem.(ref),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
   num.(u32),
   text.(string),
 )
@@ -22,7 +24,7 @@ let env.std.(html, html.(element, html, markup, render, show), io.(println))
 let main :=
   | () -> println (with render (menu ()))
 
-let menu : () -> () / html a :=
+let menu : () -> () / html a, alloc, fail oom :=
   | () -> show """
     <h1>Menu</h1>
     <ul>
@@ -31,7 +33,7 @@ let menu : () -> () / html a :=
     </ul>
     """
 
-let row : string -> u32 -> element / html a :=
+let row : string -> u32 -> element / html a, alloc, fail oom :=
   | name price -> markup "<li>${name}, ${price} yen</li>"
 ```
 
@@ -58,7 +60,9 @@ A server is a function from a request to a reply. `http.play` calls it with requ
 
 ```lyren
 let env.core.(
-  mem.(ref),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
   option.(none, option, some),
   text.(string),
 )
@@ -74,12 +78,12 @@ let requests := """
   GET /tea
   """
 
-let app : request -> ref s -> reply s / query :=
+let app : request -> ref s -> reply s / query, alloc, fail oom :=
   | (get "/") _      -> http.text "Welcome\n"
   | (get "/hello") _ -> hello (query "name")
   | _ _              -> missing
 
-let hello : option string -> reply s :=
+let hello : option string -> reply s / alloc, fail oom :=
   | some name -> http.text  "Hello, ${name}\n"
   | none      -> http.wrong "a name is missing"
 ```
@@ -108,7 +112,11 @@ The second input of `app` is the state of the server. This one has none, so its 
 `html.page` makes a whole document with a title, and `http.html` sends it.
 
 ```lyren
-let env.core.mem.(ref)
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+)
 let env.std.(
   html,
   html.(html, show),
@@ -120,12 +128,12 @@ let env.std.(
 let main :=
   | () -> http.play app () "GET /" |> print
 
-let app : request -> ref s -> reply s :=
+let app : request -> ref s -> reply s / alloc, fail oom :=
   | (get "/")    _ -> http.html (with (html.page "Welcome") (welcome ()))
   | (get "/tea") _ -> http.text "Tea is 450 yen\n"
   | _ _            -> missing
 
-let welcome : () -> () / html a :=
+let welcome : () -> () / html a, alloc, fail oom :=
   | () -> show """
     <h1>Welcome</h1>
     <p><a href="tea">What is tea?</a></p>
@@ -164,27 +172,27 @@ Start it with `lyr run serve.lyr` and open `http://localhost:8080/`. The program
 
 | Name | Type | What it sends |
 | --- | --- | --- |
-| `http.text` | `string -> reply s` | Plain text |
-| `http.html` | `string -> reply s` | A page |
-| `http.json` | `string -> reply s` | JSON text |
-| `http.sent` | `string -> string -> reply s` | Text of another kind, such as `"text/css"` |
-| `http.moved` | `string -> reply s` | Sends the browser to another path |
-| `http.wrong` | `string -> reply s` | Says what is wrong with the request |
-| `http.status` | `u32 -> reply s -> reply s` | The same reply with another status |
-| `http.with_field` | `string -> string -> reply s -> reply s` | The same reply with one more header field |
-| `http.keeping` | `s -> reply s -> reply s` | The reply, and a new state for the next requests |
+| `http.text` | `string -> reply s / alloc, fail oom` | Plain text |
+| `http.html` | `string -> reply s / alloc, fail oom` | A page |
+| `http.json` | `string -> reply s / alloc, fail oom` | JSON text |
+| `http.sent` | `string -> string -> reply s / alloc, fail oom` | Text of another kind, such as `"text/css"` |
+| `http.moved` | `string -> reply s / alloc, fail oom` | Sends the browser to another path |
+| `http.wrong` | `string -> reply s / alloc, fail oom` | Says what is wrong with the request |
+| `http.status` | `u32 -> reply s -> reply s / alloc, fail oom` | The same reply with another status |
+| `http.with_field` | `string -> string -> reply s -> reply s / alloc, fail oom` | The same reply with one more header field |
+| `http.keeping` | `s -> reply s -> reply s / alloc, fail oom` | The reply, and a new state for the next requests |
 
 ## Functions for pages {#html}
 
 | Name | Type | What it does |
 | --- | --- | --- |
-| `html.show` | `{n : nat} -> template part n -> () / html a` | Writes HTML with holes to the page |
-| `html.markup` | `{n : nat} -> template part n -> element / html a` | HTML with holes, for a hole in other HTML |
+| `html.show` | `{n : nat} -> template part n -> () / html a, alloc, fail oom` | Writes HTML with holes to the page |
+| `html.markup` | `{n : nat} -> template part n -> element / html a, alloc, fail oom` | HTML with holes, for a hole in other HTML |
 | `html.on` | `a -> click / html a` | The message of a button, for a hole in its tag |
-| `html.url` | `str -> address` | An address, for `href="${ }"` |
-| `html.css` | `string -> () / html a` | A style sheet for the page |
-| `html.render` | `(() -> () / (html (), e)) -> string / e` | The HTML that a block writes |
-| `html.page` | `string -> (() -> () / (html (), e)) -> string / e` | A whole document with a title |
+| `html.url` | `str -> address / alloc, fail oom` | An address, for `href="${ }"` |
+| `html.css` | `string -> () / html a, alloc, fail oom` | A style sheet for the page |
+| `html.render` | `(() -> () / (html (), e)) -> string / alloc, fail oom, e` | The HTML that a block writes |
+| `html.page` | `string -> (() -> () / (html (), e)) -> string / alloc, fail oom, e` | A whole document with a title |
 
 The library also has a function for each element, such as `h1`, `p`, `ul` and `table`. `with h1` opens a block, and the lines below it say what goes inside the element.
 

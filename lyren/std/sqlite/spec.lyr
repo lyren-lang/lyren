@@ -32,15 +32,15 @@ let desk := arena 1000000
 let main :=
   | () -> with suite
     with it "writes the migrations of the model in their order"
-      wrote migration (written migrating)
+      wrote (string.view (migration ())) (written migrating)
     with it "writes a SELECT with its values and its limit behind the SQL"
-      wrote by_id  (written (looking 42))
-      wrote listed (written (listing 5))
+      wrote (string.view (by_id  ())) (written (looking 42))
+      wrote (string.view (listed ())) (written (listing 5))
     with it "writes the values of a change in the order of their marks"
-      wrote added    (written adding)
-      wrote renamed  (written renaming)
-      wrote archived (written archiving)
-      wrote removed  (written removing)
+      wrote (string.view (added    ())) (written adding)
+      wrote (string.view (renamed  ())) (written renaming)
+      wrote (string.view (archived ())) (written archiving)
+      wrote (string.view (removed  ())) (written removing)
     with it "takes a limit from 1 to 256"
       wrote "bad limit 0"   (written (listing 0))
       wrote "bad limit 257" (written (listing 257))
@@ -54,9 +54,9 @@ let main :=
       wrote "bad name" (named "a-b")
       wrote "bad name" (named too_long)
     with it "gives the place of each part of a plan"
-      found by_id_parts  by_id
-      found listed_parts listed
-      found added_parts  added
+      found (string.view (by_id_parts  ())) (string.view (by_id  ()))
+      found (string.view (listed_parts ())) (string.view (listed ()))
+      found (string.view (added_parts  ())) (string.view (added  ()))
     with it "refuses an empty plan and the first byte that cannot stand there"
       found "oversized"    ""
       found "malformed 0"  "XSELECT 1\u{0}\u{0}"
@@ -66,9 +66,14 @@ let main :=
       found "malformed 10" "SSELECT 1\u{0}\u{0}\u{0}"
       found "malformed 1"  "M\u{2}\u{0}\u{0}\u{0}CREATE TABLE \"t\"\u{0}"
     with it "gives the place of the SQL of a DELETE, of an UPDATE and of each migration"
-      expect (parts removed)   "440100000025000000010900000000000000"
-      expect (parts renamed)   "44010000002f000000023600000001000000010300000000000000"
-      expect (parts migration) "4d05000000ab0000004db600000040000000"
+      let removed_text := removed ()
+      expect (parts (string.view removed_text)) "440100000025000000010900000000000000"
+      let renamed_text := renamed ()
+      expect (
+        parts (string.view renamed_text)
+      ) "44010000002f000000023600000001000000010300000000000000"
+      let migration_text := migration ()
+      expect (parts (string.view migration_text)) "4d05000000ab0000004db600000040000000"
       checked
         "4d0100000043524541544520494e4445582069004d02000000435245415445205441424c45207400"
         "4d050000000e0000004d190000000e000000"
@@ -76,7 +81,7 @@ let main :=
       checked "5353454c454354203100017856341200" "530100000008000000017856341200000000"
       let spans := "530100000008000000020f00000070110100028411010001000000"
       expect (long 70000 2) "${spans} ${spans}${spans}"
-      wrote by_far (written (looking 305419896))
+      wrote (string.view (by_far ())) (written (looking 305419896))
       checked
         "5353454c4543542031000301017856341200"
         "530100000008000000010100000000000000017856341200000000"
@@ -200,15 +205,15 @@ let named : str -> result (vec u8) problem / alloc, fail oom :=
     find table (one (number (numeric "id", 1))) (numeric "id") 1 xs
     xs
 
-let wrote : str -> result (vec u8) problem -> () / missed :=
+let wrote : str -> result (vec u8) problem -> () / missed, alloc, fail oom :=
   | wanted (ok  xs)  -> expect (compared (vec.view xs) wanted) "${wanted}"
   | wanted (err why) -> expect (refusal why) "${wanted}"
 
-let sized : str -> result (vec u8) problem -> () / missed :=
+let sized : str -> result (vec u8) problem -> () / missed, alloc, fail oom :=
   | wanted (ok  xs)  -> expect "${vec.len xs} bytes" "${wanted}"
   | wanted (err why) -> expect (refusal why) "${wanted}"
 
-let refusal : problem -> string :=
+let refusal : problem -> string / alloc, fail oom :=
   | bad_name    -> "bad name"
   | bad_limit n -> "bad limit ${n}"
 
@@ -294,7 +299,7 @@ let seen_in : bytes -> mut {r} (vec u8) -> string / alloc, fail oom, state r :=
     | err (malformed at) -> "malformed ${at}"
 
 // The wanted text when the bytes are the same, or else where they part.
-let compared : bytes -> str -> string :=
+let compared : bytes -> str -> string / alloc, fail oom :=
   | got wanted -> match parted got (str.bytes wanted) 0 with
     | none   -> "${wanted}"
     | some i -> "parts at ${i}"
@@ -410,7 +415,7 @@ let differ : string -> string -> u32 :=
     | text when text = string.view wanted -> 0
     | _                                   -> 1
 
-let judgement : place -> u32 -> u32 -> string :=
+let judgement : place -> u32 -> u32 -> string / alloc, fail oom :=
   | (in_sql _) at 0                 -> "malformed ${at + 1}"
   | (in_sql width) _ c when c < 128 -> "5301000000${octet width}000000"
   | as_tag _  1 -> "530100000008000000010000000000000000"
@@ -420,7 +425,7 @@ let judgement : place -> u32 -> u32 -> string :=
   | as_flag _ 1 -> "530100000008000000010100000000000000"
   | _ at _      -> "malformed ${at}"
 
-let octet : u32 -> string :=
+let octet : u32 -> string / alloc, fail oom :=
   | n -> (
     let row := [u8 (n & 255)];
     hex.encode lower row[0..1]
@@ -555,101 +560,90 @@ let front : u32 -> bytes -> bytes :=
   | n xs when n ≤ slice.len xs -> xs[0..n]
   | _ xs -> xs
 
-let migration := string.view migration_made
+let migration : () -> string / alloc, fail oom :=
+  | () -> (
+    let p0 := "M\u{1}\u{0}\u{0}\u{0}CREATE TABLE \"projects\" (\"id\" INTEGER PRIMARY";
+    let p1 := " KEY CHECK (\"id\" BETWEEN 0 AND 4294967295), \"name\" TEXT NOT NULL, ";
+    let p2 := "\"active\" INTEGER NOT NULL CHECK (\"active\" IN (0, 1))) STRICT\u{0}M";
+    let p3 := "\u{2}\u{0}\u{0}\u{0}CREATE INDEX \"projects_active_id\" ON \"projects";
+    let p4 := "\" (\"active\", \"id\")\u{0}";
+    "${p0}${p1}${p2}${p3}${p4}"
+  )
 
-let migration_made := (
-  let p0 := "M\u{1}\u{0}\u{0}\u{0}CREATE TABLE \"projects\" (\"id\" INTEGER PRIMARY";
-  let p1 := " KEY CHECK (\"id\" BETWEEN 0 AND 4294967295), \"name\" TEXT NOT NULL, ";
-  let p2 := "\"active\" INTEGER NOT NULL CHECK (\"active\" IN (0, 1))) STRICT\u{0}M";
-  let p3 := "\u{2}\u{0}\u{0}\u{0}CREATE INDEX \"projects_active_id\" ON \"projects";
-  let p4 := "\" (\"active\", \"id\")\u{0}";
-  "${p0}${p1}${p2}${p3}${p4}"
-)
+let by_id : () -> string / alloc, fail oom :=
+  | () -> (
+    let p0 := "SSELECT \"id\", \"name\", \"active\" FROM \"projects\" WHERE \"id\" = ";
+    let p1 := "? ORDER BY \"id\" LIMIT ?\u{0}\u{1}*\u{0}\u{0}\u{0}\u{1}\u{1}\u{0}";
+    let p2 := "\u{0}\u{0}\u{0}";
+    "${p0}${p1}${p2}"
+  )
 
-let by_id := string.view by_id_made
+let by_far : () -> string / alloc, fail oom :=
+  | () -> (
+    let p0 := "SSELECT \"id\", \"name\", \"active\" FROM \"projects\" WHERE \"id\" = ";
+    let p1 := "? ORDER BY \"id\" LIMIT ?\u{0}\u{1}xV4\u{12}\u{1}\u{1}\u{0}";
+    let p2 := "\u{0}\u{0}\u{0}";
+    "${p0}${p1}${p2}"
+  )
 
-let by_id_made := (
-  let p0 := "SSELECT \"id\", \"name\", \"active\" FROM \"projects\" WHERE \"id\" = ";
-  let p1 := "? ORDER BY \"id\" LIMIT ?\u{0}\u{1}*\u{0}\u{0}\u{0}\u{1}\u{1}\u{0}";
-  let p2 := "\u{0}\u{0}\u{0}";
-  "${p0}${p1}${p2}"
-)
+let listed : () -> string / alloc, fail oom :=
+  | () -> (
+    let p0 := "SSELECT \"id\", \"name\", \"active\" FROM \"projects\" WHERE \"active";
+    let p1 := "\" = ? ORDER BY \"id\" LIMIT ?\u{0}\u{3}\u{1}\u{1}\u{5}\u{0}\u{0}\u{0}";
+    let p2 := "\u{0}";
+    "${p0}${p1}${p2}"
+  )
 
-let by_far := string.view by_far_made
+let added : () -> string / alloc, fail oom :=
+  | () -> (
+    let p0 := "DINSERT INTO \"projects\" (\"id\", \"name\", \"active\") VALUES (?, ?,";
+    let p1 := " ?)\u{0}\u{1}\u{7}\u{0}\u{0}\u{0}\u{2}\u{5}\u{0}\u{0}\u{0}orbit\u{3}";
+    let p2 := "\u{1}\u{0}";
+    "${p0}${p1}${p2}"
+  )
 
-let by_far_made := (
-  let p0 := "SSELECT \"id\", \"name\", \"active\" FROM \"projects\" WHERE \"id\" = ";
-  let p1 := "? ORDER BY \"id\" LIMIT ?\u{0}\u{1}xV4\u{12}\u{1}\u{1}\u{0}";
-  let p2 := "\u{0}\u{0}\u{0}";
-  "${p0}${p1}${p2}"
-)
+let renamed : () -> string / alloc, fail oom :=
+  | () -> (
+    let p0 := "DUPDATE \"projects\" SET \"name\" = ? WHERE \"id\" = ?\u{0}\u{2}\u{1}";
+    let p1 := "\u{0}\u{0}\u{0}x\u{1}\u{3}\u{0}\u{0}\u{0}\u{0}";
+    "${p0}${p1}"
+  )
 
-let listed := string.view listed_made
+let archived : () -> string / alloc, fail oom :=
+  | () -> (
+    let p0 := "DUPDATE \"projects\" SET \"active\" = ? WHERE \"active\" = ? AND \"id";
+    let p1 := "\" = ?\u{0}\u{3}\u{0}\u{3}\u{1}\u{1}\u{9}\u{0}\u{0}\u{0}\u{0}";
+    "${p0}${p1}"
+  )
 
-let listed_made := (
-  let p0 := "SSELECT \"id\", \"name\", \"active\" FROM \"projects\" WHERE \"active";
-  let p1 := "\" = ? ORDER BY \"id\" LIMIT ?\u{0}\u{3}\u{1}\u{1}\u{5}\u{0}\u{0}\u{0}";
-  let p2 := "\u{0}";
-  "${p0}${p1}${p2}"
-)
+let removed : () -> string / alloc, fail oom :=
+  | () -> (
+    let p0 := "DDELETE FROM \"projects\" WHERE \"id\" = ?\u{0}\u{1}\u{9}\u{0}\u{0}";
+    let p1 := "\u{0}\u{0}";
+    "${p0}${p1}"
+  )
 
-let added := string.view added_made
+let by_id_parts : () -> string / alloc, fail oom :=
+  | () -> (
+    let p0 := "S\u{1}\u{0}\u{0}\u{0}R\u{0}\u{0}\u{0}\u{1}*\u{0}\u{0}\u{0}\u{0}\u{0}";
+    let p1 := "\u{0}\u{0}\u{1}\u{1}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}";
+    "${p0}${p1}"
+  )
 
-let added_made := (
-  let p0 := "DINSERT INTO \"projects\" (\"id\", \"name\", \"active\") VALUES (?, ?,";
-  let p1 := " ?)\u{0}\u{1}\u{7}\u{0}\u{0}\u{0}\u{2}\u{5}\u{0}\u{0}\u{0}orbit\u{3}";
-  let p2 := "\u{1}\u{0}";
-  "${p0}${p1}${p2}"
-)
+let listed_parts : () -> string / alloc, fail oom :=
+  | () -> (
+    let p0 := "S\u{1}\u{0}\u{0}\u{0}V\u{0}\u{0}\u{0}\u{1}\u{1}\u{0}\u{0}\u{0}\u{0}";
+    let p1 := "\u{0}\u{0}\u{0}\u{1}\u{5}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}";
+    "${p0}${p1}"
+  )
 
-let renamed := string.view renamed_made
-
-let renamed_made := (
-  let p0 := "DUPDATE \"projects\" SET \"name\" = ? WHERE \"id\" = ?\u{0}\u{2}\u{1}";
-  let p1 := "\u{0}\u{0}\u{0}x\u{1}\u{3}\u{0}\u{0}\u{0}\u{0}";
-  "${p0}${p1}"
-)
-
-let archived := string.view archived_made
-
-let archived_made := (
-  let p0 := "DUPDATE \"projects\" SET \"active\" = ? WHERE \"active\" = ? AND \"id";
-  let p1 := "\" = ?\u{0}\u{3}\u{0}\u{3}\u{1}\u{1}\u{9}\u{0}\u{0}\u{0}\u{0}";
-  "${p0}${p1}"
-)
-
-let removed := string.view removed_made
-
-let removed_made := (
-  let p0 := "DDELETE FROM \"projects\" WHERE \"id\" = ?\u{0}\u{1}\u{9}\u{0}\u{0}";
-  let p1 := "\u{0}\u{0}";
-  "${p0}${p1}"
-)
-
-let by_id_parts := string.view by_id_parts_made
-
-let by_id_parts_made := (
-  let p0 := "S\u{1}\u{0}\u{0}\u{0}R\u{0}\u{0}\u{0}\u{1}*\u{0}\u{0}\u{0}\u{0}\u{0}";
-  let p1 := "\u{0}\u{0}\u{1}\u{1}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}";
-  "${p0}${p1}"
-)
-
-let listed_parts := string.view listed_parts_made
-
-let listed_parts_made := (
-  let p0 := "S\u{1}\u{0}\u{0}\u{0}V\u{0}\u{0}\u{0}\u{1}\u{1}\u{0}\u{0}\u{0}\u{0}";
-  let p1 := "\u{0}\u{0}\u{0}\u{1}\u{5}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}";
-  "${p0}${p1}"
-)
-
-let added_parts := string.view added_parts_made
-
-let added_parts_made := (
-  let p0 := "D\u{1}\u{0}\u{0}\u{0}@\u{0}\u{0}\u{0}\u{1}\u{7}\u{0}\u{0}\u{0}\u{0}";
-  let p1 := "\u{0}\u{0}\u{0}\u{2}L\u{0}\u{0}\u{0}\u{5}\u{0}\u{0}\u{0}\u{1}\u{1}";
-  let p2 := "\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}";
-  "${p0}${p1}${p2}"
-)
+let added_parts : () -> string / alloc, fail oom :=
+  | () -> (
+    let p0 := "D\u{1}\u{0}\u{0}\u{0}@\u{0}\u{0}\u{0}\u{1}\u{7}\u{0}\u{0}\u{0}\u{0}";
+    let p1 := "\u{0}\u{0}\u{0}\u{2}L\u{0}\u{0}\u{0}\u{5}\u{0}\u{0}\u{0}\u{1}\u{1}";
+    let p2 := "\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}";
+    "${p0}${p1}${p2}"
+  )
 
 let three_values :=
   "SSELECT 1\u{0}\u{1}xV4\u{12}\u{2}\u{3}\u{0}\u{0}\u{0}abc\u{3}\u{1}\u{0}"

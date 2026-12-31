@@ -389,7 +389,7 @@ given. Its tests are listed in the [suite guide](../../tests/compiler/coda/next/
 | 3 | Reachable instances + growing types/closures/evidence | Evaluator parity for multi-type/row/fn, growing recursion, dual dynamic-size pairs | Reachable instances done. Growing polymorphic recursion and sizes known only at run time are refused (`poly_rec_direct`, `unsupported generic`) |
 | 4 | Section 4 heap + box/vec drops + const providers | Vec alloc/drop loop outlives heap; arena OOM matches evaluator | Done. The only provider of a program is an arena |
 | 5 | Cyclic drops, [destructors](#destructors) and [counted owners](#counted-owners) | 1M-node list, box-list, vec-tree drop in small room in recursive order | Done. Refused: `owner_in_its_cycle`, `kept_wide_cycle`, `owner_shown_text` |
-| 6 | Strings, with their [patterns](data.md#text-patterns) and the text library | Same reuse/OOM criteria as step 4 | Done: blocks go back. `oom` for a full text space waits for the checker to ask for it ([#3566](https://github.com/lyren-lang/lyren/issues/3566)) |
+| 6 | Strings, with their [patterns](data.md#text-patterns) and the text library | Same reuse/OOM criteria as step 4 | Done: blocks go back. `oom` for a full text space is not delivered yet ([#3566](https://github.com/lyren-lang/lyren/issues/3566)) |
 
 Each step adds cross-checked cases (evaluator, Coda interpreter for small runs, native Linux for long/stderr runs), free-list leak checks after `main`, and negative controls for missed/double drops.
 
@@ -397,7 +397,7 @@ Each step adds cross-checked cases (evaluator, Coda interpreter for small runs, 
 
 | Subject | State |
 | --- | --- |
-| Interpolated `string` | [Ch. 14](../.x/spec/14-data.md) asks for `alloc, fail oom` ([#3566](https://github.com/lyren-lang/lyren/issues/3566), decided), yet the checker accepts `u32 -> string := \| n -> "${n}"` without them, and a full text space exits `3`. |
+| Interpolated `string` | [Ch. 14](../.x/spec/14-data.md) asks for `alloc, fail oom` ([#3566](https://github.com/lyren-lang/lyren/issues/3566), decided), and the checker asks for them. A full text space still exits `3`. |
 | Heap full, arena not | Decided: `oom` ([#3567](https://github.com/lyren-lang/lyren/issues/3567)). A refused push answers `err`. |
 | Step 2 vs. 4 order | Old [README](README.md) assumed call-end freeing (valid for frames, wrong for `mut` vec buffers outliving calls). |
 | Room exhausted | [Ch. 31](../.x/spec/31-cost.md#depth-and-effects) names `stack_full` where no bound is proved ([#3575](https://github.com/lyren-lang/lyren/issues/3575)), not yet inferred; [recursion beside frames](recursion.md) exits `3` without cleanup, frameless recursion exits `2` (`Out of stack`), [work behind `k`](links.md#work-behind-k) exits `3` too, and dynamic-size exhaustion waits on the same checker. |

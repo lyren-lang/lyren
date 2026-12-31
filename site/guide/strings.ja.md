@@ -15,7 +15,7 @@ let title : ref book -> str :=
 
 [実行記録](https://github.com/lyren-lang/lyren/blob/main/lyren/compiler/examples/next/transcript.txt) には `Lyra` が 2 回並び，その後で `shred novel` が本を消費して 212 を返します．題名のバイト数だけが必要なら，本が手元にあるうちに `str.len (title novel)` で読み取れます．
 
-`str` 型の引数に直接渡したリテラルは借用できます．式を埋め込んだ文字列の型は `string` です．埋め込みのないリテラルを型指定なしで束縛した場合の既定型は，[チェッカーの説明](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/rules.md) では `string`，[言語仕様](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/14-data.md) では `str` です．束縛の時点で意図した型を書き，所有する文字列を読み取り用の関数に渡すときは `string.view` を明示します．
+`str` 型の引数に直接渡したリテラルは借用できます．式を埋め込んだ文字列の型は `string` で，記憶領域を求めるので，`log` に渡すだけでも関数の作用に `alloc, fail oom` が要ります．埋め込みのないリテラルを型指定なしで束縛した場合の既定型は，[チェッカーの説明](https://github.com/lyren-lang/lyren/blob/main/lyren/elaborate/rules.md) では `string`，[言語仕様](https://github.com/lyren-lang/lyren/blob/main/lyren/.x/spec/14-data.md) では `str` です．束縛の時点で意図した型を書き，所有する文字列を読み取り用の関数に渡すときは `string.view` を明示します．
 
 ## bytes リテラルと UTF-8 の検証 {#bytes}
 
@@ -40,10 +40,16 @@ let title : ref book -> str :=
 `let env.std.text` で取り込む [text.find と text.find_last](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/text.lyr) はバイト位置を `option` で返します．`"café été"` から `"é"` を探す[例](https://github.com/lyren-lang/lyren/blob/main/tests/next/text/places.lyr) では最初が 3，最後が 9 です．最初の一致の前後を取り出すには `text.cut` を使います．
 
 ```lyren full
-let env.core.(option.(none, some), text.(str, string))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  option.(none, some),
+  text.(str, string),
+)
 let env.std.text
 
-let setting : string -> str -> string :=
+let setting : string -> str -> string / alloc, fail oom :=
   | shown line -> match text.cut "=" line with
     | none               -> shown
     | some (name, value) -> "${shown}[${text.trim name}: ${text.trim value}]"

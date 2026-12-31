@@ -35,8 +35,9 @@ This program adds an item to a shopping list, shows the list or clears it. Save 
 
 ```lyren full
 let env.core.(
-  effect.(log),
-  mem.(ref),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
   num.(u32),
   option.(none, some),
   result.(err, ok, result),
@@ -51,7 +52,7 @@ let main :=
     | (some "clear", none, none)    -> clear ()
     | _                             -> println "shop [add ITEM | clear]"
 
-let show : () -> () / fs.read, log :=
+let show : () -> () / fs.read, log, alloc, fail oom :=
   | () -> match fs.read_to_string "shop.txt" with
     | ok items    ->
       let count := text.lines numbered 0 (string.view items)
@@ -59,12 +60,12 @@ let show : () -> () / fs.read, log :=
     | err missing -> println "nothing to buy"
     | err cause   -> println (reason cause)
 
-let numbered : u32 -> str -> u32 / log :=
+let numbered : u32 -> str -> u32 / log, alloc, fail oom :=
   | before item ->
     println "${before + 1}. ${item}"
     before + 1
 
-let add : ref string -> () / fs.write, log :=
+let add : ref string -> () / fs.write, log, alloc, fail oom :=
   | item when str.len (string.view item) = 0   -> println "give one nonempty line"
   | item when text.has "\n" (string.view item) -> println "give one nonempty line"
   | item when text.has "\r" (string.view item) -> println "give one nonempty line"
@@ -138,8 +139,9 @@ Save this as `lines.lyr` in the same directory. Give `mon.txt` three lines and `
 
 ```lyren full
 let env.core.(
-  effect.(log),
-  mem.(ref),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
   num.(u32),
   result.(err, ok),
   text.(str, string),
@@ -154,7 +156,7 @@ let env.std.(
 let main :=
   | () -> arguments () |> list.look counted success
 
-let counted : exit -> ref string -> exit / fs.read, io, log :=
+let counted : exit -> ref string -> exit / fs.read, io, log, alloc, fail oom :=
   | status path -> match fs.read_to_string path with
     | ok all    ->
       let n := text.lines another 0 (string.view all)
@@ -219,9 +221,9 @@ change the inputs and inspect the proposed changes without touching a file.
 | `fs.copy` | `ref string -> ref string -> result () io_error / fs.read, fs.write` | Copies a file |
 | `fs.rename` | `ref string -> ref string -> result () io_error / fs.write` | Moves it or gives it another name |
 | `fs.remove_file` | `ref string -> result () io_error / fs.write` | Removes a file |
-| `fs.create_dir_all` | `ref string -> result () io_error / fs.read, fs.write` | Makes a folder and those above it |
+| `fs.create_dir_all` | `ref string -> result () io_error / fs.read, fs.write, alloc, fail oom` | Makes a folder and those above it |
 | `fs.read_dir` | `ref string -> result listing io_error / fs.read` | What is in a folder, for `fs.entries` |
-| `path.join` | `str -> str -> string` | Appends a name to a folder path |
+| `path.join` | `str -> str -> string / alloc, fail oom` | Appends a name to a folder path |
 | `path.name` | `str -> str` | The last part of a path |
 
 An `io_error` says why something did not work, such as `missing`, `denied` or `full`.
@@ -232,7 +234,7 @@ An `io_error` says why something did not work, such as `missing`, `denied` or `f
 | --- | --- | --- |
 | `host.arguments` | `() -> list string / alloc, fail oom, io` | All arguments as a list |
 | `host.variable` | `ref string -> result (option string) io_error / process` | An environment variable |
-| `host.warn` | `ref string -> () / io` | Writes a line to the error stream |
+| `host.warn` | `ref string -> () / io, alloc, fail oom` | Writes a line to the error stream |
 | `host.reason` | `io_error -> string` | What went wrong, in words |
 
 `env.std.flags` reads options such as `--seed 4`. A file that is too large for memory can be read line by line with [`env.std.text.scan`](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/scan.md).

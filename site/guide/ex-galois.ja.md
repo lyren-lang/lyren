@@ -12,7 +12,9 @@
 let env.core.(
   array.(slice),
   bool.(bool, decide_bool, false, true),
-  effect.(log),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc),
   num.(i32, u8, u32),
   option.(none, option, some),
   text.(bytes, str, string),
@@ -33,7 +35,7 @@ let main :=
     read (str.bytes line)
   )
 
-let read : bytes -> () / log :=
+let read : bytes -> () / log, alloc, fail oom :=
   | data when slice.len data = 4 -> (
     match (digit data[0], digit data[1], digit data[2], digit data[3]) with
       | (some a, some b, some c, some d) -> analyze (q (a, b, c, d))
@@ -48,7 +50,7 @@ let digit : u8 -> option i32 :=
 let invalid : () -> () / log :=
   | () -> println "Expected four digits followed by LF or EOF."
 
-let analyze : element -> () / log :=
+let analyze : element -> () / log, alloc, fail oom :=
   | x -> (
     println "map   image in basis [1,r2,r3,r6]";
     let (degree, stable) := orbit x 4;
@@ -58,7 +60,7 @@ let analyze : element -> () / log :=
   )
 
 // Count distinct images and maps fixing the input independently.
-let orbit : element -> u32 -> (u32, u32) / log :=
+let orbit : element -> u32 -> (u32, u32) / log, alloc, fail oom :=
   | _ 0    -> (0, 0)
   | x left -> (
     let i := 4 - left;
@@ -81,7 +83,7 @@ let signs : u32 -> string :=
   | 2 -> "+-"
   | _ -> "--"
 
-let coefficients : element -> u32 -> u32 -> () / log :=
+let coefficients : element -> u32 -> u32 -> () / log, alloc, fail oom :=
   | x left k -> (
     match coefficient x 4 k with
       | q (a, 0, 0, 0) -> print " ${a}"

@@ -14,7 +14,7 @@ let env.std.(
   http.message,
   http.message.(
     answer, delete, field, get, lined, missing, noted, patch, post, put, query, reply,
-    request
+    request, unavailable
   ),
   http.reader,
   http.reader.(top, verb),
@@ -42,29 +42,40 @@ let {pub} answered :
   ) body ->
     match with (
       attempt oom
-    ) (with (telling asked fields) (routed app state verb path body)) with
+    ) (with (telling asked fields false) (routed app state verb path body)) with
       | ok found -> found
-      | err _    -> (noted 503 "there is no room for the reply\n", none)
+      | err _    -> (unavailable "there is no room for the reply\n", none)
 
-// Answer what a program asks about the head of its request.
+// Answer what a program asks about the head of its request. lost tells that an answer
+// found no room. The program has been promised one, so it hears that nothing is there,
+// and its reply is dropped at the end.
 let telling :
-  list (string, string) -> list (string, string) -> (() -> a / (query, field, e)) ->
-    a / e, alloc, fail oom :=
-  | asked fields (query name k) -> (
-    let found := value_of (string.view name) (ref asked);
-    k asked fields found
+  list (string, string) -> list (string, string) -> bool ->
+    (() -> a / (query, field, e)) -> a / e, alloc, fail oom :=
+  | asked fields lost (query name k) -> (
+    match with attempt (value_of (string.view name) (ref asked)) with
+      | ok found -> k asked fields lost found
+      | err _    -> k asked fields true none
   )
-  | asked fields (field name k) -> (
-    let small := ascii.lower (string.view name);
-    let found := all_of small (ref fields) none;
-    k asked fields found
+  | asked fields lost (field name k) -> (
+    match with attempt (values_of (string.view name) (ref fields)) with
+      | ok found -> k asked fields lost found
+      | err _    -> k asked fields true none
   )
-  | _ _ said -> said
+  | _ _ true _     -> fail (oom ())
+  | _ _ false said -> said
+
+let values_of : str -> ref (list (string, string)) -> option string / alloc, fail oom :=
+  | name fields -> (
+    let small := ascii.lower name;
+    all_of small fields none
+  )
 
 // A field that stands there several times means its values with commas between them.
 // The list has the last field first.
 let all_of :
-  ref string -> ref (list (string, string)) -> option string -> option string :=
+  ref string -> ref (list (string, string)) -> option string ->
+    option string / alloc, fail oom :=
   | _ nil found -> found
   | name (cons ((known, value), later)) found when named name known ->
     all_of name later (some (in_front "${value}" found))
@@ -73,7 +84,7 @@ let all_of :
 let named : ref string -> ref string -> bool :=
   | name known -> text.equal (string.view name) (string.view known)
 
-let in_front : string -> option string -> string :=
+let in_front : string -> option string -> string / alloc, fail oom :=
   | value none         -> value
   | value (some after) -> "${value}, ${after}"
 
@@ -124,17 +135,17 @@ let also :
     | (_, "")      -> name
     | _            -> "${known}, ${name}"
 
-let listed : string -> answer :=
+let listed : string -> answer / alloc, fail oom :=
   | names -> match string.view names with
     | "" -> nothing ()
     | _  -> message.bare 204 "" |> lined "Allow" names
 
-let refused : string -> answer :=
+let refused : string -> answer / alloc, fail oom :=
   | names -> match string.view names with
     | "" -> nothing ()
     | _  -> noted 405 "try ${names}\n" |> lined "Allow" names
 
-let nothing : () -> answer :=
+let nothing : () -> answer / alloc, fail oom :=
   | () -> noted 404 "nothing is here\n"
 
 let env.module := env.std.http.exchange

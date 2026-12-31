@@ -52,7 +52,9 @@ The packet declares a length of 300 in its first two bytes. Lend the
 ```lyren full
 let env.core.(
   array.(array, slice),
-  mem.(ref),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
   num.(u8, u16),
   option.(none, option, some),
   text.(string),
@@ -65,7 +67,7 @@ let main :=
     println (told packet[0..4])
     println (told packet[0..1])
 
-let told : ref (slice u8) -> string :=
+let told : ref (slice u8) -> string / alloc, fail oom :=
   | packet -> match length packet with
     | some n -> "the frame has ${n} bytes"
     | none   -> "the packet is too short"
@@ -108,7 +110,9 @@ gives a future to the enclosing scope before either result is awaited.
 
 ```lyren full
 let env.core.(
-  effect.(log),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc),
   num.(u32),
   task.(future, scope, spawn),
   text.(string),
@@ -121,7 +125,7 @@ let main :=
     let right := spawn (future (work "right" 4))
     left.await + right.await
 
-let work : string -> u32 -> u32 / log :=
+let work : string -> u32 -> u32 / log, alloc, fail oom :=
   | name n ->
     println "${name} works"
     n * n

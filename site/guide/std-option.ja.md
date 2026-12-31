@@ -11,7 +11,13 @@ Playground で[時刻を分け](/ja/playground/?example=full/parts)，[既定値
 次のプログラムを `parts.lyr` として保存します．
 
 ```lyren full
-let env.core.(option.(none, some), text.(str, string))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  option.(none, some),
+  text.(str, string),
+)
 let env.std.(io.(println), text)
 
 let main :=
@@ -19,7 +25,7 @@ let main :=
     println (parts "7:30")
     println (parts "7")
 
-let parts : str -> string :=
+let parts : str -> string / alloc, fail oom :=
   | time -> match text.cut ":" time with
     | some (hour, minute) -> "hour ${hour}, minute ${minute}"
     | none                -> "no colon in ${time}"
@@ -41,8 +47,13 @@ value ()
 
 分のない時刻は，0 分の時刻を表します．`option.or_value` には，そのときに使う組を渡します．
 
-```lyren
-let env.core.text.(str, string)
+```lyren full
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  text.(str, string),
+)
 let env.std.(io.(println), option, text)
 
 let main :=
@@ -50,7 +61,7 @@ let main :=
     println (parts "7:30")
     println (parts "7")
 
-let parts : str -> string :=
+let parts : str -> string / alloc, fail oom :=
   | time ->
     let (hour, minute) := text.cut ":" time |> option.or_value (time, "0")
     "hour ${hour}, minute ${minute}"
@@ -68,7 +79,13 @@ option に組があれば，`option.or_value` はそれを返します．なけ�
 `parse.natural 23` は 0 から 23 までの数を読みます．`result` を返すので，`7x` のどこが間違っているかを表示できます．
 
 ```lyren full
-let env.core.(result.(err, ok), text.(str, string))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  result.(err, ok),
+  text.(str, string),
+)
 let env.std.(io.(println), parse)
 
 let main :=
@@ -77,7 +94,7 @@ let main :=
     println (told "7x")
     println (told "24")
 
-let told : str -> string :=
+let told : str -> string / alloc, fail oom :=
   | hour -> match parse.natural 23 hour with
     | ok n     -> "${hour} o'clock is minute ${n * 60} of the day"
     | err what -> "${hour} ${parse.message what}"
@@ -98,6 +115,8 @@ let told : str -> string :=
 ```lyren full
 let env.core.(
   effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc),
   num.(u64),
   result.(err, ok),
   text.(str, string),
@@ -111,7 +130,7 @@ let main :=
     println (told "7:3o")
     println (told "7:90")
 
-let told : str -> string :=
+let told : str -> string / alloc, fail oom :=
   | time -> match with (attempt problem) (minutes time) with
     | ok passed -> "${time} is minute ${passed} of the day"
     | err what  -> "${time} ${parse.message what}"

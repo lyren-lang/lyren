@@ -9,6 +9,8 @@ Start at the bottom of [failures.lyr](https://github.com/lyren-lang/lyren/blob/m
 ```lyren
 let env.core.(
   effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc),
   num.(u32),
   result.(err, ok, result),
   text.(string),
@@ -16,7 +18,7 @@ let env.core.(
 
 let env.std.io.(println)
 
-let halve : u32 -> u32 / fail string :=
+let halve : u32 -> u32 / fail string, alloc, fail oom :=
   | n -> match n & 1 with
     | 0 -> n >> 1
     | _ -> fail "${n} is odd"
@@ -31,7 +33,7 @@ Shifting 3 directly would give 1 and lose the remainder. Testing the bit before 
 Place this definition above `halve`. Read the part after the slash in both signatures. Each function can give a `u32` on success or fail with a `string`.
 
 ```lyren
-let quarter : u32 -> u32 / fail string :=
+let quarter : u32 -> u32 / fail string, alloc, fail oom :=
   | n -> halve (halve n)
 ```
 
@@ -46,9 +48,9 @@ With 6, the first call gives 3. The outer call then fails on 3. With 5, the inne
 ```lyren
 let main :=
   | () ->
-    let twelve := with attempt
+    let twelve := with attempt string
       quarter 12
-    let six := with attempt
+    let six := with attempt string
       quarter 6
     println (told twelve)
     println (told six)
@@ -63,7 +65,7 @@ Try enclosing only the inner `halve` in an attempt on paper. Its output would be
 Insert the missing definition of `told` between `main` and `quarter`. Follow the two values through its clauses.
 
 ```lyren
-let told : result u32 string -> string :=
+let told : result u32 string -> string / alloc, fail oom :=
   | ok n      -> "a quarter is ${n}"
   | err cause -> cause
 ```

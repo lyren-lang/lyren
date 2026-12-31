@@ -296,18 +296,18 @@ let parse : mut plan -> bool -> () / state, alloc, fail oom, fail string, diverg
         | some _ -> (expect s 41; parse s false)
     )
 
-let expect : mut plan -> u32 -> () / state, fail string :=
+let expect : mut plan -> u32 -> () / state, fail string, alloc, fail oom :=
   | s tag -> match s.kind with
     | t when t = tag -> advance s
     | _ -> fail (syntax s)
 
-let syntax : ref plan -> string :=
+let syntax : ref plan -> string / alloc, fail oom :=
   | s -> "Syntax error at byte ${s.start}"
 
 let spelling : ref plan -> str :=
   | s -> part s.start s.at
 
-let identifier : mut plan -> string / state, fail string :=
+let identifier : mut plan -> string / state, fail string, alloc, fail oom :=
   | s -> (
     let name := "${spelling s}";
     expect s 257;
@@ -435,7 +435,7 @@ let lookup : ref vm -> str -> u32 -> (u32, option u32) / fail string :=
   )
   | _ _ _ -> fail "Unknown name"
 
-let emit : mut vm -> u32 -> () / state, log, fail string :=
+let emit : mut vm -> u32 -> () / state, log, fail string, alloc, fail oom :=
   | m value -> match m.lines with
     | 0 -> fail "Output limit"
     | _ -> (

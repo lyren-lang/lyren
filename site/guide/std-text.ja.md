@@ -13,7 +13,9 @@ Playground で[各行を読み取り](/ja/playground/?example=full/sheet)，[勤
 
 ```lyren
 let env.core.(
-  effect.(log),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc),
   option.(none, some),
   text.(str),
 )
@@ -28,7 +30,7 @@ let sheet := """
   Mio:  9
   """
 
-let told : () -> str -> () / log :=
+let told : () -> str -> () / log, alloc, fail oom :=
   | () line -> match text.cut ":" line with
     | some (name, hours) -> println "${name} worked ${text.trim hours} hours"
     | none               -> println "no colon in ${line}"
@@ -56,6 +58,8 @@ value ()
 ```lyren
 let env.core.(
   effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc),
   num.(u64),
   result.(err, ok),
   text.(str, string),
@@ -73,12 +77,12 @@ let sheet := """
   Mio:  9
   """
 
-let total : str -> string :=
+let total : str -> string / alloc, fail oom :=
   | lines -> match with (attempt string) (text.lines add 0 lines) with
     | ok sum     -> "${sum} hours"
     | err reason -> reason
 
-let add : u64 -> str -> u64 / fail string :=
+let add : u64 -> str -> u64 / fail string, alloc, fail oom :=
   | sum line ->
     let (name, hours) := text.cut ":" line |> option.or_value (line, "")
     match parse.natural 24 (text.trim hours) with
@@ -98,7 +102,12 @@ the time of Leo has no digit at offset 0
 `fmt.left 6` は 6 文字になるまで右に空白を足し，`fmt.right 5` は左に足します．
 
 ```lyren
-let env.core.(effect.(log), text.(str, string))
+let env.core.(
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc),
+  text.(str, string),
+)
 let env.std.(fmt, io.(println), option, text)
 
 let main :=
@@ -113,12 +122,12 @@ let sheet := """
   Mio:  9
   """
 
-let told : () -> str -> () / log :=
+let told : () -> str -> () / log, alloc, fail oom :=
   | () line ->
     let (name, hours) := text.cut ":" line |> option.or_value (line, "")
     println (row name (text.trim hours))
 
-let row : str -> str -> string :=
+let row : str -> str -> string / alloc, fail oom :=
   | name hours -> "${fmt.left 6 "${name}"}${fmt.right 5 "${hours}"}"
 ```
 
@@ -168,9 +177,9 @@ Ada and Leo and Mio
 | `text.drop_start` | `str -> str -> option str` | 先頭のテキストを除いた残り |
 | `text.find` | `str -> str -> option u32` | テキストが最初に現れる位置 |
 | `text.parts` | `str -> str -> list string / alloc, fail oom` | 区切りで分けた部分をリストにする |
-| `text.join` | `str -> ref (list string) -> string` | リストのテキストを区切りでつなぐ |
-| `text.replace` | `str -> str -> str -> string` | テキストを置き換える |
-| `text.repeat` | `u32 -> str -> string` | テキストを繰り返す |
+| `text.join` | `str -> ref (list string) -> string / alloc, fail oom` | リストのテキストを区切りでつなぐ |
+| `text.replace` | `str -> str -> str -> string / alloc, fail oom` | テキストを置き換える |
+| `text.repeat` | `u32 -> str -> string / alloc, fail oom` | テキストを繰り返す |
 
 テキストが最後の引数なので，どの関数も `|>` の後ろに置けます．位置はバイトで数えます．`é` は 2 バイトです．
 
@@ -180,11 +189,11 @@ Ada and Leo and Mio
 | --- | --- | --- |
 | `parse.natural` | `u64 -> str -> result u64 problem` | 0 から上限までの数を読む |
 | `parse.whole` | `i64 -> i64 -> str -> result i64 problem` | 負の数も含めて，範囲内の数を読む |
-| `parse.message` | `problem -> string` | どこがおかしいかを言葉にする |
-| `fmt.left` | `u32 -> string -> string` | 右を空白で埋める |
-| `fmt.right` | `u32 -> string -> string` | 左を空白で埋める |
-| `fmt.zeros` | `u32 -> string -> string` | 左を 0 で埋める |
-| `fmt.wrap` | `u32 -> str -> string` | 長いテキストを行に分ける |
+| `parse.message` | `problem -> string / alloc, fail oom` | どこがおかしいかを言葉にする |
+| `fmt.left` | `u32 -> string -> string / alloc, fail oom` | 右を空白で埋める |
+| `fmt.right` | `u32 -> string -> string / alloc, fail oom` | 左を空白で埋める |
+| `fmt.zeros` | `u32 -> string -> string / alloc, fail oom` | 左を 0 で埋める |
+| `fmt.wrap` | `u32 -> str -> string / alloc, fail oom` | 長いテキストを行に分ける |
 
 数をテキストに入れるには，`"${sum} hours"` のように直接書きます．
 

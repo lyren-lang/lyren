@@ -79,8 +79,9 @@ day 3 is free
 
 ```lyren full
 let env.core.(
-  effect.(log),
-  mem.(ref),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
   num.(u32),
 )
 let env.std.(io.(println), list, slice)
@@ -95,7 +96,7 @@ let main :=
 let pay : ref u32 -> u32 :=
   | hour -> hour * 15
 
-let show : ref u32 -> () / log :=
+let show : ref u32 -> () / log, alloc, fail oom :=
   | euros -> println "${euros} euros"
 ```
 
@@ -116,8 +117,9 @@ This program finds the three days that paid best. Each step takes the list from 
 ```lyren full
 let env.core.(
   bool.(bool),
-  effect.(log),
-  mem.(ref),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
   num.(u32),
 )
 let env.std.(cmp.(ordering, words), io.(println), list, slice)
@@ -141,7 +143,7 @@ let some_pay : ref u32 -> bool :=
 let most_first : ref u32 -> ref u32 -> ordering :=
   | x y -> words (u32 y) (u32 x)
 
-let show : ref u32 -> () / log :=
+let show : ref u32 -> () / log, alloc, fail oom :=
   | euros -> println "${euros} euros"
 ```
 

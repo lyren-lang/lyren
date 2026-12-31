@@ -13,7 +13,9 @@ Save this as `sheet.lyr`.
 
 ```lyren
 let env.core.(
-  effect.(log),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc),
   option.(none, some),
   text.(str),
 )
@@ -28,7 +30,7 @@ let sheet := """
   Mio:  9
   """
 
-let told : () -> str -> () / log :=
+let told : () -> str -> () / log, alloc, fail oom :=
   | () line -> match text.cut ":" line with
     | some (name, hours) -> println "${name} worked ${text.trim hours} hours"
     | none               -> println "no colon in ${line}"
@@ -56,6 +58,8 @@ This program reads the hours as numbers. A line without a number stops the sum.
 ```lyren
 let env.core.(
   effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc),
   num.(u64),
   result.(err, ok),
   text.(str, string),
@@ -73,12 +77,12 @@ let sheet := """
   Mio:  9
   """
 
-let total : str -> string :=
+let total : str -> string / alloc, fail oom :=
   | lines -> match with (attempt string) (text.lines add 0 lines) with
     | ok sum     -> "${sum} hours"
     | err reason -> reason
 
-let add : u64 -> str -> u64 / fail string :=
+let add : u64 -> str -> u64 / fail string, alloc, fail oom :=
   | sum line ->
     let (name, hours) := text.cut ":" line |> option.or_value (line, "")
     match parse.natural 24 (text.trim hours) with
@@ -98,7 +102,12 @@ the time of Leo has no digit at offset 0
 `fmt.left 6` pads a text on the right to six characters, and `fmt.right 5` pads it on the left.
 
 ```lyren
-let env.core.(effect.(log), text.(str, string))
+let env.core.(
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc),
+  text.(str, string),
+)
 let env.std.(fmt, io.(println), option, text)
 
 let main :=
@@ -113,12 +122,12 @@ let sheet := """
   Mio:  9
   """
 
-let told : () -> str -> () / log :=
+let told : () -> str -> () / log, alloc, fail oom :=
   | () line ->
     let (name, hours) := text.cut ":" line |> option.or_value (line, "")
     println (row name (text.trim hours))
 
-let row : str -> str -> string :=
+let row : str -> str -> string / alloc, fail oom :=
   | name hours -> "${fmt.left 6 "${name}"}${fmt.right 5 "${hours}"}"
 ```
 
@@ -168,9 +177,9 @@ Ada and Leo and Mio
 | `text.drop_start` | `str -> str -> option str` | What follows a text that it starts with |
 | `text.find` | `str -> str -> option u32` | Where a text first appears in it |
 | `text.parts` | `str -> str -> list string / alloc, fail oom` | The parts split by a separator, as a list |
-| `text.join` | `str -> ref (list string) -> string` | The texts of a list joined with a separator |
-| `text.replace` | `str -> str -> str -> string` | Puts one text in place of another |
-| `text.repeat` | `u32 -> str -> string` | The text several times |
+| `text.join` | `str -> ref (list string) -> string / alloc, fail oom` | The texts of a list joined with a separator |
+| `text.replace` | `str -> str -> str -> string / alloc, fail oom` | Puts one text in place of another |
+| `text.repeat` | `u32 -> str -> string / alloc, fail oom` | The text several times |
 
 The text is the last input, so each function can follow `|>`. A place in a text counts bytes, and `é` has two of them.
 
@@ -180,11 +189,11 @@ The text is the last input, so each function can follow `|>`. A place in a text 
 | --- | --- | --- |
 | `parse.natural` | `u64 -> str -> result u64 problem` | Reads a number from 0 to a limit |
 | `parse.whole` | `i64 -> i64 -> str -> result i64 problem` | Reads a number between two limits, including negative ones |
-| `parse.message` | `problem -> string` | Says what is wrong with it |
-| `fmt.left` | `u32 -> string -> string` | Pads with spaces on the right |
-| `fmt.right` | `u32 -> string -> string` | Pads with spaces on the left |
-| `fmt.zeros` | `u32 -> string -> string` | Pads with zeros on the left |
-| `fmt.wrap` | `u32 -> str -> string` | Breaks a long text into lines |
+| `parse.message` | `problem -> string / alloc, fail oom` | Says what is wrong with it |
+| `fmt.left` | `u32 -> string -> string / alloc, fail oom` | Pads with spaces on the right |
+| `fmt.right` | `u32 -> string -> string / alloc, fail oom` | Pads with spaces on the left |
+| `fmt.zeros` | `u32 -> string -> string / alloc, fail oom` | Pads with zeros on the left |
+| `fmt.wrap` | `u32 -> str -> string / alloc, fail oom` | Breaks a long text into lines |
 
 To put a number into a text, write it into the literal: `"${sum} hours"`.
 

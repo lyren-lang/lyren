@@ -13,8 +13,9 @@ let env.core.(
   arith.(mod),
   array.(slice),
   bool.(bool, false, true),
-  effect.(log),
-  mem.(ref),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
   num.(u8, u32),
   option.(none, option, some),
   text.(bytes, str, string),
@@ -92,7 +93,7 @@ let instruction : u8 -> bool :=
   | b when 48 ≤ b ∧ b ≤ 57 -> true
   | _                      -> false
 
-let schedule : ring -> u32 -> u32 -> u32 -> () / log :=
+let schedule : ring -> u32 -> u32 -> u32 -> () / log, alloc, fail oom :=
   | k q left ticks -> match pick k with
     | none -> (println (outcome k); report k)
     | some offset -> match ticks with
@@ -127,7 +128,7 @@ let name : u32 -> string :=
   | 1 -> "B"
   | _ -> "C"
 
-let report : ring -> () / log :=
+let report : ring -> () / log, alloc, fail oom :=
   | queue (a, b, c) -> match first a with
     | 0 -> (show a; show b; show c)
     | 1 -> (show c; show a; show b)
@@ -136,7 +137,7 @@ let report : ring -> () / log :=
 let first : ref task -> u32 :=
   | cpu (id, _, _, _, _, _) -> id
 
-let show : task -> () / log :=
+let show : task -> () / log, alloc, fail oom :=
   | cpu (id, _, pc, r, state, _) -> (
     let label := match state with
       | ready     -> "ready"
@@ -146,7 +147,7 @@ let show : task -> () / log :=
     println "${name id} pc=${pc} r=${r} ${label}"
   )
 
-let step : ring -> u32 -> ring / log :=
+let step : ring -> u32 -> ring / log, alloc, fail oom :=
   | k tick -> (
     let queue (current, dest, prev) := k;
     let cpu (id, code, pc, r, _, inbox) := current;
@@ -167,7 +168,7 @@ let stop : ring -> ring / log :=
   )
 
 // Keep the same PC on a wait. Only the matching operation can wake a peer.
-let send : ring -> ring / log :=
+let send : ring -> ring / log, alloc, fail oom :=
   | queue (cpu (n, p, i, r, _, m), cpu (d, code, pc, v, state, none), prev) -> (
     print "! ${r} -> ${name d}";
     let s := match state with
@@ -182,7 +183,7 @@ let send : ring -> ring / log :=
     queue (cpu (n, p, i, r, sending, m), dest, prev)
   )
 
-let receive : ring -> ring / log :=
+let receive : ring -> ring / log, alloc, fail oom :=
   | queue (cpu (n, p, i, r, _, none), dest, prev) -> (
     println "? wait empty";
     queue (cpu (n, p, i, r, receiving, none), dest, prev)
@@ -199,7 +200,7 @@ let receive : ring -> ring / log :=
     queue (cpu (n, p, i + 1, value, ready, none), dest, sender)
   )
 
-let execute : task -> u8 -> task / log :=
+let execute : task -> u8 -> task / log, alloc, fail oom :=
   | t 94 -> (
     let cpu (n, p, i, r, _, m) := t;
     let target := match r with
@@ -215,7 +216,7 @@ let execute : task -> u8 -> task / log :=
     cpu (n, p, i + 1, value, ready, m)
   )
 
-let calculate : u8 -> u32 -> u32 / log :=
+let calculate : u8 -> u32 -> u32 / log, alloc, fail oom :=
   | 43 r -> (print "+ "; mod (r + 1)   256)
   | 45 r -> (print "- "; mod (r + 255) 256)
   | 42 r -> (print "* "; mod (r * 2) 256)
