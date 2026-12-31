@@ -20,6 +20,9 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
 3. [subst.lyr](subst.lyr) substitutes types, indices, effects and known callees per
    instance, even for [marks](../elaborate/marked.lyr). [lambda_fails.lyr](lambda_fails.lyr)
    reads what a lambda fails with from its body.
+   [staged.lyr](staged.lyr) goes over the tree before all else and gives the nodes of a
+   `comptime` value the marks that the checker would have made. A clause that the value
+   leads back to is copied for each use, since its letters may have other types there.
 4. [extents.lyr](../compiler/layout/extents.lyr), [layouts.lyr](../elaborate/layouts.lyr),
    [layout.lyr](layout.lyr), [layout_load.lyr](layout_load.lyr), and
    [layout_store.lyr](layout_store.lyr) implement Chapter 24 layout queries

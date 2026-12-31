@@ -1,0 +1,284 @@
+// The values of `comptime e`. The checker saw e, and next_run wrote the value of it in its
+// place, see lyren/interpret/stages.md. So the nodes of the value have no marks. The type
+// of `comptime e` tells the types of all that the value holds. With them, and with what
+// its names mean, the value reads as any other expression.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+// A value with a part that this file does not know keeps the fact of its parentheses, so
+// the lowering refuses it.
+let tell_stages : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f node -> match true with
+    | _ when elaborate_failed e               -> 0
+    | _ when opposite (node < load_word b 20) -> 0
+    | _ -> (
+      let _ := match stage_mark b node = stage_literal with
+        | false -> 0
+        | true  -> match tell_value b e f (first_child b node) (noted_type e node) with
+          | true  -> put (b, node + 3, 0)
+          | false -> 0;
+      tell_stages b e f (node + 20)
+    )
+
+let tell_value : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f node ty -> match true with
+    | _ when node = 0 -> false
+    | _ when ty = 0   -> false
+    | _ -> (
+      let first := first_child b node;
+      let _     := mark_type e node ty;
+      match node_kind b node with
+        | 1  -> tell_name b e node
+        | 2  -> true
+        | 3  -> true
+        | 7  -> tell_applied b e f first (next_sibling b first) ty
+        | 8  -> tell_held    b e f node  ty
+        | 12 -> tell_clauses b e f node  ty
+        | 27 -> tell_value   b e f first ty
+        | 29 -> tell_elements b e f first (resolve e (type_first e ty))
+        | 39 -> tell_captures b e f node first ty
+        | _  -> false
+    )
+
+// A name of the prelude or of a declaration, which next_run wrote as a link to it.
+let tell_name : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_fact b node = name_linked with
+    | true  -> 0 < tell_declared b e node
+    | false -> (
+      let _ := mark_meaning e node prelude_mark;
+      true
+    )
+
+// One more than the place of the declaration that a link leads to.
+let tell_declared : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let found := find_declaration b e node;
+    let _     := match found with
+      | 0 -> 0
+      | _ -> mark_meaning e node (declared_mark + found);
+    found
+  )
+
+// The parts of (x, y) and of (a := x, b := y), or what else is in parentheses.
+let tell_held : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f node ty -> (
+    let inner := first_child b node;
+    match true with
+      | _ when inner = 0 -> type_kind e ty = type_unit
+      | _ when opposite (node_kind b inner = tree_tuple) -> tell_value b e f inner ty
+      | _ -> (
+        let _ := mark_type e inner ty;
+        tell_parts b e f (first_child b inner) ty
+      )
+  )
+
+let tell_parts : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f part ty -> match true with
+    | _ when part = 0 -> ty = 0
+    | _ when ty = 0   -> false
+    | _ when opposite (type_kind e ty = type_product) -> false
+    | _ when tell_value b e f (staged_value b part) (staged_part e ty) ->
+      tell_parts b e f (next_sibling b part) (type_second e ty)
+    | _                                                                -> false
+
+let staged_part : bytes -> u32 -> u32 :=
+  | e ty -> resolve e (type_first e ty)
+
+// What a part holds, without its label.
+let staged_value : bytes -> u32 -> u32 :=
+  | b part -> match node_kind b part = tree_assignment with
+    | true  -> next_sibling b (first_child b part)
+    | false -> part
+
+// [x], or [x, y] with a tuple in the brackets.
+let tell_elements : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f inner ty -> match true with
+    | _ when inner = 0 -> true
+    | _ when node_kind b inner = tree_tuple -> tell_each b e f (first_child b inner) ty
+    | _                                     -> tell_value b e f inner ty
+
+let tell_each : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f element ty -> match true with
+    | _ when element = 0                 -> true
+    | _ when tell_value b e f element ty -> tell_each b e f (next_sibling b element) ty
+    | _                                  -> false
+
+// The name of a scalar before a number, or a constructor before what it carries. The
+// name bits before f64 spells a floating number, and bytes a text of octets.
+let tell_applied : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f head held ty -> match node_kind b head with
+    | 26 -> (
+      let _ := mark_meaning e (first_child b head) prelude_mark;
+      match type_kind e ty with
+        | 38 -> tell_value b e f held (prim type_u32)
+        | 39 -> tell_value b e f held (later_scalar type_u64)
+        | _  -> false
+    )
+    | 1 when node_fact b head = name_linked -> match tell_declared b e head with
+      | 0 -> false
+      | found when type_kind e ty = type_arrow ->
+        tell_partial b e f head held (declaration_type e (found - 1)) ty
+      | found -> tell_made b e f held (found - 1) ty
+    | 1 -> (
+      let _ := mark_meaning e head prelude_mark;
+      match word_code b head with
+        | 1  -> tell_value b e f held (staged_part e ty)
+        | 69 -> tell_value b e f held (staged_part e ty)
+        | 98 -> tell_value b e f held (staged_part e ty)
+        | 70 -> tell_value b e f held (resolve e (type_second e ty))
+        | 99 -> tell_value b e f held (resolve e (type_second e ty))
+        | _  -> tell_value b e f held ty
+    )
+    | _ -> false
+
+let tell_made : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f held index ty -> match true with
+    | _ when declaration_kind e index = kind_constructor ->
+      tell_value b e f held (coda_ctor_payload e index ty (node_start b held))
+    | _ -> match coda_fields_of e ty with
+      | 0      -> false
+      | fields -> tell_fields b e f (first_child b (first_child b held)) fields
+
+let tell_fields : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f part field -> match true with
+    | _ when part = 0  -> field = 0
+    | _ when field = 0 -> false
+    | _ when opposite (gives_field b e field part) -> false
+    | _ when tell_value b e f (staged_value b part) (resolve e (field_type e field)) ->
+      tell_fields b e f (next_sibling b part) (next_field e field)
+    | _ ->
+      false
+
+// add (40) has the type of what add still takes. That also tells the letters of add, as
+// a and b of keep : a -> b -> a for keep (7) where bool -> u32 is meant.
+let tell_partial : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f head held declared ty -> match tell_letters e f declared
+    (staged_rest b e declared held) ty with
+      | false -> false
+      | true  -> (
+        let own := coda_subst_type e declared;
+        let _   := coda_subst_clear e;
+        let _   := mark_type e head own;
+        tell_inputs b e f held own
+      )
+
+// The type behind the inputs that the values from one on are for.
+let staged_rest : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e ty held -> match true with
+    | _ when held = 0 -> ty
+    | _ when opposite (type_kind e (resolve e ty) = type_arrow) -> 0
+    | _ -> staged_rest b e (type_second e (resolve e ty)) (next_sibling b held)
+
+let tell_inputs : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f held ty -> match held with
+    | 0 -> true
+    | _ when tell_value b e f held (staged_part e (resolve e ty)) ->
+      tell_inputs b e f (next_sibling b held) (type_second e (resolve e ty))
+    | _                                                           -> false
+
+// Let the letters of a type stand for what makes a part of it the type of a value. The
+// answer is false if one of them stands for nothing.
+let tell_letters : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f whole part ty -> (
+    let _ := store_word f inst_tmp_base 0;
+    let _ := store_word f (inst_tmp_base + 4) 0;
+    let _ := inst_collect_params e f inst_tmp_base whole 0;
+    let _ := inst_match_type e f inst_tmp_base part ty 0;
+    let n := load_word f inst_tmp_base;
+    match lift_solved f inst_tmp_base n with
+      | false -> false
+      | true  -> (
+        let _ := inst_load_tmp_into_e e f inst_tmp_base;
+        true
+      )
+  )
+
+// A clause is a reference to the clause list in the source. A copy of that list has its
+// types and names, and none of the letters that its declaration has.
+let tell_clauses : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f node ty -> (
+    let number := node_detail b node + name_number b node * 256;
+    let origin := syntax_node_base + (number - 1) * 20;
+    let own    := noted_type e origin;
+    match true with
+      | _ when own = 0 -> false
+      | _ when opposite (tell_letters e f own own ty) -> false
+      | _ -> (
+        let start := load_word b 20;
+        let copy  := poly_tree b e origin;
+        let end   := load_word b 20;
+        let _     := poly_rename b e start end;
+        let _     := poly_restore b origin;
+        let _     := poly_retype b e start end;
+        let _     := coda_subst_clear e;
+        let _     := store_word b node (tree_group + 40 * 256);
+        let _     := store_word b (node + 12) copy;
+        opposite (elaborate_failed e)
+      )
+  )
+
+// The bindings of the locals that a clause names, and then the clause. They become a
+// sequence of lets in parentheses.
+let tell_captures : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f node first ty -> (
+    let clause := last_sibling b first;
+    let start  := load_word b 20;
+    match tell_value b e f clause ty with
+      | false -> false
+      | true  -> (
+        let end   := load_word b 20;
+        let steps := future_node b e tree_sequence first 0;
+        let _     := mark_type e steps ty;
+        let _     := store_word b node (tree_group + 40 * 256);
+        let _     := store_word b (node + 12) steps;
+        tell_bindings b e f first clause (start, end)
+      )
+  )
+
+let tell_bindings :
+  bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) -> bool :=
+  | b e f binding clause (start, end) -> match binding = clause with
+    | true  -> true
+    | false -> (
+      let patterns := first_child b binding;
+      let name     := first_child b patterns;
+      let value    := last_sibling b patterns;
+      let ty       := match tell_uses b e name start end 0 with
+        | 0    -> staged_unit b value
+        | used -> used;
+      let _ := store_word b (patterns + 16) value;
+      let _ := mark_type e name ty;
+      match tell_value b e f value ty with
+        | true  ->
+          tell_bindings b e f (next_sibling b binding) clause (start, end)
+        | false -> false
+    )
+
+// A binding that the clause does not use, since it hides the local, binds () instead.
+let staged_unit : bytes -> u32 -> u32 :=
+  | b value -> (
+    let _ := store_word b value (tree_group + 40 * 256);
+    let _ := store_word b (value + 12) 0;
+    prim type_unit
+  )
+
+// The names in the copy that mean the local of the maker mean this binding from here on.
+// They tell its type.
+let tell_uses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e name node end ty -> match node = end with
+    | true  -> ty
+    | false -> match means_staged b e name node with
+      | false -> tell_uses b e name (node + 20) end ty
+      | true  -> (
+        let _ := lift_means e node name;
+        tell_uses b e name (node + 20) end (noted_type e node)
+      )
+
+// The binding has the place of the local in the source.
+let means_staged : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e name node -> match node_kind b node = tree_name with
+    | false -> false
+    | true  -> match marked_meaning e node with
+      | means_local binder -> node_start b binder = node_start b name
+      | _                  -> false

@@ -320,8 +320,9 @@ let a : u32 := 3;
 - A letter in such a type stands for what the use of the value asks. The literal carries
   no other instantiation of type parameters.
 
-[`next_coda`](../coda/README.md) refuses the literal, so this generator writes every
-program that has one.
+[`next_coda`](../coda/README.md) reads the literal as any other expression, see
+[staged.lyr](../coda/staged.lyr). So this generator only writes a program with one if
+something else in it stops `next_coda`.
 
 A unit has at most 512 functions in places, or limit 14 ends it. A place takes four
 or more of the 57 words of names that limit 6 gives a function, and putting a function
