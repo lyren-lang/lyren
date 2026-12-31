@@ -1,4 +1,5 @@
-// Tell how many instructions C0 still has for the largest filters:
+// Tell how many instructions C0 and how many functions Coda still has for the largest
+// filters:
 //
 //     ./x room
 //
@@ -6,16 +7,20 @@
 // ends with E6@0 past that. Two changes that each fit can pass the limit together. So
 // this ends with 1 if fewer than margin are left, while the filter still builds. It takes
 // C0 and the lowerer from the last ./x boot, and the sources as they are now.
+//
+// coda/lift refuses a module of more functions than it can number. The boot then goes on
+// with the larger and slower code of the first lowerer, so this ends with 1 as well.
 let env.core.(
+  array.(slice, vec),
   bool.(bool, false, true),
-  effect.(diverge, fail),
+  effect.(diverge, fail, state),
   failure.(oom),
-  mem.(alloc, ref),
-  num.(u32),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
   option.(none, option, some),
   result.(err, ok, result),
   task.(async),
-  text.(str, string),
+  text.(bytes, str, string),
 )
 
 let env.std.(
@@ -26,15 +31,21 @@ let env.std.(
   ),
   list.(cons, list, nil),
   num.u32,
-  process, text,
+  process, text, vec,
 )
 
 let limit : u32 := 555000
 
 let margin : u32 := 8000
 
+// See most_functions in coda/lift/room.lyr.
+let most_functions : u32 := 4094
+
+let modules := arena 40000000
+
 let main :
-  () -> exit / async, fs.read, fs.write, io, process, alloc, fail oom, diverge :=
+  () ->
+    exit / async, fs.read, fs.write, io, process, state, alloc, fail oom, diverge :=
   | () -> match variable "LYREN_NEXT_TOOLS" with
     | ok (some tools) -> measure tools
     | _ -> match fs.read_to_string ".work/boot-path" with
@@ -45,7 +56,7 @@ let main :
 
 let measure :
   ref string ->
-    exit / async, fs.read, fs.write, io, process, alloc, fail oom, diverge :=
+    exit / async, fs.read, fs.write, io, process, state, alloc, fail oom, diverge :=
   | tools -> match counter tools with
     | err why -> refused why
     | ok _    -> tell_all tools (filters ()) success
@@ -131,20 +142,25 @@ let filters : () -> list (string, string) / alloc, fail oom :=
       cons (("next_load", "lyren/generate/load.files"), third);
     let fifth : list (string, string) :=
       cons (("coda_finish", "lyren/coda/finish.files"), fourth);
+    let sixth : list (string, string) :=
+      cons (("optimize", "coda/graph/optimize.files"), fifth);
     cons (
       ("next_coda", "lyren/coda/coda.files"),
-      cons (("coda_lower", "lyren/coda/lower.files"), fifth),
+      cons (("coda_lower", "lyren/coda/lower.files"), sixth),
     )
   )
 
 let tell_all :
   ref string -> list (string, string) -> exit ->
-    exit / async, io, process, alloc, fail oom, diverge :=
+    exit / async, fs.read, fs.write, io, process, state, alloc, fail oom, diverge :=
   | tools rest ended -> match rest with
     | nil -> ended
-    | cons ((name, list), others) -> match tell tools name list with
-      | true  -> tell_all tools others ended
-      | false -> tell_all tools others (failure 1)
+    | cons ((name, list), others) -> (
+      let has_room := tell tools name list;
+      match has_functions tools name list with
+        | true when has_room -> tell_all tools others ended
+        | _                  -> tell_all tools others (failure 1)
+    )
 
 let tell :
   ref string -> ref string -> ref string ->
@@ -155,12 +171,46 @@ let tell :
 
 let list_steps :
   ref string -> ref string -> list command / alloc, fail oom :=
-  | tools list -> (
-    let join := joiner ()
-      |> with_argument "--tools"
-      |> with_argument tools
-      |> with_argument list;
-    nil |> before (program (counter_path ())) |> before join
+  | tools list ->
+    nil |> before (program (counter_path ())) |> before (joined tools list)
+
+let joined : ref string -> ref string -> command / alloc, fail oom :=
+  | tools list ->
+    joiner () |> with_argument "--tools" |> with_argument tools |> with_argument list
+
+// Whether Coda takes the filter. A boot on a Mac has no lifter among its tools.
+let has_functions :
+  ref string -> ref string -> ref string ->
+    bool / async, fs.read, fs.write, io, process, state, alloc, fail oom, diverge :=
+  | tools name list -> match fs.exists "${tools}/lift" with
+    | false -> true
+    | true  -> match is_lifted (lift_steps tools list) with
+      | true  -> count_functions name (module_path ())
+      | false -> warned "Coda refuses ${name}, see ${guide}"
+
+let is_lifted :
+  list command -> bool / async, fs.write, process, alloc, fail oom, diverge :=
+  | steps -> match process.pipe steps with
+    | ok 0 -> true
+    | _    -> false
+
+let lift_steps : ref string -> ref string -> list command / alloc, fail oom :=
+  | tools list ->
+    nil
+      |> before (program "${tools}/lift" |> with_output_to (module_path ()))
+      |> before (program "${tools}/c0_wide")
+      |> before (joined tools list)
+
+let module_path : () -> string / alloc, fail oom :=
+  | () -> ".work/room-module"
+
+let count_functions :
+  ref string -> ref string -> bool / fs.read, io, state, alloc, fail oom :=
+  | name path -> (
+    let module : vec u8 := mut (vec.empty_in modules ());
+    match fs.read_into path module with
+      | ok _  -> numbered name (function_count (vec.view module))
+      | err _ -> warned "Cannot read ${path}"
   )
 
 // The output of the last step, or an empty one if a step fails.
@@ -186,6 +236,31 @@ let compared : ref string -> u32 -> bool / io, alloc, fail oom :=
         | false -> true
         | true  -> warned "${name} needs ${margin} free instructions, see ${guide}"
     )
+
+let numbered : ref string -> u32 -> bool / io, alloc, fail oom :=
+  | name n -> (
+    let free := most_functions - n;
+    let _    := print "${name}: ${n} of ${most_functions} functions, ${free} free\n";
+    true
+  )
+
+// The trailer of a module of Wire v2 has the number of its sections, a row of 12 bytes for
+// each, and the number of its functions. Its length stands in front of the last 8 bytes.
+let function_count : bytes -> u32 :=
+  | module -> (
+    let stop    := slice.len module - 8;
+    let trailer := stop - word_at module (stop - 4);
+    word_at module (trailer + 4 + 12 * word_at module trailer)
+  )
+
+let word_at : bytes -> u32 -> u32 :=
+  | module at ->
+    byte_at module at + 256 * byte_at module (at + 1)
+      + 65536 * byte_at module (at + 2) + 16777216 * byte_at module (at + 3)
+
+let byte_at : bytes -> u32 -> u32 :=
+  | module at when at < slice.len module -> u32 module[at]
+  | _ _ -> 0
 
 let warned : ref string -> bool / io, alloc, fail oom :=
   | why -> (

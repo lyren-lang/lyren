@@ -94,17 +94,17 @@ C0 compiles each of the three filters as one unit, for which it emits at most [5
 
 ```bash
 ./x room
-# next_coda: 159638 of 555000 instructions, 395362 free
-# coda_lower: 431366 of 555000 instructions, 123634 free
-# coda_finish: 388006 of 555000 instructions, 166994 free
-# next_load: 22435 of 555000 instructions, 532565 free
-# next_generate: 485038 of 555000 instructions, 69962 free
-# lsp_check: 446803 of 555000 instructions, 108197 free
+# next_coda: 174300 of 555000 instructions, 380700 free
+# next_coda: 1758 of 4094 functions, 2336 free
+# coda_lower: 469611 of 555000 instructions, 85389 free
+# coda_lower: 4034 of 4094 functions, 60 free
+# optimize: 418258 of 555000 instructions, 136742 free
+# optimize: 4080 of 4094 functions, 14 free
 ```
 
-Coda has a limit of its own: [the lifter](../../coda/lift/README.md) numbers at most 4,094 functions, some of which C0 adds, and `coda_lower` has room for about 70 more than its 3,810 in the source. Past that `./x boot` says `Coda refuses coda_lower: lift unsupported size` and takes the larger image of C0, so read what it prints.
+The functions are those that [the lifter](../../coda/lift/README.md) makes of the image, some of which C0 adds. It refuses more than 4,094. Then `./x boot` only prints `Coda refuses coda_lower: lift unsupported size` and takes the larger image of C0, so `./x room` ends with 1.
 
-`./x room` takes the tools of the last `./x boot` and the sources as they are, and needs about two seconds. It ends with 1 if fewer than 8,000 are free, also in `./x check`, so main still builds when it warns. Only what `main` reaches counts, since the line `--used` in [coda.files](coda.files), [lower.files](lower.files) and [finish.files](finish.files) lets the [join](../../.x/used.awk) leave out the rest. C0 checks nothing there, so remove what no filter uses. A unit that reads many words with `load_word` can have the line `--called` too, as `coda_lower`, [the checker](../elaborate/README.md#add-a-file) and the generator do.
+`./x room` takes the tools of the last `./x boot` and the sources as they are, and needs less than ten seconds. It also ends with 1 if fewer than 8,000 instructions are free, and `./x check` runs it, so main still builds when it warns. Only what `main` reaches counts, since the line `--used` in [coda.files](coda.files), [lower.files](lower.files) and [finish.files](finish.files) lets the [join](../../.x/used.awk) leave out the rest. C0 checks nothing there, so remove what no filter uses. A unit that reads many words with `load_word` can have the line `--called` too, as `coda_lower`, [the checker](../elaborate/README.md#add-a-file) and the generator do.
 
 A new source needs a line in [parts.files](parts.files), which all three units take. Keep whole-program scans in `next_coda`, before the entry checks in `coda_lower`: call it in [main.lyr](main.lyr) and leave the answer in a table. Code that only [closing.lyr](closing.lyr), `ir_add_noted` of [added.written.lyr](added.written.lyr), `coda_emit_all_helpers`, `w2_prepare` or the writer calls counts for `coda_finish`. Both have more room left than `coda_lower`. A function that follows from the tables alone, but has to stand between others, goes into [later.lyr](later.lyr): `coda_lower` keeps one number behind its last function, and `coda_finish` emits all of them there. So do the wrappers and dispatchers of closures, the turns of scopes and workers and the requests to links. An import has a number of its own at its place among the functions. That holds for all that a module gets once the last function of the source is lowered. There [node_forms.names.lyr](node_forms.names.lyr) stands for [node_forms.source.lyr](node_forms.source.lyr), so nothing behind the pipe lowers an expression of the source but a name. So call a runtime helper by its id and let `coda_finish` emit its body, instead of emitting it while a function of the source is lowered.
 
