@@ -191,6 +191,11 @@ preserves the guard, even in a
 An [earlier pop](../../tests/soundness/numbers/length_after_text.lyr) can still
 invalidate it. The [proof reader](reading.lyr) treats a text with holes separately
 because [a hole can resize the vec](../../tests/soundness/numbers/length_in_text.lyr).
+The unit value `()`
+[preserves the guard](../../tests/soundness/numbers/length_after_unit_twin.lyr) too, also
+as [an arm of a match](../../tests/soundness/numbers/length_in_unit_arm_twin.lyr). A call
+that returns it can still
+[end the length](../../tests/soundness/numbers/length_in_unit_arm.lyr).
 
 [sized.lyr](sized.lyr) drops length facts on other uses, in earlier arms, and across
 function entry/exit. Calls taking a distinct vec or record (`cut ys`) preserve `xs`'s
