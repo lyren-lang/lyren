@@ -10,9 +10,14 @@ let env.s0.mem.(bytes)
 let coda_can_print : bytes -> u32 -> u32 -> bool :=
   | e ty at -> can_show e 0 ty at
 
-// Whether main, a failure or debug can show a type.
+// Whether main or a failure can show a type.
 let shows_result : bytes -> u32 -> u32 -> bool :=
   | e ty at -> can_show e (prim type_unit) ty at
+
+// Whether `debug` can. It lends places as well, whose elements it shows as those of an
+// array. As the result of main, the evaluator shows a vec as `other`.
+let shows_aside : bytes -> u32 -> u32 -> bool :=
+  | e ty at -> can_show e (prim type_bool) ty at
 
 let can_show : bytes -> u32 -> u32 -> u32 -> bool :=
   | e own ty at -> (
@@ -29,17 +34,20 @@ let can_show : bytes -> u32 -> u32 -> u32 -> bool :=
 
 let show_in : bytes -> u32 -> u32 -> u32 -> bool :=
   | e own t at -> match type_kind e t with
-    | 1               -> true
-    | 3               -> true
-    | 4               -> true
-    | 86              -> true
-    | 8               -> can_show_lent e own (type_first e t) at
-    | 28 when 0 < own -> can_show_octets e t
-    | 29 when 0 < own -> can_show e own (type_first e t) at
-    | 6               -> show_nominal e own t at
-    | 7               -> can_show e own (type_first e t) at
-    | 18              -> true
-    | 27              -> can_show e own (type_first e t) at
+    | 1              -> true
+    | 3              -> true
+    | 4              -> true
+    | 86             -> true
+    | 8 when 0 < own -> can_show e own (type_first e t) at
+    | 9 when show_lends e own  -> can_show e own (type_first e t) at
+    | 28 when show_lends e own -> can_show e own (type_first e t) at
+    | 28 when 0 < own          -> shows_octets e t
+    | 29 when 0 < own          -> can_show e own (type_first e t) at
+    | 30 when show_lends e own -> can_show e own (type_first e t) at
+    | 6  -> show_nominal e own t at
+    | 7  -> can_show e own (type_first e t) at
+    | 18 -> true
+    | 27 -> can_show e own (type_first e t) at
     | 33 -> match can_show e own (type_first e t) at with
       | true  -> can_show e own (type_second e t) at
       | false -> false
@@ -60,6 +68,13 @@ let show_in : bytes -> u32 -> u32 -> u32 -> bool :=
     | _  -> match coda_is_int e t with
       | true  -> true
       | false -> coda_is_multiword e t
+
+let show_lends : bytes -> u32 -> bool :=
+  | e own -> match own with
+    | 0 -> false
+    | _ -> match type_kind e own = type_arrow with
+      | true  -> show_lends e (type_second e own)
+      | false -> own = prim type_bool
 
 let show_nominal : bytes -> u32 -> u32 -> u32 -> bool :=
   | e own t at -> (
@@ -117,15 +132,8 @@ let show_tuple : bytes -> u32 -> u32 -> u32 -> bool :=
     | _ when type_second e t = 0 -> true
     | _                          -> can_show e own (type_second e t) at
 
-// A loan has the words of what it lends, unless it is the address of a place.
-let can_show_lent : bytes -> u32 -> u32 -> u32 -> bool :=
-  | e own ty at -> match own with
-    | 0 -> false
-    | _ -> match coda_lends_address e ty with
-      | true  -> false
-      | false -> can_show e own ty at
-
-let can_show_octets : bytes -> u32 -> bool :=
+// Octets show as a literal of bytes, and any other slice as an array does.
+let shows_octets : bytes -> u32 -> bool :=
   | e t -> match type_second e t with
     | 0 -> resolve e (type_first e t) = prim type_u8
     | _ -> false
@@ -144,8 +152,22 @@ let coda_says_status : bytes -> bytes -> u32 -> bool :=
       | _  -> false
   )
 
-// What a box holds can lead back to its type, so a function prints a box of anything but
-// a number.
+// The word of a `mut t` is the address of the place, unless `t` has a handle.
+let emit_print_place :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 :=
+  | b e f t word parens to_err at -> (
+    let inner := resolve e (type_first e t);
+    match coda_is_heap_mut_target e inner with
+      | true  -> coda_emit_print_val b e f inner word parens to_err at
+      | false -> (
+        let (vs, _) := coda_layout_load e f inner (ir_vlist_at f word) 0 false at;
+        let _ := coda_emit_print_val b e f inner vs parens to_err at;
+        word + 1
+      )
+  )
+
+// What a box or a vec holds can lead back to its type, so a function prints one of
+// anything but a number.
 let emit_print_box :
   bytes -> bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 :=
   | b e f t word parens to_err at -> (
@@ -154,6 +176,12 @@ let emit_print_box :
       | true  -> print_box_here b e f t word parens to_err at
       | false -> emit_print_node e f t word parens to_err at
   )
+
+let emit_print_vec :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b e f t word to_err at -> match coda_is_int e (resolve e (type_first e t)) with
+    | true  -> coda_emit_print_array b e f t word to_err at
+    | false -> emit_print_node e f t word false to_err at
 
 let print_box_here :
   bytes -> bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 :=
@@ -220,7 +248,7 @@ let octet_differs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     emit_binary e f op_and known other at
   )
 
-// A sum that holds itself or a box has a function for each stream and with or without parentheses.
+// A sum that holds itself, a box or a vec has a function for each stream and with or without parentheses.
 // It calls itself for the parts. The functions stand among those that drop, with these
 // marks at the offset, since they too are asked for while others are written.
 let shown_mark   := 2147483648
@@ -253,9 +281,10 @@ let shown_body : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let at     := mark % shown_parens;
     let parens := 0 < mark / shown_parens % 2;
     let to_err := 0 < mark / shown_aside  % 2;
-    match type_kind e t = type_box with
-      | true  -> print_box_here b e f t vs parens to_err at
-      | false -> shown_node_body b e f t vs parens to_err at
+    match type_kind e t with
+      | 29 -> print_box_here b e f t vs parens to_err at
+      | 30 -> coda_emit_print_array b e f t vs to_err at
+      | _  -> shown_node_body b e f t vs parens to_err at
   )
 
 let shown_node_body :

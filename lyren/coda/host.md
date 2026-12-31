@@ -120,6 +120,7 @@ this filter emit a twin of each that fills the buffer of [err_rt.lyr](err_rt.lyr
 and `main failed with` show texts and floats as the output does.
 
 `debug x` writes for any type that `main` may give, also behind a loan, and gives `x` back.
+It shows a vec or a slice as an array, and an exclusive loan as what stands in its place.
 Any other type is an `unsupported expression` at the call.
 
 ## For texts made at run time

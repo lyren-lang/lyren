@@ -38,8 +38,9 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
    type/index/effect/known-callee extraction, and growing polymorphic recursion detection.
    [applied.lyr](applied.lyr) guesses which constructor `f` stands for in `f a` from the
    outermost type of an input, and then compares the type of the instance with the one
-   that the checker noted at the call. `{f := (| _ -> option u8)}` makes another type
-   than the guess `option`, so such a call refuses with `unsupported generic`.
+   that the checker noted at the call. Where `a` is known and is not in that input, the
+   guess is one type for any, as `(| _ -> option u8)` gives. A call whose types
+   differ from both guesses refuses with `unsupported generic`.
    When summing structural sizes, fold numeric indices and nominal owners
    into the bucket key in binding order. An array in the first binding
    contributes its length. Skip later lengths because settling another
