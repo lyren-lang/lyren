@@ -124,6 +124,27 @@ and restore each high word in turn to require both cross products.
 - [runs.txt](runs.txt): 256 KiB stack limit, `> 16` inputs, and [far.lyr](far.lyr) (`> 65,536` instructions calling one function from both ends).
 - 40 modules per kind from [grow.lyr](../graph/README.md#generated-modules) (including floats and crowded functions with `> 100` live stack slots).
 
+### Adjacent floating comparisons
+
+[float_order.coda](../graph/modules/float_order.coda) tests a three-way
+comparison made of two branches. [floats.lyr](../../../../coda/arch/aarch64/floats.lyr)
+records the Coda location of a comparison and the address immediately
+after its expected conditional branch. Only the sole incoming edge of an
+unmetered block can carry those flags. The parent must end with the
+recorded test. Exclude headers whose test could be repeated on a jump.
+Require a single B.cond and no instructions before the next comparison.
+
+For a second test of the same two SSA values, use EQ, MI or LS for
+equality, less than or at most. If the values trade places use EQ, GT
+or GE. The unordered flags satisfy none of these conditions. Exclude
+constants because the zero comparison may exchange the operands.
+[Cases](../graph/floats.txt) cover both precisions, both signs of zero,
+NaNs on either side, a different third value and a second entrance.
+In `again` the back edge brings flags for equality into a test for
+strict order. Its three-way switch prevents copying the test to the
+latch. [Mutations](wrong.txt) bypass that test, accept a NaN, reverse
+the wrong comparison or ignore one operand.
+
 ## Object files
 
 [objects.txt](objects.txt) (`NAME | MODULE | EXPORT RESULTS HALF... | ANSWER`, or `unsupported ...`) lowers modules to [object files](../../../../coda/arch/aarch64/README.md#object-file) and calls exports via [file.lyr](file.lyr) (refuses unknown commands/wrong sizes) and [start.lyr](start.lyr) (refuses system-call imports). `ref_called` calls through a [reference](../../../../coda/graph/references.md) without relocation.

@@ -5,6 +5,10 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.flow
+
 let env.package.graph.homes
 
 let env.package.graph.cells
@@ -18,6 +22,8 @@ let env.package.graph.marks
 let env.package.arch.bank
 
 let env.package.machine.tables
+
+let env.package.machine.jumps
 
 let env.package.machine.constants
 
@@ -257,10 +263,71 @@ let relation : bytes -> u32 -> u32 -> u32 -> u32 :=
     encoder.set_if b d condition next |> bring.keep b v d
   )
 
+let test := (
+  | fresh
+  | kept u32
+)
+
 let {pub} branch : bytes -> u32 -> u32 -> (u32, u32) :=
   | b at to -> (
-    let (condition, next) := compare b at to;
-    (branches.jump_if condition, next)
+    let n := cells.load b places.at_block;
+    match reuse b n at to with
+      | fresh -> (
+        let (condition, next) := compare b at to;
+        let _ := match at + 6 = flow.ending b n with
+          | true  -> (
+            let _ := cells.store4 b (tables.float_test + 4) at;
+            cells.store4 b tables.float_test (next + 4)
+          )
+          | false -> 0;
+        (branches.jump_if condition, next)
+      )
+      | kept condition -> (branches.jump_if condition, to)
+  )
+
+// The first FCMP must end its own block with just one B.cond. No move,
+// reload or frame entry may stand between that branch and this test.
+// Exclude checks, copies of loop tests and blocks with another entrance.
+let reuse : bytes -> u32 -> u32 -> u32 -> test :=
+  | b n at to -> match cells.load4 b tables.float_test with
+    | 0 -> fresh
+    | end when end = to -> match cells.load4 b (to - 4) / 16777216 with
+      | 84 when jumps.block_place b n = to -> on_edge b n at
+      | _                                  -> fresh
+    | _                 -> fresh
+
+let on_edge : bytes -> u32 -> u32 -> test :=
+  | b n at -> match flow.ending b n with
+    | last when at + 6 = last -> match debts.single_arm b n with
+      | true  -> previous b (flow.parent b n) (cells.load4 b (tables.float_test + 4)) at
+      | false -> fresh
+    | _                       -> fresh
+
+// Exclude a header whose test heads.lyr could copy at a different jump.
+// A back edge to block zero would have failed the single-arm test.
+let previous : bytes -> u32 -> u32 -> u32 -> test :=
+  | b parent old at -> match flow.ending b parent with
+    | last when old + 6 = last -> match parent with
+      | 0 -> same_pair b old at
+      | _ -> match flow.start b parent |> code.after_list b with
+        | first when first = old             -> fresh
+        | first when code.is_literal b first -> fresh
+        | _                                  -> same_pair b old at
+    | _                        -> fresh
+
+// Compare SSA operands, including their order. Literal zero can reverse
+// the emitted operands of FCMP, so leave constants to compare.
+let same_pair : bytes -> u32 -> u32 -> test :=
+  | b old at -> (
+    let x := cells.load b (old + 2);
+    let y := cells.load b (old + 4);
+    let (direct, reversed) := code.operation b at |> words.floating_of |> conditions;
+    match cells.load4 b (at + 2) with
+      | _ when constants.is_known b x  -> fresh
+      | _ when constants.is_known b y  -> fresh
+      | pair when pair = x + y * 65536 -> kept direct
+      | pair when pair = y + x * 65536 -> kept reversed
+      | _                              -> fresh
   )
 
 // The nearest float to a word.

@@ -150,6 +150,8 @@ means `4294967294`. See the
   left they are EQ, GT and GE. All six reject unordered inputs. See the
   [edge cases](../../../tests/compiler/coda/graph/modules/float_zero.coda)
   and [CD measurements](../../../.x/bench/passes.md#comparing-floats-with-zero).
+- [Adjacent branches on the same floating pair](../../../tests/compiler/coda/machine/README.md#adjacent-floating-comparisons)
+  can share an FCMP, including when the second test reverses the operands.
 - **`fpcr` & C ABI:** Standalone Linux programs set `fpcr` at startup; macOS and linked Linux programs save/restore caller `fpcr` in the [frame](frame.lyr) (skipped by [modes.lyr](modes.lyr) if the module has no float/vector ops and no imports). Bit `DN` is set so hardware produces canonical NaNs without extra checks. [C functions](../../system/README.md#functions-of-c) pass the first 8 floats in `s0`/`d0`–`s7`/`d7` (excess packed on stack on macOS, 8-byte slots on Linux) and return in `s0`/`d0`.
 - **Conversions & immediates:** `fcvtzu`/`fcvtzs` saturate out-of-range inputs, so truncated values are bounds-checked first (NaN fails the upper check). `fmov` materializes [short floats](wides.lyr) (e.g., `1.0`, `0.5`) directly.
 - **Byte constants** use `movi vD.16b, #n` for the low byte of a constant
