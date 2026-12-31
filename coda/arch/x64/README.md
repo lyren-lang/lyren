@@ -89,6 +89,16 @@ result that takes the register of a call, whose lowering in turns has to equal t
 [Floats](../../graph/floats.md) and [vectors](../../graph/vectors.md) live in `xmm` registers or [slots](../../machine/README.md#where-values-live) (2 words per vector; `f32` upper bits unspecified; baseline SSE2). Values live across calls spill to slots; unaligned vector slots load into a register before use.
 
 - **MXCSR, NaNs & conversions:** Startup runs `ldmxcsr` (round-to-nearest, keep subnormals, unmask nothing; Linux restores it on exit). [C functions](../../system/README.md#functions-of-c) use C runtime MXCSR, take first 8 floats in `xmm0`–`xmm7` (rest on stack), and return in `xmm0`. Where [NaN bits are observable](../../graph/vectors.md#one-nan), self-comparison canonicalizes NaNs (float repair lives [behind the function](behind.lyr) off the fast path). `cmpsd` avoids `ucomisd`'s NaN-equal quirk; float-to-int checks range before trapping (`cvttsd2si` returns `INT_MIN` on overflow); unsigned 64-bit int-to-float halves high-bit values with sticky rounding bit and doubles.
+- **Selecting against zero.** For an all-zero literal or a splat of a known
+  zero, `vselect m, v, 0` becomes `andps m, v` and `vselect m, 0, w` becomes
+  `andnps m, w`. The latter complements the mask. Both identities hold bit
+  by bit, including for masks with partial lanes. A joined AVX2 operation
+  needs zero in the same arm of both halves.
+  [The fixture](../../../tests/compiler/coda/graph/modules/clear_choices.coda)
+  uses mask 5 and value 7. With 11 in the other half it gives 5 and 15
+  for the first pair, 2 and 3 for the second. With zeros throughout it
+  gives 5 twice, then 2 twice. The final three digits test the high word
+  of a splat, the last lane of a literal and a zero literal.
 - **Variable vector shifts.** [vectors.lyr](vectors.lyr) masks the count to the
   lane width and uses `movd` to clear the rest of `xmm15`. Adjacent shifts with
   the same instruction, shape and count can share that register. Pair stores
