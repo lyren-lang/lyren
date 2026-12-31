@@ -170,6 +170,10 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
 
 ### Reader state, type notes, cards, and catalog
 
+- [Frame text](core/frame_text.lyr) checks NUL-free UTF-8 in Full for the
+  shell title, child HTML, articles and search queries. [wire.lyr](ui/wire.lyr)
+  reads the S0 stream and rejects malformed frames before rendering. The
+  bytes reserved for search results precede the validated range.
 - [navigation.lyr](core/navigation.lyr) decodes little-endian geometry and
   encodes navigation replies in Full. An empty reply leaves the page alone.
   A decimal zero scrolls to the start. [reader.lyr](tools/reader.lyr) checks
