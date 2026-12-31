@@ -1,0 +1,86 @@
+// The local names that a new part can read. Count the rows reachable from
+// the buckets. Replacing a hidden head adds no row. A hidden name further
+// down a chain can leave the count high, so the walk may reach the end.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Return how many rows have not yet been marked. After the last one,
+// no later name or captured path can add a word to the part.
+let mark_names : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b node left -> match true with
+    | _ when left = 0 -> 0
+    | _ when node = 0 -> left
+    | _ -> (
+      let rest := match is_kind b node tree_name with
+        | true  -> left - mark_named g b node
+        | false -> mark_below g b (first_child b node) (node_start b node) left;
+      match rest with
+        | 0 -> 0
+        | _ -> (
+          let seen := match part_path b node with
+            | true  -> mark_named g b node
+            | false -> 0;
+          mark_names g b (next_sibling b node) (rest - seen)
+        )
+    )
+
+let mark_below : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b child at left -> match generation_step g at with
+    | false -> 0
+    | true  -> match generation_descend g at with
+      | false -> 0
+      | true  -> generation_ascend g (mark_names g b child left)
+
+// The innermost local of a name, or of the path that a clause has a copy under.
+let mark_named : bytes -> bytes -> u32 -> u32 :=
+  | g b name -> mark_among g b name (load_word g (newest_place g b name))
+
+// Each link is at most 512. Bit 10 records a hit without removing the
+// binding, which must keep hiding earlier ones on a repeated read.
+let mark_among : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b name local -> match local with
+    | 0 -> 0
+    | _ -> (
+      let cell := generate_earlier_base + (local - 1) * 4;
+      let prev := load_word g cell;
+      match same_spelling b name (local_name g (local - 1)) with
+        | false -> mark_among g b name (prev % 1024)
+        | true  -> match prev < 1024 with
+          | false -> 0
+          | true  -> (
+            let _ := store_word g cell (prev + 1024);
+            let _ := mark_local g (local - 1);
+            1
+          )
+    )
+
+let mark_local : bytes -> u32 -> u32 :=
+  | g index -> mark_words g (local_operand g index) (kept_words (local_type g index))
+
+let newest_place : bytes -> bytes -> u32 -> u32 :=
+  | g b name -> generate_newest_base + name_sum g b name % generate_bucket_count * 4
+
+// Note the names of the locals and mark the words of those that hold a value which the
+// part takes over.
+let mark_locals : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b index first count -> match index < local_count g with
+    | false -> count
+    | true  -> (
+      let entry := local_entry g index;
+      let given := match first < entry with
+        | true  -> 0 < unwind_action g entry
+        | false -> false;
+      let _ := match given with
+        | true  -> mark_local g index
+        | false -> 0;
+      let place := newest_place g b (local_name g index);
+      let last  := load_word g place;
+      let prev  := visible_before g b index last generate_earlier_base;
+      let left  := match prev = last with
+        | true  -> count + 1
+        | false -> count;
+      let _ := store_word g (generate_earlier_base + index * 4) prev;
+      let _ := store_word g place (index + 1);
+      mark_locals g b (index + 1) first left
+    )

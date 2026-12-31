@@ -32,13 +32,19 @@ the same text and the program must print `value 11989` from an input of 1.
 that replaces it. The callers follow the writer in the source. Both draft
 modes must agree and the caller must see the replacement, `value 756`.
 
-`expect_shadowed` reads the input `aa` four times for each of 511 bindings
+`expect_shadowed` reads the input `aa` seven times for each of 511 bindings
 of `bB`. Both names occupy the same [bucket](../../../lyren/generate/limits.md#local-names).
 The caller `first` comes before `pick` and keeps one local during the first
-attempt. The last binding in `pick` used to hit `limit 2@18982`. Both draft
+attempt. Even with four reads the last binding in `pick` used to hit
+`limit 2@18982`. Both draft
 modes must [retry in rank order](../../../lyren/generate/limits.md#local-names)
-and emit the same text. The last expression adds the input 7 to the
-last binding 29, giving `value 36`.
+and emit the same text. Scanning every remaining name for each part used
+to stop the run without drafts at `limit 4@18041`. The last expression
+adds the input 7 to the last binding 50, giving `value 57`.
+
+[part_reads.lyr](part_reads.lyr) reads the colliding inputs in different
+parts. Counting a second read of `aa` as a new name can leave `bB` behind,
+although the final expression adds it to 3 + 16 × 12 to give 206.
 
 [arguments.lyr](arguments.lyr) receives a 144-byte word, `x`, an empty word and
 `end`. Repeated reads used to fill the name area after 2,218 copies of that

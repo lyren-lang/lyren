@@ -151,6 +151,15 @@ take its predecessor's bound. This skips all the hidden copies. The
 skips the same copies. The marks take two bytes each for heights up
 to 512. The 512 links take four bytes each, keeping the total at 4,096.
 
+[Planning a part](part_names.lyr) counts the rows in those chains.
+Bit 10 of a link marks the first read of its row. A repeated read
+still finds that binding and leaves the count alone. When every row
+has been read, the rest of the sequence can add no more local names.
+The planner still includes the subject, unwind entries, watched cells
+and paused input. Repeated scans to the end used to exhaust the step
+limit without drafts on the [seven reads](../../tests/compiler/program/README.md)
+of the same input in each of 511 bindings.
+
 In [runs_names](../../tests/compiler/placement/runs.md), `aa` and `bB`
 have equal sums but different spellings. Reading `aa` four times for
 each of 511 bindings of `bB` exhausted the generator's fuel before

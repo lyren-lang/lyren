@@ -67,7 +67,8 @@ See [the room check](../coda/README.md#room-for-next_coda).
 - **Generator modules:**
   - *Core & control:* [emit.lyr](emit.lyr), [known.lyr](known.lyr),
     [expressions.lyr](expressions.lyr), [locals.lyr](locals.lyr),
-    [openings.lyr](openings.lyr), [parts.lyr](parts.lyr) ([parts.md](parts.md)),
+    [openings.lyr](openings.lyr), [parts.lyr](parts.lyr),
+    [part_names.lyr](part_names.lyr) ([parts.md](parts.md)),
     [iterations.lyr](iterations.lyr) ([loop states](parts.md#loop-states)),
     [values.lyr](values.lyr), [aliases.lyr](aliases.lyr), [late.lyr](late.lyr),
     [room.lyr](room.lyr) ([program.md](program.md)), [functions.lyr](functions.lyr),
