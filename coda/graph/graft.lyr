@@ -72,8 +72,11 @@ let {pub} number_results : bytes -> u32 -> u32 -> u32 -> u32 :=
 // behind the call, and each return is a jump to that one.
 let {pub} call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b at g v count to value -> (
-    let list  := names.code b g |> code.blocks b;
-    let left  := cells.load b list - 1;
+    let list := names.code b g |> code.blocks b;
+    let (blocks, extra) := match names.mark b g with
+      | mark when mark < stand.guarded_prefix -> (cells.load b list, 0)
+      | mark -> (mark % 256, 1);
+    let left  := blocks - 1 - extra;
     let given := cells.load b (list + 2);
     let _     := graft_inputs b (at + 6) 0 given;
     let from  := cells.load b placed;
@@ -82,16 +85,34 @@ let {pub} call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :
     match left with
       | 0 -> graft_results b last v count end more
       | _ -> (
-        let out := from + left + 1;
+        let out := from + blocks;
         let (mid, next) := graft_ending b last from out end more;
         let start := code.after_ending b last;
-        let (body, some) := graft_blocks b start n from out left mid next;
-        let _       := cells.store b placed (from + left + 1);
+        let (stop, last_value) := graft_blocks b start n from out left mid next;
+        let (body, some) := match extra with
+          | 0 -> (stop, last_value)
+          | _ -> fallback b at count out stop last_value;
+        let _       := cells.store b placed out;
         let _       := number_results b v count some;
         let results := names.code b g |> code.results b;
         (copy b results (code.after_list b results) body, some + count)
       )
   )
+
+// A block with no parameters, an ordinary call, and a jump carrying
+// every result to the same continuation as the copied returns.
+let fallback : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at count out to value -> (
+    let start := cell b 0 to |> copy b at (at + 6);
+    let end   := actuals b (at + 6) (code.after b at) start;
+    let way   := cell b 23 end |> cell b out |> cell b count;
+    (count_up b value (value + count) way, value + count)
+  )
+
+let actuals : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at last to -> match at with
+    | _ when at = last -> to
+    | _ -> cell b (number_of b (cells.load b at)) to |> actuals b (at + 2) last
 
 // Write function g in place of a tail call to it. Its first block goes on with the
 // block of the call, the others follow, and each ending stays what it is.

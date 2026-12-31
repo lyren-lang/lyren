@@ -191,3 +191,45 @@ Charge the full work at every site. Limit growth to half the incoming
 work, the available space and the request budget. Apply the existing
 block budget as well. Both counting and writing consult
 [guest_marks.regular](guest_marks.lyr) with the same call site.
+
+## Guarded return paths
+
+When a loop can return on its first test, the caller may need only
+that path. In [guarded_calls](../../tests/compiler/coda/graph/modules/guarded_calls.coda),
+`append` adds a word and returns two results if the index is below the
+limit. Otherwise it calls `grow` and retries. The caller can make the
+same test and keep the original call for a failed test.
+
+[nest.lyr](nest.lyr) tries this after rejecting a full copy. Block zero
+must only forward arguments to block one. Require one unsigned i32
+comparison in block one, a switch on its result, a zero edge without
+arguments to block S and a default edge to block two. The copied arm
+consists of blocks 2 through S − 1. Every edge in that arm goes forward
+and stays inside it. Require a return and allow traps. Exclude calls.
+A retry edge to block one in the remaining blocks suggests a loop.
+
+Only the forwarding and comparison can run twice. Both are total and
+neither observes memory nor charges a frame. [graft.lyr](graft.lyr)
+replaces block S with a regular call on the original arguments, so
+all effects, traps and charges happen on their original paths. Both
+the copied returns and this call send every result to the continuation.
+Skip calls that jump with their result count to the next block. This
+also leaves the fallback alone when Wire restores literal arguments.
+
+Consider functions of 5–64 blocks with at least two blocks left out,
+3 ≤ S ≤ 8, up to six arguments and up to four results. Exclude calls
+to the caller itself and comparisons known to fail. Count the fallback
+block and comparison, allow 32 extra cells for the call and edges and
+reserve eight values for the results and continuation. Keep the leaf
+limits on weight and work, without the argument bonus. If counting
+all caller values leaves fewer than 48 slots, [pressure.lyr](pressure.lyr)
+measures an upper bound on simultaneous use once for that caller.
+
+On an Apple M4 Max the Full Havlak port had nine additional expansions.
+With 18 paired runs at each of eight code placements, median retired
+instructions fell 4.07% and cycles fell 2.29% relative to f401cdde85.
+After skipping unread fields and pairing adjacent word loads on
+AArch64 the additional changes were −4.20% and −2.18%. Each comparison
+saved cycles at seven placements and added 496 object bytes. Repeating
+the original executable changed cycles by −0.75%. The other eleven
+Full ports and the connected components program kept identical Wire.

@@ -1,6 +1,6 @@
-// A late inlining decision for a small leaf loop. Charge the whole
-// copy at every site, even one that may be the last call. Never
-// duplicate another call.
+// A late inlining decision for a small leaf loop or the returning
+// arm of a loop header. Charge the copy at each site. Never copy a
+// call from the callee.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -14,13 +14,25 @@ let env.package.graph.starts
 
 let env.package.graph.code
 
+let env.package.graph.flow
+
 let env.package.graph.stand
 
 let env.package.graph.pressure
 
-// High bit distinguishes a loop. Then seven bits of cost and eight
-// of block count. All other guest marks use only the low half.
+// High bit distinguishes a loop. The next bit selects a prefix.
+// Then six bits of cost and eight of block count. All other guest
+// marks use only the low half.
 let {pub} flag := 32768
+
+// A whole leaf needs a backward edge. In a guarded copy such an
+// edge would either leave the arm or introduce a second loop.
+let path := (
+  | looking
+  | turning
+  | returning
+  | invalid
+)
 
 let {pub} choose : bytes -> u32 -> u32 :=
   | b left -> match left with
@@ -31,13 +43,13 @@ let {pub} choose : bytes -> u32 -> u32 :=
       let list  := code.blocks b at;
       let count := cells.load b list;
       let work  := (starts.after b (left - 1) - at) / 2 + 16 * count;
-      let cost  := match true with
-        | _ when count < 2  -> 0
-        | _ when 10 < count -> 0
-        | _ when 384 < work -> 0
-        | _                 -> blocks b (list + 2) 0 count count 0 false false;
+      let (cost, _) := match true with
+        | _ when count < 2  -> (0, 0)
+        | _ when 10 < count -> (0, 0)
+        | _ when 384 < work -> (0, 0)
+        | _                 -> blocks b (list + 2) 0 count count 0 looking false;
       let _ := match cost with
-        | 0 -> 0
+        | 0 -> guarded b at f list count
         | _ -> (
           let _ := names.set_values b f work;
           names.set_mark b f (flag + 256 * cost + count)
@@ -49,46 +61,46 @@ let {pub} choose : bytes -> u32 -> u32 :=
 // repeat caller effects. A return must reach the continuation. Count
 // block inputs too when bounding the additional pressure.
 let blocks :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool -> u32 :=
-  | b at n count cost values turns returns -> match true with
-    | _ when 48 < values -> 0
-    | _ when 24 < cost   -> 0
-    | _ when n = count   -> match turns with
-      | true  -> match returns with
-        | true  -> cost
-        | false -> 0
-      | false -> 0
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> path -> bool -> (u32, u32) :=
+  | b at n count cost values way returns -> match true with
+    | _ when 48 < values -> (0, 0)
+    | _ when 24 < cost   -> (0, 0)
+    | _ when n = count   -> match returns with
+      | false -> (0, 0)
+      | true  -> match way with
+        | looking -> (0, 0)
+        | _       -> (cost, at)
     | _ -> (
       let (last, weight, size) :=
         body b (code.after_list b at) cost (values + cells.load b at);
       match last with
-        | 0 -> 0
+        | 0 -> (0, 0)
         | _ -> (
           let exits := match code.operation b last with
             | 22 -> true
             | _  -> returns;
           let (edge, left) := code.first_edge b last;
-          match edges b edge left n turns with
-            | 2    -> 0
-            | back ->
-              blocks b (code.after_ending b last) (n + 1) count weight size
-                (back = 1) exits
+          let next := edges b edge left n count way;
+          match next with
+            | invalid -> (0, 0)
+            | _ ->
+              blocks b (code.after_ending b last) (n + 1) count weight size next exits
         )
     )
 
-let edges : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b edge left n turns -> match left with
-    | 0 -> match turns with
-      | true  -> 1
-      | false -> 0
-    | _ -> match cells.load b edge with
-      | 0 -> 2
-      | t -> (
-        let (next, rest) := code.next_edge b edge left;
-        match n < t with
-          | true  -> edges b next rest n turns
-          | false -> edges b next rest n true
-      )
+let edges : bytes -> u32 -> u32 -> u32 -> u32 -> path -> path :=
+  | b edge left n count way -> match left with
+    | 0 -> way
+    | _ -> (
+      let (next, rest) := code.next_edge b edge left;
+      match cells.load b edge with
+        | 0 -> invalid
+        | t when count - 1 < t -> invalid
+        | t when n < t         -> edges b next rest n count way
+        | _ -> match way with
+          | returning -> invalid
+          | _         -> edges b next rest n count turning
+    )
 
 let body : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | b at cost values -> (
@@ -107,6 +119,83 @@ let body : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
       | _                  -> (0, 0, 0)
   )
 
+// The entry only forwards arguments to block one. A single unsigned
+// comparison there takes the fast edge to block two or falls back to
+// the original call. Repeating the entry and comparison cannot trap,
+// charge a frame or repeat an effect.
+let guarded : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at f list count -> match count with
+    | _ when count < 5                 -> 0
+    | _ when 64 < count                -> 0
+    | _ when 4 < cells.load b (at + 2) -> 0
+    | _ -> (
+      let entry := code.after_list b (list + 2);
+      match cells.load4 b entry with
+        | x when x = 23 + 65536 -> (
+          let header := code.after_ending b entry;
+          let first  := code.after_list   b header;
+          let v      := cells.load b (list + 2) + cells.load b header;
+          match cells.load b first with
+            | 16 -> guard_edges b at f count (first + 6) v
+            | _  -> 0
+        )
+        | _                     -> 0
+    )
+
+let guard_edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at f count test v -> match cells.load4 b test with
+    | x when x = 24 + 65536 * v -> match cells.load b (test + 4) with
+      | 1 when cells.load4 b (test + 6) = 0 -> match cells.load b (test + 10) with
+        | slow when slow < 3         -> 0
+        | slow when 8    < slow      -> 0
+        | slow when count < slow + 2 -> 0
+        | _ when 0 < cells.load b (test + 12)    -> 0
+        | slow when cells.load b (test + 14) = 2 ->
+          arm b at f (code.after_ending b test) slow (v + 1) (count - slow)
+        | _                                      -> 0
+      | _                                   -> 0
+    | _                         -> 0
+
+// Only the failed guard reaches the call. Reserve four results of
+// the call and four inputs of the continuation in the pressure bound.
+// Charge the new block and 32 cells for the call and the extra edges.
+let arm : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at f p slow values left -> (
+    let count := slow + 1;
+    let (cost, end) := blocks b p 2 slow (count + 1) (values + 8) returning false;
+    match cost with
+      | 0 -> 0
+      | _ -> match (end - at) / 2 + 16 * count + 32 with
+        | work when 384 < work -> 0
+        | work when retries b end left -> (
+          let _ := names.set_values b f work;
+          names.set_mark b f (stand.guarded_prefix + 256 * cost + count)
+        )
+        | _                            -> 0
+  )
+
+// Look for a retry in the unexpanded suffix. This is a cost hint.
+// Correctness only needs the prefix to be closed after the guard.
+let retries : bytes -> u32 -> u32 -> bool :=
+  | b at left -> match left with
+    | 0 -> false
+    | _ -> (
+      let last := code.after_list b at |> code.ending b;
+      let (edge, more) := code.first_edge b last;
+      match to_header b edge more with
+        | true  -> true
+        | false -> retries b (code.after_ending b last) (left - 1)
+    )
+
+let to_header : bytes -> u32 -> u32 -> bool :=
+  | b edge left -> match left with
+    | 0 -> false
+    | _ when cells.load b edge = 1 -> true
+    | _ -> (
+      let (next, rest) := code.next_edge b edge left;
+      to_header b next rest
+    )
+
 // Compare the copy with a call and its argument moves. A constant
 // can specialize a loop. A short load, possibly masked, leaves a
 // compact decode before the call after ranges and gather. Score this
@@ -116,12 +205,59 @@ let body : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
 let {pub} pays : bytes -> u32 -> u32 -> bool :=
   | b at mark -> (
     let count := cells.load b (at + 4);
-    let cost  := (mark - flag) / 256;
+    let cost  := mark % 16384 / 256;
     let room  := pressure.room b;
     match true with
-      | _ when 5 < count -> false
+      | _ when stand.guarded_prefix - 1 < mark -> match true with
+        | _ when 6 < count -> false
+        | _ when cells.load b (at + 2) = stand.name b -> false
+        | _ when again b at           -> false
+        | _ when 5 + 3 * count < cost -> false
+        | _ when fails b at           -> false
+        | _ -> match room < cells.load b places.value_count + 48 with
+          | true  -> pressure.current b + 48 < room + 1
+          | false -> true
       | _ when room < cells.load b places.value_count + 48 -> false
-      | _ -> cost < 6 + 3 * count + bonus b (at + 6) count
+      | _ when 5 < count -> false
+      | _                -> cost < 6 + 3 * count + bonus b (at + 6) count
+  )
+
+// A second nest must not expand its own fallback. Literal arguments
+// can reappear before the call when reading Wire. Look for the jump
+// to the following continuation instead.
+let again : bytes -> u32 -> bool :=
+  | b at -> match code.after b at with
+    | next when code.operation b next = 23 -> match cells.load b (next + 4) with
+      | n when n = code.defined b at ->
+        flow.start b (cells.load b (next + 2)) = code.after_ending b next
+      | _                            -> false
+    | _                                    -> false
+
+// Follow each side of the comparison back to the arguments. A known
+// failure would always take the copied call.
+let fails : bytes -> u32 -> bool :=
+  | b at -> (
+    let list := names.code b (cells.load b (at + 2)) |> code.blocks b;
+    let jump := code.after_list b (list + 2);
+    let test := code.after_ending b jump |> code.after_list b;
+    let x    := actual b at jump (cells.load b (test + 2));
+    let y    := actual b at jump (cells.load b (test + 4));
+    match true with
+      | _ when x = y -> true
+      | _ when stand.is_i32_literal b y -> match stand.word_of b y with
+        | 0 -> true
+        | bound when stand.is_i32_literal b x -> bound - 1 < stand.word_of b x
+        | _                                   -> false
+      | _                               -> false
+  )
+
+let actual : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at jump v -> (
+    let count := cells.load b (at + 4);
+    let i     := match v < count with
+      | true  -> v
+      | false -> cells.load b (jump + 6 + 2 * (v - count));
+    cells.load b (at + 6 + 2 * i)
   )
 
 let bonus : bytes -> u32 -> u32 -> u32 :=

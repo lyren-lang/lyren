@@ -222,6 +222,16 @@ branch polarity independently. The exported `checked` function traps if
 either result changes. Use the whole-program model for these cases
 because the C export path excludes memory.
 
+[guarded_calls](modules/guarded_calls.coda) checks the
+[return path](../../../../coda/graph/embed.md#guarded-return-paths)
+of a loop that calls out before retrying. Compare the
+[copy](modules/guarded_calls_less.coda) both directly and after another
+`nest`. Keep the call outside the loop. The execution cases exercise
+both results, an unsigned index, a wrapping address and a counter that
+aliases the written field. The second load can trap after a successful
+store. Edits add effects before the guard and change its edges, the
+comparison, the retry or an argument known to force the fallback.
+
 ### Bounds, masks, switches, lanes, shelf, and work budgets
 
 - **Interval & bit-fact exhaustive tests**: [bounds.lyr](bounds.lyr) checks
