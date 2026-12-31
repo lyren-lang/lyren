@@ -156,6 +156,22 @@ Test-build faults:
 - Type-35 arm returning `first b (second b env)` instead of `first b entry`: on `let main := | (q r : usage) (f : forall (v @ q : nat) -> nat) -> 0` (chooses `r`), healthy accepts, faulty gives `E38@0`; `@ r` passes both.
 - `fresh_key` writing numeral `0` for any numeral usage: on `let main := | (x @ 0 : nat) -> (| (n : nat) (v @ 1 : nat) : nat -> v * 0) 3 x`, healthy gives `E49@15`, faulty gives `E38@0`; removing `(n : nat)` and `3` gives `E49@15` in both.
 
+## Renewing an input
+
+The [scope probes](../../../lyren/compiler/dependent/tests/assigned.lyr)
+substitute a new domain and inspect the body under the fresh key.
+Each must give `K`. Cases 221–224 leave room for only two records, the key
+and its binder. With a local binding they give `E39@94`.
+
+| Byte | What must happen to the body |
+| --- | --- |
+| 221, 222 | Project the outer pair, whether the projection precedes or follows the key. |
+| 223 | Apply the outer identity function to recover the argument. |
+| 224 | Keep the universe of a constant level. |
+| 225 | Project the fresh input. |
+| 226, 227 | Replace the input in the argument or the head of a call. |
+| 228 | Follow the new input even though the projection now precedes the key it uses. |
+
 ## Symbolic substitution
 
 In [assigned.lyr](../../../lyren/compiler/dependent/tests/assigned.lyr),

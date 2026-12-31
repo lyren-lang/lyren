@@ -273,6 +273,16 @@ and rejects a duplicated motive in place of the one for the outer sum.
 
 When `substitution.rebind` renews a key, `kernel_uses.fresh_key` verifies the new usage: numerals/absent stay unchanged; names are looked up via `assigned` independently of [faces.lyr](faces.lyr) (first cell `25` with same key directly, call `32` binds lambda key only, unbound keeps key, never null; [usages.md](../../../tests/compiler/evidence/usages.md#symbolic-substitution)).
 
+[Renewing a binder](substitution.lyr) still checks its key and usage.
+When all children precede their parents, a body older than the key cannot
+use it. The same holds for a projection with an older base, a universe with
+an older level and a neutral call with both an older head and an older
+argument. The cache fields of the call do not count as children. Only the
+local binding is redundant. Apply the outer substitution to the body.
+If byte 25 marks a forward reference, [keep the local binding](kernel_calls.lyr).
+[Scope cases 221–228](../../../tests/compiler/evidence/usages.md#renewing-an-input)
+check both paths.
+
 [Argument bindings](faces.lyr) cache a lower bound on the keys in their list
 in the position word of cell 25. Each extension takes the smaller of its key
 and the bound for the tail. A saved call contributes its lambda key. A plain

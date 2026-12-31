@@ -174,11 +174,11 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
   and twelve more uses of `product_kept` in one request D. For the transparent
   example in [#8785](https://github.com/lyren-lang/lyren/issues/8785), run
   `lyr check --dependent fuel_probe.lyr` beside the three imported theorem files.
-  At `f1b6a59584` on Darwin arm64, [pair reuse](../lyren/compiler/dependent/specialize.md)
-  allowed eighteen copies of `functions_pairs` with suffixes `_2` through
-  `_18` after the first. Nineteen exhausted the proof records during kernel
-  replay. Twenty exhausted them before replay. Recheck both E39 cases
-  when measuring the next change.
+  On Darwin arm64, omitting [unused local bindings](../tests/compiler/evidence/usages.md#renewing-an-input)
+  raised the count from eighteen at `b08350bb9e` to nineteen copies of
+  `functions_pairs` (suffixes `_2` through `_19` after the first). Check
+  twenty and twenty-one for E39 during kernel replay, twenty-two for E39
+  before replay. Request E with an empty policy now exports sixteen copies.
 - Priorities & ops: ownership, dependent types and effects come first ([roadmap](../lyren/.x/roadmap.md), [ticks](../lyren/.x/tests/finish.md), [issues](https://github.com/lyren-lang/lyren/issues), [profile-to-test map](../lyren/.x/spec/01-profile.md), [CI coverage](../.x/coverage.md)). [WASI guards](../lyren/build/wasi_worker.md#interrupt-a-running-guest) stop managed workers across 4 lanes; [lease simulator](../lyren/build/lease_simulation.md) checks 112 transitions; [CI](../.x/ci/README.md#keep-a-run-short) at `d3c7fa32a2` ran handoff/cache tests beside docs; track the [Batch Spot trial](../lyren/build/aws_batch_spot.md#prepare-a-disposable-queue) in [#6919](https://github.com/lyren-lang/lyren/issues/6919). Keep PRs open and conflict-free when authors ask to wait; [#3569](https://github.com/lyren-lang/lyren/pull/3569) follows its design steps.
 ## Next-dialect programs in Coda
 
