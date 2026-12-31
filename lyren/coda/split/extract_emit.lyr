@@ -2,7 +2,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(bytes, put)
+let env.s0.mem.(bytes, put, size)
 
 let ex_make_stub_text :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -13,19 +13,21 @@ let ex_make_stub_text :
     let ns     := node_start b name;
     let nn     := node_end b name - ns;
     // ` := foreign (unit := "p<mod>_<arity>_<name>",)\n`
-    let extra := 24 + sp_dec_len mod_id + 1 + sp_dec_len arity + 1 + nn + 4;
-    let total := plen + extra;
-    let to    := ex_alloc_text w total;
-    let dst   := ex_text_buf + to;
-    let _     := sp_copy w dst b (syntax_source_base + dstart) plen;
-    let p1    := sp_put_str w (dst + plen) " := foreign (unit := \"p";
-    let p2    := sp_put_dec w p1 mod_id;
-    let p3    := sp_put_str w p2 "_";
-    let p4    := sp_put_dec w p3 arity;
-    let p5    := sp_put_str w p4 "_";
-    let _     := sp_copy w p5 b (syntax_source_base + ns) nn;
-    let p6    := sp_put_str w (p5 + nn) "\",)\n";
-    (to, p6 - dst)
+    let prefix := " := foreign (unit := \"p";
+    let suffix := "\",)\n";
+    let label  := sp_dec_len mod_id + 1 + sp_dec_len arity + 1 + nn;
+    let total  := plen + size prefix + label + size suffix;
+    let to     := ex_alloc_text w total;
+    let dst    := ex_text_buf + to;
+    let _      := sp_copy w dst b (syntax_source_base + dstart) plen;
+    let p1     := sp_put_str w (dst + plen) prefix;
+    let p2     := sp_put_dec w p1 mod_id;
+    let p3     := sp_put_str w p2 "_";
+    let p4     := sp_put_dec w p3 arity;
+    let p5     := sp_put_str w p4 "_";
+    let _      := sp_copy w p5 b (syntax_source_base + ns) nn;
+    let _      := sp_put_str w (p5 + nn) suffix;
+    (to, total)
   )
 
 let ex_make_raw_text : bytes -> bytes -> u32 -> (u32, u32) :=
@@ -66,38 +68,17 @@ let ex_emit_iface : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
     ex_emit_decls b w 0 dcnt 0 0
   )
 
-// With no import path there is no module to select. Core imports
-// recovered from the header have text but an empty path. Tell the
-// driver that a batch can omit the second copy of this source.
-// With imports, bit 5 says that the declaration and body reference
-// lists together cover the target. Older interfaces set neither bit
-// for importers and still request a source scan.
-let ex_local_flag : bytes -> u32 -> u32 :=
-  | w count -> match count with
-    | 0 -> 16
-    | _ -> match load_word w (ex_imp_rows + (count - 1) * 24 + 12) with
-      | 0 -> ex_local_flag w (count - 1)
-      | _ -> match load_word w ex_needs_source with
-        | 0 -> 32
-        | _ -> 0
-
 let ex_emit_imps : bytes -> u32 -> u32 -> u32 :=
   | w i cnt -> match i < cnt with
     | false -> 0
     | true  -> (
-      let r  := ex_imp_rows + i * 24;
-      let lo := load_word w r;
-      let ln := load_word w (r + 4);
-      let po := load_word w (r + 8);
-      let pn := load_word w (r + 12);
-      let to := load_word w (r + 16);
-      let tn := load_word w (r + 20);
-      let _  := sp_write4 ln;
-      let _  := sp_write_slice w (ex_text_buf + lo) (ex_text_buf + lo + ln);
-      let _  := sp_write4 pn;
-      let _  := sp_write_slice w (ex_text_buf + po) (ex_text_buf + po + pn);
-      let _  := sp_write4 tn;
-      let _  := sp_write_slice w (ex_text_buf + to) (ex_text_buf + to + tn);
+      let (lo, ln, po, pn, to, tn) := ex_import_fields w i;
+      let _ := sp_write4 ln;
+      let _ := sp_write_slice w (ex_text_buf + lo) (ex_text_buf + lo + ln);
+      let _ := sp_write4 pn;
+      let _ := sp_write_slice w (ex_text_buf + po) (ex_text_buf + po + pn);
+      let _ := sp_write4 tn;
+      let _ := sp_write_slice w (ex_text_buf + to) (ex_text_buf + to + tn);
       ex_emit_imps w (i + 1) cnt
     )
 
