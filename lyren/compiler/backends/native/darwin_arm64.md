@@ -325,6 +325,11 @@ It charges eight records, needs one input and two free slots and leaves
 the depth unchanged. An edge into any of the last seven records rules
 out the group. The bounds check following the calculation stays in place.
 
+A plain `Dup` with an empty cache loads the copy with LDUR. The original
+stays in memory below the cached slots. A later consumer such as Add
+reloads it, while Zero can consume the copy without a store. The segment
+still requires an input and a free slot.
+
 For `Dup, Const k, Eq, Zero` with a 12-bit unsigned k, group 54 reads
 the original operand without changing it. SUB writes the difference
 to a separate register. An uncached input loads directly into that
@@ -449,7 +454,7 @@ path and echo just the first. Empty input traps when Store receives EOF.
 | Z | Twelve bytes of 01 for EOF times 0, 1, 2, 3, 5, 7, 65536, 2^31 and 2^31 + 1, including swapped operands |
 | a | A zero byte gives A and a nonzero byte gives B after Dup |
 | b | A zero byte jumps to an empty Zero and traps. A nonzero byte exits 0 |
-| c | Read A and write GFEDC, two zero bytes and BA across three flushes |
+| c | Write GFEDC, two zero bytes, B and twice the input byte. Input 80 hex traps at the last Write |
 | d | Read A and write five ones for unsigned Lt and wrapping Add and Sub at −4095 and −4096 |
 | e | Write Z for zero, A for A and B otherwise, testing two unmarked branches |
 | f | Check folded comparisons and a shared Zero. A zero byte or xA gives A, xB gives B |
