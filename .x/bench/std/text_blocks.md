@@ -582,3 +582,34 @@ Each single-operation executable stayed at 50,408 bytes with unchanged
 or one page lower median peak footprint. A separate test of all four
 operations grew from 50,408 to 66,920 native bytes and from 15,183 to
 16,030 Wasm bytes.
+
+## Reduce UTF-16 adjustments in mixed blocks
+
+Use the [UTF-16 counts and positions](#utf-16-counts-and-positions-on-apple-m2-max)
+workloads above with `lyr build --release`, 1,536 counts or 2,048
+midpoint lookups. At 220f410ab4 concatenate the regular `.lyr` files
+recursively in sorted path order without separators in each tree. Check
+the UTF-16LE lengths, byte positions and exit status on each run. On
+the M2 Max use two warmup pairs and 25 alternating pairs. Times include
+startup and input. Each cell shows the two process medians in ms and
+the median paired change. Every tree improved in all 25 pairs.
+
+| Input | Count | Midpoint |
+| --- | ---: | ---: |
+| lyren/std/next/text | 21.585 → 18.806 (−13.2%) | 18.142 → 15.373 (−15.2%) |
+| tests/next/text | 23.882 → 20.226 (−15.7%) | 20.382 → 16.639 (−17.8%) |
+| lyren/examples/editor | 9.642 → 8.940 (−7.9%) | 8.914 → 8.109 (−9.0%) |
+| lyren/syntax | 30.421 → 27.094 (−11.1%) | 26.998 → 23.289 (−14.0%) |
+
+Retired instructions fell 12.2–18.3%. The eight 64-bit loads remain.
+A mixed block skips adjustments for each clean pair of words. Add the
+base count once before reducing. An overlapping final word uses a
+variable right shift to exclude already counted bytes. A pilot using
+NEON to seek the first high byte took 12–17% longer on the lexer.
+
+Streaming complete lines in about 4 MB of repeated text, lexer, guide,
+patch or editor test source changed by −0.3 to −2.1% with 13–20 wins.
+Counts and positions on 63–65 ASCII bytes changed by at most 1.4%.
+The three native programs stayed at 33,896 bytes. Median peak footprint
+was unchanged for counts, down one 16 KiB page for positions and up
+one for lines. The Wasm count and position probe grew 106 bytes.

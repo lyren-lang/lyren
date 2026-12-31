@@ -52,9 +52,10 @@ let {pub} decode : u16 -> u16 -> option u32 :=
 let {pub} units : str -> u32 :=
   | text -> (
     let data := str.bytes text;
-    match 7 < slice.len data with
-      | true  -> counted (slice.len data) 0 0 data
-      | false -> counted_tail 0 0 data
+    match slice.len data with
+      | n when n < 8  -> counted_tail 0 0 data
+      | n when n < 64 -> counted_short n 0 0 data
+      | n             -> counted n 0 0 data
   )
 
 // Where so many units end in the bytes of a text.
@@ -67,23 +68,37 @@ let {pub} place_of : u32 -> str -> place :=
   )
 
 let counted : u32 -> u32 -> u32 -> bytes -> u32 :=
-  | left at sum data when 0 < left ∧ 7 < slice.len data ∧ at < slice.len data - 7 -> (
-    let (step, u) := chunk_units (slice.len data - at) at data;
-    counted (left - 1) (at + step) (sum + u) data
+  | left at sum data when 0 < left ∧ 63 < slice.len data ∧ at < slice.len data - 63 -> (
+    let extra := block_units data[at..at + 64];
+    counted (left - 1) (at + 64) (sum + extra) data
   )
-  | _ at sum data -> counted_tail at sum data
+  | left at sum data -> counted_short left at sum data
 
-let chunk_units : u32 -> u32 -> bytes -> (u32, u32) :=
-  | room at data when 63 < room ∧ 63 < slice.len data ∧ at < slice.len data - 63 -> (
-    64,
-    block_units data[at..at + 64]
+// For a short tail, read the final eight bytes of the slice.
+// Shift away the bytes already counted. Each zero shifted in would
+// contribute one ASCII unit, so subtract that padding from the sum.
+let counted_short : u32 -> u32 -> u32 -> bytes -> u32 :=
+  | left at sum data when 0 < left ∧ 7 < slice.len data ∧ at < slice.len data - 7 -> (
+    let (step, u) := chunk_units 16 at data;
+    counted_short (left - 1) (at + step) (sum + u) data
   )
+  | _ at sum data when at < slice.len data ∧ 7 < slice.len data -> (
+    let end  := slice.len data;
+    let word := utf8.byte_word data[end - 8..end];
+    let skip := 8 - (end - at);
+    sum + octet_units (word >> ((skip * 8) & 63)) - skip
+  )
+  | _ _ sum _ -> sum
+
+// The byte checks bound both loads. The room argument additionally
+// limits the step when the caller is seeking a particular unit.
+let chunk_units : u32 -> u32 -> bytes -> (u32, u32) :=
   | room at data when 15 < room ∧ 15 < slice.len data ∧ at < slice.len data - 15 -> (
     let lo := utf8.byte_word data[at..at + 8];
     let hi := utf8.byte_word data[at + 8..at + 16];
     let u  := match (lo | hi) & 0x8080808080808080 with
       | 0 -> 16
-      | _ -> reduce (unit_lanes lo + unit_lanes hi);
+      | _ -> reduce (0x0202020202020202 + unit_delta lo + unit_delta hi);
     (16, u)
   )
   | _ at data when 7 < slice.len data ∧ at < slice.len data - 7 -> (
@@ -94,40 +109,49 @@ let chunk_units : u32 -> u32 -> bytes -> (u32, u32) :=
 
 let block_units : bytes -> u32 :=
   | part when 63 < slice.len part -> (
-    let w0 := utf8.byte_word part[0..8];
-    let w1 := utf8.byte_word part[8..16];
-    let w2 := utf8.byte_word part[16..24];
-    let w3 := utf8.byte_word part[24..32];
-    let w4 := utf8.byte_word part[32..40];
-    let w5 := utf8.byte_word part[40..48];
-    let w6 := utf8.byte_word part[48..56];
-    let w7 := utf8.byte_word part[56..64];
-    match (w0 | w1 | w2 | w3 | w4 | w5 | w6 | w7) & 0x8080808080808080 with
+    let w0    := utf8.byte_word part[0..8];
+    let w1    := utf8.byte_word part[8..16];
+    let w2    := utf8.byte_word part[16..24];
+    let w3    := utf8.byte_word part[24..32];
+    let w4    := utf8.byte_word part[32..40];
+    let w5    := utf8.byte_word part[40..48];
+    let w6    := utf8.byte_word part[48..56];
+    let w7    := utf8.byte_word part[56..64];
+    let first := (w0 | w1) | (w2 | w3);
+    let last  := (w4 | w5) | (w6 | w7);
+    match (first | last) & 0x8080808080808080 with
       | 0 -> 64
       | _ -> (
-        let a := unit_lanes w0 + unit_lanes w1;
-        let b := unit_lanes w2 + unit_lanes w3;
-        let c := unit_lanes w4 + unit_lanes w5;
-        let d := unit_lanes w6 + unit_lanes w7;
-        reduce (a + b + c + d)
+        let a := pair_delta w0 w1;
+        let b := pair_delta w2 w3;
+        let c := pair_delta w4 w5;
+        let d := pair_delta w6 w7;
+        reduce (0x0808080808080808 + (a + b) + (c + d))
       )
   )
   | _                             -> 0
 
+// Skip each ASCII pair even when another pair in the block needs work.
+let pair_delta : u64 -> u64 -> u64 :=
+  | a b when ((a | b) & 0x8080808080808080) = 0 -> 0
+  | a b -> unit_delta a + unit_delta b
+
 let octet_units : u64 -> u32 :=
   | word when (word & 0x8080808080808080) = 0 -> 8
-  | word -> reduce (unit_lanes word)
+  | word -> reduce (0x0101010101010101 + unit_delta word)
 
-// A continuation byte counts zero, a four-byte lead counts two and
-// every other byte counts one. In each lane only bit 7 survives, so
-// a shift from a neighboring lane cannot affect the result.
-let unit_lanes : u64 -> u64 :=
+// Start with one unit per byte in the caller. Subtract one per
+// continuation and add one per four-byte lead. Only bit 7 survives
+// in each lane. The word may borrow between lanes while summing
+// deltas modulo 2^64. Adding the base before reduction restores a
+// nonnegative total in every lane, so no borrow remains.
+let unit_delta : u64 -> u64 :=
   | word -> (
     let ones : u64 := 0x0101010101010101;
-    let cont := word & ~(word << 1);
     let pair := word & (word << 1);
+    let cont := word ^ pair;
     let four := pair & (pair << 2);
-    ones - ((cont >> 7) & ones) + ((four >> 7) & ones)
+    ((four >> 7) & ones) - ((cont >> 7) & ones)
   )
 
 // Eight words give at most 16 per lane and 128 in total. Neither the
@@ -150,13 +174,27 @@ let counted_tail : u32 -> u32 -> bytes -> u32 :=
 let walked : u32 -> u32 -> u32 -> u32 -> bytes -> place :=
   | left at seen count data
     when 0 < left
+      ∧ 63 < slice.len data
+      ∧ at < slice.len data - 63
+      ∧ seen < count
+      ∧ 64 < count - seen -> (
+        let u := block_units data[at..at + 64];
+        match u < count - seen with
+          | true  -> walked (left - 1) (at + 64) (seen + u) count data
+          | false -> walked_tail at seen count data
+      )
+  | left at seen count data -> walked_short left at seen count data
+
+let walked_short : u32 -> u32 -> u32 -> u32 -> bytes -> place :=
+  | left at seen count data
+    when 0 < left
       ∧ seen < count
       ∧ 8 < count - seen
       ∧ 7 < slice.len data
       ∧ at < slice.len data - 7 -> (
         let (step, u) := chunk_units (count - seen - 1) at data;
         match u < count - seen with
-          | true  -> walked (left - 1) (at + step) (seen + u) count data
+          | true  -> walked_short (left - 1) (at + step) (seen + u) count data
           | false -> walked_tail at seen count data
       )
   | _ at seen count data -> walked_tail at seen count data
