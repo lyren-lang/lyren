@@ -71,3 +71,18 @@ test('only a triple quote outside a whole-line comment protects library text', (
     assert.ok(whole.endsWith(source))
   }
 })
+
+test('joining a library blanks only its leading byte order mark', () => {
+  const mark = '\uFEFF'
+  for (const eol of ['\n', '\r', '\r\n']) {
+    const source = '// comment' + eol + 'let env.std.words' + eol +
+      'let main := | () -> words.used' + eol
+    const line = 'let {pub} used : u32 := 4'
+    const file = prefix => 'lyren/std/next/words.lyr\n' + prefix + line + eol + '\0'
+    assert.ok(join(file(''), source).startsWith(line))
+    assert.ok(join(file(mark), source).startsWith('   ' + line))
+    const twice = join(file(mark + mark), source)
+    assert.ok(twice.startsWith('   ' + mark + line))
+    assert.ok(twice.endsWith(source))
+  }
+})
