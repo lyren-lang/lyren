@@ -18,9 +18,11 @@ file of cases stands in no list of shards.
 The unit of a case is its source behind the modules of [the
 library](../../../lyren/std/next/README.md) that it imports, as
 [library.lyr](../../../lyren/.x/runner/library.lyr) finds them and the code of the
-driver joins them. So of the library it has only what something in it names. The source
-itself stays as it is. The suite starts that program for a source with a line that
-starts with `let env.std.` or `let {scope} env.std.`, and for no other. A case whose
+driver joins them. Only the names in use survive the join. When a module precedes
+the source, the joiner replaces a leading UTF-8 byte order mark with three spaces to
+keep all offsets. Every other source byte stays unchanged. The suite skips one such
+mark at byte zero when looking for a line that starts with `let env.std.`
+or `let {scope} env.std.`. Only those sources start the program. A case whose
 modules cannot be joined goes on without them, so its import fails and the suite names
 it.
 

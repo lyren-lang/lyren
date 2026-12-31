@@ -56,6 +56,20 @@ test('qualified words retain only the typed declarations used in each module', (
   assert.ok(unit.endsWith(source))
 })
 
+test('a marked source keeps byte offsets behind the modules it imports', () => {
+  const mark = '\uFEFF'
+  const library = 'lyren/std/next/words.lyr\nlet {pub} used : u32 := 4\n\0'
+  for (const eol of ['\n', '\r', '\r\n']) {
+    const source = 'let env.std.words' + eol + 'let main := | () -> words.used' + eol
+    const unit = join(library, mark + source)
+    assert.ok(unit.includes('let env.module := env.std.words\n'))
+    const plain = join(library, source)
+    assert.equal(unit, plain.slice(0, -source.length) + '   ' + source)
+    assert.ok(unit.endsWith('   ' + source))
+    assert.equal(join('', mark + source), mark + source)
+  }
+})
+
 test('only a triple quote outside a whole-line comment protects library text', () => {
   const source = 'let env.std.words\nlet main := | () -> words.used\n'
   const used = 'let {pub} used : u32 := 1\n'
