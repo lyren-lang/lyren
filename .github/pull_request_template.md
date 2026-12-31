@@ -1,16 +1,28 @@
+## Design
+
 Review the full diff against [Lyren’s code quality standard][quality].
 Which design choice makes this change easier to follow?
 
+## Verification
+
 What did you verify, and what did you observe?
+
+## Assumptions and evidence
 
 Which assumptions or permissions changed, if any? For changed expectations,
 what independent evidence supports them? See the [engineering principles][principles].
 Keep sensitive details in the [private reporting process][security].
 
+## Recorded decisions
+
 Where did you record any decision or setup step previously known only in chat?
+
+## Review
 
 Does [the review policy][review] require owner or delegated AI review?
 If so, link the approval with reviewer, scope and revision before landing.
+
+## Landing
 
 Use [Conventional Commits and Rebase and merge][landing]. No merge commits.
 
