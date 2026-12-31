@@ -277,14 +277,17 @@ The [command fixtures](../../tests/next/commands) also measure the runtime
 routines each program uses. The [paired UTF-8 loads](../coda/text_rt.lyr)
 increased the Preview 1 sizes of `pi` and `ends`. The [decimal digit
 count](../coda/dec_powers.lyr) costs bytes in `timers`, and the
-[request class tests](../coda/requests.lyr) in `clock`. The same build gave
-these byte counts.
+[request class tests](../coda/requests.lyr) in `clock`. The last line of `paired` interpolates the results of the join and race.
+[Checking its storage effects](../elaborate/literals.lyr) adds 42 bytes to the
+Preview 1 command, 167 to Preview 2 and 165 to Preview 3. These are the measured
+byte counts.
 
 | Program | `wasip1` | `wasip2` | `wasip3` |
 | --- | ---: | ---: | ---: |
 | [ends](../../tests/next/commands/ends.lyr) | 1,727 | 2,550 | 2,756 |
 | [clock](../../tests/next/commands/clock.lyr) | 2,917 | 3,872 | 4,098 |
 | [timers](../../tests/next/commands/timers.lyr) | 2,791 | 3,310 | 3,233 |
+| [paired](../../tests/next/commands/paired.lyr) | 1,182 | 1,818 | 1,732 |
 
 Every other component profile requires two listed `run` tasks that wait for none. For
 example, provide a compatible Preview 1 command adapter file for Preview 2
