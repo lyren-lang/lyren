@@ -87,7 +87,20 @@ On [suite 35 closed arrows](../../../tests/compiler/evidence/rows.lyr) (`a0 := n
 
 ## Delayed unfolding
 
-In `f a b c`, [calls.lyr](calls.lyr) chains nested-lambda applications into a prefix (`92`) across written arguments (stopping at new implicit lambdas, escaping partials, fn/named args, computed heads, or clause choices) so [check.lyr](check.lyr) opens the body once by key while [implicit inference](implicits.lyr) and [transparent calls](implicits.md#calls-of-transparent-functions) open one domain at a time. [Nested-type](sums.md#nested-types) induction methods live inside the resulting induction behind `nested_maps.lyr` without a call record (`32`), though inner calls keep their own records.
+In `f a b c`, [calls.lyr](calls.lyr) can collect a prefix (`92`) while
+the next body is a lambda. A lambda argument opens the body immediately
+if the prefix is empty. Later ones can join the prefix.
+[Transparent calls](implicits.md#calls-of-transparent-functions) open
+one domain at a time and stop at a partial application, a new implicit
+group, a named argument, a computed head or a clause choice.
+
+[Nested induction](sums.md#nested-types) methods stay in the resulting
+induction, where the kernel checks them. They need no separate call
+record (`32`). When a function returns such an induction, finish its
+ordinary call first and keep the method marks on the returned lambdas.
+Otherwise a discarded argument can disappear along with the prefix.
+[Suite 20](../../../tests/compiler/evidence/mutations.md) changes each
+such argument after elaboration and requires replay to reject it.
 
 A prefix heads only a call record (`32`). [Replay](kernel_calls.lyr) checks
 the open lambda once in the caller's scope, before any argument can erase

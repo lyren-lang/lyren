@@ -70,6 +70,12 @@ and then immediately before `edge` (`0, K`). In `19` it follows `edge`.
 In `20` the point `node` of the same family follows `edge` instead.
 Both fail at the family declaring the path (`1, E38@49`).
 
+Higher case `21` applies a function to a number, an identity function and
+another number before supplying the methods of a nested induction (`0, K`).
+The result uses none of the three arguments. In `22`–`24`, replace each in turn
+with `true` in the saved call or its prefix. Replay must still check all three
+and reject the change at `main` (`1, E38@229`).
+
 ## Assumption ledgers
 
 [ledger.lyr](../../../lyren/compiler/dependent/tests/ledger.lyr) checks an allowed unit, mutates grant sets or reference events, and rechecks ([cross-checking dependencies](../../../lyren/compiler/dependent/trusted.md#cross-checking-dependencies), verified in [damaged.lyr](damaged.lyr)). Axioms `a`/`b` share a type; opaque `via` uses `a`; `both` needs `a, b`; `erased` passes `via` to `drop` (still requires `a`); `diamond` converges on `a`; `choose` has two level instances; `pick` needs two levels (`done` completes it). Cases `20–28` strip sets and direct refs (kernel still finds seals); `29` keeps the set to ensure logs cannot have gaps; `30` removes `boxed` and its level-0 instance from `mixed` (where `high` supplies grant + level 1); unit 1 shares an anonymous lemma between `uses` (needs `a`) and `free`. Case `31` checks a 400-decl sharing chain (`wide`/`v000` have `f a a`, only `wide` needs `b`) without propagating `b` or overflowing stack.

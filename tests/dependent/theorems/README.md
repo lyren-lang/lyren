@@ -304,9 +304,11 @@ fails, the log shows the first line of the reply of the checker below its name.
   `Adjunction.rightAdjoint_preservesLimits` for all of them at once. An equalizer gives
   an arrow for each proof that an arrow makes the two the same, and `through_along`
   shows that the proof does not matter. The laws of a kept product and equalizer are
-  opaque, so that a use does not open their proofs. Even so, suite 92 checks the file
-  behind the modules before it with request K, since one budget does not cover them
-  all ([#8785](https://github.com/lyren-lang/lyren/issues/8785)).
+  opaque, so that a use does not open their proofs.
+  [Suite 92](../../compiler/evidence/theorems.lyr) checks the file and its imports
+  in one request D, then repeats the check with four more uses of `product_kept`.
+  Giving the first projection twice gives E37 at the second one
+  ([#8785](https://github.com/lyren-lang/lyren/issues/8785)).
 - **Algebras.** In algebras.lyr an initial algebra has exactly one arrow that keeps the
   maps to each algebra, where Mathlib asks for an initial object in the category of
   algebras. The functor `endo` has its laws in a sum, as a category has. A type that

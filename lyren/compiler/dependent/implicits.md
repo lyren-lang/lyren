@@ -100,12 +100,12 @@ the same entry (105) can hold its prefix (92) in place of the application.
 For example, in `take u32 1 2` with `take := | (a : type 0) (x y : a) -> x`,
 both domains open to `u32`. The original lambdas still refer to `a`.
 
-A plain explicit term or level input can take this path. The next body
-must be a lambda and the argument must leave it in place. An argument that is
-itself a lambda can expose another call, so finish the prefix first. A
-method of a nested induction keeps its own rule. The final call record
-always has the full result type. Replay uses the original lambdas and
-arguments, without consulting the bindings of the pending entry.
+A plain explicit term or level input can take this path. A lambda as
+the first argument opens the body immediately, as in
+[`twice wrap`](../../../tests/dependent/goals/full_arena.lyr). A later lambda
+can join it while the next body is itself a lambda. Before a nested
+induction takes a method, finish the ordinary call. Replay checks
+its arguments independently of the pending entry.
 
 ## Families of types
 
