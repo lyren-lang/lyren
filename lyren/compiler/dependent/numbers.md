@@ -430,6 +430,28 @@ limb a, the quotient digit of `r*B + a` is below B. Compare trial multiples
 of d one column at a time and subtract only the chosen one. An exact
 one-limb quotient needs no temporary limbs, even for a large divisor.
 
+[Trial digits](trial_digits.lyr) for long divisors use a binary search on
+leading limbs and at most one full comparison. For a dividend x, drop k low
+limbs from both x and d so that D = floor(d/B^k) has two limbs. Take
+k = 0 for shorter divisors. Set X = floor(x/B^k). Find the largest
+digit m below B with `m*D <= X`. Every digit that fits the original
+division fits this test. If k = 0 the estimate already gives the quotient.
+
+When k > 0, D is at least B. For m > 0 the preceding digit always fits,
+since `(m-1)*(D+1) < m*D` and `d < (D+1)*B^k`. Thus the full comparison
+either confirms m or lowers it by one. For example, with d = B²+1 and
+x = 2B², the estimate is 2 and the quotient is 1.
+
+For a root prefix r the next digit q must satisfy
+`q*(2*r + q/B) <= high + low/B`. Use the same estimate on high and
+2*r when 2*r has at least two limbs. Adding q/B to the divisor cannot
+reach the next integer, so the same bounds hold even when k = 0.
+Check the candidate with the full square term. For a shorter 2*r,
+search the digit range using the full comparison. Both paths still
+check the completed root by multiplication in [inference](solutions.lyr).
+The [editor regression](../../../tests/compiler/evidence/corpus.lyr)
+uses a 256-limb divisor and compares an exact case with its predecessor.
+
 For longer quotients, `high_first` makes a private copy of the dividend.
 Read each input digit once and replace it with its quotient digit.
 The links stay in order until `trimmed` drops leading zeros and reverses
