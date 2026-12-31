@@ -11,7 +11,7 @@
 | 5 | depth 64: nested expressions, scopes and parts, also of functions typed within one another |
 | 6 | 57 words of names per generated function, including the inputs it receives |
 | 7 | 43 levels per generated function: its bindings and open groups, with the places that a decision tests |
-| 8 | 655,360 bytes of output |
+| 8 | 720,896 bytes of output |
 | 9 | 15 providers |
 | 10 | 24 functions typed within one another, including cycles and their callers, generic instances and [selected overloads](../../tests/compiler/placement/cycles.md) |
 | 11 | 16 local providers per function |
@@ -144,8 +144,8 @@ each. The generator uses the 512 KiB after the unwind stack for
 [drafts](drafts.lyr). A function that finds no room for its draft is lowered
 again. The [collector](payloads.lyr) uses that same range to locate match arms
 in a separate process. After the marks for [known types](known.lyr) and the draft
-records, the generator keeps 640 KiB for the program, including pending parts.
-This puts 128 KiB more in the arena while leaving the draft budget unchanged.
+records, the generator keeps 704 KiB for the program, including pending parts.
+The draft budget stays apart from that.
 [A second run](taken.lyr) keeps the tables as far as they are in use and a byte
 of each node, up to 0.4 MB. The generator also copies the text that goes into
 the program.
@@ -154,7 +154,7 @@ the program.
 test](../build/tests/limits.lyr) builds a tree of 449 forks with twelve
 calls per leaf. Its 899 checks save nine bytes each, bringing the text
 from 658,465 to 650,374 bytes. With 439 forks, ten calls per leaf build
-while fourteen reach limit 8. On Apple silicon, `./x std#sqlite_run`
+while sixteen reach limit 8. On Apple silicon, `./x std#sqlite_run`
 also exercises the [SQLite engine](../std/sqlite/engine_spec.lyr).
 After the packed ASCII comparison its 521 checks took the output from
 659,673 to 654,984 bytes with the same tokens.
@@ -162,9 +162,11 @@ After the packed ASCII comparison its 521 checks took the output from
 [Single](expressions.lyr) and [multiple](values.lyr) local bindings omit
 spaces beside `:=`. S0 reads `let v1:=x` and `let (v2, v3):=f x` with the
 same tokens as their spaced forms. This saves two bytes per binding.
-For SQLite, 4,719 bindings bring the program to 645,546 bytes. The driver
-test also builds 460 forks with twelve calls per leaf within the same
-640 KiB. The fourteen-call case still refuses without partial output.
+For SQLite, 4,719 bindings bring the program to 645,546 bytes. Since a text with
+holes may fail, the functions of that engine hand one more status on, and the program
+has 661,852 bytes. The driver test builds 460 forks with fourteen calls per leaf
+within the 704 KiB. The case of 439 forks and sixteen calls refuses without partial
+output.
 
 A unit of 240
 small functions gives 98 KB of code. One that reads and writes JSON gives 203 and takes
