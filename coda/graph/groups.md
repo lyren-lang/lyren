@@ -32,8 +32,8 @@ some 512 thread line loads checks gather dead line embed move uncalled inline mo
 
 The next request goes on there, and at last the module is the one that a single request
 would give. `is_lasting` in [passes.lyr](passes.lyr) names these passes, and `may_stop` adds
-four that do look at other functions. A number in front of any other pass is a
-`malformed request`.
+others that can resume even when they look at other functions. A number in front of
+any other pass is a `malformed request`.
 
 | Pass | What it asks about other functions | What a stop changes |
 | --- | --- | --- |
@@ -41,6 +41,7 @@ four that do look at other functions. A number in front of any other pass is a
 | `move` | Which one has the only call or tail call to them | A function that already holds another one moves with it. The one inside has no caller then. What a moved function calls has two calls until `uncalled` runs, and stays |
 | `dead` | Whether they [act, trap or may not end](summary.lyr) | The next request asks again. By then a function can only do less |
 | `once` | Whether each gives back [the room that it takes](level.lyr) | Nothing, since no pass changes that |
+| `loads`, [`retest`](thread.md#a-guard-repeated-after-a-join) | Which bytes calls may write | Check those effects again before forwarding a read |
 
 So `inline` and `move` in parts can write a few more functions in place of calls. [portion.lyr](portion.lyr) decides where to stop:
 

@@ -240,6 +240,15 @@ trap, wrap an offset to zero and exercise two latches. Edits in
 [bounds.txt](bounds.txt) vary the incoming edges, the source
 of the address, the length of the prefix and which paths change memory.
 
+[repeated_guards](modules/repeated_guards.coda) exercises
+[a guard repeated after a join](../../../../coda/graph/thread.md#a-guard-repeated-after-a-join).
+Compare [both copies](modules/repeated_guards_less.coda) after one and
+two `retest` passes. The fallback can skip an invalid lookup. A hit
+still checks the last field before returning the middle one. The second
+function swaps the incoming arms and stores only on the case path.
+[Edits](bounds.txt) vary incoming edges, case labels, escaping values,
+traps, effects and the number of switch cases.
+
 ### Bounds, masks, switches, lanes, shelf, and work budgets
 
 - **Interval & bit-fact exhaustive tests**: [bounds.lyr](bounds.lyr) checks

@@ -37,8 +37,8 @@ The key has three parts:
 | Part | What it says | Who can see that |
 | --- | --- | --- |
 | Setting | The passes of the group | |
-| | The most [threads](threads.md) and the pages of the memory | `loads`, `checks`, `gather`, `seek`, `abreast`, `across` |
-| | Whether vectors halve the [room for values](tails.md#values-kept-by-sharing) | `share` |
+| | The most [threads](threads.md) and the pages of the memory | `loads`, `retest`, `checks`, `gather`, `seek`, `abreast`, `across` |
+| | Whether vectors halve the [room for values](tails.md#values-kept-by-sharing) | `share`, `retest` |
 | | Whether every function leaves as much [room](level.lyr) as it found | `frames`, `once` |
 | Form | The code, in which the function has the name 0 and each callee the number of its first call | All |
 | Context | The [room that is left](depth.lyr) when the function starts | `frames` |
@@ -65,7 +65,8 @@ These functions have no entry:
 
 - one with a [signature](references.md) among its results or inputs, or with a call through
   a reference, since the number of a signature is only good for one module;
-- a caller in a group with `loads`. The key omits the [write ranges](imports.md#what-a-pass-may-assume)
+- a caller in a group with `loads` or [`retest`](thread.md#a-guard-repeated-after-a-join).
+  The key omits the [write ranges](imports.md#what-a-pass-may-assume)
   of its direct and transitive callees and the grants of imports they reach.
   Revisit callers even when only a callee changed.
 - each function of a module in which one [needs a feature](features.md);

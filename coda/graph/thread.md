@@ -51,3 +51,39 @@ would stay.
 
 The pass is C5 of the [plan](../optimizations/values.md), but for a state machine in a
 loop: its switch stands in the first block of the loop.
+
+## A guard repeated after a join
+
+Consider a lookup that supplies a sentinel outside a table. The paths
+join to compare the selected value with a key. Both outcomes test the
+original bound again before reading another field. Neither incoming
+value need determine the comparison.
+
+[`retest`](thread.lyr) looks for a guard with one edge to the join and
+one through a private block that jumps there. The join
+must have exactly those two incoming edges, one parameter and at most
+one nonliteral scalar operation. Its two successors must each have no
+other predecessor and repeat the guard on the same SSA value and case
+label. An i32 literal for an edge may move to the entry. A store, check
+or charge inside the private block stays on its original path.
+
+Copy the join test onto each incoming edge. On the case path each
+outcome takes the case edge of its repeated guard. On the default path
+both outcomes take their default edges. Keep the original graph if a
+later use needs either value of the join, including on an outgoing edge.
+The ordinary search budget also bounds both use checks. A successful
+split replaces three blocks with two and ends the search in the function.
+
+[Numbering](numbering.lyr) and [rewriting](rewrite.lyr) read the same two
+edges from each [switch row](detours.lyr). The same representation lets
+[`once`](frames.md#a-question-asked-once) forward the original entry
+arguments on the arm that stays in the loop.
+
+The usual order tries this after the last `checks gather checks dead`.
+That leaves the repeated tests visible after frame queries disappear.
+Look only at functions with 6 to 64 blocks, at least six reachable and
+at most 192 values. Report the two incoming edges on a successful split.
+Only that function gets two rounds of `share loads` in [way.lyr](way.lyr).
+The first forwarded read can expose a common address for the next.
+Each rewrite passes the usual verifier and size checks. Reserve the cost
+of both rounds and include both passes' requirements in the [log](memo.md).
