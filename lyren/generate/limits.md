@@ -131,17 +131,24 @@ constant host stack space instead of overflowing the filter's 64,512-byte frame 
 ## Local names
 
 Each push records the new stack height in one of 1,024 buckets chosen
-by the [name sum](known.lyr). No live local in that bucket can be above
-the mark. The [search](expressions.lyr) starts at
-the smaller of the recorded height and the current one. A pop needs no
-update, since it removes only a suffix. The mark can lie below the floor
-of a nested function, in which case the search reads no locals.
+by the [name sum](known.lyr). A pop removes a suffix, so no live match
+can lie above that height. The [search](expressions.lyr) starts at
+the smaller of this mark and the current height. A mark can be stale
+and land in another bucket. Walk down one row at a time until the
+sums agree, stopping at the floor of the function.
 
-For 511 bindings of `x` that each read the input `n`, the two names have
-different buckets. Each read visits one row instead of all the preceding
-rows. A collision can still cost a walk down to the floor. Even equal
-sums need a spelling comparison, as [runs_names](../../tests/compiler/placement/runs.md)
-checks. The marks take 4,096 bytes in the existing arena.
+When sums agree but the spelling differs, follow the earlier bound
+saved at the push. A binding that hides an identical spelling can
+take its predecessor's bound. This skips all the hidden copies. The
+[split into parts](parts.lyr) builds its own chains of live names and
+skips the same copies. The marks take two bytes each for heights up
+to 512. The 512 links take four bytes each, keeping the total at 4,096.
+
+In [runs_names](../../tests/compiler/placement/runs.md), `aa` and `bB`
+have equal sums but different spellings. Reading `aa` four times for
+each of 511 bindings of `bB` exhausted the generator's fuel before
+both searches skipped the hidden bindings. The
+[program replay](../../tests/compiler/program/README.md) checks both draft modes.
 
 ## Space and fuel
 
