@@ -443,7 +443,15 @@ let close_row : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     match true with
       | _ when row = 0             -> code - 1
       | _ when generation_failed g -> 0
-      | _ -> find_instance g b (code_value g code) row (unit_count g) 0 at
+      | _ -> (
+        let value := code_value g code;
+        let stop  := declared_count g;
+        let (index, open) := find_instance g b value row (unit_count g) stop 0;
+        match true with
+          | _ when index < stop -> index
+          | _ when open < generate_widening_limit -> make_instance g value row at
+          | _                                     -> lacking g lacking_recursion at
+      )
   )
 
 // A call in an instance may ask for another one of the same function, as in repeat
@@ -451,28 +459,39 @@ let close_row : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // they had before, but in grow (n - 1) (some v) the types grow without end.
 let generate_widening_limit := 12
 
-// Search the instances from index on. The call gets the one that has its row, also if
-// that is still being lowered. open counts the others of the function that are.
-let find_instance : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b value row index open at -> (
-    let ours := match index < declared_count g with
-      | true  -> declared_value g index = value
-      | false -> false;
-    let same := match ours with
-      | false -> false
-      | true  -> same_row g b row (declared_next g index) 0;
-    let around := match ours with
-      | false -> open
-      | true  -> match being_lowered g index with
+// Calls of one template usually give the same first key. Its first
+// occurrence decides the lookup even when later keys have its spelling.
+// Different keys at the front still need the unordered comparison.
+let match_rows : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b first second -> (
+    let left  := row_record first;
+    let right := row_record second;
+    let key   := load_word g left;
+    match true with
+      | _ when second = 0                -> same_row g b first second 0
+      | _ when second = environment_open -> same_row g b first second 0
+      | _ when key = load_word g right -> match true with
+        | _ when key = 0 -> true
+        | _ when load_word g (left + 4) = load_word g (right + 4) ->
+          same_row g b first second 1
+        | _                                                       -> false
+      | _                              -> same_row g b first second 0
+  )
+
+// Search in declaration order. A matching instance can be reused even
+// while it is being lowered. Count open instances only for this template.
+let find_instance : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b value row index stop open -> match true with
+    | _ when index = stop -> (stop, open)
+    | _ when opposite (declared_value g index = value)  ->
+      find_instance g b value row (index + 1) stop open
+    | _ when match_rows g b row (declared_next g index) -> (index, open)
+    | _ -> (
+      let around := match being_lowered g index with
         | true  -> open + 1
         | false -> open;
-    match true with
-      | _ when same -> index
-      | _ when index < declared_count g ->
-        find_instance g b value row (index + 1) around at
-      | _ when open < generate_widening_limit -> make_instance g value row at
-      | _                                     -> lacking g lacking_recursion at
-  )
+      find_instance g b value row (index + 1) stop around
+    )
 
 let make_instance : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g value row at -> (
