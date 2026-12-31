@@ -29,6 +29,20 @@ word on each turn. Making [the pass](../../../../coda/graph/checks.md#memory-on-
 ignore that store returns 12 instead of 24 on input 3. The
 [mutated optimizer](passes.lyr) must expose the difference.
 
+## Fixed reads
+
+In [fixed_reads](modules/fixed_reads.coda), `sum` reads the final four
+bytes of a page. The [result](modules/fixed_reads_less.coda) reads
+once before the loop. Moving the address one byte higher in `cross`
+must preserve the zero-turn return and the one-turn trap. In `changing`,
+a byte store on the way back to the header makes the three terms
+5, 3 and 2. Reading just once would give 15 instead of 10.
+
+The [pass tests](frame_accesses.txt) cover all four scalar widths,
+wrap, a second page, changes on a back edge or only on exit, a metered
+loop and a threaded module. The [runs](rewrites.txt) check both forms.
+See [fixed addresses](../../../../coda/graph/reduction.md#a-read-at-a-fixed-address).
+
 ## Disjoint fields
 
 In [disjoint_loads](modules/disjoint_loads.coda), `next` writes at `x` then `x+4` so the reload at `x` forwards; `partial` (`x+3`) may change one byte; `chain` keeps the first two fields across a third write; `merge` passes `12` or `3` as a block argument per edge. In `literal`, a word at address `3` covers the byte stored there, removing the byte store (saving 3 cells vs. 2 for load forwarding; report counts 1 change) while keeping the byte load for the low byte.

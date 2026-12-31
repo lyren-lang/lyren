@@ -2,9 +2,10 @@
 //
 // Find natural loops via back-edges (target dominates source). For each loop
 // whose header has a single outside predecessor ending in an unconditional
-// jump (a ready preheader), hoist strictly pure, non-trapping computations
+// jump (a ready preheader), hoist pure, non-trapping computations
 // whose operands are invariant (defined in blocks dominating the preheader,
 // or loop-local literal constants hoisted on demand before their users).
+// A scalar load also needs a fixed in-bounds address and stable memory.
 // Loops are scanned outer-to-inner in dominator-tree preorder so invariants
 // in nested loops move straight to the outermost valid preheader.
 // If none move, steady.lyr can split an entry edge for a trapping read.
@@ -187,53 +188,42 @@ let hoist_header : bytes -> u32 -> u32 -> u32 :=
         match flow.ending b p |> code.operation b with
           | 23 when flow.dominates b p h -> (
             let total := rings.members b h stamp;
-            match loop_has_call b total 0 with
-              | true  -> rings.let_go b total
-              | false -> (
+            let mode  := steady.inspect b total;
+            match mode with
+              | steady.calls -> rings.let_go b total
+              | _ -> (
                 let shifted := remaining.shift b p h stamp;
-                hoist_loop b p total 0 + shifted
+                hoist_loop b p (first_round mode) total 0 + shifted
               )
           )
           | _                            -> 0
       )
   )
 
-let loop_has_call : bytes -> u32 -> u32 -> bool :=
-  | b total idx -> match idx with
-    | _ when idx = total -> false
-    | _ -> (
-      let n    := rings.member b idx;
-      let list := flow.start b n;
-      match block_has_call b (code.after_list b list) (flow.ending b n) with
-        | true  -> true
-        | false -> loop_has_call b total (idx + 1)
-    )
-
-let block_has_call : bytes -> u32 -> u32 -> bool :=
-  | b at last -> match at with
-    | _ when at = last                -> false
-    | _ when code.operation b at = 21 -> true
-    | _ when code.operation b at = 63 -> true
-    | _                               -> block_has_call b (code.after b at) last
-
-// What a round takes out of the loop: whole instructions, or the part of a product that does
-// not change. A product may still leave as a whole while others do, so its part comes last.
+// Move whole instructions first, including fixed reads in a stable loop.
+// Move parts of products only after trying the whole product.
 let round := (
   | wholes
+  | reads
   | parts
 )
 
+let first_round : steady.effects -> round :=
+  | mode -> match mode with
+    | steady.stable -> reads
+    | _             -> wholes
+
 // Hoist loop-invariant instructions from work[0..total-1] into preheader p
 // until a fixed point or the per-loop cap is reached.
-let hoist_loop : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b p total found -> match found < max_per_loop with
+let hoist_loop : bytes -> u32 -> round -> u32 -> u32 -> u32 :=
+  | b p mode total found -> match found < max_per_loop with
     | false -> found
     | true  -> (
-      let next := scan_loop b p wholes total found;
+      let next := scan_loop b p mode total found;
       match next - found with
         | 0                -> scan_loop b p parts total next
         | _ when total < 3 -> scan_loop b p parts total next
-        | _                -> hoist_loop b p total next
+        | _                -> hoist_loop b p mode total next
     )
 
 let scan_loop : bytes -> u32 -> round -> u32 -> u32 -> u32 :=
@@ -264,6 +254,11 @@ let instructions : bytes -> u32 -> round -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when max_per_loop < found + 1 -> found
     | _ -> (
       let more := match it with
+        | reads  -> match steady.fixed_read b at with
+          | false -> try_hoist b p at v (max_per_loop - found)
+          | true  ->
+            hoist_from b p at v (at + 2) (max_per_loop - found)
+              |> steady.moved_read b at
         | wholes -> try_hoist b p at v (max_per_loop - found)
         | parts  -> try_spread b p at v;
       instructions b p it (code.after b at) last (v + code.defined b at) (found + more)

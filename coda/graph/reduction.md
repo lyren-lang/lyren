@@ -229,6 +229,22 @@ footprint was unchanged in this run. The object grew from 9,094 to
 
 [hoist.lyr](hoist.lyr) + [spread.lyr](spread.lyr) distribute single-use in-loop sums out of literal scales (`< 4,096`, incl. shifts; combining `(base + i*2)*4` → `i*8 + base*4`) and literal offsets (`k + (base + i)` → `i + (base + k)`), leaving 1 `lea` on x86-64 / shifted `add` on AArch64 (always wrap-safe; [scaled_return.coda](../../tests/compiler/coda/graph/modules/scaled_return.coda); up to 32 sums/fn, ≤ 4 extra values each, call-free loops only; shared per `(base, factor)`). Runs after [`assured`](assured.md) + `dead` + `share` (which remove checks reading `s`); outer-loop indices hoist out of inner loops too. On Apple M5: scaled bases cut instructions 7.0% (`heapsort`), 6.4% (`fannkuch-redux`), 2.0% (`spectral-norm`); offset literals cut another 9.8% (`heapsort`), 6.8% (`nbody`), 4.8% (`sieve`), 4.8% (`fannkuch-redux`); cycles flat within noise.
 
+## A read at a fixed address
+
+[hoist.lyr](hoist.lyr) can move an ordinary scalar load from a loop
+body to an unconditional preheader, even when the loop can run zero
+times. The address must be an i32 literal. Add the width minus one,
+reject unsigned wrap and compare the last byte's page to the declared
+page count. This also works at the [4 GiB limit](../.x/spec/semantics.md).
+
+[steady.lyr](steady.lyr) checks the loop members for calls and memory
+changes in one walk. A call blocks ordinary hoisting. A memory barrier
+still allows pure computations. Limit speculative reads to loops of at
+most 16 blocks in unthreaded, unmetered modules. The address and the
+load share the usual twelve-instruction budget with other invariants.
+Only after both fit can the old load be omitted. See the
+[boundary cases](../../tests/compiler/coda/graph/forward.md#fixed-reads).
+
 ## A read on the entry edge
 
 [steady.lyr](steady.lyr) moves the first ordinary scalar load of a loop
