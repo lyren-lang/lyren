@@ -257,7 +257,9 @@ carry to the ordinary row walk. It reverses only its own private list.
 
 When adding two checked numerals, a positive single-limb addend can
 change only the low limb if there is no carry. Reuse the immutable high
-part in that case. A carry here falls back to ordinary addition. A zero
+part in that case. With a carry, keep the computed low digit and start
+the checked row at the next limb with carry one. Repeated increments
+through a run of nines can share the resulting upper limbs. A zero
 addend keeps the original sharing rule.
 
 When both addends need several limbs, use the same row as for a product
