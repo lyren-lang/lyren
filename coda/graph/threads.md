@@ -7,7 +7,8 @@ All threads of a run share the memory. Together with the [atomic forms](atomics.
 the profile [Flat F3](../.x/spec/extensions.md#flat-f3) without volatile access. The verifier,
 the interpreter and the passes know both forms, and [`wait` and `wake`](#sleep) of Wire v2.
 Programs for [macOS on aarch64](#in-a-program-for-macos) and for
-[Linux on x86-64](#in-a-program-for-linux) start threads. No compiler and no other lowerer does yet.
+[Linux on x86-64](#in-a-program-for-linux) start threads. `next_coda` uses the latter for its
+[workers](../../lyren/coda/suspension.md#6-workers). No other lowerer has them yet.
 
 ```text
 coda 2 {

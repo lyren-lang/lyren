@@ -646,8 +646,8 @@ these on x86-64 Linux, so its suites say what to expect. A name in "State" is a 
 
 | Step | Adds | Done when | State |
 | --- | --- | --- | --- |
-| 7 | [Links](links.md), `with (alloc r)`, `LOST` | The [requests](../.x/tests/effects/handlers/requests.lyr) agree with the evaluator. A function that puts a handler around itself has one instance | Done. Refused: `chosen_handler`, `owning_handler` |
-| 8 | [`LATER`](links.md#work-behind-k) | A recursion that asks at each level gives the value of the evaluator, and each record goes back, also after a failure | Done. Refused: `links_vec_later` |
+| 7 | [Links](links.md), `with (alloc r)`, `LOST` | The [requests](../.x/tests/effects/handlers/requests.lyr) agree with the evaluator. A function that puts a handler around itself has one instance | Done |
+| 8 | [`LATER`](links.md#work-behind-k) | A recursion that asks at each level gives the value of the evaluator, and each record goes back, also after a failure | Done |
 | 9 | [States](#states-on-one-worker), `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block | Done. A state that holds itself is refused (`task_recursion`, [#3582](https://github.com/lyren-lang/lyren/issues/3582)) |
 | 10 | `join`, `race`, scopes on one worker, cancellation at `give_turn` | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing | Done. Refused: overlapping submissions at one site (`scope_repeated_spawn`), `task_hidden` |
 | 10b | Time limits, repetition, history and [replays](#replays) | The rest of those timelines. A run gives the same list as its replay | Done, the first three as [programs](../../tests/compiler/coda/next/time_programs.txt) in the language. |
@@ -659,8 +659,8 @@ these on x86-64 Linux, so its suites say what to expect. A name in "State" is a 
 | Subject | State |
 | --- | --- |
 | Recursive `async` functions, `spawn` in a helper | Decided in [#3582](https://github.com/lyren-lang/lyren/issues/3582): a state that holds itself by value is refused, and a helper may spawn into the scope of its caller once the storage is accounted for. The checker does neither yet |
-| Memory for `LATER` | Decided in [#3575](https://github.com/lyren-lang/lyren/issues/3575): `fail stack_full` in the row, before the request is made. Until a checker infers it, the program ends with status 3 |
+| Memory for `LATER` | Decided in [#3575](https://github.com/lyren-lang/lyren/issues/3575): `fail stack_full` in the row, before the request is made. Its capacity and charges are open ([#10014](https://github.com/lyren-lang/lyren/issues/10014)). Until then the program ends with status 3 |
 | Owned errors of a cancelled child | The generator handles errors that do not fit [in the header](#states-on-one-worker) and programs with more than 29 distinct cleanup owner types |
-| Sockets, programs and files with `async` on macOS; names that need a lookup | Not built in `next_coda`. The sockets have the generator |
+| Sockets, names, programs and files with `async` on macOS | A [step](coverage.md#what-can-be-built-now) in `next_coda`. The sockets have the generator |
 | Size of a state | A state with many children by value can be large, and moving it before the first poll copies it. No measurement yet |
 | Segments as functions | To be measured against one function with a `switch`, where the target allows that |
