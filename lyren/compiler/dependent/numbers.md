@@ -522,9 +522,13 @@ only runs after rejection. A proof of `x <= x` still proves `y <= y`.
   first. Each pair contributes one base-`10^9` digit to the candidate root
   `r`. Keep the leading digit directly. Each later digit replaces the high
   limb of its consumed pair in the private copy. Its link points to the
-  preceding root prefix. The input is untouched, and the checker can
-  release all trial remainders before multiplying to check `r*r = q`,
-  including zero.
+  preceding root prefix. Carry `2*r` along for the next trial. After
+  appending digit `d` in base `B = 10^9`, the doubled prefix becomes
+  `(2*r + floor(2*d/B))*B + (2*d mod B)`.
+  The low limb of `2*r` is even and at most `B-2`. Adding the carry of
+  at most one leaves its entire upper suffix unchanged. Those links
+  stay private to extraction. The checker can release the doubles and
+  remainders before multiplying to check `r*r = q`, including zero.
   Each comparison keeps only the order and releases its product. If the
   square differs, the checker can also release the candidate before the
   independent check for an impossible index. The lower and upper bounds
