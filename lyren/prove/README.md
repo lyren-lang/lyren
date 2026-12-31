@@ -36,6 +36,7 @@ filter](../elaborate/README.md) links it, writes the steps of a declaration in
 | [search.lyr](search.lyr) | The search for one goal |
 | [helping.lyr](helping.lyr) | Which cases may help with a question |
 | [claims.lyr](claims.lyr) | Whether a statement holds that a call owes |
+| [apart.lyr](apart.lyr) | Whether a fact says that two values differ |
 | [bitwise.lyr](bitwise.lyr) | Whether `x \| y` or `x ^ y` is below a number by the bits of `x` and `y` |
 | [goals.lyr](goals.lyr) | The answers: proved, refuted or open |
 
@@ -243,6 +244,11 @@ A statement is refuted otherwise: some values satisfy every fact and not the sta
 None of them may stand for a result, as that of a call, which the program may know better
 than its steps do. A goal of Tono is one comparison. So both sides of `∧` and of `=` are
 goals of their own, and for `a ∨ b` it is `b` where `a` does not hold.
+
+A condition of `refine` with many alternatives would give the last one the opposites of
+all others as facts, which can be more than a search has room for. So where that proves
+nothing, each alternative is tried alone. [The last of six](../../tests/soundness/numbers/stepped_mutex_last_choice_twin.lyr)
+holds like the first, in whatever order the program writes them.
 
 Facts that contradict each other prove every goal, so a place in an arm that never runs is
 proved. That is why the opposite alone refutes nothing, see [chapter
