@@ -158,54 +158,54 @@ let {super} leave : bytes -> u32 -> u32 :=
     | 0 -> result
     | _ -> 0
 
-// Hash-cons an immutable semantic record with pos = 0, byte 2 = 0 and
-// obligation = 0 in the 32 KiB direct-mapped table behind the global buckets
-// of wide arenas. Checking live bytes in [base, cursor) prevents stale hits
-// after rollback with zero clearing overhead.
+// Share immutable records with position, byte 2 and obligation zero in the
+// 32 KiB table behind the global buckets. Check [base, cursor) on both
+// probes to prevent stale hits after rollback without clearing the table.
 let {super} shared : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b kind x y z -> match size b with
     | 3953292 -> (
-      let p   := load32 b 20;
-      let top := load32 b 3900016;
-      let h   := (kind * 2654435761 + x) * 2246822519 + y * 3266489917 + z;
-      // Mix in the next 13 bits of a numeral to separate multiples
-      // of 8192. Product addresses are aligned, so use the high bits.
-      let index := match kind with
-        | 2  -> (h + x / 8192) % 8192
-        | 69 -> h / 524288
-        | _  -> h % 8192;
-      let slot := 3904136 + index * 4;
-      let cand := load32 b slot;
-      let hit  := match cand - top < p - top with
-        | false -> false
-        | true  -> shared_match b cand kind x y z;
-      match hit with
-        | true  -> cand
-        | false -> (
-          let _ := store32 b slot p;
-          node b kind 0 x y z
-        )
+      let h := (kind * 2654435761 + x) * 2246822519 + y * 3266489917 + z;
+      // Use high bits for aligned products and as a second choice for numerals.
+      let (index, other) := match kind with
+        | 2  -> ((h + x / 8192) % 8192, 3904136 + h / 524288 * 4)
+        | 69 -> (h / 524288, 0)
+        | _  -> (h % 8192, 0);
+      probe b (3904136 + index * 4) other kind x y z
     )
     | _       -> node b kind 0 x y z
+
+let probe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b slot other kind x y z -> (
+    let p    := load32 b 20;
+    let top  := load32 b 3900016;
+    let cand := load32 b slot;
+    match cand - top < p - top with
+      | false -> save_shared b slot p kind x y z
+      | true  -> match other with
+        | _ when shared_match b cand kind x y z -> cand
+        | 0 -> save_shared b slot p kind x y z
+        | _ -> probe b other 0 kind x y z
+  )
+
+let save_shared : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b slot p kind x y z -> (
+    let _ := store32 b slot p;
+    node b kind 0 x y z
+  )
 
 let {super} shared_match : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b cand kind x y z -> match get (b, cand) = kind with
     | false -> false
     | true  -> match get (b, cand + 2) with
-      | 0 -> shared_words b cand x y z
-      | _ -> false
+      | 0 when load32 b (cand + 4) = 0 -> shared_words b cand x y z
+      | _                              -> false
 
 let shared_words : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b cand x y z -> match load32 b (cand + 4) with
-    | 0 -> match load32 b (cand + 8) = x with
+  | b cand x y z -> match load32 b (cand + 8) with
+    | word when word = x -> match load32 b (cand + 12) = y with
+      | true  -> load32 b (cand + 16) = z
       | false -> false
-      | true  -> shared_tail b cand y z
-    | _ -> false
-
-let shared_tail : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b cand y z -> match load32 b (cand + 12) = y with
-    | true  -> load32 b (cand + 16) = z
-    | false -> false
+    | _                  -> false
 
 // Fixed-size records end before the open blocks and the 1024 top-level name buckets.
 let {super} node : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=

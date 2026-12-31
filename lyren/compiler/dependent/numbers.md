@@ -198,8 +198,15 @@ leaves the low 13 bits of the mixed word unchanged. Add the next
 13 bits of the value before choosing a slot. Values below 8,192
 keep their slots. Repeated additions of 8,192 visit consecutive
 slots while the sums still fit in one limb.
-The [audit test](../../../tests/compiler/evidence/editor.lyr) sums
-40,960 copies and checks both the exact result and a claim one higher.
+
+If a live record already occupies that slot and differs from the
+numeral, try the high 13 bits of the mixed word once. Both probes
+check the same live range and fields. A second collision replaces
+the record address in the second slot. The table stays the same size.
+Steps of 4,281 concentrate sums in the first choice of slots and
+steps of 5,599 in the second. The
+[audit test](../../../tests/compiler/evidence/editor.lyr) checks the exact
+result and a claim one higher for both steps and for 8,192.
 
 A checked numeral often occupies two consecutive records, the value
 and its entry. In a wide arena, keep the entry out of the table when
