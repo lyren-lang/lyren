@@ -443,14 +443,13 @@ sizes in order and split schedule. Each request still reads and checks
 the record. A third distinct call evicts the least recently used entry.
 Switching devices releases both. This applies to `--run` and `--typed`.
 
-The queue finishes before the host reads or replaces any data. The
-buffers are host coherent. Every submission refreshes the entire contents
-of each binding, including zeroes for a write-only output. No data is
-implicitly carried to the next call. Two recordings share leading host
-bindings up to the first different or missing byte length, counting padding.
-The logical lengths still distinguish commands and tuning choices.
-[Matching pipelines](batches.md) can survive a change of row count.
-Commands and partials stay private. Either recording can be evicted first.
+The host waits for the queue before reading or replacing data in coherent
+buffers. Each submission refreshes all bindings and zeroes write-only
+outputs. Share leading buffers until one is missing or too small for the
+padded span. Count full capacities even for smaller descriptors. Logical
+lengths still distinguish commands and tuning choices. [Pipelines](batches.md)
+can survive a change of row count. Commands and partials stay private.
+Either recording can be evicted first.
 
 The two recordings together may hold up to 16 MiB of buffer payload
 (including padding and partial sums) and 4 MiB of shader copies, plus
@@ -526,8 +525,8 @@ done
 On M2 Max via MoltenVK and on SwiftShader, holding the direct and split
 recordings for 1,048,576 words used three buffers requesting 4,196,356
 bytes in total. Separate storage took five buffers and 8,390,664 bytes.
-These counts exclude driver overhead. At 1,048,575 words the direct
-input is one word shorter than the split input, so that pair needs five.
+These counts exclude driver overhead. At 1,048,575 words the split needs
+one extra word. Starting direct takes five buffers, starting split three.
 
 The last eight calls alternate **two split reductions** of 1,048,576
 and 1,048,575 words. Both inputs occupy 1,048,576 words after padding.
@@ -568,9 +567,10 @@ done
 ```
 
 The second replay sums each row of the product through host memory.
-Only the first binding matches. Sharing it keeps both recordings in
-12 MiB plus 256 bytes. At `2733611554` they exceeded 16 MiB by 256 bytes
-and eight submissions created eight modules. Now they create two.
+The sum borrows both map inputs, using just 256 bytes of the second.
+Together they request 12 MiB. At `2733611554` they exceeded 16 MiB by
+256 bytes. Sharing just the first buffer cut module creations from eight
+to two and requests to 12 MiB plus 256 bytes.
 For the old host, copy only `products` and its option, omitting the final
 resource assertions. Warm both once and alternate 16 process pairs. Check
 each product and sum. Median time including startup for four rounds

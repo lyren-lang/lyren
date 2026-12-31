@@ -92,6 +92,7 @@ struct recording {
   VkCommandPool commands;
   VkCommandBuffer cmd;
   VkBuffer buffers[4];
+  size_t capacity[4];
   VkDeviceMemory memory[4];
   uint32_t *mapped[4];
 };
@@ -281,12 +282,19 @@ static size_t storage_bytes(const struct recording *p, uint32_t i) {
   return 4 * (size_t)p->words[i];
 }
 
-// The queue is idle and every host binding is refreshed before submission.
-// Share the longest prefix of equal physical spans, including padding.
-// Logical lengths stay in the command key. Stop before either set of partials.
-static uint32_t shared_prefix(const struct recording *a, const struct recording *b) {
+// A borrowed buffer may outlive the command that allocated it. Charge
+// the entire allocation even when the descriptor covers a smaller span.
+static size_t buffer_bytes(const struct recording *p, uint32_t i) {
+  return p->capacity[i] ? p->capacity[i] : storage_bytes(p, i);
+}
+
+// Every host binding is refreshed while the queue is idle. Include padding
+// in the requested span and stop before either recording's private partials.
+static uint32_t shared_prefix(const struct recording *owner,
+                              const struct recording *key) {
   uint32_t i = 0;
-  while (i < a->count && i < b->count && storage_bytes(a, i) == storage_bytes(b, i))
+  while (i < owner->count && i < key->count &&
+         buffer_bytes(owner, i) >= storage_bytes(key, i))
     ++i;
   return i;
 }
@@ -353,9 +361,10 @@ static int record(struct gpu_session *s) {
   VkDescriptorSet sets[2];
   SETUP(vkAllocateDescriptorSets(device, &ai, sets));
   struct recording *other = &s->previous;
-  s->shared = shared_prefix(p, other);
+  s->shared = shared_prefix(other, p);
   for (uint32_t i = 0; i < count + (p->chunk != 0); ++i) {
     if (i < s->shared) {
+      p->capacity[i] = buffer_bytes(other, i);
       p->buffers[i] = other->buffers[i];
       p->memory[i] = other->memory[i];
       p->mapped[i] = other->mapped[i];
@@ -453,7 +462,7 @@ static int submit_timed(struct gpu_session *s, const VkSubmitInfo *submit) {
 static uint64_t payload(const struct recording *p, uint32_t first) {
   uint64_t bytes = 0;
   for (uint32_t i = first; i < p->count + (p->chunk != 0); ++i)
-    bytes += storage_bytes(p, i);
+    bytes += buffer_bytes(p, i);
   return bytes;
 }
 

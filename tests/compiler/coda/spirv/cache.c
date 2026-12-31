@@ -61,6 +61,18 @@ static void drop(VkDevice device, VkPipeline pipeline, const void *allocator) {
   vkDestroyPipeline(device, pipeline, allocator);
 }
 
+// Remember the ranges on the latest recording, in pass and binding order.
+static uint64_t ranges[4];
+static unsigned writes;
+
+static void update(VkDevice device, uint32_t n, const VkWriteDescriptorSet *sets,
+                   uint32_t copies, const void *src) {
+  for (uint32_t i = 0; i < n; ++i)
+    ranges[writes++ % 4] = sets[i].pBufferInfo->range;
+  vkUpdateDescriptorSets(device, n, sets, copies, src);
+}
+
+#define vkUpdateDescriptorSets update
 #define vkDestroyPipeline drop
 #define vkCreateBuffer allocate
 #define vkDestroyBuffer release
@@ -74,7 +86,7 @@ static size_t length[2];
 
 static int run(struct gpu_session *s, unsigned sum, unsigned words, uint32_t n) {
   uint32_t input[] = {n, n + 1, UINT32_MAX, n * n};
-  uint32_t output[] = {~n, ~n, ~n, ~n};
+  uint32_t output[] = {~n, ~n, ~n, ~n, ~n};
   struct binding b[] = {{input, 4}, {output, words}};
   if (launch(s, shader[sum], length[sum], 64, 1, 1, 1, 2, b)) return 1;
   uint32_t total = n * (n + 2);
@@ -103,7 +115,7 @@ static void limits(void) {
   assert(payload(&b, 0) == 4 * (1024 + 1 + 2));
   assert(shared_prefix(&b, &b) == 2);
   struct recording direct = {.count = 2, .words = {513, 1}};
-  assert(!shared_prefix(&b, &direct));
+  assert(shared_prefix(&b, &direct) == 2 && !shared_prefix(&direct, &b));
   direct.words[0] = 1024;
   assert(shared_prefix(&b, &direct) == 2 && shared_prefix(&direct, &b) == 2);
   // Synthetic sizes near the payload limit. Smaller chunks double
@@ -119,19 +131,28 @@ static void limits(void) {
   direct.count = 3;
   direct.words[2] = b.words[2];
   assert(shared_prefix(&b, &direct) == 2 && shared_prefix(&direct, &b) == 2);
-  // The first buffer fits exactly once. One more private word tips the pair.
-  a.count = 3;
-  a.words[2] = 1048576;
-  b = (struct recording){.count = 3, .words = {1048576, 1, 1048575}};
-  assert(shared_prefix(&a, &b) == 1 && fits(&a, &b) && fits(&b, &a));
-  ++b.words[2];
-  assert(!fits(&a, &b) && !fits(&b, &a));
-  a.count = 4;
-  a.words[2] = a.words[3] = 1048576;
+  // A short descriptor still retains the entire allocation. The next
+  // pair would exceed 16 MiB by one word if the extra binding were kept.
+  struct recording short_view = {.count = 3, .words = {1, 1048576, 1048576},
+                                 .capacity = {4 * 1048576}};
+  struct recording next = {.count = 4, .words = {1, 1, 1, 1048576}};
+  assert(fits(&short_view, &next));
+  ++next.words[3];
+  assert(!fits(&short_view, &next));
+
+  // A larger second binding needs its own storage and ends sharing.
+  a = (struct recording){.count = 3, .words = {1048576, 1, 1048575}};
+  b = (struct recording){.count = 3, .words = {1048576, 1048576, 1048576}};
+  assert(shared_prefix(&a, &b) == 1 && fits(&a, &b));
+  ++a.words[2];
+  assert(!fits(&a, &b));
+  assert(shared_prefix(&b, &a) == 3 && fits(&b, &a));
+
+  a = (struct recording){.count = 4, .words = {1048576, 1048576, 1048576, 1048576}};
   b = a;
   assert(fits(&a, &b));
   --b.words[3];
-  assert(!fits(&a, &b));
+  assert(fits(&a, &b) && !fits(&b, &a));
   a = b;
   --b.words[0];
   ++b.words[3];
@@ -186,9 +207,9 @@ static void products(struct gpu_session *s) {
     assert(!memcmp(s->last.mapped[1], expected, sizeof(expected)));
   }
   assert(attempts == 2 && submissions == 8);
-  assert(live_buffers == 4 && requested == 4 * (3 * n + rows));
-  assert(s->shared == 1 && s->last.mapped[0] == s->previous.mapped[0]);
-  assert(s->last.mapped[1] != s->previous.mapped[1]);
+  assert(live_buffers == 3 && requested == 4 * 3 * n);
+  assert(s->shared == 2 && s->last.mapped[0] == s->previous.mapped[0]);
+  assert(s->last.mapped[1] == s->previous.mapped[1]);
 }
 
 // Use the same width-specialized tree for both passes and the direct sum.
@@ -233,10 +254,16 @@ static void split(struct gpu_session *s) {
   assert(!reduction(s, 0, 2048) && attempts == 7 && submissions == 7);
   assert(!s->shared && !s->previous.shader);
   assert(live_buffers == 3);
-  assert(!reduction(s, 1, 0) && !s->shared);
-  assert(!reduction(s, 1, 2048) && !s->shared);
+  assert(!reduction(s, 1, 0) && s->shared == 2);
+  assert(!reduction(s, 1, 2048) && s->shared == 2);
   assert(!reduction(s, 1, 0) && attempts == 9);
-  assert(live_buffers == 5 && submissions == 10);
+  assert(live_buffers == 3 && submissions == 10);
+
+  // Start short. The extra word of padding cannot fit in the direct input.
+  release_device(s);
+  assert(!reduction(s, 1, 0));
+  assert(!reduction(s, 1, 2048) && !s->shared);
+  assert(live_buffers == 5);
 
   // Both split inputs fill the same span. Alternate a nonzero final
   // word with a padding zero. Only the two partial buffers are private.
@@ -245,7 +272,7 @@ static void split(struct gpu_session *s) {
   uint64_t before = requested;
   for (unsigned i = 0; i < 8; ++i)
     assert(!reduction(s, i % 2, 2048));
-  assert(attempts == 11 && submissions == 18);
+  assert(attempts == 13 && submissions == 20);
   assert(live_buffers == 4 && requested - before == 4 * (1048576 + 1 + 2 * 512));
   assert(s->shared && s->last.mapped[0] == s->previous.mapped[0]);
   assert(s->last.mapped[1] == s->previous.mapped[1]);
@@ -258,7 +285,10 @@ static void batches(struct gpu_session *s, unsigned split) {
   static uint32_t input[1048576];
   unsigned width = split ? 349525 : 16384;
   unsigned chunk = split ? 2048 : 0;
+  unsigned parts = split ? (width + chunk - 1) / chunk : 0;
+  unsigned stride = split ? parts * chunk : width;
   unsigned before = attempts;
+  uint64_t start = requested;
   for (unsigned r = 0; r < 12; ++r) {
     unsigned rows = split ? 1 + r % 3 : 16u << (r % 3);
     unsigned words = width * rows;
@@ -268,16 +298,34 @@ static void batches(struct gpu_session *s, unsigned split) {
       expected[i / width] += input[i];
     }
     struct binding b[] = {{input, words}, {NULL, rows}};
+    writes = 0;
     assert(!submit_bindings(s, shader[split], length[split], 64, 1, rows,
                             1, 2, b, chunk));
-    assert(s->shared_pipeline == (r != 0) && !s->shared);
+    assert(s->shared_pipeline == (r != 0));
+    assert(s->shared == (r < 3 ? 0 : 2));
     assert(!memcmp(s->last.mapped[1], expected, 4 * rows));
-    unsigned stride = chunk ? s->last.words[2] * chunk / rows : width;
+    assert(writes == (split ? 4 : 2));
+    assert(ranges[0] == 4 * stride * rows && ranges[writes - 1] == 4 * rows);
+    if (split) {
+      assert(ranges[1] == 4 * parts * rows && ranges[2] == ranges[1]);
+      assert(s->last.mapped[2] != s->previous.mapped[2]);
+    }
+    if (r >= 3) {
+      unsigned peak = split ? 3 : 64;
+      uint64_t retained = 4 * peak * (stride + 1);
+      if (split) retained += ranges[1];
+      assert(payload(&s->last, 0) == retained);
+    }
     for (unsigned j = 0; j < rows; ++j) {
       assert(!memcmp(s->last.mapped[0] + j * stride, input + j * width, 4 * width));
     }
   }
   assert(attempts == before + 1);
+  // Allocate for the first three heights only, except for private partials.
+  unsigned heights = split ? 1 + 2 + 3 : 16 + 32 + 64;
+  uint64_t host = 4 * heights * (stride + 1);
+  uint64_t private_bytes = 4 * heights * 4 * parts;
+  assert(requested - start == host + private_bytes);
   struct recording key = s->last;
   assert(same_pipeline(&s->last, &s->previous));
   // Compare an equal-length edit without submitting the changed module.
@@ -340,9 +388,9 @@ int main(int argc, char **argv) {
   }
   assert(attempts == 2 && submissions == 64 && s.shared == 2);
   // C changes just the size of B's output. A is least recently used.
-  assert(!run(&s, 1, 1, 33) && attempts == 2 && s.shared == 1);
+  assert(!run(&s, 1, 1, 33) && attempts == 2 && s.shared == 2);
   assert(s.shared_pipeline && s.last.cmd != s.previous.cmd);
-  assert(live_buffers == 3 && s.last.mapped[1] != s.previous.mapped[1]);
+  assert(live_buffers == 2 && s.last.mapped[1] == s.previous.mapped[1]);
   assert(!run(&s, 1, 4, 34) && attempts == 2);
   assert(!run(&s, 0, 4, 35) && attempts == 3);
   failure = VK_ERROR_OUT_OF_DEVICE_MEMORY;
@@ -377,10 +425,10 @@ int main(int argc, char **argv) {
   assert(!run(&s, 0, 4, 43) && attempts == 12 && submissions == 73);
   assert(!s.shared && !s.previous.shader);
   assert(!run(&s, 1, 4, 44) && s.shared == 2);
-  // Fail after borrowing only the input. Discard the private short output.
+  // Fail after borrowing only the input. Discard the larger output.
   failure = VK_ERROR_DEVICE_LOST;
   late = 1;
-  assert(run(&s, 1, 1, 45) && submissions == 74);
+  assert(run(&s, 1, 5, 45) && submissions == 74);
   assert(live_buffers == 2 && !s.shared && !s.last.shader && s.previous.shader);
   assert(!run(&s, 1, 4, 46) && attempts == 13 && submissions == 75);
   // Retry after a late allocation failure with both layouts borrowed.
