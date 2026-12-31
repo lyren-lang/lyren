@@ -1,0 +1,392 @@
+=== channel_ring
+// The ring of three places goes around, while each send and each take completes at once.
+let turn : mut (sender u32) -> mut (receiver u32) -> u32 -> u32 -> u32
+  / async, state, diverge :=
+  | tx rx n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let _ := send n tx;
+      let _ := send (n * 2) tx;
+      let a := match recv rx with
+        | some x -> x
+        | none   -> 1000000;
+      match recv rx with
+        | some x -> turn tx rx (n - 1) ((sum & 65535) * 3 + a + x)
+        | none   -> 0
+    )
+
+let main :=
+  | () -> (
+    let (tx, rx) := channel.new 3;
+    let tx := mut tx;
+    let rx := mut rx;
+    let _ := send 5 tx;
+    let sum := turn tx rx 40 0;
+    (sum, recv rx)
+  )
+
+=== channel_tries
+// A full channel gives the item back, and so does a closed one, which goes first.
+let told : result () (string, send_error) -> string / alloc, fail oom :=
+  | ok ()           -> "ok"
+  | err (x, full)   -> "full ${x}"
+  | err (x, closed) -> "closed ${x}"
+
+let main :=
+  | () -> (
+    let (tx, rx) := channel.new 1;
+    let tx := mut tx;
+    let a := told (try_send "a${1}" tx);
+    let b := told (try_send "b${2}" tx);
+    let _ := drop rx;
+    let c := told (try_send "c${3}" tx);
+    let (ty, ry) := channel.new 0;
+    let ty := mut ty;
+    let d := told (try_send "d${4}" ty);
+    let _ := drop ry;
+    let e := told (try_send "e${5}" ty);
+    (a, b, c, d, e)
+  )
+
+=== channel_meeting
+// Without room a send waits for a receive, so neither runs ahead of the other.
+let env.core.io.(println)
+
+let feed : mut (sender u32) -> u32 -> u32 / async, state, log, alloc, fail oom, diverge :=
+  | tx i -> match i with
+    | 4 -> 0
+    | _ -> match send i tx with
+      | ok () -> (
+        println "sent ${i}";
+        feed tx (i + 1)
+      )
+      | _     -> 100
+
+let read : mut (receiver u32) -> u32 -> u32
+  / async, state, log, alloc, fail oom, diverge :=
+  | rx sum -> match recv rx with
+    | none   -> sum
+    | some x -> (
+      println "got ${x}";
+      read rx (sum + x)
+    )
+
+let main :=
+  | () -> (
+    let (tx, rx) := channel.new 0;
+    let source : sender u32 -> u32 / async, state, log, alloc, fail oom, diverge :=
+      | tx -> (
+        let own := mut tx;
+        feed own 0
+      );
+    let sink : receiver u32 -> u32 / async, state, log, alloc, fail oom, diverge :=
+      | rx -> (
+        let own := mut rx;
+        read own 0
+      );
+    (join (future (source tx), future (sink rx))).await
+  )
+
+=== channel_eager
+// With room for two the sender goes first. Its end seals what is there.
+let env.core.io.(println)
+
+let feed : mut (sender u32) -> u32 -> u32 / async, state, log, alloc, fail oom, diverge :=
+  | tx i -> match i with
+    | 5 -> 0
+    | _ -> match send i tx with
+      | ok () -> (
+        println "sent ${i}";
+        feed tx (i + 1)
+      )
+      | _     -> 100
+
+let source : sender u32 -> u32 / async, state, log, alloc, fail oom, diverge :=
+  | tx -> (
+    let own := mut tx;
+    feed own 0
+  )
+
+let sink : receiver u32 -> (option u32, option u32, u32) / async, state, diverge :=
+  | rx -> (
+    let own := mut rx;
+    let a := recv own;
+    let b := recv own;
+    (a, b, rest own 0)
+  )
+
+let rest : mut (receiver u32) -> u32 -> u32 / async, state, diverge :=
+  | rx count -> match recv rx with
+    | none   -> count
+    | some _ -> rest rx (count + 1)
+
+let main :=
+  | () -> (
+    let (tx, rx) := channel.new 2;
+    with scope 2
+      let left  := spawn (future (source tx))
+      let right := spawn (future (sink rx))
+      (left.await, right.await)
+  )
+
+=== channel_owners
+// Each item drops once: those in a queue whose receiver goes, in their order, the one
+// that comes back, and those that arrive.
+let part := new u32
+
+let drop : part -> () / log, alloc :=
+  | (part n) -> match with attempt (log "drop ${n}") with
+    | _ -> ()
+
+let close : receiver part -> () / state, log, alloc :=
+  | _ -> ()
+
+let main :=
+  | () -> (
+    let (tx, rx) := channel.new 3;
+    let tx := mut tx;
+    let rx := mut rx;
+    let _ := try_send (part 1) tx;
+    let _ := try_send (part 2) tx;
+    let _ := try_send (part 3) tx;
+    let _ := match try_send (part 4) tx with
+      | err (_, full) -> log "full"
+      | _             -> log "bad";
+    let _ := match recv rx with
+      | some _ -> log "got"
+      | none   -> log "bad";
+    log "close";
+    let _ := close rx;
+    log "closed";
+    match try_send (part 5) tx with
+      | err (_, closed) -> 5
+      | _               -> 0
+  )
+
+=== channel_send_cancelled
+// The race ends while the send waits, so its item and the sender go with it and the
+// queue keeps the first item.
+let give_turn : () -> () / async
+
+let part := new u32
+
+let drop : part -> () / log, alloc :=
+  | (part n) -> match with attempt (log "drop ${n}") with
+    | _ -> ()
+
+let offer : sender part -> u32 / async, state, log, alloc :=
+  | tx -> (
+    let own := mut tx;
+    let _   := send (part 1) own;
+    log "first";
+    match send (part 2) own with
+      | ok () -> 1
+      | _     -> 2
+  )
+
+let quick : () -> u32 / async :=
+  | () -> (
+    give_turn ();
+    give_turn ();
+    3
+  )
+
+let main :=
+  | () -> (
+    let (tx, rx) := channel.new 1;
+    let rx := mut rx;
+    let a := (race (future (offer tx), future (quick ()))).await;
+    log "raced";
+    let _ := match recv rx with
+      | some _ -> log "got"
+      | none   -> log "bad";
+    match recv rx with
+      | some _ -> (a, 1)
+      | none   -> (a, 0)
+  )
+=== channel_met_cancelled
+// The item came to the meeting before the race ended, so it is the receiver's and goes
+// with it. Nobody gets it again.
+let give_turn : () -> () / async
+
+let part := new u32
+
+let drop : part -> () / log, alloc :=
+  | (part n) -> match with attempt (log "drop ${n}") with
+    | _ -> ()
+
+let take : receiver part -> u32 / async, state, log, alloc :=
+  | rx -> (
+    let own := mut rx;
+    match recv own with
+      | some _ -> 1
+      | none   -> 2
+  )
+
+let offer : sender part -> u32 / async, state, log, alloc :=
+  | tx -> (
+    give_turn ();
+    let own := mut tx;
+    match try_send (part 6) own with
+      | ok () -> 3
+      | _     -> 4
+  )
+
+let main :=
+  | () -> (
+    let (tx, rx) := channel.new 0;
+    let a := (race (future (take rx), future (offer tx))).await;
+    log "raced";
+    a
+  )
+=== channel_closing_wakes
+// The end of either side ends the wait of the other one.
+let give_turn : () -> () / async
+
+let close : receiver u32 -> u32 / async, state :=
+  | rx -> (
+    give_turn ();
+    give_turn ();
+    let _ := drop rx;
+    7
+  )
+
+let leave : sender u32 -> u32 / async, state :=
+  | tx -> (
+    give_turn ();
+    let _ := drop tx;
+    8
+  )
+
+let push : sender u32 -> (u32, u32) / async, state :=
+  | tx -> (
+    let own := mut tx;
+    let _   := send 1 own;
+    match send 2 own with
+      | err (x, closed) -> (x, 1)
+      | _               -> (0, 0)
+  )
+
+let pull : receiver u32 -> option u32 / async, state :=
+  | rx -> (
+    let own := mut rx;
+    recv own
+  )
+
+let main :=
+  | () -> (
+    let (tx, rx) := channel.new 1;
+    let a := (join (future (push tx), future (close rx))).await;
+    let (ty, ry) := channel.new 1;
+    let b := (join (future (pull ry), future (leave ty))).await;
+    (a, b)
+  )
+
+=== channel_shapes
+// Items without bytes, of several words, with an array, of 16 bytes and with a box.
+let shape := (
+  | dot
+  | line (u64, u64)
+  | long (box u32)
+)
+
+let code : option shape -> u64 :=
+  | some dot           -> 1
+  | some (line (a, b)) -> a + b
+  | some (long _) -> 9
+  | none               -> 0
+
+let main :=
+  | () -> (
+    let (ta, ra) := channel.new 2;
+    let ta := mut ta;
+    let ra := mut ra;
+    let _  := send () ta;
+    let _  := send () ta;
+    let a  := match try_send () ta with
+      | err ((), full) -> 1
+      | _              -> 0;
+    let _ := recv ra;
+    let _ := drop ta;
+    let b := (recv ra, recv ra);
+    let (tb, rb) := channel.new 2;
+    let tb := mut tb;
+    let rb := mut rb;
+    let _ := send dot tb;
+    let _ := send (line (70000000000, 5)) tb;
+    let c := code (recv rb);
+    let _ := send (long (box 9)) tb;
+    let d := code (recv rb) + code (recv rb);
+    let (tc, rc) := channel.new 2;
+    let tc := mut tc;
+    let rc := mut rc;
+    let _ := send [u32 1, 2, 3] tc;
+    let _ := send [u32 4, 5, 6] tc;
+    let xs := match recv rc with
+      | some x -> x
+      | none   -> [u32 0, 0, 0];
+    let _ := send [u32 7, 8, 9] tc;
+    let e := (xs, recv rc, recv rc);
+    let (td, rd) := channel.new 1;
+    let td := mut td;
+    let rd := mut rd;
+    let _ := send (u128 5, u8 1) td;
+    (a, b, c, d, e, recv rd)
+  )
+
+=== channel_blocks
+// The blocks of all channels and items go back.
+let once : u32 -> u32 / async, state, alloc, fail oom :=
+  | n -> (
+    let (tx, rx) := channel.new (n & 3);
+    let tx := mut tx;
+    let _ := try_send (box n) tx;
+    let _ := try_send (box n) tx;
+    let got := match n & 1 with
+      | 0 -> 0
+      | _ -> (
+        let rx := mut rx;
+        let _  := drop tx;
+        match recv rx with
+          | some (box x) -> x & 7
+          | none         -> 1
+      );
+    got
+  )
+
+let many : u32 -> u32 -> u32 / async, state, alloc, fail oom, diverge :=
+  | n sum -> match n with
+    | 0 -> sum
+    | _ -> many (n - 1) (sum + once n)
+
+let main :=
+  | () -> many 60 0
+
+=== channel_nested
+// An end is an item, too. The end that nobody takes closes with the queue.
+let ask : mut (receiver (sender u32)) -> u32 -> u32 / async, state :=
+  | rx n -> match recv rx with
+    | none       -> 0
+    | some reply -> (
+      let own := mut reply;
+      match send n own with
+        | ok () -> 1
+        | _     -> 2
+    )
+
+let main :=
+  | () -> (
+    let (tx, rx) := channel.new 2;
+    let tx := mut tx;
+    let rx := mut rx;
+    let (ra, rb) := (channel.new 1, channel.new 1);
+    let (sa, ga) := ra;
+    let (sb, gb) := rb;
+    let _  := send sa tx;
+    let _  := send sb tx;
+    let a  := ask rx 41;
+    let _  := drop rx;
+    let ga := mut ga;
+    let gb := mut gb;
+    (a, recv ga, recv ga, recv gb)
+  )

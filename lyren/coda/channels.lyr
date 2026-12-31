@@ -1,0 +1,416 @@
+// Typed channels on one thread, chapters 21 and 51. Both ends are the address of a block:
+//
+//   0   how many items there are        8   how many fit
+//   4   the place of the first one      12  what the ends did, see below
+//   16  the items, or further up if they want more than 8 bytes of alignment
+//
+// A channel without room of its own has one place. A send may use it only while a receive
+// waits, so it is a meeting. Nothing changes before an operation commits. While one waits
+// it gives its turn, and its item stays with it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let word_channel  := 193
+
+let sender_gone   := 1
+
+let receiver_gone := 2
+
+// The channel has no room of its own, and a receive waits.
+let channel_meets  := 4
+
+let channel_wanted := 8
+
+let channel_prepare : bytes -> bytes -> bytes -> u32 :=
+  | b e f -> match has_ends e elaborate_type_base (load_word e 12) with
+    | false -> 0
+    | true  -> (
+      let _ := store_word f lock_some_off (load_word f lock_some_off + 2);
+      let _ := channel_names b e syntax_node_base (load_word b 20);
+      send_errors e elaborate_type_base (load_word e 12)
+    )
+
+let has_ends : bytes -> u32 -> u32 -> bool :=
+  | e t last -> match t < last with
+    | false -> false
+    | true  -> match type_kind e t - type_sender < 3 with
+      | true  -> true
+      | false -> has_ends e (t + 16) last
+
+// A send_error is a truth value: full is true.
+let send_errors : bytes -> u32 -> u32 -> u32 :=
+  | e t last -> match t < last with
+    | false -> 0
+    | true  -> (
+      let word := load_word e t;
+      let _    := match type_kind e t = type_send_error with
+        | false -> 0
+        | true  -> store_word e t (word - word % 256 + type_bool);
+      send_errors e (t + 16) last
+    )
+
+// The names that mean a channel get a code here, as those of locks.lyr do.
+let channel_names : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let code := match node_kind b node = tree_name with
+        | false -> 0
+        | true  -> match marked_meaning e node with
+          | means_local _    -> 0
+          | means_declared _ -> 0
+          | _                -> channel_code b e node;
+      let _ := match code with
+        | 0 -> 0
+        | _ -> (
+          let word := load_word b node;
+          let _    := store_word b node (word % 16777216 + code * 16777216);
+          store_word e (mark_row node + 4) prelude_mark
+        );
+      channel_names b e (node + 20) last
+    )
+
+let channel_code : bytes -> bytes -> u32 -> u32 :=
+  | b e name -> match channel_case b name with
+    | _ when channel_family b name     -> word_channel
+    | _ when 0 < channel_member b name -> word_channel
+    | 0     -> 0
+    | found -> (
+      let ty    := coda_node_type b e name;
+      let binds := match ty with
+        | 0 -> false
+        | _ -> 0 < type_kind e (resolve e (coda_unloan e ty)) - type_send_error;
+      match binds with
+        | true  -> 0
+        | false -> 3 + (found - channel_full)
+    )
+
+let lower_channel :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node head arg ty at -> (
+    let member := channel_member b head;
+    match true with
+      | _ when arg = 0                -> (unsupported e missing_expression at, 0)
+      | _ when member = 0             -> lower_channel_new b e f arg ty at
+      | _ when member = receives_item -> lower_receive b e f arg at
+      | _ -> lower_send b e f node arg (member = sends_item) at
+  )
+
+let lower_channel_new :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg ty at -> (
+    let item := resolve e (type_first e (resolve e (type_first e ty)));
+    let room := lower_scalar b e f arg at;
+    match true with
+      | _ when opposite (ir_goes_on e f) -> (0, 0)
+      | _ when fr_has_scopes f           -> (unsupported e missing_expression at, 0)
+      | _ -> (
+        let (first, stride) := channel_items e item at;
+        let align := larger 8 (coda_layout_align e item at);
+        let zero  := emit_const32 e f 0 at;
+        let meets := emit_binary e f op_eq  room zero  at;
+        let slots := emit_binary e f op_add room meets at;
+        let units := match stride with
+          | 0 -> emit_const32 e f (first / 8) at
+          | _ -> (
+            let most := emit_const32 e f (req_max_bytes / stride) at;
+            let fits := emit_binary e f op_lt_u slots most at;
+            let own  := emit_binary e f op_mul slots (emit_const32 e f (stride / 8) at)
+              at;
+            let all := emit_binary e f op_add own (emit_const32 e f (first / 8) at) at;
+            host_either e f fits all (emit_const32 e f (0 - 1) at)
+          );
+        let block := req_emit_alloc_dyn e f units 8 align at;
+        let full  := ir_new_block e f 0 0 at;
+        let open  := ir_new_block e f 0 0 at;
+        let _     := host_when e f block open full;
+        let _     := ir_enter_block f full;
+        let _     := eff_raise_or_trap e f (fixed_failure failure_oom) at;
+        let _     := ir_enter_block f open;
+        let kind := emit_binary e f op_mul meets (emit_const32 e f channel_meets at) at;
+        let _    := emit_store32 e f block zero at;
+        let _    := channel_put e f block 4  zero  at;
+        let _    := channel_put e f block 8  slots at;
+        let _    := channel_put e f block 12 kind  at;
+        coda_two_i32 e f block block at
+      )
+  )
+
+// The place of the items, and the bytes of one. An item without bytes has no place.
+let channel_items : bytes -> u32 -> u32 -> (u32, u32) :=
+  | e item at -> (
+    let align := larger 8 (coda_layout_align e item at);
+    (round_up 16 align, round_up (coda_layout_size e item at) align)
+  )
+
+let channel_put : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f block off value at -> emit_store32 e f (heap_addr_at e f block off at) value at
+
+// The answer is result () (a, send_error), whose item means nothing behind an ok.
+let lower_send :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f node arg waits at -> (
+    let end := next_sibling b arg;
+    let ((block, item), (vs, vc), slot) := match node_detail b node = call_piped with
+      | true  -> (
+        let found := channel_lent b e f end at;
+        (found, lower_expr b e f arg false, 0)
+      )
+      | false -> (
+        let (gs, gc) := lower_expr b e f arg false;
+        let held := dr_push_inflight e f (coda_node_type b e arg) gs gc at;
+        (channel_lent b e f end at, (gs, gc), held)
+      );
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let kept := match slot with
+          | 0 -> dr_push_inflight e f item vs vc at
+          | _ -> slot;
+        let look := ir_new_block e f 0 0 at;
+        let open := ir_new_block e f 0 0 at;
+        let puts := ir_new_block e f 0 0 at;
+        let full := ir_new_block e f 0 0 at;
+        let done := ir_new_i32_block e f 2;
+        let zero := emit_const32 e f 0 at;
+        let _    := ir_end_jump f look 0 0;
+        let _    := ir_enter_block f look;
+        let told := channel_get e f block 12 at;
+        let gone := emit_binary e f op_and told (emit_const32 e f receiver_gone at) at;
+        let _    := ir_end_test e f gone done (channel_two e f zero zero at) 2 open 0 0;
+        let _    := ir_enter_block f open;
+        let had  := emit_load32 e f block at;
+        let most := channel_limit e f block told at;
+        let _    := host_when e f (emit_binary e f op_lt_u had most at) puts full;
+        let _    := ir_enter_block f full;
+        let one  := emit_const32 e f 1 at;
+        let _    := match waits with
+          | false -> ir_end_jump f done (channel_two e f zero one at) 2
+          | true  -> channel_waits e f look at;
+        let _     := ir_enter_block f puts;
+        let _     := dr_disarm_entry f kept;
+        let place := channel_behind e f block item had at;
+        let _     := coda_layout_store e f item place 0 vs at;
+        let more  := emit_const32 e f 1 at;
+        let _     := emit_store32 e f block (emit_binary e f op_add had more at) at;
+        let _     := clock_moved e f at;
+        let _     := ir_end_jump f done (channel_two e f more zero at) 2;
+        let _     := ir_enter_block     f done;
+        let given := ir_blk_args_vstart f done;
+        let out   := ir_vlist_start f;
+        let _     := ir_vlist_push e f given at;
+        let _     := ir_vlist_push_range e f vs vc at;
+        let _     := ir_vlist_push e f (given + 1) at;
+        (out, vc + 2)
+      )
+  )
+
+// The block of an end that is lent, and the type of the items.
+let channel_lent : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let (place, ty) := lower_exchanged b e f arg at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> match is_end (type_kind e (resolve e ty)) with
+        | true  -> (emit_load32 e f place at, resolve e (type_first e (resolve e ty)))
+        | false -> (unsupported e missing_type_form at, 0)
+  )
+
+let channel_get : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f block off at -> emit_load32 e f (heap_addr_at e f block off at) at
+
+let channel_two : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f left right at -> (
+    let (start, _) := coda_two_i32 e f left right at;
+    start
+  )
+
+// How many items there may be. Without room it is one while a receive waits.
+let channel_limit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f block told at -> (
+    let two   := emit_const32 e f 2 at;
+    let three := emit_const32 e f 3 at;
+    let one   := emit_const32 e f 1 at;
+    let meets := emit_binary e f op_and (emit_binary e f op_shr_u told two   at) one at;
+    let waits := emit_binary e f op_and (emit_binary e f op_shr_u told three at) one at;
+    let idle  := emit_binary e f op_and meets (emit_binary e f op_xor waits one at) at;
+    emit_binary e f op_sub (channel_get e f block 8 at) idle at
+  )
+
+// The place that is so many behind the first item.
+let channel_behind : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f block item count at -> (
+    let (first, stride) := channel_items e item at;
+    let base := heap_addr_at e f block first at;
+    match stride with
+      | 0 -> base
+      | _ -> (
+        let head  := channel_get e f block 4 at;
+        let index := channel_wrap e f block (emit_binary e f op_add head count at) at;
+        coda_elem_addr e f base index stride at
+      )
+  )
+
+let channel_wrap : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f block index at -> (
+    let slots := channel_get e f block 8 at;
+    let fits  := emit_binary e f op_lt_u index slots at;
+    let one   := emit_const32 e f 1 at;
+    let back  := emit_binary e f op_mul slots (emit_binary e f op_xor fits one at) at;
+    emit_binary e f op_sub index back at
+  )
+
+// Give the turn and look again, or go on in a block where the operation is cancelled.
+// Where no other task can have the other end, this never ends.
+let channel_waits : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f look at -> match st_stops f with
+    | false -> ir_end_jump f look 0 0
+    | true  -> (
+      let _ := turn_give_own e f look at;
+      eff_raise_error e f (load_word f st_cancel_off) 0 0 at
+    )
+
+// The answer is option a.
+let lower_receive : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let (block, item) := channel_lent b e f arg at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let types := load_word f ir_atype_count_off;
+        let _     := ir_push_atype e f coda_i32 at;
+        let count := coda_flatten_type e f item at;
+        let done  := ir_new_block e f types (1 + count) at;
+        let none  := ir_new_block e f 0 0 at;
+        let look  := ir_new_block e f 0 0 at;
+        let some  := ir_new_block e f 0 0 at;
+        let empty := ir_new_block e f 0 0 at;
+        let waits := ir_new_block e f 0 0 at;
+        let _     := ir_end_jump f look 0 0;
+        let _     := ir_enter_block f look;
+        let had   := emit_load32 e f block at;
+        let _     := host_when e f had some empty;
+        let _     := ir_enter_block f empty;
+        let told  := channel_get e f block 12 at;
+        let gone  := emit_binary e f op_and told (emit_const32 e f sender_gone at) at;
+        let _     := host_when e f gone none waits;
+        let _     := ir_enter_block f waits;
+        let want  := emit_const32 e f channel_wanted at;
+        let _     := channel_put e f block 12 (emit_binary e f op_or told want at) at;
+        let _     := channel_awaits e f block item look at;
+        let _     := coda_emit_none_jump e f none done item count at;
+        let _     := ir_enter_block f some;
+        let place := channel_behind e f block item (emit_const32 e f 0 at) at;
+        let (vs, _) := coda_layout_load e f item place 0 true at;
+        let _ := channel_takes e f block item at;
+        let _ := clock_moved e f at;
+        let _ := coda_emit_tagged_jump e f 1 vs count done at;
+        coda_finish_join e f done (1 + count) at
+      )
+  )
+
+// The first item leaves, and no receive waits any more.
+let channel_takes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f block item at -> (
+    let one  := emit_const32 e f 1 at;
+    let left := emit_binary e f op_sub (emit_load32 e f block at) one at;
+    let _    := emit_store32 e f block left at;
+    let (_, stride) := channel_items e item at;
+    let _ := match stride with
+      | 0 -> 0
+      | _ -> (
+        let next := emit_binary e f op_add (channel_get e f block 4 at) one at;
+        channel_put e f block 4 (channel_wrap e f block next at) at
+      );
+    channel_unwanted e f block at
+  )
+
+let channel_unwanted : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f block at -> (
+    let rest := emit_const32 e f (0 - 1 - channel_wanted) at;
+    let told := channel_get e f block 12 at;
+    channel_put e f block 12 (emit_binary e f op_and told rest at) at
+  )
+
+// A receive that is cancelled takes nothing out of a queue. But what came to a meeting is
+// its own already, so it goes with it.
+let channel_awaits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f block item look at -> match st_stops f with
+    | false -> ir_end_jump f look 0 0
+    | true  -> (
+      let _     := turn_give_own e f look at;
+      let met   := ir_new_block e f 0 0 at;
+      let gone  := ir_new_block e f 0 0 at;
+      let two   := emit_const32 e f 2 at;
+      let one   := emit_const32 e f 1 at;
+      let told  := channel_get e f block 12 at;
+      let meets := emit_binary e f op_and (emit_binary e f op_shr_u told two at) one at;
+      let some  := emit_binary e f op_and meets (emit_load32 e f block at) at;
+      let _     := host_when e f some met gone;
+      let _     := ir_enter_block f met;
+      let _     := channel_drop_first e f block item at;
+      let _     := ir_end_jump f gone 0 0;
+      let _     := ir_enter_block f gone;
+      let _     := channel_unwanted e f block at;
+      eff_raise_error e f (load_word f st_cancel_off) 0 0 at
+    )
+
+let channel_drop_first : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f block item at -> match dr_type_owns e f item at with
+    | false -> channel_takes e f block item at
+    | true  -> (
+      let place := channel_behind e f block item (emit_const32 e f 0 at) at;
+      let (vs, vc) := coda_layout_load e f item place 0 false at;
+      let _ := channel_takes e f block item at;
+      dr_drop_value e f item vs vc at
+    )
+
+// The end of an end. That of the receiver drops the queue, the first item first, and the
+// last of both gives the block back.
+let channel_leave : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f t block at -> (
+    let item := resolve e (type_first e t);
+    let gone := match type_kind e t = type_sender with
+      | true  -> sender_gone
+      | false -> receiver_gone;
+    let last := ir_new_block e f 0 0 at;
+    let done := ir_new_block e f 0 0 at;
+    let told := channel_get e f block 12 at;
+    let own  := emit_const32 e f gone at;
+    let _    := channel_put e f block 12 (emit_binary e f op_or told own at) at;
+    let _    := clock_moved e f at;
+    let _    := match gone = receiver_gone with
+      | false -> 0
+      | true  -> match dr_type_owns e f item at with
+        | false -> 0
+        | true  -> channel_empties e f block item at;
+    let other := emit_const32 e f (sender_gone + receiver_gone - gone) at;
+    let ends  := channel_get e f block 12 at;
+    let _     := host_when e f (emit_binary e f op_and ends other at) last done;
+    let _     := ir_enter_block f last;
+    let (first, stride) := channel_items e item at;
+    let align := larger 8 (coda_layout_align e item at);
+    let slots := channel_get e f block 8 at;
+    let bytes := emit_binary e f op_mul slots (emit_const32 e f (stride / 8) at) at;
+    let units := match stride with
+      | 0 -> emit_const32 e f (first / 8) at
+      | _ -> emit_binary e f op_add bytes (emit_const32 e f (first / 8) at) at;
+    let _ := req_emit_free_dyn e f block units 8 align at;
+    let _ := ir_end_jump f done 0 0;
+    ir_enter_block f done
+  )
+
+let channel_empties : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f block item at -> (
+    let loop := ir_new_block e f 0 0 at;
+    let some := ir_new_block e f 0 0 at;
+    let none := ir_new_block e f 0 0 at;
+    let _    := ir_end_jump f loop 0 0;
+    let _    := ir_enter_block f loop;
+    let _    := host_when e f (emit_load32 e f block at) some none;
+    let _    := ir_enter_block f some;
+    let _    := channel_drop_first e f block item at;
+    let _    := ir_end_jump f loop 0 0;
+    ir_enter_block f none
+  )
