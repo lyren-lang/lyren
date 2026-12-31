@@ -241,6 +241,12 @@ row with the addend. This avoids retaining a separate product and its
 limbs. When both factors need several limbs, multiply first. Otherwise
 each row could copy most of a long addend.
 
+When adding two checked numerals, a positive single-limb addend can
+change only the low limb if there is no carry. Reuse the immutable high
+part in that case. A zero addend keeps the original sharing rule, and
+a carry or two multi-limb operands use ordinary addition. This shortcut
+is local to checking source terms. Kernel arithmetic is unchanged.
+
 Multiplying a sum by zero returns zero and multiplying by one reuses
 the sum. For a larger numeral, link the terms in reverse order and
 scale only their coefficients. Start with the constant, if present.
