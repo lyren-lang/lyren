@@ -70,6 +70,13 @@ While both lists have nondecreasing end offsets and no span is
 reversed, it can skip declarations ending before the name and
 bindings ending outside its declaration. It still checks both ends
 of every candidate. Otherwise it scans both lists in arena order.
+With at least 32 candidate bindings, the parser remembers up to 64
+unnumbered spellings it has already ruled out as local in the same
+declaration. A bucket hit must match the source bytes. Splitting
+inputs or indexing appended nodes discards those answers. The
+[unit limits test](../build/tests/limits.lyr) puts 1,024 bindings
+and 8,192 grouped calls in one declaration and shadows the callee
+in another.
 After four unnumbered lookups it also indexes up to 4,096 declarations
 from the unit list. Only plain names enter spelling buckets. The lookup
 checks the module and spelling on each hit, scans other patterns and

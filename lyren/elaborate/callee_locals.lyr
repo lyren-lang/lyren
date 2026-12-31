@@ -9,8 +9,8 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // Above the rest marks there are 314,128 bytes of retired tokens.
-// The callee table uses 49,164 bytes. Three cursors, a flag and one word
-// per node need at most 262,096 more, for a total of 311,260.
+// The callee table uses 49,164 bytes. Three cursors, a flag, an owner,
+// 64 names and one word per node need at most 262,356 more (311,520 total).
 // Declarations grow up, possible bindings down. No row is both.
 let call_queries : u32 := not_rest_marks + syntax_node_limit
 
@@ -26,15 +26,20 @@ let call_cursor : u32 := call_links + 4096 * 8
 
 let call_unordered : u32 := call_cursor + 12
 
-let call_decls : u32 := call_cursor + 16
+let call_saved_owner : u32 := call_cursor + 16
+
+let call_misses : u32 := call_saved_owner + 4
+
+let call_decls : u32 := call_misses + 64 * 4
 
 let call_locals : u32 := syntax_parse_size
 
 let start_call_index : bytes -> u32 :=
   | b -> (
-    let _ := store_word b call_queries   0;
-    let _ := store_word b call_unordered 0;
-    let _ := store_word b call_cursor    syntax_node_base;
+    let _ := store_word b call_saved_owner 0;
+    let _ := store_word b call_queries     0;
+    let _ := store_word b call_unordered   0;
+    let _ := store_word b call_cursor      syntax_node_base;
     let _ := store_word b (call_cursor + 4) call_decls;
     store_word b (call_cursor + 8) call_locals
   )
@@ -42,6 +47,7 @@ let start_call_index : bytes -> u32 :=
 let index_call_nodes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b node last up down -> match node < last with
     | false -> (
+      let _ := store_word b call_saved_owner 0;
       let _ := store_word b call_cursor last;
       let _ := store_word b (call_cursor + 4) up;
       store_word b (call_cursor + 8) down
@@ -106,9 +112,9 @@ let call_may_be_local : bytes -> u32 -> bool :=
             let base := call_locals - 4;
             let low  := call_bound b base local (0 - 4) start;
             let high := call_bound b base local (0 - 4) (end + 1);
-            call_shadow b name start end (low + 4) (high + 4)
+            query_shadow b name top (low + 4) (high + 4)
           )
-          | _                 -> call_shadow b name start end call_locals stop
+          | _                 -> query_shadow b name top call_locals stop
       )
   )
 
@@ -136,6 +142,43 @@ let call_owner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when node_end b node < end     -> call_owner b start end (at + 4) stop
         | _                                -> node
     )
+
+// A long sequence can call the same global thousands of times. Keep
+// misses only for one declaration, until split_inputs can change a
+// pattern or a pipeline appends nodes. Group removal changes argument
+// links, not the spelling of a binding. Compare unnumbered names only.
+let query_shadow : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b name top at stop -> (
+    let cacheable := match true with
+      | _ when at < stop + 32 * 4 -> false
+      | _ when top = 0            -> false
+      | _                         -> name_number b name = 0;
+    let start := node_start b top;
+    let end   := node_end   b top;
+    match cacheable with
+      | false -> call_shadow b name start end at stop
+      | true  -> (
+        let _ := match load_word b call_saved_owner = top with
+          | true  -> 0
+          | false -> (
+            let _ := clear_call_words b call_misses call_decls;
+            store_word b call_saved_owner top
+          );
+        let hash := source_sum b (node_start b name) (node_end b name) 0;
+        let slot := call_misses + hash % 64 * 4;
+        let prev := load_word b slot;
+        let hit  := match prev with
+          | 0 -> false
+          | _ -> spelled_one_way b prev name;
+        match true with
+          | _ when hit -> false
+          | _ when call_shadow b name start end at stop -> true
+          | _ -> (
+            let _ := store_word b slot name;
+            false
+          )
+      )
+  )
 
 let call_shadow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b name start end at stop -> match stop < at with
@@ -165,7 +208,7 @@ let missing_unit_callee : bytes -> u32 -> u32 -> bool :=
         | false -> (
           let _ := match n with
             | 4 -> (
-              let _ := clear_call_buckets b call_patterns;
+              let _ := clear_call_words b call_patterns call_links;
               let _ := index_unit_names b first call_links;
               store_word b call_queries 5
             )
@@ -179,12 +222,12 @@ let missing_unit_callee : bytes -> u32 -> u32 -> bool :=
     )
     | _ -> declaration_of b name first = 0
 
-let clear_call_buckets : bytes -> u32 -> u32 :=
-  | b at -> match at = call_links with
+let clear_call_words : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match at = end with
     | true  -> 0
     | false -> (
       let _ := store_word b at 0;
-      clear_call_buckets b (at + 4)
+      clear_call_words b (at + 4) end
     )
 
 // Only a plain name has an immutable spelling. Read other patterns
