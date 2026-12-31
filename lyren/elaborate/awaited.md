@@ -42,7 +42,7 @@ Without a polymorphic demand, [chapter 10](../.x/spec/10-elaboration.md#infer-fr
 - **What proves**: operands beside a known type, arguments to known-type functions, constructor patterns, and numeric operators/numeral patterns proving an open number (`| a b -> a + b + bonus`, `| n -> 2 * n + a`; [TYP.TERM.046–047, 068–071](../.x/tests/types/terms/inputs.lyr)). Suggestions (`p.age`, `xs[i]`, `x / 2`, `!x`, lending calls), non-name patterns, waiting overloads, text holes, and conversions prove nothing.
 - **Open numbers and nested inputs**: an open number settles via [calls](#a-number-that-the-calls-fix) for declarations or via later uses for locals (`let twice := | n -> 2 * n; twice (u32 4)`, numerals checked at declaration end; [TYP.TERM.072–076](../.x/tests/types/terms/inputs.lyr)). Outer waiting inputs (`| a -> (| b -> (| c -> a + b + c))`) must also settle (unused returned inputs take a letter beside a number; up to 5 tracked; [TYP.TERM.082–090](../.x/tests/types/terms/returned.lyr), [099–113](../.x/tests/types/terms/returned_free.lyr)).
 - **Restrictions**: types holding functions or non-text loans need written types (neither surrounding inputs nor open pairs may generalize around them: `awaits_input`, `hides_use`, [untold_function_outside](../../tests/soundness/ownership/untold_function_outside.lyr), [untold_result_twice](../../tests/soundness/ownership/untold_result_twice.lyr), [untold_loan_open](../../tests/soundness/ownership/untold_loan_open.lyr)). Only inputs in the value's span count. Any error while waiting (e.g. double move in [told_owner_twice](../../tests/soundness/ownership/told_owner_twice.lyr)) or self-recursion stays `unsupported binder`.
-- **Clauses held in locals/tables**: `told_within` ([told_inputs.lyr](told_inputs.lyr)) settles open numbers in locals holding closures (`cons`, fields, `some`, partial calls like `map (| n -> n * 10)`) and declaration tables (`let ops := (inc := (| n -> n + 1), ...)`). Multiple widths in a local give `unsupported generic`; hidden numbers stay waiting ([TYP.TERM.120–134](../.x/tests/types/terms/held.lyr), [190–211](../.x/tests/types/terms/tables.lyr)).
+- **Clauses held in locals/tables**: `told_within` ([told_inputs.lyr](told_inputs.lyr)) settles open numbers in locals holding closures (`cons`, fields, `some`, partial calls like `map (| n -> n * 10)`) and declaration tables (`let ops := (inc := (| n -> n + 1), ...)`). Multiple widths in a local give `unsupported generic`; hidden numbers stay waiting ([TYP.TERM.120–134](../.x/tests/types/terms/held.lyr), [190–213](../.x/tests/types/terms/tables.lyr)).
 - **Arrow held in a local**: before block exit, `told_after_uses` retries proving an unknown arrow input for `let fs := ((| s -> s), true); let (f, x) := fs; f x` and `let (f, x) := ((| s -> s), true); f x` (`open_local` in [openings.lyr](openings.lyr)). Input and result must be complete, copyable, and free of loans/functions, with no second waiting input or suggestion; binding stays monomorphic ([TYP.TERM.131, 135–152](../.x/tests/types/terms/held.lyr)).
 
 ## The numbers of a table
@@ -59,7 +59,7 @@ let ops := (
 Its uses fix the number of `n` in each field as calls fix that of a function, but such a
 value is not general. So all uses of the unit share the number, no use copies it, and
 what does not fit it is a type error, see
-[TYP.TERM.190–211](../.x/tests/types/terms/tables.lyr).
+[TYP.TERM.190–213](../.x/tests/types/terms/tables.lyr).
 [table_numbers.lyr](table_numbers.lyr) marks each number of the table and what it knows
 about it.
 
@@ -69,7 +69,7 @@ about it.
 | `ops.inc (u8 5)` and `ops.inc (u16 5)`, also through `let bump := \| n -> ops.inc n` | A type error at the second argument |
 | `ops.inc (u8 5)` where the field is `\| n -> n + 300` or `\| n -> n + (-1)` | A type error at the numeral |
 | None of `ops.inc` | Accepted. Its number takes the default, a `u32` |
-| Only `ops.inc 5` | `unsupported binder` at `n` |
+| Only `ops.inc 5`, or `ops.inc x` for `let x := 5` [in front of](../../tests/soundness/types/number_before_table.lyr) or behind the table | `unsupported binder` at `n` |
 | One with the number of a local such as `let n := 5`, and one at another width | [`unsupported generic`](../../tests/soundness/types/table_number_local.lyr), since full Lyren generalizes the local |
 
 The default needs care. Full Lyren computes at it with exact integers, and a `u32`
@@ -82,6 +82,12 @@ of its value](../../tests/soundness/types/table_number_beside.lyr), from
 numeral that no `u32` holds, as `4294967296` or `-1` in a clause that nothing uses, is
 [`unsupported expression`](../../tests/soundness/types/table_number_past_default.lyr) as
 for any other default, and never a type error.
+
+A constant such as `let x := 5` keeps its number open for its uses too. Once it met one that
+calls fix, of a table or [of a function](../../tests/soundness/types/number_before_function.lyr),
+`close_kept` leaves it to `close_held`, which decides both. A default given before would
+look like a type that a call told. So a number has the same verdict in any order of the
+declarations.
 
 ## A number that the calls fix
 
