@@ -35,8 +35,9 @@ adds what belongs to the use:
 - An operator, an order, a hole, a conversion, an index and a `match` whose patterns
   bind nothing read the digits and leave the owner in its name, also behind a loan.
 - A name or a constant with a known range, by the list above, copies.
-- A second use of any other name is an error if the number comes from an input that no
-  guard speaks of, and unsupported `effects` where the range is unread.
+- A second use of any other name is an error if the number comes from an input, from the
+  result of a call or from a part of one of these. No guard and no arm changes this. It is
+  unsupported `effects` where the range is unread.
 - A function that copies its argument leaves a [note](copied.lyr) on the type. The range
   of the argument has to answer it. Where the type stands inside of another one, as in
   `list.map dup xs`, the call is unsupported `generic`.
@@ -88,8 +89,6 @@ never emits a dynamic comparison.
 - Under a row without the request a sum is unsupported `effects` where the range of an
   operand is unread, as that of the result of a call or of an input that a guard compares
   with anything but a numeral. A proof could still bound it, so this is no rejection.
-- A second use of an input that a guard bounds is unsupported `effects` in a function of
-  several clauses. Chapter 15 rejects it (`TYP.ARITH.153`).
 - Where a provider in scope serves the digits, as in `with (alloc r) (n + n)`, the sum is
   unsupported `region`, and so is a call there that may request storage and gives an
   exact number. The type of a number has no region that could tell where its digits end.
