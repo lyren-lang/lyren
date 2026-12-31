@@ -155,6 +155,14 @@ frame pointer before the result is reloaded and the frame advances.
 Changing record 220 from Const 44 to Jump 44 must enter the middle of
 the slot store and trap without output on the last valid index.
 
+The two-byte wrapper stores A then B. Check the result, scratch bytes
+2, 4, 12 and 13 and bytes 64 through 66. Byte 13 must be zero above
+the saved low byte. Writing A at 32 changes the base to
+65 and sends B to 66. At 45 it changes the high byte to A. At 40 it
+changes the index and at zero it selects a different frame. Both must
+trap on the second put. Also reject an initial index of seven in eight
+bytes and a quotient of 256.
+
 The two word writes in `word_copies` use the same address register. The
 first writes ABCD at 15, leaving BCA at 16 through 18. The second writes
 ABCD at 11 through 15 in separate runs. Check both returned addresses and

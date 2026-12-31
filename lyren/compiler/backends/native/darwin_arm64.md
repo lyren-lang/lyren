@@ -144,6 +144,21 @@ that holds it gets the code in place:
 | 74, 75 | Call computing a scaled address | Preserve the argument stores and use ADD with LSL or MADD |
 | 76 | Call returning the result of put4 | Store four arguments with STP and reload the result after the write |
 | 77, 78 | Call reading a byte | Check offset + i or offset + i × factor and use LDRB |
+| 79 | Call writing two bytes | Use STP, AND and LSR and keep both checked byte writes |
+
+Group 79 recognizes a 55-record wrapper. The first 18 records match
+the four-argument setup of group 76. Use AND for the remainder by
+256 and save the first put's result in slot 48. The first write can
+change the frame pointer, base, length, index or value. Recompute
+the frame address and reload all four arguments. Add one to the
+index in 32 bits. LSR gives the quotient by 256, which must still
+fit a byte. Each put checks its own index and address. Restore the
+frame only after the second write. Return the second byte.
+
+Four arguments become one result. Reserve three spare operands and
+two return slots. Charge 44 records for both moves, 300 for five
+slot stores, 288 for eight loads, 118 for two indexed puts, six for
+arithmetic and two for Call and Return. The total is 758.
 
 Groups 77 and 78 recognize direct calls to a checked C0 byte reader.
 Match both frame moves, the constants, every helper and the ending
@@ -321,7 +336,7 @@ to the lower address and the first to the higher address.
 
 A group charges all its records and needs as much room on both stacks as they do.
 It also leaves the lowest 16 bytes of the memory as they do, since a program can
-read them. Groups 66, 69 and 76 through 78 may omit a store at 12 when a
+read them. Groups 66, 69 and 76 through 79 may omit a store at 12 when a
 later store replaces it before anything reads it. Groups 66 and 69 inspect
 at most 32 more records. If the last record starts a slot read or a frame move, stop
 there. Skipping both records would wrap the remaining count.

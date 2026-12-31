@@ -128,9 +128,9 @@ let frame_test : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     load + cmp + check + spare
   )
 
-// A direct call of a C0 wrapper for a checked byte read or word write.
+// A direct call of a C0 wrapper for a byte read or a two- or four-byte write.
 // Match before layout while codes still describes the original records.
-// A dot can stand for several opcodes. Every large Const in the writer has a
+// A dot can stand for several opcodes. Every large Const in a writer has a
 // nonzero operand. Drop at record 34 needs its own opcode test.
 let helper_at : bytes -> bytes -> bytes -> u32 -> u32 :=
   | image codes texts i -> match get (codes, i) with
@@ -140,29 +140,64 @@ let helper_at : bytes -> bytes -> bytes -> u32 -> u32 :=
         let body := ".C.C.C.C.C.C.C.C.C.C3AD3T3M-C.A.CC..C.Cr";
         match get (image, 4 + 5 * (i + 34)) with
           | 2 when spells codes body i 0 40 -> writer_match image codes texts i 0
-          | _                               -> 1
+          | _                               -> half_id image codes texts i
       )
       | _                                   -> 1
     | _                           -> primitive_helper image codes texts i
 
-// The eight records from 20 and the Add at 30 are already exact.
+let half_id : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | image codes texts i -> (
+    let body := ".C.C.C.C.C.C.C.C.CbR2SWC2LW2L.C.C.C.C1A.CbQ2SWC2LW2L.Cr";
+    match spells codes body i 0 55 with
+      | true  -> writer_match image codes texts i 0
+      | false -> 1
+  )
+
+// Both writers set up the frame, store four arguments and read
+// them back. At record 18 the two-byte writer takes a remainder.
 // Check each remaining constant and resolve each Call independently.
 let writer_match : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | image codes texts i j -> match j with
+    | 18 when get (codes, i + 18) = 98 -> half_match image codes texts i 23
     | 20 -> writer_match image codes texts i 28
     | 30 -> writer_match image codes texts i 31
     | 34 -> writer_match image codes texts i 35
     | 39 -> 76
+    | _  -> match writer_value image codes texts (i + j) = writer_operand j with
+      | true  -> writer_match image codes texts i (j + 1)
+      | false -> 1
+
+// Skip the exact tokens for the byte stores, arithmetic and Return.
+// Check both index helpers and the frame move as well as the slots.
+let half_match : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | image codes texts i j -> match j with
+    | 24 -> half_match image codes texts i 29
+    | 37 -> half_match image codes texts i 39
+    | 41 -> half_match image codes texts i 46
+    | 47 -> half_match image codes texts i 52
+    | 54 -> 79
     | _  -> (
-      let arg      := load_word image (5 * (i + j) + 5);
-      let expected := writer_operand j;
-      let actual   := match get (codes, i + j) with
-        | 67 -> primitive_helper image codes texts arg
-        | _  -> arg;
-      match actual = expected with
-        | true  -> writer_match image codes texts i (j + 1)
+      let expected := match j with
+        | 23            -> 63
+        | 29            -> 48
+        | 30            -> 61
+        | 46            -> 63
+        | 52            -> 20
+        | 53            -> 62
+        | _ when j < 37 -> writer_operand (j - 21)
+        | _             -> writer_operand (j - 23);
+      match writer_value image codes texts (i + j) = expected with
+        | true  -> half_match image codes texts i (j + 1)
         | false -> 1
     )
+
+let writer_value : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | image codes texts i -> (
+    let arg := load_word image (5 * i + 5);
+    match get (codes, i) with
+      | 67 -> primitive_helper image codes texts arg
+      | _  -> arg
+  )
 
 // The stores descend from slot 44 through 32. The loads ascend.
 // Save the value again at 48 before the index and word helpers.
@@ -213,6 +248,35 @@ let put_word : bytes -> u32 -> u32 :=
     let drop   := cache_drop t;
     let result := slot_load t 48;
     let end    := at + store + drop + result;
+    end + frame_move t 20 (pos + end)
+  )
+
+// Keep all four registers through the first store. The word at 12
+// holds the base when the low byte is written. That byte can change
+// the frame pointer, a slot or the scratch word, so save its result
+// at 48 in the current frame and reload all arguments. The quotient
+// must still fit a byte. Both puts check the index and the address.
+let put_half : bytes -> u32 -> u32 :=
+  | t pos -> (
+    let enter := frame_move t 4294967276 pos;
+    let args  := ensure t 4;
+    let high  := store_pair t 40;
+    let low   := store_pair t 32 + word_left t;
+    let _     := push_entry t 1 0;
+    let _     := push_entry t 1 0;
+    let _     := push_entry t 1 0;
+    let _     := push_entry t 1 0;
+    let mask  := by_power t 49 (get (t, 2562) - 1) 8;
+    let pre   := enter + args + high + low + mask;
+    let first := put_byte_reg t (pos + pre) (get (t, 2562) - 4);
+    let saved := slot_store t 48 + word_left t;
+    let base  := slot_pair t 32;
+    let index := slot_load t 40;
+    let next  := with_immediate t 45 ((get (t, 2562) - 1) % 9) 1;
+    let value := slot_load t 44;
+    let shift := by_power t 48 (get (t, 2562) - 1) 8;
+    let at    := pre + first + saved + base + index + next + value + shift;
+    let end   := at + indexed_put t (pos + at);
     end + frame_move t 20 (pos + end)
   )
 
