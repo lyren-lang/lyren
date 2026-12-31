@@ -156,3 +156,44 @@ processes finished sooner, with later calls at 594–763 µs before and
 557–686 µs after (p10–p90). Only seven SwiftShader processes finished
 sooner. The replay forces a split on SwiftShader. Normal CPU selection
 is unchanged.
+
+## Moving private buffers on eviction
+
+When a private pipeline moves to a new command, its private buffers
+can follow it. Skip the old shared prefix because the survivor owns
+those buffers. Also skip the new shared prefix because the survivor
+can lend those buffers. For each remaining binding, require enough
+capacity for the new range, including padding. Charge the entire
+capacity against the 16 MiB limit before transferring ownership.
+A setup failure releases the transferred buffers with the new recording.
+
+In the [interleaved replay](#alternating-widths-and-heights), the
+sixth call leaves a split input large enough for either schedule.
+The seventh can now keep the preceding direct output for 64 rows.
+The eighth can keep the split scratch space for three rows. No later
+call in the cycle needs a fresh buffer.
+
+After the existing allocation retry, the test opens a fresh device,
+runs the direct and split schedules and revisits the direct command.
+The next split inherits all three private buffers. Inject a device
+error at the end of recording. Expect a second error on stderr, no
+submission of that split, and a successful direct call without any
+new buffer. The test simulates the error before submission.
+
+Repeat the [timing procedure](#pipeline-timing-on-apple-m2-max) against
+`28eddfccd7` for 12 and 120 interleaved calls without the failure tests.
+Count successful buffer creations. Check the ranges and sums as before.
+Later times start at call seven. Each row gives medians from 16 process
+pairs, alternating which executable runs first.
+
+| Driver | Calls | Buffers | Process (ms) | Later calls (µs) | Later wins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| MoltenVK | 12 | 21 → 15 | 89.63 → 88.48 | 640 → 607 | 78/96 |
+| MoltenVK | 120 | 75 → 15 | 356.58 → 356.22 | 609 → 580 | 1341/1824 |
+| SwiftShader | 12 | 21 → 15 | 208.71 → 207.92 | 583.5 → 609.5 | 58/96 |
+| SwiftShader | 120 | 75 → 15 | 495.47 → 495.06 | 600.5 → 598 | 952/1824 |
+
+Over 120 calls, requested storage fell from 15,828,024 to 15,749,600
+bytes. Ten MoltenVK processes and eight SwiftShader processes finished
+sooner. SwiftShader's shorter run had a higher median for later calls.
+The replay forces a split on both drivers. CPU tuning still skips it.

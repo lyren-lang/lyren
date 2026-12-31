@@ -385,6 +385,7 @@ static int record(struct gpu_session *s) {
       p->mapped[i] = other->mapped[i];
       continue;
     }
+    if (p->buffers[i]) continue;
     size_t bytes = storage_bytes(p, i);
     result = buffer(s->gpu, device, &p->buffers[i], &p->memory[i], bytes,
                     &p->mapped[i]);
@@ -486,6 +487,29 @@ static int fits(const struct recording *a, const struct recording *b) {
          payload(a, 0) + payload(b, shared_prefix(a, b)) <= 16 * 1024 * 1024;
 }
 
+// The evicted pipeline fixes the number and roles of all bindings.
+// Move only private buffers that the survivor cannot lend. Charge their
+// full capacity, even though descriptors use the new logical lengths.
+static void move_buffers(struct gpu_session *s, struct recording *next) {
+  struct recording *old = &s->previous;
+  uint32_t shared = shared_prefix(&s->last, next);
+  uint32_t count = next->count + (next->chunk != 0);
+  for (uint32_t i = s->shared; i < count; ++i) {
+    if (i < shared || buffer_bytes(old, i) < storage_bytes(next, i)) continue;
+    next->capacity[i] = buffer_bytes(old, i);
+    if (!fits(&s->last, next)) {
+      next->capacity[i] = 0;
+      continue;
+    }
+    next->buffers[i] = old->buffers[i];
+    next->memory[i] = old->memory[i];
+    next->mapped[i] = old->mapped[i];
+    old->buffers[i] = VK_NULL_HANDLE;
+    old->memory[i] = VK_NULL_HANDLE;
+    old->mapped[i] = NULL;
+  }
+}
+
 static int prepare(struct gpu_session *s, const struct recording *key,
                    const uint32_t *shader) {
   struct recording *p = &s->last, *other = &s->previous;
@@ -506,6 +530,7 @@ static int prepare(struct gpu_session *s, const struct recording *key,
   // Keep the evicted entry's private pipeline when only the commands
   // change. A shared pipeline is already available from the survivor.
   if (!s->shared_pipeline && same_pipeline(other, key, shader)) {
+    move_buffers(s, &next);
     discard_commands(s, other);
     next.shader = other->shader;
     copy_pipeline(&next, other);

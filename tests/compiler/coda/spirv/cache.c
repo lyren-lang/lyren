@@ -163,6 +163,26 @@ static void limits(void) {
   --b.words[0];
   ++b.words[3];
   assert(payload(&a, 0) == payload(&b, 0) && !fits(&a, &b));
+
+  // Growing the first binding stops sharing. The second private buffer
+  // would put the pair one word over budget. The third still fits.
+  struct gpu_session s = {
+    .last = {.count = 2, .words = {1048575, 2}},
+    .previous = {.count = 3, .words = {1048575, 1048576, 1048576}},
+    .shared = 1,
+  };
+  next = (struct recording){.count = 3, .words = {1048576, 1048575, 1048576}};
+  assert(fits(&s.last, &next));
+  move_buffers(&s, &next);
+  assert(!next.capacity[0] && !next.capacity[1] && next.capacity[2] == 4 * 1048576);
+
+  // A smaller second binding cannot take ownership of a shared buffer
+  // even when the first binding is too large to borrow.
+  s.previous = s.last;
+  s.shared = 2;
+  next = (struct recording){.count = 2, .words = {1048576, 1}};
+  move_buffers(&s, &next);
+  assert(!next.capacity[1]);
 }
 
 // DP vector at the request limit. Each recording uses 12 MiB. Both
@@ -362,6 +382,7 @@ static void batches(struct gpu_session *s, unsigned split) {
 static void interleave(struct gpu_session *s) {
   static uint32_t input[1048576];
   unsigned before = attempts;
+  uint64_t peak = 0;
   for (unsigned r = 0; r < 12; ++r) {
     unsigned split = r % 2;
     unsigned width = split ? 349525 : 16384;
@@ -383,6 +404,8 @@ static void interleave(struct gpu_session *s) {
     if (split) assert(ranges[1] == 4 * rows * 171 && ranges[2] == ranges[1]);
     assert(!memcmp(s->last.mapped[1], expected, 4 * rows));
     assert(!s->shared_pipeline);
+    if (r == 5) peak = requested;
+    if (r >= 6) assert(requested == peak);
   }
   assert(attempts == before + 2);
 
@@ -393,6 +416,31 @@ static void interleave(struct gpu_session *s) {
   assert(!submit_bindings(s, shader[0], length[0], 64, 1, 16, 1, 2, retry, 0));
   assert(!s->previous.shader && !s->shared_pipeline && attempts == before + 3);
   for (unsigned i = 0; i < 16; ++i) assert(!s->last.mapped[1][i]);
+  release_device(s);
+  assert(!live_buffers);
+}
+
+// A hit makes the larger split the oldest entry. None of its three
+// buffers are shared. Move them all, then fail before the first submit
+// at the new height. Only the direct command should remain.
+static void failed_move(struct gpu_session *s) {
+  struct binding direct[] = {{NULL, 16 * 16384}, {NULL, 16}};
+  struct binding split[] = {{NULL, 3 * 349525}, {NULL, 3}};
+  unsigned before = submissions;
+  assert(!submit_bindings(s, shader[0], length[0], 64, 1, 16, 1, 2, direct, 0));
+  assert(!submit_bindings(s, shader[1], length[1], 64, 1, 3, 1, 2, split, 2048));
+  assert(!submit_bindings(s, shader[0], length[0], 64, 1, 16, 1, 2, direct, 0));
+  assert(!s->shared && live_buffers == 5);
+  uint64_t peak = requested;
+  split[0].words = 2 * 349525;
+  split[1].words = 2;
+  failure = VK_ERROR_DEVICE_LOST;
+  late = 1;
+  assert(submit_bindings(s, shader[1], length[1], 64, 1, 2, 1, 2, split, 2048));
+  assert(!late && requested == peak && submissions == before + 3);
+  assert(!s->last.shader && s->previous.shader && live_buffers == 2);
+  assert(!submit_bindings(s, shader[0], length[0], 64, 1, 16, 1, 2, direct, 0));
+  assert(requested == peak && submissions == before + 4);
   release_device(s);
   assert(!live_buffers);
 }
@@ -419,6 +467,7 @@ int main(int argc, char **argv) {
     assert(destroyed == 3 && submissions == 24);
     interleave(&s);
     assert(destroyed == 7 && submissions == 37);
+    failed_move(&s);
     close_device(&s);
     return 0;
   }
