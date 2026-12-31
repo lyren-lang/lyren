@@ -97,6 +97,16 @@ a ninth site must exceed the table limit. With −23 as the base and no
 extra addition, the result costs 2,016 units. Redirecting that tail jump
 to the nullary leaf must lose the proof.
 
+For an [ordinary address call](../../../../coda/lift/README.md#wire-v2),
+keep the table full. Add a constant at 73,955 and an address calculation
+at 73,961. With one or eight sites, `(-29 + 5) + 6 * 4` returns the
+initial zero, writes `5` on `three.` and spends 1,924 units. Without the
+adjustment use −24 and spend 1,922. When the base takes 64,496 bytes,
+the two outer frames must still force a trap. Replacing the last filler
+with a five-operand base keeps that function numbered and spends 1,932.
+Refuse a ninth site, a different slot, a subtraction, a recursive base
+or one taking an argument.
+
 In the affine cases use the call at 251 to supply the initial count.
 The leaf at 73,955 saves its one argument to slot zero. First it returns
 `0 + x` with input zero. Then it returns `(0 - 12) + x * 3` with input

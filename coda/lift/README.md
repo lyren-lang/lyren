@@ -62,6 +62,16 @@ If definitions exceed 4,094, numbering retries once:
   the existing expansion limits. Neither the jump nor the address
   calculation moves. The proof uses the same byte per head as the call
   count, after its last use. See the [limit cases](../../tests/compiler/coda/lift/README.md#boundary-cases).
+- **Ordinary calls to address calculations:** On the same retry, expand
+  a unary calculation at one through eight ordinary sites if the base
+  has the proof above. Reuse the wrapper budgets including this frame.
+  This permits at most eight frames through a constant, or four in front
+  of a numbered call. Keep the entry and jump targets numbered. Save the
+  operand before calling the base, then add any adjustment and the
+  scaled operand modulo 2³². The original call pays for itself. Charge
+  the offset and slot store before it, and the remaining records after
+  it. Preserve all frame checks, even when the stride is zero. See the
+  [tests](../../tests/compiler/coda/lift/README.md#boundary-cases).
 - **Affine leaves:** At one through eight ordinary call sites, expand a
   single argument used as `base + x` or `base + x * stride` modulo 2^32.
   Match the complete 11 to 17 records, including the store and load of
