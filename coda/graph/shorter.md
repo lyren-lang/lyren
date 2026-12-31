@@ -170,6 +170,22 @@ readers still see the masked value. For example,
 returns the mask as well as three shifts. Its last shift still needs
 `n & 62`, which clears a bit that the shift reads.
 
+## Adjacent lanes
+
+Two adjacent 32-bit lanes of the same vector make one 64-bit lane when
+the first index is even. For `k` equal to 0 or 1, zero-extending lane
+`2*k` puts its bits at positions 0 through 31. Shifting the zero-extended
+lane `2*k + 1` left by 32 puts its bits at positions 32 through 63.
+The bitwise or in either order is exactly `lane.i64 v[k]`. This follows
+from [lane numbering](vectors.md) and requires no new load or alignment.
+
+[The example](../../tests/compiler/coda/graph/modules/joined_lanes.coda)
+takes both halves in opposite operand orders. [After folding and removing
+dead code](../../tests/compiler/coda/graph/modules/joined_lanes_less.coda),
+the vector remains live. Other uses of either narrow lane still need it.
+[Suite 52](../../tests/compiler/coda/graph/passes.txt) changes the shift,
+extension, lane width, source vector and starting index independently.
+
 ## Halves of a word
 
 A program of S0 has a word of 64 bits as two of 32, and the lifter

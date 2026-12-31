@@ -189,23 +189,28 @@ let is_narrow : bytes -> u32 -> bool :=
 //
 //   low  = low / 2^k + high * 2^(32 - k)     high = high / 2^k
 //   high = high * 2^k + low / 2^(32 - k)     low  = low * 2^k
-let {pub} shift := (
+// The halves can also be adjacent lanes of one vector. In that case
+// the whole word is itself a lane, and only the vector is needed.
+let {pub} combination := (
   | still
-  | moved (u32, u32, u32)
+  | moved  (u32, u32, u32)
+  | picked (u32, u32)
 )
 
-// The operation, a place that names the word, and the count.
-let {pub} shift_of : bytes -> u32 -> shift :=
+// For a shift, the operation, a place naming the word and the count.
+// For a lane, its instruction cell and a place naming the vector.
+let {pub} combination_of : bytes -> u32 -> combination :=
   | b at -> (
     let x := operand b at 2;
     let y := operand b at 4;
-    match shift_by b x y with
-      | still     -> shift_by b y x
-      | moved how -> moved how
+    match combine b x y with
+      | still      -> combine b y x
+      | moved how  -> moved how
+      | picked how -> picked how
   )
 
 // Only one half takes bits from the other. The other one tells the word and the count.
-let shift_by : bytes -> u32 -> u32 -> shift :=
+let combine : bytes -> u32 -> u32 -> combination :=
   | b x y -> (
     let low  := from b extend x;
     let high := raised b y |> from b extend;
@@ -222,8 +227,38 @@ let shift_by : bytes -> u32 -> u32 -> shift :=
       )
       | _               -> (0, 0, 0);
     match named with
-      | 0 -> still
+      | 0 -> lane_pair b low high
       | _ -> moved (op, named, count)
+  )
+
+// The low and high halves have already passed the zext and shift tests.
+// A lane cell has operation 73, shape 2 for i32 or 3 for i64, and the
+// index in steps of 2048. Only an even lane and its successor can share
+// a whole i64 lane. Return its operation and a place naming the vector.
+let first_lane := 73 + 256 * 2
+
+let third_lane := first_lane + 2048 * 2
+
+let lane_pair : bytes -> u32 -> u32 -> combination :=
+  | b low high -> match low with
+    | 65535                 -> still
+    | _ when high = nothing -> still
+    | _ -> (
+      let left := place b low;
+      match operation_at b left with
+        | cell when cell = first_lane -> next_lane b left high 0
+        | cell when cell = third_lane -> next_lane b left high 1
+        | _                           -> still
+    )
+
+let next_lane : bytes -> u32 -> u32 -> u32 -> combination :=
+  | b left high k -> (
+    let right := place b high;
+    match operation_at b right with
+      | op when op = cells.load b left + 2048 -> match operand b left 2 with
+        | v when v = operand b right 2 -> picked (73 + 256 * 3 + 2048 * k, left + 2)
+        | _                            -> still
+      | _                                     -> still
   )
 
 // Whether a word is the low half of v by 2^k and the high half times 2^(32 - k). Return
