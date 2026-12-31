@@ -458,6 +458,34 @@ Median peak footprint stayed flat. Searching for `.ly` in 128
 copies of `x` per field took 45.6% less time. On 32 dots it took
 0.9% more, and on 16 copies of `.l` it took 2.4% less.
 
+### Forward substring search in a directory listing
+
+Use the 22,168 paths from `git ls-tree -rz --name-only 46bd66b755`,
+without the final NUL. For names take only the final path component.
+For 48 passes use `text.split_ascii 0` and `text.find` to count the
+hits and sum their byte offsets. Check both totals against splitting
+each matching byte string once from the left in Python.
+
+Build a minimal Full package with `lyr build --release`, the packed
+compiler including #9344 and the library at `46bd66b755` before and
+after changing the first-byte scan. Keep the candidate bound outside
+the loop so a NEON load only needs room in the slice. Use the M2 Max
+procedure above with two warm-up pairs and 25 alternating pairs.
+
+| Needle | Input | Before | After | Time | Cycles | Instructions |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| .ly | Paths | 44.73 | 37.05 | −17.0% | −19.5% | −17.0% |
+| .ly | Names | 39.07 | 29.07 | −25.4% | −27.9% | −17.7% |
+| .lyr | Paths | 45.18 | 36.86 | −18.2% | −20.2% | −18.5% |
+| .lyr | Names | 38.99 | 29.14 | −25.0% | −27.7% | −19.0% |
+| tests/ | Paths | 31.00 | 29.73 | −4.1% | −4.8% | −7.5% |
+| tests/ | Names | 46.81 | 42.35 | −9.2% | −9.4% | −15.3% |
+
+Each executable was 33,896 bytes. Median peak footprint changed
+by at most 16 KiB. A miss may now scan the final bytes that cannot
+begin a full match. The first hit beyond the last valid start ends
+the search without comparing the rest of the needle.
+
 ### Converting ASCII case eight bytes at a time
 
 On M2 Max, use the Full compiler at `1502d7d2a2` with the library at
