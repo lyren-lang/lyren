@@ -51,7 +51,10 @@ whose values read the input `v00096`. All three names share a
 [bucket](../../../lyren/elaborate/limits.md#local-names). A nested block
 shadows the input with a boolean at binding 512. The match reads the
 boolean and its arms need the three integers back. Both the group filter
-and the checker must accept the unit.
+and the checker must accept the unit. A caller before `run0` keeps its
+input below the scope floor on first use. Without a [second
+reading](../../../lyren/elaborate/limits.md#a-second-reading) this gave
+`limit bindings@13375` at the inner binding of `v00096`.
 
 When `f` first calls `g`, the checker still has the input `p1210` of `f`
 on the stack. The input of `g`, `p8434`, shares its bucket.

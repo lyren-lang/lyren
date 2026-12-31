@@ -62,7 +62,9 @@ they counted and trapped without a verdict. Now none does.
 
 ## A second reading
 
-A unit that ends with `limit nesting` or `limit depth` is read once more from the start by
+A unit that ends with `limit nesting` or `limit depth` is read again. So is one that
+ends with `limit bindings` while a caller holds rows below the scope floor of a
+declaration it uses. The caller leaves those rows free in the order chosen by
 [callees.lyr](callees.lyr). This time a declaration is checked after those that it
 names, so no check nests another one, and a chain of 1,000 functions below their callers is
 accepted. A [recursive row](recursion.md#without-a-signature) that changes
@@ -79,13 +81,13 @@ unsupported if either tree bound would be exceeded or if it has used the
 16 slots for these readings.
 
 S0 keeps allocations until the filter exits. The 9 MiB include 65,536 bytes
-for frames, 3,367,244 for the tree and spellings, 1,856,396 for the checker
+for frames, 3,367,244 for the tree and spellings, 1,856,400 for the checker
 and at most 335,836 for the callee walk. Each pass clears the walk's header
 and declaration rows. Stack entries and hidden names are written before use.
 
 All readings in both orders share one 409,600-byte allowance for multi-word
 sum payloads, dictionary marks and repeated byte literals. Running out gives
-`limit types`. This leaves 3,402,572 bytes for the image tags and spare room.
+`limit types`. This leaves 3,402,568 bytes for the image tags and spare room.
 Charge new allocations to `reserve_reading` before constructing them. A sum
 payload of two or more words takes four bytes per word. A selector step
 reserves 80 bytes for its own temporaries. Combining two periodic operands
@@ -111,8 +113,8 @@ of 17 with `limit nesting`.
 
 ## A third reading
 
-A unit that ends the second reading with `limit nesting` or `limit depth` is read a third
-time, in the same order. This time the members of a group wait
+If the second reading reaches one of the same limits under the same conditions,
+the checker reads the unit a third time, in the same order. This time the members of a group wait
 ([#7636](https://github.com/lyren-lang/lyren/issues/7636)): a use of a member whose
 check has not started takes its signature and leaves the body for later, and
 [callees.lyr](callees.lyr) starts the check of each member outside of all others. So a
