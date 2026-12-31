@@ -91,7 +91,15 @@ let flt_top_off := 542560
 // Two words for each node, those that a binder has. The size keeps to 8 bytes.
 let ir_binder_base := 542568
 
-let ir_arena_size  := ir_binder_base + syntax_node_limit * 8
+// The node being lowered, the one of each instruction, and behind the one of the whole
+// function that of the ending of each block, see origins.lyr.
+let ir_node_off   := ir_binder_base + syntax_node_limit * 8
+
+let ir_nodes_base := ir_node_off
+
+let ir_ends_base  := ir_nodes_base + 4 * (ir_inst_limit  + 1)
+
+let ir_arena_size := ir_ends_base  + 4 * (ir_block_limit + 2)
 
 let ir_note_place : bytes -> u32 -> u32 :=
   | f at -> store_word f ir_place_off at
@@ -260,6 +268,8 @@ let ir_reset : bytes -> u32 :=
     let _ := store_word f ir_masks_off       0;
     let _ := store_word f coda_val_depth_off 0;
     let _ := store_word f coda_val_count_off 0;
+    let _ := store_word f ir_node_off        0;
+    let _ := store_word f ir_ends_base       0;
     let _ := fr_reset_fn f;
     let _ := dr_reset_fn f;
     store_word f ir_scratch_top_off 0
@@ -431,89 +441,73 @@ let emit_room : bytes -> bytes -> u32 -> u32 :=
 // Prepend an instruction with pre-allocated `vstart`/`vcount` to `blk`.
 let ir_prepend_inst :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f blk op a b c vstart vcount at -> (
-    let used := load_word f ir_inst_count_off;
-    match true with
-      | _ when elaborate_failed e              -> 0
-      | _ when opposite (used < ir_inst_limit) -> exhausted e limit_steps at
-      | _ -> (
-        let idx  := used + 1;
-        let row  := ir_inst_row idx;
-        let brow := ir_blk_row blk;
-        let head := load_word f (brow + 12);
-        let _    := store_word f ir_inst_count_off idx;
-        let _    := store_word f row head;
-        let _    := store_word f (row  + 4)  op;
-        let _    := store_word f (row  + 8)  a;
-        let _    := store_word f (row  + 12) b;
-        let _    := store_word f (row  + 16) c;
-        let _    := store_word f (row  + 20) vstart;
-        let _    := store_word f (row  + 24) vcount;
-        let _    := store_word f (brow + 12) idx;
-        match head with
-          | 0 -> store_word f (brow + 16) idx
-          | _ -> idx
-      )
-  )
+  | e f blk op a b c vstart vcount at -> match ir_has_room e f at with
+    | false -> 0
+    | true  -> (
+      let brow := ir_blk_row blk;
+      let head := load_word f (brow + 12);
+      let idx  := ir_new_inst f head op a b c vstart vcount;
+      let _    := store_word f (brow + 12) idx;
+      match head with
+        | 0 -> store_word f (brow + 16) idx
+        | _ -> idx
+    )
 
 // Append an instruction (0 results) to a specific block `blk`.
 let ir_append_inst_to :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f blk op a b c at -> (
-    let used := load_word f ir_inst_count_off;
-    match true with
-      | _ when elaborate_failed e              -> 0
-      | _ when opposite (used < ir_inst_limit) -> exhausted e limit_steps at
-      | _ -> (
-        let idx  := used + 1;
-        let row  := ir_inst_row idx;
-        let brow := ir_blk_row blk;
-        let tail := load_word f (brow + 16);
-        let _    := store_word f ir_inst_count_off idx;
-        let _    := store_word f row 0;
-        let _    := store_word f (row + 4)  op;
-        let _    := store_word f (row + 8)  a;
-        let _    := store_word f (row + 12) b;
-        let _    := store_word f (row + 16) c;
-        let _    := store_word f (row + 20) 0;
-        let _    := store_word f (row + 24) 0;
-        let _    := match tail with
-          | 0 -> store_word f (brow + 12) idx
-          | _ -> store_word f (ir_inst_row tail) idx;
-        store_word f (brow + 16) idx
-      )
-  )
+  | e f blk op a b c at -> match ir_has_room e f at with
+    | false -> 0
+    | true  -> ir_new_inst f 0 op a b c 0 0 |> ir_put_last f blk
 
 // Append an instruction to the current block, returning its first virtual vid.
 // One behind the end of its block is refused, since it would run in front of that end.
 let ir_emit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f op a b c vcount at -> (
-    let used := load_word f ir_inst_count_off;
-    match true with
-      | _ when elaborate_failed e              -> 0
-      | _ when opposite (used < ir_inst_limit) -> exhausted e limit_steps at
-      | _ when ir_blk_ended f (ir_cur_blk f)   -> unsupported e missing_expression at
-      | _ -> (
-        let idx    := used + 1;
-        let row    := ir_inst_row idx;
+  | e f op a b c vcount at -> match ir_has_room e f at with
+    | false -> 0
+    | true  -> match ir_blk_ended f (ir_cur_blk f) with
+      | true  -> unsupported e missing_expression at
+      | false -> (
         let vstart := ir_alloc_vids e f vcount at;
-        let blk    := ir_cur_blk f;
-        let brow   := ir_blk_row blk;
-        let tail   := load_word f (brow + 16);
-        let _      := store_word f ir_inst_count_off idx;
-        let _      := store_word f row 0;
-        let _      := store_word f (row + 4)  op;
-        let _      := store_word f (row + 8)  a;
-        let _      := store_word f (row + 12) b;
-        let _      := store_word f (row + 16) c;
-        let _      := store_word f (row + 20) vstart;
-        let _      := store_word f (row + 24) vcount;
-        let _      := match tail with
-          | 0 -> store_word f (brow + 12) idx
-          | _ -> store_word f (ir_inst_row tail) idx;
-        let _ := store_word f (brow + 16) idx;
+        let _      := ir_new_inst f 0 op a b c vstart vcount
+          |> ir_put_last f (ir_cur_blk f);
         vstart
       )
+
+let ir_has_room : bytes -> bytes -> u32 -> bool :=
+  | e f at -> match true with
+    | _ when elaborate_failed e -> false
+    | _ when load_word f ir_inst_count_off < ir_inst_limit -> true
+    | _ -> (
+      let _ := exhausted e limit_steps at;
+      false
+    )
+
+// Fill the next row, which comes in front of `next`, and note where it comes from.
+let ir_new_inst :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f next op a b c vstart vcount -> (
+    let idx := load_word f ir_inst_count_off + 1;
+    let row := ir_inst_row idx;
+    let _   := store_word f ir_inst_count_off idx;
+    let _   := store_word f (ir_nodes_base + 4 * idx) (load_word f ir_node_off);
+    let _   := store_word f row next;
+    let _   := store_word f (row + 4)  op;
+    let _   := store_word f (row + 8)  a;
+    let _   := store_word f (row + 12) b;
+    let _   := store_word f (row + 16) c;
+    let _   := store_word f (row + 20) vstart;
+    let _   := store_word f (row + 24) vcount;
+    idx
+  )
+
+let ir_put_last : bytes -> u32 -> u32 -> u32 :=
+  | f blk idx -> (
+    let brow := ir_blk_row blk;
+    let _    := match load_word f (brow + 16) with
+      | 0    -> store_word f (brow + 12) idx
+      | tail -> store_word f (ir_inst_row tail) idx;
+    store_word f (brow + 16) idx
   )
 
 let ir_end_return : bytes -> u32 -> u32 -> u32 :=
@@ -530,6 +524,8 @@ let ir_end : bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32) -> u32 :=
       let row := ir_blk_row (ir_cur_blk f);
       let (a, b, c) := first;
       let (x, y, z) := last;
+      let _ := store_word f (ir_ends_base + 4 + 4 * ir_cur_blk f)
+        (load_word f ir_node_off);
       let _ := store_word f (row + 20) kind;
       let _ := store_word f (row + 24) a;
       let _ := store_word f (row + 28) b;

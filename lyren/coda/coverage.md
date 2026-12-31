@@ -59,7 +59,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | | Elements of size 0 | Now: a buffer of zero bytes with its capacity at the largest index |
 | | Iterators | Now for the [stages](programs.md#functions-that-a-call-makes) of `env.std.iter.pull` in a program, also of those [that fail](programs.md#values-that-can-fail). The calls between stages are [direct](#iterators), apart from a test of one word where two functions share a type |
 | | Lanes | Now for [groups of 128 bits](hosts.md#lanes) and scalar accesses at the end of a short buffer |
-| [45](../.x/spec/45-inspection.md) | From code back to the source, reports | Design: [below](#from-code-back-to-the-source) |
+| [45](../.x/spec/45-inspection.md) | From code back to the source, reports | Now for the range of each instruction [in the module](origins.md) before the passes. The rest is a design, [below](#from-code-back-to-the-source) |
 | | Measurement | A tool over the finished program. It needs the build identity from the same list and nothing from the lowering |
 
 ## 2. What has to come from elsewhere
@@ -289,7 +289,8 @@ The filter writes these numbers into a list beside the module, with what it assu
 A list beside the module has the ranges of source text for each *place*: a function, a block,
 and in it an instruction or the ending. A store, a `check`, a call without a result and a
 jump have no value, but `cell := x` still needs its range. The list is no part of the
-module, so the code is the same with and without it.
+module, so the code is the same with and without it. [origins.md](origins.md) has what
+`coda_finish` writes now, one range for each place.
 
 - One place can have several ranges: the use, the macro that wrote it, and the definition
   of an instance. A segment of a [state](suspension.md#3-the-state-of-a-computation) names

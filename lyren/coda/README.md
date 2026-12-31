@@ -15,6 +15,9 @@ The lowering is a pipe of three filters, which pass their tables on ([state.lyr]
 
 `//coda/graph:coda_dis` disassembles Wire v2 to [text](../../coda/graph/dis.md).
 
+The letter `S` in front of a request asks for the [source ranges](origins.md) of its
+instructions instead of the module.
+
 With leading `'P'` (Program mode), `next_coda` requires a root `main : () -> T`, renames user `main` internally, and exports only `"main"` (`() -> ()`):
 
 * Printable value: writes `value <result>\n` to stdout via `write` and decimal helpers matching `lyr exec` (arrays print in a loop with caller-supplied room in results or failures).

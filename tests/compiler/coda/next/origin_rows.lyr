@@ -1,0 +1,103 @@
+// The rows of origin_programs.txt, see README.md. A line `//@ FUNCTION PLACE TEXT` in a
+// source states the first line of what a place of the module comes from. With `* *` some
+// place has to come from it.
+let env.core.num.(u32)
+let env.core.bool.(bool, false, true)
+let env.s0.mem.(alloc, bytes, get, size)
+
+// The line of a section is its name and the request.
+let run_origin_program : bytes -> bytes -> u32 :=
+  | dir line -> (
+    let space  := find line 32 0;
+    let name   := slice line 0 space;
+    let mode   := slice line (space + 1) (size line);
+    let src    := section_source dir "origin-" line;
+    let pair   := append_bytes dir "origin-pair";
+    let buf    := alloc 65536;
+    let marked := append_bytes dir "next-checked";
+    let _      := prepare_pair dir buf src (append_bytes dir "origin.tree") marked mode
+      pair true name;
+    let out  := append_bytes dir "origin.out";
+    let _    := run dir (append_bytes dir "coda-emit") pair out 0;
+    let rows := check_origins (load src) (load out) 0 0;
+    require (0 < rows) (append_bytes "no stated places in " name)
+  )
+
+let check_origins : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | source list at count ->
+    match equal_prefix (slice source at (size source)) "//@ " 4 with
+      | false -> count
+      | true  -> (
+        let end   := find source 10 at;
+        let first := find source 32 (at    + 4);
+        let last  := find source 32 (first + 1);
+        let fn    := slice source (at    + 4) first;
+        let place := slice source (first + 1) last;
+        let text  := slice source (last  + 1) end;
+        let msg   := append_bytes "another origin: " (slice source (at + 4) end);
+        let same  := match equal_prefix fn "*" 1 with
+          | true  -> any_origin source list text 0
+          | false -> origin_place list fn place |> origin_is source list text;
+        let _ := require same msg;
+        check_origins source list (end + 1) (count + 1)
+      )
+
+// Whether some place comes from this text.
+let any_origin : bytes -> bytes -> bytes -> u32 -> bool :=
+  | source list text at -> match at < size list with
+    | false -> false
+    | true  -> match find list 32 at + 1 |> origin_is source list text with
+      | true  -> true
+      | false -> any_origin source list text (find list 10 at + 1)
+
+// Where the range of a place starts, or for `-` that of the whole function.
+let origin_place : bytes -> bytes -> bytes -> u32 :=
+  | list fn place -> (
+    let row   := append_bytes (append_bytes "@" fn) " ";
+    let start := origin_line list row 0 0;
+    match equal_prefix place "-" 1 with
+      | true  -> start + size row
+      | false -> (
+        let own := append_bytes place " ";
+        origin_line list own (find list 10 start + 1) 64 + size own
+      )
+  )
+
+// The line that starts so, in front of one that starts with the byte `stop`.
+let origin_line : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | list row at stop -> (
+    let _ := require (at < size list) (append_bytes "no line " row);
+    match equal_prefix (slice list at (size list)) row (size row) with
+      | true  -> at
+      | false -> (
+        let left := match get (list, at) = stop with
+          | true  -> size list
+          | false -> find list 10 at + 1;
+        origin_line list row left stop
+      )
+  )
+
+let origin_is : bytes -> bytes -> bytes -> u32 -> bool :=
+  | source list text at -> (
+    let said := origin_text source list at;
+    match size said = size text with
+      | true  -> equal_prefix said text (size text)
+      | false -> false
+  )
+
+let origin_text : bytes -> bytes -> u32 -> bytes :=
+  | source list at -> match get (list, at) with
+    | 110 -> "none"
+    | _   -> (
+      let from  := number_from list at 0;
+      let to    := number_from list (find list 32 at + 1) 0;
+      let whole := slice source from to;
+      slice whole 0 (first_line whole 0)
+    )
+
+let first_line : bytes -> u32 -> u32 :=
+  | text i -> match i < size text with
+    | false -> i
+    | true  -> match get (text, i) with
+      | 10 -> i
+      | _  -> first_line text (i + 1)

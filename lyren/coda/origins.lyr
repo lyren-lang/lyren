@@ -1,0 +1,151 @@
+// Where the instructions of a function come from in the source. builder.lyr notes with
+// each instruction and each ending the node that was being lowered. With the letter S in
+// front of a request, coda_finish writes their ranges instead of the module, see
+// origins.md. Nothing here changes what a function has.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes, get, put, size)
+
+// Three bytes for each number, which only coda_finish has room for: for each function its
+// row, its node and the count of its blocks, for each block the count of its instructions,
+// the node of each and that of its ending.
+let origins_rows  : u32 := st_arena_total + 4
+
+let origins_limit := 2097152
+
+let origins_total : u32 := origins_rows + origins_limit
+
+// Note the clause of a function, where all comes from that no node in it makes. Return it.
+let origins_enter : bytes -> u32 -> u32 :=
+  | f node -> (
+    let _ := store_word f ir_ends_base node;
+    let _ := store_word f ir_node_off  node;
+    node
+  )
+
+// Keep the nodes of a function that w2_body has just written. Its blocks and instructions
+// have the numbers that the module gives them, so a literal has none.
+let origins_keep : bytes -> u32 -> u32 -> u32 :=
+  | f k count -> match origins_asked f with
+    | false -> 0
+    | true  -> (
+      let _ := origins_add f k;
+      let _ := load_word f ir_ends_base |> origins_add f;
+      let _ := origins_add f count;
+      origins_blocks f 0 count
+    )
+
+let origins_asked : bytes -> bool :=
+  | f -> load_word f origins_flag = 1
+
+let origins_blocks : bytes -> u32 -> u32 -> u32 :=
+  | f k count -> match k < count with
+    | false -> 0
+    | true  -> (
+      let blk  := load_word f (ir_emit_base + k * 4);
+      let head := load_word f (ir_blk_row blk + 12);
+      let _    := w2_count_insts f head 0 |> origins_add f;
+      let _    := origins_insts f head;
+      let _    := load_word f (ir_ends_base + 4 + 4 * blk) |> origins_add f;
+      origins_blocks f (k + 1) count
+    )
+
+let origins_insts : bytes -> u32 -> u32 :=
+  | f idx -> match idx with
+    | 0 -> 0
+    | _ -> (
+      let row := ir_inst_row idx;
+      let _   := match load_word f (row + 4) |> w2_is_literal with
+        | true  -> 0
+        | false -> load_word f (ir_nodes_base + 4 * idx) |> origins_add f;
+      load_word f row |> origins_insts f
+    )
+
+// A number that has no room still counts, so origins_full sees it.
+let origins_add : bytes -> u32 -> u32 :=
+  | f n -> (
+    let used := load_word f st_arena_total;
+    let _    := store_word f st_arena_total (used + 3);
+    match origins_limit < used + 3 with
+      | true  -> 0
+      | false -> (
+        let _ := put (f, origins_rows + used, n % 256);
+        let _ := put (f, origins_rows + used + 1, n / 256 % 256);
+        put (f, origins_rows + used + 2, n / 65536)
+      )
+  )
+
+let origins_full : bytes -> bool :=
+  | f -> origins_limit < load_word f st_arena_total
+
+// Write the list. A function starts with a line `@NAME START STOP`.
+let origins_write : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b o f i -> match i < load_word f st_arena_total with
+    | false -> 0
+    | true  -> (
+      let k := origins_at f i;
+      let _ := write 64;
+      let _ := write_arena_bytes o (w2_func o k 0) (w2_func o k 1);
+      let _ := origins_at f (i + 3) |> origins_range b;
+      origins_show b f 0 (origins_at f (i + 6)) (i + 9) |> origins_write b o f
+    )
+
+let origins_at : bytes -> u32 -> u32 :=
+  | f i -> get (f, origins_rows + i) + 256 * get (f, origins_rows + i + 1)
+    + 65536 * get (f, origins_rows + i + 2)
+
+// Write the lines of the blocks and return the place behind their numbers.
+let origins_show : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f k count i -> match k < count with
+    | false -> i
+    | true  -> (
+      let own := origins_at f i;
+      let end := origins_places b f k 0 own (i + 3);
+      let _   := origins_number k;
+      let _   := origins_say ".end" 0;
+      let _   := origins_at f end |> origins_range b;
+      origins_show b f (k + 1) count (end + 3)
+    )
+
+let origins_places : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f k place count i -> match place < count with
+    | false -> i
+    | true  -> (
+      let _ := origins_number k;
+      let _ := write 46;
+      let _ := origins_number place;
+      let _ := origins_at f i |> origins_range b;
+      origins_places b f k (place + 1) count (i + 3)
+    )
+
+// Two offsets of the linked source, the second behind the last byte. A helper of the
+// compiler has none, and neither has a node that the compiler made, which has no end.
+let origins_range : bytes -> u32 -> u32 :=
+  | b node -> match true with
+    | _ when node = 0 -> origins_say " none\n" 0
+    | _ when opposite (image_place b node)           -> origins_say " none\n" 0
+    | _ when node_end b node < node_start b node + 1 -> origins_say " none\n" 0
+    | _ -> (
+      let _ := write 32;
+      let _ := origins_number (node_start b node);
+      let _ := write 32;
+      let _ := origins_number (node_end b node);
+      write 10
+    )
+
+let origins_say : bytes -> u32 -> u32 :=
+  | text i -> match i < size text with
+    | false -> 0
+    | true  -> (
+      let _ := write (get (text, i));
+      origins_say text (i + 1)
+    )
+
+let origins_number : u32 -> u32 :=
+  | n -> (
+    let _ := match n < 10 with
+      | true  -> 0
+      | false -> origins_number (n / 10);
+    write (48 + n % 10)
+  )
