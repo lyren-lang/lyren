@@ -301,6 +301,13 @@ only the captured words. Dropping an unopened success drops the captures.
 Matching `ok` can move them to an await. An `err` has no such captures.
 See [RUN.UNIT.708–711](../.x/tests/evaluation/units/failures.lyr).
 
+When a match chooses a future that returns another future, the child
+can have different code in each arm. [one_of.lyr](one_of.lyr) asks the
+outer bodies to return the same tagged layout. [queues.lyr](queues.lyr)
+stores the tag and moves the captures into it. The tag selects the
+child's body on await or its cleanup when discarded before the first poll.
+See [RUN.UNIT.712–714](../.x/tests/evaluation/units/failures.lyr).
+
 ## Not yet
 
 A write after a move of a value that has an array or a function in it,

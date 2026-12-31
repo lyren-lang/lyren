@@ -309,3 +309,170 @@ let attempted_future_moved := (
     message := "The first discard already moved the result holding the future.",
   ),
 )
+
+// The chosen arm can fail, return a child to await, or leave it unpolled.
+let selected_future_return := (
+  id := "RUN.UNIT.712",
+  law := "R011",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> match n with
+        | 7 -> log "closed 7"
+        | _ -> log "closed 8"
+
+    let pick : bool -> bool -> () / async, log :=
+      | stop run ->
+        let t := match stop with
+          | true  -> future (
+            let h := file 7;
+            give_turn ();
+            fail (u32 7);
+            future (
+              give_turn ();
+              log "never";
+              h
+            )
+          )
+          | false -> future (
+            let h := file 8;
+            give_turn ();
+            future (
+              give_turn ();
+              log "inner";
+              h
+            )
+          )
+        let a := with attempt u32
+          let y := t.await
+          log "between"
+          match run with
+            | true  -> (
+              let _ := y.await;
+              ()
+            )
+            | false -> (
+              let _ := y;
+              ()
+            )
+        match a with
+          | err _ -> log "caught"
+          | ok _  -> log "done"
+
+    let main :=
+      | () -> (
+        pick true  true;
+        pick false true;
+        pick false false
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := (
+      "closed 7", "caught",
+      "between", "inner", "closed 8", "done",
+      "between", "closed 8", "done",
+    ),
+    drops := ("drop", "drop", "drop"),
+    destroys := ("file", "file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// The first await takes the returned child and its box.
+let returned_future_moved := (
+  id := "RUN.UNIT.713",
+  source := raw """
+    let main :=
+      | () ->
+        let t := future (
+          let h := box (u32 7);
+          future h
+        )
+        let y := t.await
+        let _ := y.await
+        let _ := y.await
+        ()
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 9, text := "y.await"),
+    message := "The first await already consumed the returned future.",
+  ),
+)
+
+// The race cancels first in the outer body, then in the returned child.
+let returned_future_cancelled := (
+  id := "RUN.UNIT.714",
+  law := "R011",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> match n with
+        | 7 -> log "closed 7"
+        | _ -> log "closed 8"
+
+    let main :=
+      | () ->
+        let _ := (
+          race (
+            future (
+              let t := future (
+                let h := file 7;
+                give_turn ();
+                future (
+                  give_turn ();
+                  log "never";
+                  h
+                )
+              );
+              let y := t.await;
+              let _ := y.await;
+              u32 1
+            ),
+            future (u32 2)
+          )
+        ).await
+        log "won"
+        let _ := (
+          race (
+            future (
+              let t := future (
+                let h := file 8;
+                future (
+                  give_turn ();
+                  log "never";
+                  h
+                )
+              );
+              let y := t.await;
+              let _ := y.await;
+              u32 1
+            ),
+            future (u32 2)
+          )
+        ).await
+        log "won"
+        ()
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 7", "won", "closed 8", "won"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
