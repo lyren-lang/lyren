@@ -1,5 +1,5 @@
 // Separate compilation for multi-file full-dialect units exceeding the
-// byte, token, node or declaration limit of a joined unit.
+// byte, token, node, declaration or step limit of a joined unit.
 //
 // Extract interfaces (X or I), select dependencies (B or C), then
 // check each cut. Staged native cuts can use the solution as a verdict.
@@ -22,27 +22,36 @@ let unit_check := (
   | split_unit
 )
 
-// A small parse can still exhaust the joined declaration table. Only
-// retry that precise group verdict, before reporting it. Preserve the
-// parallel check and reuse both results on the ordinary path.
+// A small parse can still exhaust the joined declaration table or the
+// steps of the checker. Only retry these precise verdicts, before
+// reporting them. next_groups gives the first and lsp_settle the second.
+// Preserve the parallel check and reuse the results on the ordinary path.
 let check_or_split : bytes -> u32 -> unit_aim -> unit_check :=
   | files source aim -> match parse_or_split files source with
     | separate_files    -> split_unit
     | joined_tree image -> (
       let checks := inspect_tree image aim;
       let tree_checks (_, _, _, ruling) := checks;
-      let retry := match declaration_limit ruling with
-        | true  -> can_separate files
-        | false -> false;
-      match retry with
+      match retry_limit files ruling "limit declarations@" with
         | true  -> split_unit
-        | false -> joined_unit (accepted_tree files image aim checks)
+        | false -> (
+          let settled := settle_tree files image aim checks;
+          let settled_tree (_, verdict, _) := settled;
+          match retry_limit files (end_of verdict) "limit steps@" with
+            | true  -> split_unit
+            | false -> joined_unit (accept_settled files image aim checks settled)
+        )
     )
 
-let declaration_limit : filter_end -> bool :=
-  | ruling -> match ruling with
+let retry_limit : bytes -> filter_end -> bytes -> bool :=
+  | files ruling limit -> match reached_limit ruling limit with
+    | true  -> can_separate files
+    | false -> false
+
+let reached_limit : filter_end -> bytes -> bool :=
+  | ruling limit -> match ruling with
     | stopped _     -> false
-    | finished line -> starts line "limit declarations@"
+    | finished line -> starts line limit
 
 // Check and native builds can retry a dense unit at file boundaries. Only
 // the parser's token, node and closed module limits allow this retry.
@@ -152,7 +161,7 @@ let sep_extract_error : sep_origin -> u32 -> u32 -> u32 -> u32 :=
       | false -> 0
       | true  -> (
         let result := last_line (ask "next_groups" "N" [tree]);
-        match declaration_limit result with
+        match reached_limit result "limit declarations@" with
           | true  -> sep_accept origin source tree 0 result
           | false -> 0
       );

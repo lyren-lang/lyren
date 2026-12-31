@@ -123,7 +123,8 @@ Pruning and limits ([cli/joined.lyr](../cli/joined.lyr), [cli/named.lyr](../cli/
   Multi-file `check` and native builds [process modules separately](../cli/separate.lyr)
   above the byte limit, when the joined parse runs out of tokens, nodes or
   [closed module IDs](tests/dialects.lyr) (more than 160 source files), or
-  when the group checker exhausts its [4,096 declarations](tests/separate_declarations.lyr).
+  when the group checker exhausts its [4,096 declarations](tests/separate_declarations.lyr)
+  or `lsp_settle` its [steps](tests/separate_steps.lyr).
   Each file and its cut with imported interfaces must still fit, including
   the limit of 160 closed modules per cut. The splitter and linker have 512 slots for
   a program with up to 511 imported files. The native cache key includes
