@@ -122,8 +122,8 @@ median rose from 815.5 to 822 µs.
 
 For plain integer `DP` sums and scans use r × 1 when n ≤ 16 and r ≥ 64.
 Sums also use this grid for [17–128 words](short_sums.md) and at least 128 rows. Scans
-use it for 17–24 words and at least 1,024 rows. Lane x owns row x,
-checks x < r before reading at x × n and adds in order.
+use it for [17–24 words](short_sums.md#prefix-scans) and at least 512 rows.
+Lane x owns row x, checks x < r before reading at x × n and adds in order.
 A scan stores every prefix. A sum stores the last total at x. For
 25–128 words, a sum loops over eight words at a time and finishes with
 zero to seven more terms. The loop enters from the active arm of the
