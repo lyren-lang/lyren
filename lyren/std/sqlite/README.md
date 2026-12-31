@@ -116,19 +116,21 @@ The supported subset covers the following operations.
   primary key alias, an UPDATE that leaves the key out of SET uses binary
   search and checks the full predicate on at most one row. It stages only
   that row and its RETURNING output. Each affected secondary index moves
-  one entry, shifting the intervening positions. Changing a UNIQUE value
-  can still require a scan. Updates that assign the rowid or may affect
-  multiple rows stage the whole table. A DELETE with a rowid equality
+  one entry, shifting the intervening positions. Updates that assign the rowid or may
+  affect multiple rows stage the whole table and sort its indexes again. They compare
+  each new UNIQUE value with all rows, in the order of the rowids. SQLite can follow
+  an index instead, so a value that is taken only for a moment may fail here alone. A DELETE with a rowid equality
   also checks at most one row. It computes RETURNING before removing the
   row and its index entries. Positions after the deleted slot shift down,
   so fixing a secondary index can still take linear time.
-- `INSERT OR ABORT` is the default. With no other UNIQUE key, a batch of
+- `INSERT OR ABORT` is the default. A batch of
   increasing rowids above the current maximum can append its rows without
   copying the table. This includes automatically assigned rowids. The engine
   validates the batch and builds RETURNING first. If any vector fails to
   grow, it truncates the rows and index entries to their previous lengths.
   A small batch inserts each index entry in order. Larger batches use the
-  stable sort. Other key orders keep the general statement path.
+  stable sort. A single row goes to its place without a copy in any key order. Other
+  batches, and those with a value that is taken, keep the general statement path.
 - `INSERT OR IGNORE` skips rows that violate
   a uniqueness, NOT NULL or CHECK constraint. A key type error still aborts.
   `REPLACE INTO` and `INSERT OR REPLACE INTO` replace an explicit NULL in a
@@ -137,7 +139,7 @@ The supported subset covers the following operations.
   toward changes and RETURNING. A failed NOT NULL or CHECK constraint aborts
   the whole statement, including earlier replacements. A single replacement
   of an existing integer rowid can reuse its slot and move just the affected
-  index entries if no other unique key can conflict.
+  index entries if no other row conflicts. Otherwise a single row erases those in its way.
 - `INSERT ... ON CONFLICT(column) DO NOTHING` and `DO UPDATE SET ... WHERE ...` act on the
   row that has the key already. The target is the rowid or a unique column or index, and a
   clause without one takes any key. `excluded.name` is the value of the new row. In this
@@ -173,9 +175,9 @@ The supported subset covers the following operations.
   supply ascending order and both bounds for a range query. Ordered scans
   can stop once enough rows pass all filters to satisfy LIMIT.
 - `CREATE UNIQUE INDEX`, `IF NOT EXISTS` and `DROP INDEX`. Rows that already share a value
-  refuse a unique index. NULL is like no other value. A write finds a
-  taken value in an index on the column with a binary search. A `UNIQUE` column without
-  one, and a write of several new rows, compare with the rows in turn.
+  refuse a unique index. NULL is like no other value. Every `UNIQUE` column has an index from the start,
+  as in SQLite, and a write finds a taken value with a binary search. Names that begin with
+  `sqlite_` are reserved, and the index of a column cannot be dropped.
 - `:name`, `@name` and `$name` as parameters. The same name has one place, and a new one the
   next after the highest so far. `slot ":name" statement` gives its place among the values.
 - `count(*)`, `count(column)`, integer `sum`, `min` and `max` over one column.

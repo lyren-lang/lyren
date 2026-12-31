@@ -2,7 +2,7 @@
 // A stable sort of the table positions gives exactly this order.
 let env.core.(
   array.(vec),
-  bool.(bool, false, true),
+  bool.(bool, decide_bool, false, true),
   effect.(attempt, diverge, fail, state),
   result.(err, ok),
   failure.(oom),
@@ -16,8 +16,9 @@ let env.std.(
   sqlite.parser.(finish, identifier, need, prepared, take),
   sqlite.predicate.(accepts, cell, compare, eq, ge, gt, le, lt, same, term),
   sqlite.store.(
-    filling, reading, work, absent, answer, changed, constraint, no_index, database,
-    duplicate, empty, find, index, no_column, no_table, position, problem, push, table
+    filling, work, absent, answer, changed, constraint, no_index, database, duplicate,
+    empty, find, index, no_column, no_table, position, problem, push, table, column,
+    unsupported
   ),
   text.ascii, vec,
 )
@@ -56,6 +57,8 @@ let {package} drop_index : mut prepared -> mut database -> answer / work :=
     let name := identifier q
     finish q
     match holder 0 (string.view name) db.tables with
+      | (i, _) when i < vec.len db.tables ∧ reserved (string.view name) ->
+        fail unsupported
       | (i, j) when i < vec.len db.tables ->
         let _ := vec.remove j db.tables[i].indexes
         changed 0
@@ -76,7 +79,27 @@ let named : u32 -> str -> ref (vec index) -> u32 / diverge :=
   | j name xs when j < vec.len xs -> named (j + 1) name xs
   | _ _ _ -> absent
 
+// A unique column has an index of its own from the start, as in SQLite. The rowid needs
+// none. These come before all others in the table and share a name nobody can take.
+let {package} automatic :
+  u32 -> u32 -> ref (vec column) -> mut (vec index) -> () / filling :=
+  | k key cs out when k < vec.len cs ->
+    match cs[k].unique ∧ ¬(decide_bool (k = key)) with
+      | true  ->
+        push (
+          index (name := "sqlite_autoindex", key := k, unique := true, ids := empty ())
+        ) out
+      | false -> ()
+    automatic (k + 1) key cs out
+  | _ _ _ _ -> ()
+
+let reserved : str -> bool :=
+  | name -> match str.slice 0 7 name with
+    | ok head -> ascii.same head "sqlite_"
+    | err _   -> false
+
 let {package} free : ref string -> ref database -> () / fail problem, diverge :=
+  | name _ when reserved (string.view name) -> fail unsupported
   | name db -> available 0 (string.view name) db.tables
 
 let available : u32 -> str -> ref (vec table) -> () / fail problem, diverge :=
@@ -102,20 +125,21 @@ let define : string -> bool -> string -> mut table -> answer / work :=
       | i when i < vec.len t.columns -> i
       | _                            -> fail no_column
     let ix := build name k unique t.rows
-    match unique with
-      | true  -> different 1 ix t.rows
+    match unique ∧ ¬(different 1 ix t.rows) with
+      | true  -> fail constraint
       | false -> ()
     push ix t.indexes
     changed 0
 
 // Equal values stand side by side in an index. A null is like no other value.
-let different : u32 -> ref index -> ref (vec (vec value)) -> () / reading :=
+let different :
+  u32 -> ref index -> ref (vec (vec value)) -> bool / diverge, alloc, fail oom :=
   | j ix rows when j < vec.len ix.ids -> (
     match same (at (j - 1) ix rows) (at j ix rows) with
-      | true  -> fail constraint
+      | true  -> false
       | false -> different (j + 1) ix rows
   )
-  | _ _ _ -> ()
+  | _ _ _ -> true
 
 let at : u32 -> ref index -> ref (vec (vec value)) -> value / alloc, fail oom :=
   | j ix rows when j < vec.len ix.ids -> (
@@ -286,6 +310,78 @@ let {package} extend : mut (vec (vec value)) -> mut table -> () / filling :=
         fail why
       | ok _    -> arrange 0 n t.rows t.indexes
 
+// Put a checked row at its place. The vectors grow at their ends first, so a refusal only
+// needs truncation here too. Nothing after that can fail.
+let {package} insert_at : u32 -> vec value -> mut table -> () / filling :=
+  | at row t ->
+    let n    := vec.len t.rows
+    let done := with attempt oom
+      push row t.rows
+      grow_indexes 0 n (n + 1) t.indexes
+    match done with
+      | err why ->
+        vec.truncate n t.rows
+        undo 0 n t.indexes
+        fail why
+      | ok _    ->
+        enter 0 at n t.rows t.indexes
+        vec.turn at n (n + 1) t.rows
+
+let enter :
+  u32 -> u32 -> u32 -> ref (vec (vec value)) -> mut (vec index) -> () / filling :=
+  | j at n rows xs when j < vec.len xs ∧ n < vec.len rows ->
+    let ix := mut xs[j]
+    let p  := lower 0 n (cell ix.key rows[n]) at ix rows
+    vec.turn p n (n + 1) ix.ids
+    match at < n with
+      | true  -> make_room 0 at n ix.ids
+      | false -> ()
+    enter (j + 1) at n rows xs
+  | _ _ _ _ _ -> ()
+
+let make_room : u32 -> u32 -> u32 -> mut (vec u32) -> () / state, diverge :=
+  | j at n ids when j < vec.len ids ->
+    ids[j] := moved at n ids[j]
+    make_room (j + 1) at n ids
+  | _ _ _ _ -> ()
+
+let moved : u32 -> u32 -> u32 -> u32 :=
+  | at n k when k = n  -> at
+  | at _ k when at ≤ k -> k + 1
+  | _ _ k              -> k
+
+// Erase every other row that has a unique value of the one at me.
+let {package} oust : u32 -> u32 -> mut table -> () / filling :=
+  | j me t when j < vec.len t.indexes ∧ me < vec.len t.rows ->
+    let ix    := ref t.indexes[j]
+    let v     := cell ix.key t.rows[me]
+    let first := lower 0 (vec.len ix.ids) v 0 ix t.rows
+    let i     := match ix.unique with
+      | true  -> rival first me v ix t.rows
+      | false -> absent
+    (
+      match i with
+        | n when n = absent -> oust (j + 1) me t
+        | n when n < me     ->
+          erase n t
+          oust (j + 1) (me - 1) t
+        | n ->
+          erase n t
+          oust (j + 1) me t
+    )
+  | _ _ _ -> ()
+
+// At most two rows have the value, the new one and an old one.
+let rival :
+  u32 -> u32 -> ref value -> ref index -> ref (vec (vec value)) ->
+    u32 / alloc, fail oom, diverge :=
+  | p me v ix rows when p < vec.len ix.ids -> (
+    match ix.ids[p] with
+      | i when i = me -> rival (p + 1) me v ix rows
+      | i             -> having i ix.key v rows
+  )
+  | _ _ _ _ _ -> absent
+
 let grow_indexes : u32 -> u32 -> u32 -> mut (vec index) -> () / filling :=
   | j n end xs when j < vec.len xs ->
     enumerate n end xs[j].ids
@@ -364,6 +460,34 @@ let collect : u32 -> ref (vec term) -> ref table -> mut (vec u32) -> () / fillin
   )
   | _ _ _ _ -> ()
 
+// Whether no two of these rows share a value that the table keeps unique.
+let {package} apart : u32 -> ref table -> ref (vec (vec value)) -> bool / filling :=
+  | i t rows when i < vec.len t.indexes -> (
+    let ix   := ref t.indexes[i];
+    let free := match ix.unique with
+      | true  -> different 1 (build "" ix.key true rows) rows
+      | false -> true;
+    match free with
+      | true  -> apart (i + 1) t rows
+      | false -> false
+  )
+  | _ _ _ -> true
+
+// Whether no row but the one at old has a unique value of this one.
+let {package} alone :
+  u32 -> u32 -> ref (vec value) -> ref table -> bool / diverge, alloc, fail oom :=
+  | i old row t when i < vec.len t.indexes -> (
+    let k := t.indexes[i].key;
+    let v := cell k row;
+    let j := match t.indexes[i].unique with
+      | true  -> holder_of k v t
+      | false -> absent;
+    match j with
+      | n when (n = absent) ∨ (n = old) -> alone (i + 1) old row t
+      | _                               -> false
+  )
+  | _ _ _ _ -> true
+
 // The first row of the table that has the value, or absent. An index on the column
 // answers with a binary search. Its positions are those of the rows of t only, not of
 // rows that a statement still stages.
@@ -380,10 +504,14 @@ let {package} holder_of :
       )
     | _                            -> scan_for 0 k v t.rows
 
-let index_on : u32 -> u32 -> ref (vec index) -> u32 / diverge :=
-  | j k xs when j < vec.len xs ∧ (k = xs[j].key) -> j
-  | j k xs when j < vec.len xs -> index_on (j + 1) k xs
-  | _ _ _ -> absent
+let {package} scan_for :
+  u32 -> u32 -> ref value -> ref (vec (vec value)) -> u32 / diverge, alloc, fail oom :=
+  | i k v rows when i < vec.len rows -> (
+    match same v (cell k rows[i]) with
+      | true  -> i
+      | false -> scan_for (i + 1) k v rows
+  )
+  | _ _ _ _ -> absent
 
 let having :
   u32 -> u32 -> ref value -> ref (vec (vec value)) -> u32 / alloc, fail oom :=
@@ -394,11 +522,7 @@ let having :
   )
   | _ _ _ _ -> absent
 
-let {package} scan_for :
-  u32 -> u32 -> ref value -> ref (vec (vec value)) -> u32 / diverge, alloc, fail oom :=
-  | i k v rows when i < vec.len rows -> (
-    match same v (cell k rows[i]) with
-      | true  -> i
-      | false -> scan_for (i + 1) k v rows
-  )
-  | _ _ _ _ -> absent
+let index_on : u32 -> u32 -> ref (vec index) -> u32 / diverge :=
+  | j k xs when j < vec.len xs ∧ (k = xs[j].key) -> j
+  | j k xs when j < vec.len xs -> index_on (j + 1) k xs
+  | _ _ _ -> absent
