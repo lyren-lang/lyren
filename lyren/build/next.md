@@ -225,6 +225,15 @@ The [batch test](tests/separate_declarations.lyr) selects an alias
 in the last row, skips it and selects it again. One extra import
 must report `too many total imports`.
 
+[Full](../coda/split/references/rows.lyr) walks the framed name lists
+and declaration text within each interface, including a stub's body
+references. A truncated field stops the cut before the next interface
+can supply any bytes. Each declaration uses three words for its bound
+names, references and text offsets, sharing the last two with flags
+and the module index. The 32,768 rows reserve 384 KiB. The
+[batch test](tests/separate_declarations.lyr) selects the last two
+declarations and rejects a shortened final frame and one extra row.
+
 The splitter shares 640 KiB between three passes. During selection it
 records every newly occupied hash key, at most 512 KiB across both
 tables. Once the row marks and order are final it clears the keys.
