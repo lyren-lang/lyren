@@ -133,6 +133,20 @@ checks [the rewrite](../../../../coda/graph/frames.md#one-frame-for-a-loop)
 and cases with a conditional edge, a different charge, an intervening
 `room` or `spend`, or an unbalanced function elsewhere in the module.
 
+In [appends](modules/appends.coda) the buffer describes its pointer,
+length and capacity in three words. [appended](modules/appended.coda)
+can [fill several words](../../../../coda/graph/checks.md#filling-the-available-part-of-a-buffer)
+with byte 1 at once. [remaining.txt](remaining.txt) checks the whole
+graph, shared constants and rejected variants. [slot_actions.txt](slot_actions.txt)
+reads a chosen word and adds the final length. A full buffer writes the
+remaining count at zero. For example, eight appends with length two and
+capacity seven leave three outstanding, giving ten. In the growth
+variant, the slow arm instead sets capacity to thirteen after recording
+the three and rejoins the pointer load. All eight stores must run and
+the length must reach ten. A store over the pointer can make the next
+address trap. The last legal four-word fill starts at 65,520 and a
+start one byte later must still trap.
+
 In [collected](modules/collected.coda), `pairs` turns four products into
 two. At 10, 2, 3, 5, 7, 11, 13 the result is
 `10 + 2*(3+11) - 5*(7+13) = -62`. [remaining.txt](remaining.txt)

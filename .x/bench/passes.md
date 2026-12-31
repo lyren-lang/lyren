@@ -560,3 +560,28 @@ compares cycles on two runs of the same original executable.
 Each placement saved cycles, from 8.22% to 15.16% for Queens and from
 4.52% to 7.76% for Towers. The Queens object grew from 5,996 to 6,004
 bytes. The Towers object stayed at 6,624 bytes.
+
+## Filling the available part of a buffer
+
+Replay the same twelve Full AWFY inputs through the optimizer with
+loop frames held, then with the [append rule](../../coda/graph/checks.md#filling-the-available-part-of-a-buffer)
+in `ahead`. CD, Havlak and JSON changed. The other nine and the separate
+components program had identical Wire output.
+
+Use the same M4 Max, eight placements, warmup and eighteen rounds as
+above. Check the output on each launch, including the request file for
+JSON. Before and after are medians in milliseconds including startup.
+Changes are medians of 144 paired ratios per program. Repeat compares
+cycles for two runs of the original executable in the same round.
+
+| Program | Before | After | Time | Instructions | Cycles | Repeat | Object bytes added |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Havlak | 34.379 | 29.181 | −15.05% | −11.26% | −16.59% | +0.10% | 168 |
+| JSON | 10.176 | 9.574 | −5.99% | −9.75% | −8.76% | +0.11% | 144 |
+| CD | 22.517 | 22.033 | −2.23% | −2.64% | −2.37% | +0.06% | 168 |
+
+All eight placements saved cycles in each program. In a separate
+instrumented run of Havlak, the loop appended 7,823,536 words and
+took the capacity failure arm 2,466 times. The check for four available
+words avoids entering the fill for the shortest spans. Those appends
+still pay for the selection of the span and its size test.

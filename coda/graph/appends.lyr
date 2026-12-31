@@ -1,0 +1,255 @@
+// Batch repeated appends of a word made of four equal bytes. The loop
+// counts down to zero. When length < capacity, it loads the data pointer,
+// stores the word and increments the length. Leave the other arm, which
+// can grow the buffer or fail, entirely alone. See checks.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.rings
+
+let env.package.graph.annex
+
+// The span and the metadata must fit in the unsigned overlap test.
+// Keep each length store in threaded modules. The four new blocks
+// define 25 values including the parameter that chooses the prefix.
+let {pub} find : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values row -> match cells.load4 b places.memory with
+    | 0 -> 0
+    | pages when 32768 < pages             -> 0
+    | _ when get (b, places.threads) = 1   -> 0
+    | _ when places.block_room < count + 4 -> 0
+    | _ when misses (values + 25 < places.value_room) -> 0
+    | _                                               -> headers b reached 1 row
+
+let headers : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k row -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let h    := flow.nth b reached k;
+      let fits := match rings.is_header b h with
+        | true  -> countdown b h
+        | false -> false;
+      match fits with
+        | false -> headers b reached (k + 1) row
+        | true  -> (
+          let _ := cells.store b row h;
+          1
+        )
+    )
+
+// h(n) switches on n alone. Keep the original exit on zero, which
+// can carry arguments, even after a complete fill.
+let countdown : bytes -> u32 -> bool :=
+  | b h -> (
+    let p := flow.start b h;
+    match cells.load4 b p with
+      | 1 when flow.ending b h = p + 4 ->
+        match test b (p + 4) (flow.first_value b h) with
+          | true  -> capacity b h (other b (p + 4))
+          | false -> false
+      | _                              -> false
+  )
+
+// A switch with a single case for zero. The default edge takes no inputs.
+let test : bytes -> u32 -> u32 -> bool :=
+  | b at v -> match cells.load b at with
+    | 24 when cells.load b (at + 2) = v -> match cells.load b (at + 4) with
+      | 1 when cells.load4 b (at + 6) = 0 ->
+        cells.load b (code.after_edge b (at + 10) + 2) = 0
+      | _                                 -> false
+    | _                                 -> false
+
+let other : bytes -> u32 -> u32 :=
+  | b at -> code.after_edge b (at + 10) |> cells.load b
+
+// Read length at base + 4 and capacity at base + 8. The base must be
+// a function input, so it is unchanged when we return to the header.
+let capacity : bytes -> u32 -> u32 -> bool :=
+  | b h t -> (
+    let p := flow.start b t;
+    let v := flow.first_value b t;
+    match flow.ending b t - p with
+      | 40 when cells.load b p = 0 -> match flow.dominates b h t with
+        | false -> false
+        | true  -> fields b h p v (cells.load b (p + 10))
+      | _                          -> false
+  )
+
+let fields : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h p v base -> match true with
+    | _ when misses (base < cells.load b (flow.start b 0)) -> false
+    | _ when misses (three b (p + 2) 0 4 0)                -> false
+    | _ when misses (three b (p + 8) 1 base v)             -> false
+    | _ when misses (cells.load4 b (p + 14) = 28 + 65536 * (v + 1)) -> false
+    | _ when misses (three b (p + 18) 0 8 0)          -> false
+    | _ when misses (three b (p + 24) 1 base (v + 3)) -> false
+    | _ when misses (cells.load4 b (p + 30) = 28 + 65536 * (v + 4)) -> false
+    | _ when misses (three b (p + 34) 16 (v + 2) (v + 5))           -> false
+    | _ when misses (test b (p + 40) (v + 6)) -> false
+    | _                                       -> pointer b h v base (other b (p + 40))
+
+// Each cell is two bytes. Check the entire opcode including the type.
+// A literal or a binary operation takes three cells.
+let three : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at op x y -> match cells.load4 b at = op + 65536 * x with
+    | true  -> cells.load b (at + 4) = y
+    | false -> false
+
+// Load the pointer and give it to the block shared with the slow arm.
+let pointer : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h v base l -> (
+    let p := flow.start b l;
+    match flow.ending b l - p with
+      | 6 when cells.load b p = 0 -> match cells.load4 b (p + 2) with
+        | x when x = 28 + 65536 * base ->
+          match passes b (p + 6) (flow.first_value b l) with
+            | true  -> stores b h v (cells.load b (p + 8))
+            | false -> false
+        | _                            -> false
+      | _                         -> false
+  )
+
+let passes : bytes -> u32 -> u32 -> bool :=
+  | b at v -> match cells.load b at with
+    | 23 when cells.load b (at + 4) = 1 -> cells.load b (at + 6) = v
+    | _                                 -> false
+
+// pointer + length * 4, store the splat, then store length + 1.
+let stores : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h v s -> (
+    let p := flow.start b s;
+    let w := flow.first_value b s;
+    match cells.load4 b p with
+      | 1 -> match flow.ending b s - p with
+        // Sharing can reuse the 4 of the length address as the stride.
+        | 46 -> put_word b h v (p + 4) w (w + 1) v
+        | 52 when three b (p + 4) 0 4 0 -> put_word b h v (p + 10) w (w + 2) (w + 1)
+        | _                             -> false
+      | _ -> false
+  )
+
+// Multiples of 0x01010101 are exactly the four-byte splats.
+let put_word : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h v p ptr offset stride -> match true with
+    | _ when misses (three b p 3 (v + 2) stride)            -> false
+    | _ when misses (three b (p + 6) 1 ptr offset)          -> false
+    | _ when misses (cells.load b (p + 12) = 0)             -> false
+    | _ when misses (cells.load4 b (p + 14) % 16843009 = 0) -> false
+    | _ when misses (three b (p + 18) 34 (offset + 1) (offset + 2)) -> false
+    | _ when misses (three b (p + 24) 0 1 0) -> false
+    | _ when misses (three b (p + 30) 1 (v + 2) (offset + 3))  -> false
+    | _ when misses (three b (p + 36) 34 (v + 1) (offset + 4)) -> false
+    | _ when misses (cells.load b (p + 42) = 23)               -> false
+    | _ when misses (cells.load b (p + 46) = 0)                -> false
+    | _ -> again b h (cells.load b (p + 44)) (offset + 3)
+
+// The decrement can reuse the increment's one.
+let again : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h n one -> (
+    let p := flow.start b n;
+    let v := flow.first_value b n;
+    match cells.load b p with
+      | 0 -> match flow.ending b n - p with
+        | 8 -> back b h (p + 2) one v
+        | 14 when three b (p + 2) 0 1 0 -> back b h (p + 8) v (v + 1)
+        | _                             -> false
+      | _ -> false
+  )
+
+let back : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h p one next -> match three b p 2 (flow.first_value b h) one with
+    | false -> false
+    | true  -> match passes b (p + 6) next with
+      | true  -> cells.load b (p + 8) = h
+      | false -> false
+
+// Redirect only the capacity test's successful edge. The pointer
+// block can still have other predecessors. Leave the old code intact.
+let {pub} emit : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at to h -> (
+    let t     := other b (flow.ending b h);
+    let edge  := code.after_edge b (flow.ending b t + 10);
+    let first := annex.block_count b at;
+    let _     := cells.store b (edge - at + to) first;
+    let base  := cells.load b (flow.start b t + 10);
+    let _     := choose b h (flow.first_value b t) base (cells.load b edge) first;
+    annex.finish b at to (first + 4)
+  )
+
+// Take the lesser of the space left and the countdown. Even when a
+// resize is due later, the prefix up to that point is worth filling.
+// The second block tests 4 <= take <= memory / 4 with one comparison.
+let choose : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h v base l first -> (
+    let n     := flow.first_value b h;
+    let bytes := cells.load4 b places.memory * 65536;
+    let _     := annex.put_cell b 0;
+    let left  := annex.pair b 2 (v + 5) (v + 2);
+    let less  := annex.pair b 16 left n;
+    let _     := annex.choose b less (first + 1) n;
+    let _     := annex.edge b (first + 1) left;
+    let take  := annex.open_with b;
+    let four  := annex.number b 4;
+    let span  := annex.pair b 2 take four;
+    let limit := annex.number b (bytes / 4 - 3);
+    let fits  := annex.pair b 16 span limit;
+    let _     := annex.choose_alone b fits l;
+    let _     := annex.edge_alone b (first + 2);
+    let s     := cells.load b (flow.ending b l + 2);
+    let dst   := guard b base v s (first + 3) take four bytes;
+    let byte  := cells.load4 b (flow.ending b s - 28) % 256;
+    fill b h v dst take byte
+  )
+
+// The first address is the same wrapping sum as in the scalar store.
+// Check that the entire span fits. It touches the twelve metadata bytes
+// iff dst - base lies in [1 - size, 11] modulo 2^32. Shift that interval
+// to start at zero. On either failure, pass the original pointer to the
+// scalar store, preserving the order of effects and traps.
+let guard : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b base v s next take four bytes -> (
+    let _      := annex.put_cell b 0;
+    let ptr    := annex.single b 28 base;
+    let size   := annex.pair b 3 take four;
+    let last   := annex.pair b 2 (annex.number b bytes) size;
+    let offset := annex.pair b 3 (v + 2) four;
+    let dst    := annex.pair b 1  ptr  offset;
+    let beyond := annex.pair b 16 last dst;
+    let end    := annex.pair b 1  dst  size;
+    let delta  := annex.pair b 2  end  base;
+    let high   := annex.pair b 2 delta (annex.number b 1);
+    let width  := annex.pair b 1 size  (annex.number b 11);
+    let meets  := annex.pair b 16 high   width;
+    let unsafe := annex.pair b 9  beyond meets;
+    let _      := annex.choose_alone b unsafe next;
+    let _      := annex.edge b s ptr;
+    let _      := annex.put_cell b 0;
+    (dst, size)
+  )
+
+// All old lengths are below capacity. The final increment cannot
+// wrap. Return to the original test, including when take = n.
+let fill : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b h v (dst, size) take byte -> (
+    let value := annex.number   b byte;
+    let _     := annex.put_cell b 45;
+    let _     := annex.put_cell b dst;
+    let _     := annex.put_cell b value;
+    let _     := annex.put_cell b size;
+    let total := annex.pair b 1 (v + 2) take;
+    let _     := annex.put_cell b 34;
+    let _     := annex.put_cell b (v + 1);
+    let _     := annex.put_cell b total;
+    let rest  := annex.pair b 2 (flow.first_value b h) take;
+    annex.jump b h rest
+  )

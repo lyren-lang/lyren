@@ -124,6 +124,43 @@ A `w`-byte access at `y` fits iff every admitted index satisfies `y < mem_size -
 - **Preheader 2:** Checks 64-bit peak `p + step*(rounds - 1) + offset < limit` for each limit (ensures no `2^32` wrap).
 - **Fast copy:** Runs without hoisted tests, exiting to the original loop header so post-loop SSA values remain valid (header may load but not store; early exits stay if no post-loop block reads their values). Only one clone per loop.
 
+### Filling the available part of a buffer
+
+When no loop gets a fast copy, [appends.lyr](appends.lyr) can use
+the same table to record one countdown. Look for this sequence on
+the arm where a word buffer has space.
+
+1. Test the remaining count for zero. Load the length and capacity
+   at offsets 4 and 8 from an invariant parameter.
+2. If length is below capacity, read the pointer at offset 0.
+3. Store a word with four identical bytes at `pointer + 4 * length`.
+   Store `length + 1` and return to the test with one less to do.
+
+Match every instruction, including the slot of each store. The stride
+and the decrement may reuse earlier constants. Keep the other arm
+unchanged, including any allocation, call or trap. Skip modules with
+thread operations and memories above 32,768 pages.
+
+Only redirect the edge where there is space. Let `k` be the lesser of
+the remaining count and `capacity - length`. Require at least four
+words and at most a memory's worth. Compute the first address `a` with
+the same wrapping arithmetic as the loop. For `s = 4 * k`, require
+`a <= memory_bytes - s`. This makes every later scalar address agree
+with the contiguous span.
+
+That span must miss all twelve bytes of metadata. It overlaps exactly
+when `a - base` is in `[1 - s, 11]` modulo 2^32. Adding `s - 1` gives one
+unsigned comparison against `s + 11`, which fits by the memory limit.
+Otherwise the pointer and capacity stay unchanged and the length can
+increase by k without wrapping. Fill the bytes, publish the final
+length once and return to the original test with k fewer words to do.
+
+On failure take the original scalar path, including the already loaded
+pointer if available. This keeps partial writes before a trap and lets
+an overlapping store affect the next iteration. See the
+[tests](../../tests/compiler/coda/graph/README.md#passes) and
+[measurements](../../.x/bench/passes.md#filling-the-available-part-of-a-buffer).
+
 ### Short loops
 
 Loops bounded to `< 4` rounds never enter the fast copy (e.g., `i < 3`, `4294967292 < i`, countdowns use lower end `0` so [`hoist`](reduction.md#a-counter-that-only-stops-the-loop) keeps the bound):
