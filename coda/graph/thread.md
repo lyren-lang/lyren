@@ -27,6 +27,12 @@ the same order. So the program does what it did, with one switch less, and a div
 0 still traps where it did. An edge can pass up to eight blocks. If the last decision
 that it knows is not the last block of its way, it passes the blocks up to that one.
 
+A case of that switch can use values of the block that decided, as the arm that takes
+`some x` or the next item of a traversal does. Then no edge can stop at the case. If the
+blocks behind it end in a jump back to the first block of a loop, the edge passes them
+as well, and that block gets its values as inputs. A jump forward ends no way, since
+its copy would leave less room for other edges.
+
 | An edge does not pass | Why |
 | --- | --- |
 | A block with a call, an [atomic form](atomics.md) or a fence | Their copies would cost more than the switch |
