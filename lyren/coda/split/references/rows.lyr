@@ -14,8 +14,7 @@ let env.core.(
 //   [4096..8192)     module_path bytes + prefix scratch
 //   Text pool for flattened imports and stubbed declarations.
 //   Import rows (24 B) store the leaf, path and text as offset-length pairs.
-//   Declaration rows (36 B) store flags and four pairs for bound names,
-//   signature or raw references, text and body references.
+//   Declaration rows (20 B) store flags, three counts and a text span.
 //   Bound name and reference pools hold source offset-length pairs.
 //   Each hash slot holds a one-based reference index across the batch.
 let {pub} ex_close_buf : u32 := 0
@@ -32,13 +31,13 @@ let {pub} ex_imp_rows : u32 := ex_text_buf + ex_text_limit
 
 let {pub} ex_imp_limit : u32 := 4096
 
-let {pub} ex_decl_rows : u32 := ex_imp_rows + ex_imp_limit * 24
+let ex_decl_rows : u32 := ex_imp_rows + ex_imp_limit * 24
 
 // Each file can fill elaborate_declaration_limit before its users
 // select a smaller subset. The aggregate cut table has its own bound.
 let {pub} ex_decl_limit : u32 := 4096
 
-let {pub} ex_bname_pool : u32 := ex_decl_rows + ex_decl_limit * 36
+let {pub} ex_bname_pool : u32 := ex_decl_rows + ex_decl_limit * 20
 
 let {pub} ex_bname_limit : u32 := 16384
 
@@ -224,3 +223,77 @@ let ct_skip_fields : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
       | _                         -> 0
   )
   | _ _ _ _ -> 0
+
+// Both pools grow in declaration order. Body references immediately follow
+// signature references, including when either list is empty. The emitter can
+// advance both cursors by count. Text can be interleaved with import text.
+let {pub} ex_store_decl :
+  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 / state :=
+  | w i flags names refs body start len -> (
+    let r := ex_decl_at i;
+    // At most 16,384 names. Keep the three flag bits below the count.
+    ex_put_word w r (names * 8 + flags);
+    ex_put_word w (r + 4)  refs;
+    ex_put_word w (r + 8)  body;
+    ex_put_word w (r + 12) start;
+    ex_put_word w (r + 16) len;
+    ex_put_word w ex_decl_count (i + 1);
+    0
+  )
+
+let ex_decl_at : u32 -> u32 :=
+  | i -> ex_decl_rows + i * 20
+
+let {pub} ex_decl_fields : ref (slice u8) -> u32 -> (u32, u32, u32, u32, u32, u32) :=
+  | w i -> (
+    let r   := ex_decl_at i;
+    let tag := ex_word w r;
+    (
+      rem tag 8,
+      div tag 8,
+      ex_word w (r + 4),
+      ex_word w (r + 8),
+      ex_word w (r + 12),
+      ex_word w (r + 16)
+    )
+  )
+
+// Each frame is exactly one I reply. Every bound name and reference in
+// the two pools belongs to one emitted list. Count their bytes once.
+let {pub} ex_frame_length : ref (slice u8) -> u32 :=
+  | w -> (
+    let fixed   := 25 + ex_word w ex_mod_path_len + ex_word w ex_close_len;
+    let names   := ex_pool_size w ex_bname_pool (ex_word w ex_bname_used) fixed;
+    let refs    := ex_pool_size w ex_ref_pool   (ex_word w ex_ref_used)   names;
+    let imports := ex_import_size w (ex_word w ex_imp_count) refs;
+    ex_decl_size w (ex_word w ex_decl_count) imports
+  )
+
+let ex_pool_size : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | w base n total -> match n with
+    | 0 -> total
+    | _ -> (
+      let len := ex_word w (base + (n - 1) * 8 + 4);
+      ex_pool_size w base (n - 1) (total + 4 + len)
+    )
+
+let ex_import_size : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | w n total -> match n with
+    | 0 -> total
+    | _ -> (
+      let r    := ex_imp_rows + (n - 1) * 24;
+      let pair := ex_word w (r + 4) + ex_word w (r + 12);
+      ex_import_size w (n - 1) (total + 12 + pair + ex_word w (r + 20))
+    )
+
+let ex_decl_size : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | w n total -> match n with
+    | 0 -> total
+    | _ -> (
+      let r := ex_decl_at (n - 1);
+      // Only a non-diverging stub writes a count for body references.
+      let extra := match rem (div (ex_word w r) 2) 4 with
+        | 1 -> 4
+        | _ -> 0;
+      ex_decl_size w (n - 1) (total + 13 + extra + ex_word w (r + 16))
+    )
