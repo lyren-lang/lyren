@@ -194,6 +194,9 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
   from [std/core](../lyren/std/core) comments and [words.ja.txt](ui/words.ja.txt);
   missing Japanese rows fail [frames.lyr](tests/frames.lyr); without JS only type shows).
   Both programs and the contributor page import [card text](core/card_text.lyr).
+  The [type scanner](core/card_types.lyr) splits a card at top-level arrows,
+  choices and effects. It keeps arrows inside brackets and commas inside
+  effect arguments with their enclosing part.
   The [lookup](core/card_lookup.lyr) reads declarations, imports and table
   fields for the cards and finds comments for the word generator. Its
   [row scanner](core/word_rows.lyr) selects syntax and public declarations
