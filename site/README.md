@@ -85,9 +85,10 @@ After building the native compiler, filter, binder, and linker,
 nearest dialect declaration in [paths](tools/paths.lyr). The search stops at the
 workspace. An unmarked workspace defaults to Full, even inside this S0 checkout.
 The resolver copies configuration sources and all inputs to `--raw` as S0.
-[Resolution](tools/resolve.lyr)
-expands nested file lists in order, visiting imports before users; files after the
-separator share the last module. [Emission](tools/source.lyr) puts the memory declaration
+[Resolution](tools/resolve.lyr) expands nested file lists in order and visits imports
+before users. It follows grouped `env.std` and `env.deps` paths in source order while
+passing the original import lists to the Full checker. Files after the separator
+share the last module. [Emission](tools/source.lyr) puts the memory declaration
 first and preserves comments in multiline strings. A list can request
 [`--called`](tools/reads.lyr) and [`--used`](tools/used.lyr). They run in list order
 on the joined S0 text, matching the workspace [call](../.x/called.awk) and

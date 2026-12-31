@@ -101,14 +101,70 @@ let follow :
             match at with
               | 0 -> (known, done, no_args)
               | _ -> (
-                let name := imported s owner at end;
-                let (seen, before) := dependency roots buf name known done;
-                let (all, next, rest) := follow roots buf s owner (end + 1) seen before;
-                (all, next, arg (name, rest))
+                let (next, names) := import_modules s owner at end;
+                let (seen, before) := dependencies roots buf names known done;
+                let (all, after, rest) := follow roots buf s owner next seen before;
+                (all, after, add_imports names rest)
               )
           )
           | _                        -> follow roots buf s owner (end + 1) known done
       )
+
+// The Full formatter can combine several imports under env.std or env.deps.
+// Keep the source for the checker. Only dependency discovery needs the paths.
+let import_modules : bytes -> bytes -> u32 -> u32 -> (u32, argv) :=
+  | s owner at end -> (
+    let name := imported s owner at end;
+    let open := import_end s at end;
+    match true with
+      | _ when starts s at "std.("  -> module_list s (open + 2) name no_args
+      | _ when starts s at "deps.(" -> module_list s (open + 2) name no_args
+      | _                           -> (end + 1, arg (name, no_args))
+  )
+
+// Within a module plain names select its exports. A qualified item selects
+// another module. Accumulate in reverse so the first dependency is read first.
+let module_list : bytes -> u32 -> bytes -> argv -> (u32, argv) :=
+  | s i prefix names -> (
+    let at := config_space s i (size s);
+    match true with
+      | _ when at = size s     -> (stop_build "unfinished import" prefix, no_args)
+      | _ when starts s at ")" -> (at + 1, names)
+      | _ when starts s at "," -> module_list s (at + 1) prefix names
+      | _ -> (
+        let word := config_space s (config_word s at (size s)) (size s);
+        let from := match starts s word ":=" with
+          | true  -> config_space s (word + 2) (size s)
+          | false -> at;
+        let end := import_end s from (size s);
+        let _   := match end = from with
+          | true  -> stop_build "invalid import" prefix
+          | false -> 0;
+        let nested := starts s end ".(";
+        let path   := match true with
+          | _ when nested             -> true
+          | _ when same prefix "std"  -> true
+          | _ when same prefix "deps" -> true
+          | _                         -> find_byte s from end 46 < end;
+        let name := match path with
+          | false -> prefix
+          | true  -> append_bytes prefix (append_bytes "." (span s from end));
+        let (next, more) := match nested with
+          | true  -> module_list s (end + 2) name names
+          | false -> match includes names name with
+            | true  -> (end, names)
+            | false -> (end, arg (name, names));
+        module_list s next prefix more
+      )
+  )
+
+let dependencies : members -> bytes -> argv -> argv -> sources -> (argv, sources) :=
+  | roots buf names known done -> match names with
+    | no_args -> (known, done)
+    | arg (name, more) -> (
+      let (seen, before) := dependencies roots buf more known done;
+      dependency roots buf name seen before
+    )
 
 // C0 knows the words of S0, as u32 and write, so no unit holds the modules that declare
 // them.
