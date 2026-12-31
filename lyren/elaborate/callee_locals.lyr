@@ -10,7 +10,7 @@ let env.s0.mem.(bytes)
 
 // Above the rest marks there are 314,128 bytes of retired tokens.
 // The callee table uses 49,164 bytes. Three cursors, a flag, an owner,
-// 64 names and one word per node need at most 262,356 more (311,520 total).
+// 256 answers and one word per node need at most 263,124 more (312,288 total).
 // Declarations grow up, possible bindings down. No row is both.
 let call_queries : u32 := not_rest_marks + syntax_node_limit
 
@@ -30,9 +30,9 @@ let call_unordered : u32 := call_cursor + 12
 
 let call_saved_owner : u32 := call_cursor + 16
 
-let call_misses : u32 := call_saved_owner + 4
+let call_answers : u32 := call_saved_owner + 4
 
-let call_decls : u32 := call_misses + 64 * 4
+let call_decls : u32 := call_answers + 256 * 4
 
 let call_locals : u32 := syntax_parse_size
 
@@ -145,11 +145,11 @@ let call_owner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _                                -> node
     )
 
-// A long sequence can call the same global thousands of times. Keep
-// misses only for one declaration, until split_inputs can change a
-// pattern or a pipeline appends nodes. Group removal changes argument
-// links, not the spelling of a binding. A lookup can match source bytes
-// or a nonzero normalization number, so reuse only if both are identical.
+// A long sequence can alternate calls to global functions and local
+// closures. Keep both answers until split_inputs can change a pattern
+// or a pipeline appends nodes. Group removal changes argument links,
+// not the spelling of a binding. A lookup can match source bytes or a
+// nonzero normalization number, so reuse only if both are identical.
 let query_shadow : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b name top at stop -> (
     let cacheable := match true with
@@ -164,25 +164,43 @@ let query_shadow : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
         let _ := match load_word b call_saved_owner = top with
           | true  -> 0
           | false -> (
-            let _ := clear_call_words b call_misses call_decls;
+            let _ := clear_call_words b call_answers call_decls;
             store_word b call_saved_owner top
           );
         let hash := source_sum b (node_start b name) (node_end b name) 0;
-        let slot := call_misses + hash % 64 * 4;
-        let prev := load_word b slot;
-        let hit  := match prev with
-          | 0 -> false
-          | _ when name_number b prev = name_number b name ->
-            spelled_one_way b prev name
-          | _                                              -> false;
-        match true with
-          | _ when hit -> false
-          | _ when call_shadow b name start end at stop -> true
-          | _ -> (
-            let _ := store_word b slot name;
-            false
+        let key  := hash * 2654435769 / 16777216;
+        let (slot, saved) := shadow_slot b name key 8;
+        match saved with
+          | 0 -> (
+            let local := call_shadow b name start end at stop;
+            let bit   := match local with
+              | true  -> 1
+              | false -> 0;
+            let _ := store_word b slot (name + bit);
+            local
           )
+          | _ -> saved % 2 = 1
       )
+  )
+
+// The node base and 20-byte stride are multiples of four, so the low
+// bit is free for the answer. Bound the probes even on a full table.
+// If unrelated names fill the window, replace the last after a real scan.
+let shadow_slot : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b name key left -> (
+    let slot  := call_answers + key % 256 * 4;
+    let saved := load_word b slot;
+    let prev  := saved - saved % 2;
+    let hit   := match prev with
+      | 0 -> false
+      | _ when name_number b prev = name_number b name ->
+        spelled_one_way b prev name
+      | _                                              -> false;
+    match true with
+      | _ when hit      -> (slot, saved)
+      | _ when prev = 0 -> (slot, 0)
+      | _ when left = 1 -> (slot, 0)
+      | _               -> shadow_slot b name (key + 1) (left - 1)
   )
 
 let call_shadow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=

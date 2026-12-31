@@ -70,13 +70,17 @@ While both lists have nondecreasing end offsets and no span is
 reversed, it can skip declarations ending before the name and
 bindings ending outside its declaration. It still checks both ends
 of every candidate. Otherwise it scans both lists in arena order.
-With at least 32 candidate bindings, the parser remembers up to 64
-names it has already ruled out as local in the same declaration.
+With at least 32 candidate bindings, the parser remembers up to 256
+local and nonlocal answers in the same declaration. It probes at most
+eight slots before scanning again. The low bit of each aligned name
+address records whether the group stays.
 A hit must match both source bytes and normalization number. Splitting
 inputs or indexing appended nodes discards those answers. The
 [unit limits test](../build/tests/limits.lyr) puts 1,024 bindings
 and 8,192 grouped calls in one declaration and shadows the callee
 in another, including with different spellings of the same name.
+It also alternates two names with equal hashes after 2,048 bindings
+and reverses which name is local in the next declaration.
 After four lookups it also indexes the unit list. A plain name
 has a link by spelling and, if numbered, another by normalization
 number. These cover both ways that names [compare equal](names_alike.lyr).
