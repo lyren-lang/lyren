@@ -185,7 +185,7 @@ let pause : u32 -> u32 / async, io
     ['shared_counts', 0, release],
     ['count_cleanup', 0, release],
     ['count_drop', 0],
-    ['count_logs', 0],
+    ['count_logs', 0, 'let env.core.text.(string)\n'],
     ['count_cancel', 0],
     ['count_race', 0],
     ['count_join', 0],
