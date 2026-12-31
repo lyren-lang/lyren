@@ -326,3 +326,35 @@ time and 4,096 line feeds took 2.7% more. Both native executables
 were 33,896 bytes. Median peak footprint fell by 16 KiB. A Wasm
 export comparing the mark with expected text grew from 1,490 to
 1,628 bytes.
+
+## Latin-1 encoding on Apple M2 Max
+
+Compare `charset.encode charset.latin1` at `2cf858d289` with the
+run scan using the same packed Full release setup. Read a little-endian
+two-byte length, that many expected Latin-1 bytes and their UTF-8 text.
+Prepare the text with Python's Latin-1 decoder. Validate the UTF-8
+once, then check the returned length and every byte of every call.
+After two warm-up pairs, alternate 25 process pairs. Include startup
+and input. Times are medians in ms and changes are paired medians.
+
+The first three inputs are ASCII source files in `lyren/std/next/text`.
+For mail, use `From: René <rene@example.org>\r\nSubject: café au lait\r\n\r\nÀ bientôt.\r\n`.
+Repeat the bytes 0 through 255 eight times for the whole table and
+128 through 255 sixteen times for the upper half.
+
+| Input | Calls | Before | After | Time | Cycles | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| normal/forms.lyr | 128 | 13.47 | 8.50 | -37.6% | -55.2% | -70.4% |
+| case/tables.lyr | 128 | 9.56 | 6.94 | -27.9% | -46.6% | -64.9% |
+| unicode/kinds.lyr | 128 | 9.05 | 6.67 | -26.2% | -45.1% | -63.6% |
+| Mail | 20,000 | 10.50 | 9.73 | -7.0% | -11.8% | -24.2% |
+| Whole table | 2,048 | 20.01 | 13.42 | -32.9% | -40.3% | -42.9% |
+| Upper half | 2,048 | 21.73 | 16.93 | -22.1% | -26.8% | -22.7% |
+
+The source files won 74 of 75 pairs. The scan uses `ldr q` and
+`cmhi.16b` after one known ASCII byte. Short fields stay on the
+byte path. At 20,000 calls the paired time changes on 16, 17 and
+32 ASCII bytes were -3.4%, +1.8% and -4.3%. Both executables
+were 33,896 bytes with unchanged median peak footprint. A Wasm
+export checking both charsets, capacity and errors grew from
+1,329 to 2,266 bytes.

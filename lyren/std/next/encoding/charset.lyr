@@ -122,15 +122,55 @@ let narrow :
   u32 -> u32 -> u32 -> bytes -> mut {r} (vec u8) ->
     () / alloc, fail oom, fail problem, state r :=
   | left at limit data out when 0 < left ∧ at < slice.len data -> (
-    let first := data[at];
-    let code  := utf8.code first at data;
-    match code with
-      | c when c < 256 ∧ c < limit -> (
-        match vec.push (u8 c) out with
-          | err _ -> fail (oom ())
-          | ok _  -> narrow (left - 1) (at + utf8.width first) limit data out
+    match data[at] with
+      | b when 128 ≤ b -> (
+        // The source is a str and at starts a character. Of the multibyte
+        // leads only C2 and C3 encode values in Latin-1.
+        match limit with
+          | 256 when b < 196 ∧ at + 1 < slice.len data -> (
+            let c := ((b & 3) << 6) | (data[at + 1] & 63);
+            match vec.push c out with
+              | ok _  -> narrow (left - 1) (at + 2) limit data out
+              | err _ -> fail (oom ())
+          )
+          | _ -> (
+            let code := utf8.code b at data;
+            fail (problem (at := at, what := unrepresentable code))
+          )
       )
-      | _ -> fail (problem (at := at, what := unrepresentable code))
+      | _ when 16 < slice.len data -> (
+        // After the known ASCII byte, a full vector can fit in longer fields.
+        let stop := utf8.first_high (at + 1) data;
+        copy_ascii (stop - at) at stop data out;
+        narrow (left - 1) stop limit data out
+      )
+      | b -> match vec.push b out with
+        | ok _  -> narrow (left - 1) (at + 1) limit data out
+        | err _ -> fail (oom ())
+  )
+  | _ _ _ _ _ -> ()
+
+// Fill spare space before growing. At capacity, append at most the current
+// length (one byte for an empty vec). Each request then matches one push.
+// If at + room wraps, the whole remaining run already fits in room.
+let copy_ascii :
+  u32 -> u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | left at stop data out when 0 < left ∧ at < stop ∧ stop ≤ slice.len data -> (
+    let have := vec.len out;
+    let cap  := vec.capacity out;
+    let room := match have with
+      | n when n < cap -> cap - n
+      | 0              -> 1
+      | _              -> have;
+    match at + room with
+      | n when at < n ∧ n < stop ∧ n ≤ slice.len data -> (
+        match vec.append data[at..n] out with
+          | ok _  -> copy_ascii (left - 1) n stop data out
+          | err _ -> fail (oom ())
+      )
+      | _ -> match vec.append data[at..stop] out with
+        | ok _  -> ()
+        | err _ -> fail (oom ())
   )
   | _ _ _ _ _ -> ()
 
