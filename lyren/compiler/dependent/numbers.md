@@ -249,9 +249,14 @@ carry to the ordinary row walk. It reverses only its own private list.
 
 When adding two checked numerals, a positive single-limb addend can
 change only the low limb if there is no carry. Reuse the immutable high
-part in that case. A zero addend keeps the original sharing rule, and
-a carry or two multi-limb operands use ordinary addition. This shortcut
-is local to checking source terms. Kernel arithmetic is unchanged.
+part in that case. A carry here falls back to ordinary addition. A zero
+addend keeps the original sharing rule.
+
+When both addends need several limbs, use the same row as for a product
+with multiplier one. Each column is at most 2B − 1 for B = 10^9, so a
+word holds the sum including the carry. Repeated additions can then
+share upper limbs. These shortcuts are local to checking source terms.
+Kernel arithmetic is unchanged.
 
 Multiplying a sum by zero returns zero and multiplying by one reuses
 the sum. For a larger numeral, link the terms in reverse order and
