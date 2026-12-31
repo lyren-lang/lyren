@@ -446,10 +446,10 @@ Switching devices releases both. This applies to `--run` and `--typed`.
 The queue finishes before the host reads or replaces any data. The
 buffers are host coherent. Every submission refreshes the entire contents
 of each binding, including zeroes for a write-only output. No data is
-implicitly carried to the next call. Two single-pass recordings with
-identical binding sizes in order share one set of buffers. Each has its
-own pipeline and commands. Either recording can be evicted first. The
-other retains the buffers. Split reductions keep separate storage.
+implicitly carried to the next call. Recordings with identical host
+binding sizes in order share the buffers unless either needs row padding.
+Each recording keeps its own pipelines, commands and any partial sums.
+Either can be evicted first. The other retains the shared buffers.
 
 The two recordings together may hold up to 16 MiB of buffer payload
 (including padding and partial sums) and 4 MiB of shader copies, plus
@@ -506,6 +506,36 @@ On one M2 Max with MoltenVK the median process time fell from 79.91 to
 58.87 ms (32 rounds) and from 174.07 to 103.22 ms (128 rounds). Edit the
 initial count in a private copy to change the rounds. A single round took
 42.55 and 42.77 ms. Both hosts compiled both shaders in that case.
+
+### Storage during a split search
+
+After building the cache replay above, use two trees that support width
+specialization. The second needs one word of padding with 2,048-word
+chunks. The replay checks changed inputs, wrapping sums, private partials
+with two chunk sizes, eviction, cleanup and two injected setup failures.
+
+```bash
+for n in 1048576 1048575; do
+  { echo "DP sum $n 1 1 sum"; cat "$D/ops.cw"; } |
+    "$D/compile_spirv" | tail -c +65 > "$D/$n.spv"
+done
+"$D/cache" --split "$D/1048576.spv" "$D/1048575.spv"
+```
+
+On M2 Max via MoltenVK and on SwiftShader, holding the direct and split
+recordings for 1,048,576 words used three buffers requesting 4,196,356
+bytes in total. Separate storage took five buffers and 8,390,664 bytes.
+These counts exclude driver overhead. The padded pair still needs five.
+
+For timing, compare [searches](#split-wide-rows) of the same `DP tune`
+bundle with and without split sharing. In a private copy of `rows.c`,
+disable sharing in `same_storage` when either chunk is nonzero for one
+of the two sessions. Use `--search` for ten alternating pairs after
+opening each device. Reverse the sessions and repeat. At 1,048,576 × 1
+the M2 Max search medians in microseconds went from 32,565.5 to 32,478
+and 33,435 to 33,157. At 32,768 × 1 they went from 7,686 to 7,481 and
+19,957.5 to 21,986. Cache hits require no new buffers and showed no
+consistent speedup. CPU devices still skip split candidates in a search.
 
 ### Alternating large maps
 

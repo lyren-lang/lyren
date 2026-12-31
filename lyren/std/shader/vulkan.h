@@ -107,7 +107,7 @@ struct gpu_session {
   // Physical device choices belong to this instance, across device switches.
   struct tuned_choice *choices[2];
   struct recording last, previous;
-  // When both recordings name the same buffers, the survivor owns them.
+  // Shared host bindings stay with the survivor. Partials are private.
   int shared;
   // Only the single-dispatch experiment supplies a timeout. An outstanding
   // fence keeps the whole session alive until the host process exits.
@@ -189,9 +189,10 @@ static void discard(struct gpu_session *s, struct recording *p) {
   }
   vkDestroyCommandPool(device, p->commands, NULL);
   vkDestroyDescriptorPool(device, p->pool, NULL);
-  uint32_t count = s->shared ? 0 : p->count + (p->chunk != 0);
+  uint32_t first = s->shared ? p->count : 0;
+  uint32_t count = p->count + (p->chunk != 0);
   s->shared = 0;
-  for (uint32_t i = 0; i < count; ++i) {
+  for (uint32_t i = first; i < count; ++i) {
     if (p->mapped[i]) vkUnmapMemory(device, p->memory[i]);
     vkDestroyBuffer(device, p->buffers[i], NULL);
     vkFreeMemory(device, p->memory[i], NULL);
@@ -276,10 +277,13 @@ static size_t storage_bytes(const struct recording *p, uint32_t i) {
 }
 
 // The queue is idle and every host binding is refreshed before submission.
-// Exclude split reductions with private partials and padded rows.
+// A split can borrow the host bindings only without padding. The partials
+// after those bindings are always owned by the individual recording.
 static int same_storage(const struct recording *a, const struct recording *b) {
-  return !a->chunk && !b->chunk && a->count == b->count &&
-         !memcmp(a->words, b->words, sizeof(a->words));
+  return a->count == b->count &&
+         (!a->chunk || a->words[2] * a->chunk == a->words[0]) &&
+         (!b->chunk || b->words[2] * b->chunk == b->words[0]) &&
+         !memcmp(a->words, b->words, a->count * sizeof(*a->words));
 }
 
 static int record(struct gpu_session *s) {
@@ -322,7 +326,7 @@ static int record(struct gpu_session *s) {
   struct recording *other = &s->previous;
   s->shared = same_storage(p, other);
   for (uint32_t i = 0; i < count + (p->chunk != 0); ++i) {
-    if (s->shared) {
+    if (s->shared && i < count) {
       p->buffers[i] = other->buffers[i];
       p->memory[i] = other->memory[i];
       p->mapped[i] = other->mapped[i];
@@ -425,8 +429,10 @@ static uint64_t payload(const struct recording *p) {
 }
 
 static int fits(const struct recording *a, const struct recording *b) {
+  uint64_t extra = same_storage(a, b) ? (b->chunk ? storage_bytes(b, 2) : 0)
+                                      : payload(b);
   return a->length + b->length <= 4 * 1024 * 1024 &&
-         payload(a) + (same_storage(a, b) ? 0 : payload(b)) <= 16 * 1024 * 1024;
+         payload(a) + extra <= 16 * 1024 * 1024;
 }
 
 static int prepare(struct gpu_session *s, const struct recording *key,

@@ -32,6 +32,30 @@ static VkResult finish(VkCommandBuffer cmd) {
   return failure;
 }
 
+// Count requested buffer bytes separately from driver memory alignment.
+static unsigned live_buffers;
+static uint64_t requested;
+
+static VkResult allocate(VkDevice device, const VkBufferCreateInfo *info,
+                         const void *allocator, VkBuffer *buffer) {
+  VkResult result = vkCreateBuffer(device, info, allocator, buffer);
+  if (result == VK_SUCCESS) {
+    ++live_buffers;
+    requested += info->size;
+  }
+  return result;
+}
+
+static void release(VkDevice device, VkBuffer buffer, const void *allocator) {
+  if (buffer) {
+    assert(live_buffers);
+    --live_buffers;
+  }
+  vkDestroyBuffer(device, buffer, allocator);
+}
+
+#define vkCreateBuffer allocate
+#define vkDestroyBuffer release
 #define vkEndCommandBuffer finish
 #define vkCreateShaderModule create
 #define vkQueueSubmit send_work
@@ -70,6 +94,14 @@ static void limits(void) {
   b = (struct recording){.count = 2, .chunk = 512, .words = {513, 1, 2}};
   assert(payload(&b) == 4 * (1024 + 1 + 2));
   assert(!same_storage(&b, &b));
+  // Synthetic sizes near the payload limit. Smaller chunks double
+  // the second set of partials without changing either host binding.
+  struct recording x = {.count = 2, .chunk = 2048, .words = {4190208, 2, 2046}};
+  assert(fits(&x, &x));
+  struct recording y = x;
+  y.chunk /= 2;
+  y.words[2] *= 2;
+  assert(same_storage(&x, &y) && !fits(&x, &y) && !fits(&y, &x));
   a.count = 4;
   a.words[2] = a.words[3] = 1048576;
   b = a;
@@ -109,11 +141,60 @@ static int vectors(struct gpu_session *s) {
   return 0;
 }
 
+// Use the same width-specialized tree for both passes and the direct sum.
+static int reduction(struct gpu_session *s, unsigned padded, unsigned chunk) {
+  static uint32_t source[1048576];
+  uint32_t words = 1048576 - padded, expected = 0, out;
+  for (uint32_t i = 0; i < words; ++i) {
+    source[i] = i * UINT32_C(2654435769) + submissions;
+    expected += source[i];
+  }
+  out = ~expected;
+  struct binding b[] = {{source, words}, {&out, 1}};
+  if (submit_bindings(s, shader[padded], length[padded], 64, 1, 1, 1, 2, b, chunk))
+    return 1;
+  assert(s->last.mapped[1][0] == expected);
+  assert(!memcmp(source, s->last.mapped[0], 4 * words));
+  if (padded && chunk) assert(!s->last.mapped[0][words]);
+  return 0;
+}
+
+static void split(struct gpu_session *s) {
+  assert(!reduction(s, 0, 0));
+  assert(!reduction(s, 0, 2048));
+  assert(live_buffers == 3 && requested == 4 * (1048576 + 1 + 512));
+  assert(s->shared && s->last.mapped[0] == s->previous.mapped[0]);
+  assert(s->last.mapped[1] == s->previous.mapped[1]);
+  assert(s->last.mapped[2] && !s->previous.mapped[2]);
+  assert(!reduction(s, 0, 512));
+  assert(live_buffers == 4);
+  assert(s->shared && s->last.mapped[2] != s->previous.mapped[2]);
+  assert(!reduction(s, 0, 2048) && attempts == 3);
+  assert(!reduction(s, 0, 0) && s->shared);
+  // Fail with the partials already bound. The direct sum must survive.
+  failure = VK_ERROR_DEVICE_LOST;
+  late = 1;
+  assert(reduction(s, 0, 512) && submissions == 5);
+  assert(!s->shared && !s->last.shader && s->previous.shader);
+  assert(live_buffers == 2);
+  assert(!reduction(s, 0, 0) && attempts == 5);
+  failure = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+  late = 1;
+  assert(!reduction(s, 0, 2048) && attempts == 7 && submissions == 7);
+  assert(!s->shared && !s->previous.shader);
+  assert(live_buffers == 3);
+  assert(!reduction(s, 1, 0) && !s->shared);
+  assert(!reduction(s, 1, 2048) && !s->shared);
+  assert(!reduction(s, 1, 0) && attempts == 9);
+  assert(live_buffers == 5 && submissions == 10);
+}
+
 int main(int argc, char **argv) {
   int wide = argc == 4 && !strcmp(argv[1], "--vectors");
-  if (argc != 3 && !wide) return 2;
+  int rows = argc == 4 && !strcmp(argv[1], "--split");
+  if (argc != 3 && !wide && !rows) return 2;
   for (unsigned i = 0; i < 2; ++i) {
-    FILE *f = fopen(argv[i + 1 + wide], "rb");
+    FILE *f = fopen(argv[i + 1 + (wide || rows)], "rb");
     if (!f) return 2;
     length[i] = fread(shader[i], 1, sizeof(shader[i]), f);
     if (!length[i] || length[i] % 4 || fgetc(f) != EOF || ferror(f)) return 2;
@@ -121,6 +202,13 @@ int main(int argc, char **argv) {
   }
   limits();
   struct gpu_session s = {0};
+  if (rows) {
+    split(&s);
+    close_device(&s);
+    assert(!live_buffers);
+    assert(!s.shared && !s.last.shader && !s.previous.shader);
+    return 0;
+  }
   if (wide) {
     int result = vectors(&s);
     close_device(&s);
