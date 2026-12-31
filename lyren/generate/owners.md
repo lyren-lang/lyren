@@ -34,6 +34,13 @@ let main :=
   type, so each exit drops every owner in it, the last part first. A type with one owner
   needs the statement of that owner alone. For one with more of them the program gets a
   helper of its own, `drop_u4 m v1 v3`, which takes the owners and nothing else.
+- A [planned record discard](../elaborate/owned_paths.md#discarding-a-named-owner)
+  can move a record before newer owners go out of scope. Until that move,
+  `guard_record` gives its unwind entry a one-part product whose owner is
+  `record_guard_base` plus the destructor index. This range sits above
+  reserved product owners and below label nodes. Its helper passes every
+  word to the destructor. The record itself keeps its ordinary type so the
+  destructor's frame drops just the remaining fields.
 - A pattern takes a value apart, in a `let`, an arm or an input. Each name owns its part
   from then on. What no name takes keeps an entry for each part, below those of the
   names. So the names go first and the rest after them, as the

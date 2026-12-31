@@ -17,17 +17,27 @@ Cancellation after the step finds it already gone.
 For a record, the planner keeps the wildcard binding as the argument
 of the destructor, giving it a private name. The checker still sees
 the original move and any annotation in `let _ : file := h`.
-The cleanup protects calls and simple bindings up to the discard. It
-returns the intervening names as a value or tuple and binds them again
-after the destructor runs. A value already handed to another binding
-without further uses needs no second move. A shadow of the owner or
-destructor, a compound pattern or another cleanup stops this search.
+When calls, other owners, patterns or a prelude `defer` intervene, the
+record keeps its place in the unwind order. An input first moves to
+a local in the selected body. A pattern that binds the owner or the
+destructor stops the search. Labels and initializer reads bind neither.
+The search also follows a parenthesized sequence in final position.
+
+The [binding fact](images.md) protects the record until the discard
+moves it into the call. A failure or cancellation before that step
+destroys newer owners first. Afterwards only the remaining owners
+unwind. The [evaluator](../interpret/locals.lyr) gives the record a
+resource and the [generator](../generate/owners.md#who-drops-it) uses
+the existing unwind entry. Other bindings keep their original scopes.
 
 [RUN.UNIT.420–429](../.x/tests/evaluation/units/discards.lyr) check the
 order, capture, failure, cancellation, repeated use and cleanup effect.
 [RUN.UNIT.569–581](../.x/tests/evaluation/units/record_discards.lyr)
 check annotations, partial moves, bindings kept or consumed across the
 discard and cancellation on both sides of it.
+[RUN.UNIT.106–123](../.x/tests/evaluation/units/record_unwind.lyr)
+check nested patterns, name resolution, overlapping lifetimes and the
+order of cleanup on resume, failure and cancellation.
 
 ## Linear patterns
 

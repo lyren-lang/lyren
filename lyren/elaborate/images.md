@@ -16,6 +16,10 @@ as `node_fact` in [arena.lyr](../syntax/arena.lyr) describes. The facts on
 the clauses of a [destructor](declarations.md#destructors) or a function
 that owns its input, the constructor applications and the calls that take
 each owner let the checker verify cleanup against resolved declarations.
+On a local binding, `cleanup_value` protects a whole record until a
+[later discard](owned_paths.md#discarding-a-named-owner). This duty
+starts after initialization and ends with the move into the checked
+destructor call. The same fact on an application marks a construction.
 The `cleanup_factory` fact on a function's clauses marks an owning
 result, including a [returned input](owned_paths.md#return-and-branch).
 The input's duty passes to the result only on a successful return.
