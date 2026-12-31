@@ -4,7 +4,7 @@ The [optimizer](README.md#optimize-a-module) recomputes all conditions from the 
 
 ## Quotient and remainder
 
-[share.lyr](share.lyr) matches a dominating division with the same operands, order, width, and signedness (so division already succeeded). Because `x = q*y + r (mod 2^w)` holds for all inputs including `INT_MIN ÷s -1`, `r` rewrites to `x - q*y`. Unsigned remainder by a known power of two keeps its cheaper mask.
+[share.lyr](share.lyr) matches a dominating division with the same operands, order, width, and signedness (so division already succeeded). Because `x = q*y + r (mod 2^w)` holds for all inputs including `INT_MIN ÷s -1`, `r` rewrites to `x - q*y`. When a remainder precedes its matching division in the same block (and is not an unsigned power-of-two mask), [share.lyr](share.lyr) computes `q` at the remainder, derives `r = x - q*y` there (preserving any division-by-zero trap at the exact point of `r`), and reuses `q` at the division. Unsigned remainder by a known power of two keeps its cheaper mask.
 
 ## Divisibility
 

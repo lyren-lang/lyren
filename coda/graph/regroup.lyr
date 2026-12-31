@@ -1,44 +1,21 @@
-// Bring the number of an inner sum to the outside, so that `x + (y + c)` becomes
-// `(x + y) + c`. Sums with one root then differ only in their numbers: share.lyr
-// computes the root once, checks.lyr joins their checks and a lowerer finds them at one
-// base. `k * (y + c)` becomes `k * y + k * c` for the same reason. Words wrap, so all of
-// this is exact.
-//
-// It must not cost anything. Either the new root is there already in a block that
-// dominates, or each inner sum has no other reader and stands in the same block, so that
-// it goes and the root takes its place. A number only ever moves outward, so no other rule
-// turns a sum back and the pass ends.
-//
-// Readers are counted once, before share.lyr has made all equal values one. So where a
-// program writes the same inner sum twice, each of the two outer sums can make a root of
-// its own, which costs one addition.
-//
-// What is found waits in the note of the instruction until the writer comes: the number,
-// and then the root, or the two inputs of a root that the writer makes there. An input is
-// a value, or `made` more than the instruction's value for the root that it made.
+// Regroup inner sums (`x + (y + c) -> (x + y) + c`, `k * (y + c) -> k * y + k * c`)
+// and bitwise ops (`&, |, ^`) in both i32 and i64. Words wrap, so all rules are exact.
+// A move either reuses a dominating root or replaces single-use inner ops in the same
+// block; numbers only move outward so the pass terminates. Results wait in the note of
+// the instruction until plain.lyr writes them (`made + v` names a root made by v).
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 let env.package.graph.places
-
 let env.package.graph.cells
-
 let env.package.graph.words
-
 let env.package.graph.homes
-
 let env.package.graph.code
-
 let env.package.graph.flow
-
 let env.package.graph.number
-
 let env.package.graph.stand
-
 let env.package.graph.stand.(constant_low, is_constant)
-
 let env.package.graph.use_counts
-
 let env.package.graph.affine
 
 // Above all values, so that no root of this kind looks like one of them.
@@ -72,36 +49,33 @@ let {pub} wider_store : bytes -> u32 -> u32 :=
       | 33 -> 34
       | _  -> 43
 
-// The mark of spread.lyr. The numbers of all marks for one writer stand here, above those of
-// stand.lyr, so that no two passes take the same one.
-let {pub} with_parts := 12
+// Marks for rewrite.lyr, above stand.lyr's 0..7 so no two passes collide:
+// 12 spread, 13 sink, 14..15 fold float*2, 16 remaining countdown, 17 slp pack,
+// 19 collected pair, 20 line conditional add, 21 displaced difference,
+// 22 divisibility test, 23 shorter.lyr trimmed switch, 24..25 rem-before-div.
+let {pub} with_parts      := 12
 
-// The mark of sink.lyr for the start of a block that gets values.
-let {pub} with_start := 13
+let {pub} with_start      := 13
 
-// The operand of a float product that fold.lyr adds to itself.
-let {pub} twice_left  := 14
+let {pub} twice_left      := 14
 
-let {pub} twice_right := 15
+let {pub} twice_right     := 15
 
-// The incoming edge and the step of a loop that counts down instead.
-let {pub} with_counter := 16
+let {pub} with_counter    := 16
 
-// The final store of four straight-line lanes in slp.lyr.
-let {pub} with_pack := 17
+let {pub} with_pack       := 17
 
-// A binary instruction takes a new operation and two operands.
-let {pub} collected := 19
+let {pub} collected       := 19
 
-// A conditional increment adds the OR of its tests instead of one.
-let {pub} with_tests := 20
+let {pub} with_tests      := 20
 
-// The addition makes a difference as its root, in operand order.
 let {pub} with_difference := 21
 
-// A private unsigned remainder becomes its divisibility test.
-// Mark 23 belongs to shorter.lyr for trimmed exhaustive switches.
-let {pub} with_multiple := 22
+let {pub} with_multiple   := 22
+
+let {pub} with_quotient   := 24
+
+let {pub} from_quotient   := 25
 
 // Whether this instruction has a root and a literal.
 let {pub} is_form : u32 -> bool :=
@@ -207,12 +181,16 @@ let apply : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
 let {pub} note_of : bytes -> u32 -> u32 :=
   | b at -> stand.note_place b at
 
-let form_of : bytes -> u32 -> (u32, u32, u32) :=
-  | b v -> (
+let form_of : bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | b kind v -> (
     let at := stand.definition b v;
-    match at with
-      | 0 -> no_form 0
-      | _ -> (
+    let ok := match at with
+      | 0               -> false
+      | _ when kind = 0 -> number.misses (code.operation b at - 8 < 3)
+      | _               -> cells.load b at = kind;
+    match ok with
+      | false -> no_form 0
+      | true  -> (
         let note := note_of b at;
         match stand.mark_of b at with
           | 8 -> (cells.load b (note + 8), cells.load4 b note, cells.load4 b (note + 4))
@@ -220,38 +198,37 @@ let form_of : bytes -> u32 -> (u32, u32, u32) :=
           | 10 -> (cells.load b (note + 8) + made, cells.load4 b note,
             cells.load4 b (note + 4))
           | mark when mark = with_difference -> no_form 0
-          | _                                -> written b at
+          | _ when 0 < kind -> written b kind at
+          | _ when code.operation b at - 1 < 2 -> written b 0    at
+          | _                                  -> no_form 0
       )
   )
 
-// A sum or difference with a literal that stands as it was written.
-let written : bytes -> u32 -> (u32, u32, u32) :=
-  | b at -> match code.operation b at with
-    | 1 -> (
-      let x := cells.load b (at + 2) |> stand.carrier b;
-      let y := cells.load b (at + 4) |> stand.carrier b;
-      match is_constant b y with
-        | true  -> match is_constant b x with
-          | true  -> no_form 0
-          | false -> (x, constant_low b y, high b y)
-        | false -> match is_constant b x with
-          | true  -> (y, constant_low b x, high b x)
-          | false -> no_form 0
-    )
-    | 2 -> (
-      let x := cells.load b (at + 2) |> stand.carrier b;
-      let y := cells.load b (at + 4) |> stand.carrier b;
-      match is_constant b y with
-        | false -> no_form 0
-        | true  -> match is_constant b x with
-          | true  -> no_form 0
-          | false -> (
-            let (bottom, top) := apply 2 (code.type b at) 0 0
-              (constant_low b y) (high b y);
-            (x, bottom, top)
-          )
-    )
-    | _ -> no_form 0
+// A sum, difference or bitwise op with a literal that stands as it was written.
+let written : bytes -> u32 -> u32 -> (u32, u32, u32) :=
+  | b kind at -> (
+    let x      := cells.load b (at + 2) |> stand.carrier b;
+    let y      := cells.load b (at + 4) |> stand.carrier b;
+    let op     := code.operation b at;
+    let cx     := is_constant b x;
+    let cy     := is_constant b y;
+    let is_add := match kind with
+      | 0 -> op = 1
+      | _ -> true;
+    match true with
+      | _ when cx -> match true with
+        | _ when cy     -> no_form 0
+        | _ when is_add -> (y, constant_low b x, high b x)
+        | _             -> no_form 0
+      | _ when cy -> match true with
+        | _ when is_add -> (x, constant_low b y, high b y)
+        | _ -> (
+          let (bottom, top) := apply 2 (code.type b at) 0 0
+            (constant_low b y) (high b y);
+          (x, bottom, top)
+        )
+      | _         -> no_form 0
+  )
 
 // What could become of the instruction at a place, in block n.
 let {pub} propose : bytes -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
@@ -259,13 +236,14 @@ let {pub} propose : bytes -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
     let x := cells.load b (at + 2) |> stand.carrier b;
     let y := cells.load b (at + 4) |> stand.carrier b;
     match code.operation b at with
-      | 1  -> of_sum b n at x y
-      | 2  -> of_difference b n at x y
-      | 3  -> match is_constant b y with
+      | 1 -> of_sum b n at x y
+      | 2 -> of_difference b n at x y
+      | 3 -> match is_constant b y with
         | true  -> of_product b n at x y
         | false -> match is_constant b x with
           | true  -> of_product b n at y x
           | false -> no_plan 0
+      | op when op - 8 < 3 -> of_bits b n at x y
       | 11 -> match is_constant b y with
         | true  -> of_product b n at x y
         | false -> no_plan 0
@@ -273,13 +251,12 @@ let {pub} propose : bytes -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
   )
 
 let of_sum : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
-  | b n at x y -> match is_constant b x with
-    | true  -> match is_constant b y with
+  | b n at x y -> match true with
+    | _ when is_constant b x -> match is_constant b y with
       | true  -> no_plan 0
       | false -> beside_literal b n at x y
-    | false -> match is_constant b y with
-      | true  -> beside_literal b n at y x
-      | false -> of_values b n at x y
+    | _ when is_constant b y -> beside_literal b n at y x
+    | _                      -> of_values b n at x y
 
 // The literal l and an inner sum o. Two numbers become one if one instruction can add
 // that, and two large ones if nobody else reads the inner sum. Else only a large one, such as
@@ -287,12 +264,15 @@ let of_sum : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
 // the same one always ends up outside.
 let beside_literal : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
   | b n at l o -> (
-    let (root, bottom, top) := form_of b o;
+    let (root, bottom, top) := form_of b 0 o;
     let type := code.type b at;
     let (sum, carry) := apply 1 type (constant_low b l) (high b l) bottom top;
-    match root with
-      | _ when root = no_root               -> displaced b n l o
-      | _ when is_zero sum carry            -> no_plan 0
+    match true with
+      | _ when root = no_root    -> displaced b n l o
+      | _ when is_zero sum carry -> match true with
+        | _ when is_zero bottom top -> no_plan 0
+        | _ when root < made        -> (reuse, root, 0, 0, 0)
+        | _                         -> (onto,  root, 0, 0, 0)
       | _ when is_small type sum carry      -> (onto, root, 0, sum, carry)
       | _ when are_large b n l o bottom top -> (onto, root, 0, sum, carry)
       | _ -> rooted b n (is_offset b type l bottom top) l o root bottom top
@@ -344,7 +324,7 @@ let combine : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
 // offset has to stay live, so this plan would not save its instruction.
 let term : bytes -> u32 -> u32 -> (u32, u32, u32) :=
   | b n v -> (
-    let (root, lo, hi) := form_of b v;
+    let (root, lo, hi) := form_of b 0 v;
     match root with
       | _ when root = no_root -> (v, 0, 0)
       | _ when is_alone b n v -> (root, lo, hi)
@@ -379,52 +359,51 @@ let rooted :
 
 let of_values : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
   | b n at x y -> (
-    let (first, bottom, top)  := form_of b x;
-    let (second, more, above) := form_of b y;
+    let (first, bottom, top)  := form_of b 0 x;
+    let (second, more, above) := form_of b 0 y;
     match first with
       | _ when first = no_root -> match second with
         | _ when second = no_root -> no_plan 0
-        | _ -> (
-          let alone := is_alone b n y;
-          sums alone x second more above
-        )
+        | _                       -> sums (is_alone b n y) x second more above false
       | _ -> match second with
-        | _ when second = no_root -> (
-          let alone := is_alone b n x;
-          sums alone first y bottom top
-        )
+        | _ when second = no_root -> sums (is_alone b n x) first y bottom top false
         | _ -> (
           let (sum, carry) := apply 1 (code.type b at) bottom top more above;
           let alone := match is_alone b n x with
             | true  -> is_alone b n y
             | false -> false;
-          sums alone first second sum carry
+          sums alone first second sum carry (number.misses (is_zero bottom top))
         )
   )
 
-// The two inputs of a root by the operation with a name. Those of a sum or a product
+// The two inputs of a root by the operation with a name. Those of a commutative op
 // stand in ascending order, as their order does not matter.
 let {pub} ordered : u32 -> u32 -> u32 -> (u32, u32) :=
   | name x y -> match y < x with
     | false -> (x, y)
     | true  -> match name % 256 with
-      | 1 -> (y, x)
-      | 3 -> (y, x)
-      | _ -> (x, y)
+      | 1  -> (y, x)
+      | 3  -> (y, x)
+      | 8  -> (y, x)
+      | 9  -> (y, x)
+      | 10 -> (y, x)
+      | _  -> (x, y)
 
-let sums : bool -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
-  | alone x y bottom top -> match is_zero bottom top with
-    | true  -> no_plan 0
-    | false -> match alone with
-      | true  -> (fresh, x, y, bottom, top)
-      | false -> (found, x, y, bottom, top)
+let sums : bool -> u32 -> u32 -> u32 -> u32 -> bool -> (step, u32, u32, u32, u32) :=
+  | alone x y bottom top cancel -> match true with
+    | _ when is_zero bottom top -> match true with
+      | _ when number.misses cancel -> no_plan 0
+      | _ when alone                -> (fresh, x, y, 0, 0)
+      | _                           -> (found, x, y, 0, 0)
+    | _ when alone -> (fresh, x, y, bottom, top)
+    | _            -> (found, x, y, bottom, top)
 
 // A difference with a literal behind an inner sum takes both numbers together.
 let of_difference : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
   | b n at x y -> match true with
     | _ when is_constant b x     -> no_plan 0
     | _ when is_constant b y     -> (
-      let (root, bottom, top) := form_of b x;
+      let (root, bottom, top) := form_of b 0 x;
       match root with
         | _ when root = no_root -> no_plan 0
         | _                     -> lessened b n at x y root bottom top
@@ -463,33 +442,92 @@ let lessened :
   | b n at x y root bottom top -> (
     let type := code.type b at;
     let (rest, borrow) := apply 2 type bottom top (constant_low b y) (high b y);
-    let goes := match is_zero rest borrow with
-      | true  -> false
-      | false -> match is_small type rest borrow with
-        | true  -> true
-        | false -> is_alone b n x;
-    match goes with
-      | true  -> (onto, root, 0, rest, borrow)
-      | false -> no_plan 0
+    match true with
+      | _ when is_zero rest borrow -> match true with
+        | _ when is_zero bottom top -> no_plan 0
+        | _ when root < made        -> (reuse, root, 0, 0, 0)
+        | _                         -> (onto,  root, 0, 0, 0)
+      | _ when is_small type rest borrow -> (onto, root, 0, rest, borrow)
+      | _ when is_alone b n x            -> (onto, root, 0, rest, borrow)
+      | _                                -> no_plan 0
   )
 
 // A product or shift of an inner sum, where k is the literal.
 let of_product : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
   | b n at x k -> (
-    let (root, bottom, top) := form_of b x;
+    let (root, bottom, top) := form_of b 0 x;
     let type := code.type b at;
     let (product, above) := apply (code.operation b at) type bottom top
       (constant_low b k) (high b k);
-    let fits := match is_zero product above with
-      | true  -> false
-      | false -> match root with
-        | _ when root = no_root -> false
-        | _                     -> is_small type product above;
-    match fits with
-      | false -> no_plan 0
-      | true  -> match is_alone b n x with
+    match true with
+      | _ when root = no_root        -> no_plan 0
+      | _ when is_zero product above -> no_plan 0
+      | _ when is_small type product above -> match is_alone b n x with
         | true  -> (fresh, root, k, product, above)
         | false -> (found, root, k, product, above)
+      | _                                  -> no_plan 0
+  )
+
+// Regroup (x op c1) op c2 -> x op (c1 op c2) (single-use inner) and
+// (x op c1) op (y op c2) -> (x op y) op (c1 op c2) for &, |, ^ (i32 and i64).
+let of_bits : bytes -> u32 -> u32 -> u32 -> u32 -> (step, u32, u32, u32, u32) :=
+  | b n at x y -> (
+    let cx   := is_constant b x;
+    let cy   := is_constant b y;
+    let name := cells.load b at;
+    let op   := name % 256;
+    let both := match cx with
+      | true  -> cy
+      | false -> false;
+    let one := match cx with
+      | true  -> number.misses cy
+      | false -> cy;
+    match true with
+      | _ when both -> no_plan 0
+      | _ when one  -> (
+        let (l, o) := match cx with
+          | true  -> (x, y)
+          | false -> (y, x);
+        let (root, bottom, top) := form_of b name o;
+        let alone := match root = no_root with
+          | true  -> false
+          | false -> is_alone b n o;
+        let (lo, hi) := apply op (name / 256) bottom top (constant_low b l) (high b l);
+        let skip := match op < 10 with
+          | false -> false
+          | true  -> match lo = bottom with
+            | true  -> hi = top
+            | false -> false;
+        let zero := match op = 10 with
+          | true  -> is_zero lo hi
+          | false -> false;
+        match true with
+          | _ when number.misses alone -> no_plan 0
+          | _ when skip                -> no_plan 0
+          | _ when zero -> match root < made with
+            | true  -> (reuse, root, 0, 0, 0)
+            | false -> (onto,  root, 0, 0, 0)
+          | _           -> (onto, root, 0, lo, hi)
+      )
+      | _ -> (
+        let (first, bottom, top)  := form_of b name x;
+        let (second, more, above) := form_of b name y;
+        let (lo, hi) := apply op (name / 256) bottom top more above;
+        let same := match first = second with
+          | true  -> op < 10
+          | false -> false;
+        let alone := match is_alone b n x with
+          | true  -> is_alone b n y
+          | false -> false;
+        match true with
+          | _ when first = no_root  -> match second = no_root with
+            | true  -> no_plan 0
+            | false -> (found, x, second, more, above)
+          | _ when second = no_root -> (found, first, y,      bottom, top)
+          | _ when same  -> (onto,  first, 0,      lo,     hi)
+          | _ when alone -> (fresh, first, second, lo,     hi)
+          | _            -> (found, first, second, lo,     hi)
+      )
   )
 
 // Note that the instruction at a place becomes `root + number`, where the root is a value
@@ -498,15 +536,11 @@ let {pub} note_onto : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at root bottom top -> (
     let note := note_of b at;
     let _    := note_number b note bottom top;
-    let _    := match root < made with
-      | true  -> (
-        let _ := cells.store b (note + 8) root;
-        move_to b at with_value
-      )
-      | false -> (
-        let _ := cells.store b (note + 8) (root - made);
-        move_to b at with_old
-      );
+    let (slot, kind) := match root < made with
+      | true  -> (root, with_value)
+      | false -> (root - made, with_old);
+    let _ := cells.store b (note + 8) slot;
+    let _ := move_to b at kind;
     stand.shape b
   )
 

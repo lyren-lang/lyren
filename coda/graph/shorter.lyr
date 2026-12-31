@@ -9,6 +9,8 @@ let env.package.graph.words
 
 let env.package.graph.code
 
+let env.package.graph.number
+
 let env.package.graph.stand
 
 let env.package.graph.packed
@@ -181,7 +183,7 @@ let is_zero : bytes -> u32 -> bool :=
 let {pub} order := (
   | wide
   | under   (u32, u32)
-  | grouped (u32, u32)
+  | grouped (u32, u32, u32, u32)
   | joined  (u32, u32, u32)
   | spread  (u32, u32, u32)
   | shifted (u32, u32, u32)
@@ -195,12 +197,26 @@ let {pub} is_never : u32 -> bool :=
 
 let {pub} order_of : bytes -> u32 -> order :=
   | b at -> match cells.load b at with
-    | 1   -> sum_of b (cells.load b (at + 2) |> stand.resolve b)
-      (cells.load b (at + 4) |> stand.resolve b)
-    | 2   -> joined_of b 0 at
+    | 1   -> match sum_of b (cells.load b (at + 2) |> stand.resolve b)
+      (cells.load b (at + 4) |> stand.resolve b) with
+      | wide        -> grouped_of b 1 0 at
+      | under way   -> under way
+      | grouped way -> grouped way
+      | joined way  -> joined way
+      | spread way  -> spread way
+      | shifted way -> shifted way
+      | picked way  -> picked way
+    | 2   -> match joined_of b 0 at with
+      | wide        -> grouped_of b 2 0 at
+      | under way   -> under way
+      | grouped way -> grouped way
+      | joined way  -> joined way
+      | spread way  -> spread way
+      | shifted way -> shifted way
+      | picked way  -> picked way
     | 3   -> match by_power b (at + 4) (at + 2) 11 with
       | wide -> match by_power b (at + 2) (at + 4) 11 with
-        | wide        -> grouped_of b at
+        | wide        -> grouped_of b 3 0 at
         | under way   -> under way
         | grouped way -> grouped way
         | joined way  -> joined way
@@ -214,7 +230,16 @@ let {pub} order_of : bytes -> u32 -> order :=
       | shifted way -> shifted way
       | picked way  -> picked way
     | 4   -> by_power b (at + 4) (at + 2) 12
-    | 258 -> joined_of b 256 at
+    | 257 -> grouped_of b 1 1 at
+    | 258 -> match joined_of b 256 at with
+      | wide        -> grouped_of b 2 1 at
+      | under way   -> under way
+      | grouped way -> grouped way
+      | joined way  -> joined way
+      | spread way  -> spread way
+      | shifted way -> shifted way
+      | picked way  -> picked way
+    | 259 -> grouped_of b 3 1 at
     | 265 -> match packed.combination_of b at with
       | packed.still      -> wide
       | packed.moved  way -> shifted way
@@ -295,19 +320,160 @@ let by_power : bytes -> u32 -> u32 -> u32 -> order :=
       | _  -> wide
   )
 
-// A product with a number of another one has a single number, which wraps as they do. The
-// place of a field in an element of a list multiplies twice, by its words and their bytes.
-let grouped_of : bytes -> u32 -> order :=
-  | b at -> match small b (at + 4) with
-    | none   -> wide
-    | some k -> (
-      let inner := part_at b (at + 2);
-      match operation_at b inner with
-        | 3 -> match small b (inner + 4) with
-          | none   -> wide
-          | some n -> grouped (inner + 2, k * n)
-        | _ -> wide
-    )
+// Reassociate (x * c1) * c2 -> x * (c1 * c2) and constant subtractions
+// (c1 - x) +/- c2, c2 - (x +/- c1), c2 - (c1 - x) in both i32 and i64.
+// Add 512 to the cell when the literal stands on the left.
+let grouped_of : bytes -> u32 -> u32 -> u32 -> order :=
+  | b op type at -> (
+    let sub_cell := 2 + 256 * type;
+    let lv       := cells.load b (at + 2) |> stand.resolve b;
+    let rv       := cells.load b (at + 4) |> stand.resolve b;
+    let lk       := match stand.meaning_of lv with
+      | stand.known       -> true
+      | stand.other_value -> false;
+    let rk := match stand.meaning_of rv with
+      | stand.known       -> true
+      | stand.other_value -> false;
+    let rk_only := match rk with
+      | true  -> number.misses lk
+      | false -> false;
+    let is_left_sub := match op = 2 with
+      | false -> false
+      | true  -> match lk with
+        | true  -> number.misses rk
+        | false -> false;
+    match true with
+      | _ when op = 3 -> (
+        let (place, c2) := split_const b at;
+        let inner := match c2 with
+          | 0 -> 0
+          | _ -> part_at b place;
+        let name := 3 + 256 * type;
+        let (x_place, c1) := match operation_at b inner = name with
+          | true  -> split_const b inner
+          | false -> (0, 0);
+        match c1 with
+          | 0 -> wide
+          | _ -> (
+            let (_, low, high) := number.pair 3 type (stand.low b c1) (stand.high b c1)
+              (stand.low b c2) (stand.high b c2);
+            grouped (name, x_place, low, high)
+          )
+      )
+      | _ when is_left_sub -> sub_right b type sub_cell lv (part_at b (at + 4))
+      | _ -> (
+        let (place, c2) := match op with
+          | 1              -> split_const b at
+          | _ when rk_only -> (at + 2, rv)
+          | _              -> (0, 0);
+        let nz := match c2 with
+          | 0 -> false
+          | _ when stand.low b c2 = 0 -> 0 < stand.high b c2
+          | _                         -> true;
+        let inner := match nz with
+          | true  -> part_at b place
+          | false -> 0;
+        let has_sub := operation_at b inner = sub_cell;
+        let il      := match has_sub with
+          | true  -> cells.load b (inner + 2) |> stand.resolve b
+          | false -> 0;
+        let ir := match has_sub with
+          | true  -> cells.load b (inner + 4) |> stand.resolve b
+          | false -> 0;
+        let ilk := match has_sub with
+          | false -> false
+          | true  -> match stand.meaning_of il with
+            | stand.known       -> true
+            | stand.other_value -> false;
+        let irk := match has_sub with
+          | false -> false
+          | true  -> match stand.meaning_of ir with
+            | stand.known       -> true
+            | stand.other_value -> false;
+        let il_only := match ilk with
+          | true  -> number.misses irk
+          | false -> false;
+        match il_only with
+          | false -> wide
+          | true  -> (
+            let (_, low, high) := number.pair op type (stand.low b il)
+              (stand.high b il) (stand.low b c2) (stand.high b c2);
+            grouped (sub_cell + 512, inner + 4, low, high)
+          )
+      )
+  )
+
+let sub_right : bytes -> u32 -> u32 -> u32 -> u32 -> order :=
+  | b type sub_cell lv inner -> (
+    let add_cell := 1 + 256 * type;
+    let iop      := operation_at b inner;
+    match true with
+      | _ when iop = add_cell -> (
+        let (x_place, c1) := split_const b inner;
+        let nz := match c1 with
+          | 0 -> false
+          | _ when stand.low b c1 = 0 -> 0 < stand.high b c1
+          | _                         -> true;
+        match nz with
+          | false -> wide
+          | true  -> (
+            let (_, low, high) := number.pair 2 type (stand.low b lv)
+              (stand.high b lv) (stand.low b c1) (stand.high b c1);
+            grouped (sub_cell + 512, x_place, low, high)
+          )
+      )
+      | _ when iop = sub_cell -> (
+        let il := cells.load b (inner + 2) |> stand.resolve b;
+        let ir := cells.load b (inner + 4) |> stand.resolve b;
+        let lk := match stand.meaning_of il with
+          | stand.known       -> true
+          | stand.other_value -> false;
+        let rk := match stand.meaning_of ir with
+          | stand.known       -> true
+          | stand.other_value -> false;
+        let lk_only := match lk with
+          | true  -> number.misses rk
+          | false -> false;
+        let rk_only := match rk with
+          | true  -> number.misses lk
+          | false -> false;
+        let ir_nz := match rk_only with
+          | false -> false
+          | true  -> match stand.low b ir with
+            | 0 -> 0 < stand.high b ir
+            | _ -> true;
+        match true with
+          | _ when lk_only -> (
+            let (_, low, high) := number.pair 2 type (stand.low b lv)
+              (stand.high b lv) (stand.low b il) (stand.high b il);
+            match low with
+              | 0 when high = 0 -> wide
+              | _               -> grouped (add_cell, inner + 4, low, high)
+          )
+          | _ when ir_nz   -> (
+            let (_, low, high) := number.pair 1 type (stand.low b lv)
+              (stand.high b lv) (stand.low b ir) (stand.high b ir);
+            grouped (sub_cell + 512, inner + 2, low, high)
+          )
+          | _              -> wide
+      )
+      | _                     -> wide
+  )
+
+// If exactly one operand of a binary instruction is a resolved literal, return the place
+// of the other operand and the resolved literal. Otherwise return (0, 0).
+let split_const : bytes -> u32 -> (u32, u32) :=
+  | b at -> (
+    let lv := cells.load b (at + 2) |> stand.resolve b;
+    let rv := cells.load b (at + 4) |> stand.resolve b;
+    match stand.meaning_of rv with
+      | stand.known -> match stand.meaning_of lv with
+        | stand.known       -> (0, 0)
+        | stand.other_value -> (at + 2, rv)
+      | stand.other_value -> match stand.meaning_of lv with
+        | stand.known       -> (at + 4, lv)
+        | stand.other_value -> (0, 0)
+  )
 
 // The type stands in the upper byte of an operation. A sum of both words is less by
 // their common bits, or by the product of these with 2.

@@ -7,25 +7,15 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.places
-
 let env.package.graph.cells
-
 let env.package.graph.words
-
 let env.package.graph.homes
-
 let env.package.graph.code
-
 let env.package.graph.flow
-
 let env.package.graph.stand
-
 let env.package.graph.stand.(operand)
-
 let env.package.graph.bounds
-
 let env.package.graph.regroup
-
 let env.package.graph.pressure
 
 // How often the pass may still compare two instructions that are not equal. Each
@@ -255,6 +245,7 @@ let look : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             let _ := cells.store b products (cells.load b products + 1);
             0
           )
+          | 4 -> remainder b n at v name hash
           | 5 -> (
             let _ := match name with
               | 5 -> (
@@ -264,6 +255,7 @@ let look : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
               | _ -> 0;
             remainder b n at v name hash
           )
+          | 6 -> remainder b n at v name hash
           | 7 -> remainder b n at v name hash
           | _ -> 0
       )
@@ -445,24 +437,45 @@ let is_number : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   )
 
 // div_u precedes rem_u in the opcode table, and div_s precedes rem_s.
-// Only a dominating division of the same width, sign and operands can
-// supply q in x - q * y. It has already tested y for zero. Keep a cheap
-// mask for an unsigned remainder by a power of two.
+// For a remainder (odd opcode), reuse a dominating division for x - q * y.
+// For a division (even opcode), pair with an earlier same-block remainder by
+// computing q at the remainder and reusing it here. Keep power-of-two remu masks.
 let remainder : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n at v name hash -> (
-    let place := (name - 1) * 7 + hash |> slot b;
+    let is_div := name % 2 = 0;
+    let peer   := match is_div with
+      | true  -> name + 1
+      | false -> name - 1;
+    let place := peer * 7 + hash |> slot b;
     let first := cells.load b place |> above b n;
-    // No division is inserted here. Drop the prefix once for all later remainders.
-    let _ := cells.store b place first;
-    let q := earlier b at (name - 1) first;
-    match q with
-      | 0 -> 0
-      | _ when masked b at -> 0
-      | _ when pressure.operand b v (q - 1) -> (
-        let _ := stand.use_quotient b at q;
-        1
+    let _     := cells.store b place first;
+    let hit   := earlier b at peer first;
+    match is_div with
+      | false -> match hit with
+        | 0 -> 0
+        | _ when masked b at -> 0
+        | _ when pressure.operand b v (hit - 1) -> (
+          let _ := stand.use_quotient b at hit;
+          1
+        )
+        | _                                     -> 0
+      | true  -> (
+        let there := match hit with
+          | 0 -> 0
+          | _ when homes.block b (hit - 1) = n -> stand.definition b (hit - 1)
+          | _                                  -> 0;
+        match true with
+          | _ when there = 0                 -> 0
+          | _ when 0 < stand.mark_of b there -> 0
+          | _ when masked b there            -> 0
+          | _ when cells.load b places.value_count < pressure.room b -> (
+            let _ := regroup.move_to b there regroup.with_quotient;
+            let _ := cells.store b (stand.note_place b at) (hit - 1);
+            let _ := regroup.move_to b at regroup.from_quotient;
+            stand.shape b
+          )
+          | _                                                        -> 0
       )
-      | _                                   -> 0
   )
 
 let masked : bytes -> u32 -> bool :=

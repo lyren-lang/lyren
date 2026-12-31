@@ -215,8 +215,10 @@ let pair : bytes -> u32 -> u32 -> u32 :=
     let y    := cells.load b (at + 4) |> stand.resolve b;
     match simple b op type v x y with
       | 0 -> match cells.load b at with
-        | 265 -> packed.whole_of b x y |> known_as b v
-        | 268 -> packed.high_of  b x y |> known_as b v
+        | 265 -> match packed.whole_of b x y |> known_as b v with
+          | 0 -> cancel b op type v x y
+          | _ -> 1
+        | 268 -> packed.high_of b x y |> known_as b v
         | _   -> cancel b op type v x y
       | _ -> 1
   )
@@ -240,33 +242,155 @@ let addition    := 1
 let subtraction := 2
 
 let cancel : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b op type v x y -> match op with
-    | _ when op = subtraction -> undo b addition type v x y
-    | _ when op = addition    -> match undo b subtraction type v x y with
-      | 0 -> undo b subtraction type v y x
+  | b op type v x y -> (
+    let done := match op with
+      | _ when op = subtraction -> match undo b 2 addition type v x y with
+        | 0 -> undo b 2 subtraction type v y x
+        | _ -> 1
+      | _ when op = addition    -> match undo b 1 subtraction type v x y with
+        | 0 -> undo b 1 subtraction type v y x
+        | _ -> 1
+      | 8  -> match undo b 8 8 type v x y with
+        | 0 -> undo b 8 8 type v y x
+        | _ -> 1
+      | 9  -> match undo b 9 9 type v x y with
+        | 0 -> undo b 9 9 type v y x
+        | _ -> 1
+      | 10 -> match undo b 10 10 type v x y with
+        | 0 -> undo b 10 10 type v y x
+        | _ -> 1
+      | _  -> 0;
+    match done with
+      | 0 -> folded_pair b op type v x y
       | _ -> 1
-    | _                       -> 0
+  )
 
-// (a + b) - b, (b + a) - b and (a - b) + b. The operation cell includes
-// the width. Only a sum can lose its left operand.
-let undo : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b op type v x y -> match stand.meaning_of x with
-    | stand.known       -> 0
-    | stand.other_value -> stand.definition b x |> undo_at b op type v y
+// (a + b) - b, (b + a) - b, (a - b) + b, a - (a - b), (a ^ b) ^ b,
+// (a & b) & b and (a | b) | b.
+let undo : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b outer op type v x y -> (
+    let at := match stand.meaning_of x with
+      | stand.known       -> 0
+      | stand.other_value -> stand.definition b x;
+    match at with
+      | 0 -> 0
+      | _ when cells.load b at = op + 256 * type -> (
+        let left  := cells.load b (at + 2) |> stand.resolve b;
+        let right := cells.load b (at + 4) |> stand.resolve b;
+        match outer with
+          | 2 when op = 2 -> match stand.same b left y with
+            | true  -> use b v right
+            | false -> 0
+          | _ when outer - 8 < 2 -> match true with
+            | _ when stand.same b right y -> use b v x
+            | _ when stand.same b left y  -> use b v x
+            | _                           -> 0
+          | _ when stand.same b right y -> use b v left
+          | _ when op = subtraction     -> 0
+          | _ when stand.same b left y  -> use b v right
+          | _                           -> 0
+      )
+      | _                                        -> 0
+  )
 
-let undo_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b op type v y at -> match at with
-    | 0 -> 0
-    | _ when cells.load b at = op + 256 * type -> (
-      let left  := cells.load b (at + 2) |> stand.resolve b;
-      let right := cells.load b (at + 4) |> stand.resolve b;
-      match op with
-        | _ when stand.same b right y -> use b v left
-        | _ when op = subtraction     -> 0
-        | _ when stand.same b left y  -> use b v right
-        | _                           -> 0
-    )
-    | _                                        -> 0
+// Fold associative constant pairs whose combined constant collapses to an identity,
+// absorbing constant or the inner value itself (both i32 and i64).
+let folded_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op type v x y -> (
+    let ok := match op < 4 with
+      | true  -> 0 < op
+      | false -> op - 8 < 2;
+    let xk := match stand.meaning_of x with
+      | stand.known       -> true
+      | stand.other_value -> false;
+    let yk := match stand.meaning_of y with
+      | stand.known       -> true
+      | stand.other_value -> false;
+    let comm := number.misses (op = 2);
+    let (inner, c2) := match true with
+      | _ when number.misses ok -> (0, 0)
+      | _ when yk -> match xk with
+        | true  -> (0, 0)
+        | false -> (x, y)
+      | _ when xk -> match comm with
+        | true  -> (y, x)
+        | false -> (0, 0)
+      | _         -> (0, 0);
+    let at := match c2 with
+      | 0 -> 0
+      | _ -> (
+        let def := stand.definition b inner;
+        match def with
+          | 0 -> 0
+          | _ when cells.load b def = op + 256 * type -> def
+          | _                                         -> 0
+      );
+    let (rx, c1) := match at with
+      | 0 -> (0, 0)
+      | _ -> (
+        let il  := cells.load b (at + 2) |> stand.resolve b;
+        let ir  := cells.load b (at + 4) |> stand.resolve b;
+        let ilk := match stand.meaning_of il with
+          | stand.known       -> true
+          | stand.other_value -> false;
+        let irk := match stand.meaning_of ir with
+          | stand.known       -> true
+          | stand.other_value -> false;
+        match true with
+          | _ when irk -> match ilk with
+            | true  -> (0, 0)
+            | false -> (il, ir)
+          | _ when ilk -> match comm with
+            | true  -> (ir, il)
+            | false -> (0, 0)
+          | _          -> (0, 0)
+      );
+    match c1 with
+      | 0 -> 0
+      | _ -> (
+        let comb := match op with
+          | 2 -> 1
+          | _ -> op;
+        let c1_low  := stand.low  b c1;
+        let c1_high := stand.high b c1;
+        let (_, lo, hi) := number.pair comb type c1_low c1_high
+          (stand.low b c2) (stand.high b c2);
+        let is_zero := match lo with
+          | 0 -> hi = 0
+          | _ -> false;
+        let is_one := match lo with
+          | 1 -> hi = 0
+          | _ -> false;
+        let is_same := match lo = c1_low with
+          | true  -> hi = c1_high
+          | false -> false;
+        let is_ones := match lo = 4294967295 with
+          | false -> false
+          | true  -> match type with
+            | 0 -> true
+            | _ -> hi = 4294967295;
+        match true with
+          | _ when op = 1 -> match is_zero with
+            | true  -> use b v rx
+            | false -> 0
+          | _ when op = 2 -> match is_zero with
+            | true  -> use b v rx
+            | false -> 0
+          | _ when op = 3 -> match true with
+            | _ when is_zero -> stand.set_literal b v 0 0
+            | _ when is_one  -> use b v rx
+            | _              -> 0
+          | _ when op = 8 -> match true with
+            | _ when is_zero -> stand.set_literal b v 0 0
+            | _ when is_same -> use b v inner
+            | _              -> 0
+          | _ when op = 9 -> match true with
+            | _ when is_ones -> stand.set_literal b v lo hi
+            | _ when is_same -> use b v inner
+            | _              -> 0
+          | _             -> 0
+      )
+  )
 
 let both : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b op type v x y -> (

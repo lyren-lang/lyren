@@ -91,7 +91,12 @@ let same : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
         (pen.three b 1 x (next - 1) end, next + 1)
       )
       | 0 -> (copy b at last to, value + 1)
-      | _ when stand.mark_of b at = regroup.collected -> (
+      | _ when stand.mark_of b at = regroup.from_quotient -> (
+        let r := cells.load b (stand.note_place b at) |> stand.definition b;
+        let _ := cells.load b (stand.note_place b r) |> set_number b v;
+        (to, value)
+      )
+      | _ when stand.mark_of b at = regroup.collected     -> (
         let note := regroup.note_of b at;
         (pair b (cells.load b note) (note + 2) (note + 4) to, value + 1)
       )
@@ -114,17 +119,24 @@ let same : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | 7 -> reduction.remainder b at v to value
       | _ when op < 18 -> match shorter.order_of b at with
         | shorter.wide -> (pair b name (at + 2) (at + 4) to, value + 1)
-        | shorter.under (place, n)     -> (
+        | shorter.under (place, n) -> (
           let _    := set_number b v (value + 1);
           let test := pen.number b 0 n to |> cell b 16;
           let half := operands b place (place + 2) test;
           (cell b value half, value + 2)
         )
-        | shorter.grouped (place, k)   -> (
-          let _      := set_number b v (value + 1);
-          let factor := pen.number b 0 k to |> cell b 3;
-          let whole  := operands b place (place + 2) factor;
-          (cell b value whole, value + 2)
+        | shorter.grouped (kind, place, low, high) -> (
+          let _     := set_number b v (value + 1);
+          let form  := kind % 512;
+          let type  := form / 256;
+          let lit   := pen.number b (256 * type) low to;
+          let after := match words.is_wide type with
+            | true  -> word b high lit
+            | false -> lit;
+          let x := cells.load b place |> number_of b;
+          match kind < 512 with
+            | true  -> (pen.three b form x     value after, value + 2)
+            | false -> (pen.three b form value x     after, value + 2)
         )
         | shorter.joined (sum,   x, y) -> (pair b sum x y to, value + 1)
         | shorter.spread (place, k, n) -> (
@@ -186,14 +198,14 @@ let word_of : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     (pen.cell b load to |> pen.cell b address, value + 1)
   )
 
-// Whether regroup.lyr wants another form for a sum, difference, product or shift.
+// Whether regroup.lyr wants another form for a sum, difference, product, bitwise op or shift.
 let is_moved : bytes -> u32 -> u32 -> bool :=
   | b at op -> match op with
-    | _ when op < 4 -> stand.mark_of b at |> regroup.is_form
-    | 11            -> stand.mark_of b at |> regroup.is_form
-    | _             -> false
+    | _ when op < 4     -> stand.mark_of b at |> regroup.is_form
+    | _ when op - 8 < 4 -> stand.mark_of b at |> regroup.is_form
+    | _                 -> false
 
-// The root, the number and their sum, which stands for v.
+// The root, the number and their sum or bitwise op, which stands for v.
 let moved : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b at v to value -> (
     let name := cells.load b at;
@@ -215,12 +227,32 @@ let moved : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | _ when mark = regroup.with_old ->
         (cells.load b (note + 8) + regroup.made |> new_number b, to, value)
       | _ -> (cells.load b (note + 8) |> number_of b, to, value);
-    let number := pen.number b (256 * type) (cells.load4 b note) start;
-    let behind := match words.is_wide type with
-      | true  -> word b (cells.load4 b (note + 4)) number
-      | false -> number;
-    let _ := set_number b v (free + 1);
-    (pen.three b (1 + 256 * type) root free behind, free + 2)
+    let low  := cells.load4 b note;
+    let high := cells.load4 b (note + 4);
+    let op   := name % 256;
+    let zero := match low with
+      | 0 when high = 0 -> match op with
+        | 1  -> true
+        | 2  -> true
+        | 10 -> true
+        | _  -> false
+      | _               -> false;
+    match zero with
+      | true  -> (
+        let _ := set_number b v root;
+        (start, free)
+      )
+      | false -> (
+        let number := pen.number b (256 * type) low start;
+        let behind := match words.is_wide type with
+          | true  -> word b high number
+          | false -> number;
+        let outer := match op - 8 < 3 with
+          | true  -> name
+          | false -> 1 + 256 * type;
+        let _ := set_number b v (free + 1);
+        (pen.three b outer root free behind, free + 2)
+      )
   )
 
 // The number in the new code of a value, or of the root that an instruction makes.
@@ -346,31 +378,53 @@ let no_number := 65535
 let is_final : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b name at x y -> match name with
     | 1   -> match stand.maker b x with
+      | 2 -> false
       | 3 -> false
       | _ -> match stand.maker b y with
+        | 2 -> false
         | 3 -> false
         | _ -> true
     | 2   -> match stand.maker b x with
       | 1 -> false
-      | _ -> true
+      | 2 -> false
+      | _ -> match stand.maker b y with
+        | 1 -> false
+        | 2 -> false
+        | _ -> true
     | 3   -> match stand.maker b x with
       | 3  -> false
       | 11 -> false
       | _  -> match stand.maker b y with
+        | 3  -> false
         | 11 -> false
         | _  -> true
-    | 4   -> match stand.maker b y with
-      | 11 -> false
-      | _  -> true
+    | 4   -> false
     | 5   -> false
+    | 6   -> false
     | 7   -> false
     | 16  -> match stand.maker b x with
       | 4 -> false
       | _ -> is_alone b at
+    | 257 -> match stand.maker b x with
+      | 258 -> false
+      | _   -> match stand.maker b y with
+        | 258 -> false
+        | _   -> true
     | 258 -> match stand.maker b x with
       | 257 -> false
-      | _   -> true
+      | 258 -> false
+      | _   -> match stand.maker b y with
+        | 257 -> false
+        | 258 -> false
+        | _   -> true
+    | 259 -> match stand.maker b x with
+      | 259 -> false
+      | _   -> match stand.maker b y with
+        | 259 -> false
+        | _   -> true
+    | 260 -> false
     | 261 -> false
+    | 262 -> false
     | 263 -> false
     | 265 -> false
     | 267 -> false

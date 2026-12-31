@@ -19,7 +19,8 @@ one also if it finds nothing else in it.
 | `x + y - (x and y) * 2` | `x xor y` |
 | `x * (1 shl n)` for words of 32 bits | `x shl n` |
 | `x / (1 shl n)` without a sign | `x shr_u n` |
-| `(x * n) * k` with literals n and k, for words of 32 bits | `x * (n * k)` |
+| `(x * n) * k`, `(x & n) & k`, `(x \| n) \| k`, `(x ^ n) ^ k` with literals n and k, for words of either type in any operand order | `x * (n * k)`, `x & (n & k)`, `x \| (n \| k)`, `x ^ (n ^ k)` (and `fold` directly collapses zero, all-ones, identity or redundant-mask results, plus `(a ^ b) ^ b`, `(a & b) & b`, `(a \| b) \| b`, `a - (a - b)`) |
+| `(c1 - x) + c2`, `(c1 - x) - c2`, `c2 - (x + c1)`, `c2 - (x - c1)`, `c2 - (c1 - x)` with literals, for words of either type | `(c1 + c2) - x`, `(c1 - c2) - x`, `(c2 - c1) - x`, `(c2 + c1) - x`, `x + (c2 - c1)` |
 | `(x + c) * k + d` with literals c, k and d | `x * k + (c * k + d)` |
 
 C0 writes the first for a `match` on a `bool`, and the [lifter](../lift/README.md) the
@@ -48,8 +49,9 @@ what moves:
 
 | Sum | Becomes |
 | --- | --- |
-| `x + (y + c)`, `(y + c) + d`, `(y - c) + d` | `(x + y) + c`, `y + (c + d)` |
-| `x + (y - c)`, `(y + c) - d` | `(x + y) + (-c)`, `y + (c - d)` |
+| `x + (y + c)`, `(y + c) + d`, `(y - c) + d` | `(x + y) + c`, `y + (c + d)` (or `y` when offsets cancel) |
+| `x + (y - c)`, `(y + c) - d` | `(x + y) + (-c)`, `y + (c - d)` (or `x + y` / `y` when offsets cancel) |
+| `(x & c1) & (y & c2)`, `(x \| c1) \| (y \| c2)`, `(x ^ c1) ^ (y ^ c2)` | `(x & y) & (c1 & c2)`, `(x \| y) \| (c1 \| c2)`, `(x ^ y) ^ (c1 ^ c2)` (or `x ^ y` when `c1 = c2`) |
 | `(y + c) * k`, `(y + c) shl k` | `y * k + c * k`, `(y shl k) + (c shl k)` |
 
 Words of 32 and 64 bits wrap, so each of these gives the same word. It must not cost
