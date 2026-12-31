@@ -22,6 +22,7 @@ waiting_sum && !/^[ \t\r]*(\/\/|$)/ {
 
 /^let / {
     flush_lines()
+    waiting_bar = 0
     from[++count] = blocks + 1
     name = $0
     sub(/^let ([{][^}]*[}] )?/, "", name)
@@ -37,8 +38,13 @@ waiting_sum && !/^[ \t\r]*(\/\/|$)/ {
     else named[name] = named[name] " " count
 }
 
-sum && index($0, "|") {
-    for (i = split($0, words, /[|] */); i > 1; i--) {
+# C0 skips spaces, tabs, line endings and comments after a bar.
+# Keep a pending bar across blank lines without changing the source.
+sum && (waiting_bar || index($0, "|")) {
+    variants = (waiting_bar ? "|" : "") $0
+    sub(/\/\/.*/, "", variants)
+    waiting_bar = variants ~ /[|][ \t\r]*$/
+    for (i = split(variants, words, /[|][ \t\r]*/); i > 1; i--) {
         name = words[i]
         sub(/[^a-z0-9_].*/, "", name)
         if (name != "") named[name] = named[name] " " count
