@@ -87,6 +87,16 @@ must still leave room for the numbered call, write `5` and spend 1,981
 units. A fifth wrapper, division in the third wrapper or a ninth site
 of the fourth must leave the table too large.
 
+With two slots free, a leaf at 73,919 supplies −28. The unary function
+at 73,925 computes `(-28 + 5) + 6 * x`. Its caller at 73,940 releases
+its frame and jumps there with 4, returning one to a wrapper at 73,949
+that subtracts one. Keep the unary function and its tail caller numbered.
+At one and eight sites the image and module must write `5` and spend
+2,018 units. Loading slot one, releasing the wrong frame size or adding
+a ninth site must exceed the table limit. With −23 as the base and no
+extra addition, the result costs 2,016 units. Redirecting that tail jump
+to the nullary leaf must lose the proof.
+
 In the affine cases use the call at 251 to supply the initial count.
 The leaf at 73,955 saves its one argument to slot zero. First it returns
 `0 + x` with input zero. Then it returns `(0 - 12) + x * 3` with input

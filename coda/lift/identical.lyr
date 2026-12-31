@@ -61,9 +61,12 @@ let {pub} derived  := affine + 1
 
 // Mark a proven called expression in place of its nonzero site count,
 // including one kept in the function table. Leave zero for lookup.
-// Its only possible call is to an earlier marked head. Thus it takes
-// no arguments and returns one word, even for a long chain of calls.
+// A known head takes no arguments and returns one word. A unary
+// address calculation consumes one word instead. Each proof may
+// depend only on an earlier marked head.
 let known := required + 1
+
+let unary := known + 1
 
 let constant : bytes -> u32 -> u32 -> u32 :=
   | b i end -> match true with
@@ -167,9 +170,77 @@ let choose : bytes -> u32 -> u32 -> u32 :=
     | tag when 0 < tag -> tag
     | _ -> match linear b first end with
       | true  -> affine
-      | false -> match bucket b first first end 1 with
-        | 0    -> 0
-        | slot -> lookup b first end slot
+      | false -> (
+        let _ := prove b first end;
+        match bucket b first first end 1 with
+          | 0    -> 0
+          | slot -> lookup b first end slot
+      )
+
+// Keep both heads numbered. Only later wrappers around the nullary
+// head can expand. A tail jump marks its target as required before
+// numbering begins. Never replace the zero of an unused function.
+let prove : bytes -> u32 -> u32 -> u32 :=
+  | b first end -> (
+    let calls := get (b, room.join_rows + first);
+    match end - first with
+      | 9 when 0 < calls         -> confirm b first end known (tail b first)
+      | 13 when calls = required -> confirm b first end unary (address b first end)
+      | 15 when calls = required -> confirm b first end unary (address b first end)
+      | _                        -> 0
+  )
+
+// Require the closing frame move even after the tail jump.
+let confirm : bytes -> u32 -> u32 -> u32 -> runtime.place -> u32 :=
+  | b first end tag last -> (
+    let frame := 0 - image.operand b first;
+    match runtime.number b frame last |> runtime.follow b "g" with
+      | runtime.nowhere   -> 0
+      | runtime.behind at -> match at = end - 1 with
+        | true  -> put (b, room.join_rows + first, tag)
+        | false -> 0
+  )
+
+// The candidate operand need not be a target until its opcode matches.
+let proved : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b first target tag -> match target < first with
+    | false -> false
+    | true  -> get (b, room.join_rows + target) = tag
+
+// Push one literal, release the frame and hand it to a unary head.
+// The strict frame bound is the one in functions.hands_over.
+let tail : bytes -> u32 -> runtime.place :=
+  | b first -> (
+    let frame  := 0 - image.operand b first;
+    let target := image.operand b (first + 5);
+    match true with
+      | _ when runtime.frame_bytes < frame + 1 -> runtime.nowhere
+      | _ when proved b first target unary     ->
+        runtime.behind (first + 2)
+          |> runtime.number b (image.operand b (first + 2))
+          |> runtime.number b frame |> runtime.follow b "g"
+          |> runtime.leads b 12 target
+      | _                                      -> runtime.nowhere
+  )
+
+// One store of slot zero, a nullary call, an optional constant
+// adjustment, stride times slot zero and addition.
+let address : bytes -> u32 -> u32 -> runtime.place :=
+  | b first end -> (
+    let target := image.operand b (first + 4);
+    match proved b first target known with
+      | false -> runtime.nowhere
+      | true  -> (
+        let start    := runtime.keep b 0 (runtime.behind (first + 2));
+        let base     := runtime.leads b 14 target start;
+        let adjusted := match end - first with
+          | 13 -> base
+          | _  -> runtime.number b (image.operand b (first + 5)) base
+            |> runtime.follow b "A";
+        runtime.number b (image.operand b (end - 8)) adjusted
+          |> runtime.part b 0 "MA"
+      )
+  )
 
 // One argument saved to slot zero and used once in an affine sum
 // or an unsigned interval test. Match the entire leaf, including

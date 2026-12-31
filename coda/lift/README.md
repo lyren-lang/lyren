@@ -52,6 +52,16 @@ If definitions exceed 4,094, numbering retries once:
   from 4,083 functions and 4,090 names to 4,060 and 4,067, adding 740
   bytes to the 833,540-byte module. A limit of five saved only two
   more names at a further 1,992 bytes.
+- **Tail calls to address calculations:** Keep the one-argument
+  calculation and its tail caller numbered. Prove that the calculation
+  saves its argument in slot zero and returns `base() + k + stride * x`,
+  with or without the addition of `k`. The earlier `base` must already
+  be known to return one word without arguments. A function that pushes
+  a literal, releases its frame and jumps to this calculation therefore
+  has the same signature as `base`. Later ordinary wrappers can use
+  the existing expansion limits. Neither the jump nor the address
+  calculation moves. The proof uses the same byte per head as the call
+  count, after its last use. See the [limit cases](../../tests/compiler/coda/lift/README.md#boundary-cases).
 - **Affine leaves:** At one through eight ordinary call sites, expand a
   single argument used as `base + x` or `base + x * stride` modulo 2^32.
   Match the complete 11 to 17 records, including the store and load of
