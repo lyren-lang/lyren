@@ -101,6 +101,9 @@ On main one run at a time goes to its end, and only the newest push waits for it
 pushes between have no run of their own. If the next run fails, look for the cause in
 all commits since the last one that passed.
 
+The [Nix workflow](workflows/nix.yml) runs in a pull request only if it changes the Nix
+files, `x` or `x.sh`. Other changes to the compiler and the tools meet Nix on main.
+
 In a pull request, the first failure ends the jobs `check`, `native` and `processors`, and
 what is likely to fail [runs first](../.x/ci/README.md). The log names what did not run.
 Run the job again with debug logging to see all failures. The jobs `native` and
