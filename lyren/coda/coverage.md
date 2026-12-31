@@ -349,8 +349,8 @@ The second table has what is only not built. No chapter speaks against it.
 | `join` of a task that `spawn` made, in place of a future | `task_abandoned_join_text_copy_twin` |
 | A vec whose elements have one value only but a word each. The evaluator does not run it either | `vec_sole` |
 | [Type descriptions](programs.md#types-without-an-instance-of-their-own) for a recursion whose types grow at each turn. No program that ends needs them | `ends_at_larger_type`, which `lyr check` rejects, and `lacking_end`, a sum whose constructor holds it at a larger type |
-| Pointers to boxes and sums that hold themselves, to integers of an odd width and to what a task captured. The evaluator does not run these either, so nothing says yet what they give | `ptr_box`, `lent_written`, `ptr_odd_width`, `ptr_child_captured` |
-| A pointer to an input `ref t` of a partial application | `ptr_kept_loan_first` |
+| Pointers to boxes and sums that hold themselves, and to integers of an odd width. The evaluator does not run these either, so nothing says yet what they give | `ptr_box`, `lent_written`, `ptr_odd_width` |
+| A pointer to an input `ref t` of a partial application, whose loan can outlive the place ([#9970](https://github.com/lyren-lang/lyren/issues/9970)) | `ptr_kept_loan_first` |
 
 ## 4. How this list was made
 
