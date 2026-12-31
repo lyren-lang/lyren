@@ -334,6 +334,10 @@ digit in the first escape fails at that digit. A missing or invalid second
 half of a surrogate pair fails at the first backslash. Run
 `lyr test //std/encoding:json_spec --jobs 1` for both cases.
 
+The [Full writer](quoted/json_output.lyr) chooses one spelling for measuring,
+writing into a slice and printing. Its byte writer checks the entire escape
+before changing the slice. The S0 `into` adapter still traps on a short region.
+
 | Function | Answer |
 | --- | --- |
 | `strings.encode text` | The text in quotes |
