@@ -1,6 +1,6 @@
 // The parse filter of parse.files reads one request byte, then the source. Request I
 // writes the image for tree.lyr, J the poll image with host imports,
-// and E the expansions, see expansions.lyr. R has two
+// and E the expansions, see expansions.lyr. P pairs two I requests. R has two
 // sources, see rereading.lyr. A syntax limit prints only L<reason>@<offset> and traps.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -13,31 +13,69 @@ let main : u32 -> u32 :=
     let b       := alloc (syntax_parse_size + syntax_source_limit + 1);
     match request with
       | 82 -> write_rereading b
-      | _  -> write_parsed b request
+      | _  -> write_parsed b request (request = 80)
   )
 
-let write_parsed : bytes -> u32 -> u32 :=
-  | b request -> (
-    let (length, wide) := read_parse_source_wide b 0 0;
+// P reads a little-endian length, that many bytes, then the second
+// source to EOF. The first image is written before reuse. A stop in
+// the pair invalidates both frames. The driver can always retry I.
+let write_parsed : bytes -> u32 -> bool -> u32 :=
+  | b request first -> (
+    let (length, wide) := match first with
+      | false -> read_parse_source_wide b 0 0
+      | true  -> (
+        let n := read_length 0;
+        match syntax_source_limit < n with
+          | true  -> (write 256, 0)
+          // As for R, put rejects EOF. Check for marked names below.
+          | false -> (read_counted b n 0, 1)
+      );
+    // A wide second source can assign spelling numbers. Clear the
+    // accessible slots first. give_numbers writes only nonzero entries
+    // and the first file may also have used these bytes for call locals.
+    let _ := match true with
+      | _ when first    -> 0
+      | _ when wide = 0 -> 0
+      | _ when syntax_source_limit < length -> 0
+      | _ when request = 80 ->
+        clear_call_words b syntax_parse_size (syntax_parse_size + (length + 3) / 4 * 4)
+      | _                   -> 0;
+    let result := parse_loaded b request length wide;
+    match first with
+      | false -> result
+      | true  -> (
+        // write_tree used the registers for its header. fixity_parse
+        // resets the grammar and syntax, but numbering outlives both.
+        let _ := clear_call_words b 0 syntax_source_base;
+        let _ := store_word b names_numbered 0;
+        write_parsed b request false
+      )
+  )
+
+let parse_loaded : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b request length wide -> (
+    let image := match request with
+      | 80 -> true
+      | _  -> request - 73 < 2;
     let root := fixity_parse b length;
     let _    := match wide with
       | 0 -> 0
       | _ -> number_names b (load_word b 20);
     let last := match repairs b with
       | 0 -> (
-        let _ := match request - 73 < 2 with
+        let _ := match image with
           | true  -> place_blocks b syntax_node_base (load_word b 20)
           | false -> 0;
         open_spellings b root
       )
       | _ -> 0;
     match true with
-      | _ when syntax_failed b  -> write_failure (syntax_failure b) (load_word b 4)
-      | _ when request - 73 < 2 -> write_image b root (request = 74)
-      | _ when request = 69     -> match repairs b with
+      | _ when syntax_failed b -> write_failure (syntax_failure b) (load_word b 4)
+      | _ when image           -> write_image b root request
+      | _ when request = 69 -> match repairs b with
         | 0 -> write_expansions b root last
         | _ -> write 256
-      | _                       -> write 256
+      | _                   -> write 256
   )
 
 // Give the short spellings of the source their long form and expand its macros. The

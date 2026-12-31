@@ -113,6 +113,51 @@ let spent_program : bytes -> u32 -> u32 -> bool :=
       equal_data (reply + 4) (magic + 4) (chunk (length reply, length magic))
     )
 
+// Two independent files share parser startup. Each P frame has a
+// record length, so both images stay in place for extraction and cuts.
+// A stop (including resource exhaustion) discards both frames. Retry I
+// in source order to recover the first error and its file.
+let sep_parse : bytes -> u32 -> u32 -> u32 -> filter_end :=
+  | mods m count source -> (
+    let at   := m * sep_stride;
+    let tree := match m % 2 with
+      | 1 -> load_word mods (at + 28)
+      | _ when m + 1 < count -> sep_pair mods (at + sep_stride) source
+      | _                    -> 0;
+    match tree with
+      | 0 -> ask next_parser "I" [source]
+      | _ -> finished tree
+  )
+
+let sep_pair : bytes -> u32 -> u32 -> u32 :=
+  | mods next source -> (
+    let other := load_word mods (next + 4);
+    let req   := [sep_u32 (length_only source), source, other];
+    let err   := scratch_file 0;
+    let run   := start_tool_onto next_parser "P" req err;
+    let _     := io_result (host_close err);
+    match end_of (finish_tool run) with
+      | stopped _    -> 0
+      | finished out -> sep_pair_frames mods next (out + 4) (length_only out)
+  )
+
+// Each image needs at least its 55-byte header after the length.
+let sep_pair_frames : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | mods next first total -> match total < 2 * (4 + 55) with
+    | true  -> 0
+    | false -> (
+      let n      := length_only first;
+      let second := first + 4 + n;
+      match true with
+        | _ when n < 55             -> 0
+        | _ when total - 8 - 55 < n -> 0
+        | _ when length_only second = total - n - 8 -> (
+          let _ := store_word mods (next + 28) second;
+          first
+        )
+        | _                                         -> 0
+    )
+
 // Each X frame starts with its own length, just like a record in the
 // store. Read it in place. The table can go straight to the cut filter.
 let sep_interfaces : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=

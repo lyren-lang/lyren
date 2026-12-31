@@ -159,6 +159,17 @@ distinguishes an evaluation failure from a value without a literal.
 Checks still use `S` alone. Failures point to the original source. A separate object has no generator fallback,
 so its staged values must be [supported by Coda](../coda/README.md).
 
+Before extracting interfaces the driver pairs adjacent files in source
+order. [Request `P`](../elaborate/parse_requests.lyr) of `lsp_parse` takes
+the first file's four-byte little-endian length, its bytes and the second
+file to EOF. The parser resets its arena after writing the first image.
+The reply contains two independent `I` images, each preceded by its
+four-byte little-endian length. A pair shares the process memory and
+fuel limits. If it stops or the lengths do not frame two images, the
+driver discards the pair and retries both with `I` in order. A final
+unpaired file uses `I` directly. The [frame tests](tests/separate_frames.lyr)
+compare the images and force a retry.
+
 The driver sends one [request `X`](../coda/split/batch.lyr) for the
 interfaces. A little-endian module count precedes the closing header
 and tree for each module in order. The header has a four-byte length

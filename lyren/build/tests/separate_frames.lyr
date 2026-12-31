@@ -1,4 +1,4 @@
-// Exact wire lengths of individual and batched interfaces.
+// Exact wire lengths of paired parses and batched interfaces.
 let env.core.num.(u32)
 
 // aa and bB have the same source_sum. Keep each once and in order,
@@ -93,4 +93,48 @@ let check_close_limit : u32 -> u32 -> u32 -> u32 -> u32 :=
     let tree  := cut_filter path parser (cat (literal "I") src more);
     let head  := cat (literal "I") (cut_word 0) (cut_word 0);
     module_refusal path split (append head tree) "next_split: close header too long\n"
+  )
+
+// Both modules contribute an interface. The first already has its closing
+// header. Only the importer needs another parse with a prefix.
+let check_parse_count : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let _      := check_parse_frames dir driver;
+    let a      := build_pad_module "first" "four" 4;
+    let b      := build_pad_module "last"  "six"  6;
+    let first  := append a (literal "let env.module := env.first\n");
+    let last   := cat (literal "let env.first.(four)\n") b (literal "let x := four\n");
+    let _      := save (join dir (literal "first.lyr")) first;
+    let _      := save (join dir (literal "last.lyr"))  last;
+    let take   := literal "mode=$(dd bs=1 count=1 2>/dev/null)\n";
+    let note   := literal "echo \"$mode\" >> \"$0.asked\"\n";
+    let stop   := literal "test \"$mode\" = P && test -f \"$0.stop\" && exit 1\n";
+    let send   := literal "{ printf \"$mode\"; cat; } | \"${0}s\"\n";
+    let script := cat take note (append stop send);
+    let _      := command dir (other_filter "lsp_parse" script driver);
+    let args   := literal "mute/lyr\tcheck\t--dialect\tfull\tfirst.lyr\tlast.lyr";
+    let _      := ensure (length (check_result dir (join dir args) 0) = 0)
+      "Expected a clean check of the two modules.\n";
+    let _ := was_asked dir "lsp_parse" "P\nI\n";
+    let _ := save (join dir (literal "mute/lsp_parse.stop")) (literal "1");
+    let _ := ensure (length (check_result dir (join dir args) 0) = 0)
+      "Expected a clean check after a stopped pair.\n";
+    was_asked dir "lsp_parse" "P\nI\nI\nI\n"
+  )
+
+// Both frames are independent I replies. The second parse repairs a
+// missing expression, even after the first numbered a decomposed name.
+let check_parse_frames : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let path   := join dir (literal "pair.in");
+    let real   := command 0 (append (literal "readlink\t-fn\t") driver);
+    let parser := append (parent_path real) (literal "lsp_parse");
+    let one    := literal "let \xc3\xa9 := 7\nlet x := e\xcc\x81\n";
+    let two    := literal "let y := (\n";
+    let left   := cut_filter path parser (append (literal "I") one);
+    let right  := cut_filter path parser (append (literal "I") two);
+    let req    := cat (literal "P") (cut_field one) two;
+    let got    := cut_filter path parser req;
+    let want   := append (cut_field left) (cut_field right);
+    ensure (same got want) "Paired parse changed a tree.\n"
   )
