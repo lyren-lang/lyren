@@ -71,12 +71,12 @@ reversed, it can skip declarations ending before the name and
 bindings ending outside its declaration. It still checks both ends
 of every candidate. Otherwise it scans both lists in arena order.
 With at least 32 candidate bindings, the parser remembers up to 64
-unnumbered spellings it has already ruled out as local in the same
-declaration. A bucket hit must match the source bytes. Splitting
+names it has already ruled out as local in the same declaration.
+A hit must match both source bytes and normalization number. Splitting
 inputs or indexing appended nodes discards those answers. The
 [unit limits test](../build/tests/limits.lyr) puts 1,024 bindings
 and 8,192 grouped calls in one declaration and shadows the callee
-in another.
+in another, including with different spellings of the same name.
 After four lookups it also indexes the unit list. A plain name
 has a link by spelling and, if numbered, another by normalization
 number. These cover both ways that names [compare equal](names_alike.lyr).
