@@ -124,6 +124,15 @@ chain length reading block 0, `p` = scaled sum near value limit; `window` uses
 `ANSWER` is `= MODULE` (exact text), `! LINE` (line + exit 1), `~ TEXT` (substring),
 `LINE; LINE` (report), `> LINE` (report suffix), or `< LINE` (next-request prefix + `{`).
 
+In [frame_rounds](modules/frame_rounds.coda), each visit sees 16 of
+48 bytes left. Input 5 visits the header with 5, 3, 1 and 0, for a sum
+of 64. [frame_held](modules/frame_held.coda) takes the same 32 bytes
+once. [field_actions.txt](field_actions.txt) also tries callers that
+leave exactly 32 bytes or only 31. [remaining.txt](remaining.txt)
+checks [the rewrite](../../../../coda/graph/frames.md#one-frame-for-a-loop)
+and cases with a conditional edge, a different charge, an intervening
+`room` or `spend`, or an unbalanced function elsewhere in the module.
+
 In [collected](modules/collected.coda), `pairs` turns four products into
 two. At 10, 2, 3, 5, 7, 11, 13 the result is
 `10 + 2*(3+11) - 5*(7+13) = -62`. [remaining.txt](remaining.txt)

@@ -115,3 +115,137 @@ let join : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
       let _     := stand.drop_charge b at;
       (open, total, 1)
     )
+
+// Once frames has settled its charges in a level module, the first
+// enter of a loop can stand in front of the jump into it. Each jump
+// back must give back exactly that much room just before it.
+// Then the leave and the next enter cancel. Even an enter that might
+// trap on the first visit can only succeed on those later visits.
+//
+// Reuse sixteen of the twenty-four bytes per block that frames has
+// finished with. A header has the place of its enter or zero, then
+// the head of a list of jumps back to it. Each source has one link
+// and the place of its leave. Block zero can never jump back.
+let slot : u32 -> u32 :=
+  | n -> stand.charge_stop + 16 * n
+
+let {pub} keep_frames : bytes -> u32 -> u32 :=
+  | b reached -> match headers b reached 1 0 with
+    | 0 -> 0
+    | _ -> (
+      let _ := incoming b reached 0;
+      move b reached 1 0
+    )
+
+let headers : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n     := flow.nth b reached k;
+      let first := flow.start b n |> code.after_list b;
+      let at    := candidate b n first;
+      let _     := cells.store4 b (slot n) at;
+      let _     := cells.store4 b (slot n + 4) 0;
+      let some  := match at with
+        | 0 -> found
+        | _ -> 1;
+      headers b reached (k + 1) some
+    )
+
+// The only way in from outside must be an unconditional jump from
+// the immediate dominator. Keep all the decisions of frames intact.
+let candidate : bytes -> u32 -> u32 -> u32 :=
+  | b n first -> match code.operation b first with
+    | 36 -> match stand.mark_of b first with
+      | 0 -> entry b n first (flow.ending b (flow.parent b n))
+      | _ -> 0
+    | _  -> 0
+
+let entry : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n first last -> match code.operation b last with
+    | 23 when cells.load b (last + 2) = n -> match stand.mark_of b last with
+      | 0 -> first
+      | _ -> 0
+    | _                                   -> 0
+
+let incoming : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      let (way, left) := flow.ending b n |> code.first_edge b;
+      let _ := edges b n way left;
+      incoming b reached (k + 1)
+    )
+
+let edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let (next, rest) := code.next_edge b way left;
+      let t := cells.load b way;
+      let _ := match cells.load4 b (slot t) with
+        | 0 -> 0
+        | _ when n = flow.parent b t -> 0
+        | at -> back b n t at;
+      edges b n next rest
+    )
+
+let back : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n t at -> (
+    let last  := flow.ending b n;
+    let leave := match code.operation b last with
+      | 23 when flow.dominates b t n -> match stand.mark_of b last with
+        | 0 -> final_leave b (flow.start b n |> code.after_list b) last
+          (cells.load4 b (at + 2)) 0
+        | _ -> 0
+      | _                            -> 0;
+    match leave with
+      | 0 -> cells.store4 b (slot t) 0
+      | _ -> (
+        let _ := cells.load4 b (slot t + 4) |> cells.store4 b (slot n + 8);
+        let _ := cells.store4 b (slot n + 12) leave;
+        cells.store4 b (slot t + 4) n
+      )
+  )
+
+// A jump argument can put a literal after the leave. Walk instruction
+// boundaries since a wide literal can itself end in the bytes of a leave.
+let final_leave : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at last amount prior -> match at with
+    | _ when at = last -> prior
+    | _ -> (
+      let keep := match code.operation b at with
+        | 0 -> prior
+        | 37 when cells.load4 b (at + 2) = amount -> match stand.mark_of b at with
+          | 0 -> at
+          | _ -> 0
+        | _                                       -> 0;
+      final_leave b (code.after b at) last amount keep
+    )
+
+let move : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let head := cells.load4 b (slot n + 4);
+      let more := match cells.load4 b (slot n) with
+        | 0               -> 0
+        | _ when head = 0 -> 0
+        | at -> (
+          let last := flow.ending b (flow.parent b n);
+          let _    := stand.enter_before b last (cells.load4 b (at + 2));
+          let _    := stand.drop_charge b at;
+          drop b head 2
+        );
+      move b reached (k + 1) (found + more)
+    )
+
+let drop : bytes -> u32 -> u32 -> u32 :=
+  | b n found -> match n with
+    | 0 -> found
+    | _ -> (
+      let _ := cells.load4 b (slot n + 12) |> stand.drop_charge b;
+      drop b (cells.load4 b (slot n + 8)) (found + 1)
+    )

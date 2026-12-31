@@ -536,3 +536,27 @@ but increased cycles for every single-piece size. Removing only the moves
 saved eight object bytes in each loop and showed no consistent cycle
 change. At 40, 49 and 64 bytes the instruction savings were 8.78%, 8.08%
 and 8.07%. Sieve used one allocated offset and saved four bytes.
+
+## Keeping a frame across rounds
+
+Replay the Full [AWFY](awfy/) programs from 5471d32952 through
+`wide bare lanes aarch64` with and without
+[keeping the frame](../../coda/graph/frames.md#one-frame-for-a-loop).
+Only Queens and Towers changed. On an M4 Max, link zero through seven
+four-byte no-ops ahead of each program to vary its placement. Warm up
+once and run eighteen rounds at each placement. Shuffle the placements.
+Rotate and reverse the order of the original, the change and another
+run of the original. Check the output on every run.
+
+Times include startup. The two times are medians in milliseconds. The
+changes are medians of 144 paired ratios per program. The final column
+compares cycles on two runs of the same original executable.
+
+| Program | Before | After | Time | Instructions | Cycles | Repeat |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Queens | 14.293 | 12.847 | −9.82% | −17.25% | −12.91% | +0.02% |
+| Towers | 14.597 | 13.885 | −4.49% | −2.84% | −6.10% | +0.98% |
+
+Each placement saved cycles, from 8.22% to 15.16% for Queens and from
+4.52% to 7.76% for Towers. The Queens object grew from 5,996 to 6,004
+bytes. The Towers object stayed at 6,624 bytes.

@@ -73,6 +73,32 @@ To find these places the pass goes through the blocks several times. What a bloc
 before a place was found may no longer be so. So each time starts with only the places that
 were found until then. Otherwise one disagreement would lead to others behind it.
 
+## One frame for a loop
+
+In [frame_rounds](../../tests/compiler/coda/graph/modules/frame_rounds.coda)
+the first block of a loop takes 32 bytes. Each of two jumps back gives
+them back. The first visit can still trap, so merely postponing charges
+leaves the loop as it was.
+
+After settling the other charges, `frames` looks for an unchanged
+`enter n` at the start of a header. Its immediate dominator must jump
+straight to it. Every other reachable way in must be an unconditional
+jump from a block dominated by the header. That block must end in an
+unchanged `leave n`, apart from literals for jump arguments. No jump
+may already have a charge waiting in front of it.
+
+Move the first `enter` just before the jump from outside. It sees the
+same room and can still trap there. On a way back, giving back n bytes
+cannot wrap in a level module. Taking them again must succeed. Nothing
+can observe the intervening room, so both charges go. The
+[result](../../tests/compiler/coda/graph/modules/frame_held.coda) keeps
+the charge on the way out and each read of `room` in the loop.
+
+The pass reuses the block table after deciding what each block owes.
+Each jump belongs to at most one list of ways back. The pass visits
+each edge and scans a candidate source at most once, even with several
+ways back or several loops in one function.
+
 ## Room that surely is there
 
 Most functions are only reached through a few calls after another. A module says how much
@@ -170,6 +196,9 @@ then release the same room at different instructions on Apple silicon. Their
 
 ## What it brings
 
+[Keeping a frame across rounds](../../.x/bench/passes.md#keeping-a-frame-across-rounds)
+saved 12.91% of the cycles in Queens and 6.10% in Towers on an M4 Max.
+
 The [measurements](../../.x/bench/optimizer.md#charges-for-frames-in-loops--2026-12-26)
 count 1.13 times fewer instructions for programs of the full dialect on x86-64, whose
 lowerer [puts charges off](../arch/x64/README.md#room) by itself. In WebAssembly each charge
@@ -186,6 +215,7 @@ gives another 1.06 and 0.93 of the bytes on x86-64.
 | [questions.lyr](questions.lyr) | Which results of `room` only answer questions, and up to which number |
 | [depth.lyr](depth.lyr) | What is left when a function starts, and who can tell |
 | [frames.lyr](frames.lyr) | What each block has taken, what it still owes and what is surely there |
+| [charges.lyr](charges.lyr) | Joins within a block and matching charges on jumps back to a loop |
 | [once.lyr](once.lyr) | Which loops ask a question that no round changes |
 | [stand.lyr](stand.lyr) | Charges in front of an instruction, and other numbers in comparisons |
 | [detours.lyr](detours.lyr) | The new blocks in front of a loop |
