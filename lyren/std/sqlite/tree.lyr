@@ -1,0 +1,187 @@
+// The tree of the expressions of a SELECT. Its nodes stand in one vec and name each other
+// by their index, so a tree needs no boxes.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  text.(string),
+)
+let env.std.(
+  sqlite.(value),
+  sqlite.calls.(function),
+  sqlite.store.(counters, current, empty, problem, push, unsupported),
+  sqlite.values.(operator),
+  text.ascii,
+)
+
+let {package} relation := (
+  | equals
+  | differs
+  | below
+  | above
+  | at_most
+  | at_least
+  | same_as
+)
+
+let {package} kind := (
+  | as_integer
+  | as_real
+  | as_text
+  | as_numeric
+)
+
+// A node names others by their index. among and call name a part of lists, and choice
+// names pairs of a test and a result there. An index can be absent.
+let {package} node := (
+  | fixed   value
+  | slot    u32
+  | counter u32
+  | minus   u32
+  | invert  u32
+  | deny    u32
+  | both    (u32, u32)
+  | either  (u32, u32)
+  | compute (operator, u32, u32)
+  | relate  (relation, u32, u32)
+  | among   (u32,      u32, u32)
+  | choice  (u32, u32, u32, u32)
+  | call    (function, u32, u32)
+  | cast    (kind, u32)
+)
+
+let {package} measure := (
+  | rows_of
+  | sum_of
+  | total_of
+  | mean_of
+  | least_of
+  | greatest_of
+  | joined_of
+)
+
+// An aggregate over the rows of a group for which test is true. item is absent for
+// count(*), and between is what group_concat puts between two texts.
+let {package} fold := (
+  measure  : measure,
+  distinct : bool,
+  item     : u32,
+  between  : u32,
+  test     : u32,
+)
+
+// A name of the FROM clause. A hidden one is found only if no other has the name.
+let {package} place := (
+  owner  : string,
+  name   : string,
+  slot   : u32,
+  hidden : bool,
+)
+
+let {package} alias := (
+  name : string,
+  node : u32,
+)
+
+// height has the depth of the tree below each node, and spans the tokens that a node was
+// read from, or two zeros. folding says whether an aggregate can
+// stand at the place that is being read.
+let {package} tree := (
+  nodes   : vec node,
+  height  : vec u32,
+  spans   : vec (u32, u32),
+  lists   : vec u32,
+  folds   : vec fold,
+  aliases : vec alias,
+  folding : bool,
+  places  : vec place,
+  width   : u32,
+  counts  : counters,
+)
+
+let {package} plant : ref counters -> tree / alloc :=
+  | c ->
+    tree (
+      nodes   := empty (),
+      height  := empty (),
+      spans   := empty (),
+      lists   := empty (),
+      folds   := empty (),
+      aliases := empty (),
+      folding := false,
+      places  := empty (),
+      width   := 0,
+      counts  := current c
+    )
+
+// SQLite has the same limit. It keeps the evaluator within the stack.
+let {package} deepest : u32 := 1000
+
+let {package} grow :
+  node -> u32 -> mut tree -> u32 / alloc, fail oom, fail problem, state :=
+  | x under t when under < deepest ->
+    let i := vec.len t.nodes
+    push x t.nodes
+    push (under + 1) t.height
+    push (0, 0) t.spans
+    i
+  | _ _ _ -> fail unsupported
+
+let {package} high : u32 -> ref tree -> u32 :=
+  | i t when i < vec.len t.height -> t.height[i]
+  | _ _ -> 0
+
+// The first text of a node counts, so parentheses around it are left out.
+let {package} mark : u32 -> u32 -> u32 -> mut tree -> () / state :=
+  | i start end t when i < vec.len t.spans -> (
+    match t.spans[i] with
+      | (_, 0) ->
+        t.spans[i] := (start, end)
+        ()
+      | _      -> ()
+  )
+  | _ _ _ _ -> ()
+
+// Whether an aggregate stands below a node.
+let {package} folds_in : u32 -> ref tree -> bool / diverge :=
+  | i t when i < vec.len t.nodes -> (
+    match t.nodes[i] with
+      | slot k            -> t.width ≤ k
+      | minus x           -> folds_in x t
+      | invert x          -> folds_in x t
+      | deny x            -> folds_in x t
+      | cast (_, x)       -> folds_in x t
+      | both (x, y)       -> either_folds x y t
+      | either (x, y)     -> either_folds x y t
+      | compute (_, x, y) -> either_folds x y t
+      | relate (_, x, y)  -> either_folds x y t
+      | among (x, start, n) -> (
+        match folds_in x t with
+          | true  -> true
+          | false -> any_folds start (start + n) t
+      )
+      | call (_, start, n)  -> any_folds start (start + n) t
+      | choice (x, start, n, y) -> (
+        match either_folds x y t with
+          | true  -> true
+          | false -> any_folds start (start + n) t
+      )
+      | _                       -> false
+  )
+  | _ _ -> false
+
+let either_folds : u32 -> u32 -> ref tree -> bool / diverge :=
+  | x y t -> match folds_in x t with
+    | true  -> true
+    | false -> folds_in y t
+
+let any_folds : u32 -> u32 -> ref tree -> bool / diverge :=
+  | i end t when i < end ∧ i < vec.len t.lists -> (
+    match folds_in t.lists[i] t with
+      | true  -> true
+      | false -> any_folds (i + 1) end t
+  )
+  | _ _ _ -> false

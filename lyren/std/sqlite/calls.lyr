@@ -1,0 +1,440 @@
+// The scalar functions of SQLite, and the patterns of LIKE and GLOB. A position counts
+// characters, and a text is UTF-8.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(i64, u32),
+  option.(some),
+  text.(str, string),
+)
+let env.std.(
+  cmp.(equal, greater, less),
+  sqlite.(flag, integer, null, real, value, words),
+  sqlite.parser.(byte,    part),
+  sqlite.predicate.(cell, compare),
+  sqlite.store.(reading, absent, duplicate_value, overflow, problem, unsupported),
+  sqlite.values.(float, is_null, leading, text_of, truth, whole),
+  text.ascii,
+)
+
+let {package} function := (
+  | absolute
+  | length
+  | lowered
+  | raised
+  | first_known
+  | unless_same
+  | selected
+  | cut_out
+  | trimmed (bool, bool)
+  | replaced
+  | place_of
+  | class_of
+  | sign_of
+  | least
+  | greatest
+  | like
+  | glob
+)
+
+let {package} function_of : str -> u32 -> function / fail problem :=
+  | "abs" 1                 -> absolute
+  | "length" 1              -> length
+  | "lower" 1               -> lowered
+  | "upper" 1               -> raised
+  | "coalesce" n when 1 < n -> first_known
+  | "ifnull" 2              -> first_known
+  | "nullif" 2              -> unless_same
+  | "iif" 3                 -> selected
+  | "iif" 2                 -> selected
+  | "if" 3             -> selected
+  | "if" 2             -> selected
+  | "substr" 2         -> cut_out
+  | "substr" 3         -> cut_out
+  | "substring" 2      -> cut_out
+  | "substring" 3      -> cut_out
+  | "trim" 1           -> trimmed (true,  true)
+  | "trim" 2           -> trimmed (true,  true)
+  | "ltrim" 1          -> trimmed (true,  false)
+  | "ltrim" 2          -> trimmed (true,  false)
+  | "rtrim" 1          -> trimmed (false, true)
+  | "rtrim" 2          -> trimmed (false, true)
+  | "replace" 3        -> replaced
+  | "instr" 2          -> place_of
+  | "typeof" 1         -> class_of
+  | "sign" 1           -> sign_of
+  | "min" n when 1 < n -> least
+  | "max" n when 1 < n -> greatest
+  | "like" 2           -> like
+  | "like" 3           -> like
+  | "glob" 2           -> glob
+  | _ _                -> fail unsupported
+
+let {package} apply : ref function -> ref (vec value) -> value / reading :=
+  | first_known xs -> known 0 xs
+  | unless_same xs ->
+    let a := cell 0 xs
+    let b := cell 1 xs
+    (
+      match is_null a ∨ is_null b with
+        | true  -> a
+        | false -> match compare a b with
+          | equal -> null
+          | _     -> a
+    )
+  | selected xs    -> (
+    match truth (cell 0 xs) with
+      | some true -> cell 1 xs
+      | _         -> cell 2 xs
+  )
+  | class_of xs    -> words (class_name (cell 0 xs))
+  | f xs -> match unknown 0 xs with
+    | true  -> null
+    | false -> strict f xs
+
+let known : u32 -> ref (vec value) -> value / diverge, alloc, fail oom :=
+  | i xs when i < vec.len xs -> (
+    match is_null xs[i] with
+      | true  -> known (i + 1) xs
+      | false -> duplicate_value xs[i]
+  )
+  | _ _ -> null
+
+let unknown : u32 -> ref (vec value) -> bool / diverge :=
+  | i xs when i < vec.len xs -> (
+    match is_null xs[i] with
+      | true  -> true
+      | false -> unknown (i + 1) xs
+  )
+  | _ _ -> false
+
+let class_name : ref value -> string / alloc, fail oom :=
+  | null      -> "null"
+  | integer _ -> "integer"
+  | flag _    -> "integer"
+  | real _    -> "real"
+  | words _   -> "text"
+
+// The functions that give NULL for any NULL.
+let strict : ref function -> ref (vec value) -> value / reading :=
+  | absolute xs -> magnitude (cell 0 xs)
+  | length xs   ->
+    let s := text_at 0 xs
+    integer (i64 (letters 0 0 (string.view s)))
+  | lowered xs  ->
+    let s := text_at 0 xs
+    words (ascii.lower (string.view s))
+  | raised xs   ->
+    let s := text_at 0 xs
+    words (ascii.upper (string.view s))
+  | cut_out xs  ->
+    let s := text_at 0 xs
+    let n := match vec.len xs with
+      | 3 -> whole (cell 2 xs)
+      | _ -> 4294967295
+    words (substring (string.view s) (whole (cell 1 xs)) n)
+  | (trimmed (left, right)) xs ->
+    let s := text_at 0 xs
+    let t := match vec.len xs with
+      | 1 -> " "
+      | _ -> text_at 1 xs
+    words (trim left right (string.view s) (string.view t))
+  | replaced xs ->
+    let s := text_at 0 xs
+    let a := text_at 1 xs
+    let b := text_at 2 xs
+    words (replace 0 0 "" (string.view s) (string.view a) (string.view b))
+  | place_of xs ->
+    let s := text_at 0 xs
+    let t := text_at 1 xs
+    integer (find 0 1 (string.view s) (string.view t))
+  | sign_of xs  -> sign (cell 0 xs)
+  | least xs    -> extreme false 1 (cell 0 xs) xs
+  | greatest xs -> extreme true  1 (cell 0 xs) xs
+  | like xs     ->
+    let pattern := text_at 0 xs
+    let subject := text_at 1 xs
+    let escape  := text_at 2 xs
+    match vec.len xs with
+      | 3 -> single (string.view escape)
+      | _ -> ()
+    let e := match vec.len xs with
+      | 3 -> byte 0 (string.view escape)
+      | _ -> absent
+    truth_value (
+      fits (likeness e) 0 0 absent 0 (string.view pattern) (string.view subject)
+    )
+  | glob xs     ->
+    let pattern := text_at 0 xs
+    let subject := text_at 1 xs
+    truth_value (fits shell 0 0 absent 0 (string.view pattern) (string.view subject))
+  | _ _ -> fail unsupported
+
+let text_at : u32 -> ref (vec value) -> string / fail problem, alloc, fail oom :=
+  | i xs when i < vec.len xs -> text_of xs[i]
+  | _ _ -> ""
+
+let truth_value : bool -> value :=
+  | true  -> integer 1
+  | false -> integer 0
+
+// SQLite wants one character here. This takes only one of ASCII.
+let single : str -> () / fail problem :=
+  | s when (str.len s = 1) -> ()
+  | _                      -> fail unsupported
+
+let magnitude : ref value -> value / reading :=
+  | integer n when n = -9223372036854775808 -> fail overflow
+  | integer n when n < 0 -> integer (0 - n)
+  | integer n            -> integer n
+  | x -> match float x with
+    | n when n < 0.0 -> real (0.0 - n)
+    | n              -> real (n + 0.0)
+
+let sign : ref value -> value / reading :=
+  | words s -> (
+    let (n, all) := leading (string.view s);
+    match all with
+      | true  -> sign n
+      | false -> null
+  )
+  | x -> match float x with
+    | n when n < 0.0 -> integer (-1)
+    | n when 0.0 < n -> integer 1
+    | _              -> integer 0
+
+let extreme :
+  bool -> u32 -> value -> ref (vec value) -> value / diverge, alloc, fail oom :=
+  | high i best xs when i < vec.len xs -> (
+    match compare xs[i] best with
+      | greater when high -> extreme high (i + 1) (duplicate_value xs[i]) xs
+      | less when ¬high   -> extreme high (i + 1) (duplicate_value xs[i]) xs
+      // SQLite takes the last of equal ones for min, and the first for max.
+      | equal when ¬high  -> extreme high (i + 1) (duplicate_value xs[i]) xs
+      | _                 -> extreme high (i + 1) best xs
+  )
+  | _ _ best _ -> best
+
+let letters : u32 -> u32 -> str -> u32 / diverge :=
+  | i n s when i < str.len s -> letters (i + width (byte i s)) (n + 1) s
+  | _ n _ -> n
+
+// How many bytes the character has that starts with a byte.
+let width : u32 -> u32 :=
+  | c when c < 128 -> 1
+  | c when c < 224 -> 2
+  | c when c < 240 -> 3
+  | _              -> 4
+
+// As in substrFunc of func.c: a start below zero counts from the end, and a length below
+// zero takes what stands in front of the start.
+let substring : str -> i64 -> i64 -> string / reading :=
+  | s at n ->
+    let size  := i64 (letters 0 0 s)
+    let count := clamped n
+    let first := match clamped at with
+      | p when p < 0 -> size + p
+      | p            -> p - 1
+    let (start, end) := match count with
+      | c when c < 0 -> (first + c, first)
+      | c            -> (first, first + c)
+    let i := skip start 0 s
+    let j := skip end   0 s
+    match i < j with
+      | true  -> "${part i j s}"
+      | false -> ""
+
+// Where so many characters end, or the text does.
+let skip : i64 -> u32 -> str -> u32 / diverge :=
+  | n i s when 0 < n ∧ i < str.len s -> skip (n - 1) (i + width (byte i s)) s
+  | _ i _ -> i
+
+// A text has fewer characters than this, so sums stay in range.
+let clamped : i64 -> i64 :=
+  | n when 4294967295 < n  -> 4294967295
+  | n when n < -4294967295 -> -4294967295
+  | n -> n
+
+let trim : bool -> bool -> str -> str -> string / reading :=
+  | left right s set ->
+    let start := match left with
+      | true  -> after 0 s set
+      | false -> 0
+    let end := match right with
+      | true  -> before start (str.len s) s set
+      | false -> str.len s
+    "${part start end s}"
+
+let after : u32 -> str -> str -> u32 / diverge :=
+  | i s set when i < str.len s -> (
+    match among i 0 s set with
+      | true  -> after (i + width (byte i s)) s set
+      | false -> i
+  )
+  | i _ _ -> i
+
+let before : u32 -> u32 -> str -> str -> u32 / diverge :=
+  | start end s set when start < end -> (
+    let i := back (end - 1) s;
+    match among i 0 s set with
+      | true  -> before start i s set
+      | false -> end
+  )
+  | _ end _ _ -> end
+
+// Where the character starts that has the byte.
+let back : u32 -> str -> u32 / diverge :=
+  | i s when 0 < i ∧ byte i s - 128 < 64 -> back (i - 1) s
+  | i _ -> i
+
+let among : u32 -> u32 -> str -> str -> bool / diverge :=
+  | i j s set when j < str.len set -> (
+    match starts i j (width (byte j set)) s set with
+      | true  -> true
+      | false -> among i (j + width (byte j set)) s set
+  )
+  | _ _ _ _ -> false
+
+// Whether so many bytes are the same.
+let starts : u32 -> u32 -> u32 -> str -> str -> bool / diverge :=
+  | _ _ 0 _ _ -> true
+  | i j n s t when byte i s = byte j t -> starts (i + 1) (j + 1) (n - 1) s t
+  | _ _ _ _ _ -> false
+
+// The bytes from done to i are still to be copied.
+let replace : u32 -> u32 -> string -> str -> str -> str -> string / reading :=
+  | done i out s a b when 0 < str.len a ∧ i < str.len s -> (
+    match holds i s a with
+      | true  ->
+        let next := i + str.len a
+        replace next next "${out}${part done i s}${b}" s a b
+      | false -> replace done (i + 1) out s a b
+  )
+  | done _ out s _ _ -> "${out}${part done (str.len s) s}"
+
+let holds : u32 -> str -> str -> bool / diverge :=
+  | i s t when i ≤ str.len s ∧ str.len t ≤ str.len s - i -> starts i 0 (str.len t) s t
+  | _ _ _ -> false
+
+let find : u32 -> i64 -> str -> str -> i64 / diverge :=
+  | i n s t when i < str.len s -> (
+    match holds i s t with
+      | true  -> n
+      | false -> find (i + width (byte i s)) (n + 1) s t
+  )
+  | _ n _ t when str.len t = 0 -> n
+  | _ _ _ _ -> 0
+
+// LIKE has the character that takes the next one as it is, if any.
+let style := (
+  | likeness u32
+  | shell
+)
+
+// What the pattern has at an index: any text, any character, a set of characters or one
+// byte, which stands at the index that comes with it.
+let sign_at := (
+  | any_text
+  | any_one
+  | set_of
+  | byte_at u32
+)
+
+// star is the index behind the last sign for any text, and from is where its rest was
+// tried. The walk goes back to that sign only, so the time stays below the product of
+// both sizes.
+let fits : ref style -> u32 -> u32 -> u32 -> u32 -> str -> str -> bool / diverge :=
+  | how i j star from p s when i < str.len p -> (
+    match read_sign how i p with
+      | any_text             -> fits how (i + 1) j (i + 1) j p s
+      | _ when str.len s ≤ j -> false
+      | any_one              -> fits how (i + 1) (beyond j s) star from p s
+      | set_of    -> (
+        match in_set i j p s with
+          | n when n = absent -> retry how star from p s
+          | n                 -> fits how n (beyond j s) star from p s
+      )
+      | byte_at k -> match alike how (byte k p) (byte j s) with
+        | true  -> fits how (k + 1) (j + 1) star from p s
+        | false -> retry how star from p s
+  )
+  | _ _ j _ _ _ s when j = str.len s -> true
+  | how _ _ star from p s            -> retry how star from p s
+
+let read_sign : ref style -> u32 -> str -> sign_at :=
+  | (likeness e) i p when byte i p = e -> byte_at (i + 1)
+  | (likeness _) i p -> (
+    match byte i p with
+      | 37 -> any_text
+      | 95 -> any_one
+      | _  -> byte_at i
+  )
+  | shell i p -> match byte i p with
+    | 42 -> any_text
+    | 63 -> any_one
+    | 91 -> set_of
+    | _  -> byte_at i
+
+// The index behind the character that starts at one.
+let beyond : u32 -> str -> u32 :=
+  | i s -> i + width (byte i s)
+
+let retry : ref style -> u32 -> u32 -> str -> str -> bool / diverge :=
+  | how star from p s when star < absent ∧ from < str.len s ->
+    let next := from + width (byte from s)
+    fits how star next star next p s
+  | _ _ _ _ _ -> false
+
+// LIKE takes ASCII letters without their case.
+let alike : ref style -> u32 -> u32 -> bool :=
+  | shell a b -> decide_bool (a = b)
+  | _ a b     -> decide_bool (small a = small b)
+
+let small : u32 -> u32 :=
+  | c when c - 65 < 26 -> c + 32
+  | c -> c
+
+// The index behind a set that has the character of the text, or absent. A set without
+// its end has none.
+let in_set : u32 -> u32 -> str -> str -> u32 / diverge :=
+  | i j p s ->
+    let c      := code j s
+    let invert := decide_bool (byte (i + 1) p = 94)
+    let first  := match invert with
+      | true  -> i + 2
+      | false -> i + 1
+    match byte first p with
+      | 93 -> members c invert (decide_bool (c = 93)) absent (first + 1) p
+      | _  -> members c invert false absent first p
+
+// before is the character that a range can start with.
+let members : u32 -> bool -> bool -> u32 -> u32 -> str -> u32 / diverge :=
+  | c invert seen before i p when i < str.len p -> (
+    let x    := code i p;
+    let next := i + width (byte i p);
+    match x with
+      | 93 when (invert ∧ ¬seen) ∨ (seen ∧ ¬invert) -> next
+      | 93 -> absent
+      | 45 when before < absent ∧ next < str.len p ∧ ¬(byte next p = 93) -> (
+        let end := code next p;
+        let hit := seen ∨ (before ≤ c ∧ c ≤ end);
+        members c invert hit absent (next + width (byte next p)) p
+      )
+      | _ -> members c invert (seen ∨ decide_bool (c = x)) x next p
+  )
+  | _ _ _ _ _ _ -> absent
+
+// The number of the character that starts at an index.
+let code : u32 -> str -> u32 :=
+  | i s ->
+    let tail :=
+      | n -> byte (i + n) s & 63
+    let c := byte i s
+    match width c with
+      | 1 -> c
+      | 2 -> ((c & 31) << 6) + tail 1
+      | 3 -> ((c & 15) << 12) + (tail 1 << 6) + tail 2
+      | _ -> ((c & 7) << 18) + (tail 1 << 12) + (tail 2 << 6) + tail 3

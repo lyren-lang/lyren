@@ -1,0 +1,155 @@
+// The value of an expression for one row, where the results of the aggregates
+// stand behind the columns.
+// NULL stands for unknown in the logic of three values.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  mem.(mut, ref),
+  num.(i64, u32),
+  option.(none, option, some),
+)
+let env.std.(
+  cmp.(equal, greater, less),
+  sqlite.(integer, null, value),
+  sqlite.calls.(apply),
+  sqlite.tree.(
+    above, among, as_integer, as_numeric, as_real, as_text, at_least, at_most, below,
+    both, call, cast, choice, compute, counter, deny, differs, either, equals, fixed,
+    invert, kind, minus, relate, relation, same_as, slot, tree
+  ),
+  sqlite.predicate.(cell, compare),
+  sqlite.store.(reading, work, absent, duplicate_value, empty, push),
+  sqlite.values.(
+    calculate, cast_float, cast_numeric, cast_text, cast_whole, complement, logical,
+    negative, truth
+  ),
+)
+
+let {package} evaluate : u32 -> ref tree -> ref (vec value) -> value / work :=
+  | i t row when i < vec.len t.nodes -> (
+    match ref t.nodes[i] with
+      | fixed x   -> duplicate_value x
+      | slot k    -> cell k row
+      | counter 0 -> integer t.counts.last
+      | counter 1 -> integer (i64 t.counts.changes)
+      | counter _ -> integer t.counts.total
+      | minus x   -> negative (evaluate x t row)
+      | invert x  -> complement (evaluate x t row)
+      | deny x    -> logical (opposite (holds x t row))
+      | both (x, y)   -> (
+        match holds x t row with
+          | some false -> integer 0
+          | a ->
+            let b := holds y t row
+            logical (conjunction a b)
+      )
+      | either (x, y) -> (
+        match holds x t row with
+          | some true -> integer 1
+          | a ->
+            let b := opposite (holds y t row)
+            logical (opposite (conjunction (opposite a) b))
+      )
+      | compute (op, x, y)  -> calculate op (evaluate x t row) (evaluate y t row)
+      | relate (op, x, y)   -> related op (evaluate x t row) (evaluate y t row)
+      | among (_, _,     0) -> integer 0
+      | among (x, start, n) -> (
+        match evaluate x t row with
+          | null -> null
+          | v    -> member v start (start + n) false t row
+      )
+      | choice (x, start, n, y) ->
+        let subject := match x with
+          | k when k = absent -> none
+          | k                 -> some (evaluate k t row)
+        chosen subject start (start + n) y t row
+      | call (f, start, n) ->
+        let xs := mut (empty ())
+        each start (start + n) t row xs
+        apply f xs
+      | cast (k, x) -> converted k (evaluate x t row)
+  )
+  | _ _ _ -> null
+
+let holds : u32 -> ref tree -> ref (vec value) -> option bool / work :=
+  | i t row -> truth (evaluate i t row)
+
+// Whether a test is true. An absent one always is.
+let {package} accepts : u32 -> ref tree -> ref (vec value) -> bool / work :=
+  | i _ _ when i = absent -> true
+  | i t row -> match holds i t row with
+    | some true -> true
+    | _         -> false
+
+let opposite : option bool -> option bool :=
+  | some true  -> some false
+  | some false -> some true
+  | none       -> none
+
+let conjunction : option bool -> option bool -> option bool :=
+  | (some false) _          -> some false
+  | _ (some false)          -> some false
+  | (some true) (some true) -> some true
+  | _ _ -> none
+
+let related : ref relation -> ref value -> ref value -> value :=
+  | same_as null null -> integer 1
+  | same_as null _    -> integer 0
+  | same_as _    null -> integer 0
+  | _ null _          -> null
+  | _ _ null          -> null
+  | op a b            -> logical (some (agrees op a b))
+
+let agrees : ref relation -> ref value -> ref value -> bool :=
+  | op a b -> match (op, compare a b) with
+    | (equals,   equal)   -> true
+    | (same_as,  equal)   -> true
+    | (at_most,  equal)   -> true
+    | (at_least, equal)   -> true
+    | (_,        equal)   -> false
+    | (differs, _)        -> true
+    | (below,   less)     -> true
+    | (at_most, less)     -> true
+    | (above,    greater) -> true
+    | (at_least, greater) -> true
+    | _                   -> false
+
+let member :
+  ref value -> u32 -> u32 -> bool -> ref tree -> ref (vec value) -> value / work :=
+  | v i end unsure t row when i < end ∧ i < vec.len t.lists -> (
+    let x := evaluate t.lists[i] t row;
+    match related equals v x with
+      | integer 1 -> integer 1
+      | null      -> member v (i + 1) end true   t row
+      | _         -> member v (i + 1) end unsure t row
+  )
+  | _ _ _ true _ _  -> null
+  | _ _ _ false _ _ -> integer 0
+
+// The pairs of a CASE stand behind each other as a test and a result.
+let chosen :
+  option value -> u32 -> u32 -> u32 -> ref tree -> ref (vec value) -> value / work :=
+  | subject i end other t row when i < end ∧ i + 1 < vec.len t.lists -> (
+    let x   := evaluate t.lists[i] t row;
+    let hit := match ref subject with
+      | none   -> truth x
+      | some v -> truth (related equals v x);
+    match hit with
+      | some true -> evaluate t.lists[i + 1] t row
+      | _         -> chosen subject (i + 2) end other t row
+  )
+  | _ _ _ other t row -> evaluate other t row
+
+let each : u32 -> u32 -> ref tree -> ref (vec value) -> mut (vec value) -> () / work :=
+  | i end t row xs when i < end ∧ i < vec.len t.lists -> (
+    let x := evaluate t.lists[i] t row;
+    push x xs;
+    each (i + 1) end t row xs
+  )
+  | _ _ _ _ _ -> ()
+
+let converted : ref kind -> ref value -> value / reading :=
+  | as_integer x -> cast_whole   x
+  | as_real    x -> cast_float   x
+  | as_text    x -> cast_text    x
+  | as_numeric x -> cast_numeric x

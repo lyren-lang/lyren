@@ -196,9 +196,41 @@ token in `spelling`. File export uses the original real literal so a default
 like `2.0` retains its storage class.
 
 This subset preserves bound storage classes without SQLite's general affinity
-conversions. It has no joins, foreign keys, triggers, BLOB values, file-backed
+conversions. It has no foreign keys, triggers, BLOB values, file-backed
 connections or synchronization. SQL input is limited to one MiB. Use the host
 adapter for the typed plans described below.
+
+## A wider SELECT
+
+`env.std.sqlite.queries` runs statements on the same `database`. Its `execute` and `run`
+take what those of the engine take. Only SELECT differs. It reads expressions
+everywhere and adds:
+
+- `OR`, `NOT`, `BETWEEN`, `IN` with a list of expressions, `LIKE` with `ESCAPE`, `GLOB`,
+  `IS [NOT] [DISTINCT FROM]`, `ISNULL`, `NOTNULL`, `CASE`, and `CAST` to `INTEGER`, `REAL`,
+  `TEXT` or `NUMERIC`. Logic has the three values of SQLite.
+- `* / %`, `||`, `& | << >> ~` and unary signs. A text counts as the number at its start.
+  An integer result that is too large becomes a real, and a division by zero gives NULL.
+- `abs`, `coalesce`, `glob`, `ifnull`, `iif`, `instr`, `length`, `like`, `lower`, `ltrim`,
+  `max`, `min`, `nullif`, `replace`, `rtrim`, `sign`, `substr`, `trim`, `typeof` and `upper`.
+- `count`, `sum`, `total`, `avg`, `min`, `max` and `group_concat` over any expression, with
+  `DISTINCT` and `FILTER`. Sums of reals use the compensated sum of SQLite.
+- `GROUP BY` with several expressions, `HAVING`, `SELECT DISTINCT`, several `ORDER BY` keys
+  with `NULLS FIRST` or `NULLS LAST`, and `OFFSET`. A key can be an expression, the name of
+  a result or its number.
+- Inner, cross and left joins with `ON`, names of tables with or without `AS`, and columns
+  such as `t.id` and `t.*`. A join tries each pair of rows.
+
+It has no subqueries, `UNION`, `USING`, windows or collations. A real cannot become a text,
+since that takes the 15 digits of SQLite. Such statements fail with `unsupported SQL`, and
+so does a column outside of the groups, unless one `min` or `max` selects its row.
+
+Each statement reads the rows of its tables from the first one. The engine has indexes and
+prepared listings, so it is faster at what it supports. A program should name one of the two
+modules, since both together do not fit in one [syntax tree](../../syntax/README.md#limits-and-cost).
+A native program with `queries` has room for about 6,000 more nodes, and one with the engine
+for about 26,000. A suite with `queries` has less, about 200, since the parts of a test cannot
+be [built apart](../../build/next.md#modules-and-files) yet.
 
 ## SQLite files
 
@@ -344,6 +376,8 @@ lyr=$(cat .work/boot-path)
 "$lyr" test //std/sqlite:alter_spec
 "$lyr" test //std/sqlite:aggregate_spec
 "$lyr" test //std/sqlite:upsert_spec
+"$lyr" test //std/sqlite:queries_spec
+"$lyr" test //std/sqlite:prepared_spec
 "$lyr" test //std/sqlite:image_spec
 "$lyr" build lyren/std/sqlite/demo.lyr --out .work/sql_demo
 python3 -B lyren/std/sqlite/test_sqlike.py -v
@@ -375,7 +409,8 @@ SQLite checks the SQL. The wire format takes unsigned words, so the update binds
 The [engine](engine_spec.lyr), [cursor](cursor_spec.lyr), [changes](changes_spec.lyr),
 [update](update_spec.lyr), [access](access_spec.lyr), [rows](rows_spec.lyr),
 [transaction](transaction_spec.lyr), [conflict](conflict_spec.lyr),
-[alter](alter_spec.lyr), [aggregate](aggregate_spec.lyr), [upsert](upsert_spec.lyr) and [image](image_spec.lyr)
+[alter](alter_spec.lyr), [aggregate](aggregate_spec.lyr), [upsert](upsert_spec.lyr),
+[queries](queries_spec.lyr), [prepared](prepared_spec.lyr) and [image](image_spec.lyr)
 suites run in `./x std_tests`.
 They exercise the Lyren engine with `constraints-and-rollback` in
 `tests/compatibility/corpus.ts` and the `rowid`, `transaction-metadata`,

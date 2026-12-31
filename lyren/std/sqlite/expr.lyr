@@ -1,0 +1,549 @@
+// Reads the expressions of a SELECT into a tree. Names and bindings are resolved here,
+// before any row is read.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.std.(
+  sqlite.tree.(
+    deepest, fold, folds_in, grow, high, kind, mark, measure, node, place, relation,
+    tree, among, both, call, cast, choice, compute, counter, deny, either, fixed,
+    invert, minus, relate, slot, above, at_least, at_most, below, differs, equals,
+    same_as, as_integer, as_numeric, as_real, as_text, greatest_of, joined_of, least_of,
+    mean_of, rows_of, sum_of, total_of
+  ),
+  sqlite.(integer, null, value),
+  sqlite.calls.(function_of),
+  sqlite.parser.(
+    at_word, atom, constant, has, identifier, need, numeric, prepared, take, wrong
+  ),
+  sqlite.store.(
+    filling, work, absent, duplicate, empty, no_column, problem, push, unsupported
+  ),
+  sqlite.values.(
+    add, any_bits, both_bits, concat, divide, multiply, operator, remainder, shift_left,
+    shift_right, subtract
+  ),
+  text.ascii,
+)
+
+let {package} expression : ref (vec value) -> mut prepared -> mut tree -> u32 / work :=
+  | args q t -> level 0 1 args q t
+
+// The operators from the loosest to the tightest: OR, AND, NOT, equality, order, bits,
+// sums, products and ||. open counts what stands around, for texts such as ((((.
+let level : u32 -> u32 -> ref (vec value) -> mut prepared -> mut tree -> u32 / work :=
+  | open _ _ _ _ when deepest < open -> fail unsupported
+  | open 3 args q t when has "not" q ->
+    need "not" q
+    let x := level (open + 1) 3 args q t
+    grow (deny x) (high x t) t
+  | open 3  args q t -> level open 4 args q t
+  | open 10 args q t -> unary open args q t
+  | open n  args q t ->
+    let start := q.at
+    let x     := level open (n + 1) args q t
+    let y     := more open n x args q t
+    mark y start q.at t
+    y
+
+let more :
+  u32 -> u32 -> u32 -> ref (vec value) -> mut prepared -> mut tree -> u32 / work :=
+  | open 4 x args q t -> (
+    match equality open x args q t with
+      | y when y = absent -> x
+      | y                 -> more open 4 y args q t
+  )
+  | open n x args q t -> match infix n q with
+    | none    -> x
+    | some op ->
+      step q
+      let y := level (open + 1) (n + 1) args q t
+      let z := grow (pair op x y) (taller x y t) t
+      more open n z args q t
+
+let taller : u32 -> u32 -> ref tree -> u32 :=
+  | a b t ->
+    let x := high a t
+    let y := high b t
+    match x < y with
+      | true  -> y
+      | false -> x
+
+let joint := (
+  | conjunction
+  | disjunction
+  | result_of operator
+  | order_of  relation
+)
+
+let pair : joint -> u32 -> u32 -> node :=
+  | conjunction x y    -> both (x, y)
+  | disjunction x y    -> either (x, y)
+  | (result_of op) x y -> compute (op, x, y)
+  | (order_of  op) x y -> relate (op, x, y)
+
+let infix : u32 -> ref prepared -> option joint :=
+  | 1 q when has "or" q  -> some disjunction
+  | 2 q when has "and" q -> some conjunction
+  | 5 q when has "<=" q  -> some (order_of  at_most)
+  | 5 q when has ">=" q  -> some (order_of  at_least)
+  | 5 q when has "<"  q  -> some (order_of  below)
+  | 5 q when has ">"  q  -> some (order_of  above)
+  | 6 q when has "&"  q  -> some (result_of both_bits)
+  | 6 q when has "|"  q  -> some (result_of any_bits)
+  | 6 q when has "<<" q  -> some (result_of shift_left)
+  | 6 q when has ">>" q  -> some (result_of shift_right)
+  | 7 q when has "+" q   -> some (result_of add)
+  | 7 q when has "-" q   -> some (result_of subtract)
+  | 8 q when has "*" q   -> some (result_of multiply)
+  | 8 q when has "/" q   -> some (result_of divide)
+  | 8 q when has "%" q   -> some (result_of remainder)
+  | 9 q when has "||" q  -> some (result_of concat)
+  | _ _ -> none
+
+let test := (
+  | compared relation
+  | is_test
+  | null_test
+  | known_test
+  | negated
+  | plain_test
+)
+
+let step : mut prepared -> () / state :=
+  | q ->
+    q.at := q.at + 1
+    ()
+
+// One comparison behind x, or absent if none stands there.
+let equality :
+  u32 -> u32 -> ref (vec value) -> mut prepared -> mut tree -> u32 / work :=
+  | open x args q t ->
+    let kind := test_of q
+    match kind with
+      | plain_test -> ()
+      | _          -> step q
+    match kind with
+      | compared op -> against op open x args q t
+      | is_test     ->
+        let other := take "not" q
+        let plain := match take "distinct" q with
+          | true  ->
+            need "from" q
+            other
+          | false -> ¬other
+        let y := against same_as open x args q t
+        denied plain y t
+      | null_test   -> unknown true  x t
+      | known_test  -> unknown false x t
+      | plain_test  -> special open x args q t
+      | negated     -> match take "null" q with
+        | true  -> unknown false x t
+        | false -> match special open x args q t with
+          | y when y = absent -> wrong q
+          | y                 -> denied false y t
+
+let test_of : ref prepared -> test :=
+  | q when has "="       q -> compared equals
+  | q when has "=="      q -> compared equals
+  | q when has "<>"      q -> compared differs
+  | q when has "!="      q -> compared differs
+  | q when has "is"      q -> is_test
+  | q when has "isnull"  q -> null_test
+  | q when has "notnull" q -> known_test
+  | q when has "not"     q -> negated
+  | _                      -> plain_test
+
+let against :
+  relation -> u32 -> u32 -> ref (vec value) -> mut prepared -> mut tree -> u32 / work :=
+  | op open x args q t ->
+    let y := level (open + 1) 5 args q t
+    grow (relate (op, x, y)) (taller x y t) t
+
+let unknown : bool -> u32 -> mut tree -> u32 / alloc, fail oom, fail problem, state :=
+  | wanted x t ->
+    let y := grow (fixed null) 0 t
+    let z := grow (relate (same_as, x, y)) (high x t) t
+    denied wanted z t
+
+let denied : bool -> u32 -> mut tree -> u32 / alloc, fail oom, fail problem, state :=
+  | true x _  -> x
+  | false x t -> grow (deny x) (high x t) t
+
+let range := (
+  | between_test
+  | list_test
+  | pattern_test
+  | no_test
+)
+
+// What can have NOT in front of it.
+let special : u32 -> u32 -> ref (vec value) -> mut prepared -> mut tree -> u32 / work :=
+  | open x args q t -> match range_of q with
+    | no_test -> absent
+    | between_test ->
+      need "between" q
+      let low := level (open + 1) 5 args q t
+      need "and" q
+      let top := level (open + 1) 5 args q t
+      let a   := grow (relate (at_least, x, low)) (taller x low t) t
+      let b   := grow (relate (at_most,  x, top)) (taller x top t) t
+      grow (both (a, b)) (taller a b t) t
+    | list_test    ->
+      need "in" q
+      need "("  q
+      let xs := mut (empty ())
+      match has "select" q ∨ has "with" q ∨ has "values" q with
+        | true  -> fail unsupported
+        | false -> ()
+      match has ")" q with
+        | true  -> ()
+        | false -> list open args q t xs
+      need ")" q
+      let (start, tall) := keep xs t
+      grow (among (x, start, vec.len xs)) (larger tall (high x t)) t
+    | pattern_test ->
+      let name := identifier q
+      let xs   := mut (empty ())
+      push (level (open + 1) 5 args q t) xs
+      push x xs
+      match take "escape" q with
+        | true  -> push (level (open + 1) 5 args q t) xs
+        | false -> ()
+      invoke (string.view name) xs t
+
+let range_of : ref prepared -> range :=
+  | q when has "between" q -> between_test
+  | q when has "in" q      -> list_test
+  | q when has "like" q ∨ has "glob" q -> pattern_test
+  | _                                  -> no_test
+
+let larger : u32 -> u32 -> u32 :=
+  | a b when a < b -> b
+  | a _            -> a
+
+let list :
+  u32 -> ref (vec value) -> mut prepared -> mut tree -> mut (vec u32) -> () / work :=
+  | open args q t xs ->
+    push (level (open + 1) 1 args q t) xs
+    match take "," q with
+      | true  -> list open args q t xs
+      | false -> ()
+
+// Put a list behind the others. Give its start and the height of its nodes.
+let keep : ref (vec u32) -> mut tree -> (u32, u32) / filling :=
+  | xs t ->
+    let start := vec.len t.lists
+    let tall  := kept 0 0 xs t
+    (start, tall)
+
+let kept : u32 -> u32 -> ref (vec u32) -> mut tree -> u32 / filling :=
+  | i tall xs t when i < vec.len xs ->
+    push xs[i] t.lists
+    kept (i + 1) (larger tall (high xs[i] t)) xs t
+  | _ tall _ _ -> tall
+
+let invoke : str -> ref (vec u32) -> mut tree -> u32 / work :=
+  | name xs t ->
+    let f := function_of name (vec.len xs)
+    let (start, tall) := keep xs t
+    grow (call (f, start, vec.len xs)) tall t
+
+let start := (
+  | plus
+  | dash
+  | tilde
+  | group
+  | branches
+  | conversion
+  | constant_value
+  | call_of
+  | name_of
+)
+
+let unary : u32 -> ref (vec value) -> mut prepared -> mut tree -> u32 / work :=
+  | open _ _ _ when deepest < open -> fail unsupported
+  | open args q t -> match start_of q with
+    | plus     ->
+      need "+" q
+      unary (open + 1) args q t
+    | dash     ->
+      need "-" q
+      let x := unary (open + 1) args q t
+      grow (minus x) (high x t) t
+    | tilde    ->
+      need "~" q
+      let x := unary (open + 1) args q t
+      grow (invert x) (high x t) t
+    | group    -> grouped open args q t
+    | branches ->
+      need "case" q
+      cases open args q t
+    | conversion     ->
+      need "cast" q
+      need "("    q
+      let x := level (open + 1) 1 args q t
+      need "as" q
+      let k := kind_of q
+      need ")" q
+      grow (cast (k, x)) (high x t) t
+    | constant_value -> grow (fixed (atom args q)) 0 t
+    | call_of ->
+      let name := identifier q
+      need "(" q
+      called open (string.view name) args q t
+    | name_of -> named q t
+
+let start_of : ref prepared -> start :=
+  | q when has "-" q ∧ ¬digits_next q -> dash
+  | q when has "+"    q               -> plus
+  | q when has "~"    q               -> tilde
+  | q when has "("    q               -> group
+  | q when has "case" q               -> branches
+  | q when constant q                 -> constant_value
+  | q when at_word "(" (q.at + 1) q -> (
+    match has "cast" q with
+      | true  -> conversion
+      | false -> call_of
+  )
+  | _                               -> name_of
+
+let grouped : u32 -> ref (vec value) -> mut prepared -> mut tree -> u32 / work :=
+  | open args q t ->
+    need "(" q
+    match has "select" q ∨ has "with" q ∨ has "values" q with
+      | true  -> fail unsupported
+      | false -> ()
+    let x := level (open + 1) 1 args q t
+    need ")" q
+    x
+
+// The smallest integer has its sign in front of a number that is too large without it.
+let digits_next : ref prepared -> bool :=
+  | q -> match q.at + 1 with
+    | i when i < vec.len q.tokens -> (
+      match q.tokens[i].form with
+        | numeric -> true
+        | _       -> false
+    )
+    | _                           -> false
+
+let kind_of : mut prepared -> kind / alloc, fail oom, fail problem, state :=
+  | q ->
+    let name := identifier q
+    match string.view name with
+      | "integer" -> as_integer
+      | "int"     -> as_integer
+      | "real"    -> as_real
+      | "text"    -> as_text
+      | "numeric" -> as_numeric
+      | _         -> fail unsupported
+
+let cases : u32 -> ref (vec value) -> mut prepared -> mut tree -> u32 / work :=
+  | open args q t ->
+    let subject := match has "when" q with
+      | true  -> absent
+      | false -> level (open + 1) 1 args q t
+    let xs := mut (empty ())
+    arms open args q t xs
+    let other := match take "else" q with
+      | true  -> level (open + 1) 1 args q t
+      | false -> absent
+    need "end" q
+    let (start, tall) := keep xs t
+    let height := larger tall (taller subject other t)
+    grow (choice (subject, start, vec.len xs, other)) height t
+
+let arms :
+  u32 -> ref (vec value) -> mut prepared -> mut tree -> mut (vec u32) -> () / work :=
+  | open args q t xs ->
+    need "when" q
+    push (level (open + 1) 1 args q t) xs
+    need "then" q
+    push (level (open + 1) 1 args q t) xs
+    match has "when" q with
+      | true  -> arms open args q t xs
+      | false -> ()
+
+// A call behind its opening parenthesis.
+let called : u32 -> str -> ref (vec value) -> mut prepared -> mut tree -> u32 / work :=
+  | open name args q t ->
+    let distinct := take "distinct" q
+    let xs       := mut (empty ())
+    let star     := take "*" q
+    // An aggregate cannot stand within another one.
+    let folding  := t.folding
+    let measured := measure_of name
+    match measured with
+      | some _ ->
+        t.folding := false
+        ()
+      | none   -> ()
+    match star ∨ has ")" q with
+      | true  -> ()
+      | false -> list open args q t xs
+    match has "order" q with
+      | true  -> fail unsupported
+      | false -> ()
+    need ")" q
+    t.folding := folding
+    match (measured, counter_of name) with
+      | (_, some n) when ¬(star ∨ distinct ∨ 0 < vec.len xs) -> grow (counter n) 0 t
+      | (some m, _) when star ∨ vec.len xs < 2 ∨ joins m     ->
+        gather m distinct star xs open args q t
+      | (_, _) when star ∨ distinct -> fail unsupported
+      | _                           -> invoke name xs t
+
+let counter_of : str -> option u32 :=
+  | "last_insert_rowid" -> some 0
+  | "changes"           -> some 1
+  | "total_changes"     -> some 2
+  | _                   -> none
+
+let measure_of : str -> option measure :=
+  | "count"        -> some rows_of
+  | "sum"          -> some sum_of
+  | "total"        -> some total_of
+  | "avg"          -> some mean_of
+  | "min"          -> some least_of
+  | "max"          -> some greatest_of
+  | "group_concat" -> some joined_of
+  | "string_agg"   -> some joined_of
+  | _              -> none
+
+let joins : measure -> bool :=
+  | joined_of -> true
+  | _         -> false
+
+let gather :
+  measure -> bool -> bool -> ref (vec u32) -> u32 -> ref (vec value) -> mut prepared ->
+    mut tree -> u32 / work :=
+  | _ _ _ _ _ _ _ t when ¬t.folding  -> fail unsupported
+  | m distinct star xs open args q t ->
+    let n := vec.len xs
+    match n with
+      | 0 when counts m ∧ ¬distinct -> ()
+      | 1 -> ()
+      | 2 when joins m ∧ ¬distinct -> ()
+      | _                          -> fail unsupported
+    let item    := entry 0 xs
+    let between := entry 1 xs
+    let test    := match take "filter" q with
+      | true  ->
+        need "("     q
+        need "where" q
+        t.folding := false
+        let x := level (open + 1) 1 args q t
+        t.folding := true
+        need ")" q
+        x
+      | false -> absent
+    match has "over" q with
+      | true  -> fail unsupported
+      | false -> ()
+    push (
+      fold (
+        measure  := m,
+        distinct := distinct,
+        item     := item,
+        between  := between,
+        test     := test
+      )
+    ) t.folds
+    let height := larger (high test t) (taller item between t)
+    grow (slot (t.width + vec.len t.folds - 1)) height t
+
+let counts : measure -> bool :=
+  | rows_of -> true
+  | _       -> false
+
+let entry : u32 -> ref (vec u32) -> u32 :=
+  | i xs when i < vec.len xs -> xs[i]
+  | _ _ -> absent
+
+// A column, with or without its table, or the name of a result.
+let named : mut prepared -> mut tree -> u32 / work :=
+  | q _ when reserved q -> wrong q
+  | q t ->
+    let first := identifier q
+    match take "." q with
+      | true  ->
+        let name := identifier q
+        found (seek true (string.view first) (string.view name) t.places) t
+      | false -> match seek false "" (string.view first) t.places with
+        | none   -> aliased 0 (string.view first) t
+        | some k -> grow (slot k) 0 t
+
+let found : option u32 -> mut tree -> u32 / alloc, fail oom, fail problem, state :=
+  | (some k) t -> grow (slot k) 0 t
+  | none _     -> fail no_column
+
+let aliased : u32 -> str -> mut tree -> u32 / fail problem, state, diverge :=
+  | i name t when i < vec.len t.aliases -> (
+    match ascii.same name (string.view t.aliases[i].name) with
+      | true  ->
+        let x := t.aliases[i].node
+        (
+          match folds_in x t ∧ ¬t.folding with
+            | true  -> fail unsupported
+            | false -> x
+        )
+      | false -> aliased (i + 1) name t
+  )
+  | _ _ _ -> fail no_column
+
+// A name that two tables have is an error, unless the tables hide it.
+let {package} seek :
+  bool -> str -> str -> ref (vec place) -> option u32 / fail problem, diverge :=
+  | exact owner name names -> match search false exact owner name 0 absent names with
+    | k when k < absent -> some k
+    | _ -> match search true exact owner name 0 absent names with
+      | k when k < absent -> some k
+      | _                 -> none
+
+let search :
+  bool -> bool -> str -> str -> u32 -> u32 -> ref (vec place) ->
+    u32 / fail problem, diverge :=
+  | hidden exact owner name i so_far names when i < vec.len names -> (
+    match fits hidden exact owner name names[i] with
+      | true when so_far < absent -> fail duplicate
+      | true  -> search hidden exact owner name (i + 1) names[i].slot names
+      | false -> search hidden exact owner name (i + 1) so_far names
+  )
+  | _ _ _ _ _ so_far _ -> so_far
+
+let fits : bool -> bool -> str -> str -> ref place -> bool :=
+  | true _ _ _ p when ¬p.hidden -> false
+  | false _ _ _ p when p.hidden -> false
+  | _ true owner _ p when ¬ascii.same owner (string.view p.owner) -> false
+  | _ _ _ name p -> ascii.same name (string.view p.name)
+
+// A word that cannot start an expression. A quoted name is none.
+let reserved : ref prepared -> bool :=
+  | q ->
+    has "from" q
+      ∨ has "where" q
+      ∨ has "group" q
+      ∨ has "order" q
+      ∨ has "having" q
+      ∨ has "limit" q
+      ∨ has "select" q
+      ∨ has "and" q
+      ∨ has "or" q
+      ∨ has "not" q
+      ∨ has "in" q
+      ∨ has "is" q
+      ∨ has "between" q
+      ∨ has "when" q
+      ∨ has "then" q
+      ∨ has "else" q
+      ∨ has "as" q
+      ∨ has "exists" q
+      ∨ has "distinct" q

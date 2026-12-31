@@ -1,0 +1,159 @@
+// SELECT statements of queries.lyr. SQLite 3.55.0 gave the expected rows. A refusal with
+// "unsupported SQL" is where SQLite may take any row, or where this SELECT ends.
+let env.core.(
+  array.(vec),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  result.(err, ok),
+  num.(u32),
+  text.(str, string),
+)
+let env.std.(
+  sqlite, vec,
+  sqlite.(integer, statement),
+  sqlite.shows.(show),
+  sqlite.statements.(open),
+  sqlite.parser.(byte),
+  sqlite.queries.(execute),
+  sqlite.store.(answer, database, message, problem),
+  testing.(expect, it, missed, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "folds expressions and not only columns"
+      let db := mut (filled ())
+      asks db """
+        SELECT id,min(n*-1) FROM t => [2,-9]
+        SELECT id,max(n) FROM t WHERE 0 => [NULL,NULL]
+        SELECT sum(n)+1,count(*)*2,max(id)-min(id) FROM t => [12,6,2]
+        SELECT avg(n)=5.5,total(n)=11,avg(n) IS NULL FROM t => [1,1,0]
+        SELECT total(n)=0,sum(n),avg(n) FROM t WHERE 0 => [1,NULL,NULL]
+        SELECT count(DISTINCT g),count(DISTINCT n),sum(DISTINCT 3) FROM t => [2,2,3]
+        SELECT count(*) FILTER (WHERE n>5) FROM t => [1]
+        SELECT group_concat(id,'-'),group_concat(DISTINCT g) FROM t => [1-2-3,a,b]
+        SELECT sum(9223372036854775807) FROM t => integer overflow
+        SELECT max(count(*)) FROM t => unsupported SQL
+        SELECT id FROM t WHERE count(*)>1 => unsupported SQL
+        """
+    with it "groups by several expressions and filters the groups"
+      let db := mut (filled ())
+      asks db """
+        SELECT g,count(*) FROM t GROUP BY g HAVING count(*)>1 => [a,2]
+        SELECT g,n IS NULL,count(*) FROM t GROUP BY g,n IS NULL => [a,0,2][b,1,1]
+        SELECT n/5 k,count(*) FROM t GROUP BY k ORDER BY k DESC => [1,1][0,1][NULL,1]
+        SELECT n/5+1 FROM t GROUP BY n/5 => [NULL][1][2]
+        SELECT g FROM t GROUP BY 1 ORDER BY count(*),g => [b][a]
+        SELECT count(*) FROM t WHERE 0 GROUP BY g => no rows
+        SELECT count(*) FROM t HAVING count(*)>5 => no rows
+        """
+    with it "refuses a column whose row SQLite may choose"
+      let db := mut (filled ())
+      asks db """
+        SELECT g,id FROM t GROUP BY g => unsupported SQL
+        SELECT id,min(n),max(n) FROM t => unsupported SQL
+        SELECT id,max(1) FROM t => unsupported SQL
+        """
+    with it "sorts by several keys and cuts the answer"
+      let db := mut (filled ())
+      asks db """
+        SELECT id FROM t ORDER BY g DESC,n DESC => [3][2][1]
+        SELECT id FROM t ORDER BY n => [3][1][2]
+        SELECT id FROM t ORDER BY n NULLS LAST => [1][2][3]
+        SELECT id FROM t ORDER BY n DESC NULLS FIRST => [3][2][1]
+        SELECT id AS n,n AS id FROM t ORDER BY id => [3,NULL][1,2][2,9]
+        SELECT DISTINCT g FROM t ORDER BY 1 DESC => [b][a]
+        SELECT id FROM t LIMIT 1 OFFSET 1 => [2]
+        SELECT id FROM t LIMIT 1,5 => [2][3]
+        SELECT id FROM t LIMIT -1 OFFSET 2 => [3]
+        SELECT id FROM t ORDER BY 2 => unsupported SQL
+        """
+    with it "joins tables and names their columns"
+      let db := mut (filled ())
+      asks db """
+        SELECT a.id,b.s FROM t a JOIN u b ON b.t=a.id ORDER BY s DESC => [1,y][1,x]
+        SELECT count(*) FROM t,u => [9]
+        SELECT u.* FROM t,u WHERE t.id=3 AND u.id=3 => [3,7,z]
+        SELECT id FROM t,u => duplicate name
+        SELECT v.id FROM t => no such column
+        """
+    with it "keeps unknown apart from false"
+      let db := mut (filled ())
+      asks db """
+        SELECT NULL AND 0,NULL AND 1,NULL OR 1,NOT NULL => [0,NULL,1,NULL]
+        SELECT 1 IN (2,NULL),1 IN (1,NULL),NULL IN () => [NULL,1,0]
+        SELECT id FROM t WHERE n NOT IN (2,NULL) => no rows
+        SELECT id FROM t WHERE NOT n>5 OR n IS NULL => [1][3]
+        SELECT id FROM t WHERE n NOT BETWEEN 1 AND 5 => [2]
+        SELECT id FROM t WHERE n IS DISTINCT FROM 2 => [2][3]
+        SELECT CASE NULL WHEN NULL THEN 1 ELSE 2 END => [2]
+        """
+    with it "calculates like SQLite"
+      let db := mut (open ())
+      asks db """
+        SELECT 1+2*3-4,-7/2,-7%3,1/0,5%0 => [3,-3,-1,NULL,NULL]
+        SELECT 5&3,5|3,1<<3,-8>>1,1<<64,-1>>64,1<<-1,~5 => [1,7,8,-4,0,-1,0,-6]
+        SELECT 9223372036854775807+1=9223372036854775808 => [1]
+        SELECT '12abc'+1,'1e1x'=10,'x'+1,2*3||4 => [13,0,1,68]
+        SELECT CAST('12ab' AS INT),CAST(-3.9 AS INT),CAST(5 AS TEXT) => [12,-3,5]
+        SELECT CAST('1e3' AS INT),CAST('3.0' AS NUMERIC) => [1,3]
+        SELECT 1.5||'a' => unsupported SQL
+        """
+    with it "calls functions and matches patterns"
+      let db := mut (open ())
+      asks db """
+        SELECT length('été'),upper('abé'),abs(-3),sign(-2) => [3,ABé,3,-1]
+        SELECT 'abc' LIKE 'A%','a%b' LIKE 'a!%b' ESCAPE '!','É' LIKE 'é' => [1,1,0]
+        SELECT 'abc' GLOB 'A*','abc' GLOB '[^b]?c','a]c' GLOB 'a[]]c' => [0,1,1]
+        SELECT nosuch(1) => unsupported SQL
+        SELECT 1 + => syntax at 10
+        """
+
+// Runs each line, a statement and behind => the rows that it gives. A table of texts
+// takes far less of the syntax tree than a call for each of them.
+let asks : mut database -> str -> () / alloc, fail oom, missed, state, diverge :=
+  | db text -> lines 0 0 0 db text
+
+let lines :
+  u32 -> u32 -> u32 -> mut database -> str ->
+    () / alloc, fail oom, missed, state, diverge :=
+  | start middle i db s when i < str.len s -> (
+    match byte i s with
+      | 10 ->
+        one (cut start middle s) (cut (middle + 4) i s) db
+        lines (i + 1) (i + 1) (i + 1) db s
+      | 61 when byte (i + 1) s = 62 -> lines start (i - 1) (i + 2) db s
+      | _                           -> lines start middle (i + 1) db s
+  )
+  | start middle i db s when start < i     ->
+    one (cut start middle s) (cut (middle + 4) i s) db
+  | _ _ _ _ _ -> ()
+
+let cut : u32 -> u32 -> str -> str :=
+  | i j s -> match str.slice i j s with
+    | ok t  -> t
+    | err _ -> ""
+
+let one : str -> str -> mut database -> () / alloc, fail oom, missed, state, diverge :=
+  | text wanted db ->
+    let s      := statement (text := "${text}", values := vec.empty ())
+    let actual := match with (attempt problem) (execute s db) with
+      | ok result -> rows_of result
+      | err why   -> message why
+    expect "${text} => ${actual}" "${text} => ${wanted}"
+
+let rows_of : ref answer -> string / alloc, fail oom, diverge :=
+  | a when (a.changes = 0) ∧ 0 < a.width ∧ (vec.len a.rows = 0) -> "no rows"
+  | a -> show a
+
+let filled : () -> database / alloc, fail oom, missed, state, diverge :=
+  | () ->
+    let db := mut (open ())
+    asks db """
+      CREATE TABLE t(id INTEGER PRIMARY KEY,g TEXT,n INT) => 0
+      INSERT INTO t VALUES(1,'a',2),(2,'a',9),(3,'b',NULL) => 3
+      CREATE TABLE u(id INTEGER PRIMARY KEY,t INT,s TEXT) => 0
+      INSERT INTO u VALUES(1,1,'x'),(2,1,'y'),(3,7,'z') => 3
+      """
+    db

@@ -1,0 +1,291 @@
+// The arithmetic, the conversions and the truth of SQLite values, as in its vdbe.c and
+// util.c. A text counts as the number at its start.
+let env.core.(
+  arith.(checked, div, ieee, quot, rem),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(f64, i64, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  math, num.f64, num.i64,
+  sqlite.(flag, integer, null, real, value, words),
+  sqlite.parser.(byte, decimal, digits, part),
+  sqlite.store.(reading, duplicate_value, problem, unsupported),
+)
+
+let {package} operator := (
+  | add
+  | subtract
+  | multiply
+  | divide
+  | remainder
+  | concat
+  | both_bits
+  | any_bits
+  | shift_left
+  | shift_right
+)
+
+// None is unknown, so neither true nor false.
+let {package} truth : ref value -> option bool / reading :=
+  | null -> none
+  | x    -> match number x with
+    | integer n -> some (n < 0 ∨ 0 < n)
+    | real n    -> some (n < 0.0 ∨ 0.0 < n)
+    | _         -> some false
+
+// The number that a value counts as, and NULL for NULL.
+let {package} number : ref value -> value / reading :=
+  | words s ->
+    let (n, _) := leading (string.view s)
+    n
+  | x -> duplicate_value x
+
+// The number at the start of a text, and whether nothing but space stands around it.
+let {package} leading : str -> (value, bool) / reading :=
+  | s ->
+    let start := spaces 0 s
+    let minus := decide_bool (byte start s = 45)
+    let first := match byte start s with
+      | 43 -> start + 1
+      | 45 -> start + 1
+      | _  -> start
+    let units := digits first s
+    let point := match byte units s with
+      | 46 -> digits (units + 1) s
+      | _  -> units
+    let count := match units with
+      | n when n < point -> point - first - 1
+      | _                -> units - first
+    match count with
+      | 0 -> (integer 0, false)
+      | _ ->
+        let end  := exponent point s
+        let text := part first end s
+        let n    := match end with
+          | e when e = units -> whole_number minus text
+          | _                -> decimal minus text 0
+        let rest := spaces end s
+        (n, decide_bool (rest = str.len s))
+
+// An exponent without digits is no part of the number.
+let exponent : u32 -> str -> u32 / diverge :=
+  | i s when (byte i s = 69) ∨ (byte i s = 101) ->
+    let start := match byte (i + 1) s with
+      | 43 -> i + 2
+      | 45 -> i + 2
+      | _  -> i + 1
+    let end := digits start s
+    (
+      match end with
+        | e when e = start -> i
+        | e                -> e
+    )
+  | i _ -> i
+
+let spaces : u32 -> str -> u32 / diverge :=
+  | i s when (byte i s = 32) ∨ byte i s - 9 < 5 -> spaces (i + 1) s
+  | i _ -> i
+
+let whole_number : bool -> str -> value / reading :=
+  | minus text ->
+    let signed := match minus with
+      | true  -> "-${text}"
+      | false -> "${text}"
+    match i64.parse (string.view signed) with
+      | ok n  -> integer n
+      | err _ -> decimal minus text 0
+
+let {package} logical : option bool -> value :=
+  | some true  -> integer 1
+  | some false -> integer 0
+  | none       -> null
+
+let {package} is_null : ref value -> bool :=
+  | null -> true
+  | _    -> false
+
+let {package} calculate : operator -> ref value -> ref value -> value / reading :=
+  | _ null _   -> null
+  | _ _ null   -> null
+  | concat a b ->
+    let x := text_of a
+    let y := text_of b
+    words "${x}${y}"
+  | both_bits a b   -> integer (whole a & whole b)
+  | any_bits a b    -> integer (whole a | whole b)
+  | shift_left  a b -> integer (shifted (whole a) (whole b))
+  | shift_right a b -> integer (shifted (whole a) (backwards (whole b)))
+  | remainder a b   -> modulo a b
+  | op a b -> match (number a, number b) with
+    | (integer x, integer y) -> integers op x y
+    | (x, y)                 -> floats op (float x) (float y)
+
+// Reals lose their fraction and stop at the ends of the range, as in CAST.
+let {package} whole : ref value -> i64 / reading :=
+  | x -> match number x with
+    | integer n -> n
+    | real n    -> truncated n
+    | _         -> 0
+
+let truncated : f64 -> i64 :=
+  | x when x ≥ 0x1p63  -> 9223372036854775807
+  | x when 0.0 ≤ x     -> floored x
+  | x when x ≤ -0x1p63 -> -9223372036854775808
+  | x -> 0 - floored (0.0 - x)
+
+let floored : f64 -> i64 :=
+  | x ->
+    // Adding this rounds to a whole number, up at times.
+    let near := match x < 0x1p52 with
+      | true  -> (x + 0x1p52) - 0x1p52
+      | false -> x
+    match f64.to_i64 near with
+      | some n when x < near -> n - 1
+      | some n               -> n
+      | none                 -> 0
+
+let {package} text_of : ref value -> string / fail problem, alloc, fail oom :=
+  | words s    -> "${s}"
+  | integer n  -> "${n}"
+  | flag true  -> "1"
+  | flag false -> "0"
+  | null       -> ""
+  // SQLite rounds to 15 digits here, and no function of the library does.
+  | real _     -> fail unsupported
+
+let {package} float : ref value -> f64 / reading :=
+  | x -> match number x with
+    | integer n -> f64.of_i64 n
+    | real n    -> n
+    | _         -> 0.0
+
+let backwards : i64 -> i64 :=
+  | n when n < -64 -> 64
+  | n              -> 0 - n
+
+// A count below zero goes the other way. Bits that come in on the right are zero, and
+// on the left they have the sign.
+let shifted : i64 -> i64 -> i64 / diverge :=
+  | _ n when 63 < n          -> 0
+  | x n when 0 < n           -> doubled n x
+  | x n when n < -63 ∧ x < 0 -> -1
+  | _ n when n < -63         -> 0
+  | x n -> halved (0 - n) x
+
+let doubled : i64 -> i64 -> i64 / diverge :=
+  | 0 x -> x
+  | n x -> doubled (n - 1) (x + x)
+
+let halved : i64 -> i64 -> i64 / diverge :=
+  | 0 x -> x
+  | n x -> halved (n - 1) (div x 2)
+
+let integers : operator -> i64 -> i64 -> value :=
+  | divide _ 0 -> null
+  | op x y     ->
+    let result := match op with
+      | add      -> checked.add x y
+      | subtract -> checked.sub x y
+      | multiply -> checked.mul x y
+      | _        -> quotient x y
+    match result with
+      | some n -> integer n
+      | none   -> floats op (f64.of_i64 x) (f64.of_i64 y)
+
+// The one quotient that is too large has a real in its place.
+let quotient : i64 -> i64 -> option i64 :=
+  | _ 0 -> none
+  | (-9223372036854775808) (-1) -> none
+  | x y -> some (quot x y)
+
+let floats : operator -> f64 -> f64 -> value :=
+  | divide _ y when ieee.equal y 0.0 -> null
+  | op x y ->
+    let n := match op with
+      | add      -> x + y
+      | subtract -> x - y
+      | multiply -> x * y
+      | _        -> x / y
+    numeric n
+
+// SQLite has NULL in place of a value that is no number.
+let {package} numeric : f64 -> value :=
+  | n -> match ieee.equal n n with
+    | true  -> real n
+    | false -> null
+
+let modulo : ref value -> ref value -> value / reading :=
+  | a b ->
+    let n := match whole b with
+      | 0    -> none
+      | (-1) -> some 0
+      | y    -> some (rem (whole a) y)
+    match (n, number a, number b) with
+      | (none, _, _) -> null
+      | (some n, integer _, integer _) -> integer n
+      | (some n, _, _)                 -> real (f64.of_i64 n)
+
+let {package} negative : ref value -> value / reading :=
+  | null -> null
+  | x    -> match number x with
+    | integer n when -9223372036854775808 < n -> integer (0 - n)
+    | integer _ -> real 0x1p63
+    | real n    -> real (0.0 - n)
+    | _         -> null
+
+let {package} complement : ref value -> value / reading :=
+  | null -> null
+  | x    -> integer (-1 - whole x)
+
+// CAST of a text to INTEGER reads digits only, so an exponent ends the number.
+let {package} cast_whole : ref value -> value / reading :=
+  | null    -> null
+  | words t ->
+    let s     := string.view t
+    let start := spaces 0 s
+    let minus := decide_bool (byte start s = 45)
+    let first := match byte start s with
+      | 43 -> start + 1
+      | 45 -> start + 1
+      | _  -> start
+    let end := digits first s
+    (
+      match first < end with
+        | true  ->
+          let n := whole_number minus (part first end s)
+          integer (whole n)
+        | false -> integer 0
+    )
+  | x -> integer (whole x)
+
+let {package} cast_float : ref value -> value / reading :=
+  | null -> null
+  | x    -> real (float x)
+
+let {package} cast_text : ref value -> value / fail problem, alloc, fail oom :=
+  | null -> null
+  | x    -> words (text_of x)
+
+// A text for a number without a fraction gives an integer, if that has the same value.
+let {package} cast_numeric : ref value -> value / reading :=
+  | words t -> (
+    let (n, _) := leading (string.view t);
+    match n with
+      | real x -> exact x
+      | n      -> n
+  )
+  | x -> duplicate_value x
+
+let exact : f64 -> value :=
+  | x when -0x1p51 < x ∧ x < 0x1p51 -> (
+    match f64.to_i64 x with
+      | some n when ieee.equal (f64.of_i64 n) x -> integer n
+      | _                                       -> real x
+  )
+  | x -> real x

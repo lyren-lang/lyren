@@ -1,0 +1,223 @@
+// The FROM clause: the tables, the names that they give and the rows of their joins.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  text.(string),
+)
+let env.std.(
+  sqlite.(value),
+  sqlite.evaluate.(accepts),
+  sqlite.expr.(expression),
+  sqlite.tree.(place, tree),
+  sqlite.parser.(has, identifier, need, prepared, quoted, plain, take),
+  sqlite.predicate.(cell),
+  sqlite.store.(
+    filling, work, absent, column, copy_row, empty, find, no_table, problem, push,
+    table, unsupported
+  ),
+)
+
+// test is the ON condition. An
+// outer join keeps a row without a partner.
+let {package} source := (
+  table : u32,
+  width : u32,
+  test  : u32,
+  outer : bool,
+)
+
+let {package} sources_of :
+  ref (vec value) -> mut prepared -> ref (vec table) -> mut tree -> mut (vec source) ->
+    () / work :=
+  | args q ts t s ->
+    source_of false args q ts t s
+    more args q ts t s
+
+let more :
+  ref (vec value) -> mut prepared -> ref (vec table) -> mut tree -> mut (vec source) ->
+    () / work :=
+  | args q ts t s -> match joining q with
+    | no_join    -> ()
+    | inner_join ->
+      source_of false args q ts t s
+      more args q ts t s
+    | left_join  ->
+      source_of true args q ts t s
+      more args q ts t s
+
+let join := (
+  | no_join
+  | inner_join
+  | left_join
+)
+
+let joining : mut prepared -> join / fail problem, state :=
+  | q ->
+    let comma := take "," q
+    let left  := ¬comma ∧ has "left" q
+    let bare  := ¬comma ∧ has "join" q
+    match has "natural" q ∨ has "right" q ∨ has "full" q with
+      | true  -> fail unsupported
+      | false -> ()
+    match (comma, left, bare) with
+      | (true, _, _) -> inner_join
+      | (_, true, _) ->
+        need "left" q
+        let _ := take "outer" q
+        need "join" q
+        left_join
+      | (_, _, true) ->
+        need "join" q
+        inner_join
+      | _ -> match take "inner" q ∨ take "cross" q with
+        | true  ->
+          need "join" q
+          inner_join
+        | false -> no_join
+
+let source_of :
+  bool -> ref (vec value) -> mut prepared -> ref (vec table) -> mut tree ->
+    mut (vec source) -> () / work :=
+  | outer args q ts t s ->
+    match has "(" q with
+      | true  -> fail unsupported
+      | false -> ()
+    let name := identifier q
+    match find (string.view name) ts 0 with
+      | i when i < vec.len ts -> add_source i ts[i] outer args q t s
+      | _                     -> fail no_table
+
+let add_source :
+  u32 -> ref table -> bool -> ref (vec value) -> mut prepared -> mut tree ->
+    mut (vec source) -> () / work :=
+  | i from outer args q t s ->
+    let offset := t.width
+    let width  := vec.len from.columns
+    match take "as" q ∨ free q with
+      | true  -> names_of offset (identifier q) from t
+      | false -> names_of offset from.name from t
+    t.width := offset + width
+    match has "using" q ∨ has "indexed" q with
+      | true  -> fail unsupported
+      | false -> ()
+    let test := match take "on" q with
+      | true  -> expression args q t
+      | false -> absent
+    push (source (table := i, width := width, test := test, outer := outer)) s
+
+let names_of : u32 -> ref string -> ref table -> mut tree -> () / filling :=
+  | offset owner from t ->
+    spots 0 offset owner from.columns t.places
+    match from.key with
+      | k when k = absent -> ()
+      | k ->
+        hidden owner "rowid"   (offset + k) t.places
+        hidden owner "_rowid_" (offset + k) t.places
+        hidden owner "oid"     (offset + k) t.places
+
+// Whether a name stands here that can be an alias without AS.
+let {package} free : ref prepared -> bool :=
+  | q when q.at < vec.len q.tokens -> (
+    match q.tokens[q.at].form with
+      | quoted -> true
+      | plain  -> ¬keyword q
+      | _      -> false
+  )
+  | _                              -> false
+
+let keyword : ref prepared -> bool :=
+  | q ->
+    has "from" q
+      ∨ has "where" q
+      ∨ has "group" q
+      ∨ has "having" q
+      ∨ has "order" q
+      ∨ has "limit" q
+      ∨ has "join" q
+      ∨ has "left" q
+      ∨ has "right" q
+      ∨ has "full" q
+      ∨ has "inner" q
+      ∨ has "cross" q
+      ∨ has "natural" q
+      ∨ has "on" q
+      ∨ has "using" q
+      ∨ has "indexed" q
+      ∨ has "union" q
+      ∨ has "except" q
+      ∨ has "intersect" q
+      ∨ has "window" q
+      ∨ has "not" q
+      ∨ has "offset" q
+
+let spots :
+  u32 -> u32 -> ref string -> ref (vec column) -> mut (vec place) -> () / filling :=
+  | i offset owner cs out when i < vec.len cs ->
+    push (
+      place (
+        owner  := "${owner}",
+        name   := "${cs[i].name}",
+        slot   := offset + i,
+        hidden := false
+      )
+    ) out
+    spots (i + 1) offset owner cs out
+  | _ _ _ _ _ -> ()
+
+let hidden :
+  ref string -> string -> u32 -> mut (vec place) -> () / alloc, fail oom, state :=
+  | owner name k out ->
+    push (place (owner := "${owner}", name := name, slot := k, hidden := true)) out
+
+// Each row of the tables so far with each row of the next one.
+let {package} joined :
+  u32 -> vec (vec value) -> ref tree -> ref (vec source) -> ref (vec table) ->
+    vec (vec value) / work :=
+  | i rows t s ts when i < vec.len s ->
+    let k   := s[i].table
+    let out := mut (empty ())
+    match k < vec.len ts with
+      | true  -> lefts 0 rows t s[i] ts[k].rows out
+      | false -> ()
+    joined (i + 1) out t s ts
+  | _ rows _ _ _ -> rows
+
+let lefts :
+  u32 -> ref (vec (vec value)) -> ref tree -> ref source -> ref (vec (vec value)) ->
+    mut (vec (vec value)) -> () / work :=
+  | i rows t s others out when i < vec.len rows ->
+    let before := vec.len out
+    rights 0 rows[i] t s others out
+    match s.outer ∧ vec.len out ≤ before with
+      | true  -> push (both rows[i] s.width (empty ())) out
+      | false -> ()
+    lefts (i + 1) rows t s others out
+  | _ _ _ _ _ _ -> ()
+
+let rights :
+  u32 -> ref (vec value) -> ref tree -> ref source -> ref (vec (vec value)) ->
+    mut (vec (vec value)) -> () / work :=
+  | i row t s others out when i < vec.len others ->
+    let new := both row s.width others[i]
+    match accepts s.test t new with
+      | true  -> push new out
+      | false -> ()
+    rights (i + 1) row t s others out
+  | _ _ _ _ _ _ -> ()
+
+let {package} both : ref (vec value) -> u32 -> ref (vec value) -> vec value / filling :=
+  | a width b ->
+    let out := mut (copy_row a)
+    cells 0 width b out
+    out
+
+// A row without a cell has NULL there.
+let cells : u32 -> u32 -> ref (vec value) -> mut (vec value) -> () / filling :=
+  | i n row out when i < n ->
+    push (cell i row) out
+    cells (i + 1) n row out
+  | _ _ _ _ -> ()

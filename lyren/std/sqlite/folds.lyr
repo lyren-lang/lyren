@@ -1,0 +1,373 @@
+// The aggregates of a group, with the sums of func.c: integers stay exact, and the first
+// real turns the sum into one of reals with a second word for what rounding lost.
+let env.core.(
+  arith.(checked, ieee, rem),
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(f64, i64, u8, u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  vec.stable,
+  cmp.(equal, greater, less, ordering),
+  num.f64,
+  sqlite.(integer, null, real, value, words),
+  sqlite.evaluate.(accepts, evaluate),
+  sqlite.tree.(
+    fold, greatest_of, joined_of, least_of, mean_of, measure, rows_of, sum_of, total_of,
+    tree
+  ),
+  sqlite.predicate.(compare),
+  sqlite.store.(filling, work, absent, empty, overflow, problem, push, unsupported),
+  sqlite.values.(is_null, leading, numeric, text_of),
+  vec,
+)
+
+let tally := (
+  count   : i64,
+  whole   : i64,
+  sum     : f64,
+  lost    : f64,
+  rough   : bool,
+  spilled : bool,
+  best    : value,
+  text    : vec u8,
+)
+
+// The result of each aggregate over some rows.
+let {package} fold_all :
+  u32 -> ref tree -> ref (vec (vec value)) -> ref (vec u32) -> mut (vec value) ->
+    () / work :=
+  | i t rows ids out when i < vec.len t.folds ->
+    push (total t.folds[i] t rows ids) out
+    fold_all (i + 1) t rows ids out
+  | _ _ _ _ _ -> ()
+
+let total :
+  ref fold -> ref tree -> ref (vec (vec value)) -> ref (vec u32) -> value / work :=
+  | f t rows ids ->
+    let now := mut (
+      tally (
+        count   := 0,
+        whole   := 0,
+        sum     := 0.0,
+        lost    := 0.0,
+        rough   := false,
+        spilled := false,
+        best    := null,
+        text    := empty ()
+      )
+    )
+    let passed := passing absent f.test t rows ids
+    match f.distinct with
+      | false -> each 0 f t rows passed now
+      | true  ->
+        let nodes := mut (empty ())
+        push f.item nodes
+        let items := all_values nodes t rows passed
+        let kept  := through (unique items) passed
+        each 0 f t rows kept now
+    finish f.measure now
+
+// The rows for which test is true, up to a number of them.
+let {package} passing :
+  u32 -> u32 -> ref tree -> ref (vec (vec value)) -> ref (vec u32) -> vec u32 / work :=
+  | most test t rows ids ->
+    let out := mut (empty ())
+    pass 0 most test t rows ids out
+    out
+
+let pass :
+  u32 -> u32 -> u32 -> ref tree -> ref (vec (vec value)) -> ref (vec u32) ->
+    mut (vec u32) -> () / work :=
+  | i most test t rows ids out when i < vec.len ids ∧ vec.len out < most ->
+    let id   := ids[i]
+    let good := match id < vec.len rows with
+      | true  -> accepts test t rows[id]
+      | false -> false
+    match good with
+      | true  -> push id out
+      | false -> ()
+    pass (i + 1) most test t rows ids out
+  | _ _ _ _ _ _ _ -> ()
+
+let {package} all_values :
+  ref (vec u32) -> ref tree -> ref (vec (vec value)) -> ref (vec u32) ->
+    vec (vec value) / work :=
+  | nodes t rows ids ->
+    let out := mut (empty ())
+    lines 0 nodes t rows ids out
+    out
+
+let lines :
+  u32 -> ref (vec u32) -> ref tree -> ref (vec (vec value)) -> ref (vec u32) ->
+    mut (vec (vec value)) -> () / work :=
+  | i nodes t rows ids out when i < vec.len ids ->
+    let id := ids[i]
+    match id < vec.len rows with
+      | true  -> push (values_of nodes t rows[id]) out
+      | false -> ()
+    lines (i + 1) nodes t rows ids out
+  | _ _ _ _ _ _ -> ()
+
+// The values of some expressions for one row.
+let {package} values_of :
+  ref (vec u32) -> ref tree -> ref (vec value) -> vec value / work :=
+  | nodes t row ->
+    let out := mut (empty ())
+    cells 0 nodes t row out
+    out
+
+let cells :
+  u32 -> ref (vec u32) -> ref tree -> ref (vec value) -> mut (vec value) -> () / work :=
+  | i nodes t row out when i < vec.len nodes ->
+    let x := evaluate nodes[i] t row
+    push x out
+    cells (i + 1) nodes t row out
+  | _ _ _ _ _ -> ()
+
+// The numbers in ids at some places.
+let {package} through : ref (vec u32) -> ref (vec u32) -> vec u32 / filling :=
+  | places ids ->
+    let out := mut (empty ())
+    follow 0 places ids out
+    out
+
+let follow : u32 -> ref (vec u32) -> ref (vec u32) -> mut (vec u32) -> () / filling :=
+  | i places ids out when i < vec.len places ->
+    push (pick places[i] ids) out
+    follow (i + 1) places ids out
+  | _ _ _ _ -> ()
+
+let {package} pick : u32 -> ref (vec u32) -> u32 :=
+  | i xs when i < vec.len xs -> xs[i]
+  | _ _ -> absent
+
+let each :
+  u32 -> ref fold -> ref tree -> ref (vec (vec value)) -> ref (vec u32) -> mut tally ->
+    () / work :=
+  | i f t rows ids now when i < vec.len ids ->
+    take ids[i] f t rows now
+    each (i + 1) f t rows ids now
+  | _ _ _ _ _ _ -> ()
+
+let take :
+  u32 -> ref fold -> ref tree -> ref (vec (vec value)) -> mut tally -> () / work :=
+  | _ f _ _ now when f.item = absent -> counted now
+  | id f t rows now ->
+    let x := value_at f.item id t rows
+    match is_null x with
+      | true  -> ()
+      | false ->
+        match f.measure with
+          | rows_of     -> ()
+          | least_of    -> improve less    x now
+          | greatest_of -> improve greater x now
+          | joined_of   -> join id f x t rows now
+          | _           -> measured x now
+        counted now
+
+let {package} value_at :
+  u32 -> u32 -> ref tree -> ref (vec (vec value)) -> value / work :=
+  | x id t rows when id < vec.len rows -> evaluate x t rows[id]
+  | _ _ _ _ -> null
+
+let join :
+  u32 -> ref fold -> ref value -> ref tree -> ref (vec (vec value)) -> mut tally ->
+    () / work :=
+  | id f x t rows now ->
+    match f.between with
+      | _ when now.count = 0 -> ()
+      | b when b = absent    -> write "," now.text
+      | b ->
+        let gap := text_of (value_at b id t rows)
+        write (string.view gap) now.text
+    let s := text_of x
+    write (string.view s) now.text
+
+let counted : mut tally -> () / state :=
+  | now ->
+    now.count := now.count + 1
+    ()
+
+let write : str -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | s out -> match vec.append (str.bytes s) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let improve : ordering -> value -> mut tally -> () / state :=
+  | wanted x now ->
+    let better := match (is_null now.best, compare x now.best, wanted) with
+      | (true, _, _)          -> true
+      | (_, less, less)       -> true
+      | (_, greater, greater) -> true
+      | _                     -> false
+    match better with
+      | true  ->
+        now.best := x
+        ()
+      | false -> ()
+
+// A text that is a number as a whole counts as one, and any other is a real.
+let measured : value -> mut tally -> () / work :=
+  | (integer n) now -> whole n now
+  | (real    x) now -> rough x now
+  | (words   s) now -> (
+    let (n, all) := leading (string.view s);
+    match (n, all) with
+      | (integer n, true) -> whole n now
+      | (integer n, _)    -> rough (f64.of_i64 n) now
+      | (real x, _)       -> rough x now
+      | _                 -> ()
+  )
+  | _ _ -> ()
+
+let whole : i64 -> mut tally -> () / state :=
+  | n now when now.rough -> split n now
+  | n now -> match checked.add now.whole n with
+    | some m ->
+      now.whole := m
+      ()
+    | none   ->
+      now.spilled := true
+      begin now
+      split n now
+
+let rough : f64 -> mut tally -> () / state :=
+  | x now ->
+    match now.rough with
+      | true  -> ()
+      | false -> begin now
+    now.spilled := false
+    step x now
+
+// Go on with reals from the integers so far.
+let begin : mut tally -> () / state :=
+  | now ->
+    now.rough := true
+    let (big, small) := halves now.whole
+    now.sum := big
+    now.lost := small
+    ()
+
+// An integer beyond 52 bits is the sum of two reals without rounding.
+let halves : i64 -> (f64, f64) :=
+  | n when -4503599627370496 < n ∧ n < 4503599627370496 -> (f64.of_i64 n, 0.0)
+  | n ->
+    let small := rem n 16384
+    (f64.of_i64 (n - small), f64.of_i64 small)
+
+let split : i64 -> mut tally -> () / state :=
+  | n now ->
+    let (big, small) := halves n
+    step big now
+    match n with
+      | n when -4503599627370496 < n ∧ n < 4503599627370496 -> ()
+      | _                                                   -> step small now
+
+let step : f64 -> mut tally -> () / state :=
+  | x now ->
+    let s := now.sum
+    let t := s + x
+    let e := match size x < size s with
+      | true  -> (s - t) + x
+      | false -> (x - t) + s
+    now.lost := now.lost + e
+    now.sum := t
+    ()
+
+let size : f64 -> f64 :=
+  | x when x < 0.0 -> 0.0 - x
+  | x              -> x
+
+let finish : ref measure -> ref tally -> value / alloc, fail oom, fail problem :=
+  | rows_of now              -> integer now.count
+  | total_of now             -> numeric (reached now)
+  | least_of now             -> kept now.best
+  | greatest_of now          -> kept now.best
+  | _ now when now.count = 0 -> null
+  | mean_of now              -> numeric (reached now / f64.of_i64 now.count)
+  | joined_of now -> (
+    match str.from_utf8 (vec.view now.text) with
+      | ok s  -> words "${s}"
+      | err _ -> fail unsupported
+  )
+  | sum_of now when now.spilled -> fail overflow
+  | sum_of now when now.rough   -> numeric (reached now)
+  | sum_of now -> integer now.whole
+
+let reached : ref tally -> f64 :=
+  | now when now.rough -> (
+    match ieee.equal now.lost now.lost with
+      | true  -> now.sum + now.lost
+      | false -> now.sum
+  )
+  | now -> f64.of_i64 now.whole
+
+let kept : ref value -> value / alloc, fail oom :=
+  | integer n -> integer n
+  | real x    -> real x
+  | words s   -> words "${s}"
+  | _         -> null
+
+// The places of the rows that are not the same as one before, in their order.
+let {package} unique : ref (vec (vec value)) -> vec u32 / filling :=
+  | rows ->
+    let ids := sorted natural rows
+    let out := mut (empty ())
+    leaders 0 ids rows out
+    stable.sort (| a b -> rising (a + 0) (b + 0)) out
+    out
+
+let {package} natural : ref (vec value) -> ref (vec value) -> ordering / diverge :=
+  | a b -> order_of 0 a b
+
+let order_of : u32 -> ref (vec value) -> ref (vec value) -> ordering / diverge :=
+  | i a b when i < vec.len a ∧ i < vec.len b -> (
+    match compare a[i] b[i] with
+      | equal -> order_of (i + 1) a b
+      | other -> other
+  )
+  | _ _ _ -> equal
+
+// The places of the rows in the order that a function gives. Equal ones keep theirs.
+let {package} sorted :
+  (ref (vec value) -> ref (vec value) -> ordering / diverge) -> ref (vec (vec value)) ->
+    vec u32 / filling :=
+  | order rows ->
+    let ids := mut (empty ())
+    vec.grow (vec.len rows) (| i -> i) ids
+    stable.sort (| a b -> at_places order (a + 0) (b + 0) rows) ids
+    ids
+
+let at_places :
+  (ref (vec value) -> ref (vec value) -> ordering / diverge) -> u32 -> u32 ->
+    ref (vec (vec value)) -> ordering / diverge :=
+  | order a b rows when a < vec.len rows ∧ b < vec.len rows -> order rows[a] rows[b]
+  | _ _ _ _ -> equal
+
+let rising : u32 -> u32 -> ordering :=
+  | a b when a < b -> less
+  | _ _            -> greater
+
+let leaders :
+  u32 -> ref (vec u32) -> ref (vec (vec value)) -> mut (vec u32) -> () / filling :=
+  | i ids rows out when i < vec.len ids ->
+    push ids[i] out
+    leaders (end_of i (i + 1) ids rows) ids rows out
+  | _ _ _ _ -> ()
+
+// Where the rows end that are the same as the one at start. NULL is the same as NULL.
+let {package} end_of :
+  u32 -> u32 -> ref (vec u32) -> ref (vec (vec value)) -> u32 / diverge :=
+  | start i ids rows when i < vec.len ids -> (
+    match at_places natural (pick start ids) (pick i ids) rows with
+      | equal -> end_of start (i + 1) ids rows
+      | _     -> i
+  )
+  | _ _ ids _ -> vec.len ids

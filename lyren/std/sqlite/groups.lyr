@@ -1,0 +1,197 @@
+// Which columns of a grouped SELECT stand outside of its aggregates and its keys, and the
+// row of the group that they come from.
+let env.core.(
+  arith.(bits),
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail),
+  mem.(mut, ref),
+  num.(u32),
+  text.(string),
+)
+let env.std.(
+  cmp.(equal, greater, less),
+  sqlite.(flag, integer, null, real, value, words),
+  sqlite.tree.(
+    among, both, call, cast, choice, compute, deny, either, fold, greatest_of, invert,
+    least_of, minus, relate, slot, tree
+  ),
+  sqlite.parser.(prepared, same_token),
+  sqlite.folds.(pick,      value_at),
+  sqlite.predicate.(cell,  compare),
+  sqlite.store.(filling, reading, work, absent, problem, push, unsupported),
+  sqlite.values.(is_null),
+)
+
+// Add the columns below node i that no key gives.
+let {package} bare_in :
+  u32 -> ref (vec u32) -> ref prepared -> ref tree -> mut (vec u32) -> () / filling :=
+  | i keys q t out when i < vec.len t.nodes -> (
+    match is_key 0 i keys q t with
+      | true  -> ()
+      | false -> match ref t.nodes[i] with
+        | slot k when k < t.width -> push k out
+        | minus x                 -> bare_in x keys q t out
+        | invert x                -> bare_in x keys q t out
+        | deny x             -> bare_in x keys q t out
+        | cast (_, x)        -> bare_in x keys q t out
+        | both (x, y)        -> pair x y keys q t out
+        | either (x, y)      -> pair x y keys q t out
+        | compute (_, x, y)  -> pair x y keys q t out
+        | relate (_, x, y)   -> pair x y keys q t out
+        | call (_, start, n) -> bare_list start (start + n) keys q t out
+        | among (x, start, n)     ->
+          bare_in x keys q t out
+          bare_list start (start + n) keys q t out
+        | choice (x, start, n, y) ->
+          pair x y keys q t out
+          bare_list start (start + n) keys q t out
+        | _                       -> ()
+  )
+  | _ _ _ _ _ -> ()
+
+let pair :
+  u32 -> u32 -> ref (vec u32) -> ref prepared -> ref tree -> mut (vec u32) ->
+    () / filling :=
+  | x y keys q t out ->
+    bare_in x keys q t out
+    bare_in y keys q t out
+
+let bare_list :
+  u32 -> u32 -> ref (vec u32) -> ref prepared -> ref tree -> mut (vec u32) ->
+    () / filling :=
+  | i end keys q t out when i < end ∧ i < vec.len t.lists ->
+    bare_in t.lists[i] keys q t out
+    bare_list (i + 1) end keys q t out
+  | _ _ _ _ _ _ -> ()
+
+let is_key :
+  u32 -> u32 -> ref (vec u32) -> ref prepared -> ref tree -> bool / diverge :=
+  | k i keys q t when k < vec.len keys -> (
+    match alike keys[k] i q t with
+      | true  -> true
+      | false -> is_key (k + 1) i keys q t
+  )
+  | _ _ _ _ _ -> false
+
+// Whether two nodes are one, the same column or read from the same words.
+let alike : u32 -> u32 -> ref prepared -> ref tree -> bool / diverge :=
+  | i j _ _ when i = j -> true
+  | i j q t when i < vec.len t.spans ∧ j < vec.len t.spans ->
+    let x := slot_of i t
+    let y := slot_of j t
+    let (a, b) := t.spans[i]
+    let (c, d) := t.spans[j]
+    (
+      match x < absent ∨ y < absent with
+        | true -> decide_bool (x = y)
+        | false when 0 < b ∧ 0 < d -> same_words a b c d q
+        | _                        -> false
+    )
+  | _ _ _ _ -> false
+
+let slot_of : u32 -> ref tree -> u32 :=
+  | i t when i < vec.len t.nodes -> (
+    match ref t.nodes[i] with
+      | slot k -> k + 0
+      | _      -> absent
+  )
+  | _ _ -> absent
+
+let same_words : u32 -> u32 -> u32 -> u32 -> ref prepared -> bool / diverge :=
+  | a b c d q when a < b ∧ c < d ∧ a < vec.len q.tokens ∧ c < vec.len q.tokens -> (
+    match same_token a c q with
+      | true  -> same_words (a + 1) b (c + 1) d q
+      | false -> false
+  )
+  | a b c d _ -> ¬(a < b) ∧ ¬(c < d)
+
+// The row that the bare columns of a group come from. One MIN or MAX has to choose it,
+// and rows that share its result must agree in these columns, since SQLite can take any
+// of them. It takes any row without a MIN or MAX, so such a statement has no answer here.
+let {package} chosen :
+  ref (vec u32) -> ref prepared -> ref tree -> ref (vec (vec value)) -> ref (vec u32) ->
+    u32 / work :=
+  | bare _ _ _ ids when vec.len bare = 0 -> pick 0 ids
+  | bare q t rows ids -> match selector 0 absent q t with
+    | f when f < vec.len t.folds ∧ (t.folds[f].test = absent) ->
+      let item := t.folds[f].item
+      let best := winner 0 item (upward t.folds[f]) absent t rows ids
+      let x    := value_at item best t rows
+      agree 0 item best x bare t rows ids
+      best
+    | _                                                       -> fail unsupported
+
+let selector : u32 -> u32 -> ref prepared -> ref tree -> u32 / fail problem, diverge :=
+  | i best q t when i < vec.len t.folds ->
+    let same := match best < vec.len t.folds with
+      | true  -> twins t.folds[best] t.folds[i] q t
+      | false -> true
+    (
+      match (extreme t.folds[i], same) with
+        | (false, _) -> selector (i + 1) best q t
+        | (_, true)  -> selector (i + 1) i    q t
+        | _          -> fail unsupported
+    )
+  | _ best _ _ -> best
+
+let extreme : ref fold -> bool :=
+  | f -> match f.measure with
+    | least_of    -> true
+    | greatest_of -> true
+    | _           -> false
+
+let upward : ref fold -> bool :=
+  | f -> match f.measure with
+    | greatest_of -> true
+    | _           -> false
+
+let twins : ref fold -> ref fold -> ref prepared -> ref tree -> bool / diverge :=
+  | a b q t -> match (upward a, upward b) with
+    | (true, true)   -> alike a.item b.item q t
+    | (false, false) -> alike a.item b.item q t
+    | _              -> false
+
+let winner :
+  u32 -> u32 -> bool -> u32 -> ref tree -> ref (vec (vec value)) -> ref (vec u32) ->
+    u32 / work :=
+  | i item high best t rows ids when i < vec.len ids ->
+    let x    := value_at item best t rows
+    let y    := value_at item ids[i] t rows
+    let next := match compare y x with
+      | _ when best = absent -> ids[i]
+      | _ when is_null y     -> best
+      | _ when is_null x     -> ids[i]
+      | greater when high    -> ids[i]
+      | less when ¬high      -> ids[i]
+      | _                    -> best
+    winner (i + 1) item high next t rows ids
+  | _ _ _ best _ _ _ -> best
+
+let agree :
+  u32 -> u32 -> u32 -> ref value -> ref (vec u32) -> ref tree ->
+    ref (vec (vec value)) -> ref (vec u32) -> () / work :=
+  | i item best x bare t rows ids when i < vec.len ids ->
+    match compare x (value_at item ids[i] t rows) with
+      | equal -> cells 0 best ids[i] bare rows
+      | _     -> ()
+    agree (i + 1) item best x bare t rows ids
+  | _ _ _ _ _ _ _ _ -> ()
+
+let cells :
+  u32 -> u32 -> u32 -> ref (vec u32) -> ref (vec (vec value)) -> () / reading :=
+  | k i j bare rows when k < vec.len bare ∧ i < vec.len rows ∧ j < vec.len rows -> (
+    match identical (cell bare[k] rows[i]) (cell bare[k] rows[j]) with
+      | true  -> cells (k + 1) i j bare rows
+      | false -> fail unsupported
+  )
+  | _ _ _ _ _ -> ()
+
+let {package} identical : ref value -> ref value -> bool :=
+  | null null                 -> true
+  | (integer x) (integer y)   -> decide_bool (x = y)
+  | (real    x) (real    y)   -> decide_bool (bits.u64    x = bits.u64    y)
+  | (words   x) (words   y)   -> decide_bool (string.view x = string.view y)
+  | (flag true)  (flag true)  -> true
+  | (flag false) (flag false) -> true
+  | _ _ -> false

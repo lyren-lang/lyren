@@ -1,0 +1,466 @@
+// env.std.sqlite.queries: the connection of engine.lyr with a wider SELECT, see README.md.
+// A program holds the syntax tree of all that it names, and the quick listings of the
+// engine beside this SELECT would leave little room for the program. So this is a module
+// of its own, and a program names one of the two.
+//
+// It reads the names of FROM first, then the clauses in their order, and works on rows.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(i64, u32),
+  text.(string),
+)
+let env.std.(
+  sqlite.statements.(perform),
+  cmp.(equal, greater, less, ordering),
+  sqlite.(statement, integer, value),
+  sqlite.evaluate.(accepts, evaluate),
+  sqlite.expr.(expression),
+  sqlite.tree.(alias, grow, slot, fixed, folds_in, plant, tree),
+  sqlite.folds.(
+    all_values, end_of, fold_all, natural, passing, pick, sorted, through, unique
+  ),
+  sqlite.groups.(bare_in, chosen),
+  sqlite.parser.(
+    at_word, prepare, finish, has, identifier, need, numeric, plain, prepared, quoted,
+    take, wrong
+  ),
+  sqlite.predicate.(compare),
+  sqlite.sources.(both, free, joined, source, sources_of),
+  sqlite.store.(
+    filling, reading, work, bindings, absent, answer, copy_row, database, empty,
+    mismatch, problem, push, table, unsupported
+  ),
+  sqlite.values.(is_null),
+  text.ascii, vec,
+)
+
+// The way of an ORDER BY key. first says where NULL goes.
+let way := (
+  reverse : bool,
+  first   : bool,
+)
+
+let clauses := (
+  items    : vec u32,
+  distinct : bool,
+  test     : u32,
+  grouped  : bool,
+  keys     : vec u32,
+  having   : u32,
+  order    : vec u32,
+  ways     : vec way,
+  skip     : u32,
+  limit    : u32,
+)
+
+let {pub} execute :
+  ref statement -> mut database ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | s db ->
+    let q := mut (prepare (string.view s.text))
+    run s.values q db
+
+// A statement can be prepared once and run again.
+let {pub} run :
+  ref (vec value) -> mut prepared -> mut database ->
+    answer / alloc, fail oom, fail problem, state, diverge :=
+  | args q _ when ¬(vec.len args = q.parameters) -> fail bindings
+  | args q db ->
+    q.at := 0
+    match take "select" q with
+      | true  -> query args q db
+      | false -> perform args q db
+
+let query : ref (vec value) -> mut prepared -> ref database -> answer / work :=
+  | args q db ->
+    let t := mut (plant db.counts)
+    let s := mut (empty ())
+    let p := parsed args q db.tables t s
+    // One table needs no copy of its rows.
+    match only s with
+      | k when k < vec.len db.tables -> answered p q t db.tables[k].rows
+      | _ ->
+        let first := mut (empty ())
+        push (empty ()) first
+        let rows := joined 0 first t s db.tables
+        answered p q t rows
+
+let only : ref (vec source) -> u32 :=
+  | s when (vec.len s = 1) ∧ 0 < vec.len s -> (
+    match s[0].test with
+      | k when k = absent -> s[0].table
+      | _                 -> absent
+  )
+  | _                                      -> absent
+
+let parsed :
+  ref (vec value) -> mut prepared -> ref (vec table) -> mut tree -> mut (vec source) ->
+    clauses / work :=
+  | args q ts t s ->
+    let distinct := take "distinct" q
+    let _        := take "all" q
+    let start    := q.at
+    let from     := locate 0 start q
+    let behind   := match from with
+      | i when i = absent -> absent
+      | i ->
+        q.at := i + 1
+        sources_of args q ts t s
+        q.at
+    q.at := start
+    let items := mut (empty ())
+    let names := mut (empty ())
+    t.folding := true
+    results args q t items names
+    t.folding := false
+    t.aliases := names
+    match behind with
+      | i when i = absent  -> ()
+      | i when q.at = from ->
+        q.at := i
+        ()
+      | _                  -> wrong q
+    let test := match take "where" q with
+      | true  -> expression args q t
+      | false -> absent
+    let keys := mut (empty ())
+    let by   := take "group" q
+    match by with
+      | true  ->
+        need "by" q
+        group_keys args q items t keys
+      | false -> ()
+    let grouped := by ∨ 0 < vec.len t.folds
+    t.folding := true
+    let having := match take "having" q with
+      | true when ¬grouped -> fail unsupported
+      | true               -> expression args q t
+      | false              -> absent
+    t.folding := grouped
+    let order := mut (empty ())
+    let ways  := mut (empty ())
+    match take "order" q with
+      | true  ->
+        need "by" q
+        order_keys args q items t order ways
+      | false -> ()
+    t.folding := false
+    let (skip, limit) := bounds_of args q t
+    finish q
+    clauses (
+      items    := items,
+      distinct := distinct,
+      test     := test,
+      grouped  := grouped,
+      keys     := keys,
+      having   := having,
+      order    := order,
+      ways     := ways,
+      skip     := skip,
+      limit    := limit
+    )
+
+// The FROM of this SELECT stands outside of parentheses, and IS DISTINCT FROM is none.
+let locate : u32 -> u32 -> ref prepared -> u32 / diverge :=
+  | 0 i q when at_word "from" i q ∧ ¬at_word "distinct" (i - 1) q -> i
+  | n i q when at_word "(" i q         -> locate (n + 1) (i + 1) q
+  | n i q when at_word ")" i q ∧ 0 < n -> locate (n - 1) (i + 1) q
+  | n i q when i < vec.len q.tokens    -> locate n (i + 1) q
+  | _ _ _ -> absent
+
+let results :
+  ref (vec value) -> mut prepared -> mut tree -> mut (vec u32) -> mut (vec alias) ->
+    () / work :=
+  | args q t items names ->
+    let i := q.at
+    match has "*" q ∨ (at_word "." (i + 1) q ∧ at_word "*" (i + 2) q) with
+      | true  -> star q t items
+      | false ->
+        let x := expression args q t
+        push x items
+        match take "as" q ∨ free q with
+          | true  -> push (alias (name := identifier q, node := x)) names
+          | false -> ()
+    match take "," q with
+      | true  -> results args q t items names
+      | false -> ()
+
+let star : mut prepared -> mut tree -> mut (vec u32) -> () / work :=
+  | q t items ->
+    let before := vec.len items
+    match take "*" q with
+      | true  -> all_of true "" 0 t items
+      | false ->
+        let owner := identifier q
+        need "." q
+        need "*" q
+        all_of false owner 0 t items
+    match before < vec.len items with
+      | true  -> ()
+      | false -> fail unsupported
+
+let all_of : bool -> ref string -> u32 -> mut tree -> mut (vec u32) -> () / work :=
+  | every owner i t items when i < vec.len t.places ->
+    let same := ascii.same (string.view owner) (string.view t.places[i].owner)
+    match ¬t.places[i].hidden ∧ (every ∨ same) with
+      | true  -> push (grow (slot t.places[i].slot) 0 t) items
+      | false -> ()
+    all_of every owner (i + 1) t items
+  | _ _ _ _ _ -> ()
+
+let group_keys :
+  ref (vec value) -> mut prepared -> ref (vec u32) -> mut tree -> mut (vec u32) ->
+    () / work :=
+  | args q items t keys ->
+    let start  := q.at
+    let number := number_next q
+    let x      := expression args q t
+    let k      := ordinal x number (q.at - start) items t
+    match folds_in k t with
+      | true  -> fail unsupported
+      | false -> push k keys
+    collation q
+    match take "," q with
+      | true  -> group_keys args q items t keys
+      | false -> ()
+
+let number_next : ref prepared -> bool :=
+  | q when q.at < vec.len q.tokens -> (
+    match q.tokens[q.at].form with
+      | numeric -> true
+      | _       -> false
+  )
+  | _                              -> false
+
+// An integer that stands alone counts the results from one.
+let ordinal : u32 -> bool -> u32 -> ref (vec u32) -> ref tree -> u32 / fail problem :=
+  | x true 1 items t when x < vec.len t.nodes -> (
+    match ref t.nodes[x] with
+      | fixed (integer n) when 0 < n ∧ n ≤ i64 (vec.len items) -> pick (u32 n - 1) items
+      | fixed (integer _) -> fail unsupported
+      | _                 -> x
+  )
+  | x _ _ _ _ -> x
+
+let collation : mut prepared -> () / fail problem, state :=
+  | q -> match take "collate" q with
+    | true when has "binary" q -> need "binary" q
+    | true  -> fail unsupported
+    | false -> ()
+
+let order_keys :
+  ref (vec value) -> mut prepared -> ref (vec u32) -> mut tree -> mut (vec u32) ->
+    mut (vec way) -> () / work :=
+  | args q items t keys ways ->
+    let start  := q.at
+    let number := number_next q
+    let x      := match result_named q t with
+      | i when i = absent -> expression args q t
+      | i ->
+        q.at := start + 1
+        i
+    let k := ordinal x number (q.at - start) items t
+    collation q
+    let reverse := take "desc" q
+    let _       := ¬reverse ∧ take "asc" q
+    let first   := match take "nulls" q with
+      | false -> ¬reverse
+      | true  -> match take "first" q with
+        | true  -> true
+        | false ->
+          need "last" q
+          false
+    push k keys
+    push (way (reverse := reverse, first := first)) ways
+    match take "," q with
+      | true  -> order_keys args q items t keys ways
+      | false -> ()
+
+// ORDER BY takes the name of a result before that of a column, if the name is all that
+// the key has.
+let result_named : ref prepared -> ref tree -> u32 / reading :=
+  | q t when q.at < vec.len q.tokens ∧ lone (q.at + 1) q -> (
+    match q.tokens[q.at].form with
+      | plain  -> result_at 0 q.tokens[q.at].spelling t
+      | quoted -> result_at 0 q.tokens[q.at].spelling t
+      | _      -> absent
+  )
+  | _ _ -> absent
+
+let lone : u32 -> ref prepared -> bool :=
+  | i q when i < vec.len q.tokens ->
+    at_word "," i q
+      ∨ at_word ";" i q
+      ∨ at_word "asc" i q
+      ∨ at_word "desc" i q
+      ∨ at_word "nulls" i q
+      ∨ at_word "limit" i q
+      ∨ at_word "collate" i q
+  | _ _ -> true
+
+let result_at : u32 -> ref string -> ref tree -> u32 / diverge :=
+  | i name t when i < vec.len t.aliases -> (
+    match ascii.same (string.view name) (string.view t.aliases[i].name) with
+      | true  -> t.aliases[i].node
+      | false -> result_at (i + 1) name t
+  )
+  | _ _ _ -> absent
+
+// LIMIT a OFFSET b and LIMIT b, a.
+let bounds_of : ref (vec value) -> mut prepared -> mut tree -> (u32, u32) / work :=
+  | args q t -> match take "limit" q with
+    | false -> (0, absent)
+    | true  ->
+      let a     := constant_of args q t
+      let comma := take "," q
+      match comma ∨ take "offset" q with
+        | false -> (0, most a)
+        | true  ->
+          let b := constant_of args q t
+          match comma with
+            | true  -> (least_of_zero a, most b)
+            | false -> (least_of_zero b, most a)
+
+// LIMIT and OFFSET see no names.
+let constant_of : ref (vec value) -> mut prepared -> mut tree -> i64 / work :=
+  | args q t ->
+    let own := mut (plant t.counts)
+    let x   := expression args q own
+    match evaluate x own (empty ()) with
+      | integer n -> n
+      | _         -> fail mismatch
+
+let most : i64 -> u32 :=
+  | n when 0 ≤ n ∧ n < 4294967295 -> u32 n
+  | _                             -> absent
+
+let least_of_zero : i64 -> u32 :=
+  | n when n ≤ 0          -> 0
+  | n when n < 4294967295 -> u32 n
+  | _                     -> absent
+
+let answered :
+  ref clauses -> ref prepared -> ref tree -> ref (vec (vec value)) -> answer / work :=
+  | p q t rows ->
+    let all := mut (empty ())
+    vec.grow (vec.len rows) (| i -> i) all
+    let ids := passing (enough p) p.test t rows all
+    match p.grouped with
+      | false -> arranged p t rows ids
+      | true  ->
+        let groups := mut (empty ())
+        let bare   := mut (empty ())
+        bare_all 0 p.items p.keys q t bare
+        bare_all 0 p.order p.keys q t bare
+        bare_in p.having p.keys q t bare
+        let keys   := all_values p.keys t rows ids
+        let places := sorted natural keys
+        each_group 0 bare p q t rows ids keys places groups
+        let every := mut (empty ())
+        vec.grow (vec.len groups) (| i -> i) every
+        arranged p t groups every
+
+// How many rows can matter. Sorting, groups and DISTINCT have to see all of them.
+let enough : ref clauses -> u32 :=
+  | p when p.distinct ∨ p.grouped ∨ 0 < vec.len p.order -> absent
+  | p when p.limit < absent - p.skip -> p.limit + p.skip
+  | _                                -> absent
+
+let bare_all :
+  u32 -> ref (vec u32) -> ref (vec u32) -> ref prepared -> ref tree -> mut (vec u32) ->
+    () / filling :=
+  | i items keys q t bare when i < vec.len items ->
+    bare_in items[i] keys q t bare
+    bare_all (i + 1) items keys q t bare
+  | _ _ _ _ _ _ -> ()
+
+// Make one row of each group, with the results of the aggregates behind its columns.
+// Without GROUP BY all rows are one group, even if there are none. The sort is stable, so
+// each group keeps the order of the table.
+let each_group :
+  u32 -> ref (vec u32) -> ref clauses -> ref prepared -> ref tree ->
+    ref (vec (vec value)) -> ref (vec u32) -> ref (vec (vec value)) -> ref (vec u32) ->
+    mut (vec (vec value)) -> () / work :=
+  | start bare p q t rows ids keys places out
+    when start < vec.len ids ∨ ((start = 0) ∧ (vec.len p.keys = 0)) ->
+      let end  := end_of start (start + 1) places keys
+      let part := mut (empty ())
+      between start end places part
+      let own := through part ids
+      let id  := chosen bare q t rows own
+      let row := mut (
+        match id < vec.len rows with
+          | true  -> copy_row rows[id]
+          | false -> both (empty ()) t.width (empty ())
+      )
+      fold_all 0 t rows own row
+      match accepts p.having t row with
+        | true  -> push row out
+        | false -> ()
+      (
+        match end < vec.len ids with
+          | true  -> each_group end bare p q t rows ids keys places out
+          | false -> ()
+      )
+  | _ _ _ _ _ _ _ _ _ _ -> ()
+
+let between : u32 -> u32 -> ref (vec u32) -> mut (vec u32) -> () / filling :=
+  | i end xs out when i < end ->
+    push (pick i xs) out
+    between (i + 1) end xs out
+  | _ _ _ _ -> ()
+
+let arranged :
+  ref clauses -> ref tree -> ref (vec (vec value)) -> ref (vec u32) -> answer / work :=
+  | p t rows ids ->
+    let found := all_values p.items t rows ids
+    let kept  := match p.distinct with
+      | true  -> unique found
+      | false -> sorted (| _ _ -> equal) found
+    let keys  := all_values p.order t rows (through kept ids)
+    let order := sorted (| a b -> in_order 0 p.ways a b) keys
+    let part  := mut (empty ())
+    window p.skip p.limit order part
+    let out := mut (empty ())
+    copied 0 (through part kept) found out
+    answer (changes := 0, width := vec.len p.items, rows := out)
+
+let in_order :
+  u32 -> ref (vec way) -> ref (vec value) -> ref (vec value) -> ordering / diverge :=
+  | i ways a b when i < vec.len ways ∧ i < vec.len a ∧ i < vec.len b -> (
+    match directed ways[i] a[i] b[i] with
+      | equal -> in_order (i + 1) ways a b
+      | other -> other
+  )
+  | _ _ _ _ -> equal
+
+let directed : ref way -> ref value -> ref value -> ordering :=
+  | w a b -> match (is_null a, is_null b) with
+    | (true, true)               -> equal
+    | (true, false) when w.first -> less
+    | (true, false)              -> greater
+    | (false, true) when w.first -> greater
+    | (false, true)              -> less
+    | _ when w.reverse           -> compare b a
+    | _                          -> compare a b
+
+let window : u32 -> u32 -> ref (vec u32) -> mut (vec u32) -> () / filling :=
+  | i limit xs out when i < vec.len xs ∧ vec.len out < limit ->
+    push xs[i] out
+    window (i + 1) limit xs out
+  | _ _ _ _ -> ()
+
+let copied :
+  u32 -> ref (vec u32) -> ref (vec (vec value)) -> mut (vec (vec value)) ->
+    () / filling :=
+  | i ids rows out when i < vec.len ids ->
+    let id := ids[i]
+    match id < vec.len rows with
+      | true  -> push (copy_row rows[id]) out
+      | false -> ()
+    copied (i + 1) ids rows out
+  | _ _ _ _ -> ()
