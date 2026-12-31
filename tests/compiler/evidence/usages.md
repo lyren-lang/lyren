@@ -172,6 +172,28 @@ and its binder. With a local binding they give `E39@94`.
 | 226, 227 | Replace the input in the argument or the head of a call. |
 | 228 | Follow the new input even though the projection now precedes the key it uses. |
 
+## Delaying a domain
+
+[Scope cases](../../../lyren/compiler/dependent/tests/assigned.lyr) 229–231
+substitute a function for `f` in `f t y`. The function takes a type `a`,
+then an input `x`, and returns `x`.
+
+| Byte | Type of `x` | Argument `t` | Required result |
+| --- | --- | --- | --- |
+| 229 | `a -> a` | `nat` | `y` with room for two bindings |
+| 230 | `(a, a)` | `nat` | `y` with room for two bindings |
+| 231 | `a` | `0 <= 0` | A proof of that order with evidence `y` |
+
+All three must reply `K`. Opening both wide domains gave `E39@94` in
+229 and 230. Delaying every domain loses the proof in 231.
+
+[Suite 35](usages.lyr) defines `fn a` with 128 arrows and `pr a` with
+129 fields. The application `use call f p x` opens `call nat f p x`.
+All 108 declarations must prove that the result equals `x`. Changing
+only the final claim to `x+1` must reach the proof and give `E38@11411`.
+The [numeric label cases](proofs.lyr) stay in suite 92 so that the
+plain binder has room for the generated test in suite 35.
+
 ## Symbolic substitution
 
 In [assigned.lyr](../../../lyren/compiler/dependent/tests/assigned.lyr),

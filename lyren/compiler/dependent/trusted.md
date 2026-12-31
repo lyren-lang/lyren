@@ -180,8 +180,12 @@ fuel budget and rejects a wrong second projection
 Substitution can also expose a function inside an already checked body.
 For `f x y`, [the elaborator](calls.lyr) substitutes each argument in the
 caller's environment and collects inputs while the next body is a plain
-lambda. If its domain becomes an order, open the binder first to introduce
-the proof. Only a complete value enters the application cache. For these
+lambda. A function or pair domain keeps its outer tag when rebound, so
+this step can skip opening either domain. For other domains, check whether
+substitution exposes an order and open the binder first in that case to
+introduce the proof ([scope cases 229–231](../../../tests/compiler/evidence/usages.md#delaying-a-domain)).
+Source calls still need the substituted domain to check the argument.
+Only a complete value enters the application cache. For these
 inner calls the kernel still [substitutes](substitution.lyr) one argument
 at a time.
 [Suite 35](../../../tests/compiler/evidence/usages.lyr) checks the result

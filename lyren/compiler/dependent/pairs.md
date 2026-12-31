@@ -182,7 +182,7 @@ a change of label alone from a change of endpoint. The printer compares
 saved references, primitive types, closed universes, applications, paths
 and numeric bounds to a bounded depth before saying only labels differ.
 For example, `(n : nat, n < 5)` and `(m : nat, m < 5)` differ only in the
-label. The [diagnostic checks](../../../tests/compiler/evidence/binders.lyr)
+label. The [diagnostic checks](../../../tests/compiler/evidence/proofs.lyr)
 compare the stored products, coefficients, tails and exact numerals. A
 different bound or an unfinished comparison leaves the two previews alone.
 
@@ -191,7 +191,7 @@ can hide a change to a long numeral. For an order or an equality with
 matching carriers, the printer compares the corresponding endpoints.
 When the previews omit the differing digit, the message gives its
 position from the right, the expected digit and the supplied digit.
-The [boundary cases](../../../tests/compiler/evidence/binders.lyr) keep
+The [boundary cases](../../../tests/compiler/evidence/proofs.lyr) keep
 the last visible digit at 117 places and hide the leading digit at 118.
 
 In `((nat, a), b)` the printer reaches `nat` by following the first
