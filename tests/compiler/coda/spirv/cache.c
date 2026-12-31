@@ -54,6 +54,14 @@ static void release(VkDevice device, VkBuffer buffer, const void *allocator) {
   vkDestroyBuffer(device, buffer, allocator);
 }
 
+static unsigned allocated_sets;
+
+static VkResult descriptors(VkDevice device, const VkDescriptorSetAllocateInfo *info,
+                            VkDescriptorSet *sets) {
+  allocated_sets += info->descriptorSetCount;
+  return vkAllocateDescriptorSets(device, info, sets);
+}
+
 static unsigned destroyed;
 
 static void drop(VkDevice device, VkPipeline pipeline, const void *allocator) {
@@ -72,6 +80,7 @@ static void update(VkDevice device, uint32_t n, const VkWriteDescriptorSet *sets
   vkUpdateDescriptorSets(device, n, sets, copies, src);
 }
 
+#define vkAllocateDescriptorSets descriptors
 #define vkUpdateDescriptorSets update
 #define vkDestroyPipeline drop
 #define vkCreateBuffer allocate
@@ -381,7 +390,7 @@ static void batches(struct gpu_session *s, unsigned split) {
 // Each new command replaces the older one, never its immediate predecessor.
 static void interleave(struct gpu_session *s) {
   static uint32_t input[1048576];
-  unsigned before = attempts;
+  unsigned before = attempts, sets = allocated_sets;
   uint64_t peak = 0;
   for (unsigned r = 0; r < 12; ++r) {
     unsigned split = r % 2;
@@ -404,6 +413,8 @@ static void interleave(struct gpu_session *s) {
     if (split) assert(ranges[1] == 4 * rows * 171 && ranges[2] == ranges[1]);
     assert(!memcmp(s->last.mapped[1], expected, 4 * rows));
     assert(!s->shared_pipeline);
+    // One set for the direct sum and two for the split, even as ranges change.
+    assert(allocated_sets == sets + (r ? 3 : 1));
     if (r == 5) peak = requested;
     if (r >= 6) assert(requested == peak);
   }
@@ -415,6 +426,7 @@ static void interleave(struct gpu_session *s) {
   struct binding retry[] = {{NULL, 16 * 16384}, {NULL, 16}};
   assert(!submit_bindings(s, shader[0], length[0], 64, 1, 16, 1, 2, retry, 0));
   assert(!s->previous.shader && !s->shared_pipeline && attempts == before + 3);
+  assert(allocated_sets == sets + 4);
   for (unsigned i = 0; i < 16; ++i) assert(!s->last.mapped[1][i]);
   release_device(s);
   assert(!live_buffers);

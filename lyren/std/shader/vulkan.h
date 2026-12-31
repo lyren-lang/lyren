@@ -89,6 +89,7 @@ struct recording {
   uint32_t chunk;
   VkPipeline pipeline[2];
   VkDescriptorPool pool;
+  VkDescriptorSet sets[2];
   VkCommandPool commands;
   VkCommandBuffer cmd;
   VkBuffer buffers[4];
@@ -362,19 +363,20 @@ static int record(struct gpu_session *s) {
   const VkShaderStageFlags compute = VK_SHADER_STAGE_COMPUTE_BIT;
   int result = prepare_pipeline(s, passes);
   if (result) return result;
-  VkDescriptorPoolCreateInfo pool_info = {
-    .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-    .maxSets = passes, .poolSizeCount = 1,
-    .pPoolSizes = (VkDescriptorPoolSize[]){{storage, count * passes}},
-  };
-  CREATE(p->pool, vkCreateDescriptorPool(device, &pool_info, NULL, &p->pool));
-  VkDescriptorSetAllocateInfo ai = {
-    .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-    .descriptorPool = p->pool, .descriptorSetCount = passes,
-    .pSetLayouts = (VkDescriptorSetLayout[]){p->layout, p->layout},
-  };
-  VkDescriptorSet sets[2];
-  SETUP(vkAllocateDescriptorSets(device, &ai, sets));
+  if (!p->pool) {
+    VkDescriptorPoolCreateInfo pool_info = {
+      .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+      .maxSets = passes, .poolSizeCount = 1,
+      .pPoolSizes = (VkDescriptorPoolSize[]){{storage, count * passes}},
+    };
+    CREATE(p->pool, vkCreateDescriptorPool(device, &pool_info, NULL, &p->pool));
+    VkDescriptorSetAllocateInfo ai = {
+      .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+      .descriptorPool = p->pool, .descriptorSetCount = passes,
+      .pSetLayouts = (VkDescriptorSetLayout[]){p->layout, p->layout},
+    };
+    SETUP(vkAllocateDescriptorSets(device, &ai, p->sets));
+  }
   struct recording *other = &s->previous;
   s->shared = shared_prefix(other, p);
   for (uint32_t i = 0; i < count + (p->chunk != 0); ++i) {
@@ -398,7 +400,7 @@ static int record(struct gpu_session *s) {
       uint32_t k = p->chunk && i != pass ? 2 : i;
       VkDescriptorBufferInfo buf = {p->buffers[k], 0, storage_bytes(p, k)};
       VkWriteDescriptorSet write = {
-        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = sets[pass],
+        .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = p->sets[pass],
         .dstBinding = i, .descriptorCount = 1, .descriptorType = storage,
         .pBufferInfo = &buf,
       };
@@ -426,7 +428,7 @@ static int record(struct gpu_session *s) {
     int more = pass + 1 < passes;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipeline[pass]);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipeline_layout,
-                            0, 1, &sets[pass], 0, NULL);
+                            0, 1, &p->sets[pass], 0, NULL);
     vkCmdDispatch(cmd, p->groups, more ? p->words[2] : p->height, p->depth);
     VkMemoryBarrier barrier = {
       .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
@@ -531,6 +533,12 @@ static int prepare(struct gpu_session *s, const struct recording *key,
   // change. A shared pipeline is already available from the survivor.
   if (!s->shared_pipeline && same_pipeline(other, key, shader)) {
     move_buffers(s, &next);
+    // The idle sets match this pipeline. Rewrite every descriptor before
+    // recording the new commands, including both passes of a split.
+    next.pool = other->pool;
+    next.sets[0] = other->sets[0];
+    next.sets[1] = other->sets[1];
+    other->pool = VK_NULL_HANDLE;
     discard_commands(s, other);
     next.shader = other->shader;
     copy_pipeline(&next, other);

@@ -7,7 +7,7 @@ range are fixed. A split also needs both specialization values to match,
 the chunk size and the number of partials per row. A direct call never
 uses a specialized pipeline.
 
-A new height still needs its own commands, descriptor sets and buffer
+A new height still needs its own commands and current descriptor
 ranges. It can borrow [storage](teams.md#alternating-kernels) from the
 previous call. Evicting either recording leaves the pipeline with the survivor.
 This also holds when recording fails after the layouts have been borrowed.
@@ -197,3 +197,44 @@ Over 120 calls, requested storage fell from 15,828,024 to 15,749,600
 bytes. Ten MoltenVK processes and eight SwiftShader processes finished
 sooner. SwiftShader's shorter run had a higher median for later calls.
 The replay forces a split on both drivers. CPU tuning still skips it.
+
+## Keeping descriptor sets with a private pipeline
+
+In the [interleaved replay](#alternating-widths-and-heights), each
+evicted command has already completed. Its private pipeline fixes the
+layout and pass count. Move its descriptor pool and sets along with
+the pipeline. Destroy the old command pool and write every descriptor
+again before recording. This includes the two different views of the
+partial sums. The other live command always keeps separate sets.
+
+Count the sets requested through `vkAllocateDescriptorSets` in
+`--batches`. The twelve interleaved calls need one direct set and
+two split sets, down from eighteen at `da3c33b76e`. The test checks
+the new ranges and sums on every call. After the injected allocation
+error, the retry needs one more direct set. The failed recording
+releases the pool it inherited.
+
+Repeat the [timing procedure](#pipeline-timing-on-apple-m2-max) for
+12 and 120 interleaved calls without failure injection. Compare with
+`da3c33b76e`. Reverse the initial process order for a second run of
+16 pairs and count sets in both builds on that run. Later calls start
+at call seven, after both schedules have reached their largest height.
+The process column includes setup and shutdown. Each time is a median.
+
+| Driver | Calls | Run | Process (ms) | Later calls (µs) | Later wins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| MoltenVK | 12 | 1 | 90.71 → 92.50 | 611 → 617 | 45/96 |
+| MoltenVK | 12 | 2 | 91.13 → 91.22 | 634 → 612.5 | 66/96 |
+| MoltenVK | 120 | 1 | 379.60 → 359.05 | 654 → 591 | 1333/1824 |
+| MoltenVK | 120 | 2 | 356.98 → 354.19 | 585 → 574 | 1082/1824 |
+| SwiftShader | 12 | 1 | 212.64 → 211.44 | 651 → 641.5 | 52/96 |
+| SwiftShader | 12 | 2 | 206.36 → 206.45 | 606.5 → 604.5 | 44/96 |
+| SwiftShader | 120 | 1 | 492.97 → 494.34 | 587 → 585.5 | 921/1824 |
+| SwiftShader | 120 | 2 | 492.37 → 490.77 | 582 → 584.5 | 953/1824 |
+
+Across 120 calls, set requests fell from 180 to three. Buffer requests
+stayed at 15. On MoltenVK, 13 then 10 of 16 long processes finished
+sooner. In the second run the later calls spanned 530–651 µs before
+and 525–644 µs after (p10–p90). Both short process medians rose.
+SwiftShader showed no consistent process improvement. The replay
+forces the split on SwiftShader. Normal CPU selection is unchanged.
