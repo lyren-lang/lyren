@@ -68,6 +68,8 @@ After ten steps the `f32` weight rounds to 2.
 | `backward loss t` | Seed a scalar loss with 1 and compute gradients |
 | `pull y seed t` | Compute the gradient of the dot product of `y` and `seed` |
 | `clear t` | Discard all steps, keeping the buffers for reuse |
+| `write x data t` | Replace the items of a leaf before a [replay](#replay) |
+| `relabel y labels t` | Replace the classes of a cross entropy before a replay |
 
 Record one operation at a time, passing the mutable tape last. A variable belongs
 to the tape that returned it. A clear changes the generation, so an old handle
@@ -143,6 +145,64 @@ largest score before exponentiation. When the target has the largest score,
 10,000. [The other examples](../../../tests/next/autograd/transcript.txt) check
 unequal scores, rejected labels and activation derivatives in both execution modes.
 The CLI transcript runs them independently of the package suite.
+
+## Replay
+
+A training loop repeats one calculation on new data. Record it once, then let
+`env.std.autograd.replay` repeat the forward and the backward pass on the same
+tape. [replay.lyr](replay.lyr) turns the steps into one list of
+[matrix commands](../linalg/README.md#commands), which a device runs as a whole.
+
+| Call | Result |
+| --- | --- |
+| `replay.gradients loss t` | Evaluate the scalar loss again and compute all gradients below it |
+| `replay.train loss weights rate t` | The same for the weights only, then subtract rate × gradient from each |
+| `gradients_on device loss t`, `train_on device loss weights rate t` | The same on a chosen device |
+
+```lyren full
+let env.core.(
+  array.(slice),
+  effect.(fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut),
+  num.(f32, u32),
+)
+let env.std.(autograd, autograd.(tape, variable), autograd.replay, linalg.metal)
+
+// X and loss come from one recording on t, and so do the weights.
+let {pub} step :
+  slice f32 -> slice u32 -> variable -> variable -> slice variable -> mut tape ->
+    () / alloc, fail oom, fail bounds, state :=
+  | batch labels x loss weights t -> (
+    autograd.write   x    batch  t;
+    autograd.relabel loss labels t;
+    replay.train_on metal.run loss weights 0.1 t
+  )
+```
+
+The plain calls use the portable CPU code. For Apple silicon pass
+`accelerate.run` or `metal.run`, and see how to
+[link them](../linalg/README.md#link-the-adapters).
+
+- After `train`, `value loss t` is the loss before the update. The gradients of
+  the weights and of steps on the way to them are defined. Other leaves, such
+  as the input data, hold zero. Leaving them out saves the largest product of
+  many networks.
+- The first contribution to a gradient overwrites it. Only later ones add.
+- A weight must be a leaf. A step with a custom rule from `through` stops a
+  replay of every later loss, since the tape keeps its results and not the
+  function. Both fail with `bounds` before anything changes.
+- A replay leaves the tape as a pull does, so `backward`, `grad` and further
+  recording work as before.
+- If the device fails, the gradients are undefined. Clear the tape and record again.
+- Results round as in the [commands](../linalg/README.md#metal) of the device. On
+  the CPU they can differ from a recording in the last bits of a repeated
+  operand, because its copies are summed in another order.
+
+The [suite](spec.lyr) compares a replay of all operations to a new recording.
+[metal.lyr](../../../tests/next/autograd/metal.lyr) trains a network on the
+GPU and on the CPU. The [benchmark](../../../.x/bench/autograd.md#training-on-the-gpu)
+measures a training step.
 
 ## Product kernels
 

@@ -80,6 +80,7 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 | `num.big` | Go `math/big` | Next dialect: [big ints](next/big.md), 64-bit [ratios/intervals](next/exact.md) (no big rational/float) | `exact`, `storage` | alloc | large |
 | `num.complex` | `complex.h`, Go `math/cmplx` | Next dialect: [complex](next/math.md#complex-numbers) (no complex trig) | `floats`, `dictionaries` | none | medium |
 | `autograd` | Reverse-mode differentiation | [Matrix operations, gradients and cross entropy](autograd/README.md) in the full dialect | `floats`, `storage` | alloc, state, fail | medium |
+| `linalg` | BLAS `sgemm`, tensor kernels | [Products and command lists](linalg/README.md) in the full dialect, with portable, SIMD, Accelerate and Metal runners | `floats`, `storage` | alloc, state, fail | medium |
 | `math` | `math.h`, `tgmath.h`, Go `math` | Next dialect: [`f64` math](next/math.md), [matrices](next/math.md#matrices), [slopes](next/math.md#slopes), [pi](next/math.md#digits-of-pi) | `floats` | none | large |
 | `random` | `rand`, `drand48`, Go `math/rand`, `v2` | Next dialect: [3 generators, draws, choice](random/README.md) | `integers`, `storage`, `dictionaries` | none (seeded) | medium |
 | `random.entropy` | `getentropy`, Go `crypto/rand` | Next dialect: [`random_bytes_into`](next/host.md) | `services`, `storage` | random | small |

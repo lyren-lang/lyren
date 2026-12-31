@@ -1,0 +1,184 @@
+// A list of matrix commands over two f32 buffers, in the order of their
+// effects. The README defines every command. The host runs them on the CPU
+// and a device takes the whole list in one submission.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, ref),
+  num.(f32, u32),
+  result.(err, ok),
+)
+
+let {pub} arithmetic := (
+  | plus
+  | minus
+  | times
+  | over
+)
+
+// Functions of one item that leave their slopes behind the results.
+let {pub} curve := (
+  | logarithm
+  | logistic
+  | swish
+  | smooth
+)
+
+let {pub} opcode := (
+  | skip
+  | fill
+  | multiply
+  | zip  arithmetic
+  | scale
+  | gate
+  | gather
+  | gather_times
+  | gather_over
+  | residual
+  | relu
+  | exp
+  | bend curve
+  | sum
+  | squared
+  | classify
+)
+
+// The first item of an operand, in the buffer of values or of gradients.
+let {pub} place := (
+  grads : bool,
+  at    : u32,
+)
+
+let {pub} value : u32 -> place :=
+  | at -> place (grads := false, at := at)
+
+let {pub} grad : u32 -> place :=
+  | at -> place (grads := true, at := at)
+
+let {pub} command := (
+  code   : opcode,
+  rows   : u32,
+  cols   : u32,
+  inner  : u32,
+  width  : u32,
+  add    : bool,
+  flip_x : bool,
+  flip_y : bool,
+  single : bool,
+  dst    : place,
+  x      : place,
+  y      : place,
+  z      : place,
+  real   : f32,
+)
+
+// Change the fields that a command uses and leave the rest at zero.
+let {pub} blank : opcode -> u32 -> u32 -> place -> command :=
+  | code rows cols dst ->
+    command (
+      code   := code,
+      rows   := rows,
+      cols   := cols,
+      inner  := 0,
+      width  := 0,
+      add    := false,
+      flip_x := false,
+      flip_y := false,
+      single := false,
+      dst    := dst,
+      x      := value 0,
+      y      := value 0,
+      z      := value 0,
+      real   := 0,
+    )
+
+// Runs a list on values and gradients. It may use and grow the last buffer.
+let {pub} device :=
+  slice command -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) ->
+    () / (alloc, fail oom, fail bounds, state)
+
+// The item of a repeated right operand below item i of a row of cols. The
+// width divides cols, so i mod cols already gives the column.
+let {pub} repeated : u32 -> u32 -> u32 -> u32 -> u32 / fail bounds :=
+  | _ _ 1 1 -> 0
+  | i _ 1 width when 0 < width               -> mod i width
+  | i cols _ width when cols = width         -> i
+  | i cols _ width when 0 < cols ∧ 0 < width -> div i cols * width + mod i width
+  | _ _ _ _ -> fail (bounds ())
+
+// Eleven words per command, as the bits of f32 items: the opcode, rows,
+// cols, inner, width, flags, dst, x, y, z and real.
+let {pub} words : u32 := 11
+
+let {pub} encode :
+  slice command -> mut (vec f32) -> () / alloc, fail oom, fail bounds, state :=
+  | list out -> (
+    vec.truncate 0 out;
+    each 0 list out
+  )
+
+let each :
+  u32 -> slice command -> mut (vec f32) -> () / alloc, fail oom, fail bounds, state :=
+  | i list out when i < slice.len list -> (
+    let c := list[i];
+    word (number c.code) out;
+    word c.rows  out;
+    word c.cols  out;
+    word c.inner out;
+    word c.width out;
+    word (flags c) out;
+    word c.dst.at out;
+    word c.x.at   out;
+    word c.y.at   out;
+    word c.z.at   out;
+    word (bits.u32 c.real) out;
+    each (i + 1) list out
+  )
+  | _ _ _ -> ()
+
+let number : opcode -> u32 :=
+  | skip           -> 0
+  | fill           -> 1
+  | multiply       -> 2
+  | zip plus       -> 3
+  | zip minus      -> 4
+  | zip times      -> 5
+  | zip over       -> 6
+  | scale          -> 7
+  | gate           -> 8
+  | gather         -> 9
+  | gather_times   -> 10
+  | gather_over    -> 11
+  | residual       -> 12
+  | relu           -> 13
+  | exp            -> 14
+  | bend logarithm -> 15
+  | bend logistic  -> 16
+  | bend swish     -> 17
+  | bend smooth    -> 18
+  | sum            -> 19
+  | squared        -> 20
+  | classify       -> 21
+
+let flags : ref command -> u32 :=
+  | c ->
+    flag c.add 1
+      + flag c.flip_x 2
+      + flag c.flip_y 4
+      + flag c.single 8
+      + flag c.dst.grads 16
+      + flag c.x.grads 32
+      + flag c.y.grads 64
+      + flag c.z.grads 128
+
+let flag : bool -> u32 -> u32 :=
+  | true n  -> n
+  | false _ -> 0
+
+let word : u32 -> mut (vec f32) -> () / alloc, fail oom, state :=
+  | w out -> match vec.push (bits.f32 w) out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

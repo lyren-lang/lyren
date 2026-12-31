@@ -1,0 +1,424 @@
+// Repeat a recorded calculation on new leaves. The tape becomes one list of
+// commands, so a device can take the forward and the backward pass, and the
+// update of the weights, in a single submission.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, ref),
+  num.(f32, u32),
+  option.(none, option, some),
+  result.(err, ok),
+)
+let env.std.(
+  autograd,
+  autograd.(derivative, operation, step, tape, variable),
+  linalg.commands,
+  linalg.commands.(blank, command, device, grad, opcode, value),
+  linalg.host, vec,
+)
+
+// Evaluate the scalar loss again and compute every gradient below it.
+let {pub} gradients :
+  ref variable -> mut tape -> () / alloc, fail oom, fail bounds, state :=
+  | loss t -> gradients_on host.run loss t
+
+let {pub} gradients_on :
+  device -> ref variable -> mut tape -> () / alloc, fail oom, fail bounds, state :=
+  | run loss t -> (
+    let i := scalar_root loss t;
+    every_want (vec.len t.steps) true t.steps;
+    lower i t;
+    run (vec.view t.plan) t.values t.grads t.work
+  )
+
+// The same, then subtract rate times its gradient from each weight. Only
+// steps on a path from a weight to the loss get a gradient. Others hold zero.
+let {pub} train :
+  ref variable -> slice variable -> f32 -> mut tape ->
+    () / alloc, fail oom, fail bounds, state :=
+  | loss weights rate t -> train_on host.run loss weights rate t
+
+let {pub} train_on :
+  device -> ref variable -> slice variable -> f32 -> mut tape ->
+    () / alloc, fail oom, fail bounds, state :=
+  | run loss weights rate t -> (
+    let i := scalar_root loss t;
+    every_want (vec.len t.steps) false t.steps;
+    choose (slice.len weights) weights t;
+    spread 0 (i + 1) t.steps;
+    lower i t;
+    descend 0 weights rate t;
+    run (vec.view t.plan) t.values t.grads t.work
+  )
+
+let scalar_root : ref variable -> ref tape -> u32 / fail bounds :=
+  | loss t -> (
+    let i := autograd.index loss t;
+    match t.steps[i].rows * t.steps[i].cols with
+      | 1 -> i
+      | _ -> fail (bounds ())
+  )
+
+let every_want : u32 -> bool -> mut (vec step) -> () / state, fail bounds :=
+  | 0 _ _ -> ()
+  | n want steps -> (
+    steps[n - 1].want := want;
+    every_want (n - 1) want steps
+  )
+
+// A weight must be a leaf. A replay would compute any other step again.
+let choose : u32 -> slice variable -> mut tape -> () / state, fail bounds :=
+  | 0 _ _  -> ()
+  | n xs t -> (
+    let i := autograd.index xs[n - 1] t;
+    match t.steps[i].op with
+      | autograd.input -> ()
+      | _              -> fail (bounds ());
+    t.steps[i].want := true;
+    choose (n - 1) xs t
+  )
+
+let spread : u32 -> u32 -> mut (vec step) -> () / state, fail bounds :=
+  | i n steps when i < n -> (
+    match sources steps[i].op with
+      | none -> ()
+      | some (x, y) -> (
+        let want := steps[x].want ∨ steps[y].want;
+        steps[i].want := want;
+      );
+    spread (i + 1) n steps
+  )
+  | _ _ _ -> ()
+
+let sources : operation -> option (u32, u32) :=
+  | autograd.input                 -> none
+  | autograd.paired (_, x, y)      -> some (x, y)
+  | autograd.projected (x, y)      -> some (x, y)
+  | autograd.squared   (x, y)      -> some (x, y)
+  | autograd.summed     x          -> some (x, x)
+  | autograd.classified x          -> some (x, x)
+  | autograd.differentiated (x, _) -> some (x, x)
+
+// Afterwards a step is live if it has a gradient, as after a pull.
+let lower : u32 -> mut tape -> () / alloc, fail oom, fail bounds, state :=
+  | i t -> (
+    let n    := i + 1;
+    let last := t.active;
+    known n t.steps;
+    vec.truncate 0 t.plan;
+    // Every push below fits, so none can fail between two changes of flags.
+    // A step has at most three commands and one that clears it.
+    reserve (last + 3 * n + vec.len t.steps) t.plan;
+    clear_live 0 last t.steps t.plan;
+    let cleared := vec.len t.plan;
+    t.steps[i].live := true;
+    reach n t.steps;
+    forward 0 n t.steps t.plan;
+    let seed := mut (blank commands.fill 1 1 (grad t.steps[i].adj));
+    seed.real := 1;
+    push seed t.plan;
+    t.steps[i].live := true;
+    backward n t.steps t.plan;
+    keep_new cleared t.steps t.plan;
+    t.active := match last < n with
+      | true  -> n
+      | false -> last;
+  )
+
+// Refuse a custom rule before any flag changes. The tape has only its result.
+let known : u32 -> ref (vec step) -> () / fail bounds :=
+  | 0 _     -> ()
+  | n steps -> match steps[n - 1].op with
+    | autograd.differentiated (_, autograd.custom) -> fail (bounds ())
+    | _                                            -> known (n - 1) steps
+
+let reserve : u32 -> mut (vec command) -> () / alloc, fail oom, state :=
+  | n list -> match vec.reserve n list with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let push : command -> mut (vec command) -> () / alloc, fail oom, state :=
+  | c list -> match vec.push c list with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// Gradients of the last pass must go, unless this pass writes them again.
+// Inner keeps the step until keep_new has decided.
+let clear_live :
+  u32 -> u32 -> mut (vec step) -> mut (vec command) ->
+    () / alloc, fail oom, state, fail bounds :=
+  | i n steps list when i < n -> (
+    let s := steps[i];
+    match s.live with
+      | true  -> (
+        let c := mut (blank commands.fill s.rows s.cols (grad s.adj));
+        c.inner := i;
+        push c list;
+        steps[i].live := false;
+      )
+      | false -> ();
+    clear_live (i + 1) n steps list
+  )
+  | _ _ _ _ -> ()
+
+let keep_new : u32 -> ref (vec step) -> mut (vec command) -> () / state, fail bounds :=
+  | 0 _ _ -> ()
+  | n steps list -> (
+    match steps[list[n - 1].inner].live with
+      | true  -> (
+        list[n - 1].code := commands.skip;
+      )
+      | false -> ();
+    keep_new (n - 1) steps list
+  )
+
+// Mark the steps that the loss depends on.
+let reach : u32 -> mut (vec step) -> () / state, fail bounds :=
+  | 0 _     -> ()
+  | n steps -> (
+    let s := steps[n - 1];
+    match s.live with
+      | true  -> (
+        match sources s.op with
+          | none -> ()
+          | some (x, y) -> (
+            steps[x].live := true;
+            steps[y].live := true;
+          )
+      )
+      | false -> ();
+    reach (n - 1) steps
+  )
+
+// Clear the marks on the way. Backward sets them again, which tells the
+// first contribution to a gradient from the ones that add to it.
+let forward :
+  u32 -> u32 -> mut (vec step) -> mut (vec command) ->
+    () / alloc, fail oom, state, fail bounds :=
+  | i n steps list when i < n -> (
+    let s := steps[i];
+    match s.live with
+      | true  -> (
+        steps[i].live := false;
+        evaluate s steps list
+      )
+      | false -> ();
+    forward (i + 1) n steps list
+  )
+  | _ _ _ _ -> ()
+
+let evaluate :
+  ref step -> ref (vec step) -> mut (vec command) ->
+    () / alloc, fail oom, state, fail bounds :=
+  | s steps list -> (
+    let out := value s.start;
+    match s.op with
+      | autograd.input -> ()
+      | autograd.paired (op, x, y) -> (
+        let b := steps[y];
+        let c := mut (blank (commands.zip op) s.rows s.cols out);
+        c.x := value steps[x].start;
+        c.y := value b.start;
+        c.inner := b.rows;
+        c.width := b.cols;
+        push c list
+      )
+      | autograd.projected (x, w)  -> (
+        let c := mut (blank commands.multiply s.rows s.cols out);
+        c.x := value steps[x].start;
+        c.y := value steps[w].start;
+        c.inner := steps[x].cols;
+        c.flip_y := true;
+        push c list
+      )
+      | autograd.squared (x, y)    -> (
+        let a := steps[x];
+        let c := mut (blank commands.squared a.rows a.cols out);
+        c.x := value a.start;
+        c.y := value steps[y].start;
+        push c list
+      )
+      | autograd.summed x     -> (
+        let a := steps[x];
+        let c := mut (blank commands.sum a.rows a.cols out);
+        c.x := value a.start;
+        push c list
+      )
+      | autograd.classified x -> (
+        let a := steps[x];
+        let c := mut (blank commands.classify a.rows a.cols out);
+        c.x := value a.start;
+        c.y := value (s.start + 1 + a.rows * a.cols);
+        push c list
+      )
+      | autograd.differentiated (x, how) -> (
+        let (code, by) := rule how;
+        let c := mut (blank code s.rows s.cols out);
+        c.x := value steps[x].start;
+        c.real := by;
+        push c list
+      )
+  )
+
+let rule : derivative -> (opcode, f32) / fail bounds :=
+  | autograd.custom      -> fail (bounds ())
+  | autograd.saved    c  -> (commands.bend c, 0)
+  | autograd.constant by -> (commands.scale, by)
+  | autograd.rectified   -> (commands.relu,  0)
+  | autograd.itself      -> (commands.exp,   0)
+
+let backward :
+  u32 -> mut (vec step) -> mut (vec command) ->
+    () / alloc, fail oom, state, fail bounds :=
+  | 0 _ _ -> ()
+  | n steps list -> (
+    let s := steps[n - 1];
+    match s.live with
+      | true  -> pull s steps list
+      | false -> ();
+    backward (n - 1) steps list
+  )
+
+let pull :
+  ref step -> mut (vec step) -> mut (vec command) ->
+    () / alloc, fail oom, state, fail bounds :=
+  | s steps list -> (
+    let dy := grad s.adj;
+    match s.op with
+      | autograd.input             -> ()
+      | autograd.paired (op, x, y) -> pair_back op x y s steps list
+      | autograd.projected (x, w) -> (
+        let a := steps[x];
+        let b := steps[w];
+        let c := mut (blank commands.multiply a.rows a.cols (grad a.adj));
+        c.inner := b.rows;
+        c.x := dy;
+        c.y := value b.start;
+        give x c steps list;
+        c.rows := b.rows;
+        c.inner := a.rows;
+        c.flip_x := true;
+        c.dst := grad b.adj;
+        c.y := value a.start;
+        give w c steps list
+      )
+      | autograd.squared (x, y)   -> (
+        let a := steps[x];
+        let b := steps[y];
+        let c := mut (blank commands.residual a.rows a.cols (grad a.adj));
+        c.x := value a.start;
+        c.y := value b.start;
+        c.z := dy;
+        give x c steps list;
+        c.dst := grad b.adj;
+        c.x := value b.start;
+        c.y := value a.start;
+        give y c steps list
+      )
+      | autograd.summed x     -> (
+        let a := steps[x];
+        let c := mut (blank commands.scale a.rows a.cols (grad a.adj));
+        c.x := dy;
+        c.real := 1;
+        c.single := true;
+        give x c steps list
+      )
+      | autograd.classified x -> (
+        let a := steps[x];
+        let c := mut (slopes (s.start + 1) a);
+        c.x := dy;
+        c.single := true;
+        give x c steps list
+      )
+      | autograd.differentiated (x, how) -> (
+        let a := steps[x];
+        let c := mut (
+          match how with
+            | autograd.constant _ -> blank commands.scale a.rows a.cols (grad a.adj)
+            | autograd.rectified  -> blank commands.gate  a.rows a.cols (grad a.adj)
+            | autograd.itself     -> slopes s.start a
+            | _                   -> slopes (s.start + s.rows * s.cols) a
+        );
+        c.x := dy;
+        match how with
+          | autograd.constant by -> (
+            c.real := by;
+          )
+          | autograd.rectified   -> (
+            c.y := value s.start;
+          )
+          | _                    -> ();
+        give x c steps list
+      )
+  )
+
+// The gradient of A times a matrix of slopes with the shape of A.
+let slopes : u32 -> ref step -> command :=
+  | at a -> (
+    let c := mut (blank (commands.zip commands.times) a.rows a.cols (grad a.adj));
+    c.y := value at;
+    c.inner := a.rows;
+    c.width := a.cols;
+    c
+  )
+
+// B may repeat. Its gradient gathers the contributions of all copies.
+let pair_back :
+  commands.arithmetic -> u32 -> u32 -> ref step -> mut (vec step) ->
+    mut (vec command) -> () / alloc, fail oom, state, fail bounds :=
+  | op x y s steps list -> (
+    let a := steps[x];
+    let b := steps[y];
+    let (left, right, sign) := match op with
+      | commands.plus  -> (commands.scale, commands.gather, f32 1)
+      | commands.minus -> (commands.scale, commands.gather, f32 (-1))
+      | commands.times -> (commands.zip op, commands.gather_times, f32 1)
+      | commands.over  -> (commands.zip op, commands.gather_over, f32 (-1));
+    let c := mut (blank left s.rows s.cols (grad a.adj));
+    c.inner := b.rows;
+    c.width := b.cols;
+    c.x := grad s.adj;
+    c.y := value b.start;
+    c.real := 1;
+    give x c steps list;
+    c.code := right;
+    c.dst := grad b.adj;
+    c.y := value a.start;
+    c.real := sign;
+    match op with
+      | commands.over -> (
+        c.y := value s.start;
+        c.z := value b.start;
+      )
+      | _             -> ();
+    give y c steps list
+  )
+
+// The first contribution overwrites whatever an earlier pass left there.
+let give :
+  u32 -> command -> mut (vec step) -> mut (vec command) ->
+    () / alloc, fail oom, state, fail bounds :=
+  | x c steps list -> match steps[x].want with
+    | false -> ()
+    | true  -> (
+      let next := mut c;
+      next.add := steps[x].live;
+      steps[x].live := true;
+      push next list
+    )
+
+let descend :
+  u32 -> slice variable -> f32 -> mut tape ->
+    () / alloc, fail oom, fail bounds, state :=
+  | i xs rate t when i < slice.len xs -> (
+    let s := t.steps[autograd.index xs[i] t];
+    let c := mut (blank commands.scale s.rows s.cols (value s.start));
+    c.x := grad s.adj;
+    c.real := 0 - rate;
+    c.add := true;
+    push c t.plan;
+    descend (i + 1) xs rate t
+  )
+  | _ _ _ _ -> ()

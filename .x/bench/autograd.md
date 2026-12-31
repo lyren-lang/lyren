@@ -232,3 +232,77 @@ The classifier alone gave 2.99e-7, 7.46e-9 and 3.73e-9 or less for output,
 input gradients and weight gradients respectively. These are sample results.
 The [Apple test](../../tests/next/autograd/accelerate.lyr) uses exactly
 representable answers and a nonuniform seed.
+
+## Training on the GPU
+
+[autograd_train.lyr](autograd_train.lyr) trains a classifier with 784 inputs,
+one hidden layer of 1,024 and 10 classes on a fixed batch of 1,024 rows. It
+records the calculation once. Each step then
+[replays](../../lyren/std/autograd/README.md#replay) it with new weights. The
+program prints the loss before the first and before the last update.
+
+```sh
+export LYREN_LD="$PWD/lyren/std/linalg/darwin/ld.sh"
+for device in accelerate metal; do
+  sed "s/linalg.host/linalg.$device/; s/host.run/$device.run/; s/steps : u32 := 20/steps : u32 := 200/" \
+    .x/bench/autograd_train.lyr > "$work/$device.lyr"
+  "$lyr" build --dialect full "$work/$device.lyr" --out "$work/$device"
+done
+"$work/accelerate"
+# value ok (0x1.26b7d8p+1, 0x1.ef1adap+0)
+"$work/metal"
+# value ok (0x1.26b7d8p+1, 0x1.ef1ad8p+0)
+```
+
+The last bits differ because the GPU rounds `exp` and `log` in `f32`.
+
+These are median wall times and [min, max] in milliseconds on 2027-01-01, on an
+Apple M3 Pro with 18 GPU cores and macOS 26.7.5. After a warmup, five runs
+rotated which program ran first. Other work shared the Mac. The time per step
+leaves out the same program with zero steps, about 140 ms, which goes mostly to
+recording the first pass with the portable kernel. The first line records the
+calculation again at each step, with `linear_with accelerate.sgemm`,
+`backward_with accelerate.sgemm` and a loop that updates the weights.
+
+| Hidden | Steps | Program | Wall | Per step |
+| ---: | ---: | --- | ---: | ---: |
+| 1,024 | 200 | Recorded anew, Accelerate | 3349 [3252, 3438] | 16.6 |
+| 1,024 | 200 | Replay, Accelerate | 3175 [3034, 3305] | 15.2 |
+| 1,024 | 200 | Replay, Metal | 497 [491, 523] | 1.8 |
+| 2,048 | 50 | Replay, Accelerate | 1676 [1664, 1698] | 28.3 |
+| 2,048 | 50 | Replay, Metal | 434 [432, 443] | 3.5 |
+
+Two more runs of the wider network under heavier load gave slower times and a
+ratio of 9 instead of 8. Peak memory for the first network was 81 MiB with
+Accelerate and 85 MiB with Metal.
+
+`metal.run` leaves short lists to Accelerate. The next table shows why. It gives
+microseconds per step for smaller networks. `metal.submit` always takes the GPU.
+Its cost varied between two sessions, so both appear.
+
+| Batch × inputs × hidden | Accelerate | `metal.submit` | `metal.run` picks |
+| --- | ---: | ---: | --- |
+| 32 × 64 × 64 | 39–40 | 197–460 | Accelerate |
+| 64 × 64 × 128 | 99–110 | 223–560 | Accelerate |
+| 64 × 128 × 256 | 219–250 | 244–620 | Accelerate |
+| 128 × 128 × 256 | 407–450 | 294–390 | Accelerate |
+| 128 × 256 × 256 | 504–520 | 424–700 | Accelerate |
+| 256 × 256 × 256 | 860–984 | 533–740 | Metal |
+
+- **Batching.** The gain comes from sending the whole step at once. An experiment
+  gave each product of the [benchmark above](#native-simd-and-apple-accelerate)
+  its own submission. A pass of 1024 × 1024 × 1024 then took 9.5 ms, against
+  7.7 ms with Accelerate, so there is no such kernel. The first use of Metal
+  in a process also compiles the shaders.
+- **Size.** A native program has a heap of 256 MiB, and values and gradients each
+  double their buffer as they grow. A tape of 6.6 million items fit, one of
+  11.6 million ended with `oom`. The option `--memory` chooses another
+  [compiler path](../../lyren/build/next.md) that did not finish this program.
+- **Other hosts.** The M5 of the [KPIs](#performance-kpis) and other GPUs have not
+  run this benchmark.
+
+The recorded pass kept its speed when the kernels moved to `linalg`. On the M3 Pro,
+25 alternating pairs of the square, odd, one-row and one-column workloads gave equal
+checksums before and after. Medians stayed within 2%, or fell, except for one
+row with Accelerate, which varied from 22 to 43 ms. Sixty more pairs of that one gave
+17.1 and 17.2 ms.

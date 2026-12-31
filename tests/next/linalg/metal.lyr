@@ -1,0 +1,212 @@
+// Apple silicon only. Use the linker in lyren/std/linalg/darwin. Every case
+// is one command that the GPU and the CPU run on equal buffers. The answer
+// is 0, or the number of the first case that differs or that Metal declines.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(attempt, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, arena, mut, ref),
+  num.(f32, u32),
+)
+let env.std.(
+  linalg.commands,
+  linalg.commands.(blank, command, grad, value),
+  linalg.host, linalg.metal, vec,
+)
+
+let main :=
+  | () -> with attempt
+    let room := arena 4000000
+    let a    := mut (vec.empty_in room ())
+    let b    := mut (vec.empty_in room ())
+    let c    := mut (vec.empty_in room ())
+    let d    := mut (vec.empty_in room ())
+    let w    := mut (vec.empty_in room ())
+    vec.grow 40000 (| _ -> f32 0) a
+    vec.grow 40000 (| _ -> f32 0) b
+    vec.grow 40000 (| _ -> f32 0) c
+    vec.grow 40000 (| _ -> f32 0) d
+    match metal.available () with
+      | true  -> (true, exercise (shapes + others) a b c d w + wrong a b w)
+      | false -> (false, 0)
+
+// Nine sizes for rows and columns, four depths, all flips, both ways to store.
+let shapes : u32 := 9 * 9 * 4 * 4 * 2
+
+let others : u32 := 20 * 6 * 2 * 2
+
+let exercise :
+  u32 -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) ->
+    mut (vec f32) -> u32 / alloc, fail oom, fail bounds, state :=
+  | 0 _ _ _ _ _ -> 0
+  | n a b c d w -> (
+    let one := [draw_command (n - 1)];
+    fill n one[0] a b;
+    fill n one[0] c d;
+    host.run one[0..1] a b w;
+    match metal.offer one[0..1] c d w with
+      | false -> n
+      | true -> match same 40000 (slack one[0]) a c ∧ same 40000 (slack one[0]) b d with
+        | true  -> exercise (n - 1) a b c d w
+        | false -> n
+  )
+
+// Metal must leave an operand that overlaps the result and a class without
+// a column to the host. Count the lists that it runs all the same.
+let wrong :
+  mut (vec f32) -> mut (vec f32) -> mut (vec f32) ->
+    u32 / alloc, fail oom, fail bounds, state :=
+  | a b w -> (
+    let over := mut (blank commands.relu 1 9 (value 4));
+    over.x := value 12;
+    let class := mut (blank commands.classify 2 3 (grad 0));
+    class.x := value 0;
+    class.y := value 6;
+    a[6] := bits.f32 2;
+    a[7] := bits.f32 3;
+    let list := [over, class];
+    ran list[0..1] a b w + ran list[1..2] a b w
+  )
+
+let ran :
+  slice command -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) ->
+    u32 / alloc, fail oom, fail bounds, state :=
+  | list a b w -> match metal.offer list a b w with
+    | true  -> 100000
+    | false -> 0
+
+let draw_command : u32 -> command :=
+  | i when i < shapes -> (
+    let c := mut (
+      blank commands.multiply (size (mod i 9)) (size (mod (div i 9) 9)) (grad 7)
+    );
+    let j := div i 81;
+    c.inner := match mod j 4 with
+      | 0 -> 1
+      | 1 -> 8
+      | 2 -> 37
+      | _ -> 96;
+    c.flip_x := odd (div j 4);
+    c.flip_y := odd (div j 8);
+    c.add := odd (div j 16);
+    c.x := value 3;
+    c.y := value 20001;
+    c
+  )
+  | i -> element (i - shapes)
+
+let odd : u32 -> bool :=
+  | i -> decide_bool (mod i 2 = 1)
+
+let size : u32 -> u32 :=
+  | 0 -> 1
+  | 1 -> 7
+  | 2 -> 8
+  | 3 -> 17
+  | 4 -> 24
+  | 5 -> 25
+  | 6 -> 48
+  | 7 -> 65
+  | _ -> 130
+
+// Three operands that never overlap. The shapes need one and two rounds of
+// a reduction, and repeat the right operand in every permitted way.
+let element : u32 -> command :=
+  | i -> (
+    let code := match mod i 20 with
+      | 0  -> commands.fill
+      | 1  -> commands.zip commands.plus
+      | 2  -> commands.zip commands.minus
+      | 3  -> commands.zip commands.times
+      | 4  -> commands.zip commands.over
+      | 5  -> commands.scale
+      | 6  -> commands.gate
+      | 7  -> commands.gather
+      | 8  -> commands.gather_times
+      | 9  -> commands.gather_over
+      | 10 -> commands.residual
+      | 11 -> commands.relu
+      | 12 -> commands.exp
+      | 13 -> commands.sum
+      | 14 -> commands.squared
+      | 15 -> commands.bend commands.logarithm
+      | 16 -> commands.bend commands.logistic
+      | 17 -> commands.bend commands.swish
+      | 18 -> commands.bend commands.smooth
+      | _  -> commands.classify;
+    let j := div i 20;
+    let (rows, cols, inner, width) := match mod j 6 with
+      | 0 -> (1, 1, 1, 1)
+      | 1 -> (3, 8, 3, 8)
+      | 2 -> (90, 100, 1,  100)
+      | 3 -> (90, 100, 90, 5)
+      | 4 -> (90, 100, 1,  1)
+      | _ -> (2,  33,  1,  11);
+    let c := mut (blank code rows cols (grad 7));
+    c.inner := inner;
+    c.width := width;
+    c.add := match code with
+      | commands.classify -> false
+      | _                 -> odd (div j 6);
+    c.single := odd (div j 12);
+    c.x := grad 20001;
+    c.y := value 3;
+    c.z := value 10007;
+    c.real := -0.75;
+    c
+  )
+
+let fill :
+  u32 -> ref command -> mut (vec f32) -> mut (vec f32) -> () / state, fail bounds :=
+  | seed c a b -> (
+    draw 40000 seed a;
+    draw 40000 (seed + 77) b;
+    match c.code with
+      | commands.classify -> classes c.rows c.cols c.y.at a
+      | _                 -> ()
+  )
+
+let classes : u32 -> u32 -> u32 -> mut (vec f32) -> () / state, fail bounds :=
+  | 0 _ _ _ -> ()
+  | n cols at xs -> (
+    xs[at + n - 1] := match n < cols with
+      | true  -> bits.f32 n
+      | false -> bits.f32 0;
+    classes (n - 1) cols at xs
+  )
+
+let draw : u32 -> u32 -> mut (vec f32) -> () / state, fail bounds :=
+  | 0 _ _     -> ()
+  | n seed xs -> (
+    let next := seed * 1664525 + 1013904223;
+    xs[n - 1] := bits.f32 (0x3f800000 + (next >> 9)) - 1.5;
+    draw (n - 1) next xs
+  )
+
+// The CPU adds thousands of terms one by one, which rounds each time.
+let slack : ref command -> f32 :=
+  | c -> match c.code with
+    | commands.gather       -> 0.0002
+    | commands.gather_times -> 0.0002
+    | commands.gather_over  -> 0.0002
+    | commands.sum          -> 0.0002
+    | commands.squared      -> 0.0002
+    | _                     -> 0.000005
+
+// Equal bits, as for two results that are not a number, or close values.
+let same : u32 -> f32 -> ref (vec f32) -> ref (vec f32) -> bool / fail bounds :=
+  | 0 _ _ _     -> true
+  | n slack a b -> (
+    let x     := a[n - 1];
+    let y     := b[n - 1];
+    let d     := x - y;
+    let large := match x < 0 with
+      | true  -> 0 - x
+      | false -> x;
+    let bound := slack * (1 + large);
+    match bits.equal x y ∨ (0 - bound < d ∧ d < bound) with
+      | true  -> same (n - 1) slack a b
+      | false -> false
+  )

@@ -9,7 +9,10 @@ let env.core.(
   num.(f32, u32),
   result.(err, ok, result),
 )
-let env.std.(autograd, linalg.products, testing.(expect, it, missed, suite))
+let env.std.(
+  autograd, autograd.replay, linalg.products,
+  testing.(expect, it, missed, suite),
+)
 
 let room := arena 100000
 
@@ -238,6 +241,95 @@ let main :=
       same (autograd.value y t) want[0..5]
       autograd.pull y seed[0..5] t
       same (autograd.grad w t) dw[0..2]
+    with it "replays every operation on new leaves like a new recording"
+      let t := mut (autograd.empty_in room)
+      let u := mut (autograd.empty_in room)
+      let a       : array f32 6 := [0.5, -1, 2, 1.5, 0.25, -0.5]
+      let b       : array f32 6 := [1, 2, -0.5, 0.75, 3, 1.25]
+      let c       : array f32 6 := [-0.25, 1, 0.5, 2, -1.5, 1]
+      let d       : array f32 6 := [0.5, 1.5, 1, -2, 0.75, 2]
+      let classes : array u32 2 := [1, 0]
+      let changed : array u32 2 := [0, 1]
+      let (x, w, labels, y) := network a[0..6] b[0..6] classes[0..2] t
+      let (p, q, _, z) := network c[0..6] d[0..6] changed[0..2] u
+      autograd.backward z u
+      autograd.write   x      c[0..6]       t
+      autograd.write   w      d[0..6]       t
+      autograd.relabel labels changed[0..2] t
+      replay.gradients y t
+      same (autograd.value y t) (autograd.value z u)
+      same (autograd.grad  x t) (autograd.grad  p u)
+      same (autograd.grad  w t) (autograd.grad  q u)
+      replay.gradients y t
+      same (autograd.grad w t) (autograd.grad q u)
+      autograd.backward y t
+      same (autograd.grad w t) (autograd.grad q u)
+    with it "clears the gradients that a shorter replay leaves out"
+      let t := mut (autograd.empty_in room)
+      let x := autograd.scalar 3 t
+      let y := autograd.mul x x t
+      let z := autograd.mul y x t
+      autograd.backward z t
+      single (autograd.grad y t) 3
+      replay.gradients y t
+      single (autograd.grad x t) 6
+      single (autograd.grad z t) 0
+      autograd.backward z t
+      single (autograd.grad x t) 27
+    with it "moves the weights and gives no gradient to other leaves"
+      let t       := mut (autograd.empty_in room)
+      let x       := autograd.scalar 3 t
+      let w       := autograd.scalar 1 t
+      let y       := autograd.scalar 9 t
+      let loss    := autograd.squared_error (autograd.linear x w t) y t
+      let weights := [w]
+      autograd.backward loss t
+      replay.train loss weights[0..1] 0.0625 t
+      // The loss is (3w - 9)^2 with slope 6 (3w - 9) = -36 at w = 1.
+      single (autograd.value loss t) 36
+      single (autograd.value w t) 3.25
+      single (autograd.grad w t) (-36)
+      single (autograd.grad x t) 0
+    with it "refuses to replay a custom rule, a matrix or a computed weight"
+      let t := mut (autograd.empty_in room)
+      let a : array f32 2 := [2, 3]
+      let x        := autograd.leaf 1 2 a[0..2] t
+      let y        := autograd.sum x t
+      let z        := autograd.sum (autograd.through cube x t) t
+      let computed := [y]
+      autograd.backward y t
+      refused (with (attempt bounds) (replay.gradients x t))
+      refused (with (attempt bounds) (replay.train y computed[0..1] 1 t))
+      refused (with (attempt bounds) (replay.gradients z t))
+      refused (with (attempt bounds) (autograd.write y a[0..1] t))
+      refused (with (attempt bounds) (autograd.write x a[0..1] t))
+      let dx : array f32 2 := [1, 1]
+      same (autograd.grad x t) dx[0..2]
+      replay.gradients y t
+      same (autograd.grad x t) dx[0..2]
+
+// Every operation that a replay supports, with shared, repeated and
+// skipped operands. The product with an infinite scalar is not reached.
+let network :
+  slice f32 -> slice f32 -> slice u32 -> mut autograd.tape ->
+    (autograd.variable, autograd.variable, autograd.variable, autograd.variable)
+      / alloc, fail oom, fail bounds, state :=
+  | a b classes t -> (
+    let x      := autograd.leaf 2 3 a t;
+    let w      := autograd.leaf 2 3 b t;
+    let inf    := autograd.scalar 1e999 t;
+    let _      := autograd.mul    x inf t;
+    let p      := autograd.linear x w   t;
+    let q      := autograd.relu (autograd.sub p (autograd.scale p 0.5 t) t) t;
+    let r      := autograd.sigmoid (autograd.add q p t) t;
+    let s      := autograd.softplus (autograd.silu r t) t;
+    let ratio  := autograd.divide (autograd.log s t) (autograd.exp r t) t;
+    let total  := autograd.sum ratio t;
+    let scaled := autograd.mul ratio total t;
+    let error  := autograd.squared_error scaled p t;
+    let loss   := autograd.cross_entropy (autograd.divide p s t) classes t;
+    (x, w, loss, autograd.add error loss t)
+  )
 
 let reject :
   ref products.product -> slice f32 -> slice f32 -> mut (slice f32) ->

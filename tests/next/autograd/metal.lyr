@@ -1,0 +1,105 @@
+// Apple silicon only. Use the linker in lyren/std/linalg/darwin. Train the
+// same network on the GPU and on the CPU. The answer tells whether Metal is
+// available, ran every step, and gave the same loss, weights and gradients.
+let env.core.(
+  arith.(bits),
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(attempt, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, arena, mut, provider),
+  num.(f32, u32),
+  result.(err, ok),
+)
+let env.std.(
+  autograd, autograd.replay,
+  linalg.commands.(command, device),
+  linalg.host, linalg.metal,
+)
+
+let main :=
+  | () -> with attempt
+    match metal.available () with
+      | true  -> (true, compare ())
+      | false -> (false, false)
+
+let compare : () -> bool / alloc, fail oom, fail bounds, state :=
+  | () -> (
+    let room := arena 40000000;
+    let (a, b, c, d) := train strict room;
+    let (e, f, g, h) := train host.run room;
+    near 1 (vec.view a) (vec.view e)
+      ∧ near 24000 (vec.view b) (vec.view f)
+      ∧ near 2400 (vec.view c) (vec.view g)
+      ∧ near 24000 (vec.view d) (vec.view h)
+  )
+
+// Metal.submit would quietly fall back to the CPU.
+let strict :
+  slice command -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) ->
+    () / alloc, fail oom, fail bounds, state :=
+  | list values grads work -> match metal.offer list values grads work with
+    | true  -> ()
+    | false -> fail (bounds ())
+
+// Return the loss, both weights and the gradient of the first.
+let train :
+  device -> provider ->
+    (vec f32, vec f32, vec f32, vec f32) / alloc, fail oom, fail bounds, state :=
+  | run room -> (
+    let t      := mut (autograd.empty_in room);
+    let data   := mut (vec.empty_in room ());
+    let labels := mut (vec.empty_in room ());
+    draw 30000 7 data;
+    classes 300 labels;
+    let x       := autograd.leaf 300 100 (vec.view data) t;
+    let w       := autograd.leaf 240 100 data[3000..27000] t;
+    let v       := autograd.leaf 10  240 data[100..2500]   t;
+    let bias    := autograd.leaf 1   240 data[500..740]    t;
+    let sum     := autograd.add (autograd.linear x w t) bias t;
+    let hidden  := autograd.silu (autograd.relu sum t) t;
+    let scores  := autograd.linear hidden v t;
+    let error   := autograd.cross_entropy scores (vec.view labels) t;
+    let decay   := autograd.scale (autograd.sum (autograd.mul w w t) t) 0.0001 t;
+    let loss    := autograd.add error decay t;
+    let weights := [w, v, bias];
+    replay.train_on run loss weights[0..3] 0.05 t;
+    replay.train_on run loss weights[0..3] 0.05 t;
+    replay.train_on run loss weights[0..3] 0.05 t;
+    (
+      copy (autograd.value loss t) room,
+      copy (autograd.value w    t) room,
+      copy (autograd.value v    t) room,
+      copy (autograd.grad  w    t) room,
+    )
+  )
+
+let copy : slice f32 -> provider -> vec f32 / alloc, fail oom, state :=
+  | data room -> (
+    let out := mut (vec.empty_in room ());
+    match vec.append data out with
+      | ok _  -> out
+      | err _ -> fail (oom ())
+  )
+
+let draw : u32 -> u32 -> mut (vec f32) -> () / alloc, state, fail oom :=
+  | 0 _ _     -> ()
+  | n seed xs -> (
+    let next := seed * 1664525 + 1013904223;
+    let x    := bits.f32 (0x3f800000 + (next >> 9)) - 1.5;
+    match vec.push x xs with
+      | ok _  -> draw (n - 1) next xs
+      | err _ -> fail (oom ())
+  )
+
+let classes : u32 -> mut (vec u32) -> () / alloc, state, fail oom :=
+  | 0 _  -> ()
+  | n xs -> match vec.push (n & 7) xs with
+    | ok _  -> classes (n - 1) xs
+    | err _ -> fail (oom ())
+
+let near : u32 -> slice f32 -> slice f32 -> bool / fail bounds :=
+  | 0 _ _ -> true
+  | n a b -> match a[n - 1] - b[n - 1] with
+    | d when -0.00002 < d ∧ d < 0.00002 -> near (n - 1) a b
+    | _                                 -> false

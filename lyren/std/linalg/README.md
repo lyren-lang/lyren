@@ -1,16 +1,21 @@
-# Matrix products
+# Matrix commands on the CPU and the GPU
 
-`env.std.linalg` holds the kernels that [autograd](../autograd/README.md) computes
-with, on row-major `f32` matrices.
+`env.std.linalg` computes on row-major `f32` matrices. It has kernels for one
+matrix product, and lists of commands that a CPU or a GPU runs as a whole.
+[Autograd](../autograd/README.md) records its calculations and replays them
+as such lists.
 
 | Module | Holds | Runs on |
 | --- | --- | --- |
 | [products](products.lyr) | The interface of a product kernel and the portable one | Everything |
 | [lanes](lanes.lyr) | The same product with SIMD | Native Coda programs |
-| [accelerate](accelerate.lyr) | The same product by Apple's BLAS | Apple silicon, [linked](#link-the-adapter) |
+| [accelerate](accelerate.lyr) | The same product by Apple's BLAS | Apple silicon, [linked](#link-the-adapters) |
+| [metal](metal.lyr) | Command lists on the GPU | Apple silicon, [linked](#link-the-adapters) |
+| [commands](commands.lyr) | The commands, without a way to run them | Everything |
+| [host](host.lyr) | Command lists on the CPU with any product kernel | Everything |
 | [activation](activation.lyr), [loss](loss.lyr) | Elementwise functions and softmax cross entropy with their slopes | Everything |
 
-## Kernels
+## Matrix products
 
 [products.sgemm](products.lyr) computes `C = A B + beta C`. The product descriptor
 gives the dimensions after transposition, A of shape m × k and B of shape k × n.
@@ -33,18 +38,113 @@ for contiguous data. The portable kernel covers short rows and columns.
 [accelerate.sgemm](accelerate.lyr) checks the dimensions before calling C.
 An empty dimension or a declined call takes the portable path. Accelerate may
 use fused operations and a different reduction order, so allow for rounding.
+There is no such kernel for the GPU. One submission for each product
+[took longer](../../../.x/bench/autograd.md#training-on-the-gpu) than Accelerate.
 
-## Link the adapter
+## Commands
 
-`accelerate` needs Apple silicon and the Xcode command line tools. Name the
-[linker script](darwin/ld.sh) in `LYREN_LD` for the build of a program that
-imports it, as in the [example](../autograd/README.md#apple-accelerate).
+A [command](commands.lyr) reads and writes two buffers, called values and
+grads. A `place` names a buffer and the first item in it. Start from
+`blank code rows cols dst` and set the fields that the command uses. In the
+table n is rows × cols, i counts the n items, and j is the item of a small
+matrix of inner × width that lies under i when it repeats across and down.
+Width divides cols, and inner is 1 or rows.
+
+| Code | Result at dst |
+| --- | --- |
+| `skip` | Nothing |
+| `fill` | real, n times |
+| `multiply` | X Y with inner terms. `flip_x` and `flip_y` say that an operand is stored transposed |
+| `zip op` | x[i] op y[j] for `plus`, `minus`, `times` and `over` |
+| `scale` | real × x[i] |
+| `gate` | x[i] where y[i] is above zero, x[i] × 0 elsewhere |
+| `gather` | At each j, real × the sum of x[i] over its copies |
+| `gather_times` | The same for x[i] × y[i] |
+| `gather_over` | The same for x[i] × (y[i] / z[j]) |
+| `residual` | 2 z[0] (x[i] − y[i]) |
+| `relu`, `exp` | The function of x[i] |
+| `bend curve` | The function of x[i], n items, then its slopes, n more |
+| `sum`, `squared` | The sum of x[i], or of (x[i] − y[i])² |
+| `classify` | The mean cross entropy of the rows of X, then its n partial derivatives. Y holds one class per row as the bits of a `u32` |
+
+`add` adds the result to what dst holds, except for `classify`, which
+refuses it. With `single`, x[0] stands for every x[i] of `zip`, `scale` and
+`gate`. Commands take effect in the order of the list.
+
+A `device` is a function that runs a list on the two buffers and may use a
+third as scratch space. `host.run`, `host.run_with kernel`, `accelerate.run`
+and `metal.run` are devices. They fail with `bounds` for an operand past the
+end of its buffer or a class without a column.
+
+### Another GPU
+
+`commands.encode` writes a list as words, eleven per command. It is all that
+the Metal adapter gets, so an adapter for another GPU can start from the same
+words. The [host](host.lyr) gives the expected results. To check an adapter,
+run the cases of [metal.lyr](../../../tests/next/linalg/metal.lyr) on it.
+
+| Word | Holds |
+| ---: | --- |
+| 0 | The opcode, 0 to 21, with the numbers of `number` in [commands.lyr](commands.lyr) |
+| 1–4 | rows, cols, inner, width |
+| 5 | add 1, flip_x 2, flip_y 4, single 8, and 16, 32, 64, 128 if dst, x, y, z lie in grads |
+| 6–9 | The first item of dst, x, y, z |
+| 10 | The bits of real |
+
+## Metal
+
+`metal.run` estimates the time of a list on the CPU. Short lists go to
+Accelerate, because one submission costs about as much as 0.7 ms of CPU work.
+The [measurements](../../../.x/bench/autograd.md#training-on-the-gpu) give
+the limit. `metal.submit` always asks the GPU first, and `metal.offer` says
+whether the GPU ran the list.
+
+- The whole list becomes one command buffer. Dispatches run concurrently
+  unless one touches what an earlier one wrote. Only then does the
+  [adapter](darwin/metal.m) insert a barrier.
+- The [product kernel](darwin/kernels.metal) gives a tile of 24 × 24 outputs
+  to each SIMD group, which reads both operands in place. Narrow matrices get
+  tiles of 8 or 16. A tile past the edge moves back inside the matrix.
+- The GPU works on the pages of the two buffers without a copy. An import
+  [may not keep an address](../../coda/README.md#native-calls), so every call maps
+  the pages again. That took about 0.2 ms for 30 MB on an M3 Pro.
+- Metal declines a list before it starts if the GPU lacks SIMD group matrices
+  (family 7, from the M1 on), if a result overlaps an operand of the same
+  command, or if a class has no column when the list starts. The host then
+  runs the list. It computes each result apart from its operands, so it can
+  take an overlap, and it fails with `bounds` for the class.
+- Threads of a program can share the GPU. One list runs at a time.
+- If the GPU runs out of memory in the middle, the call fails with `oom`. The
+  buffers may then hold a part of the results.
+- `exp`, `log` and the curves round in `f32` on the GPU. The host computes them
+  in `f64`. Metal may treat subnormal numbers as zero.
+
+## Link the adapters
+
+`accelerate` and `metal` need Apple silicon and the Xcode command line tools.
+Name the [linker script](darwin/ld.sh) for the build of a program that imports
+them. It compiles the adapters and links only the ones that the program calls.
+
+```sh
+lyr=$(cat .work/boot-path)
+export LYREN_LD="$PWD/lyren/std/linalg/darwin/ld.sh"
+"$lyr" exec --native tests/next/linalg/metal.lyr
+# value ok (true, 0)
+"$lyr" exec --native tests/next/autograd/metal.lyr
+# value ok (true, true)
+"$lyr" test //std/linalg:spec
+```
+
+The first program compares the GPU with the host on 3,072 commands, the
+second trains a network on both. For a Mac without a suitable GPU they print
+`false` in front. To let Metal check the calls and the memory accesses of a
+built program, set `MTL_DEBUG_LAYER=1` and `MTL_SHADER_VALIDATION=1`.
 
 The [build cache](../../build/README.md) keys the linker by its path. After an
 edit in `darwin`, use another path to the script, or the old adapter stays.
 
-The adapter borrows the slices for the duration of a call. The C stack limit of
-1 MiB including the framework is an assumption. The interpreter and other
-targets cannot run this import. [shim.c](darwin/shim.c) is copied unchanged from
+The adapters borrow the slices for the duration of a call. The C stack limit of
+1 MiB including the frameworks is an assumption. The interpreter and other
+targets cannot run these imports. [shim.c](darwin/shim.c) is copied unchanged from
 [autograd_accelerate at ba6ffbd](https://github.com/mizchi/blood_libs/tree/ba6ffbd82acda5dba0d328756ebfcccfc034f61f/pkgs/autograd_accelerate)
 under the [MIT license](darwin/LICENSE).

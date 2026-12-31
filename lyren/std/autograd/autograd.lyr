@@ -1,8 +1,8 @@
 // Reverse-mode differentiation of row-major f32 matrices.
 let env.core.(
-  arith.(checked, div, mod),
+  arith.(bits, checked, div, mod),
   array.(array, slice, vec),
-  bool.(bool, false, true),
+  bool.(bool, decide_bool, false, true),
   effect.(fail, state),
   failure.(bounds, oom),
   mem.(alloc, mut, provider, ref),
@@ -10,23 +10,26 @@ let env.core.(
   option.(some),
   result.(err, ok),
 )
-let env.std.(linalg.activation, linalg.loss, linalg.products.(kernel, product, sgemm))
+let env.std.(
+  linalg.activation,
+  linalg.commands.(
+    arithmetic, command, curve, logarithm, logistic, minus, over, plus, repeated,
+    smooth, swish, times
+  ),
+  linalg.loss,
+  linalg.products.(kernel, product, sgemm),
+)
 
 let {pub} variable := (
   id         : u32,
   generation : u32,
 )
 
-let {pub} arithmetic := (
-  | plus
-  | minus
-  | times
-  | over
-)
-
-// A slope that follows from the output or one constant needs no matrix.
+// A slope that follows from the output or one constant needs no matrix. A
+// replay can evaluate every rule again except a custom one.
 let {pub} derivative := (
-  | saved
+  | custom
+  | saved    curve
   | constant f32
   | rectified
   | itself
@@ -39,6 +42,7 @@ let {pub} operation := (
   | summed         u32
   | differentiated (u32, derivative)
   | squared        (u32, u32)
+  | classified     u32
 )
 
 let {pub} step := (
@@ -48,16 +52,18 @@ let {pub} step := (
   adj   : u32,
   op    : operation,
   live  : bool,
+  want  : bool,
 )
 
 // Only values have saved derivatives. Each step starts at start in values
 // and at adj in grads. Work grows during recording, so pulling gradients
-// takes no new storage.
+// takes no new storage. Plan holds the commands of the last replay.
 let {pub} tape := (
   steps      : vec step,
   values     : vec f32,
   grads      : vec f32,
   work       : vec f32,
+  plan       : vec command,
   active     : u32,
   generation : u32,
 )
@@ -69,6 +75,7 @@ let {pub} empty_in : provider -> tape :=
       values     := vec.empty_in p (),
       grads      := vec.empty_in p (),
       work       := vec.empty_in p (),
+      plan       := vec.empty_in p (),
       active     := 0,
       generation := 0,
     )
@@ -89,7 +96,7 @@ let {pub} shape : ref variable -> ref tape -> (u32, u32) / fail bounds :=
     (t.steps[i].rows, t.steps[i].cols)
   )
 
-let index : ref variable -> ref tape -> u32 / fail bounds :=
+let {super} index : ref variable -> ref tape -> u32 / fail bounds :=
   | x t when (x.generation = t.generation) ∧ x.id < vec.len t.steps -> x.id
   | _ _ -> fail (bounds ())
 
@@ -119,6 +126,16 @@ let {pub} leaf :
       record rows cols input data t.steps t.values t.grads t.generation
     | _                         -> fail (bounds ())
 
+// Replace the items of a leaf before a replay. The shape stays.
+let {pub} write : ref variable -> slice f32 -> mut tape -> () / state, fail bounds :=
+  | x data t -> (
+    let s := t.steps[index x t];
+    match s.op with
+      | input when slice.len data = s.rows * s.cols ->
+        copy (slice.len data) data s.start t.values
+      | _                                           -> fail (bounds ())
+  )
+
 let size : u32 -> u32 -> u32 / fail bounds :=
   | rows cols -> match checked.mul rows cols with
     | some n when 0 < n -> n
@@ -139,6 +156,7 @@ let record :
       adj   := adj,
       op    := op,
       live  := false,
+      want  := true,
     );
     zeros (rows * cols) grads;
     match vec.append data values with
@@ -241,15 +259,6 @@ let combine :
     combine (n - 1) op a b data out
   )
 
-// The right width divides the left, so i mod cols already gives the
-// column within a repeated row, including after a row boundary.
-let repeated : u32 -> u32 -> u32 -> u32 -> u32 / fail bounds :=
-  | _ _ 1 1 -> 0
-  | i _ 1 cols when 0 < cols                 -> mod i cols
-  | i width _ cols when width = cols         -> i
-  | i width _ cols when 0 < width ∧ 0 < cols -> div i width * cols + mod i cols
-  | _ _ _ _ -> fail (bounds ())
-
 let prepare : u32 -> mut (vec f32) -> () / alloc, fail oom, state :=
   | n xs when vec.len xs < n -> zeros (n - vec.len xs) xs
   | _ _ -> ()
@@ -342,7 +351,7 @@ let total : u32 -> f32 -> slice f32 -> f32 :=
 let {pub} through :
   (f32 -> (f32, f32)) -> ref variable -> mut tape ->
     variable / alloc, fail oom, fail bounds, state :=
-  | rule x t -> unary saved rule x t
+  | rule x t -> unary custom rule x t
 
 let unary :
   derivative -> (f32 -> (f32, f32)) -> ref variable -> mut tape ->
@@ -352,8 +361,9 @@ let unary :
     let s      := t.steps[i];
     let n      := s.rows * s.cols;
     let length := match how with
-      | saved -> size n 2
-      | _     -> n;
+      | custom  -> size n 2
+      | saved _ -> size n 2
+      | _       -> n;
     prepare length t.work;
     apply n how rule (part s (vec.view t.values)) t.work;
     save s.rows s.cols (differentiated (i, how)) length t
@@ -368,10 +378,13 @@ let apply :
     let (y, slope) := rule data[i];
     out[i] := y;
     match how with
-      | saved -> (
+      | custom  -> (
         out[slice.len data + i] := slope;
       )
-      | _     -> ();
+      | saved _ -> (
+        out[slice.len data + i] := slope;
+      )
+      | _       -> ();
     apply (n - 1) how rule data out
   )
 
@@ -393,19 +406,19 @@ let {pub} exp :
 
 let {pub} log :
   ref variable -> mut tape -> variable / alloc, fail oom, fail bounds, state :=
-  | x t -> through activation.logarithm x t
+  | x t -> unary (saved logarithm) activation.logarithm x t
 
 let {pub} sigmoid :
   ref variable -> mut tape -> variable / alloc, fail oom, fail bounds, state :=
-  | x t -> through activation.logistic x t
+  | x t -> unary (saved logistic) activation.logistic x t
 
 let {pub} silu :
   ref variable -> mut tape -> variable / alloc, fail oom, fail bounds, state :=
-  | x t -> through activation.swish x t
+  | x t -> unary (saved swish) activation.swish x t
 
 let {pub} softplus :
   ref variable -> mut tape -> variable / alloc, fail oom, fail bounds, state :=
-  | x t -> through activation.smooth x t
+  | x t -> unary (saved smooth) activation.smooth x t
 
 let {pub} cross_entropy :
   ref variable -> slice u32 -> mut tape ->
@@ -413,14 +426,30 @@ let {pub} cross_entropy :
   | x labels t -> (
     let i := index x t;
     let (rows, cols) := shape x t;
-    match checked.add (rows * cols) 1 with
-      | some n when slice.len labels = rows -> (
-        prepare n t.work;
+    let n := rows * cols;
+    match checked.add n (rows + 1) with
+      | some length when slice.len labels = rows -> (
+        prepare length t.work;
         let scores := part t.steps[i] (vec.view t.values);
         loss.classify cols scores labels t.work;
-        save 1 1 (differentiated (i, saved)) n t
+        loss.mark rows labels (n + 1) t.work;
+        save 1 1 (classified i) length t
       )
-      | _                                   -> fail (bounds ())
+      | _                                        -> fail (bounds ())
+  )
+
+// Replace the classes of a cross entropy before a replay.
+let {pub} relabel : ref variable -> slice u32 -> mut tape -> () / state, fail bounds :=
+  | y labels t -> (
+    let s := t.steps[index y t];
+    match s.op with
+      | classified x -> (
+        let a := t.steps[x];
+        match decide_bool (slice.len labels = a.rows) ∧ loss.below a.cols 0 labels with
+          | true  -> loss.mark a.rows labels (s.start + 1 + a.rows * a.cols) t.values
+          | false -> fail (bounds ())
+      )
+      | _            -> fail (bounds ())
   )
 
 // A scalar root has seed one. For other shapes supply the entire cotangent.
@@ -507,6 +536,11 @@ let reverse :
           let s := steps[x];
           local_back (s.rows * s.cols) how out s.adj data g
         )
+        | classified x   -> (
+          steps[x].live := true;
+          let s := steps[x];
+          local_back (s.rows * s.cols) custom out s.adj data g
+        )
         | squared (x, y) -> (
           steps[x].live := true;
           steps[y].live := true;
@@ -545,7 +579,8 @@ let local_back :
       | 1 -> g[out.adj]
       | _ -> g[out.adj + i];
     let slope := match how with
-      | saved       -> data[out.start + count + i]
+      | custom      -> data[out.start + count + i]
+      | saved _     -> data[out.start + count + i]
       | constant by -> by
       | itself      -> data[out.start + i]
       | rectified -> match data[out.start + i] with

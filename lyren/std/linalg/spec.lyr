@@ -1,7 +1,7 @@
-// Products worked out on paper.
+// Products and commands worked out on paper.
 let env.core.(
   arith.(bits),
-  array.(array, slice),
+  array.(array, slice, vec),
   bool.(bool, false, true),
   effect.(attempt, fail, state),
   failure.(bounds, oom),
@@ -9,7 +9,13 @@ let env.core.(
   num.(f32, u32),
   result.(err, ok, result),
 )
-let env.std.(linalg.products, testing.(expect, it, missed, suite))
+let env.std.(
+  linalg.commands,
+  linalg.commands.(blank, command, grad, value),
+  linalg.host, linalg.products,
+  testing.(expect, it, missed, suite),
+  vec,
+)
 
 let room := arena 100000
 
@@ -66,6 +72,70 @@ let main :=
         products.sgemm p a[0..2] a[0..1] (mut c[0..1])
       refused result
       single c[0..1] 42
+
+    with it "runs commands in order and lets the result overlap an operand"
+      let values := mut (vec.empty_in room ())
+      let grads  := mut (vec.empty_in room ())
+      let work   := mut (vec.empty_in room ())
+      let data : array f32 6 := [1, 2, 3, 4, 5, 6]
+      let none : array f32 6 := [0, 0, 0, 0, 0, 0]
+      load data[0..6] values
+      load none[0..6] grads
+      let double := mut (blank commands.scale 2 2 (value 1))
+      double.x := value 0
+      double.real := 2
+      let row := mut (blank commands.gather 2 2 (grad 4))
+      row.x := value 1
+      row.inner := 1
+      row.width := 2
+      row.real := 1
+      row.add := true
+      let list := [double, row, row]
+      host.run list[0..3] values grads work
+      let moved  : array f32 6 := [1, 2, 4, 6, 8, 6]
+      let summed : array f32 6 := [0, 0, 0, 0, 16, 24]
+      same (vec.view values) moved[0..6]
+      same (vec.view grads)  summed[0..6]
+    with it "refuses an operand past the end and a class without a column"
+      let values := mut (vec.empty_in room ())
+      let grads  := mut (vec.empty_in room ())
+      let work   := mut (vec.empty_in room ())
+      let data : array f32 4 := [1, 2, 3, bits.f32 2]
+      load data[0..4] values
+      let far := mut (blank commands.relu 1 3 (value 0))
+      far.x := value 2
+      let class := mut (blank commands.classify 1 2 (value 0))
+      class.x := value 1
+      class.y := value 3
+      let list := [far, class]
+      refused (with (attempt bounds) (host.run list[0..1] values grads work))
+      refused (with (attempt bounds) (host.run list[1..2] values grads work))
+    with it "encodes a command as eleven words"
+      let out := mut (vec.empty_in room ())
+      let c   := mut (blank commands.multiply 2 3 (grad 4))
+      c.inner := 5
+      c.x := value 6
+      c.y := grad 7
+      c.flip_y := true
+      c.add := true
+      c.real := 1
+      let list := [c]
+      commands.encode list[0..1] out
+      let want : array u32 11 := [2, 2, 3, 5, 0, 85, 4, 6, 7, 0, 0x3f800000]
+      words 11 (vec.view out) want[0..11]
+
+let load : slice f32 -> mut (vec f32) -> () / alloc, fail oom, state :=
+  | data xs -> match vec.append data xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let words :
+  u32 -> slice f32 -> slice u32 -> () / missed, alloc, fail oom, fail bounds :=
+  | 0 _ _     -> ()
+  | n xs want -> (
+    expect "${bits.u32 xs[n - 1]}" "${want[n - 1]}";
+    words (n - 1) xs want
+  )
 
 let product :
   bool -> bool -> slice f32 -> slice f32 ->
