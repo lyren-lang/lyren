@@ -103,6 +103,12 @@ Check for `1000-member workspace passed.`, `21 broken runtimes were found.` and
 groups on Linux. Compare the largest of the six group times in each log.
 The times include the common preparation step, so do not add them.
 
+On four processors all six groups compute without a pause, so moving work between them
+saves nothing there. In [one run](https://github.com/lyren-lang/lyren/actions/runs/52995330347)
+`boots` took 151 seconds for a cold `lyr run check` and 67 for five warm ones, beside the
+other groups. The job `check` runs the same tasks. So `boots` now runs four of them, cold
+and warm, which tell what a clean checkout prints and what a second run reuses.
+
 In `check`, the [Coda suite](../../lyren/build/tests/README.md) hands off
 two modules per filter to the Linux target workers. Each of the twelve
 checks writes a separate result. A missing or empty result fails the run.

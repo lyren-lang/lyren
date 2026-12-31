@@ -1,6 +1,6 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, size)
+let env.s0.mem.(bytes, get, size)
 
 // Exercise native tools and freshly generated programs in a clean tree.
 let cli_args : u32 -> bytes -> u32 :=
@@ -133,60 +133,48 @@ let profile_suite : u32 -> u32 :=
     ensure (output = 0) "Missing adapter left a component.\n"
   )
 
-// Time only the command. Validate every sample before including it. The
-// first sample has no earlier output to agree with.
-let check_tasks : u32 -> u32 -> bytes -> (u32, u32, u32) :=
-  | args earlier build -> (
-    let (start, ns) := host_monotonic 0;
-    let status := capture_in args 0 0;
-    let (stop, end) := host_monotonic 0;
-    let err := stream 2;
-    let _   := match status with
-      | 0 -> 0
-      | _ -> (
-        let _ := log err;
-        fail "Checkout task failed.\n"
-      );
-    let output := stream 1;
-    let agrees := match earlier with
-      | 0 -> true
-      | _ -> same output earlier;
-    let _ := ensure agrees "Unexpected checkout stdout.\n";
-    let _ := expect_text err build;
-    (err, output, elapsed_us start ns stop end)
-  )
+// These tasks build the compiler, start programs and test one package of std. The job
+// `check` runs all tasks of the checkout, so to run them here as well finds nothing new.
+let checkout_tasks : [bytes] := ["smoke", "bootstrap", "assertions", "std#std"]
 
-let warm_samples : u32 -> u32 -> bytes -> u32 -> u32 :=
-  | args output times offset -> match offset with
-    | 20 -> load_word times 8
-    | _  -> (
-      let (err, _, us) := check_tasks args output "Reused  ";
-      let _ := no_text err "Built  ";
-      let _ := insert_time times offset us;
-      warm_samples args output times (offset + 4)
+// Run each of these tasks. Return all that they say on stderr and on stdout.
+let run_tasks : u32 -> [bytes] -> u32 -> u32 -> (u32, u32) :=
+  | command tasks said output -> match tasks with
+    | [] -> (said, output)
+    | [task, ..rest] -> (
+      let status := capture_in (append command (literal task)) 0 0;
+      let err    := stream 2;
+      let _      := match status with
+        | 0 -> 0
+        | _ -> (
+          let _ := log err;
+          fail "Checkout task failed.\n"
+        );
+      run_tasks command rest (append said err) (append output (stream 1))
     )
 
 // Check the actual checkout before any other command can populate its cache.
-// Its output starts with checkout.stdout. The cases of the std packages
-// follow, which change with each of them, so only one is named here.
+// Its output starts with checkout.stdout. The cases of the std package
+// follow, which change with it, so only one is named here.
 let checkout_check : u32 -> u32 -> u32 :=
   | driver tools -> (
-    let head  := file (literal "lyren/build/tests/checkout.stdout");
-    let env   := cat (literal "env\tLYREN_NEXT_TOOLS=") tools (literal "\t");
-    let args  := append env (cli_args driver "run\tcheck");
-    let image := literal ".work/dev/bootstrap/compiler.b0";
-    let seed  := file (core_file "compiler.b0");
-    let _     := ensure (optional image = 0) "Expected a clean checkout.\n";
-    let (built, output, cold) := check_tasks args 0 "Built  ";
-    let _        := log built;
-    let first    := slice output 0 (length head);
-    let _        := ensure (same first head) "Unexpected checkout stdout.\n";
-    let _        := expect_text output "\nok shifts by a count below the width";
-    let _        := ensure (same (file image) seed) "Checkout compiler differs.\n";
-    let warm     := warm_samples args output (alloc 20) 0;
-    let label    := literal "Checkout run check us, cold / warm median (5): ";
-    let times    := cat (decimal cold) (literal " / ") (decimal warm);
-    let _        := out (cat label times (lf 0));
+    let head    := file (literal "lyren/build/tests/checkout.stdout");
+    let env     := cat (literal "env\tLYREN_NEXT_TOOLS=") tools (literal "\t");
+    let command := append env (cli_args driver "run\t");
+    let image   := literal ".work/dev/bootstrap/compiler.b0";
+    let seed    := file (core_file "compiler.b0");
+    let _       := ensure (optional image = 0) "Expected a clean checkout.\n";
+    let (built, output) := run_tasks command checkout_tasks (literal "") (literal "");
+    let _     := log built;
+    let _     := expect_text built "Built  ";
+    let first := slice output 0 (length head);
+    let _     := ensure (same first head) "Unexpected checkout stdout.\n";
+    let _     := expect_text output "\nok shifts by a count below the width";
+    let _     := ensure (same (file image) seed) "Checkout compiler differs.\n";
+    let (reused, again) := run_tasks command checkout_tasks (literal "") (literal "");
+    let _        := expect_text reused "Reused  ";
+    let _        := no_text reused "Built  ";
+    let _        := ensure (same output again) "Unexpected checkout stdout.\n";
     let compiler := under tools "rebuilt";
     let rebuilt  := must_run (under tools "filter") image 0;
     let original := file (under tools "c0");
