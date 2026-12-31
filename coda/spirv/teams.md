@@ -100,23 +100,8 @@ run is needed. Select index zero for each absent component before
 forming any pointer. Its value cannot affect a live component because
 every point operation acts independently on each component.
 
-For example, compare the byte counts of the trusted records from
-two builds using the [row replay setup](#wide-integer-scans).
-
-```bash
-for n in 1048572 1048575 1048576; do
-  { echo "DP vector $n 1 1 times"; cat "$D/ops.cw"; } |
-    "$D/compile_spirv" > "$D/$n.product"
-  wc -c < "$D/$n.product"
-done
-```
-
-At 1,048,575 elements the two-input product went from 2,552 to
-1,916 bytes and from twelve unsigned comparisons to two. In 32
-alternating pairs on one M2 Max via MoltenVK, the median submission
-and wait with resident buffers fell from 301.5 to 288.5 µs. Including
-host copies gave 1,330.5 and 1,325.5 µs. On SwiftShader the resident
-median rose from 815.5 to 822 µs.
+The same indices supply the offloaded loop counter and the guarded
+stores. See [vector instruction counts and measurements](vectors.md).
 
 ### Short rows
 
