@@ -234,8 +234,8 @@ answers the operation, that is called instead.
   there. Each name gets a copy with its own arrays ([lent_elements.lyr](lent_elements.lyr)).
   A name of an array behind a box or in a case is refused with `unsupported memory`.
 - A letter for `mut t` stands for `ref (mut t)`, the loan as a value of one word
-  ([lent_letters.lyr](lent_letters.lyr)). Beside an input with a function it is refused with
-  `unsupported generic`, since that function has the type `mut t`.
+  ([lent_letters.lyr](lent_letters.lyr)). A function with `mut t` in its own type takes and
+  gives the same word, so it can go to such a letter.
 - An exclusive loan of an array or a vec can be a part of a tuple or an option. One of a
   word, and a part that names the array and no loan of it, is refused with
   `unsupported expression`.
@@ -337,11 +337,9 @@ The second table has what is only not built. No chapter speaks against it.
 | --- | --- |
 | A function whose captures would outlive the frame of its maker, as in a list or a text that a future stores | [`made_over_an_owner`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A letter that hides a failure of a function behind another letter | `letter_hides_failure_composed_twin` |
-| A letter for `mut t` beside an input with a function | [above](#places-without-a-value-bit-fields-and-ref_cell) |
-| [Type descriptions](programs.md#types-without-an-instance-of-their-own) for a recursion whose types grow at each turn | `ends_at_larger_type`, which never ends |
-| A dependent pair at an instance that a frame opens | `dependent_field_write_fin` |
-| A tail call that passes an array of its own frame | `tail_call_keeps_array` |
-| Pointers to boxes, to integers of an odd width and to what a task captured | `ptr_box`, `ptr_odd_width` |
+| [Type descriptions](programs.md#types-without-an-instance-of-their-own) for a recursion whose types grow at each turn. No program that ends needs them | `ends_at_larger_type`, which `lyr check` rejects |
+| Pointers to boxes, to integers of an odd width and to what a task captured. The evaluator does not run these either, so nothing says yet what they give | `ptr_box`, `ptr_odd_width`, `ptr_child_captured` |
+| A pointer to an input `ref t` of a partial application | `ptr_kept_loan_first` |
 
 ## 4. How this list was made
 
