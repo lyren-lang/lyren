@@ -7,7 +7,8 @@ These modules define what a specification of [TLA+](https://lamport.azurewebsite
 ```lyren
 let env.core.(num.(nat), universe.(type))
 
-let env.std.proof.tla.temporal.(action, always, behaviour, now, spec, itself)
+let env.std.proof.temporal.linear.(action, behaviour)
+let env.std.proof.tla.temporal.(itself, spec)
 
 let hour : action nat :=
   | (x y : nat) -> y = x + 1
@@ -19,7 +20,7 @@ let clock :=
 
 ## Formulas
 
-[temporal.lyr](temporal.lyr) has the definitions and the first rules.
+[temporal.lyr](temporal.lyr) has what TLA+ adds to [linear temporal logic](../temporal/README.md), where `always`, `eventually` and `leads_to` are.
 
 | TLA+ | Here |
 | --- | --- |
@@ -37,6 +38,8 @@ let clock :=
 | `invariant` | INV1: what holds at first and is kept by each step always holds |
 | `stutters` | A behaviour with some states repeated still fits its specification |
 | `implements` | A specification implements another one through a mapping of the states |
+
+[systems.lyr](systems.lyr) takes a specification for a system, so that the general rules hold for it. `needs_fairness` says that nothing is inevitable without fairness but what holds already.
 
 [liveness.lyr](liveness.lyr) has WF1 as `fair_step` and SF1 as `strong_step`. Both take `excluded`, the law of the excluded middle, as an input. So a theorem that uses them says so in its type.
 

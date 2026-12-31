@@ -124,7 +124,7 @@ lyr check --dependent --export - tests/dependent/library/range.lyr
 
 ## Truth values and temporal logic
 
-[truth.lyr](truth.lyr) has `and`, `or` and `inverse` for `bool` with the rules to take a computed `true` apart: `first`, `second`, `together` and `absurd`. The modules in [tla](tla/README.md) define the temporal logic of TLA+, with rules for invariants, refinement and fairness.
+[truth.lyr](truth.lyr) has `and`, `or` and `inverse` for `bool` with the rules to take a computed `true` apart: `first`, `second`, `together` and `absurd`. The modules in [temporal](temporal/README.md) define linear and branching temporal logic for any relation of states, with the checks of single steps that prove such claims. Those in [tla](tla/README.md) add the actions of TLA+, with rules for refinement and fairness.
 
 ## Laws of machine words
 
