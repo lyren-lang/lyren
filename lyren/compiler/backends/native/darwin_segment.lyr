@@ -67,32 +67,20 @@ let table_size    := 3252
 
 let segment_limit := 4095
 
-// Bytes 3232..3238 hold open, count (two bytes), need, room, depth + 64
-// and return slots. Byte 3239 reserves x14 and x15. Header offsets in
-// the table and code follow. Word 3248 tracks the last BR x26 per pass.
+// Byte 3232 marks an open segment. Byte 3233 holds depth + 64.
+// The word at 3235 is already a header. Its high byte at 3238
+// tells select whether a Call has a checked return slot.
+// Byte 3239 reserves x14 and x15. Header offsets in the table and
+// code follow. Word 3248 tracks the last BR x26 per pass.
 let close_segment : bytes -> bytes -> u32 :=
   | t offsets -> match get (t, 3232) with
     | 0 -> 0
     | _ -> (
-      let _       := put (t, 3232, 0);
-      let records := get (t, 3233) + get (t, 3234) * 256;
-      let sizes   := get (t, 3235) * 4096 + get (t, 3236) * 262144;
-      let head    := records + sizes + get (t, 3238) * 16777216;
-      let _       := save_word offsets (load_word t 3240) head;
+      let _    := put (t, 3232, 0);
+      let head := load_word t 3235;
+      let _    := save_word offsets (load_word t 3240) head;
       segment_head t head (load_word t 3244)
     )
-
-let open_segment : bytes -> bytes -> u32 -> u32 :=
-  | t codes pc -> (
-    let _ := put (t, 3232, 1);
-    let _ := put (t, 3233, 0);
-    let _ := put (t, 3234, 0);
-    let _ := put (t, 3235, 0);
-    let _ := put (t, 3236, 0);
-    let _ := put (t, 3237, 64);
-    let _ := put (t, 3238, 0);
-    save_word t 3240 (heads_at (size codes) pc)
-  )
 
 let larger : u32 -> u32 -> u32 :=
   | a b -> match a < b with
@@ -101,24 +89,25 @@ let larger : u32 -> u32 -> u32 :=
 
 // Add one op or return false without changing the segment. Keep depth and
 // cached slots within 31 words of entry for 9-bit LDUR and STUR offsets.
-let extend : bytes -> u32 -> bool :=
-  | t id -> (
-    let (inputs, peak, up, down, charge) := effect id;
-    let high    := get (t, 3234) * 256;
-    let records := get (t, 3233) + high + charge;
-    let depth   := get (t, 3237);
-    let need    := match depth < inputs + 64 with
-      | true  -> larger (get (t, 3235)) (inputs + 64 - depth)
-      | false -> get (t, 3235);
-    let free := match 64 < depth + peak with
-      | true  -> larger (get (t, 3236)) (depth + peak - 64)
-      | false -> get (t, 3236);
+let extend : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | t inputs peak up down charge slots -> (
+    let state   := load_word t 3235;
+    let records := state % 4096 + charge;
+    let depth   := get (t, 3233);
+    let used    := state / 4096   % 64;
+    let room    := state / 262144 % 64;
+    // Compare before subtracting so a negative requirement keeps the old maximum.
+    let need := match depth + used < inputs + 64 with
+      | true  -> inputs + 64 - depth
+      | false -> used;
+    let free := match 64 + room < depth + peak with
+      | true  -> depth + peak - 64
+      | false -> room;
     let after := depth + up - down;
+    // The biased depth must stay in 33..95. Below 33 the subtraction wraps.
     let small := match need < 32 with
       | true  -> match free < 32 with
-        | true  -> match 32 < after with
-          | true  -> after < 96
-          | false -> false
+        | true  -> after - 33 < 63
         | false -> false
       | false -> false;
     let ok := match records < segment_limit + 1 with
@@ -127,16 +116,10 @@ let extend : bytes -> u32 -> bool :=
     match ok with
       | false -> false
       | true  -> (
-        let _ := put (t, 3233, records % 256);
-        let _ := put (t, 3234, records / 256);
-        let _ := put (t, 3235, need);
-        let _ := put (t, 3236, free);
-        let _ := put (t, 3237, after);
-        // An inlined wrapper holds its own slot while a helper needs another.
-        let _ := match true with
-          | _ when 71 < id -> put (t, 3238, 2)
-          | _ when 59 < id -> put (t, 3238, larger (get (t, 3238)) 1)
-          | _              -> 0;
+        let calls := larger (state / 16777216) slots;
+        let sizes := need * 4096 + free * 262144;
+        let _     := save_word t 3235 (records + sizes + calls * 16777216);
+        let _     := put (t, 3233, after);
         true
       )
   )
@@ -144,18 +127,26 @@ let extend : bytes -> u32 -> bool :=
 // Return the size of the header just closed and whether a new one starts.
 let join_segment : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | t offsets codes pc id -> (
-    let current := match get (offsets, pc * 4) with
-      | 1 -> 0
-      | _ -> get (t, 3232);
-    let joined := match current with
-      | 0 -> false
-      | _ -> extend t id;
+    let (inputs, peak, up, down, charge) := effect id;
+    // An inlined wrapper holds its own slot while a helper needs another.
+    let slots := match true with
+      | _ when 71 < id -> 2
+      | _ when 59 < id -> 1
+      | _              -> 0;
+    let joined := match get (t, 3232) with
+      | 1 when get (offsets, pc * 4) = 0 -> extend t inputs peak up down charge slots
+      | _                                -> false;
     match joined with
       | true  -> (0, 0)
       | false -> (
+        // Each effect fits in a fresh segment. Start with its requirements
+        // and write the same packed fields that segment_head will read.
         let prior := close_segment t offsets;
-        let _     := open_segment t codes pc;
-        let _     := extend t id;
+        let sizes := inputs * 4096 + peak * 262144;
+        let _     := put (t, 3232, 1);
+        let _     := put (t, 3233, 64 + up - down);
+        let _     := save_word t 3235 (charge + sizes + slots * 16777216);
+        let _     := save_word t 3240 (heads_at (size codes) pc);
         (prior, 1)
       )
   )

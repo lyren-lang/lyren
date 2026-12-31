@@ -133,6 +133,12 @@ steps, leaving zero at Call. A nonzero second byte alone spends three
 more, leaving zero at Write. Both failures must report exhausted fuel,
 exit 1 and leave stdout empty.
 
+The third loop has 4,099 steps per trip. Its 4,095th record fills the
+segment with the constant 1. Sub starts the next segment. After 1,219,809
+trips and 2,904 more steps, five remain for Read, Zero, Const, Write and
+Halt. A NUL takes this path and prints X. A nonzero byte adds two steps
+and exhausts fuel at Write, with exit 1 and empty stdout.
+
 The standalone lowerer also takes two valid B0 images of exactly 65,536
 records. Each starts with Halt and has a slot store followed by 31 constants
 and a final helper pair. The last pair reads a slot or moves the frame.
