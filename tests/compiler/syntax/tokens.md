@@ -272,6 +272,56 @@ at and between four-digit boundaries. In a hexadecimal fraction
 either case of A through F stays a digit. After P the exponent
 uses decimal digits. A name suffix stays in the error token.
 
+## Readers of the name and number scanner
+
+The token suite uses the source header in [arena.lyr](../../../lyren/syntax/arena.lyr).
+The CLI, Playground and [case runner](../document/shards.lyr) also compile
+[names.lyr](../../../lyren/syntax/names.lyr), but their source starts at byte
+zero. [links.lyr](../../../lyren/cli/links.lyr) supplies that base, length
+and byte access. A new helper in the scanner must resolve in both layouts,
+even when a reader only calls the name functions.
+
+After editing the scanner, run this from the root in Bash on Apple
+silicon with a working local boot. It compiles the current sources using
+the installed CLI file list. If the [driver inputs](../../../.x/workspace.lyr)
+have changed since that boot, rebuild first to refresh the list.
+
+```bash
+(
+set -eo pipefail
+boot=$(dirname "$(cat .work/boot-path)")
+work=$(mktemp -d .work/lexer.XXXXXXXX)
+mkdir "$work/lowered"
+check_reader() {
+  local name=$1 compiler=$2
+  shift 2
+  bash .x/join.sh --tools "$boot/workspace-tools" --lowered "$work/lowered" \
+    "$@" > "$work/$name.lyr"
+  "$compiler" < "$work/$name.lyr" > "$work/$name.b0" ||
+    {
+      echo "See $work/$name.lyr" >&2
+      head -c 80 "$work/$name.b0" >&2
+      return 1
+    }
+}
+awk '$1 != "full"' "$boot/unit_files/lyr" > "$work/cli.files"
+check_reader cli "$boot/bind" "$work/cli.files"
+check_reader playground "$boot/bind" lyren/playground/unit.files
+check_reader imports "$boot/bind" lyren/playground/imports.files
+check_reader cases "$boot/bind" lyren/build/native/records.lyr \
+  lyren/cli/{links,named,joined}.lyr \
+  lyren/syntax/{reorder,names}.lyr lyren/.x/runner/{library,unit}.lyr
+check_reader editor "$boot/workspace-tools/c0_wide" lyren/lsp/syntax.files
+check_reader parser "$boot/workspace-tools/c0_wide" lyren/elaborate/parse.files
+)
+```
+
+Success is silent. On a refusal, inspect the named source and its
+`.b0` output under `.work/lexer.*`. For an unknown name, check the
+definitions available in the failing unit before rerunning the
+[boot](../../../.agents/skills/lyren-workspace/SKILL.md). Run the token
+suite separately to check spans and recovery.
+
 ## Replay
 
 The program needs no layout or tree printer, so it is built from the
