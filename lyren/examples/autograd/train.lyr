@@ -18,7 +18,7 @@ let env.core.(
 let env.std.(
   autograd,
   autograd.(tape, variable),
-  autograd.ahead,
+  autograd.ahead, autograd.octets,
   autograd.ahead.(course),
   autograd.replay, fs,
   host.(argument, exit, failure, success, now, print, warn),
@@ -34,6 +34,9 @@ let batch : u32 := 128
 
 let inputs : u32 := 784
 
+// Items that hold the bytes of an image.
+let words : u32 := 196
+
 let hidden : u32 := 1024
 
 let classes : u32 := 10
@@ -47,15 +50,13 @@ let group : u32 := 12
 let trial : u32 := 1000
 
 // The files, the batches of a group and the tapes for training and testing.
-// Shades holds the f32 for each byte of an image.
 let session := (
   images      : vec u8,
   labels      : vec u8,
   test_images : vec u8,
   test_labels : vec u8,
   order       : vec u8,
-  shades      : vec f32,
-  pixels      : vec f32,
+  pixels      : vec u8,
   marks       : vec u32,
   losses      : vec f32,
   course      : course,
@@ -121,7 +122,6 @@ let work :
       test_images := vec.empty_in room (),
       test_labels := vec.empty_in room (),
       order       := vec.empty_in room (),
-      shades      := vec.empty_in room (),
       pixels      := vec.empty_in room (),
       marks       := vec.empty_in room (),
       losses      := vec.empty_in room (),
@@ -134,33 +134,25 @@ let work :
     load "${dir}/test_images.u8"  s.test_images;
     load "${dir}/test_labels.u8"  s.test_labels;
     load "${dir}/order.u32"       s.order;
-    vec.grow 256 (| i -> f64.to_f32 (f64.of_i64 (i64 i) / 255)) s.shades;
-    vec.grow (larger (group * batch) trial * inputs) (| _ -> f32 0) s.pixels;
+    vec.grow (batch * inputs) (| _ -> u8 0) s.pixels;
     vec.grow (group * batch) (| _ -> u32 0) s.marks;
     let first  := mut (vec.empty_in room ());
     let second := mut (vec.empty_in room ());
     let blank  := mut (vec.empty_in room ());
     load_weights "${dir}/w.f32" first;
     load_weights "${dir}/v.f32" second;
-    vec.grow hidden (| _ -> f32 0) blank;
-    let pixels := front (batch * inputs) (vec.view s.pixels);
-    let net    := layers batch pixels (vec.view first) (vec.view blank)
+    vec.grow (group * batch * words) (| _ -> f32 0) blank;
+    let net := layers batch (vec.view s.pixels) (vec.view first) blank[0..hidden]
       (vec.view second) blank[0..classes] s.training;
     let labels := front_marks batch (vec.view s.marks);
     let loss   := autograd.cross_entropy net.scores labels s.training;
-    let zeros  := front (group * batch) (vec.view s.pixels);
     let next   := queue (
-      pixels := autograd.leaf (group * batch) inputs
-        (front (group * batch * inputs) (vec.view s.pixels)) s.training,
-      marks  := autograd.leaf (group * batch) 1 zeros s.training,
-      losses := autograd.leaf 1 group zeros[0..group] s.training,
+      pixels := autograd.leaf (group * batch) words (vec.view blank) s.training,
+      marks  := autograd.leaf (group * batch) 1 blank[0..group * batch] s.training,
+      losses := autograd.leaf 1 group blank[0..group] s.training,
     );
     epochs_from 0 epochs run net loss next s
   )
-
-let larger : u32 -> u32 -> u32 :=
-  | a b when a < b -> b
-  | a _            -> a
 
 let epochs_from :
   u32 -> u32 -> ref stream -> ref network -> variable -> ref queue -> mut session ->
@@ -201,10 +193,10 @@ let train :
   | left behind from run next sum reading s -> (
     let n     := smaller left group;
     let start := now ();
-    gather (n * batch) from s;
-    let pixels := front (n * batch * inputs) (vec.view s.pixels);
-    let marks  := front_marks (n * batch) (vec.view s.marks);
-    ahead.send run next.pixels pixels s.training s.course;
+    vec.truncate 0 s.pixels;
+    gather 0 (n * batch) from s;
+    let marks := front_marks (n * batch) (vec.view s.marks);
+    ahead.send_bytes run next.pixels (vec.view s.pixels) s.training s.course;
     ahead.send_classes run next.marks classes marks s.training s.course;
     let read := now () - start;
     ahead.start run n s.course;
@@ -235,33 +227,18 @@ let smaller : u32 -> u32 -> u32 :=
 let front_marks : u32 -> slice u32 -> slice u32 / fail bounds :=
   | n xs -> xs[0..n]
 
-let front : u32 -> slice f32 -> slice f32 / fail bounds :=
-  | n xs -> xs[0..n]
-
-let gather : u32 -> u32 -> mut session -> () / fail bounds, state :=
-  | 0 _ _    -> ()
-  | n from s -> (
-    let i := n - 1;
+let gather :
+  u32 -> u32 -> u32 -> mut session -> () / alloc, fail bounds, fail oom, state :=
+  | i n from s when i < n -> (
     let k := word (from + i) (vec.view s.order);
     s.marks[i] := u32 s.labels[k];
     let images := vec.view s.images;
-    let image  := images[k * inputs..(k + 1) * inputs];
-    shade_into (i * inputs) image (vec.view s.shades) s.pixels;
-    gather (n - 1) from s
+    match vec.append images[k * inputs..(k + 1) * inputs] s.pixels with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    gather (i + 1) n from s
   )
-
-let shade_into :
-  u32 -> slice u8 -> slice f32 -> mut (vec f32) -> () / fail bounds, state :=
-  | at row shades out ->
-    shade (slice.len row) row shades (mut out[at..at + slice.len row])
-
-let shade :
-  u32 -> slice u8 -> slice f32 -> mut (slice f32) -> () / fail bounds, state :=
-  | 0 _ _ _ -> ()
-  | n row shades out -> (
-    out[n - 1] := shades[u32 row[n - 1]];
-    shade (n - 1) row shades out
-  )
+  | _ _ _ _ -> ()
 
 // How many test images have their highest score at their class.
 let correct :
@@ -271,10 +248,8 @@ let correct :
     let size    := trial * inputs;
     let images  := vec.view s.test_images;
     let some_of := images[from * inputs..from * inputs + size];
-    shade_into 0 some_of (vec.view s.shades) s.pixels;
     autograd.clear s.testing;
-    let pixels  := front size (vec.view s.pixels);
-    let trained := layers trial pixels (autograd.value net.w s.training)
+    let trained := layers trial some_of (autograd.value net.w s.training)
       (autograd.value net.b s.training) (autograd.value net.v s.training)
       (autograd.value net.c s.training) s.testing;
     let answers := vec.view s.test_labels;
@@ -327,10 +302,10 @@ let word : u32 -> slice u8 -> u32 / fail bounds :=
   )
 
 let layers :
-  u32 -> slice f32 -> slice f32 -> slice f32 -> slice f32 -> slice f32 -> mut tape ->
+  u32 -> slice u8 -> slice f32 -> slice f32 -> slice f32 -> slice f32 -> mut tape ->
     network / alloc, fail bounds, fail oom, state :=
   | rows pixels first bias second last t -> (
-    let x      := autograd.leaf rows    inputs  pixels t;
+    let x      := octets.leaf rows inputs 255 pixels t;
     let w      := autograd.leaf hidden  inputs  first  t;
     let b      := autograd.leaf 1       hidden  bias   t;
     let v      := autograd.leaf classes hidden  second t;

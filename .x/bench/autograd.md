@@ -409,10 +409,35 @@ this many milliseconds, as the median and [min, max] of the epochs 2 to 5 in thr
 
 - **Results.** Losses and right answers of all epochs have the same bits.
 - **Last step.** Nothing in the last step of a list is joined, since its results stay on
-  the tape. The larger batch gains less because its lists have two steps instead of
-  twelve.
+  the tape. The larger batch gained less because its lists had two steps instead of
+  twelve, which the [next section](#batches-as-bytes) changed.
 - **Cost.** Looking for commands to join takes 2.8 ms of CPU time in an epoch of 468 steps.
   The GPU did not wait for it.
+
+### Batches as bytes
+
+The [example](../../lyren/examples/autograd/README.md) looked up the quotient of every
+byte of an image and sent `f32` items. Now it sends the bytes, and the first command of
+a step divides them. These are the milliseconds of an epoch as above, with the time for
+reading in it. With 1,024 images a list of the old version had two steps, since more did
+not fit into the heap. All others have twelve.
+
+| Device, images in a batch | Quotients | Reading | Bytes | Reading |
+| --- | ---: | ---: | ---: | ---: |
+| Metal, 128 | 80 [79, 88] | 44 [43, 46] | 76 [75, 84] | 10 [9, 10] |
+| Metal, 1,024 | 74 [72, 81] | 53 [51, 54] | 62 [62, 64] | 12 [12, 13] |
+| Accelerate, 128 | 420 [418, 488] | 59 [58, 66] | 400 [394, 409] | 26 [26, 27] |
+| Accelerate, 1,024 | 373 [370, 395] | 58 [58, 60] | 331 [328, 344] | 25 [24, 26] |
+
+- **Longer lists.** They did not help on their own. With fewer images in the heap, so
+  that twelve steps of 1,024 quotients fit, the GPU took 57 ms of an epoch instead of
+  66. But it had nothing to do until the first list was ready, and the time outside its
+  work grew from 6 to 20 ms.
+- **Memory.** Batches on their way to the GPU take a quarter of the room, both on the
+  tape and in the program.
+- **Results.** Losses and right answers of all epochs have the same bits.
+- **What is left.** With 1,024 images the copies of the tape take about 3 ms of an epoch
+  at `open` and 1 ms at `close`. The GPU rests in that time.
 
 ### Commands on the CPU
 

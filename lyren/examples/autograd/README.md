@@ -78,7 +78,7 @@ five epochs, and how far the mean loss of an epoch is from the same training in
 
 | Program | MNIST | Loss, epoch 1 | Loss, epoch 5 | Fashion-MNIST | Loss, epoch 1 | Loss, epoch 5 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Lyren, Metal | 9,577 | 7e-9 | 2e-5 | 8,567 | 6e-8 | 2e-5 |
+| Lyren, Metal | 9,578 | 1e-8 | 2e-5 | 8,568 | 2e-8 | 3e-5 |
 | Lyren, Accelerate | 9,578 | 3e-8 | 2e-5 | 8,563 | 3e-8 | 1e-4 |
 | MLX | 9,577 | 1e-7 | 2e-5 | 8,570 | 2e-5 | 2e-4 |
 | PyTorch, MPS | 9,576 | 3e-9 | 5e-5 | 8,564 | 3e-5 | 1e-4 |
@@ -90,8 +90,8 @@ the distances grow with the epochs, and their order says little about a library.
 
 ## Speed
 
-On the same GPU, Lyren takes 25% less time than MLX with 128 images in a batch and 6%
-more with 1,024. On the CPU it takes 1.3 to 1.8 times as long as PyTorch.
+On the same GPU, Lyren takes 28% less time than MLX with 128 images in a batch and 6%
+less with 1,024. On the CPU it takes 1.1 to 1.5 times as long as PyTorch.
 
 These are milliseconds for one epoch of Fashion-MNIST, as the median and [min, max] of
 the epochs 2 to 5 in three runs. The programs ran one at a time in a rotating order on
@@ -100,22 +100,22 @@ the Mac.
 
 | Program | 128 images in a batch | 1,024 images in a batch |
 | --- | ---: | ---: |
-| Lyren, Metal | 79 [78, 83] | 71 [71, 78] |
-| MLX | 106 [104, 106] | 67 [66, 67] |
-| PyTorch, MPS | 117 [116, 117] | 70 [69, 70] |
-| PyTorch, CPU | 324 [322, 332] | 200 [196, 211] |
-| Lyren, Accelerate | 405 [404, 417] | 357 [355, 360] |
+| Lyren, Metal | 76 [75, 84] | 62 [62, 64] |
+| MLX | 105 [104, 105] | 66 [66, 68] |
+| PyTorch, MPS | 121 [116, 130] | 69 [69, 70] |
+| PyTorch, CPU | 353 [343, 422] | 222 [218, 244] |
+| Lyren, Accelerate | 400 [394, 409] | 331 [328, 344] |
 
-For the second column set `batch` and `BATCH` to 1,024 in both programs, `trial` to 250
-and `group` to 2. Larger ones would leave the
+For the second column set `batch` and `BATCH` to 1,024 in both programs and `trial` to
+250. A larger test would leave the
 [heap of 256 MiB](../../../.x/bench/autograd.md#training-on-the-gpu).
 
 Lyren reads twelve batches while the GPU trains on the twelve before. The GPU did not
-rest between two lists. Reading takes about 45 ms on the CPU at the same time. In eleven
-of the twelve steps the GPU also
+rest between two lists. Reading takes about 11 ms on the CPU at the same time, since it
+only copies the [bytes](../../../.x/bench/autograd.md#batches-as-bytes) of the images and
+the GPU divides them by 255. In eleven of the twelve steps the GPU also
 [joins commands](../../../.x/bench/autograd.md#joined-commands) that belong together,
-such as a product, its bias and relu. With 1,024 images a list has only two steps, so
-half of them do.
+such as a product, its bias and relu.
 
 On the CPU about a third of the time goes to the products, for which PyTorch uses
 Accelerate too.
