@@ -328,6 +328,19 @@ wraparound, a wider step, an export, a reference and a [thread start](modules/ar
 On `r60` the three requests start at functions 0, 21 and 41. The first
 walk still covers every caller each time.
 
+### Divisibility
+
+[Multiples](modules/multiples.coda) checks both a branch on the nonzero
+remainder by 3 and a returned bit for the largest unsigned divisor.
+[The rewrite](modules/multiples_less.coda) maps multiples to an initial
+unsigned interval. [subranges.txt](subranges.txt) checks the two shapes,
+the sense of each comparison, a direct switch with one or more cases,
+other readers including edge arguments,
+signed operations and divisors that are zero, one, even or unknown.
+[rewrites.txt](rewrites.txt) exercises both sides at 0, the high bit and
+the last words. The [rule](../../../../coda/graph/reduction.md#divisibility)
+only changes single-use unsigned remainders.
+
 ### Shrinking intervals
 
 [subranges](modules/subranges.coda) searches the ordered sequence

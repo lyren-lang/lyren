@@ -191,7 +191,7 @@ cmp "$D/sum.cw" "$D/passed.cw"
 | --- | --- | --- |
 | `fold` | Literal eval, identities (`x×1`, `x-x`), [offset cancellation](../../tests/compiler/coda/graph/modules/offsets.coda) `(x±y)∓y`, [rejoined halves](shorter.md#halves-of-a-word), `bits`/`fbits` cancellation, literal switch → jump, [shorter tests](shorter.md) | S1, S2 |
 | `dead` | Drops unused non-trapping ops, pure total calls, unused `room`, dead block params | S5, I6 |
-| `share` | Dominated CSE fitting [frame limit](tails.md#values-kept-by-sharing), [rem from div](reduction.md#quotient-and-remainder), [reassociated inner sums](shorter.md#sums-of-an-inner-sum) (≤ 3 hash probes/value) | S4 |
+| `share` | Dominated CSE fitting [frame limit](tails.md#values-kept-by-sharing), [rem from div](reduction.md#quotient-and-remainder), [divisibility tests](reduction.md#divisibility), [reassociated inner sums](shorter.md#sums-of-an-inner-sum) (≤ 3 hash probes/value) | S4 |
 | `pure` | Dominated CSE of pure total calls (incl. across actions and multi-result) | S4, I6 |
 | `ranges` | Unsigned [bounds & bit facts](bounds.md); folds ops, checks, and switches | S7, S12, C4, K1 |
 | `callers` | [Combine argument bounds](bounds.md#bounds-from-callers) across direct calls to remove checks and branches | S7, I6 |

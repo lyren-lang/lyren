@@ -6,6 +6,30 @@ The [optimizer](README.md#optimize-a-module) recomputes all conditions from the 
 
 [share.lyr](share.lyr) matches a dominating division with the same operands, order, width, and signedness (so division already succeeded). Because `x = q*y + r (mod 2^w)` holds for all inputs including `INT_MIN ÷s -1`, `r` rewrites to `x - q*y`. Unsigned remainder by a known power of two keeps its cheaper mask.
 
+## Divisibility
+
+For an odd literal `d > 1`, [share.lyr](share.lyr) can replace a private
+`i32` remainder `r = x remu d` and its zero test with a product and an
+unsigned comparison. Let `q = floor((2³² − 1) / d)` and
+`p = x * inverse(d) mod 2³²`, using [bounds.landing](bounds.lyr) with gap 1.
+Multiplication by the inverse permutes words. The multiples of `d` in
+the word map exactly to 0 through `q`. Conversely, for every `p ≤ q`,
+`d * p` fits and equals the original word. Use `p <u q+1` for `r = 0`
+and `r <u 1`, or `q <u p` for `r ≠ 0` and `0 <u r`. The increment fits
+since the divisor exceeds one.
+
+Run only on a stable graph after sharing and collecting products.
+Count every use of the original remainder, including edge arguments.
+Record the new test at the remainder, then redirect the comparison to
+that bit. A switch in the same block can also use the remainder
+directly if it has just one explicit case, zero. Replace the key by
+the nonzero bit and leave the switch intact. Allow two extra values
+per pair or three per direct switch within the
+[frame limit](tails.md#values-kept-by-sharing). The next pass sees
+the new code, so a switch cannot bypass the comparison and read the
+product as a boolean. See the
+[positive and negative tests](../../tests/compiler/coda/graph/README.md#divisibility).
+
 ## Triangular sum
 
 [hoist.lyr](hoist.lyr) and [loop.lyr](loop.lyr) share [recurrence.lyr](recurrence.lyr), matching a 3-block self tail call or 4-block preheader loop exiting on `0` with accumulator `s`, advancing `(i - 1, s + P(i))` from `(n, seed)` or `(n, 0)` with no skipped charges, actions, or traps. For `P(i) = i`, the wrap-safe identity (including `n = 2^32 - 1`) is:
