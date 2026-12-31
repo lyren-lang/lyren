@@ -19,7 +19,7 @@ let env.core.(
 let env.std.(
   list,
   list.(cons, list, nil),
-  text, text.builder,
+  text, text.builder, text.utf8,
   text.builder.(builder),
   vec,
 )
@@ -44,9 +44,105 @@ let {pub} changes : str -> str -> list change / alloc, fail oom, diverge :=
   | before after when text.equal before after -> nil
   | before after -> (
     let room := arena 4294967295;
-    let (first, _, kept) := matching room before after;
-    edits (vec.len first - 1) (vec.view kept)
+    let x    := str.bytes before;
+    let y    := str.bytes after;
+    let (at, rows) := prefix x y 0 0;
+    let tail := suffix x y at (str.len before) (str.len after);
+    let a    := part at (str.len before - tail) before;
+    let b    := part at (str.len after  - tail) after;
+    let (first, _, kept) := matching room a b;
+    edits rows (vec.len first - 1) (vec.view kept)
   )
+
+// Peel complete lines in the same order as solve, before allocating their
+// tables. Only changes can discard them. The unified writer needs context.
+let prefix : bytes -> bytes -> u32 -> u32 -> (u32, u32) / diverge :=
+  | x y at rows
+    when at ≤ slice.len x
+      ∧ 32 ≤ slice.len x - at
+      ∧ at ≤ slice.len y
+      ∧ 32 ≤ slice.len y - at -> (
+        let a   := x[at..at + 32];
+        let b   := y[at..at + 32];
+        let a0  := utf8.byte_word a[0..8];
+        let a8  := utf8.byte_word a[8..16];
+        let a16 := utf8.byte_word a[16..24];
+        let a24 := utf8.byte_word a[24..32];
+        let b0  := utf8.byte_word b[0..8];
+        let b8  := utf8.byte_word b[8..16];
+        let b16 := utf8.byte_word b[16..24];
+        let b24 := utf8.byte_word b[24..32];
+        match (a0 ^ b0) | (a8 ^ b8) | (a16 ^ b16) | (a24 ^ b24) with
+          | 0 -> (
+            let lo    := non_breaks a0  + non_breaks a8;
+            let hi    := non_breaks a16 + non_breaks a24;
+            let flags := lo + hi;
+            let count := 32 - u32 ((flags * 0x0101010101010101) >> 56);
+            prefix x y (at + 32) (rows + count)
+          )
+          | _ -> leading x y at rows
+      )
+  | x y at rows -> leading x y at rows
+
+// Clear one high bit for each LF. Adding 127 to the low seven bits of each
+// byte cannot carry between lanes.
+let non_breaks : u64 -> u64 :=
+  | word -> (
+    let low : u64 := 0x7f7f7f7f7f7f7f7f;
+    let x    := word ^ 0x0a0a0a0a0a0a0a0a;
+    let high := (((x & low) + low) | x) & 0x8080808080808080;
+    high >> 7
+  )
+
+let leading : bytes -> bytes -> u32 -> u32 -> (u32, u32) / diverge :=
+  | x y at rows when at < slice.len x ∧ at < slice.len y ∧ (x[at] = y[at]) -> (
+    match x[at] with
+      | 10 -> leading x y (at + 1) (rows + 1)
+      | _  -> leading x y (at + 1) rows
+  )
+  | _ _ _ 0     -> (0, 0)
+  | x _ at rows -> (line_start x at, rows)
+
+let line_start : bytes -> u32 -> u32 / diverge :=
+  | x at when 0 < at ∧ at ≤ slice.len x -> (
+    match x[at - 1] with
+      | 10 -> at
+      | _  -> line_start x (at - 1)
+  )
+  | _ at -> at
+
+// Stop at the prefix even if a repeated line could match at either end.
+let suffix : bytes -> bytes -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | x y at a b
+    when at ≤ a
+      ∧ 32 ≤ a - at
+      ∧ a ≤ slice.len x
+      ∧ at ≤ b
+      ∧ 32 ≤ b - at
+      ∧ b ≤ slice.len y -> (
+        let left  := x[a - 32..a];
+        let right := y[b - 32..b];
+        let p     := utf8.byte_word left[0..8]   ^ utf8.byte_word right[0..8];
+        let q     := utf8.byte_word left[8..16]  ^ utf8.byte_word right[8..16];
+        let r     := utf8.byte_word left[16..24] ^ utf8.byte_word right[16..24];
+        let s     := utf8.byte_word left[24..32] ^ utf8.byte_word right[24..32];
+        match p | q | r | s with
+          | 0 -> suffix x y at (a - 32) (b - 32)
+          | _ -> trailing x y at a b
+      )
+  | x y at a b -> trailing x y at a b
+
+let trailing : bytes -> bytes -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | x y at a b
+    when at < a ∧ a ≤ slice.len x ∧ at < b ∧ b ≤ slice.len y ∧ (x[a - 1] = y[b - 1]) ->
+      trailing x y at (a - 1) (b - 1)
+  | x y at a b when boundary x at a ∧ boundary y at b -> slice.len x - a
+  | x _ _ a _ -> slice.len x - line_end x a
+
+let boundary : bytes -> u32 -> u32 -> bool :=
+  | _ at end when at = end -> true
+  | x _ end when 0 < end ∧ end ≤ slice.len x ∧ (x[end - 1] = 10) -> true
+  | _ _ _ -> false
 
 // The same for two slices of lines, so the spans count items. A line can hold any
 // text, breaks too.
@@ -73,8 +169,8 @@ let escaped :
   )
   | _ _ _ -> ()
 
-let edits : u32 -> bytes -> list change / alloc, fail oom, diverge :=
-  | rows kept -> gathered kept rows rows (slice.len kept) nil
+let edits : u32 -> u32 -> bytes -> list change / alloc, fail oom, diverge :=
+  | skip rows kept -> gathered kept skip rows rows (slice.len kept) nil
 
 // The writer needs the line starts after the search. Keep the tables and marks
 // in the caller's arena so either operation needs only one local provider.
@@ -115,7 +211,7 @@ let {pub} unified :
   | context (old_name, before) (new_name, after) -> (
     let room := arena 4294967295;
     let (first, second, kept) := matching room before after;
-    match edits (vec.len first - 1) (vec.view kept) with
+    match edits 0 (vec.len first - 1) (vec.view kept) with
       | nil   -> ""
       | found -> (
         let page := mut (builder.empty_in room);
@@ -505,23 +601,25 @@ let start_up : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // Walk back so each change goes straight to the front of the result. Lines that
 // stay come in pairs, so a nonzero row always has a matching line before at.
 let gathered :
-  bytes -> u32 -> u32 -> u32 -> list change -> list change / alloc, fail oom, diverge :=
-  | data rows bottom right made -> (
-    let row  := gone_from data 0    bottom;
-    let at   := gone_from data rows right;
-    let more := match bottom - row + (right - at) with
+  bytes -> u32 -> u32 -> u32 -> u32 -> list change ->
+    list change / alloc, fail oom, diverge :=
+  | data skip rows bottom right made -> (
+    let row    := gone_from data 0    bottom;
+    let at     := gone_from data rows right;
+    let column := at - rows;
+    let more   := match bottom - row + (right - at) with
       | 0 -> made
       | _ ->
         cons (
           change (
-            before := span (line := row,       count := bottom - row),
-            after  := span (line := at - rows, count := right - at),
+            before := span (line := skip + row,    count := bottom - row),
+            after  := span (line := skip + column, count := right - at),
           ),
           made
         );
     match row with
       | 0 -> more
-      | _ -> gathered data rows (row - 1) (at - 1) more
+      | _ -> gathered data skip rows (row - 1) (at - 1) more
   )
 
 let gone_from : bytes -> u32 -> u32 -> u32 / diverge :=

@@ -121,6 +121,11 @@ round, until the two ways meet. The point where they meet lies on a shortest way
 the search goes on in the two parts of the box. Lines that are the same at the start
 and at the end of a box cost one comparison each.
 
+- Before building its tables, `changes` skips matching whole lines at the start
+  and then at the end. It compares up to 32 bytes at once and counts line feeds
+  in the common prefix to keep the original line numbers. A shared part of a
+  line stays in the search, even when the common bytes end inside a character.
+  `unified` keeps all the lines for context.
 - The space for the search grows with the number of lines in both texts. Each
   operation uses one arena for the line starts, marks and diagonals. The vectors
   can have spare capacity. To write the hunks, `unified` reads the same two tables
