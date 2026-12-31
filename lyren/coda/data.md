@@ -67,6 +67,8 @@ joins no text keeps no such drops.
 
 - A `ref string`, a `str` and the octets of `str.bytes` count as loans of the text. A call
   in tail position that gets one is an ordinary call if the text ends in this function.
+  In a program that names `str.from_utf8` a `str` is a loan as well, as its octets can
+  lie in an array of the frame.
 - A constant without a place, as `"a ${u32 1}"` with a name, is a new text at each use, so
   each use ends its own. The text of a constant with a place stays.
 - A text has at most 2^26 - 4 bytes, as the greatest block of the heap holds it. A longer
