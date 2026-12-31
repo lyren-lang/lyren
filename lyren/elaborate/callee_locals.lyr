@@ -153,6 +153,56 @@ let call_owner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _                                -> node
     )
 
+// Splitting (x y : T) changes the ascription's binding from the
+// application x y to y. Neither the old group nor the new list of
+// inputs binds a single name in takes_apart. Other bindings keep their
+// spelling. Drop the bucket index, but keep unrelated answers. Use
+// full invalidation for a recovered pattern without a group.
+let split_shadow : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b group old last -> match true with
+    | _ when load_word b call_saved_owner = 0 -> 0
+    | _ when node_kind b group = tree_group   -> (
+      let _ := store_word b shadow_mode 0;
+      let _ := forget_shadow b old 1;
+      forget_shadow b last 0
+    )
+    | _                                       -> store_word b call_saved_owner 0
+
+// Removing an old name can only lose a positive answer. Adding the
+// last name can only lose a negative one. Numbered names may also
+// match other spellings outside their eight probes.
+let forget_shadow : bytes -> u32 -> u32 -> u32 :=
+  | b binding bit -> (
+    let start := node_start b binding;
+    let end   := node_end   b binding;
+    match true with
+      | _ when end < start           -> store_word b call_saved_owner 0
+      | _ when source_length b < end -> store_word b call_saved_owner 0
+      | _ when name_number b binding = 0 ->
+        forget_slots b binding bit (answer_key (source_sum b start end 0)) 8
+      | _                                -> forget_slots b binding bit 0 256
+  )
+
+let answer_key : u32 -> u32 :=
+  | hash -> hash * 2654435769 / 16777216
+
+// Clear every matching slot, even beyond a hole from an earlier
+// split. A hole can cause a miss, which repeats the lookup.
+let forget_slots : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b binding bit key left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let slot  := call_answers + key % 256 * 4;
+      let saved := load_word b slot;
+      let _     := match saved with
+        | 0 -> 0
+        | _ when bit = saved % 2 -> match alike b binding (saved - bit) with
+          | true  -> store_word b slot 0
+          | false -> 0
+        | _                      -> 0;
+      forget_slots b binding bit (key + 1) (left - 1)
+    )
+
 // A long sequence can alternate calls to global functions and local
 // closures. Keep both answers until split_inputs can change a pattern
 // or a pipeline appends nodes. Group removal changes argument links,
@@ -176,7 +226,7 @@ let query_shadow : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
             store_word b call_saved_owner top
           );
         let hash := source_sum b (node_start b name) (node_end b name) 0;
-        let key  := hash * 2654435769 / 16777216;
+        let key  := answer_key hash;
         let (slot, saved) := shadow_slot b name key 8;
         match saved with
           | 0 -> (

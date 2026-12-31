@@ -79,9 +79,15 @@ With at least 32 candidate bindings, the parser remembers up to 256
 local and nonlocal answers in the same declaration. It probes at most
 eight slots before repeating the lookup. The low bit of each aligned name
 address records whether the group stays.
-A hit must match both source bytes and normalization number. Splitting
-names that share a type or indexing appended nodes discards those
-answers. A plain pattern or a type attached to a name preserves the
+A hit must match both source bytes and normalization number. Indexing
+appended nodes discards the answers. Splitting `(x y : T)` replaces the
+application `x y` under the ascription with `y`. It discards positive
+answers for the former and negative ones for the latter. A numbered
+binding can match other spellings, so this checks every answer. For
+an unnumbered binding only its eight probe slots can match. The
+[shared inputs test](../build/tests/diagnostic_limits.lyr) checks a
+sequence of 2,048 splits and a newly shadowed callee.
+A plain pattern or a type attached to a name preserves the
 binding names and the answers. The [sequence test](../build/tests/diagnostic_limits.lyr)
 calls the same grouped function in 4,096 consecutive local bindings.
 After four misses with at least 128 candidates, the parser can use
@@ -91,8 +97,8 @@ and rechecks every hit. It retains the scan if the gap is too small
 or a binding has an invalid span. For each declaration, the parser hashes
 at most as many bytes of binding names as the length of that declaration.
 Ordinary names occupy disjoint spans. Repeated generated spans can exceed
-this budget, in which case the scan still applies. The index expires
-with the answers, before either list can grow.
+this budget, in which case the scan still applies. Splitting shared inputs also discards
+the index. It expires before either list can grow.
 
 The [unit limits test](../build/tests/limits.lyr) puts 1,024 bindings
 and 8,192 grouped calls in one declaration and shadows the callee
