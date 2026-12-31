@@ -235,6 +235,12 @@ product walk starts with zero and adds the product to it. That addition
 copies a record for every limb below the most significant one. The
 direct path also keeps the original limbs when one factor is one.
 
+For a product of two numerals greater than one with a numeral addend,
+take either single-limb factor as the multiplier and start the one
+row with the addend. This avoids retaining a separate product and its
+limbs. When both factors need several limbs, multiply first. Otherwise
+each row could copy most of a long addend.
+
 Multiplying a sum by zero returns zero and multiplying by one reuses
 the sum. For a larger numeral, link the terms in reverse order and
 scale only their coefficients. Start with the constant, if present.
