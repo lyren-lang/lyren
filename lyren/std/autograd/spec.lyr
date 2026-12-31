@@ -10,8 +10,10 @@ let env.core.(
   result.(err, ok, result),
 )
 let env.std.(
-  autograd, autograd.replay, linalg.host, linalg.products,
+  autograd, autograd.ahead, autograd.replay, linalg.host, linalg.products,
+  linalg.stream,
   testing.(expect, it, missed, suite),
+  vec,
 )
 
 let room := arena 100000
@@ -370,6 +372,65 @@ let main :=
       )
       same (autograd.value w t) first[0..6]
       replay.train_each_on host.run 2 y weights[0..1] 1 good[0..1] losses t
+    with it "trains on batches sent ahead like one list for all and lends the tape"
+      let t := mut (autograd.empty_in room)
+      let u := mut (autograd.empty_in room)
+      let data : array f32 18 := [
+        0.5, -1, 2, 1.5, 0.25, -0.5, 1, 2, -0.5, 0.75, 3, 1.25, -0.25, 1, 0.5, 2, -1.5,
+        1
+      ]
+      let first   : array f32 6 := [0.5, 1.5, 1, -2, 0.75, 2]
+      let targets : array u32 6 := [1, 0, 0, 1, 1, 1]
+      let high    : array u32 2 := [1, 2]
+      let none    : array f32 6 := [0, 0, 0, 0, 0, 0]
+      let (x, w, y) := classifier data[0..6] first[0..6] targets[0..2] t
+      let (p, q, z) := classifier data[0..6] first[0..6] targets[0..2] u
+      let batches := autograd.leaf 6 3 data[0..18] t
+      let marks   := autograd.leaf 6 1 none[0..6]  t
+      let losses  := autograd.leaf 1 3 none[0..3]  t
+      let sent    := autograd.leaf 4 3 data[0..12] u
+      let classes := autograd.leaf 4 1 none[0..4]  u
+      let costs   := autograd.leaf 1 2 none[0..2]  u
+      autograd.write_classes marks targets[0..6] t
+      let all := [
+        replay.feed (into := x, from := batches),
+        replay.feed (into := y, from := marks),
+      ]
+      let some_of := [
+        replay.feed (into := p, from := sent),
+        replay.feed (into := z, from := classes),
+      ]
+      let weights := [w]
+      let others  := [q]
+      replay.train_each_on host.run 3 y weights[0..1] 0.25 all[0..2] losses t
+      let device := stream.at_once host.run
+      let c      := mut (ahead.empty_in room)
+      let there  := ahead.open device 2 z others[0..1] 0.25 some_of[0..2] costs u c
+      expect "${there}" "true"
+      refused (with (attempt bounds) (ahead.send device q data[0..7] u c))
+      refused (with (attempt bounds) (ahead.send device z data[0..1] u c))
+      refused (
+        with (attempt bounds) (ahead.send_classes device classes 2 high[0..2] u c)
+      )
+      refused (with (attempt bounds) (ahead.start device 3 c))
+      ahead.send device sent data[0..12] u c
+      ahead.send_classes device classes 2 targets[0..4] u c
+      ahead.start device 2 c
+      ahead.send device sent data[12..18] u c
+      ahead.send_classes device classes 2 targets[4..6] u c
+      ahead.start device 1 c
+      let pair := mut (vec.empty_in room ())
+      let last := mut (vec.empty_in room ())
+      vec.grow 2 (| _ -> f32 0) pair
+      vec.grow 1 (| _ -> f32 0) last
+      ahead.receive device pair c
+      ahead.receive device last c
+      among 0 (vec.view pair) (autograd.value losses t)
+      among 2 (vec.view last) (autograd.value losses t)
+      expect "${vec.len u.values + vec.len u.grads}" "0"
+      ahead.close device u c
+      same (autograd.value q u) (autograd.value w t)
+      same (autograd.grad  q u) (autograd.grad  w t)
     with it "refuses to replay a custom rule, a matrix or a computed weight"
       let t := mut (autograd.empty_in room)
       let a : array f32 2 := [2, 3]
@@ -387,6 +448,10 @@ let main :=
       same (autograd.grad x t) dx[0..2]
       replay.gradients y t
       same (autograd.grad x t) dx[0..2]
+
+let among :
+  u32 -> slice f32 -> slice f32 -> () / missed, alloc, fail oom, fail bounds :=
+  | from some_of all -> same some_of all[from..from + slice.len some_of]
 
 let kept : u32 -> slice f32 -> slice f32 -> () / missed, alloc, fail oom, fail bounds :=
   | k losses loss -> same losses[k..k + 1] loss

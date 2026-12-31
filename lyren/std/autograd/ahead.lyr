@@ -1,0 +1,127 @@
+// Train on batches that arrive while the device still works on earlier ones.
+// The device has the values and gradients of the tape from open to close.
+// Until then the tape itself holds none, so reading them fails with bounds.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(f32, u32),
+  result.(err, ok),
+)
+let env.std.(
+  autograd,
+  autograd.(tape, variable),
+  autograd.replay,
+  autograd.replay.(feed),
+  linalg.commands.(command),
+  linalg.loss, linalg.stream,
+  linalg.stream.(session, stream),
+  vec,
+)
+
+// The list of a tape for up to count steps, and where the losses lie. Marks
+// holds classes on their way to the device.
+let {pub} course := (
+  session : session,
+  plan    : vec command,
+  marks   : vec f32,
+  length  : u32,
+  losses  : u32,
+)
+
+let {pub} empty_in : provider -> course :=
+  | room ->
+    course (
+      session := stream.empty_in room,
+      plan    := vec.empty_in room (),
+      marks   := vec.empty_in room (),
+      length  := 0,
+      losses  := 0,
+    )
+
+// Prepare lists of up to count steps, as replay.train_each_on would run them.
+// The answer says whether the device is there.
+let {pub} open :
+  ref stream -> u32 -> ref variable -> slice variable -> f32 -> slice feed ->
+    ref variable -> mut tape -> mut course ->
+    bool / alloc, fail oom, fail bounds, state :=
+  | device count loss weights rate feeds losses t c -> (
+    let length := replay.plan_each count loss weights rate feeds losses t;
+    vec.truncate 0 c.plan;
+    match vec.append (vec.view t.plan) c.plan with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    c.length := length;
+    c.losses := t.steps[autograd.index losses t].start;
+    let begin := device.open;
+    begin t.values t.grads c.session
+  )
+
+// Give the next list new items for a leaf, or for the first part of it.
+let {pub} send :
+  ref stream -> ref variable -> slice f32 -> ref tape -> mut course ->
+    () / fail oom, fail bounds, state :=
+  | device leaf items t c -> (
+    let at  := room_for leaf (slice.len items) t;
+    let put := device.send;
+    put at items c.session
+  )
+
+// The same for classes, all of which have to be below width.
+let {pub} send_classes :
+  ref stream -> ref variable -> u32 -> slice u32 -> ref tape -> mut course ->
+    () / alloc, fail oom, fail bounds, state :=
+  | device leaf width labels t c -> (
+    let n  := slice.len labels;
+    let at := room_for leaf n t;
+    match loss.below width 0 labels with
+      | true  -> ()
+      | false -> fail (bounds ());
+    vec.truncate 0 c.marks;
+    blanks n c.marks;
+    loss.mark n labels 0 c.marks;
+    let put := device.send;
+    put at (vec.view c.marks) c.session
+  )
+
+let blanks : u32 -> mut (vec f32) -> () / alloc, fail oom, state :=
+  | 0 _  -> ()
+  | n xs -> match vec.push 0 xs with
+    | ok _  -> blanks (n - 1) xs
+    | err _ -> fail (oom ())
+
+// Where a leaf starts, if n items fit into it.
+let room_for : ref variable -> u32 -> ref tape -> u32 / fail bounds :=
+  | leaf n t -> (
+    let s := t.steps[autograd.index leaf t];
+    match s.op with
+      | autograd.input when n ≤ s.rows * s.cols -> s.start
+      | _                                       -> fail (bounds ())
+  )
+
+// Train for some steps on what was sent. Only stream.most lists may be ahead.
+let {pub} start :
+  ref stream -> u32 -> mut course -> () / alloc, fail oom, fail bounds, state :=
+  | device steps c -> (
+    let list := vec.view c.plan;
+    let run  := device.start;
+    run list[0..steps * c.length] c.losses steps c.session
+  )
+
+// Wait for the oldest list and take the loss of each of its steps.
+let {pub} receive :
+  ref stream -> mut (vec f32) -> mut course -> () / fail oom, fail bounds, state :=
+  | device out c -> (
+    let take := device.receive;
+    take out c.session
+  )
+
+// Wait for all lists and bring the values and gradients back to the tape.
+let {pub} close :
+  ref stream -> mut tape -> mut course -> () / fail oom, fail bounds, state :=
+  | device t c -> (
+    let end := device.close;
+    end t.values t.grads c.session
+  )

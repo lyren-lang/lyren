@@ -334,6 +334,34 @@ commands of a step, 0.5 ps for a term of a product and 40 ps for an item. It sta
 slowly after a pause. With that it chose the faster device for K = 1. For larger K it
 took up to 1.5 times as long as the other device near the limit.
 
+### Batches ahead
+
+`autograd.ahead` sends the next list while the GPU runs the one before. Both versions of
+the [example](../../lyren/examples/autograd/README.md) trained on Fashion-MNIST in turns
+with the other programs of its table. These are the milliseconds of an epoch, as the
+median and [min, max] of the epochs 2 to 5 in three runs.
+
+| Device, images in a batch | One list, then the next batches | Batches ahead |
+| --- | ---: | ---: |
+| Metal, 128 | 254 [246, 257] | 151 [151, 159] |
+| Metal, 1,024 | 174 [165, 179] | 97 [96, 101] |
+| Accelerate, 128 | 409 [407, 412] | 405 [404, 417] |
+| Accelerate, 1,024 | 343 [342, 345] | 357 [355, 360] |
+
+- **Pauses.** Before, the GPU rested for 95 to 97 ms between the 39 lists of an epoch:
+  60 ms for reading, 18 ms for encoding and the rest for the end and the start of a list.
+  Now it does not rest between them.
+- **Load.** On a busier Mac Metal went from 337 [323, 523] to 148 [146, 158] ms, and from
+  240 [165, 330] to 99 [96, 134] ms with the larger batch.
+- **Length of a list.** With 1, 2, 4, 6, 12 or 24 steps in a list the medians stayed
+  between 150 and 155 ms. The example keeps twelve, which leaves the program 4 ms to
+  prepare the next list.
+- **Memory.** The GPU works on a copy outside the heap of the program. A stream of
+  `at_once` works on the buffers of the tape.
+- **On the CPU.** Accelerate took 4% longer with the larger batch. The cause is not
+  known.
+- **Results.** Losses and right answers of all epochs were the same in both versions.
+
 ### Commands on the CPU
 
 `metal.run` weighs these prices against those of the GPU. The products come from a fit

@@ -2,26 +2,29 @@
 // same network on the GPU and on the CPU, first with one list for each step
 // and then with one for three steps. The answer tells whether Metal is
 // available, ran every step, and gave the same loss, weights and gradients.
+// Batches that go ahead to the GPU have to give the same bits as one list.
 let env.core.(
   arith.(bits),
   array.(array, slice, vec),
   bool.(bool, false, true),
-  effect.(attempt, fail, state),
+  effect.(attempt, diverge, fail, state),
   failure.(bounds, oom),
-  mem.(alloc, arena, mut, provider),
+  mem.(alloc, arena, mut, provider, ref),
   num.(f32, u32),
   result.(err, ok),
 )
 let env.std.(
-  autograd, autograd.replay,
+  autograd, autograd.ahead,
+  autograd.(tape, variable),
+  autograd.replay,
   linalg.commands.(command, device),
-  linalg.host, linalg.metal,
+  linalg.host, linalg.metal, linalg.stream, vec,
 )
 
 let main :=
   | () -> with attempt
     match metal.available () with
-      | true  -> (true, compare ())
+      | true  -> (true, compare () ∧ goes_ahead metal.on_gpu)
       | false -> (false, false)
 
 let compare : () -> bool / alloc, fail oom, fail bounds, state :=
@@ -53,17 +56,9 @@ let train :
     let labels := mut (vec.empty_in room ());
     draw 90000 7 data;
     classes 900 labels;
-    let x       := autograd.leaf 300 100 data[0..30000]    t;
-    let w       := autograd.leaf 240 100 data[3000..27000] t;
-    let v       := autograd.leaf 10  240 data[100..2500]   t;
-    let bias    := autograd.leaf 1   240 data[500..740]    t;
-    let sum     := autograd.add (autograd.linear x w t) bias t;
-    let hidden  := autograd.silu (autograd.relu sum t) t;
-    let scores  := autograd.linear hidden v t;
-    let error   := autograd.cross_entropy scores labels[0..300] t;
-    let decay   := autograd.scale (autograd.sum (autograd.mul w w t) t) 0.0001 t;
-    let loss    := autograd.add error decay t;
-    let weights := [w, v, bias];
+    let n := layers (vec.view data) labels[0..300] t;
+    let (x, w, v, error, loss) := (n.x, n.w, n.v, n.error, n.loss);
+    let weights := [w, v, n.bias];
     replay.train_on run loss weights[0..3] 0.05 t;
     replay.train_on run loss weights[0..3] 0.05 t;
     let batches := autograd.leaf 900 100 (vec.view data) t;
@@ -82,6 +77,93 @@ let train :
       copy (autograd.grad  w      t) room,
     )
   )
+
+let network := (
+  x     : variable,
+  w     : variable,
+  v     : variable,
+  bias  : variable,
+  error : variable,
+  loss  : variable,
+)
+
+let layers :
+  slice f32 -> slice u32 -> mut tape -> network / alloc, fail oom, fail bounds, state :=
+  | data labels t -> (
+    let x      := autograd.leaf 300 100 data[0..30000]    t;
+    let w      := autograd.leaf 240 100 data[3000..27000] t;
+    let v      := autograd.leaf 10  240 data[100..2500]   t;
+    let bias   := autograd.leaf 1   240 data[500..740]    t;
+    let sum    := autograd.add (autograd.linear x w t) bias t;
+    let hidden := autograd.silu (autograd.relu sum t) t;
+    let scores := autograd.linear hidden v t;
+    let error  := autograd.cross_entropy scores labels[0..300] t;
+    let decay  := autograd.scale (autograd.sum (autograd.mul w w t) t) 0.0001 t;
+    let loss   := autograd.add error decay t;
+    network (x := x, w := w, v := v, bias := bias, error := error, loss := loss)
+  )
+
+let shared := arena 40000000
+
+// Three steps in one list, and then two and one where the last batch arrives
+// while the GPU may still work on the first two. Close has to wait for it.
+let goes_ahead :
+  ref stream.stream -> bool / alloc, diverge, fail oom, fail bounds, state :=
+  | device -> (
+    let data   := mut (vec.empty_in shared ());
+    let labels := mut (vec.empty_in shared ());
+    let pair   := mut (vec.empty_in shared ());
+    let t      := mut (autograd.empty_in shared);
+    let u      := mut (autograd.empty_in shared);
+    let c      := mut (ahead.empty_in    shared);
+    draw 90000 7 data;
+    classes 900 labels;
+    vec.grow 2 (| _ -> f32 0) pair;
+    let a       := layers (vec.view data) labels[0..300] t;
+    let batches := autograd.leaf 900 100 (vec.view data) t;
+    let marks   := autograd.leaf 900 1 data[0..900] t;
+    let losses  := autograd.leaf 1   3 data[0..3]   t;
+    autograd.write_classes marks (vec.view labels) t;
+    let all := [
+      replay.feed (into := a.x,     from := batches),
+      replay.feed (into := a.error, from := marks),
+    ];
+    let weights := [a.w, a.v, a.bias];
+    replay.train_each_on strict 3 a.loss weights[0..3] 0.05 all[0..2] losses t;
+    let b     := layers (vec.view data) labels[0..300] u;
+    let sent  := autograd.leaf 600 100 data[0..60000] u;
+    let kinds := autograd.leaf 600 1   data[0..600]   u;
+    let costs := autograd.leaf 1   2   data[0..2]     u;
+    autograd.write_classes kinds labels[0..600] u;
+    let some_of := [
+      replay.feed (into := b.x,     from := sent),
+      replay.feed (into := b.error, from := kinds),
+    ];
+    let others := [b.w, b.v, b.bias];
+    match ahead.open device 2 b.loss others[0..3] 0.05 some_of[0..2] costs u c with
+      | true  -> ()
+      | false -> fail (bounds ());
+    ahead.send device sent data[0..60000] u c;
+    ahead.send_classes device kinds 10 labels[0..600] u c;
+    ahead.start device 2 c;
+    ahead.send device sent data[60000..90000] u c;
+    ahead.send_classes device kinds 10 labels[600..900] u c;
+    ahead.start   device 1    c;
+    ahead.receive device pair c;
+    ahead.close   device u    c;
+    equal 2 0 (vec.view pair) (autograd.value losses t)
+      ∧ equal 1 2 (autograd.value costs u) (autograd.value losses t)
+      ∧ equal 24000 0 (autograd.value b.w u) (autograd.value a.w t)
+      ∧ equal 2400 0 (autograd.value b.v u) (autograd.value a.v t)
+      ∧ equal 24000 0 (autograd.grad b.w u) (autograd.grad a.w t)
+  )
+
+// The first n items have the bits of those behind an index.
+let equal : u32 -> u32 -> slice f32 -> slice f32 -> bool / fail bounds :=
+  | 0 _ _ _    -> true
+  | n from a b -> match (bits.u32 a[n - 1], bits.u32 b[from + n - 1]) with
+    | (x, y) when x = y -> equal (n - 1) from a b
+    | _                 -> false
 
 let copy : slice f32 -> provider -> vec f32 / alloc, fail oom, state :=
   | data room -> (

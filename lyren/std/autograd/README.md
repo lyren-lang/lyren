@@ -190,9 +190,32 @@ tape first and train with `train_each_on`. A `feed` says which leaf holds the it
 all steps, one step after another, and what they stand for: another leaf, or the classes
 of a cross entropy, stored with `autograd.write_classes`. The leaf `losses` receives the
 loss of each step. The steps give the same bits as one `train_on` for each. The
-[example](../../examples/autograd/train.lyr) trains twelve batches at a time, and the
 [benchmark](../../../.x/bench/autograd.md#several-steps-in-one-submission) shows what
 that saves.
+
+### Batches ahead
+
+`env.std.autograd.ahead` sends the next batches while the device still trains on the
+ones before, so that a GPU never waits for the program. It takes a
+[stream](../linalg/README.md#streams), such as `metal.on_gpu`, and a `course` from
+`ahead.empty_in`.
+
+| Call | Result |
+| --- | --- |
+| `open device count loss weights rate feeds losses t c` | Prepare lists of up to count steps, with the inputs of `train_each_on`. False if the device is missing |
+| `send device leaf items t c` | New items for a leaf that a feed reads from, or for its first part |
+| `send_classes device leaf width labels t c` | The same for classes below width |
+| `start device steps c` | Train for some steps on what was sent, without a wait |
+| `receive device out c` | Wait for the oldest list and take the loss of each of its steps |
+| `close device t c` | Wait for all lists and bring the values and gradients back |
+
+Start two lists, then receive one before each further `send`. Between `open` and `close`
+the device has the numbers of the tape, so `value` and `grad` fail with `bounds`. The
+weights and losses have the same bits as after `train_each_on`. The
+[example](../../examples/autograd/train.lyr) trains this way, and the
+[benchmark](../../../.x/bench/autograd.md#batches-ahead) shows what it saves.
+
+### What a replay leaves
 
 - After `train`, `value loss t` is the loss before the update. The gradients of
   the weights and of steps on the way to them are defined. Other leaves, such
