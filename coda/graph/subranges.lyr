@@ -5,6 +5,8 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+let env.package.graph.places
+
 let env.package.graph.cells
 
 let env.package.graph.code
@@ -224,12 +226,149 @@ let {pub} find : bytes -> u32 -> u32 -> u32 :=
     | _ when k = reached  -> 0
     | _ -> (
       let h     := flow.nth b reached k;
-      let found := match rings.is_header b h with
-        | false -> 0
-        | true  -> match cells.load b (flow.start b h) with
-          | 2 -> start b reached h k
-          | _ -> 0;
+      let found := match true with
+        | _ when misses (rings.is_header b h) -> 0
+        | _ when cells.load b (flow.start b h) = 2 -> match start b reached h k with
+          | 0 -> ordered b h
+          | m -> m
+        | _                                        -> 0;
       match found with
         | 0 -> find b reached (k + 1)
         | _ -> found
+    )
+
+// Specialize a back edge of H(i, j) that preserves i <u j. Only
+// the comparison and its switch may be skipped. The original bit
+// stays true throughout a run of consecutive specialized iterations.
+let ordered : bytes -> u32 -> u32 :=
+  | b h -> (
+    let at := flow.ending b h;
+    let i  := flow.first_value b h;
+    let d  := code.after_list b (flow.start b h);
+    match true with
+      | _ when misses (d + 6 = at)               -> 0
+      | _ when misses (cells.load b d = 16)      -> 0
+      | _ when misses (cells.load b (d + 2) = i) -> 0
+      | _ when misses (cells.load b (d + 4) = i + 1)  -> 0
+      | _ when misses (code.operation b at = 24)      -> 0
+      | _ when misses (cells.load b (at + 2) = i + 2) -> 0
+      | _ when misses (cells.load b (at + 4) = 1)     -> 0
+      | _ when 0 < cells.load4 b (at + 6)             -> 0
+      | _ when 0 < cells.load b (at + 12)             -> 0
+      | _ when 0 < cells.load b (at + 16)             -> 0
+      | _ when 96 < cells.load b places.value_count   -> 0
+      | _ -> split b h (cells.load b (at + 14)) (cells.load b (at + 10))
+  )
+
+// The two successor subtrees must partition all strict descendants
+// of H. The writer visits each subtree together. Give both roots a
+// fresh pair of inputs so the side exit from A to Z also passes the
+// latest i and j. Only H can enter A before we redirect back edges.
+let split : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h a z -> match true with
+    | _ when a = z -> 0
+    | _ when misses (flow.parent b a = h)               -> 0
+    | _ when misses (flow.parent b z = h)               -> 0
+    | _ when 0 < rings.next_way b (rings.first_way b a) -> 0
+    | _ when always b h a (rings.first_way b h) 9 -> (
+      let _ := stand.decide b h (flow.ending b h + 14);
+      1
+    )
+    | _ when flow.weight b a + flow.weight b z + 1 = flow.weight b h ->
+      match redirect b h a (rings.first_way b h) 8 0 with
+        | 0     -> 0
+        | found -> (
+          let _ := cells.store b stand.grafted h;
+          let _ := cells.store b (stand.grafted + 2) a;
+          let _ := cells.store b (stand.grafted + 4) z;
+          let _ := stand.mark_loops b 10;
+          found
+        )
+    | _                                                              -> 0
+
+// When every incoming edge establishes the order, even a fresh
+// entry, only H changes. The first entrance cannot come from A.
+let always : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h a edge left -> match edge with
+    | 0               -> true
+    | _ when left = 0 -> false
+    | _ -> (
+      let n    := rings.way_from b edge;
+      let last := flow.ending b n;
+      let ok   := match true with
+        | _ when misses (code.operation b last = 23) -> false
+        | _ when flow.dominates b a n -> carries b (flow.first_value b h) a n last
+        | _ -> (
+          let x := cells.load b (last + 6);
+          let y := cells.load b (last + 8);
+          match true with
+            | _ when misses (stand.is_i32_literal b x) -> false
+            | _ when stand.is_i32_literal b y -> stand.word_of b x < stand.word_of b y
+            | _                               -> false
+        );
+      match ok with
+        | false -> false
+        | true  -> always b h a (rings.next_way b edge) (left - 1)
+    )
+
+// A jump back to H from inside A may go to A directly. All other
+// entries, including switches and unproved updates, still test H.
+let redirect : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h a edge left found -> match edge with
+    | 0               -> found
+    | _ when left = 0 -> found
+    | _ -> (
+      let n    := rings.way_from b edge;
+      let last := flow.ending b n;
+      let more := match true with
+        | _ when misses (code.operation b last = 23) -> 0
+        | _ when misses (flow.dominates b a n)       -> 0
+        | _ when carries b (flow.first_value b h) a n last -> (
+          let _ := stand.decide b n (flow.ending b h + 14);
+          1
+        )
+        | _                                                -> 0;
+      redirect b h a (rings.next_way b edge) (left - 1) (found + more)
+    )
+
+// Given i < j < limit, i or i+1 stays below j+1, without wrap.
+let carries : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b i a n last -> (
+    let x := cells.load b (last + 6);
+    let y := cells.load b (last + 8);
+    match true with
+      | _ when misses (increased b (i + 1) y) -> false
+      | _ when x = i           -> below_max b a n (i + 1) 8
+      | _ when increased b i x -> below_max b a n (i + 1) 8
+      | _                      -> false
+  )
+
+let increased : bytes -> u32 -> u32 -> bool :=
+  | b x y -> (
+    let d := stand.definition b y;
+    match stand.is_operation b d 1 with
+      | false -> false
+      | true  -> match cells.load b (d + 2) = x with
+        | false -> false
+        | true  -> (
+          let k := cells.load b (d + 4);
+          match stand.is_i32_literal b k with
+            | false -> false
+            | true  -> stand.word_of b k = 1
+        )
+  )
+
+let below_max : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b a n j left -> match true with
+    | _ when a = n    -> false
+    | _ when left = 0 -> false
+    | _ -> (
+      let bounded := match limits.told b n with
+        | limits.silent -> false
+        | limits.apart (x, _, gap) -> match gap with
+          | 1 -> x = j
+          | _ -> false;
+      match bounded with
+        | true  -> true
+        | false -> below_max b a (flow.parent b n) j (left - 1)
     )

@@ -185,12 +185,44 @@ levels and eight blocks on the dominator path. Reject two updates
 from one switch. Report the number of switches decided in the first
 loop for which the proof removes a test. See the [examples](../../tests/compiler/coda/graph/README.md#shrinking-intervals).
 
+## Ordered indices
+
+Another two-input header takes `i, j`, computes `i <u j` and switches on
+that bit. A filter often has two paths through this loop. Before the first
+discard, the output and input indices are equal. Once the output index
+lags behind, every following iteration can skip the comparison.
+
+On the true arm require a dominating test of `j <u limit` before a jump
+back to the header. Then `i < j < limit`, so neither index can wrap when
+incremented. Both `(i, j+1)` and `(i+1, j+1)` preserve the strict order.
+When every incoming edge is such a jump or supplies an ordered literal
+pair, take the true edge unconditionally. The first entry must supply
+literals. Otherwise redirect only the jumps proved inside the true arm.
+A switch or another update keeps going through the header.
+
+Both successors must have no inputs and the header as immediate
+dominator. The true arm must have only the header as predecessor.
+To redirect individual jumps, require the two dominator subtrees to
+cover all strict descendants of the header. [joined.lyr](joined.lyr)
+adds two inputs at each root. The writer visits each subtree together,
+so it can give those inputs the names of the indices for that entire
+subtree. The header and side exits pass the current pair. A redirected
+jump passes the pair originally destined for the header. The original
+comparison bit remains true on every redirected edge, including when
+another instruction uses it. No other header instruction may be skipped.
+
+Limit this rule to 96 values before the four new inputs and 64 reachable
+blocks. Check up to eight dominators for the upper bound and nine
+incoming edges for the unconditional decision. Otherwise consider the
+first eight incoming edges separately. Report one decision or the number
+of redirected jumps. See the [tests](../../tests/compiler/coda/graph/README.md#ordered-indices).
+
 ## Files
 
 | File | Contents |
 | --- | --- |
 | [assured.lyr](assured.lyr) | Which loops get a copy |
-| [subranges.lyr](subranges.lyr) | Which intervals stay inside the original extent |
+| [subranges.lyr](subranges.lyr) | Shrinking intervals and ordered index pairs |
 | [limits.lyr](limits.lyr) | What a value has to do to stay below a limit |
 | [twice.lyr](twice.lyr), [annex.lyr](annex.lyr) | The tests and the copy, and how blocks are written behind a function |
 | [rings.lyr](rings.lyr) | The loops of a function |

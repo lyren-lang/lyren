@@ -341,6 +341,16 @@ signed operations and divisors that are zero, one, even or unknown.
 the last words. The [rule](../../../../coda/graph/reduction.md#divisibility)
 only changes single-use unsigned remainders.
 
+### Ordered indices
+
+[Two updates](modules/ordered_indices.coda) either advance both indices
+or advance only the second. [Both jumps](modules/ordered_indices_less.coda)
+can skip the next comparison. The side exit must still pass the latest
+indices and the comparison bit. [rewrites.txt](rewrites.txt) checks ties,
+reverse order, both updates and unsigned limits. [subranges.txt](subranges.txt)
+varies one latch at a time, the seed, the guarding edge, the signedness,
+a second entry and charges. See the [proof](../../../../coda/graph/assured.md#ordered-indices).
+
 ### Shrinking intervals
 
 [subranges](modules/subranges.coda) searches the ordered sequence
