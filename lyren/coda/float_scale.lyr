@@ -1,22 +1,23 @@
 // Emit the integer arithmetic of chapter 15. Each of the three scaled
-// integers has 784 bytes in the caller's frame. Groups of four decimal
+// integers has its bytes in the caller's frame. Groups of four decimal
 // digits fit a word even after multiplication by 5^8 and a carry.
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// rt_scale_float(m, exponent + 1100, dest) -> digit count.
-// Start with the nonzero significand in base 10000, least group first.
+// rt_scale_float(low, high, exponent + float_decimal_zero, dest) -> digit count.
+// Start with the nonzero significand in base 10000, least group first. Only an f128 has
+// a high word.
 let emit_scale_float : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let x      := begin_digit_helper e f 3;
-    let exp    := x + 1;
-    let dest   := x + 2;
+    let x      := begin_digit_helper e f 4 2;
+    let exp    := x + 2;
+    let dest   := x + 3;
     let radix  := emit_const64 e f 10000 0 0;
     let zero   := emit_const64 e f 0     0 0;
     let seed   := ir_new_i64_i32_block e f;
     let batch  := ir_new_i32_block e f 2;
     let unpack := ir_new_i32_block e f 2;
-    let _      := ir_end_jump f seed (dec_push_two e f x dest) 2;
+    let _      := emit_wide_seed e f x dest radix seed;
     let m      := digit_enter f seed;
     let group  := emit_unary e f op_wrap (digit_op e f op_rem_u m radix) 0;
     let _      := emit_store32 e f (m + 1) group 0;
@@ -30,6 +31,42 @@ let emit_scale_float : bytes -> bytes -> bytes -> bytes -> u32 :=
     host_print b e o f rt_scale_float
   )
 
+// Take groups off a number of two words until its high word is zero. Each of the three
+// divisions has a rest below 10000 above 32 bits.
+let emit_wide_seed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f x dest radix seed -> (
+    let zero  := emit_const64 e f 0  0 0;
+    let half  := emit_const64 e f 32 0 0;
+    let mask  := emit_const64 e f 4294967295 0 0;
+    let types := load_word f ir_atype_count_off;
+    let _     := ir_push_atype e f coda_i64 0;
+    let _     := ir_push_atype e f coda_i64 0;
+    let _     := ir_push_atype e f coda_i32 0;
+    let wide  := ir_new_block e f types 3 0;
+    let step  := ir_new_i32_block e f 0;
+    let _     := ir_end_jump f wide (decimal_args e f x (x + 1) dest) 3;
+    let low   := digit_enter f wide;
+    let high  := low + 1;
+    let pos   := low + 2;
+    let some  := digit_op e f op_ne high zero;
+    let _     := ir_end_test e f some step 0 0 seed (dec_push_two e f low pos) 2;
+    let _     := ir_enter_block f step;
+    let rest  := digit_op e f op_rem_u high radix;
+    let first := digit_op e f op_or (digit_op e f op_shl rest half)
+      (digit_op e f op_shr_u low half);
+    let left := digit_op e f op_rem_u first radix;
+    let last := digit_op e f op_or (digit_op e f op_shl left half)
+      (digit_op e f op_and low mask);
+    let group := emit_unary e f op_wrap (digit_op e f op_rem_u last radix) 0;
+    let _     := emit_store32 e f pos group 0;
+    let below := digit_op e f op_or
+      (digit_op e f op_shl (digit_op e f op_div_u first radix) half)
+      (digit_op e f op_div_u last radix);
+    let above := digit_op    e f op_div_u high radix;
+    let after := digit_const e f op_add   pos  4;
+    ir_end_jump f wide (decimal_args e f below above after) 3
+  )
+
 // A negative exponent needs a factor of five per bit, with the decimal
 // point adjusted later. A positive one needs a factor of two per bit.
 let emit_digit_batches : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -41,12 +78,13 @@ let emit_digit_batches : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let save     := ir_new_i32_block e f 1;
     let p        := digit_enter f batch;
     let end      := p + 1;
-    let same     := digit_const e f op_eq p 1100;
+    let same     := digit_const e f op_eq p float_decimal_zero;
     let _        := ir_end_test e f same unpack (dec_push_two e f end end) 2 step 0 0;
     let _        := ir_enter_block f step;
-    let negative := digit_const e f op_lt_u p 1100;
-    let short    := digit_const e f op_lt_u (digit_const e f op_sub p 1093) 23;
-    let small    := digit_choice e f negative 5 2;
+    let negative := digit_const e f op_lt_u p float_decimal_zero;
+    let from     := digit_const e f op_sub p (float_decimal_zero - 7);
+    let short    := digit_const  e f op_lt_u  from   23;
+    let small    := digit_choice e f negative 5      2;
     let large    := digit_choice e f negative 390625 65536;
     let factor   := host_either e f short small large;
     let one      := digit_choice e f negative 1 (0 - 1);
@@ -126,13 +164,21 @@ let digit_enter : bytes -> u32 -> u32 :=
 let digit_return : bytes -> bytes -> u32 -> u32 :=
   | e f value -> ir_end_return f (ir_vlist_push e f value 0) 1
 
-// One i64, then words, returning one word.
-let begin_digit_helper : bytes -> bytes -> u32 -> u32 :=
-  | e f count -> (
+// The first `wide` of these inputs are i64, the others words. It returns one word.
+let begin_digit_helper : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f count wide -> (
     let _ := ir_reset f;
-    let _ := ir_push_atype e f coda_i64 0;
-    let _ := ir_push_i32_n e f count;
+    let _ := push_wide_types e f wide;
+    let _ := ir_push_i32_n e f (count + 1 - wide);
     let _ := store_word f ir_fres_start_off count;
     let _ := store_word f ir_fres_count_off 1;
     digit_enter f (ir_new_block e f 0 count 0)
   )
+
+let push_wide_types : bytes -> bytes -> u32 -> u32 :=
+  | e f count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_push_atype e f coda_i64 0;
+      push_wide_types e f (count - 1)
+    )

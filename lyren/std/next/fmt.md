@@ -2,8 +2,8 @@
 
 [Library modules of the next dialect](README.md)
 
-A hole `"${n}"` writes an integer in decimal. For a strict `f32` or `f64`
-it writes the shortest decimal that reads back at that precision.
+A hole `"${n}"` writes an integer in decimal. For a strict float
+of 16 to 128 bits it writes the shortest decimal that reads back at that precision.
 For example, `"${f32 0.1}"` gives `0.1`. A direct `f64` hole gives the
 same digits as `f64.shown`. For a growing text use
 [`builder.add_f64`](builder.md). A decimal literal with no type keeps

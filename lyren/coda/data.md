@@ -93,8 +93,10 @@ joins no text keeps no such drops.
   so that one block holds exactly the text, including any minus sign.
   [The two paths](../../tests/compiler/coda/next/long_programs.txt) of
   `joined_decimal` check that the digits go back even if a later hole fails.
-- [Floating holes](float_text.lyr) share 2352 bytes per function for three
+- [Floating holes](float_text.lyr) share 2,352 bytes per function for three
   scaled integers and keep 25 bytes per hole until the string is built.
+  A function with a hole of an `f128` has 34,800 bytes for them and 44 for
+  that hole.
   [Scaling](float_scale.lyr) writes the value and its rounding boundaries
   in base ten. [Selection](float_cut.lyr) retains the shortest prefix
   whose truncation or successor falls in the interval.

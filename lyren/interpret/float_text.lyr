@@ -4,48 +4,45 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-// A strict f32 or f64 in a text hole becomes a known text before the trace
+// The zero of a decimal exponent, which can be negative.
+let decimal_zero := 17000
+
+// The first field of an exponent for which a power of two has nothing to multiply by
+// five, and how many digits a scaled number has at most, a multiple of four.
+let text_format : u32 -> (u32, u32) :=
+  | word -> (
+    let (exponent, _) := float_shape word;
+    match exponent with
+      | 5  -> (27,   784)
+      | 8  -> (152,  784)
+      | 11 -> (1077, 784)
+      | _  -> (16497, 11600)
+  )
+
+// A strict float in a text hole becomes a known text before the trace
 // leaves the evaluator. The observer can still print a bare result in hex.
 let floating_text : bytes -> u32 -> u32 -> u32 :=
   | v value at -> (
     let word := value_second v value;
     let (negative, high, low) := float_parts v word value;
-    let (field, first, last, bias) := match word with
-      | 58 -> (low / 8388608, 8388608, 255, 152)
-      | _  -> (high / 1048576, 1048576, 2047, 1077);
-    let blank := match word with
-      | 58 -> low % first = 0
-      | _  -> match high % first with
-        | 0 -> low = 0
-        | _ -> false;
+    let rank := float_rank word high low;
     let used := text_used v;
     let out  := byte_place used;
-    match take_room v 25 at with
+    match take_room v 45 at with
       | false -> 0
       | true  -> (
         let start := match negative with
           | false -> out
           | true  -> (let _ := put (v, out, 45); out + 1);
-        let end := match field with
-          | 0 when blank -> (let _ := put (v, start, 48); start + 1)
-          | _ when field = last -> (match blank with
-            | true  -> (let _ := put_word v "inf" start 0 3; start + 3)
-            | false -> (let _ := put_word v "nan" out 0 3; out + 3))
+        let end := match true with
+          | _ when rank = rank_zero     -> (let _ := put (v, start, 48); start + 1)
+          | _ when rank = rank_infinite ->
+            (let _ := put_word v "inf" start 0 3; start + 3)
+          | _ when rank = rank_nan ->
+            (let _ := put_word v "nan" out 0 3; out + 3)
           | _ -> (
-            let hidden := match field with
-              | 0 -> 0
-              | _ -> first;
-            let (hi, lo) := match word with
-              | 58 -> (0, low % first + hidden)
-              | _  -> (high % first + hidden, low);
-            let left := match true with
-              | _ when field < 2 -> 2
-              | _ when blank     -> 1
-              | _                -> 2;
-            let exponent := match field with
-              | 0 -> 1
-              | _ -> field;
-            shortest_text v start hi lo left exponent bias at
+            let (words, field) := text_parts_of v word value high low;
+            shortest_text v start words field word at
           );
         match run_halted v with
           | true  -> 0
@@ -62,17 +59,48 @@ let floating_text : bytes -> u32 -> u32 -> u32 :=
       )
   )
 
+// The significand of a finite number that is not zero, the highest word first, and the
+// field of its exponent, whose least value is 1.
+let text_parts_of : bytes -> u32 -> u32 -> u32 -> u32 -> ((u32, u32, u32, u32), u32) :=
+  | v word value high low -> match quad_word word with
+    | true  -> (
+      let (top, upper, lower, last) := quad_words v value;
+      let (kept, field) := text_field (top % 2147483648) 65536;
+      ((kept, upper, lower, last), field)
+    )
+    | false -> (
+      let (_, kept) := float_shape word;
+      let one := power_of_two ((kept - 1) % 32);
+      match kept with
+        | 53 -> (
+          let (upper, field) := text_field high one;
+          ((0, 0, upper, low), field)
+        )
+        | _  -> (
+          let (lower, field) := text_field low one;
+          ((0, 0, 0, lower), field)
+        )
+    )
+
+let text_field : u32 -> u32 -> (u32, u32) :=
+  | bits one -> match bits / one with
+    | 0     -> (bits, 1)
+    | field -> (bits % one + one, field)
+
 // Scale 4m and both neighbors by 2^(field-bias). For a negative exponent
-// multiply by five instead, retaining the decimal scale. Even the upper
-// endpoint is below 2^56 times 5^1076, or below 2^1025 for a positive
-// exponent. Each of the three integers fits in 784 decimal digits.
+// multiply by five instead, retaining the decimal scale. Up to f64 even the
+// upper endpoint is below 2^56 times 5^1076, or below 2^1025 for a positive
+// exponent, and an f128 has 2^116 times 5^16496. Each of the three integers
+// fits in the digits of text_format.
 // Borrow unused value records for this call. No values are made in it.
 let shortest_text :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | v out hi lo left field bias at -> (
+  bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | v out words field word at -> (
+    let (top, high, next, last) := words;
+    let (bias, room) := text_format word;
     let lower := load_word v 12;
-    let mid   := lower + 784;
-    let upper := mid + 784;
+    let mid   := lower + room;
+    let upper := mid + room;
     let (scale, shift) := match field < bias with
       | true  -> (bias - field, 0)
       | false -> (0, field - bias);
@@ -80,50 +108,90 @@ let shortest_text :
     let _       := take_steps v (batches * (batches + 4) / 4);
     match true with
       | _ when run_step_limit < load_word v 24 -> exceeded v exceeded_steps at
-      | _ when load_word v run_last_place + 16 < upper + 784 ->
+      | _ when load_word v run_last_place + 16 < upper + room ->
         exceeded v exceeded_values at
       | _ -> (
-        let a      := hi * 4 + lo / 1073741824;
-        let b      := lo * 4;
-        let borrow := match b with
-          | 0 -> 1
-          | _ -> 0;
-        let first := scaled_digits v lower (a - borrow) (b - left) scale shift;
-        let count := scaled_digits v mid a b scale shift;
-        let last  := scaled_digits v upper a (b + 2) scale shift;
+        let a     := top * 4 + high / 1073741824;
+        let b     := high * 4 + next / 1073741824;
+        let c     := next * 4 + last / 1073741824;
+        let d     := last * 4;
+        let less  := text_below (a, b, c, d) (left_below words field word);
+        let first := scaled_digits v lower less scale shift;
+        let count := scaled_digits v mid (a, b, c, d) scale shift;
+        let end   := scaled_digits v upper (a, b, c, d + 2) scale shift;
         // The test at each precision now uses the open lower endpoint
         // and the closed upper one, even when a midpoint ends in zeros.
-        let _ := match lo % 2 with
+        let _ := match last % 2 with
           | 0 -> one_less v lower
           | _ -> one_less v upper;
-        let _ := put (v, lower + first, 0);
-        let _ := put (v, mid   + count, 0);
-        let _ := put (v, upper + last,  0);
-        let _ := put (v, lower + count, 0);
-        let (cut, up) := decimal_cut v mid (count - 1) (0 < get (v, upper + count));
+        let _     := put (v, lower + first, 0);
+        let _     := put (v, mid   + count, 0);
+        let _     := put (v, upper + end,   0);
+        let _     := put (v, lower + count, 0);
+        let extra := 0 < get (v, upper + count);
+        let (cut, up) := decimal_cut v mid room (count - 1) extra;
         let _ := match up with
           | true  -> one_more v (mid + cut)
           | false -> 0;
-        let top := match get (v, mid + count) with
+        let lead := match get (v, mid + count) with
           | 0 -> count - 1
           | _ -> count;
         let bottom := skip_zeros v (mid + cut);
-        decimal_form v out (mid + top) bottom (1100 + top - scale)
+        decimal_form v out (mid + lead) bottom (decimal_zero + lead - scale)
       )
   )
 
+// How far the lower midpoint lies from 4m. The neighbor below a power of two is
+// half as far away, except in the least binade.
+let left_below : (u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | words field word -> (
+    let (top, high, next, last) := words;
+    let (_, kept) := float_shape word;
+    let one  := power_of_two ((kept - 1) % 32);
+    let bare := match kept with
+      | 113 -> match top = one with
+        | true  -> jammed high (jammed next last) = 0
+        | false -> false
+      | 53  -> match next = one with
+        | true  -> last = 0
+        | false -> false
+      | _   -> last = one;
+    match true with
+      | _ when field < 2 -> 2
+      | _ when bare      -> 1
+      | _                -> 2
+  )
+
+// Four times a number less one or two.
+let text_below : (u32, u32, u32, u32) -> u32 -> (u32, u32, u32, u32) :=
+  | words left -> (
+    let (a, b, c, d) := words;
+    match true with
+      | _ when 0 < d -> (a, b, c, d - left)
+      | _ when 0 < c -> (a, b, c - 1, d - left)
+      | _ when 0 < b -> (a, b - 1, c - 1, d - left)
+      | _            -> (a - 1, b - 1, c - 1, d - left)
+  )
+
 // Radix 10000 lets even a batch of eight factors of five fit a word.
-// Seed it with the four halves of the binary significand, most significant
+// Seed it with the halves of the binary significand, most significant
 // first, then unpack in place to one digit per byte, least significant first.
-let scaled_digits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | v start hi lo scale shift -> (
-    let a   := times_groups v start start 1 (hi / 65536);
-    let b   := times_groups v start a 65536 (hi % 65536);
-    let c   := times_groups v start b 65536 (lo / 65536);
-    let d   := times_groups v start c 65536 (lo % 65536);
-    let end := scale_groups v start d scale shift;
-    let _   := unpack_groups v start end;
+let scaled_digits : bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | v start words scale shift -> (
+    let (a, b, c, d) := words;
+    let first  := seeded_groups v start start  a;
+    let second := seeded_groups v start first  b;
+    let third  := seeded_groups v start second c;
+    let last   := seeded_groups v start third  d;
+    let end    := scale_groups v start last scale shift;
+    let _      := unpack_groups v start end;
     trim_top v end - start
+  )
+
+let seeded_groups : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v start end word -> (
+    let next := times_groups v start end 65536 (word / 65536);
+    times_groups v start next 65536 (word % 65536)
   )
 
 let times_groups : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -183,17 +251,17 @@ let skip_zeros : bytes -> u32 -> u32 :=
 // At the first differing digit a truncation fits if its prefix exceeds
 // the lower one. Adding one fits if the upper prefix exceeds the middle.
 // When both fit, choose the closer, breaking a tie toward even.
-let decimal_cut : bytes -> u32 -> u32 -> bool -> (u32, bool) :=
-  | v mid i extra -> (
+let decimal_cut : bytes -> u32 -> u32 -> u32 -> bool -> (u32, bool) :=
+  | v mid room i extra -> (
     let n  := get (v, mid + i);
     let up := match extra with
       | true  -> true
-      | false -> n < get (v, mid + 784 + i);
-    match get (v, mid - 784 + i) < n with
+      | false -> n < get (v, mid + room + i);
+    match get (v, mid - room + i) < n with
       | false -> (
         match up with
           | true  -> (i, true)
-          | false -> decimal_cut v mid (i - 1) false
+          | false -> decimal_cut v mid room (i - 1) false
       )
       | true  -> match up with
         | true  -> (i, round_digits v mid i n)
@@ -208,24 +276,24 @@ let round_digits : bytes -> u32 -> u32 -> u32 -> bool :=
       | 5                -> skip_zeros v mid < mid + i - 1
       | _                -> 5 < get (v, mid + i - 1)
 
-// The leading digit has exponent e - 1100. Fixed notation runs from
+// The leading digit has exponent e - decimal_zero. Fixed notation runs from
 // 1e-6 through the last value below 1e21.
 let decimal_form : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | v out top bottom e -> match true with
-    | _ when e - 1094 < 27 -> (match e < 1100 with
+    | _ when e + 6 - decimal_zero < 27 -> (match e < decimal_zero with
       | true  -> (
         let _     := put (v, out, 48);
         let _     := put (v, out + 1, 46);
-        let first := decimal_zeros v (out + 2) (1099 - e);
+        let first := decimal_zeros v (out + 2) (decimal_zero - 1 - e);
         decimal_copy v first top bottom 0
       )
-      | false -> decimal_copy v out top bottom (e - 1099))
+      | false -> decimal_copy v out top bottom (e + 1 - decimal_zero))
     | _ -> (
       let p   := decimal_copy v out top bottom 1;
       let _   := put (v, p, 101);
-      let exp := match e < 1100 with
-        | true  -> (let _ := put (v, p + 1, 45); 1100 - e)
-        | false -> (let _ := put (v, p + 1, 43); e    - 1100);
+      let exp := match e < decimal_zero with
+        | true  -> (let _ := put (v, p + 1, 45); decimal_zero - e)
+        | false -> (let _ := put (v, p + 1, 43); e - decimal_zero);
       decimal_power v (p + 2) exp
     )
 

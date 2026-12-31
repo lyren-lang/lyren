@@ -1,4 +1,4 @@
-// Text holes of f32 and f64. Keep both the result and the temporary digits
+// Text holes of floats. Keep both the result and the temporary digits
 // in the frame. Only the final interpolated string needs a heap allocation.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
@@ -15,37 +15,92 @@ let rt_layout_float := 66
 let lower_float_hole :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f expr ty at -> (
-    let value := lower_scalar b e f expr at;
+    let (low, high) := float_hole_words b e f expr ty at;
     match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> (
-        let word := emit_unary e f op_bits value at;
-        let (bits, single) := match coda_is_f32 e ty with
-          | true  -> (emit_unary e f op_extend_u word at, 1)
-          | false -> (word, 0);
-        let narrow := emit_const32 e f single at;
-        let temp   := float_workspace e f at;
-        // A sign, 0., five zeros and at most 17 significant digits.
-        let out  := fr_alloc_slot e f 25 1 at;
-        let args := decimal_args e f bits narrow temp;
-        let _    := ir_vlist_push e f out at;
-        let len  := emit_rt_call_n e f rt_str_float args 4 1 at;
+        let quad := coda_is_quad e ty;
+        let form := emit_const32 e f (float_hole_form e ty) at;
+        let temp := float_workspace e f quad at;
+        // A sign, 0., five zeros and at most 17 significant digits, or 36 of an f128.
+        let room := match quad with
+          | true  -> 44
+          | false -> 25;
+        let out  := fr_alloc_slot e f room 1 at;
+        let args := decimal_args e f low high form;
+        let _    := ir_vlist_push e f temp at;
+        let _    := ir_vlist_push e f out  at;
+        let len  := emit_rt_call_n e f rt_str_float args 5 1 at;
         (out, len)
       )
   )
 
-// All holes in this function may use the same three buffers. Remember
-// their offset, since the first use need not dominate subsequent uses.
-let float_workspace : bytes -> bytes -> u32 -> u32 :=
-  | e f at -> match load_word f fr_digits_off with
-    | 0 -> (
-      let off   := round_up (load_word f fr_used_off) 4;
-      let place := fr_alloc_slot e f 2352 4 at;
-      let _     := store_word f fr_digits_off (off + 1);
-      place
+// The bits of the number, in the high word of an f128 and one below it, which is zero
+// for the other formats.
+let float_hole_words :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f expr ty at -> match coda_is_quad e ty with
+    | true  -> (
+      let words := lower_wide b e f expr 2 at;
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> (ir_vlist_at f words, ir_vlist_at f (words + 1))
     )
-    | _ -> heap_addr_at e f (load_word f fr_fvid_off)
-      (load_word f fr_digits_off - 1) at
+    | false -> (
+      let value := lower_scalar b e f expr at;
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> (
+          let zero := emit_const64 e f 0 0 at;
+          let bits := match true with
+            | _ when coda_is_half e ty -> emit_unary e f op_extend_u value at
+            | _ when coda_is_f32 e ty  ->
+              emit_unary e f op_extend_u (emit_unary e f op_bits value at) at
+            | _                        -> emit_unary e f op_bits value at;
+          (zero, bits)
+        )
+    )
+
+// How many bits of the fraction the high word has, then those of the exponent from bit
+// 8 on, and from bit 16 on the decimal exponent of field 0, see float_layout.lyr.
+let float_hole_form : bytes -> u32 -> u32 :=
+  | e ty -> match true with
+    | _ when coda_is_half e ty -> 10 + 5 * 256 + (float_decimal_zero - 27) * 65536
+    | _ when coda_is_f32 e ty  -> 23 + 8 * 256 + (float_decimal_zero - 152) * 65536
+    | _ when coda_is_quad e ty -> 48 + 15 * 256 + (float_decimal_zero - 16497) * 65536
+    | _                        -> 52 + 11 * 256 + (float_decimal_zero - 1077) * 65536
+
+// How many bytes each of the three integers has: a multiple of four, and room for the
+// longest one, whose digits are those of 2^116 times 5^16496 for an f128.
+let float_digits := 784
+
+let quad_digits  := 11600
+
+// All holes in this function may use the same three buffers, and those of an f128 serve
+// the others too. Remember their offset, since the first use need not dominate the
+// others. The highest bit says whether they are the large ones.
+let float_workspace : bytes -> bytes -> bool -> u32 -> u32 :=
+  | e f quad at -> (
+    let kept  := load_word f fr_digits_off;
+    let large := 2147483647 < kept;
+    let fits  := match quad with
+      | true  -> large
+      | false -> 0 < kept;
+    match fits with
+      | true  -> (
+        let off := kept % 2147483648 - 1;
+        heap_addr_at e f (load_word f fr_fvid_off) off at
+      )
+      | false -> (
+        let off := round_up (load_word f fr_used_off) 4;
+        let (size, mark) := match quad with
+          | true  -> (quad_digits  * 3, 2147483648)
+          | false -> (float_digits * 3, 0);
+        let place := fr_alloc_slot e f size 4 at;
+        let _     := store_word f fr_digits_off (off + 1 + mark);
+        place
+      )
+  )
 
 let emit_float_text : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> match host_is_needed o rt_str_float with
@@ -57,25 +112,29 @@ let emit_float_text : bytes -> bytes -> bytes -> bytes -> u32 :=
       emit_layout_float b e o f
     )
 
-// rt_str_float(bits, single, temp, out) -> byte count. A single keeps
-// its own rounding interval. Do not convert it to a double.
+// rt_str_float(low, high, form, temp, out) -> byte count. The form keeps the rounding
+// interval of each format, so do not convert the number to another one.
 let emit_str_float : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let x       := begin_digit_helper e f 4;
-    let single  := x + 1;
-    let temp    := x + 2;
-    let out     := x + 3;
-    let last    := digit_choice e f single 255 2047;
-    let bias    := digit_choice e f single 948 23;
-    let width   := digit_choice e f single 23  52;
+    let more   := begin_digit_helper e f 5 2;
+    let x      := more + 1;
+    let form   := more + 2;
+    let temp   := more + 3;
+    let out    := more + 4;
+    let width  := digit_const e f op_and   form 255;
+    let above  := digit_const e f op_shr_u form 8;
+    let raised := digit_op e f op_shl (emit_const32 e f 1 0)
+      (digit_const e f op_and above 255);
+    let last    := digit_const e f op_sub   raised 1;
+    let bias    := digit_const e f op_shr_u form   16;
     let shift   := emit_unary e f op_extend_u width 0;
     let one     := emit_const64 e f 1 0 0;
     let zero    := emit_const64 e f 0 0 0;
-    let hidden  := digit_op e f op_shl   one    shift;
-    let mask    := digit_op e f op_sub   hidden one;
-    let frac    := digit_op e f op_and   x      mask;
-    let clear   := digit_op e f op_eq    frac   zero;
-    let head    := digit_op e f op_shr_u x      shift;
+    let hidden  := digit_op e f op_shl one    shift;
+    let mask    := digit_op e f op_sub hidden one;
+    let frac    := digit_op e f op_and x      mask;
+    let clear   := digit_op e f op_eq (digit_op e f op_or frac more) zero;
+    let head    := digit_op e f op_shr_u x shift;
     let short   := emit_unary e f op_wrap head 0;
     let field   := digit_op e f op_and  short last;
     let sign    := digit_op e f op_lt_u last  short;
@@ -87,23 +146,35 @@ let emit_str_float : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _       := ir_enter_block f special;
     let _       := emit_float_special e f clear start out sign;
     let _       := ir_enter_block f finite;
-    let small   := digit_const e f op_eq field 0;
-    let empty   := ir_new_i32_block e f 0;
-    let digits  := ir_new_i32_block e f 0;
-    let _       := host_when e f (digit_op e f op_and small clear) empty digits;
-    let _       := ir_enter_block f empty;
-    let _       := emit_store8 e f start (emit_const32 e f 48 0) 0;
-    let _       := digit_return e f (digit_const e f op_add sign 1);
-    let _       := ir_enter_block f digits;
-    let normal  := digit_const e f op_ne field 0;
-    let bit     := emit_unary e f op_extend_u normal 0;
-    let m       := digit_op e f op_or  frac (digit_op e f op_shl bit   shift);
-    let exp     := digit_op e f op_add bias (digit_op e f op_add field small);
-    let above   := digit_op e f op_lt_u (emit_const32 e f 1 0) field;
-    let near    := digit_op e f op_and above clear;
-    let end     := emit_float_digits e f temp start m exp near;
+    let limits  := (temp, start, bias, width);
+    let given   := (more, frac, clear, field, shift);
+    let end     := emit_float_number e f limits given sign;
     let _       := digit_return e f (digit_op e f op_sub end out);
     host_print b e o f rt_str_float
+  )
+
+// The number is finite, and its significand has the bits `more` below those of `frac`.
+let emit_float_number :
+  bytes -> bytes -> (u32, u32, u32, u32) -> (u32, u32, u32, u32, u32) -> u32 -> u32 :=
+  | e f limits given sign -> (
+    let (temp, start, bias, width)       := limits;
+    let (more, frac, clear, field, shift) := given;
+    let small  := digit_const e f op_eq field 0;
+    let empty  := ir_new_i32_block e f 0;
+    let digits := ir_new_i32_block e f 0;
+    let _      := host_when e f (digit_op e f op_and small clear) empty digits;
+    let _      := ir_enter_block f empty;
+    let _      := emit_store8 e f start (emit_const32 e f 48 0) 0;
+    let _      := digit_return e f (digit_const e f op_add sign 1);
+    let _      := ir_enter_block f digits;
+    let normal := digit_const e f op_ne field 0;
+    let bit    := emit_unary e f op_extend_u normal 0;
+    let m      := digit_op e f op_or  frac (digit_op e f op_shl bit   shift);
+    let exp    := digit_op e f op_add bias (digit_op e f op_add field small);
+    let upper  := digit_op e f op_lt_u (emit_const32 e f 1 0) field;
+    let near   := digit_op    e f op_and upper clear;
+    let quad   := digit_const e f op_eq  width 48;
+    emit_float_digits e f temp start (more, m) exp near quad
   )
 
 // Only infinity retains the sign.
@@ -122,26 +193,47 @@ let emit_float_special :
 // For a power of two above the first normal binade the predecessor is
 // half as far away. The exponent already accounts for the factor of four.
 let emit_float_digits :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f temp out m exp near -> (
-    let two   := emit_const64 e f 2 0 0;
-    let four  := digit_op e f op_shl m two;
+  bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | e f temp out words exp near quad -> (
+    let (more, m) := words;
+    let two  := emit_const64 e f 2 0 0;
+    let four := digit_op e f op_shl m two;
+    // Only an f128 has a second word, and m is the higher one then.
+    let every := digit_op e f op_sub (emit_const64 e f 0 0 0)
+      (emit_unary e f op_extend_u quad 0);
+    let none  := digit_op e f op_xor every (emit_const64 e f 4294967295 4294967295 0);
+    let below := digit_op e f op_shl more two;
+    let over  := digit_op e f op_shr_u more  (emit_const64 e f 62     0    0);
+    let mid0  := digit_op e f op_or    below (digit_op     e f op_and four none);
+    let mid1  := digit_op e f op_and (digit_op e f op_or four over) every;
     let gap   := digit_op e f op_sub two (emit_unary e f op_extend_u near 0);
-    let low   := digit_op    e f op_sub four gap;
-    let high  := digit_op    e f op_add four two;
-    let mid   := digit_const e f op_add temp 784;
-    let upper := digit_const e f op_add mid  784;
-    let _ := emit_rt_call_n e f rt_scale_float (decimal_args e f low  exp temp)  3 1 0;
-    let n := emit_rt_call_n e f rt_scale_float (decimal_args e f four exp mid)   3 1 0;
-    let _ := emit_rt_call_n e f rt_scale_float (decimal_args e f high exp upper) 3 1 0;
-    let odd   := digit_const e f op_and (emit_unary e f op_wrap m 0) 1;
+    let less  := emit_unary e f op_extend_u (digit_op e f op_lt_u mid0 gap) 0;
+    let low0  := digit_op     e f op_sub mid0        gap;
+    let low1  := digit_op     e f op_sub mid1        less;
+    let high  := digit_op     e f op_add mid0        two;
+    let room  := digit_choice e f quad   quad_digits float_digits;
+    let mid   := digit_op     e f op_add temp        room;
+    let upper := digit_op     e f op_add mid         room;
+    let _     := emit_scaled e f low0 low1 exp temp;
+    let n     := emit_scaled e f mid0 mid1 exp mid;
+    let _     := emit_scaled e f high mid1 exp upper;
+    let odd   := digit_const e f op_and (emit_unary e f op_wrap
+      (digit_op e f op_shr_u mid0 two) 0) 1;
     let range := decimal_args e f mid n odd;
-    let top   := emit_rt_call_n e f rt_cut_float range 3 2 0;
+    let _     := ir_vlist_push e f room 0;
+    let top   := emit_rt_call_n e f rt_cut_float range 4 2 0;
     let index := digit_op e f op_sub top mid;
-    let base  := host_either e f (digit_const e f op_lt_u exp 1100)
-      exp (emit_const32 e f 1100 0);
+    let point := emit_const32 e f float_decimal_zero 0;
+    let base  := host_either e f (digit_op e f op_lt_u exp point) exp point;
     let power := digit_op e f op_add base index;
     let args  := decimal_args e f top (top + 1) power;
     let _     := ir_vlist_push e f out 0;
     emit_rt_call_n e f rt_layout_float args 4 1 0
+  )
+
+let emit_scaled : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f low high exp dest -> (
+    let args := decimal_args e f low high exp;
+    let _    := ir_vlist_push e f dest 0;
+    emit_rt_call_n e f rt_scale_float args 4 1 0
   )

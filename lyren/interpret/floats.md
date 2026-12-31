@@ -189,5 +189,7 @@ format. Scale the significand and the midpoints on both sides to integers
 at a common decimal scale. At each precision, test the truncated prefix
 and its successor against the endpoints. The first precision that admits
 either gives the shortest length. Use the remaining digits to break a tie.
-The [examples](../../tests/next/floats/holes.lyr) cover both formats,
+The [examples](../../tests/next/floats/holes.lyr) cover `f32` and `f64`,
 both directions of a tie, subnormals and the two exponent transitions.
+[Those of 16 and 128 bits](../.x/tests/evaluation/numbers/float_texts.lyr)
+use the same steps with longer integers.
