@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Add to PASSES the keys that suites have in the first parent of HEAD, which for the merge
 # that CI tests is main. A pull request leaves a suite with such a key as it was. Run this
-# from the root of the repository, with a depth of 2 or more. SUITES can be empty for all.
+# from the root of the repository, with a depth of 2 or more. SUITES can be all.
 #
 #     bash tests/compiler/native/base_keys.sh PASSES SUITES
 #
