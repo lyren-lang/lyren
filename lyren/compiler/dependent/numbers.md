@@ -517,9 +517,10 @@ only runs after rejection. A proof of `x <= x` still proves `y <= y`.
   preceding root prefix. The input is untouched, and the checker can
   release all trial remainders before multiplying to check `r*r = q`,
   including zero.
-  On success the checker can release the multiplication scratch while
-  keeping the root. On failure it can also release the candidate and its
-  remainders before the independent check for an impossible index.
+  Each comparison keeps only the order and releases its product. If the
+  square differs, the checker can also release the candidate before the
+  independent check for an impossible index. The lower and upper bounds
+  can then use the same space for multiplication.
   Only `r*r < q < (r+1)*(r+1)` rules out a natural root of the quotient
   `q` (E37). Pair convertible factors in any order. Thus `4*a*b*b*a`
   gives `2*a*b`. At all ones the sum must still be a square. Skip this
