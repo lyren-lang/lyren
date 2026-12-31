@@ -1,5 +1,11 @@
 // The last two symbols differ between the standard and URL alphabets.
-let env.core.(num.(u8, u32), option.(none, option, some))
+let env.core.(
+  arith.(div, rem),
+  array.(slice),
+  mem.(ref),
+  num.(u8, u32),
+  option.(none, option, some),
+)
 
 let {pub} variant := (
   | standard
@@ -25,3 +31,44 @@ let {pub} sextet : variant -> u32 -> option u6 :=
     | _ when code = u32 (sign form 62) -> some 62
     | _ when code = u32 (sign form 63) -> some 63
     | _                                -> none
+
+// Keep the size calculation of the S0 interface, including u32 arithmetic.
+let {pub} encoded_size : variant -> u32 -> u32 :=
+  | standard n -> div (n + 2) 3 * 4
+  | url n      -> div n 3 * 4 + div (rem n 3 * 4 + 2) 3
+
+// A writable buffer and another slice cannot cross the S0 boundary
+// together. Return the number of characters and their little-endian word.
+// The URL form omits padding, so its last word can be short.
+let {pub} encode_group : variant -> ref (slice u8) -> u32 -> (u32, u32) :=
+  | form data i when i < slice.len data -> (
+    let a := u32 data[i];
+    let n := slice.len data - i;
+    let b := match n with
+      | _ when 1 < n ∧ i + 1 < slice.len data -> u32 data[i + 1]
+      | _                                     -> 0;
+    let c := match n with
+      | _ when 2 < n ∧ i + 2 < slice.len data -> u32 data[i + 2]
+      | _                                     -> 0;
+    let first  := u32 (sign form (u6 (div a 4)));
+    let second := u32 (sign form (u6 (rem a 4 * 16 + div b 16)));
+    let low    := first + 256 * second;
+    match n with
+      | 1 -> pad form low 2
+      | _ -> (
+        let third  := u32 (sign form (u6 (rem b 16 * 4 + div c 64)));
+        let prefix := low + 65536 * third;
+        match n with
+          | 2 -> pad form prefix 3
+          | _ -> (
+            let fourth := u32 (sign form (u6 (rem c 64)));
+            (4, prefix + 16777216 * fourth)
+          )
+      )
+  )
+  | _ _ _ -> (0, 0)
+
+let pad : variant -> u32 -> u32 -> (u32, u32) :=
+  | url prefix count  -> (count, prefix)
+  | standard prefix 2 -> (4, prefix + 65536 * 61 + 16777216 * 61)
+  | standard prefix _ -> (4, prefix + 16777216 * 61)

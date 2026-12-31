@@ -62,7 +62,11 @@ a link. [hex.lyr](hex.lyr) spells each byte as two hexadecimal digits.
 | `hex.byte_at text at` | `stands byte` for the two digits at an index, or `fails at` with the index of the first character that is no digit |
 
 [The Base64 alphabets](sextets/sextets.lyr) use `u6` for each group of six
-bits. A character outside the selected alphabet gives `none` before the S0
+bits. The Full encoder returns the character count and a little-endian
+word for up to three input bytes. The S0 caller owns the destination,
+so no mutable buffer crosses the module boundary alongside a second
+slice. It writes four bytes together or just the last two or three
+characters of an unpadded URL ending. A character outside the selected alphabet gives `none` before the S0
 interface converts the result to `digit` or `other`.
 
 `base64.decode` accepts one text for each region. It refuses a missing or
