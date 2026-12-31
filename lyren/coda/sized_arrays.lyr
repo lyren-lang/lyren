@@ -217,7 +217,8 @@ let sized_longest_type : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // Lower a part of a pair. An array with a closed length moves into a place for the
 // longest one, behind which its length stands. Dropping it would need a loop over the
-// elements in use, so an element may own nothing.
+// elements in use, so an element may own nothing. Behind a loan or inside another type
+// there is no such place, so only a value that already counts its elements fits there.
 let lower_sized_part :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f node part at -> (
@@ -228,7 +229,10 @@ let lower_sized_part :
     match true with
       | _ when wanted = 0                -> (vs, vc)
       | _ when opposite (ir_goes_on e f) -> (0, 0)
-      | _ when is_sized e given          -> (vs, vc)
+      | _ when opposite (is_sized e wanted) -> match true with
+        | _ when sized_fits e f wanted given -> (vs, vc)
+        | _                                  -> (unsupported e missing_memory at, 0)
+      | _ when is_sized e given -> (vs, vc)
       | _ when opposite (type_kind e given = type_array) ->
         (unsupported e missing_type_form at, 0)
       | _ -> (
@@ -250,7 +254,27 @@ let lower_sized_part :
       )
   )
 
-// The type of a part of a pair, where its array counts its elements.
+// Whether a value of type `given` has the words of `wanted`, as far as arrays go.
+let sized_fits : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f wanted given -> match true with
+    | _ when coda_same_type e wanted given -> true
+    | _ -> opposite (fr_walk_type e f wanted fr_walk_sized)
+
+// A pattern can open a pair that the value was not made as. So match (n, xs) with, where
+// xs has the length n, gives the name in an arm an array that counts its elements.
+let bind_counted_name :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f name ty vstart count at -> (
+    let fits := match load_word e sized_count_off with
+      | 0 -> true
+      | _ -> sized_fits e f (coda_unloan_value e (coda_node_type b e name)) ty;
+    let _ := match fits with
+      | true  -> 0
+      | false -> unsupported e missing_memory at;
+    ir_bind_node f name vstart count
+  )
+
+// The type of a part of a pair, if any array of the program counts its elements.
 let sized_part : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node part -> match load_word e sized_count_off with
     | 0 -> 0
@@ -270,9 +294,4 @@ let sized_part_at : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when opposite (type_kind e product = type_product) -> 0
     | _ when opposite (at = part) ->
       sized_part_at b e (next_sibling b at) part (resolve e (type_second e product))
-    | _ -> (
-      let wanted := resolve e (type_first e product);
-      match is_sized e wanted with
-        | true  -> wanted
-        | false -> 0
-    )
+    | _                           -> resolve e (type_first e product)
