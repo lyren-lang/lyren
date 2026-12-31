@@ -47,4 +47,6 @@ on one thread, and `worker_channels` meetings of two. Suites 93 and 94 hold up e
 operation of [held_channels.txt](../../tests/compiler/coda/next/stress/held_channels.txt).
 There a sleep of 1 ms has no end, so a lost wake stops the program, and `main` counts its
 blocks. Four controls find a receive that undoes a send, a send behind the end of the
-receiver, a block that goes back too early and a wake that nobody sees.
+receiver, a block that goes back too early and a wake that nobody sees. The first two show
+at one step on a busy machine too: a feed with room for all its boxes rests between them,
+and a receiver rests before it ends.

@@ -1,21 +1,23 @@
-//> value (21, 9, 1, 6, 2)
+//> value (21, 10, 9, 1, 6, 2)
 // Boxes go through channels between tasks. A step in the wrong order takes one twice, or
 // leaves one behind, and main counts its blocks.
 let give_turn : () -> () / async
 
-// With room for two. The receiver drains the queue behind the last sender.
-let feed : sender (box u32) -> u32 -> u32 / async, state, alloc, fail oom, diverge :=
-  | tx n -> (
+// With room for two. The receiver drains the queue behind the last sender. A feed that
+// rests between its boxes and has room for all of them sends while a receive goes on.
+let feed :
+  sender (box u32) -> u32 -> u32 -> u32 / async, state, alloc, fail oom, diverge :=
+  | tx n rest -> (
     let own := mut tx;
-    feeds own n
+    feeds own n rest
   )
 
-let feeds : mut (sender (box u32)) -> u32 -> u32
+let feeds : mut (sender (box u32)) -> u32 -> u32 -> u32
   / async, state, alloc, fail oom, diverge :=
-  | tx n -> match n with
+  | tx n rest -> match n with
     | 0 -> 0
-    | _ -> match send (box n) tx with
-      | ok ()          -> feeds tx (n - 1)
+    | _ -> match send (box (n + passes rest)) tx with
+      | ok ()          -> feeds tx (n - 1) rest
       | err (box x, _) -> x
 
 let sum : receiver (box u32) -> u32 / async, state, diverge :=
@@ -34,7 +36,7 @@ let first : receiver (box u32) -> u32 / async, state, diverge :=
   | rx -> (
     let own := mut rx;
     match recv own with
-      | some _ -> passes 300000 + 6
+      | some _ -> passes 4000000 + 6
       | none   -> 100
   )
 
@@ -94,15 +96,15 @@ let decide_u32 : bool -> u32 -> u32 -> u32 :=
     | true  -> a
     | false -> b
 
-let run : () -> (u32, u32, u32, u32, u32) / alloc, fail oom, async, state, diverge :=
+let run : () -> (u32, u32, u32, u32, u32, u32) / alloc, fail oom, async, state, diverge :=
   | () -> with scope 3
     let (te, re) := channel.new 1
-    let e := spawn (future (feed te 4))
+    let e := spawn (future (feed te 4 0))
     let f := spawn (future (first re))
     let left := ends (e.await)
     let one  := f.await
     let (ta, ra) := channel.new 2
-    let a := spawn (future (feed ta 6))
+    let a := spawn (future (feed ta 6 0))
     let b := spawn (future (sum ra))
     let (tb, rb) := channel.new 0
     let (tc, rc) := channel.new 0
@@ -110,11 +112,15 @@ let run : () -> (u32, u32, u32, u32, u32) / alloc, fail oom, async, state, diver
     let d := spawn (future (answers rb tc))
     let sums := a.await + b.await
     let met  := c.await + d.await
+    let (ti, ri) := channel.new 4
+    let i := spawn (future (feed ti 4 4000000))
+    let k := spawn (future (sum ri))
+    let slow := i.await + k.await
     let (tg, rg) := channel.new 0
-    let g := spawn (future (feed tg 3))
+    let g := spawn (future (feed tg 3 0))
     let h := spawn (future (leaves rg))
     let gone := ends (g.await) + ends (h.await)
-    (sums, met, left, one, gone)
+    (sums, slow, met, left, one, gone)
 
 let main :=
   | () -> run ()

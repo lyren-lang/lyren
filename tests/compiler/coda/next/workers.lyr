@@ -68,8 +68,10 @@ let repeat_stated : bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
 // others are about channels: a receive that takes back what a send did meanwhile, a send
 // that commits behind the end of the receiver, a sender that frees the block while the
 // receiver is in the queue, and a thread that asks how often channels changed when it goes
-// to sleep. The last one is a cleanup that does not note the cancellation while it waits.
-// Nobody lets it go on to its end then, and a block of its caller stays.
+// to sleep. The first two of them still write with an atomic store. Only that is a step, and
+// the other thread needs time between the read and the write. The last one is a cleanup that
+// does not note the cancellation while it waits. Nobody lets it go on to its end then, and a
+// block of its caller stays.
 let test_held : bytes -> u32 -> u32 :=
   | dir part -> (
     let reads := "let seen  := emit_acquire e f (heap_addr_at e f rec work_done 0) 0;";
@@ -90,11 +92,11 @@ let test_held : bytes -> u32 -> u32 :=
       | 10 -> ("e f state none fills mine loop", "e f state none done mine loop")
       | 12 -> (
         "emit_atomic_rmw e f 2 2 order_release block less at",
-        "emit_store32 e f block (emit_binary e f op_sub told less at) at"
+        "emit_atomic_store e f 2 order_release block (emit_binary e f op_sub told less at) at"
       )
       | 13 -> (
         "channel_swap e f block (told, more) (goes, look) at;",
-        "(\n        let _ := emit_store32 e f block more at;\n        ir_end_jump f goes 0 0\n      );"
+        "(\n        let _ := emit_atomic_store e f 2 order_release block more at;\n        ir_end_jump f goes 0 0\n      );"
       )
       | 14 -> ("sender_gone at) queue_gone at", "sender_gone at) receiver_gone at")
       | 15 -> (
@@ -151,7 +153,9 @@ let run_held : bytes -> bytes -> bytes -> u32 -> u32 :=
       let first := match runs_held dir text (size text) want with
         | true  -> 0
         | false -> 1;
-      let (count, bad) := hold_again dir text want pace first 5;
+      let (count, bad) := match pace with
+        | 0 -> (0, finds_mistake dir text want first 5)
+        | _ -> hold_steps dir text want (pace, 0) false (0, first);
       let (fits, counted) := match pace with
         | 0 -> (0 < bad, true)
         | _ -> (bad = 0, 89 < count);
@@ -163,17 +167,29 @@ let run_held : bytes -> bytes -> bytes -> u32 -> u32 :=
         | _ -> report count " steps of workers, and some were held up\n"
     )
 
-// A mistake needs its order of the threads, which a busy machine may not give at once.
-let hold_again :
-  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | dir text want pace first times -> (
-    let (count, bad) := hold_steps dir text want (pace, 0) false (0, first);
-    match pace with
-      | 0 -> match bad with
-        | 0 when 1 < times -> hold_again dir text want 0 0 (times - 1)
-        | _                -> (count, bad)
-      | _ -> (count, bad)
-  )
+// A mistake needs its order of the threads, which a busy machine may not give at once. Each
+// try fills much of the memory of a process, so it has one of its own, which ends with 3 if
+// every step went well.
+let finds_mistake : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | dir text want first times -> match times with
+    | 0 -> 0
+    | _ -> (
+      let pid := checked (host_fork 0) "held fork";
+      match pid with
+        | 0 -> (
+          let (_, bad) := hold_steps dir text want (0, 0) false (0, first);
+          match bad with
+            | 0 -> process_exit 3
+            | _ -> process_exit 0
+        )
+        | _ -> match wait_process pid with
+          | failed n   -> unexpected "held steps" " errno "  n
+          | signaled n -> unexpected "held steps" " signal " n
+          | exited n   -> match n with
+            | 0 -> 1
+            | 3 -> finds_mistake dir text want first (times - 1)
+            | _ -> unexpected "held steps" " exited " n
+    )
 
 // The text of the module with the functions of held_workers.coda, whose waits have a
 // limit, and which counts its blocks before it ends. The first line there is an import.
