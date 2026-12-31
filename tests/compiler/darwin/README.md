@@ -34,7 +34,7 @@ stands for all suites.
 
 | Suite | Program | What it checks |
 | --- | --- | --- |
-| `tables` | [tables.lyr](tables.lyr) and [byte_calls.lyr](byte_calls.lyr) | The [calls of a process](#calls-of-a-process), [malformed images](#malformed-images-and-runtime-guards) and the [word reader](#word-reader-leaf) |
+| `tables` | [tables.lyr](tables.lyr), [byte_calls.lyr](byte_calls.lyr) and [fuel.lyr](fuel.lyr) | The [calls of a process](#calls-of-a-process), [malformed images](#malformed-images-and-runtime-guards) and the [word reader](#word-reader-leaf) |
 | `loaded` | [loaded.lyr](loaded.lyr) | [Programs in memory](#programs-in-memory) |
 | `lifted` | [lifted.lyr](lifted.lyr) | [Calls through Coda](#calls-through-coda) |
 | `threads` | [threads.lyr](threads.lyr) | [Programs with threads](#programs-with-threads) |
@@ -124,6 +124,13 @@ The standalone fuel test spends 4,999,999,997 steps in a counted loop
 and the last three on Read and two Dups. Zero then branches on a NUL
 or falls through on A. Both runs must report exhausted fuel, exit 1
 and leave stdout empty. Neither Halt nor Write can succeed.
+
+A second loop leaves 32 steps. Two NUL bytes take the shortest path
+through a frame move and a Call to Write. The program prints X, returns
+and spends its last step on Halt. A nonzero first byte spends four more
+steps, leaving zero at Call. A nonzero second byte alone spends three
+more, leaving zero at Write. Both failures must report exhausted fuel,
+exit 1 and leave stdout empty.
 
 The standalone lowerer also takes two valid B0 images of exactly 65,536
 records. Each starts with Halt and has a slot store followed by 31 constants

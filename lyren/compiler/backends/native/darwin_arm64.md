@@ -100,10 +100,10 @@ dispatch loop. The backend needs no external code generator.
   segment checked the slot. A marked target, constant or empty cache
   keeps the checked pop from memory.
 * Every B0 instruction spends one fuel unit, including Halt. The program has
-  5,000,000,000 of them for each MiB of its memory. A cached Zero
-  subtracts one even when x22 is zero. Both paths lead to a checked
-  instruction or segment, or fall off the image through the trap.
-  No path reaches another cached Zero without a check. The next SUBS
+  5,000,000,000 of them for each MiB of its memory. A cached Zero or
+  a Call with a reserved slot (id 20) can subtract one when x22 is zero.
+  Every successor checks fuel before any observable effect or falls off
+  the image through the trap. These debits cannot chain. The next SUBS
   must pass PL, since subtracting from -1 would still set carry. Even
   5,120 billion steps and the lowest possible result of -4,096 fit in
   a signed 64-bit register. CCMP checks the stack or forces a trap
@@ -364,8 +364,8 @@ range. Both paths test w9 and leave the source registers intact.
 
 A segment opens at its first plain record and ends at a Jump, Zero or
 Call target. Halt, Read, Write, Jump, Zero, Call and Return end it too
-and pay separately. Only a cached Zero leaves its fuel check to the
-next instruction. The header charges at most 4095 records.
+and pay separately. A cached Zero and id 20 leave their fuel check
+to the next instruction. The header charges at most 4095 records.
 It subtracts the charge and requires PL (nonnegative). Check
 each nonzero stack requirement with CCMP. For n inputs require
 `x23 < x20 - 4 * (n - 1)`, for n free slots require
@@ -379,7 +379,16 @@ the previous test to pass. The three- and five-slot tests succeed on HS and
 clear carry when skipped. The others succeed on LO and set carry
 when skipped.
 
-Segment headers, Call (including a fused Const) and Return share a
+An ordinary Call immediately after a segment with a helper can reuse
+its return slot check. No inlined helper changes x21. Id 20 requires
+an open segment, at least one checked slot and no edge to the Call
+itself. It still subtracts one after the segment, since charging it
+earlier could turn a helper trap into a fuel diagnostic. It saves the
+return address and branches directly. The marked target always checks
+fuel, so a negative budget cannot reach I/O or another unchecked debit.
+A Call at a target or after a segment without a helper keeps its check.
+
+Segment headers, checked Call (including a fused Const) and Return share a
 BR x26. The first check branches over it on success. When the BR is at
 most 1 MiB behind a later conditional branch, the branch goes back to it
 on failure and success falls through. Otherwise the check supplies a new

@@ -96,11 +96,12 @@ let template : bytes -> u32 -> u32 :=
     | 25 -> append t op "\x82\x52\x58\xfa\xa2\x32\x59\xfa"
     | _  -> 0
 
-// Finish a Call or Return after SUBS and CCMP. A fused Const checks both
+// Finish a Call or Return after SUBS and any CCMP. A fused Const checks both
 // stacks first. On success, save the address after B (two words farther
 // for Const), or pop the checked address and branch through x9.
 let transfer : bytes -> u32 -> u32 -> u32 :=
   | t op pos -> match op with
+    | 20 -> gen (t, 268435561) + gen (t, 4160784041)
     | 14 -> segment_trap t 3248 pos 3 + gen (t, 268435561)  + gen (t, 4160784041)
     | 15 -> segment_trap t 3248 pos 8 + gen (t, 4167012009) + gen (t, 3592356128)
     | 25 -> segment_trap t 3248 pos 3 + gen (t, 268435625)  + gen (t, 4160784041)
@@ -415,7 +416,15 @@ let select : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | 4294967293 when straight offsets (pc + 1) 2 -> 70
         | _                                           -> 63
       | _                              -> 63
-    | 14 -> leaf_id image (load_word image (p + 1)) (size codes)
+    // Id 20 keeps SUBS but can omit both tests. No other edge enters
+    // this Call. Its open segment checked at least one free return slot,
+    // and all inlined helpers leave x21 unchanged. The target is a marked
+    // entry, so it tests fuel before any effect, even if x22 is now -1.
+    | 14 -> match leaf_id image (load_word image (p + 1)) (size codes) with
+      | 14 when get (t, 3232) = 1 -> match get (offsets, pc * 4) with
+        | 0 when 0 < get (t, 3238) -> 20
+        | _                        -> 14
+      | id -> id
     | 60 when adjacent_slots image offsets pc p left -> 67
     | 61 when adjacent_slots image offsets pc p left ->
       match hidden image (p + 20) (left - 4) with
@@ -463,6 +472,7 @@ let zero_op : u32 -> bool :=
 let extra : bytes -> u32 -> u32 -> u32 :=
   | image p op -> match op with
     | 25 -> 12
+    | 20 -> 4
     | _ when direct_jump image p op -> 0
     | _ when zero_op op -> match near_zero p (load_word image (p + 1)) with
       | true  -> 4
@@ -501,11 +511,15 @@ let layout : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
 let suffix : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | image offsets op p pos -> match op with
     | 0 -> branch 335544320 pos 116
-    | _ when zero_op op  -> (
+    | _ when zero_op op -> (
       let target := load_word image (p + 1);
       let to     := load_word offsets (target * 4);
       let (take, skip) := zero_tests image p op;
       zero_jump pos to take skip (near_zero p target)
+    )
+    | 20 -> (
+      let target := load_word image (p + 1);
+      branch 335544320 pos (load_word offsets (target * 4))
     )
     | _ when op - 12 < 3 -> (
       let target := load_word image (p + 1);
