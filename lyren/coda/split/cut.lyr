@@ -422,30 +422,44 @@ let ct_pull_mod_decls : bytes -> bytes -> u32 -> bool -> bool -> bool :=
   )
 
 let ct_pull_decls_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
-  | ibuf c m i step left changed -> match left with
-    | 0 -> changed
+  | ibuf c m i step left changed -> match true with
+    | _ when left = 0 -> changed
+    | _ when get (c, ct_decl_kept + i) = 1 ->
+      ct_pull_decls_from ibuf c m (i + step) step (left - 1) changed
     | _ -> (
-      let dr := ct_decl_row i;
-      match get (c, ct_decl_kept + i) with
-        | 1 -> ct_pull_decls_from ibuf c m (i + step) step (left - 1) changed
-        | _ -> (
-          let flags  := get (c, dr);
-          let is_pub := flags % 2 = 1;
-          let bbase  := load_word c (dr + 4);
-          let bcnt   := load_word ibuf (bbase - 4);
-          let want   := match is_pub with
+      let dr     := ct_decl_row i;
+      let flag   := ct_mod_row m + 44;
+      let public := get (c, dr) % 2 = 1;
+      let skip   := match public with
+        | true  -> false
+        | false -> opposite (get (c, flag) = ct_private_refs);
+      match skip with
+        | true  -> (
+          let rest := ct_public_left c dr (step * 12) left;
+          let next := i + (left - rest) * step;
+          ct_pull_decls_from ibuf c m next step rest changed
+        )
+        | false -> (
+          let bbase := load_word c (dr + 4);
+          let bcnt  := load_word ibuf (bbase - 4);
+          let want  := match public with
             | true  -> ct_any_bname_gused ibuf c bbase bcnt
             | false -> ct_any_bname_mused ibuf c m bbase bcnt;
-          match want with
-            | false -> ct_pull_decls_from ibuf c m (i + step) step (left - 1) changed
-            | true  -> (
-              let _    := ct_keep_decl c (ct_mod_row m + 44) (ct_decl_kept + i);
-              let refs := load_word c dr / 256;
-              let _    := ct_add_decl_refs ibuf c m refs (load_word ibuf (refs - 4));
-              ct_pull_decls_from ibuf c m (i + step) step (left - 1) true
-            )
+          let more := match want with
+            | false -> changed
+            | true  -> ct_select_decl ibuf c m dr flag i;
+          ct_pull_decls_from ibuf c m (i + step) step (left - 1) more
         )
     )
+
+let ct_select_decl : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | ibuf c m dr flag i -> (
+    let refs := load_word c dr / 256;
+    let n    := load_word ibuf (refs - 4);
+    let _    := ct_keep_decl c flag (ct_decl_kept + i) n;
+    let _    := ct_add_decl_refs ibuf c m refs n;
+    true
+  )
 
 let ct_any_bname_gused : bytes -> bytes -> u32 -> u32 -> bool :=
   | ibuf c at left -> match left with
@@ -494,7 +508,9 @@ let ct_pull_mod_imps : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
     let mr    := ct_mod_row m;
     let ibase := load_word c (mr + 24);
     let icnt  := load_word c (mr + 28);
-    ct_pull_imps_from ibuf c m ibase 0 icnt mcnt changed
+    match get (c, mr + 44) with
+      | 0 -> changed
+      | _ -> ct_pull_imps_from ibuf c m ibase 0 icnt mcnt changed
   )
 
 let ct_pull_imps_from :
@@ -506,11 +522,13 @@ let ct_pull_imps_from :
       match get (c, ct_imp_kept + ibase + i) with
         | 1 -> ct_pull_imps_from ibuf c m ibase (i + 1) icnt mcnt changed
         | _ -> (
-          let lo   := load_word c ir;
-          let ln   := load_word c (ir + 4);
-          let want := match ln with
-            | 0 -> ct_mod_has_kept_decl c m
-            | _ -> ct_mused_has ibuf c m lo ln;
+          let lo     := load_word c ir;
+          let ln     := load_word c (ir + 4);
+          let demand := get (c, ct_mod_row m + 44);
+          let want   := match ln with
+            | 0 -> true
+            | _ when demand = ct_private_refs -> ct_mused_has ibuf c m lo ln
+            | _                               -> false;
           match want with
             | false -> ct_pull_imps_from ibuf c m ibase (i + 1) icnt mcnt changed
             | true  -> (

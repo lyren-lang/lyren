@@ -271,9 +271,17 @@ declarations and rejects a shortened final frame and one extra row.
 
 Selecting any declaration marks its module. Core imports consult that
 mark because they are kept exactly when the provider contributes a
-declaration. After selection, the topological walk reuses the mark for
-visits. The [core import test](tests/separate_names.lyr) alternates
-between selecting a final declaration and keeping just the module header.
+declaration. Only a kept declaration can add a name to the module's
+private set. Until one has references, [Full](../coda/split/references/rows.lyr)
+skips private declarations in either direction and stops at the next
+public declaration. Its references can change the rest of the same pass.
+Named imports also wait for references. A later declaration with no
+references must preserve that demand.
+
+The topological walk adds its visit bit to the mark. A module with
+only that bit contributes its header without scanning either list.
+The [selection tests](tests/separate_names.lyr) alternate between
+keeping a transitive alias, a constant alone and just the module header.
 
 The splitter shares 640 KiB between three passes. During selection it
 records every newly occupied hash key, at most 512 KiB across both
