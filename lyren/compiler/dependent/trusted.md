@@ -155,6 +155,14 @@ It checks a level as a rank. This avoids rebuilding the remaining lambdas
 and their types after every input, including large domains such as the
 [21-factor fourth power](../../../tests/compiler/evidence/indices.lyr).
 The final type and reduction must still convert to the recorded ones.
+
+[Conversion](substitution.lyr) checks arena failure before identity. Two
+absent usages share the zero handle. A written `@ 0` has its own nonzero
+handle, so exactly one absent usage fails before either tag is read
+([suite 35](../../../tests/compiler/evidence/usages.lyr)). For distinct
+nonzero handles, the two tags remain valid across the stack check in
+`arena.enter`. Different tags can still convert by function or pair eta.
+
 For two explicit pairs, [conversion](substitution.lyr) carries pending
 substitutions down to the fields. It compares the stored types first,
 then the first components, then the second. Only when both sides repeat
