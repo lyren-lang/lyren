@@ -220,6 +220,20 @@ All eight reply `K`. Treating an exhausted search as a miss loses the
 substitutions in 234–237. Excluding the key at the bound loses 234 and
 236.
 
+## Scanning an older domain
+
+[Case 254](../../../lyren/compiler/dependent/tests/assigned.lyr) builds
+seven levels of `f t t` over `nat`, sharing the two occurrences of `t`.
+The key comes after this domain and before the arrow. Visiting each copy
+separately exhausts the 256 visits of the binder scan. With no free
+record, rebuilding the arrow then gives `E39@94`. Counting the older
+domain once keeps the arrow and gives `K`.
+
+Case 255 changes the last argument of `f nat nat` to the newer key and
+sets byte 25. The result has to be `f nat usage`. Ignoring the forward
+reference leaves the key in place. Case 234 above catches skipping a
+key equal to the bound.
+
 ## Substituting a projection
 
 [Scope cases](../../../lyren/compiler/dependent/tests/assigned.lyr)

@@ -309,6 +309,15 @@ check that an unfinished search still forces substitution. Equal keys
 select the innermost binding. The independent lookup in
 [`assigned`](kernel_uses.lyr) ignores the bound.
 
+For the elaborator's [binder scan](terms.lyr), a whole subterm can
+precede the bound. If byte 25 is clear, its children precede it too.
+Charge one visit for the subterm and continue with its siblings.
+An empty environment asks whether a term has any keys at all and has
+no bound. A forward reference disables the shortcut, even for an
+older record.
+[Cases 254–255](../../../tests/compiler/evidence/usages.md#scanning-an-older-domain)
+check a shared domain and a forward reference.
+
 After [`verify_argument`](kernel_calls.lyr) checks the key, value and tail,
 [`mark_usage`](kernel_uses.lyr) records a distance in byte 2 of the binding.
 The distance counts 20-byte records back to the last binding in a run of
