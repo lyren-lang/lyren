@@ -304,16 +304,17 @@ gives it a name in front of the plan of the locals, as in `(let t := file 3; loo
 its drop runs behind the call, also when the call fails, and two owners of one call end in
 reverse order. All later stages see an ordinary local.
 
-This needs a function of the program with a written type, whose result can hold no loan
-and whose row has no `async`. The constructor or a function of the program makes the
-owner. Each can come from another module, by path or under the new name of an import. An
-input `ref a` borrows an owner of any type. A result of type `b` counts as one without a
-loan, since the checker finds the loan that `b` stands for. Only names and literals may
-stand in front of it, since they would run after it now. Behind a name the owner must
-write no place, as in `both n (set n)`. Everything else stays `unsupported destructor`.
-See [RUN.PROG.833 to 841](../.x/tests/evaluation/programs/unnamed_owners.lyr) and the
-attacks `unnamed_owner_*` in
-[tests/soundness/ownership](../../tests/soundness/ownership).
+This needs a function of the program with a written type, whose result can hold no loan.
+The constructor or a function of the program makes the owner. Each can come from another
+module, by path or under the new name of an import. An input `ref a` borrows an owner of
+any type. A result of type `b` counts as one without a loan, since the checker finds the
+loan that `b` stands for. Only names and literals may stand in front of it, since they
+would run after it now. Behind a name the owner must write no place, as in
+`both n (set n)`, and what makes it no `async`, since another task could write there. A
+call that suspends keeps the owner in its frame, so a lost race ends it. Everything else
+stays `unsupported destructor`. See
+[RUN.PROG.833 to 842](../.x/tests/evaluation/programs/unnamed_owners.lyr) and the attacks
+`unnamed_owner_*` in [tests/soundness/ownership](../../tests/soundness/ownership).
 
 In `look (view (file 3))` for a `view : ref file -> ref file` the owner lives to the end
 of the expression around. [lent_ends.lyr](lent_ends.lyr) puts the name in front of that
@@ -324,7 +325,9 @@ lasts through the arms. Nothing but names and literals may stand on its left. So
 `look (view (file 3)) + other ()` works and `other () + look (view (file 3))` is not
 supported yet. The type of `view` must show the loan in its result, as `ref file` and
 `option (ref file)` do. For a named region or a type of the program the owner might have
-to end with the call, so that stays unsupported, too.
+to end with the call, so that stays unsupported, too. So does
+`future (slow (view (file 3)))`, as chapter 26 does not say whether the owner goes with the
+future.
 
 The input of a pipeline is lent in the same way, as in `file 3 |> look` or `open 3 |> view |>
 look`. It runs before the other inputs of its call, so it ends behind their owners, and nothing
