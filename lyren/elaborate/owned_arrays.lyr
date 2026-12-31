@@ -1,7 +1,6 @@
-// A literal of fresh scalar owners can register its cleanup after
-// construction. No later element can fail before this registration.
-// Leave mixed and fallible literals unplanned: those need cleanup of
-// a partially initialized prefix.
+// Each completed constructor owns its word on the unwind stack until
+// the literal succeeds. Only then does the array take over the prefix
+// and register the reverse sequence of slot calls.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
@@ -24,13 +23,13 @@ let plan_array : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | _ when count = 0 -> 0
           | _ when tight b (5 + count * 4) at -> 0
           | _ -> (
-            let calls := closing_slots b first local name 0 0;
+            let calls := closing_slots b first local name owner 0 0;
             schedule_elements b binding calls
           )
       )
   )
 
-// A direct new u32 declaration, not a call that can raise an effect.
+// Only a direct new u32 has the single word used by a cleanup slot.
 let scalar_owner : bytes -> u32 -> bool :=
   | b owner -> (
     let body := next_sibling b owner;
@@ -47,31 +46,26 @@ let fresh_slots : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b item owner count -> match item with
     | 0 -> count
     | _ when count = 256 -> 0
-    | _ when construction b (input_place b item) owner = 0 -> 0
-    | _ -> (
-      let value := input_place b item;
-      let arg   := next_sibling b (first_child b value);
-      match true with
-        | _ when opposite (node_kind b value = tree_apply) -> 0
-        | _ when arg = 0                -> 0
-        | _ when 0 < next_sibling b arg -> 0
-        | _ when opposite (node_kind b (input_place b arg) = tree_number) -> 0
+    | _ -> match final_construction b item owner with
+      | 0     -> 0
+      | value -> match next_sibling b (first_child b value) with
+        | 0 -> 0
+        | arg when 0 < next_sibling b arg -> 0
         | _ -> fresh_slots b (next_sibling b item) owner (count + 1)
-    )
 
 // Prepend each call. The last slot goes first, then the preceding
 // ones, all in one defer. Only this generated operation takes a slot.
-let closing_slots : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b item local name index later -> match item with
+let closing_slots : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b item local name owner index later -> match item with
     | 0 -> later
     | _ -> (
       let at   := node_start b item;
       let end  := node_end   b item;
       let slot := new_node b tree_prefix cleanup_slot (at + 1) end;
-      let _    := put (b, input_place b item + 3, cleanup_value);
+      let _    := put (b, final_construction b item owner + 3, cleanup_value);
       let _    := put (b, slot + 3, index);
       let _    := hold b slot (copy_node b local);
       let call := drop_call b name slot at end;
       let _    := store_word b (call + 16) later;
-      closing_slots b (next_sibling b item) local name (index + 1) call
+      closing_slots b (next_sibling b item) local name owner (index + 1) call
     )

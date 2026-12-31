@@ -136,7 +136,10 @@ rebuilds tree-walk frames across supported suspension points:
   [RUN.UNIT.669–675](../.x/tests/evaluation/units/index_turns.lyr)), `mem.replace`
   values ([MEM.PLACE.314–316](../.x/tests/ownership/places/empty_cancel.lyr)),
   single-payload prelude calls (`some`, `u8`, `log`, `fail`,
-  [RUN.UNIT.659–663](../.x/tests/evaluation/units/payload_turns.lyr)), by-value
+  [RUN.UNIT.659–663](../.x/tests/evaluation/units/payload_turns.lyr)), direct
+  nominal constructor arguments (the owner starts only when the argument
+  returns, [RUN.UNIT.183–189](../.x/tests/evaluation/units/partial_array.lyr),
+  [RUN.UNIT.222–229](../.x/tests/evaluation/units/array_resume.lyr)), by-value
   positional declared-function args (not pipelines, reordered, borrowed, or closure
   calls, [RUN.UNIT.664–668](../.x/tests/evaluation/units/calls.lyr)), tuple/array
   literals ([MEM.PLACE.290, 297](../.x/tests/ownership/places/iteration_parts.lyr),

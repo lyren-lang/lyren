@@ -298,10 +298,15 @@ The final call consumes the array in the checker. A normal `xs[i]`
 still lends a noncopying value. A move of the array has no plan at
 the destination and remains unsupported.
 
-The literal must have 1 to 256 direct constructions with numeric literal
-arguments. A slot number fits in the [node fact](images.md). In particular
-no element can fail while earlier elements await registration. General
-expressions need cleanup of that partially initialized prefix.
+The literal must have 1 to 256 fresh constructions so a slot number
+fits in the [node fact](images.md). An element can end in a constructor
+after earlier steps, or its argument can pause or fail. Until the whole
+literal succeeds, each completed element has its own cleanup. On failure
+or cancellation only that prefix runs, last to first. Resumption continues
+the pending argument, then transfers all completed elements to the array
+on success. See [RUN.UNIT.183–189](../.x/tests/evaluation/units/partial_array.lyr)
+and [RUN.UNIT.222–229](../.x/tests/evaluation/units/array_resume.lyr).
+
 [RUN.UNIT.343–349](../.x/tests/evaluation/units/owned_collections.lyr)
 cover the order among other owners, loans, failure and the effect row.
 
