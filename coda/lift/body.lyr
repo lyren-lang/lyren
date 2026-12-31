@@ -126,24 +126,7 @@ let open : bytes -> u32 -> u32 :=
   | b inputs -> (
     let _ := out.block b inputs;
     let _ := put (b, room.reach, 1);
-    segment b
-  )
-
-// A segment is a piece of the code that runs as a whole, unless it traps.
-// Its first instruction pays for all of its records.
-let segment : bytes -> u32 :=
-  | b -> (
-    let k     := cells.load b room.segments;
-    let place := room.units + 4 * k;
-    let _     := match k with
-      | _ when k = room.most_segments -> refusal.too_large b
-      | _                             -> cells.store b room.segments (k + 1);
-    match out.round_of b with
-      | out.measured -> cells.store4 b place 0
-      | out.written  -> match cells.load4 b place with
-        | 0 -> 0
-        | _ when get (b, room.free) = 1 -> 0
-        | _ -> cells.load4 b place |> out.amount b codes.spend
+    out.segment b
   )
 
 // Add records to the segment.
@@ -211,7 +194,7 @@ let meet : bytes -> u32 -> u32 :=
         | _ -> go_to b i;
       let _ := joins.open b j;
       let _ := put (b, room.reach, 1);
-      segment b
+      out.segment b
     )
 
 let go_to : bytes -> u32 -> u32 :=
@@ -268,7 +251,7 @@ let step : bytes -> u32 -> u32 :=
         | false -> out.begin b codes.input
         | true  -> calls.invoke b names.take 0 (0, 0, 0, 0);
       let _ := values.define b |> values.push b;
-      let _ := segment b;
+      let _ := out.segment b;
       i + 1
     )
     | 19 -> (
@@ -278,7 +261,7 @@ let step : bytes -> u32 -> u32 :=
       let _ := match starts.emits b with
         | false -> out.single b codes.output v
         | true  -> calls.invoke b names.emit 1 (v, 0, 0, 0);
-      let _ := segment b;
+      let _ := out.segment b;
       i + 1
     )
     | _  -> refuse b
@@ -595,12 +578,12 @@ let call : bytes -> u32 -> runtime.routine -> u32 :=
         values.define b |> values.push b
       )
       | runtime.function   -> match functions.expansion b to with
-        | tag when tag - identical.expanded < 3 -> (
+        | tag when tag - identical.expanded < 4 -> (
           let word := expand b to tag;
           let _    := match tag = identical.expanded with
             | true  -> values.literal b word |> values.push b
             | false -> 0;
-          segment b
+          out.segment b
         )
         | _ -> functions.starting_at b (values.here b) to |> enter_call b
   )
@@ -610,7 +593,7 @@ let call : bytes -> u32 -> runtime.routine -> u32 :=
 let expand : bytes -> u32 -> u32 -> u32 :=
   | b to tag -> (
     let size := 0 - image.operand b to;
-    let _    := segment b;
+    let _    := out.segment b;
     let _    := pay_move b;
     let _    := out.frame b codes.enter size;
     let word := match tag with
@@ -622,6 +605,12 @@ let expand : bytes -> u32 -> u32 -> u32 :=
           affine.based b to x |> run b
         )
         | _  -> affine.emit b to |> run b
+      | _ when tag = identical.checked -> (
+        let pair := 2 + runtime.records_of runtime.store_slot
+          + runtime.records_of runtime.load_slot;
+        let _ := run b (2 * pair);
+        read_steps b (to + 10)
+      )
       | _ when tag = identical.derived -> (
         // The call handles an inner wrapper or the numbered base and its segment.
         let _ := call b (image.operand b (to + 2)) runtime.function;
@@ -633,7 +622,7 @@ let expand : bytes -> u32 -> u32 -> u32 :=
         let x   := match image.code_at b (to + 2) with
           | 14 -> (
             let v := expand b arg identical.expanded;
-            let _ := segment b;
+            let _ := out.segment b;
             v
           )
           | _  -> arg;
@@ -645,6 +634,14 @@ let expand : bytes -> u32 -> u32 -> u32 :=
     let _ := out.frame b codes.leave size;
     word
   )
+
+// The two arguments are already in order. Replay the verified
+// straight-line suffix, stopping before the frame release. Pay for
+// the return here. expand handles the frame and its charge.
+let read_steps : bytes -> u32 -> u32 :=
+  | b i -> match runtime.moves_frame b (i + 1) with
+    | true  -> run b 1
+    | false -> step b i |> read_steps b
 
 let offset : bytes -> u32 -> u32 :=
   | b v -> match values.meaning_of b v with
@@ -660,7 +657,7 @@ let enter_call : bytes -> u32 -> u32 :=
     match functions.end_of b n with
       | functions.returns words -> (
         let _ := values.fill b words;
-        segment b
+        out.segment b
       )
       | functions.never -> trap b
   )

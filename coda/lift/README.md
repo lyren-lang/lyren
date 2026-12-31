@@ -72,6 +72,16 @@ If definitions exceed 4,094, numbering retries once:
   the offset and slot store before it, and the remaining records after
   it. Preserve all frame checks, even when the stride is zero. See the
   [tests](../../tests/compiler/coda/lift/README.md#boundary-cases).
+- **Checked readers:** Expand a two-argument reader at one through
+  eight ordinary sites. Require the exact save and reload of a base
+  and length in order. An earlier nullary call with the same depth
+  limits supplies the index. Match the checked byte or word read,
+  optionally followed by a remainder or equality with a literal,
+  then the matching frame release. Keep the arguments on the stack,
+  charge both slot pairs and replay the checked suffix through the
+  ordinary instruction walk. This keeps the bounds test, the memory
+  read and any arithmetic trap in place. See the
+  [reader cases](../../tests/compiler/coda/lift/README.md#boundary-cases).
 - **Affine leaves:** At one through eight ordinary call sites, expand a
   single argument used as `base + x` or `base + x * stride` modulo 2^32.
   Match the complete 11 to 17 records, including the store and load of

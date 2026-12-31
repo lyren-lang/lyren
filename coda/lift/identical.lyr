@@ -51,13 +51,15 @@ let {pub} release : bytes -> u32 -> u32 :=
     cells.clear b room.join_rows (room.join_rows + stop + stop % 2)
   )
 
-// Three consecutive tags for ordinary calls expanded in place.
+// Consecutive tags for ordinary calls expanded in place.
 // The frame start and return have already been checked by the caller.
 let {pub} expanded := room.loop_tag + 1
 
 let {pub} affine   := expanded + 1
 
 let {pub} derived  := affine + 1
+
+let {pub} checked  := derived + 1
 
 // Mark a proven called expression in place of its nonzero site count,
 // including one kept in the function table. Leave zero for lookup.
@@ -168,14 +170,67 @@ let {pub} earlier : bytes -> u32 -> u32 -> u32 :=
 let choose : bytes -> u32 -> u32 -> u32 :=
   | b first end -> match constant b first end with
     | tag when 0 < tag -> tag
-    | _ -> match linear b first end with
-      | true  -> affine
-      | false -> (
+    | _ -> match true with
+      | _ when linear b first end -> affine
+      | _ when reads b first end  -> checked
+      | _ -> (
         let _ := prove b first end;
         match bucket b first first end 1 with
           | 0    -> 0
           | slot -> lookup b first end slot
       )
+
+// A checked read of a byte or a word. Both arguments come back
+// from their slots in stack order. The earlier nullary call leaves
+// the index, then the normal address and load sequence reads it.
+// Require the whole frame, optionally testing or reducing the value.
+let reads : bytes -> u32 -> u32 -> bool :=
+  | b first end -> (
+    let sites := get (b, room.join_rows + first);
+    match true with
+      | _ when 7 < sites - 1    -> false
+      | _ when end - first < 16 -> false
+      | _ when 28 < end - first -> false
+      | _ -> (
+        let target := image.operand b (first + 10);
+        match proved b first target known with
+          | false -> false
+          | true  -> match true with
+            | _ when shallow b target sites 2    ->
+              reader b first end target
+            | _ when around b target 1 = derived ->
+              reader b first end target
+            | _                                  -> false
+      )
+  )
+
+let reader : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b first end target -> (
+    let opening := runtime.behind (first + 2)
+      |> runtime.keep b 1 |> runtime.keep b 0
+      |> runtime.part b 0 "" |> runtime.part b 1 ""
+      |> runtime.leads b 14 target;
+    let loaded := match opening with
+      | runtime.nowhere   -> runtime.nowhere
+      | runtime.behind at -> match image.code_at b at with
+        | 14 -> runtime.follow b "iL" opening
+        | _  -> runtime.word_place b at |> runtime.follow b "o";
+    match loaded with
+      | runtime.nowhere   -> false
+      | runtime.behind at -> match end - at with
+        | 3 -> closes b first at
+        | 5 when image.code_at b at = 1 -> match image.code_at b (at + 1) with
+          | 9  -> closes b first (at + 2)
+          | 10 -> closes b first (at + 2)
+          | _  -> false
+        | _                             -> false
+  )
+
+let closes : bytes -> u32 -> u32 -> bool :=
+  | b first at -> match image.code_at b at with
+    | 1 when image.operand b first + image.operand b at = 0 ->
+      runtime.moves_frame b (at + 1)
+    | _                                                     -> false
 
 // Keep both heads numbered. Only later wrappers around the nullary
 // head can expand. A tail jump marks its target as required before

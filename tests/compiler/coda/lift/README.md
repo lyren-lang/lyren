@@ -107,6 +107,14 @@ with a five-operand base keeps that function numbered and spends 1,932.
 Refuse a ninth site, a different slot, a subtraction, a recursive base
 or one taking an argument.
 
+The [checked readers](../../../../coda/lift/README.md#wire-v2) at
+73,961 get a base and a length. The filler at 299 now allocates four
+bytes and stores 0x123456ab. The word at zero modulo 97 is 24, and the
+byte at one equals 86. Adjust the digit to print `5` for each, spending
+2,456 and 2,420 units respectively. The word read at one must trap.
+Changing the length slot or the address call must lose the expansion
+and leave the table too large.
+
 In the affine cases use the call at 251 to supply the initial count.
 The leaf at 73,955 saves its one argument to slot zero. First it returns
 `0 + x` with input zero. Then it returns `(0 - 12) + x * 3` with input
