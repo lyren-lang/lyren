@@ -116,7 +116,7 @@ Pruning and limits ([cli/joined.lyr](../cli/joined.lyr), [cli/named.lyr](../cli/
   imported library modules (keeping blanks/LFs for positions, keeping triple-quote files
   intact, keeping last file and `--coverage`/`--mutate` libraries whole).
 - Parse limits ([syntax](../syntax/README.md#limits-and-cost)): `524,287` bytes (`N21`),
-  `65,536` tokens (`N22`), `65,520` nodes (`N23`, also emitted by checker). Above `96` KiB,
+  `81,920` tokens (`N22`), `65,520` nodes (`N23`, also emitted by checker). Above `96` KiB,
   comment-only program lines (except malformed UTF-8 / [forbidden controls](../.x/spec/03-syntax.md#tokens-and-source-spans)
   reporting `N15`) and unused coverage decls are pruned ([tests/next/units](../../tests/next/units)).
   Multi-file `check` and native builds [process modules separately](../cli/separate.lyr)

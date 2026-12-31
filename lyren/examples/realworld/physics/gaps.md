@@ -246,9 +246,8 @@ No way to build has threads that share an array.
 
 ## Limits on the size of a program
 
-- The parser takes 65,536 tokens for all files of a program together. It took half as many
-  until December 2026. The engine in space and all its tests are longer than that was, so
-  the tests are three programs.
+- The parser takes 81,920 tokens in one unit. The engine in space and all its tests
+  exceeded the former 32,768-token limit, so the tests run as three programs.
 - The checker had 2 MiB of memory, and the engine in space filled them when the checker
   got tables for its names. The answer was `N33`, without a word about memory.
   [memory.lyr](../../../elaborate/memory.lyr) now has 3 MiB.

@@ -233,7 +233,7 @@ Written on the evening of 28 December 2026. Comment on a PR to take a row.
 
 | Work | Next step |
 | --- | --- |
-| Full-dialect unit raised to 65,520 nodes, 65,536 tokens, 524,287 bytes ([#4949](https://github.com/lyren-lang/lyren/issues/4949)); larger programs hit another limit first | [Checker](../lyren/elaborate/limits.md) (32,768 types, 400,000 steps), [generator](../lyren/generate/limits.md), or Coda `limit steps` |
+| Full-dialect unit raised to 65,520 nodes, 81,920 tokens, 524,287 bytes ([#4949](https://github.com/lyren-lang/lyren/issues/4949)); larger programs hit another limit first | [Checker](../lyren/elaborate/limits.md) (32,768 types, 400,000 steps), [generator](../lyren/generate/limits.md), or Coda `limit steps` |
 | Regex all-matches can take 450× S0 instructions | [#5009](https://github.com/lyren-lang/lyren/pull/5009) (`both`, `draws_both`, `laws`, `spec` pass); needs rebase and re-measurement |
 | Library migration off S0 | [#4982](https://github.com/lyren-lang/lyren/pull/4982) moves `csv`; then `num`, rest of `encoding`, order in [#4409](https://github.com/lyren-lang/lyren/issues/4409) |
 | Clause bars in column; single clause needs none | Land [#4928](https://github.com/lyren-lang/lyren/pull/4928), then [#5023](https://github.com/lyren-lang/lyren/pull/5023) |

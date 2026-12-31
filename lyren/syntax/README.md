@@ -160,11 +160,15 @@ Any limit fails the parse with `L<reason>@<offset>` and traps (arena remains reu
 
 | Reason | Limit |
 | --- | --- |
-| 1 / 2 / 3 | 524,287 source bytes / 65,536 tokens (incl. EOF & block signs) / 65,520 nodes (incl. [checker](../elaborate/README.md) nodes) |
+| 1 / 2 / 3 | 524,287 source bytes / 81,920 tokens (incl. EOF & block signs) / 65,520 nodes (incl. [checker](../elaborate/README.md) nodes) |
 | 4 / 5 / 6 | 32 nested expr/operand/hole levels / 1,024 missing+error nodes / `4 * tokens + 64` loop steps (incl. hole tokens) |
 | 7 / 8 / 9 | Tree height 64 (62 infix ops, 61 indices, 20 matches) / 400,000 output bytes / 126 closed [modules](../elaborate/modules.md) |
 
-Nesting caps native recursion: 15 parens/brackets/scopes, 10 callbacks, 10 nested [block+binding+match](../../tests/compiler/syntax/README.md#limits) levels, 15 nested holes (16th stops; lexer alone allows 32). Effect rows are height 1 (32,764 effects fit; 32,765th hits token limit). Arena size: 3,363,328 bytes. On Apple silicon, a 49,801-byte / 600-decl (~15,000-token) unit took 0.29 s to parse, 0.41 s with 69,614-byte observation, and 0.48 s with idempotent layout; dense code hits the token limit near 208 KB.
+Nesting caps native recursion: 15 parens/brackets/scopes, 10 callbacks, 10 nested [block+binding+match](../../tests/compiler/syntax/README.md#limits) levels, 15 nested holes (16th stops; lexer alone allows 32). Effect rows are height 1 (40,956 effects fit and the next one hits the token limit).
+
+A parse arena takes 3,559,936 bytes. The token table reserves 12 bytes per
+row. The [benchmark](../../.x/bench/syntax_limits.md) exercises all three
+limits in one program and measures [small-file cost](../../.x/bench/syntax_limits.md#small-file-cost).
 
 ## Literal contents
 

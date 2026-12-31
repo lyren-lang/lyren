@@ -44,7 +44,7 @@ These programs test the [syntax library](../../../lyren/syntax/) against [clause
 
 ## Effects
 
-[effects.lyr](effects.lyr) pins 22 located trees from rules 18–19 (`effects: 22 cases, 32764 effects in one row`): [21-resources](../../../lyren/.x/spec/21-resources.md) rows, single effects, rows in clauses/locals/callbacks/constructors, `console` record/pair commas, `read_text`, 6 recovery cases, operation decls (`let` ending after function type with row vs missing value), and 32,764 effects in one row. [aligned.lyr](aligned.lyr) pins complete layouts. Rows are parsed only (checker marks them unsupported).
+[effects.lyr](effects.lyr) pins 22 located trees from rules 18–19 (`effects: 22 cases, 40956 effects in one row`): [21-resources](../../../lyren/.x/spec/21-resources.md) rows, single effects, rows in clauses/locals/callbacks/constructors, `console` record/pair commas, `read_text`, 6 recovery cases, operation decls (`let` ending after function type with row vs missing value), and 40,956 effects in one row. [aligned.lyr](aligned.lyr) pins complete layouts. Rows are parsed only (checker marks them unsupported).
 
 ## Corpora
 
@@ -62,7 +62,7 @@ Each mode accepts its boundary input, rejects one step past with its specific re
 | `n` | Nested matches, handlers `(let x := with ...; x)` | 20 | Height (depth at 64) |
 | `n` | `x + x + ...` / indices `x[0][0]...` | 62 ops / 61 indices | Height |
 | `s` | Source bytes / `f $ $ ...` / `( \| : t ... )` / layout in 1,032B buf | 524,287B / 1,024 errors / 1,024 missing names / 1,024B | Source / Repairs / Repairs / Layout |
-| `t` / `h` | `(x, x, ...)` / `"${(x, x, ...)}"` | 65,536 tokens / 32,764 commas | Tokens |
+| `t` / `h` | `(x, x, ...)` / `"${(x, x, ...)}"` | 81,920 tokens / 40,956 commas | Tokens |
 
 Mode `h` also verifies 4 holes × 30 additions stay in the step budget (runs in 0.54 s on Apple silicon, within the ~1.1 s native budget).
 

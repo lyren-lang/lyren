@@ -7,28 +7,31 @@ The [generator](syntax_limits.lyr) exercises the
 node limit includes the nodes that the checker adds. The ordinary parser
 must also be able to write that many nodes to the image.
 
-Each of 634 unary functions returns 1 for 0 through 18, optionally 19,
+Each of 474 unary functions returns 1 for 0 through 18, optionally 19,
 and 7 otherwise. The entry calls the last function on 42. The import,
 entry and root account for 19 nodes and 20 tokens including EOF. Each
 function adds 95 nodes and 87 tokens before the optional arm and groups.
-There are 46 extra arms and 5,087 pairs of parentheses in `fit`.
+In `fit`, 70 functions have the extra arm. Each of the first 19 results
+has two pairs of parentheses. The default result has four pairs, plus one
+more in each of the first 283 functions. That gives 474 × 42 + 283 =
+20,191 pairs.
 
-- Nodes = 19 + 634 × 95 + 46 × 4 + 5,087 = 65,520.
-- Tokens = 20 + 634 × 87 + 46 × 4 + 5,087 × 2 = 65,536.
+- Nodes = 19 + 474 × 95 + 70 × 4 + 20,191 = 65,520.
+- Tokens = 20 + 474 × 87 + 70 × 4 + 20,191 × 2 = 81,920.
 
 For a unary subject the synthetic clause takes five fixed nodes and
 two names. Only a name that carries a written type can need a further
-ascription. Reserving one per arm unconditionally rejected this unit at
+ascription. Reserving one per arm unconditionally rejected an earlier fixture at
 byte 145,558 on `aa2fd8c7cb`. The [LSP test](../../tests/compiler/lsp/next.lyr)
 also checks the image end with only two arms and a syntax-only prefix.
 
 | Case | Source bytes | Tokens | Nodes | Full check |
 | --- | ---: | ---: | ---: | --- |
-| under | 146,249 | 65,534 | 65,519 | accepted |
-| fit with padding | 524,287 | 65,536 | 65,520 | accepted |
+| under | 142,457 | 81,918 | 65,519 | accepted |
+| fit with padding | 524,287 | 81,920 | 65,520 | accepted |
 | bytes | 524,288 | – | – | N21 |
-| tokens | 146,249 | 65,537 | – | N22 |
-| nodes | 146,255 | 65,534 | 65,521 | N23 |
+| tokens | 142,457 | 81,921 | – | N22 |
+| nodes | 142,463 | 81,918 | 65,521 | N23 |
 
 The last two rows give the demand before refusal. For `tokens`, remove
 one arm, add two pairs of parentheses and write one explicit `u32` cast.
@@ -51,8 +54,8 @@ cd "$u"
 for kind in fit under tokens nodes; do
   ./make "$kind" > "$kind.lyr"
 done
-test "$(wc -c < fit.lyr)" -eq 146251
-printf '%*s' 378036 '' >> fit.lyr
+test "$(wc -c < fit.lyr)" -eq 142459
+printf '%*s' 381828 '' >> fit.lyr
 { cat fit.lyr; printf ' '; } > bytes.lyr
 for src in under fit; do
   "$lyr" check --dialect full "$src.lyr"
@@ -103,10 +106,23 @@ JS
 
 On Darwin arm64 all three paths gave 7. The generated S0 was 2,255
 bytes and the verified Coda program was 712 bytes. These runs lower
-only the reachable part of the unit. A program needing all 634 functions
+only the reachable part of the unit. A program needing all 474 functions
 could reach separate backend limits.
 
 ## Small-file cost
+
+For the increase from 65,536 to 81,920 tokens, compare the parse filter at
+`5fbf448ae3` and the larger arena, built with the same wide C0 tools on
+Darwin arm64. After one warm pair, the median of 21 alternating pairs of
+fresh processes including `/usr/bin/time -l` on the 88 bytes below went from
+5.57 to 5.67 ms. Median maximum RSS went from 3,014,656 to 3,031,040 bytes.
+Both images were identical. At the old limit, a tuple of 32,767 names
+(`x` separated by a comma and a space) went from 92.08 to 92.01 ms and
+5,652,480 to 5,668,864 bytes, also with identical output.
+
+The parser reserves another 192 KiB per arena. The standalone syntax tools
+request 5 MiB to fit their additional buffers. The editor parse filter keeps
+its 14 MiB budget.
 
 Use the exact bytes below for both versions. Keep the CLI output
 and compare the two parser images.
