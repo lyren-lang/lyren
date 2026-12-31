@@ -92,7 +92,7 @@ let lower_lanes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u
       | fills_lanes        -> lower_splat       b e f node  last  at
       | loads_lanes        -> lower_lanes_load  b e f node  first at
       | stores_lanes       -> lower_lanes_store b e f first last  at
-      | counts_lanes       -> (unsupported e missing_expression at, 0)
+      | counts_lanes       -> lower_lanes_count b e f first at
       | asks_lanes how     -> lower_lanes_question b e f first how at
       | compares_lanes how -> lower_lanes_compare  b e f first how at
       | joins_masks how    -> lower_masks_join     b e f first how at
@@ -344,16 +344,36 @@ let lower_masks_join : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32
       )
   )
 
-// A count fits in the number of lanes. Keep it local to a comparison,
-// where neither operand needs a representation for an arbitrary nat.
+// A count is a small `nat`, see exact_ints.lyr. A library has no numbers of that type.
+let lower_lanes_count : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f mask at -> match fr_is_prog f with
+    | false -> (unsupported e missing_type_form at, 0)
+    | true  -> (
+      let n := count_operand b e f 0 mask at;
+      match ir_goes_on e f with
+        | false -> (0, 0)
+        | true  -> (
+          let one  := emit_const32 e f 1 at;
+          let word := emit_binary e f op_or (emit_binary e f op_shl n one at) one at;
+          ir_vlist_one e f (emit_unary e f op_extend_u word at) at
+        )
+    )
+
+// A count fits in the number of lanes. A comparison with a numeral or with another count
+// needs no `nat`, so a library has it too.
 let compare_lane_counts :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f left right mode at -> (
-    let lm := counted_mask b e (unwrapped b left);
-    let rm := counted_mask b e (unwrapped b right);
-    match lm + rm with
-      | 0 -> lower_exact_compare b e f left right mode at
-      | _ -> (
+    let lm      := counted_mask b e (unwrapped b left);
+    let rm      := counted_mask b e (unwrapped b right);
+    let counted := match true with
+      | _ when lm + rm = 0 -> false
+      | _ when lm = 0      -> numeral_node b (unwrapped b left)
+      | _ when rm = 0      -> numeral_node b (unwrapped b right)
+      | _                  -> true;
+    match counted with
+      | false -> lower_exact_compare b e f left right mode at
+      | true  -> (
         let x := count_operand b e f left  lm at;
         let y := count_operand b e f right rm at;
         match true with
@@ -400,7 +420,6 @@ let count_operand : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         )
     )
 
-// Only comparisons can ask for a count, since a stored nat has no representation.
 let lower_lanes_question : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f mask how at -> (
     let (ty, vs) := laned_operand b e f mask at;
