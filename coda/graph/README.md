@@ -201,6 +201,7 @@ cmp "$D/sum.cw" "$D/passed.cw"
 | `thread` | Jump threading across blocks decided by edge literals ([thread.md](thread.md)) | C5 |
 | `retest` | [Specialize a join](thread.md#a-guard-repeated-after-a-join) on a repeated guard or a [known result tag](thread.md#a-known-result-tag) | C5 |
 | `unroll` | [Fully unroll a short search](assured.md#a-short-search) with a call and several latches | [L5](../optimizations/loops.md) |
+| `prune` | [Dead-loop deletion](prune.lyr): delete single-entry pure, non-trapping, non-charging, call-free loops whose exit test proves finite termination when no loop value escapes | [L8](../optimizations/loops.md) |
 | `charges`, `frames`, `once` | Combine `spend`/`enter`/`leave` (≤ 2,147,483,647) per [charge rules](../.x/spec/semantics.md#charges); [defer/cancel room](frames.md); [hoist loop-invariant test](frames.md#a-question-asked-once) | K5, [L7](../optimizations/loops.md) |
 | `loads`, `checks`, `gather` | [Forward/kill stores/loads](checks.md#what-a-load-knows) (`ld16`/`ld64` stay); [elide/merge checks & dead loads](checks.md#one-check-for-two); [merge byte/half loads/stores](checks.md#bytes-that-make-a-word) | [M6](../optimizations/memory.md), K1 |
 | `bare` | Replaces [`cpu`](features.md#who-answers) with `0` (alone = `bare` + `all`) | – |
@@ -221,7 +222,7 @@ ranges halt answers unread inputs inline share thread line absorb uncalled fold 
 uncalled loads given unread wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead
 line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled fuse inputs share ranges dead thread
 loads fold share dead absorb uncalled thread line frames fold given wholes once loads inputs fold share ranges callers line
-checks gather checks dead unroll inputs fold dead nest retest nest hoist ahead seek assured dead share hoist line cases charges dead
+checks gather checks dead unroll inputs fold dead nest retest nest hoist ahead seek assured dead prune share hoist line cases charges dead
 merge uncalled
 ```
 

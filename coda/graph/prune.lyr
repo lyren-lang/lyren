@@ -1,0 +1,440 @@
+// Dead-loop deletion for provably terminating pure loops (L8 in
+// coda/optimizations/loops.md; Q7 in coda/optimizations/order.md).
+//
+// Delete a single-entry, single-latch natural loop when:
+// - Every block in the loop contains only pure, total, non-trapping,
+//   non-charging, call-free instructions, and the body is an acyclic DAG
+//   with a single exit edge on the header.
+// - No loop-computed value is read outside the loop (or on the exit edge,
+//   except a literal defined in the header).
+// - The header switch and back-edge step prove finite termination for all
+//   inputs (never deleting a potentially infinite or wrapping loop).
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.cells.(clear, load, load4)
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.stand
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.bounds
+
+let env.package.graph.expression_bits
+
+let env.package.graph.affine
+
+let env.package.graph.dead
+
+let env.package.graph.rings
+
+// Per-block flags: bit 0 = deleted loop member, bit 1 = bypass target.
+let flags := rings.stop
+
+let half  := 2147483648
+
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match rings.find b reached count with
+    | 0 -> 0
+    | _ -> (
+      let _ := clear b flags (flags + count + count % 2);
+      walk b 10 (reached, count, 0, 0) (0, 0, reached, 0)
+    )
+
+// Unified loop scanner, verifier, termination prover, and cleanup walker:
+// mode 0:  member blocks [at..stop) form a pure, non-trapping, single-exit DAG.
+// mode 1:  non-member blocks [at..stop) use no value defined in stamp.
+// mode 2:  instructions [at..stop) are pure, non-trapping, non-charging, call-free.
+// mode 3:  instructions [at..stop) use no value defined in stamp.
+// mode 4:  switch/jump edges (at=way, stop=left) stay within DAG / exit_edge / back.
+// mode 5:  switch/jump edge args (at=way, stop=left) use no value in stamp.
+// mode 6:  operands [at..stop) use no value in stamp (n = 0 or h + 1 for literals).
+// mode 7:  mark deleted loop members [at..stop) in flags bit 0.
+// mode 8:  mark header values [at..stop) dead.
+// mode 9:  keep header literals on exit_edge [at..stop) (n = h), returning count kept.
+// mode 10: scan loop headers [at..stop) (edges = (reached, count, 0, 0), n = found).
+// mode 11: prove finite termination for header switch (edges = (h, entry, back, stamp),
+//          cur = (exits_on_case_u32, case_key, 0, 0)); returns 1 if proven, else 0.
+let walk :
+  bytes -> u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> u32 :=
+  | b mode edges cur -> (
+    let (n, at, stop, stamp) := cur;
+    let done := match mode with
+      | 4  -> stop = 0
+      | 5  -> stop = 0
+      | 11 -> false
+      | _  -> at = stop;
+    match mode with
+      | _ when done -> match mode with
+        | 10 -> n
+        | 9  -> 0
+        | _  -> 1
+      | 0  -> (
+        let blk  := rings.member b at;
+        let last := flow.ending b blk;
+        let body := walk b 2 edges
+          (blk, flow.start b blk |> code.after_list b, last, stamp);
+        let (kind_ok, way, left) := match code.finish b last with
+          | words.jump   -> (true, last + 2, 1)
+          | words.switch -> (
+            let (w, l) := code.first_edge b last;
+            (true, w, l)
+          )
+          | _            -> (false, 0, 0);
+        match true with
+          | _ when body = 0       -> 0
+          | _ when misses kind_ok -> 0
+          | _ when walk b 4 edges (blk, way, left, stamp) = 0 -> 0
+          | _ -> walk b 0 edges (n, at + 1, stop, stamp)
+      )
+      | 1  -> (
+        let blk := flow.nth b stop at;
+        match rings.is_member b blk stamp with
+          | true  -> walk b 1 edges (n, at + 1, stop, stamp)
+          | false -> (
+            let last := flow.ending b blk;
+            let (one, from, end_op) := code.last_operands b last;
+            let (way, left)         := code.first_edge b last;
+            let one_ok := match one with
+              | 0 -> true
+              | _ -> misses (rings.is_member b (load b one |> homes.block b) stamp);
+            match true with
+              | _ when misses one_ok -> 0
+              | _ when walk b 3 edges
+                  (blk, flow.start b blk |> code.after_list b, last, stamp) = 0 -> 0
+              | _ when walk b 6 edges (0, from, end_op, stamp) = 0 -> 0
+              | _ when walk b 5 edges (blk, way, left, stamp) = 0  -> 0
+              | _ -> walk b 1 edges (n, at + 1, stop, stamp)
+          )
+      )
+      | 2  -> (
+        let op := code.operation b at;
+        let ok := match true with
+          | _ when op - 4 < 4 -> misses (dead.may_trap b at)
+          | _ -> match words.form_of op with
+            | words.literal    -> true
+            | words.single     -> true
+            | words.pair       -> true
+            | words.on_vectors -> true
+            | words.referring  -> true
+            | words.testing    -> true
+            | words.on_floats  -> misses (words.can_miss op)
+            | _                -> false;
+        match ok with
+          | false -> 0
+          | true  -> walk b 2 edges (n, code.after b at, stop, stamp)
+      )
+      | 3  -> (
+        let (one, from, last) := code.operands b at;
+        let first_ok := match one with
+          | 0 -> true
+          | _ -> misses (rings.is_member b (load b one |> homes.block b) stamp);
+        match true with
+          | _ when misses first_ok -> 0
+          | _ when walk b 6 edges (0, from, last, stamp) = 0 -> 0
+          | _ -> walk b 3 edges (n, code.after b at, stop, stamp)
+      )
+      | 4  -> (
+        let (h, latch, exit_edge, back) := edges;
+        let (next, rest) := code.next_edge b at stop;
+        let to := load b at;
+        let ok := match true with
+          | _ when at = exit_edge -> n = h
+          | _ when at = back      -> n = latch
+          | _ when misses (rings.is_member b to stamp) -> false
+          | _ -> flow.order b to < flow.order b n;
+        match ok with
+          | false -> 0
+          | true  -> walk b 4 edges (n, next, rest, stamp)
+      )
+      | 5  -> (
+        let (next, rest) := code.next_edge b at stop;
+        match walk b 6 edges (0, at + 4, code.after_edge b at, stamp) with
+          | 0 -> 0
+          | _ -> walk b 5 edges (n, next, rest, stamp)
+      )
+      | 6  -> (
+        let v   := load b at;
+        let blk := homes.block b v;
+        let d   := stand.definition b v;
+        let ok  := match true with
+          | _ when misses (rings.is_member b blk stamp) -> true
+          | _ when n = 0                -> false
+          | _ when misses (blk + 1 = n) -> false
+          | _ when d = 0                -> false
+          | _                           -> code.operation b d = 0;
+        match ok with
+          | false -> 0
+          | true  -> walk b 6 edges (n, at + 2, stop, stamp)
+      )
+      | 7  -> (
+        let blk := rings.member b at;
+        let old := get (b, flags + blk);
+        let _   := put (b, flags + blk, old + 1 - old % 2);
+        walk b 7 edges (n, at + 1, stop, stamp)
+      )
+      | 8  -> (
+        let _ := stand.mark_dead b at;
+        walk b 8 edges (n, at + 1, stop, stamp)
+      )
+      | 9  -> (
+        let v    := load b at;
+        let more := match homes.block b v = n with
+          | true  -> (
+            let _ := stand.mark_live b v;
+            1
+          )
+          | false -> 0;
+        more + walk b 9 edges (n, at + 2, stop, stamp)
+      )
+      | 10 -> (
+        let (reached, count, _, _) := edges;
+        let h    := flow.nth b reached at;
+        let stp  := at + 1;
+        let is_h := rings.is_header b h;
+        let (p, latch, total, last) := (
+          let found := rings.way_in    b h;
+          let a     := rings.first_way b h;
+          let e     := rings.next_way  b a;
+          let lst   := flow.ending b h;
+          match true with
+            | _ when misses is_h       -> (0, 0, 0, 0)
+            | _ when h = 0             -> (0, 0, 0, 0)
+            | _ when 0 < stand.way b h -> (0, 0, 0, 0)
+            | _ when get (b, flags + h) % 2 = 1 -> (0, 0, 0, 0)
+            | _ when found = 0 -> (0, 0, 0, 0)
+            | _ when misses (flow.dominates b (found - 1) h) -> (0, 0, 0, 0)
+            | _ when e = 0 -> (0, 0, 0, 0)
+            | _ when 0 < rings.next_way b e             -> (0, 0, 0, 0)
+            | _ when misses (code.operation b lst = 24) -> (0, 0, 0, 0)
+            | _ when misses (load b (lst + 4) = 1)      -> (0, 0, 0, 0)
+            | _ -> (
+              let p0 := found - 1;
+              let l0 := match rings.way_from b a = p0 with
+                | true  -> rings.way_from b e
+                | false -> rings.way_from b a;
+              (p0, l0, rings.members b h stp, lst)
+            )
+        );
+        let (exit_edge, back, on_case) := match total with
+          | 0 -> (0, 0, 0)
+          | _ -> (
+            let e_case := last + 10;
+            let e_def  := code.after_edge b e_case;
+            let c_in   := match rings.is_member b (load b e_case) stp with
+              | true  -> 2
+              | false -> 0;
+            let d_in := match rings.is_member b (load b e_def) stp with
+              | true  -> 1
+              | false -> 0;
+            let (ex, st, on_c) := match c_in + d_in with
+              | 1 -> (e_case, e_def, 1)
+              | 2 -> (e_def, e_case, 0)
+              | _ -> (0, 0, 0);
+            let bk := match ex with
+              | 0                -> 0
+              | _ when latch = h -> st
+              | _                -> affine.entry b h (latch + 1);
+            (ex, bk, on_c)
+          );
+        let exit_blk := match back with
+          | 0 -> 0
+          | _ -> load b exit_edge;
+        let stays := match stand.fate_of b exit_blk with
+          | stand.stays -> true
+          | _           -> false;
+        let lp   := (h, latch, exit_edge, back);
+        let more := match back with
+          | 0 -> 0
+          | _ when get (b, flags + exit_blk) % 2 = 1  -> 0
+          | _ when walk b 0 lp (0, 0, total, stp) = 0 -> 0
+          | _ when walk b 6 lp (h + 1, exit_edge + 4,
+              code.after_edge b exit_edge, stp) = 0                  -> 0
+          | _ when walk b 1 lp (0, 0, reached, stp) = 0 -> 0
+          | _ when walk b 11 (h, affine.entry b h (p + 1), back, stp)
+              (on_case, load4 b (last + 6), 0, 0) = 0                -> 0
+          | _ -> (
+            let _ := stand.decide b h exit_edge;
+            let _ := walk b 7 lp (0, 0, total, stp);
+            let _ := walk b 8 lp (0, flow.first_value b h,
+              flow.after_values b h count, stp);
+            let kept := walk b 9 lp (h, exit_edge + 4,
+              code.after_edge b exit_edge, stp);
+            let _ := match true with
+              | _ when 0 < kept -> 0
+              | _ when get (b, flags + h) / 2 % 2 = 1 -> 0
+              | _ when misses stays -> 0
+              | _ -> (
+                let _   := stand.set_fate b h stand.passes;
+                let old := get (b, flags + exit_blk);
+                put (b, flags + exit_blk, old + 2 - old / 2 % 2 * 2)
+              );
+            1
+          );
+        walk b 10 edges (n + more, at + 1, stop, stamp)
+      )
+      | _  -> (
+        let (h, entry, back, stp) := edges;
+        let case_key := at;
+        let first    := flow.first_value b h;
+        let (iv_p1, lim, cell, const_lim, has_const, exit_on_true, swapped) := (
+          let key       := load b (flow.ending b h + 2);
+          let arity     := load b (flow.start b h);
+          let direct_ok := match true with
+            | _ when misses (key - first < arity) -> false
+            | _ when n = 0 -> false
+            | _            -> homes.type b key = 0;
+          let d := match true with
+            | _ when key - first < arity   -> 0
+            | _ when misses (case_key < 2) -> 0
+            | _                            -> stand.definition b key;
+          match true with
+            | _ when direct_ok -> (key + 1, 0, 14, case_key, 1, true, false)
+            | _ when d = 0     -> (0, 0, 0, 0, 0, false, false)
+            | _ -> (
+              let op   := load b d;
+              let x    := load b (d + 2);
+              let y    := load b (d + 4);
+              let on_t := match n with
+                | 1 -> case_key = 1
+                | _ -> case_key = 0;
+              let x_ok := match true with
+                | _ when misses (x - first < arity) -> false
+                | _ when misses (rings.is_member b (homes.block b y) stp) -> true
+                | _ -> stand.is_constant b y;
+              let y_ok := match true with
+                | _ when misses (y - first < arity) -> false
+                | _ when misses (rings.is_member b (homes.block b x) stp) -> true
+                | _ -> stand.is_constant b x;
+              match true with
+                | _ when x_ok -> (x + 1, y, op, 0, 0, on_t, false)
+                | _ when y_ok -> (y + 1, x, op, 0, 0, on_t, true)
+                | _           -> (0, 0, 0, 0, 0, false, false)
+            )
+        );
+        let slot := match iv_p1 with
+          | 0 -> 0
+          | _ -> iv_p1 - 1 - first;
+        let next := match iv_p1 with
+          | 0 -> 0
+          | _ -> load b (back + 4 + 2 * slot);
+        let (has_step, step) := match iv_p1 with
+          | 0                 -> (false, 0)
+          | _ when 255 < cell -> (false, 0)
+          | _ -> match affine.increment b (iv_p1 - 1) next with
+            | affine.unknown -> (false, 0)
+            | affine.fixed s -> (true, s);
+        let d0 := match iv_p1 with
+          | 0                 -> 0
+          | _ when cell < 256 -> 0
+          | _                 -> stand.definition b next;
+        let (other, flip) := match d0 with
+          | 0 -> (0, false)
+          | _ -> (
+            let iv := iv_p1 - 1;
+            let op := load b d0;
+            let x  := load b (d0 + 2);
+            let y  := load b (d0 + 4);
+            match op with
+              | 257 when x = iv -> (y + 1, false)
+              | 257 when y = iv -> (x + 1, false)
+              | 258 when x = iv -> (y + 1, true)
+              | _               -> (0, false)
+          );
+        let raw := match other with
+          | 0 -> 0
+          | _ when misses (stand.is_constant b (other - 1)) -> 0
+          | _ -> (
+            let r  := stand.resolve b (other - 1);
+            let lo := stand.low  b r;
+            let hi := stand.high b r;
+            let h0 := match hi with
+              | 0          -> 1
+              | 4294967295 -> 2
+              | _          -> 0;
+            match h0 with
+              | 1 when lo = 1          -> 1
+              | 2 when lo = 4294967295 -> 2
+              | _                      -> 0
+          );
+        let dir := match flip with
+          | false -> raw
+          | true  -> match raw with
+            | 1 -> 2
+            | 2 -> 1
+            | _ -> 0;
+        let is_eq := match cell with
+          | 14 -> exit_on_true
+          | 15 -> misses exit_on_true
+          | _  -> false;
+        let (ok_lim, target) := match true with
+          | _ when misses is_eq               -> (false, 0)
+          | _ when has_const = 1              -> (true, const_lim)
+          | _ when stand.is_i32_literal b lim -> (true, stand.word_of b lim)
+          | _                                 -> (false, 0);
+        let eq_hits := match true with
+          | _ when misses ok_lim -> false
+          | _ when entry = 0     -> false
+          | _ -> (
+            let init := load b (entry + 4 + 2 * slot);
+            match true with
+              | _ when misses (stand.is_i32_literal b init) -> false
+              | _ when stand.word_of b init = target        -> true
+              | _ -> 0 < bounds.landing step (target - stand.word_of b init)
+          );
+        let ok := match true with
+          | _ when iv_p1 = 0 -> false
+          | _ when is_eq     -> match true with
+            | _ when misses has_step -> false
+            | _ when step = 0        -> false
+            | _ when step % 2 = 1    -> true
+            | _                      -> eq_hits
+          | _ when cell = 16 -> (
+            let asc := match swapped with
+              | true  -> exit_on_true
+              | false -> misses exit_on_true;
+            let mag := match asc with
+              | true  -> step
+              | false -> 0 - step;
+            let need := match exit_on_true with
+              | true  -> mag
+              | false -> mag - 1;
+            let (lo, hi) := expression_bits.of_value b lim;
+            let room := match asc with
+              | true  -> bounds.most - hi
+              | false -> lo;
+            match true with
+              | _ when misses has_step -> false
+              | _ when mag = 0         -> false
+              | _ when half < mag + 1  -> false
+              | _                      -> misses (room < need)
+          )
+          | _ when cell = 17 -> match true with
+            | _ when misses has_step -> false
+            | _ when exit_on_true    -> false
+            | _ when swapped         -> step = 4294967295
+            | _                      -> step = 1
+          | _ when cell = 270     -> match exit_on_true with
+            | true  -> 0 < dir
+            | false -> false
+          | _ when cell = 271     -> match exit_on_true with
+            | false -> 0 < dir
+            | true  -> false
+          | _ when cell - 272 < 2 -> match true with
+            | _ when exit_on_true -> false
+            | _ when swapped      -> dir = 2
+            | _                   -> dir = 1
+          | _                     -> false;
+        match ok with
+          | true  -> 1
+          | false -> 0
+      )
+  )
