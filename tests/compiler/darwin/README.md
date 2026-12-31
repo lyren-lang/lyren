@@ -67,6 +67,10 @@ again with `1234567` appended. Switching to stderr flushes the remaining
 zero or seven bytes. Write the original `a` to stderr and exit with the
 number of bytes beyond the full buffer (0 or 7).
 
+With argument `word`, echo the input byte 80 hex. Write 4,096 copies of
+the word D3B2A180 in little-endian order, then write the returned high
+byte D3. The last word puts three bytes before the flush and one after it.
+
 [host.lyr](host.lyr) and [clock.lyr](clock.lyr) start with the calls through
 `host_process.lyr`. The clock supplies only the LRP3 extension. [report.lyr](report.lyr)
 uses the record store of the workspace, which imports the full LRP7 signatures.

@@ -319,6 +319,23 @@ goes through the original routine at 208 with the old count and byte
 intact. Other process formats still flush each byte before a possible
 fork. See the [boundary cases](../../../../tests/compiler/darwin/README.md#calls-of-a-process).
 
+For LRP1 only, byte 3234 enables id 21 for the exact 41-record C0
+[image word writer](../../../elaborate/parse.lyr). Check the four Write
+opcodes, every literal and each primitive helper target. The Call keeps
+its own fuel and return check. The body needs 449 more steps, including
+two frame moves (22 each), four slot stores (60 each), four loads (36
+each), 20 other records and Return. Require an input, three spare words,
+a frame offset of at least 16 and room for a nested return. If any test
+fails or the next four bytes would reach the flush, take the usual Call
+so even a partial output before a trap is preserved.
+
+Otherwise one unaligned little-endian STR appends the word. Two STPs
+store the argument and its three low bytes as four words at offsets
+16 through 28 from the original frame. The third byte also goes to
+scratch word 12. Replace the argument with the high byte. The frame
+and return stack retain their entry values. All other entries into
+the writer still run its original records.
+
 After a refill (including EOF), a
 flush or a returning process import, rebuild the stack limits and any
 frame registers. Refill keeps the read count in `w0` and recovers its link
