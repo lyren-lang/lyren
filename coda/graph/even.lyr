@@ -26,7 +26,8 @@ let env.package.graph.affine
 
 // What is known about the loop at hand, two bytes each: its stamp, how many blocks and
 // values it has, the block that leads back, whether it ends in the middle of a round, how
-// many tests and limits there are, and the two numbers that its first block compares.
+// many tests and limits there are, the two numbers that its first block compares, the
+// loop condition shape, and in four bytes the counter stride (1 for unit step).
 let {pub} facts        := rings.stop
 
 let {pub} stamp        := facts
@@ -47,14 +48,22 @@ let {pub} from         := facts + 14
 
 let {pub} to           := facts + 16
 
-// Four bytes for each test: the place of the check or of the switch.
-let {pub} tests      := facts + 20
+let {pub} shape        := facts + 18
+
+let {pub} stride       := facts + 20
+
+// Four bytes for each test: the place of the check or of the switch, followed by one byte
+// per test marking switches whose case 0 is the taken arm in the fast copy.
+let {pub} tests      := facts + 24
 
 let {pub} most_tests := 64
 
+let {pub} test_zero  := tests + 4 * most_tests
+
 // Sixteen bytes for each limit: a number, what it has to stay below, the most that a test
-// adds to it, how it changes and by which literal or value.
-let {pub} limits := tests + 4 * most_tests
+// adds to it, how it changes (plus 2 for an inclusive `<=u` bound), and by which literal
+// or value.
+let {pub} limits := test_zero + most_tests
 
 let limit_size   := 16
 
@@ -65,6 +74,19 @@ let {pub} stop := limits + limit_size * most_limits
 
 // In place of a number to start from, for a loop that counts down to 0.
 let {pub} nothing := 65535
+
+// Header comparison shapes recorded in `shape`.
+let {pub} strict_up      := 0
+
+let {pub} strict_down    := 1
+
+let {pub} inclusive_up   := 2
+
+let {pub} inclusive_down := 3
+
+let {pub} ne_unit        := 4
+
+let {pub} eq_unit        := 5
 
 // How a number changes from one round to the next.
 let {pub} change := (
@@ -96,52 +118,47 @@ let {pub} change_of : bytes -> u32 -> u32 -> change :=
     | false -> (
       let d := stand.definition b v;
       match d with
-        | 0               -> of_input b v
-        | _ when left = 0 -> literal_only b d
+        | 0 -> of_input b v
+        | _ when left = 0 -> match cells.load b d with
+          | 0 -> by 0
+          | _ -> unknown
         | _ -> (
-          let x := cells.load b (d + 2);
-          let y := cells.load b (d + 4);
-          match cells.load b d with
-            | 0  -> by 0
-            | 1  -> added (change_of b x (left - 1)) (change_of b y (left - 1))
-            | 2  -> less (change_of b x (left - 1)) (change_of b y (left - 1))
-            | 3  -> times b x y (left - 1)
-            | 11 -> change_of b x (left - 1) |> shifted b y
-            | _  -> unknown
+          let x  := cells.load b (d + 2);
+          let y  := cells.load b (d + 4);
+          let op := cells.load b d;
+          match op with
+            | 0 -> by 0
+            | 1 -> added (change_of b x (left - 1)) (change_of b y (left - 1))
+            | 2 -> less (change_of b x (left - 1)) (change_of b y (left - 1))
+            | 3 -> times b x y (left - 1)
+            | 11 when is_i32_literal b y ->
+              number.power (word_of b y % 32) |> scaled (change_of b x (left - 1))
+            | _                          -> unknown
         )
     )
-
-let literal_only : bytes -> u32 -> change :=
-  | b d -> match cells.load b d with
-    | 0 -> by 0
-    | _ -> unknown
-
-let shifted : bytes -> u32 -> change -> change :=
-  | b y x -> match is_i32_literal b y with
-    | true  -> number.power (word_of b y % 32) |> scaled x
-    | false -> unknown
 
 let added : change -> change -> change :=
   | x y -> match x with
     | by n -> match y with
-      | by m       -> by (n + m)
-      | by_value _ -> if_none n y
+      | by m -> by (n + m)
+      | by_value _ -> match n with
+        | 0 -> y
+        | _ -> unknown
       | unknown    -> unknown
     | by_value _ -> match y with
-      | by m -> if_none m x
+      | by m -> match m with
+        | 0 -> x
+        | _ -> unknown
       | _    -> unknown
     | unknown    -> unknown
-
-let if_none : u32 -> change -> change :=
-  | n x -> match n with
-    | 0 -> x
-    | _ -> unknown
 
 let less : change -> change -> change :=
   | x y -> match y with
     | by m -> match x with
-      | by n       -> by (n - m)
-      | by_value _ -> if_none m x
+      | by n -> by (n - m)
+      | by_value _ -> match m with
+        | 0 -> x
+        | _ -> unknown
       | unknown    -> unknown
     | _    -> unknown
 
@@ -152,20 +169,24 @@ let scaled : change -> u32 -> change :=
 
 // One of the two stays the same.
 let times : bytes -> u32 -> u32 -> u32 -> change :=
-  | b x y left -> match true with
-    | _ when is_i32_literal b x -> scaled (change_of b y left) (word_of b x)
-    | _ when is_i32_literal b y -> scaled (change_of b x left) (word_of b y)
-    | _ when is_outer b y       -> change_of b x left |> many b y
-    | _ when is_outer b x       -> change_of b y left |> many b x
-    | _                         -> unknown
-
-let many : bytes -> u32 -> change -> change :=
-  | b v x -> match x with
-    | by m -> match m with
-      | 0 -> x
-      | 1 -> by_value v
-      | _ -> unknown
-    | _    -> unknown
+  | b x y left -> (
+    let (ok, v, other) := match true with
+      | _ when is_i32_literal b x -> (false, 0, 0)
+      | _ when is_i32_literal b y -> (false, 0, 0)
+      | _ when is_outer b y       -> (true, y, x)
+      | _ when is_outer b x       -> (true, x, y)
+      | _                         -> (false, 0, 0);
+    match true with
+      | _ when is_i32_literal b x -> scaled (change_of b y left) (word_of b x)
+      | _ when is_i32_literal b y -> scaled (change_of b x left) (word_of b y)
+      | _ when misses ok          -> unknown
+      | _ -> match change_of b other left with
+        | by m -> match m with
+          | 0 -> by 0
+          | 1 -> by_value v
+          | _ -> unknown
+        | _    -> unknown
+  )
 
 // What the jump back hands on for an input of the first block.
 let of_input : bytes -> u32 -> change :=
@@ -227,7 +248,12 @@ let {pub} without : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       match is_operation b d 1 with
         | false -> (v, sum)
         | true  -> (
-          let (rest, more) := parts b (cells.load b (d + 2)) (cells.load b (d + 4));
+          let x := cells.load b (d + 2);
+          let y := cells.load b (d + 4);
+          let (rest, more) := match true with
+            | _ when is_i32_literal b y -> (x, word_of b y)
+            | _ when is_i32_literal b x -> (y, word_of b x)
+            | _                         -> (x, half);
           match sum + more with
             | _ when half - 1 < more       -> (v, sum)
             | _ when half - 1 < sum + more -> (v, sum)
@@ -237,22 +263,121 @@ let {pub} without : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 
 let half := 2147483648
 
-// The number and the literal of a sum. Without one it is as if that was too large.
-let parts : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b x y -> match true with
-    | _ when is_i32_literal b y -> (x, word_of b y)
-    | _ when is_i32_literal b x -> (y, word_of b x)
-    | _                         -> (x, half)
+// Match a counted header comparison (`op` = 16 `<u`, 15 `!=`, 14 `=`).
+// When `inverted` is true, case 0 enters the loop (`x <=u y` from `y <u x`, or `x = y`).
+let {pub} match_header : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b x y op inverted -> (
+    let sx := match change_of b x most_depth with
+      | by m -> m
+      | _    -> half;
+    let sy := match change_of b y most_depth with
+      | by m -> m
+      | _    -> half;
+    let base := match inverted with
+      | true  -> inclusive_up
+      | false -> strict_up;
+    let up_step := match sy = 0 with
+      | false -> 0
+      | true  -> match sx < half with
+        | true  -> sx
+        | false -> 0;
+    let down_step := match sx = 0 with
+      | false -> 0
+      | true  -> match 0 - sy < half with
+        | true  -> 0 - sy
+        | false -> 0;
+    let up_wraps := match true with
+      | _ when up_step = 0                 -> true
+      | _ when misses (is_i32_literal b y) -> false
+      | _ when inverted    -> misses (word_of b y < 0 - up_step)
+      | _ when up_step = 1 -> false
+      | _                  -> misses (word_of b y < 0 - (up_step - 1));
+    let down_wraps := match true with
+      | _ when down_step = 0               -> true
+      | _ when misses (is_i32_literal b x) -> false
+      | _ when inverted -> word_of b x < down_step
+      | _               -> word_of b x < down_step - 1;
+    let eq_kind := match inverted with
+      | true  -> eq_unit
+      | false -> ne_unit;
+    let (lo, hi, step, kind) := match op with
+      | 16 -> match true with
+        | _ when misses up_wraps   -> (x, y, up_step, base)
+        | _ when misses down_wraps -> (x, y, down_step, base + 1)
+        | _                        -> (0, 0, 0, 0)
+      | _  -> match true with
+        | _ when sy = 0 -> match sx with
+          | 1          -> (x, y, 1, eq_kind)
+          | 4294967295 -> (y, x, 1, eq_kind)
+          | _          -> (0, 0, 0, 0)
+        | _ when sx = 0 -> match sy with
+          | 1          -> (y, x, 1, eq_kind)
+          | 4294967295 -> (x, y, 1, eq_kind)
+          | _          -> (0, 0, 0, 0)
+        | _             -> (0, 0, 0, 0);
+    match step with
+      | 0 -> false
+      | _ -> (
+        let _ := cells.store  b from   lo;
+        let _ := cells.store  b to     hi;
+        let _ := cells.store  b shape  kind;
+        let _ := cells.store4 b stride step;
+        true
+      )
+  )
 
-let {pub} note_limit : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b x end sum -> match change_of b x most_depth with
-    | unknown -> false
-    | by m    -> match m < half with
-      | true  -> put_limit b x end sum 0 m limits
-      | false -> false
-    | by_value v -> put_limit b x end sum 1 v limits
+// A positive offset on an inclusive bound `x + sum <=u end` is equivalent in exact
+// unsigned arithmetic to `x + (sum - 1) <u end`, and merges with strict limits.
+let {pub} note_limit : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b x end sum inclusive -> (
+    let (adj, extra) := match inclusive with
+      | false -> (sum, 0)
+      | true  -> match sum with
+        | 0 -> (0, 2)
+        | _ -> (sum - 1, 0);
+    match change_of b x most_depth with
+      | unknown -> false
+      | by m    -> match m < half with
+        | true  -> put_limit b x end adj extra m limits
+        | false -> false
+      | by_value v -> put_limit b x end adj (extra + 1) v limits
+  )
 
-// Two tests that only differ by a literal share one limit.
+// Greatest number of rounds that every recorded constant limit can allow from zero.
+// A fast copy that needs more rounds than this can never be entered or never pays.
+let {pub} limit_rounds : bytes -> u32 -> u32 -> u32 :=
+  | b left best -> match left with
+    | 0 -> best
+    | _ -> (
+      let row   := limits + limit_size * (left - 1);
+      let end   := cells.load  b (row + 2);
+      let sum   := cells.load4 b (row + 4);
+      let kind  := cells.load4 b (row + 8);
+      let step  := cells.load4 b (row + 12);
+      let fixed := match is_i32_literal b end with
+        | false -> false
+        | true  -> kind % 2 = 0;
+      let top := match fixed with
+        | false -> 0
+        | true  -> word_of b end;
+      let cap := match true with
+        | _ when misses fixed -> best
+        | _ when kind = 0     -> match true with
+          | _ when misses (sum < top) -> 0
+          | _ when step = 0           -> best
+          | _                         -> (top - 1 - sum) / step + 1
+        | _ when step = 0     -> best
+        | _ -> match top / step with
+          | 4294967295 -> best
+          | n          -> n + 1;
+      let next := match cap < best with
+        | true  -> cap
+        | false -> best;
+      limit_rounds b (left - 1) next
+    )
+
+// Two tests that only differ by a literal share one limit. A strict bound supersedes
+// an inclusive `<=u` bound on the same pair.
 let put_limit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b x end sum kind step row -> match row with
     | _ when row = limits + limit_size * cells.load b limit_count ->
@@ -270,20 +395,28 @@ let put_limit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
     | _ -> match cells.load4 b row = x + 65536 * end with
       | false -> put_limit b x end sum kind step (row + limit_size)
       | true  -> (
-        let _ := match cells.load4 b (row + 4) with
-          | most when most < sum -> cells.store4 b (row + 4) sum
-          | _                    -> 0;
+        let old := cells.load4 b (row + 8);
+        let _   := match true with
+          | _ when 1 < kind -> 0
+          | _ when 1 < old  -> (
+            let _ := cells.store4 b (row + 8) (old - 2);
+            cells.store4 b (row + 4) sum
+          )
+          | _ when cells.load4 b (row + 4) < sum ->
+            cells.store4 b (row + 4) sum
+          | _                                    -> 0;
         true
       )
 
 // What fast.lyr asks for each limit: the number, what it stays below, what is added to it,
-// and how it changes.
-let {pub} limit : bytes -> u32 -> (u32, u32, u32, change) :=
+// how it changes, and whether the check is inclusive (`<=u`).
+let {pub} limit : bytes -> u32 -> (u32, u32, u32, change, bool) :=
   | b k -> (
     let row  := limits + limit_size * k;
+    let kind := cells.load4 b (row + 8);
     let step := cells.load4 b (row + 12);
-    let how  := match cells.load4 b (row + 8) with
+    let how  := match kind % 2 with
       | 0 -> by step
       | _ -> by_value step;
-    (cells.load b row, cells.load b (row + 2), cells.load4 b (row + 4), how)
+    (cells.load b row, cells.load b (row + 2), cells.load4 b (row + 4), how, 1 < kind)
   )

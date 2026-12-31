@@ -118,20 +118,76 @@ let {pub} define : bytes -> u32 -> u32 -> u32 :=
     )
 
 // The first block. Return the number of rounds less one. If the loop ends before its first
-// round, that is any number, and the fast one ends as soon as well.
+// round, that is any number, and the fast one ends as soon as well. For strided, inclusive
+// or equality loops, also check initial order and that the exiting increment cannot wrap.
 let ask_rounds : bytes -> u32 -> u32 -> u32 :=
   | b h first -> (
-    let _      := open_like b h;
-    let stop   := cells.load b even.to |> again b;
-    let rounds := match cells.load b even.from with
-      | from when from = even.nothing -> stop
-      | from -> again b from |> annex.pair b 2 stop;
-    let span := annex.number b 4294967295 |> annex.pair b 1 rounds;
-    let more := annex.number b (1 - ahead.fewest) |> annex.pair b 1 span;
-    let _    := annex.number b most |> annex.pair b 16 more |> back_or b h;
-    let _    := annex.edge_alone b (first + 1);
+    let _     := open_like b h;
+    let stop  := cells.load b even.to |> again b;
+    let shape := cells.load  b even.shape;
+    let step  := cells.load4 b even.stride;
+    let plain := match shape < 2 with
+      | true  -> step = 1
+      | false -> false;
+    match plain with
+      | true  -> (
+        let rounds := match cells.load b even.from with
+          | from when from = even.nothing -> stop
+          | from -> again b from |> annex.pair b 2 stop;
+        let span := annex.number b 4294967295 |> annex.pair b 1 rounds;
+        let more := annex.number b (1 - ahead.fewest) |> annex.pair b 1 span;
+        let _    := annex.number b most |> annex.pair b 16 more |> back_or b h;
+        let _    := annex.edge_alone b (first + 1);
+        span
+      )
+      | false -> ask_general b h first stop shape step
+  )
+
+let ask_general : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h first stop shape step -> (
+    let start   := cells.load b even.from |> again b;
+    let ordered := annex.pair b 16 start stop;
+    let diff    := annex.pair b 2  stop  start;
+    let dist    := match shape - 2 < 2 with
+      | true  -> diff
+      | false -> annex.number b 4294967295 |> annex.pair b 1 diff;
+    let shift := match step with
+      | 1 -> 0
+      | _ -> shift_of step 0;
+    let span := match true with
+      | _ when step = 1  -> dist
+      | _ when shift = 0 -> annex.number b step  |> annex.pair b 4  dist
+      | _                -> annex.number b shift |> annex.pair b 12 dist;
+    let more   := annex.number b (1 - ahead.fewest) |> annex.pair b 1 span;
+    let enough := annex.number b most |> annex.pair b 16 more;
+    let safe   := match shape with
+      | 0 -> (
+        let cap := annex.number b (0 - (step - 1));
+        annex.pair b 16 stop cap |> annex.pair b 8 ordered
+      )
+      | 1 -> (
+        let low := annex.number b (step - 2);
+        annex.pair b 16 low start |> annex.pair b 8 ordered
+      )
+      | 2 -> (
+        let cap := annex.number b (0 - step);
+        annex.pair b 16 stop cap |> annex.pair b 8 ordered
+      )
+      | 3 -> (
+        let low := annex.number b (step - 1);
+        annex.pair b 16 low start |> annex.pair b 8 ordered
+      )
+      | _ -> ordered;
+    let _ := annex.pair b 8 safe enough |> back_or b h;
+    let _ := annex.edge_alone b (first + 1);
     span
   )
+
+let shift_of : u32 -> u32 -> u32 :=
+  | s k -> match s with
+    | 1                -> k
+    | _ when s % 2 = 0 -> shift_of (s / 2) (k + 1)
+    | _                -> 0
 
 // The value for the first round, in front of the loop. It is made of inputs of the first
 // block, of literals and of what is older than the loop.
@@ -168,7 +224,7 @@ let each_limit : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b far k all -> match k with
     | _ when k = cells.load b even.limit_count -> all
     | _ -> (
-      let (v, end, more, how) := even.limit b k;
+      let (v, end, more, how, inclusive) := even.limit b k;
       let start := again b v |> annex.single b 19;
       let last  := match how with
         | even.unknown    -> start
@@ -177,7 +233,11 @@ let each_limit : bytes -> u32 -> u32 -> u32 -> u32 :=
       let greatest := match more with
         | 0 -> last
         | _ -> annex.word b more 0 |> annex.pair b 257 last;
-      let below := again b end |> annex.single b 19 |> annex.pair b 272 greatest;
+      let top   := again b end |> annex.single b 19;
+      let bound := match inclusive with
+        | false -> top
+        | true  -> annex.word b 1 0 |> annex.pair b 257 top;
+      let below := annex.pair b 272 greatest bound;
       let next  := match all with
         | 0 -> below
         | _ -> annex.pair b 8 all below;
@@ -228,9 +288,8 @@ let copy_code : bytes -> u32 -> u32 -> u32 :=
     match next with
       | _ when next = at -> 0
       | _ -> (
-        let _ := match ahead.never_fails b at with
-          | true  -> 0
-          | false -> (
+        let _ := match ahead.test_kind b at with
+          | 0 -> (
             let (_, from, stop) := code.operands b at;
             // A literal has none.
             let _ := match from = stop with
@@ -238,7 +297,8 @@ let copy_code : bytes -> u32 -> u32 -> u32 :=
               | false -> annex.copy b at from;
             let _ := copy_values b from stop;
             define b v (w - v)
-          );
+          )
+          | _ -> 0;
         copy_code b next w
       )
   )
@@ -258,13 +318,28 @@ let copy_ending : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := annex.put_cell b 23;
       copy_edge b (last + 2)
     )
-    | _ when ahead.never_fails b last -> (
+    | _ when 0 < ahead.test_kind b last -> (
       let _ := annex.put_cell b 23;
-      code.after_edge b (last + 10) |> copy_edge b
+      match ahead.test_kind b last with
+        | 2 -> copy_edge b (last + 10)
+        | _ -> code.after_edge b (last + 10) |> copy_edge b
     )
     | _ when n = h -> (
-      let _ := cells.load b (last + 2) |> now b |> back_or b h;
-      code.after_edge b (last + 10) |> copy_edge b
+      let inv := match cells.load b even.shape with
+        | 2 -> true
+        | 3 -> true
+        | 5 -> true
+        | _ -> false;
+      match inv with
+        | false -> (
+          let _ := cells.load b (last + 2) |> now b |> back_or b h;
+          code.after_edge b (last + 10) |> copy_edge b
+        )
+        | true  -> (
+          let _ := cells.load b (last + 2) |> now b |> annex.open_switch b;
+          let _ := copy_edge b (last + 10);
+          edge b h (flow.first_value b h) (inputs_of b h)
+        )
     )
     | _ -> (
       let _ := annex.put_cell b 24;

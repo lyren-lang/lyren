@@ -192,10 +192,10 @@ A `w`-byte access at `y` fits iff every admitted index satisfies `y < mem_size -
 
 ## Checks in front of a loop
 
-[ahead.lyr](ahead.lyr) + [fast.lyr](fast.lyr) clone inner single-backedge loops (no calls/charges/nested loops; counter steps `+1` to invariant limit, `-1` from invariant limit, or counts down to `0`) when tests are `lt_u` on affine loop indices (step `< 2^31` or loop-invariant, built with `add`/`sub`/`mul`/`shl`) vs invariant limits (up to 8 limits; same-index tests share max offset; checks, loop-exiting switches, and access-guarding switches qualify; decrementing indices stay):
-- **Preheader 1:** Checks `(rounds - 4) <u 2^24`.
-- **Preheader 2:** Checks 64-bit peak `p + step*(rounds - 1) + offset < limit` for each limit (ensures no `2^32` wrap).
-- **Fast copy:** Runs without hoisted tests, exiting to the original loop header so post-loop SSA values remain valid (header may load but not store; early exits stay if no post-loop block reads their values). Only one clone per loop.
+[ahead.lyr](ahead.lyr) + [fast.lyr](fast.lyr) clone inner single-backedge loops (no calls/charges/nested loops; strict `<u` or inclusive `<=u` headers with any positive constant stride `< 2^31`, unit-step `≠`/`=` headers, or unit countdowns to `0`) when tests are strict `<u` or inclusive `<=u` (via `!(limit <u x)` or inverted switches) on affine loop indices (step `< 2^31` or loop-invariant, built with `add`/`sub`/`mul`/`shl`) vs invariant limits (up to 8 limits; same-index strict and inclusive tests merge into one max-offset limit; checks, loop-exiting switches, and access-guarding switches qualify; decrementing indices stay):
+- **Preheader 1:** Checks `(rounds - 4) <u 2^24`. For strided, inclusive, or equality headers, also verifies initial order (`start <u stop`) and that the exiting step cannot wrap or underflow (e.g., `stop <= 2^32 - stride` for strict step-up, `stop <= 2^32 - 1 - stride` for inclusive step-up, `start >= stride - 1` or `start >= stride` for step-down), using a right shift when `stride` is a power of two and unsigned division otherwise.
+- **Preheader 2:** Checks 64-bit peak `p + step*(rounds - 1) + offset < limit` (or `< limit + 1` for zero-offset inclusive `<=u`; positive-offset `p + k <=u limit` reduces to `p + (k - 1) <u limit`) for each limit (ensures no `2^32` wrap).
+- **Fast copy:** Runs without hoisted tests, exiting to the original loop header so post-loop SSA values remain valid (header may load but not store; early exits stay if no post-loop block reads their values). Only one clone per loop. See `strided_checks` in [passes.txt](../../tests/compiler/coda/graph/passes.txt) and [rewrites.txt](../../tests/compiler/coda/graph/rewrites.txt).
 
 ### Filling the available part of a buffer
 

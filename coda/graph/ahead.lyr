@@ -21,7 +21,7 @@
 // fast.lyr writes all this. See checks.md.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -143,7 +143,7 @@ let {pub} looks : bytes -> u32 -> u32 -> bool :=
     match true with
       | _ when most_blocks < total -> false
       | _ when misses (rings.first_way b h |> is_simple b h 0) -> false
-      | _ when misses (flow.ending b h |> counts b)            -> false
+      | _ when misses (flow.ending b h |> counts_ahead b)      -> false
       | _ when each_member b h total most_steps = 0            -> false
       | _ -> pays b h (cells.load b even.test_count)
   )
@@ -153,10 +153,17 @@ let {pub} looks : bytes -> u32 -> u32 -> bool :=
 let pays : bytes -> u32 -> u32 -> bool :=
   | b h count -> match count with
     | 0 -> false
-    | _ -> match most_rounds b h with
-      | n when n < fewest     -> false
-      | n when n < 2 * fewest -> has_switch b count
-      | _                     -> true
+    | _ -> (
+      let trips  := most_rounds b h;
+      let capped := even.limit_rounds b (cells.load b even.limit_count) bounds.most;
+      let rounds := match capped < trips with
+        | true  -> capped
+        | false -> trips;
+      match rounds with
+        | n when n < fewest     -> false
+        | n when n < 2 * fewest -> has_switch b count
+        | _                     -> true
+    )
 
 let has_switch : bytes -> u32 -> bool :=
   | b left -> match left with
@@ -176,9 +183,20 @@ let {pub} most_rounds : bytes -> u32 -> u32 :=
       | true  -> (0, 0, 0)
       | false -> initial b edge from;
     let upper := cells.load b even.to |> initial b edge;
-    match affine.peak b lower upper with
+    let dist  := match affine.peak b lower upper with
       | n when n < bounds.most -> n
-      | _                      -> from_intervals b lower upper
+      | _                      -> from_intervals b lower upper;
+    let step := cells.load4 b even.stride;
+    match cells.load b even.shape - 2 < 2 with
+      | true  -> match true with
+        | _ when dist = bounds.most -> bounds.most
+        | _ when step = 0           -> bounds.most
+        | _                         -> dist / step + 1
+      | false -> match true with
+        | _ when step < 2           -> dist
+        | _ when dist = 0           -> 0
+        | _ when dist = bounds.most -> bounds.most
+        | _                         -> (dist - 1) / step + 1
   )
 
 let from_intervals : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> u32 :=
@@ -215,13 +233,16 @@ let {pub} is_simple : bytes -> u32 -> u32 -> u32 -> bool :=
     )
 
 // Whether the first block leads out of the loop as soon as no round is left: the numbers
-// that it compares come one closer in each round, or one goes down to 0.
+// that it compares come one closer in each round, or one goes down to 0. abreast.lyr calls
+// this directly and expects unit steps only.
 let {pub} counts : bytes -> u32 -> bool :=
   | b last -> match is_test b last with
     | false -> false
     | true  -> (
       let v := cells.load b (last + 2);
       let d := stand.definition b v;
+      let _ := cells.store b even.shape even.strict_up;
+      let _ := cells.store4 b even.stride 1;
       match is_operation b d 16 with
         | true  -> (
           let x    := cells.load b (d + 2);
@@ -238,6 +259,44 @@ let {pub} counts : bytes -> u32 -> bool :=
           let _ := cells.store b even.to v;
           is_by b v 4294967295
         )
+    )
+
+// Broader counted headers for ahead: strict or inclusive `<u` with any constant positive
+// stride below 2^31, unit-step `!=`/`=`, or unit countdown to zero.
+let counts_ahead : bytes -> u32 -> bool :=
+  | b last -> match asks b last with
+    | false -> false
+    | true  -> (
+      let zero_in := cells.load b (last + 10) |> is_inside b;
+      let rest_in := if_so b last |> is_inside b;
+      let v       := cells.load b (last + 2);
+      let d       := stand.definition b v;
+      let normal  := match zero_in with
+        | false -> rest_in
+        | true  -> false;
+      let inverted := match zero_in with
+        | true  -> misses rest_in
+        | false -> false;
+      match true with
+        | _ when normal   -> match true with
+          | _ when is_operation b d 16 ->
+            even.match_header b (cells.load b (d + 2)) (cells.load b (d + 4)) 16 false
+          | _ when is_operation b d 15 ->
+            even.match_header b (cells.load b (d + 2)) (cells.load b (d + 4)) 15 false
+          | _ -> (
+            let _ := cells.store b even.from even.nothing;
+            let _ := cells.store b even.to v;
+            let _ := cells.store b even.shape even.strict_up;
+            let _ := cells.store4 b even.stride 1;
+            is_by b v 4294967295
+          )
+        | _ when inverted -> match true with
+          | _ when is_operation b d 16 ->
+            even.match_header b (cells.load b (d + 4)) (cells.load b (d + 2)) 16 true
+          | _ when is_operation b d 14 ->
+            even.match_header b (cells.load b (d + 2)) (cells.load b (d + 4)) 14 true
+          | _                          -> false
+        | _               -> false
     )
 
 let {pub} is_by : bytes -> u32 -> u32 -> bool :=
@@ -294,7 +353,7 @@ let goes_over : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> 0
         | true  -> (
           let _ := match code.operation b at with
-            | 31 when misses (n = h) -> cells.load b (at + 2) |> note_test b at
+            | 31 when misses (n = h) -> cells.load b (at + 2) |> note_test b at 0
             | _                      -> false;
           goes_over b h n next w (left - 1)
         )
@@ -348,9 +407,14 @@ let ends : bytes -> u32 -> u32 -> u32 -> bool :=
     | 24 -> match n = h with
       | true  -> true
       | false -> (
-        let settled := match is_guard b last with
-          | false -> false
-          | true  -> cells.load b (last + 2) |> note_test b last;
+        let inv := match true with
+          | _ when misses (asks b last) -> false
+          | _ when misses (cells.load b (last + 10) |> is_inside b) -> false
+          | _ -> misses (if_so b last |> is_inside b);
+        let settled := match true with
+          | _ when is_guard b last -> cells.load b (last + 2) |> note_test b last 1
+          | _ when inv             -> cells.load b (last + 2) |> note_test b last 2
+          | _                      -> false;
         match settled with
           | true  -> true
           | false -> (
@@ -438,36 +502,71 @@ let either_has : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     | true  -> true
     | false -> cells.load b (d + 4) |> has b x y left
 
-// Note the test at a place if it asks whether a number that changes evenly is below one
-// that stays the same.
-let note_test : bytes -> u32 -> u32 -> bool :=
-  | b at v -> (
-    let d := stand.definition b v;
+// Note the test at `at`: kind 0 = `chk`, kind 1 = normal switch, kind 2 = inverted switch.
+let note_test : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at kind v -> (
+    let d      := stand.definition b v;
+    let wanted := match true with
+      | _ when 0 < kind            -> 0
+      | _ when is_operation b d 10 -> 2
+      | _ when is_operation b d 14 -> 1
+      | _                          -> 0;
+    let ix := match wanted with
+      | 0 -> 0
+      | _ -> cells.load b (d + 2);
+    let iy := match wanted with
+      | 0 -> 0
+      | _ -> cells.load b (d + 4);
+    let ic := match true with
+      | _ when wanted = 0 -> 0
+      | _ when stand.is_i32_literal b iy -> match stand.word_of b iy + 1 = wanted with
+        | true  -> stand.definition b ix
+        | false -> 0
+      | _ when stand.is_i32_literal b ix -> match stand.word_of b ix + 1 = wanted with
+        | true  -> stand.definition b iy
+        | false -> 0
+      | _                                -> 0;
+    let inv := match is_operation b ic 16 with
+      | true  -> ic
+      | false -> 0;
+    let (ok, lhs, end, inc, zero) := match true with
+      | _ when kind = 2 -> match is_operation b d 16 with
+        | true  -> (true, cells.load b (d + 4), cells.load b (d + 2), true, true)
+        | false -> (false, 0, 0, false, false)
+      | _ when is_operation b d 16 ->
+        (true, cells.load b (d + 2), cells.load b (d + 4), false, false)
+      | _ when 0 < inv ->
+        (true, cells.load b (inv + 4), cells.load b (inv + 2), true, false)
+      | _              -> (false, 0, 0, false, false);
     let n := cells.load b even.test_count;
     match true with
-      | _ when n = even.most_tests          -> false
-      | _ when misses (is_operation b d 16) -> false
-      | _ when misses (cells.load b (d + 4) |> even.is_steady b) -> false
+      | _ when misses ok           -> false
+      | _ when n = even.most_tests -> false
+      | _ when misses (even.is_steady b end) -> false
       | _ -> (
-        let (x, sum) := even.without b (cells.load b (d + 2)) 0 even.most_sums;
-        match even.note_limit b x (cells.load b (d + 4)) sum with
+        let (x, sum) := even.without b lhs 0 even.most_sums;
+        match even.note_limit b x end sum inc with
           | false -> false
           | true  -> (
             let _ := cells.store4 b (even.tests + 4 * n) at;
+            let _ := match zero with
+              | true  -> put (b, even.test_zero + n, 1)
+              | false -> put (b, even.test_zero + n, 0);
             let _ := cells.store b even.test_count (n + 1);
             true
           )
       )
   )
 
-// Whether the check or the switch at a place never fails in the fast loop.
-let {pub} never_fails : bytes -> u32 -> bool :=
+// 0 if the test at `at` stays, 1 if omitted (taking default for switch), 2 if taking case 0.
+let {pub} test_kind : bytes -> u32 -> u32 :=
   | b at -> is_among b at (cells.load b even.test_count)
 
-let is_among : bytes -> u32 -> u32 -> bool :=
+let is_among : bytes -> u32 -> u32 -> u32 :=
   | b at left -> match left with
-    | 0 -> false
-    | _ when cells.load4 b (even.tests + 4 * (left - 1)) = at -> true
+    | 0 -> 0
+    | _ when cells.load4 b (even.tests + 4 * (left - 1)) = at ->
+      1 + get (b, even.test_zero + (left - 1))
     | _ -> is_among b at (left - 1)
 
 // The fast loop can end in the middle of a round and go on with what comes behind the loop.
