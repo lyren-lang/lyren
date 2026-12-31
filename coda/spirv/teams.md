@@ -593,8 +593,8 @@ counts. Each lane adds terms 64 apart in that remainder. Mask the
 whole term for absent counts. A missing count can wrap below zero,
 and even the term at zero may be nonzero. The remaining loop adds
 eight terms per lane, starting at n and stopping above the remainder.
-The seed still enters once after the tree. Complete stripes, smaller
-inputs and larger bodies keep the original loop.
+Only lane zero loads and adds the seed after the last tree barrier.
+Complete stripes, smaller inputs and larger bodies keep the original loop.
 
 Use the [row replay setup](#wide-integer-scans) and an earlier compiler
 in `before`. Compare typed records for [sixth powers](../../tests/compiler/coda/graph/modules/higher.coda).
