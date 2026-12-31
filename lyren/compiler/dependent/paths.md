@@ -104,6 +104,15 @@ digit from the right, counting from one. Higher places beyond the
 shorter number count as zeros. This works for constants, coefficients
 and [closed universe levels](../../../tests/compiler/levels/README.md).
 
+For a supplied equality, the renderer compares the left endpoint of
+the goal with the left endpoint of the proof. If their numerals differ
+only in hidden digits, it gives the position and the expected and
+actual digits. It does the same on the right when the proof has
+distinct endpoints. For example, using a proof of `x = y` where
+`x = x` is required can reveal a difference at digit 145 even though
+the goal itself has equal sides. A reflexive proof that matches the
+left endpoint keeps the comparison of the two sides of the goal.
+
 The renderer compares aligned terms of the saved goal in order.
 It reports a difference if the goal ran out of preview space or the
 differing digits were omitted. At the first change of order
