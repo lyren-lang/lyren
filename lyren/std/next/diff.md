@@ -110,7 +110,13 @@ Allocation may also fail with `oom`. The result appears only after all
 hunks have been checked.
 
 The [replay](../../../tests/next/text/patch/transcript.txt) checks hand-written
-examples and a 40,000-line hunk. The [pair test](../../../tests/next/text/patch/pairs.lyr)
+examples and a 40,000-line hunk. The [gap tests](../../../tests/next/text/patch/apply.lyr)
+put a multibyte character across a 64-byte boundary. The reader counts LF
+bytes in complete blocks, then locates the exact final LF of the gap.
+For a marked final line, matching a prefix of the input is insufficient.
+See [the reader](text/patch.lyr) and [#3829](https://github.com/lyren-lang/lyren/issues/3829).
+
+The [pair test](../../../tests/next/text/patch/pairs.lyr)
 checks all ordered pairs of 128 small texts in both directions, with zero,
 one and the maximum number of lines of context.
 

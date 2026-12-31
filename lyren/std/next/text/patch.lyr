@@ -1,19 +1,19 @@
 // One unified diff as written by text.diff.unified. The file labels
 // are informational. Only the two texts supplied by the caller are used.
 let env.core.(
-  array.(vec),
+  array.(slice, vec),
   bool.(bool, decide_bool, false, true),
   effect.(fail, state),
   failure.(oom),
   mem.(alloc, arena, mut),
-  num.(u8, u32),
+  num.(u8, u32, u64),
   option.(none, some),
   result.(err, ok),
-  text.(str, string),
+  text.(bytes, str, string),
 )
 let env.std.(
-  text.normal,
-  text.rules.byte_runs.(line_end, next_line),
+  text.normal, text.place,
+  text.rules.byte_runs.(line_end),
   text.rules.substrings.(is_at),
 )
 
@@ -161,17 +161,47 @@ let gap : u32 -> u32 -> cursor -> str -> u32 / fail problem :=
       | _ when n = new - pos.made -> (
         match pos.closed ∧ 0 < n with
           | true  -> wrong pos.at bad_end
-          | false -> past n pos.byte pos.at source
+          | false -> skip (str.len source) n pos.byte pos.at (str.bytes source)
       )
       | _                         -> wrong pos.at misplaced
   )
   | _ _ pos _ -> wrong pos.at misplaced
 
-let past : u32 -> u32 -> u32 -> str -> u32 / fail problem :=
+// Count line feeds before looking for the exact end of the gap.
+// Only skip a block if the desired LF lies strictly beyond it. The
+// last block and the tail follow the ordinary line scanner.
+let skip : u32 -> u32 -> u32 -> u32 -> bytes -> u32 / fail problem :=
+  | left n byte at data
+    when 64 ≤ left ∧ 1 < n ∧ byte ≤ slice.len data ∧ 64 ≤ slice.len data - byte -> (
+      let part := data[byte..byte + 64];
+      let w0   := place.newlines part[0..8];
+      let w1   := place.newlines part[8..16];
+      let w2   := place.newlines part[16..24];
+      let w3   := place.newlines part[24..32];
+      let w4   := place.newlines part[32..40];
+      let w5   := place.newlines part[40..48];
+      let w6   := place.newlines part[48..56];
+      let w7   := place.newlines part[56..64];
+      // Eight one-bit marks per lane at most, 64 across all lanes.
+      let flags := w0 + w1 + w2 + w3 + w4 + w5 + w6 + w7;
+      let count := u32 ((flags * 0x0101010101010101) >> 56);
+      match count with
+        | 0 -> (
+          let stop := line_end data (byte + 64);
+          match stop < slice.len data with
+            | true  -> skip (left - 64) (n - 1) (stop + 1) at data
+            | false -> wrong at misplaced
+        )
+        | _ when count < n -> skip (left - 64) (n - count) (byte + 64) at data
+        | _                -> past n byte at data
+    )
+  | _ n byte at data -> past n byte at data
+
+let past : u32 -> u32 -> u32 -> bytes -> u32 / fail problem :=
   | 0 byte _ _ -> byte
   | n byte at source -> (
-    let stop := line_end (str.bytes source) byte;
-    match stop < str.len source with
+    let stop := line_end source byte;
+    match stop < slice.len source with
       | true  -> past (n - 1) (stop + 1) at source
       | false -> wrong at misplaced
   )
@@ -192,7 +222,7 @@ let body :
       | false -> ();
     let (text, after, final) := content pos.at patch;
     let next := match seen with
-      | true  -> matching pos text source
+      | true  -> matching pos text final source
       | false -> pos.byte;
     match made with
       | true when pos.closed -> wrong pos.at bad_end
@@ -232,13 +262,17 @@ let content : u32 -> str -> (str, u32, bool) / fail problem :=
       | _ -> (part (at + 1) (stop + 1) patch, stop + 1, false)
   )
 
-let matching : cursor -> str -> str -> u32 / fail problem :=
-  | pos text source -> (
-    let next := next_line (str.bytes source) pos.byte;
-    match decide_bool (part pos.byte next source = text) with
-      | true  -> next
-      | false -> wrong pos.at mismatch
+// content has already found the end of this line. A match consumes
+// its LF, or all remaining source bytes for a line marked as final.
+let matching : cursor -> str -> bool -> str -> u32 / fail problem :=
+  | pos text final source when str.len text ≤ str.len source - pos.byte -> (
+    let next := pos.byte + str.len text;
+    match true with
+      | _ when final ∧ next < str.len source    -> wrong pos.at mismatch
+      | _ when part pos.byte next source = text -> next
+      | _                                       -> wrong pos.at mismatch
   )
+  | pos _ _ _ -> wrong pos.at mismatch
 
 let flip : bool -> bool :=
   | true  -> false
