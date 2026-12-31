@@ -258,3 +258,42 @@ losses gave eight lower medians forward and 12 in reverse. At
 A wider pilot lost in both directions at 736 × 248 on the M2 Max,
 from 228.5 to 233.5 µs and from 222.5 to 228.5 µs. Keep the
 512-row minimum above 704 words.
+
+## Addresses in four-lane sums
+
+For a row of 4q + t words, invocation 4r + j starts at (4r + j)q + rt.
+This saves one integer multiply when t is zero or one and one add when
+t is zero. The first lane of each live row already has the row start.
+It adds the last t words after reading its peers. The other lanes still
+reach the barrier, including those beyond the final row.
+
+Compare against `98e4cb9881` using the [row tools](rows.md#replay-row-schedules).
+Count OpIMul (132) after the 16-word record and five-word module header
+on a little-endian host. At 97 rows, widths 132 through 135 give 1, 1,
+2 and 2 multiplies, down from two each. The records shrink by 56, 36,
+16 and 16 bytes respectively. A literal already present can change the
+byte savings.
+
+```bash
+for n in 132 133 134 135; do
+  { echo "DP sum $n 97 1 sum"; cat "$D/ops.cw"; } > "$D/in"
+  for tool in "$before" "$D/compile_spirv"; do
+    "$tool" < "$D/in" > "$D/run.gpu"
+    wc -c < "$D/run.gpu"
+    od -An -v -tu4 -j84 "$D/run.gpu" | awk '
+      { for (i = 1; i <= NF; ++i) {
+          if (!left) {
+            left = int($i / 65536)
+            if (!left) exit 1
+            if ($i % 65536 == 132) ++mul
+          }
+          --left
+      } }
+      END { if (left) exit 1; print mul + 0 }
+    '
+  done
+done
+```
+
+This measures generated instructions. Warm calls and first recordings
+showed no consistent latency improvement on M2 Max or SwiftShader.
