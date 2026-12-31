@@ -268,10 +268,20 @@ takes precedence over k.
 For functions, apply k at a fresh input or recurse on the result there.
 For pairs, construct a path between first projections. Use path induction
 along it with k at the start, as in the [library](../../std/proof/prop.lyr)
-law `over`. Without k, recurse on the second type only if fixed. Take
-both paths at the same dimension. Missing or ambiguous evidence leaves
-the input open (E36). The usual usage checks apply to every inserted
-witness.
+law `over`. Without k, a fixed second type permits independent recursion.
+For a varying order on naturals, the checked uniqueness theorem for
+orders supplies the method at the start. The fiber must be an order
+under its own binder, before choosing an index. Take both paths at
+the same dimension.
+
+For an implicit path `s = t` of particular pairs, first try a witness
+for that path. Otherwise use a local implicit path `s.0 = t.0`, or
+`refl` if no such path is in scope and the projections convert. Lift
+it with a local implicit k or, in its absence, with order uniqueness
+as above. An ambiguous choice at either step blocks the fallback.
+Missing or ambiguous evidence leaves the input open (E36). The usual
+usage checks apply to every inserted witness
+([PRF.PAIR.034–041](../tests/evidence/pairs/dependent.lyr)).
 
 Do not identify arbitrary equality proofs. For two paths in the Boolean
 universe, the constant path and the univalence path given by Boolean

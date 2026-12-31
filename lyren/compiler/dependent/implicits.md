@@ -250,21 +250,27 @@ stand for k. A direct proof of a fixed result still takes priority.
 - For `p q : (x : a, b x)`, first find a path r between `p.0` and `q.0`.
   Then `p.1` and `q.1` can have different types. Path induction on r
   reduces the task to joining two elements of `b p.0`, which k does.
-  The resulting path follows the types `b (r i)`. Without a witness
-  for the family, only a fixed second type can be checked independently.
+  The resulting path follows the types `b (r i)`. Without k, a fixed
+  second type can be checked independently. If `b x` is an order under
+  the binder x, the order theorem below works at every index. Use it
+  at `p.0` for the method of path induction.
 
 The [library example](../../../tests/dependent/library/fibers.lyr)
 checks that the inferred paths agree with `functions k` and `pairs h k`
 at arbitrary levels.
 
 A call can also ask for a particular equality `s = t` of dependent
-pairs. A direct witness takes priority. Otherwise the checker can lift
-a local implicit path `p : s.0 = t.0` using a local implicit k as above.
-It follows `p i` in the first component and `over k p s.1 t.1 i` in the
-second. This works even when the first type has distinct elements, as
-in the [bounded index example](../../../tests/dependent/library/lift_pair.lyr).
-Each witness must be unique. A missing or ambiguous input leaves the
-obligation unsolved (E36). Both witnesses count towards usage (E49).
+pairs. A direct witness takes priority. Otherwise the checker looks for
+a local implicit path `p : s.0 = t.0` and a local implicit k. It follows
+`p i` in the first component and `over k p s.1 t.1 i` in the second.
+With no p it can use `refl` if the projections convert. With no k it can
+use order uniqueness. In the [bounded index example](../../../tests/dependent/library/lift_pair.lyr),
+`by_index` needs only p and `rechecked` needs neither input. In `common`
+the indices agree and k proves uniqueness in an arbitrary family.
+
+A tie still needs an explicit choice (E36). The checker counts uses of
+each inserted witness, even when `refl` would also work (E49).
+See [PRF.PAIR.034–041](../../.x/tests/evidence/pairs/dependent.lyr).
 
 Under a dimension, reducing an order proof to `refl` too early would give
 the first projection or application at both ends. Instead the checker uses
