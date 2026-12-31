@@ -21,7 +21,11 @@ argument's type. If the explicit domain is the implicit `a`, then `a` is that ty
 the domain is `type u`, then `u` is the level of that type. A function type is read
 through its domain and then through its codomain, so `(f : a -> b)` fixes both.
 If neither fixes the input, one [failure type](rows.md) in each row can
-supply it, as in `(f : nat -> nat / fail a)`. A domain
+supply it, as in `(f : nat -> nat / fail a)`.
+The [matcher](solutions.lyr) reads the components of a pair in the same
+order. It [distinguishes functions from pairs](../../../tests/compiler/evidence/usages.lyr)
+before inferring anything from their components. For example, `(bool, nat)`
+supplies `bool` for `a` in `(a, nat)` and leaves `a` unknown in `a -> nat`. A domain
 `path x y` fixes its carrier and both endpoints. A domain `vec a n` is read against
 another call of `vec` argument by argument, so it fixes `a` and `n`, and so is `succ n`
 against `succ zero`. A component of a pair can be called too: `c.arrow x y` is read
