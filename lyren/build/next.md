@@ -310,6 +310,10 @@ The splitter shares 640 KiB between three passes. During selection it
 records every newly occupied hash key, at most 512 KiB across both
 tables. Once the row marks and order are final it clears the keys.
 The cycle walk then uses up to 32,768 frames of 20 bytes each.
+Only non-diverging function stubs start unvisited. [Full](../coda/split/references/rows.lyr)
+scans the colors again after each walk, since it may have finished other
+roots as well. A target with no remaining roots skips the reset of the
+import heads. Its declarations still seed selection as before.
 
 For a module with at least 32 imports, the [cycle walk](../coda/split/cycle.lyr)
 indexes the local spellings once per target. In the cleared global set,
