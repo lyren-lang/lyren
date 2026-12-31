@@ -529,9 +529,9 @@ static int prepare(struct gpu_session *s, const struct recording *key,
     *other = (struct recording){0};
   }
   struct recording next = *key;
-  // Keep the evicted entry's private pipeline when only the commands
-  // change. A shared pipeline is already available from the survivor.
-  if (!s->shared_pipeline && same_pipeline(other, key, shader)) {
+  // Even when both commands share a pipeline, each owns its sets.
+  // Replacing one owner keeps the pipeline shared until either is dropped.
+  if (same_pipeline(other, key, shader)) {
     move_buffers(s, &next);
     // The idle sets match this pipeline. Rewrite every descriptor before
     // recording the new commands, including both passes of a split.

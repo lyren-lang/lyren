@@ -238,3 +238,53 @@ sooner. In the second run the later calls spanned 530–651 µs before
 and 525–644 µs after (p10–p90). Both short process medians rose.
 SwiftShader showed no consistent process improvement. The replay
 forces the split on SwiftShader. Normal CPU selection is unchanged.
+
+## Replacing one of two commands with the same pipeline
+
+When both commands use the same pipeline, the evicted command still
+has its own descriptor pool. Transfer it exactly as for a private
+pipeline. Keep the shared pipeline alive until the last owner releases
+it. Each surviving command keeps its own descriptor ranges even when
+it lends all three buffers.
+
+The [replay](#replay) needs two sets for twelve direct calls and
+four for twelve forced splits. After those schedules and the interleaved
+checks, run a three-row split and a two-row split on a fresh device.
+Fail the one-row recording after writing both sets. Expect a third
+simulated error on stderr. The failed command is never submitted. Revisit
+the two-row command with 42 in the final input word. Only the second
+output changes. The pipeline pair survives until teardown.
+
+Repeat the [timing procedure](#pipeline-timing-on-apple-m2-max) with
+each schedule on its own against the private-pipeline change in
+[#9943](https://github.com/lyren-lang/lyren/pull/9943). Count set
+requests, check the descriptor ranges and time through the output
+comparison. Start later calls at call four. Reverse the driver,
+schedule and initial process order for the second run. Each cell
+reports medians from 16 alternating process pairs.
+
+| Driver | Schedule | Calls | Run | Process (ms) | Later (µs) | Later wins |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| MoltenVK | Direct | 12 | 1 | 84.66 → 86.51 | 601.5 → 600.5 | 77/144 |
+| MoltenVK | Direct | 12 | 2 | 86.76 → 87.63 | 615 → 613 | 77/144 |
+| MoltenVK | Direct | 120 | 1 | 351.72 → 353.10 | 585 → 578 | 1128/1872 |
+| MoltenVK | Direct | 120 | 2 | 353.66 → 349.71 | 589 → 576 | 1151/1872 |
+| MoltenVK | Split | 12 | 1 | 96.21 → 93.45 | 636 → 630.5 | 82/144 |
+| MoltenVK | Split | 12 | 2 | 90.19 → 92.22 | 614.5 → 627 | 55/144 |
+| MoltenVK | Split | 120 | 1 | 385.11 → 386.18 | 612 → 607 | 1178/1872 |
+| MoltenVK | Split | 120 | 2 | 386.57 → 382.33 | 609 → 599 | 1201/1872 |
+| SwiftShader | Direct | 12 | 1 | 97.73 → 97.27 | 273.5 → 273 | 71/144 |
+| SwiftShader | Direct | 12 | 2 | 98.15 → 98.41 | 272 → 279.5 | 60/144 |
+| SwiftShader | Direct | 120 | 1 | 327.49 → 326.85 | 254 → 251 | 1000/1872 |
+| SwiftShader | Direct | 120 | 2 | 328.32 → 330.06 | 259 → 263.5 | 852/1872 |
+| SwiftShader | Split | 12 | 1 | 163.22 → 164.42 | 1174.5 → 1183.5 | 64/144 |
+| SwiftShader | Split | 12 | 2 | 165.35 → 166.15 | 1231 → 1261 | 63/144 |
+| SwiftShader | Split | 120 | 1 | 526.74 → 523.63 | 1240 → 1233 | 1011/1872 |
+| SwiftShader | Split | 120 | 2 | 521.34 → 522.54 | 1204.5 → 1201 | 982/1872 |
+
+Over 120 calls, direct set requests fell from 120 to two and split
+requests from 240 to four. Later MoltenVK calls had lower medians
+in all four long comparisons. Process times rose in both long
+MoltenVK schedules on the first run and fell in both on the second.
+Six of eight short process medians rose. The split on SwiftShader
+is forced for this replay. CPU tuning still skips it.

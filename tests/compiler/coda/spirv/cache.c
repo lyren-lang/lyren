@@ -332,7 +332,7 @@ static void batches(struct gpu_session *s, unsigned split) {
   unsigned chunk = split ? 2048 : 0;
   unsigned parts = split ? (width + chunk - 1) / chunk : 0;
   unsigned stride = split ? parts * chunk : width;
-  unsigned before = attempts;
+  unsigned before = attempts, sets = allocated_sets;
   uint64_t start = requested;
   for (unsigned r = 0; r < 12; ++r) {
     unsigned rows = split ? 1 + r % 3 : 16u << (r % 3);
@@ -347,6 +347,7 @@ static void batches(struct gpu_session *s, unsigned split) {
     assert(!submit_bindings(s, shader[split], length[split], 64, 1, rows,
                             1, 2, b, chunk));
     assert(s->shared_pipeline == (r != 0));
+    assert(allocated_sets == sets + (1 + split) * (r ? 2 : 1));
     assert(s->shared == (r < 3 ? 0 : 2 + split));
     assert(!memcmp(s->last.mapped[1], expected, 4 * rows));
     assert(writes == (split ? 4 : 2));
@@ -457,6 +458,33 @@ static void failed_move(struct gpu_session *s) {
   assert(!live_buffers);
 }
 
+// Fail after rewriting both sets of a split with a shared pipeline.
+// The two-row recording still needs its original descriptors and buffers.
+static void failed_rewrite(struct gpu_session *s) {
+  static uint32_t input[3 * 349525];
+  unsigned submitted = submissions, sets = allocated_sets, drops = destroyed;
+  for (unsigned rows = 3; rows; --rows) {
+    struct binding b[] = {{input, rows * 349525}, {NULL, rows}};
+    if (rows == 1) {
+      assert(s->shared_pipeline && s->shared == 3);
+      failure = VK_ERROR_DEVICE_LOST;
+      late = 1;
+    }
+    assert(submit_bindings(s, shader[1], length[1], 64, 1, rows,
+                           1, 2, b, 2048) == (rows == 1));
+  }
+  assert(!late && !s->last.shader && !s->shared_pipeline);
+  assert(allocated_sets == sets + 4 && submissions == submitted + 2);
+  assert(destroyed == drops && live_buffers == 3);
+  input[2 * 349525 - 1] = 42;
+  struct binding retry[] = {{input, 2 * 349525}, {NULL, 2}};
+  assert(!submit_bindings(s, shader[1], length[1], 64, 1, 2, 1, 2, retry, 2048));
+  assert(allocated_sets == sets + 4 && submissions == submitted + 3);
+  assert(!s->last.mapped[1][0] && s->last.mapped[1][1] == 42);
+  release_device(s);
+  assert(destroyed == drops + 2 && !live_buffers);
+}
+
 int main(int argc, char **argv) {
   int wide = argc == 4 && !strcmp(argv[1], "--vectors");
   int rows = argc == 4 && !strcmp(argv[1], "--split");
@@ -480,6 +508,7 @@ int main(int argc, char **argv) {
     interleave(&s);
     assert(destroyed == 7 && submissions == 37);
     failed_move(&s);
+    failed_rewrite(&s);
     close_device(&s);
     return 0;
   }
