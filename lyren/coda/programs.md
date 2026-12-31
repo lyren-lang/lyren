@@ -236,6 +236,12 @@ the captures. The bytes stay in the caller's frame even when ownership
 passes to the callee. The call keeps the frame, so it cannot be a tail
 call and the stack check bounds recursion.
 
+A record, tuple, option or result of functions that comes by value has no place
+that could keep a closure of the caller. A closure that takes such a record
+along, or that is passed beside it, therefore leaves its captures in the frame.
+[`dictionary_in_lambda`](../../tests/compiler/coda/next/deep_programs.txt)
+does so with implicit dictionaries.
+
 In [`made_by_recursion`](../../tests/compiler/coda/next/program_refusals.txt)
 each call returns a closure that holds the previous one. The interpreter
 gives 16. Coda reports `unsupported memory` at `| x -> f x + n`. No fixed
