@@ -41,6 +41,8 @@ let place_of_rest : bytes -> u32 -> u32 -> u32 -> rest_place :=
       | _ when part = 0 -> no_call
       | 8 when input_place b node = node -> going_on node
       | 8 -> in_part first
+      | 10 when 0 < before_cleanup b node rest inputs ->
+        in_part (before_cleanup b node rest inputs)
       | 10 when part = first            -> going_on node
       | 10 when protects b first part   -> going_on node
       | 10 when node_detail  b node = 1 -> going_on part
@@ -50,6 +52,82 @@ let place_of_rest : bytes -> u32 -> u32 -> u32 -> rest_place :=
       | 17 -> in_arms (first_child b part)
       | _  -> going_on node
   )
+
+// The clause of a request drops its owners before the rest runs, by rule 9. The parse
+// filter has written their cleanup around k n by now, see cleanups.lyr:
+//
+//   (let r := with attempt (k n); let w := with attempt (drop x;); let v := r?; w?; v)
+//
+// With the answer n in the place of k n the cleanup stands before the rest. This gives
+// the protected body of such a sequence, or zero. A written defer waits for the value of
+// the rest instead, and so does work after k in the body, which may read the owner.
+let before_cleanup : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b sequence rest inputs -> (
+    let binding := first_child b sequence;
+    let scope   := protected_rest b binding;
+    match scope with
+      | 0 -> 0
+      | _ -> (
+        let after := second_child b (next_sibling b binding);
+        let body  := second_child b scope;
+        match true with
+          | _ when opposite (drops_only b (second_child b after)) -> 0
+          | _ when opposite (ends_with_rest b body rest inputs)   -> 0
+          | _                                                     -> body
+      )
+  )
+
+// Whether a path through a clause drops an owner before the rest.
+let drops_before : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b node rest inputs -> match place_of_rest b node rest inputs with
+    | in_part part -> match node_kind b node with
+      | 10 when 0 < before_cleanup b node rest inputs -> true
+      | _                                             -> drops_before b part rest inputs
+    | in_arms arm  -> arm_drops_before b arm rest inputs
+    | _            -> false
+
+let arm_drops_before : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b arm rest inputs -> match arm with
+    | 0 -> false
+    | _ -> (
+      let body := last_sibling b (first_child b arm);
+      match drops_before b body rest inputs with
+        | true  -> true
+        | false -> arm_drops_before b (next_sibling b arm) rest inputs
+    )
+
+// Whether the work of a cleanup is the destructors that owners call at their end.
+let drops_only : bytes -> u32 -> bool :=
+  | b work -> match node_kind b work with
+    | 7  -> node_fact b work = cleanup_call
+    | 8  -> drops_only b (first_child b work)
+    | 10 -> all_drop b (first_child b work)
+    | _  -> false
+
+let all_drop : bytes -> u32 -> bool :=
+  | b work -> match work with
+    | 0 -> true
+    | _ when drops_only b work -> all_drop b (next_sibling b work)
+    | _                        -> false
+
+// Whether each path through a body ends with the call of the rest.
+let ends_with_rest : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b node rest inputs -> match place_of_rest b node rest inputs with
+    | no_call      -> false
+    | own_call     -> true
+    | in_part part -> ends_with_rest b part rest inputs
+    | in_arms arm  -> arms_end_with_rest b arm rest inputs
+    | going_on _   -> false
+
+let arms_end_with_rest : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b arm rest inputs -> match arm with
+    | 0 -> true
+    | _ -> (
+      let body := last_sibling b (first_child b arm);
+      match ends_with_rest b body rest inputs with
+        | true  -> arms_end_with_rest b (next_sibling b arm) rest inputs
+        | false -> false
+    )
 
 // Whether let _ := with attempt; stands in a sequence before a part of it. The rest
 // would run under that attempt, and what fails there belongs to a handler outside.
