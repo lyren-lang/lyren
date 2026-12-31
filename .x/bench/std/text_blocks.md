@@ -517,3 +517,35 @@ An invalid FF byte followed by 48 a's cost 2.5% more at the start and
 footprint rose one 16 KiB page and the Wasm probe stayed byte-identical
 at 571 bytes. Applying the same walk to Wasm cost 107 bytes, exceeding
 the command bounds for pi and ends. Keep the compact path for Wasm.
+
+## Classify Unicode scalars in Full
+
+At dc326fbe56 read each file once as UTF-8. Apply `utf8.fold` with an
+integer score. Add 1 for `unicode.letter`, otherwise 2 for `unicode.digit`,
+otherwise 4 for `unicode.punctuation`, otherwise 0. Repeat the fold
+floor(250,000 / byte length) times. Check the total against an independent
+count of Unicode categories L, Nd and P and check the exit status each time.
+This measures standard library classification on source text, including
+process startup and input. The compiler has separate classification rules.
+
+On the M2 Max use two warmup pairs and 25 alternating release pairs. Times
+are process medians. Changes are medians of paired ratios.
+
+| Input | Before ms | After ms | Paired time | Retired |
+| --- | ---: | ---: | ---: | ---: |
+| lyren/syntax/lexer.lyr | 21.483 | 6.454 | -69.9% | -91.7% |
+| lyren/std/next/text.lyr | 21.027 | 6.122 | -70.8% | -91.4% |
+| lyren/cli/separate.lyr | 20.874 | 6.276 | -69.8% | -91.6% |
+| lyren/std/README.md | 18.831 | 6.055 | -68.0% | -90.6% |
+| tests/next/text/normal/edges.lyr | 21.600 | 5.890 | -73.2% | -91.8% |
+| lyren/std/next/text/normal/forms.lyr | 24.097 | 6.554 | -72.8% | -92.6% |
+
+All six improved in every pair. On 24 passes through U+0000 to U+00FF
+as one input the saving was 67.4%. On ten copies of
+`利用者の氏名と住所を確認する` the saving was 10.6%. A pilot with only
+the direct tag index cost 6.5% more on that Japanese input. Packing
+the four digits of each search key into one word brought the time down.
+The seven-byte stride exercises unaligned loads. On AArch64 the key
+starts with one guarded `ldr w`, a subtraction and masks. The native
+program stayed at 50,408 bytes with unchanged median peak footprint.
+A Wasm probe of categories and eight predicates grew 193 bytes.
