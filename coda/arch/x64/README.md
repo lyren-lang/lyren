@@ -328,7 +328,9 @@ that a jump fits. After writing the function, the lowerer measures from the
 end of each candidate to the target in machine code. Only distances from
 0 through 127 bytes are accepted. When a short conditional branch goes to
 the next block and an unconditional jump follows it, [switches.lyr](switches.lyr)
-inverts the condition to the jump target and omits that jump.
+inverts the condition to the jump target and omits that jump. Because removing
+the jump shortens the path, the fold uses a wider estimate than a new short
+branch; the same final distance check still decides whether it stays short.
 
 Two logs grow towards each other in the space released by register allocation,
 after the last switch case offset in [behind.lyr](behind.lyr).
