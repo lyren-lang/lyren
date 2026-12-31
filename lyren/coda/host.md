@@ -84,6 +84,23 @@ its own and let the memory grow, so each access of the program would compare its
 host writes all arguments to the 128 pages at once, and the records stand behind them, so an
 argument that a program asks for takes its length twice.
 
+## The addresses of a name
+
+`find_host` in a program for Linux keeps [these rules](../elaborate/host.md#names-of-hosts)
+with [functions](names_code.lyr) that never block but for `/etc/hosts` and `/etc/resolv.conf`:
+
+- A lookup is a block of 10 KiB from the heap of the texts with its phase, its socket, the
+  time that its server has, and what it found. A turn goes on with it until it has to wait,
+  as a [row for `ppoll`](suspension.md#waits-for-a-connection) with that time.
+- A server gets a datagram for each family, and a stream if its answer was cut off. `search`,
+  `domain`, `ndots`, `timeout` and `attempts` count, and the last of each stands.
+- A task that is given up closes the socket and gives the block back.
+
+The functions are a [text](word_code.lyr) that `coda_finish` turns into blocks. The
+[programs](../../tests/compiler/coda/next/find_programs.txt) ask a name server of
+[the suite](../../tests/compiler/coda/next/names_server.lyr), which writes its port and its
+own two files into them.
+
 ## In a command of WASI
 
 An `I` behind the `P` of the request asks for a module that becomes a [command of

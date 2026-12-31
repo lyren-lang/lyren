@@ -348,8 +348,8 @@ readiness or the first deadline only if nothing moved. Two alternating tables
 keep 128 results each. Without a row the task retries one millisecond later.
 
 Only the task can accept a caller. Cancellation leaves it for the next
-`take_peer` and closes unfinished outgoing connections. A lone task waits
-in place. Name resolution and macOS sockets still need the generator.
+`take_peer` and closes unfinished outgoing connections. A lone task waits in place.
+[Lookups](host.md#the-addresses-of-a-name) wait so too. macOS needs the generator.
 
 ### Ends of a line
 
@@ -651,7 +651,7 @@ these on x86-64 Linux, so its suites say what to expect. A name in "State" is a 
 | 9 | [States](#states-on-one-worker), `await` | A loop with an `await` runs 10 million times in one frame. A drop at each point gives back every block | Done. A state that holds itself is refused (`task_recursion`, [#3582](https://github.com/lyren-lang/lyren/issues/3582)) |
 | 10 | `join`, `race`, scopes on one worker, cancellation at `give_turn` | The timelines of [chapter 29](../.x/tests/concurrency.jsonl) without the host. A loser that was not started writes nothing | Done. Refused: overlapping submissions at one site (`scope_repeated_spawn`), `task_hidden` |
 | 10b | Time limits, repetition, history and [replays](#replays) | The rest of those timelines. A run gives the same list as its replay | Done, the first three as [programs](../../tests/compiler/coda/next/time_programs.txt) in the language. |
-| 11 | Requests of the host: the clock, sockets, files and [programs](#waits-for-a-program) | A task turns beside a connection that waits. A late success is given back | Done on Linux x86-64. macOS has the clock only ([`net_on_macos`](../../tests/compiler/coda/next/net_refusals.txt), [`reads_and_runs_macos`](../../tests/compiler/coda/next/read_macos_refusals.txt)). The lookup of a name (`find_host`) is refused with `unsupported expression` |
+| 11 | Requests of the host: the clock, sockets, files and [programs](#waits-for-a-program) | A task turns beside a connection that waits. A late success is given back | Done on Linux x86-64. macOS has the clock only ([`net_on_macos`](../../tests/compiler/coda/next/net_refusals.txt), [`reads_and_runs_macos`](../../tests/compiler/coda/next/read_macos_refusals.txt)). On Linux a [name](host.md#the-addresses-of-a-name) is looked up as well |
 | 12 | Workers on supported targets | A test in which each step of the wake and sleep protocols is held up once. Every block is on one list at the end | Done on Linux x86-64 for tasks that [compute, stop and wait for a time](#how-a-task-is-handed-over) or for a [lock](#locks), see [the test](../../tests/compiler/coda/next/workers.lyr). The others [stay with the parent](#what-still-stays-with-the-parent) |
 
 ## 9. What stays open

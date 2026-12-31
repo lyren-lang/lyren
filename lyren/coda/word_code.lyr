@@ -1,0 +1,547 @@
+// Runtime helpers that a text describes. Most helpers are written with the functions of
+// builder.lyr, block by block. One that parses files and messages would have hundreds of
+// blocks, so names_code.lyr states it as expressions instead, and this file turns those
+// into the same blocks. Only coda_finish does that.
+//
+// All values are words of 32 bits, and a text is a list of these at its top:
+//
+//   (const NAME NUMBER)
+//   (def NAME (INPUT ...) BODY)   a function with one result
+//
+// A name of a function stands for its id, which counts on from the first one. A body is
+//
+//   12  -12  NAME                 a number, a constant, an input or a local value
+//   `text`                        the address of a text: its length, then its bytes
+//   (+ A B)                       and the other operators of code_operator
+//   (byte A)  (word A)            what stands at an address
+//   (put A V)  (set A V)          store a byte or a word, and give 0
+//   (of S FIELD)  (keep S FIELD V)   the word at S + FIELD
+//   (let NAME V BODY)  (do A ... B)  a local value, and steps whose last one counts
+//   (if A B C)  (and A B)  (or A B)  B only counts if A is not 0, or if it is
+//   (again A ...)                 at the end of a function: its next turn
+//   (NAME A ...)                  a call, also of the parts in code_part
+//   (until A SECONDS)  (late A)   keep a time from now on, and whether it has passed
+//
+// A mistake in the text is refused with `unsupported expression`, so a test sees it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+// Words of the table: where to read on, the count of names, the end of the text, the block
+// of the next turn, and the count of definitions. A name has the place of its letters and
+// a value, and so has a definition, whose third word is the place of its inputs or 0.
+let code_at_off    := 0
+
+let code_names_off := 4
+
+let code_end_off   := 8
+
+let code_loop_off  := 12
+
+let code_defs_off  := 16
+
+let code_name_base := 64
+
+let code_name_most := 96
+
+let code_def_base  := 1280
+
+let code_def_most  := 128
+
+let code_text_base := 3328
+
+let code_text_most := 32768
+
+let code_new : u32 -> bytes :=
+  | _ -> (
+    let w := alloc (code_text_base + code_text_most);
+    let _ := store_word w code_end_off code_text_base;
+    w
+  )
+
+// Put more lines behind the text.
+let code_add : bytes -> [bytes] -> u32 :=
+  | w lines ->
+    store_word w code_end_off (code_copy w lines (load_word w code_end_off))
+
+let code_copy : bytes -> [bytes] -> u32 -> u32 :=
+  | w lines to -> match lines with
+    | [] -> to
+    | [line, ..rest] -> (
+      let _ := code_copy_line w line 0 to;
+      let _ := put (w, to + size line, 32);
+      code_copy w rest (to + size line + 1)
+    )
+
+let code_copy_line : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | w line i to -> match i < size line with
+    | false -> 0
+    | true  -> (
+      let _ := put (w, to + i, get (line, i));
+      code_copy_line w line (i + 1) to
+    )
+
+let code_read : bytes -> u32 :=
+  | w -> (
+    let _ := store_word w code_at_off   code_text_base;
+    let _ := store_word w code_defs_off 0;
+    code_note w (code_blank w code_text_base)
+  )
+
+let code_note : bytes -> u32 -> u32 :=
+  | w i -> match i < load_word w code_end_off with
+    | false -> 0
+    | true  -> (
+      let _ := store_word w code_at_off (i + 1);
+      let (kind, _)    := code_take w;
+      let (from, stop) := code_take w;
+      let n     := load_word w code_defs_off;
+      let row   := code_def_base + n * 16;
+      let place := code_blank w stop;
+      let known := get (w, kind) = 99;
+      let _     := store_word w row from;
+      let _     := store_word w (row + 4) stop;
+      let _     := match known with
+        | true  -> (
+          let _ := store_word w (row + 8) 0;
+          store_word w (row + 12) (code_number w place (code_stop w place) 0)
+        )
+        | false -> (
+          let _ := store_word w (row + 8) place;
+          store_word w (row + 12) 0
+        );
+      let _ := match n < code_def_most - 1 with
+        | true  -> store_word w code_defs_off (n + 1)
+        | false -> 0;
+      code_note w (code_blank w (code_past w i 0))
+    )
+
+// Take the next word.
+let code_take : bytes -> (u32, u32) :=
+  | w -> (
+    let at   := code_blank w (load_word w code_at_off);
+    let stop := code_stop w at;
+    let _    := store_word w code_at_off stop;
+    (at, stop)
+  )
+
+// The next letter from here on that is no space, or the end.
+let code_blank : bytes -> u32 -> u32 :=
+  | w i -> match i < load_word w code_end_off with
+    | false -> i
+    | true  -> match get (w, i) with
+      | 32 -> code_blank w (i + 1)
+      | _  -> i
+
+// The end of the word that begins here. A parenthesis is a word of its own.
+let code_stop : bytes -> u32 -> u32 :=
+  | w i -> match get (w, i) with
+    | 40 -> i + 1
+    | 41 -> i + 1
+    | 96 -> code_close_text w (i + 1)
+    | _  -> code_word_stop w i
+
+let code_close_text : bytes -> u32 -> u32 :=
+  | w i -> match get (w, i) with
+    | 96 -> i + 1
+    | _  -> code_close_text w (i + 1)
+
+let code_word_stop : bytes -> u32 -> u32 :=
+  | w i -> match i < load_word w code_end_off with
+    | false -> i
+    | true  -> match get (w, i) with
+      | 32 -> i
+      | 40 -> i
+      | 41 -> i
+      | _  -> code_word_stop w (i + 1)
+
+let code_number : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | w i stop n -> match i < stop with
+    | false -> n
+    | true  -> code_number w (i + 1) stop (n * 10 + get (w, i) - 48)
+
+// The place behind the whole expression that begins here.
+let code_past : bytes -> u32 -> u32 -> u32 :=
+  | w i depth -> (
+    let at   := code_blank w i;
+    let stop := code_stop  w at;
+    let next := match get (w, at) with
+      | 40 -> depth + 1
+      | 41 -> depth - 1
+      | _  -> depth;
+    match next with
+      | 0 -> stop
+      | _ when at < load_word w code_end_off -> code_past w stop next
+      | _                                    -> at
+  )
+
+// Add each function to the module, the first one with this id.
+let code_emit : bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f w i id -> match i < load_word w code_defs_off with
+    | false -> 0
+    | true  -> match load_word w (code_def_base + i * 16 + 8) with
+      | 0  -> code_emit b e o f w (i + 1) id
+      | at -> (
+        let _ := code_emit_one e f w at;
+        let _ := file_print b e o f id;
+        code_emit b e o f w (i + 1) (id + 1)
+      )
+
+let code_emit_one : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | e f w at -> (
+    let _     := store_word w code_at_off (at + 1);
+    let _     := store_word w code_names_off 0;
+    let count := code_inputs w;
+    let first := ir_begin_words e f count 1;
+    let loop  := ir_new_i32_block e f count;
+    let _     := ir_end_jump f loop (ir_vlist_push_seq e f first count 0) count;
+    let _     := ir_enter_block f loop;
+    let _     := store_word w code_loop_off loop;
+    let _     := code_number_inputs w (ir_blk_args_vstart f loop) 0;
+    code_expr e f w true
+  )
+
+let code_inputs : bytes -> u32 :=
+  | w -> (
+    let (from, stop) := code_take w;
+    match get (w, from) with
+      | 41 -> load_word w code_names_off
+      | _  -> (
+        let _ := code_name w from stop 0;
+        code_inputs w
+      )
+  )
+
+let code_name : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | w from stop value -> (
+    let n   := load_word w code_names_off;
+    let row := code_name_base + n * 12;
+    let _   := store_word w row from;
+    let _   := store_word w (row + 4) stop;
+    let _   := store_word w (row + 8) value;
+    match n < code_name_most - 1 with
+      | true  -> store_word w code_names_off (n + 1)
+      | false -> 0
+  )
+
+let code_number_inputs : bytes -> u32 -> u32 -> u32 :=
+  | w first i -> match i < load_word w code_names_off with
+    | false -> 0
+    | true  -> (
+      let _ := store_word w (code_name_base + i * 12 + 8) (first + i);
+      code_number_inputs w first (i + 1)
+    )
+
+// Lower the next expression. At the end of a function it also ends the block, and the
+// value says nothing then.
+let code_expr : bytes -> bytes -> bytes -> bool -> u32 :=
+  | e f w last -> (
+    let (from, stop) := code_take w;
+    match get (w, from) with
+      | 40 -> (
+        let (head, end) := code_take w;
+        let value := code_form e f w (head, end) last;
+        let (shut, _)   := code_take w;
+        match get (w, shut) with
+          | 41 -> value
+          | _  -> code_wrong e
+      )
+      | _  -> code_ends e f (code_atom e f w from stop) last
+  )
+
+let code_form : bytes -> bytes -> bytes -> (u32, u32) -> bool -> u32 :=
+  | e f w (from, stop) last -> match true with
+    | _ when code_is w from stop "if"    -> code_if  e f w last
+    | _ when code_is w from stop "let"   -> code_let e f w last
+    | _ when code_is w from stop "do"    -> code_do  e f w last
+    | _ when code_is w from stop "again" -> match last with
+      | true  -> (
+        let (vs, count) := code_given e f w;
+        ir_end_jump f (load_word w code_loop_off) vs count
+      )
+      | false -> code_wrong e
+    | _ -> code_ends e f (code_value e f w from stop) last
+
+let code_is : bytes -> u32 -> u32 -> bytes -> bool :=
+  | w from stop text -> match stop - from = size text with
+    | false -> false
+    | true  -> code_is_from w from text 0
+
+let code_is_from : bytes -> u32 -> bytes -> u32 -> bool :=
+  | w from text i -> match i < size text with
+    | false -> true
+    | true  -> match get (w, from + i) = get (text, i) with
+      | true  -> code_is_from w from text (i + 1)
+      | false -> false
+
+let code_if : bytes -> bytes -> bytes -> bool -> u32 :=
+  | e f w last -> (
+    let test := code_expr e f w false;
+    let yes  := ir_new_block e f 0 0 0;
+    let no   := ir_new_block e f 0 0 0;
+    let done := match last with
+      | true  -> 0
+      | false -> ir_new_i32_block e f 1;
+    let _ := host_when e f test yes no;
+    let _ := ir_enter_block f yes;
+    let _ := code_arm e f w done last;
+    let _ := ir_enter_block f no;
+    let _ := code_arm e f w done last;
+    match last with
+      | true  -> 0
+      | false -> code_joined f done
+  )
+
+let code_arm : bytes -> bytes -> bytes -> u32 -> bool -> u32 :=
+  | e f w done last -> (
+    let value := code_expr e f w last;
+    match last with
+      | true  -> 0
+      | false -> ir_end_jump f done (ir_vlist_push e f value 0) 1
+  )
+
+let code_joined : bytes -> u32 -> u32 :=
+  | f done -> (
+    let _ := ir_enter_block f done;
+    ir_blk_args_vstart f done
+  )
+
+let code_let : bytes -> bytes -> bytes -> bool -> u32 :=
+  | e f w last -> (
+    let (from, stop) := code_take w;
+    let value := code_expr e f w false;
+    let had   := load_word w code_names_off;
+    let _     := code_name w from stop value;
+    let body  := code_expr e f w last;
+    let _     := store_word w code_names_off had;
+    body
+  )
+
+let code_do : bytes -> bytes -> bytes -> bool -> u32 :=
+  | e f w last -> (
+    let next := code_past w (load_word w code_at_off) 0;
+    match get (w, code_blank w next) with
+      | 41 -> code_expr e f w last
+      | _  -> (
+        let _ := code_expr e f w false;
+        code_do e f w last
+      )
+  )
+
+// The values up to the closing parenthesis. Their lists may not mix, so the names keep
+// them until all are there.
+let code_given : bytes -> bytes -> bytes -> (u32, u32) :=
+  | e f w -> (
+    let had   := load_word w code_names_off;
+    let count := code_give_names e f w - had;
+    let vs    := ir_vlist_start f;
+    let _     := code_push e f w had (had + count);
+    let _     := store_word w code_names_off had;
+    (vs, count)
+  )
+
+let code_give_names : bytes -> bytes -> bytes -> u32 :=
+  | e f w -> match get (w, code_blank w (load_word w code_at_off)) with
+    | 41 -> load_word w code_names_off
+    | _  -> (
+      let value := code_expr e f w false;
+      let _     := code_name w 0 0 value;
+      match elaborate_failed e with
+        | true  -> load_word w code_names_off
+        | false -> code_give_names e f w
+    )
+
+let code_push : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f w i stop -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let _ := ir_vlist_push e f (load_word w (code_name_base + i * 12 + 8)) 0;
+      code_push e f w (i + 1) stop
+    )
+
+let code_wrong : bytes -> u32 :=
+  | e -> unsupported e missing_expression 0
+
+let code_ends : bytes -> bytes -> u32 -> bool -> u32 :=
+  | e f value last -> match last with
+    | false -> value
+    | true  -> host_return e f value
+
+let code_value : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f w from stop -> match true with
+    | _ when code_is w from stop "and"   -> code_either e f w true
+    | _ when code_is w from stop "or"    -> code_either e f w false
+    | _ when code_is w from stop "byte"  -> emit_load8  e f (code_expr e f w false) 0
+    | _ when code_is w from stop "word"  -> emit_load32 e f (code_expr e f w false) 0
+    | _ when code_is w from stop "put"   -> (
+      let to := code_expr e f w false;
+      let _  := emit_store8 e f to (code_expr e f w false) 0;
+      emit_const32 e f 0 0
+    )
+    | _ when code_is w from stop "set"   -> (
+      let to := code_expr e f w false;
+      let _  := emit_store32 e f to (code_expr e f w false) 0;
+      emit_const32 e f 0 0
+    )
+    | _ when code_is w from stop "of"    -> emit_load32 e f (code_field e f w) 0
+    | _ when code_is w from stop "keep"  -> (
+      let to := code_field e f w;
+      let _  := emit_store32 e f to (code_expr e f w false) 0;
+      emit_const32 e f 0 0
+    )
+    | _ when code_is w from stop "until" -> code_until e f w
+    | _ when code_is w from stop "late"  -> (
+      let time := emit_load64 e f (code_expr e f w false) 0;
+      emit_binary e f op_lt_s time (clock_read e f 0) 0
+    )
+    | _ -> match code_operator w from stop with
+      | 0  -> code_call e f w from stop
+      | op -> (
+        let left := code_expr e f w false;
+        emit_binary e f op left (code_expr e f w false) 0
+      )
+
+// The second value, or 0 or 1 if the first one decides.
+let code_either : bytes -> bytes -> bytes -> bool -> u32 :=
+  | e f w both -> (
+    let first := code_expr e f w false;
+    let more  := ir_new_block e f 0 0 0;
+    let done  := ir_new_i32_block e f 1;
+    let _     := match both with
+      | true  -> (
+        let zero := ir_vlist_push e f (emit_const32 e f 0 0) 0;
+        ir_end_test e f first more 0 0 done zero 1
+      )
+      | false -> (
+        let one := ir_vlist_push e f (emit_const32 e f 1 0) 0;
+        ir_end_test e f first done one 1 more 0 0
+      );
+    let _ := ir_enter_block f more;
+    let _ := code_arm e f w done false;
+    code_joined f done
+  )
+
+let code_field : bytes -> bytes -> bytes -> u32 :=
+  | e f w -> (
+    let base := code_expr e f w false;
+    emit_binary e f op_add base (code_expr e f w false) 0
+  )
+
+let code_until : bytes -> bytes -> bytes -> u32 :=
+  | e f w -> (
+    let to   := code_expr e f w false;
+    let long := emit_unary e f op_extend_u (code_expr e f w false) 0;
+    let span := emit_binary e f op_mul long (clock_second e f 0) 0;
+    let _ := emit_store64 e f to (emit_binary e f op_add (clock_read e f 0) span 0) 0;
+    emit_const32 e f 0 0
+  )
+
+let code_operator : bytes -> u32 -> u32 -> u32 :=
+  | w from stop -> match stop - from with
+    | 1 -> match get (w, from) with
+      | 37 -> op_rem_u
+      | 38 -> op_and
+      | 42 -> op_mul
+      | 43 -> op_add
+      | 45 -> op_sub
+      | 47 -> op_div_u
+      | 60 -> op_lt_u
+      | 61 -> op_eq
+      | _  -> 0
+    | _ -> 0
+
+// A system call answers with 64 bits, of which the low half has all.
+let code_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f w from stop -> (
+    let (vs, count) := code_given e f w;
+    match elaborate_failed e with
+      | true  -> 0
+      | false -> (
+        let (row, before) := code_defined w from stop 0 0;
+        match row with
+          | 0 -> code_call_part e f (code_part w from stop) vs count
+          | _ -> emit_rt_call_n e f (find_first + before) vs count 1 0
+      )
+  )
+
+// The row of a definition, or 0, and how many functions stand in front of it.
+let code_defined : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | w from stop i before -> match i < load_word w code_defs_off with
+    | false -> (0, 0)
+    | true  -> (
+      let row := code_def_base + i * 16;
+      match code_same w from stop (load_word w row) (load_word w (row + 4)) with
+        | true  -> (row, before)
+        | false -> match load_word w (row + 8) with
+          | 0 -> code_defined w from stop (i + 1) before
+          | _ -> code_defined w from stop (i + 1) (before + 1)
+    )
+
+let code_same : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | w i stop j end -> match true with
+    | _ when opposite (stop - i = end - j) -> false
+    | _ when i = stop -> true
+    | _ when opposite (get (w, i) = get (w, j)) -> false
+    | _                                         -> code_same w (i + 1) stop (j + 1) end
+
+let code_call_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f id vs count -> match true with
+    | _ when id = 0 -> code_wrong e
+    | _ when id = rt_text_back -> (
+      let _ := text_need f req_bit_free;
+      let _ := text_need f req_bit_class;
+      let _ := emit_rt_call_n e f id vs count 0 0;
+      emit_const32 e f 0 0
+    )
+    | _ when code_is_system id -> net_ask e f id vs count
+    | _                        -> emit_rt_call_n e f id vs count 1 0
+
+let code_is_system : u32 -> bool :=
+  | id -> match true with
+    | _ when id = native_open  -> true
+    | _ when id = native_close -> true
+    | _ when id = native_read  -> true
+    | _                        -> id - net_socket < net_part_first - net_socket
+
+// The other parts of the module that a text can call.
+let code_part : bytes -> u32 -> u32 -> u32 :=
+  | w from stop -> match true with
+    | _ when code_is w from stop "room"         -> rt_str_alloc
+    | _ when code_is w from stop "free"         -> rt_text_back
+    | _ when code_is w from stop "made"         -> rt_text_made
+    | _ when code_is w from stop "octets"       -> rt_octets
+    | _ when code_is w from stop "address"      -> rt_socket_address
+    | _ when code_is w from stop "socket-place" -> rt_net_place
+    | _ when code_is w from stop "random"       -> rt_drawn
+    | _ when code_is w from stop "open"         -> native_open
+    | _ when code_is w from stop "read"         -> native_read
+    | _ when code_is w from stop "close"        -> native_close
+    | _ when code_is w from stop "socket"       -> net_socket
+    | _ when code_is w from stop "connect"      -> net_connect
+    | _ when code_is w from stop "transmit"     -> net_send
+    | _ when code_is w from stop "receive"      -> net_receive
+    | _                                         -> 0
+
+let code_atom : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f w from stop -> match get (w, from) with
+    | 96 ->
+      emit_const32 e f (data_intern_string e f w (from + 1) (stop - from - 2) 0) 0
+    | 45 when from + 1 < stop ->
+      emit_const32 e f (0 - code_number w (from + 1) stop 0) 0
+    | c when c - 48 < 10 -> emit_const32 e f (code_number w from stop 0) 0
+    | _                  -> code_find e f w from stop (load_word w code_names_off)
+
+let code_find : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f w from stop left -> match left with
+    | 0 -> (
+      let (row, _) := code_defined w from stop 0 0;
+      match row with
+        | 0 -> code_wrong e
+        | _ -> emit_const32 e f (load_word w (row + 12)) 0
+    )
+    | _ -> (
+      let row := code_name_base + (left - 1) * 12;
+      match code_same w from stop (load_word w row) (load_word w (row + 4)) with
+        | true  -> load_word w (row + 8)
+        | false -> code_find e f w from stop (left - 1)
+    )
