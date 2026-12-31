@@ -8,12 +8,13 @@
 // do not fill a byte yet wait in the first of two numbers, and the second says how many
 // they are.
 let env.core.(
+  arith.(bits),
   array.(array, slice, vec),
   bool.(false, true),
   effect.(fail, state),
   failure.(oom),
   mem.(alloc, mut, stack),
-  num.(u8, u32, u64),
+  num.(f64, u8, u32, u64),
   result.(err, ok),
   text.(bytes),
 )
@@ -93,8 +94,8 @@ let same : u32 -> u32 -> u32 -> bytes -> u32 :=
 let literal :
   u32 -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
     () / alloc, fail oom, state r, state w :=
-  | byte held xs when byte < 144 -> put (turned (48  + byte) 8 0) 8 held xs
-  | byte held xs                 -> put (turned (256 + byte) 9 0) 9 held xs
+  | byte held xs when byte < 144 -> put (turned (48  + byte) 8) 8 held xs
+  | byte held xs                 -> put (turned (256 + byte) 9) 9 held xs
 
 // A length from 3 to 258 and a distance from 1 to 32,768. Each has a code for its
 // range, and behind it the bits that say where in the range it is.
@@ -105,11 +106,11 @@ let copy :
     let wide   := length_bits (count - 3);
     let symbol := length_symbol (count - 3) wide;
     match symbol < 24 with
-      | true  -> put (turned symbol 7 0) 7 held xs
-      | false -> put (turned (168 + symbol) 8 0) 8 held xs;
+      | true  -> put (turned symbol 7) 7 held xs
+      | false -> put (turned (168 + symbol) 8) 8 held xs;
     put (low (count - 3) wide) wide held xs;
     let far := distance_bits (back - 1);
-    put (turned (distance_symbol (back - 1) far) 5 0) 5 held xs;
+    put (turned (distance_symbol (back - 1) far) 5) 5 held xs;
     put (low (back - 1) far) far held xs
   )
 
@@ -118,7 +119,7 @@ let copy :
 let length_bits : u32 -> u32 :=
   | 255          -> 0
   | l when l < 8 -> 0
-  | l            -> width l 0 - 3
+  | l            -> width l - 3
 
 // The symbol less 256.
 let length_symbol : u32 -> u32 -> u32 :=
@@ -129,7 +130,7 @@ let length_symbol : u32 -> u32 -> u32 :=
 // How many bits stand behind the code of a distance less 1.
 let distance_bits : u32 -> u32 :=
   | d when d < 4 -> 0
-  | d            -> width d 0 - 2
+  | d            -> width d - 2
 
 let distance_symbol : u32 -> u32 -> u32 :=
   | d _ when d < 4 -> d
@@ -139,15 +140,24 @@ let distance_symbol : u32 -> u32 -> u32 :=
 let low : u32 -> u32 -> u32 :=
   | x wide -> x - ((x >> (wide & 15)) << (wide & 15))
 
-// How many bits a number has.
-let width : u32 -> u32 -> u32 :=
-  | 0 n -> n
-  | x n -> width (x >> 1) (n + 1)
+// How many bits a number above 0 has: its exponent as a float, and 1 more. The float
+// is exact, and no branch asks for each bit.
+let width : u32 -> u32 :=
+  | x -> (
+    let below := bits.f64 (u64 x + 0x4330000000000000) - 0x1p52;
+    u32 (bits.u64 below >> 52) - 1022
+  )
 
-// The lowest bits of a code in the other order.
-let turned : u32 -> u32 -> u32 -> u32 :=
-  | _ 0 made       -> made
-  | code left made -> turned (code >> 1) (left - 1) ((made << 1) | (code & 1))
+// The lowest bits of a code of at most 16 bits in the other order: neighbors of 1, 2, 4
+// and then 8 bits change places.
+let turned : u32 -> u32 -> u32 :=
+  | code count -> (
+    let ones   := ((code & 0x5555) << 1) | ((code >> 1) & 0x5555);
+    let twos   := ((ones & 0x3333) << 2) | ((ones >> 2) & 0x3333);
+    let fours  := ((twos & 0x0f0f) << 4) | ((twos >> 4) & 0x0f0f);
+    let halves := ((fours & 0x00ff) << 8) | ((fours >> 8) & 0x00ff);
+    halves >> ((16 - count) & 31)
+  )
 
 // Add some bits behind those that wait, and give each whole byte to the vec. At most
 // 13 bits come at once and fewer than 8 wait, so two bytes leave at most.
