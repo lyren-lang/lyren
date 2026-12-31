@@ -95,42 +95,9 @@ before the shift. This keeps the increment of a maximum dividend in 64
 bits. The [division cases](../../../tests/compiler/coda/graph/modules/quotients.coda)
 include exact multiples of seven and the largest word.
 
-[Register products](operations.lyr) can use `madd` for either order of
-addition and `msub` for accumulator minus product. The next instruction
-must use the same width and a different accumulator. If it overwrites the
-product, the register already tells us that the old value can go. For a
-different destination, require adjacent operations in both SSA and the
-emitted code. Check the [last use](../../machine/lasts.lyr) in this block
-and its successors before redirecting the result. Keep the separate
-instructions when the preceding operation feeds a factor, since a chain
-through that operand can take longer with a fused multiply. A preceding
-sum or difference can feed a factor if neither operand is itself a
-product. This allows `seed + x * (y + z)` to use an add and a multiply-add
-and avoids extending a chain of dependent multiply-adds in Horner's rule.
-[Block entries and branch targets](branches.lyr) end the opportunity.
-The [machine cases](../../../tests/compiler/coda/graph/modules/multiply_add.coda)
-cover both destinations, products read on return or in a successor, both
-subtraction orders and zero extension.
-
-[Literal products](forms.lyr) split the multiplier into its low bit and
-the remaining even part. For `1 ± 2^k` add or subtract the shifted input
-from itself. For `-2^k` subtract the shifted input from zero. Negate at the
-operand width so an `i64` with low half `0xfffffffd` and high half zero
-stays distinct from `-3`. Multiplication by three uses one shifted add.
-For an adjacent sum with a register and a single use of the product,
-[scales.lyr](scales.lyr) rewrites `z + x × (2^k - 1)` as `(z - x) + (x << k)`.
-For `z` minus the product, it adds first and subtracts the shifted word.
-The [tests](../../../tests/compiler/coda/graph/modules/low_ones_products.coda)
-keep the two-word product for reversed subtraction, another reader, a
-width change or an intervening instruction.
-
-A single-use negative power product in the same block can also reverse
-the [register add or subtract](scales.lyr) consuming it. Subtraction
-requires the product on the right. Both operations need the same width.
-Classify the multiplier at that width. After [zeros.lyr](zeros.lyr)
-removes a zero extension, an i32 literal such as `-2` in an i64 product
-means `4294967294`. See the
-[extended products](../../../tests/compiler/coda/graph/modules/shift_products.coda).
+[Integer products](products.md) can use `madd` or `msub` with register
+operands. For literal multipliers, [scaled_products.lyr](scaled_products.lyr)
+can split one product across two shifted additions or subtractions.
 
 ## Floats and vectors
 

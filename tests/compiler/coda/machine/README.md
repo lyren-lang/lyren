@@ -192,6 +192,17 @@ between halves, including the positive `4294967293` and a shift by 63.
 bitwise use and an immediate add. `minus` folds a shift by 33. The
 [mutations](wrong.txt) change each input sign and the consuming opcode.
 
+[paired_shifts.coda](../graph/modules/paired_shifts.coda) checks two
+shifted terms at strides 12 and 48 and near the sign bit. For a stride
+of 12, [scaled_products.lyr](../../../../coda/arch/aarch64/scaled_products.lyr)
+forms `z + (x << 2)` followed by adding `x << 3` at the original width.
+`spanning` puts both bits in the low word, one in each word and both
+in the high word. The mutations change the first shift or its sign
+and count upper bits from the wrong word. Check reversed subtraction,
+an extra reader, a later addend, OR and a three-bit stride as controls.
+Compare the local multiplier in `digit` with the hoisted divisor in
+`digits` and the common multiplier in `shared`.
+
 ### Masked inputs
 
 [table_entries.coda](../graph/modules/table_entries.coda) checks two-register [lookups](../../../../coda/arch/aarch64/lookups.lyr) for sole-`i32`-input functions starting with literal mask + AND: 4, 8, or 16 indices evaluated before selection, 32/16/8-bit answers with one zero/sign extension, variable right shift (low 6 bits) + bit 6 selecting register, emitted only if smaller (128-word scratch; first 127 exports fit). `steps` computes `C(n+4, 5)` for `x & 7`; with `P(n) = n + n² + ... + n⁸`, word table holds `65537 P(x & 3)` and signed byte table holds `(P(x & 15) mod 256) - 128`; `mixed` (`-1` at 0, `253` at 2), `raw` (`7` vs. `-1`, bit 31), and `tie` (12 instructions each -> keep copy) fail when [entries.txt](entries.txt) breaks inline copies. [objects.txt](objects.txt) checks zeroed upper words for negative `i32`.

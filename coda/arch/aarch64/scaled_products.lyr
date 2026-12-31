@@ -1,0 +1,79 @@
+// A product feeding a register sum or difference. scales.lyr checks
+// the width, operand order, single reader and block. Codes from 256
+// up also require the reader to immediately follow the product.
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.machine.constants
+
+let env.package.arch.forms
+
+// A negative power switches the reader from add to subtract or back.
+// For two shifted terms, pack the lower shift above the upper one.
+// A lower shift of zero is reserved for the low mask 2^k - 1.
+let {pub} product : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at from place -> match place with
+    | 0 -> 0
+    | _ -> (
+      let v := cells.load b place;
+      match forms.times b from v with
+        | forms.left        k -> k
+        | forms.neg_shift   k -> 128 + k
+        | forms.low_product k -> 256 + k
+        | forms.absent -> match at with
+          | _ when from + 6 = at -> terms b from v
+          | _                    -> 0
+        | _            -> 0
+    )
+
+let terms : bytes -> u32 -> u32 -> u32 :=
+  | b from v -> match code.type b from with
+    | 0 -> two (constants.low b v) 0
+    | 1 -> two (constants.low b v) (constants.high b v)
+    | _ -> 0
+
+// Exactly two set bits above bit zero. For a multiplier spanning
+// both words each half must be a power of two.
+let two : u32 -> u32 -> u32 :=
+  | lo hi -> match lo with
+    | 0                 -> in_word hi 32
+    | _ when lo % 2 = 1 -> 0
+    | _ -> match hi with
+      | 0 -> in_word lo 0
+      | _ -> match constants.power lo 0 with
+        | constants.other     -> 0
+        | constants.exactly k -> upper hi 32 k
+
+let in_word : u32 -> u32 -> u32 :=
+  | n k -> match n with
+    | 0                -> 0
+    | _ when n % 2 = 0 -> in_word (n / 2) (k + 1)
+    | _                -> upper (n - 1) k k
+
+let upper : u32 -> u32 -> u32 -> u32 :=
+  | n base low -> match constants.power n 0 with
+    | constants.other     -> 0
+    | constants.exactly k -> 256 + 64 * low + base + k
+
+// For 2^i + 2^j, compute (z + (x << i)) + (x << j), or subtract
+// both terms. For a low mask the first term instead has the opposite
+// sign. Both additions wrap at the original width. The intermediate
+// occupies the product's place, and z is already available there.
+let {pub} low_sum : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at place k x -> (
+    let from := at - 6;
+    let op   := code.operation b at;
+    let z    := cells.load b (2 * at + 6 - place);
+    let v    := cells.load b place;
+    let _    := match k / 64 with
+      | 0 -> put (b, from, 3 - op)
+      | i -> cells.store b from (op + 256 * (code.type b at + 2 * i));
+    let _ := cells.store b (from + 2) z;
+    let _ := cells.store b (from + 4) x;
+    let _ := cells.store b (at   + 2) v;
+    let _ := cells.store b (at   + 4) x;
+    put (b, at + 1, code.type b at + 2 * (k % 64))
+  )

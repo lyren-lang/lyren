@@ -38,6 +38,8 @@ let env.package.machine.rotations
 
 let env.package.arch.forms
 
+let env.package.arch.scaled_products
+
 let env.package.arch.population
 
 let env.package.arch.runs
@@ -450,7 +452,24 @@ let own : bytes -> u32 -> u32 -> u32 -> u32 :=
     match v with
       | _ when constants.definition b v < start -> 0
       | _ when 1 < cells.load b (reads v)       -> 0
-      | _                                       -> shift b at place
+      | _ -> match shift b at place with
+        | k when 256 + 64 < k -> paired b start at v k
+        | k -> k
+  )
+
+// Two nonzero shifts cost two instructions. Keep a shared multiplier
+// for MADD or MSUB, and keep a hoisted divisor for z - quotient * divisor.
+// Only consult the read counts here, after the probe in zeros.lyr.
+let paired : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start at v k -> (
+    let multiplier := constants.definition b v |> literal_of b |> cells.load b;
+    match true with
+      | _ when 1 < cells.load b (reads multiplier) -> 0
+      | _ when code.operation b at = 2 ->
+        match constants.definition b multiplier < start with
+          | true  -> 0
+          | false -> k
+      | _                              -> k
   )
 
 // Whether an operand could lose a shift, or a sum could lose the sign bit.
@@ -469,7 +488,9 @@ let shift : bytes -> u32 -> u32 -> u32 :=
     match from with
       | 0 -> 0
       | _ -> match code.operation b from with
-        | 3  -> literal_of b from |> product b from |> allowed b at place from
+        | 3  ->
+          literal_of b from |> scaled_products.product b at from
+            |> allowed b at place from
         | 11 -> counted b from |> allowed b at place from
         | 12 -> counted b from |> right |> allowed b at place from
         | 4  -> match literal_of b from with
@@ -544,18 +565,6 @@ let literal_of : bytes -> u32 -> u32 :=
 let is_literal : bytes -> u32 -> bool :=
   | b place -> cells.load b place |> constants.is_known b
 
-// A negative power can change a register add into a subtract or vice
-// versa. Add 128 until scale changes the opcode. Add 256 instead for
-// low masks, which also need the product instruction to be adjacent.
-let product : bytes -> u32 -> u32 -> u32 :=
-  | b from place -> match place with
-    | 0 -> 0
-    | _ -> match cells.load b place |> forms.times b from with
-      | forms.left        k -> k
-      | forms.neg_shift   k -> 128 + k
-      | forms.low_product k -> 256 + k
-      | _                   -> 0
-
 let power : bytes -> u32 -> u32 :=
   | b place -> match place with
     | 0 -> 0
@@ -570,7 +579,11 @@ let scale : bytes -> u32 -> u32 -> u32 -> u32 :=
     let from := cells.load b place |> constants.definition b;
     let y    := 2 * from + 6 - literal_of b from;
     match 256 < k with
-      | true  -> low_sum b at place (k - 256) (cells.load b y)
+      | true  -> (
+        let x := cells.load b y;
+        let _ := count_one b x;
+        scaled_products.low_sum b at place (k - 256) x
+      )
       | false -> (
         let _ := match code.operation b at with
           | 5 -> cells.load b y |> cells.store b (at + 2)
@@ -583,24 +596,6 @@ let scale : bytes -> u32 -> u32 -> u32 -> u32 :=
           | false -> 0;
         put (b, at + 1, code.type b at + 2 * (k % 128))
       )
-  )
-
-// z + x * (2^k - 1) = (z - x) + (x << k), and conversely for z minus
-// the product. The only reader immediately follows the product, so z
-// is already available. Keep the intermediate in the product's place.
-let low_sum : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at place k x -> (
-    let from := at - 6;
-    let op   := code.operation b at;
-    let z    := cells.load b (2 * at + 6 - place);
-    let v    := cells.load b place;
-    let _    := count_one b x;
-    let _    := put (b, from, 3 - op);
-    let _    := cells.store b (from + 2) z;
-    let _    := cells.store b (from + 4) x;
-    let _    := cells.store b (at   + 2) v;
-    let _    := cells.store b (at   + 4) x;
-    put (b, at + 1, code.type b at + 2 * k)
   )
 
 // Adding the sign bit modulo 2^32 flips just that bit. So the unsigned order
