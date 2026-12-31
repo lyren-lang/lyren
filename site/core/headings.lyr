@@ -8,7 +8,7 @@ let env.core.(
   num.(u8, u32),
   text.(str),
 )
-let env.site.core.card_text.(starts)
+let env.site.core.card_text.(find, starts)
 
 let {pub} heading := (
   | title u32
@@ -24,8 +24,14 @@ let {pub} heading := (
 let {pub} generator : ref (slice u8) -> u32 -> heading :=
   | b end -> parse b end false
 
-let {pub} article : ref (slice u8) -> u32 -> heading :=
-  | b end -> parse b end true
+// Validate the private Markdown frame before either the table of
+// contents or the editor reads its ranges. This is not an HTML parser.
+let {pub} article : ref (slice u8) -> u32 -> bool :=
+  | b end -> (
+    match parse b end true with
+      | title at -> regions b (at + 6) end outside end
+      | _        -> false
+  )
 
 let parse : ref (slice u8) -> u32 -> bool -> heading :=
   | _ end _ when end < 11 -> missing
@@ -50,3 +56,73 @@ let scan : ref (slice u8) -> u32 -> u32 -> bool -> heading :=
       | _                          -> scan b (i + 1) end strict
   )
   | _ _ _ _ -> incomplete
+
+// Inline tags may occur in a label. A second label cannot begin until
+// the first one closes. Each step consumes at least the opening '<'.
+let region := (
+  | outside
+  | section
+  | editor
+)
+
+let regions : ref (slice u8) -> u32 -> u32 -> region -> u32 -> bool :=
+  | b i end current left when i < end ∧ 0 < left -> (
+    let h2   := str.bytes "<h2 id=\"";
+    let play := str.bytes "<button type=\"button\" data-play=\"";
+    match find b i end (str.bytes "<") with
+      | at when at = end -> closed current
+      | at when starts b at end h2   -> (
+        match identifier b (at + slice.len h2) end current with
+          | 0    -> false
+          | next -> regions b next end section (left - 1)
+      )
+      | at when starts b at end play -> (
+        match identifier b (at + slice.len play) end current with
+          | 0    -> false
+          | next -> regions b next end editor (left - 1)
+      )
+      | at -> (
+        match tag_end b (at + 1) end with
+          | 0    -> false
+          | next -> regions b next end (close b at end current) (left - 1)
+      )
+  )
+  | _ _ _ current _ -> closed current
+
+let closed : region -> bool :=
+  | outside -> true
+  | _       -> false
+
+let close : ref (slice u8) -> u32 -> u32 -> region -> region :=
+  | b at end section when starts b at end (str.bytes "</h2>")     -> outside
+  | b at end editor  when starts b at end (str.bytes "</button>") -> outside
+  | _ _ _ current -> current
+
+// Return the offset after the tag or zero on a nested or unfinished tag.
+let tag_end : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | b i end when i < end ∧ i < slice.len b -> (
+    match b[i] with
+      | 60 -> 0
+      | 62 -> i + 1
+      | _  -> tag_end b (i + 1) end
+  )
+  | _ _ _ -> 0
+
+let identifier : ref (slice u8) -> u32 -> u32 -> region -> u32 :=
+  | b i end outside when i < end ∧ i < slice.len b -> (
+    match u32 b[i] - 97 < 26 with
+      | true  -> name_end b (i + 1) end
+      | false -> 0
+  )
+  | _ _ _ _ -> 0
+
+let name_end : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | b i end when i < end ∧ i < slice.len b -> (
+    match u32 b[i] with
+      | c when c - 97 < 26 -> name_end b (i + 1) end
+      | c when c - 48 < 10 -> name_end b (i + 1) end
+      | 45                 -> name_end b (i + 1) end
+      | 34 when starts b i end (str.bytes "\">") -> i + 2
+      | _                                        -> 0
+  )
+  | _ _ _ -> 0
