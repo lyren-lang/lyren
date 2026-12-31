@@ -457,6 +457,30 @@ need not have the alignment of the displacement. With at least one page less tha
 of memory, the displacement cannot wrap after a successful first
 access. Where the code checks bounds, each access still needs its proof.
 
+Two successive `ldr w` instructions in a run can share one `ldp w`.
+[access.lyr](access.lyr) checks the previous instruction after allocation.
+Both must use x15, the second word must immediately follow the first
+in memory, and the first displacement must fit the signed pair offset.
+Every run sets x15 in the same block before using a positive displacement.
+An intervening store, spill or check breaks the match. The first load
+cannot overwrite x15 and the destinations must differ, even for wzr.
+The pair touches exactly the same eight bytes. A fault on either word
+still stops the program before the next effect. Keep the loads separate
+in threaded modules. See the [machine tests](../../../tests/compiler/coda/machine/README.md).
+
+On an Apple M4 Max, sum the eight i32 fields of 32 consecutive records
+in a ring for 2²³ iterations. Four pairs replace eight loads. Across
+eight placements and 18 paired rounds each, the median instruction
+count fell 17.14% for aligned records and 17.16% for records one byte
+off alignment. Cycles fell 3.03% and 1.74%. Two runs of the same
+original executable differed by −0.78% and −0.12% in cycles.
+
+Of the [Full programs](../../../.x/bench/passes.md), Havlak gained 39
+pairs, CD two and JSON one after removing unread fields. Their objects
+shrank by 156, eight and zero bytes. Havlak retired 0.80% fewer
+instructions. CD and JSON changed by at most 0.01%. Background load
+was high. Elapsed times were too variable to establish a speedup.
+
 [access.lyr](access.lyr) supports unaligned 2- and 8-byte accesses (adding 1 and 7 before bounds checks). [ranges.lyr](ranges.lyr) uses `x15`–`x17` (saving `x0`/`x1` on stack) and checks 64-bit end bounds (even for count 0; `copy` checks max start + count) before writing.
 
 - With [system faults](outside.md), [few.lyr](few.lyr) inlines known

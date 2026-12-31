@@ -334,6 +334,14 @@ word or runs one byte past it in the two boundary cases. The next
 distance of 256 would wrap the marker to the one for the base, so
 that load keeps its addition.
 
+In [word_runs.coda](../graph/modules/word_runs.coda), `pairs` reads
+unaligned words at displacements 0 and 4, then 248 and 252. Subtraction
+checks both the order and values of the results. `right` ignores the
+first result and `last` ignores the second of the distant pair. Even a
+word read into wzr can cross the end of memory. Check all eight bytes
+before fetching either word. Reject equal destinations. The mutations
+reverse a pair, move it by one word or drop one of its two reads.
+
 The `relative` entries also exercise [byte loads](../graph/modules/byte_runs.coda),
 word loads and word stores from a field at offset 24. The first sum can
 wrap to 0 or 1. Check the last encodable displacement of 253 or 252,

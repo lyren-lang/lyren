@@ -2,7 +2,7 @@
 // that the instruction adds to x28.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -67,7 +67,7 @@ let {pub} load : bytes -> u32 -> width -> place -> u32 -> u32 :=
         | extended x ->
           encoder.load_quarter_at b d bank.memory x to |> whole_offset b
       | four    -> match from with
-        | relative (base, n) -> encoder.load_half b d base (n / 4) to
+        | relative (base, n) -> load_word b d base (n / 4) to
         | register x         -> encoder.load_half_at b d bank.memory x to
         | extended x ->
           encoder.load_half_at b d bank.memory x to |> whole_offset b
@@ -81,6 +81,31 @@ let {pub} load : bytes -> u32 -> width -> place -> u32 -> u32 :=
         | register x         -> packed.load_at b d bank.memory x to
         | extended x ->
           packed.load_at b d bank.memory x to |> whole_offset b
+
+// A positive displacement from x15 belongs to a run in this block.
+// It starts with an add to x15, so the previous word is in the block
+// even if this is the first read left after allocation. Two adjacent
+// LDR W instructions can share their address and fault as one. Keep
+// separate reads in threaded modules and when both write the same
+// register (including wzr). LDP has a signed seven-bit displacement.
+let load_word : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b d base k to -> (
+    let next := encoder.load_half b d base k to;
+    match base with
+      | 15 when k - 1 < 64 -> (
+        let prev := cells.load4 b (to - 4);
+        let c    := prev % 32;
+        match c with
+          | 15           -> next
+          | _ when c = d -> next
+          | _ when get (b, places.threads) = 1 -> next
+          // Compare the whole encoding apart from the two targets.
+          | _ when prev - c + 1024 = cells.load4 b to - d ->
+            encoder.load_halves b c d base (k - 1) (to - 4)
+          | _                                             -> next
+      )
+      | _                  -> next
+  )
 
 // If the system finds the accesses outside of the memory, a load has to happen for that,
 // even if nobody reads its result. Register 31 keeps nothing, and the one for a float is
