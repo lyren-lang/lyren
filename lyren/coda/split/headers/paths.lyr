@@ -142,9 +142,21 @@ let {pub} cut_imp_limit : u32 := 32768
 
 let {pub} cut_decl_limit : u32 := 32768
 
+// Three framed fields. Keep text and its length together in the input.
+let {pub} ct_import_fields : ref (slice u8) -> u32 -> (u32, u32, u32, u32, u32) :=
+  | ibuf at -> (
+    let leaf := ct_word ibuf at;
+    let path := at + 8 + leaf;
+    let len  := ct_word ibuf (path - 4);
+    let text := path + len + 4;
+    (leaf, path, len, text, text + ct_word ibuf (text - 4))
+  )
+
 let {pub} ct_imp_rows : u32 := ct_mod_rows + cut_mod_limit * 48
 
-let {pub} ct_decl_rows : u32 := ct_imp_rows + cut_imp_limit * 28
+let {pub} ct_imp_kept : u32 := ct_imp_rows + cut_imp_limit * 20
+
+let {pub} ct_decl_rows : u32 := ct_imp_kept + cut_imp_limit
 
 let {pub} ct_decl_kept : u32 := ct_decl_rows + cut_decl_limit * 16
 
@@ -222,16 +234,19 @@ let ct_hash_path : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
 // module uses the unit's package header. Compare prefix and suffix in
 // place, even when the expanded path has exactly the original length.
 let {pub} ct_resolve_import :
-  ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | ibuf c ir owner po pn -> match pn with
-    | 0 -> (cut_mod_limit, 0)
-    | _ when ct_package_path ibuf po pn -> (
-      let (base, size) := ct_owner_package ibuf c owner;
-      match size with
-        | 0 -> (cut_mod_limit, 0)
-        | _ -> ct_lookup ibuf c ir base size (po + 11) (pn - 11)
-    )
-    | _                                 -> ct_lookup ibuf c ir 0 0 po pn
+  ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> (u32, u32) :=
+  | ibuf c ir owner -> (
+    let po := ct_word c (ir + 8);
+    match ct_word ibuf (po - 4) with
+      | 0 -> (cut_mod_limit, 0)
+      | pn when ct_package_path ibuf po pn -> (
+        let (base, size) := ct_owner_package ibuf c owner;
+        match size with
+          | 0 -> (cut_mod_limit, 0)
+          | _ -> ct_lookup ibuf c ir base size (po + 11) (pn - 11)
+      )
+      | pn -> ct_lookup ibuf c ir 0 0 po pn
+  )
 
 let ct_owner_package : ref (slice u8) -> ref (slice u8) -> u32 -> (u32, u32) :=
   | ibuf c owner -> (
@@ -270,7 +285,7 @@ let ct_not : bool -> bool :=
 let ct_whole_import : ref (slice u8) -> ref (slice u8) -> u32 -> bool :=
   | ibuf c ir -> (
     let po := ct_word c (ir + 8);
-    decide_bool (ct_word c (ir + 20) = ct_word ibuf (po - 4) + 5)
+    decide_bool (ct_word ibuf (ct_word c (ir + 16) - 4) = ct_word ibuf (po - 4) + 5)
   )
 
 let ct_package_path : ref (slice u8) -> u32 -> u32 -> bool :=
@@ -346,7 +361,7 @@ let ct_remote_length : ref (slice u8) -> ref (slice u8) -> u32 -> u32 :=
   | ibuf c ir -> (
     let path  := ct_word ibuf (ct_word c (ir + 8) - 4);
     let local := ct_word c (ir + 4);
-    match ct_word c (ir + 20) - path with
+    match ct_word ibuf (ct_word c (ir + 16) - 4) - path with
       | 5 -> 0
       | n when n = local + 8 -> local
       | n -> n - local - 12
@@ -526,20 +541,17 @@ let {pub} ct_mused_hash : u32 := ct_gused_hash + ct_name_limit * 8
 let {pub} ct_topo_order : u32 := ct_mused_hash + ct_name_limit * 8
 
 let {pub} ct_imp_row : u32 -> u32 :=
-  | i -> ct_imp_rows + i * 28
+  | i -> ct_imp_rows + i * 20
 
 // Only the marks depend on the target. Keep the cached import destinations.
-// The two module flags (0, 1 or 2) and the import flag (0 or 1) occupy
-// the low byte of little-endian words. Declaration marks are consecutive.
+// Clear module flags in their low byte and both contiguous mark columns.
 let {pub} ct_clear_target : mut (slice u8) -> u32 -> u32 / state :=
   | c count -> (
-    let imps  := ct_word c ct_imp_used;
-    let decls := ct_word c ct_decl_used;
     ct_put_word c ct_topo_count 0;
     ct_clear_flags c (ct_mod_rows + 40) count 48;
     ct_clear_flags c (ct_mod_rows + 44) count 48;
-    ct_clear_flags c (ct_imp_rows + 24) imps  28;
-    ct_clear_decls c ct_decl_kept decls;
+    ct_clear_marks c ct_imp_kept  (ct_word c ct_imp_used);
+    ct_clear_marks c ct_decl_kept (ct_word c ct_decl_used);
     0
   )
 
@@ -550,7 +562,7 @@ let ct_clear_flags : mut (slice u8) -> u32 -> u32 -> u32 -> () / state :=
   )
   | _ _ _ _ -> ()
 
-let ct_clear_decls : mut (slice u8) -> u32 -> u32 -> () / state :=
+let ct_clear_marks : mut (slice u8) -> u32 -> u32 -> () / state :=
   | c at left when 8 ≤ left ∧ 8 ≤ slice.len c ∧ at ≤ slice.len c - 8 -> (
     c[at] := 0;
     c[at + 1] := 0;
@@ -560,7 +572,7 @@ let ct_clear_decls : mut (slice u8) -> u32 -> u32 -> () / state :=
     c[at + 5] := 0;
     c[at + 6] := 0;
     c[at + 7] := 0;
-    ct_clear_decls c (at + 8) (left - 8)
+    ct_clear_marks c (at + 8) (left - 8)
   )
   | c at left -> ct_clear_flags c at left 1
 
@@ -621,7 +633,7 @@ let ct_visit_imports :
   mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> () / state :=
   | c tid count i left depth when 0 < left -> (
     let ir := ct_imp_row i;
-    match ct_mark c (ir + 24) with
+    match ct_mark c (ct_imp_kept + i) with
       | 0 -> ()
       | _ -> ct_visit c tid count (ct_word c (ir + 12) - cut_mod_limit) depth;
     ct_visit_imports c tid count (i + 1) (left - 1) depth

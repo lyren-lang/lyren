@@ -216,6 +216,15 @@ path with the selected name. For a renamed item, the
 caller's body and follows the exported name in the provider. A whole
 module import still permits qualified calls.
 
+[Full](../coda/split/headers/paths.lyr) reads the three framed fields
+of each import. A 20-byte row points into the immutable interface.
+The four bytes before the import text still give its length. Each
+target has a separate byte mark per row, cleared together before
+the next cut. At 32,768 imports the rows and marks reserve 672 KiB.
+The [batch test](tests/separate_declarations.lyr) selects an alias
+in the last row, skips it and selects it again. One extra import
+must report `too many total imports`.
+
 The splitter shares 640 KiB between three passes. During selection it
 records every newly occupied hash key, at most 512 KiB across both
 tables. Once the row marks and order are final it clears the keys.
