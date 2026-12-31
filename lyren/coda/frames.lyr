@@ -109,9 +109,13 @@ let lock_fails_off := fr_meta_base + 188
 let lock_some_off  := fr_meta_base + 192
 
 // The function at hand.
-let fr_here_off       := fr_meta_base + 176
+let fr_here_off := fr_meta_base + 176
 
-let fr_bflag_pos      := 204
+// 1 if the function at hand can leave a function value where there is no slot, see
+// moved_envs.lyr.
+let menv_open_off     := fr_meta_base + 204
+
+let fr_bflag_pos      := 208
 
 let fr_ast_cycle_pos  := fr_bflag_pos + syntax_node_limit
 
@@ -314,35 +318,9 @@ let fr_row_bytes_align :
         (larger align its) at
     )
 
-// Total owned-input frame bytes (multiple of 8) across `k` arrow parameters.
-let fr_params_in_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e ty k at -> (
-    let (b, _, c) := fr_arrows_in_stats e ty k 0 1 0 at;
-    match true with
-      | _ when elaborate_failed e -> 0
-      | _ when c = 0              -> 0
-      | _ when fr_max_bytes < b   -> unsupported e missing_memory at
-      | _                         -> round_up b 8
-  )
-
-let fr_arrows_in_stats :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | e ty k acc_b acc_a acc_c at -> match k with
-      | 0 -> (acc_b, acc_a, acc_c)
-      | _ when elaborate_failed e -> (0, 1, 0)
-      | _ -> (
-        let arrow := resolve e ty;
-        match type_kind e arrow = type_arrow with
-          | false -> (acc_b, acc_a, acc_c)
-          | true  -> (
-            let (sb, sa, sc) := fr_owned_stats e (type_first e arrow) at;
-            let (nb, na, nc) := fr_owned_add e acc_b acc_a acc_c sb sa sc at;
-            fr_arrows_in_stats e (type_second e arrow) (k - 1) nb na nc at
-          )
-      )
-
 // Return `(bytes, align, slot_count)` for owned in-memory `array`/`cell` parts
-// of type `ty`. Loans (`ref`/`mut`), slices, boxes, vecs, and closures stop.
+// of type `ty`. Loans (`ref`/`mut`), slices, boxes and vecs stop, and so
+// do closures without slots, see moved_envs.lyr.
 let fr_owned_stats : bytes -> u32 -> u32 -> (u32, u32, u32) :=
   | e ty at -> (
     let t    := resolve e ty;
@@ -354,7 +332,7 @@ let fr_owned_stats : bytes -> u32 -> u32 -> (u32, u32, u32) :=
         fr_owned_stats_deep e t at
       | _ when slack () < walk_reserve -> fr_owned_stats_deep e t at
       | _ when kind < 6                -> (0, 1, 0)
-      | _ when kind - 8 < 7            -> (0, 1, 0)
+      | _ when kind - 8 < 7            -> menv_stats e kind
       | _ when kind - 16 < 11          -> (0, 1, 0)
       | _ when kind - 28 < 2           -> (0, 1, 0)
       | _ when kind - 34 < 9           -> (0, 1, 0)
@@ -508,6 +486,7 @@ let fr_mat_parts :
           nullable overlap at
         | 7  -> fr_mat_parts e f (type_first e t) vs vc (i + 1) dst_base off
           true overlap at
+        | 10 -> menv_copy e f vs vc i dst_base off overlap at
         | 15 -> fr_mat_one_cell e f t vs vc i dst_base off nullable overlap at
         | 27 -> fr_mat_fields e f (coda_fields_of e t) vs vc i dst_base off
           nullable overlap at

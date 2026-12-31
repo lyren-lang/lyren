@@ -251,7 +251,9 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     on the frame may borrow a string if every use passes the name directly
     to the prelude `string.view` and `cl_takes_copy` holds. Other owners move
     in or are lent, see [closure_owners.lyr](closure_owners.lyr), which also
-    has the drop of a function value.
+    has the drop of a function value. [moved_envs.lyr](moved_envs.lyr) gives an
+    environment that leaves with a result a slot in the frame of the caller, see
+    [Functions that a call makes](programs.md#functions-that-a-call-makes).
     [closure_writers.lyr](closure_writers.lyr) finds the captures that a closure writes
     or lends. It holds the address of such a place, or gives one to an owner of its own.
     An immediately applied P2 lambda with all its inputs can name its

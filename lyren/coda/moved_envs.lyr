@@ -1,0 +1,425 @@
+// Function values that leave the frame of their maker.
+//
+// An environment lies in the frame of the function that makes the closure. A program has
+// no heap that nobody empties, so a closure in a result needs room of the caller, as an
+// array in a result does. coda_lower first lowers a program without such room. If an
+// environment then asked for the heap, it starts again from the state that it read, and
+// each function value of a result or of a failure has a slot in the room of the caller.
+// The slot is as large as the largest environment of the first time.
+//
+// Nobody knows from the value alone what is in an environment, so the return copies the
+// whole slot. Hence nothing in there may lie in the frame that goes away: another
+// function value or a cell. A captured loan has to come from the caller. The checker lets
+// a closure that only reads a part of a place outlive the place, as it may copy the part,
+// but here it has the loan. All other closures ask for the heap again, and the program is
+// refused.
+//
+// An input keeps its environment where the caller has it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+
+// Behind the marks of sized_arrays.lyr: the bytes of a slot or 0, the largest
+// environment so far, and one more than the place of the first that asked for the heap.
+let menv_slot_off  := 28784
+
+let menv_most_off  := 28788
+
+let menv_asked_off := 28792
+
+// The limit for a slot, and the bytes for the state that coda_lower read.
+let menv_limit := 512
+
+let menv_saved := 1048576
+
+// One more than the place of the first environment that asked for the heap, or 0 if there
+// is none or one is too large.
+let menv_asked : bytes -> u32 :=
+  | e -> match load_word e menv_most_off < menv_limit with
+    | false -> 0
+    | true  -> load_word e menv_asked_off
+
+let menv_begin : bytes -> bytes -> u32 -> u32 :=
+  | e f most -> (
+    let _ := store_word f p2_off_off 1;
+    store_word e menv_slot_off (round_up (most + 8) 8)
+  )
+
+// The inputs of a call go without slots.
+let menv_pause : bytes -> u32 :=
+  | e -> (
+    let slot := menv_slot e;
+    let _    := store_word e menv_slot_off 0;
+    slot
+  )
+
+let menv_slot : bytes -> u32 :=
+  | e -> load_word e menv_slot_off
+
+let menv_resume : bytes -> u32 -> u32 :=
+  | e slot -> store_word e menv_slot_off slot
+
+// What fr_owned_stats says of a type without parts.
+let menv_stats : bytes -> u32 -> (u32, u32, u32) :=
+  | e kind -> match kind = type_arrow with
+    | false -> (0, 1, 0)
+    | true  -> match menv_slot e with
+      | 0    -> (0, 1, 0)
+      | slot -> (slot, 8, 1)
+
+// Whether what a call gives has an environment in this frame.
+let menv_gives : bytes -> bytes -> u32 -> bool :=
+  | e f ty -> match menv_on e with
+    | false -> false
+    | true  -> fr_ty_has_arrow e f ty
+
+let menv_on : bytes -> bool :=
+  | e -> 0 < load_word e menv_slot_off
+
+let menv_open : bytes -> bool :=
+  | f -> (
+    let _ := store_word f menv_open_off 1;
+    true
+  )
+
+// Copy the environment of a function value into its slot. The value of one without an
+// environment is odd, and that of an alternative which is not there is 0.
+let menv_copy :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | e f vs vc i dst_base off overlap at -> (
+    let slot := menv_slot e;
+    let (from, next) := fr_slot_advance e off slot 8 at;
+    match elaborate_failed e with
+      | true  -> (vs, off)
+      | false -> (
+        let src    := ir_vlist_at f (vs + i);
+        let dst    := heap_addr_at e f dst_base from at;
+        let j_at   := load_word f ir_atype_count_off;
+        let _      := ir_push_atype e f coda_i32 at;
+        let join_b := ir_new_block e f j_at 1 at;
+        let even_b := ir_new_block e f 0    0 at;
+        let some_b := ir_new_block e f 0    0 at;
+        let odd    := emit_binary e f op_and src (emit_const32 e f 1 at) at;
+        let _      := ir_end_test e f odd join_b (vs + i) 1 even_b 0 0;
+        let _      := ir_enter_block f even_b;
+        let _      := ir_end_test e f src some_b 0 0 join_b (vs + i) 1;
+        let _      := ir_enter_block f some_b;
+        let _      := coda_copy_bytes e f dst src slot overlap at;
+        let _      := ir_end_jump f join_b (ir_vlist_push e f dst at) 1;
+        let _      := ir_enter_block     f join_b;
+        let own    := ir_blk_args_vstart f join_b;
+        let made   := ir_vlist_start f;
+        let _      := ir_vlist_push_range e f vs i at;
+        let _      := ir_vlist_push e f own at;
+        let _      := ir_vlist_push_range e f (vs + i + 1) (vc - i - 1) at;
+        (made, next)
+      )
+  )
+
+// Whether a function may leave an environment behind in the room of its caller. If its
+// inputs can keep a function, menv_open_off is 1 already.
+let menv_begin_func : bytes -> bytes -> u32 -> bool -> u32 :=
+  | e f res_ty esc -> match menv_on e with
+    | false -> 0
+    | true  -> (
+      let _ := store_word f fr_env_off 1;
+      match true with
+        | _ when opposite esc -> 0
+        | _ when opposite (menv_walk e f res_ty true 0) -> store_word f menv_open_off 1
+        | _ -> menv_begin_rows e f 0 (load_word f eff_fn_meta_base)
+    )
+
+let menv_begin_rows : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f i count -> match i < count with
+    | false -> 0
+    | true  -> match menv_walk e f (load_word f (eff_fn_row_base + i * 4)) true 0 with
+      | true  -> menv_begin_rows e f (i + 1) count
+      | false -> store_word f menv_open_off 1
+
+// Whether each function in a type has a slot, or without `slots`, whether a value holds
+// nothing of the frame but loans.
+let menv_walk : bytes -> bytes -> u32 -> bool -> u32 -> bool :=
+  | e f ty slots depth -> (
+    let t    := resolve e ty;
+    let deep := depth + 1;
+    match true with
+      | _ when t = 0      -> true
+      | _ when 12 < depth -> false
+      | _ -> match type_kind e t with
+        | 6 when 0 < fields_of e t -> menv_walk_fields e f (fields_of   e t) slots deep
+        | 6  -> menv_walk        e f (type_second e t) slots deep
+        | 7  -> menv_walk        e f (type_first  e t) slots deep
+        | 10 -> slots
+        | 14 -> slots
+        | 15 when opposite slots -> false
+        | 27 -> menv_walk_fields e f (coda_fields_of e t) slots deep
+        | 30 when opposite slots -> menv_walk e f (type_first e t) slots deep
+        | 33 -> menv_walk_both e f t slots deep
+        | 43 -> menv_walk_sum  e f t slots deep
+        | 44 -> menv_walk_both e f t slots deep
+        | 46 when opposite slots -> menv_walk e f (type_first e t) slots deep
+        | 51 -> slots
+        | 68 -> slots
+        | 77 -> slots
+        | _  -> opposite (fr_ty_has_arrow e f t)
+  )
+
+let menv_walk_both : bytes -> bytes -> u32 -> bool -> u32 -> bool :=
+  | e f t slots depth -> match menv_walk e f (type_first e t) slots depth with
+    | false -> false
+    | true  -> menv_walk e f (type_second e t) slots depth
+
+let menv_walk_fields : bytes -> bytes -> u32 -> bool -> u32 -> bool :=
+  | e f field slots depth -> match field with
+    | 0 -> true
+    | _ -> match menv_walk e f (field_type e field) slots depth with
+      | false -> false
+      | true  -> menv_walk_fields e f (next_field e field) slots depth
+
+let menv_walk_sum : bytes -> bytes -> u32 -> bool -> u32 -> bool :=
+  | e f t slots depth -> (
+    let index := type_second e t;
+    match true with
+      | _ when family_record e index -> menv_walk_fields e f (fields_of e t) slots depth
+      | _ when 0 < sum_shape e index -> opposite (fr_ty_has_arrow e f t)
+      | _ -> menv_walk_ctors e f t (first_constructor e index) slots depth
+  )
+
+let menv_walk_ctors : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> bool :=
+  | e f t ctor slots depth -> match ctor with
+    | 0 -> true
+    | _ -> match menv_walk e f (coda_ctor_payload e ctor t 0) slots depth with
+      | false -> false
+      | true  -> menv_walk_ctors e f t (later_constructor e (type_second e t) ctor)
+        slots depth
+
+// Whether an environment of these captures can leave with the function.
+let menv_caps_leave : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f cs left -> match true with
+    | _ when opposite (menv_leaves e f) -> false
+    | _ when left = 0 -> true
+    | _ -> (
+      let row  := cl_cap_row cs;
+      let name := load_word f row;
+      let held := match name < known_value with
+        | true  -> 0
+        | false -> load_word f (name - known_value + 8);
+      match true with
+        | _ when 0 < held -> false
+        | _ when opposite (menv_walk e f (load_word f (row + 4)) false 0) -> false
+        | _ when menv_lends_here e f (known_binder f name) (load_word f (row + 4)) ->
+          false
+        | _ -> menv_caps_leave e f (cs + 1) (left - 1)
+    )
+
+// Whether a name has a loan that may be one of this frame.
+let menv_lends_here : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f binder ty -> match fr_ty_carries_borrow e f ty with
+    | false -> false
+    | true  -> (
+      let flag := fr_get_bflag f binder;
+      match flag = fr_flag_borrowed with
+        | true  -> false
+        | false -> opposite (flag = fr_flag_mut_param)
+    )
+
+// What an environment lends came from the caller of the closure.
+let menv_note_lent : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f binder ty -> match true with
+    | _ when 0 < fr_get_bflag f binder              -> 0
+    | _ when opposite (fr_ty_carries_borrow e f ty) -> 0
+    | _ when opposite (menv_on e) -> match fr_is_prog f with
+      | true  -> 0
+      | false -> fr_set_bflag f binder fr_flag_borrowed
+    | _                           -> fr_set_bflag f binder fr_flag_borrowed
+
+// Refuse a closure on the heap of a library that has a loan of this frame. A program has
+// no such heap.
+let menv_check_lent : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f cs left at -> match true with
+    | _ when left = 0     -> 0
+    | _ when fr_is_prog f -> 0
+    | _ when opposite (fr_fn_closure_escapes f) -> 0
+    | _ -> (
+      let row  := cl_cap_row cs;
+      let name := known_binder f (load_word f row);
+      match menv_lends_here e f name (load_word f (row + 4)) with
+        | true  -> unsupported e missing_memory at
+        | false -> menv_check_lent e f (cs + 1) (left - 1) at
+    )
+
+// The same for the first `k` inputs of an arrow, whose loans the checker keeps.
+let menv_args_leave : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty k -> match true with
+    | _ when opposite (menv_leaves e f) -> false
+    | _ when k = 0 -> true
+    | _ -> (
+      let arrow := resolve e ty;
+      match menv_walk e f (type_first e arrow) false 0 with
+        | false -> false
+        | true  -> menv_args_leave e f (type_second e arrow) (k - 1)
+    )
+
+let menv_leaves : bytes -> bytes -> bool :=
+  | e f -> match menv_on e with
+    | false -> false
+    | true  -> load_word f menv_open_off = 0
+
+// The bytes of an environment within that of a partial application of its function, for
+// the entry of a closure. It starts at 8, behind the tag.
+let menv_inner : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f tag at -> (
+    let row := cl_entry_row tag;
+    let (room, _) := match true with
+      | _ when load_word f (row + 24) = 0 -> (0, 4)
+      | _ when load_word f row = cl_kind_lambda ->
+        cl_caps_room e f (load_half f (row + 16)) 0 (load_half f (row + 18)) 4 4 at
+      | _ -> (
+        let target := load_word f (row + 4);
+        let sup_k  := load_half f (row + 16);
+        match load_half f (row + 18) with
+          | 0 -> cl_args_room e (load_word f (cl_entry_row target + 8)) sup_k
+            (menv_partial_from e f target at) 4 at
+          | _ -> cl_args_room e (inst_fn_type e f target) sup_k 4 4 at
+      );
+    round_up room 8
+  )
+
+// Where the inputs of a partial application of a closure start.
+let menv_partial_from : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f target at -> match menv_inner e f target at with
+    | 0    -> 4
+    | size -> 8 + size
+
+// The offset of an environment within that of a partial application, and the one behind
+// it. Without slots only its address is there.
+let menv_opt_end : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f tag at -> match menv_on e with
+    | false -> 8
+    | true  -> menv_partial_from e f (load_word f (cl_entry_row tag + 4)) at
+
+let menv_inner_env : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f target env at -> match menv_on e with
+    | false -> (emit_load32 e f (heap_addr_at e f env 4 at) at, 8)
+    | true  -> (heap_addr_at e f env 8 at, menv_partial_from e f target at)
+
+let menv_store_opt : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f env inner end at -> match menv_on e with
+    | false -> emit_store32 e f (heap_addr_at e f env 4 at) inner at
+    | true  ->
+      coda_copy_bytes e f (heap_addr_at e f env 8 at) inner (end - 8) false at
+
+// A dispatch function makes the environment of such an application later, for a caller
+// that wants it.
+let menv_note_partial : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f target ty k at -> (
+    let (room, _) := cl_args_room e ty k (menv_partial_from e f target at) 4 at;
+    match menv_slot e with
+      | 0 -> menv_ask  e room at
+      | _ -> menv_room e room at
+  )
+
+// The room for an environment of `need` bytes. A copy reads the whole slot.
+let menv_room : bytes -> u32 -> u32 -> u32 :=
+  | e need at -> (
+    let slot := menv_slot e;
+    match true with
+      | _ when slot = 0    -> (
+        let _ := store_word e menv_most_off (larger need (load_word e menv_most_off));
+        need
+      )
+      | _ when slot < need -> unsupported e missing_memory at
+      | _                  -> slot
+  )
+
+// Note that an environment of `need` bytes asks for the heap. The answer is 4, the
+// alignment there.
+let menv_ask : bytes -> u32 -> u32 -> u32 :=
+  | e need at -> (
+    let _ := store_word e menv_most_off (larger need (load_word e menv_most_off));
+    let _ := match load_word e menv_asked_off with
+      | 0 -> store_word e menv_asked_off (at + 1)
+      | _ -> 0;
+    4
+  )
+
+// The room for the function that a closure gives to a call with more inputs.
+let menv_push_room : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match menv_slot e with
+    | 0    -> 0
+    | slot -> (
+      let _ := ir_vlist_push e f (fr_alloc_slot e f slot 8 at) at;
+      1
+    )
+
+// Whether a call at the end may still need the frame.
+let menv_waits : bytes -> bytes -> bool :=
+  | e f -> match menv_on e with
+    | false -> false
+    | true  -> fr_has_local_frame f
+
+// Whether a function calls itself. Lowered in its own frame, that call would have to wait
+// for the next one.
+let menv_calls_self : bytes -> bytes -> u32 -> bool :=
+  | e f index -> match menv_on e with
+    | false -> false
+    | true  -> inst_decl_of_fn f (load_word f fr_here_off) = index
+
+// The state of coda_lower: the tree and the types, the tables of the module and those of
+// the functions. What builder.lyr needs for one function starts blank.
+let menv_save_state : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | kept b e o f ->
+    menv_save kept b 0 (size b) 4
+      |> menv_save kept e 0 (size e)
+      |> menv_save kept o 0 (size o)
+      |> menv_save kept f ir_arena_size st_live_base
+
+// Keep the words of an arena that are not 0, as the numbers of blank and of kept words
+// and then these. The answer is the place behind them, or 0 if they need too much room.
+let menv_save : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | kept arena i stop to -> match to with
+    | 0 -> 0
+    | _ -> (
+      let start := state_nonzero arena i     stop;
+      let end   := state_zeros   arena start stop;
+      match to + 8 + (end - start) < menv_saved with
+        | false -> 0
+        | true  -> (
+          let _    := store_word kept to (start - i);
+          let _    := store_word kept (to + 4) (end - start);
+          let next := menv_move_words arena start end kept (to + 8);
+          match start = stop with
+            | true  -> next
+            | false -> menv_save kept arena end stop next
+        )
+    )
+
+let menv_move_words : bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | source i stop target to -> match i < stop with
+    | false -> to
+    | true  -> (
+      let _ := store_word target to (load_word source i);
+      menv_move_words source (i + 4) stop target (to + 4)
+    )
+
+let menv_restore_state : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | kept b e o f -> (
+    let _ := clear_words f 0 ir_arena_size;
+    let _ := clear_words f st_live_base (size f);
+    menv_restore kept b 0 (size b) 4
+      |> menv_restore kept e 0 (size e)
+      |> menv_restore kept o 0 (size o)
+      |> menv_restore kept f ir_arena_size st_live_base
+  )
+
+// Put them back into an arena, blank it otherwise, and answer the place behind them.
+let menv_restore : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | kept arena i stop from -> (
+    let start := i + load_word kept from;
+    let count := load_word kept (from + 4);
+    let _     := clear_words arena i start;
+    let _     := menv_move_words kept (from + 8) (from + 8 + count) arena start;
+    match start = stop with
+      | true  -> from + 8
+      | false -> menv_restore kept arena (start + count) stop (from + 8 + count)
+  )

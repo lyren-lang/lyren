@@ -335,7 +335,7 @@ The second table has what is only not built. No chapter speaks against it.
 
 | Not built | Example |
 | --- | --- |
-| A function whose captures would outlive the frame of its maker, as in a list or a text that a future stores | [`made_over_an_owner`](../../tests/compiler/coda/next/program_refusals.txt) |
+| A function that leaves the frame of its maker, [with a function in its environment](programs.md#functions-that-a-call-makes), with more than 512 bytes or with a loan of a place in that frame | [`left_inside`, `left_too_large`, `left_with_a_loan`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A letter that hides a failure of a function behind another letter | `letter_hides_failure_composed_twin` |
 | [Type descriptions](programs.md#types-without-an-instance-of-their-own) for a recursion whose types grow at each turn. No program that ends needs them | `ends_at_larger_type`, which `lyr check` rejects |
 | Pointers to boxes, to integers of an odd width and to what a task captured. The evaluator does not run these either, so nothing says yet what they give | `ptr_box`, `ptr_odd_width`, `ptr_child_captured` |

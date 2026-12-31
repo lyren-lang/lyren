@@ -8,6 +8,15 @@ let env.s0.mem.(alloc, bytes)
 let fr_prepare_call_args :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
   | e f callee_ty arg_n args_s args_c is_tail at -> (
+    let slot := menv_pause e;
+    let res  := fr_prepare_inputs e f callee_ty arg_n args_s args_c is_tail at;
+    let _    := menv_resume e slot;
+    res
+  )
+
+let fr_prepare_inputs :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | e f callee_ty arg_n args_s args_c is_tail at -> (
     let (raw_b, _, sc) := fr_arrows_in_stats e callee_ty arg_n 0 1 0 at;
     match sc with
       | _ when elaborate_failed e   -> (args_s, args_c)
@@ -34,6 +43,35 @@ let fr_prepare_call_args :
             k_bytes sc at
       )
   )
+
+// Total owned-input frame bytes (multiple of 8) across `k` arrow parameters.
+let fr_params_in_bytes : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e ty k at -> (
+    let slot := menv_pause e;
+    let (b, _, c) := fr_arrows_in_stats e ty k 0 1 0 at;
+    let _ := menv_resume e slot;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when c = 0              -> 0
+      | _ when fr_max_bytes < b   -> unsupported e missing_memory at
+      | _                         -> round_up b 8
+  )
+
+let fr_arrows_in_stats :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | e ty k acc_b acc_a acc_c at -> match k with
+      | 0 -> (acc_b, acc_a, acc_c)
+      | _ when elaborate_failed e -> (0, 1, 0)
+      | _ -> (
+        let arrow := resolve e ty;
+        match type_kind e arrow = type_arrow with
+          | false -> (acc_b, acc_a, acc_c)
+          | true  -> (
+            let (sb, sa, sc) := fr_owned_stats e (type_first e arrow) at;
+            let (nb, na, nc) := fr_owned_add e acc_b acc_a acc_c sb sa sc at;
+            fr_arrows_in_stats e (type_second e arrow) (k - 1) nb na nc at
+          )
+      )
 
 // The new arguments go where the own inputs are. An owner among these is dropped before
 // that, and after the arguments were read, which may be in a box that it drops. So the
@@ -281,15 +319,17 @@ let coda_mark_lent_name :
     | _ when opposite (fr_ty_carries_borrow e f ty)    -> 0
     | _ when dr_type_owns e f ty at            -> 0
     | _ when fr_arg_borrows_one b e f value ty -> 0
+    | _ when menv_gives e f ty                 -> 0
     | _                                        -> fr_set_bflag f pat fr_flag_borrowed
 
 // Whether a function's parameters/return/failures allow a created closure to
 // escape its frame.
 let fr_fn_may_escape_cl : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | e f fn_ty pat_count res_ty -> match true with
-    | _ when fr_ty_has_arrow e f res_ty -> true
-    | _ when fr_fail_row_has_arrow e f 0 (load_word f eff_fn_meta_base) -> true
-    | _ -> fr_params_mut_arrow e f fn_ty pat_count
+  | e f fn_ty pat_count res_ty -> match fr_params_mut_arrow e f fn_ty pat_count with
+    | true  -> menv_open f
+    | false -> match fr_ty_has_arrow e f res_ty with
+      | true  -> true
+      | false -> fr_fail_row_has_arrow e f 0 (load_word f eff_fn_meta_base)
 
 let fr_fail_row_has_arrow : bytes -> bytes -> u32 -> u32 -> bool :=
   | e f i fc -> match i < fc with
