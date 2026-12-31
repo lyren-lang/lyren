@@ -332,13 +332,28 @@ loop still double the buffer, and a fill of an empty vec takes exactly `n` slots
 pushes and asks at each doubling. An arena of 200 slots grants `fill x 100` behind one
 item and refuses `grow 100`, which asks for 2, 4, 8 and so on up to 128 slots.
 
-With the room there, a fill of fewer than 16 items pushes them one by one. A longer one
-appends slices of an array that holds 16 copies of `x`. Each clause builds its own, since
-no array can be generic yet, and `lyr fmt` gives each item of a longer array a line of
-its own. No clause can share the reservation either, since `vec.reserve` needs a known
-type of item.
+With room reserved, a fill of fewer than 16 items pushes them one by one.
+Most longer fills append slices of a 16-item array. The concrete type of
+each clause gives the reservation and the array their element type.
 
-The table counts the instructions of a whole native program on x86-64 Linux with
+At 128 or more `u64` items, [the loop](vec/fill.lyr) borrows a single array of
+64 words. Its 512 bytes of [local storage](../../.x/spec/21-resources.md)
+start at zero. For any other value the loop fills that array once before
+the first append. A shorter final slice handles the remainder. Filling
+8,192 items takes 128 appends instead of 512. The [comparison with
+`grow`](../../../tests/next/vecs/fill.lyr) covers 127, 128 and 129 items,
+including a zero fill over previously nonzero storage.
+
+On an M2 Max, a Full release program kept one item, truncated to that
+prefix before each fill and summed the last item. For 1,000 fills of
+8,192 zeros the process median fell from 10.45 to 7.20 ms. With 73 as
+the item it fell from 10.78 to 7.38 ms. All 31 alternating pairs improved
+in each case. At 16 items the median paired time rose 1.58%, with the
+middle half spanning −4.00% to +3.84%. See the measurements for
+[#9933](https://github.com/lyren-lang/lyren/issues/9933).
+
+The following measurements precede the wider `u64` batches. The table
+counts the instructions of a whole native program on x86-64 Linux with
 `valgrind --tool=callgrind`, for one fill of an empty vec. An empty program takes 109.
 
 | Items | `grow u8` | `fill u8` | `grow u64` | `fill u64` |

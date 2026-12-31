@@ -4,18 +4,18 @@
 // Each clause first asks for all slots at once, so a refusal changes nothing and the
 // loops behind it never ask. They answer oom only because an append may.
 //
-// A long fill appends an array that holds 16 copies, over and over. A clause builds the
+// Most fills of 16 items or more append an array of 16 copies. A clause builds the
 // array only then, since appending a slice costs more than pushing a few items does. The
 // shared loop takes the array by value, for native code takes no slice of a type
 // parameter and no loan of such an array. The array has 16 items because lyr fmt gives
 // each item of a longer one a line of its own. The item stands first, since the type of
 // the first input selects the clause of a call.
 let env.core.(
-  array.(array, vec),
+  array.(array, slice, vec),
   bool.(bool),
   effect.(diverge, fail, state),
   failure.(oom),
-  mem.(alloc, mut),
+  mem.(alloc, mut, stack),
   num.(f64, i16, i32, i64, i8, u16, u32, u64, u8),
   result.(err, ok),
 )
@@ -42,9 +42,10 @@ let {pub} fill :=
   )
   | (x : u64) (n : u32) (xs : mut (vec u64)) : () / alloc, fail oom, state, diverge -> (
     match reserve n xs with
-      | err _            -> fail (oom ())
-      | ok _ when n < 16 -> pushed n x xs
-      | ok _             -> tiled n [x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x] xs
+      | err _             -> fail (oom ())
+      | ok _ when n < 16  -> pushed n x xs
+      | ok _ when 128 ≤ n -> wide_fill n x xs
+      | ok _              -> tiled n [x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x] xs
   )
   | (x : i8) (n : u32) (xs : mut (vec i8)) : () / alloc, fail oom, state, diverge   -> (
     match reserve n xs with
@@ -83,6 +84,37 @@ let {pub} fill :=
         | ok _ when n < 16 -> pushed n x xs
         | ok _ -> tiled n [x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x] xs
     )
+
+// For at least two full batches, lend the same 64 words to every append.
+// stack.array starts at zero and asks nothing of the vec's provider.
+let wide_fill : u32 -> u64 -> mut (vec u64) -> () / alloc, fail oom, state, diverge :=
+  | n x xs -> (
+    let tile := mut (stack.array u64 64);
+    match x with
+      | 0 -> ()
+      | _ -> seed_words 0 x tile[0..64];
+    append_words n tile[0..64] xs
+  )
+
+let seed_words : u32 -> u64 -> mut (slice u64) -> () / state, diverge :=
+  | i x tile when i < slice.len tile -> (
+    tile[i] := x;
+    seed_words (i + 1) x tile
+  )
+  | _ _ _ -> ()
+
+let append_words :
+  u32 -> slice u64 -> mut (vec u64) -> () / alloc, fail oom, state, diverge :=
+  | n tile xs when n ≤ slice.len tile -> (
+    match vec.append tile[0..n] xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ())
+  )
+  | n tile xs -> (
+    match vec.append tile xs with
+      | ok _  -> append_words (n - slice.len tile) tile xs
+      | err _ -> fail (oom ())
+  )
 
 let tiled : u32 -> array a 16 -> mut (vec a) -> () / alloc, fail oom, state, diverge :=
   | n tile xs when n ≤ 16 -> (
