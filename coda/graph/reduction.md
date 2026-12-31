@@ -258,9 +258,11 @@ parameters and forwards the original edge arguments.
 Only up to three i32 literals and wrapping additions may precede the read.
 Each operand must already dominate the outside edge or come from that
 prefix. This excludes loop parameters. Every path back to the header must
-preserve memory. Check all members with the same
-[barrier test](memory_versions.lyr) as load forwarding. A store confined
-to an exit is harmless. A store on any latch rules out the move.
+leave the loaded bytes untouched. Check all members with
+[memory versions](memory_versions.lyr): allow plain stores provably
+disjoint from the loaded range and direct calls whose `!args` grants or
+callee writes leave it untouched. A store confined to an exit is harmless.
+A potentially aliasing store or opaque action on any latch rules out the move.
 
 Skip threaded or metered modules. Bound the search to 96 blocks and 384
 values per function and 16 blocks per loop. Try one prefix per function

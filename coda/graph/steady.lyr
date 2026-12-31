@@ -196,16 +196,49 @@ let available : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
 let move : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b count h p stamp edge first load -> match rings.members b h stamp with
     | total when 16 < total -> 0
-    | total -> match members b total 0 stable with
-      | stable -> (
-        let stop := flow.ending b (count - 1) |> code.after_ending b;
-        let _    := detours.take_prefix b edge stop first;
-        let _    := stand.set_guests b p 1;
-        let _    := stand.mark_hoists b;
-        let _    := stand.settle b load;
-        moved b p first (flow.start b h |> code.after_list b) load
-      )
-      | _      -> 0
+    | total -> (
+      let _     := memory_versions.begin b;
+      let addr  := cells.load b (load + 2);
+      let width := code.width_of_load b load;
+      match preserves b total addr width with
+        | false -> 0
+        | true  -> (
+          let stop := flow.ending b (count - 1) |> code.after_ending b;
+          let _    := detours.take_prefix b edge stop first;
+          let _    := stand.set_guests b p 1;
+          let _    := stand.mark_hoists b;
+          let _    := stand.settle b load;
+          moved b p first (flow.start b h |> code.after_list b) load
+        )
+    )
+
+// Use the same barrier test as load forwarding. The members include
+// every latch and every block on any path back to the header.
+let preserves : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b left addr width -> match left with
+    | 0 -> true
+    | _ -> (
+      let n     := rings.member b (left - 1);
+      let start := flow.start b n |> code.after_list b;
+      match reads b start (flow.ending b n) addr width with
+        | false -> false
+        | true  -> preserves b (left - 1) addr width
+    )
+
+let reads : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at last addr width -> match at with
+    | _ when at = last -> code.operation b at < 25
+    | _ when memory_versions.changes b at -> (
+      let safe := match code.operation b at with
+        | 21 -> memory_versions.reaches b addr width (memory_versions.call b at 1 2) 1
+        | op -> match memory_versions.store_width op with
+          | 0 -> false
+          | w -> memory_versions.separate b addr (cells.load b (at + 2)) (w - 1) width;
+      match safe with
+        | true  -> reads b (code.after b at) last addr width
+        | false -> false
+    )
+    | _                                   -> reads b (code.after b at) last addr width
 
 // The edge owns this list. The header omits the simple definitions by
 // their destinations and omits the read by its settled instruction.

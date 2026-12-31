@@ -36,16 +36,27 @@ order](flow.lyr). For each target remember the last source. Disqualify
 the target if it fails to dominate even one such source.
 
 Check the interval from the header through that last source, inclusive.
-Stop on a [possible mutation](memory_versions.lyr), including a call,
-fence or atomic operation. Also stop before any other backward edge
-target. This catches a path that visits a write beyond the interval
-and comes back inside. It keeps the scanned intervals disjoint.
+Stop before any other backward edge target. This catches a path that
+visits a write beyond the interval and comes back inside, and keeps
+the scanned intervals disjoint. If no instruction in the interval can
+mutate memory, carry the merged forward entry state directly into the
+header.
+
+When the interval contains only plain stores and direct calls whose
+module imports are all `!args`, [memory versions](memory_versions.lyr)
+summarizes every write in the interval into one memory definition
+(up to eight merged ranges) linked to the forward entry state. If
+every call is read-only and there are no stores, carry the entry state
+directly. Otherwise a dominating load or store from before the loop
+reuses its value across the header when its range is provably disjoint
+from every summarized write. Any fence, atomic, bulk memory action,
+unknown call or ninth range falls back to a fresh opaque state.
 
 Every path from the header to a latch before the next visit must stay
 in the interval. A block before the header on such a path would let
 the latch be reached without visiting the header. A detour past the
 last latch would need a backward edge into the interval. So every
-return to the header preserves the memory state. Merge the forward
+return to the header preserves the non-aliasing bytes. Merge the forward
 edges as usual. Keep all effects and the original access that proves
 the bounds. Only dominating facts can supply a value. Never request
 a new block argument from an unvisited latch.

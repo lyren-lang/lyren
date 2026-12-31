@@ -18,6 +18,8 @@ let env.package.graph.cells
 
 let env.package.graph.code
 
+let env.package.graph.flow
+
 let env.package.graph.expression_bits
 
 let env.package.graph.affine
@@ -51,9 +53,22 @@ let fuel  := definitions + stride * capacity
 
 let stack := fuel + 4
 
+// The loads tables end before this space. A local pass that changes
+// charges does not run at the same time. Keep the level of each block
+// plus a small direct-mapped cache of room readings. Use the full SSA
+// number as the tag. A collision only loses the older proof.
+let snapshots := stand.charge_stop - 8 * 128
+
+let entry     := snapshots - 4
+
+let held      := entry - 4
+
+let taken     := held - levels.extent
+
 let {pub} begin : bytes -> u32 :=
   | b -> (
-    let _ := cells.store4 b fuel 128;
+    let _ := cells.store4 b entry 0;
+    let _ := cells.store4 b fuel  128;
     cells.clear b gaps fuel
   )
 
@@ -109,14 +124,69 @@ let {pub} changes : bytes -> u32 -> bool :=
 // without threads where no import can retain a flat address or
 // reenter the instance. Never drop the call or its range checks.
 let {pub} call : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at state fresh -> match true with
-    | _ when get (b, places.threads) = 1 -> fresh
-    | _ when 32 < imports.count b        -> fresh
-    | _ when local b imports.first -> match summary b at (row fresh) stack 0 with
+  | b at state fresh -> (
+    let to := row fresh;
+    let _  := cells.store4 b to 0;
+    match true with
+      | _ when get (b, places.threads) = 1 -> fresh
+      | _ when 32 < imports.count b        -> fresh
+      | _ when local b imports.first -> match summary b at to stack 0 with
+        | 0 -> state
+        | 9 -> fresh
+        | n -> (let _ := publish b fresh state n; fresh)
+      | _                            -> fresh
+  )
+
+// Summarize every store and direct call in a natural loop interval
+// into one memory definition. Return the incoming state when nothing
+// writes, or the fresh state linked to it when all ranges fit.
+let {pub} loop_state : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k stop state fresh -> (
+    let to    := row fresh;
+    let _     := cells.store4 b to 0;
+    let block := flow.nth b reached k;
+    let start := flow.start b block |> code.after_list b;
+    match loop_scan b reached k stop start (flow.ending b block) to 0 with
       | 0 -> state
       | 9 -> fresh
       | n -> (let _ := publish b fresh state n; fresh)
-    | _                            -> fresh
+  )
+
+let loop_scan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k stop at last to n -> (
+    let (p, _) := code.past_plain b at 0;
+    match true with
+      | _ when n = 9    -> 9
+      | _ when p = last -> match k = stop with
+        | true  -> n
+        | false -> (
+          let next := flow.nth b reached (k + 1);
+          loop_scan b reached (k + 1) stop (flow.start b next |> code.after_list b)
+            (flow.ending b next) to n
+        )
+      | _ -> loop_effect b p to n
+        |> loop_scan b reached k stop (code.after b p) last to
+  )
+
+let loop_effect : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at to n -> match code.operation b at with
+    | 21 -> match true with
+      | _ when 32 < imports.count b  -> 9
+      | _ when local b imports.first -> summary b at to stack n
+      | _                            -> 9
+    | op -> match store_width op with
+      | 0     -> match changes b at with
+        | true  -> 9
+        | false -> n
+      | width -> (
+        let addr := stand.operand b (at + 2);
+        let (base, scale, offset) := affine.address b addr;
+        let (key, delta) := match scale with
+          | 0 -> (places.value_room, offset)
+          | 1 -> (base - 1, offset)
+          | _ -> (addr, 0);
+        include_range b to n key delta width n
+      )
 
 let local : bytes -> u32 -> bool :=
   | b p -> match p with
@@ -412,8 +482,9 @@ let disjoint : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
 
 let shifted : bytes -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 -> bool :=
   | b addr width base last delta -> (
-    let (x, y) := affine.align b base (affine.address b addr);
-    let (low, high) := affine.residues b x y delta;
+    let (a, m, p) := base;
+    let (x, y) := affine.align b (a, m, p + delta) (affine.address b addr);
+    let (low, high) := distances b x y;
     match low < width with
       | true  -> false
       | false -> last < bounds.most - high + 1
@@ -431,18 +502,6 @@ let {pub} separate : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
         | true  -> false
         | false -> last < cells.load b (slot + 6) + 1
     )
-
-// The loads tables end before this space. A local pass that changes
-// charges does not run at the same time. Keep the level of each block
-// plus a small direct-mapped cache of room readings. Use the full SSA
-// number as the tag. A collision only loses the older proof.
-let snapshots := stand.charge_stop - 8 * 128
-
-let entry     := snapshots - 4
-
-let held      := entry - 4
-
-let taken     := held - levels.extent
 
 let slot_for : u32 -> u32 :=
   | v -> snapshots + 8 * (v % 128)

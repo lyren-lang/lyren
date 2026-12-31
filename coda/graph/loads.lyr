@@ -185,8 +185,13 @@ let ask_all : bytes -> u32 -> u32 -> u32 :=
           let last := cells.load b (row n + 2);
           match last with
             | 0 -> 0
-            | _ when steady b reached k (reached - last) -> cells.store b (row n) 0
-            | _                                          -> 0
+            | _ when steady b reached k (reached - last) true  -> (
+              let _ := cells.store b (row n + 2) 0;
+              cells.store b (row n) 0
+            )
+            | _ when steady b reached k (reached - last) false ->
+              cells.store b (row n) 0
+            | _ -> cells.store b (row n + 2) 0
         )
         | _                                      -> 0;
       ask_all b reached (k + 1)
@@ -196,14 +201,16 @@ let ask_all : bytes -> u32 -> u32 -> u32 :=
 // dominates all latches. Any other backward edge inside the interval
 // could bring in a write from beyond it. Stop at its target before
 // scanning that block, so the scanned intervals never overlap.
-let steady : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b reached k last -> (
+let steady : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b reached k last check -> (
     let n     := flow.nth b reached k;
-    let clear := preserves b (code.after_list b (flow.start b n)) (flow.ending b n);
+    let clear := match check with
+      | false -> true
+      | true  -> preserves b (code.after_list b (flow.start b n)) (flow.ending b n);
     match true with
       | _ when k = last -> clear
       | _ when clear    -> match cells.load b (row (flow.nth b reached (k + 1))) with
-        | 0 -> steady b reached (k + 1) last
+        | 0 -> steady b reached (k + 1) last check
         | _ -> false
       | _               -> false
   )
@@ -269,12 +276,18 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
       let count := match k with
         | 0 -> 0
         | _ -> row (flow.parent b n) + 4 |> cells.load b;
-      let state := enter_state b n;
-      let last  := flow.ending b n;
-      let _     := forget b (cells.load4 b height) count;
-      let _     := read_all b;
-      let _     := memory_versions.block b n;
-      let more  := instructions b n (code.after_list b list) last v state count found;
+      let given := row n |> cells.load b;
+      let span  := row n + 2 |> cells.load b;
+      let state := match span with
+        | 0                -> enter_state b n
+        | _ when given < 2 -> new_state b
+        | _ -> new_state b
+          |> memory_versions.loop_state b reached k (reached - span) given;
+      let last := flow.ending b n;
+      let _    := forget b (cells.load4 b height) count;
+      let _    := read_all b;
+      let _    := memory_versions.block b n;
+      let more := instructions b n (code.after_list b list) last v state count found;
       blocks b reached (k + 1) more
     )
 

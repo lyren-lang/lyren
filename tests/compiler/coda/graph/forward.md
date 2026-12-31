@@ -29,6 +29,17 @@ word on each turn. Making [the pass](../../../../coda/graph/checks.md#memory-on-
 ignore that store returns 12 instead of 24 on input 3. The
 [mutated optimizer](passes.lyr) must expose the difference.
 
+[loop_disjoint](modules/loop_disjoint.coda) ([result](modules/loop_disjoint_less.coda))
+tests loop-crossing forwarding (`loads`) and entry-edge load hoisting (`hoist`)
+across disjoint constant offsets (`offset`, `merged`, `hoist_offset`), literals
+(`literal`), modular residues (`residue`), and internal helpers (`callee`,
+`readonly`), while keeping overlapping (`overlap`, `hoist_overlap`), potentially
+aliasing (`alias`, `dynamic`), conditional body (`hoist_cond`), fenced, filled,
+and threaded cases intact. [loop_grants](modules/loop_grants.coda)
+([result](modules/loop_grants_less.coda)) exercises `!args` import grants
+(`observe` and `touch`) across both passes and checks `!memory`, `!all`, and
+writable-grant controls in [passes.txt](passes.txt).
+
 ## Fixed reads
 
 In [fixed_reads](modules/fixed_reads.coda), `sum` reads the final four
