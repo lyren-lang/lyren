@@ -419,3 +419,28 @@ eight-byte words count printable bytes per turn. The last ASCII
 byte remains available to join a mark or keycap. The native program
 stayed at 50,408 bytes. Median peak footprint rose 16 KiB and the
 Wasm export of `columns` grew from 9,769 to 10,195 bytes.
+
+## Pulling grapheme clusters on Apple M2 Max
+
+Use the same six files at `51660a5fae` and the same release setup as
+for terminal columns. On each iteration start at the whole string
+and call `grapheme.next` on each remainder until it returns `none`.
+Sum the cluster counts and check the exact output and exit status.
+For ASCII the answer per iteration is the length minus the number
+of CRLF pairs. Use 400,000 divided by byte length for the iterations.
+
+| Input | Before ms | After ms | Paired time | Retired |
+| --- | ---: | ---: | ---: | ---: |
+| normal/forms.lyr | 11.92 | 6.88 | -42.3% | -59.8% |
+| syntax/lexer.lyr | 11.48 | 7.06 | -39.1% | -59.5% |
+| next/text.lyr | 11.39 | 6.82 | -40.3% | -59.1% |
+| std/README.md | 11.37 | 6.76 | -41.1% | -59.8% |
+| cli/separate.lyr | 11.24 | 6.81 | -39.2% | -59.3% |
+| normal/edges.lyr | 11.56 | 6.86 | -41.1% | -58.2% |
+
+All 25 pairs improved on each file. The Japanese text above took
+6.9% less time and 2,048 CRLF pairs took 26.4% less. A guarded
+`ldrh` reads two bytes before comparing with `0x0a0d` and checking
+the high bits. The program stayed at 50,408 bytes and median peak
+footprint fell by one 16 KiB page. A Wasm export checking the first
+cluster length and sum of both view lengths grew by 104 bytes.
