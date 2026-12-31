@@ -50,6 +50,7 @@ let scalar_text : u32 -> bytes :=
   | word -> match word with
     | 18 -> "u8"
     | 28 -> "u64"
+    | 30 -> "nat"
     | 33 -> "i8"
     | 34 -> "i16"
     | 35 -> "u16"
@@ -59,6 +60,7 @@ let scalar_text : u32 -> bytes :=
     | 39 -> "u128"
     | 58 -> "f32"
     | 59 -> "f64"
+    | 72 -> "int"
     | _  -> ""
 
 // Whether the literal of a number tells its scalar.
@@ -94,9 +96,6 @@ let number_literal : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v at value word -> match true with
     | _ when word = word_u32              -> digits_literal b v at value
     | _ when word = word_char             -> char_literal b v at (value_first v value)
-    // Digits that memory of the program holds need its provider.
-    | _ when word = word_nat              -> lacking v lacking_expression at
-    | _ when word = word_int              -> lacking v lacking_expression at
     // The checker tells a width that has no word, such as that of u5.
     | _ when opposite (names_scalar word) -> digits_literal b v at value
     | _ -> (
@@ -108,8 +107,8 @@ let number_literal : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       new_record b v at (tree_apply + 131072) (node_start b name) (source_length b) name
     )
 
-// bits.f64 4602678819172646912 for 0.5. No numeral spells an infinity or a NaN, and the
-// generator has no other format than these two.
+// bits.f64 4602678819172646912 for 0.5, which also spells an infinity and a NaN. A
+// member of bits gives each of f32 and f64, and nothing gives another format its bits.
 let float_literal : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v at value -> (
     let word   := value_second v value;
@@ -119,7 +118,7 @@ let float_literal : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ ->
         new_value v value_u32 (value_first v value) source (value_third v value) at;
     match true with
-      | _ when source = 0   -> lacking v lacking_expression at
+      | _ when source = 0   -> rounded_literal b v at value
       | _ when run_halted v -> 0
       | _ -> (
         let family := name_literal b v at (word_ieee + 1) "bits";
@@ -134,6 +133,66 @@ let float_literal : bytes -> bytes -> u32 -> u32 -> u32 :=
         new_record b v at kind (node_start b family) (source_length b) head
       )
   )
+
+// 0x600p-10 for 1.5 as a float 16, a float 128 or a fast type: the significand and
+// a power of two, which no format rounds. An infinity is a number beyond all of them.
+// The checker tells the type of it. A NaN has no numeral, nor has a rational.
+let rounded_literal : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v at value -> (
+    let word := value_second v value;
+    let (negative, high, low) := float_parts v word value;
+    let rank := float_rank word high low;
+    let (exponent, _) := float_shape word;
+    match true with
+      | _ when exponent = 0     -> lacking v lacking_expression at
+      | _ when rank = rank_nan  -> lacking v lacking_expression at
+      | _ when rank = rank_zero -> powered_literal b v at negative (0, 0, 0, 0) 0
+      | _ when rank = rank_infinite ->
+        powered_literal b v at negative (0, 0, 0, 1) 20000
+      | _ -> (
+        let (words, field) := text_parts_of v word value high low;
+        let (bias, _)      := text_format word;
+        powered_literal b v at negative words (field + 2 - bias)
+      )
+  )
+
+let powered_literal :
+  bytes -> bytes -> u32 -> bool -> (u32, u32, u32, u32) -> u32 -> u32 :=
+  | b v at negative (top, high, next, last) power -> (
+    let start := join_text b v at "-0x00000000000000000000000000000000p+00000";
+    let place := syntax_source_base + start;
+    let end   := source_length b;
+    let below := 2147483647 < power;
+    let size  := match below with
+      | true  -> 0 - power
+      | false -> power;
+    match run_halted v with
+      | true  -> 0
+      | false -> (
+        let _ := spell_scalar b (place + 10) top  8;
+        let _ := spell_scalar b (place + 18) high 8;
+        let _ := spell_scalar b (place + 26) next 8;
+        let _ := spell_scalar b (place + 34) last 8;
+        let _ := match below with
+          | true  -> put (b, place + 36, 45)
+          | false -> 0;
+        let _      := spell_power b (place + 41) size 5;
+        let kind   := tree_number + rounded_numeral * 256 + 65536;
+        let number := new_record b v at kind (start + 1) end 0;
+        match negative with
+          | false -> number
+          | true  ->
+            new_record b v at (tree_prefix + 45 * 256 + 131072) start end number
+      )
+  )
+
+let spell_power : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b place power left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (b, place, 48 + power % 10);
+      spell_power b (place - 1) (power / 10) (left - 1)
+    )
 
 let link_literal : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v node next -> match run_halted v with
