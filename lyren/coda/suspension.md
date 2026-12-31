@@ -176,6 +176,7 @@ points:
 - Its last input is the address of its state: the number of the point, its frame, what
   lives over the point, and behind them the state of the function that it waits for. A
   [byte for each value and block](stop_values.lyr) says what lives.
+- It first [copies](stop_calls.lyr) an array that it gets from the frame of its caller.
 - Each block behind a call that can stop becomes a [function](stop_code.lyr), and so does
   one that two of these reach. One of them goes to the next by a tail call, so a loop with
   an `await` runs in one frame.
