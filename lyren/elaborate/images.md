@@ -75,7 +75,10 @@ local and nonlocal answers in the same declaration. It probes at most
 eight slots before repeating the lookup. The low bit of each aligned name
 address records whether the group stays.
 A hit must match both source bytes and normalization number. Splitting
-inputs or indexing appended nodes discards those answers.
+names that share a type or indexing appended nodes discards those
+answers. A plain pattern or a type attached to a name preserves the
+binding names and the answers. The [sequence test](../build/tests/diagnostic_limits.lyr)
+calls the same grouped function in 4,096 consecutive local bindings.
 After four misses with at least 128 candidates, the parser can use
 the gap between the two lists for 1,024 bucket heads and up to two
 links per candidate. It indexes both spelling and normalization number
