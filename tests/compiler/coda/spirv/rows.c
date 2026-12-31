@@ -155,7 +155,8 @@ static int compare_rows(char **paths, enum operation op) {
   uint32_t width = words / rows;
   int packed_sum = width >= 129 && rows >= 128 &&
                    (width <= 512 || (rows >= 512 && words <= 524288 && width % 32 == 0));
-  int packed_scan = rows >= 512 && width >= 25 && width <= 96;
+  int packed_scan = width >= 25 && width <= 96 &&
+                    rows >= (width <= 64 ? 64 : 512);
   int compact = !tuned && header[1][2] == 1 &&
                 (header[1][1] == rows ||
                  (header[1][1] == 4 * rows && (sum ? packed_sum : packed_scan)));

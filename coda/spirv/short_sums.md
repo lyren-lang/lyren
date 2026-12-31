@@ -1,6 +1,6 @@
-# One lane per short integer row
+# Short integer rows
 
-At 25 words and 129 rows a group per row would launch 129 groups.
+To sum 129 rows of 25 words, a group per row would launch 129 groups.
 The [short row schedule](teams.md#short-rows) launches three.
 Each live lane takes three batches of eight and adds the last word.
 Only one lane in the third group enters the loop. At 127 rows the
@@ -79,3 +79,48 @@ reverse. The opposite sweep improved at both sizes. A pilot at
 188.5 µs and 199.5 to 189 µs. Treat the cutoff as a device-specific
 observation. The smaller pilot below 512 rows showed less consistent
 gains across launch positions.
+
+## Smaller scan batches
+
+For widths 25–64 a lane holds at most 16 local prefixes before
+the barrier. At 26 × 65 the fifth group has just one live row.
+Four lanes handle six words each and the last adds two more.
+The other 60 lanes reach the barrier and skip every store.
+
+Build the [row comparison](teams.md#wide-integer-scans) with
+`before` from `d57d110f88`. Use the same reverse sweep as for
+[whole batches](rows.md#whole-batches-for-four-lanes). The host checks
+every prefix modulo 2³² and all input words.
+
+```bash
+for ((n = 25; n <= 64; ++n)); do
+  for r in 64 $((65 + n * 17 % 63)) $((128 + n * 109 % 384)) 511; do
+    echo "$n $r"
+  done
+done > "$D/scan-batches"
+while read -r n r; do
+  { echo "DP scan $n $r 1 sum"; cat "$D/ops.cw"; } > "$D/in"
+  "$before" < "$D/in" > "$D/old.rows"
+  "$D/compile_spirv" < "$D/in" > "$D/new.rows"
+  "$D/rows" "$D/old.rows" "$D/new.rows"
+done < "$D/scan-batches" > "$D/scan-batches.csv"
+```
+
+With the Darwin arm64 dev compiler and Apple Clang 21 at `-O2`,
+each median includes transfers and completion over 32 alternating
+pairs after six warmups. On M2 Max via MoltenVK, 152 of 160 medians
+fell forward and 158 in reverse. Both launch positions improved on
+142 and 153 shapes. The median ratio of old to new medians was 1.09
+in both directions. SwiftShader improved on all 160 each way with
+ratios of 5.55 and 5.70.
+
+At 64 × 511 the M2 Max median fell from 216 to 188.5 µs and from
+217.5 to 193 µs in reverse. At 43 × 207 it rose from 239.5 to
+258.5 µs forward. At 26 × 64 it rose from 308.5 to 362 µs in reverse.
+Repeating the ten cases with a tie or loss gave nine lower medians
+forward and ten in reverse. At 45 × 64 the repeat rose from 205 to
+206 µs forward.
+
+The width limit is empirical. Extending the same schedule to 85 × 403
+in a pilot raised M2 Max medians from 231.5 to 247 µs and from 213 to
+225.5 µs in reverse. For 65–96 words keep the 512-row threshold.
