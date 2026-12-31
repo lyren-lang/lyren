@@ -137,6 +137,20 @@ that holds it gets the code in place:
 | 68, 69 | Store consecutive slots | One STP and, for 68, the last word at 12 |
 | 70 | Check an index and subtract three | Keep the check and fold the adjustment |
 | 71 | Store a byte and return it | Keep the value in its register across the index check |
+| 72, 73 | Call returning a constant or a sum | Check the frame with CMP and push the result |
+
+Groups 72 and 73 replace only a direct Call. Its target must start
+with a group 62 retreat by 0 through 65,535, compute the result, move
+the same distance forward with group 62 and Return. Only a Const or
+two Consts and Add can separate the moves. Neither reads the frame.
+Group 73 adds the constants modulo 2^32.
+
+CMP checks for unsigned underflow in the original offset. On success
+the inverse returns to that same 16-bit offset, so neither store is
+needed. Each helper still requires a return slot above the caller's.
+The second helper needs three free operand slots above the result.
+Charge 47 or 49 records including Call and Return. All entries into the
+callee still reach the original code, even at an interior instruction.
 
 A single slot load immediately after a store to the same offset can
 reuse the popped register. A single load after a descending pair can
@@ -406,8 +420,10 @@ Layout runs the same generator in a counting mode, so both passes
 choose identical code. A generator returns the bytes it emitted, and
 that sum is the only size layout records.
 
-The header of a segment also checks one free return slot if it holds a group
-that replaces a Call.
+A segment checks the maximum number of free return slots required by
+its groups. A helper needs one. For groups 72 and 73, check that
+`x21 + 8 < x25` before using the result. This leaves room for both
+the caller and a helper.
 
 ## Focused checks
 

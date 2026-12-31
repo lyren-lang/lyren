@@ -127,6 +127,14 @@ Only its first record fits in the store lookahead. Both objects must link
 and exit 0. The tests use the [native B0 cases](../native/cases.lyr) and
 [helper encodings](../native/helpers.lyr).
 
+The standalone frame result test reads a little-endian frame offset
+and a depth selector. It calls a function returning A and another
+returning the wrapping sum of 0xffffffff and 67. Each function must
+trap one below its retreat of 16 or 4096. With two free return slots,
+both preserve the initial frame. With only one slot the first call
+must trap. The last call enters at A, bypassing the retreat. Advancing
+by 16 then gives 4112 from 4096 and traps from 65535.
+
 ## Word reader leaf
 
 [words.lyr](words.lyr) is compiled alone with the native compiler and lowered

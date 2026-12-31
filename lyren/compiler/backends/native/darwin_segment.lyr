@@ -1,4 +1,4 @@
-// Only C0 helpers (60..71) transfer control within a segment. With no
+// Only C0 helpers (60..73) transfer control within a segment. With no
 // I/O before a trap, the segment can share one fuel charge and stack check.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -29,6 +29,8 @@ let effect : u32 -> (u32, (u32, (u32, u32))) :=
     | 60 -> (0, 4, 1, 0)
     | 61 -> (1, 3, 0, 1)
     | 62 -> (0, 3, 0, 0)
+    | 72 -> (0, 4, 1, 0)
+    | 73 -> (0, 4, 1, 0)
     | 63 -> (3, 3, 0, 2)
     | 70 -> (3, 3, 0, 2)
     | 71 -> (4, 2, 0, 3)
@@ -51,6 +53,8 @@ let segment_charge : u32 -> u32 :=
     | 60 -> 36
     | 61 -> 60
     | 62 -> 22
+    | 72 -> 47
+    | 73 -> 49
     | 63 -> 51
     | 70 -> 53
     | 71 -> 59
@@ -74,7 +78,7 @@ let segment_limit := 4095
 
 // The open segment lives in bytes 3232 to 3247 of the table: whether
 // one is open, its records in two bytes, inputs, room, depth biased by
-// 64, whether it needs a free return slot, whether the runtime reserves
+// 64, required return slots (0 to 2), whether the runtime reserves
 // x14 and x15 (byte 3239, fixed across segments) and the header offsets in
 // the table and in the code. The last word at 3248 holds the last BR x26
 // from a header, Call or Return. Each pass starts with zero.
@@ -142,10 +146,12 @@ let extend : bytes -> u32 -> bool :=
         let _ := put (t, 3235, need);
         let _ := put (t, 3236, free);
         let _ := put (t, 3237, after);
-        // A helper needs one free return slot.
-        let _ := match 59 < id with
-          | true  -> put (t, 3238, 1)
-          | false -> 0;
+        // A helper needs one free return slot. An inlined call
+        // also holds its own slot across both frame helpers.
+        let _ := match true with
+          | _ when 71 < id -> put (t, 3238, 2)
+          | _ when 59 < id -> put (t, 3238, larger (get (t, 3238)) 1)
+          | _              -> 0;
         true
       )
   )
@@ -192,10 +198,11 @@ let segment_head : bytes -> u32 -> u32 -> u32 :=
         | 1 -> gen (t, 4199817954)
         | _ -> gen (t, 3506438795 + (need - 1) * 4096) + gen (t, 4199228130);
       let (room, pass) := check_room t free (after_check inputs);
-      // x21 < x25
-      let (calls, last) := match h < 16777216 with
-        | true  -> (0, pass)
-        | false -> (gen (t, 4200137378 + pass * 4096), 3);
+      // x21 < x25 or x21 + 8 < x25 for two slots. Use x11 after inputs.
+      let (calls, last) := match h / 16777216 with
+        | 0 -> (0, pass)
+        | 1 -> (gen (t, 4200137378 + pass * 4096), 3)
+        | _ -> (gen (t, 2432705195) + gen (t, 4200137058 + pass * 4096), 3);
       let tests := fuel + inputs + room + calls;
       tests + segment_trap t 3248 (pos + tests) last
     )
@@ -211,11 +218,6 @@ let segment_head : bytes -> u32 -> u32 -> u32 :=
 // at 2572 its window start. Kinds start at 2576 and constants at 2704.
 let memory : bytes -> u32 :=
   | t -> get (t, 2563)
-
-let gen : (bytes, u32) -> u32 :=
-  | (t, w) -> match get (t, 2560) with
-    | 1 -> 4
-    | _ -> word w
 
 let cache_clear : bytes -> u32 :=
   | t -> (
@@ -248,18 +250,6 @@ let set_entry : bytes -> u32 -> u32 -> u32 -> u32 :=
 // The signed 9-bit byte offset of position p from x20, shifted to 12.
 let slot_offset : u32 -> u32 :=
   | p -> (4 * p + 256) % 512 * 4096
-
-let gen_const : bytes -> u32 -> u32 -> u32 :=
-  | t r k -> (
-    let half := k % 65536 * 32;
-    let low  := gen (t, 1384120320 + half + r);
-    match k < 65536 with
-      | true  -> low
-      | false -> (
-        let movk := 1923088384 + k / 65536 * 32 + r;
-        low + gen (t, movk)
-      )
-  )
 
 // The register of position p, after moving a constant there.
 let into_reg : bytes -> u32 -> u32 :=

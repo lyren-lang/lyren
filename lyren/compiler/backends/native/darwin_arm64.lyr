@@ -246,36 +246,57 @@ let cache_body : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     length
   )
 
-// TBZ w13,#16 skips a new trap. TBNZ reaches a previous one on overflow.
-let check_frame_sum : bytes -> u32 -> u32 :=
-  | t pos -> match load_word t 2568 with
-    | 0  -> (
-      let _ := save_word t 2568 (pos + 4);
-      gen_trap_unless t 914358349
-    )
-    | to -> gen (t, 931135501 + (to - pos) / 4 % 16384 * 32)
-
-// Fall through on success if this slot holds a prior BR x26 in
-// signed imm19 range. Otherwise skip a new one on success. Branching
-// through x26 preserves the trap address of the running process.
-let segment_trap : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | t slot pos pass -> (
-    let to := load_word t slot;
-    match true with
-      | _ when 0 < to -> match pos - to < 1048577 with
-        | true  -> (
-          // Invert HS/LO (2/3) and HI/LS (8/9).
-          let fail := pass + 1 - 2 * (pass % 2);
-          gen (t, 1409286144 + fail + (to - pos) / 4 % 524288 * 32)
-        )
-        | false -> new_trap t slot pos pass
-      | _             -> new_trap t slot pos pass
+// Only a direct Call is replaced. The callee remains available at every
+// entry. The first pass already recognized both frame helpers as 62.
+// Layout may have changed Const and Add from 1 and 5 to 41 and 45.
+let leaf_id : bytes -> u32 -> u32 -> u32 :=
+  | image target n -> (
+    let p := target * 5 + 4;
+    match get (image, p) with
+      | 62 when target + 5 < n -> match get (image, p + 10) % 40 with
+        | 1 -> leaf_body image p (n - target)
+        | _ -> 14
+      | _                      -> 14
   )
 
-let new_trap : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | t slot pos pass -> (
-    let _ := save_word t slot (pos + 4);
-    gen (t, 1409286208 + pass) + gen (t, 3592356672)
+let leaf_body : bytes -> u32 -> u32 -> u32 :=
+  | image p left -> match get (image, p + 15) with
+    | 62 -> frame_result image p 15 72
+    | op when op % 40 = 1 -> match true with
+      | _ when left < 8 -> 14
+      | _ when get (image, p + 20) % 40 = 5 -> frame_result image p 25 73
+      | _                                   -> 14
+    | _                   -> 14
+
+let frame_result : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | image p skip id -> (
+    let n := 0 - load_word image (p + 1);
+    let q := p + skip;
+    match get (image, q) with
+      | 62 when 65535 < n -> 14
+      | 62 when load_word image (q + 1) = n -> match get (image, q + 10) with
+        | 15 -> id
+        | _  -> 14
+      | _                                   -> 14
+  )
+
+// The retreat can still trap. After CMP w13,limit the original 16-bit
+// offset proves the inverse safe. Neither result expression reads memory.
+let frame_test : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | t image at pos id -> (
+    let p    := 4 + load_word image (at + 1) * 5;
+    let load := match get (t, 2564) with
+      | 0 -> (let _ := put (t, 2564, 1); gen (t, 2034238061))
+      | _ -> 0;
+    let limit := 0 - load_word image (p + 1);
+    let cmp   := step t 1895825426 1795162130 limit;
+    let check := segment_trap t 2568 (pos + load + cmp) 2;
+    let extra := match id with
+      | 72 -> 0
+      | _  -> load_word image (p + 16);
+    let spare := reserve t;
+    let _     := push_entry t 2 (load_word image (p + 11) + extra);
+    load + cmp + check + spare
   )
 
 // These ids keep operands in registers.
@@ -425,6 +446,7 @@ let select : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | 4294967293 when straight offsets (pc + 1) 2 -> 70
         | _                                           -> 63
       | _                              -> 63
+    | 14 -> leaf_id image (load_word image (p + 1)) (size codes)
     | 60 when adjacent_slots image offsets pc p left -> 67
     | 61 when adjacent_slots image offsets pc p left ->
       match hidden image (p + 20) (left - 4) with
@@ -507,14 +529,6 @@ let layout : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       layout image t offsets codes (pc + span id) (pos + (flush + body))
     )
 
-// The wrapping difference in bytes, divided by four and reduced to
-// imm26, encodes both directions. The longest image fits easily.
-let branch : u32 -> u32 -> u32 -> u32 :=
-  | opcode from to -> (
-    let distance := (to - from) / 4;
-    word (opcode + distance % 67108864)
-  )
-
 let suffix : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | image offsets op p pos -> match op with
     | 0 -> branch 335544320 pos 116
@@ -555,11 +569,6 @@ let zero_tests : bytes -> u32 -> u32 -> (u32, u32) :=
         | 52 -> (cbnz, cbz)
         | _  -> (cbz, cbnz)
     )
-
-// CBZ, CBNZ and B.cond all use imm19. For a distant target invert
-// the test to skip a full-range B.
-let short_branch : u32 -> u32 -> u32 -> u32 :=
-  | op pos to -> word (op + (to - pos) / 4 % 524288 * 32)
 
 let zero_jump : u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | pos to take skip near -> match near with
