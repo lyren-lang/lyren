@@ -22,6 +22,9 @@ record keeps its place in the unwind order. An input first moves to
 a local in the selected body. A pattern that binds the owner or the
 destructor stops the search. Labels and initializer reads bind neither.
 The search also follows a parenthesized sequence in final position.
+An explicit `drop h` uses the same search. The written call stays in
+place, even in a local initializer. Its resolved head must still name
+the declared destructor. A `new` value already has its own unwind entry.
 
 The [binding fact](images.md) protects the record until the discard
 moves it into the call. A failure or cancellation before that step
@@ -38,6 +41,8 @@ discard and cancellation on both sides of it.
 [RUN.UNIT.106–123](../.x/tests/evaluation/units/record_unwind.lyr)
 check nested patterns, name resolution, overlapping lifetimes and the
 order of cleanup on resume, failure and cancellation.
+[RUN.UNIT.124–132](../.x/tests/evaluation/units/explicit_drop.lyr)
+check written calls, including a missing effect and a second move.
 
 ## Linear patterns
 

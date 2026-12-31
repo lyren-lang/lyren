@@ -18,23 +18,37 @@ let discard_owner : bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
+// A written call may itself initialize a local. Do not look inside a
+// deferred body here: registering work does not run it.
+let written_drop : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b step name owner -> (
+    let value := match local_owner b step with
+      | 0 -> step
+      | _ -> local_source b step;
+    let call := discard_place b value;
+    match drops_owner b call name owner with
+      | true  -> call
+      | false -> 0
+  )
+
 // A pattern may bind the owner or the destructor. Labels and names
 // read in the initializer do not shadow either binding.
 let later_discard : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b unit step name owner -> match step with
     | 0 -> 0
-    | _ when discards_local b step owner -> step
+    | _ when discards_local b step owner        -> step
+    | _ when 0 < written_drop b step name owner -> written_drop b step name owner
     // A final parenthesized sequence has no successor in the outer scope.
-    | _ when next_sibling b step = 0     -> (
+    | _ when next_sibling b step = 0 -> (
       let tail := discard_place b step;
       match node_detail b tail with
         | 0 when node_kind b tail = tree_sequence ->
           later_discard b unit (first_child b tail) name owner
         | _                                       -> 0
     )
-    | _ when planned_cleanup b step ->
+    | _ when planned_cleanup b step  ->
       later_discard b unit (next_sibling b step) name owner
-    | _ when opens_value b step     -> (
+    | _ when opens_value b step -> (
       let patterns := first_child b step;
       match true with
         | _ when let_binds b patterns owner -> 0
@@ -47,12 +61,13 @@ let later_discard : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // A local stays in its original scope, beside all later bindings. On
 // failure or cancellation its unwind entry runs the same destructor.
 // A parameter or branch input first transfers to a local in this arm.
-let guard_discard : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b span link step name owner -> (
+let guard_discard : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b span link step name owner nominal -> (
     let first := load_word b link;
     let _     := match true with
-      | _ when first = step               -> 0
-      | _ when local_owner b span = owner -> put (b, span + 3, cleanup_value)
+      | _ when nominal      -> 0
+      | _ when first = step -> 0
+      | _ when local_owner b span = owner    -> put (b, span + 3, cleanup_value)
       | _ when tight b 4 (node_start b step) -> 0
       | _ -> (
         let local := kept_binding b (copy_node b owner) (copy_node b owner);
@@ -60,7 +75,10 @@ let guard_discard : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _     := store_word b (local + 16) first;
         store_word b link local
       );
-    record_discard b step name
+    match node_kind b step with
+      | 7              -> put (b, step + 3, cleanup_call)
+      | _ when nominal -> 0
+      | _              -> record_discard b step name
   )
 
 // Keep the original move and its optional annotation in the argument
