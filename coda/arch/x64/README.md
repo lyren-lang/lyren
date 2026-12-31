@@ -79,13 +79,17 @@ result that takes the register of a call, whose lowering in turns has to equal t
   This works without LZCNT. [The tests](../../../tests/compiler/coda/graph/modules/leading.coda)
   also return an intermediate value to keep the arithmetic live.
 - **Trailing zeros**. [The shared matcher](../../machine/bit_counts.lyr)
-  recognizes the population count of `(~x) & (x - 1)` in a block. Both
+  recognizes the population count of `(~x) & (x - 1)`. The count and the mask
+  stand in one block. `~x` and `x - 1` can also stand in a block before, where
+  `share` leaves an `x - 1` that something else reads. Then it stays. Both
   operations must read the same word. [The scan](products.lyr) uses
   `bsf` and selects 32 or 64 for zero with `cmove`. A spilled result
   occupies the scratch register itself, so it uses a short branch instead.
   Neither path requires BMI1. Other population counts keep their arithmetic.
   [The tests](../../../tests/compiler/coda/graph/modules/trailing.coda)
   keep the two mask operands live, share the mask itself and vary the word.
+  [Others](../../../tests/compiler/coda/graph/modules/trailing_across.coda) take the
+  operands from other blocks, from inputs of a block and from another word.
 - **Variable shifts:** the count goes to `rcx`, the value stays in the register of the result, so `shl r, cl` needs no copy through `r11`. A value that lives on in `rcx` waits in `r11` for the shift ([products.lyr](products.lyr)), or in its slot when the result is in `r11` itself. A count that stands in the register of the result goes to `rcx` first, and a result in `rcx` still goes through `r11` ([shift_counts](../../../tests/compiler/coda/graph/modules/shift_counts.coda)).
 - **Division, zero-extension & flags:** [quotients.lyr](quotients.lyr) turns literal word division into 64-bit magic multiplication + remainder. `i32` values are zero-extended in registers and slots: [zeros.lyr](zeros.lyr) elides `extend_u`, `shr_u ≥ 32` elides `wrap`, a constant mask with a zero upper half also elides `wrap` when the result stays in the same register, and 8/16/32-bit `and` masks become zero-extending moves. [forms.lyr](forms.lyr) omits `test` before zero checks/switches/divisions after `add`/`sub`/`and`/`or`/`xor`/`inc`/`dec` (shifts by 0, `mul`, `lea`, `movzx` do not set `ZF`), and [moves.lyr](moves.lyr) carries that note across plain register moves that keep the tracked register when the comparison only asks equality or inequality.
 - **32-bit moves & memory-operand fusion:** [values.lyr](values.lyr)/[moves.lyr](moves.lyr) use 32-bit loads for `i32` (saving REX on low regs; [marks.lyr](../../graph/marks.lyr) stores the `i32` tag in the vector lane-mask bits; cycle-breaking temps and slot stores copy all 8 bytes). [fused.lyr](fused.lyr) folds a single-use load into `add`/`sub`(RHS)/`and`/`or`/`xor` across up to 3 independent word ops/literals (fused `mul` counts as 2; division/remainder/actions stop search) while preserving [actions.lyr](actions.lyr) distance, bounds, and fault behavior.
