@@ -223,7 +223,8 @@ has_outputs() {
 
 # Find in each tree that a tool is built from. Imports lead out of lyren/, to tono/ too.
 source_files() {
-    local trees=(.config.lyr .x/{called,used}.awk lyren coda tono)
+    # Bash 3.2 makes one string of an array after `local` if it has braces.
+    local trees=(.config.lyr .x/called.awk .x/used.awk lyren coda tono)
     # A boot that reuses all tools stops before it links the lyre of a Mac.
     [[ $host != Darwin-arm64 ]] || trees+=(.x/lyre)
     find "${trees[@]}" -name .x -prune -o \( -name '*.lyr' -o -name '*.files' \
