@@ -43,6 +43,7 @@ let env.package.graph.embed
 let env.package.graph.move
 let env.package.graph.loop
 let env.package.graph.uncalled
+let env.package.graph.merge
 let env.package.graph.halt
 let env.package.graph.seek
 let env.package.graph.ahead
@@ -80,7 +81,7 @@ let {pub} pass := (
   | bringing
   | looping
   | jumping
-  | dropping
+  | dropping bool
   | giving
   | halting
   | seeking  u32
@@ -129,20 +130,22 @@ let {pub} cost : pass -> u32 :=
     | bringing      -> 20
     | looping       -> 21
     | jumping       -> 21
-    | dropping      -> 6
-    | giving        -> 22
-    | halting       -> 20
-    | seeking _     -> 14
-    | guarding      -> 30
-    | widening _    -> 30
-    | crossing      -> 30
-    | assuring      -> 24
-    | unrolling     -> 48
-    | lacking       -> 24
-    | completing    -> 22
-    | ranking       -> 14
-    | ignoring      -> 26
-    | retesting     ->
+    | dropping merging -> match merging with
+      | true  -> 18
+      | false -> 6
+    | giving     -> 22
+    | halting    -> 20
+    | seeking _  -> 14
+    | guarding   -> 30
+    | widening _ -> 30
+    | crossing   -> 30
+    | assuring   -> 24
+    | unrolling  -> 48
+    | lacking    -> 24
+    | completing -> 22
+    | ranking    -> 14
+    | ignoring   -> 26
+    | retesting  ->
       cost threading + cost binding + cost forwarding + cost sharing + cost bounding
     | fusing choose -> match choose with
       | true  -> 59
@@ -173,7 +176,7 @@ let {pub} numbered : u32 -> pass :=
     | 16 -> moving
     | 17 -> looping
     | 18 -> jumping
-    | 19 -> dropping
+    | 19 -> dropping false
     | 20 -> giving
     | 21 -> halting
     | 22 -> seeking 22
@@ -202,6 +205,7 @@ let {pub} numbered : u32 -> pass :=
     | 45 -> limiting
     | 46 -> unrolling
     | 47 -> collecting
+    | 48 -> dropping true
     | _  -> lacking
 
 // What the passes behind `embed` may cost in the usual order. The dearest of those that
@@ -242,20 +246,22 @@ let {pub} prepare : bytes -> pass -> u32 -> u32 -> u32 :=
     | bringing      -> move.choose b left true
     | looping       -> 0
     | jumping       -> 0
-    | dropping      -> uncalled.choose b (starts.count b)
-    | giving        -> given.choose b
-    | halting       -> halt.choose b
-    | seeking _     -> 0
-    | guarding      -> 0
-    | widening _    -> 0
-    | crossing      -> 0
-    | assuring      -> 0
-    | unrolling     -> 0
-    | lacking       -> 0
-    | completing    -> wholes.choose b
-    | ranking       -> 0
-    | ignoring      -> unread.choose b
-    | fusing _      -> 0
+    | dropping merging -> match merging with
+      | true  -> merge.run b 0 0 0 0 0 0
+      | false -> uncalled.choose b (starts.count b)
+    | giving     -> given.choose b
+    | halting    -> halt.choose b
+    | seeking _  -> 0
+    | guarding   -> 0
+    | widening _ -> 0
+    | crossing   -> 0
+    | assuring   -> 0
+    | unrolling  -> 0
+    | lacking    -> 0
+    | completing -> wholes.choose b
+    | ranking    -> 0
+    | ignoring   -> unread.choose b
+    | fusing _   -> 0
 
 // `dead` drops calls of quiet functions, and `hoist` moves them. They only find something
 // again in a function that stays as it is if one that it calls did more before.
@@ -285,9 +291,9 @@ let {pub} arranges : bytes -> pass -> u32 -> bool :=
 // Whether a pass looks into a function. Leaving out whole ones needs no table of any.
 let {pub} is_reading : pass -> bool :=
   | it -> match it with
-    | dropping -> false
-    | ranking  -> false
-    | _        -> true
+    | dropping merging -> merging
+    | ranking          -> false
+    | _                -> true
 
 // Whether a pass looks at one function and changes only that, so it can follow another
 // such pass before the next function has its turn. The summary of all functions, which two
@@ -322,7 +328,7 @@ let {pub} is_local : pass -> bool :=
     | bringing      -> false
     | looping       -> true
     | jumping       -> true
-    | dropping      -> false
+    | dropping _    -> false
     | giving        -> false
     | halting       -> false
     | seeking _     -> true
@@ -374,46 +380,18 @@ let {pub} is_lasting : pass -> bool :=
   | it -> match it with
     | folding       -> true
     | bounding      -> true
-    | limiting      -> false
     | cleaning      -> true
     | sharing       -> true
-    | purifying     -> false
     | binding       -> true
     | straightening -> true
     | collecting    -> false
     | charging      -> true
-    | framing       -> false
-    | asking        -> false
-    | forwarding    -> false
     | checking      -> true
-    | gathering     -> false
     | hoisting      -> true
     | threading     -> true
-    | retesting     -> false
-    | inlining      -> false
-    | embedding     -> false
-    | nesting       -> false
-    | answering     -> false
-    | sparing       -> false
-    | absorbing     -> false
-    | moving        -> false
-    | bringing      -> false
     | looping       -> true
     | jumping       -> true
-    | dropping      -> false
-    | giving        -> false
-    | halting       -> false
-    | seeking _     -> false
-    | guarding      -> false
-    | widening _    -> false
-    | crossing      -> false
-    | assuring      -> false
-    | unrolling     -> false
-    | lacking       -> false
-    | completing    -> false
-    | ranking       -> false
-    | ignoring      -> false
-    | fusing _      -> false
+    | _             -> false
 
 // Whether the functions that change have been chosen, and this one is none of them.
 let {pub} has_no_turn : bytes -> pass -> u32 -> u32 -> bool :=
@@ -425,6 +403,11 @@ let {pub} has_no_turn : bytes -> pass -> u32 -> u32 -> bool :=
     | giving     -> outgoing.is_untouched    b f at
     | ignoring   -> outgoing.is_untouched    b f at
     | answering  -> outgoing.calls_untouched b f at
+    | dropping merging -> match merging with
+      | false -> false
+      | true  -> match cells.load4 b interface.active with
+        | 6 -> outgoing.calls_untouched b f at
+        | _ -> true
     | _ -> match is_for_calls it with
       | true  -> idle.calls_unmarked b f at
       | false -> false
@@ -504,20 +487,22 @@ let number_of : pass -> u32 :=
     | bringing      -> 35
     | looping       -> 17
     | jumping       -> 18
-    | dropping      -> 19
-    | giving        -> 20
-    | halting       -> 21
-    | seeking _     -> 22
-    | guarding      -> 28
-    | widening _    -> 29
-    | crossing      -> 30
-    | assuring      -> 25
-    | unrolling     -> 46
-    | lacking       -> 0
-    | completing    -> 0
-    | ranking       -> 32
-    | ignoring      -> 33
-    | fusing _      -> 36
+    | dropping merging -> match merging with
+      | true  -> 48
+      | false -> 19
+    | giving     -> 20
+    | halting    -> 21
+    | seeking _  -> 22
+    | guarding   -> 28
+    | widening _ -> 29
+    | crossing   -> 30
+    | assuring   -> 25
+    | unrolling  -> 46
+    | lacking    -> 0
+    | completing -> 0
+    | ranking    -> 32
+    | ignoring   -> 33
+    | fusing _   -> 36
 
 // What a pass pays at this price. One that can use more pays for that.
 let {pub} paid : bytes -> pass -> u32 -> u32 :=
@@ -571,8 +556,10 @@ let {pub} is_right : bytes -> bool :=
 // Whether a function stays in the module.
 let {pub} stays : bytes -> pass -> u32 -> bool :=
   | b it f -> match it with
-    | dropping -> names.mark b f = 1
-    | _        -> true
+    | dropping merging -> match merging with
+      | true  -> true
+      | false -> names.mark b f = 1
+    | _                -> true
 
 // Find out what changes in a function that was checked, and note it in
 // stand.lyr. Return how many changes there are.
@@ -613,9 +600,11 @@ let {pub} find : bytes -> pass -> u32 -> u32 :=
       | bringing  -> move.function b reached
       | looping   -> loop.function b at reached false
       | jumping   -> loop.function b at reached true
-      | dropping  -> 0
-      | giving    -> given.function b at
-      | halting   -> halt.function b reached 0 0
+      | dropping merging -> match merging with
+        | true  -> merge.run b 10 at 0 0 0 0
+        | false -> 0
+      | giving          -> given.function b at
+      | halting         -> halt.function b reached 0 0
       | seeking profile -> seek.function b reached count values profile
       | guarding        -> ahead.function b reached count values
       | widening target -> slp.function b reached count values target

@@ -1,0 +1,357 @@
+// Redirect direct calls and tail calls to structurally identical internal functions so
+// `uncalled` can drop the duplicates (I8). Exports, referenced functions (`&@f`), thread
+// entries (`spawn @f`) and imports keep their own identities; kept functions can still serve
+// as canonical targets for matching internal functions.
+//
+// Keep the whole pass in one top-level function with pure literal offsets so `optimize`
+// stays compact for coda/lift on both Linux and macOS.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.graph.code
+
+let env.package.graph.starts
+
+let env.package.graph.interface
+
+let env.package.graph.outgoing
+
+// Table offsets from interface.stop (pure literal constants so C0 emits no init thunks):
+//   0      canon   (2 B * 8192 = 16384 B; read via mode 12 while interface.active = 6)
+//   16384  kept    (1 B * 8192 = 8192 B; 1 if exported, referenced &@f, or spawned)
+//   24576  hashes  (4 B * 8192 = 32768 B; per-starts-index structural hash)
+//   57344  buckets (2 B * 8192 = 16384 B; head starts-index + 1, or 0)
+//   73728  next_in (2 B * 8192 = 16384 B; chain next starts-index + 1, or 0)
+//   90112  changed (4 B; round change flag, then total merged count)
+let kept_off    := 16384
+
+let hashes_off  := 24576
+
+let buckets_off := 57344
+
+let next_off    := 73728
+
+let changed_off := 90112
+
+// Sentinel for self-calls during structural hashing and comparison. Above name_room.
+let self_sentinel := 65535
+
+// Bound both fixed-point rounds and bucket probes so total work stays linear in code size.
+let max_rounds := 4
+
+let max_probes := 8
+
+// Modes:
+//   0  choose (prepare module)            1  init names
+//   2  mark exports                       3  mark &@/spawn
+//   4  fixed-point rounds                 5  register kept functions
+//   6  merge internal functions           7  compress canon
+//   8  mark outgoing.touch & count        9  root(a)
+//   10 count redirected calls at `a`      11 hash/probe/insert/merge
+//   12 canonical callee for `a`           13 hash raw cells [a, c) into d
+//   14 block/instruction walk             15 compare `a` raw cell bytes at c, d (1/0)
+//   16 structural block equality (1/0)
+let {pub} run : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b mode a c d e g -> match mode with
+    | 12 -> match cells.load4 b interface.active with
+      | 6 -> cells.load b (interface.stop + 2 * a)
+      | _ -> a
+    | 0  -> (
+      let _ := interface.begin b;
+      match get (b, places.has_owned) with
+        | 0 when 1 < starts.count b -> (
+          let total  := names.count b;
+          let _      := run b 1 0 total 0 0 0;
+          let _      := run b 2 0 (cells.load b places.export_count) 0 0 0;
+          let _      := run b 3 0 (starts.count b) 0 0 0;
+          let _      := run b 4 max_rounds 0 0 0 0;
+          let _      := cells.store4 b (interface.stop + changed_off) 0;
+          let merged := run b 8 0 total 0 0 0;
+          let _      := match merged with
+            | 0 -> 0
+            | _ -> cells.store4 b interface.active 6;
+          merged
+        )
+        | _                         -> 0
+    )
+    | 10 -> match cells.load4 b interface.active with
+      | 6 -> (
+        let blks := code.blocks b a;
+        run b 14 2 0 (code.after_list b (blks + 2)) (cells.load b blks) 0
+      )
+      | _ -> 0
+    | 9  -> (
+      let r := cells.load b (interface.stop + 2 * a);
+      match r = a with
+        | true  -> a
+        | false -> run b 9 r 0 0 0 0
+    )
+    | 4 when a = 0 -> 0
+    | 4 -> (
+      let _ := cells.clear b (interface.stop + buckets_off) (interface.stop + next_off);
+      let _ := cells.store4 b (interface.stop + changed_off) 0;
+      let _ := run b 5 0 (starts.count b) 0 0 0;
+      let _ := run b 6 0 (starts.count b) 0 0 0;
+      match cells.load4 b (interface.stop + changed_off) with
+        | 0 -> 0
+        | _ -> (
+          let _ := run b 7 0 (names.count b) 0 0 0;
+          run b 4 (a - 1) 0 0 0 0
+        )
+    )
+    | 11 when g = 255 -> (
+      let start := starts.at    b a;
+      let end   := starts.after b a;
+      let name  := cells.load b start;
+      let blks  := code.blocks b start;
+      let seed  := (end - start) * 31 + names.needs b name + 1;
+      let h0    := seed * 31 + cells.load b blks + 1;
+      let h1    := run b 13 (start + 2) blks h0 0 0;
+      let body  := code.after_list b (blks + 2);
+      let h2    := run b 13 (blks + 2) body h1 0 0;
+      let hash  := run b 14 1 name body (cells.load b blks) h2;
+      let _     := cells.store4 b (interface.stop + hashes_off + 4 * a) hash;
+      let slot  := interface.stop + buckets_off + 2 * (hash * 2654435761 / 524288);
+      let found := run b 11 a hash (cells.load b slot) max_probes 0;
+      match found with
+        | 65535 -> (
+          let link := interface.stop + next_off + 2 * a;
+          let _    := cells.load b slot |> cells.store b link;
+          cells.store b slot (a + 1)
+        )
+        | _ when c = 0 -> (
+          let _ := cells.store b (interface.stop + 2 * name) found;
+          cells.store4 b (interface.stop + changed_off) 1
+        )
+        | _            -> 0
+    )
+    | 11 when e = 0   -> 65535
+    | 11 when d = 0   -> 65535
+    | 11 -> (
+      let at1   := starts.at    b a;
+      let stop1 := starts.after b a;
+      let fn1   := cells.load b at1;
+      let k2    := d - 1;
+      let at2   := starts.at    b k2;
+      let stop2 := starts.after b k2;
+      let fn2   := cells.load b at2;
+      let blks1 := code.blocks b at1;
+      let blks2 := code.blocks b at2;
+      let count := cells.load b blks1;
+      let ok0   := cells.load4 b (interface.stop + hashes_off + 4 * k2) = c;
+      let ok1   := match ok0 with
+        | true  -> stop1 - at1 = stop2 - at2
+        | false -> false;
+      let ok2 := match ok1 with
+        | true  -> names.needs b fn1 = names.needs b fn2
+        | false -> false;
+      let ok3 := match ok2 with
+        | true  -> blks1 - at1 = blks2 - at2
+        | false -> false;
+      let ok4 := match ok3 with
+        | true  -> count = cells.load b blks2
+        | false -> false;
+      let ok5 := match ok4 with
+        | true  -> run b 15 (blks1 - at1 - 2) (at1 + 2) (at2 + 2) 0 0 = 1
+        | false -> false;
+      let ok6 := match ok5 with
+        | true  -> run b 16 fn1 fn2 (blks1 + 2) (blks2 + 2) (2 * count + 1) = 1
+        | false -> false;
+      let more := cells.load b (interface.stop + next_off + 2 * k2);
+      match ok6 with
+        | true  -> fn2
+        | false -> run b 11 a c more (e - 1) 0
+    )
+    | 13 when a = c -> d
+    | 13            -> run b 13 (a + 2) c (d * 31 + cells.load b a + 1) 0 0
+    | 14 -> (
+      let open := code.next_open b d;
+      let op   := code.operation b open;
+      let next := code.after     b open;
+      let is_e := next = open;
+      let end  := match is_e with
+        | true  -> code.after_ending b open
+        | false -> next;
+      let is_c := match op with
+        | 21 -> true
+        | 25 -> true
+        | _  -> false;
+      let g1 := match is_c with
+        | true  -> cells.load b (open + 2)
+        | false -> 0;
+      let r := match is_c with
+        | true  -> cells.load b (interface.stop + 2 * g1)
+        | false -> 0;
+      let tag := match r = c with
+        | true  -> self_sentinel
+        | false -> r;
+      let added := match is_c with
+        | false -> 0
+        | true  -> match r = g1 with
+          | true  -> 0
+          | false -> 1;
+      let h1 := match a with
+        | 1 -> run b 13 d open g 0 0
+        | _ -> 0;
+      let acc1 := match a with
+        | 1 -> match is_c with
+          | false -> run b 13 open end h1 0 0
+          | true  -> (
+            let h2 := (h1 * 31 + cells.load b open + 1) * 31 + tag + 1;
+            run b 13 (open + 4) end h2 0 0
+          )
+        | 0 -> (
+          let _ := match op with
+            | 62 -> put (b, interface.stop + kept_off + cells.load b (open + 2), 1)
+            | 70 -> put (b, interface.stop + kept_off + cells.load b (open + 2), 1)
+            | _  -> 0;
+          g
+        )
+        | _ -> g + added;
+      let step := match is_e with
+        | false -> 0
+        | true  -> e;
+      let body := match step with
+        | 0 -> 0
+        | 1 -> 0
+        | _ -> code.after_list b end;
+      let acc2 := match step with
+        | 0 -> acc1
+        | 1 -> acc1
+        | _ -> match a with
+          | 1 -> run b 13 end body acc1 0 0
+          | _ -> acc1;
+      match step with
+        | 0 -> run b 14 a c next e acc1
+        | 1 -> acc1
+        | _ -> run b 14 a c body (e - 1) acc2
+    )
+    | 15 when a = 0 -> 1
+    | 15 when cells.load b c = cells.load b d ->
+      run b 15 (a - 2) (c + 2) (d + 2) 0 0
+    | 15 -> 0
+    | 16 when g % 2 = 1 -> (
+      let body1 := code.after_list b d;
+      let body2 := code.after_list b e;
+      let ok0   := body1 - d = body2 - e;
+      let ok1   := match ok0 with
+        | true  -> run b 15 (body1 - d) d e 0 0 = 1
+        | false -> false;
+      match ok1 with
+        | true  -> run b 16 a c body1 body2 (g - 1)
+        | false -> 0
+    )
+    | 16 -> (
+      let open1 := code.next_open b d;
+      let open2 := code.next_open b e;
+      let ok0   := open1 - d = open2 - e;
+      let ok1   := match ok0 with
+        | true  -> run b 15 (open1 - d) d e 0 0 = 1
+        | false -> false;
+      let ok2 := match ok1 with
+        | true  -> cells.load b open1 = cells.load b open2
+        | false -> false;
+      let op    := code.operation b open1;
+      let next1 := code.after     b open1;
+      let next2 := code.after     b open2;
+      let is_e  := next1 = open1;
+      let end1  := match is_e with
+        | true  -> code.after_ending b open1
+        | false -> next1;
+      let end2 := match next2 = open2 with
+        | true  -> code.after_ending b open2
+        | false -> next2;
+      let ok3 := match ok2 with
+        | true  -> end1 - open1 = end2 - open2
+        | false -> false;
+      let is_c := match op with
+        | 21 -> true
+        | 25 -> true
+        | _  -> false;
+      let check_c := match ok3 with
+        | true  -> is_c
+        | false -> false;
+      let r1 := match check_c with
+        | true  -> cells.load b (interface.stop + 2 * cells.load b (open1 + 2))
+        | false -> 0;
+      let r2 := match check_c with
+        | true  -> cells.load b (interface.stop + 2 * cells.load b (open2 + 2))
+        | false -> 0;
+      let t1 := match r1 = a with
+        | true  -> self_sentinel
+        | false -> r1;
+      let t2 := match r2 = c with
+        | true  -> self_sentinel
+        | false -> r2;
+      let eq_t := match check_c with
+        | true  -> t1 = t2
+        | false -> false;
+      let same_args := match eq_t with
+        | true  -> run b 15 (end1 - open1 - 4) (open1 + 4) (open2 + 4) 0 0
+        | false -> 0;
+      let ok4 := match ok3 with
+        | false -> 0
+        | true  -> match is_c with
+          | false -> run b 15 (end1 - open1 - 2) (open1 + 2) (open2 + 2) 0 0
+          | true  -> same_args;
+      let step := match ok4 with
+        | 0 -> 0
+        | _ -> match is_e with
+          | false -> 1
+          | true  -> g;
+      match step with
+        | 0 -> 0
+        | 1 -> run b 16 a c next1 next2 g
+        | 2 -> 1
+        | _ -> run b 16 a c end1 end2 (g - 1)
+    )
+    | _ when a = c -> cells.load4 b (interface.stop + changed_off)
+    | 1 -> (
+      let _ := cells.store b (interface.stop + 2 * a) a;
+      let _ := put (b, interface.stop + kept_off + a, 0);
+      let _ := outgoing.touch b a 0;
+      run b 1 (a + 1) c 0 0 0
+    )
+    | 2 -> (
+      let _ := put (b, interface.stop + kept_off + names.exported b a, 1);
+      run b 2 (a + 1) c 0 0 0
+    )
+    | 3 -> (
+      let blks := starts.at b a |> code.blocks b;
+      let _    := run b 14 0 0 (code.after_list b (blks + 2)) (cells.load b blks) 0;
+      run b 3 (a + 1) c 0 0 0
+    )
+    | 5 -> (
+      let f := starts.at b a |> cells.load b;
+      let _ := match get (b, interface.stop + kept_off + f) with
+        | 0 -> 0
+        | _ -> run b 11 a 1 0 0 255;
+      run b 5 (a + 1) c 0 0 0
+    )
+    | 6 -> (
+      let f := starts.at b a |> cells.load b;
+      let _ := match get (b, interface.stop + kept_off + f) with
+        | 0 when cells.load b (interface.stop + 2 * f) = f -> run b 11 a 0 0 0 255
+        | _                                                -> 0;
+      run b 6 (a + 1) c 0 0 0
+    )
+    | 7 -> (
+      let _ := run b 9 a 0 0 0 0 |> cells.store b (interface.stop + 2 * a);
+      run b 7 (a + 1) c 0 0 0
+    )
+    | _ -> (
+      let _ := match cells.load b (interface.stop + 2 * a) = a with
+        | true  -> 0
+        | false -> (
+          let _ := outgoing.touch b a 1;
+          cells.load4 b (interface.stop + changed_off) + 1
+            |> cells.store4 b (interface.stop + changed_off)
+        );
+      run b 8 (a + 1) c 0 0 0
+    )

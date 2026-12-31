@@ -222,7 +222,7 @@ uncalled loads given unread wholes fold share ranges dead line absorb uncalled t
 line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled fuse inputs share ranges dead thread
 loads fold share dead absorb uncalled thread line frames fold given wholes once loads inputs fold share ranges callers line
 checks gather checks dead unroll inputs fold dead nest retest nest hoist ahead seek assured dead share hoist line cases charges dead
-uncalled
+merge uncalled
 ```
 
 Exit `1` errors: `D...`/`P...`/`G...`, `malformed request` (bad mode/prefix, `write`/`report` after [`memo`](memo.md), `core` with `memo`/`crew`; [`wide`](groups.md#a-wide-request) may precede any mode), `unknown pass`, `unsupported size`. `optimize` requests 15 MiB (more via `wide`), supports incremental [memo logs](memo.md) and parallel [crew](crew.md). Another build of it lists [where instructions come from](origins.md).
@@ -249,9 +249,10 @@ Max request price is `72,000,000` (32× with [`wide`](groups.md#a-wide-request))
 | `answers`, `unread` | Substitutes constant [returns](answers.md) at calls / drops unused or constant results | [I3](../optimizations/program.md) |
 | `halt` | Terminates blocks with `⊥` after `chk 0` or calls to non-returning functions (≤ 4 passes; excludes self-tail-only loops) | [C2](../optimizations/values.md), [I6](../optimizations/program.md) |
 | `uncalled` | Drops functions unreachable from exports via calls and [references](references.md#in-the-passes) | [I7](../optimizations/program.md) |
+| `merge` | Redirects direct and tail calls of structurally identical internal functions (modulo self-recursion and merged callees) to one canonical function so `uncalled` drops duplicates; preserves exports, `&@f` references, `spawn` targets and feature requirements | [I8](../optimizations/program.md) |
 | `rank` | Moves [hot functions](webassembly.md#one-place-for-many-functions) first when > 120 functions exist | – |
 
-Report counts: calls (`inline`/`embed`/`spare`/`absorb`/`move`/`bring`/`jumps`/`loop`), edges (`thread`), loops (`once`), truncated blocks (`halt`), dropped params/args/loads (`given`), results (`unread`), call answers (`answers`), removed functions (`uncalled`). `too large` enforces ≤ 131,072 cell bytes/fn, ≤ 4,096 blocks/fn, and ≤ 3× module growth per pass.
+Report counts: calls (`inline`/`embed`/`spare`/`absorb`/`move`/`bring`/`jumps`/`loop`/`merge`), edges (`thread`), loops (`once`), truncated blocks (`halt`), dropped params/args/loads (`given`), results (`unread`), call answers (`answers`), removed functions (`uncalled`). `too large` enforces ≤ 131,072 cell bytes/fn, ≤ 4,096 blocks/fn, and ≤ 3× module growth per pass.
 
 ### Quiet calls
 
