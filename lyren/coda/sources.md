@@ -180,6 +180,8 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     [command.lyr](command.lyr) has the output of a command, and [files.md](files.md) names
     the parts for its files.
 19. [numerals.lyr](numerals.lyr) parses 64-bit integer literals and dispatches float literals.
+    [scaled_numerals.lyr](scaled_numerals.lyr) reads the integers among them that have a
+    point or an exponent.
 20. [floats.lyr](floats.lyr) lowers strict `f32`/`f64` literals (rounding once via [literals.lyr](../interpret/literals.lyr)), arithmetic, ordering, `ieee.equal`/`bits.equal`, `bits.*`, and conversions to F1 instructions.
     The [rounding members](../syntax/rounding_members.lyr) select the same integer
     conversion as a bare cast. The checker permits a wider input for `round`. Convert

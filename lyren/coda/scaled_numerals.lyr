@@ -1,0 +1,57 @@
+// A numeral of an integer with a fraction or an exponent, as `1e2`, `0x1.8p1` or `255.0`.
+// The checker has shown that it is whole and in the range of its type.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The low and the high word of one with up to 64 bits, also in its digits alone.
+let scaled_numeral : bytes -> u32 -> u32 -> (bool, u32, u32) :=
+  | b start stop -> match numeral_base b start stop with
+    | 10 -> scaled_digits b start stop 10 0 0 0 0
+    | 16 -> scaled_digits b (start + 2) stop 16 0 0 0 0
+    | _  -> (false, 0, 0)
+
+// `places` counts the digits behind the point, and `after` is 1 there.
+// Twenty digits can pass 2^64 by less than one digit. What is left then ends in 4, so no
+// division by 10 comes out even, and a number that needs none was in the range.
+let scaled_digits :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (bool, u32, u32) :=
+  | b i stop base low high after places -> (
+    let c := match i < stop with
+      | false -> 0
+      | true  -> source_byte b i;
+    let d := coda_digit_in_base c base;
+    match true with
+      | _ when c = 95  -> scaled_digits b (i + 1) stop base low high after places
+      | _ when c = 46  -> scaled_digits b (i + 1) stop base low high 1     places
+      | _ when d = 255 -> (
+        let (up, down) := exponent_from b i stop;
+        match base with
+          | 10 -> scaled_by 10 low high up (down + places)
+          | _  -> scaled_by 2 low high up (down + 4 * places)
+      )
+      | _ when 4294967295 / base < high -> (false, 0, 0)
+      | _ -> (
+        let (nl, nh) := coda_mul_add64 low high base d;
+        scaled_digits b (i + 1) stop base nl nh after (places + after)
+      )
+  )
+
+let scaled_by : u32 -> u32 -> u32 -> u32 -> u32 -> (bool, u32, u32) :=
+  | base low high up down -> match true with
+    | _ when larger low high = 0 -> (true, 0,   0)
+    | _ when up = down           -> (true, low, high)
+    | _ when down < up -> match 4294967295 / base < high with
+      | true  -> (false, 0, 0)
+      | false -> (
+        let (nl, nh) := coda_mul_add64 low high base 0;
+        scaled_by base nl nh (up - 1) down
+      )
+    | _ -> (
+      let mid  := high % base * 65536 + low / 65536;
+      let last := mid % base * 65536 + low % 65536;
+      match last % base with
+        | 0 -> scaled_by base (mid / base * 65536 + last / base) (high / base) up
+          (down - 1)
+        | _ -> (false, 0, 0)
+    )
