@@ -119,12 +119,15 @@ let copied_text : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | g b text at -> match generation_failed g with
     | true  -> (0, 0)
     | false -> (
-      let _ := note_request g at;
-      let _ := note_reason  g reason_oom;
-      let (status, copy) := begin_operation g at;
-      let _ := emit_text g "text_copy m";
-      let _ := emit_values g b text 2;
-      let _ := end_step g status at;
+      let _    := note_request g at;
+      let _    := note_reason  g reason_oom;
+      let _    := note_status g;
+      let copy := fresh_variable g at;
+      let _    := emit_binding g copy;
+      let _    := emit_text    g "text_moved m";
+      let _    := emit_values g b text 2;
+      let _    := emit_text g " 1";
+      let _    := end_text g copy at;
       (type_string, copy)
     )
 
@@ -259,36 +262,99 @@ let lower_holes : bytes -> bytes -> u32 -> (u32, u32) :=
       );
     match true with
       | _ when generation_failed g -> (0, 0)
-      | _ when 0 < pause_register g selects_register ->
-        paid_text g b base copies at
-      | _ -> (
-        let value := fresh_variable g at;
-        let _     := emit_binding g value;
-        let _     := match copies with
-          | true  -> emit_copy g b entry
-          | false -> emit_text g "text_close m";
-        let _ := end_with g base;
-        (type_string, value)
-      )
+      | _ when pause_register g selects_register = 0 -> ended_text g b base copies at
+      | _                                            -> closed_text g b base copies at
   )
 
-// The end of a literal with holes in a program that selects a provider. The text asks for
-// one slot, as string.copy does, and a refusal fails with oom, see text_paid.
-let paid_text : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+// The end of a literal with holes that ends the program where the machine has no room.
+let ended_text : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
   | g b base copies at -> (
-    let _ := note_request g at;
-    let _ := note_reason  g reason_oom;
-    let (status, value) := begin_operation g at;
-    let _ := match copies with
-      | false -> emit_text g "text_paid m"
-      | true  -> (
-        let ty := unwind_operand g (base + 1);
-        let _  := match ty = type_str with
-          | true  -> emit_text g "text_copy m"
-          | false -> emit_text g "text_copied m";
-        emit_values g b (unwind_operand g (base + 2)) (words_of ty)
-      );
-    let _ := end_step g status at;
+    let value := fresh_variable g at;
+    let _     := emit_binding g value;
+    let _     := match copies with
+      | false -> emit_text g "text_ended m"
+      | true  -> emit_copy g b "text_shown m" "text_again m" (base + 1);
+    let _ := end_with g base;
+    (type_string, value)
+  )
+
+// What a literal with holes does without room, in selects_register. With texts_ask it asks
+// the selected provider and fails with oom, with texts_fail it only fails, and with
+// neither the end of the text ends the program as a failure of main does. That is enough
+// for a program without a handler that takes oom, which defer has too, and without a
+// destructor. Then a text needs no status and no steps for its failure.
+let texts_ask  := 1
+
+let texts_fail := 2
+
+let texts_answer : bytes -> bytes -> bool -> u32 :=
+  | g b ends -> match true with
+    | _ when selects_provider b syntax_node_base -> texts_ask
+    | _ when opposite ends                 -> 0
+    | _ when taken_among g 0 ended_texts 0 -> 0
+    | _ when takes_oom b syntax_node_base  -> texts_fail
+    | _ when runs_cleanup g b              -> texts_fail
+    | _                                    -> 0
+
+// Whether a node from here on uses attempt in another way than attempt str.
+let takes_oom : bytes -> u32 -> bool :=
+  | b node -> match true with
+    | _ when opposite (node < load_word b 20)        -> false
+    | _ when attempt_among b (attempt_places b node) -> true
+    | _                                              -> takes_oom b (node + 20)
+
+let attempt_among : bytes -> u32 -> bool :=
+  | b child -> match child with
+    | 0 -> false
+    | _ when attempt_word b (unwrapped b child) -> true
+    | _ -> attempt_among b (next_sibling b child)
+
+// The first of the children that may be a handler. That in a group counts where the group
+// stands, and the names of an import are no use.
+let attempt_places : bytes -> u32 -> u32 :=
+  | b node -> match node_kind b node with
+    | 1 -> 0
+    | 8 when sibling_of b (first_child b node) = 0 -> 0
+    | 9 when lists_names b node -> 0
+    | 26 -> 0
+    | _ when attempts_text b node -> 0
+    | _                           -> first_child b node
+
+// Whether a tuple holds the names of an import, as in effect.(attempt, fail). Its group
+// and the select stand right behind it.
+let lists_names : bytes -> u32 -> bool :=
+  | b node -> match true with
+    | _ when load_word b 20 < node + 60 -> false
+    | _ when node_kind b (node + 40) = tree_select ->
+      sibling_of b (first_child b (node + 40)) = node + 20
+    | _                                            -> false
+
+let attempts_text : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node = tree_apply with
+    | false -> false
+    | true  -> (
+      let head := first_child b node;
+      match attempt_word b head with
+        | false -> false
+        | true  -> text_type b (sibling_of b head) = type_str
+    )
+
+// The end of a literal with holes, which fails with oom where the machine has no room.
+// The last operand of the runtime function says whether it asks the provider.
+let closed_text : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | g b base copies at -> (
+    let _     := note_request g at;
+    let _     := note_reason  g reason_oom;
+    let _     := note_status g;
+    let value := fresh_variable g at;
+    let _     := emit_binding g value;
+    let _     := match copies with
+      | false -> emit_text g "text_closed m"
+      | true  -> emit_copy g b "text_moved m" "text_copied m" (base + 1);
+    let _ := match pause_register g selects_register = texts_ask with
+      | true  -> emit_text g " 1"
+      | false -> emit_text g " 0";
+    let _ := end_text g value at;
     let _ := match generation_failed g with
       | true  -> 0
       | false -> match count_entries g base (unwind_count g) 0 with
@@ -298,6 +364,17 @@ let paid_text : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
           end_with g base
         );
     generated g type_string value
+  )
+
+// The check of a text, whose key is zero after a failure. So it takes no second name.
+let end_text : bytes -> u32 -> u32 -> u32 :=
+  | g key at -> (
+    let _ := emit_byte g 59;
+    let _ := emit_on_line g 0 "match ";
+    let _ := emit_variable g key;
+    let _ := emit_text     g " with";
+    let _ := emit_failure_arm g "| 0 -> " at;
+    open_rest g key at
   )
 
 // Whether a literal is a text in a hole and nothing else, so that its string is a copy.
@@ -319,12 +396,12 @@ let fragment_size : bytes -> u32 -> u32 :=
     | 0      -> 1
     | record -> load_word g (record + 8)
 
-let emit_copy : bytes -> bytes -> u32 -> u32 :=
-  | g b entry -> (
+let emit_copy : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | g b part whole entry -> (
     let ty := unwind_operand g entry;
     let _  := match ty = type_str with
-      | true  -> emit_text g "text_of m"
-      | false -> emit_text g "text_again m";
+      | true  -> emit_text g part
+      | false -> emit_text g whole;
     emit_values g b (unwind_operand g (entry + 1)) (words_of ty)
   )
 
@@ -442,7 +519,7 @@ let emit_put : bytes -> bytes -> u32 -> u32 :=
 let text_compared :
   bytes -> bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) -> (u32, u32) :=
   | g b left operator first second -> (
-    let (left_type, one)    := first;
+    let (left_type, one) := first;
     let (right_type, other) := second;
     match paired_texts g b left left_type right_type with
       | false -> (0, 0)

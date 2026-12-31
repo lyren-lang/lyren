@@ -75,7 +75,7 @@ Its status says how it ended, as that of `lyr run --interpret` does:
 | 1 | `A task ended on its worker without a result`, behind the line about its fuel | lost a [worker](turns.md#tasks-on-other-workers) |
 | 1 | `An argument is not text` | asked for an argument that is no UTF-8 |
 | 1 | `Broken rule: a guard crossed a spawn` | broke a rule of the machine, which only a mistake of the generator does |
-| 3 | `Not completed: the text space is full` | reached a limit |
+| 3 | `Not completed: the slot table is full` | reached a [limit](limits.md). No room for a literal with holes is `oom` instead |
 
 Only a [test](runtime.md) looks for each broken rule. `machine_checks` is false here, so a
 program has no code for a slot, a cell, a count or a provider that ended before its last

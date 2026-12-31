@@ -160,13 +160,24 @@ need. A program can use all six together, as in
 - **Copies.** A literal that is only a text in a hole, as `"${part}"`, takes its room first
   and gets the bytes once, by `text_of`. Any other literal with holes is written behind all
   rooms, since nobody knows its length before, and moves to a free room of its size.
-- **Requests.** `string.copy` calls `text_copy`, which asks the selected provider for one
+- **Requests.** `string.copy` calls `text_moved`, which asks the selected provider for one
   slot. If that refuses, or no record or room is left, it fails with `oom`, which a program
-  can catch. A literal with holes asks for its slot in `text_paid` once all its bytes are
+  can catch. A literal with holes does the same in `text_closed` once all its bytes are
   there, so a text that grows pays again. A text without bytes asks for nothing. Only a
-  program with `alloc p` has this call, see `selects_provider` in
-  [handlers.lyr](handlers.lyr), since the heap refuses no slot. Without a record or room,
-  a literal with holes still ends the program, as `Not completed`.
+  program with `alloc p` asks for the slot of a literal, see `selects_provider` in
+  [handlers.lyr](handlers.lyr), since the heap refuses no slot.
+- **Handlers.** Only a program that selects a provider, declares a destructor or has a
+  handler that may take `oom` checks each literal, see `texts_answer` in
+  [texts.lyr](texts.lyr). In any other one the runtime itself ends the program with
+  `main failed with oom`, so its functions need no steps for that.
+- **No room.** A dropped slot keeps what it owns until it is taken again. So a text or
+  an array without room first calls `settle_slots`, which drops all of that, and tries
+  again. A part that then still finds no room behind the others calls `text_cut`, so all
+  after it are left out and `text_closed` gives the failure. That drops the bytes and the
+  older text that this one grew from. In a [worker](turns.md#tasks-on-other-workers) whose
+  task can run again, a full text space ends the worker instead, for the whole program
+  may have the room at home. A text from the host has no place for the failure and ends the
+  program with `Not completed: the text space is full`.
 - **Records.** A free record has 4,294,967,295 as its length. The table takes no more
   records than the most texts that lived at once.
 - **Rare cases.** A new text nearly always finds a free record and a free room.

@@ -10,7 +10,7 @@
 // and text_gone in that of its length. A free room starts with the place of the next one.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, put, size)
+let env.s0.mem.(bytes, get, put, put4, size)
 
 let text_gone  := 4294967295
 
@@ -42,6 +42,9 @@ let text_owned : bytes -> u32 -> bool :=
 
 let text_close : bytes -> u32 :=
   | m -> (
+    let _ := match built_capacity m < word_at m 28 with
+      | true  -> built_full m
+      | false -> 0;
     let start  := machine_built_bytes + word_at m 32;
     let length := machine_built_bytes + word_at m 28 - start;
     let key    := word_at m text_grown;
@@ -61,71 +64,160 @@ let text_of : bytes -> u32 -> u32 -> u32 :=
     | 0 -> text_kept m (machine_built_bytes + word_at m 28) 0
     | _ -> text_housed m start length text_rooms 16
 
-// string.copy asks the selected provider for one slot. Without that or without room it
-// gives the status 1, as a box does. A text without bytes asks for nothing.
-let text_copy : bytes -> u32 -> u32 -> (u32, u32) :=
-  | m start length -> (
-    let granted := match text_fits m length with
-      | false -> false
-      | true  -> match length with
-        | 0 -> true
-        | _ -> grant_room m (word_at m 0) 1 0;
+// In a worker one more than the file for its texts, and away_once above that if its task
+// cannot run again, see program_away.lyr. A test has no workers and never
+// reads it.
+let machine_away := 176780
+
+let away_once    := 2147483648
+
+// The operations below give the key 0 where the machine has no room for the text. If
+// `asks` is 1, the selected provider has to grant one slot too, unless the text has no
+// bytes. string.copy always asks and a literal only in a program with `alloc p`.
+let text_moved : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | m start length asks -> (
+    let fits := match text_fits m length with
+      | true  -> true
+      | false -> (
+        let _ := settle_slots m 0;
+        text_fits m length
+      );
+    let granted := match fits with
+      | false -> text_short m
+      | true  -> text_granted m length asks;
     match granted with
-      | true  -> (0, text_of m start length)
-      | false -> (noted_failure m 0, 0)
+      | true  -> text_of m start length
+      | false -> text_refused m
   )
 
-let text_copied : bytes -> u32 -> (u32, u32) :=
-  | m key -> (
-    let (start, length) := text_span m key;
-    text_copy m start length
-  )
-
-// The end of a text with holes in a program that selects a provider. The slot is for the
-// whole text, so one that goes on from an older one pays as any other. A refusal takes
-// back the bytes that were built, and the older text, which nobody else owns now.
-let text_paid : bytes -> (u32, u32) :=
+// No room for a text, which is a failure. But a worker whose task can run again ends, for
+// the whole program may have the room at home. The small machine of a test ends too, as
+// the evaluator that it follows has the room.
+let text_short : bytes -> bool :=
   | m -> (
-    let key     := word_at m text_grown;
-    let more    := word_at m 28 - word_at m 32;
-    let granted := match more with
-      | 0 when key = 0        -> true
-      | 0 when no_bytes m key -> true
-      | _                     -> grant_room m (word_at m 0) 1 0;
+    let ends := match machine_checks with
+      | true  -> true
+      | false -> word_at m machine_away - 1 < away_once - 1;
+    let _ := match ends with
+      | true  -> built_full m
+      | false -> 0;
+    false
+  )
+
+let text_granted : bytes -> u32 -> u32 -> bool :=
+  | m length asks -> match true with
+    | _ when asks = 0   -> true
+    | _ when length = 0 -> true
+    | _                 -> grant_room m (word_at m 0) 1 0
+
+let text_copied : bytes -> u32 -> u32 -> u32 :=
+  | m key asks -> (
+    let (start, length) := text_span m key;
+    text_moved m start length asks
+  )
+
+// The end of a literal with holes. The slot is for the whole text, so one that goes on
+// from an older one pays as any other. A refusal takes back the bytes that were built,
+// and the older text, which nobody else owns now.
+let text_closed : bytes -> u32 -> u32 :=
+  | m asks -> (
+    let key    := word_at m text_grown;
+    let length := word_at m 28 - word_at m 32;
+    let (start, count) := match key with
+      | 0 -> (0, 0)
+      | _ -> text_span m key;
+    let fits := match text_ends m key start count (count + length) with
+      | true  -> true
+      | false -> match text_settled m 0 with
+        | true  -> text_ends m key start count (count + length)
+        | false -> false;
+    let granted := match fits with
+      | false -> text_short m
+      | true  -> text_granted m (count + length) asks;
     match granted with
-      | true  -> (0, text_close m)
+      | true  -> text_close m
       | false -> (
         let _ := set_word m text_grown 0;
         let _ := set_word m 28 (word_at m 32);
         let _ := match key with
           | 0 -> 0
           | _ -> text_drop m key;
-        (noted_failure m 0, 0)
+        text_refused m
       )
   )
 
-let no_bytes : bytes -> u32 -> bool :=
-  | m key -> (
-    let (_, length) := text_span m key;
-    length = 0
+// The same three where the end of the program is the answer to a text without room.
+let text_shown : bytes -> u32 -> u32 -> u32 :=
+  | m start length -> text_moved m start length 0 |> text_or_end m
+
+let text_again : bytes -> u32 -> u32 :=
+  | m key -> text_copied m key 0 |> text_or_end m
+
+let text_ended : bytes -> u32 :=
+  | m -> text_closed m 0 |> text_or_end m
+
+let text_or_end : bytes -> u32 -> u32 :=
+  | m key -> match key with
+    | 0 -> text_lost m
+    | _ -> key
+
+let text_refused : bytes -> u32 :=
+  | m -> (
+    let _ := noted_failure m 0;
+    0
   )
+
+// Whether text_close can end the text that is being built, with `whole` bytes in all.
+// `key` is that of the older text or 0, which has `count` of them from `old` on. The
+// cases are those of text_grow and text_over.
+let text_ends : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | m key old count whole -> (
+    let limit  := machine_built_bytes + built_capacity m;
+    let start  := machine_built_bytes + word_at m 32;
+    let before := match count with
+      | 0 -> 0
+      | _ -> (
+        let (extent, _) := text_room count;
+        extent
+      );
+    match true with
+      | _ when built_capacity m < word_at m 28 -> false
+      | _ when key = 0              -> text_fits_at m whole start limit
+      | _ when whole < before + 1   -> true
+      | _ when before = 0           -> text_fits_at m whole start limit
+      | _ when old + before = start -> room_there m whole old limit
+      | _                           -> text_fits_at m whole start limit
+  )
+
+let text_fits_at : bytes -> u32 -> u32 -> u32 -> bool :=
+  | m length start limit -> match true with
+    | _ when limit < start + length -> false
+    | _ when record_there m         -> room_there m length start limit
+    | _                             -> false
+
+// Whether a free room has so many bytes, or one from `start` on ends before the limit.
+let room_there : bytes -> u32 -> u32 -> u32 -> bool :=
+  | m length start limit -> (
+    let (extent, list) := text_room length;
+    match true with
+      | _ when extent = 0         -> true
+      | _ when 0 < word_at m list -> true
+      | _                         -> start + extent < limit + 1
+  )
+
+let record_there : bytes -> bool :=
+  | m -> match word_at m machine_text_free with
+    | 0 -> word_at m 24 < machine_built_limit
+    | _ -> true
 
 // Whether text_of finds a record and a room for so many bytes.
 let text_fits : bytes -> u32 -> bool :=
-  | m length -> (
-    let (extent, list) := text_room length;
-    let recorded := match word_at m machine_text_free with
-      | 0 -> word_at m 24 < machine_built_limit
-      | _ -> true;
-    let free := match extent with
-      | 0 -> 1
-      | _ -> word_at m list;
-    match recorded with
-      | false -> false
-      | true  -> match free with
-        | 0 -> extent < built_capacity m - word_at m 28 + 1
-        | _ -> true
-  )
+  | m length -> match record_there m with
+    | false -> false
+    | true  -> (
+      let limit := machine_built_bytes + built_capacity m;
+      room_there m length (machine_built_bytes + word_at m 28) limit
+    )
 
 // The steps of room_from, and then the copy to a free room or behind all others.
 let text_housed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -142,12 +234,6 @@ let text_housed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _ := copy_words m start room ((length + 3) / 4);
       text_kept m room length
     )
-
-let text_again : bytes -> u32 -> u32 :=
-  | m key -> (
-    let (start, length) := text_span m key;
-    text_of m start length
-  )
 
 // The size of the room for so many bytes, and the word with the first free one. No
 // bytes take no room.
@@ -239,6 +325,41 @@ let texts_checked : bytes -> u32 -> u32 -> u32 :=
       | _ when index = machine_text_limit   -> machine_full m "text table"
       | _ when machine_text_capacity < stop -> machine_full m "text table"
       | _                                   -> 0
+
+// The text being built has no room for its next part. Those after this one find none
+// either, and then text_closed gives the failure and text_close ends the program.
+let text_cut : bytes -> u32 :=
+  | m -> set_word m 28 (built_capacity m + 1)
+
+// The next part of a text once more, after what the free slots still owned went back.
+let part_late : bytes -> u32 -> u32 -> u32 :=
+  | m start length -> match text_settled m length with
+    | true  -> part_put m start length
+    | false -> text_cut m
+
+// Whether so many more bytes have room behind those of the text being built once the free
+// slots gave their texts back. Its bytes stay where they are meanwhile, since nothing
+// takes a room. Then they follow the last room.
+let text_settled : bytes -> u32 -> bool :=
+  | m more -> (
+    let used := word_at m 28;
+    match built_capacity m < used with
+      | true  -> false
+      | false -> (
+        let from   := word_at m 32;
+        let length := used - from;
+        let _      := set_word m 28 from;
+        let _      := settle_slots m 0;
+        let start  := word_at m 28;
+        let base   := machine_built_bytes;
+        let _      := match start = from with
+          | true  -> 0
+          | false -> copy_octets m (base + from) (base + start) length;
+        let _ := set_word m 32 start;
+        let _ := set_word m 28 (start + length);
+        start + length + more < built_capacity m + 1
+      )
+  )
 
 // A program holds the bytes of this name once, however many places look for the room.
 let built_full : bytes -> u32 :=
@@ -420,20 +541,23 @@ let say_char : bytes -> u32 -> bytes -> u32 :=
     say m after
   )
 
-// A truth value as a hole renders it, as "true" or "false".
+// A truth value as a hole renders it, as "true" or "false". The bytes come as words, for
+// a literal of S0 takes new memory each time that a loop reaches it.
 let put_bool : bytes -> u32 -> u32 :=
-  | m flag -> match flag with
-    | 0 -> put_label m "false"
-    | _ -> put_label m "true"
-
-let put_label : bytes -> bytes -> u32 :=
-  | m label -> (
-    let count := size label;
+  | m flag -> (
     let used  := word_at m 28;
-    match built_capacity m < used + count with
-      | true  -> built_full m
-      | false -> (
-        let _ := copy_label m label 0 count (machine_built_bytes + used);
-        set_word m 28 (used + count)
+    let place := machine_built_bytes + used;
+    match true with
+      | _ when built_capacity m < used + 5 - flag -> match text_settled m 5 with
+        | true  -> put_bool m flag
+        | false -> text_cut m
+      | _ when flag = 0 -> (
+        let _ := put4 (m, place, 1936482662);
+        let _ := put (m, place + 4, 101);
+        set_word m 28 (used + 5)
+      )
+      | _ -> (
+        let _ := put4 (m, place, 1702195828);
+        set_word m 28 (used + 4)
       )
   )

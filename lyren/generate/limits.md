@@ -35,6 +35,11 @@ which the machine takes two, and reads expressions up to a depth of 48. In S0 a 
 stands inside the one before it, so each binding takes a level as each open group does,
 however many words it binds. Limits 6 and 7 keep a generated function within both. A
 long sequence goes on in [another one](parts.md).
+A literal with holes that can [fail](runtime.md#room-of-texts) takes two levels. If a
+function of a program for a user then breaks limit 6 or 7 in spite of its parts, as an
+asynchronous one that has no parts, `gives_up_texts` lowers the unit once more without
+these checks. A full text space then ends that program with `main failed with oom`, also
+under a handler for `oom`.
 A tail call in a generated program takes no frame, but every other call takes
 one. The program of a user [asks for their room](program.md), and that of a test
 does not: `down (n - 1) + 1` from `2301` down to `0` under `main` returned,
