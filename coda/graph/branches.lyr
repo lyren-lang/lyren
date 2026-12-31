@@ -6,7 +6,8 @@
 //   block 1: switch (x = 4) to 6, else block 2        br_table 5 6 7 else 7
 //   block 2: switch (x = 5) to 7, else 7
 //
-// Behind the first of these blocks nothing else happens, so no other code is lost.
+// Behind the first of these blocks nothing else happens, so no other code is lost. One
+// switch with many cases, as cases.lyr makes it, can have a table as well.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -77,22 +78,58 @@ let set_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     cells.store4 b (row i + 8) key
   )
 
-// Whether a table is the shorter way for the comparisons that begin with block n.
-let {pub} find : bytes -> u32 -> bool :=
-  | b n -> (
-    let _ := cells.store4 b count_cell 0;
-    let (word, key, same, other) := test_of b n;
-    match word with
-      | 65535 -> false
-      | _ when waits_below b n -> false
-      | _ -> (
-        let _     := set_row b 0 n same key;
-        let found := follow b word other n 1;
-        match found < 3 with
-          | true  -> false
-          | false -> is_short b found
-      )
+// Whether a table is the shorter way for the comparisons that begin with block n. So many
+// parts of wasm.lyr are open there.
+let {pub} find : bytes -> u32 -> u32 -> bool :=
+  | b n open -> (
+    let _     := cells.store4 b count_cell 0;
+    let found := match waits_below b n with
+      | true  -> 0
+      | false -> compared_at b n open;
+    match found < 3 with
+      | true  -> false
+      | false -> is_short b found
   )
+
+let compared_at : bytes -> u32 -> u32 -> u32 :=
+  | b n open -> match cases_of b n with
+    | 0     -> 0
+    | 1     -> (
+      let (word, key, same, other) := test_of b n;
+      match word with
+        | 65535 -> 0
+        | _     -> (
+          let _ := set_row b 0 n same key;
+          follow b word other n 1
+        )
+    )
+    | cases -> match fits b cases open with
+      | true  -> all_cases b n (flow.ending b n + 6) cases 0
+      | false -> 0
+
+// How many cases the switch at the end of a block has. Another ending has none.
+let cases_of : bytes -> u32 -> u32 :=
+  | b n -> (
+    let last := flow.ending b n;
+    match code.finish b last with
+      | words.switch -> cells.load b (last + 4)
+      | _            -> 0
+  )
+
+// An edge that brings values takes an open part without a block of its own. The list of
+// wasm.lyr has room for three of each block, so leave as many for all blocks to come.
+let fits : bytes -> u32 -> u32 -> bool :=
+  | b cases open -> match cases < most + 1 with
+    | true  -> open + cases + 3 * flow.order b 0 < 3 * places.block_room
+    | false -> false
+
+let all_cases : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at left found -> match left with
+    | 0 -> end_with b found n at
+    | _ -> (
+      let _ := set_row b found n (at + 4) (cells.load4 b at);
+      all_cases b n (code.after_edge b (at + 4)) (left - 1) (found + 1)
+    )
 
 // Whether an input of the block stays on the stack. The joins before a table begin in front of
 // all else.
@@ -279,7 +316,9 @@ let labels : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // The word that all of them look at, for the first one.
 let {pub} word_of : bytes -> u32 -> u32 :=
-  | b n -> (
-    let (word, _, _, _) := test_of b n;
-    word
-  )
+  | b n -> match cases_of b n with
+    | 1 -> (
+      let (word, _, _, _) := test_of b n;
+      word
+    )
+    | _ -> cells.load b (flow.ending b n + 2)

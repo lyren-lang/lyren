@@ -118,7 +118,7 @@ v3 = add v0 465548; store32 v3 v6 ==> local.get 2  local.get 6  i32.store offset
 | Fallthrough jump; trailing `return` | Omitted |
 | Function ending inside a loop | Typed loop (no trailing `return`/`unreachable`) |
 | 2-way switch to private blocks | `if`/`else` (non-`eqz` arm first) |
-| Dense literal switch chain ([branches.lyr](branches.lyr)) | Single `br_table` |
+| Dense literal switch chain, or one switch with dense cases ([branches.lyr](branches.lyr)) | Single `br_table` |
 
 ## Texts
 

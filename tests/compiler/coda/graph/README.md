@@ -324,6 +324,19 @@ including the last valid word, a fault in each part and a scalar tail.
 Starting at `-17` with a bound of `-1` consumes sixteen words. Base 68 puts
 the first address at zero by wrapping. Base 67 faults on that first read.
 
+### Cascades
+
+[cascades](modules/cascades.coda) tests one word several times. Compare
+[the switches](modules/cascades_less.coda) that `cases` makes of the first six functions.
+`equal` has unsorted and extreme signed numbers with other arguments on each edge.
+`mixed` has `=` and `≠`, both operand orders and a last switch on the word itself. In
+`again` the first test of 4 and of 6 has to win. `loop` gives the arms of a turn
+another word each time, and `dense` becomes a table. The others have to stay: a
+load, check, division, store or charge between the tests, another word, a comparison
+that an edge hands on, `<u`, a second way in, a block input, i64 words and only
+two tests. The edits in [passes.txt](passes.txt) turn some of these into the other
+kind. The [runs](rewrites.txt) check each edge and the traps behind a miss.
+
 ### Paired loop inputs
 
 In [rank](modules/paired_inputs.coda), each comparison keeps either

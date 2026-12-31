@@ -197,6 +197,7 @@ cmp "$D/sum.cw" "$D/passed.cw"
 | `callers` | [Combine argument bounds](bounds.md#bounds-from-callers) across direct calls to remove checks and branches | S7, I6 |
 | `inputs` | Uniform/self-loop block-param elimination (worklist + reverse-round chain collapse); merges [word halves](shorter.md#halves-that-a-block-gets) and [float bits](shorter.md#floats-that-a-block-gets) | C3 |
 | `line` | Identical [switch arms](arms.lyr) → jump, 0/1 comparison arms, [`x<y`/`y<x` → `x≠y`](either.lyr), [tag and payload](#testing-a-packed-word), [scaled results](#a-scaled-result), [conditional increments](#conditional-increments), [guarded joins](#guarded-joins), single-pred block merge, empty jump-block elision | C1 |
+| `cases` | [Tests of one word → one switch](#one-switch-for-several-tests) with ascending cases, for tables and searches | C6 |
 | `thread` | Jump threading across blocks decided by edge literals ([thread.md](thread.md)) | C5 |
 | `retest` | [Specialize a join](thread.md#a-guard-repeated-after-a-join) on a repeated guard or a [known result tag](thread.md#a-known-result-tag) | C5 |
 | `unroll` | [Fully unroll a short search](assured.md#a-short-search) with a call and several latches | [L5](../optimizations/loops.md) |
@@ -220,7 +221,8 @@ ranges halt answers unread inputs inline share thread line absorb uncalled fold 
 uncalled loads given unread wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead
 line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled fuse inputs share ranges dead thread
 loads fold share dead absorb uncalled thread line frames fold given wholes once loads inputs fold share ranges callers line
-checks gather checks dead unroll inputs fold dead nest retest nest hoist ahead seek assured dead share hoist line charges dead uncalled
+checks gather checks dead unroll inputs fold dead nest retest nest hoist ahead seek assured dead share hoist line cases charges dead
+uncalled
 ```
 
 Exit `1` errors: `D...`/`P...`/`G...`, `malformed request` (bad mode/prefix, `write`/`report` after [`memo`](memo.md), `core` with `memo`/`crew`; [`wide`](groups.md#a-wide-request) may precede any mode), `unknown pass`, `unsupported size`. `optimize` requests 15 MiB (more via `wide`), supports incremental [memo logs](memo.md) and parallel [crew](crew.md). Another build of it lists [where instructions come from](origins.md).
@@ -372,6 +374,38 @@ allowed in those arms are literals. Use the comparison switch's notes
 for the new jump and the ordinary binary instruction notes for the
 three substitutions. A refused rewrite keeps the original graph.
 See [the cases](../../tests/compiler/coda/graph/README.md#scaled-results).
+
+### One switch for several tests
+
+A `match` over numbers often comes as one comparison after another. The
+lowerers make a table or a binary search from a switch with many cases,
+but not from such a chain. [cases](cases.lyr) collects it in the first block:
+
+```text
+^0: %1 := %0 = 7:i32      ? %1 { 0 ↦ ^1, _ ↦ ^5 }
+^1: %2 := %0 ≠ 3:i32      ? %2 { 0 ↦ ^6, _ ↦ ^2 }
+^2: ? %0 { 7 ↦ ^8, 9 ↦ ^7, _ ↦ ^4 }
+
+^0: ? %0 { 3 ↦ ^6, 7 ↦ ^5, 9 ↦ ^7, _ ↦ ^4 }
+```
+
+A test is a switch on an i32 word, or a switch with the case 0 or 1 on
+`=` or `≠` between the word and a literal, in either operand order. The next
+test joins under these conditions:
+
+- It looks at the same value and is behind the edge for all other words.
+- That edge is the only one to its block and brings no values.
+- Its block has only literals and a comparison that nothing else reads. So no
+  load, trap, charge or call moves or is lost.
+
+The first test that names a number keeps it, so the 7 in `^2` goes. Each case
+keeps its edge with all arguments. A literal of a later block that others
+still read moves to the end of the first block, which dominates them. Cases
+ascend as signed numbers. At 1,024 of them the next test starts another switch.
+
+Fewer than three cases stay as they are, since a table does not help there. The pass
+runs near the end, because `thread`, `seek` and the loop passes look for switches with
+one case. `small` leaves it out. See [the cases](../../tests/compiler/coda/graph/README.md#cascades).
 
 ### Testing a packed word
 

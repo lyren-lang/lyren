@@ -1,0 +1,237 @@
+// Tests of one word that follow each other become a single switch:
+//
+//   block 0 { c := x = 7;  switch c { 0 -> block 1; default -> block 5 } }
+//   block 1 { d := x <> 3; switch d { 0 -> block 6; default -> block 2 } }
+//   block 2 { switch x { 7 -> block 8; 9 -> block 7; default -> block 4 } }
+//
+//   block 0 { switch x { 3 -> block 6; 7 -> block 5; 9 -> block 7; default -> block 4 } }
+//
+// Only the edge for all other words may lead to the next test, and that block does nothing
+// else. So the first test that names a word decides about it, as before. The lowerers turn
+// such a switch into a table or a search, which they cannot do with one test after another.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.arms
+
+let env.package.graph.regroup
+
+let env.package.graph.sink
+
+// Two tests are as fast one after the other, and other passes know them better.
+let fewest_cases := 3
+
+// README.md limits the cases of a switch.
+let most_cases := 1024
+
+// Two bytes for each block that goes. They stand behind the arrivals at the blocks.
+let gone := stand.spare + 8192
+
+// Eight bytes for each case in ascending order: its number, where the least signed one is
+// 0, and the place of its edge. A row in front has the number 0, so no case passes it.
+let rows := gone + 2 * most_cases + 8
+
+// The new switches stand behind the lists of hoist.lyr. A case takes no more there than in
+// the test that it comes from, so all of them fit where detours.lyr has room for the code
+// of a function.
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match count < 3 with
+    | true  -> 0
+    | false -> (
+      let _ := arms.count_arrivals b reached count;
+      let _ := cells.clear b stand.hoist_head (stand.hoist_head + 2 * count);
+      let _ := cells.clear b stand.hoist_dest (stand.hoist_dest + 2 * values);
+      let _ := regroup.forget b;
+      let _ := cells.store4 b (rows - 8) 0;
+      each b reached 0 stand.hoist_end 0
+    )
+
+// Return how many switches take the place of several tests. The first test dominates the
+// others, so it comes before them. They have no arrivals then.
+let each : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k to found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let last := flow.ending b n;
+      let end  := match code.operation b last with
+        | 24 when 0 < cells.load b (arms.arrivals n) -> from_block b n last to
+        | _                                          -> to;
+      match end = to with
+        | true  -> each b reached (k + 1) to found
+        | false -> each b reached (k + 1) end (found + 1)
+    )
+
+// Return the place behind the new switch, or the same place if there is none.
+let from_block : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n last to -> (
+    let x := cells.load b (word_at b last);
+    let (first, way)   := take b last rows;
+    let (end, stop, k) := chain b x first way 0;
+    match k with
+      | 0 -> to
+      | _ -> (
+        let _    := cells.store b to 24;
+        let _    := cells.store b (to + 2) x;
+        let _    := cells.store b (to + 4) 0;
+        let rest := lay b (to + 4) rows end (to + 6);
+        match cells.load b (to + 4) < fewest_cases with
+          | true  -> to
+          | false -> (
+            let _ := leave b n 0 k;
+            let _ := stand.end_with b n to;
+            cells.copy b stop (code.after_edge b stop) rest
+          )
+      )
+  )
+
+// Where the word stands that a switch asks about. That is an operand of a comparison
+// with a literal if the switch only asks whether both are equal. The other operand is
+// that literal.
+let word_at : bytes -> u32 -> u32 :=
+  | b last -> (
+    let d := cells.load b (last + 2) |> stand.definition b;
+    match d with
+      | 0 -> last + 2
+      | _ when 1 < cells.load b (last + 4)                 -> last + 2
+      | _ when 1 < cells.load4 b (last + 6)                -> last + 2
+      | _ when 1 < cells.load b d - words.first_comparison -> last + 2
+      | _ when cells.load b (d + 4) |> stand.is_i32_literal b -> d + 2
+      | _ when cells.load b (d + 2) |> stand.is_i32_literal b -> d + 4
+      | _                                                     -> last + 2
+  )
+
+// The block behind an edge if it only asks about x again and its cases still fit behind
+// so many, or 0. Nothing else may lead there. No edge leads to block 0.
+let next_test : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x way count -> (
+    let n    := cells.load b way;
+    let last := flow.ending b n;
+    match true with
+      | _ when 0 < cells.load b (way + 2)         -> 0
+      | _ when 1 < cells.load b (arms.arrivals n) -> 0
+      | _ when 0 < code.operation b last - 24     -> 0
+      | _ when most_cases < count + cells.load b (last + 4) -> 0
+      | _ when 0 < cells.load b (word_at b last) - x        -> 0
+      | _ -> match is_idle b (flow.start b n + 2) last with
+        | true  -> n
+        | false -> 0
+  )
+
+// Whether a block only has literals and the comparison that nobody but its switch reads.
+let is_idle : bytes -> u32 -> u32 -> bool :=
+  | b at last -> match code.operation b at with
+    | _ when at = last -> true
+    | 0                -> is_idle b (code.after b at) last
+    | _ -> (
+      let key := cells.load b (last + 2);
+      match word_at b last with
+        | place when place = last + 2            -> false
+        | _ when 0 < stand.definition b key - at -> false
+        | _ when 1 < regroup.read_count b key    -> false
+        | _                                      -> is_idle b (code.after b at) last
+    )
+
+// Take the cases of all tests behind an edge. Return the end of the rows, the edge that
+// no other test is behind and how many blocks go.
+let chain : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b x end way k -> match next_test b x way ((end - rows) / 8) with
+    | 0 -> (end, way, k)
+    | n -> (
+      let _ := cells.store b (gone + 2 * k) n;
+      let (next, other) := take b (flow.ending b n) end;
+      chain b x next other (k + 1)
+    )
+
+// Put the cases of one test into the rows. Return their end and the edge for all words
+// that the test does not name. The case of a comparison is there for equal operands if
+// it is 1 for `=` or 0 for `<>`.
+let take : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b last end -> match word_at b last with
+    | place when place = last + 2 ->
+      take_all b (last + 6) (cells.load b (last + 4)) end
+    | place -> (
+      let d       := cells.load b (last + 2) |> stand.definition b;
+      let literal := cells.load b (2 * d + 6 - place);
+      let kind    := cells.load b d - words.first_comparison;
+      let behind  := code.after_edge b (last + 10);
+      let (same, other) := match kind + cells.load4 b (last + 6) with
+        | 1 -> (last + 10, behind)
+        | _ -> (behind, last + 10);
+      let _ := insert b (stand.word_of b literal) same end;
+      (end + 8, other)
+    )
+
+let take_all : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at left end -> match left with
+    | 0 -> (end, at)
+    | _ -> (
+      let _ := insert b (cells.load4 b at) (at + 4) end;
+      take_all b (code.after_edge b (at + 4)) (left - 1) (end + 8)
+    )
+
+// Rows with a greater number move up. One with the same number stays in front, since an
+// earlier test has already decided about that. The numbers of a program mostly ascend.
+let insert : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b key way at -> match key + 2147483648 < cells.load4 b (at - 8) with
+    | true  -> (
+      let _ := cells.copy b (at - 8) at at;
+      insert b key way (at - 8)
+    )
+    | false -> (
+      let _ := cells.store4 b at (key + 2147483648);
+      cells.store4 b (at + 4) way
+    )
+
+// The code and the count of the new switch. Only the first row of a number counts.
+let lay : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b count at end to -> match cells.load4 b at - cells.load4 b (at - 8) with
+    | _ when at = end  -> to
+    | 0 when rows < at -> lay b count (at + 8) end to
+    | _ -> (
+      let _   := cells.load b count + 1 |> cells.store b count;
+      let _   := cells.store4 b to (cells.load4 b at - 2147483648);
+      let way := cells.load4 b (at + 4);
+      cells.copy b way (code.after_edge b way) (to + 4) |> lay b count (at + 8) end
+    )
+
+// The blocks of the other tests go. A literal there that others read, too, comes to the
+// end of block n, which dominates all of these readers. The test in a block that goes
+// reads its own literal once. Value 0 is none, since it belongs to block 0.
+let leave : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n i count -> match i with
+    | _ when i = count -> 0
+    | _ -> (
+      let other := cells.load b (gone + 2 * i);
+      let last  := flow.ending b other;
+      let d     := cells.load b (last + 2) |> stand.definition b;
+      let own   := match word_at b last with
+        | place when place = last + 2 -> 0
+        | place -> cells.load b (2 * d + 6 - place);
+      let _ := cells.store b (arms.arrivals other) 0;
+      let _ := flow.first_value b other
+        |> literals b n own (flow.start b other + 2) last;
+      leave b n (i + 1) count
+    )
+
+let literals : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n own at last v -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let _ := match regroup.read_count b v with
+        | _ when 0 < code.operation b at -> 0
+        | 0              -> 0
+        | 1 when v = own -> 0
+        | _              -> sink.append b v n;
+      literals b n own (code.after b at) last (v + 1)
+    )
