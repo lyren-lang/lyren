@@ -17,6 +17,14 @@ its own tools and runs alone. Keeping their joined sources
 separate leaves room below C0's 122,879-byte limit
 ([#8209](https://github.com/lyren-lang/lyren/issues/8209)).
 
+Finish every `all` request with [optimized_whole](../graph/requests.lyr)
+before verifying the output. The macOS module can require another
+[request](../../../../coda/graph/groups.md#a-pass-in-several-requests)
+even when the portable one fit. For example, the macOS version of
+`scope_outer_groups` returned `some 16 dead …` after the first sixteen
+functions of that pass. The entire reply is the next request. Only
+the final module can go to the verifier.
+
 Consecutive requests in the same table for one library share its verified
 optimized module, its verified 32-bit module when requested, and its Wasm
 binary. Each request still runs in its own child with its own expected
