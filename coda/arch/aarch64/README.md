@@ -191,6 +191,24 @@ means `4294967294`. See the
 | `vbits` | `ushr`, up to 3 `usra` reductions per half, and sum |
 | `shuffle` | `zip`/`uzp`/`trn`/`ext`/`rev16`/`rev32`/`rev64`/`dup` or `rev64` + `ext` for four reversed words; else 4-byte lane moves from dominant source; else `tbl` ([shuffles.lyr](shuffles.lyr)) |
 
+Consecutive variable shifts of the same kind and shape reuse the signed
+counts in `v31` when they read the same SSA count. This includes a wide
+Full shift split into several 128-bit operations. A skipped result does
+not establish a count. The [runtime counts case](../../../tests/compiler/coda/graph/modules/runtime_counts.coda)
+changes first the count and then the lane width.
+
+On M2 Max, a Full release bit-column count over 16,384 words took 97.44 ms
+before and 76.17 ms after reuse (31 alternating pairs after two warm-up
+pairs, medians, base `2cc6829480`). Fill a vector of unsigned 64-bit words
+starting at 1, advancing by `x * 6364136223846793005 + 1442695040888963407`.
+For 16,384 passes, count set bits at positions 63 down to 0 cyclically.
+Load eight words at a time, shift right, mask each lane with 1 and add
+into one eight-lane vector. Sum the lanes after each
+pass and fold the counts with `sum * 131 + count` from zero, wrapping at
+64 bits. The result is `12695899829366493440`. Four `ushl.2d` instructions
+now share one mask, negation and broadcast. This measures that generated
+program, including initialization, on a single machine.
+
 If all 16 indices select one input, use that register for both operands
 before matching lane patterns. Then `zip` can duplicate consecutive lanes,
 `uzp` can repeat an even or odd subsequence, and `trn` can duplicate each
