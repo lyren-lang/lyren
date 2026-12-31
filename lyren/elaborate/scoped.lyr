@@ -85,42 +85,49 @@ let synth_handler : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // The call of a function handler. Its computation is the clause that the parse filter
 // made of the body, and a request that never comes back and stands right in it asks
 // whether this handler answers it, see answered_here in requests.lyr. That counts only
-// where the computation runs within the call, see runs_within. The answer keeps what
-// such requests lent, which the rows from first on hold, and the rows of the handler
-// around it stay below them.
+// where the computation runs within the call, see computation_of. The answer keeps what
+// such requests lent, which the rows from first on hold, a failure of the handler may
+// carry it on, and the rows of the handler around it stay below them.
 let answer_within : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e head callee body -> (
     let outer   := load_word e elaborate_answered_body;
     let handler := load_word e elaborate_answered_handler;
     let first   := load_word e elaborate_answered_count;
-    let inner   := match runs_within b e head with
-      | false -> 0
-      | true  -> match node_kind b body with
-        | 12 -> last_sibling b (first_child b (first_child b body))
-        | _  -> 0;
+    let (inner, raised) := match computation_of b e head with
+      | runs_elsewhere     -> (0, raises_none)
+      | runs_within raised -> match node_kind b body with
+        | 12 -> (last_sibling b (first_child b (first_child b body)), raised)
+        | _  -> (0, raises_none);
     let _    := store_word e elaborate_answered_body    inner;
     let _    := store_word e elaborate_answered_handler callee;
     let made := apply_call b e head callee body 0;
-    let _    := hold_answered e first;
+    let _    := hold_answered e raised first;
     let _    := store_word e elaborate_answered_count   first;
     let _    := store_word e elaborate_answered_body    outer;
     let _    := store_word e elaborate_answered_handler handler;
     made
   )
 
-// Whether the handler is a function of the unit, maybe given its first inputs, that
-// takes the computation next. Then the computation runs within the call, and what its
-// requests lend leaves the call only in the answer if no given input keeps a loan, so
-// that none has room for one, the answer shows no function and no future, so that no
-// part of it keeps the computation for later, and the handler raises no failure that
-// has room for a loan, which a clause could give what a request lent. No type
-// parameter of the function stands for any of these, since the function is checked
-// for every type that a use gives.
+// Where the computation of a handler call runs. If that is within the call, what its
+// requests lend leaves the call only in the answer and in a failure of the clauses.
+// The number tells what these may raise that has room for a loan, see raised_by in
+// payloads.lyr.
+let computation := (
+  | runs_elsewhere
+  | runs_within u32
+)
+
+// The computation runs within the call if the handler is a function of the unit, maybe
+// given its first inputs, that takes the computation next. No given input keeps a
+// loan, so that none has room for one, and the answer shows no function and no future,
+// so that no part of it keeps the computation for later. No type parameter of the
+// function stands for any of these or for the payload of a failure, since the function
+// is checked for every type that a use gives.
 // A local stands for the value that its plain binding gives it, see bound_handler, a
 // match for each handler that an arm may give, see arms_run_within, and clauses that
 // a local holds, also given their first inputs, for a function of their type, see
 // clauses_run_within and clauses_given.
-let runs_within : bytes -> bytes -> u32 -> bool :=
+let computation_of : bytes -> bytes -> u32 -> computation :=
   | b e head -> (
     let bare  := unwrapped b head;
     let call  := bound_handler b e bare;
@@ -134,36 +141,55 @@ let runs_within : bytes -> bytes -> u32 -> bool :=
     let declared := named_declaration b e name;
     match true with
       | _ when node_is b call tree_match   ->
-        arms_run_within b e (first_child b arms) clauses_most
+        arms_run_within b e (first_child b arms) raises_none clauses_most
       | _ when node_is b call tree_clauses -> clauses_run_within b e bare 0
       | _ when declared = 0 -> clauses_given b e name given
-      | _ -> only_answer_keeps e (resolve e (declaration_type e (declared - 1))) given
+      | _ -> computation_given e (resolve e (declaration_type e (declared - 1))) given
   )
 
-// Whether the first given inputs of f keep no loan, and what it gives after the
-// computation that follows them shows no function and no future, and raises nothing
-// that may hold a loan, see raises_loans in payloads.lyr. A failure of the clauses
-// leaves the scope, and so would the payload of a request that they fail with.
-let only_answer_keeps : bytes -> u32 -> u32 -> bool :=
+// Where the handler f runs the computation that follows its first given inputs.
+let computation_given : bytes -> u32 -> u32 -> computation :=
   | e f given -> match true with
-    | _ when 0 < type_kind e f - type_arrow -> false
+    | _ when 0 < type_kind e f - type_arrow -> runs_elsewhere
     | _ when given = 0 -> match keeps_functions e (type_second e f) with
-      | true  -> false
-      | false -> opposite (raises_loans e f)
-    | _ when opposite (loan_free e (type_first e f)) -> false
-    | _ -> only_answer_keeps e (resolve e (type_second e f)) (given - 1)
+      | true  -> runs_elsewhere
+      | false -> runs_within (raised_by e (call_effects e (type_effects e f)))
+    | _ when opposite (loan_free e (type_first e f)) -> runs_elsewhere
+    | _ -> computation_given e (resolve e (type_second e f)) (given - 1)
 
 // The answer holds each loan of the rows from i on in any part, since no type tells
 // which, as the error of an attempt holds the loans of its failures, see push_caught.
-let hold_answered : bytes -> u32 -> u32 :=
-  | e i -> match i < load_word e elaborate_answered_count with
+// A failure of the handler may carry each one out of the scope as well.
+let hold_answered : bytes -> u32 -> u32 -> u32 :=
+  | e raised i -> match i < load_word e elaborate_answered_count with
     | false -> 0
     | true  -> (
-      let row  := answer_row i;
-      let part := row_elements e row;
-      let _    := lend_elements e (load_word e row) part held_by_value
-        (load_word e (row + 4));
-      hold_answered e (i + 1)
+      let row   := answer_row i;
+      let part  := row_elements e row;
+      let word  := load_word e (row + 4);
+      let place := load_word e row;
+      let flags := word % loan_argument;
+      let _     := raise_answered e raised (place, flags) part (word / loan_argument);
+      let _     := lend_elements e place part held_by_value flags;
+      hold_answered e raised (i + 1)
+    )
+
+// The handler fails with what the request at this offset lent, as fail x of the same
+// loan would where the scope stands. A payload with room for a text is taken to hold
+// it, as the signature of the handler says no more. Any other one only may.
+let raise_answered : bytes -> u32 -> (u32, u32) -> elements -> u32 -> u32 :=
+  | e raised (place, flags) part at -> match raised with
+    | 0 -> 0
+    | _ -> (
+      let start := loan_count e;
+      let texts := match raised with
+        | 1 -> true
+        | _ -> holds_kind e (raised - 2) type_str;
+      let made := match texts with
+        | true  -> flags
+        | false -> with_flag flags loan_doubtful;
+      let _ := lend_elements e place part held_by_value made;
+      raise_rows e raised start start at
     )
 
 // The head of the call that makes the handler of the scope and two more. It is one as the

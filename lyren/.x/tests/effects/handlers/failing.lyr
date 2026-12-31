@@ -4,8 +4,6 @@
 // scope, as fail x of the same view would.
 
 // The failure holds the view of text, which inner drops as the failure leaves it.
-// Pending: the checker leaves the request unsupported, since a failure of rethrow may
-// hold what it lends.
 let failure_holds_lent := (
   id := "EFF.HANDLE.297",
   source := raw """
@@ -28,7 +26,8 @@ let failure_holds_lent := (
         | err t -> str.len t
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := reject,
     rule := escaping_loan,
     at := (line := 11, text := "stop (string.view text)"),
@@ -67,6 +66,275 @@ let failure_holds_length := (
   execute := (
     status := pass,
     value := "14",
+    native := pass,
+  ),
+)
+
+// A payload with other parts holds the view as well.
+let pair_holds_lent := (
+  id := "EFF.HANDLE.299",
+  source := raw """
+    let stop : str -> a / stop
+
+    let rethrow : (() -> u32 / (stop, e)) -> u32 / (fail (str, u32), e) :=
+      | (stop cause _) -> fail (cause, 1)
+      | x              -> x
+
+    let inner : () -> u32 / fail (str, u32), alloc, fail oom :=
+      | () -> (
+        let text : string := "gone";
+        with rethrow
+          stop (string.view text)
+      )
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> match with (attempt (str, u32)) (inner ()) with
+        | ok n       -> n
+        | err (t, n) -> str.len t + n
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 11, text := "stop (string.view text)"),
+    message := "The pair holds the view of text, which inner drops.",
+  ),
+)
+
+// So does an option of it.
+let option_holds_lent := (
+  id := "EFF.HANDLE.300",
+  source := raw """
+    let stop : str -> a / stop
+
+    let rethrow : (() -> u32 / (stop, e)) -> u32 / (fail (option str), e) :=
+      | (stop cause _) -> fail (some cause)
+      | x              -> x
+
+    let inner : () -> u32 / fail (option str), alloc, fail oom :=
+      | () -> (
+        let text : string := "gone";
+        with rethrow
+          stop (string.view text)
+      )
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> match with (attempt (option str)) (inner ()) with
+        | ok n         -> n
+        | err (some t) -> str.len t
+        | err none     -> 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 11, text := "stop (string.view text)"),
+    message := "The option holds the view of text, which inner drops.",
+  ),
+)
+
+// No clause of outer handles a failure, so that of rethrow leaves outer and inner.
+let failure_leaves_nested := (
+  id := "EFF.HANDLE.301",
+  source := raw """
+    let stop : str -> a / stop
+
+    let rethrow : (() -> u32 / (stop, e)) -> u32 / (fail str, e) :=
+      | (stop cause _) -> fail cause
+      | x              -> x
+
+    let ask : () -> u32 / ask
+
+    let outer : (() -> u32 / (ask, e)) -> u32 / e :=
+      | (ask () k) -> k 3
+      | x          -> x
+
+    let inner : () -> u32 / fail str, alloc, fail oom :=
+      | () -> (
+        let text : string := "gone";
+        with outer
+          with rethrow
+            stop (string.view text)
+      )
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> match with (attempt str) (inner ()) with
+        | ok n  -> n
+        | err t -> str.len t
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 18, text := "stop (string.view text)"),
+    message := "The failure passes outer with the view of text, which inner drops.",
+  ),
+)
+
+// The control of EFF.HANDLE.297: the attempt stands within the scope of text, so main
+// measures the view while the text still stands.
+let failure_within_the_text := (
+  id := "EFF.HANDLE.302",
+  source := raw """
+    let stop : str -> a / stop
+
+    let rethrow : (() -> u32 / (stop, e)) -> u32 / (fail str, e) :=
+      | (stop cause _) -> fail cause
+      | x              -> x
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let text : string := "kept";
+        match with (attempt str) (with rethrow (stop (string.view text))) with
+          | ok n  -> n
+          | err t -> str.len t
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "4",
+    native := pass,
+  ),
+)
+
+// The control of EFF.HANDLE.299 and 300: the parts around the view change nothing.
+let parts_within_the_text := (
+  id := "EFF.HANDLE.303",
+  source := raw """
+    let stop : str -> a / stop
+
+    let rethrow : (() -> u32 / (stop, e)) -> u32 / (fail (option str, u32), e) :=
+      | (stop cause _) -> fail (some cause, 1)
+      | x              -> x
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let text : string := "kept";
+        let r := with attempt (option str, u32)
+          with rethrow
+            stop (string.view text);
+        match r with
+          | ok n            -> n
+          | err (some t, n) -> str.len t + n
+          | err (none, n)   -> n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "5",
+    native := pass,
+  ),
+)
+
+// Nobody owns the text of a literal, so the failure may take it anywhere.
+let failure_holds_literal := (
+  id := "EFF.HANDLE.304",
+  source := raw """
+    let stop : str -> a / stop
+
+    let rethrow : (() -> u32 / (stop, e)) -> u32 / (fail str, e) :=
+      | (stop cause _) -> fail cause
+      | x              -> x
+
+    let inner : () -> u32 / fail str :=
+      | () -> with rethrow
+        stop "stays"
+
+    let main : () -> u32 :=
+      | () -> match with (attempt str) (inner ()) with
+        | ok n  -> n
+        | err t -> str.len t
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "5",
+    native := pass,
+  ),
+)
+
+// The result of the attempt keeps the view, so the text may not go before its last use.
+let result_keeps_lent := (
+  id := "EFF.HANDLE.305",
+  source := raw """
+    let stop : str -> a / stop
+
+    let rethrow : (() -> u32 / (stop, e)) -> u32 / (fail str, e) :=
+      | (stop cause _) -> fail cause
+      | x              -> x
+
+    let drop : string -> () :=
+      | _ -> ()
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let text : string := "gone";
+        let r := with attempt str
+          with rethrow
+            stop (string.view text);
+        let _ := drop text;
+        match r with
+          | ok n  -> n
+          | err t -> str.len t
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 16, text := "text;"),
+    message := "The result still holds the view of text.",
+  ),
+)
+
+// The text belongs to the caller of pass, which handles the failure in its scope.
+let failure_holds_input := (
+  id := "EFF.HANDLE.306",
+  source := raw """
+    let stop : str -> a / stop
+
+    let rethrow : (() -> u32 / (stop, e)) -> u32 / (fail str, e) :=
+      | (stop cause _) -> fail cause
+      | x              -> x
+
+    let pass : str -> u32 / fail str :=
+      | s -> with rethrow
+        stop s
+
+    let main : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let text : string := "kept";
+        match with (attempt str) (pass (string.view text)) with
+          | ok n  -> n
+          | err t -> str.len t
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "4",
     native := pass,
   ),
 )
