@@ -340,18 +340,15 @@ let scalar : bytes -> u32 -> u32 :=
         )
   )
 
-// Every earlier batch is full. Each complete stripe in the last
-// batch is also safe to read on every turn.
+// A stripe that fits the last batch is safe on every turn.
 let masked_stripes : bytes -> u32 -> u32 :=
   | b batch -> (
     let last := 1 + (plan.a b - 1) % (width * batch);
     batch - last / width
   )
 
-// Unroll short integer expressions. Keep the same lane for each column
-// and check partial batches against the live width in both split passes.
-// On partial stripes, medium trees double the batch when three to six
-// initial stripes leave only complete batches for the loop.
+// Unroll within each lane. Both split passes check their live width.
+// Medium trees double the batch after peeling three to six stripes.
 let terms : bytes -> u32 -> u32 :=
   | b op -> match true with
     | _ when wide b               -> 8
@@ -421,11 +418,8 @@ let descending : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// Add a short tail before the full batches. More than six stripes
-// almost duplicates the loop body and can cost more than the checks.
-// A fold has just one row. Keep absolute indices in its expression.
-// Fixed-width sums can only need padding on their last stripe.
-// Keep the row offset on every load.
+// Peel at most six stripes to avoid duplicating the whole loop body.
+// Folds use absolute indices. Sums pad only the last stripe of each row.
 let folded : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b op n start i batch -> (
     let rest  := plan.a b % (width * batch);
@@ -441,8 +435,7 @@ let folded : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     begin_with b stop uint init
   )
 
-// The expression can depend on the index or add a nonzero literal.
-// A padded input alone cannot suppress a missing contribution.
+// Mask the fold term too. It can use the index or add a nonzero literal.
 let stripe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b op n start x at valid left masks -> (
     let input := match valid with
@@ -459,8 +452,14 @@ let stripe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u3
     match left with
       | 1 -> item
       | _ -> (
-        let next := add b x (lit b width);
-        let pos  := add b start next;
+        // Only folds and masks need a separate column within the row.
+        let next := match op with
+          | k when k = offload.fold -> add b x (lit b width)
+          | _ when masks = 0        -> 0
+          | _                       -> add b x (lit b width);
+        let pos := match next with
+          | 0 -> add b at (lit b width)
+          | _ -> add b start next;
         let live := match masks < left - 1 with
           | true  -> 0
           | false -> less b next n;

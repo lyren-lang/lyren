@@ -361,6 +361,22 @@ six stripes directly. Only lane zero may read the seventh stripe.
 At 8,192 words all eight stripes are complete. Trees with a width
 specialization still check against the live width in both passes.
 
+Unmasked sums step by 64 words. Folds keep their column index.
+For 16,384 × 64 this removes seven integer additions from each shader.
+With the [host setup](../../lyren/std/shader/teams.md#prepare-the-shaders),
+check the tree record. It shrank from 2,928 to 2,788 bytes.
+
+```bash
+{ echo 'DP sum 16384 64 1 sum'; cat "$D/ops.cw"; } |
+  "$D/compile_spirv" > "$D/complete.rows"
+od -An -v -tu4 -j84 "$D/complete.rows" | awk '
+  { for (i = 1; i <= NF; i++) {
+      if (!left) { adds += $i % 65536 == 128; left = int($i / 65536) }
+      left--
+  } }
+  END { if (left || adds != 24) exit 1 }'
+```
+
 See [integer sum comparisons](rows.md#integer-sum-comparisons) for
 direct and cached timings across aligned and partial batches.
 
