@@ -160,6 +160,16 @@ The division can trap. Check the [edits](../../tests/compiler/coda/graph/remaini
 [calls](../../tests/compiler/coda/graph/arithmetic.txt) and
 [instruction counts](../../tests/compiler/coda/graph/steps.txt).
 
+## Counts of 64-bit shifts
+
+A [scalar shift](../.x/spec/instructions.md) reads its count modulo the word
+width. For an i64 shift, the low six bits of `n & 63` or `63 & n` are those
+of `n`. [The rewriter](shorter.lyr) uses `n` for that operand alone. Other
+readers still see the masked value. For example,
+[wide_counts](../../tests/compiler/coda/graph/modules/wide_counts.coda)
+returns the mask as well as three shifts. Its last shift still needs
+`n & 62`, which clears a bit that the shift reads.
+
 ## Halves of a word
 
 A program of S0 has a word of 64 bits as two of 32, and the lifter
