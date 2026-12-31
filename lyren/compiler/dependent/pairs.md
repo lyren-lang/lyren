@@ -186,13 +186,21 @@ label. The [diagnostic checks](../../../tests/compiler/evidence/proofs.lyr)
 compare the stored products, coefficients, tails and exact numerals. A
 different bound or an unfinished comparison leaves the two previews alone.
 
-With matching labels and first component types, the second component
-can hide a change to a long numeral. For an order or an equality with
-matching carriers, the printer compares the corresponding endpoints.
+Either component can hide a change to a long numeral. If the labels
+and the other component agree, the printer compares the endpoints
+of an order or an equality with matching carriers. Only the second
+component can refer to the pair's own key.
 When the previews omit the differing digit, the message gives its
 position from the right, the expected digit and the supplied digit.
 The [boundary cases](../../../tests/compiler/evidence/proofs.lyr) keep
 the last visible digit at 117 places and hide the leading digit at 118.
+
+In the [first component checks](../../../tests/compiler/evidence/proofs.lyr)
+the types are `(p : 0 <= m, nat)` and `(p : 0 <= n, nat)`. With
+`m` and `n` written as 6 and 5 followed by 117 zeros, both previews
+end in the same zeros. The diagnostic identifies digit 118 of the
+right endpoints. Changing the second `nat` to `bool` leaves the two
+previews alone.
 
 In `((nat, a), b)` the printer reaches `nat` by following the first
 component twice. Each step uses one preview node. When the component
