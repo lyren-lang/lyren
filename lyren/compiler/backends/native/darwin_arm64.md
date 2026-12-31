@@ -133,7 +133,7 @@ that holds it gets the code in place:
 | 63 | Check an index | Compare with the length, store the index at 4, add the base |
 | 64 | Load a word | Check the last byte, one load |
 | 65 | Write a word | Check the last byte, store at 12, copy to the destination, add 4 |
-| 67 | Load consecutive slots | One LDP for two Const and Call pairs |
+| 67 | Load consecutive slots | Up to one LDP or LDR for two Const and Call pairs |
 | 68, 69 | Store consecutive slots | One STP and, for 68, the last word at 12 |
 | 70 | Check an index and subtract three | Keep the check and fold the adjustment |
 | 71 | Store a byte and return it | Keep the value in its register across the index check |
@@ -143,8 +143,11 @@ reuse the popped register. A single load after a descending pair can
 reuse the lower slot. A paired load after a paired store to the same
 two slots can reuse both registers. STP takes the lower word first,
 exactly where LDP would put it. Both inputs were in registers and the
-store freed two cache positions. A single read after a load can duplicate
-the word on top if its offset matches the last load. After an LDP this
+store freed two cache positions. A single store to the lower slot frees
+one position. Push that register first, then reserve space and use LDR
+for the higher slot. A store to the higher slot alone leaves the LDP
+unchanged. A single read after a load can duplicate
+the word on top if its offset matches the last load. After a paired read this
 is the higher slot, including when the pair reused two stored values.
 Reserve space for the duplicate before writing its register.
 Byte 2565 records the previous group and
@@ -485,7 +488,7 @@ stdout and exit status separately.
 | n | BBAB | 0 | Put B at the last byte, observe the result, scratch, index and destination |
 | o | empty | 1 | Reject a value of 256 before any output |
 | I | ABC | 0 | Lt across a flush, unsigned EOF and a Jump to Zero |
-| K | ABBAABBAEBBEE | 0 | Read both slots again in reverse after each paired load |
+| K | ABBAABBAEBBEEEFFE | 0 | Replace both slots, neither, the lower slot, then the higher one |
 | L | ABCEEE | 0 | Read after a pair, a different slot, a skipped store and twice after a matching store, then check address 12 |
 | A | ABA | 0 | Store at 256 and 252 and read the last word at 12 |
 | B | BCB | 0 | Jump to the second store and preserve C at 256 |
