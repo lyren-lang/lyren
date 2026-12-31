@@ -26,6 +26,7 @@ say of them. The expected events and values come from the rules of
 | vec_loop | 2,000 pushes in a loop. | `value 2001000` |
 | vec_cells | Two vecs of 600 cells, each written 600 times. | `r-[1024]`, `value 1200` |
 | vec_popped | A pop of records of four words and of an element that is `none` itself. A push takes the free slot again. | `value (some (entry (key 4294967299, name "c")), 1, some none, none)` |
+| vec_region_deep | A chain of 30 functions that name the region of their vec, past the 24 of [limit 10](../../../lyren/generate/limits.md), called for two arenas. | `low+[4]`, `high+[4]`, `high-[4]`, `low-[4]`, `value (1, 2, 6)` |
 | vec_rows | 300 turns push, refuse, lend, write, exchange, view and pop records of two texts and a word, which lie in the buffer. Three vecs of 100 of them come and go. A machine has 256 texts. | `r![4]` for each refused push, then `value (5615242, 2528680452, 4, 300)`, in parts |
 | vec_dropped | 2,200 cells and a box that a discarded pop drops at once, and pops of an empty vec. | `heap-2`, `log popped`, `heap-1`, `value 10` |
 | vec_kept | A local for the box that a pop gives, which finds none. | `value 0` |
