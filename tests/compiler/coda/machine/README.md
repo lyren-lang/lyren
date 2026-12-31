@@ -105,6 +105,13 @@ and 33 at the end of memory, and [wrong_programs.txt](wrong_programs.txt)
 changes one displacement, step or register order at a time. See the
 [native sweep](../../../../coda/arch/aarch64/README.md#wide-accesses-and-ranges).
 
+At the 512-byte forward threshold, `copy_forward_` cases cover a
+one-byte shift, 0, 1 and 15 bytes to the next aligned destination,
+and both ranges ending at or just past the memory limit. An overrun
+must trap before any store. The four edits vary the alignment mask, either
+pointer advance or the remaining count. The native sweep also tests
+lengths around the next 32-byte boundary in both directions.
+
 [fixed_copies.coda](../graph/modules/fixed_copies.coda) checks overlapping
 33-, 40- and 64-byte copies and both ends at 48 and 64 bytes. The model adds
 the byte displacement of `ldur q` or `stur q` to the full address before
