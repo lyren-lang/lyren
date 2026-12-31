@@ -360,6 +360,12 @@ checks it again and a recording still includes this frame. The usual 16
 steps for the session count. A miss, a frame too large for its row or
 less than a full search allowance takes the ordinary search path.
 
+To keep a wide bound short, [terms.lyr](terms.lyr) builds an even power
+of two above a word by squaring one term. For example, the bound of a
+`u128` takes the constant 65536 and three products. Each product names
+the same earlier term twice. The [quotient tests](tests/quotients.lyr)
+repeat a wide index question to check that it fits a replay row.
+
 ## Checks
 
 The cases for [indices](../.x/tests/types/arrays/proofs.lyr),
