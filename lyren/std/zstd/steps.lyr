@@ -11,12 +11,16 @@ let env.core.(
   num.(u8, u32, u64),
 )
 let env.std.(
-  zstd.codes, zstd.fitted, zstd.fse, zstd.turns,
+  zstd.codes, zstd.fitted, zstd.fse,
+  zstd.sequences.(tables),
+  zstd.turns,
   zstd.turns.(turns),
   zstd.writer.(begin, close, eight, number, patch, put),
 )
 
-let tables := (
+// The tables that the reader has from the block before or from a dictionary, if known.
+let {pub} past := (
+  known  : bool,
   runs   : turns,
   places : turns,
   copies : turns,
@@ -32,8 +36,9 @@ let counts := (
 // Put the section of some steps behind the bytes of a vec. A copy has 5 bytes at least,
 // so a block has fewer steps than the 32,512 that would need another head.
 let {pub} section :
-  ref (vec (u32, u32, u32)) -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
-  | steps xs -> match vec.len steps with
+  ref (vec (u32, u32, u32)) -> mut {t} past -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state t :=
+  | steps t xs -> match vec.len steps with
     | 0 -> number 1 0 xs
     | n -> (
       match n < 128 with
@@ -42,25 +47,35 @@ let {pub} section :
           let high := n >> 8;
           number 2 (high + 128 | (n & 255) << 8) xs
         );
-      let t  := mut (none_yet ());
       let at := vec.len xs;
       number 1 0 xs;
       let modes := chosen n steps t xs;
       patch 1 at (u64 modes) xs;
+      t.known := true;
       stream n t steps xs
     )
 
-let none_yet : () -> tables :=
+let {pub} empty : () -> past :=
   | () -> (
     let runs   := turns.empty ();
     let places := turns.empty ();
     let copies := turns.empty ();
-    tables (runs := runs, places := places, copies := copies)
+    past (known := false, runs := runs, places := places, copies := copies)
   )
+
+// Take the tables of a dictionary, if it has some.
+let {pub} given : ref tables -> mut {t} past -> () / state t :=
+  | from t when from.known -> (
+    turns.take from.runs   t.runs;
+    turns.take from.places t.places;
+    turns.take from.copies t.copies;
+    t.known := true;
+  )
+  | _ _ -> ()
 
 // Choose the three tables in the order in which a reader takes them, and give their modes.
 let chosen :
-  u32 -> ref (vec (u32, u32, u32)) -> mut {t} tables -> mut {r} (vec u8) ->
+  u32 -> ref (vec (u32, u32, u32)) -> mut {t} past -> mut {r} (vec u8) ->
     u32 / alloc, fail oom, state r, state t :=
   | n steps t xs -> (
     let runs   := stack.array u32 64;
@@ -70,14 +85,13 @@ let chosen :
     counted 0 steps seen;
     let usual := mut (fse.empty ());
     codes.usual_runs usual;
-    turns.take usual t.runs;
-    let first := fitted.choose 9 n seen.runs t.runs xs;
+    let known := t.known;
+    let fixed := mut (turns.empty ());
+    let first := fitted.choose 9 n known seen.runs usual fixed t.runs xs;
     codes.usual_places usual;
-    turns.take usual t.places;
-    let second := fitted.choose 8 n seen.places t.places xs;
+    let second := fitted.choose 8 n known seen.places usual fixed t.places xs;
     codes.usual_copies usual;
-    turns.take usual t.copies;
-    let third := fitted.choose 9 n seen.copies t.copies xs;
+    let third := fitted.choose 9 n known seen.copies usual fixed t.copies xs;
     first << 6 | second << 4 | third << 2
   )
 
@@ -97,7 +111,7 @@ let counted : u32 -> ref (vec (u32, u32, u32)) -> mut {c} counts -> () / state c
 // The reader starts at the end of the bits, so the last step goes in first, and the
 // parts of a step in the opposite order. A state is known once the one behind it is.
 let stream :
-  u32 -> ref tables -> ref (vec (u32, u32, u32)) -> mut {r} (vec u8) ->
+  u32 -> ref past -> ref (vec (u32, u32, u32)) -> mut {r} (vec u8) ->
     () / alloc, fail oom, state r :=
   | n t steps xs -> (
     let pen := mut (stack.array u64 3);
@@ -111,7 +125,7 @@ let stream :
 
 // Each of n steps puts one in any case, and quick before it all that the vec has room for.
 let written :
-  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> ref tables -> ref (vec (u32, u32, u32)) ->
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> ref past -> ref (vec (u32, u32, u32)) ->
     mut {w} (array u64 3) -> mut {r} (vec u8) ->
     (u32, u32, u32) / alloc, fail oom, state r, state w :=
   | n all left run copy place t steps pen xs
@@ -145,7 +159,7 @@ let written :
 // The same for the steps behind the last one, up to the last bytes of the vec. The loop
 // calls nothing and has the bits that wait in one word, so all of it stays in registers.
 let quick :
-  u32 -> u32 -> u32 -> u32 -> u64 -> u32 -> u32 -> ref tables ->
+  u32 -> u32 -> u32 -> u32 -> u64 -> u32 -> u32 -> ref past ->
     ref (vec (u32, u32, u32)) -> mut {w} (array u64 3) -> mut {r} (slice u8) ->
     (u32, u32, u32, u32) / state r, state w :=
   | n run copy place bits wait at t steps pen xs

@@ -36,7 +36,19 @@ let {pub} explain : flaw -> str :=
 // last frame that are no frame are damage.
 let {pub} into :
   u32 -> mut {r} (vec u8) -> bytes -> () / alloc, fail oom, fail flaw, state r :=
-  | limit xs packed -> into_with (dict.empty ()) limit xs packed
+  | limit xs packed -> (
+    let first := vec.len xs;
+    match with (
+      attempt flaw
+    ) (
+      frames ((slice.len packed >> 3) + 1) (dict.empty ()) limit first xs 0 packed
+    ) with
+      | ok ()   -> ()
+      | err why -> (
+        vec.truncate first xs;
+        fail why
+      )
+  )
 
 // The same for frames that may need a dictionary.
 let {pub} into_with :
@@ -56,21 +68,34 @@ let {pub} into_with :
 
 // Put one frame with some bytes behind the bytes of a vec.
 let {pub} write : mut {r} (vec u8) -> bytes -> () / alloc, fail oom, state r :=
-  | xs data -> pack.frame xs data
+  | xs data -> pack.frame (dict.empty ()) xs data
+
+// The same for a reader that has the dictionary.
+let {pub} write_with :
+  ref dict -> mut {r} (vec u8) -> bytes -> () / alloc, fail oom, state r :=
+  | known xs data -> pack.frame known xs data
 
 // The same as into for one frame that starts at an index of the data. The answer is the
 // index behind it. After a flaw the vec has what it had before.
 let {pub} frame :
   u32 -> mut {r} (vec u8) -> u32 -> bytes ->
     u32 / alloc, fail oom, fail flaw, state r :=
-  | limit xs start data -> frame_with (dict.empty ()) limit xs start data
+  | limit xs start data -> (
+    let first := vec.len xs;
+    match with (attempt flaw) (either (dict.empty ()) limit xs start data) with
+      | ok stop -> stop
+      | err why -> (
+        vec.truncate first xs;
+        fail why
+      )
+  )
 
 let {pub} frame_with :
   ref dict -> u32 -> mut {r} (vec u8) -> u32 -> bytes ->
     u32 / alloc, fail oom, fail flaw, state r :=
   | known limit xs start data -> (
     let first := vec.len xs;
-    match with (attempt flaw) (either known limit first xs start data) with
+    match with (attempt flaw) (either known limit xs start data) with
       | ok stop -> stop
       | err why -> (
         vec.truncate first xs;
@@ -83,36 +108,19 @@ let frames :
   u32 -> ref dict -> u32 -> u32 -> mut {r} (vec u8) -> u32 -> bytes ->
     () / alloc, fail oom, fail flaw, state r :=
   | left known limit first xs at packed when 0 < left -> (
-    let stop := either known (limit - (vec.len xs - first)) (vec.len xs) xs at packed;
+    let stop := either known (limit - (vec.len xs - first)) xs at packed;
     match stop < slice.len packed with
       | true  -> frames (left - 1) known limit first xs stop packed
       | false -> ()
   )
   | _ _ _ _ _ _ _ -> ()
 
-// A frame with data, or one of the sixteen kinds that a reader steps over: four bytes,
-// their size in four more, and the bytes.
+// A frame with data, or one of the sixteen kinds that a reader steps over.
 let either :
-  ref dict -> u32 -> u32 -> mut {r} (vec u8) -> u32 -> bytes ->
+  ref dict -> u32 -> mut {r} (vec u8) -> u32 -> bytes ->
     u32 / alloc, fail oom, fail flaw, state r :=
-  | known limit first xs start data when start < 4294967040 -> (
-    match byte_or 0x28 start data >> 4 with
-      | 5 -> (
-        is 0x2a (start + 1) data;
-        is 0x4d (start + 2) data;
-        is 0x18 (start + 3) data;
-        match binary.u32_at little (start + 4) data with
-          | none      -> fail cut
-          | some size -> past size (start + 8) data
-      )
-      | _ -> filled known limit first xs start data
-  )
-  | _ _ _ _ _ _ -> fail cut
-
-let filled :
-  ref dict -> u32 -> u32 -> mut {r} (vec u8) -> u32 -> bytes ->
-    u32 / alloc, fail oom, fail flaw, state r :=
-  | known limit first xs start data when start < 4294967040 -> (
+  | _ _ _ start data when byte_or 0x28 start data >> 4 = 5 -> skipped start data
+  | known limit xs start data when start < 4294967040 -> (
     is 0x28 start data;
     is 0xb5 (start + 1) data;
     is 0x2f (start + 2) data;
@@ -121,8 +129,11 @@ let filled :
     match size with
       | some n when u64 limit < n -> fail too_large
       | _                         -> ();
+    let first := vec.len xs;
     let work  := mut (fresh known);
-    let stop  := blocks (slice.len data) known.data limit first most work xs from data;
+    let stop  := blocks (slice.len data) (
+      bounds (limit := limit, first := first, most := most, before := known.data)
+    ) work xs from data;
     let count := u64 (vec.len xs - first);
     match size with
       | none -> ()
@@ -132,13 +143,34 @@ let filled :
       | true  -> sum first xs stop data
       | false -> stop
   )
-  | _ _ _ _ _ _ -> fail cut
+  | _ _ _ _ _ -> fail cut
+
+// Four bytes, a size in four more, and as many bytes.
+let skipped : u32 -> bytes -> u32 / fail flaw :=
+  | start data when start < 4294967040 -> (
+    is 0x2a (start + 1) data;
+    is 0x4d (start + 2) data;
+    is 0x18 (start + 3) data;
+    match binary.u32_at little (start + 4) data with
+      | none      -> fail cut
+      | some size -> past size (start + 8) data
+  )
+  | _ _ -> fail cut
 
 // What the blocks of a frame share, and the room for the literals of one.
 let work := (
   code     : huffman.code,
   tables   : sequences.tables,
   literals : vec u8,
+)
+
+// What bounds the blocks of a frame: the limit of the program, where the data starts in
+// the vec, the largest size of a block, and the bytes of the dictionary.
+let bounds := (
+  limit  : u32,
+  first  : u32,
+  most   : u32,
+  before : bytes,
 )
 
 // The first block of a frame can use what the dictionary brings.
@@ -219,30 +251,30 @@ let added : u32 -> bytes -> u64 -> u64 :=
 // Each block has a head of three bytes: whether it is the last one, its kind and its
 // size. So the number of bytes bounds the steps.
 let blocks :
-  u32 -> bytes -> u32 -> u32 -> u32 -> mut {s} work -> mut {r} (vec u8) -> u32 ->
-    bytes -> u32 / alloc, fail oom, fail flaw, state r, state s :=
-  | left before limit first most work xs at data when 0 < left -> (
+  u32 -> bounds -> mut {s} work -> mut {r} (vec u8) -> u32 -> bytes ->
+    u32 / alloc, fail oom, fail flaw, state r, state s :=
+  | left all work xs at data when 0 < left -> (
     let from := past 3 at data;
     let head := u32 (number (piece at from data) & 0xffffff);
     let size := head >> 3;
-    match size ≤ most with
+    match size ≤ all.most with
       | true  -> ()
       | false -> fail (damaged at);
-    let free := limit - (vec.len xs - first);
-    let room := match free < most with
+    let free := all.limit - (vec.len xs - all.first);
+    let room := match free < all.most with
       | true  ->
         room (
-          first   := first,
+          first   := all.first,
           end     := vec.len xs + free,
           limited := true,
-          before  := before
+          before  := all.before
         )
       | false ->
         room (
-          first   := first,
-          end     := vec.len xs + most,
+          first   := all.first,
+          end     := vec.len xs + all.most,
           limited := false,
-          before  := before
+          before  := all.before
         );
     let stop := match head >> 1 & 3 with
       | 0 -> (
@@ -270,7 +302,7 @@ let blocks :
         let stop := past size from data;
         vec.truncate 0 work.literals;
         let part := piece from stop data;
-        let used := literals.read most from part work.code work.literals;
+        let used := literals.read all.most from part work.code work.literals;
         sequences.run (from + used) (piece used size part) (
           vec.view work.literals
         ) room work.tables xs;
@@ -278,10 +310,10 @@ let blocks :
       )
       | _ -> fail (damaged at);
     match head & 1 with
-      | 0 -> blocks (left - 1) before limit first most work xs stop data
+      | 0 -> blocks (left - 1) all work xs stop data
       | _ -> stop
   )
-  | _ _ _ _ _ _ _ _ _ -> fail cut
+  | _ _ _ _ _ _ -> fail cut
 
 // The four bytes at stop are the lower half of the hash of the unpacked bytes.
 let sum : u32 -> mut {r} (vec u8) -> u32 -> bytes -> u32 / fail flaw, state r :=

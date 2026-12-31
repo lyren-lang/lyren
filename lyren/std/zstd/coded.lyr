@@ -12,17 +12,50 @@ let env.core.(
 )
 let env.std.(
   zstd.bits.(keep),
-  zstd.fse, zstd.turns,
+  zstd.fse,
+  zstd.huffman.(code),
+  zstd.turns,
   zstd.turns.(turns),
   zstd.moves.(ready),
   zstd.writer.(begin, close, eight, four, number, patch, put),
 )
 
+// The code that the reader has from the block before or from a dictionary: the code of
+// each byte before its number of bits. A log of 0 says that nobody knows it.
+let {pub} past := (
+  log   : u32,
+  codes : array u32 256,
+)
+
+// Take the code of a dictionary, if it has one.
+let {pub} given : ref code -> past :=
+  | from -> (
+    let codes := mut (stack.array u32 256);
+    match from.log with
+      | 0   -> ()
+      | log -> (
+        learned 0 (u32 1 << (log & 15)) from codes;
+        weighed log codes
+      );
+    past (log := from.log, codes := codes)
+  )
+
+// Each cell of the table of a reader has a byte and its number of bits.
+let learned : u32 -> u32 -> ref code -> mut {o} (array u32 256) -> () / state o :=
+  | at size from codes when at < size ∧ at < 2048 -> (
+    let cell := u32 from.cells[at];
+    codes[cell >> 8 & 255] := cell & 15;
+    learned (at + 1) size from codes
+  )
+  | _ _ _ _ -> ()
+
 // Put the section of some literals behind the bytes of a vec. Fewer than 32 are not worth
-// the weights of a code.
-let {pub} section : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
-  | data xs when slice.len data < 32 -> plain data xs
-  | data xs -> (
+// the weights of a code, and fewer than 6 no code at all.
+let {pub} section :
+  bytes -> mut {p} past -> mut {r} (vec u8) -> () / alloc, fail oom, state p, state r :=
+  | data old xs when slice.len data < 6 ∨ (slice.len data < 32 ∧ old.log < 1) ->
+    plain data xs
+  | data old xs -> (
     let counts := mut (stack.array u32 256);
     count 0 data counts;
     let top := highest 256 counts;
@@ -32,11 +65,52 @@ let {pub} section : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :
         number 1 top xs
       )
       | _ -> (
-        let codes := mut (stack.array u32 256);
-        let log   := lengths 32 counts codes;
-        packed data top log codes xs
+        let again := match old.log with
+          | 0 -> never
+          | _ -> bits 0 0 counts old.codes;
+        match slice.len data < 32 with
+          | true  -> packed data top 0 never again counts old xs
+          | false -> made data top again counts old xs
       )
   )
+
+let made :
+  bytes -> u32 -> u32 -> mut {c} (array u32 256) -> mut {p} past -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state c, state p, state r :=
+  | data top again counts old xs -> (
+    let codes := mut (stack.array u32 256);
+    match again < never with
+      | true  -> (
+        // lengths may halve the counts.
+        let seen := mut (stack.array u32 256);
+        copied 0 counts seen;
+        let log := lengths 32 counts codes;
+        packed data top log (bits 0 0 seen codes) again codes old xs
+      )
+      | false -> (
+        let log := lengths 32 counts codes;
+        packed data top log 0 never codes old xs
+      )
+  )
+
+let copied : u32 -> ref (array u32 256) -> mut {o} (array u32 256) -> () / state o :=
+  | at from to when at < 256 -> (
+    to[at] := from[at];
+    copied (at + 1) from to
+  )
+  | _ _ _ -> ()
+
+// How many bits some bytes take, or never if one of them has no code.
+let bits : u32 -> u32 -> ref (array u32 256) -> ref (array u32 256) -> u32 :=
+  | at sum counts codes when at < 256 -> (
+    match (counts[at], codes[at] & 15) with
+      | (0, _)     -> bits (at + 1) sum counts codes
+      | (_, 0)     -> never
+      | (n, count) -> bits (at + 1) (sum + n * count) counts codes
+  )
+  | _ sum _ _ -> sum
+
+let never : u32 := 4294967295
 
 let plain : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | data xs -> (
@@ -191,12 +265,13 @@ let greater : u32 -> u32 -> u32 :=
   | a b when b < a -> a
   | _ b            -> b
 
-// The section with codes, or the plain one if that is not larger. Up to 1,023 literals
-// stand in one stream, and more in four.
+// The section with the new codes or with those of before, or the plain one if that is not
+// larger. fresh and again are the bits that the literals take with either. Up to 1,023
+// literals stand in one stream, and more in four.
 let packed :
-  bytes -> u32 -> u32 -> mut {o} (array u32 256) -> mut {r} (vec u8) ->
-    () / alloc, fail oom, state o, state r :=
-  | data top log codes xs -> (
+  bytes -> u32 -> u32 -> u32 -> u32 -> mut {o} (array u32 256) -> mut {p} past ->
+    mut {r} (vec u8) -> () / alloc, fail oom, state o, state p, state r :=
+  | data top log fresh again codes old xs -> (
     let n     := slice.len data;
     let start := vec.len xs;
     let (size, form, wide) := match n with
@@ -204,20 +279,45 @@ let packed :
       | _ when n < 16384 -> (4, 2, 18)
       | _                -> (5, 3, 22);
     number size 0 xs;
-    let told := weights top log codes xs;
-    weighed log codes;
-    match form with
-      | 0 -> stream 0 n data codes xs
-      | _ -> quarters data codes xs;
+    let told := fresh < never ∧ weights top log codes xs;
+    let cost := match told with
+      | true  -> vec.len xs - start - size + (fresh >> 3)
+      | false -> never;
+    let kind := match again < never ∧ again >> 3 ≤ cost with
+      | true -> (
+        vec.truncate (start + size) xs;
+        streams form data old.codes xs;
+        3
+      )
+      | false when told -> (
+        weighed log codes;
+        streams form data codes xs;
+        2
+      )
+      | false -> 0;
     let made := vec.len xs - start - size;
-    match told ∧ made < n with
-      | true  ->
-        patch size start (u64 (2 | form << 2 | n << 4) | (u64 made << (wide & 63))) xs
+    match 0 < kind ∧ made < n with
+      | true  -> (
+        let sizes := u64 made << (wide & 63);
+        patch size start (u64 (kind | form << 2 | n << 4) | sizes) xs;
+        match kind with
+          | 2 -> (
+            old.log := log;
+            copied 0 codes old.codes
+          )
+          | _ -> ()
+      )
       | false -> (
         vec.truncate start xs;
         plain data xs
       )
   )
+
+let streams :
+  u32 -> bytes -> ref (array u32 256) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r :=
+  | 0 data codes xs -> stream 0 (slice.len data) data codes xs
+  | _ data codes xs -> quarters data codes xs
 
 // Put the weights of the bytes below the last one that occurs, whose weight follows from
 // them. They are packed if that is smaller. Else they have four bits each, which only 128

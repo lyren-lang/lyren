@@ -69,6 +69,7 @@ value ()
 | `into_with dict limit xs packed` | as `into` | The same as `into` for frames that may need the dictionary |
 | `frame_with dict limit xs start data` | as `frame` | The same as `frame` with a dictionary |
 | `write xs data` | `() / alloc, fail oom, state r` | Puts [one frame](#writing) with `data` behind the bytes of the vec `xs` |
+| `write_with dict xs data` | as `write` | The same as `write` for a reader that has the dictionary |
 | `explain flaw` | `str` | A few words for what is wrong |
 
 ## Reading
@@ -110,6 +111,9 @@ look alike, such as answers of one server.
 - Any other bytes are a dictionary without a number, as they are.
 - `into_with` gives each frame of a file the dictionary anew. A frame that names no
   dictionary may use it all the same, and one that names another gives `dictionary id`.
+- `write_with` starts copies in the dictionary, uses its code, tables and distances where
+  that saves bytes, and puts its number into the head. While it runs, the dictionary and
+  the data stand together in a vec from `alloc`.
 - A copy reaches the bytes behind the head, as RFC 8878 says. zstd also reads damaged
   frames whose copies reach the head itself.
 
@@ -126,7 +130,9 @@ look alike, such as answers of one server.
   stay as they are if there are fewer than 32 or if codes save nothing.
 - The three tables of the [sequences](steps.lyr) are chosen for each block: the one that the
   format fixes, one [that fits the block](fitted.lyr) if it saves more than its shares cost,
-  or a single code.
+  a single code, or the one of the block before. The code of the literals may stay as well.
+- A block that has its bytes as they are ends that. The tables that the writer tried for it
+  are not the ones that a reader has, so the next block brings its own.
 - A block that would not get smaller has its bytes as they are, so 131,072 bytes grow by
   three at most, and the head and the sum take 14 or fewer.
 
@@ -136,8 +142,7 @@ look alike, such as answers of one server.
 | A page in Japanese | 10,050 | 4,582 | 4,383 |
 | `/bin/ls` of macOS | 154,208 | 31,272 | 30,883 |
 
-The writer takes the first copy that it finds. It does not look for a longer one or keep a
-table for the next block.
+The writer takes the first copy that it finds, and does not look for a longer one.
 
 ## How it works
 
@@ -181,6 +186,8 @@ and the others their fastest one. Go `internal/zstd` and Zig `std` only read.
   1.20.3, Go 1.27.3, ruzstd 0.9.1 and Zig 0.17.1.
 - ruzstd and Zig `std` took a frame with a wrong sum here. The others refuse it.
 - Node.js makes a new buffer for each call, which counts most for small data.
+- The tables are from before the dictionaries. The room for their tables makes 1,000 bytes
+  take about 3 percent longer to read and 7 to write. For megabytes nothing changed.
 
 The loops that take most of the time call nothing, so what they need stays in registers.
 Reading goes in turns of 64 sequences: [one loop](sequences.lyr) takes their numbers from
@@ -214,7 +221,9 @@ copy beyond the window, but not beyond the data.
 For dictionaries, zstd 1.5.7 wrote 1,200 frames at levels from -5 to 22, with 16
 dictionaries from 1 byte to 400,000. This module read all of them. Of 24,000 changed frames
 both read 4,502, to the same data. Of 30,000 changed dictionaries both took the same ones,
-with the same data.
+with the same data. zstd unpacked 6,000 frames that this writer made with these dictionaries
+or without one, and all were right. For data below 1,000 bytes and a trained dictionary
+they were as large as those of level 1, within a hundredth in sum.
 
 The [transcript](../../../tests/next/zstd/transcript.txt) runs the program of this page with
 the evaluator and as a native program.

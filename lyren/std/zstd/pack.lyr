@@ -17,62 +17,114 @@ let env.std.(
   encoding.binary.(little),
   num.u64.(trailing_zeros),
   zstd.bits.(keep, piece),
-  zstd.coded, zstd.steps,
+  zstd.coded,
+  zstd.dict.(dict),
+  zstd.moves.(smaller),
+  zstd.steps,
   zstd.writer.(number, patch),
   zstd.xxh64,
 )
 
-// Put the frame of some bytes behind the bytes of a vec.
-let {pub} frame : mut {r} (vec u8) -> bytes -> () / alloc, fail oom, state r :=
-  | xs data -> (
-    head (slice.len data) xs;
-    // A small table for little data, since its places have to be 0 at the start.
-    match slice.len data ≤ 4096 with
-      | true  -> (
-        let heads := mut (stack.array u32 1024);
-        packed heads[0..1024] data xs
-      )
-      | false -> (
-        let heads := mut (stack.array u32 16384);
-        packed heads[0..16384] data xs
+// Put the frame of some bytes behind the bytes of a vec. Copies may start in the last
+// bytes of the dictionary. For them the dictionary and the data stand in one vec.
+let {pub} frame :
+  ref dict -> mut {r} (vec u8) -> bytes -> () / alloc, fail oom, state r :=
+  | known xs data -> (
+    head known.id (slice.len data) xs;
+    match (slice.len known.data, slice.len data) with
+      | (0, _)    -> sized known 0 data xs
+      | (_, 0)    -> sized known 0 data xs
+      | (size, _) -> (
+        let all  := mut (vec.empty ());
+        let from := size - smaller size window;
+        keep (piece from size known.data) all;
+        let first := vec.len all;
+        keep data all;
+        sized known first (vec.view all) xs
       );
     let sum := xxh64.of data;
     number 4 (u32 (sum & 0xffffffff)) xs
   )
 
-// The blocks of some bytes. heads has the last place for each key, or 0.
+// A small table for little data, since its places have to be 0 at the start.
+let sized :
+  ref dict -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | known first data xs -> match slice.len data ≤ 4096 with
+    | true  -> (
+      let heads := mut (stack.array u32 1024);
+      packed heads[0..1024] known first data xs
+    )
+    | false -> (
+      let heads := mut (stack.array u32 16384);
+      packed heads[0..16384] known first data xs
+    )
+
+// The blocks of the bytes from an index on. heads has the last place for each key, or 0.
 let packed :
-  mut {h} (slice u32) -> bytes -> mut {r} (vec u8) ->
+  mut {h} (slice u32) -> ref dict -> u32 -> bytes -> mut {r} (vec u8) ->
     () / alloc, fail oom, state h, state r :=
-  | heads data xs -> (
-    let far   := mut (last (one := 1, two := 4, three := 8));
+  | heads known first data xs -> (
+    let far := mut (distances known.tables.far);
+    let old := mut (learned known);
+    steps.given known.tables old.tables;
+    marked 0 first data heads;
     let parts := mut (vec.empty ());
     let plain := mut (vec.empty ());
-    blocks ((slice.len data >> 17) + 1) 0 data heads far parts plain xs
+    blocks ((slice.len data - first >> 17) + 1) first data heads far old parts plain xs
   )
 
-// The head has the size of the data and says that a sum follows. Up to 8 MiB the window
+let distances : (u32, u32, u32) -> last :=
+  | (one, two, three) -> last (one := one, two := two, three := three)
+
+let learned : ref dict -> past :=
+  | known -> past (code := coded.given known.code, tables := steps.empty ())
+
+// Remember each place of the dictionary.
+let marked : u32 -> u32 -> bytes -> mut {h} (slice u32) -> () / state h :=
+  | at stop data heads when at < stop -> (
+    mark at data heads;
+    marked (at + 1) stop data heads
+  )
+  | _ _ _ _ -> ()
+
+// What the reader has from the block before.
+let past := (
+  code   : coded.past,
+  tables : steps.past,
+)
+
+// The head has the size of the data and says that a sum follows. The number of a
+// dictionary takes one byte, two or four. Up to 8 MiB the window
 // is the data itself. For more the head names a window of 8 MiB, which each reader has
 // to take.
-let head : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
-  | size xs -> (
+let head : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | id size xs -> (
     number 4 0xfd2fb528 xs;
+    let (named, bytes) := match id with
+      | 0                 -> (u32 0, u32 0)
+      | _ when id < 256   -> (1, 1)
+      | _ when id < 65536 -> (2, 2)
+      | _                 -> (3, 4);
     match size with
       | _ when size < 256    -> (
-        number 1 0x24 xs;
-        number 1 size xs
+        number 1 (0x24 | named) xs;
+        number bytes id   xs;
+        number 1     size xs
       )
       | _ when size < 65792  -> (
-        number 1 0x64 xs;
+        number 1 (0x64 | named) xs;
+        number bytes id xs;
         number 2 (size - 256) xs
       )
       | _ when size ≤ window -> (
-        number 1 0xa4 xs;
-        number 4 size xs
+        number 1 (0xa4 | named) xs;
+        number bytes id   xs;
+        number 4     size xs
       )
       | _ -> (
-        number 2 0x6884 xs;
-        number 4 size   xs
+        number 2 (0x6884 | named) xs;
+        number bytes id   xs;
+        number 4     size xs
       )
   )
 
@@ -88,40 +140,44 @@ let last := (
 // Blocks of 131,072 bytes and a last one with the rest. A block that would not get
 // smaller has its bytes as they are.
 let blocks :
-  u32 -> u32 -> bytes -> mut {h} (slice u32) -> mut {f} last ->
+  u32 -> u32 -> bytes -> mut {h} (slice u32) -> mut {f} last -> mut {o} past ->
     mut {q} (vec (u32, u32, u32)) -> mut {l} (vec u8) -> mut {r} (vec u8) ->
-    () / alloc, fail oom, state f, state h, state l, state q, state r :=
-  | left from data heads far parts plain xs when 0 < left ∧ from ≤ slice.len data -> (
-    let size := match slice.len data - from ≤ 131072 with
-      | true  -> slice.len data - from
-      | false -> 131072;
-    let stop  := from + size;
-    let final := match stop < slice.len data with
-      | true  -> 0
-      | false -> 1;
-    let start := vec.len xs;
-    number 3 0 xs;
-    vec.truncate 0 parts;
-    let (one, two, three) := (far.one, far.two, far.three);
-    let used := scan size from from stop data heads far parts;
-    body from used stop data parts plain xs;
-    let made := vec.len xs - start - 3;
-    match made < size with
-      | true  -> patch 3 start (u64 (final | 4 | made << 3)) xs
-      | false -> (
-        // A reader sees no distances of a block that has its bytes as they are.
-        far.one := one;
-        far.two := two;
-        far.three := three;
-        vec.truncate start xs;
-        number 3 (final | size << 3) xs;
-        keep (piece from stop data) xs
-      );
-    match final with
-      | 1 -> ()
-      | _ -> blocks (left - 1) stop data heads far parts plain xs
-  )
-  | _ _ _ _ _ _ _ _ -> ()
+    () / alloc, fail oom, state f, state h, state l, state o, state q, state r :=
+  | left from data heads far old parts plain xs
+    when 0 < left ∧ from ≤ slice.len data -> (
+      let size := match slice.len data - from ≤ 131072 with
+        | true  -> slice.len data - from
+        | false -> 131072;
+      let stop  := from + size;
+      let final := match stop < slice.len data with
+        | true  -> 0
+        | false -> 1;
+      let start := vec.len xs;
+      number 3 0 xs;
+      vec.truncate 0 parts;
+      let (one, two, three) := (far.one, far.two, far.three);
+      let used := scan size from from stop data heads far parts;
+      body from used stop data parts old plain xs;
+      let made := vec.len xs - start - 3;
+      match made < size with
+        | true  -> patch 3 start (u64 (final | 4 | made << 3)) xs
+        | false -> (
+          // A reader sees no distances and no tables of a block that has its bytes as they
+          // are. Those from before are gone here, so the next block makes new ones.
+          far.one := one;
+          far.two := two;
+          far.three := three;
+          old.code.log := 0;
+          old.tables.known := false;
+          vec.truncate start xs;
+          number 3 (final | size << 3) xs;
+          keep (piece from stop data) xs
+        );
+      match final with
+        | 1 -> ()
+        | _ -> blocks (left - 1) stop data heads far old parts plain xs
+    )
+  | _ _ _ _ _ _ _ _ _ -> ()
 
 // Look for copies up to the end of a block. A step is a number of literals, the length of
 // a copy and what tells its distance. since is where the literals start that no step has
@@ -279,14 +335,15 @@ let singles : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
 // The two sections of a block. The literals stand in the data between the copies, and
 // plain is the room to put them together.
 let body :
-  u32 -> u32 -> u32 -> bytes -> ref (vec (u32, u32, u32)) -> mut {l} (vec u8) ->
-    mut {r} (vec u8) -> () / alloc, fail oom, state l, state r :=
-  | from used stop data parts plain xs -> (
+  u32 -> u32 -> u32 -> bytes -> ref (vec (u32, u32, u32)) -> mut {o} past ->
+    mut {l} (vec u8) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state l, state o, state r :=
+  | from used stop data parts old plain xs -> (
     vec.truncate 0 plain;
     gathered 0 from data parts plain;
     keep (piece used stop data) plain;
-    coded.section (vec.view plain) xs;
-    steps.section parts xs
+    coded.section (vec.view plain) old.code xs;
+    steps.section parts old.tables xs
   )
 
 let gathered :

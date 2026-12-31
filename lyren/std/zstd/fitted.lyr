@@ -4,7 +4,7 @@
 let env.core.(
   arith.(div),
   array.(array, vec),
-  bool.(false, true),
+  bool.(bool, false, true),
   effect.(fail, state),
   failure.(oom),
   mem.(alloc, mut, ref, stack),
@@ -12,38 +12,71 @@ let env.core.(
 )
 let env.std.(
   zstd.bits.(width),
-  zstd.fse, zstd.turns,
+  zstd.fse,
+  zstd.fse.(table),
+  zstd.turns,
   zstd.turns.(turns),
   zstd.writer.(begin, fill, number, put),
 )
 
 // Choose a table for n codes with these counts, and put what names it behind the bytes of
-// a vec. t has the table that the format fixes, and then the chosen one. most is the
-// largest log. The answer is the mode: 0 for the fixed table, 1 for a single code and 2
-// for a table of their own.
+// a vec. usual is the table that the format fixes. t has the one that the reader has from
+// before, if the third input says so, and then the chosen one. fixed is room for one more.
+// most is the largest log. The answer is the mode: 0 for the fixed table, 1 for a single
+// code, 2 for a table of their own and 3 for the one from before.
 let {pub} choose :
-  u32 -> u32 -> ref (array u32 64) -> mut {t} turns -> mut {r} (vec u8) ->
+  u32 -> u32 -> bool -> ref (array u32 64) -> ref table -> mut {f} turns ->
+    mut {t} turns -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, state f, state r, state t :=
+  | most n true counts usual fixed t xs -> (
+    turns.take usual fixed;
+    let first := cost 0 0 fixed.log counts fixed.shares;
+    let again := cost 0 0 t.log     counts t.shares;
+    match named most n counts (smaller first again) t xs with
+      | 0 when again < first -> 3
+      | 0    -> (
+        turns.take usual t;
+        0
+      )
+      | mode -> mode
+  )
+  | most n false counts usual _ t xs    -> (
+    turns.take usual t;
+    named most n counts (cost 0 0 t.log counts t.shares) t xs
+  )
+
+// Choose a single code or a table of their own if it costs less than the best other one,
+// or 0.
+let named :
+  u32 -> u32 -> ref (array u32 64) -> u32 -> mut {t} turns -> mut {r} (vec u8) ->
     u32 / alloc, fail oom, state r, state t :=
-  | most n counts t xs when 2 ≤ n -> (
+  | _ n _ _ _ _ when n < 2   -> 0
+  | most n counts other t xs -> (
     let largest := highest 0 0 counts;
     match counts[largest & 63] with
-      | count when count = n -> (
-        let table := mut (fse.empty ());
-        number 1 largest xs;
-        fse.single largest table;
-        turns.take table t;
-        1
-      )
-      | _                    -> own (smaller most (greater 5 (width n))) n counts t xs
+      | count when count = n -> one largest other t xs
+      | _ -> own (smaller most (greater 5 (width n))) n other counts t xs
   )
-  | _ _ _ _ _ -> 0
+
+// A single code costs the byte that names it.
+let one :
+  u32 -> u32 -> mut {t} turns -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, state r, state t :=
+  | symbol other t xs when 2048 < other -> (
+    let table := mut (fse.empty ());
+    number 1 symbol xs;
+    fse.single symbol table;
+    turns.take table t;
+    1
+  )
+  | _ _ _ _ -> 0
 
 // Try a table with two to the power of log cells, which are more than n unless log is the
-// largest one, so there is one for each code.
+// largest one, so there is one for each code. It has to cost less than the best other one.
 let own :
-  u32 -> u32 -> ref (array u32 64) -> mut {t} turns -> mut {r} (vec u8) ->
+  u32 -> u32 -> u32 -> ref (array u32 64) -> mut {t} turns -> mut {r} (vec u8) ->
     u32 / alloc, fail oom, state r, state t :=
-  | log n counts t xs -> (
+  | log n other counts t xs -> (
     let size   := u32 1 << (log & 15);
     let shares := mut (stack.array u32 64);
     let sum    := shared 0 0 n size counts shares;
@@ -51,8 +84,7 @@ let own :
     let start := vec.len xs;
     told log size shares xs;
     let named := vec.len xs - start << 11;
-    let fixed := cost 0 0 t.log counts t.shares;
-    match named + cost 0 0 log counts shares < fixed with
+    match named + cost 0 0 log counts shares < other with
       | true  -> (
         let table := mut (fse.empty ());
         fse.build log shares[0..64] table;
@@ -165,15 +197,21 @@ let skipped :
   )
   | _ _ _ _ _ _ -> ()
 
-// About how many bits the codes take with some shares, in parts of 256.
+// About how many bits the codes take with some shares, in parts of 256, or never if one of
+// them has no share.
 let cost : u32 -> u32 -> u32 -> ref (array u32 64) -> ref (array u32 64) -> u32 :=
   | at sum log counts shares when at < 64 -> (
-    let each := match counts[at] with
-      | 0     -> 0
-      | count -> count * ((log << 8) - logarithm shares[at]);
-    cost (at + 1) (sum + each) log counts shares
+    match (counts[at], shares[at]) with
+      | (0, _) -> cost (at + 1) sum log counts shares
+      | (_, 0) -> never
+      | (count, share) -> (
+        let each := count * ((log << 8) - logarithm share);
+        cost (at + 1) (sum + each) log counts shares
+      )
   )
   | _ sum _ _ _ -> sum
+
+let never : u32 := 4294967295
 
 // The logarithm to the base of 2 in parts of 256, on a line between two powers of 2.
 let logarithm : u32 -> u32 :=
