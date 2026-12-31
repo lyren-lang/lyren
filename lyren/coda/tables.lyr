@@ -2,11 +2,19 @@
 // stand among the texts of data.lyr, each with its length in front. A loan is an address
 // then, and nothing fills a place, see constants.lyr for all other constants.
 //
-// Only Program mode does this. A library has its texts in front of the bump heap and would
-// need one for its tables, too.
+// A library has its texts in front of the bump heap, whose start is known only at the end.
+// So its tables stand behind the places of the other constants, in a segment of their own.
+// Their bytes wait at the end of the pool of data.lyr. A shader has no start data.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
+
+// The room for the tables of a library, its offset among the places and how much is taken.
+let table_room_off := fr_meta_base + 240
+
+let table_from_off := fr_meta_base + 244
+
+let table_used_off := fr_meta_base + 248
 
 // The word of a declaration in the table of places has this bit for a table, and behind it
 // the address once the first loan has put the bytes there. A place has 16 MiB at most.
@@ -17,7 +25,8 @@ let table_bit := 2147483648
 // that finds no room there anymore gets a place.
 let table_gets_room : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
   | b e f index at -> match table_bytes b e f index at with
-    | 0     -> false
+    | 0 -> false
+    | count when opposite (fr_is_prog f) -> table_gets_place f index count
     | count -> (
       let room := fr_text_room f + data_record_size count + 4;
       match data_pool_limit < room with
@@ -29,13 +38,38 @@ let table_gets_room : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
         )
     )
 
+let table_gets_place : bytes -> u32 -> u32 -> bool :=
+  | f index count -> (
+    let room := table_room f + round_up count 8;
+    match data_pool_limit < fr_text_room f + room with
+      | true  -> false
+      | false -> (
+        let _ := store_word f table_room_off room;
+        let _ := store_word f (fr_place_word index) table_bit;
+        true
+      )
+  )
+
+let table_room : bytes -> u32 :=
+  | f -> load_word f table_room_off
+
+// Reserve the tables of a library behind all places, once the scan knows both.
+let table_plan : bytes -> u32 :=
+  | f -> match table_room f with
+    | 0    -> 0
+    | room -> (
+      let from := round_up (load_word f fr_place_room_off) 64;
+      let _    := store_word f table_from_off from;
+      store_word f fr_place_room_off (from + room)
+    )
+
 // The bytes of the array, or 0 if a word of it is not known or this is no array of numbers.
 let table_bytes : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e f index at -> (
     let value := unwrapped b (declaration_value e index);
-    match fr_is_prog f with
-      | false -> 0
-      | true  -> match node_kind b value = tree_array with
+    match gpu_asked f with
+      | true  -> 0
+      | false -> match node_kind b value = tree_array with
         | false -> 0
         | true  -> table_size b e (table_first b value) (table_element e index) at
   )
@@ -79,6 +113,7 @@ let table_count : bytes -> u32 -> u32 -> u32 :=
 // last text, which may turn out to have the same ones.
 let table_address : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e f index word at -> match word - table_bit with
+    | 0 when opposite (fr_is_prog f) -> table_placed b e f index at
     | 0 -> (
       let _     := table_align f;
       let elem  := table_element e index;
@@ -95,6 +130,29 @@ let table_address : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         )
     )
     | address -> address
+
+let table_placed : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f index at -> (
+    let _     := ir_use_memory f at;
+    let elem  := table_element e index;
+    let width := coda_layout_size e elem at;
+    let used  := load_word f table_used_off;
+    let from  := table_bytes_at f + used;
+    let item  := table_first b (unwrapped b (declaration_value e index));
+    let stop  := table_put b e f item elem width from at;
+    let addr  := table_segment f + used;
+    let _     := store_word f table_used_off (used + round_up (stop - from) 8);
+    let _     := store_word f (fr_place_word index) (table_bit + addr);
+    addr
+  )
+
+// Where the bytes of the tables wait for the end of the module.
+let table_bytes_at : bytes -> u32 :=
+  | f -> data_buf_base + data_pool_limit - table_room f
+
+// The address of the first table of a library.
+let table_segment : bytes -> u32 :=
+  | f -> fr_place_at f (load_word f table_from_off + 1)
 
 // An empty text in front moves the numbers to a multiple of 8.
 let table_align : bytes -> u32 :=

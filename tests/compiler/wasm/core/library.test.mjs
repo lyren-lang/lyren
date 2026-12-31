@@ -221,6 +221,36 @@ test('one instance reuses temporary text, list and closure storage', () => {
   assert.deepEqual(fn_0(123), [0, 9, 1.25])
 })
 
+test('tables of numbers are data beside texts and arrays that a run fills', () => {
+  const plain = dir + '/tables.wasm'
+  const host = dir + '/tables-host.wasm'
+  const source = 'tests/compiler/wasm/core/tables.lyr'
+  for (const args of [[source, '--out', plain], ['--import-memory', source, '--out', host]]) {
+    const result = build('--wasm-core', ...args)
+    assert.equal(result.status, 0, result.stderr)
+  }
+  const instance = (path, env = {}) =>
+    new WebAssembly.Instance(new WebAssembly.Module(readFileSync(path)), { env }).exports
+  const memory = new WebAssembly.Memory({ initial: 80 })
+  for (const x of [instance(plain), instance(host, { memory })]) {
+    const all = name => [0, 1, 2, 3, 4, 5].map(i => x[name](i))
+    const text = (at, length) => Buffer.from(x.memory.buffer, at, length).toString()
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual(all('small'), [1, 3, 5, 7, 255, 0])
+      assert.deepEqual(all('wide'), [-1n, 1n, 0x0123456789abcdefn, 0n, 0n, 0n])
+      assert.deepEqual(all('real'), [0.5, -1.5, 1e300, 0, 0, 0])
+      assert.deepEqual(all('signed'), [-1, 7, -2147483648, 0, 0, 0])
+      assert.deepEqual(all('empty'), [0, 0, 0, 0, 0, 1])
+      assert.deepEqual(all('filled'), [8, 10, 12, 0, 0, 0])
+      assert.equal(text(...x.name(0)), 'zero')
+      const [failed, at] = x.joined(1234567)
+      assert.equal(failed, 0)
+      const length = new DataView(x.memory.buffer).getUint32(at, true)
+      assert.equal(text(at + 4, length), 'more: 1234567')
+    }
+  }
+})
+
 test('aligned allocation alone triggers reuse for 64-bit atomics', () => {
   const src = dir + '/atomic.lyr'
   const path = dir + '/atomic.wasm'

@@ -32,6 +32,16 @@ and the verdict would depend on that one.
 In Library mode the same count tells whether the frames have to stand behind the
 texts.
 
+## Tables of a library
+
+The bump heap of a library starts behind its texts, so more data there would leave less
+of the heap. Its [tables](tables.lyr) of numbers have a second segment instead, behind the
+[places](constants.lyr) of the other constants. The scan adds up their room before the
+frames get their address. The first loan of a table puts its bytes at the end of the pool,
+where they wait for the end of the module. A table that nothing lends takes room in memory
+but none in the file. If texts and tables together could overflow the pool, a table gets a
+place that a run fills.
+
 ## Bytes without a length
 
 Only a `string` needs its length in front of its bytes. The value of a `str` has the length
