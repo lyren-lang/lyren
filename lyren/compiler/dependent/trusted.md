@@ -256,7 +256,12 @@ The cell also names the environment and the round. A private pairing of
 dimensions can use the same slot for a successful comparison. Before
 replay, [the kernel](kernel.lyr) clears the slot on every induction and
 checks all three fields. A cache hit never supplies a typing judgment.
-See [the five motives in PRF.SUM.160–161](../../.x/tests/evidence/sums/copied_squares.lyr).
+With no pending substitution, `same_fields` compares the three fields
+directly. Reentering `compare_open` for every child of a nested induction
+can leave too little fuel for export after checking succeeds.
+[Suite 92](../../../tests/compiler/evidence/theorems.lyr) requires the final
+declaration and export trailer for [the five motives of PRF.SUM.161](../../.x/tests/evidence/sums/copied_squares.lyr)
+and rejects a duplicated motive in place of the one for the outer sum.
 
 When `substitution.rebind` renews a key, `kernel_uses.fresh_key` verifies the new usage: numerals/absent stay unchanged; names are looked up via `assigned` independently of [faces.lyr](faces.lyr) (first cell `25` with same key directly, call `32` binds lambda key only, unbound keeps key, never null; [usages.md](../../../tests/compiler/evidence/usages.md#symbolic-substitution)).
 
