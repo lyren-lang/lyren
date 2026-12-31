@@ -438,9 +438,9 @@ along the longer axis only if it halves the number of groups or better.
 Keep the square tile for k above 256, and for strided reads across
 several output columns when k exceeds 8. Strips accumulate one output
 per lane without barriers. Inline up to four terms and loop over longer
-products. From k = 32, guard the entire strip lane before either load.
-Accumulate four terms per iteration, then emit the last zero to three
-terms directly. At 1 × 256 × 4,096, 32 alternating pairs including copies
+products. For k = 5–31, take two terms per turn if the long axis fills
+at least 64 groups exactly. From k = 32, guard the lane once, taking
+four terms per turn. At 1 × 256 × 4,096, 32 alternating pairs including copies
 took 486 → 436.5 µs on M2 Max and 771 → 656.5 µs on SwiftShader.
 See [strip comparisons](matrix.md#strip-loops) for the cutoff.
 

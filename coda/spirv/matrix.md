@@ -185,7 +185,50 @@ were 460.5 to 449.5 µs and 2,463 to 2,054.5 µs. At 4 × 32 × 16,384
 SwiftShader took 1,009 to 1,099 µs. Reversing the shape order and
 which shader launched first gave 808.5 to 688 µs there. Below 32
 terms the same loop lost at 3 × 12 × 16,384 on SwiftShader, taking
-416.5 to 439.5 µs. Keep the one-term loop for depths 5 through 31.
+416.5 to 439.5 µs. This trial used a guard before the four-term loop.
+
+#### Complete strips with 5 to 31 terms
+
+In a row strip the dispatch launches n columns for each of m rows.
+In a column strip it launches m rows for each of n columns. If the
+long axis is a multiple of 64, every lane owns a live output. With
+at least 64 such groups along that axis, read two products per loop
+turn and emit one final product for an odd depth. No branch around the
+store or masking inside the loop is needed. Shorter axes, partial
+strips and rectangles keep their guards. Standalone and native float
+shaders retain their schedules.
+
+Compare against `18b2ca8183` with the dispatch replay above. Run the
+following 54 shapes, then reverse the shape order and exchange the
+two dispatch files. Each session uses six warmups and 32 alternating
+pairs with changing inputs, transfers, completion and a host check.
+
+```bash
+widths=(4160 8256 12288 16320 31744)
+for ((k=5; k<=31; k++)); do
+  w=${widths[k%5]}
+  printf '%d %d 1\n%d %d %d\n' "$w" "$k" "$((1+k%4))" "$k" "$w"
+done
+```
+
+| Driver | Lower medians, forward / reverse | Median old/new ratio |
+| --- | ---: | ---: |
+| M2 Max via MoltenVK | 44 / 41 | 1.021 / 1.031 |
+| SwiftShader | 50 / 52 | 1.070 / 1.071 |
+
+At 31,744 × 19 × 1, MoltenVK took 383.5 → 339 µs and 401.5 → 350.5 µs.
+At 4 × 27 × 12,288 it took 300 → 524 µs and 279 → 292.5 µs.
+Three repeats did not reproduce the large forward loss. All three
+still lost in reverse, by 8–8.5 µs. SwiftShader won both orders on
+all three repeats.
+
+The two-term loop adds 48 bytes at even depths and 244 at odd depths.
+Four terms also helped warm times but raised first-call time on SwiftShader.
+Repeat the fresh-session comparison above for 4096 × 8 × 1, 3 × 12 × 16384,
+16384 × 15 × 1 and 4 × 31 × 4096, once in each order. The first-call
+median on SwiftShader rose from 12.79 to 17.05 ms. Through 4,096 calls
+including setup, five of eight totals fell on MoltenVK and seven on
+SwiftShader. For 4096 × 8 × 1, both drivers lost in reverse order.
 
 ### Direct reads
 

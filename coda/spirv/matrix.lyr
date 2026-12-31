@@ -99,22 +99,29 @@ let stripe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // along a column the right operand is. No intermediate tile escapes.
 let strip : bytes -> u32 -> u32 :=
   | b layout -> (
-    let m := lit b (plan.a     b);
-    let k := lit b (plan.b_dim b);
-    let n := lit b (plan.c     b);
+    let m     := lit b (plan.a b);
+    let depth := plan.b_dim b;
+    let k     := lit b depth;
+    let n     := lit b (plan.c b);
     let (i, j, valid) := match layout with
+      | 1 when pair_strip depth (plan.c b) -> (row b, index, 0)
+      | 2 when pair_strip depth (plan.a b) -> (index, row b, 0)
       | 1 -> (row b, index, less b index n)
       | 2 -> (index, row b, less b index m)
       | _ -> rectangle b layout m n;
     let start := multiply b i k;
-    match plan.b_dim b with
-      | depth when 31 < depth -> (
+    match depth with
+      | _ when valid = 0  -> (
+        let value := long_strip b start j n depth 0 2;
+        store_at b 2 (add b (multiply b i n) j) value
+      )
+      | _ when 31 < depth -> (
         let label := guard b valid;
-        let value := long_strip b start j n depth label;
+        let value := long_strip b start j n depth label 4;
         let _     := store_at b 2 (add b (multiply b i n) j) value;
         merge b label
       )
-      | depth -> (
+      | _ -> (
         let value := match depth < 5 with
           | true  -> unroll b start j n valid 0 depth zero
           | false -> (
@@ -127,15 +134,27 @@ let strip : bytes -> u32 -> u32 :=
       )
   )
 
-// A strip has no barriers. Enter the loop only for a live output,
-// using the selection's true block as the first predecessor of both phis.
-let long_strip : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b start j n depth label -> (
-    let tail := depth % 4;
+// A strip dispatch launches exactly one row of groups per short-axis
+// coordinate. A multiple of 64 fills every group on the long axis.
+// Reserve the larger two-term loop for at least 64 groups along it.
+let pair_strip : u32 -> u32 -> bool :=
+  | depth extent -> match true with
+    | _ when depth < 5     -> false
+    | _ when 31 < depth    -> false
+    | _ when extent < 4096 -> false
+    | _                    -> extent % 64 = 0
+
+// Complete strips start at the entry block. Otherwise the guard's
+// true block is the first predecessor of both loop phis.
+let long_strip : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start j n depth label step -> (
+    let tail := depth % step;
     let end  := lit b (depth - tail);
-    let h    := begin_at b end uint zero zero label;
-    let sum  := batch b start j n (h + 1) (h + 2) 4;
-    let _    := finish b h (lit b 4) sum;
+    let h    := match label with
+      | 0 -> begin b end
+      | _ -> begin_at b end uint zero zero label;
+    let sum := batch b start j n (h + 1) (h + 2) step;
+    let _   := finish b h (lit b step) sum;
     batch b start j n end (h + 2) tail
   )
 
