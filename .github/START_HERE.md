@@ -171,7 +171,7 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
 - [Sums](../lyren/compiler/dependent/sums.md#sharing-a-closed-method) reuse closed motives/methods (suite 35: two 80-addition folds); [checking releases scratch](../lyren/compiler/dependent/specialize.md#sharing-during-checking) (Hall, interpolation, folds, certificates) and CLI exports `schedule`, `max_flow`, `reed_solomon` ([binder reuse](../lyren/compiler/dependent/specialize.md#keeping-a-binder)), monads, lists, stable, [locks](../lyren/compiler/dependent/pairs.md#structures), [range transports](../lyren/std/proof/README.md#recovering-the-range-of-any-map-into-a-set), `menger`, and `dilworth` ([longer fresh units](../lyren/compiler/dependent/modules.md#audit-request)).
 - Suite 20 checks [constructor order across mutual sums](../lyren/compiler/dependent/trusted.md#constructor-order), [delayed bodies](../lyren/compiler/dependent/trusted.md#delayed-unfolding)/[domains](../lyren/compiler/dependent/implicits.md#calls-of-transparent-functions) and [nested function](../tests/compiler/evidence/usages.md#nested-function-types)/[pair types](../tests/compiler/evidence/usages.md#nested-pair-types); suite 92 checks [accepted-module LF header](../lyren/compiler/dependent/modules.md#checked-once); [long natural equality errors](../lyren/compiler/dependent/paths.md#reading-a-long-equality-error) inspect ≤4 reordered products/side and differing digits.
 - [Suite 92](../tests/compiler/evidence/theorems.lyr) checks `limits.lyr`, its imports
-  and [nineteen uses](../tests/compiler/evidence/usages.md#substituting-a-projection)
+  and [twenty-one uses](../tests/compiler/evidence/usages.md#substituting-a-projection)
   of `product_kept` after the original proof in one request D.
   For the example in [#8785](https://github.com/lyren-lang/lyren/issues/8785),
   run `lyr check --dependent fuel_probe.lyr` beside the three imported theorem files.
@@ -179,8 +179,10 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
   [reusing projections](../lyren/compiler/dependent/trusted.md#dependent-projections)
   raised the count from twenty at `88f8343dac` to twenty-one copies of
   `functions_pairs`. [Releasing scratch between pair comparisons](../lyren/compiler/dependent/trusted.md#rechecking-shared-terms)
-  raises it to twenty-two (suffixes `_2` through `_22` after the first).
-  The next copy gives E39 during kernel replay. Export with an empty policy rises
+  raised it to twenty-two. [Checking pair arguments under their bindings](../lyren/compiler/dependent/trusted.md#delayed-unfolding)
+  and releasing scratch after domain formation raise it to twenty-three
+  (suffixes `_2` through `_23` after the first), up from twenty-two at
+  `22fa7b5833`. The next copy gives E39. Export with an empty policy rises
   from seventeen to eighteen. The nineteenth runs out of records during replay.
   With [variable lookup](../tests/compiler/evidence/usages.md#looking-up-a-variable),
   requests D and P check twenty-one copies, up from twenty at `d33207bfb9`.

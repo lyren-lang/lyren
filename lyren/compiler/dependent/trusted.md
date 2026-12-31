@@ -179,9 +179,19 @@ which side repeats. A pair against a neutral still uses projection.
 that determines the order a discarded proof must establish.
 [Suite 92](../../../tests/compiler/evidence/theorems.lyr) repeats the state
 monad construction and rejects a different state set for the last adjunction.
-It also checks `limits.lyr` with eighteen more uses of `product_kept` under one
+It also checks `limits.lyr` with twenty-one more uses of `product_kept` under one
 fuel budget and rejects a wrong second projection
 ([#8785](https://github.com/lyren-lang/lyren/issues/8785)).
+
+For a call with checked inputs, [the kernel](kernel.lyr) derives each
+argument's type in the caller's scope. It compares that type with the
+domain under the bindings of the earlier inputs. A pair domain (46)
+keeps its outer tag, so replay can compare the two components without
+first building the whole substituted type. For other domains, replay still
+opens the type before the schema check in `verify_value`. At a binder,
+`verify_formation` leaves only a verdict. Its scratch can be released
+before adding the original key and domain to the scope
+([record cases 122–128](../../../tests/compiler/evidence/mutations.md#records-casesrecordslyr)).
 
 Substitution can also expose a function inside an already checked body.
 For `f x y`, [the elaborator](calls.lyr) substitutes each argument in the

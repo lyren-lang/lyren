@@ -45,7 +45,9 @@ All rejections exit `1` with `<CODE>@<OFFSET>` + LF; accepted cases exit `0` wit
 
 ## Records (`cases.records.lyr`)
 
-Bytes `31`, `38`, `50`, `51`, `56`, `57`, `59`, `60`, and `62–118` exit `0, K`; all others exit `1` with [E38 or E39](damaged.lyr) + LF:
+Bytes `31`, `38`, `50`, `51`, `56`, `57`, `59`, `60`, `62–118`, `122`, and `126` give
+exit status `0` and print `K`. The other cases give status `1` and print
+[E38 or E39](damaged.lyr) followed by LF.
 
 | Bytes | Evidence |
 | --- | --- |
@@ -59,6 +61,8 @@ Bytes `31`, `38`, `50`, `51`, `56`, `57`, `59`, `60`, and `62–118` exit `0, K`
 | `57`–`63` | `g := f` open `| x -> f x` full arena (`57`: `K`; `f := g` `58`: `E39@49`; with room `g x` `59`: `K`); labeled tail full arena (`60`: `K`; `61` fails; `62–63`: `p.0` specialization `K`). |
 | `64`–`112` | [Repeated type parameters](usages.md#repeated-type-parameters) (`0, K`). |
 | `113`–`121` | [Comparing open pairs](../../../lyren/compiler/dependent/tests/pairs.lyr) with one or two spare records. |
+| `122`–`125` | Compare an argument with a pair type under a pending substitution. |
+| `126`–`128` | Recover the binder and domain after checking formation. |
 
 Compare `(g x, h x)` at `(f x, f x)` under `x := y` with its instance at `y`.
 Each field needs one scratch record. Case `113` expects equality. Cases
@@ -67,6 +71,16 @@ respectively and expect inequality. With two slots, `117–118` reopen `f x`
 after `h y` has overwritten the record for `f y`. It must still equal `f y`
 and differ from `h y`. With one slot, `119–121` expect `E39@91` outside kernel
 replay, with no active round or in the last round, respectively.
+
+In a full arena, `122` checks a variable of type `(nat, nat)` against
+`(p, p)` under `p := nat`. With room, `123–125` change the first or
+second component to `bool` or omit the binding for `p`. Expect `E38@4`.
+
+With three records left, `126` derives `type 0 -> type 0` for the identity
+and checks the returned key and both occurrences of the domain.
+Cases `127–128` put a free variable in the domain or body and expect
+`E38@4`. Before releasing the scratch used to check the domain, `126`
+ran out of records. Opening the whole pair type did the same in `122` (`E39@91`).
 
 ## Paths, numbers, orders, transports, compositions, and higher sums
 
