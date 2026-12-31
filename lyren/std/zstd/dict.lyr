@@ -1,0 +1,71 @@
+// env.std.zstd.dict: bytes that both sides have before a frame, chapter 5 of RFC 8878.
+// Copies may reach into them. A dictionary with a head also brings the code, the tables
+// and the distances for the first block. See README.md.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  mem.(mut),
+  num.(u8, u32, u64),
+  option.(none, some),
+  text.(bytes),
+)
+let env.std.(
+  encoding.binary,
+  encoding.binary.(little),
+  zstd.bits.(cut, damaged, flaw, piece),
+  zstd.huffman, zstd.sequences,
+)
+
+// The number is 0 if the dictionary has none. The bytes are those that copies reach.
+let {pub} dict := (
+  id     : u32,
+  code   : huffman.code,
+  tables : sequences.tables,
+  data   : bytes,
+)
+
+// The dictionary of a frame that needs none.
+let {pub} empty : () -> dict :=
+  | () -> plain (bytes "")
+
+// Any bytes are a dictionary. Those that start with the number of the format have a head,
+// and it has to be right.
+let {pub} dict_of : bytes -> dict / fail flaw :=
+  | all -> match binary.u32_at little 0 all with
+    | some 0xec30a437 when 8 < slice.len all -> headed all
+    | _                                      -> plain all
+
+let plain : bytes -> dict :=
+  | data -> (
+    let code   := huffman.empty ();
+    let tables := sequences.empty ();
+    dict (id := 0, code := code, tables := tables, data := data)
+  )
+
+// Behind the numbers of the format and of the dictionary stand the code, the tables of the
+// distances, the copies and the runs, and three distances of four bytes each.
+let headed : bytes -> dict / fail flaw :=
+  | all -> (
+    let code   := mut (huffman.empty   ());
+    let tables := mut (sequences.empty ());
+    let first  := match huffman.read (piece 8 (slice.len all) all) code with
+      | 0    -> fail (damaged 8)
+      | size -> 8 + size;
+    let second := sequences.given first all tables;
+    let data   := piece (second + 12) (slice.len all) all;
+    let one    := distance second data all;
+    let two    := distance (second + 4) data all;
+    let three  := distance (second + 8) data all;
+    tables.far := (one, two, three);
+    let id := match binary.u32_at little 4 all with
+      | some id -> id
+      | none    -> 0;
+    dict (id := id, code := code, tables := tables, data := data)
+  )
+
+// A distance cannot reach beyond the bytes behind the head.
+let distance : u32 -> bytes -> bytes -> u32 / fail flaw :=
+  | at data all -> match binary.u32_at little at all with
+    | some back when 0 < back ∧ back ≤ slice.len data -> back
+    | _                                               -> fail (damaged at)

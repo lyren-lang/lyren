@@ -3,10 +3,11 @@
 [zstd.lyr](zstd.lyr) · [literals.lyr](literals.lyr) · [sequences.lyr](sequences.lyr) ·
 [huffman.lyr](huffman.lyr) · [fse.lyr](fse.lyr) · [codes.lyr](codes.lyr) ·
 [bits.lyr](bits.lyr) · [moves.lyr](moves.lyr) · [xxh64.lyr](xxh64.lyr) ·
-[pack.lyr](pack.lyr) ·
+[dict.lyr](dict.lyr) · [pack.lyr](pack.lyr) ·
 [coded.lyr](coded.lyr) · [steps.lyr](steps.lyr) · [fitted.lyr](fitted.lyr) ·
 [turns.lyr](turns.lyr) · [writer.lyr](writer.lyr) ·
-[Suite](spec.lyr) · [Suite of the written frames](write_spec.lyr) ·
+[Suite](spec.lyr) · [Suite of dictionaries](dict_spec.lyr) ·
+[Suite of the written frames](write_spec.lyr) ·
 [Standard library](../README.md)
 
 `env.std.zstd` reads and writes the frames of [RFC 8878](https://www.rfc-editor.org/rfc/rfc8878),
@@ -64,6 +65,9 @@ value ()
 | --- | --- | --- |
 | `into limit xs packed` | `() / alloc, fail oom, fail flaw, state r` | Puts what all frames of a file stand for behind the bytes of the vec `xs`, one after another |
 | `frame limit xs start data` | `u32 / alloc, fail oom, fail flaw, state r` | The same for one frame that starts at a byte of the data. The answer is the index of the byte behind it |
+| `dict_of bytes` | `dict / fail flaw` | A [dictionary](#dictionaries), which borrows the bytes |
+| `into_with dict limit xs packed` | as `into` | The same as `into` for frames that may need the dictionary |
+| `frame_with dict limit xs start data` | as `frame` | The same as `frame` with a dictionary |
 | `write xs data` | `() / alloc, fail oom, state r` | Puts [one frame](#writing) with `data` behind the bytes of the vec `xs` |
 | `explain flaw` | `str` | A few words for what is wrong |
 
@@ -77,7 +81,7 @@ the program. It fails with one of these, and `xs` then has what it had before:
 | `cut` | The bytes end too early. Every shorter part of a good frame gives this, and so does a file of no bytes |
 | `damaged at` | The head, the block, the section of a block or the sum from this byte on cannot stand there |
 | `too_large` | The data is larger than the limit |
-| `dictionary id` | The frame needs the dictionary with this number. The reader has no way to take one |
+| `dictionary id` | The frame needs the dictionary with this number, and the program gave none or another one |
 
 - The limit is the most bytes that the program is ready to take. If the head says that the
   data is larger, the reader fails before it unpacks a block.
@@ -85,8 +89,8 @@ the program. It fails with one of these, and `xs` then has what it had before:
   that has one.
 - A frame of a kind to skip gives no bytes. `frame` steps over it as well.
 - The window can have any size, since the unpacked bytes themselves are the window. A
-  program that wants to refuse a large one sets the limit. A copy from beyond the window,
-  which zstd takes for damage, is read as long as the data has the bytes.
+  program that wants to refuse a large one sets the limit. A copy from beyond the window
+  is read as long as the data has the bytes. zstd does the same where it still has them.
 - `into` takes bytes behind the last frame that are no frame as damage.
 - The literals of a block wait in a vec of their own, which takes up to 131,072 bytes from
   `alloc`. The tables are on the stack.
@@ -94,6 +98,20 @@ the program. It fails with one of these, and `xs` then has what it had before:
 In the [comparison](#how-it-is-tested) with zstd 1.6.0 the reader was stricter in one place.
 The codes of a stream have to end at its first bit, as RFC 8878 says. zstd takes some damaged
 streams that miss it by a few bits. The sum of a frame, if it has one, shows such damage.
+
+## Dictionaries
+
+A dictionary is bytes that both sides have before the frame. It pays for small data that
+look alike, such as answers of one server.
+
+- A file of `zstd --train` starts with `37 a4 30 ec`. It has a number, and a code, tables
+  and distances for the first block. `dict_of` checks them, and fails with `damaged at`
+  for an index in the dictionary.
+- Any other bytes are a dictionary without a number, as they are.
+- `into_with` gives each frame of a file the dictionary anew. A frame that names no
+  dictionary may use it all the same, and one that names another gives `dictionary id`.
+- A copy reaches the bytes behind the head, as RFC 8878 says. zstd also reads damaged
+  frames whose copies reach the head itself.
 
 ## Writing
 
@@ -192,6 +210,11 @@ lengths and distances.
 120,000 frames of zstd, cut or changed, stopped no program. Where both read one,
 the data was the same. This module read one that zstd refuses: a changed window size put a
 copy beyond the window, but not beyond the data.
+
+For dictionaries, zstd 1.5.7 wrote 1,200 frames at levels from -5 to 22, with 16
+dictionaries from 1 byte to 400,000. This module read all of them. Of 24,000 changed frames
+both read 4,502, to the same data. Of 30,000 changed dictionaries both took the same ones,
+with the same data.
 
 The [transcript](../../../tests/next/zstd/transcript.txt) runs the program of this page with
 the evaluator and as a native program.

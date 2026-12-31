@@ -17,7 +17,7 @@ let env.std.(
   zstd.bits.(ahead, below, damaged, flaw, high, keep, nowhere, piece, too_large, top),
   zstd.codes, zstd.fse,
   zstd.fse.(table),
-  zstd.moves.(again, ready, stretch, take),
+  zstd.moves.(again, ready, smaller, stretch, take),
 )
 
 // What stays from one block of a frame to the next: the three tables, whether there are
@@ -31,11 +31,13 @@ let {pub} tables := (
 )
 
 // Where the data of the frame starts in the vec, where the block has to end at the
-// latest, and whether the limit of the program is what ends it there.
+// latest, and whether the limit of the program is what ends it there. The bytes before
+// are those of a dictionary, which stand in front of the data for a copy.
 let {pub} room := (
   first   : u32,
   end     : u32,
   limited : bool,
+  before  : bytes,
 )
 
 let {pub} empty : () -> tables :=
@@ -103,6 +105,18 @@ let tabled : u32 -> bytes -> u32 -> mut {s} tables -> u32 / fail flaw, state s :
     fourth
   )
   | at _ _ _ -> fail (damaged at)
+
+// The three tables of a dictionary, from an index on, and the index behind them.
+let {pub} given : u32 -> bytes -> mut {s} tables -> u32 / fail flaw, state s :=
+  | from part t -> (
+    let second := brought 2 8 32 from   part false from   t.places;
+    let third  := brought 2 9 53 second part false second t.copies;
+    let fourth := brought 2 9 36 third  part false third  t.runs;
+    fse.note (u32 1 << (t.runs.log   & 15)) codes.runs[0..36]   t.runs;
+    fse.note (u32 1 << (t.copies.log & 15)) codes.copies[0..53] t.copies;
+    t.known := true;
+    fourth
+  )
 
 // The number of sequences and the index behind it, which is 0 if the bytes end before.
 let count_of : bytes -> (u32, u32) :=
@@ -355,7 +369,16 @@ let long :
     ready to plain xs;
     stretch (to + plain) count back xs;
     take plain used to literals xs[0..vec.len xs];
-    again count back (to + plain) xs[0..vec.len xs]
+    let copy := to + plain;
+    match back ≤ copy - room.first with
+      | true  -> again count back copy xs[0..vec.len xs]
+      | false -> (
+        // The copy starts in the dictionary, and may go on at the start of the data.
+        let deep := back - (copy - room.first);
+        let some := smaller count deep;
+        take some (slice.len room.before - deep) copy room.before xs[0..vec.len xs];
+        again (count - some) back (copy + some) xs[0..vec.len xs]
+      )
   )
 
 let allowed :
@@ -364,7 +387,7 @@ let allowed :
     match plain ≤ slice.len literals ∧ used ≤ slice.len literals - plain with
       | true  -> fits plain to at room
       | false -> fail (damaged at);
-    match 0 < back ∧ back ≤ to + plain - room.first with
+    match 0 < back ∧ back ≤ to + plain - room.first + slice.len room.before with
       | true  -> fits count (to + plain) at room
       | false -> fail (damaged at)
   )

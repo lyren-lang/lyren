@@ -1,0 +1,132 @@
+// What env.std.zstd does with a dictionary. zstd 1.5.7 made the dictionary from 3,000
+// small texts of JSON, and the frames that the suite reads.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  encoding.hex,
+  testing.(expect, it, missed, suite),
+  zstd,
+  zstd.(cut, damaged, dictionary, flaw, too_large),
+)
+
+let main :=
+  | () -> with suite
+    with it "reads copies out of any bytes, and on into the data"
+      expect (
+        behind "a rose is a rose" over
+      ) "a rose is a rose is a rose is a rose is a rose"
+      expect (behind "a rose is a rose" twice) "is a rose, is a rose"
+    with it "refuses a copy from before the dictionary"
+      expect (behind "s a rose" over) "damaged 11"
+      expect (behind "" over) "damaged 11"
+    with it "takes the tables and the distances of a dictionary"
+      expect (
+        read 999 trained one
+      ) "{\"id\": 0, \"name\": \"grace\", \"mail\": \"eve@example.org\", \"role\": \"writer\", \"active\": false, \"score\": 8276}"
+    with it "takes the code of a dictionary"
+      expect (
+        read 999 trained two
+      ) "{\"id\": 0, \"name\": \"ann\", \"mail\": \"carla@example.org\", \"role\": \"reader\", \"active\": true, \"score\": 7529}{\"id\": 1, \"name\": \"bob\", \"mail\": \"farid@example.org\", \"role\": \"writer\", \"active\": false, \"score\": 7269}"
+    with it "gives each frame of a file the dictionary anew"
+      let both := "${one}${one}"
+      expect (
+        read 999 trained (string.view both)
+      ) "{\"id\": 0, \"name\": \"grace\", \"mail\": \"eve@example.org\", \"role\": \"writer\", \"active\": false, \"score\": 8276}{\"id\": 0, \"name\": \"grace\", \"mail\": \"eve@example.org\", \"role\": \"writer\", \"active\": false, \"score\": 8276}"
+    with it "stops at the limit"
+      expect (read 102 trained one) "too large"
+    with it "names the dictionary that a frame needs"
+      expect (read 999 "" one) "dictionary 77"
+      expect (read 999 "616263" one) "dictionary 77"
+    with it "refuses a dictionary whose head is wrong"
+      // It ends in the code, in the tables or in the distances.
+      expect (cut_at 32)  "damaged 8"
+      expect (cut_at 96)  "damaged 89"
+      expect (cut_at 44)  "damaged 41"
+      expect (cut_at 118) "damaged 108"
+      // A distance of 0, and one beyond the bytes behind the head.
+      expect (put_at 108 0)   "damaged 108"
+      expect (put_at 112 255) "damaged 112"
+
+let over  := "28b52ffd202e4d0000086102005b088c36af"
+
+let twice := "28b52ffd20148d0000586973206120726f73652c2001002e8a17"
+
+let trained :=
+  "37a430ec4d0000002010d85248070cc3300c832f9a35bc94848dc8269bcc0c3849a624534a3283cb01b30200000080273d0000000400000310447a121672780e064d2861510000481e40412280000000900255000000000000c49400597e1e000000000000000000000000000100000004000000080000007b226964223a20313839312c20226e616d65223a20226772616365222c20226d61696c223a20226361726c61406578616d7020226d61696c223a2022646d69747269406578616d706c652e6f7267222c2022726f6c65223a20226f776e6572222c202261222c20226d61696c223a2022657665406578616d706c652e6f7267222c2022726f6c6522"
+
+let one :=
+  "28b52ffd254d677d0100c07b30777269746374697666616c736573636f72383237367d08c03303a70977133ac60ce3cc57118b303fb6180c883876dc74"
+
+let two :=
+  "28b52ffd254dcd5d0200e30209cf7a5c98a3953a96e5856459adb8f2e73bbbd4830b902eac3a762c753c9286ac94da88210ffc2aef74bd115b6effd4d7a208bf7f18feff77f8c611bc94ff96a12508db5d68e7191bebeb56f8"
+
+let behind : str -> str -> string / alloc, fail oom :=
+  | known source -> unpacked 999 (str.bytes known) source
+
+let read : u32 -> str -> str -> string / alloc, fail oom :=
+  | limit known source -> (
+    let xs := mut (vec.empty ());
+    from_hex known xs;
+    unpacked limit (vec.view xs) source
+  )
+
+// What the first frame gives with so many bytes of the dictionary.
+let cut_at : u32 -> string / alloc, fail oom :=
+  | n -> (
+    let xs := mut (vec.empty ());
+    from_hex trained xs;
+    vec.truncate n xs;
+    unpacked 999 (vec.view xs) one
+  )
+
+// The same with another byte at an index.
+let put_at : u32 -> u8 -> string / alloc, fail oom :=
+  | at byte -> (
+    let xs := mut (vec.empty ());
+    from_hex trained xs;
+    match at < vec.len xs with
+      | true  -> (
+        xs[at] := byte;
+      )
+      | false -> ();
+    unpacked 999 (vec.view xs) one
+  )
+
+let unpacked : u32 -> bytes -> str -> string / alloc, fail oom :=
+  | limit known source -> (
+    let packed := mut (vec.empty ());
+    let xs     := mut (vec.empty ());
+    from_hex source packed;
+    match with (attempt flaw) (taken limit known xs (vec.view packed)) with
+      | ok ()   -> text_of (vec.view xs)
+      | err why -> told why
+  )
+
+let taken :
+  u32 -> bytes -> mut {r} (vec u8) -> bytes ->
+    () / alloc, fail oom, fail flaw, state r :=
+  | limit known xs packed -> zstd.into_with (zstd.dict_of known) limit xs packed
+
+let text_of : bytes -> string / alloc, fail oom :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "${text}"
+    | err _   -> "no text"
+
+let from_hex : str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | source xs -> match with (attempt hex.problem) (hex.into xs source) with
+    | ok () -> ()
+    | err _ -> fail (oom ())
+
+let told : flaw -> string / alloc, fail oom :=
+  | cut           -> "cut"
+  | damaged at    -> "damaged ${at}"
+  | too_large     -> "too large"
+  | dictionary id -> "dictionary ${id}"
