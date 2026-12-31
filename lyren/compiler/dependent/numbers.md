@@ -186,6 +186,14 @@ and the last field is zero. Taking the low 13 bits of the mixed word
 would use only 2,048 slots for all products. Use the high 13 bits
 instead. A hit still requires a live record with matching fields.
 
+For numerals of the same type that fit in one limb, adding 8,192
+leaves the low 13 bits of the mixed word unchanged. Add the next
+13 bits of the value before choosing a slot. Values below 8,192
+keep their slots. Repeated additions of 8,192 visit consecutive
+slots while the sums still fit in one limb.
+The [audit test](../../../tests/compiler/evidence/editor.lyr) sums
+40,960 copies and checks both the exact result and a claim one higher.
+
 Budget six records per pair link, including two copied factors, the sum
 cell, its numeral and the numeral's type. Five suffice for an ordered
 linear left sum in a rectangle. Higher degrees and extra limbs use the
