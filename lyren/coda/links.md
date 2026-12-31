@@ -68,6 +68,9 @@ same function, also those in the copy itself. A letter such as `g : type -> type
 the function at the call makes of its input. A program that makes a new function in each
 turn, or hands on such a function as a value, is refused.
 
+In front of this a use of `first`, as declared in `let first := id`, comes to mean `id`,
+since an instance is made of clauses ([other_names.lyr](other_names.lyr)).
+
 A local function that uses up an owner runs once and stays where it is. Its letters get
 the types of that use. An unknown that nothing tells stands for `()`. The unknowns in `g a`
 stay as long as `g` is a letter or unknown itself, since the call tells them.
