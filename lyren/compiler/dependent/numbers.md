@@ -255,6 +255,13 @@ and remaining limbs. Keep the outer limb fresh so equal results still
 export separate numeral records. When stack space runs low, pass the
 carry to the ordinary row walk. It reverses only its own private list.
 
+When the factor runs out and the carry is zero, the unconsumed addend
+is already the rest of the result. Link it directly. With multiplier one,
+the same holds for the remaining factor when the addend and carry run
+out. A larger multiplier still has to scale that factor. This keeps
+[short additions to long indices](../../../tests/compiler/evidence/indices.lyr)
+from allocating a copy of the unchanged high part on each step.
+
 When adding two checked numerals, a positive single-limb addend can
 change only the low limb if there is no carry. Reuse the immutable high
 part in that case. With a carry, keep the computed low digit and start
