@@ -412,6 +412,16 @@ Store checks the value unless it is a known byte and uses WZR for a known
 zero. Division keeps its zero check. A program whose fuel ends inside a segment
 reports exhausted fuel even if one of these checks would have failed first.
 
+For each cached id, `effect` gives the input count, peak extra words,
+pushes, pops and fuel in one match. Count the helper's records even when
+the emitter replaces a call with a few instructions. The early range
+45 through 52 covers the ordinary binary operations. Group 40 also
+consumes two operands and leaves one, but costs three records. Keep it
+outside that range. When changing dispatch, compare each linker with
+its previous version on identical input. Run the
+[Darwin tables](../../../../tests/compiler/darwin/README.md) for traps and
+the last unit of fuel.
+
 When the address is already in a register and the value still needs a
 check, Store tests both before STRB. For a memory of 2^k bytes, ORR
 combines the value with the address shifted right by k - 8. The result
