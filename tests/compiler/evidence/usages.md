@@ -235,8 +235,18 @@ substitutions in 234–237. Excluding the key at the bound loses 234 and
 
 Before reuse, cases 240 and 241 gave `E39@94`. Returning every unchanged
 projection would keep the extra data in 245–247. The [theorem
-replay](theorems.lyr) also checks eighteen extra uses of `product_kept`
+replay](theorems.lyr) also checks nineteen extra uses of `product_kept`
 under one budget and rejects a copy with the wrong second projection.
+
+## Looking up a variable
+
+[Scope cases 249–253](../../../lyren/compiler/dependent/tests/assigned.lyr)
+check the first binding of a key. A miss keeps the variable (249) or the
+level based on it (251). Reading the value field of a null binding
+would read bytes 12–15 of the arena header. A zero in a matching cell also
+keeps the variable (250) or level (252), even when an older binding has
+a nonzero value. Without that shadow, the older value replaces the level
+with offset zero (253). All five cases return `K`.
 
 ## Symbolic substitution
 
