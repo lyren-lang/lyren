@@ -15,7 +15,7 @@ let env.package.dependent.display.(
   display_type, show_argument, show_id, show_saved, show_term, symbol
 )
 let env.package.dependent.substitution.(same_labels)
-let env.package.dependent.kernel_calls.(different_usage, same_keys)
+let env.package.dependent.kernel_calls.(chain_decided, open_chain, preview_keys)
 let env.package.dependent.syntax.(same_name)
 let env.package.dependent.terms.(
   closed_levels, primitive_type, same_constant_universe
@@ -235,27 +235,15 @@ let later_difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
   | b x y n used budget (left, right, marks) -> match tag_of b x with
     | _ when x = y -> (whole_preview, 0, 0)
     | 1 when same_reference x y left right -> (whole_preview, 0, 0)
-    | 11 when tag_of b y = 11 -> (
-      let p := first b x;
-      let q := first b y;
-      let a := second b x;
-      let c := second b y;
-      match result_cost b 11 x y (left, right, marks) with
-        // The arrow and any written usage precede the domain. Do not
-        // point past a different mark or a binder that captures a key.
-        | 0 when same_keys b 11 left x right y marks -> match second b p with
-          | 0 -> focus_later b a c (at_input (n + 1)) (used + 1) budget left right
-          | _ when third b p = 0 -> (whole_preview, 0, 0)
-          | _ when third b q = 0 -> (whole_preview, 0, 0)
-          | _ -> focus_later b a c (at_input (n + 1)) (used + 2) budget left right
-        | 0 when budget < used + 2 -> match input_cost b a c left right with
-          | 2 when different_usage b left x right y marks ->
-            (at_usage (n + 1), second b p, second b q)
-          | _                                             -> (whole_preview, 0, 0)
-        | 0    -> (whole_preview, 0, 0)
-        | cost -> later_difference b (third b x) (third b y)
-          (n + 1) (used + cost) budget (left, right, marks)
-    )
+    | 11 when tag_of b y = 11 -> match preview_step b 11 x y (left, right, marks) with
+      | past_input cost  -> later_difference b (third b x) (third b y)
+        (n + 1) (used + cost) budget (left, right, marks)
+      | before_type cost -> focus_later b (second b x) (second b y)
+        (at_input (n + 1)) (used + cost) budget left right
+      | other_mark   -> match budget < used + 2 with
+        | true  -> (at_usage (n + 1), second b (first b x), second b (first b y))
+        | false -> (whole_preview, 0, 0)
+      | stop_preview -> (whole_preview, 0, 0)
     | 46 when tag_of b y = 46 -> match left with
       | 0 -> (whole_preview, 0, 0)
       | _ -> (
@@ -282,40 +270,51 @@ let mixed_result : bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
   | b x y depth used budget (left, right, marks) -> match tag_of b x with
     | _ when x = y -> (whole_preview, 0, 0)
     | 1 when same_reference x y left right -> (whole_preview, 0, 0)
-    | kind -> match result_cost b kind x y (left, right, marks) with
-      | 0    -> focus_later b x y (result_depth depth) used budget left right
-      | cost -> mixed_result b (third b x) (third b y)
+    | kind -> match preview_step b kind x y (left, right, marks) with
+      | past_input cost -> mixed_result b (third b x) (third b y)
         (depth + 1) (used + cost) budget (left, right, marks)
+      | _               -> focus_later b x y (result_depth depth) used budget left right
 
-let result_cost : bytes -> u32 -> u32 -> u32 ->
-  (u32, u32, (u32, u32)) -> u32 :=
-  | b kind x y keys -> match kind with
-    | _ when 0 < kind - tag_of b y -> 0
-    | 11 -> step_cost b kind x y keys
-    | 46 -> step_cost b kind x y keys
-    | _  -> 0
+let preview_action := (
+  | past_input  u32
+  | before_type u32
+  | other_mark
+  | stop_preview
+)
+
+// Read the keys once. A different mark identifies the mismatch only
+// when the two domains are known to be the same short input.
+let preview_step : bytes -> u32 -> u32 -> u32 ->
+  (u32, u32, (u32, u32)) -> preview_action :=
+  | b kind x y (left, right, marks) ->
+    match preview_keys b kind left x right y marks with
+      | open_chain -> stop_preview
+      | chain_decided same -> (
+        let cost := input_cost b (second b x) (second b y) left right;
+        match same with
+          | false -> match cost with
+            | 2 -> other_mark
+            | _ -> stop_preview
+          | true  -> matched_step b kind (first b x) (first b y) left cost
+      )
 
 // A second type binder would need another pair of keys. A written usage
 // spends one more preview node. A pair's last label occupies the same
 // slot in the key but spends none.
-let step_cost : bytes -> u32 -> u32 -> u32 -> (u32, u32, (u32, u32)) -> u32 :=
-  | b kind x y (left, right, marks) -> (
-    let p    := first b x;
-    let q    := first b y;
-    let cost := input_cost b (second b x) (second b y) left right;
-    match same_keys b kind left x right y marks with
-      | false -> 0
-      | true  -> match third b p + third b q with
-        | 0 when kind = 46      -> cost
-        | 0 when second b p = 0 -> cost
-        | 0               -> 0
-        | _ when left = 0 -> 0
-        | _ when 0 < cost - 2   -> 0
-        | _ when kind = 46      -> cost
-        | _ when second b p = 0 -> cost
-        | _ when third b p = 0  -> 0
-        | _ when third b q = 0  -> 0
-        | _                     -> cost + 1
+let matched_step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> preview_action :=
+  | b kind p q left cost -> (
+    let before := match kind with
+      | 46 -> 1
+      | _ when second b p = 0 -> 1
+      | _ when third b p = 0  -> 0
+      | _ when third b q = 0  -> 0
+      | _                     -> 2;
+    match cost with
+      | _ when before = 0 -> stop_preview
+      | 0                 -> before_type before
+      | _ when third b p + third b q = 0 -> past_input cost
+      | 2 when 0 < left -> past_input (before + 1)
+      | _               -> before_type before
   )
 
 let input_cost : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
