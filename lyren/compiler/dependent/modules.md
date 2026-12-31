@@ -200,7 +200,8 @@ interface. The tests repeat ordinary checks after a successful audit.
 
 ## Checked once
 
-`lyr check` proves the modules one after the other, each behind those that it stands
+`lyr check` proves the modules one after the other, each in a
+[process of its own](../../cli/proofs.lyr) and behind those that it stands
 on. For each one that the kernel accepts it writes the whole unit into `.work/proofs`,
 behind the SHA-256 of `lyr` and of the checker. The next check takes the module as
 accepted if a file there has the same bytes, up to the last module, and names the
