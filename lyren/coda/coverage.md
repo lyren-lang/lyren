@@ -339,7 +339,6 @@ The second table has what is only not built. No chapter speaks against it.
 | [Type descriptions](programs.md#types-without-an-instance-of-their-own) for a recursion whose types grow at each turn | `ends_at_larger_type`, which never ends |
 | A dependent pair at an instance that a frame opens | `dependent_field_write_fin` |
 | A tail call that passes an array of its own frame | `tail_call_keeps_array` |
-| Some destructors of recursive holders, of sums and of types that a local name hides | `destructor_recursive_holder` |
 | Pointers to boxes, to integers of an odd width and to what a task captured | `ptr_box`, `ptr_odd_width` |
 
 ## 4. How this list was made

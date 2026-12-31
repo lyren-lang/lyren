@@ -175,6 +175,10 @@ Per-type drop functions run any destructor (taking live parts owned—never a ho
 - It takes the whole value. Inside of it, the type stands for what is under it, so its end gives those blocks back and never calls it again.
 - A pattern `file n` copies `n`. The whole ends with the scope of the arm. The checker lets no owner move out of there.
 - What a pattern does not name stays in the value until the names are gone.
+- The filter plans a call in front of which a step can fail as a match on the outcome. Its
+  second arm ends the owner and raises the error again, whichever of several it is. The
+  calls that it plans for the elements of an array are left out, since the drop of the array
+  makes them in the same order.
 - A destructor can log, so its place is visible. A function with such an owner that is still live makes no tail call. The arguments that wait below the frame of a tail call would also lie where a destructor has its own. A loop that keeps such an owner over its last call is a recursion then.
 - The last strong handle runs the destructor of a record payload. Inside the destructor, a layout over the record keeps its fields available for cleanup without calling the destructor again. A sum still has planned calls only.
 
