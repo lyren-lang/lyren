@@ -419,8 +419,8 @@ so on. Guard both operands at the tail. Combine the 64 partials with
 the [integer tree](#row-schedules) and let lane zero store the result.
 Each group waits at six barriers regardless of k.
 
-For k ≥ 8,192, process batches of 512 terms. At 6,144–8,191 use
-[batches of 128](matrix.md#pairs-in-a-column-product) only for n = 1.
+For k ≥ 8,192, process batches of 512 terms. At 4,096–8,191 use
+[batches of 128](matrix.md#pairs-in-shorter-columns-and-small-grids) if m > 1 or n = 1.
 In either case keep the compact loop if 64 divides k. Each lane in a
 full batch reads eight or two pairs, spaced 64 terms apart. Emit the
 remaining complete rounds directly and guard both loads in the final

@@ -118,8 +118,8 @@ shader and serves as a control.
 ### Pairs in a column product
 
 For an integer product with one output column, adjacent lanes read
-adjacent words from both operands. At depths 6,144–8,191 with a partial
-round, each lane now takes two terms per loop iteration. At depth 6,209,
+adjacent words from both operands. The first version paired terms at
+depths 6,144–8,191 with a partial round. At depth 6,209,
 for example, 48 iterations cover the first 6,144 terms. All 64 lanes
 take one more term, then only lane zero takes the final term. A multiple
 of 64 keeps the original loop. The grid, six barriers and final tree
@@ -164,6 +164,49 @@ These are medians over the 14 pairs. MoltenVK startup depended on launch
 order. SwiftShader paid more on every first call and still lost six
 pairs after 1,024. Eight terms per lane improved warm times but lost
 all 14 SwiftShader pairs after 1,024. Two terms limit that setup cost.
+
+### Pairs in shorter columns and small grids
+
+For a partial round at depths 4,096–8,191, use two terms per iteration
+for a column or a dot grid with multiple rows and columns (up to 64
+outputs). A single row with several columns keeps the compact loop.
+That case gave mixed results, as did pairing complete rounds without
+a tail. In a separate trial on 69 aligned shapes only 27 and 25 M2 Max
+medians fell.
+
+Repeat the two orders above against `b6b13d88b5`. For columns replace
+6144 with 4096 in the loop. For grids run the same 24 depths at each
+base (4096 then 6144). For each depth take one (m, n) by cycling through
+(2, 32), (32, 2), (4, 16), (16, 4), (3, 7), (7, 3), (8, 8), (2, 2).
+Each entry gives the median old/new ratio and the count of lower
+dispatch medians out of 48.
+
+| Driver | Columns forward | Columns reverse | Grids forward | Grids reverse |
+| --- | ---: | ---: | ---: | ---: |
+| M2 Max via MoltenVK | 1.038 (36) | 1.063 (39) | 1.033 (37) | 1.066 (39) |
+| SwiftShader | 1.053 (45) | 1.054 (44) | 1.054 (48) | 1.063 (48) |
+
+At 64 × 4,540 × 1 the M2 Max took 310.5 → 258.5 µs and 287 → 252 µs.
+At 2 × 4,789 × 32 it slowed from 538.5 to 549 µs and 263.5 to 270 µs.
+
+Repeat the fresh session comparison above with these two groups of
+seven shapes in m, k, n order.
+
+- Columns use (1, 4097, 1), (2, 4125, 1), (16, 4374, 1), (64, 4540, 1),
+  (1, 5121, 1), (1, 6143, 1) and (128, 6143, 1).
+- Grids use (2, 4097, 32), (32, 4125, 2), (8, 4374, 8), (2, 6143, 2),
+  (4, 6145, 16), (16, 7753, 4) and (3, 8191, 7).
+
+| Driver and shape | First call (ms) | Through 4,096 (ms) | Lower totals |
+| --- | ---: | ---: | ---: |
+| MoltenVK columns | 23.56 → 30.74 | 967.53 → 964.61 | 10/14 |
+| MoltenVK grids | 52.77 → 34.87 | 1062.12 → 987.24 | 12/14 |
+| SwiftShader columns | 45.80 → 57.92 | 319.88 → 354.75 | 10/14 |
+| SwiftShader grids | 45.96 → 59.66 | 1462.70 → 1408.35 | 13/14 |
+
+SwiftShader took longer on every first call. For columns its median
+total also rose despite ten lower paired totals. This schedule targets
+repeated dispatches with a warm pipeline.
 
 ### Strip loops
 
