@@ -52,6 +52,9 @@ So `inline` and `move` in parts can write a few more functions in place of calls
 | A quarter or less | The answer is `unsupported size`, as for a pass that cannot stop |
 | Everything but the next function, which is too much for any request | This one keeps its code, and the pass goes on behind it |
 
+`move` and `bring` count 10 more than their price for each unit of work, as a reserve for
+the code that they write. For these two the quarter in the table includes the reserve.
+
 ## A wide request
 
 Each request reads, checks and prints the whole module, and the literals that `share` has
