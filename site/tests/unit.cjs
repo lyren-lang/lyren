@@ -55,3 +55,19 @@ test('qualified words retain only the typed declarations used in each module', (
   assert.doesNotMatch(unit, /right : u32 := 11|left : u32 := 20/)
   assert.ok(unit.endsWith(source))
 })
+
+test('only a triple quote outside a whole-line comment protects library text', () => {
+  const source = 'let env.std.words\nlet main := | () -> words.used\n'
+  const used = 'let {pub} used : u32 := 1\n'
+  const unused = 'let {pub} spare : u32 := 2\n'
+  const file = line => 'lyren/std/next/words.lyr\n' + line + used + unused + '\0'
+  for (let i = 0; i < 12; i++) {
+    const indent = ' '.repeat(i)
+    const comment = join(file(indent + '\t// """\r\n'), source)
+    assert.ok(comment.includes(used) && !comment.includes(unused))
+    const literal = indent + 'let label := """\n  // text\n  """\n'
+    const whole = join(file(literal), source)
+    assert.ok(whole.includes(literal + used + unused))
+    assert.ok(whole.endsWith(source))
+  }
+})
