@@ -1,0 +1,244 @@
+// An ordered fold on a contiguous sequence of i32s. The accumulator
+// depends on every previous iteration. Compose pairs of steps while
+// preserving the original load order. See vectors.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.stand
+
+let env.package.graph.stand.(definition, is_i32_literal, is_operation, word_of)
+
+let env.package.graph.homes
+
+let env.package.graph.flow
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.rings
+
+let env.package.graph.ahead
+
+let env.package.graph.annex
+
+let env.package.graph.annex.(number, pair, put_cell)
+
+// Reuse the first five cells of ahead.rows after abreast has declined
+// every vector plan. Keep the value count below the limit.
+// Per word we need a literal offset, address, load, product and sum.
+// The guard, base, scale factors and final step need at most fifteen more.
+let widest := 16
+
+let short  := 4
+
+let {pub} find : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match true with
+    | _ when 0 < get (b, places.threads)   -> 0
+    | _ when places.block_room < count + 3 -> 0
+    | _ when misses (values + 15 + 5 * widest < places.value_room) -> 0
+    | _ -> headers b reached 1
+
+let headers : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let h  := flow.nth b reached k;
+      let ok := match rings.is_header b h with
+        | false -> false
+        | true  -> header b h (flow.ending b h);
+      match ok with
+        | false -> headers b reached (k + 1)
+        | true  -> (
+          let _ := cells.store b ahead.rows h;
+          let _ := stand.mark_loops b 12;
+          1
+        )
+    )
+
+// The original header still tests i <u limit before every group.
+// Its parameters change during the group. Neither can supply the
+// invariant limit or base. Rematerialize literals local to the body.
+let steady : bytes -> u32 -> u32 -> bool :=
+  | b h v -> match is_i32_literal b v with
+    | true  -> true
+    | false -> match homes.block b v with
+      | n when n = h -> false
+      | n            -> flow.dominates b n h
+
+let header : bytes -> u32 -> u32 -> bool :=
+  | b h last -> (
+    let list := flow.start b h;
+    match true with
+      | _ when misses (cells.load b list = 2) -> false
+      | _ when 0 < cells.load4 b (list + 2)   -> false
+      | _ when misses (ahead.asks b last)     -> false
+      | _ -> (
+        let d := definition b (cells.load b (last + 2));
+        let v := flow.first_value b h;
+        let n := ahead.if_so b last;
+        match true with
+          | _ when misses (is_operation b d 16)          -> false
+          | _ when misses (d + 6 = last)                 -> false
+          | _ when misses (cells.load b (d + 2) = v + 1) -> false
+          | _ when misses (plain b (list + 6) d 0)       -> false
+          | _ when cells.load b (last + 10) = n          -> false
+          | _ when misses (flow.dominates b h n)         -> false
+          | _ -> (
+            let limit := cells.load b (d + 4);
+            let _     := cells.store b (ahead.rows + 2) limit;
+            let fits  := match is_i32_literal b limit with
+              | true  -> short - 1 < word_of b limit
+              | false -> steady b h limit;
+            match fits with
+              | true  -> latch b h n v
+              | false -> false
+          )
+      )
+  )
+
+// Match exactly i' = i + 1, a' = a * m + load32[base + 4 * i].
+// Count nonliterals too, so there is no extra read, effect or trap.
+let latch : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h n v -> (
+    let last := flow.ending b n;
+    let list := flow.start  b n;
+    match true with
+      | _ when 0 < cells.load b list                -> false
+      | _ when misses (code.operation b last = 23)  -> false
+      | _ when misses (cells.load b (last + 2) = h) -> false
+      | _ when misses (plain b (list + 2) last 6)   -> false
+      | _ -> (
+        let sum  := definition b (cells.load b (last + 6));
+        let step := definition b (cells.load b (last + 8));
+        match true with
+          | _ when misses (is_operation b step 1)                 -> false
+          | _ when misses (cells.load b (step + 2) = v + 1)       -> false
+          | _ when misses (literal b (cells.load b (step + 4)) 1) -> false
+          | _ when misses (is_operation b sum 1) -> false
+          | _ -> (
+            let mul  := definition b (cells.load b (sum + 2));
+            let read := definition b (cells.load b (sum + 4));
+            match true with
+              | _ when misses (is_operation b mul 3)       -> false
+              | _ when misses (cells.load b (mul + 2) = v) -> false
+              | _ when misses (is_i32_literal b (cells.load b (mul + 4))) -> false
+              | _ when misses (is_operation b read 28) -> false
+              | _ -> (
+                let m := cells.load b (mul + 4) |> word_of b;
+                let _ := cells.store4 b (ahead.rows + 4) m;
+                address b h (v + 1) (cells.load b (read + 2) |> definition b)
+              )
+          )
+      )
+  )
+
+let address : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h i d -> match is_operation b d 1 with
+    | false -> false
+    | true  -> (
+      let base := cells.load b (d + 2);
+      let mul  := definition b (cells.load b (d + 4));
+      let _    := cells.store b (ahead.rows + 8) base;
+      match true with
+        | _ when misses (is_operation b mul 3)                 -> false
+        | _ when misses (cells.load b (mul + 2) = i)           -> false
+        | _ when misses (literal b (cells.load b (mul + 4)) 4) -> false
+        | _                                                    -> steady b h base
+    )
+
+let literal : bytes -> u32 -> u32 -> bool :=
+  | b v n -> match is_i32_literal b v with
+    | false -> false
+    | true  -> word_of b v = n
+
+let plain : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop left -> match true with
+    | _ when at = stop           -> left = 0
+    | _ when stop < at           -> false
+    | _ when cells.load b at = 0 -> plain b (at + 6) stop left
+    | _ when left = 0            -> false
+    | _ -> match cells.load b at with
+      | 1  -> plain b (at + 6) stop (left - 1)
+      | 3  -> plain b (at + 6) stop (left - 1)
+      | 28 -> plain b (at + 4) stop (left - 1)
+      | _  -> false
+
+let outside : bytes -> u32 -> u32 :=
+  | b v -> match is_i32_literal b v with
+    | true  -> number b (word_of b v)
+    | false -> v
+
+let edge : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b dest a i -> (
+    let _ := put_cell b dest;
+    let _ := put_cell b 2;
+    let _ := put_cell b a;
+    put_cell b i
+  )
+
+// Redirect only the nonempty edge of the original header. Here i <u
+// limit, so limit - i is exact. When at least k words remain, i + k
+// cannot overflow. Every shorter tail can still take the old body.
+let {pub} function : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> match annex.begin b at to with
+    | places.overflows -> to
+    | places.fits -> (
+      // The 16-word path adds at most 582 bytes. Limit it to functions
+      // already that large. This choice depends only on the original
+      // function, so memoization does not depend on adjacent functions.
+      let width := match cells.load4 b annex.place - to < 582 with
+        | true  -> 8
+        | false -> widest;
+      let h      := cells.load b ahead.rows;
+      let count  := annex.block_count b at;
+      let way    := code.after_edge b (flow.ending b h + 10);
+      let _      := cells.store b (way - at + to) count;
+      let _      := put_cell b 0;
+      let a      := flow.first_value b h;
+      let i      := a + 1;
+      let limit  := cells.load b (ahead.rows + 2);
+      let left   := pair b 2 limit i;
+      let more   := pair b 16 (number b (short - 1)) left;
+      let _      := annex.choose_alone b more (cells.load b way);
+      let _      := annex.edge_alone b (count + 1);
+      let _      := put_cell b 0;
+      let base   := cells.load b (ahead.rows + 8) |> outside b;
+      let start  := pair b 1 base (pair b 3 i (number b 4));
+      let scale  := cells.load4 b (ahead.rows + 4);
+      let m      := number b scale;
+      let both   := number b (scale * scale);
+      let fold   := group b start m both a 0 short;
+      let step   := pair b 1 i (number b short);
+      let full   := pair b 16 (number b (width - 1)) left;
+      let _      := annex.open_switch b full;
+      let _      := edge b h fold step;
+      let _      := annex.edge_alone b (count + 2);
+      let _      := put_cell b 0;
+      let result := group b start m both fold short width;
+      let next   := pair b 1 i (number b width);
+      let _      := put_cell b 23;
+      let _      := edge b h result next;
+      annex.finish b at to (count + 3)
+    )
+
+// (a * m + x) * m + y = a * (m * m) + (x * m + y) modulo 2^32.
+// One multiply-add per pair depends on the previous accumulator.
+// Keep the two loads separate and in order, even for unaligned bases.
+let group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start m both a k stop -> match k with
+    | _ when k = stop -> a
+    | _ -> (
+      let at := match k with
+        | 0 -> start
+        | _ -> pair b 1 start (number b (4 * k));
+      let x    := annex.single b 28 at;
+      let y    := annex.single b 28 (pair b 1 start (number b (4 * k + 4)));
+      let part := pair b 1 (pair b 3 x m)    y;
+      let next := pair b 1 (pair b 3 a both) part;
+      group b start m both next (k + 2) stop
+    )

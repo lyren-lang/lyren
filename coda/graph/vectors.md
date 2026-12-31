@@ -52,7 +52,7 @@ Frames allocate 8 bytes/value, storing upper vector halves past frame end—redu
 
 ### Straight-line packs
 
-When no loop vectorizes, [slp.lyr](slp.lyr) packs 4-store `st32` runs in one block (single-threaded modules only; 1 reported change per pack or loop):
+When no loop takes a vector plan or [ordered fold](#ordered-word-folds), [slp.lyr](slp.lyr) packs 4-store `st32` runs in one block (single-threaded modules only; 1 reported change per pack or loop):
 - Each lane copies or applies the same `+`/`-`/`×`/`&`/`|`/`⊕` to a loaded word and either a second load or shared scalar (`splat.i32`), at literal addresses `+0, +4, +8, +12` (first address checked against last valid 16-byte start even at 65,536 pages).
 - Emits `ld128`(s) + op + `st128` at the final store when: each load and computed result has exactly 1 [use](regroup.lyr) across the function; no other loads, traps, calls, or effects intervene; and each input `x` vs output `y` satisfies `y ≤ x` or `y - x ≥ 16` (rejecting any forward overlap).
 - [Suite 52](../../tests/compiler/coda/graph/forwarding.txt) checks [slp.coda](../../tests/compiler/coda/graph/modules/slp.coda) → [slp_less.coda](../../tests/compiler/coda/graph/modules/slp_less.coda), [slp_edges.coda](../../tests/compiler/coda/graph/modules/slp_edges.coda), and [vector_loops.txt](../../tests/compiler/coda/graph/vector_loops.txt): `abreast dead` cut `340 → 210` cells, `all lanes` cut Wasm `438 → 313` B. On 64-word `aarch64_macos` loops (490561 + 3653i, odd factors `524289..3`, Apple M4 Max, median of 32 runs): `4.57 → 3.64 ms` (mul), `4.35 → 3.65 ms` (add).
@@ -83,6 +83,54 @@ Appending a target to `all lanes` or `bare lanes` substitutes [plan](fusion.md#w
 
 - **256-bit AVX2 pairing (`vec_x64`):** For single-stream `x64.avx2` functions, [tiles.lyr](tiles.lyr) prices 2 adjacent halves (even for dynamic lengths since entry checks `≥ 8`), emitting paired loads → paired ops → paired stores in [lanewise.lyr](lanewise.lyr) so [x64 AVX2](../arch/x64/README.md#avx2) fuses them (never reordered across distinct streams; see [lane_widths.coda](../../tests/compiler/coda/graph/modules/lane_widths.coda)).
 - **Multi-vector unrolling:** Priced by [tiles.lyr](tiles.lyr) for known counts `≤ 65,535`, ≤ 2 header inputs, blocks `≤ 96` B, no alias tests (pressure = inputs + streams + `body/12`; ties favor fewer copies; addresses offset `+16` per copy; stores flush before next load group). Checked by [Suite 52](../../tests/compiler/coda/graph/forwarding.txt) on [scheduling.coda](../../tests/compiler/coda/graph/modules/scheduling.coda) → [scheduling_less.coda](../../tests/compiler/coda/graph/modules/scheduling_less.coda) (`update`: 4, `walk`: 2 + 3 scalar, `vary`: 1). On 64-word in-place mul, 2 vectors/test won on M4 Max and 4 won in V8.
+
+### Ordered word folds
+
+When no loop takes a vector plan, `vec_a64` tries one
+[ordered fold](ordered.lyr) before straight-line packs. It keeps scalar
+loads in program order. The accumulator need not be associative. Each
+step applies the same affine map with a different constant term. For two
+consecutive words `x` and `y`, compute
+
+```
+(a * m + x) * m + y = a * (m * m) + (x * m + y)    modulo 2^32
+```
+
+Compute the square in the compiler. The part depending on the two
+words can run independently of the incoming accumulator. This works
+for even and odd multipliers, including a square that wraps to zero.
+
+The two header arguments are the accumulator and the index. Require
+only literals and the unsigned test `i < limit`. The true arm must
+consist of the six operations for `a * m + ld32[base + i * 4]` and
+`i + 1`, literals and the jump back. Require a literal multiplier
+and a base and limit that are literal or defined strictly above the
+header. The exact count excludes stray reads, charges and writes.
+Skip threaded modules. The lane pass already excludes full memory.
+
+Redirect just the nonempty arm to three new blocks. The original
+test proves that `limit - i` is exact even for nonzero starts. Below
+four words take the original body. Otherwise fold four and either
+return to the header or continue to the full width when enough words
+remain. No index step wraps. Addresses still wrap as words, and no
+load reads past its original four bytes, even at an unaligned base.
+The first test stays in place for empty runs.
+
+The 16-word plan adds 288 cells plus at most three for a literal base.
+Use it for functions of at least 582 graph bytes. For smaller functions
+use eight words (176 cells plus at most three). This depends only on
+the function in the [memo key](memo.md). The normal growth and verifier
+checks still apply. A single threshold of eight made seven-word runs
+slower on an M4 Max. Giving four words their own path avoided that
+cost. See the [two widths and boundary cases](../../tests/compiler/coda/graph/README.md#ordered-word-folds).
+
+In [batches](../../.x/bench/std/batches.lyr), comparing the same
+`bare lanes aarch64` inputs after [inlining](embed.md#leaf-loops),
+the fresh and reused cases took 8.98% and 19.32% less time on that
+machine. These are medians of paired changes over eight placements
+and ten repetitions, including startup. Sort and Sweep retired fewer
+instructions but their elapsed changes were within 0.2%. Each of
+the four objects grew by 196 bytes.
 
 ### Loops around others
 

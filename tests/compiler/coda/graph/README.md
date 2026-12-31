@@ -310,6 +310,20 @@ a store, a skipped bad address and the last valid and first invalid
 four-byte reads. The [edits](result_paths.txt) also keep the switch
 when a later edge needs the payload or a third edge can reach the join.
 
+### Ordered word folds
+
+The [ordered word fold](../../../../coda/graph/vectors.md#ordered-word-folds)
+changes the [inlined loop](modules/single_roll_less.coda) to
+[groups of four or eight](modules/ordered_fold.coda).
+[A larger function](modules/ordered_words.coda) fills 28 distinct words and
+[groups four or sixteen](modules/ordered_words_less.coda). Check exact Wire
+and a second pass in [result_paths.txt](result_paths.txt). Exclude a changing
+bound or base, extra load, charge, check, write, wrong stride and other targets.
+In [rewrites.txt](rewrites.txt) compare both forms to the word recurrence,
+including the last valid word, a fault in each part and a scalar tail.
+Starting at `-17` with a bound of `-1` consumes sixteen words. Base 68 puts
+the first address at zero by wrapping. Base 67 faults on that first read.
+
 ### Paired loop inputs
 
 In [rank](modules/paired_inputs.coda), each comparison keeps either
