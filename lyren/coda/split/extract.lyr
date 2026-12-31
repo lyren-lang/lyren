@@ -343,12 +343,11 @@ let ex_process_decl : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
       | true  -> 0
       | false -> ex_collect_sum_ctors b w val;
     let bcnt  := load_word w ex_bname_used - bbase;
-    let epoch := load_word w ex_epoch_cur + 1;
-    let _     := store_word w ex_epoch_cur epoch;
     let rbase := load_word w ex_ref_used;
+    let first := load_word w ex_origin + rbase;
     let _     := match can_stub with
-      | true  -> ex_collect_refs b w sig  epoch
-      | false -> ex_collect_refs b w decl epoch;
+      | true  -> ex_collect_refs b w sig  first
+      | false -> ex_collect_refs b w decl first;
     let rcnt := load_word w ex_ref_used - rbase;
     let (brbase, brcnt) := ex_collect_nd_body b w can_stub has_div val;
     let (to, tn) := match can_stub with
@@ -403,10 +402,8 @@ let ex_collect_nd_body : bytes -> bytes -> bool -> bool -> u32 -> (u32, u32) :=
         (0, 0)
       )
       | false -> (
-        let ep   := load_word w ex_epoch_cur + 1;
-        let _    := store_word w ex_epoch_cur ep;
         let base := load_word w ex_ref_used;
-        let _    := ex_collect_refs b w val ep;
+        let _    := ex_collect_refs b w val (load_word w ex_origin + base);
         (base, load_word w ex_ref_used - base)
       )
 
@@ -510,63 +507,55 @@ let ex_walk_alts : bytes -> bytes -> u32 -> u32 :=
 
 // Collect deduplicated `tree_name` identifiers within a subtree.
 let ex_collect_refs : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b w node epoch -> match node with
+  | b w node base -> match node with
     | 0 -> 0
     | _ -> (
       let _ := match node_kind b node = tree_name with
-        | true  -> ex_add_ref b w (node_start b node)
-          (node_end b node - node_start b node) epoch
+        | true  -> ex_add_ref b w (node_start b node) (node_end b node) base
         | false -> 0;
-      ex_collect_refs_kids b w (first_child b node) epoch
+      ex_collect_refs_kids b w (first_child b node) base
     )
 
 let ex_collect_refs_kids : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b w kid epoch -> match kid with
+  | b w kid base -> match kid with
     | 0 -> 0
     | _ -> (
-      let _ := ex_collect_refs b w kid epoch;
-      ex_collect_refs_kids b w (next_sibling b kid) epoch
+      let _ := ex_collect_refs b w kid base;
+      ex_collect_refs_kids b w (next_sibling b kid) base
     )
 
+// Use word reads for the first probe and word writes for the new row.
+// Full follows collisions without aliasing a writable arena with the source.
 let ex_add_ref : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b w s n epoch -> (
-    let h := sp_hash b (syntax_source_base + s) n 2166136261;
-    // An odd step covers every slot before revisiting the first one.
-    let step := h / ex_ref_limit * 2 + 1;
-    ex_add_ref_probe b w s n epoch h step ex_ref_limit
-  )
-
-let ex_add_ref_probe :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b w s n epoch h step left -> (
-    let slot := h % ex_ref_limit;
-    let e_at := ex_ref_epoch + slot * 4;
-    match true with
-      | _ when left = 0 -> sp_fail "next_split: too many refs"
-      | _ when opposite (load_word w e_at = epoch) -> (
+  | b w start end base -> (
+    let hash  := source_sum b start end 0;
+    let at    := ex_ref_hash + hash % ex_ref_limit * 4;
+    let index := load_word w at;
+    let len   := end - start;
+    let slot  := match base < index with
+      | false -> at
+      | true  -> (
+        let row := ex_ref_pool + (index - 1) % ex_ref_limit * 8;
+        let hit := match load_word w (row + 4) = len with
+          | true  -> same_source b start (load_word w row) len 0
+          | false -> false;
+        match hit with
+          | true  -> 1
+          | false -> ex_collision b w syntax_source_base start len base hash
+      );
+    match slot with
+      | 0 -> sp_fail "next_split: too many refs"
+      | 1 -> 0
+      | _ -> (
         let u := load_word w ex_ref_used;
         match u < ex_ref_limit with
           | false -> sp_fail "next_split: too many refs"
           | true  -> (
-            let _ := store_word w (ex_ref_pool + u * 8) s;
-            let _ := store_word w (ex_ref_pool + u * 8 + 4) n;
-            let _ := store_word w ex_ref_used (u + 1);
-            let _ := store_word w e_at epoch;
-            store_word w (ex_ref_hash + slot * 4) u
-          )
-      )
-      | _ -> (
-        let idx := load_word w (ex_ref_hash + slot * 4);
-        let os  := load_word w (ex_ref_pool + idx  * 8);
-        let on  := load_word w (ex_ref_pool + idx * 8 + 4);
-        match on = n with
-          | false -> ex_add_ref_probe b w s n epoch (h + step) step (left - 1)
-          | true  -> (
-            let s1 := syntax_source_base + os;
-            let s2 := syntax_source_base + s;
-            match sp_eq b s1 b s2 n with
-              | true  -> 0
-              | false -> ex_add_ref_probe b w s n epoch (h + step) step (left - 1)
+            let row := ex_ref_pool + u * 8;
+            let _   := store_word w row start;
+            let _   := store_word w (row + 4) len;
+            let _   := store_word w ex_ref_used (u + 1);
+            store_word w slot (load_word w ex_origin + u + 1)
           )
       )
   )

@@ -153,6 +153,13 @@ reply per module. On failure the driver replays `I` on the saved trees
 to identify the first error. A failed parse also checks the preceding
 interfaces before reporting its own location.
 
+The [reference index](../coda/split/references/rows.lyr) gives each module
+65,536 consecutive positions. Each hash slot holds a one-based position.
+At the start of each list the extractor remembers how many positions
+precede it. A slot at or below that count belongs to an earlier list or
+file, or is empty. The first occurrence of each spelling sets its order
+in the reply. A collision compares source bytes before reusing a row.
+
 The [driver](../cli/coda_steps.lyr) reads frames in place in the
 [record store](native/records.lyr). Only single replies and link objects
 need copying into a batch. After extraction the same handle slots

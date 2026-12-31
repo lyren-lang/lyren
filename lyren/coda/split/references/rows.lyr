@@ -1,0 +1,149 @@
+// Ordered interface references for next_split requests I and X.
+let env.core.(
+  arith.(div, rem),
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(state),
+  mem.(mut, ref),
+  num.(u8, u32),
+)
+
+// Buffers for Request 'I' (interface extraction from one LTI5 tree).
+// Working arena `w`:
+//   [0..4096)        close_header bytes
+//   [4096..8192)     module_path bytes + prefix scratch
+//   Text pool for flattened imports and stubbed declarations.
+//   Import rows (24 B) store the leaf, path and text as offset-length pairs.
+//   Declaration rows (36 B) store flags and four pairs for bound names,
+//   signature or raw references, text and body references.
+//   Bound name and reference pools hold source offset-length pairs.
+//   Each hash slot holds a one-based reference index across the batch.
+let {pub} ex_close_buf : u32 := 0
+
+let {pub} ex_path_buf : u32 := 4096
+
+let {pub} ex_pref_buf : u32 := 6144
+
+let {pub} ex_text_buf : u32 := 8192
+
+let {pub} ex_text_limit : u32 := 524288
+
+let {pub} ex_imp_rows : u32 := ex_text_buf + ex_text_limit
+
+let {pub} ex_imp_limit : u32 := 4096
+
+let {pub} ex_decl_rows : u32 := ex_imp_rows + ex_imp_limit * 24
+
+// Each file can fill elaborate_declaration_limit before its users
+// select a smaller subset. The aggregate cut table has its own bound.
+let {pub} ex_decl_limit : u32 := 4096
+
+let {pub} ex_bname_pool : u32 := ex_decl_rows + ex_decl_limit * 36
+
+let {pub} ex_bname_limit : u32 := 16384
+
+let {pub} ex_ref_pool : u32 := ex_bname_pool + ex_bname_limit * 8
+
+let {pub} ex_ref_limit : u32 := 65536
+
+let {pub} ex_ref_hash : u32 := ex_ref_pool + ex_ref_limit * 8
+
+let ex_meta_base : u32 := ex_ref_hash + ex_ref_limit * 4
+
+let {pub} ex_text_used : u32 := ex_meta_base
+
+let {pub} ex_imp_count : u32 := ex_meta_base + 4
+
+let {pub} ex_decl_count : u32 := ex_meta_base + 8
+
+let {pub} ex_bname_used : u32 := ex_meta_base + 12
+
+let {pub} ex_ref_used : u32 := ex_meta_base + 16
+
+let {pub} ex_origin : u32 := ex_meta_base + 20
+
+let {pub} ex_has_pub_fns : u32 := ex_meta_base + 24
+
+let {pub} ex_shadows_for : u32 := ex_meta_base + 28
+
+let {pub} ex_mod_path_len : u32 := ex_meta_base + 32
+
+let {pub} ex_close_len : u32 := ex_meta_base + 36
+
+let {pub} ex_needs_source : u32 := ex_meta_base + 40
+
+let {pub} ex_total_size : u32 := ex_meta_base + 64
+
+// I has a fresh zeroed arena whatever its external module ID. X reuses
+// the arena for up to 301 files, in order. Give each file 65,536 indices
+// so even the last row of the previous file precedes every new row.
+let {pub} ex_start_file : mut (slice u8) -> u32 -> u32 / state :=
+  | w i -> (
+    ex_clear w (ex_total_size - ex_meta_base);
+    ex_put_word w ex_origin (i * ex_ref_limit);
+    0
+  )
+
+let ex_clear : mut (slice u8) -> u32 -> () / state :=
+  | w left when 4 ≤ left -> (
+    ex_put_word w (ex_total_size - left) 0;
+    ex_clear w (left - 4)
+  )
+  | _ _ -> ()
+
+// The signature and body each start at the current end of the pool.
+// A one-based index at or below that boundary is vacant for this list.
+// An odd step visits every slot before revisiting the first.
+let {pub} ex_collision :
+  ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | src w offset start len base hash ->
+    ex_probe src w offset start len base hash (ex_ref_limit - 1)
+
+// Zero means full and one means present. Every slot address exceeds one.
+let ex_probe :
+  ref (slice u8) -> ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | src w offset start len base hash left when 0 < left -> (
+    let step := div hash ex_ref_limit * 2 + 1;
+    let slot := hash + (ex_ref_limit - left) * step;
+    let at   := ex_ref_hash + rem slot ex_ref_limit * 4;
+    match ex_word w at with
+      | index when index ≤ base -> at
+      | index -> (
+        let row := ex_ref_pool + rem (index - 1) ex_ref_limit * 8;
+        match true with
+          | _ when ex_word w (row + 4) = len -> (
+            match ex_equal src (offset + start) (ex_word w row + offset) len with
+              | true  -> 1
+              | false -> ex_probe src w offset start len base hash (left - 1)
+          )
+          | _ -> ex_probe src w offset start len base hash (left - 1)
+      )
+  )
+  | _ _ _ _ _ _ _ _ -> 0
+
+let ex_word : ref (slice u8) -> u32 -> u32 :=
+  | b at when 4 ≤ slice.len b ∧ at ≤ slice.len b - 4 -> (
+    let low  := u32 b[at] + 256 * u32 b[at + 1];
+    let high := u32 b[at + 2] + 256 * u32 b[at + 3];
+    low + 65536 * high
+  )
+  | _ _ -> 0
+
+let ex_put_word : mut (slice u8) -> u32 -> u32 -> () / state :=
+  | b at value when 4 ≤ slice.len b ∧ at ≤ slice.len b - 4 -> (
+    b[at] := u8 (rem value 256);
+    b[at + 1] := u8 (rem (div value 256) 256);
+    b[at + 2] := u8 (rem (div value 65536) 256);
+    b[at + 3] := u8 (div value 16777216);
+    ()
+  )
+  | _ _ _ -> ()
+
+let ex_equal : ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
+  | _ _ _ 0 -> true
+  | data a b left when a < slice.len data ∧ b < slice.len data -> (
+    match true with
+      | _ when data[a] = data[b] -> ex_equal data (a + 1) (b + 1) (left - 1)
+      | _                        -> false
+  )
+  | _ _ _ _ -> false
