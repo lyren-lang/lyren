@@ -376,3 +376,36 @@ these cases, nor for
 The checker leaves each written race to the settling filter, where the rows are final, see
 [unstarted.lyr](unstarted.lyr). It names at most nine arms of a unit. The
 [transcript](../../tests/next/races/transcript.txt) has each of these cases.
+
+## Effects named in vain
+
+The row of a signature is a bound, so a function may do less than it says. Its callers
+still have to account for all of it: a `fail` that never comes needs a handler, and a
+`state` or `diverge` spreads to each signature above. For
+
+```lyren full
+let env.core.(effect.(diverge, fail), num.(u8, u32))
+
+let second : u32 -> u32 -> u32 / fail u8, diverge :=
+  | _ m -> m
+```
+
+`lyr check` and the editor give the warning [`N45`](../build/next.md) at `fail` and at
+`diverge`. The program is accepted all the same, and `build` and `exec` say nothing.
+
+The warning is about `fail`, `diverge`, `state` and `alloc` in the row behind the last input
+of a function with clauses, also one of `{pub}`. The checker says nothing about
+
+- a request, as `log` or `io`, which a function may state before it makes it,
+- a name for a [whole row](rules.md), and what an effect letter stands for,
+- the row of a function that comes in as an argument, and of one without a body,
+- one of several failures, as long as the body has another one,
+- a function that calls itself: the inner call has the written row, so it uses all of it,
+- a check that the prover removes: the body has its failure before the prover runs,
+- another module of the unit. Its functions get their warnings when `lyr check` gets their
+  file.
+
+[unused_effects.lyr](unused_effects.lyr) leaves the body's effects to the settling filter,
+where [unstarted.lyr](unstarted.lyr) compares them with the written row. The warnings share
+their nine lines with those about races. The
+[transcript](../../tests/next/unused_effects/transcript.txt) has most of these cases.

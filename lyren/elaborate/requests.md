@@ -8,7 +8,7 @@ in front of them:
 | Request | Answer |
 | --- | --- |
 | `C` | `accepted`, or the verdict and its source offset |
-| `W` | The line of `C` and, after a verdict, the [reason](README.md#reasons) for it. After `accepted` come the [arms that never start](effects.md#race-arms-that-never-start), as in `warned race@407 2` |
+| `W` | The line of `C` and, after a verdict, the [reason](README.md#reasons) for it. After `accepted` come the [arms that never start](effects.md#race-arms-that-never-start), as in `warned race@407 2`, and the [effects named in vain](effects.md#effects-named-in-vain), as in `warned effect@21 8` with the bit from [masks.lyr](masks.lyr) |
 | `I` | The line of `C` and, after `accepted`, the [values of index parameters](indices.md#reading-the-index-of-a-use) |
 | `J` | The same and the [equations from call arguments](indices.md#reading-the-argument-equations), if the image has marks. With `K` it also shows [which input solved a constraint](indices.md#which-argument-fixed-the-index) |
 | `T` | The line of `C` and, after `accepted`, the type of the declaration `target`, as in `accepted : u8 -> u8 / fail u16` |

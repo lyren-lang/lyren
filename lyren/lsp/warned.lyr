@@ -1,37 +1,61 @@
 // What the checker says of a unit that it accepts, see lyren/elaborate/unstarted.lyr. The
-// lines behind the verdict have its shape: warned race@407 2 is the place of an arm that
-// never starts and the number of the arm that ends its race. Each one is an item with
-// code N44, a warning. lyr check shows them, and its status stays zero.
+// lines behind the verdict have two shapes, each with a place and a number:
+//
+//   warned race@407 2   an arm that never starts, and the arm that ends its race
+//   warned effect@21 8  an effect that a signature names in vain, and its bit
+//
+// The first is an item with code N44 and the second one with N45, both a warning. The range
+// of the second one is the name of the effect. lyr check shows them, and its status stays
+// zero.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get)
+let env.s0.mem.(bytes, get, size)
 
 let warned_items : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | out b text root i stop -> match i < stop with
     | false -> 0
-    | true  -> (
-      let place := i + 12;
-      let gap   := failure_digits text place stop;
-      let arm   := failure_digits text (gap + 1) stop;
-      match true with
-        | _ when opposite (starts_with_race text i stop)           -> unchecked out b
-        | _ when opposite (digits_before text place gap 32)        -> unchecked out b
-        | _ when opposite (digits_before text (gap + 1) arm 10)    -> unchecked out b
-        | _ when source_length b < failure_number text place gap 0 -> unchecked out b
-        | _ -> (
-          let offset := failure_number text place gap 0;
-          let node   := starting_at b root offset 0;
-          let _      := item_start out b 44 offset (verdict_end b text node i i offset);
-          let _      := unstarted_text out text (gap + 1) arm;
-          let _      := item_end out;
-          warned_items out b text root (arm + 1) stop
-        )
-    )
+    | true  -> match warned_place text i stop with
+      | 0     -> unchecked out b
+      | place -> (
+        let gap := failure_digits text place stop;
+        let end := failure_digits text (gap + 1) stop;
+        match true with
+          | _ when opposite (digits_before text place gap 32)        -> unchecked out b
+          | _ when opposite (digits_before text (gap + 1) end 10)    -> unchecked out b
+          | _ when source_length b < failure_number text place gap 0 -> unchecked out b
+          | _ -> (
+            let _ := warned_item out b text root i place gap end;
+            warned_items out b text root (end + 1) stop
+          )
+      )
 
-let starts_with_race : bytes -> u32 -> u32 -> bool :=
-  | text i stop -> match i + 12 < stop with
-    | true  -> same_from text "warned race@" i 0
-    | false -> false
+let warned_item : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | out b text root i place gap end -> (
+    let offset := failure_number text place gap 0;
+    let node   := starting_at b root offset 0;
+    let last   := verdict_end b text node i i offset;
+    let _      := match place - i with
+      | 12 -> (
+        let _ := item_start out b 44 offset last;
+        unstarted_text out text (gap + 1) end
+      )
+      | _  -> (
+        let name := failure_number text (gap + 1) end 0 |> effect_name;
+        let _    := match size name < last - offset with
+          | true  -> item_start out b 45 offset (offset + size name)
+          | false -> item_start out b 45 offset last;
+        unused_text out name
+      );
+    item_end out
+  )
+
+// Where the place begins in the line at i, or zero if it is no such line.
+let warned_place : bytes -> u32 -> u32 -> u32 :=
+  | text i stop -> match true with
+    | _ when stop < i + 15 -> 0
+    | _ when same_from text "warned race@" i 0   -> i + 12
+    | _ when same_from text "warned effect@" i 0 -> i + 14
+    | _                                          -> 0
 
 // Whether one to six digits stand from from to end, and the byte behind them is this one.
 let digits_before : bytes -> u32 -> u32 -> u32 -> bool :=
@@ -39,18 +63,39 @@ let digits_before : bytes -> u32 -> u32 -> u32 -> bool :=
     | true  -> get (text, end) = byte
     | false -> false
 
-// The number of the arm that ends the race stands from from to end. A row for lyr has a
-// TAB before the step to take, which an item of the editor tells in the same line.
+// The number of the arm that ends the race stands from from to end.
 let unstarted_text : bytes -> bytes -> u32 -> u32 -> u32 :=
   | out text from end -> (
     let _ := put_text out "This arm never starts, since arm " 0;
     let _ := put_range out text from end;
     let _ := put_text out " ends the race without waiting" 0;
-    let _ := match form_of out with
-      | json_items -> put_text out ". " 0
-      | row_items  -> put_byte out 9;
+    let _ := step_to_take out;
     let _ := put_text out "Put arm " 0;
     let _ := put_range out text from end;
     put_text out
       " last. A time limit can only stop it where it waits, as at give_turn ()" 0
   )
+
+// The bits of lyren/elaborate/masks.lyr.
+let effect_name : u32 -> bytes :=
+  | 2  -> "state"
+  | 8  -> "fail"
+  | 16 -> "diverge"
+  | _  -> "alloc"
+
+let unused_text : bytes -> bytes -> u32 :=
+  | out name -> (
+    let _ := put_text out "The body never uses the effect " 0;
+    let _ := put_text out name 0;
+    let _ := step_to_take out;
+    let _ := put_text out "Remove " 0;
+    let _ := put_text out name 0;
+    put_text out " from the signature, or each caller has to account for it" 0
+  )
+
+// A row for lyr has a TAB before the step to take, which an item of the editor tells in the
+// same line.
+let step_to_take : bytes -> u32 :=
+  | out -> match form_of out with
+    | json_items -> put_text out ". " 0
+    | row_items  -> put_byte out 9

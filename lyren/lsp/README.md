@@ -101,6 +101,7 @@ arm](../syntax/ungrouped.md#arms-of-several-steps)) to the outermost node at the
 | `N29`, `N43` | Error | `N29` [operator notation](../elaborate/notation.md#what-the-errors-say); `N43` 161st closing module header ([modules.md](../elaborate/modules.md), parse reason 9) |
 | `N30`–`N33` | Error / Hint / Warn | `N30` checker rejection; `N31` unsupported form or [untyped input](#an-input-without-a-type) (also missing stdlib module import like `option.map` -> `let env.std.option`); `N32` [checker limit](../elaborate/limits.md); `N33` no verdict / [audit replay mismatch](../audit/README.md) |
 | `N44` | Warning | [Race arm that never starts](../elaborate/effects.md#race-arms-that-never-start), beside an accepted unit ([warned.lyr](warned.lyr)) |
+| `N45` | Warning | [Effect that a signature names in vain](../elaborate/effects.md#effects-named-in-vain), beside an accepted unit ([warned.lyr](warned.lyr)) |
 
 `N30` message priority:
 1. [cut_arms.lyr](cut_arms.lyr) / [last_arms.lyr](last_arms.lyr) (multi-step arms cut by

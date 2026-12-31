@@ -412,7 +412,7 @@ See the [transcript](../../tests/next/transcript.txt) and [driver](../cli/next.l
 
 | Exit | Meaning | Codes |
 | ---: | --- | --- |
-| `0` | Accepted / completed | `N44`, a [warning](../elaborate/effects.md#race-arms-that-never-start) of `lyr check` |
+| `0` | Accepted / completed | `N44` and `N45`, two warnings of `lyr check` |
 | `1` | Rejected, uncaught `main` failure, or `comptime` failure | `N1`–`N20`, `N29`, `N30`, `N33`, `N34`, `N37`, `N40`–`N42` |
 | `2` | Unsupported by checker, evaluator, or generator | `N31`, `N35`, `N38` |
 | `3` | Parser, checker, evaluator, or generator limit | `N21`–`N28`, `N32`, `N36`, `N39`, `N43` (`> 160` closed modules) |
@@ -421,9 +421,10 @@ See the [transcript](../../tests/next/transcript.txt) and [driver](../cli/next.l
 [evaluator](../interpret/README.md#reports-for-lyr); `N38`–`N39` generator; `N40`
 [component](#components); `N41` [stack](#what-a-program-costs); `N42` [imports](#missing-imports).)
 
-`N44` names an arm of a `race` that never starts. `lyr check` prints it each time and goes
-on. `exec`, `build` and `run` say nothing of it, whether or not they take the program from
-the cache.
+`N44` names [an arm of a `race`](../elaborate/effects.md#race-arms-that-never-start) that
+never starts, and `N45` [an effect of a signature](../elaborate/effects.md#effects-named-in-vain)
+that the body never has. `lyr check` prints them each time and goes on. `exec`, `build` and
+`run` say nothing of them, whether or not they take the program from the cache.
 
 ## Native programs
 
