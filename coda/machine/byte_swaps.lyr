@@ -1,0 +1,188 @@
+// Find the reversed bytes of a word in an `or` of its masked and shifted parts. All
+// spellings come to the same thing: each byte of the result is one byte of the word or
+// zero. So a number with four bits for each byte of the result, the lowest byte in the
+// lowest bits, says which one: 0 for zero and n + 1 for byte n of the word.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.number
+
+let env.package.machine.constants
+
+let env.package.machine.tables
+
+// The word plus one, the bytes of it that a value has, and how many steps may follow. No
+// bytes at all mean that the value is something else.
+let nothing := (0, 0, 0)
+
+let unchanged : u32 -> u32 :=
+  | type -> match type with
+    | 0 -> 17185      // 0x4321
+    | _ -> 2271560481 // 0x87654321
+
+let reversed : u32 -> u32 :=
+  | type -> match type with
+    | 0 -> 4660      // 0x1234
+    | _ -> 305419896 // 0x12345678
+
+// The type of an `or` that became a byte swap of its first operand, over its width. A
+// rotation has its count there, which is less, see rotations.lyr.
+let {pub} mark := 64
+
+let most_steps := 48
+
+// Mark the `or` at a place if it reverses a word. Return whether it did. The block
+// starts at `start`, and nothing in front of it is looked through.
+let {pub} join : bytes -> u32 -> u32 -> bool :=
+  | b start at -> match code.type b at with
+    | type when type < 2 -> (
+      let (word, order, _) := merged b start type at most_steps;
+      match order = reversed type with
+        | false -> false
+        | true  -> (
+          let _ := release b start (cells.load b (at + 2)) word;
+          let _ := release b start (cells.load b (at + 4)) word;
+          let _ := cells.store b (at + 2) (word - 1);
+          let _ := cells.store b (at + 4) (word - 1);
+          let _ := put (b, at + 1, type + 2 * mark);
+          true
+        )
+    )
+    | _                  -> false
+
+let bytes_of : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b start type v left -> (
+    let at := constants.definition b v;
+    match left with
+      | 0 -> nothing
+      | _ when constants.is_known b v -> nothing
+      | _ when at < start             -> (v + 1, unchanged type, left)
+      | _ when code.type b at % 2 = type -> match code.operation b at with
+        | 8  -> masked b start type at (left - 1)
+        | 9  -> match code.type b at / 2 with
+          | 0    -> merged b start type at (left - 1)
+          | turn -> rotated b start type at turn (left - 1)
+        | 10 -> merged b start type at (left - 1)
+        | 11 -> shifted b start type at true  (left - 1)
+        | 12 -> shifted b start type at false (left - 1)
+        | _  -> (v + 1, unchanged type, left)
+      | _                                -> (v + 1, unchanged type, left)
+  )
+
+// Two values of the same word that have no byte of the result in common.
+let merged : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b start type at left -> (
+    let (word, one, rest) := bytes_of b start type (cells.load b (at + 2)) left;
+    match one with
+      | 0 -> nothing
+      | _ -> (
+        let (other, two, after) := bytes_of b start type (cells.load b (at + 4)) rest;
+        match other = word with
+          | false -> nothing
+          | true  -> match are_apart one two with
+            | true  -> (word, one + two, after)
+            | false -> nothing
+      )
+  )
+
+let are_apart : u32 -> u32 -> bool :=
+  | one two -> match one with
+    | 0 -> true
+    | _ -> match one % 16 * (two % 16) with
+      | 0 -> are_apart (one / 16) (two / 16)
+      | _ -> false
+
+let masked : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b start type at left -> (
+    let x := cells.load b (at + 2);
+    let y := cells.load b (at + 4);
+    match constants.is_known b y with
+      | true  -> keep b start type x y left
+      | false -> match constants.is_known b x with
+        | true  -> keep b start type y x left
+        | false -> nothing
+  )
+
+let keep : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b start type v mask left -> (
+    let (word, order, rest) := bytes_of b start type v left;
+    let low  := kept (order % 65536) (constants.low b mask);
+    let high := kept (order / 65536) (constants.high b mask);
+    (word, low + 65536 * high, rest)
+  )
+
+// The bytes of one half of a word under four bytes of a mask.
+let kept : u32 -> u32 -> u32 :=
+  | order mask -> match order with
+    | 0 -> 0
+    | _ -> (
+      let first := match order % 16 with
+        | 0 -> 0
+        | n -> match mask % 256 with
+          | 0   -> 0
+          | 255 -> n
+          | _   -> torn;
+      first + 16 * kept (order / 16) (mask / 256)
+    )
+
+// A byte that lost some of its bits. No swap has one, and nothing can join it.
+let torn := 15
+
+let shifted : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32, u32) :=
+  | b start type at is_left left -> (
+    let y := cells.load b (at + 4);
+    match constants.is_known b y with
+      | false -> nothing
+      | true  -> match constants.count b at y with
+        | bits when bits % 8 = 0 -> (
+          let step := number.power (bits / 2);
+          let (word, order, rest) := bytes_of b start type (cells.load b (at + 2)) left;
+          let moved := match is_left with
+            | true  -> cut type (order * step)
+            | false -> order / step;
+          (word, moved, rest)
+        )
+        | _                      -> nothing
+  )
+
+let cut : u32 -> u32 -> u32 :=
+  | type order -> match type with
+    | 0 -> order % 65536
+    | _ -> order
+
+// To the right by so many bits, less than all.
+let rotated : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b start type at turn left -> match turn % 8 with
+    | 0 -> (
+      let (word, order, rest) := bytes_of b start type (cells.load b (at + 2)) left;
+      let down := number.power (turn / 2);
+      let up   := number.power (16 * type + 16 - turn / 2);
+      (word, order / down + cut type (order * up), rest)
+    )
+    | _ -> nothing
+
+// Nobody computes what only the `or` needed. An unused zero takes the six bytes of an
+// operation with two operands, as in bit_counts.lyr. A count of three can mean more.
+let release : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start v word -> (
+    let at := constants.definition b v;
+    match at with
+      | _ when v + 1 = word           -> 0
+      | _ when at < start             -> 0
+      | _ when constants.is_known b v -> 0
+      | _ -> match cells.load b (tables.wishes + 2 * v) with
+        | 1 -> (
+          let x := cells.load b (at + 2);
+          let y := cells.load b (at + 4);
+          let _ := cells.store b at 0;
+          let _ := cells.store4 b (at + 2) 0;
+          let _ := release b start x word;
+          release b start y word
+        )
+        | 2 -> cells.store b (tables.wishes + 2 * v) 1
+        | _ -> 0
+  )
