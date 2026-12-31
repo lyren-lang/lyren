@@ -29,6 +29,8 @@ across four imports, including an edit behind previously checked modules.
 The [library probe](std/README.md) times programs that use `lyren/std`.
 The [succinct benchmarks](succinct.md) time packed sets, rank and select,
 packed fields, Elias–Fano and wavelet matrix queries.
+The [word scans](word_scans.md) measure bit counts and the CLI's line feed
+count alongside a Tono workload.
 The [JSON Lines probe](json_lines.md) reads a stream of usage records and sums
 two counters with the scanner, JSON reader and JSON Pointer lookup.
 [Are We Fast Yet](awfy/README.md) compares compilers by the same 12 programs in each language.
