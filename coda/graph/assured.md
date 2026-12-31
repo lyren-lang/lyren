@@ -120,8 +120,8 @@ The other 11 programs have the same code.
 `unroll` looks for a counted loop with a call and two or more ways to try
 the next index. A successful call can leave early. A failed test can skip
 the call entirely. Keeping these edges lets the later passes fold addresses
-and checks without speculating a call. Run it after `retest` and before
-`inputs fold dead` in the usual sequence. Size builds omit it.
+and checks without speculating a call. Run it between `checks gather checks dead`
+and `inputs fold dead` in the usual sequence. Size builds omit it.
 
 * One unconditional edge enters with a literal `a`. The header takes one
   `i32` and tests `i <u b` for a literal `b`. Only literals may precede

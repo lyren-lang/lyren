@@ -210,6 +210,11 @@ In [tally](../../.x/bench/std/tally.lyr) the table probe returns three
 words to three calls with four arguments each. The cost of 34 becomes
 23 per site, below 24. A fourth call would raise it to 26.
 
+Use `nest retest nest` in the usual sequence. Splicing a probe exposes
+[literal result tags](thread.md#a-known-result-tag) to the middle pass.
+In turn, splitting a repeated guard can make a leaf cheap enough for
+the last pass. Keeping just the first `nest` lost both calls below.
+
 In Full Havlak the dictionary search has 11 blocks at this point,
 weight 25 and two ordinary calls with three arguments. Its estimated
 cost of 13 beats the call weight of 15 at both sites.

@@ -59,7 +59,7 @@ join to compare the selected value with a key. Both outcomes test the
 original bound again before reading another field. Neither incoming
 value need determine the comparison.
 
-[`retest`](thread.lyr) looks for a guard with one edge to the join and
+[`retest`](retest.lyr) looks for a guard with one edge to the join and
 one through a private block that jumps there. The join
 must have exactly those two incoming edges, one parameter and at most
 one nonliteral scalar operation. Its two successors must each have no
@@ -79,11 +79,31 @@ edges from each [switch row](detours.lyr). The same representation lets
 [`once`](frames.md#a-question-asked-once) forward the original entry
 arguments on the arm that stays in the loop.
 
-The usual order tries this after the last `checks gather checks dead`.
-That leaves the repeated tests visible after frame queries disappear.
+The usual order tries this between two [leaf loop passes](embed.md#leaf-loops).
 Look only at functions with 6 to 64 blocks, at least six reachable and
 at most 192 values. Report the two incoming edges on a successful split.
 Only that function gets two rounds of `share loads` in [way.lyr](way.lyr).
 The first forwarded read can expose a common address for the next.
-Each rewrite passes the usual verifier and size checks. Reserve the cost
-of both rounds and include both passes' requirements in the [log](memo.md).
+
+## A known result tag
+
+If no guard split applies, look for jumps passing two to four values
+to a join with at least two incoming edges. Allow 6 to 96 blocks, at
+least six reachable and at most 512 values. After inlining a table
+probe, a jump can carry a literal i32 tag followed by a slot and a
+payload. A miss often needs neither.
+
+Require an empty join outside the entry and loop headers. Its switch
+must test the first parameter against one case. Use the same [case
+selection](fold.lyr) as for a constant switch. The chosen edge must
+have no arguments. Check with the [bounded use search](thread.lyr)
+that no parameter is read on that arm before the next visit to the
+join. This includes later edge arguments. On success redirect the
+jump alone. Its block still runs every instruction in order. Multiple
+redirects only shorten existing paths through empty joins.
+
+Report each redirected jump. Run `inputs loads share ranges` on this
+function to bind the remaining payload and reuse reads, addresses
+and comparisons. Both kinds of change reserve the more expensive of
+the two sequences, record the read requirements in the [log](memo.md)
+and check the size and validity of each rewrite separately.

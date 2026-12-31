@@ -96,9 +96,11 @@ let run :
                 let _ := keep_saving b kind it at next;
                 run b kind f rest behind at next to spare its_values
               )
-              | outcomes.changed   ->
+              | outcomes.changed   -> (
+                let (tags, left) := followups b it;
                 revisit b kind f rest behind to end spare to
-                  (after_change b f to end) (followups it)
+                  (after_change b f to end) tags left
+              )
               | outcomes.waiting   ->
                 run b kind f rest behind at next to spare its_changes
               | outcomes.refused   -> (
@@ -112,30 +114,43 @@ let run :
           )
       )
 
-// Splitting a guarded join exposes a dominating address. Forwarding
-// the first read can expose the next address. Try share and loads twice,
-// only on this function, keeping each independently verified result.
-let followups : passes.pass -> u32 :=
-  | it -> match it with
-    | passes.retesting -> 4
-    | _                -> 0
+// A retest either copied two guards or redirected jumps. Only the
+// latter uses stand.decide. Read that flag before the next start_over.
+// Keep each independently checked rewrite of this function.
+let followups : bytes -> passes.pass -> (bool, u32) :=
+  | b it -> match it with
+    | passes.retesting -> (stand.has_decided b, 4)
+    | _                -> (false, 0)
+
+// A known tag may leave a single source for the payload. Bind it,
+// forward the dominating loads, then reuse a comparison or address
+// and its known range. For a repeated guard, forwarding one read
+// can expose another address. Keep both rounds of share and loads.
+let next_pass : bool -> u32 -> passes.pass :=
+  | tags left -> match tags with
+    | true  -> match left with
+      | 4 -> passes.binding
+      | 3 -> passes.forwarding
+      | 2 -> passes.sharing
+      | _ -> passes.bounding
+    | false -> match left % 2 with
+      | 0 -> passes.sharing
+      | _ -> passes.forwarding
 
 let revisit :
   bytes -> outcomes.output -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> tables ->
-    u32 -> (u32, u32) :=
-  | b kind f word behind at next to spare has left -> match left with
+    bool -> u32 -> (u32, u32) :=
+  | b kind f word behind at next to spare has tags left -> match left with
     | 0 -> run b kind f word behind at next to spare has
     | _ -> (
-      let it := match left % 2 with
-        | 0 -> passes.sharing
-        | _ -> passes.forwarding;
+      let it := next_pass tags left;
       let (how, _, end) := function b it it false f at next to has;
       match how with
         | outcomes.unchanged ->
-          revisit b kind f word behind at next to spare its_values (left - 1)
+          revisit b kind f word behind at next to spare its_values tags (left - 1)
         | outcomes.changed   ->
           revisit b kind f word behind to end spare to
-            (after_change b f to end) (left - 1)
+            (after_change b f to end) tags (left - 1)
         | _ -> (
           let _ := keep_code b it f;
           run b kind f word behind at next to spare others

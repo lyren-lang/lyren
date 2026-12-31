@@ -120,8 +120,8 @@ checks literals/decisions/quotients at 0, 2, 13, 14, last 3 words, `k * n`, and 
 (at `k * n`, `x < k * n` -> 0, `zero` traps, `overflow` -> 1; [#3987](https://github.com/lyren-lang/lyren/issues/3987)).
 
 [Suite 52](passes.lyr) runs [passes.txt](passes.txt), [bounds.txt](bounds.txt),
-[remaining.txt](remaining.txt), [forwarding.txt](forwarding.txt), and
-[frame_accesses.txt](frame_accesses.txt) on the
+[remaining.txt](remaining.txt), [forwarding.txt](forwarding.txt),
+[frame_accesses.txt](frame_accesses.txt) and [result_paths.txt](result_paths.txt) on the
 [optimizer](../../../../coda/graph/README.md#optimize-a-module) ([runs.lyr](runs.lyr)
 reuses action rows; `NAME | MODULE | EDIT | REQUEST | ANSWER`; for `stretched`, `d` =
 chain length reading block 0, `p` = scaled sum near value limit; `window` uses
@@ -276,6 +276,12 @@ on either the hash or the full key skips the payload read. At weight
 [edits](forwarding.txt) cover both extensions, weight 35, a public
 callee, a single retry and three call sites. The [runs](rewrites.txt)
 check a collision, a missing key, and faults on the selected arm.
+
+[result_paths.txt](result_paths.txt) checks the probe before and after
+`nest`. Compare [a switch on a tag](modules/result_paths.coda) with
+[the redirected miss](modules/result_paths_less.coda). The edits vary
+the tag, the selected edge, uses of both parameters, loop headers and
+effects in the join. The runs cover both arms and a faulting initial store.
 
 [steady_reads](modules/steady_reads.coda) checks the
 [entry edge](../../../../coda/graph/reduction.md#a-read-on-the-entry-edge).

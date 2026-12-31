@@ -1,0 +1,201 @@
+// A repeated guard or the tag of a returned value can decide a switch.
+// Both paths keep the original order of reads, writes and frame charges.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.words
+
+let env.package.graph.detours
+
+let env.package.graph.fold
+
+let env.package.graph.hoist
+
+let env.package.graph.thread
+
+let {pub} skip : bytes -> u32 -> bool :=
+  | b at -> match code.blocks b at |> cells.load b with
+    | n when n < 6 -> true
+    | n            -> 96 < n
+
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values -> match true with
+    | _ when reached < 6  -> 0
+    | _ when 512 < values -> 0
+    | _ -> (
+      let _    := thread.prepare b reached count values;
+      let _    := cells.clear b stand.hoist_tail (stand.hoist_tail + 2 * count);
+      let _    := detours.incoming b reached 0;
+      let done := match true with
+        | _ when 192 < values -> 0
+        | _ when 64 < count   -> 0
+        | _                   -> repeats b reached 0;
+      match done with
+        | 0 -> results b reached 0 0
+        | _ -> done
+    )
+
+// After nest, a return is a jump carrying a literal tag and the
+// payload. Leave the source block intact. Only change its final jump.
+let results : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let last := flow.ending b n;
+      let more := match code.operation b last with
+        | 23 when cells.load b (last + 4) - 2 < 3 -> direct b n (last + 2)
+        | _                                       -> 0;
+      results b reached (k + 1) (found + more)
+    )
+
+// Bypass an empty join only when it switches on its first input.
+// The chosen edge takes no arguments. No value of the join may be
+// read on that arm before control reaches the join again.
+let direct : bytes -> u32 -> u32 -> u32 :=
+  | b n way -> (
+    let t  := cells.load b way;
+    let at := flow.ending b t;
+    match true with
+      | _ when reject (thread.may_pass b t) -> 0
+      | _ when detours.entries b t < 2      -> 0
+      | _ when reject (binary b at)         -> 0
+      | _ when reject (code.after_list b (flow.start b t) = at)      -> 0
+      | _ when reject (cells.load b (at + 2) = flow.first_value b t) -> 0
+      | _ -> (
+        let arg := cells.load b (way + 4);
+        match stand.is_i32_literal b arg with
+          | false -> 0
+          | true  -> (
+            let out := stand.word_of b arg |> fold.chosen b (at + 6) 1;
+            match cells.load b (out + 2) with
+              | 0 when thread.is_unneeded b t (cells.load b out) -> (
+                let _ := stand.decide b n out;
+                1
+              )
+              | _                                                -> 0
+          )
+      )
+  )
+
+// A guard either supplies a fallback to a join or computes the value
+// in a private block. Both outcomes of the join test the guard again.
+// Copy the join onto the two incoming edges and pass the repeated tests.
+let repeats : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let p     := flow.nth b reached k;
+      let at    := flow.ending b p;
+      let found := match binary b at with
+        | false -> 0
+        | true  -> (
+          let a := at + 10;
+          let c := code.after_edge b a;
+          match join b p at a c with
+            | 0 -> join b p at c a
+            | n -> n
+        );
+      match found with
+        | 0 -> repeats b reached (k + 1)
+        | _ -> found
+    )
+
+let binary : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at with
+    | 24 -> cells.load b (at + 4) = 1
+    | _  -> false
+
+// All paths to n go through p. Neither q nor n can have an entry
+// from a back edge as every incoming edge is already accounted for.
+let join : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p guard way other -> (
+    let n    := cells.load b way;
+    let q    := cells.load b other;
+    let last := flow.ending b q;
+    match true with
+      | _ when reject (detours.entries b n = 2)     -> 0
+      | _ when reject (detours.entries b q = 1)     -> 0
+      | _ when reject (code.operation b last = 23)  -> 0
+      | _ when reject (cells.load b (last + 2) = n) -> 0
+      | _ when small_join b n ->
+        split b p q guard way (last + 2) (flow.ending b n + 10)
+      | _                     -> 0
+  )
+
+// One parameter with at most one nonliteral scalar operation. A literal
+// could escape the block under the ordinary search's hoisting rule.
+let small_join : bytes -> u32 -> bool :=
+  | b n -> (
+    let list := flow.start b n;
+    let at   := list + 4;
+    let last := flow.ending b n;
+    match true with
+      | _ when reject (cells.load b list = 1) -> false
+      | _ when reject (binary b last)         -> false
+      | _ when at = last               -> true
+      | _ when code.operation b at = 0 -> false
+      | _ when words.is_plain (code.operation b at) -> code.after b at = last
+      | _                                           -> false
+  )
+
+// Both switches test the same SSA value against the same 32-bit case.
+// A repeated switch can have one i32 literal for an outgoing edge.
+let repeated : bytes -> u32 -> u32 -> bool :=
+  | b guard n -> (
+    let list := flow.start  b n;
+    let last := flow.ending b n;
+    match true with
+      | _ when reject (detours.entries b n = 1) -> false
+      | _ when 0 < cells.load b list            -> false
+      | _ when reject (binary b last)           -> false
+      | _ when reject (cells.load b (guard + 2) = cells.load b (last + 2))   -> false
+      | _ when reject (cells.load4 b (guard + 6) = cells.load4 b (last + 6)) -> false
+      | _ when last = list + 2 -> true
+      | _ when last = list + 8 -> cells.load b (list + 2) = 0
+      | _                      -> false
+  )
+
+let split : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p q guard way back first -> (
+    let n := cells.load b way;
+    let a := cells.load b first;
+    let c := code.after_edge b first |> cells.load b;
+    match true with
+      | _ when reject (repeated b guard a)       -> 0
+      | _ when reject (repeated b guard c)       -> 0
+      | _ when reject (thread.is_unneeded b n a) -> 0
+      | _ when reject (thread.is_unneeded b n c) -> 0
+      | _ -> (
+        let x := flow.ending b a + 10;
+        let y := flow.ending b c + 10;
+        let _ := lift_literal b a;
+        let _ := lift_literal b c;
+        let (yes, no) := match way = guard + 10 with
+          | true  -> (way, back)
+          | false -> (back, way);
+        let _ := detours.take_switch b yes x y 1;
+        let _ := detours.take_switch b no (code.after_edge b x) (code.after_edge b y) 1;
+        let _ := stand.set_guests b p 1;
+        let _ := stand.set_guests b q 1;
+        2
+      )
+  )
+
+let reject : bool -> bool :=
+  | yes -> match yes with
+    | true  -> false
+    | false -> true
+
+let lift_literal : bytes -> u32 -> u32 :=
+  | b n -> match flow.start b n + 2 = flow.ending b n with
+    | true  -> 0
+    | false -> hoist.append b (flow.first_value b n) 0
