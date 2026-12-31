@@ -10,7 +10,8 @@
 // tall_ints.lyr, so no later pass meets an open length.
 //
 // The inputs of functions stay as they are, since an instance gives them a number. For
-// such an array that number is sized_index.
+// such an array that number is sized_index. An index of the pair, as in (n : nat, fin n),
+// takes that number too and is one word.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -120,9 +121,10 @@ let sized_rewrite : bytes -> u32 -> u32 -> u32 :=
   | e t last -> match t < last with
     | false -> 0
     | true  -> (
-      let _ := match sized_open e t with
-        | false -> 0
-        | true  -> (
+      let _ := match true with
+        | _ when opposite (sized_open e t) -> 0
+        | _ when type_kind e t = type_fin  -> store_word e (t + 4) sized_index
+        | _ -> (
           let made := sized_type e (resolve e (type_first e t));
           let _    := store_word e t type_product;
           let _    := store_word e (t + 4) (type_first  e made);
@@ -134,10 +136,10 @@ let sized_rewrite : bytes -> u32 -> u32 -> u32 :=
 
 // Whether the length of an array is a number of a pair by itself.
 let sized_open : bytes -> u32 -> bool :=
-  | e t -> match type_kind e t = type_array with
-    | false -> false
-    | true  -> (
-      let index := settled_index e (type_second e t);
+  | e t -> match type_kind e t with
+    | kind when opposite (sized_kind kind) -> false
+    | _ -> (
+      let index := settled_index e (index_of e t);
       match true with
         | _ when closed_index index -> false
         | _ when is_factor e index  -> false
@@ -150,6 +152,11 @@ let sized_open : bytes -> u32 -> bool :=
             | _ -> type_second e number = sized_by_pair
         )
     )
+
+let sized_kind : u32 -> bool :=
+  | kind -> match kind = type_array with
+    | true  -> true
+    | false -> kind = type_fin
 
 let sized_type : bytes -> u32 -> u32 :=
   | e elem -> (
@@ -183,7 +190,13 @@ let sized_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let wanted := resolve e (type_first e product);
       let found  := match sized_open e wanted with
-        | false -> 0
+        | false -> (
+          let (_, value) := labeled_value b part;
+          let inner := unwrapped b value;
+          match node_kind b inner = tree_tuple with
+            | true  -> sized_parts b e (first_child b inner) wanted last 0
+            | false -> 0
+        )
         | true  -> (
           let (_, value) := labeled_value b part;
           let given := marked_type b e value;
@@ -224,6 +237,7 @@ let lower_sized_part :
   | b e f node part at -> (
     let wanted := sized_part b e node part;
     let (_, value) := labeled_value b part;
+    let _ := sized_inner b e wanted value;
     let (vs, vc)   := lower_expr b e f value false;
     let given := coda_node_type b e value;
     match true with
@@ -254,11 +268,47 @@ let lower_sized_part :
       )
   )
 
+// A tuple in a pair takes the type of its place there, so its arrays count too.
+let sized_inner : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e wanted value -> (
+    let inner := unwrapped b value;
+    match true with
+      | _ when wanted = 0 -> 0
+      | _ when opposite (node_kind b inner = tree_tuple)    -> 0
+      | _ when opposite (type_kind e wanted = type_product) -> 0
+      | _ when is_sized e wanted           -> 0
+      | _ when coda_type_has_open e wanted -> 0
+      | _ when coda_same_type e wanted (marked_type b e value) -> 0
+      | _ -> (
+        let _ := mark_type e value wanted;
+        mark_type e inner wanted
+      )
+  )
+
 // Whether a value of type `given` has the words of `wanted`, as far as arrays go.
 let sized_fits : bytes -> bytes -> u32 -> u32 -> bool :=
   | e f wanted given -> match true with
-    | _ when coda_same_type e wanted given -> true
-    | _ -> opposite (fr_walk_type e f wanted fr_walk_sized)
+    | _ when coda_same_type e wanted given         -> true
+    | _ when fr_walk_type e f wanted fr_walk_sized -> false
+    | _                                            -> sized_words e wanted given
+
+// Whether two types differ only in indices that are words. One in memory takes the bytes
+// that its own bound needs, so there the types have to agree.
+let sized_words : bytes -> u32 -> u32 -> bool :=
+  | e wanted given -> (
+    let w    := resolve e wanted;
+    let g    := resolve e given;
+    let kind := type_kind e w;
+    match true with
+      | _ when opposite (kind = type_kind e g) -> coda_same_type e w g
+      | _ when kind = type_fin                 -> true
+      | _ when kind = type_option  -> sized_words e (type_first e w) (type_first e g)
+      | _ when kind = type_product ->
+        match sized_words e (type_first e w) (type_first e g) with
+          | false -> false
+          | true  -> sized_words e (type_second e w) (type_second e g)
+      | _                          -> coda_same_type e w g
+  )
 
 // A pattern can open a pair that the value was not made as. So match (n, xs) with, where
 // xs has the length n, gives the name in an arm an array that counts its elements.
