@@ -5,19 +5,25 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 
-// The list for the module behind the passes, and at its end what is gone. The module and
-// the first list are those of coda_finish.
+// The list for the module behind the passes with the bytes of its code, and at its end what
+// is gone. The module and the first list are those of coda_finish.
 let behind_passes : u32 -> u32 -> u32 :=
   | module list -> (
-    let target := match record_byte (native_selector 0) 0 with
+    let host   := record_byte (native_selector 0) 0;
+    let target := match host with
       | 69 -> linux_tool
       | _  -> macos_tool;
-    let (first, table) := indexed_list (buffer list);
+    let source := indexed_list (buffer list);
+    let (first, table) := source;
     let request := literal (passes_for target);
-    let lists   := pass_lists "wide " request module [first, table];
+    let (last, lists) := pass_lists "wide " request module [first, table];
+    let code := match host with
+      | 69 -> code_lists last (run_request widest_turn 0) (literal "")
+      | _  -> literal "";
     match lists with
-      | []             -> list
-      | [last, ..rest] -> composed last (behind_table rest) (first, table)
+      | [] -> list
+      | [text, ..rest] ->
+        composed (text, indexed_list (buffer code)) (behind_table rest) source
   )
 
 let behind_table : [bytes] -> [bytes] :=
@@ -25,37 +31,54 @@ let behind_table : [bytes] -> [bytes] :=
     | []          -> []
     | [_, ..more] -> more
 
-// The lists of all requests, the last one first, each with its table behind it.
-let pass_lists : bytes -> u32 -> u32 -> [bytes] -> [bytes] :=
+// The module behind the passes, and the lists of all requests, the last one first, each
+// with its table behind it.
+let pass_lists : bytes -> u32 -> u32 -> [bytes] -> (u32, [bytes]) :=
   | wide request module earlier -> match ask optimize_origins wide
       [request, module] with
     | stopped verdict -> match length verdict with
       | 0 when size wide = 5 -> pass_lists "" request module earlier
       | _ -> (
-        let _ := literal "--origins failed in "
-          |> append (verdict_line optimize_origins verdict)
-          |> fatal 0 0;
-        earlier
+        let _ := no_places optimize_origins verdict;
+        (0, earlier)
       )
     | finished answer -> (
-      let stop := pass_list_stop (buffer answer) 0;
+      let stop := first_gap (buffer answer) 0;
       let text := slice answer 0 stop |> buffer;
       let (list, table) := indexed_list text;
       let rest := slice answer (stop + 1) (length answer);
       match starts rest "CODA" with
-        | true  -> [list, table, ..earlier]
+        | true  -> (rest, [list, table, ..earlier])
         | false -> pass_lists wide (literal "") rest [list, table, ..earlier]
     )
 
+let no_places : bytes -> u32 -> u32 :=
+  | unit verdict ->
+    append (literal "--origins failed in ") (verdict_line unit verdict) |> fatal 0 0
+
+// The lists of all runs of the lowerer, which has the bytes of each place. A linker decides
+// where the code of a program with functions of C goes, so that one has none.
+let code_lists : u32 -> u32 -> u32 -> u32 :=
+  | module request earlier -> match ask linux_origins "" [module, request] with
+    | stopped verdict -> match length verdict with
+      | 0 -> code_lists module (run_request 0 0) earlier
+      | _ when starts verdict "unsupported import" -> literal ""
+      | _                                          -> no_places linux_origins verdict
+    | finished answer -> (
+      let stop := first_gap (buffer answer) 0;
+      let list := slice answer 0 stop |> append earlier;
+      let rest := slice answer (stop + 1) (length answer);
+      match starts rest "[" with
+        | true  -> code_lists module rest list
+        | false -> list
+    )
+
 // The place of the first empty line.
-let pass_list_stop : bytes -> u32 -> u32 :=
-  | b at -> (
-    let next := line_end b at + 1;
-    match get (b, next) with
-      | 10 -> next
-      | 0  -> fail "Unexpected list of optimize_origins."
-      | _  -> pass_list_stop b next
-  )
+let first_gap : bytes -> u32 -> u32 :=
+  | b at -> match get (b, at) with
+    | 10 -> at
+    | 0  -> fail "Unexpected list of places."
+    | _  -> first_gap b (line_end b at + 1)
 
 // A list, and a table with the place of each of its lines that is at most half full. A row
 // has the start of a line and one, and the start of the line of its function.
@@ -127,7 +150,8 @@ let ends_word : u32 -> bool :=
     | _  -> byte = 0
 
 // Go through the lines twice, first only to count the bytes.
-let composed : bytes -> [bytes] -> (bytes, bytes) -> u32 :=
+let composed :
+  (bytes, (bytes, bytes)) -> [bytes] -> (bytes, bytes) -> u32 :=
   | last rest source -> (
     let count := composed_into "" last rest source;
     let room  := alloc count;
@@ -135,7 +159,8 @@ let composed : bytes -> [bytes] -> (bytes, bytes) -> u32 :=
     record_bytes room 0 count
   )
 
-let composed_into : bytes -> bytes -> [bytes] -> (bytes, bytes) -> u32 :=
+let composed_into :
+  bytes -> (bytes, (bytes, bytes)) -> [bytes] -> (bytes, bytes) -> u32 :=
   | room last rest source -> (
     let at  := composed_lines room last rest 0 0 0;
     let end := put_until room "gone\n" 0 5 at;
@@ -143,23 +168,34 @@ let composed_into : bytes -> bytes -> [bytes] -> (bytes, bytes) -> u32 :=
   )
 
 // A place comes from others, and a function from the one with its name.
-let composed_lines : bytes -> bytes -> [bytes] -> u32 -> u32 -> u32 -> u32 :=
-  | room list rest i owner at -> match get (list, i) with
+let composed_lines :
+  bytes -> (bytes, (bytes, bytes)) -> [bytes] -> u32 -> u32 -> u32 -> u32 :=
+  | room (list, code) rest i owner at -> match get (list, i) with
     | 0    -> at
     | byte -> (
-      let end   := line_end list i;
-      let start := put_origin_word room list i at;
-      let name  := match byte with
+      let end  := line_end list i;
+      let name := match byte with
         | 64 -> i
         | _  -> owner;
-      let stop := match byte with
+      let start := put_origin_word room list i at |> put_code room code (list, name, i);
+      let stop  := match byte with
         | 64 -> own_origin room rest (list, i, i) start
         | _  -> each_origin room rest list (origin_word_end list i) end start;
       let next := match stop = start with
         | true  -> put_until room " none" 0 5 start
         | false -> stop;
-      put_byte room 10 next |> composed_lines room list rest (end + 1) name
+      put_byte room 10 next |> composed_lines room (list, code) rest (end + 1) name
     )
+
+// The rest of the line in the list of the lowerer, if it has one for the place.
+let put_code : bytes -> (bytes, bytes) -> (bytes, u32, u32) -> u32 -> u32 :=
+  | room (list, table) place at ->
+    match index_row (list, table) place |> load_word table with
+      | 0    -> at
+      | here -> (
+        let from := origin_word_end list (here - 1);
+        put_until room list from (line_end list from) at
+      )
 
 // The ranges of all pairs of a function and a place on the rest of the line.
 let each_origin : bytes -> [bytes] -> bytes -> u32 -> u32 -> u32 -> u32 :=

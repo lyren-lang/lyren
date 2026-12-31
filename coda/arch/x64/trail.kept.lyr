@@ -1,0 +1,116 @@
+// The module trail.lyr for a lowerer that writes a list of the places in front of the
+// program, see ../../targets/origins.md. Nothing here changes the code.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.text
+
+let env.package.graph.names
+
+let env.package.system.addresses
+
+// Behind the start data, see ../../machine/run.lyr. The first number is how many rows
+// there are, the second one where the code of the function starts and the third one the
+// index of the next instruction that is no literal.
+let count  := places.extent + 1600000
+
+let origin := count + 4
+
+let next   := count + 8
+
+// A row has a block and 65,536 times an index, where the code starts and where it ends.
+let rows := count + 12
+
+// A cell of code has at most one instruction, and a function at most 65,535 cells.
+let {pub} extent := rows + 12 * 65536
+
+let ending       := 65535
+
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b to -> (
+    let _ := cells.store4 b count 0;
+    cells.store4 b origin to
+  )
+
+let {pub} covers : bytes -> (u32, u32) -> (u32, u32) -> (u32, u32) -> u32 :=
+  | b (n, i) (at, last) ends -> (
+    let _ := match i with
+      | 0 -> cells.store4 b next 0
+      | _ -> 0;
+    each b n at last ends
+  )
+
+// Several instructions can share their code.
+let each : bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | b n at last ends -> match at < last with
+    | false -> 0
+    | true  -> (
+      let _ := match code.is_literal b at with
+        | true  -> 0
+        | false -> (
+          let i := cells.load4 b next;
+          let _ := cells.store4 b next (i + 1);
+          add b (n + 65536 * i) ends
+        );
+      each b n (code.after b at) last ends
+    )
+
+let add : bytes -> u32 -> (u32, u32) -> u32 :=
+  | b place (from, to) -> (
+    let k  := cells.load4 b count;
+    let at := rows + 12 * k;
+    let _  := cells.store4 b at place;
+    let _  := cells.store4 b (at + 4) from;
+    let _  := cells.store4 b (at + 8) to;
+    cells.store4 b count (k + 1)
+  )
+
+let {pub} ends : bytes -> u32 -> (u32, u32) -> u32 :=
+  | b n code -> add b (n + 65536 * ending) code
+
+let {pub} finish : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
+    let _ := write 64;
+    let _ := names.print b (cells.load b at);
+    let _ := range (cells.load4 b origin) to;
+    show b 0 (cells.load4 b count)
+  )
+
+let show : bytes -> u32 -> u32 -> u32 :=
+  | b k all -> match k with
+    | _ when k = all -> 0
+    | _ -> (
+      let at    := rows + 12 * k;
+      let place := cells.load4 b at;
+      let _     := text.decimal (place % 65536);
+      let _     := write 46;
+      let _     := match place / 65536 with
+        | index when index = ending -> text.show    "end"
+        | index -> text.decimal index;
+      let _ := range (cells.load4 b (at + 4)) (cells.load4 b (at + 8));
+      show b (k + 1) all
+    )
+
+// The offsets in the file, or nothing for an instruction without code.
+let range : u32 -> u32 -> u32 :=
+  | from to -> (
+    let _ := match from = to with
+      | true  -> 0
+      | false -> (
+        let _ := write 32;
+        let _ := offset from |> text.decimal;
+        let _ := write 45;
+        offset to |> text.decimal
+      );
+    write 10
+  )
+
+let offset : u32 -> u32 :=
+  | at -> addresses.header_size + at - places.other_code

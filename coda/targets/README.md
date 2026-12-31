@@ -35,6 +35,7 @@ others follow [by import](../../lyren/build/packages.md#modules).
 | --- | --- | --- |
 | [program_main.lyr](program_main.lyr) | `//coda/targets:NAME` | Reads a module and writes a program for the target NAME |
 | [named_main.lyr](named_main.lyr) | `//coda/targets:x64_linux_named` | Writes the program of `x64_linux` with a [table of its functions](../system/README.md#names-for-a-profile) |
+| [origins_main.lyr](origins_main.lyr) | [x64_linux_origins.files](x64_linux_origins.files) | Writes [which bytes each instruction became](origins.md) in front of the program of `x64_linux` |
 | [exports_main.lyr](exports_main.lyr) | `//coda/targets:exports` | Writes [functions for C](../arch/aarch64/README.md#object-file) on aarch64 |
 | [spots_main.lyr](spots_main.lyr) | `//coda/targets:spots` | [Prints](../machine/README.md#print-the-spots) where the values of a function live |
 

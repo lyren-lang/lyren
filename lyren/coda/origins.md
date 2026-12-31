@@ -89,7 +89,7 @@ head -n 6 "$dir/pick.origins"
 | `lyren-origins 1` | The form of the list |
 | `program SHA256` | The bytes of the finished program that the list belongs to |
 | `file N NAME` | The files of the unit from 0 on, by the names of their modules. The last one, which has `main`, has its path as the command gave it, or only its name if that starts at the root of the system |
-| `@pick N START STOP` | A function, and with `0.1` or `0.end` a place in it, as above. Each range behind the first has its own `N START STOP`. The offsets count bytes of file N as it is on the disk |
+| `@pick N START STOP` | A function, and with `0.1` or `0.end` a place in it, as above. In front of the first range stand the [bytes of the program](../../coda/targets/origins.md) that it became, such as `832-842`. Each range behind the first has its own `N START STOP`. The offsets count bytes of file N as it is on the disk |
 | `gone` | The last one of its kind. The functions and places behind it had a range in the module of `coda_finish`, and no instruction of the program comes from them. A function without places behind it is only gone itself: its code went where it was called |
 
 The driver joins the files and drops what [nothing names](../build/next.md#modules-and-files),
@@ -106,7 +106,9 @@ function was called has the ranges of the function first and those of the call b
 ## What is missing
 
 - An instance does not name its types or the calls that asked for it.
-- No lowerer adds the bytes of the code.
+- Only the lowerer for `x64_linux` lists the bytes of a place. On macOS a linker places the
+  code, so the list there has the places without their bytes, as for a program that calls
+  functions of C.
 - The views of `lyr inspect` in [chapter 45](../.x/spec/45-inspection.md), which should read
   such a list.
 - The places of variables.
