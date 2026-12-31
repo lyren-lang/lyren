@@ -120,6 +120,15 @@ call ([suite 20](../../../tests/compiler/evidence/mutations.md)).
 monad construction under one fuel budget and rejects a different state
 set for the last adjunction ([#8785](https://github.com/lyren-lang/lyren/issues/8785)).
 
+Substitution can also expose a function inside an already checked body.
+For `f x y`, [the elaborator](calls.lyr) substitutes each argument in the
+caller's environment and collects inputs while the next body is a plain
+lambda. If its domain becomes an order, open the binder first to introduce
+the proof. Only a complete value enters the application cache. The kernel
+still [substitutes](substitution.lyr) one argument at a time.
+[Suite 35](../../../tests/compiler/evidence/usages.lyr) checks the result
+of 84 alternating inputs and rejects swapped coefficients.
+
 ## Dependent projections
 
 For `p : (a : type 0, b : type 0, a, b)`, the type of `p.1.1.0` is `p.0`.

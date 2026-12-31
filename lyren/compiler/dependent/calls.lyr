@@ -1,6 +1,5 @@
-// Only the head of a call in check.lyr or implicits.lyr can wait for another
-// argument. A transparent function keeps the previous head, argument and
-// next lambda (92). Either kind of head can wait to open its type (105).
+// In a source call a transparent function keeps the previous head, argument
+// and next lambda (92). Either kind of head can wait to open its type (105).
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -9,6 +8,9 @@ let env.package.dependent.arena.(failed, first, node, second, tag_of, third)
 let env.package.dependent.kernel_calls.(bind_argument, verify_call)
 let env.package.dependent.nested_inductions.(keep_marks, takes_method)
 let env.package.dependent.substitution
+let env.package.dependent.substitution.(
+  apply, cached_application, save_application, subst
+)
 let env.package.dependent.trust
 let env.package.dependent.ledger
 let env.package.dependent.terms.(implicit_input, inserted_locals, typed)
@@ -97,11 +99,15 @@ let pending : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b term next names -> (
     let raw := second b next;
     let ty  := substitution.subst b names raw;
-    match tag_of b ty with
-      | 70 when 0 < tag_of b raw - 70 ->
-        typed b term (substitution.subst b names next)
-      | _                             -> node b 105 ty term next names
+    match can_delay b raw ty with
+      | true  -> node b 105 ty term next names
+      | false -> typed b term (subst b names next)
   )
+
+let can_delay : bytes -> u32 -> u32 -> bool :=
+  | b raw ty -> match tag_of b ty with
+    | 70 -> tag_of b raw = 70
+    | _  -> true
 
 // A function of an induction over nested types takes its next method. Every method stays
 // in the induction that comes out, where the kernel checks it. So the call leaves no
@@ -185,3 +191,63 @@ let collect : bytes -> u32 -> u32 -> u32 -> u32 :=
       | 92 -> collect b (first b head) (second b head) env
       | _  -> env
   )
+
+// Substituting f in f x y can expose consecutive lambdas. During elaboration
+// only, open their body once with the collected inputs. The last argument
+// always forces the result, even if it is itself a function.
+let {super} reduce : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env head arg -> (
+    let (fn, names) := delayed b env head;
+    apply_inputs b fn names (subst b env arg)
+  )
+
+let apply_inputs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b fn names arg -> match names with
+    | 0 -> apply b fn arg
+    | _ -> subst b (bind_argument b fn arg names) (third b fn)
+
+// A nonempty environment belongs to the next lambda, never to its argument.
+// A cached result has already consumed all of its inputs.
+let delayed : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b env term -> match tag_of b term with
+    | 10 -> match substitution.relevant b env term with
+      | 0      -> (term, 0)
+      | active -> delayed_call b active term
+    | _  -> (subst b env term, 0)
+
+let delayed_call : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b env term -> match cached_application b term env with
+    | 0 -> (
+      let result := match arena.enter b with
+        | _ when failed b -> (0, 0)
+        | _               -> reduce_step b env term;
+      match arena.leave b 1 with
+        | 0 -> (0, 0)
+        | _ -> result
+    )
+    | cached -> (cached, 0)
+
+// Cache only a complete value. As in pending, open a binder whose
+// domain becomes an order so that rebind can introduce the proof.
+let reduce_step : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b env term -> (
+    let (fn, names) := delayed b env (first b term);
+    let arg := subst b env (second b term);
+    match tag_of b fn with
+      | 12 when tag_of b (third b fn) = 12 -> (
+        let next := third b fn;
+        let more := bind_argument b fn arg names;
+        match delay_input b next more with
+          | true  -> (next, more)
+          | false -> (save_application b term env (subst b more next), 0)
+      )
+      | _ -> (save_application b term env (apply_inputs b fn names arg), 0)
+  )
+
+let delay_input : bytes -> u32 -> u32 -> bool :=
+  | b next names -> match plain_input b (first b next) with
+    | false -> false
+    | true  -> (
+      let raw := second b next;
+      can_delay b raw (subst b names raw)
+    )
