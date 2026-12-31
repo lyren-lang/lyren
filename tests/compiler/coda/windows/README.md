@@ -10,8 +10,8 @@ says about its output, its line on stderr and its status.
 The workflow [windows-programs](../../../../.github/workflows/windows_programs.yml) runs both
 suites on Linux and hands all programs to a machine with Windows. That one starts each of them itself,
 without WSL, and compares. It also gives some of them pipes in the place of files, and
-closes the pipe that a program writes to. It runs for each pull request that changes Coda,
-and once a week.
+closes the pipe that a program writes to. It runs for each pull request that changes what
+these programs come from, on main for the newest push that does, and once a week.
 
 | Table | Contents |
 | --- | --- |
