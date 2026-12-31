@@ -164,31 +164,47 @@ let {super} proposition : bytes -> u32 -> u32 -> u32 :=
       | _  -> 0
   )
 
-// Lift a particular equality of indices. Having an element of one
-// fiber does not show that every fiber is a proposition.
+// A particular equality can use paths between these projections.
+// A structural proof of is_prop must work with arbitrary endpoints.
 let subtype_path : bytes -> u32 -> u32 -> u32 :=
   | b scope claim -> (
     let ty := first b claim;
     match tag_of b ty with
       | 46 -> (
-        let k := local_proof b scope ty true 0;
-        dependent_pair b scope ty k (second b claim) (third b claim) 0
+        let x := second b claim;
+        let y := third b claim;
+        let a := project b x 0;
+        let c := project b y 0;
+        let p := evidence.projection_path b scope (second b ty) a c;
+        match tag_of b p with
+          | 0  -> 0
+          | 14 -> 0
+          | _  -> shape_path b scope ty x y p
       )
       | _  -> 0
   )
 
 let structural : bytes -> u32 -> u32 -> u32 :=
   | b scope ty -> (
-    let x    := fresh b;
-    let y    := fresh b;
-    let i    := fresh b;
-    let at   := atom b i 1;
-    let body := match tag_of b ty with
-      | 11 -> function_point b scope ty x y at
-      | _  -> pair_point b scope ty x y at;
+    let x := fresh b;
+    let y := fresh b;
+    match shape_path b scope ty x y 0 with
+      | 0    -> 0
+      | path -> abstract_two b 12 ty x y path
+  )
+
+// Reuse one dimension through the entire product. Opening a fresh
+// path at every field copies the nested result at every level.
+let shape_path : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scope ty x y p -> (
+    let key  := fresh b;
+    let i    := atom b key 1;
+    let body := match p with
+      | 0 -> by_shape b scope ty x y i
+      | _ -> pair_point b scope ty x y i p;
     match body with
       | 0 -> 0
-      | _ -> abstract_two b 12 ty x y (node b 64 0 i 0 body)
+      | _ -> node b 64 0 key 0 body
   )
 
 let subject : bytes -> u32 -> u32 :=
@@ -237,7 +253,7 @@ let by_shape : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let result := match tag_of b ty with
       | _ when arena.failed b -> 0
       | 11 -> function_point b scope ty x y i
-      | 46 -> pair_point b scope ty x y i
+      | 46 -> pair_point b scope ty x y i 0
       | 70 -> at_proof b (order_proof b ty) x y i
       | _  -> 0;
     arena.leave b result
@@ -309,73 +325,62 @@ let fiber_proof : bytes -> u32 -> u32 -> u32 :=
       | 0 -> proof
       | _ -> 0
 
-let pair_point : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b scope ty x y i -> match fiber_proof b scope ty with
-    | 0 -> fixed_pair b scope ty x y i
-    | k -> dependent_pair b scope ty k x y i
-
-// The two projections can move independently only for a fixed second type.
-let fixed_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b scope ty x y i -> match terms.fixed_codomain b ty with
-    | 0    -> dependent_pair b scope ty 0 x y i
-    | rest -> match between_projections b scope (second b ty) x y i 0 with
-      | 0    -> 0
-      | left -> match between_projections b scope rest x y i 1 with
-        | 0     -> 0
-        | right -> node b 47 0 left right ty
-
-let between_projections : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b scope ty x y i field ->
-    between b scope ty (project b x field) (project b y field) i
-
-// With no local family proof, inspect the fiber under its original
-// binder. An order at one particular index would not suffice.
-let dependent_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b scope ty k x y dim -> match k with
-    | 1 -> 0
-    | 0 when 0 < tag_of b (third b ty) - 70 -> 0
-    | _                                     -> pair_along b scope ty k x y dim
-
-// A point at an existing dimension needs a path between arbitrary
-// indices. Otherwise lift a path of these two projections.
-let pair_along : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b scope ty k x y dim -> (
-    let a := project b x 0;
-    let c := project b y 0;
-    let p := match dim with
-      | 0 -> evidence.projection_path b scope (second b ty) a c
-      | _ -> first_path b scope (second b ty) a c;
-    match p with
-      | 0 -> 0
+// A fixed second field can follow an independent path. For a varying
+// field, use path induction along the path of the first projections.
+// Only a particular pair has a supplied first path p.
+let pair_point : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scope ty x y i p -> (
+    let a     := project b x 0;
+    let c     := project b y 0;
+    let fixed := terms.fixed_codomain b ty;
+    let s     := project b x 1;
+    let t     := project b y 1;
+    let q     := match p with
+      | 0                -> 0
+      | _ when 0 < fixed -> evidence.projection_path b scope fixed s t
+      | _                -> 0;
+    let k := match q with
+      | 0 -> fiber_proof b scope ty
+      | _ -> 0;
+    match k with
+      // A tie (14) must block both reflexivity and structural derivation.
+      | _ when tag_of b q = 14 -> 0
+      | 1 -> 0
+      | 0 when 0 < fixed -> (
+        let left  := component b scope (second b ty) a c i p;
+        let right := match left with
+          | 0 -> 0
+          | _ -> component b scope fixed s t i q;
+        match right with
+          | 0 -> 0
+          | _ -> node b 47 0 left right ty
+      )
+      | 0 when 0 < tag_of b (third b ty) - 70 -> 0
       | _ -> (
-        let key := match dim with
-          | 0 -> fresh b
-          | _ -> 0;
-        let i := match dim with
-          | 0 -> atom b key 1
-          | _ -> dim;
-        let s     := project b x 1;
-        let t     := project b y 1;
-        let left  := point b p (node b 66 0 a c 0) i;
-        let over  := path_over b ty k a p s;
-        let right := point b (apply b over t) (node b 66 0 s t 0) i;
-        let pair  := node b 47 0 left right ty;
-        match dim with
-          | 0 -> node b 64 0 key 0 pair
-          | _ -> pair
+        let path := match p with
+          | 0 -> first_path b scope (second b ty) a c
+          | _ -> p;
+        match path with
+          | 0 -> 0
+          | _ -> (
+            let left  := point b path (node b 66 0 a c 0) i;
+            let over  := path_over b ty k a path s;
+            let right := point b (apply b over t) (node b 66 0 s t 0) i;
+            node b 47 0 left right ty
+          )
       )
   )
+
+let component : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scope ty x y i path -> match path with
+    | 0 -> between b scope ty x y i
+    | _ -> point b path (node b 66 0 x y 0) i
 
 // Keep a local path intact. Rebuilding it from its points loses its face.
 let first_path : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b scope ty x y -> match local_proof b scope ty false 0 with
     | 1 -> 0
-    | 0 -> (
-      let j := fresh b;
-      match by_shape b scope ty x y (atom b j 1) with
-        | 0    -> 0
-        | body -> node b 64 0 j 0 body
-    )
+    | 0 -> shape_path b scope ty x y 0
     | h -> apply b (apply b h x) y
 
 // The motive at z and q : a = z is
