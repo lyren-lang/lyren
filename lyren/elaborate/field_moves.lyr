@@ -77,6 +77,9 @@ let parted_bit : bytes -> u32 -> elements -> u32 -> u32 -> u32 :=
 // no other field.
 let note_parted : bytes -> u32 -> u32 -> elements -> bool -> u32 :=
   | e index before part told -> (
+    let _ := match mask_has (get (e, unwind_marks + index)) unwind_whole with
+      | true  -> note_unwind e index unwind_parted
+      | false -> 0;
     let _   := own_rows e index;
     let bit := match told with
       | true  -> parted_bit e index part 0 1
@@ -319,6 +322,35 @@ let required_label : bytes -> u32 -> u32 -> u32 :=
         )
     )
 
+// An arm without a written drop can still reach the whole-record unwind
+// action. Diagnose a direct field required by its helper at the move,
+// even if another arm consumes the owner and the joined mask says whole.
+let unwind_label : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node index -> (
+    let owner := destroyed_index e (resolve e (binding_type e index));
+    let (_, clauses) := cleanup_signature b e owner (node_start b node)
+      (load_word e first_cleanup);
+    let arm   := first_child b clauses;
+    let input := input_name b (first_child b (first_child b arm));
+    let call  := unwrapped b (clause_body b arm);
+    match true with
+      | _ when arm = 0                -> 0
+      | _ when 0 < next_sibling b arm -> 0
+      | _ when opposite (node_kind b call = tree_apply) -> 0
+      | _ when receiver_fields b input (second_child b call) ->
+        required_label b node (second_child b call)
+      | _                                                    -> 0
+  )
+
+let receiver_fields : bytes -> u32 -> u32 -> bool :=
+  | b input path -> match true with
+    | _ when path = 0  -> true
+    | _ when input = 0 -> false
+    | _ when opposite (selects b path) -> false
+    | _ when opposite (node_kind b (first_child b path) = tree_name) -> false
+    | _ when opposite (same_name b (first_child b path) input)       -> false
+    | _ -> receiver_fields b input (next_sibling b path)
+
 // The field moves, whose rows start at base. No loan of it may be used any more. One of
 // another field stays, as that field does. A loan or a destructor still to run
 // needs a second row so the generator keeps the other fields in place. In a
@@ -328,9 +360,11 @@ let move_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let at    := node_start b node;
     let index := local_behind b e node - 1;
     let path  := load_word e (required_fields index);
-    let label := required_label b (unwrapped b node) path;
-    let _     := turn_owners e base place_unused;
-    let _     := end_value e base held_by_value false;
+    let label := match mask_has (get (e, unwind_marks + index)) unwind_whole with
+      | true  -> unwind_label b e (unwrapped b node) index
+      | false -> required_label b (unwrapped b node) path;
+    let _ := turn_owners e base place_unused;
+    let _ := end_value e base held_by_value false;
     match true with
       | _ when elaborate_failed e -> 0
       | _ when 0 < label -> reject_because e reason_required label rule_ownership at

@@ -22,6 +22,17 @@ let rule_destructor := 19
 // is none. Units without a destructor need no cleanup effect walk.
 let first_cleanup := 83592
 
+// These facts accumulate across paths. An unwind action that passes
+// the whole record must never receive a record missing a field.
+let unwound_early := 1
+
+let unwind_whole  := 2
+
+let unwind_parted := 4
+
+let note_unwind : bytes -> u32 -> u32 -> u32 :=
+  | e i bit -> put (e, unwind_marks + i, with_flag (get (e, unwind_marks + i)) bit)
+
 // Mark live bindings from i upward as unwound.
 let mark_unwound : bytes -> u32 -> u32 :=
   | e i -> match true with
@@ -30,7 +41,7 @@ let mark_unwound : bytes -> u32 -> u32 :=
     | _ -> (
       let _ := match name_state e i % state_perhaps = 1 with
         | true  -> 0
-        | false -> put (e, unwind_marks + i, 1);
+        | false -> note_unwind e i unwound_early;
       mark_unwound e (i + 1)
     )
 
@@ -40,12 +51,16 @@ let sweep_cleanups : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when load_word e first_cleanup = declaration_count e -> 0
     | _ when stop < i + 1 -> 0
     | _ -> (
+      let marks   := get (e, unwind_marks + i);
       let dropped := match name_state e i % state_perhaps = 1 with
         | false -> true
-        | true  -> get (e, unwind_marks + i) = 1;
-      let _ := match dropped with
-        | true  -> counted_effect b e (binding_type e i) at 1
-        | false -> 0;
+        | true  -> mask_has marks unwound_early;
+      // Let an actual use of a partial value report its ownership error
+      // first. A remaining implicit whole call still needs a field plan.
+      let _ := match true with
+        | _ when mask_has marks unwind_parted -> unsupported e missing_destructor at
+        | _ when dropped -> counted_effect b e (binding_type e i) at 1
+        | _              -> 0;
       sweep_cleanups b e (i + 1) stop at
     )
 
@@ -71,7 +86,7 @@ let find_cleanup : bytes -> bytes -> u32 -> u32 :=
 // same registered receiver at both sites, regardless of local names.
 let check_counted_cleanup : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
   | b e owner at required -> (
-    let arrow := counted_arrow b e owner at (load_word e first_cleanup);
+    let (arrow, _) := cleanup_signature b e owner at (load_word e first_cleanup);
     match true with
       | _ when elaborate_failed e -> 0
       | _ when arrow = 0 -> match required with
@@ -85,10 +100,11 @@ let check_counted_cleanup : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
       | _ -> unsupported e missing_destructor at
   )
 
-let counted_arrow : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+// Return the checked arrow and the clauses of the same declaration.
+let cleanup_signature : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e owner at i -> match true with
-    | _ when owner = 0               -> 0
-    | _ when i = declaration_count e -> 0
+    | _ when owner = 0               -> (0, 0)
+    | _ when i = declaration_count e -> (0, 0)
     | _ -> (
       let try_it := match load_word e elaborate_decl_now % raised_loan = i + 1 with
         | true  -> false
@@ -106,9 +122,9 @@ let counted_arrow : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
             | _                                                  -> 0
         );
       match found with
-        | 0 -> counted_arrow b e owner at (find_cleanup b e (i + 1))
-        | 1 -> 0
-        | _ -> found
+        | 0 -> cleanup_signature b e owner at (find_cleanup b e (i + 1))
+        | 1 -> (0, 0)
+        | _ -> (found, declaration_value e i)
     )
 
 // Charge the receiving frame even for a wildcard input. The last

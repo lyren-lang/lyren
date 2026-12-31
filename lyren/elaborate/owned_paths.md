@@ -186,6 +186,21 @@ owner. A transfer hands it on. An arm that keeps it runs its cleanup even
 if the arm fails. The decision precedes these scopes, so evaluating the
 subject must be unable to fail.
 
+For a discard inside a later match or loop, the enclosing binding
+keeps the duty through the decision and every suspension. Only a move
+in the selected arm disarms it. A `next` ends the current iteration's
+locals, and the [loop check](updates.md#loop-headers) verifies the next
+use of an outer owner. An arm that shadows a name has its own binding.
+
+The [checker](destructors.lyr) remembers a field move separately from
+the joined whole-value state. A direct projection needed by the
+destructor cannot move. If one path would leave an incomplete record
+for a whole-record unwind, the checker reports unsupported until it can
+plan the [remaining fields](#moving-a-field) for that path.
+[RUN.UNIT.246–260](../.x/tests/evaluation/units/owner_exits.lyr)
+check the two outcomes of a branch, iteration exits, both sides of a
+pause, and the errors for a moved input or a required field.
+
 ## Fields in futures and closures
 
 When a future consumes `p.left`, it takes that field at construction. A

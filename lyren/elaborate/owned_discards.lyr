@@ -31,40 +31,88 @@ let written_drop : bytes -> u32 -> u32 -> u32 -> u32 :=
       | false -> 0
   )
 
-// A pattern may bind the owner or the destructor. Labels and names
-// read in the initializer do not shadow either binding.
-let later_discard : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b unit step name owner -> match step with
+// Mark the actual move in each reachable arm. The result is one site,
+// or zero if the owner still needs its ordinary lexical cleanup. The
+// caller uses the site only to recognize an immediate, unconditional move.
+let plan_discards : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b unit step name owner nominal -> match step with
     | 0 -> 0
-    | _ when discards_local b step owner        -> step
-    | _ when 0 < written_drop b step name owner -> written_drop b step name owner
-    // A final parenthesized sequence has no successor in the outer scope.
-    | _ when next_sibling b step = 0 -> (
-      let tail := discard_place b step;
-      match node_detail b tail with
-        | 0 when node_kind b tail = tree_sequence ->
-          later_discard b unit (first_child b tail) name owner
-        | _                                       -> 0
+    | _ when planned_cleanup b step ->
+      plan_discards b unit (next_sibling b step) name owner nominal
+    | _ when discards_local b step owner -> (
+      let _ := match nominal with
+        | true  -> 0
+        | false -> record_discard b step name;
+      step
     )
-    | _ when planned_cleanup b step  ->
-      later_discard b unit (next_sibling b step) name owner
+    | _ -> match written_drop b step name owner with
+      | 0    -> (
+        let value := match local_owner b step with
+          | 0 -> step
+          | _ -> local_source b step;
+        let inner := discard_place b value;
+        let site  := match node_kind b inner with
+          | 10 -> plan_discards b unit (first_child b inner) name owner nominal
+          | 17 -> discard_arms b unit (second_child b inner) name owner nominal
+          | 7 when applied_loop b (first_child b inner) ->
+            match declares b (first_child b inner) (first_child b unit) with
+              | true  -> 0
+              | false -> discard_arms b unit (next_sibling b (second_child b inner))
+                  name owner nominal
+          | _                                           -> 0;
+        match site with
+          | 0 -> plan_discards b unit (after_binding b unit step name owner)
+              name owner nominal
+          | _ -> site
+      )
+      | call -> (
+        let _ := put (b, call + 3, cleanup_call);
+        call
+      )
+
+// A pattern may hide the owner or the destructor. Labels and names read
+// by its initializer bind neither. A match only hides a name in its arm.
+let after_binding : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit step name owner -> match true with
     | _ when opens_value b step -> (
       let patterns := first_child b step;
       match true with
         | _ when let_binds b patterns owner -> 0
         | _ when let_binds b patterns name  -> 0
-        | _ -> later_discard b unit (next_sibling b step) name owner
+        | _                                 -> next_sibling b step
     )
     | _ when same_owner b (local_owner b step) name -> 0
-    | _ -> later_discard b unit (next_owner_step b unit step owner) name owner
+    | _ when node_kind b step = tree_match          -> next_sibling b step
+    | _                                             -> next_owner_step b unit step owner
+
+let discard_arms : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b unit clauses name owner nominal -> match node_kind b clauses with
+    | 12 -> discard_arm b unit (first_child b clauses) name owner nominal
+    | _  -> 0
+
+let discard_arm : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b unit arm name owner nominal -> match arm with
+    | 0 -> 0
+    | _ -> (
+      let patterns := first_child b arm;
+      let head     := first_child b patterns;
+      let site     := match true with
+        | _ when arm_binds b head name  -> 0
+        | _ when arm_binds b head owner -> 0
+        | _ -> plan_discards b unit (last_sibling b patterns) name owner nominal;
+      let tail := discard_arm b unit (next_sibling b arm) name owner nominal;
+      match site with
+        | 0 -> tail
+        | _ -> site
+    )
 
 // A local stays in its original scope, beside all later bindings. On
 // failure or cancellation its unwind entry runs the same destructor.
 // A parameter or branch input first transfers to a local in this arm.
-let guard_discard : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b span link step name owner nominal -> (
+let guard_discard : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b span link step owner nominal -> (
     let first := load_word b link;
-    let _     := match true with
+    match true with
       | _ when nominal      -> 0
       | _ when first = step -> 0
       | _ when local_owner b span = owner    -> put (b, span + 3, cleanup_value)
@@ -74,11 +122,7 @@ let guard_discard : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
         let _     := put (b, local + 3, cleanup_value);
         let _     := store_word b (local + 16) first;
         store_word b link local
-      );
-    match node_kind b step with
-      | 7              -> put (b, step + 3, cleanup_call)
-      | _ when nominal -> 0
-      | _              -> record_discard b step name
+      )
   )
 
 // Keep the original move and its optional annotation in the argument
