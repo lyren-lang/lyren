@@ -185,9 +185,12 @@ let sized_longest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | false -> most
     | true  -> (
       let found := match node_kind b node = tree_tuple with
-        | false -> 0
         | true  -> sized_parts b e (first_child b node)
-          (sized_product e (marked_type b e node)) last 0;
+          (sized_product e (marked_type b e node)) last 0
+        | false -> match node_kind b node = tree_match with
+          | false -> 0
+          | true  -> sized_arms b e (matching_arms b node)
+            (sized_product e (marked_type b e (first_child b node))) last 0;
       sized_longest b e (node + 20) stop last (sized_greater most found)
     )
 
@@ -202,17 +205,20 @@ let sized_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when product = 0 -> most
     | _ when opposite (type_kind e product = type_product) -> most
     | _ -> (
-      let wanted := resolve e (type_first e product);
-      let found  := match sized_open e wanted with
+      let (_, written) := labeled_value b part;
+      let stated := resolve e (type_first e product);
+      let held   := sized_box_held b e stated written;
+      let (wanted, value) := match held with
+        | 0 -> (stated, written)
+        | _ -> (resolve e (type_first e stated), held);
+      let found := match sized_open e wanted with
         | false -> (
-          let (_, value) := labeled_value b part;
           let inner := unwrapped b value;
           match node_kind b inner = tree_tuple with
             | true  -> sized_parts b e (first_child b inner) wanted last 0
             | false -> 0
         )
         | true  -> (
-          let (_, value) := labeled_value b part;
           let given := marked_type b e value;
           match true with
             | _ when given = 0 -> 0
@@ -227,6 +233,54 @@ let sized_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let rest := resolve e (type_second e product);
       sized_parts b e (next_sibling b part) rest last now
     )
+
+// An arm can open a pair whose value is of no such type, see bind_counted_name.
+let sized_arms : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e arm product last most -> match arm with
+    | 0 -> most
+    | _ -> (
+      let pattern := unwrapped b (first_child b (first_child b arm));
+      let found   := match node_kind b pattern = tree_tuple with
+        | false -> 0
+        | true  -> sized_names b e (first_child b pattern) product last 0;
+      sized_arms b e (next_sibling b arm) product last (sized_greater most found)
+    )
+
+let sized_names : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e name product last most -> match true with
+    | _ when name = 0    -> most
+    | _ when product = 0 -> most
+    | _ when opposite (type_kind e product = type_product) -> most
+    | _ -> (
+      let given  := resolve e (type_first e product);
+      let wanted := marked_type b e name;
+      let found  := match true with
+        | _ when wanted = 0 -> 0
+        | _ when opposite (sized_open e wanted)            -> 0
+        | _ when opposite (type_kind e given = type_array) -> 0
+        | _ when sized_open e given              -> 0
+        | _ when closed_index (index_of e given) -> index_of e given
+        | _ -> sized_longest_type e elaborate_type_base last 0;
+      let now := match sized_limit < found with
+        | true  -> most
+        | false -> sized_greater most found;
+      sized_names b e (next_sibling b name) (resolve e (type_second e product)) last now
+    )
+
+// What `box x` puts into the block, if a place for a box takes it.
+let sized_box_held : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e wanted value -> (
+    let node := unwrapped b value;
+    let head := first_child b node;
+    match true with
+      | _ when wanted = 0 -> 0
+      | _ when opposite (type_kind e wanted = type_box)   -> 0
+      | _ when opposite (node_kind b node = tree_apply)   -> 0
+      | _ when opposite (coda_prelude_code b e head = 45) -> 0
+      | _ when next_sibling b head = 0 -> 0
+      | _ when 0 < next_sibling b (next_sibling b head) -> 0
+      | _                                               -> next_sibling b head
+  )
 
 // A generic function can put an array of any length there that the program has.
 let sized_longest_type : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -251,38 +305,62 @@ let lower_sized_part :
   | b e f node part at -> (
     let wanted := sized_part b e node part;
     let (_, value) := labeled_value b part;
-    let _ := sized_inner b e wanted value;
-    let (vs, vc) := lower_part b e f value (product_part b e node part);
+    let _     := sized_inner b e wanted value;
+    let boxed := sized_boxed_array b e wanted value;
+    let (vs, vc) := match boxed with
+      | 0 -> lower_part b e f value (product_part b e node part)
+      | _ -> lower_expr b e f boxed false;
     let given := coda_node_type b e value;
     match true with
       | _ when wanted = 0                -> (vs, vc)
       | _ when opposite (ir_goes_on e f) -> (0, 0)
       | _ when 0 < sized_lent e wanted given ->
         sized_loan e f (ir_vlist_at f vs) (sized_lent e wanted given - 1) at
-      | _ when opposite (is_sized e wanted)  -> match true with
+      | _ when 0 < boxed -> (
+        let array := coda_node_type b e boxed;
+        let (ws, wc) := sized_placed e f (type_first e wanted) array vs at;
+        match elaborate_failed e with
+          | true  -> (0, 0)
+          | false -> lower_box_of e f ws wc wanted at
+      )
+      | _ when opposite (is_sized e wanted) -> match true with
         | _ when sized_fits e f wanted given -> (vs, vc)
         | _                                  -> (unsupported e missing_memory at, 0)
       | _ when is_sized e given -> (vs, vc)
-      | _ when opposite (type_kind e given = type_array) ->
-        (unsupported e missing_type_form at, 0)
-      | _ -> (
-        let most  := load_word e sized_most_off;
-        let count := index_of e given;
-        let elem  := sized_element e wanted;
-        match true with
-          | _ when most < count             -> (unsupported e missing_memory at, 0)
-          | _ when dr_type_owns e f elem at -> (unsupported e missing_memory at, 0)
-          | _ -> (
-            let align := coda_layout_align e elem at;
-            let total := fr_array_bytes e most (coda_layout_size e elem at) at;
-            let addr  := match total with
-              | 0 -> emit_const32 e f 0 at
-              | _ -> fr_alloc_slot e f total align at;
-            let _ := heap_store_value e f given addr 0 vs at;
-            coda_two_i32 e f addr (emit_const32 e f count at) at
-          )
-      )
+      | _                       -> sized_placed e f wanted given vs at
   )
+
+// The argument of `box x` if x is an array that has to count its elements in the block.
+let sized_boxed_array : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e wanted value -> match sized_box_held b e wanted value with
+    | 0    -> 0
+    | held -> match true with
+      | _ when opposite (is_sized e (resolve e (type_first e wanted))) -> 0
+      | _ when is_sized e (coda_node_type b e held) -> 0
+      | _                                           -> held
+
+// Move an array with a closed length into a place for the longest one.
+let sized_placed :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f wanted given vs at -> match type_kind e given = type_array with
+    | false -> (unsupported e missing_type_form at, 0)
+    | true  -> (
+      let most  := load_word e sized_most_off;
+      let count := index_of e given;
+      let elem  := sized_element e (resolve e wanted);
+      match true with
+        | _ when most < count             -> (unsupported e missing_memory at, 0)
+        | _ when dr_type_owns e f elem at -> (unsupported e missing_memory at, 0)
+        | _ -> (
+          let align := coda_layout_align e elem at;
+          let total := fr_array_bytes e most (coda_layout_size e elem at) at;
+          let addr  := match total with
+            | 0 -> emit_const32 e f 0 at
+            | _ -> fr_alloc_slot e f total align at;
+          let _ := heap_store_value e f given addr 0 vs at;
+          coda_two_i32 e f addr (emit_const32 e f count at) at
+        )
+    )
 
 // One more than the length of an array that a pair borrows, or 0. A shared loan has the
 // address of the elements, which no value moves, so only the count is new.
@@ -356,6 +434,10 @@ let bind_counted_name :
         let (vs, vc) := sized_loan e f (ir_vlist_at f vstart) length at;
         ir_bind_node f name vs vc
       )
+      | _ when sized_by_arm e wanted ty   -> (
+        let (vs, vc) := sized_placed e f wanted ty vstart at;
+        ir_bind_node f name vs vc
+      )
       | _ -> (
         let _ := match sized_fits e f (coda_unloan_value e wanted) ty with
           | true  -> 0
@@ -363,6 +445,21 @@ let bind_counted_name :
         ir_bind_node f name vstart count
       )
   )
+
+// Whether bind_counted_name gave the name words of its own.
+let arm_counts : bytes -> u32 -> u32 -> bool :=
+  | e wanted ty -> match sized_lent e wanted ty with
+    | 0 -> sized_by_arm e wanted ty
+    | _ -> true
+
+// Whether the value of a name is an array with a closed length, of which the arm knows
+// the number of a pair alone.
+let sized_by_arm : bytes -> u32 -> u32 -> bool :=
+  | e wanted ty -> match is_sized e (resolve e wanted) with
+    | false -> false
+    | true  -> match type_kind e (resolve e ty) = type_array with
+      | false -> false
+      | true  -> closed_index (index_of e (resolve e ty))
 
 // The type of a part of a pair, if any array of the program counts its elements.
 let sized_part : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -380,9 +477,11 @@ let product_part : bytes -> bytes -> u32 -> u32 -> u32 :=
 let part_in_flight : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e node part value -> (
     let wanted := product_part b e node part;
-    match lower_part_lends e wanted with
-      | true  -> wanted
-      | false -> coda_node_type b e value
+    match true with
+      | _ when lower_part_lends e wanted              -> wanted
+      | _ when load_word e sized_count_off = 0        -> coda_node_type b e value
+      | _ when 0 < sized_boxed_array b e wanted value -> wanted
+      | _                                             -> coda_node_type b e value
   )
 
 // A type of its own can stand for the product.

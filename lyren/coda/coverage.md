@@ -391,7 +391,6 @@ The second table has what is only not built. No chapter speaks against it.
 | --- | --- |
 | A function that leaves the frame of its maker, [with a function in its environment](programs.md#functions-that-a-call-makes), with more than 512 bytes or with a loan of a place in that frame | [`left_inside`, `left_too_large`, `left_with_a_loan`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A function value that goes through a generic `same : a -> a` in the recursion that makes it. Without the recursion, or with the type written out, it runs | `closure_same` |
-| An array by value with a letter for its count that a pattern takes out of a tuple with the number. A loan of it runs | [`sized_matched`](../../tests/compiler/coda/next/program_refusals.txt) |
 | An `async` function whose state would hold itself ([#3582](https://github.com/lyren-lang/lyren/issues/3582)) | `turn_words`, [`task_recursion`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A letter that hides a failure of a function behind another letter. A value of the letter's type is called without a column for that failure, so it would be lost. To take it, the lowering has to show that each function that reaches the letter has the same failures in its row, and that each call of it, also in another instance, asks for exactly these | `letter_hides_failure_composed_twin`, `letter_input_hides_failure_twin` |
 | A function as a value whose input is a function at all types. An instance knows one type of each input, and the maker of the value does not know which types its body asks for | `type_above_its_place_twin` |
@@ -414,7 +413,7 @@ The second table has what is only not built. No chapter speaks against it.
 | `mem.replace` on a part of a vec inside a vec | `MEM.ALLOC.833`, `MEM.ALLOC.835` |
 | An operation of the host that the program declares itself, and `oom` as the name of a declared function | `EFF.HOST.014` to `029`, `EFF.JOIN.058` |
 | The name of a scalar as an input, clauses that a pipe fills, a decimal constant without a type at `float 16` and `float 128` | `TYP.ARITH.066`, `TYP.CLAUSE.351`, `RUN.NUM.684` |
-| A pair with its size whose array has the length `size + 1`, owns something or lies in another type, and one of indices | `sized_longer`, `sized_owners`, `indices_in_a_pair` |
+| A pair with its size whose array has the length `size + 1`, owns something or lies in another type than a new box, and one of indices | `sized_longer`, `sized_owners`, `sized_owners_matched`, `sized_boxed_before`, `indices_in_a_pair` |
 | A recursion whose measure goes both ways, stays in a frame or is another input, or whose frames take more than 1 MiB, and a record that lends a text of the frame to a last call | `depth_both_ways`, `depth_kept_measure`, `depth_other_number`, `depth_too_wide`, `record_lends_a_local` |
 | A partial application that outlives a block whose box it reads. The checker and the evaluator take it | `kept_lent`, `partial_outlives_block` |
 | A sum of decimals with a name that is used at another format | `ratio_named_sum` |
