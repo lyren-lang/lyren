@@ -70,7 +70,8 @@ Each statement is drawn from what its step can reach, so that the checker
 accepts it, and from a seed of its own. Some forms are not drawn:
 
 - An operand is mostly an atom: the turn, a small number or an earlier result.
-- A box holds a `u32` only.
+- A box holds a `u32`, except in one form that boxes a pair or another box and
+  ends it at once.
 - `next_coda` does not take closures that capture a box, closures whose type
   has `alloc` or `fail`, returned closures that capture, or partial
   applications that own or borrow what they were given.
@@ -153,8 +154,8 @@ any source with a `=`, and expects the saved source to be that one byte.
 ## Not yet
 
 - Holding a smaller source of a filter to the same failure.
-- Programs of `native` with generics, several modules or workers, boxes of other
-  types than `u32`, and closures that capture an owner.
+- Programs of `native` with generics, several modules or workers, boxes of types
+  other than `u32`, pairs and boxes, and closures that capture an owner.
 - Mutating sources by coverage.
 - Targets for C0 and the S0 dialect, whose grammar the pieces do not
   follow.
