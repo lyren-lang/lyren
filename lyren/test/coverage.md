@@ -89,6 +89,9 @@ targets: 2 passed
   For a file they are the modules in its directory and below. If there are none, those
   count that the suite imports itself, and else the suite. The library that comes with
   `lyr` and `main` never count.
+- The checker erases a [refinement predicate](../elaborate/refinements.md).
+  Neither coverage nor mutation testing counts its clauses. A function declared with
+  the name `refine` still counts.
 - **The evaluator runs the suite**, not a native program, so its
   [limits](../interpret/README.md#limits-and-cost) hold: 2,000,000 steps, 120 nested
   evaluations and no [host](../std/next/README.md). A suite that needs more passes under
