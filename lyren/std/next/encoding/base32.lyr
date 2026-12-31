@@ -5,8 +5,8 @@ let env.core.(
   bool.(false, true),
   effect.(attempt, fail, state),
   failure.(oom),
-  mem.(alloc, arena, mut),
-  num.(u8, u32),
+  mem.(alloc, arena, mut, stack),
+  num.(u8, u32, u64),
   result.(err, ok),
   text.(bytes, str, string),
 )
@@ -41,11 +41,90 @@ let page := arena 4294967295
 let {pub} encode : alphabet -> padding -> bytes -> string / alloc, fail oom :=
   | style fill data -> (
     let out := mut (vec.empty_in page ());
-    write 0 0 0 data style out;
+    match slice.len data with
+      | len when 10 ≤ len -> (
+        write 0 0 0 data[0..5] style out;
+        let buf := mut (stack.array u8 128);
+        groups len 5 data style out (mut buf[0..128])
+      )
+      | _                 -> write 0 0 0 data style out;
     match fill with
       | compact -> ()
       | padded  -> pad ((8 - (vec.len out & 7)) & 7) out;
     normal.text_of out
+  )
+
+// Stop at the next growth boundary. A full vector can double with
+// one append just as with one push. Switch back to individual pushes
+// for a short tail or when the next group would cross the boundary.
+let groups :
+  u32 -> u32 -> bytes -> alphabet -> mut {r} (vec u8) -> mut {s} (slice u8) ->
+    () / alloc, fail oom, state r, state s :=
+  | left at data style out buf
+    when 0 < left ∧ 5 ≤ slice.len data ∧ at ≤ slice.len data - 5 -> (
+      let have := vec.len out;
+      let cap  := vec.capacity out;
+      let room := match have < cap with
+        | true  -> cap - have
+        | false -> have;
+      let count := match room < 128 with
+        | true  -> room >> 3
+        | false -> 16;
+      match pack count style data at buf 0 with
+        | size when 0 < size ∧ size ≤ slice.len buf -> (
+          match vec.append buf[0..size] out with
+            | err _ -> fail (oom ())
+            | ok _  -> groups (left - 1) (at + (size >> 3) * 5) data style out buf
+        )
+        | _                                         -> write at 0 0 data style out
+    )
+  | _ at data style out _ -> write at 0 0 data style out
+
+let pack :
+  u32 -> alphabet -> bytes -> u32 -> mut {s} (slice u8) -> u32 -> u32 / state s :=
+  | left style data at buf i
+    when 0 < left
+      ∧ 5 ≤ slice.len data
+      ∧ at ≤ slice.len data - 5
+      ∧ 8 ≤ slice.len buf
+      ∧ i ≤ slice.len buf - 8 -> (
+        let bits := (
+          u64 data[at] << 32
+        ) | (
+          u64 data[at + 1] << 24
+        ) | (u64 data[at + 2] << 16) | (u64 data[at + 3] << 8) | u64 data[at + 4];
+        let code := signs style bits;
+        let high := u32 (code >> 32);
+        let low  := u32 (code & 0xffffffff);
+        buf[i] := u8 (high >> 24);
+        buf[i + 1] := u8 ((high >> 16) & 255);
+        buf[i + 2] := u8 ((high >> 8) & 255);
+        buf[i + 3] := u8 (high & 255);
+        buf[i + 4] := u8 (low >> 24);
+        buf[i + 5] := u8 ((low >> 16) & 255);
+        buf[i + 6] := u8 ((low >> 8) & 255);
+        buf[i + 7] := u8 (low & 255);
+        pack (left - 1) style data (at + 5) buf (i + 8)
+      )
+  | _ _ _ _ _ i -> i
+
+// Spread the forty bits to eight five-bit fields, one per byte.
+// A carry into bit five selects the second range of the alphabet.
+// Neither adjustment crosses a byte boundary.
+let signs : alphabet -> u64 -> u64 :=
+  | style bits -> (
+    let halves := (bits & 0xfffff) | ((bits & 0xfffff00000) << 12);
+    let pairs  := (halves & 0x000003ff000003ff) | ((halves & 0x000ffc00000ffc00) << 6);
+    let digits := (pairs & 0x001f001f001f001f) | ((pairs & 0x03e003e003e003e0) << 3);
+    match style with
+      | standard -> (
+        let hi := ((digits + 0x0606060606060606) & 0x2020202020202020) >> 5;
+        digits + 0x4141414141414141 - hi * 41
+      )
+      | extended -> (
+        let hi := ((digits + 0x1616161616161616) & 0x2020202020202020) >> 5;
+        digits + 0x3030303030303030 + hi * 7
+      )
   )
 
 // Before each byte, live is in 0..4. Eight new bits always give
