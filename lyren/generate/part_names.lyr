@@ -3,7 +3,7 @@
 // down a chain can leave the count high, so the walk may reach the end.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, put)
 
 // A name left unread can make every part walk to the end. Remember the
 // last binding seen for each spelling in a run of simple bindings.
@@ -13,16 +13,21 @@ let env.s0.mem.(bytes)
 // Three words for the first element, its ordinal and the row count.
 // Sixteen pairs of a name node and the ordinal of its last occurrence.
 // One word for the first element we did not finish, zero at the end.
-let part_read_base  := 39636
+let part_read_base  := 25872
 
 let part_read_limit := 16
 
-let part_read_tail  := 39776
+let part_read_tail  := 26012
 
 // With many locals the patterns alone can fill the table. For a run
 // of single-name bindings, keep just the right sides in that case and
 // read the patterns directly at every split.
-let part_read_locals := 39780
+let part_read_locals := 26016
+
+// Once the common table is full, one more spelling per binding can
+// vary along the chain. A node number plus one fits in two bytes.
+// Zero means that all the names were in the table.
+let part_extra_base := 39636
 
 let mark_remaining : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b element left -> match true with
@@ -51,22 +56,42 @@ let mark_remaining : bytes -> bytes -> u32 -> u32 -> u32 :=
           let used := mark_saved_names g b rank (load_word g (part_read_base + 8));
           let tail := load_word g part_read_tail;
           match part_read_limit < load_word g part_read_locals with
-            | true  -> mark_part_patterns g b element tail (left - used)
+            | true  -> mark_part_patterns g b element tail (left - used) rank
             | false -> mark_names g b tail (left - used)
         )
     )
 
-let mark_part_patterns : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b node tail left -> match true with
+let mark_part_patterns : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b node tail left rank -> match true with
     | _ when left = 0    -> 0
     | _ when node = tail -> mark_names g b tail left
     | _ -> match generation_step g (node_start b node) with
       | false -> 0
       | true  -> (
-        let name := first_child b (first_child b node);
-        let seen := mark_named g b name;
-        mark_part_patterns g b (next_sibling b node) tail (left - seen)
+        let name  := first_child b (first_child b node);
+        let seen  := mark_named g b name;
+        let extra := match part_extra_name g rank with
+          | 0  -> 0
+          | id -> mark_named g b id;
+        mark_part_patterns g b (next_sibling b node) tail (left - seen - extra)
+          (rank + 1)
       )
+
+// Ordinals always refer to the original run. Bindings beyond the
+// space for extra names can still use the common table.
+let part_extra_name : bytes -> u32 -> u32 :=
+  | g rank -> match part_extra g rank with
+    | 0  -> 0
+    | at -> match load_word g at % 65536 with
+      | 0 -> 0
+      | i -> syntax_node_base + (i - 1) * 20
+
+let part_extra : bytes -> u32 -> u32 :=
+  | g rank -> match true with
+    | _ when generate_local_limit < rank -> 0
+    | _ when part_read_limit < load_word g part_read_locals ->
+      part_extra_base + (rank - 1) * 2
+    | _                                                     -> 0
 
 // Only a suffix of this very list can use its rows. A distant split
 // or a different list takes the ordinary walk.
@@ -92,34 +117,56 @@ let mark_saved_names : bytes -> bytes -> u32 -> u32 -> u32 :=
 let note_part_read : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b name rank -> (
     let n := load_word g (part_read_base + 8);
-    let _ := match part_read_limit < n with
-      | true  -> 0
-      | false -> save_part_read g b name rank n;
+    let _ := match true with
+      | _ when part_read_limit < n -> 0
+      | _ when n < part_read_limit -> save_part_read g b name rank n
+      | _ -> match part_extra_name g rank with
+        | 0 -> save_part_read g b name rank n
+        | old when same_part_name b old name -> 0
+        | _                                  -> save_part_read g b name rank n;
     mark_named g b name
   )
+
+let same_part_name : bytes -> u32 -> u32 -> bool :=
+  | b old name -> match name_number b old = name_number b name with
+    | false -> false
+    | true  -> spelled_one_way b old name
 
 let save_part_read : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b name rank n -> match n with
     | 0 -> (
       let count := load_word g (part_read_base + 8) + 1;
-      let _     := store_word g (part_read_base + 8) count;
-      match part_read_limit < count with
-        | true  -> 0
-        | false -> (
+      match true with
+        | _ when count < part_read_limit + 1 -> (
+          let _   := store_word g (part_read_base + 8) count;
           let row := part_read_base + 4 + count * 8;
           let _   := store_word g row name;
           store_word g (row + 4) rank
         )
+        | _                                  -> save_part_extra g name rank count
     )
     | _ -> (
       let row := part_read_base + 4 + n * 8;
       let old := load_word g row;
-      match name_number b old = name_number b name with
+      match same_part_name b old name with
         | false -> save_part_read g b name rank (n - 1)
-        | true  -> match spelled_one_way b old name with
-          | true  -> store_word g (row + 4) rank
-          | false -> save_part_read g b name rank (n - 1)
+        | true  -> store_word g (row + 4) rank
     )
+
+// A second extra spelling in one right side invalidates the whole
+// summary. The caller still marks every read on this walk.
+let save_part_extra : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g name rank count -> match part_extra g rank with
+    | 0  -> store_word g (part_read_base + 8) count
+    | at -> match load_word g at % 65536 with
+      | 0 -> save_extra g at (1 + (name - syntax_node_base) / 20)
+      | _ -> store_word g (part_read_base + 8) count
+
+let save_extra : bytes -> u32 -> u32 -> u32 :=
+  | g at number -> (
+    let _ := put (g, at, number % 256);
+    put (g, at + 1, number / 256)
+  )
 
 // Keep the first element we did not finish. Another part might need
 // the rest of its names even if we found every local of this part.
@@ -198,6 +245,9 @@ let record_part_right : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                                       -> next_sibling b name = 0;
     match plain with
       | true  -> (
+        let _ := match part_extra g rank with
+          | 0  -> 0
+          | at -> save_extra g at 0;
         let rest := mark_below g b name (node_start b pattern) left;
         record_terms g b (next_sibling b pattern) rest rank
       )

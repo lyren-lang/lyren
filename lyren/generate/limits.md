@@ -165,16 +165,24 @@ all. In a run of simple bindings the planner remembers the last binding
 seen for each spelling, including the name number, in 148 bytes of
 scratch space. The next part must start on that same sibling chain.
 It resolves each remaining spelling in its own scope and walks from
-the first element the last scan did not finish. A gap over 64 elements,
-more than 16 recorded spellings, or a tree with calls or clauses takes
-a fresh walk. The generator can change links within a call or a group
-of clauses.
+the first element the last scan did not finish. A gap over 64 elements
+or a tree with calls or clauses takes a fresh walk. The generator can
+change links within a call or a group of clauses.
 
 When more than 16 locals are candidates, even short expressions can
 give the table too many names. For bindings of a single name, record
 the right sides alone and read every binding pattern at each split.
 A new binding may hide a name that the previous part held. A more
 complex pattern still takes the ordinary walk.
+
+When all 16 shared spellings are in use, each of the first 512 such
+bindings can record one extra spelling from its right side. For example,
+each step in a sum can read the result of the previous step under a new
+name. Store its node index plus one in two bytes, with zero for no extra
+read. The [arena](arena.lyr) has room for the 1,024 bytes. A split keeps
+the original ordinals and looks up the names again in the new scope.
+An extra read outside that space or a second different extra spelling at
+one ordinal discards the summary. The first walk still marks every read.
 
 In [runs_names](../../tests/compiler/placement/runs.md), `aa` and `bB`
 have equal sums but different spellings. Reading `aa` four times for

@@ -47,6 +47,10 @@ Walking to that expression from every split exhausted the step limit.
 A third run names the bindings `b0` through `b509`. The first and
 last values add to 100. Reading all seven operands of every remaining
 binding at every split exceeded the step limit without drafts.
+A fourth run reads the preceding result in place of the first `aa`
+after `b0`. Each of 509 steps adds six sevens and one. The last value
+plus the first is 50 + 509 × 43 + 50 = 21,987. With just the shared
+table of names, this stopped at `limit 4@25042` without drafts.
 
 [part_reads.lyr](part_reads.lyr) reads the colliding inputs in different
 parts. Counting a second read of `aa` as a new name can leave `bB` behind,
