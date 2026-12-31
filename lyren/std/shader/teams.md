@@ -206,7 +206,7 @@ The extra candidate uses two pipelines in one command buffer.
 
 1. Upload each row into its own span rounded up to 2,048 words. Clear the
    tail on every upload. Each workgroup writes one 2,048-word sum into a
-   private buffer. The input binding and session lengths stay unpadded.
+   scratch buffer. The input binding and session lengths stay unpadded.
 2. A compute write-to-read barrier publishes the partials. Run one group
    per original row with width ⌈n / 2,048⌉ and read back only the row sums.
 
@@ -448,7 +448,7 @@ buffers. Each submission refreshes all bindings and zeroes write-only
 outputs. Share leading buffers until one is missing or too small for the
 padded span. Count full capacities even for smaller descriptors. Logical
 lengths still distinguish commands and tuning choices. [Pipelines](batches.md)
-can survive a change of row count. Commands and partials stay private.
+and split scratch buffers can survive a change of row count.
 Either recording can be evicted first.
 
 The two recordings together may hold up to 16 MiB of buffer payload
@@ -511,8 +511,8 @@ initial count in a private copy to change the rounds. A single round took
 
 After building the cache replay above, use two trees that support width
 specialization. The second needs one word of padding with 2,048-word
-chunks. The replay checks changed inputs, wrapping sums, private partials
-with two chunk sizes, eviction, cleanup and two injected setup failures.
+chunks. The replay checks changed inputs, wrapping sums, partial storage
+with different chunk sizes, eviction, cleanup and injected setup failures.
 
 ```bash
 for n in 1048576 1048575; do
@@ -528,12 +528,12 @@ bytes in total. Separate storage took five buffers and 8,390,664 bytes.
 These counts exclude driver overhead. At 1,048,575 words the split needs
 one extra word. Starting direct takes five buffers, starting split three.
 
-The last eight calls alternate **two split reductions** of 1,048,576
+Eight calls alternate **two split reductions** of 1,048,576
 and 1,048,575 words. Both inputs occupy 1,048,576 words after padding.
-The last word changes from data to zero and back. With separate partials
-of 512 words each, the two recordings together requested 4,198,404 bytes
-in four buffers on both drivers, down from 8,392,712 in six at
-`80606897d1`. This measures storage. It gives no timing guarantee.
+The last word changes from data to zero and back. Sharing 512 partials
+reduced requests from four buffers totaling 4,198,404 bytes at `4069694a91`
+to three totaling 4,196,356 on both drivers. A final setup failure after
+borrowing all three buffers leaves the previous recording usable.
 
 For timing, compare [searches](#split-wide-rows) of the same `DP tune`
 bundle with and without split sharing. In a private copy of `rows.c`,

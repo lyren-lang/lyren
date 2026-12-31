@@ -108,7 +108,7 @@ struct gpu_session {
   // Physical device choices belong to this instance, across device switches.
   struct tuned_choice *choices[2];
   struct recording last, previous;
-  // Number of leading host bindings retained by either survivor.
+  // Number of leading buffers retained by either survivor.
   uint32_t shared;
   int shared_pipeline;
   // Only the single-dispatch experiment supplies a timeout. An outstanding
@@ -294,12 +294,16 @@ static size_t buffer_bytes(const struct recording *p, uint32_t i) {
 }
 
 // Every host binding is refreshed while the queue is idle. Include padding
-// in the requested span and stop before either recording's private partials.
+// in the requested span. Only two split sums can also share partials.
+// Pass one writes every partial before the barrier and pass two reads it.
 static uint32_t shared_prefix(const struct recording *owner,
                               const struct recording *key) {
   uint32_t i = 0;
   while (i < owner->count && i < key->count &&
          buffer_bytes(owner, i) >= storage_bytes(key, i))
+    ++i;
+  if (i == 2 && owner->chunk && key->chunk &&
+      buffer_bytes(owner, 2) >= storage_bytes(key, 2))
     ++i;
   return i;
 }
@@ -468,7 +472,7 @@ static int submit_timed(struct gpu_session *s, const VkSubmitInfo *submit) {
   return 0;
 }
 
-// Count padded inputs and private partials against the same payload
+// Count padded inputs and partials against the same payload
 // limit as the original four host bindings.
 static uint64_t payload(const struct recording *p, uint32_t first) {
   uint64_t bytes = 0;

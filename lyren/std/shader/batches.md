@@ -63,18 +63,17 @@ or a series of identical commands.
 When the largest batch gives way to the smallest, both host buffers fit
 the smaller request. Keep their capacities when the next recording takes
 them over. Each descriptor exposes just the requested span, including
-any input padding. A split still allocates new partials. A run of small
-batches can therefore retain more memory than before. Both recordings
-together still have the [same limits](teams.md#alternating-kernels).
+any input padding. Small batches can retain more memory this way.
+Both recordings together still have the [same limits](teams.md#alternating-kernels).
 
 The replay checks descriptor ranges and cumulative buffer requests.
 After the first three calls, no new host buffers are needed. The direct
 schedule allocates for 16 + 32 + 64 rows, each needing 16,384 input
 words and one output word. The split allocates for 1 + 2 + 3 rows with
-171 chunks of 2,048 words per row, plus 171 private partials for each
-of the 24 rows processed. Compared with `ba62111a93`, requests fell from
-29,361,920 to 7,340,480 bytes direct and from 33,636,480 to 8,421,432
-bytes split. These totals exclude driver overhead.
+171 chunks of 2,048 words per row. Before sharing partials, each of the
+24 rows processed needed another 171 words. Compared with `ba62111a93`,
+requests at `4069694a91` fell from 29,361,920 to 7,340,480 bytes direct
+and from 33,636,480 to 8,421,432 bytes split. These totals exclude driver overhead.
 
 Repeat the timing procedure above with that baseline and the same
 shaders. Both versions already share pipelines. Medians in milliseconds
@@ -124,3 +123,36 @@ sooner. Each of the 160 later calls per driver took less time. Both initial
 SwiftShader medians rose. The replay forces the split on SwiftShader.
 The normal CPU search still skips it. This measures host pipeline reuse
 with identical shaders. It does not measure faster shader execution.
+
+## Sharing partial sums
+
+Two split recordings can share their third buffer when both host bindings
+fit and the buffer can hold every new partial. Each first pass overwrites
+all the partials its second pass reads. The barrier between passes and the
+wait between submissions still apply. A third host binding can never
+borrow this buffer. Each descriptor uses its own range, and the full
+retained capacity counts once toward the session limit.
+
+For the split [replay](#replay), only the first three calls allocate
+buffers. Requests for partials fall from 24 × 171 words at `4069694a91`
+to 6 × 171, bringing total buffer requests to 8,409,120 bytes. A smaller
+batch can retain space for three rows of partials even if it needs one.
+
+Repeat the [timing procedure](#pipeline-timing-on-apple-m2-max) with
+just the split schedule against `4069694a91`. For the longer run, repeat
+the three heights 40 times, updating the submission and byte checks.
+Medians follow for 16 process pairs per row. Calls four onward can reuse
+all three buffers. The first three grow the working set.
+
+| Driver | Calls | Process (ms) | First (ms) | From fourth (µs) | Later wins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| MoltenVK | 12 | 91.19 → 91.28 | 45.98 → 46.36 | 698.5 → 651.5 | 126/144 |
+| MoltenVK | 120 | 382.28 → 377.12 | 44.28 → 44.13 | 657 → 614 | 1657/1872 |
+| SwiftShader | 12 | 166.64 → 167.34 | 115.69 → 116.07 | 1328 → 1323.5 | 87/144 |
+| SwiftShader | 120 | 520.52 → 519.94 | 114.39 → 113.58 | 1220.5 → 1212 | 987/1872 |
+
+Both short process medians rose. In the long run 14 of 16 MoltenVK
+processes finished sooner, with later calls at 594–763 µs before and
+557–686 µs after (p10–p90). Only seven SwiftShader processes finished
+sooner. The replay forces a split on SwiftShader. Normal CPU selection
+is unchanged.

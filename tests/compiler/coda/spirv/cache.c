@@ -113,7 +113,7 @@ static void limits(void) {
   assert(!fits(&a, &b));
   b = (struct recording){.count = 2, .chunk = 512, .words = {513, 1, 2}};
   assert(payload(&b, 0) == 4 * (1024 + 1 + 2));
-  assert(shared_prefix(&b, &b) == 2);
+  assert(shared_prefix(&b, &b) == 3);
   struct recording direct = {.count = 2, .words = {513, 1}};
   assert(shared_prefix(&b, &direct) == 2 && !shared_prefix(&direct, &b));
   direct.words[0] = 1024;
@@ -125,8 +125,14 @@ static void limits(void) {
   struct recording y = x;
   y.chunk /= 2;
   y.words[2] *= 2;
-  assert(shared_prefix(&x, &y) == 2 && !fits(&x, &y) && !fits(&y, &x));
-  // A split must never lend its partials, even to a third host binding
+  assert(shared_prefix(&x, &y) == 2 && !fits(&x, &y));
+  assert(shared_prefix(&y, &x) == 3 && fits(&y, &x));
+  x.capacity[2] = 4 * y.words[2];
+  assert(shared_prefix(&x, &y) == 3 && fits(&x, &y));
+  // Three more retained words put the pair one word over 16 MiB.
+  x.capacity[2] += 3 * sizeof(uint32_t);
+  assert(!fits(&x, &y));
+  // A split must never lend its partials to a third host binding
   // with an identical byte length.
   direct.count = 3;
   direct.words[2] = b.words[2];
@@ -266,17 +272,27 @@ static void split(struct gpu_session *s) {
   assert(live_buffers == 5);
 
   // Both split inputs fill the same span. Alternate a nonzero final
-  // word with a padding zero. Only the two partial buffers are private.
+  // word with a padding zero. Both passes overwrite their results.
   release_device(s);
   assert(!live_buffers);
   uint64_t before = requested;
   for (unsigned i = 0; i < 8; ++i)
     assert(!reduction(s, i % 2, 2048));
   assert(attempts == 13 && submissions == 20);
-  assert(live_buffers == 4 && requested - before == 4 * (1048576 + 1 + 2 * 512));
+  assert(live_buffers == 3 && requested - before == 4 * (1048576 + 1 + 512));
   assert(s->shared && s->last.mapped[0] == s->previous.mapped[0]);
   assert(s->last.mapped[1] == s->previous.mapped[1]);
-  assert(s->last.mapped[2] != s->previous.mapped[2]);
+  assert(s->shared == 3 && s->last.mapped[2] == s->previous.mapped[2]);
+
+  // Fail after borrowing all three buffers for a smaller set of partials.
+  failure = VK_ERROR_DEVICE_LOST;
+  late = 1;
+  assert(reduction(s, 0, 4096) && submissions == 20);
+  assert(!s->shared && live_buffers == 3 && s->previous.shader);
+  assert(!reduction(s, 1, 2048) && submissions == 21);
+  assert(!reduction(s, 0, 4096) && submissions == 22);
+  assert(s->shared == 3 && s->last.words[2] == 256 && live_buffers == 3);
+  assert(!reduction(s, 1, 2048) && submissions == 23);
 }
 
 // The same tree applies to different numbers of rows. Three heights
@@ -302,18 +318,17 @@ static void batches(struct gpu_session *s, unsigned split) {
     assert(!submit_bindings(s, shader[split], length[split], 64, 1, rows,
                             1, 2, b, chunk));
     assert(s->shared_pipeline == (r != 0));
-    assert(s->shared == (r < 3 ? 0 : 2));
+    assert(s->shared == (r < 3 ? 0 : 2 + split));
     assert(!memcmp(s->last.mapped[1], expected, 4 * rows));
     assert(writes == (split ? 4 : 2));
     assert(ranges[0] == 4 * stride * rows && ranges[writes - 1] == 4 * rows);
     if (split) {
       assert(ranges[1] == 4 * parts * rows && ranges[2] == ranges[1]);
-      assert(s->last.mapped[2] != s->previous.mapped[2]);
+      assert((s->last.mapped[2] == s->previous.mapped[2]) == (r >= 3));
     }
     if (r >= 3) {
       unsigned peak = split ? 3 : 64;
-      uint64_t retained = 4 * peak * (stride + 1);
-      if (split) retained += ranges[1];
+      uint64_t retained = 4 * peak * (stride + 1 + parts);
       assert(payload(&s->last, 0) == retained);
     }
     for (unsigned j = 0; j < rows; ++j) {
@@ -321,11 +336,9 @@ static void batches(struct gpu_session *s, unsigned split) {
     }
   }
   assert(attempts == before + 1);
-  // Allocate for the first three heights only, except for private partials.
+  // Allocate for the first three heights only.
   unsigned heights = split ? 1 + 2 + 3 : 16 + 32 + 64;
-  uint64_t host = 4 * heights * (stride + 1);
-  uint64_t private_bytes = 4 * heights * 4 * parts;
-  assert(requested - start == host + private_bytes);
+  assert(requested - start == 4 * heights * (stride + 1 + parts));
   struct recording key = s->last;
   assert(same_pipeline(&s->last, &s->previous, s->previous.shader));
   // Compare an equal-length edit without submitting the changed module.
