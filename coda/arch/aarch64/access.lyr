@@ -54,6 +54,12 @@ let {pub} place := (
 let number : u32 -> place :=
   | n -> relative (bank.memory, n)
 
+let field := (
+  | narrow
+  | wide_word
+  | wide_float
+)
+
 let {pub} load : bytes -> u32 -> width -> place -> u32 -> u32 :=
   | b d many from to -> match many with
       | one     -> match from with
@@ -67,12 +73,12 @@ let {pub} load : bytes -> u32 -> width -> place -> u32 -> u32 :=
         | extended x ->
           encoder.load_quarter_at b d bank.memory x to |> whole_offset b
       | four    -> match from with
-        | relative (base, n) -> load_word b d base (n / 4) to
+        | relative (base, n) -> load_field b narrow d base (n / 4) to
         | register x         -> encoder.load_half_at b d bank.memory x to
         | extended x ->
           encoder.load_half_at b d bank.memory x to |> whole_offset b
       | eight   -> match from with
-        | relative (base, n) -> encoder.load b d base (n / 8) to
+        | relative (base, n) -> load_field b wide_word d base (n / 8) to
         | register x         -> encoder.load_at b d bank.memory x to
         | extended x ->
           encoder.load_at b d bank.memory x to |> whole_offset b
@@ -85,12 +91,15 @@ let {pub} load : bytes -> u32 -> width -> place -> u32 -> u32 :=
 // A positive displacement from x15 belongs to a run in this block.
 // It starts with an add to x15, so the previous word is in the block
 // even if this is the first read left after allocation. Two adjacent
-// LDR W instructions can share their address and fault as one. Keep
+// LDRs of the same kind can share their address and fault as one. Keep
 // separate reads in threaded modules and when both write the same
 // register (including wzr). LDP has a signed seven-bit displacement.
-let load_word : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b d base k to -> (
-    let next := encoder.load_half b d base k to;
+let load_field : bytes -> field -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b kind d base k to -> (
+    let next := match kind with
+      | narrow     -> encoder.load_half   b d base k to
+      | wide_word  -> encoder.load        b d base k to
+      | wide_float -> encoder.load_double b d base k to;
     match base with
       | 15 when k - 1 < 64 -> (
         let prev := cells.load4 b (to - 4);
@@ -100,8 +109,10 @@ let load_word : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | _ when c = d -> next
           | _ when get (b, places.threads) = 1 -> next
           // Compare the whole encoding apart from the two targets.
-          | _ when prev - c + 1024 = cells.load4 b to - d ->
-            encoder.load_halves b c d base (k - 1) (to - 4)
+          | _ when prev - c + 1024 = cells.load4 b to - d -> match kind with
+            | narrow     -> encoder.load_halves b c d base (k - 1) (to - 4)
+            | wide_word  -> encoder.load_two    b c d base (k - 1) (to - 4)
+            | wide_float -> packed.load_doubles b c d base (k - 1) (to - 4)
           | _                                             -> next
       )
       | _                  -> next
@@ -197,7 +208,7 @@ let {pub} load_float : bytes -> u32 -> width -> place -> u32 -> u32 :=
         | extended x ->
           encoder.load_single_at b d bank.memory x to |> whole_offset b
       | _    -> match from with
-        | relative (base, n) -> encoder.load_double b d base (n / 8) to
+        | relative (base, n) -> load_field b wide_float d base (n / 8) to
         | register x         -> encoder.load_double_at b d bank.memory x to
         | extended x ->
           encoder.load_double_at b d bank.memory x to |> whole_offset b

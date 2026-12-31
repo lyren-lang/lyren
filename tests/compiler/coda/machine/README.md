@@ -435,6 +435,25 @@ up to 248. The next one of 256 and an uneven one of 12 keep their
 additions. The model checks all eight bytes for an immediate access from
 x15, so a later load without a reader at the end of memory still faults.
 
+Two adjacent eight-byte loads can already pay for a shared base. Allow
+a literal, an address sum and a conversion of bits to a float between
+the two loads in the graph. [Access selection](../../../../coda/arch/aarch64/access.lyr)
+requires consecutive instructions of the same kind after allocation.
+The model checks all sixteen bytes before writing either register.
+In [wide_runs.coda](../graph/modules/wide_runs.coda), `doubles` subtracts
+the two doubles and `fields` subtracts their bit patterns as integers.
+Run each on aligned and misaligned fields. In `last_pair` both doubles
+fit at 65520 and the second one faults one byte later. The mutations
+reverse each pair or shift its address by eight bytes.
+
+On an Apple M4 Max, sum eight i64 fields in a ring of 32 records for
+2²³ iterations. Four pairs replace eight loads. With 18 paired rounds
+at each of eight code placements, median retired instructions fell
+17.23% on aligned records and 17.22% one byte off alignment. Cycles
+fell 7.72% and 7.81%. Repeating the original binary changed cycles by
++0.09% and −0.14%. In the Full CD port twelve D pairs saved 48 bytes
+and 0.90% of retired instructions. The cycle change was only −0.17%.
+
 The first line for the model names its way and the size of the file.
 
 | Way | What happens |

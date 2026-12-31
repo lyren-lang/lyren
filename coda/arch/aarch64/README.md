@@ -462,14 +462,14 @@ need not have the alignment of the displacement. With at least one page less tha
 of memory, the displacement cannot wrap after a successful first
 access. Where the code checks bounds, each access still needs its proof.
 
-Two successive `ldr w` instructions in a run can share one `ldp w`.
+Two successive loads of the same kind (W, X or D) can share one LDP.
 [access.lyr](access.lyr) checks the previous instruction after allocation.
-Both must use x15, the second word must immediately follow the first
+Both must use x15, the second field must immediately follow the first
 in memory, and the first displacement must fit the signed pair offset.
 Every run sets x15 in the same block before using a positive displacement.
 An intervening store, spill or check breaks the match. The first load
-cannot overwrite x15 and the destinations must differ, even for wzr.
-The pair touches exactly the same eight bytes. A fault on either word
+cannot overwrite x15 and the destinations must differ, even for wzr or xzr.
+Both loads touch the same eight or sixteen bytes. A fault on either field
 still stops the program before the next effect. Keep the loads separate
 in threaded modules. See the [machine tests](../../../tests/compiler/coda/machine/README.md).
 
