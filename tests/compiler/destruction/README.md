@@ -11,6 +11,10 @@ comparator made of the parser, the shared row reading of
 and [check.lyr](check.lyr). Each unit goes
 through `trim_main.lyr`, which drops comments and needless blanks.
 
+The checker also sees a destructor after 1,023 constants and its type. The
+control logs once. Rebinding the receiver whole must still give
+`unsupported destructor` at `drop` after the checker visits the next function.
+
 For every [scenario program](../../../lyren/.x/tests/destruction/) and
 [adjacent program](cases/), the suite writes its tree image with request
 `I` of the parse filter and checks it with request `C`. When the checker
