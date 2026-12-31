@@ -1,0 +1,364 @@
+// Recognise the classic mask-and-shift byte swap and emit x86-64 bswap in one
+// instruction. Only word operations and literals may stand inside the chain.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.machine.constants
+
+let env.package.machine.tables
+
+let env.package.machine.lasts
+
+let env.package.arch.encoder
+
+let env.package.arch.values
+
+// A value found by a pattern, or none.
+let found := (
+  | no
+  | yes u32
+)
+
+// Two operands of a combining operation.
+let combined := (
+  | none
+  | pair (u32, u32)
+)
+
+let known : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v low high -> match constants.is_known b v with
+    | false -> false
+    | true  -> match constants.low b v = low with
+      | false -> false
+      | true  -> constants.high b v = high
+
+let mask8 : bytes -> u32 -> u32 -> bool -> bool :=
+  | b v type high -> match type with
+    | 0 -> match high with
+      | true  -> known b v 4278255360 0
+      | false -> known b v 16711935   0
+    | _ -> match high with
+      | true  -> known b v 4278255360 4278255360
+      | false -> known b v 16711935   16711935
+
+let mask16 : bytes -> u32 -> u32 -> bool -> bool :=
+  | b v type high -> match type with
+    | 0 -> match high with
+      | true  -> known b v 4294901760 0
+      | false -> known b v 65535 0
+    | _ -> match high with
+      | true  -> known b v 4294901760 4294901760
+      | false -> known b v 65535 65535
+
+let mask32 : bytes -> u32 -> bool -> bool :=
+  | b v high -> match high with
+    | true  -> known b v 0 4294967295
+    | false -> known b v 4294967295 0
+
+let is_mask : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b v type shift high -> match shift with
+    | 8  -> mask8 b v type high
+    | 16 -> mask16 b v type high
+    | _  -> mask32 b v high
+
+let number_is : bytes -> u32 -> u32 -> bool :=
+  | b v n -> match constants.is_known b v with
+    | false -> false
+    | true  -> constants.low b v = n
+
+let operand_of_mask : bytes -> u32 -> u32 -> bool -> u32 -> found :=
+  | b type shift high at -> (
+    let x := cells.load b (at + 2);
+    let y := cells.load b (at + 4);
+    match is_mask b x type shift high with
+      | true  -> yes y
+      | false -> match is_mask b y type shift high with
+        | true  -> yes x
+        | false -> no
+  )
+
+let and_at : bytes -> u32 -> u32 -> u32 -> bool -> found :=
+  | b at type shift high -> match code.type b at = type with
+    | false -> no
+    | true  -> operand_of_mask b type shift high at
+
+let and_mask : bytes -> u32 -> u32 -> u32 -> bool -> found :=
+  | b v type shift high -> match constants.definition b v with
+    | 0  -> no
+    | at -> match code.operation b at |> words.arithmetic_of with
+      | words.and -> and_at b at type shift high
+      | _         -> no
+
+let shift_place : bytes -> u32 -> u32 -> u32 -> found :=
+  | b at type shift -> match code.type b at = type with
+    | false -> no
+    | true  -> match number_is b (cells.load b (at + 4)) shift with
+      | false -> no
+      | true  -> yes (cells.load b (at + 2))
+
+let shift_at : bytes -> u32 -> u32 -> u32 -> bool -> found :=
+  | b at type shift left -> match code.operation b at |> words.arithmetic_of with
+    | words.shl   -> match left with
+      | true  -> shift_place b at type shift
+      | false -> no
+    | words.shr_u -> match left with
+      | false -> shift_place b at type shift
+      | true  -> no
+    | _           -> no
+
+let shift_of : bytes -> u32 -> u32 -> u32 -> bool -> found :=
+  | b v type shift left -> match constants.definition b v with
+    | 0  -> no
+    | at -> shift_at b at type shift left
+
+let left_shift : bytes -> u32 -> u32 -> u32 -> bool -> found :=
+  | b v type shift need -> match shift_of b v type shift true with
+    | no    -> no
+    | yes a -> match need with
+      | false -> yes a
+      | true  -> and_mask b a type shift false
+
+let left_and : bytes -> u32 -> u32 -> u32 -> found :=
+  | b v type shift -> match and_mask b v type shift true with
+    | no    -> no
+    | yes a -> shift_of b a type shift true
+
+let left_part : bytes -> u32 -> u32 -> u32 -> bool -> found :=
+  | b v type shift need -> match constants.definition b v with
+    | 0  -> no
+    | at -> match code.operation b at |> words.arithmetic_of with
+      | words.shl -> left_shift b v type shift need
+      | words.and -> left_and b v type shift
+      | _         -> no
+
+let right_shift : bytes -> u32 -> u32 -> u32 -> bool -> found :=
+  | b v type shift need -> match shift_of b v type shift false with
+    | no    -> no
+    | yes a -> match need with
+      | false -> yes a
+      | true  -> and_mask b a type shift true
+
+let right_and : bytes -> u32 -> u32 -> u32 -> found :=
+  | b v type shift -> match and_mask b v type shift false with
+    | no    -> no
+    | yes a -> shift_of b a type shift false
+
+let right_part : bytes -> u32 -> u32 -> u32 -> bool -> found :=
+  | b v type shift need -> match constants.definition b v with
+    | 0  -> no
+    | at -> match code.operation b at |> words.arithmetic_of with
+      | words.shr_u -> right_shift b v type shift need
+      | words.and   -> right_and b v type shift
+      | _           -> no
+
+let pair_operands : bytes -> u32 -> combined :=
+  | b at -> pair (cells.load b (at + 2), cells.load b (at + 4))
+
+let combine_at : bytes -> u32 -> u32 -> combined :=
+  | b at type -> match code.type b at = type with
+    | false -> none
+    | true  -> match code.operation b at |> words.arithmetic_of with
+      | words.or  -> pair_operands b at
+      | words.xor -> pair_operands b at
+      | words.add -> pair_operands b at
+      | _         -> none
+
+let combine_of : bytes -> u32 -> u32 -> combined :=
+  | b v type -> match constants.definition b v with
+    | 0  -> none
+    | at -> combine_at b at type
+
+let same_source : u32 -> u32 -> found :=
+  | left right -> match left = right with
+    | true  -> yes left
+    | false -> no
+
+let try_sides : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> found :=
+  | b x y type shift need -> match left_part b x type shift need with
+    | no    -> no
+    | yes a -> match right_part b y type shift need with
+      | yes c -> same_source a c
+      | no    -> no
+
+let sides : bytes -> u32 -> u32 -> u32 -> bool -> found :=
+  | b v type shift need -> match combine_of b v type with
+    | none -> no
+    | pair (x, y) -> match try_sides b x y type shift need with
+      | yes a -> yes a
+      | no    -> try_sides b y x type shift need
+
+let half_shift : u32 -> u32 :=
+  | type -> match type with
+    | 0 -> 16
+    | _ -> 32
+
+let rotated_at : bytes -> u32 -> u32 -> u32 -> found :=
+  | b at raw width -> match raw = width + 2 * half_shift width with
+    | true  -> yes (cells.load b (at + 2))
+    | false -> no
+
+let rotated_swap : bytes -> u32 -> u32 -> u32 -> found :=
+  | b v raw width -> match constants.definition b v with
+    | 0  -> no
+    | at -> match code.operation b at |> words.arithmetic_of with
+      | words.or -> rotated_at b at raw width
+      | _        -> no
+
+let final_swap : bytes -> u32 -> u32 -> u32 -> found :=
+  | b v raw width -> match raw < 2 with
+    | true  -> sides b v width (half_shift width) false
+    | false -> rotated_swap b v raw width
+
+let swap32 : bytes -> u32 -> u32 -> found :=
+  | b v raw -> match final_swap b v raw 0 with
+    | yes t -> sides b t 0 8 true
+    | no    -> no
+
+let stages64 : bytes -> u32 -> found :=
+  | b t -> match sides b t 1 16 true with
+    | yes t1 -> sides b t1 1 8 true
+    | no     -> no
+
+let swap64 : bytes -> u32 -> u32 -> found :=
+  | b v raw -> match final_swap b v raw 1 with
+    | yes t -> stages64 b t
+    | no    -> no
+
+let match_bswap : bytes -> u32 -> u32 -> found :=
+  | b v raw -> match raw % 2 with
+    | 0 -> swap32 b v raw
+    | _ -> swap64 b v raw
+
+let input_ok : bytes -> u32 -> u32 -> bool :=
+  | b start x -> match constants.definition b x with
+    | 0  -> true
+    | at -> match at < start with
+      | true  -> true
+      | false -> code.operation b at = 0
+
+let literal_safe : bytes -> u32 -> u32 -> bool :=
+  | b v root_step -> match tables.spot b v with
+    | 0 -> true
+    | _ -> match root_step < lasts.of b v with
+      | true  -> false
+      | false -> true
+
+let walk_literal : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b root at w stop_step -> match literal_safe b w stop_step with
+    | false -> false
+    | true  -> walk_safe b root (code.after b at) (w + 1) stop_step
+
+let walk_pair : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b root at w stop_step -> match stop_step < lasts.of b w with
+    | true  -> false
+    | false -> walk_safe b root (code.after b at) (w + 1) stop_step
+
+let walk_safe :
+  bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b root at w stop_step -> match at = root with
+    | true  -> true
+    | false -> match code.form b at with
+      | words.literal -> walk_literal b root at w stop_step
+      | words.pair    -> walk_pair    b root at w stop_step
+      | _             -> false
+
+let root_step : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b root start i -> i + count_to b start root + 1
+
+let count_to : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at = stop with
+    | true  -> 0
+    | false -> 1 + count_to b (code.after b at) stop
+
+let safe : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b start root v i x -> match input_ok b start x with
+    | false -> false
+    | true  -> (
+      let stop_step := root_step b root start i;
+      walk_safe b root start v stop_step
+    )
+
+let emit :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b start root v i to x -> (
+    let count := count_to b start root + 1;
+    let w     := v + count - 1;
+    let type  := code.type b root % 2;
+    let done  := match values.is_unread b w with
+      | true  -> to
+      | false -> (
+        let d        := values.target b w;
+        let start_to := values.bring b x d to;
+        let then     := encoder.swap_bytes b type d start_to;
+        values.keep b w d then
+      );
+    (code.after b root, count, done)
+  )
+
+// Try to begin a byte-swap chain at at.
+let scan_step :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b start at stop v i to ordinal -> match ordinal = 48 with
+    | true  -> (start, 0, to)
+    | false -> match code.form b at with
+      | words.literal ->
+        scan b start (code.after b at) stop v i to (ordinal + 1)
+      | words.pair    -> scan_pair b start at stop v i to ordinal
+      | _             -> (start, 0, to)
+
+let scan_pair :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b start at stop v i to ordinal -> (
+    let guess := try_root b start at stop v i to ordinal;
+    scan_result b start at stop v i to ordinal guess
+  )
+
+let scan :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b start at stop v i to ordinal -> match at = stop with
+    | true  -> (start, 0, to)
+    | false -> scan_step b start at stop v i to ordinal
+
+let scan_result :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32, u32) -> (u32, u32, u32) :=
+  | b start at stop v i to ordinal result -> (
+    let (after, count, done) := result;
+    match count with
+      | 0 -> scan b start (code.after b at) stop v i to (ordinal + 1)
+      | _ -> (after, count, done)
+  )
+
+let try_root :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b start root stop v i to ordinal -> (
+    let w    := v + ordinal;
+    let type := code.type b root;
+    match match_bswap b w type with
+      | no    -> (start, 0, to)
+      | yes x -> match safe b start root v i x with
+        | false -> (start, 0, to)
+        | true  -> emit b start root v i to x
+  )
+
+let start_op : bytes -> u32 -> bool :=
+  | b at -> match code.type b at < 2 with
+    | false -> false
+    | true  -> match code.operation b at |> words.arithmetic_of with
+      | words.and   -> true
+      | words.shl   -> true
+      | words.shr_u -> true
+      | _           -> false
+
+let {pub} group : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at stop v i to -> match code.form b at with
+    | words.pair -> match start_op b at with
+      | false -> (at, 0, to)
+      | true  -> scan b at at stop v i to 0
+    | _          -> (at, 0, to)
