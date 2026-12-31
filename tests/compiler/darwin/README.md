@@ -146,6 +146,12 @@ the final valid index, the next index and a frame underflow. A write at
 copies A over the remaining scratch bytes. At 0 the write changes the
 frame pointer before the result is reloaded and the frame advances.
 
+The two word writes in `word_copies` use the same address register. The
+first writes ABCD at 15, leaving BCA at 16 through 18. The second writes
+ABCD at 11 through 15 in separate runs. Check both returned addresses and
+the seven bytes at 12 through 18, respectively BCDDBCA, ABCDBCA, AAAAACA,
+ABABABA and ABCABCA.
+
 The scaled address test calls two functions with opposite operand
 orders. A frame of 16 places the saved index at address 32 during
 each call. The test prints the returned address, the low byte at

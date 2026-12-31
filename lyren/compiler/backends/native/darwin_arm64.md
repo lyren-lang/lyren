@@ -155,6 +155,17 @@ copy for destinations below 16. The destination can overwrite the frame
 pointer or slot 48. Read the new offset and slot before moving forward
 by 20, checking for overflow.
 
+Groups 65 and 76 store ABCD at 12 first. Below 16 a shared routine
+prepares the result of copying forward. Destinations through 12 keep
+ABCD. At 13, 14 and 15, BFI repeats the first one, two or three bytes
+to form AAAA, ABAB or ABCA. A single STR then writes the destination.
+At 16 and above B.HS goes straight to that STR. For each address register
+the first site emits the routine and later sites call it with BL. The
+value is always in the next register modulo nine. Both layout and
+emission forget these entries after at most 131,136 records so BL can
+reach every target. The original return address is saved on entry and
+B0 calls keep their own return stack.
+
 Require four inputs, three spare operand slots and two return slots.
 One word replaces the four arguments. Charge 677 records. The two frame
 moves cost 44, five slot stores cost 300 and six slot reads cost 216.
