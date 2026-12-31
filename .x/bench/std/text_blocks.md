@@ -101,3 +101,45 @@ streaming control above changed by +0.5%, −0.1% and −0.9% on
 the respective files. Median peak footprint fell 16 KiB on the
 whole files and rose 16 KiB on the streams. The separate loop for
 the remaining 16-byte blocks keeps the wider test out of that loop.
+
+## Cutting at a character limit
+
+The [feedback formatter](../../../tests/experiments/goals/feedback.lyr)
+calls `utf8.cut 4000`. If fewer than 16 characters are requested the
+scalar walk handles the cut. Otherwise, a request for at least as many
+characters as remaining bytes can take the rest immediately. For longer
+texts count continuation bytes in the largest multiple of four bytes
+within the character budget. Subtract the number of leads in that prefix
+and advance past any continuation bytes of its last character. Repeat
+at the next boundary. The [points test](../../../tests/next/text/utf8/points.lyr)
+includes characters split at byte 16 and byte 64.
+
+Compare `5f2e795b45` and the change with the same M2 Max procedure above.
+Use the [recorded goal runs](../../../tests/experiments/goals/log.jsonl.xz)
+as data. In file order take each entry in each log array, join the
+1,926 values of one field with NUL, and pass that file on stdin. Run
+`text.split_ascii 0` 16 times, cutting each field at 4,000 characters
+and summing byte lengths on each side. Check both sums against independent
+Unicode slices. Every `said` field fits in 1,801 bytes, so this case
+measures the length shortcut. Of the `answer` fields, 930 exceed 4,000
+characters. These times include splitting and exclude decompression.
+
+For individual buffers, read one file and repeat the cut 8,192 times.
+Sum three times the first byte length plus the second byte length.
+Inspect the eight 64-bit loads, ORs and the multiply and shift by 56
+for the mixed block. The implementation uses the portable counter.
+
+| Input | Before ms | After ms | Time | Cycles |
+| --- | ---: | ---: | ---: | ---: |
+| Recorded feedback (`said`) | 12.66 | 6.71 | -47.0% | -66.0% |
+| Recorded answers | 76.72 | 18.27 | -76.0% | -80.4% |
+| Library guide | 26.39 | 6.43 | -75.8% | -87.9% |
+| Lexer | 26.32 | 6.38 | -75.7% | -88.0% |
+| Normalization forms | 26.47 | 6.35 | -75.9% | -88.1% |
+| 4,096 four-byte emoji | 47.74 | 17.56 | -63.4% | -68.8% |
+
+For two million cuts at one character, time changed by +0.6% for
+both eight ASCII bytes and the guide, and -0.2% for mixed Japanese
+text. All three executables stayed at 33,896 bytes. Median peak
+footprint increased by 16 KiB on the individual long-cut driver and
+fell by 16 KiB on the other two.
