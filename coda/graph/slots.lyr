@@ -17,13 +17,17 @@ let env.package.graph.pool
 
 let env.package.graph.binary
 
+let env.package.graph.batched
+
 // Behind the code that wasm.lyr writes, which can go a little past its end.
 let table := places.other_code + 1114112
 
 // Sixteen bytes for each value: the place of its instruction, or 0 for the input of a block,
 // its home in four bytes, then the number of its instruction in the block. Behind those stand
 // one byte each for how many uses it has, up to 255 of them, how many of these its own block
-// has, whether another one has any, and whether something waits for its first use, see WAITS.
+// has, whether another one has any, whether something waits for its first use, see WAITS,
+// whether it is put right behind its store, and how many uses do not read its bits. The
+// last two are those of batches.lyr.
 let row : u32 -> u32 :=
   | v -> table + 16 * v
 
@@ -41,12 +45,13 @@ let doubtful     := last_end + 4
 
 let most_doubts  := 8
 
-let {pub} extent := doubtful + 4 + 2 * most_doubts
+let {pub} extent := batched.extent
 
 let {pub} begin : bytes -> u32 -> u32 :=
   | b count -> (
     let _ := cells.store4 b last_end 0;
     let _ := cells.store4 b doubtful 0;
+    let _ := batched.begin b;
     cells.clear b table (row count)
   )
 
@@ -116,6 +121,18 @@ let {pub} use_less : bytes -> u32 -> u32 :=
 let {pub} set_waits : bytes -> u32 -> u32 -> u32 :=
   | b v flag -> put (b, row v + 13, flag)
 
+let {pub} is_batched : bytes -> u32 -> bool :=
+  | b v -> get (b, row v + 14) = 1
+
+let {pub} set_batched : bytes -> u32 -> u32 :=
+  | b v -> put (b, row v + 14, 1)
+
+let {pub} harmless : bytes -> u32 -> u32 :=
+  | b v -> get (b, row v + 15)
+
+let {pub} use_harmless : bytes -> u32 -> u32 :=
+  | b v -> add_one b (row v + 15)
+
 // The homes: nowhere, on the stack from its instruction right in front of its use, a literal,
 // on the stack below all that comes until its use, or local k of a type. The inputs of the
 // function count as one more type.
@@ -171,14 +188,17 @@ let {pub} keep : bytes -> u32 -> u32 -> u32 :=
     | 0     -> binary.byte b 26 at
     | 3     -> at
     | where -> match waits b v with
-      | 2 -> binary.byte b 34 at |> binary.number b (number_of b where)
+      | 2 -> (
+        let n := number_of b where;
+        batched.before_set b n at |> binary.byte b 34 |> binary.number b n
+      )
       | _ -> keep_at b where at
 
 let {pub} keep_at : bytes -> u32 -> u32 -> u32 :=
   | b where at -> (
     let n    := number_of b where;
     let _    := forget b n 0 (doubts b);
-    let next := binary.set_local b n at;
+    let next := batched.before_set b n at |> binary.set_local b n;
     let _    := cells.store4 b last_set n;
     let _    := cells.store4 b last_end next;
     next

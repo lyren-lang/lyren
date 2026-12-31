@@ -1,0 +1,405 @@
+// Which stores of floats wait for one test of all of them, see batched.lyr. The value is
+// the result of arithmetic in the same block, and this store is its only use that reads the
+// bits. One alone is put right where it is defined, so each needs another one without
+// anything between them that can read the memory, or write something else.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.marks
+
+let env.package.graph.nans
+
+let env.package.graph.slots
+
+let env.package.graph.batched
+
+let env.package.graph.uses
+
+let env.package.graph.reach
+
+let env.package.graph.engine_checks
+
+// Note the values in the blocks of a function whose locals are chosen, and give them
+// others, since the test needs them longer than anybody else. SINGLES and DOUBLES are the
+// numbers of the first free ones. Return how many more locals of each kind that takes. One
+// of them is for the sum.
+let {pub} find : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b count singles doubles -> match nans.is_active b with
+    | false -> (0, 0)
+    | true  -> (
+      let _ := cells.store4 b (more_of  marks.single) 0;
+      let _ := cells.store4 b (more_of  marks.double) 0;
+      let _ := cells.store4 b (first_of marks.single) singles;
+      let _ := cells.store4 b (first_of marks.double) doubles;
+      let _ := blocks b 0 count;
+      (more_of marks.single |> cells.load4 b, more_of marks.double |> cells.load4 b)
+    )
+
+let more_of : u32 -> u32 :=
+  | kind -> batched.numbers + 4 * kind - 4
+
+let first_of : u32 -> u32 :=
+  | kind -> batched.numbers + 4 * kind + 4
+
+// Give the float of the store that waits as number I a local of its own.
+let choose : bytes -> u32 -> u32 -> u32 :=
+  | b x i -> (
+    let kind := marks.kind b x;
+    let most := cells.load4 b (more_of kind);
+    let _    := match most < i + 2 with
+      | true  -> cells.store4 b (more_of kind) (i + 2)
+      | false -> 0;
+    let first := cells.load4 b (first_of kind);
+    let _     := slots.local_of (kind + 1) (first + i) |> slots.set_home b x;
+    slots.set_batched b x
+  )
+
+let blocks : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n with
+    | _ when n = count -> 0
+    | _ -> match flow.order b n with
+      | 0 -> blocks b (n + 1) count
+      | _ -> (
+        let list  := flow.start b n;
+        let first := code.after_list b list;
+        let last  := flow.ending b n;
+        let value := flow.first_value b n + cells.load b list;
+        match has_two b first last 0 with
+          | false -> blocks b (n + 1) count
+          | true  -> (
+            let _ := harmless b first last value;
+            let _ := pairs b first last value;
+            blocks b (n + 1) count
+          )
+      )
+
+// Most blocks have no such stores.
+let has_two : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at last found -> match at with
+    | _ when at = last -> false
+    | _ -> match waiting b at with
+      | 0 -> has_two b (code.after b at) last found
+      | _ -> match found with
+        | 0 -> has_two b (code.after b at) last 1
+        | _ -> true
+
+// Count the uses of each value that do not read its bits. Those of a number that no
+// arithmetic of this function makes are its uses in arithmetic and comparisons.
+let harmless : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at last v -> match at with
+    | _ when at = last -> 0
+    | _ -> (
+      let (next, more) := code.step b at v;
+      let (_, from, stop) := code.operands b at;
+      let _ := harmless_inputs b at from stop 0 v;
+      harmless b next last more
+    )
+
+let harmless_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at from stop k v -> match from + 2 * k with
+    | _ when from + 2 * k = stop -> 0
+    | _ -> (
+      let x := cells.load b (from + 2 * k);
+      let _ := match marks.is_wanted b x with
+        | false -> match calculates b at with
+          | true  -> slots.use_harmless b x
+          | false -> 0
+        | true  -> match nans.reads_bits b at k x v with
+          | true  -> 0
+          | false -> slots.use_harmless b x;
+      harmless_inputs b at from stop (k + 1) v
+    )
+
+let calculates : bytes -> u32 -> bool :=
+  | b at -> match code.form b at with
+    | words.on_floats -> opposite (code.operation b at = 54)
+    | _               -> false
+
+// Whether a value has no use that reads bits. It is false in a block without two stores.
+let is_quiet : bytes -> u32 -> bool :=
+  | b v -> match slots.uses b v with
+    | 255 -> false
+    | 0   -> false
+    | n   -> slots.harmless b v = n
+
+// Whether the instruction at a place, which defines the value v, ends what waits. The word
+// of a load that goes to `fbits` alone is looked at there.
+let stops : bytes -> u32 -> u32 -> bool :=
+  | b at v -> match code.operation b at with
+    | 28 when goes_on b v -> false
+    | 41 when goes_on b v -> false
+    | 55 -> (
+      let word := cells.load b (at + 2);
+      match goes_on b word with
+        | false -> false
+        | true  -> (
+          let place := slots.place b word;
+          match code.form b place with
+            | words.acting -> match can_wait b place v with
+              | true  -> false
+              | false -> ends b place
+            | _            -> false
+        )
+    )
+    | _  -> ends b at
+
+// Whether the load at a place into the float v can read a NaN that waits: only arithmetic
+// and comparisons take v, and they cannot tell. A load of a part of one can give a number,
+// so both addresses have to be multiples of the same width.
+let {pub} can_wait : bytes -> u32 -> u32 -> bool :=
+  | b place v -> match is_quiet b v with
+    | false -> false
+    | true  -> (
+      let width := engine_checks.width b place;
+      match is_multiple b place width with
+        | false -> false
+        | true  -> are_multiples b width (batched.count b)
+    )
+
+let are_multiples : bytes -> u32 -> u32 -> bool :=
+  | b width left -> match left with
+    | 0 -> true
+    | _ -> (
+      let other := batched.place b (left - 1);
+      match engine_checks.width b other with
+        | own when own = width -> match is_multiple b other width with
+          | false -> false
+          | true  -> are_multiples b width (left - 1)
+        | _                    -> false
+    )
+
+let is_multiple : bytes -> u32 -> u32 -> bool :=
+  | b at width -> match reach.far b at % width with
+    | 0 -> divides b width (cells.load b (at + 2)) most_steps
+    | _ -> false
+
+let most_steps := 6
+
+// Whether 4 or 8 divides a word, as far as sums, products and shifts show it.
+let divides : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b width v left -> match slots.place b v with
+    | _ when left = 0 -> false
+    | 0               -> false
+    | at -> (
+      let x := cells.load b (at + 2);
+      let y := cells.load b (at + 4);
+      match cells.load b at % 512 with
+        | 0  -> cells.load4 b (at + 2) % width = 0
+        | 1  -> match divides b width x (left - 1) with
+          | true  -> divides b width y (left - 1)
+          | false -> false
+        | 3  -> match divides b width x (left - 1) with
+          | true  -> true
+          | false -> divides b width y (left - 1)
+        | 11 -> match is_number b y with
+          | false -> false
+          | true  -> match number b y with
+            | 2 -> width = 4
+            | n -> n - 3 < 29
+        | _  -> false
+    )
+
+let goes_on : bytes -> u32 -> bool :=
+  | b word -> match slots.home b word with
+    | 1 -> is_quiet b word
+    | _ -> false
+
+// Go through a block. The stores that can wait at a place are those of batched.lyr.
+let pairs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at last value -> match at with
+    | _ when at = last -> batched.begin b
+    | _ -> (
+      let (next, behind) := code.step b at value;
+      match free_float b at with
+        | 0 -> (
+          let _ := match stops b at value with
+            | true  -> batched.begin b
+            | false -> 0;
+          pairs b next last behind
+        )
+        | v -> (
+          let count := batched.count b;
+          let more  := partner b at count;
+          let _     := match more with
+            | 0 -> batched.begin b
+            | before -> (
+              let _ := choose b (waiting b before) (count - 1);
+              choose b v count
+            );
+          let _ := batched.add_place b at;
+          pairs b next last behind
+        )
+    )
+
+// The last store that waits, if one at this place can wait with it, or 0.
+let partner : bytes -> u32 -> u32 -> u32 :=
+  | b at count -> match count with
+    | 0 -> 0
+    | _ when count = batched.most -> 0
+    | _ -> (
+      let before := batched.place b (count - 1);
+      match code.operation b at = code.operation b before with
+        | true  -> before
+        | false -> 0
+    )
+
+let free_float : bytes -> u32 -> u32 :=
+  | b at -> match waiting b at with
+    | 0 -> 0
+    | v -> match is_free b v with
+      | true  -> v
+      | false -> 0
+
+// The float that a store writes if arithmetic of the same block makes it, or 0. An input of
+// a block has no place, and the first value of a function is one of those.
+let waiting : bytes -> u32 -> u32 :=
+  | b at -> match code.operation b at with
+    | 34 -> written b at
+    | 43 -> written b at
+    | _  -> 0
+
+let written : bytes -> u32 -> u32 :=
+  | b at -> (
+    let word := cells.load b (at + 4);
+    match slots.home b word with
+      | 1 -> (
+        let from := slots.place b word;
+        let x    := cells.load b (from + 2);
+        match code.operation b from with
+          | 54 when has_a_local b x (cells.load b (at + 2)) -> x
+          | _                                               -> 0
+      )
+      | _ -> 0
+  )
+
+// The test needs the value and the address again.
+let has_a_local : bytes -> u32 -> u32 -> bool :=
+  | b x address -> match slots.home b x < slots.first_local with
+    | true  -> false
+    | false -> match slots.place b x with
+      | 0     -> false
+      | place -> match uses.is_put_right b place x with
+        | false -> false
+        | true  -> match slots.crosses b x with
+          | true  -> false
+          | false -> match slots.home b address with
+            | 2     -> true
+            | where -> slots.first_local - 1 < where
+
+// Whether nothing else reads the bits of the value.
+let is_free : bytes -> u32 -> bool :=
+  | b x -> match slots.uses b x with
+    | 255 -> false
+    | n   -> slots.harmless b x + 1 = n
+
+// Whether an instruction can read what waits, or write something else there.
+let {pub} ends : bytes -> u32 -> bool :=
+  | b at -> match code.form b at with
+    | words.acting  -> match code.operation b at with
+      | 31 -> false
+      | _  -> match engine_checks.width b at with
+        | 0     -> true
+        | width -> opposite (is_apart b at width (batched.count b))
+    | words.calling -> true
+    | words.calling_ref -> true
+    | words.atomic      -> true
+    | _                 -> false
+
+// Whether an access of so many bytes meets none of the first LEFT stores that wait.
+let is_apart : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at width left -> match left with
+    | 0 -> true
+    | _ -> (
+      let other := batched.place b (left - 1);
+      let (base,  n)    := address_of b at;
+      let (start, more) := address_of b other;
+      let own := engine_checks.width b other;
+      match base = start with
+        | false -> false
+        | true  -> match n - more < own with
+          | true  -> false
+          | false -> match more - n < width with
+            | true  -> false
+            | false -> is_apart b at width (left - 1)
+    )
+
+// The address of an access as a word and a number that is added to it. An i32 literal has a
+// cell of 0, and the addition of two i32 one of 1. A literal counts from the word 65535,
+// which is no value.
+let address_of : bytes -> u32 -> (u32, u32) :=
+  | b at -> (
+    let v   := cells.load b (at + 2);
+    let far := reach.far b at;
+    let (x, more) := match slots.place b v with
+      | 0     -> (v, 0)
+      | place -> match cells.load b place with
+        | 0 -> (65535, cells.load4 b (place + 2))
+        | 1 -> sum_of b v place
+        | _ -> (v, 0);
+    (x, more + far)
+  )
+
+let sum_of : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b v place -> (
+    let left  := cells.load b (place + 2);
+    let right := cells.load b (place + 4);
+    match is_number b right with
+      | true  -> (left, number b right)
+      | false -> match is_number b left with
+        | true  -> (right, number b left)
+        | false -> (v, 0)
+  )
+
+let is_number : bytes -> u32 -> bool :=
+  | b v -> match slots.place b v with
+    | 0     -> false
+    | place -> cells.load b place = 0
+
+let number : bytes -> u32 -> u32 :=
+  | b v -> slots.place b v + 2 |> cells.load4 b
+
+let opposite : bool -> bool :=
+  | x -> match x with
+    | true  -> false
+    | false -> true
+
+// Put the floats right that wait in the memory if the instruction can read that, or writes
+// something else there.
+let {pub} before : bytes -> u32 -> u32 -> u32 :=
+  | b place at -> match ends b place with
+    | false -> at
+    | true  -> match code.operation b place with
+      | 34 -> ahead_of b 0 place at
+      | 43 -> ahead_of b 1 place at
+      | _  -> batched.settle b at
+
+let ahead_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b kind place at -> match waiting b place with
+    | v when slots.is_batched b v -> batched.for_one b kind at
+    | _                           -> batched.settle b at
+
+// Note the store if its float has to be put right yet.
+let {pub} behind : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b place bits far at -> (
+    let x := cells.load b (bits + 2);
+    match slots.is_batched b x with
+      | false -> at
+      | true  -> (
+        let address := cells.load b (place + 2);
+        let where   := match slots.home b address with
+          | 2 -> (slots.place b address, true)
+          | _ -> (slots.local b address, false);
+        let _ := batched.add b place (marks.kind b x - 1) where (slots.local b x) far;
+        at
+      )
+  )

@@ -1,0 +1,157 @@
+// Floats that wait to be put right in the memory. A store of one that arithmetic made shows
+// the bits of a NaN, but not before something reads them. So the stores of a block that
+// have none of that between them write what they have, and one test behind them asks for all:
+//
+//   f64.store x ; f64.store y
+//   x + y is no number: store x and y again, put right
+//
+// The sum is a NaN if one of them is, and also for two infinities, which only costs time.
+// Nothing sees the memory before the test: a trap ends the run, and what the memory holds
+// then is no part of its answer. The stores are done again in their order, so they may
+// overlap. batches.lyr chooses the values, whose table is in slots.lyr.
+//
+// A local that is set in between can be one of those that the test needs, so slots.lyr asks
+// for the test then, too.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.binary
+
+let env.package.graph.pool
+
+let {pub} most := 8
+
+// How many wait, the kind of all of them, which is 0 for an f32 and 1 for an f64, and for
+// each type of a local the last one, which takes their sum. Then for each float twenty
+// bytes: the local of the address or the place of its literal, whether it is that, the
+// local of the value, the offset and the place of the store. The table stands behind those of slots.lyr.
+let table   := places.other_code + 1114112 + 16 * places.value_room + 48
+
+let kind_at := table + 4
+
+let sums    := table + 8
+
+let row : u32 -> u32 :=
+  | i -> table + 32 + 20 * i
+
+// Four numbers of batches.lyr.
+let {pub} numbers := row most
+
+let {pub} extent  := numbers + 16
+
+let {pub} begin : bytes -> u32 :=
+  | b -> cells.store4 b table 0
+
+let {pub} set_sum : bytes -> u32 -> u32 -> u32 :=
+  | b type n -> cells.store4 b (sums + 4 * type) n
+
+let {pub} count : bytes -> u32 :=
+  | b -> cells.load4 b table
+
+let {pub} place : bytes -> u32 -> u32 :=
+  | b i -> cells.load4 b (row i + 16)
+
+// Note the store at a place. The rest of what stands here is for one that is written.
+let {pub} add_place : bytes -> u32 -> u32 :=
+  | b at -> (
+    let n := count b;
+    let _ := cells.store4 b (row n + 16) at;
+    cells.store4 b table (n + 1)
+  )
+
+let {pub} add : bytes -> u32 -> u32 -> (u32, bool) -> u32 -> u32 -> u32 :=
+  | b at kind address value far -> (
+    let n := count b;
+    let (where, literal) := address;
+    let flag := match literal with
+      | true  -> 1
+      | false -> 0;
+    let _ := cells.store4 b kind_at kind;
+    let _ := cells.store4 b (row n) where;
+    let _ := cells.store4 b (row n + 4)  flag;
+    let _ := cells.store4 b (row n + 8)  value;
+    let _ := cells.store4 b (row n + 12) far;
+    add_place b at
+  )
+
+// Make room for one more of this kind.
+let {pub} for_one : bytes -> u32 -> u32 -> u32 :=
+  | b kind at -> match count b with
+    | 0 -> at
+    | n -> match cells.load4 b kind_at = kind with
+      | false -> settle b at
+      | true  -> match n < most with
+        | true  -> at
+        | false -> settle b at
+
+// Before local n is set.
+let {pub} before_set : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> match needs b n (count b) with
+    | false -> at
+    | true  -> settle b at
+
+let needs : bytes -> u32 -> u32 -> bool :=
+  | b n left -> match left with
+    | 0 -> false
+    | _ -> (
+      let own := row (left - 1);
+      match cells.load4 b (own + 8) with
+        | value when value = n -> true
+        | _ -> match cells.load4 b (own + 4) with
+          | 0 when cells.load4 b own = n -> true
+          | _                            -> needs b n (left - 1)
+    )
+
+// Put all of them right that wait. What is on the stack stays below.
+let {pub} settle : bytes -> u32 -> u32 :=
+  | b at -> match count b with
+    | 0 -> at
+    | n -> (
+      let kind := cells.load4 b kind_at;
+      let sum  := cells.load4 b (sums + 8 + 4 * kind);
+      let next := added b kind 0 n at
+        |> binary.byte      b 34
+        |> binary.number    b sum
+        |> binary.get_local b sum
+        |> binary.byte      b (91 + 6 * kind)
+        |> binary.byte      b 69
+        |> binary.byte      b 4
+        |> binary.byte      b 64
+        |> again b kind 0 n;
+      let _ := cells.store4 b table 0;
+      binary.byte b 11 next
+    )
+
+// The sum of N of them from I on. Two halves can be added at once.
+let added : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b kind i n at -> match n with
+    | 1 -> binary.get_local b (cells.load4 b (row i + 8)) at
+    | _ ->
+      added b kind i (n / 2) at
+        |> added b kind (i + n / 2) (n - n / 2)
+        |> binary.byte b (146 + 14 * kind)
+
+let again : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b kind i n at -> match i with
+    | _ when i = n -> at
+    | _ -> (
+      let own     := row i;
+      let value   := cells.load4 b (own + 8);
+      let address := match cells.load4 b (own + 4) with
+        | 0 -> binary.get_local b (cells.load4 b own) at
+        | _ -> pool.take b (cells.load4 b own) at;
+      binary.get_local b value address
+        |> pool.nan         b (2 + kind)
+        |> binary.get_local b value
+        |> binary.get_local b value
+        |> binary.byte      b (91 + 6 * kind)
+        |> binary.byte      b 27
+        |> binary.byte      b (56 + kind)
+        |> binary.byte      b 0
+        |> binary.number    b (cells.load4 b (own + 12))
+        |> again b kind (i + 1) n
+    )

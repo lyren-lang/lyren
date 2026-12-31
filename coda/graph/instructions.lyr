@@ -26,6 +26,10 @@ let env.package.graph.texts
 
 let env.package.graph.slots
 
+let env.package.graph.batched
+
+let env.package.graph.batches
+
 let env.package.graph.spans
 
 let env.package.graph.reach
@@ -58,7 +62,7 @@ let env.package.graph.truths
 // What another block reads is right behind the last one.
 let {pub} all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b place last v at -> match place with
-    | _ when place = last -> real_ops.settle b at
+    | _ when place = last -> real_ops.settle b at |> batched.settle b
     | _ -> (
       let (next, more) := code.step b place v;
       let done := match more - v with
@@ -162,8 +166,10 @@ let push_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // An instruction behind those for its operands. Its result is on the stack then.
 let tree : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b place v at -> (
-    let next := setting.checked at |> real_ops.before b place v;
     let op   := code.operation b place;
+    let next := setting.checked at
+      |> real_ops.before b place v
+      |> batches.before  b place;
     match words.form_of op with
       // It stands where an operand takes it.
       | words.literal  -> next
@@ -186,7 +192,7 @@ let tree : bytes -> u32 -> u32 -> u32 -> u32 :=
       | words.on_vectors  -> match operands.mode_of b place 0 with
         | operands.from_locals -> vector_ops.operation b place next
         | _                    -> taken b place next |> vector_ops.operation b place
-      | words.on_floats   -> real b place next
+      | words.on_floats   -> real b place v next
       | words.referring   -> table.reference b place next
       | words.calling_ref -> taken b place next |> table.call b place
       | words.atomic   -> atomic_ops.operation b place v (setting.limit b) next
@@ -386,15 +392,15 @@ let equality : bytes -> u32 -> bool -> u32 -> u32 :=
   )
 
 // The bits of a float that come from the memory or go there take no way through a word.
-let real : bytes -> u32 -> u32 -> u32 :=
-  | b place at -> (
+let real : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b place v at -> (
     let op   := code.operation   b place;
     let from := code.input_type  b place;
     let to   := code.result_type b place;
     let x    := cells.load b (place + 2);
     match moved b x with
-      | 28 when op = 55 -> loaded b (slots.place b x) 42 3 at
-      | 41 when op = 55 -> loaded b (slots.place b x) 43 7 at
+      | 28 when op = 55 -> float_load b (slots.place b x) v 42 3 at
+      | 41 when op = 55 -> float_load b (slots.place b x) v 43 7 at
       | _ ->
         taken b place at |> binary.byte b (real_ops.instruction op from to)
   )
@@ -519,6 +525,14 @@ let is_one : bytes -> u32 -> bool :=
 
 // The last byte of the access lies `pad` bytes behind its address.
 let loaded : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b place op pad at -> batches.before b place at |> load_here b place op pad
+
+let float_load : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b place v op pad at -> match batches.can_wait b place v with
+    | true  -> load_here b place op pad at
+    | false -> loaded b place op pad at
+
+let load_here : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b place op pad at ->
     push b (cells.load b (place + 2)) at
       |> limited   b place pad
@@ -527,7 +541,7 @@ let loaded : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let stored : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b place op pad at -> match texts.record_of b place with
     | 0      -> one_store b place op pad at
-    | record -> text b place record 0 (texts.length b record) at
+    | record -> batched.settle b at |> text b place record 0 (texts.length b record)
 
 // The bytes of a record from one of them on.
 let text : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -560,6 +574,7 @@ let one_store : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           |> taken b bits
           |> limited b place pad
           |> memory_op b (op + 2) far
+          |> batches.behind b place bits far
       )
       // The low part of an i64.
       | 18 when op < 60     -> (

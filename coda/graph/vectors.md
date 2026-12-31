@@ -100,6 +100,16 @@ Requires [128-bit SIMD](https://webassembly.github.io/spec/core/) (no relaxed SI
 
 [nans.lyr](nans.lyr) canonicalizes NaNs (for Wasm and x86-64) only when bit patterns can escape to `st128`, `bits`, returns, calls, references, imports, non-mask integer bitwise/shift/bitmask ops, or shuffles/selects feeding them (arithmetic, comparisons, and `f2s` ignore NaN payload). Block inputs canonicalize before use (if all paths carry arithmetic-produced NaNs, preserving loaded payloads) so loops avoid per-iteration overhead. In Wasm, canonicalization defers until bit-read or block end, testing up to 8 vectors at once behind one cold branch ([slots.lyr](slots.lyr) drops overwritten locals).
 
+In Wasm, scalar floats whose only bit-reading use is a store in the same block can wait too ([batches.lyr](batches.lyr) picks groups of 2 to 8 of one width, [batched.lyr](batched.lyr) writes them). The stores write what arithmetic gave, one test of the sum follows the last one, and a cold branch does the stores again, put right. A group ends before a call, an atomic, a block end, and any access that is not provably apart from the waiting stores (same base, distinct offsets). A load that only feeds float arithmetic or comparisons may read a waiting NaN if both addresses are multiples of its width: a part of a NaN could read as a number. A trap may come first, since [memory after a trap is no part of the answer](../.x/spec/semantics.md#joined-checks). No byte that a caller, the host or a load can see differs.
+
+Node 26.12.1, x86-64, the median of three least times of 30 runs in turns (ms). "None" leaves the test out, which is wrong and shows what is left to gain:
+
+| | One by one | Together | None | Bytes |
+| --- | ---: | ---: | ---: | ---: |
+| FFT of 1,024, 2,000 times, twiddle fixed in the inner loop | 23.2 | 20.5 | 16.0 | 1,355 → 1,395 |
+| The same, twiddle turned in each step, which the loop waits for | 26.4 | 26.6 | 24.1 | 1,367 → 1,407 |
+| [`nbody`](../../.x/bench/awfy/nbody.lyr) | 22.1 | 20.6 | 17.7 | 2,061 → 2,406 |
+
 ## On x86-64 and aarch64
 
 - **`//coda/targets:x64_linux`:** 14 `xmm` registers + 16-byte slots, baseline SSE2 ([multi-op table](../arch/x64/README.md#floats-and-vectors)); functions requiring [AVX2](features.md) fuse pairs into [256-bit `ymm` ops](../arch/x64/README.md#avx2).

@@ -174,6 +174,8 @@ compares the result with itself and selects the bits `0x7fc00000` or
 `0x7ff8000000000000` if they differ. It may leave this out only if the result feeds
 solely arithmetic, `widen`, `narrow` or a comparison, also through a block or a move between
 vectors (it is required before `bits`, stores, calls, returns, and `v128` bit-observing ops).
+A [private store](optimization.md#observing-a-stored-nan) may come first if the right bits
+follow before anything can read those bytes.
 Moves, loads, stores and `bits` keep all bits. [nans.lyr](../../graph/vectors.md#one-nan)
 decides this for each result.
 
