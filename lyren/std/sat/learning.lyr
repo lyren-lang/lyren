@@ -1,0 +1,459 @@
+// What follows from the values, and the clauses that conflicts teach.
+let env.core.(
+  arith.(bits),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(f32, f64, u32),
+)
+
+let env.std.(
+  sat.memory.(
+    book, copied, found, get, moved, put, rise, room, settle, stored, undo, value,
+    watched
+  ),
+  vec,
+)
+
+// What follows from the trail: the reason of a conflict or 0, the other literal of a
+// conflict of two, the ends of the part that was looked at and of the trail, and the end of
+// the memory. A reason of all ones asks for more memory.
+let {package} propagated :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    (u32, u32, u32, u32, u32) / state r, diverge :=
+  | n level head tail top m when head < tail -> (
+    let lit   := get (n * 14 + head) m ^ 1;
+    let list  := n * 2 + lit * 4;
+    let start := get list m;
+    let end   := start + get (list + 1) m;
+    let (reason, tail, top, to) := visited start start end lit n level tail top m;
+    put (list + 1) (to - start) m;
+    match reason with
+      | 0 -> propagated n level (head + 1) tail top m
+      | _ -> (reason, lit, head, tail, top)
+  )
+  | _ _ head tail top _ -> (0, 0, head, tail, top)
+
+// from and to are the places in the list of watches that is read and written.
+let visited :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    (u32, u32, u32, u32) / state r, diverge :=
+  | from to end lit n level tail top m when from < end -> (
+    let other  := get from m;
+    let reason := get (from + 1) m;
+    match (get other m, reason & 1) with
+      | (1, _) -> (
+        put to other m;
+        put (to + 1) reason m;
+        visited (from + 2) (to + 2) end lit n level tail top m
+      )
+      | (0, 1) -> (
+        put to other m;
+        put (to + 1) reason m;
+        put (n * 14 + tail) other m;
+        settle n level (lit * 2 + 1) other m;
+        visited (from + 2) (to + 2) end lit n level (tail + 1) top m
+      )
+      | (_, 1) -> (
+        let to := closed from to end m;
+        (other * 2 + 1, tail, top, to)
+      )
+      | _ -> (
+        let at    := reason >> 1;
+        let first := get (at + 3) m ^ get (at + 4) m ^ lit;
+        let value := get first m;
+        match value with
+          | 1 -> (
+            put to first m;
+            put (to + 1) reason m;
+            visited (from + 2) (to + 2) end lit n level tail top m
+          )
+          | _ -> (
+            let last := at + 3 + get at m;
+            let k    := free (at + 5) last m;
+            // The end of the memory is never at 1.
+            let moved := match k with
+              | 0 -> 1
+              | _ -> watched n (get k m) first reason top m;
+            match (moved, value) with
+              | (0, _)   -> (
+                let to := closed from to end m;
+                (0xffffffff, tail, top, to)
+              )
+              | (1, 0)   -> (
+                put to first m;
+                put (to + 1) reason m;
+                put (n * 14 + tail) first m;
+                settle n level reason first m;
+                visited (from + 2) (to + 2) end lit n level (tail + 1) top m
+              )
+              | (1, _)   -> (
+                put to first m;
+                put (to + 1) reason m;
+                let to := closed (from + 2) (to + 2) end m;
+                (reason, tail, top, to)
+              )
+              | (top, _) -> (
+                let next := get k m;
+                put (at + 3) first m;
+                put (at + 4) next  m;
+                put k lit m;
+                visited (from + 2) to end lit n level tail top m
+              )
+          )
+      )
+  )
+  | _ to _ _ _ _ tail top _ -> (0, tail, top, to)
+
+// Keeps the rest of a list and gives its end.
+let closed : u32 -> u32 -> u32 -> mut {r} (slice u32) -> u32 / state r, diverge :=
+  | from to end m when from < end -> (
+    put to (get from m) m;
+    closed (from + 1) (to + 1) end m
+  )
+  | _ to _ _ -> to
+
+// The place of a literal that is not false, or 0.
+let free : u32 -> u32 -> mut {r} (slice u32) -> u32 / state r, diverge :=
+  | at last m when at < last -> (
+    match get (get at m) m with
+      | 2 -> free (at + 1) last m
+      | _ -> at
+  )
+  | _ _ _ -> 0
+
+// Learning
+
+let rest_follows :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    (bool, u32) / state r, diverge :=
+  | at end v depth n stamp gone m when at < end -> (
+    let w := get at m >> 1;
+    match w ^ v with
+      | 0 -> rest_follows (at + 1) end v depth n stamp gone m
+      | _ -> (
+        match follows w depth n stamp gone m with
+          | (true,  gone) -> rest_follows (at + 1) end v depth n stamp gone m
+          | (false, gone) -> (false, gone)
+      )
+  )
+  | _ _ _ _ _ _ gone _ -> (true, gone)
+
+let follows :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    (bool, u32) / state r, diverge :=
+  | v depth n stamp gone m -> (
+    let info  := n * 10 + v * 4;
+    let level := get info m;
+    match (get (info + 2) m, level) with
+      | (0, 0) -> (true, gone)
+      | (0, _) -> (
+        let reason := get (info + 1) m;
+        match (reason, get (n * 18 + 1 + level) m ^ stamp, depth >> 8) with
+          | (0, _, _) -> (false, gone)
+          | (_, 0, 0) -> (
+            let (yes, gone) := all_follow reason v (depth + 1) n stamp gone m;
+            let mark := match yes with
+              | true  -> 2
+              | false -> 3;
+            put (info + 2) mark m;
+            put (n * 20 + 3 + gone) v m;
+            (yes, gone + 1)
+          )
+          | _         -> (false, gone)
+      )
+      | (3, _) -> (false, gone)
+      | _      -> (true,  gone)
+  )
+
+let all_follow :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    (bool, u32) / state r, diverge :=
+  | reason v depth n stamp gone m -> (
+    match reason & 1 with
+      | 1 -> follows (reason >> 2) depth n stamp gone m
+      | _ -> (
+        let clause := reason >> 1;
+        rest_follows (clause + 3) (clause + 3 + get clause m) v depth n stamp gone m
+      )
+  )
+
+let {package} learn :
+  u32 -> u32 -> mut book -> mut (vec u32) -> mut (vec f64) ->
+    () / alloc, fail oom, state, diverge :=
+  | reason lit s mem act -> (
+    let n     := s.size;
+    let stamp := s.conflicts + 1;
+    s.conflicts := stamp;
+    let clause := n * 19 + 2;
+    let (last, count, best, back, spread) :=
+      new_clause reason lit n s.level s.tail stamp s.step s.use_step (
+        mut mem[0..vec.len mem]
+      ) (mut act[0..vec.len act]);
+    undo back s mem act;
+    let reason := match count with
+      | 1 -> 0
+      | _ -> (
+        let second := get (clause + best) (mut mem[0..vec.len mem]);
+        let other  := get (clause + 1)    (mut mem[0..vec.len mem]);
+        put (clause + best) other  (mut mem[0..vec.len mem]);
+        put (clause + 1)    second (mut mem[0..vec.len mem]);
+        room (s.top + count + 3) mem;
+        copied clause (s.top + 3) (clause + count) (mut mem[0..vec.len mem]);
+        // Clauses with few levels are worth keeping, and nothing is worth more than this.
+        let worth := match spread < 3 with
+          | true  -> 0x7f800000
+          | false -> bits.u32 s.use_step;
+        let at := stored count worth s mem act;
+        match count with
+          | 2 -> second * 2 + 1
+          | _ -> at * 2
+      );
+    put (n * 14 + s.tail) (last ^ 1) (mut mem[0..vec.len mem]);
+    settle n s.level reason (last ^ 1) (mut mem[0..vec.len mem]);
+    s.tail := s.tail + 1;
+    grown s mem act
+  )
+
+// Leaves the new clause in its place, without its first literal. Gives the opposite of
+// that one, how many literals there are, the place of the literal with the
+// highest level behind the first one, and that level.
+let new_clause :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> f64 -> f32 -> mut {r} (slice u32) ->
+    mut {t} (slice f64) -> (u32, u32, u32, u32, u32) / state r, state t, diverge :=
+  | reason lit n level tail stamp step use_step m a -> (
+    let (pending, count) := match reason & 1 with
+      | 1 -> marked n level lit 0 1 step m a
+      | _ -> (0, 1);
+    let (last, count) := traced reason tail n level pending count step use_step m a;
+    unmarked (get (n * 17 + level - 1) m) tail n m;
+    let clause := n * 19 + 2;
+    put clause (last ^ 1) m;
+    levels 1 count n stamp m;
+    let (count, gone) := shortened 1 1 count n stamp 0 m;
+    cleaned (n * 20 + 3) (n * 20 + 3 + gone) n m;
+    cleaned_clause clause (clause + count) n m;
+    let (best, back) := highest 1 count n 1 0 m;
+    let spread := different 1 count n stamp 0 m;
+    (last, count, best, back, spread)
+  )
+
+// Marks a literal of a clause in the conflict. Gives how many of this level are pending,
+// how many literals the new clause has and the size of the step for activities.
+let marked :
+  u32 -> u32 -> u32 -> u32 -> u32 -> f64 -> mut {r} (slice u32) ->
+    mut {t} (slice f64) -> (u32, u32) / state r, state t, diverge :=
+  | n level lit pending count step m a -> (
+    let v    := lit >> 1;
+    let info := n * 10 + v * 4;
+    let of   := get info m;
+    match (get (info + 2) m, of) with
+      | (0, 0) -> (pending, count)
+      | (0, _) -> (
+        put (info + 2) 1 m;
+        bumped n v step m a;
+        match of < level with
+          | true  -> (
+            put (n * 19 + 2 + count) lit m;
+            (pending, count + 1)
+          )
+          | false -> (pending + 1, count)
+      )
+      | _      -> (pending, count)
+  )
+
+let bumped :
+  u32 -> u32 -> f64 -> mut {r} (slice u32) -> mut {t} (slice f64) ->
+    () / state r, state t, diverge :=
+  | n v step m a when v < slice.len a -> (
+    let x := a[v] + step;
+    a[v] := x;
+    match get (n * 15 + v) m with
+      | 0  -> ()
+      | at -> rise n (at - 1) v x m a
+  )
+  | _ _ _ _ _ -> ()
+
+// The place of the literal with the highest level behind the first one, and that level.
+let highest :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    (u32, u32) / state r, diverge :=
+  | i count n best level m when i < count -> (
+    let v  := get (n * 19 + 2 + i) m >> 1;
+    let of := get (n * 10 + v * 4) m;
+    match level < of with
+      | true  -> highest (i + 1) count n i    of    m
+      | false -> highest (i + 1) count n best level m
+  )
+  | _ _ _ best level _ -> (best, level)
+
+// How many levels the literals have. Takes the notes about them away.
+let different :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> u32 / state r, diverge :=
+  | i count n stamp found m when i < count -> (
+    let v    := get (n * 19 + 2 + i) m >> 1;
+    let note := n * 18 + 1 + get (n * 10 + v * 4) m;
+    match get note m ^ stamp with
+      | 0 -> (
+        put note 0 m;
+        different (i + 1) count n stamp (found + 1) m
+      )
+      | _ -> different (i + 1) count n stamp found m
+  )
+  | _ _ _ _ found _ -> found
+
+let cleaned_clause :
+  u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | from end n m when from < end -> (
+    let v := get from m >> 1;
+    put (n * 10 + v * 4 + 2) 0 m;
+    cleaned_clause (from + 1) end n m
+  )
+  | _ _ _ _ -> ()
+
+let cleaned : u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | from end n m when from < end -> (
+    let v := get from m;
+    put (n * 10 + v * 4 + 2) 0 m;
+    cleaned (from + 1) end n m
+  )
+  | _ _ _ _ -> ()
+
+// Leaves out the literals that follow from the others. The marks are 1 for a literal of the
+// clause, 2 for one that follows and 3 for one that does not.
+let shortened :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    (u32, u32) / state r, diverge :=
+  | i to count n stamp gone m when i < count -> (
+    let lit    := get (n * 19 + 2 + i) m;
+    let reason := get (n * 10 + (lit >> 1) * 4 + 1) m;
+    let (follows, gone) := match reason with
+      | 0 -> (false, gone)
+      | _ -> all_follow reason (lit >> 1) 0 n stamp gone m;
+    match follows with
+      | true  -> (
+        // Its mark stays and has to go at the end.
+        put (n * 20 + 3 + gone) (lit >> 1) m;
+        shortened (i + 1) to count n stamp (gone + 1) m
+      )
+      | false -> (
+        put (n * 19 + 2 + to) lit m;
+        shortened (i + 1) (to + 1) count n stamp gone m
+      )
+  )
+  | _ to _ _ _ gone _ -> (to, gone)
+
+// Notes the levels of the clause under the number of the conflict.
+let levels : u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | i count n stamp m when i < count -> (
+    let v := get (n * 19 + 2 + i) m >> 1;
+    put (n * 18 + 1 + get (n * 10 + v * 4) m) stamp m;
+    levels (i + 1) count n stamp m
+  )
+  | _ _ _ _ _ -> ()
+
+// Takes the marks of this level away.
+let unmarked : u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | at end n m when at < end -> (
+    let v := get (n * 14 + at) m >> 1;
+    put (n * 10 + v * 4 + 2) 0 m;
+    unmarked (at + 1) end n m
+  )
+  | _ _ _ _ -> ()
+
+// Goes back over the trail until one literal of the level is left. Gives it and how many
+// literals the clause has.
+let traced :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> f64 -> f32 -> mut {r} (slice u32) ->
+    mut {t} (slice f64) -> (u32, u32) / state r, state t, diverge :=
+  | reason at n level pending count step use_step m a -> (
+    let (pending, count) := match reason & 1 with
+      | 1 -> marked n level (reason >> 1) pending count step m a
+      | _ -> (
+        let clause := reason >> 1;
+        let worth  := get (clause + 1) m;
+        match worth with
+          | 0 -> ()
+          | _ -> put (clause + 1) (bits.u32 (bits.f32 worth + use_step)) m;
+        marked_all (clause + 3) (
+          clause + 3 + get clause m
+        ) n level pending count step m a
+      );
+    let at   := last_marked (at - 1) n m;
+    let lit  := get (n * 14 + at) m;
+    let info := n * 10 + (lit >> 1) * 4;
+    match pending with
+      | 1 -> (
+        put (info + 2) 0 m;
+        (lit, count)
+      )
+      | _ -> traced (get (info + 1) m) at n level (pending - 1) count step use_step m a
+  )
+
+let last_marked : u32 -> u32 -> mut {r} (slice u32) -> u32 / state r, diverge :=
+  | at n m when 0 < at -> (
+    let v := get (n * 14 + at) m >> 1;
+    match get (n * 10 + v * 4 + 2) m with
+      | 0 -> last_marked (at - 1) n m
+      | _ -> at
+  )
+  | at _ _ -> at
+
+let marked_all :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> f64 -> mut {r} (slice u32) ->
+    mut {t} (slice f64) -> (u32, u32) / state r, state t, diverge :=
+  | at end n level pending count step m a when at < end -> (
+    let (pending, count) := marked n level (get at m) pending count step m a;
+    marked_all (at + 1) end n level pending count step m a
+  )
+  | _ _ _ _ pending count _ _ _ -> (pending, count)
+
+let {package} larger : f64 -> f64 -> f64 :=
+  | a b when a < b -> b
+  | a _            -> a
+
+// Later conflicts count more.
+let grown : mut book -> mut (vec u32) -> mut (vec f64) -> () / state, diverge :=
+  | s mem act -> (
+    match s.adjust ≤ s.conflicts with
+      | true  -> (
+        s.adjusted := s.adjusted * 3 >> 1;
+        s.adjust := s.conflicts + s.adjusted;
+        s.most := s.most * 1.1;
+      )
+      | false -> ();
+    s.step := s.step * 1.0526;
+    s.use_step := s.use_step * 1.001001;
+    match 1e20 < s.use_step with
+      | true  -> (
+        less_used s.learnt (mut mem[0..vec.len mem]);
+        s.use_step := s.use_step * 1e-20;
+      )
+      | false -> ();
+    match 1e100 < s.step with
+      | true  -> (
+        scaled 0 (mut act[0..vec.len act]);
+        s.step := s.step * 1e-100;
+      )
+      | false -> ()
+  )
+
+let less_used : u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | 0 _ -> ()
+  | clause m -> (
+    // It has to stay above 0, which stands for a clause that was given.
+    let worth := bits.u32 (bits.f32 (get (clause + 1) m) * 1e-20);
+    put (clause + 1) (worth | 1) m;
+    less_used (get (clause + 2) m) m
+  )
+
+let scaled : u32 -> mut {r} (slice f64) -> () / state r, diverge :=
+  | i a when i < slice.len a -> (
+    a[i] := a[i] * 1e-100;
+    scaled (i + 1) a
+  )
+  | _ _ -> ()
+// Steps, for a solver that knows more than the clauses. It calls begin, and then takes
+// turns between follow, a look at the trail, and either refuse or guess.

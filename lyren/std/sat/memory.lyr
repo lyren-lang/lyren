@@ -1,0 +1,336 @@
+// The memory of the solver: its clauses, the trail of values and the heap of open variables.
+//
+// The variables are 0 to n - 1. The literal 2 * v says that v is true, 2 * v + 1 that it is
+// false. All of the solver but the activities lies in one vec of words, so that the loops
+// keep one address and one length:
+//
+//   from      for each      words
+//   0         literal       1 its value: 0 open, 1 true, 2 false
+//   2 n       literal       4 its watches: start, count, room, none
+//   10 n      variable      4 level, reason, mark, phase
+//   14 n      place         1 the trail
+//   15 n      variable      1 its place in the heap plus 1, or 0
+//   16 n      place         1 the heap
+//   17 n      level         1 the length of the trail before it
+//   18 n + 1  level         1 the last conflict that saw it
+//   19 n + 2  place         1 the clause that is being learnt
+//   20 n + 3  place         1 the variables whose mark has to go
+//   21 n + 4                  clauses and watches
+//
+// A clause is its size, its worth, the place of the clause that came before it and its
+// literals, of which the first two are watched. The worth is 0 for the clauses that were
+// given. Else it has the bits of an f32 that says how much the clause was in conflicts of
+// late. Greater numbers have greater bits.
+//
+// A watch is another literal of the clause and a reason. A reason is 0 for none, 2 * c + 1
+// if the clause has only the literal c besides, and otherwise twice the place of the clause.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(f32, f64, u32),
+  result.(err, ok),
+)
+
+let env.std.(sat.sat.(one), vec)
+
+let {pub} solver := (
+  now : book,
+  mem : vec u32,
+  act : vec f64
+)
+
+let {pub} book := (
+  size : u32,
+  // The clauses that came last.
+  given  : u32,
+  learnt : u32,
+  // The ends of the memory, the trail and the part of the trail that was looked at.
+  top  : u32,
+  tail : u32,
+  // The shortest that the trail has been since ends told.
+  low       : u32,
+  head      : u32,
+  level     : u32,
+  heap      : u32,
+  step      : f64,
+  conflicts : u32,
+  // The number of the conflict that starts over, and how often that has been.
+  restart : u32,
+  turn    : u32,
+  // How many clauses were given and learnt, and how many learnt ones are too many.
+  givens  : u32,
+  learnts : u32,
+  most    : f64,
+  // The clauses are packed before their end gets behind this place.
+  full     : u32,
+  adjust   : u32,
+  adjusted : u32,
+  broken   : bool,
+  use_step : f32
+)
+
+// Memory
+
+let blank := [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0
+]
+
+let {package} push : u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r :=
+  | x out -> match vec.push x out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// 1 if the literal is there, 2 if its opposite is.
+let {package} found :
+  u32 -> u32 -> u32 -> mut {r} (slice u32) -> u32 / state r, diverge :=
+  | lit at end m when at < end -> (
+    match get at m ^ lit with
+      | 0 -> 1
+      | 1 -> 2
+      | _ -> found lit (at + 1) end m
+  )
+  | _ _ _ _ -> 0
+
+let {package} get : u32 -> mut {r} (slice u32) -> u32 / state r :=
+  | i m when i < slice.len m -> m[i]
+  | _ _ -> 0
+
+// Turns the literals at the end of the memory into a clause and watches the first two.
+let {package} stored :
+  u32 -> u32 -> mut book -> mut (vec u32) -> mut (vec f64) ->
+    u32 / alloc, fail oom, state, diverge :=
+  | count worth s mem act -> (
+    let at := s.top;
+    let n  := s.size;
+    put at count (mut mem[0..vec.len mem]);
+    put (at + 1) worth (mut mem[0..vec.len mem]);
+    let before := match worth with
+      | 0 -> (
+        let before := s.given;
+        s.given := at;
+        s.givens := s.givens + 1;
+        before
+      )
+      | _ -> (
+        let before := s.learnt;
+        s.learnt := at;
+        s.learnts := s.learnts + 1;
+        before
+      );
+    put (at + 2) before (mut mem[0..vec.len mem]);
+    s.top := at + count + 3;
+    let a := get (at + 3) (mut mem[0..vec.len mem]);
+    let b := get (at + 4) (mut mem[0..vec.len mem]);
+    let (x, y) := match count with
+      | 2 -> (b * 2 + 1, a * 2 + 1)
+      | _ -> (at * 2, at * 2);
+    watch a b x s mem act;
+    watch b a y s mem act;
+    at
+  )
+
+let {package} put : u32 -> u32 -> mut {r} (slice u32) -> () / state r :=
+  | i x m when i < slice.len m -> (
+    m[i] := x;
+  )
+  | _ _ _ -> ()
+
+let watch :
+  u32 -> u32 -> u32 -> mut book -> mut (vec u32) -> mut (vec f64) ->
+    () / alloc, fail oom, state, diverge :=
+  | lit other reason s mem act -> (
+    match watched s.size lit other reason s.top (mut mem[0..vec.len mem]) with
+      | 0   -> (
+        room (vec.len mem * 2) mem;
+        watch lit other reason s mem act
+      )
+      | top -> (
+        s.top := top;
+      )
+  )
+
+let {package} room :
+  u32 -> mut {r} (vec u32) -> () / alloc, fail oom, state r, diverge :=
+  | need mem when vec.len mem < need -> (
+    let some_ : array u32 64 := blank;
+    match vec.append some_[0..64] mem with
+      | ok _  -> room need mem
+      | err _ -> fail (oom ())
+  )
+  | _ _ -> ()
+
+// Gives the new end of the memory, or 0 if there is no room.
+let {package} watched :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> u32 / state r, diverge :=
+  | n lit other reason top m -> (
+    let list  := n * 2 + lit * 4;
+    let start := get list m;
+    let count := get (list + 1) m;
+    let size  := get (list + 2) m;
+    match count < size with
+      | true  -> (
+        put (start + count) other m;
+        put (start + count + 1) reason m;
+        put (list + 1) (count + 2) m;
+        top
+      )
+      | false -> moved list start count other reason top m
+  )
+
+let {package} moved :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) ->
+    u32 / state r, diverge :=
+  | list start count other reason top m when top + count * 2 + 8 < slice.len m -> (
+    let size := count * 2 + 4;
+    copied start top (start + count) m;
+    put list top m;
+    put (list + 1) (count + 2) m;
+    put (list + 2)     size  m;
+    put (top  + count) other m;
+    put (top + count + 1) reason m;
+    top + size
+  )
+  | _ _ _ _ _ _ _ -> 0
+
+let {package} copied :
+  u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | from to end m when from < end -> (
+    put to (get from m) m;
+    copied (from + 1) (to + 1) end m
+  )
+  | _ _ _ _ -> ()
+
+// The trail
+
+let {package} settle :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r :=
+  | n level reason lit m -> (
+    put lit 1 m;
+    put (lit ^ 1) 2 m;
+    let info := n * 10 + (lit >> 1) * 4;
+    put info level m;
+    put (info + 1) reason m
+  )
+
+let {package} undo :
+  u32 -> mut book -> mut (vec u32) -> mut (vec f64) -> () / state, diverge :=
+  | level s mem act when level < s.level -> (
+    let n   := s.size;
+    let end := get (n * 17 + level) (mut mem[0..vec.len mem]);
+    s.heap := undone n s.tail end s.heap (mut mem[0..vec.len mem]) (
+      mut act[0..vec.len act]
+    );
+    s.tail := end;
+    s.head := end;
+    s.level := level;
+    match end < s.low with
+      | true  -> (
+        s.low := end;
+      )
+      | false -> ();
+  )
+  | _ _ _ _ -> ()
+
+let undone :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> mut {t} (slice f64) ->
+    u32 / state r, state t, diverge :=
+  | n at end heap m a when end < at -> (
+    let lit := get (n * 14 + at - 1) m;
+    let v   := lit >> 1;
+    put lit 0 m;
+    put (lit ^ 1) 0 m;
+    put (n * 10 + v * 4 + 3) (lit & 1 ^ 1) m;
+    let heap := match get (n * 15 + v) m with
+      | 0 -> (
+        rise n heap v (score v a) m a;
+        heap + 1
+      )
+      | _ -> heap;
+    undone n (at - 1) end heap m a
+  )
+  | _ _ _ heap _ _ -> heap
+
+// The heap of the variables that are open, the most active one first
+
+let {package} score : u32 -> mut {r} (slice f64) -> f64 / state r :=
+  | i a when i < slice.len a -> a[i]
+  | _ _ -> 0.0
+
+let {package} rise :
+  u32 -> u32 -> u32 -> f64 -> mut {r} (slice u32) -> mut {t} (slice f64) ->
+    () / state r, state t, diverge :=
+  | n at v x m a when 0 < at -> (
+    let up := at - 1 >> 1;
+    let w  := get (n * 16 + up) m;
+    match score w a < x with
+      | true  -> (
+        put (n * 16 + at) w m;
+        put (n * 15 + w) (at + 1) m;
+        rise n up v x m a
+      )
+      | false -> placed n at v m
+  )
+  | n at v _ m _ -> placed n at v m
+
+let placed : u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r :=
+  | n at v m -> (
+    put (n * 16 + at) v m;
+    put (n * 15 + v) (at + 1) m
+  )
+
+// The most active open variable and the new size of the heap. All ones if there is none.
+let {package} taken :
+  u32 -> u32 -> mut {r} (slice u32) -> mut {t} (slice f64) ->
+    (u32, u32) / state r, state t, diverge :=
+  | _ 0 _ _    -> (0xffffffff, 0)
+  | n size m a -> (
+    let v    := get (n * 16) m;
+    let size := size - 1;
+    put (n * 15 + v) 0 m;
+    match size with
+      | 0 -> ()
+      | _ -> (
+        let last := get (n * 16 + size) m;
+        sink n 0 size last (score last a) m a
+      );
+    match get (v * 2) m with
+      | 0 -> (v, size)
+      | _ -> taken n size m a
+  )
+
+// Propagation
+
+let sink :
+  u32 -> u32 -> u32 -> u32 -> f64 -> mut {r} (slice u32) -> mut {t} (slice f64) ->
+    () / state r, state t, diverge :=
+  | n at size v x m a when at * 2 + 1 < size -> (
+    let left := at * 2 + 1;
+    let p    := get (n * 16 + left) m;
+    let y    := score p a;
+    let (down, p, y) := match left + 1 < size with
+      | true  -> (
+        let q := get (n * 16 + left + 1) m;
+        let z := score q a;
+        match y < z with
+          | true  -> (left + 1, q, z)
+          | false -> (left, p, y)
+      )
+      | false -> (left, p, y);
+    match x < y with
+      | true  -> (
+        put (n * 16 + at) p m;
+        put (n * 15 + p) (at + 1) m;
+        sink n down size v x m a
+      )
+      | false -> placed n at v m
+  )
+  | n at _ v _ m _ -> placed n at v m
+
+// 1 if the literal holds, 2 if it does not, and 0 if it is open.
+let {pub} value : u32 -> mut solver -> u32 / state :=
+  | lit s -> one lit s.mem

@@ -1,0 +1,254 @@
+// Which learnt clauses to forget, and how to pack the others.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(f64, u32),
+  result.(err, ok),
+)
+
+let env.std.(
+  cmp.(equal, greater, less, ordering),
+  sat.learning.(larger),
+  sat.memory.(book, get, push, put, room, watched),
+  vec,
+)
+
+// Forgets the half of the learnt clauses that was least in conflicts of late, but none of
+// two literals and none that is a reason. The rest moves together and the watches are made anew.
+let {package} reduced :
+  mut book -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | s mem -> (
+    let n    := s.size;
+    let base := n * 21 + 4;
+    let old  := mut (vec.empty ());
+    match vec.append (behind base (vec.view mem)) old with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    let worths := mut (vec.empty ());
+    listed s.learnt base (vec.view old) worths;
+    vec.sort_unstable by_size worths;
+    let limit := word (vec.len worths >> 1) (vec.view worths);
+    // Nobody asks for the reasons of what always holds.
+    certain s mem;
+    s.top := base;
+    let given := s.given;
+    s.given := 0;
+    pack given 0 0 base (vec.view old) s mem;
+    let learnt := s.learnt;
+    s.learnt := 0;
+    s.learnts := 0;
+    pack learnt 0 limit base (vec.view old) s mem;
+    renewed 0 s.tail n (mut mem[0..vec.len mem]);
+    rewatched s mem;
+    // Too many of the rest may be worth keeping.
+    s.most := larger s.most (f64 s.learnts * 1.2);
+    s.full := s.top * 4 + 1000000;
+  )
+
+let behind : u32 -> slice u32 -> slice u32 :=
+  | at xs when at ≤ slice.len xs -> xs[at..slice.len xs]
+  | _ xs -> xs
+
+let {package} word : u32 -> slice u32 -> u32 :=
+  | i xs when i < slice.len xs -> xs[i]
+  | _ _ -> 0
+
+let {package} by_size : ref u32 -> ref u32 -> ordering :=
+  | a b when a < b -> less
+  | a b when b < a -> greater
+  | _ _            -> equal
+
+let {package} listed :
+  u32 -> u32 -> slice u32 -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | 0 _ _ _ -> ()
+  | clause base old worths -> (
+    let at := clause - base;
+    match word at old with
+      | 2 -> ()
+      | _ -> push (word (at + 1) old) worths;
+    listed (word (at + 2) old) base old worths
+  )
+
+// Moves the clauses of a list to the end of the memory, without the literals that never
+// hold and without the clauses that always do.
+let pack :
+  u32 -> u32 -> u32 -> u32 -> slice u32 -> mut book -> mut (vec u32) ->
+    () / alloc, fail oom, state, diverge :=
+  | 0 _ _ _ _ _ _ -> ()
+  | clause last limit base old s mem -> (
+    let at    := clause - base;
+    let size  := word at old;
+    let worth := word (at + 1) old;
+    let next  := word (at + 2) old;
+    let holds := needed clause (word (at + 3) old) (word (at + 4) old) s.size (
+      mut mem[0..vec.len mem]
+    );
+    let goes := worth < limit ∧ 2 < size ∧ holds < 1;
+    match goes with
+      | true  -> pack next last limit base old s mem
+      | false -> (
+        room (s.top + size + 3) mem;
+        let to    := s.top;
+        let count := kept_open (at + 3) (at + 3 + size) (to + 3) 0 s.size old (
+          mut mem[0..vec.len mem]
+        );
+        match count with
+          | 0 -> pack next last limit base old s mem
+          | _ -> (
+            match holds with
+              | 0 -> ()
+              | v -> put (s.size * 10 + v * 4 - 2) to (mut mem[0..vec.len mem]);
+            put to count (mut mem[0..vec.len mem]);
+            put (to + 1) worth (mut mem[0..vec.len mem]);
+            put (to + 2) 0     (mut mem[0..vec.len mem]);
+            match (last, worth) with
+              | (0, 0) -> (
+                s.given := to;
+              )
+              | (0, _) -> (
+                s.learnt := to;
+              )
+              | _      -> put (last + 2) to (mut mem[0..vec.len mem]);
+            match worth with
+              | 0 -> ()
+              | _ -> (
+                s.learnts := s.learnts + 1;
+              );
+            s.top := to + count + 3;
+            pack next to limit base old s mem
+          )
+      )
+  )
+
+let certain : mut book -> mut (vec u32) -> () / state, diverge :=
+  | s mem -> (
+    let n   := s.size;
+    let end := get (n * 17) (mut mem[0..vec.len mem]);
+    match s.level with
+      | 0 -> without_reasons 0 s.tail n (mut mem[0..vec.len mem])
+      | _ -> without_reasons 0 end n (mut mem[0..vec.len mem])
+  )
+
+let without_reasons :
+  u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | at end n m when at < end -> (
+    let v := get (n * 14 + at) m >> 1;
+    put (n * 10 + v * 4 + 1) 0 m;
+    without_reasons (at + 1) end n m
+  )
+  | _ _ _ _ -> ()
+
+// The variable for which a clause is the reason and 1, or 0. What does not hold may still
+// have a reason from before.
+let {package} needed :
+  u32 -> u32 -> u32 -> u32 -> mut {r} (slice u32) -> u32 / state r :=
+  | clause a b n m -> (
+    let x := get (n * 10 + (a >> 1) * 4 + 1) m ^ clause * 2;
+    let y := get (n * 10 + (b >> 1) * 4 + 1) m ^ clause * 2;
+    match (get a m, x, get b m, y) with
+      | (1, 0, _, _) -> (a >> 1) + 1
+      | (_, _, 1, 0) -> (b >> 1) + 1
+      | _            -> 0
+  )
+
+// The new places wait among the marks until all clauses have moved, since a clause may go
+// where another one was.
+let renewed : u32 -> u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | at end n m when at < end -> (
+    let info := n * 10 + (get (n * 14 + at) m >> 1) * 4;
+    match get (info + 2) m with
+      | 0  -> ()
+      | to -> (
+        put (info + 1) (to * 2) m;
+        put (info + 2) 0 m
+      );
+    renewed (at + 1) end n m
+  )
+  | _ _ _ _ -> ()
+
+// 0 if one of the literals always holds.
+let kept_open :
+  u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> mut {r} (slice u32) ->
+    u32 / state r, diverge :=
+  | at end to count n old m when at < end -> (
+    let lit := word at old;
+    match (get (n * 10 + (lit >> 1) * 4) m, get lit m) with
+      | (0, 1) -> 0
+      | (0, 2) -> kept_open (at + 1) end to count n old m
+      | _ -> (
+        put (to + count) lit m;
+        kept_open (at + 1) end to (count + 1) n old m
+      )
+  )
+  | _ _ _ count _ _ _ -> count
+
+let rewatched : mut book -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | s mem -> (
+    let n := s.size;
+    emptied (n * 2) (n * 10) (mut mem[0..vec.len mem]);
+    measured s.given  n (mut mem[0..vec.len mem]);
+    measured s.learnt n (mut mem[0..vec.len mem]);
+    let top := laid_out 0 n s.top (mut mem[0..vec.len mem]);
+    room (top + (top >> 1) + 1024) mem;
+    // Clauses of two come first, since they need no look at the clause.
+    rewatch s.given  true  n top (mut mem[0..vec.len mem]);
+    rewatch s.learnt true  n top (mut mem[0..vec.len mem]);
+    rewatch s.given  false n top (mut mem[0..vec.len mem]);
+    rewatch s.learnt false n top (mut mem[0..vec.len mem]);
+    s.top := top;
+  )
+
+let emptied : u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | at end m when at < end -> (
+    put at 0 m;
+    emptied (at + 1) end m
+  )
+  | _ _ _ -> ()
+
+let measured : u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | 0 _ _ -> ()
+  | clause n m -> (
+    let a := n * 2 + get (clause + 3) m * 4 + 2;
+    let b := n * 2 + get (clause + 4) m * 4 + 2;
+    put a (get a m + 2) m;
+    put b (get b m + 2) m;
+    measured (get (clause + 2) m) n m
+  )
+
+// Each list gets room for some more.
+let laid_out : u32 -> u32 -> u32 -> mut {r} (slice u32) -> u32 / state r, diverge :=
+  | lit n top m when lit < n * 2 -> (
+    let list := n * 2 + lit * 4;
+    let need := get (list + 2) m;
+    let size := need + (need >> 2 & 0xfffffffe) + 8;
+    put list top m;
+    put (list + 2) size m;
+    laid_out (lit + 1) n (top + size) m
+  )
+  | _ _ top _ -> top
+
+let rewatch :
+  u32 -> bool -> u32 -> u32 -> mut {r} (slice u32) -> () / state r, diverge :=
+  | 0 _ _ _ _ -> ()
+  | clause two n top m -> (
+    let size := get clause m;
+    let a    := get (clause + 3) m;
+    let b    := get (clause + 4) m;
+    match (two, size) with
+      | (true, 2)  -> (
+        let _ := watched n a b (b * 2 + 1) top m;
+        let _ := watched n b a (a * 2 + 1) top m;
+        ()
+      )
+      | (true, _)  -> ()
+      | (false, 2) -> ()
+      | _ -> (
+        let _ := watched n a b (clause * 2) top m;
+        let _ := watched n b a (clause * 2) top m;
+        ()
+      );
+    rewatch (get (clause + 2) m) two n top m
+  )
