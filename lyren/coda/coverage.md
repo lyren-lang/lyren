@@ -323,7 +323,7 @@ stay refused as long as the chapter reads as it does.
 
 | Refused on purpose | Chapter |
 | --- | --- |
-| A `main` with an input, or one that gives a function, a cell or a provider. The host has nothing to give it and no way to show it | [30](../.x/spec/30-execution.md) |
+| A `main` with an input, or one that gives a function, a cell, a provider or evidence of a processor feature, also inside of another value (`cell_entry`, `name_passed`, `stored_shown`, `feature_default`). The host has nothing to give it and no way to show it | [30](../.x/spec/30-execution.md) |
 | A second use of a `nat` or an `int` without checked bounds. The first one took the digits ([#3597](https://github.com/lyren-lang/lyren/issues/3597)) | [15](../.x/spec/15-numeric.md#ownership-of-digits) |
 | A pointer to a place that has ended or has no name, and one to a register | [23](../.x/spec/23-provenance.md), [36](../.x/spec/36-freestanding.md) |
 | A write of a function through a pointer. What it captured may end before the place | [23](../.x/spec/23-provenance.md) |

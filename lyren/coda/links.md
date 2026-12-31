@@ -62,14 +62,15 @@ declaration, and one that the function uses up is refused.
 An instance has one type for each input, and `{a : type} -> a -> a` is none. So a call that
 gives such an input calls a copy of the declaration in which each use of the input names
 the function ([polymorphic_inputs.lyr](polymorphic_inputs.lyr)). The input of the copy is
-what the function takes from around it, or `()`. One copy serves all calls that give the
+what the function takes from around it, or `()`. A partial call has its arguments there,
+which a read has to copy, and each runs once where it stood. One copy serves all calls that give the
 same function, also those in the copy itself. A letter such as `g : type -> type` gets what
 the function at the call makes of its input. A program that makes a new function in each
 turn, or hands on such a function as a value, is refused.
 
 A local function that uses up an owner runs once and stays where it is. Its letters get
-the types of that use. An unknown that nothing tells stands for `()`, but in a program
-without letters such as `g` only, where each unknown is one that the checker left open.
+the types of that use. An unknown that nothing tells stands for `()`. The unknowns in `g a`
+stay as long as `g` is a letter or unknown itself, since the call tells them.
 
 ### Letters that stand for functions
 
