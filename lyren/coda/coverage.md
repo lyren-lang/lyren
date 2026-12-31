@@ -76,7 +76,6 @@ In the checker, `lsp_check`. Coda follows once the program gets through:
 | --- | --- |
 | Take `transport`, `ua`, `glue` and `cast h t` in a program ([#4838](https://github.com/lyren-lang/lyren/issues/4838)). In Coda a map that computes is then a call | `RUN.PROG.148` |
 | Take an [array of a computed length](../.x/spec/10-elaboration.md#runtime-indices). Its place waits for the room of [#10014](https://github.com/lyren-lang/lyren/issues/10014) | None yet |
-| Let a helper `spawn` into the scope of its caller ([#3582](https://github.com/lyren-lang/lyren/issues/3582)). The scope is a request of the helper, and it has to count the places of its tasks | `EFF.TASK.892` to `897` |
 
 In Coda, its lowerers and tools:
 

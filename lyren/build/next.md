@@ -139,6 +139,9 @@ For separate compilation each module contributes an interface to
 and module headers removed during linking from the gaps between top-level
 declarations. An example inside a multiline literal cannot add imports or
 classify its file as a standard module.
+A type does not tell that a function
+[spawns for its caller](../elaborate/recursion.md#tasks-for-the-scope-of-a-caller),
+so the extractor stops at a `spawn` outside of any `with scope` in its function.
 Only a module with callable exports or the entry point
 contributes an object to `coda_link` after excluding standard modules.
 Only those cuts ask `lsp_check M` for type marks. The others use

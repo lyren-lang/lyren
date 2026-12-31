@@ -437,9 +437,10 @@ scope. A failure of e or of a task ends the scope.
 
 A `fork` stands in the text of its scope and runs at most once for each entry of it. So
 each one has a fixed place in the state of the scope, and the scope needs no request. A
-`fork` elsewhere is refused. [#3582](https://github.com/lyren-lang/lyren/issues/3582) decided that a helper may
-spawn into the scope of its caller once the checker accounts for the storage. This
-design does not cover that yet. What `fork` gives is the
+`fork` elsewhere is refused. A helper that
+[spawns into the scope of its caller](../elaborate/recursion.md#tasks-for-the-scope-of-a-caller)
+is no function of the module. [inlined.lyr](inlined.lyr) lowers its body at each call,
+which gives every call its own places. What `fork` gives is the
 address of that place. `job.await` waits for its report and moves the value out. If the
 handle is dropped, the task still runs, and the scope waits for it. Its result is dropped
 at once, or as soon as it is reported, as the
@@ -658,7 +659,7 @@ these on x86-64 Linux, so its suites say what to expect. A name in "State" is a 
 
 | Subject | State |
 | --- | --- |
-| Recursive `async` functions, `spawn` in a helper | Decided in [#3582](https://github.com/lyren-lang/lyren/issues/3582): a state that holds itself by value is refused, and a helper may spawn into the scope of its caller once the storage is accounted for. The checker does the first, except for a future with a name ([#10069](https://github.com/lyren-lang/lyren/issues/10069)), and not yet the second |
+| Recursive `async` functions, `spawn` in a helper | Decided in [#3582](https://github.com/lyren-lang/lyren/issues/3582): a state that holds itself by value is refused, except for a future with a name ([#10069](https://github.com/lyren-lang/lyren/issues/10069)), and a helper [may spawn](../elaborate/recursion.md#tasks-for-the-scope-of-a-caller) into the scope of its caller. A recursive one that awaits each task before it calls itself is still `unsupported recursion` |
 | Memory for `LATER` | Decided in [#3575](https://github.com/lyren-lang/lyren/issues/3575): `fail stack_full` in the row, before the request is made. Its capacity and charges are open ([#10014](https://github.com/lyren-lang/lyren/issues/10014)). Until then the program ends with status 3 |
 | Owned errors of a cancelled child | The generator handles errors that do not fit [in the header](#states-on-one-worker) and programs with more than 29 distinct cleanup owner types |
 | Sockets, names, programs and files with `async` on macOS | A [step](coverage.md#what-can-be-built-now) in `next_coda`. The sockets have the generator |

@@ -109,6 +109,25 @@ A row of `async` that is only inferred, an owner that is dropped behind a call i
 
 Examples: [EFF.TASK.885–890](../.x/tests/effects/tasks/retention.lyr).
 
+## Tasks for the scope of a caller
+
+A function may `spawn` outside of any `with scope` in it. Then each call gives the task to the scope around that call, with its effects and failures ([chapter 29](../.x/spec/29-concurrency.md#scope-requirements), [#3582](https://github.com/lyren-lang/lyren/issues/3582)). [submissions.lyr](submissions.lyr) reads from the source which functions do so, themselves or by a call, and checks each body with a scope that stands for that of the caller. The type does not tell, so what a use needs is checked where the function is named:
+
+| Use or body | Verdict |
+| --- | --- |
+| A direct call with all inputs, below `with scope` or in another such function | Accepted. Each call has [places of its own](../coda/suspension.md#tasks-of-a-scope) for the tasks |
+| A `spawn` or such a call in `main` without a scope | `rejected submission` |
+| A call back into the group while a task of this level may run | `rejected capacity`, since each level would need another place |
+| Such a call after each task was awaited | `unsupported recursion` |
+| The function as a value, a call without its last inputs, or one in a future, a lambda or the clause of a handler | `unsupported expression` |
+| A generic function | `unsupported generic` |
+| A task that takes a loan, or a name whose type may hold one | `unsupported region`. Move the value into the task or await it in the scope of the owner |
+| A task that allocates, or takes what an arena may serve, where an arena inside the scope serves the call or a name | `unclear region` |
+| A result that is a task | `unclear region` |
+| Any such function in a program that needs [separate compilation](../build/next.md) | Refused by `next_split`, since an interface has only the type |
+
+Examples: [EFF.TASK.892–897](../.x/tests/effects/tasks/retention.lyr). 894 to 896 need an environment with a fixed number of slots, which nothing provides yet.
+
 ## Limits and cost
 
 - **References**: [groups.lyr](groups.lyr) allocates 65,520 2-byte slots (131,040 bytes at arena end, followed by editor [occurrences](../lsp/occurrences.lyr)), recording each target once per declaration; [Suite 43](../../tests/compiler/recursion/README.md) verifies a recursive edge after 8,192 leaf references.

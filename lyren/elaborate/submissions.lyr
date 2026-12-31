@@ -1,0 +1,380 @@
+// Functions that spawn into the scope of their caller, chapter 29.
+//
+// A function whose body has a `spawn` outside of any `with scope`, or calls such a
+// function there, asks its caller for a scope. No type says so. The body is checked
+// with a scope of its own that stands for the caller's, and what its tasks do is kept
+// with the declaration. A call hands that on to the scope around it, as the `spawn`
+// would do if it stood there. So a task may not leave through a value that the function
+// gives, and it may lend nothing: a failure in the function ends the names that it
+// lends while the task still runs.
+//
+// A direct call with all inputs is the only use, so the scope is known at each one.
+// main has no caller. A call back into a group that is being checked needs a place for
+// the tasks of each level, so it is refused while one may still run.
+//
+// Which functions ask is read from the source first, since a group calls its members
+// before their bodies are checked.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// These rules stand behind that of retained.lyr: no scope takes the task, and no
+// storage does.
+let rule_submission := 21
+
+let rule_capacity   := 22
+
+// For each declaration the scope that stood for that of its callers, or zero, and
+// what is known of it: whether it asks for one, whether a task goes on without a name
+// and whether one takes what an arena may serve. These rows survive another reading of the unit.
+let submission_scopes : u32 :=
+  elaborate_resolution_base + elaborate_resolution_limit * 12
+
+let submission_flags  : u32 := submission_scopes + elaborate_declaration_limit * 4
+
+let submission_asks := 1
+
+let submission_left := 2
+
+let submission_owns := 4
+
+// 1 for a unit without `spawn` and 2 for one that was read.
+let submission_unit : u32 := submission_flags + elaborate_declaration_limit
+
+// The scope of the function being checked, and its number counted from one.
+let submission_own  : u32 := submission_unit + 4
+
+let submission_from : u32 := submission_unit + 8
+
+let checker_size    : u32 := submission_unit + 12
+
+let asks_scope : bytes -> u32 -> bool :=
+  | e index -> get (e, submission_flags + index) % 2 = 1
+
+let find_submissions : bytes -> bytes -> u32 :=
+  | b e -> match load_word e submission_unit with
+    | 0 -> match spells_spawn b (load_word b 20 - 20) with
+      | false -> store_word e submission_unit 1
+      | true  -> (
+        let _ := store_word e submission_unit 2;
+        spread_submissions b e
+      )
+    | _ -> 0
+
+let spells_spawn : bytes -> u32 -> bool :=
+  | b node -> match true with
+    | _ when node < syntax_node_base       -> false
+    | _ when word_code b node = word_spawn -> true
+    | _                                    -> spells_spawn b (node - 20)
+
+// A function asks if it calls one that does, so go round until no other one is found.
+let spread_submissions : bytes -> bytes -> u32 :=
+  | b e -> match read_submissions b e 0 false with
+    | false -> 0
+    | true  -> spread_submissions b e
+
+let read_submissions : bytes -> bytes -> u32 -> bool -> bool :=
+  | b e i found -> match i < declaration_count e with
+    | false -> found
+    | true  -> (
+      let value := unwrapped b (declaration_value e i);
+      let asks  := match true with
+        | _ when asks_scope e i -> false
+        | _ when opposite (node_is b value tree_clauses) -> false
+        | _ -> submits_any b e (first_child b value);
+      let _ := match asks with
+        | false -> 0
+        | true  -> put (e, submission_flags + i, submission_asks);
+      read_submissions b e (i + 1) (any_of asks found)
+    )
+
+let any_of : bool -> bool -> bool :=
+  | first second -> match first with
+    | true  -> true
+    | false -> second
+
+// Whether this node or one behind it submits a task to the scope around the body. A
+// clause value and a future run apart from the body, and `with scope` has a scope of
+// its own.
+let submits_any : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node with
+    | 0 -> false
+    | _ -> match submits b e node with
+      | true  -> true
+      | false -> submits_any b e (next_sibling b node)
+
+let submits : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
+    let first := first_child b node;
+    match node_kind b node with
+      | kind when kind = tree_name    -> match prelude_head b e node word_spawn with
+        | true  -> true
+        | false -> match find_declaration b e node with
+          | 0     -> false
+          | found -> asks_scope e (found - 1)
+      | kind when kind < tree_infix   -> false
+      | kind when kind = tree_clauses -> false
+      | kind when kind = tree_match   -> submits_arms b e first
+      | 28 when prelude_handler b e (unwrapped b first) = word_scope -> false
+      | kind when kind = tree_apply ->
+        match prelude_head b e first word_future with
+          | true  -> false
+          | false -> match loop_word b first with
+            | 1 -> submits_arms b e first
+            | _ -> submits_within b e node first
+      | _                           -> submits_within b e node first
+  )
+
+// The arms of a match or a loop belong to the body.
+let submits_arms : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node with
+    | 0 -> false
+    | _ -> (
+      let found := match node_kind b node = tree_clauses with
+        | true  -> submits_within b e node (first_child b node)
+        | false -> submits b e node;
+      match found with
+        | true  -> true
+        | false -> submits_arms b e (next_sibling b node)
+    )
+
+let submits_within : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node first -> match branch e (node_start b node) with
+    | false -> false
+    | true  -> ascended e (submits_any b e first)
+
+// Start the body of a declaration, and return what to restore.
+let open_submission : bytes -> bytes -> u32 -> (u32, u32, u32, u32) :=
+  | b e index -> (
+    let own    := load_word e submission_own;
+    let from   := load_word e submission_from;
+    let outer  := load_word e region_outermost;
+    let floor  := load_word e elaborate_scope_floor;
+    let around := (own, from, outer, floor);
+    let _      := store_word e submission_own 0;
+    let _      := store_word e submission_from (index + 1);
+    let _      := match asks_scope e index with
+      | false -> 0
+      | true  -> (
+        let at    := node_start b (declaration_name e index);
+        let scope := new_type e type_task 1 (binding_count e) 0 at;
+        let _     := store_word e (submission_scopes + index * 4) scope;
+        let _     := store_word e submission_own   scope;
+        let _     := store_word e region_outermost scope;
+        let _     := store_word e elaborate_scope_floor (attempt_floor e);
+        store_word e 88 (capture_floor e + scope / 16 * open_scope)
+      );
+    around
+  )
+
+let close_submission : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
+  | b e index ty around -> (
+    let (own, from, outer, floor) := around;
+    let scope := load_word e submission_own;
+    let at    := node_start b (declaration_name e index);
+    let _     := match true with
+      | _ when scope = 0          -> 0
+      | _ when elaborate_failed e -> 0
+      | _ -> (
+        let _ := end_tasks e 0 (scope_holder scope);
+        match task_scope e (last_result e ty) < scope with
+          | true  -> 0
+          | false -> unclear_region e reason_task_scope at
+      );
+    let _ := store_word e submission_own   own;
+    let _ := store_word e submission_from  from;
+    let _ := store_word e region_outermost outer;
+    store_word e elaborate_scope_floor floor
+  )
+
+let last_result : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | true  -> last_result e (type_second e t)
+      | false -> t
+  )
+
+// Whether tasks go to the scope of the caller here.
+let for_caller : bytes -> bool :=
+  | e -> match load_word e submission_own with
+    | 0   -> false
+    | own -> current_scope e = own
+
+// main has no caller, so nothing there gives the scope that a submission asks for.
+let is_entry : bytes -> bytes -> bool :=
+  | b e -> match load_word e submission_from with
+    | 0 -> false
+    | n -> names_entry b (declaration_name e (n - 1))
+
+// A task of the caller's scope leaves nothing to the names of this function.
+let check_submitted : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e given argument base at -> match for_caller e with
+    | false -> 0
+    | true  -> match true with
+      | _ when elaborate_failed e      -> 0
+      | _ when is_entry b e            -> reject_rule e rule_submission at
+      | _ when lends_from e base       -> unsupported e missing_region at
+      | _ when lends_task b e argument -> unsupported e missing_region at
+      | _ when ends_inside e (current_scope e) (arena_of e given) ->
+        unclear_region e reason_task_arena at
+      | _ -> (
+        let _ := match takes_served b e argument with
+          | true  -> note_submission e submission_owns
+          | false -> 0;
+        check_handed e (type_effects e given) at
+      )
+
+// Note something of the function being checked.
+let note_submission : bytes -> u32 -> u32 :=
+  | e flag -> (
+    let row   := submission_flags + load_word e submission_from - 1;
+    let flags := get (e, row);
+    match mask_has flags flag with
+      | true  -> 0
+      | false -> put (e, row, flags + flag)
+  )
+
+// Whether a value holds a loan in a row from this one on.
+let lends_from : bytes -> u32 -> bool :=
+  | e i -> match i < loan_count e with
+    | false -> false
+    | true  -> match loan_place e i = place_unused with
+      | true  -> lends_from e (i + 1)
+      | false -> true
+
+// Whether a name of the function that may hold a loan stands in what a task takes. The
+// loan of an input has no row here, since only the caller knows its place.
+let lends_task : bytes -> bytes -> u32 -> bool :=
+  | b e node -> names_any b e node false
+
+// The same for a name that may keep what an arena serves. That of an input is known at
+// each call.
+let takes_served : bytes -> bytes -> u32 -> bool :=
+  | b e node -> names_any b e node true
+
+let names_any : bytes -> bytes -> u32 -> bool -> bool :=
+  | b e node served -> match find_local b e node with
+    | 0 -> match branch e (node_start b node) with
+      | false -> true
+      | true  -> ascended e (names_behind b e (first_child b node) served)
+    | i -> (
+      let ty := binding_type e (i - 1);
+      match served with
+        | true  -> can_keep e ty
+        | false -> opposite (loan_free e ty)
+    )
+
+let names_behind : bytes -> bytes -> u32 -> bool -> bool :=
+  | b e node served -> match node with
+    | 0 -> false
+    | _ -> match names_any b e node served with
+      | true  -> true
+      | false -> names_behind b e (next_sibling b node) served
+
+// What a call hands on is one row, so nothing in it may depend on the call.
+let check_handed : bytes -> u32 -> u32 -> u32 :=
+  | e effects at -> match holds_letter e effects with
+    | true  -> unsupported e missing_generic at
+    | false -> 0
+
+// A use of a declaration that asks for a scope.
+let use_submission : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e index at -> match true with
+    | _ when opposite (asks_scope e index) -> 0
+    | _ when elaborate_failed e            -> 0
+    | _ when current_scope e = 0           -> unsupported e missing_expression at
+    | _ when opposite (called_with_all b e index at) ->
+      unsupported e missing_expression at
+    | _ when for_caller e -> match is_entry b e with
+      | true  -> reject_rule e rule_submission at
+      | false -> submit_known e index at
+    | _                   -> submit_known e index at
+
+// Each instance would hand on tasks of its own types.
+let submit_known : bytes -> u32 -> u32 -> u32 :=
+  | e index at -> match declaration_kind e index with
+    | kind when kind = kind_generic -> unsupported e missing_generic at
+    | _                             -> submit_call e index at
+
+let called_with_all : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e index at -> (
+    let head   := load_word e proof_head;
+    let value  := unwrapped b (declaration_value e index);
+    let inputs := explicit_from b (first_child b (first_child b (first_child b value)));
+    match true with
+      | _ when head = 0 -> false
+      | _ when opposite (node_start b (unwrapped b head) = at) -> false
+      | _ -> count_arguments b inputs 0
+        < count_arguments b (first_argument b head) 0 + 1
+  )
+
+let submit_call : bytes -> u32 -> u32 -> u32 :=
+  | e index at -> (
+    let scope  := current_scope e;
+    let kept   := load_word e (submission_scopes + index * 4);
+    let places := 0 < current_region e / 16 - type_second e scope / scope_names;
+    match declaration_state e index = 2 with
+      | false -> match has_running e scope with
+        | true  -> reject_rule e rule_capacity at
+        | false -> unsupported e missing_recursion at
+      | true  -> (
+        let effects := type_effects e kept;
+        let raised  := newer (get (e, scope + 3)) (get (e, kept + 3));
+        let all     := merge_words e (type_effects e scope) effects;
+        let _       := store_word e (scope + 12) all;
+        let _       := put (e, scope + 3, raised);
+        let flags   := get (e, submission_flags + index);
+        let owns    := mask_has flags submission_owns;
+        let _       := match mask_has flags submission_left with
+          | false -> 0
+          | true  -> leave_task e scope;
+        let _ := match for_caller e with
+          | false -> 0
+          | true  -> match owns with
+            | true  -> note_submission e submission_owns
+            | false -> 0;
+        let ends := match true with
+          | _ when owns   -> match places with
+            | true  -> true
+            | false -> serves_inside e scope (type_second e scope % scope_names)
+          | _ when places -> may_have e effects effect_alloc
+          | _             -> false;
+        match ends with
+          | false -> 0
+          | true  -> unclear_region e reason_task_arena at
+      )
+  )
+
+// Whether a name from this one on keeps something of an arena that ends in the scope.
+let serves_inside : bytes -> u32 -> u32 -> bool :=
+  | e scope i -> match i < binding_count e with
+    | false -> false
+    | true  -> match ends_inside e scope (arena_of e (binding_type e i)) with
+      | true  -> true
+      | false -> serves_inside e scope (i + 1)
+
+// A task of the scope goes on without a name.
+let leave_task : bytes -> u32 -> u32 :=
+  | e scope -> match load_word e submission_own = scope with
+    | false -> 0
+    | true  -> match scope with
+      | 0 -> 0
+      | _ -> note_submission e submission_left
+
+// Whether a task of the scope may still run: one that was left, or one with a name.
+let has_running : bytes -> u32 -> bool :=
+  | e scope -> match load_word e submission_own = scope with
+    | false -> false
+    | true  -> match get (e, submission_flags + load_word e submission_from - 1) with
+      | flags when mask_has flags submission_left -> true
+      | _                                         -> names_task e scope (scope_floor e)
+
+let names_task : bytes -> u32 -> u32 -> bool :=
+  | e scope i -> match i < binding_count e with
+    | false -> false
+    | true  -> match name_state e i % state_perhaps with
+      | 1 -> names_task e scope (i + 1)
+      | _ -> match outer_scope e (binding_type e i) = scope with
+        | true  -> true
+        | false -> names_task e scope (i + 1)

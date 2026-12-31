@@ -814,3 +814,94 @@ let f : u32 -> u32 / log, alloc, state, diverge, fail oom, fail u32 :=
 
 let main :=
   | () -> (with attempt (f 1), with attempt (f 2))
+
+=== scope_of_caller
+// Each call of a function that spawns for its caller has places of its own for the tasks.
+let submit : u32 -> () / async, log, alloc, fail oom :=
+  | n -> (
+    let _ := spawn (future (log "job ${n}"));
+    log "submitted ${n}"
+  )
+
+let inner : () -> u32 / async, log, alloc, fail oom :=
+  | () -> with scope (
+    let _ := submit 10;
+    let _ := submit 11;
+    3
+  )
+
+let twice : u32 -> u32 / async, log, alloc, fail oom :=
+  | n -> (
+    let _ := submit n;
+    let r := inner ();
+    let _ := submit (n + 1);
+    r
+  )
+
+let choose : bool -> u32 -> u32 / async :=
+  | true  n -> (spawn (future (n * 2))).await
+  | false n -> n
+
+let main :=
+  | () -> with scope (
+    let a := twice 1;
+    let _ := log "between";
+    let b := choose true a + choose false 5;
+    a + b + twice 3
+  )
+
+=== scope_of_caller_fails
+// The failure of such a task ends the scope around the call.
+let risky : u32 -> u32 / fail u32, log, alloc, fail oom :=
+  | 3 -> fail 3
+  | n -> (
+    let _ := log "ran ${n}";
+    n * 2
+  )
+
+let part : u32 -> u32 / async, fail u32, log, alloc, fail oom :=
+  | n -> (
+    let i := spawn (future (risky (n + 10)));
+    let j := spawn (future (risky n));
+    let k := spawn (future (risky (n + 20)));
+    j.await + i.await + k.await
+  )
+
+let run : u32 -> u32 / async, fail u32, log, alloc, fail oom :=
+  | n -> with scope
+    part n + part (n + 1)
+
+let attempted : u32 -> u32 / async, log, alloc, fail oom :=
+  | n -> match with (attempt u32) (run n) with
+    | ok n  -> n
+    | err n -> n + 100
+
+let main : () -> u32 / async, log, alloc, fail oom :=
+  | () -> attempted 5 + attempted 2 + attempted 3
+
+=== scope_of_caller_repeated
+let twice : u32 -> u32 / async :=
+  | n -> (spawn (future (n * 2))).await
+
+let main :=
+  | () -> with scope
+    loop (u32 0, u32 1) with
+      | (5, acc) -> acc
+      | (i, acc) -> next (i + 1, acc + twice i)
+
+=== scope_of_caller_gives_owner
+let boxed : box u32 -> box u32 / async, alloc, fail oom :=
+  | x -> (
+    let t := spawn (future (
+      let box n := x;
+      box (n + 1)
+    ));
+    t.await
+  )
+
+let main :=
+  | () -> with (scope 2) (
+    let box a := boxed (box 3);
+    let box b := boxed (box a);
+    a + b
+  )
