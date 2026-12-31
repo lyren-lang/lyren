@@ -297,16 +297,22 @@ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 | --- | --- |
 | `pack.stream xs data` | Nothing. The stream of `data` stands behind the bytes that `xs` had |
 
-- The stream is one block with the fixed codes of RFC 1951, so `deflate.into` and each
-  other reader of DEFLATE unpack it. It has no frame and no sum.
+- The stream is DEFLATE of RFC 1951, so `deflate.into` and each other reader unpack it.
+  It has no frame and no sum.
+- The bytes and copies are cut into blocks of 8,192. A block has the fixed codes of the
+  format or codes that fit its data, whichever makes it shorter.
+  [fit.lyr](fit.lyr) makes those: the Huffman code of the counts, which it halves until
+  no code is longer than the format allows.
 - Three bytes or more that stood up to 32,768 bytes before become a length and a
   distance. The writer remembers one earlier place for each of 4,096 groups of three
   bytes, the last one, and takes the first copy that it finds.
 - It needs no arena. The table of places and the bits that wait for a whole byte are on
-  the stack. Only `xs` grows, so the one failure is `oom`.
-- The streams are larger than those of zlib. For 5,000 bytes of two values this writer
-  needs 2,377 bytes, and zlib with the fixed codes 1,178. Bytes without any repeat grow
-  by an eighth and two bytes at most, since a byte from 144 on takes nine bits.
+  the stack, as are the bytes and copies of a block and its codes. Only `xs` grows, so
+  the one failure is `oom`.
+- The streams are larger than those of zlib, which looks for better copies. For 100,000
+  bytes of words this writer needs 59,555 bytes and zlib at level 1 needs 53,551.
+  Bytes without any repeat grow a little: 100,000 random ones become 100,510, since the
+  format's blocks without codes are not written.
 
 `zlib.write` and `gzip.write` put a frame around such a stream:
 
@@ -363,7 +369,7 @@ a rose is a rose is a rose
 ```
 
 Two members that `gzip.write` puts after each other are one file, and `gzip.into` reads
-both. Codes that fit the data and the choice between two copies are not written yet.
+both. Blocks without codes and the choice between two copies are not written yet.
 
 ## How it works
 

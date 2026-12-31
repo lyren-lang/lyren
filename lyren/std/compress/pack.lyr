@@ -1,7 +1,8 @@
 // env.std.compress.pack: bytes as a DEFLATE stream of RFC 1951, which deflate.lyr
-// unpacks. The stream is one block with the fixed codes of the format, so it needs no
-// table of its own. A run of three bytes or more that stood up to 32,768 bytes before
-// becomes a length and a distance. See README.md.
+// unpacks. A run of three bytes or more that stood up to 32,768 bytes before becomes a
+// length and a distance. The bytes and copies are cut into blocks of 8,192, and each
+// block has the fixed codes of the format or codes that fit its data, whichever makes
+// it shorter. See README.md.
 //
 // The bits of a stream go into bytes from the lowest bit on. A code goes in with its
 // highest bit first, and the bits behind a code with their lowest first. The bits that
@@ -10,45 +11,453 @@
 let env.core.(
   arith.(bits),
   array.(array, slice, vec),
-  bool.(false, true),
+  bool.(bool, false, true),
   effect.(fail, state),
   failure.(oom),
-  mem.(alloc, mut, stack),
+  mem.(alloc, mut, ref, stack),
   num.(f64, u8, u32, u64),
   result.(err, ok),
   text.(bytes),
+)
+let env.std.(compress.fit, compress.fit.(room, tree))
+
+// The bytes and copies of one block, how often each symbol of its two alphabets stands,
+// and the code of each symbol: the bits in the order of the stream and, from the
+// seventeenth bit on, their number. A literal is its byte, and a copy is its length
+// with its distance from the ninth bit on.
+let block := (
+  tokens    : array u32 8192,
+  literals  : array u32 288,
+  distances : array u32 288,
+)
+
+let codes := (
+  literal_lengths  : array u8  288,
+  distance_lengths : array u8  288,
+  literal_words    : array u32 288,
+  distance_words   : array u32 288,
+)
+
+// The lengths of both codes as the header of a block has them, cut into runs. An item
+// is a symbol of the code for lengths, and from the ninth bit on the bits behind it.
+let header := (
+  all     : array u8  320,
+  items   : array u32 320,
+  counts  : array u32 288,
+  lengths : array u8  288,
+  words   : array u32 288,
 )
 
 // Put the stream of some bytes behind the bytes of a vec.
 let {pub} stream : mut {r} (vec u8) -> bytes -> () / alloc, fail oom, state r :=
   | xs data -> (
-    let heads := mut (stack.array u32 4096);
-    let held  := mut (stack.array u64 2);
-    // The last block, with the fixed codes.
-    put 3 3 held xs;
-    scan (slice.len data) 0 data heads held xs;
-    // The end of the block, and zeros up to a whole byte.
-    put 0 14 held xs
+    let heads  := mut (stack.array u32 4096);
+    let held   := mut (stack.array u64 2);
+    let work   := mut (block_room  ());
+    let tables := mut (codes_room  ());
+    let head   := mut (header_room ());
+    let nodes  := mut (room        ());
+    blocks (slice.len data) 0 data heads work tables head nodes held xs;
+    // Zeros up to a whole byte.
+    put 0 7 held xs
   )
 
-// From a place on: a copy if the three bytes there stood before, or else the byte.
-// Each step takes a byte at least, so the number of bytes bounds the steps.
-let scan :
-  u32 -> u32 -> bytes -> mut {h} (array u32 4096) -> mut {w} (array u64 2) ->
-    mut {r} (vec u8) -> () / alloc, fail oom, state h, state r, state w :=
-  | left at data heads held xs when 0 < left ∧ at < slice.len data -> (
+let block_room : () -> block :=
+  | () -> (
+    let tokens := stack.array u32 8192;
+    let lits   := stack.array u32 288;
+    let fars   := stack.array u32 288;
+    (tokens := tokens, literals := lits, distances := fars)
+  )
+
+let codes_room : () -> codes :=
+  | () -> (
+    let a := stack.array u8  288;
+    let b := stack.array u8  288;
+    let c := stack.array u32 288;
+    let d := stack.array u32 288;
+    (
+      literal_lengths  := a,
+      distance_lengths := b,
+      literal_words    := c,
+      distance_words   := d,
+    )
+  )
+
+let header_room : () -> header :=
+  | () -> (
+    let a := stack.array u8  320;
+    let b := stack.array u32 320;
+    let c := stack.array u32 288;
+    let d := stack.array u8  288;
+    let e := stack.array u32 288;
+    (all := a, items := b, counts := c, lengths := d, words := e)
+  )
+
+// Gather a block from a place on and write it, until the data ends. Each block takes a
+// byte at least, so the number of bytes bounds the blocks. Empty data makes one block.
+let blocks :
+  u32 -> u32 -> bytes -> mut {h} (array u32 4096) -> mut {b} block -> mut {c} codes ->
+    mut {d} header -> mut {t} tree -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state b, state c, state d, state h, state r, state t, state w :=
+  | left at data heads work tables head nodes held xs -> (
+    zero 0 work.literals;
+    zero 0 work.distances;
+    let (next, count) := gather 0 at data heads work;
+    // The end of the block is a symbol of its own.
+    work.literals[256] := 1;
+    match next < slice.len data ∧ 0 < left with
+      | true  -> (
+        write 0 count work tables head nodes held xs;
+        blocks (left - 1) next data heads work tables head nodes held xs
+      )
+      | false -> write 1 count work tables head nodes held xs
+  )
+
+let zero : u32 -> mut {a} (array u32 288) -> () / state a :=
+  | at counts when at < 288 -> (
+    counts[at] := 0;
+    zero (at + 1) counts
+  )
+  | _ _ -> ()
+
+// From a place on: a copy if the three bytes there stood before, or else the byte. The
+// answer is the place behind the block and how many bytes and copies it has.
+let gather :
+  u32 -> u32 -> bytes -> mut {h} (array u32 4096) -> mut {b} block ->
+    (u32, u32) / state b, state h :=
+  | n at data heads work when n < 8192 ∧ at < slice.len data -> (
     let count := found at data heads;
     match count with
       | 0 -> (
-        literal (u32 data[at]) held xs;
-        scan (left - 1) (at + 1) data heads held xs
+        let byte := u32 data[at];
+        work.tokens[n] := byte;
+        tally byte work.literals;
+        gather (n + 1) (at + 1) data heads work
       )
       | _ -> (
-        copy (count & 511) (count >> 9) held xs;
-        scan (left - 1) (at + (count & 511)) data heads held xs
+        work.tokens[n] := count;
+        let less   := (count & 511) - 3;
+        let symbol := 256 + length_symbol less (length_bits less);
+        tally symbol work.literals;
+        let far := (count >> 9) - 1;
+        tally (distance_symbol far (distance_bits far)) work.distances;
+        gather (n + 1) (at + (count & 511)) data heads work
       )
   )
+  | n at _ _ _ -> (at, n)
+
+let tally : u32 -> mut {a} (array u32 288) -> () / state a :=
+  | symbol counts when symbol < 288 -> (
+    counts[symbol] := counts[symbol] + 1;
+  )
+  | _ _ -> ()
+
+// Write a block with the codes that make it shorter. The first input is 1 for the last
+// block of the stream.
+let write :
+  u32 -> u32 -> ref block -> mut {c} codes -> mut {d} header -> mut {t} tree ->
+    mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state c, state d, state r, state t, state w :=
+  | last count work tables head nodes held xs -> (
+    fit.lengths 15 286 work.literals  nodes tables.literal_lengths;
+    fit.lengths 15 30  work.distances nodes tables.distance_lengths;
+    let literals  := used 286 257 tables.literal_lengths;
+    let distances := used 30  1   tables.distance_lengths;
+    join 0 literals distances tables head;
+    zero 0 head.counts;
+    let items := runs 0 0 (literals + distances) head;
+    fit.lengths 7 19 head.counts nodes head.lengths;
+    let kept   := kept_lengths 19 head.lengths;
+    let fitted := 14
+      + 3 * kept
+      + header_cost 0 items head
+      + cost 0 286 work.literals tables.literal_lengths
+      + cost 0 30 work.distances tables.distance_lengths;
+    let plain := fixed_cost 0 work.literals + 5 * sum 0 work.distances;
+    match fitted < plain with
+      | true  -> (
+        put (last + 4) 3 held xs;
+        put (literals  - 257) 5 held xs;
+        put (distances - 1)   5 held xs;
+        put (kept      - 4)   4 held xs;
+        clen 0 kept head held xs;
+        words 19 head.lengths head.words;
+        items_out 0 items head held xs
+      )
+      | false -> (
+        put (last + 2) 3 held xs;
+        fixed 0 tables
+      );
+    words 288 tables.literal_lengths  tables.literal_words;
+    words 288 tables.distance_lengths tables.distance_words;
+    emit 0 count work tables held xs;
+    symbol_out 256 tables.literal_words held xs
+  )
+
+// How many lengths the header gives: up to the last symbol with a code, and no fewer
+// than the format asks for.
+let used : u32 -> u32 -> ref (array u8 288) -> u32 :=
+  | n least lengths when least < n ∧ n ≤ 288 -> (
+    match lengths[n - 1] with
+      | 0 -> used (n - 1) least lengths
+      | _ -> n
+  )
+  | n _ _ -> n
+
+// The lengths of the two codes one behind the other.
+let join : u32 -> u32 -> u32 -> ref codes -> mut {d} header -> () / state d :=
+  | at literals distances tables head when at < literals + distances ∧ at < 320 -> (
+    match at < literals ∧ at < 288 with
+      | true  -> (
+        head.all[at] := tables.literal_lengths[at];
+      )
+      | false -> (
+        let far := at - literals;
+        match far < 288 with
+          | true  -> (
+            head.all[at] := tables.distance_lengths[far];
+          )
+          | false -> ()
+      );
+    join (at + 1) literals distances tables head
+  )
+  | _ _ _ _ _ -> ()
+
+// Cut the lengths into items: a length, 16 for 3 to 6 more of the one before, or 17 and
+// 18 for 3 to 138 zeros. The answer is how many items there are.
+let runs : u32 -> u32 -> u32 -> mut {d} header -> u32 / state d :=
+  | at items total head when at < total ∧ at < 320 ∧ items < 320 -> (
+    let length := head.all[at];
+    let same   := alike at 0 total head;
+    let (symbol, extra, taken) := run_item (u32 length) same (repeats at head);
+    head.items[items] := symbol | (extra << 8);
+    tally symbol head.counts;
+    runs (at + taken) (items + 1) total head
+  )
+  | _ items _ _ -> items
+
+// The next item for so many equal lengths: its symbol, the bits behind it, and how
+// many of the lengths it stands for.
+let run_item : u32 -> u32 -> bool -> (u32, u32, u32) :=
+  | 0 same _ when 11 ≤ same -> (18, least same 138 - 11, least same 138)
+  | 0 same _ when 3  ≤ same -> (17, same - 3, same)
+  | 0 _ _ -> (0, 0, 1)
+  | _ same true when 3 ≤ same -> (16, least same 6 - 3, least same 6)
+  | length _ _                -> (length, 0, 1)
+
+// Whether the length at a place is that of the one before.
+let repeats : u32 -> ref header -> bool :=
+  | at head when 0 < at ∧ at < 320 -> (
+    match head.all[at] with
+      | x when x = head.all[at - 1] -> true
+      | _                           -> false
+  )
+  | _ _ -> false
+
+// How many lengths from a place on are the same as the one there.
+let alike : u32 -> u32 -> u32 -> ref header -> u32 :=
+  | at n total head
+    when n < 138 ∧ at < total ∧ at < 320 ∧ n < total - at ∧ at + n < 320 -> (
+      match head.all[at + n] with
+        | x when x = head.all[at] -> alike at (n + 1) total head
+        | _                       -> n
+    )
+  | _ n _ _ -> n
+
+let least : u32 -> u32 -> u32 :=
+  | a b when a < b -> a
+  | _ b            -> b
+
+// The header lists the lengths of the code for lengths in this order, so that those
+// which rarely stand come last and can be left out.
+let listed : u32 -> u32 :=
+  | 0  -> 16
+  | 1  -> 17
+  | 2  -> 18
+  | 3  -> 0
+  | 4  -> 8
+  | 5  -> 7
+  | 6  -> 9
+  | 7  -> 6
+  | 8  -> 10
+  | 9  -> 5
+  | 10 -> 11
+  | 11 -> 4
+  | 12 -> 12
+  | 13 -> 3
+  | 14 -> 13
+  | 15 -> 2
+  | 16 -> 14
+  | 17 -> 1
+  | _  -> 15
+
+let kept_lengths : u32 -> ref (array u8 288) -> u32 :=
+  | n lengths when 4 < n -> (
+    let symbol := listed (n - 1);
+    match symbol < 288 with
+      | true  -> (
+        match lengths[symbol] with
+          | 0 -> kept_lengths (n - 1) lengths
+          | _ -> n
+      )
+      | false -> n
+  )
+  | n _ -> n
+
+let clen :
+  u32 -> u32 -> ref header -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state w :=
+  | at kept head held xs when at < kept -> (
+    let symbol := listed at;
+    match symbol < 288 with
+      | true  -> put (u32 head.lengths[symbol]) 3 held xs
+      | false -> ();
+    clen (at + 1) kept head held xs
+  )
+  | _ _ _ _ _ -> ()
+
+// How many bits stand behind a symbol of the code for lengths.
+let behind : u32 -> u32 :=
+  | 16 -> 2
+  | 17 -> 3
+  | 18 -> 7
+  | _  -> 0
+
+let header_cost : u32 -> u32 -> ref header -> u32 :=
+  | at items head when at < items ∧ at < 320 -> (
+    let symbol := head.items[at] & 255;
+    let own    := match symbol < 288 with
+      | true  -> u32 head.lengths[symbol]
+      | false -> 0;
+    own + behind symbol + header_cost (at + 1) items head
+  )
+  | _ _ _ -> 0
+
+let items_out :
+  u32 -> u32 -> ref header -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state w :=
+  | at items head held xs when at < items ∧ at < 320 -> (
+    let item   := head.items[at];
+    let symbol := item & 255;
+    symbol_out symbol head.words held xs;
+    put (item >> 8) (behind symbol) held xs;
+    items_out (at + 1) items head held xs
+  )
+  | _ _ _ _ _ -> ()
+
+// The bits that the symbols of a block take with codes of these lengths, without the
+// bits behind them, which are the same in both kinds of block.
+let cost : u32 -> u32 -> ref (array u32 288) -> ref (array u8 288) -> u32 :=
+  | at n counts lengths when at < n ∧ at < 288 ->
+    counts[at] * u32 lengths[at] + cost (at + 1) n counts lengths
+  | _ _ _ _ -> 0
+
+let fixed_cost : u32 -> ref (array u32 288) -> u32 :=
+  | at counts when at < 288 -> counts[at] * fixed_length at + fixed_cost (at + 1) counts
+  | _ _ -> 0
+
+let sum : u32 -> ref (array u32 288) -> u32 :=
+  | at counts when at < 288 -> counts[at] + sum (at + 1) counts
+  | _ _ -> 0
+
+// The length of a literal or a length symbol in the fixed code.
+let fixed_length : u32 -> u32 :=
+  | s when s < 144 -> 8
+  | s when s < 256 -> 9
+  | s when s < 280 -> 7
+  | _              -> 8
+
+// The fixed codes. All distances have 5 bits.
+let fixed : u32 -> mut {c} codes -> () / state c :=
+  | at tables when at < 288 -> (
+    tables.literal_lengths[at] := u8 (fixed_length at & 15);
+    tables.distance_lengths[at] := match at < 32 with
+      | true  -> 5
+      | false -> 0;
+    fixed (at + 1) tables
+  )
+  | _ _ -> ()
+
+// The code of each of the first so many symbols from their lengths, as RFC 1951 gives
+// them out: the shorter ones first, and those of one length in the order of their
+// symbols.
+let words : u32 -> ref (array u8 288) -> mut {a} (array u32 288) -> () / state a :=
+  | n lengths made -> (
+    let counts := mut (stack.array u32 16);
+    let next   := mut (stack.array u32 16);
+    clear_row 0 counts;
+    measure 0 n lengths counts;
+    starts 1 0 counts next;
+    give 0 n lengths next made
+  )
+
+let clear_row : u32 -> mut {a} (array u32 16) -> () / state a :=
+  | at row when at < 16 -> (
+    row[at] := 0;
+    clear_row (at + 1) row
+  )
+  | _ _ -> ()
+
+let measure :
+  u32 -> u32 -> ref (array u8 288) -> mut {a} (array u32 16) -> () / state a :=
+  | at n lengths counts when at < n ∧ at < 288 -> (
+    let length := u32 lengths[at] & 15;
+    match length with
+      | 0 -> ()
+      | _ -> (
+        counts[length] := counts[length] + 1;
+      );
+    measure (at + 1) n lengths counts
+  )
+  | _ _ _ _ -> ()
+
+let starts :
+  u32 -> u32 -> ref (array u32 16) -> mut {a} (array u32 16) -> () / state a :=
+  | length code counts next when 0 < length ∧ length < 16 -> (
+    let first := (code + counts[length - 1]) << 1;
+    next[length] := first;
+    starts (length + 1) first counts next
+  )
+  | _ _ _ _ -> ()
+
+let give :
+  u32 -> u32 -> ref (array u8 288) -> mut {b} (array u32 16) ->
+    mut {a} (array u32 288) -> () / state a, state b :=
+  | at n lengths next made when at < n ∧ at < 288 -> (
+    let length := u32 lengths[at] & 15;
+    match length with
+      | 0 -> (
+        made[at] := 0;
+      )
+      | _ -> (
+        made[at] := turned next[length] length | (length << 16);
+        next[length] := next[length] + 1;
+      );
+    give (at + 1) n lengths next made
+  )
+  | _ _ _ _ _ -> ()
+
+let emit :
+  u32 -> u32 -> ref block -> ref codes -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state w :=
+  | at count work tables held xs when at < count ∧ at < 8192 -> (
+    let token := work.tokens[at];
+    match token < 512 with
+      | true  -> symbol_out token tables.literal_words held xs
+      | false -> copy (token & 511) (token >> 9) tables held xs;
+    emit (at + 1) count work tables held xs
+  )
   | _ _ _ _ _ _ -> ()
+
+let symbol_out :
+  u32 -> ref (array u32 288) -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state w :=
+  | symbol words held xs when symbol < 288 -> (
+    let word := words[symbol];
+    put (word & 0xffff) (word >> 16) held xs
+  )
+  | _ _ _ _ -> ()
 
 // The length of a copy for the bytes at a place, and the distance in the bits from the
 // ninth on, or 0 for none. The table keeps the last place of three bytes with the same
@@ -90,27 +499,19 @@ let same : u32 -> u32 -> u32 -> bytes -> u32 :=
     )
   | _ _ n _ -> n
 
-// A byte has a code of 8 bits below 144 and one of 9 bits from there on.
-let literal :
-  u32 -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
-    () / alloc, fail oom, state r, state w :=
-  | byte held xs when byte < 144 -> put (turned (48  + byte) 8) 8 held xs
-  | byte held xs                 -> put (turned (256 + byte) 9) 9 held xs
-
 // A length from 3 to 258 and a distance from 1 to 32,768. Each has a code for its
 // range, and behind it the bits that say where in the range it is.
 let copy :
-  u32 -> u32 -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
+  u32 -> u32 -> ref codes -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
     () / alloc, fail oom, state r, state w :=
-  | count back held xs -> (
+  | count back tables held xs -> (
     let wide   := length_bits (count - 3);
-    let symbol := length_symbol (count - 3) wide;
-    match symbol < 24 with
-      | true  -> put (turned symbol 7) 7 held xs
-      | false -> put (turned (168 + symbol) 8) 8 held xs;
+    let symbol := 256 + length_symbol (count - 3) wide;
+    symbol_out symbol tables.literal_words held xs;
     put (low (count - 3) wide) wide held xs;
-    let far := distance_bits (back - 1);
-    put (turned (distance_symbol (back - 1) far) 5) 5 held xs;
+    let far   := distance_bits (back - 1);
+    let place := distance_symbol (back - 1) far;
+    symbol_out place tables.distance_words held xs;
     put (low (back - 1) far) far held xs
   )
 
@@ -160,7 +561,7 @@ let turned : u32 -> u32 -> u32 :=
   )
 
 // Add some bits behind those that wait, and give each whole byte to the vec. At most
-// 13 bits come at once and fewer than 8 wait, so two bytes leave at most.
+// 15 bits come at once and fewer than 8 wait, so two bytes leave at most.
 let put :
   u32 -> u32 -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
     () / alloc, fail oom, state r, state w :=

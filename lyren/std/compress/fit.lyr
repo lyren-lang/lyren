@@ -1,0 +1,201 @@
+// env.std.compress.fit: the lengths of a Huffman code that fits how often each symbol
+// stands. pack.lyr uses it for the codes that fit the data of a block.
+//
+// A code of DEFLATE has no length above a limit. Where the Huffman code of the counts
+// is deeper, the counts are halved, rounded up, and the code is made again, which
+// brings them closer to each other until the code is flat enough.
+let env.core.(
+  array.(array),
+  bool.(false, true),
+  effect.(state),
+  mem.(mut, ref, stack),
+  num.(u8, u32),
+)
+
+// The used symbols in the order of their counts, and the nodes of the tree: the leaves
+// in that order and then each pair of nodes, the lightest first.
+let {pub} tree := (
+  order  : array u32 288,
+  weight : array u32 576,
+  parent : array u32 576,
+)
+
+let {pub} room : () -> tree :=
+  | () -> (
+    let order  := stack.array u32 288;
+    let weight := stack.array u32 576;
+    let parent := stack.array u32 576;
+    (order := order, weight := weight, parent := parent)
+  )
+
+// The lengths of the first so many symbols, 0 for one that does not stand. At least two
+// symbols get a length, so that all bits of the code mean something. The limit has to
+// be large enough for that number of symbols.
+let {pub} lengths :
+  u32 -> u32 -> ref (array u32 288) -> mut {t} tree -> mut {l} (array u8 288) ->
+    () / state t, state l :=
+  | limit symbols counts made wanted -> (
+    let counted := mut (stack.array u32 288);
+    copy 0 symbols counts counted;
+    try_lengths 32 limit symbols counted made wanted
+  )
+
+let copy :
+  u32 -> u32 -> ref (array u32 288) -> mut {c} (array u32 288) -> () / state c :=
+  | at symbols from to when at < symbols ∧ at < 288 -> (
+    to[at] := from[at];
+    copy (at + 1) symbols from to
+  )
+  | _ _ _ _ -> ()
+
+let try_lengths :
+  u32 -> u32 -> u32 -> mut {c} (array u32 288) -> mut {t} tree ->
+    mut {l} (array u8 288) -> () / state c, state t, state l :=
+  | 0 _ _ _ _ _ -> ()
+  | tries limit symbols counts made wanted -> (
+    clear 0 wanted;
+    let used   := sorted 0 0 symbols counts made;
+    let leaves := padded used made;
+    join leaves leaves 0 leaves made;
+    let root := 2 * leaves - 2;
+    match root < 576 with
+      | true  -> (
+        made.parent[root] := 0;
+      )
+      | false -> ();
+    let deepest := depths root leaves 0 made wanted;
+    match deepest ≤ limit with
+      | true  -> ()
+      | false -> (
+        halve 0 symbols counts;
+        try_lengths (tries - 1) limit symbols counts made wanted
+      )
+  )
+
+let clear : u32 -> mut {l} (array u8 288) -> () / state l :=
+  | at wanted when at < 288 -> (
+    wanted[at] := 0;
+    clear (at + 1) wanted
+  )
+  | _ _ -> ()
+
+let halve : u32 -> u32 -> mut {c} (array u32 288) -> () / state c :=
+  | at symbols counts when at < symbols ∧ at < 288 -> (
+    counts[at] := (counts[at] >> 1) + (counts[at] & 1);
+    halve (at + 1) symbols counts
+  )
+  | _ _ _ -> ()
+
+// Put each symbol that stands into the order of the counts. The answer is how many.
+let sorted :
+  u32 -> u32 -> u32 -> ref (array u32 288) -> mut {t} tree -> u32 / state t :=
+  | at used symbols counts made when at < symbols ∧ at < 288 -> (
+    match counts[at] with
+      | 0 -> sorted (at + 1) used symbols counts made
+      | n -> (
+        insert used at n made;
+        sorted (at + 1) (used + 1) symbols counts made
+      )
+  )
+  | _ used _ _ _ -> used
+
+let insert : u32 -> u32 -> u32 -> mut {t} tree -> () / state t :=
+  | place symbol n made when 0 < place ∧ place < 288 -> (
+    match n < made.weight[place - 1] with
+      | true  -> (
+        made.order[place] := made.order[place - 1];
+        made.weight[place] := made.weight[place - 1];
+        insert (place - 1) symbol n made
+      )
+      | false -> (
+        made.order[place] := symbol;
+        made.weight[place] := n;
+      )
+  )
+  | place symbol n made when place < 288 -> (
+    made.order[place] := symbol;
+    made.weight[place] := n;
+  )
+  | _ _ _ _ -> ()
+
+// A code of fewer than two symbols would leave bits that mean nothing, so the symbols 0
+// and 1 join with a count of 1 where they are missing.
+let padded : u32 -> mut {t} tree -> u32 / state t :=
+  | 0 made -> (
+    made.order[0] := 0;
+    made.order[1] := 1;
+    made.weight[0] := 1;
+    made.weight[1] := 1;
+    2
+  )
+  | 1 made -> (
+    let other := match made.order[0] with
+      | 0 -> 1
+      | _ -> 0;
+    made.order[1] := made.order[0];
+    made.weight[1] := made.weight[0];
+    made.order[0] := other;
+    made.weight[0] := 1;
+    2
+  )
+  | used _ -> used
+
+// Join the two lightest nodes until one is left. The leaves wait from `leaf` on and the
+// joined nodes, whose weights only grow, from `node` on.
+let join : u32 -> u32 -> u32 -> u32 -> mut {t} tree -> () / state t :=
+  | next leaves leaf node made when next < 2 * leaves - 1 ∧ next < 576 -> (
+    let (first, leaf1, node1) := lightest next leaves leaf node made;
+    let (second, leaf2, node2) := lightest next leaves leaf1 node1 made;
+    match first < 576 ∧ second < 576 with
+      | true  -> (
+        made.weight[next] := made.weight[first] + made.weight[second];
+        made.parent[first] := next;
+        made.parent[second] := next;
+        join (next + 1) leaves leaf2 node2 made
+      )
+      | false -> ()
+  )
+  | _ _ _ _ _ -> ()
+
+let lightest : u32 -> u32 -> u32 -> u32 -> ref tree -> (u32, u32, u32) :=
+  | next leaves leaf node made
+    when leaf < leaves ∧ leaf < 288 ∧ node < next ∧ node < 576 -> (
+      match made.weight[node] < made.weight[leaf] with
+        | true  -> (node, leaf, node + 1)
+        | false -> (leaf, leaf + 1, node)
+    )
+  | _ leaves leaf node _ when leaf < leaves ∧ leaf < 576 -> (leaf, leaf + 1, node)
+  | _ _ leaf node _ when node < 576 -> (node, leaf, node + 1)
+  | _ _ leaf node _                 -> (0, leaf, node)
+
+// Turn the parent of each node into its depth, from the root down, and give each symbol
+// the depth of its leaf. The answer is the greatest one.
+let depths :
+  u32 -> u32 -> u32 -> mut {t} tree -> mut {l} (array u8 288) ->
+    u32 / state t, state l :=
+  | at leaves deepest made wanted when 0 < at ∧ at ≤ 575 -> (
+    let below  := at - 1;
+    let parent := made.parent[below];
+    match parent < 576 with
+      | false -> deepest
+      | true  -> (
+        let depth := made.parent[parent] + 1;
+        made.parent[below] := depth;
+        match below < leaves ∧ below < 288 with
+          | false -> depths below leaves deepest made wanted
+          | true  -> (
+            let symbol := made.order[below];
+            match symbol < 288 with
+              | true  -> (
+                wanted[symbol] := u8 (depth & 255);
+              )
+              | false -> ();
+            depths below leaves (greater depth deepest) made wanted
+          )
+      )
+  )
+  | _ _ deepest _ _ -> deepest
+
+let greater : u32 -> u32 -> u32 :=
+  | a b when a < b -> b
+  | a _            -> a
