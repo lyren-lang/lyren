@@ -220,6 +220,24 @@ All eight reply `K`. Treating an exhausted search as a miss loses the
 substitutions in 234–237. Excluding the key at the bound loses 234 and
 236.
 
+## Substituting a projection
+
+[Scope cases](../../../lyren/compiler/dependent/tests/assigned.lyr)
+240–248 substitute into `p.0`, `p.1` or `p.1.0`. Each must answer `K`.
+
+| Byte | Substitution and expected result |
+| --- | --- |
+| 240–241 | Only `q` changes. Both projections on `p` fit in a full arena. |
+| 242–243 | Replacing `p` with `(nat, usage)` yields `nat` and `usage` in turn. |
+| 244 | Replacing `p` with `q` yields `q.0`. |
+| 245–247 | Rebuild a record with a position, a flag or a nonzero third field. |
+| 248 | Replacing `p` with `(nat, (nat, usage))` reduces `p.1.0` to `nat`. |
+
+Before reuse, cases 240 and 241 gave `E39@94`. Returning every unchanged
+projection would keep the extra data in 245–247. The [theorem
+replay](theorems.lyr) also checks eighteen extra uses of `product_kept`
+under one budget and rejects a copy with the wrong second projection.
+
 ## Symbolic substitution
 
 In [assigned.lyr](../../../lyren/compiler/dependent/tests/assigned.lyr),

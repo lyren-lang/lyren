@@ -173,7 +173,7 @@ which side repeats. A pair against a neutral still uses projection.
 that determines the order a discarded proof must establish.
 [Suite 92](../../../tests/compiler/evidence/theorems.lyr) repeats the state
 monad construction and rejects a different state set for the last adjunction.
-It also checks `limits.lyr` with seventeen more uses of `product_kept` under one
+It also checks `limits.lyr` with eighteen more uses of `product_kept` under one
 fuel budget and rejects a wrong second projection
 ([#8785](https://github.com/lyren-lang/lyren/issues/8785)).
 
@@ -205,6 +205,15 @@ The kernel derives the base in its own scope and checks every selector.
 Only neutral lookup can start from a local entry and return no type on a
 miss. [Cases 230–233](../../../tests/compiler/evidence/mutations.md) change
 an inner selector, project from a non-pair or select the wrong dependency.
+
+A projection has no substitution cache. After trimming the environment
+and checking the walk depth, [substitution](substitution.lyr) can return
+the original projection on a variable if lookup leaves that same variable
+and [the shared record check](arena.lyr) accepts the original fields.
+A different variable needs its own projection. A pair can reduce the
+projection, even inside another one. [Scope cases
+240–248](../../../tests/compiler/evidence/usages.md#substituting-a-projection)
+cover those paths.
 
 ## Source demand
 
