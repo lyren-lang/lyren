@@ -81,6 +81,15 @@ result that takes the register of a call, whose lowering in turns has to equal t
 [Floats](../../graph/floats.md) and [vectors](../../graph/vectors.md) live in `xmm` registers or [slots](../../machine/README.md#where-values-live) (2 words per vector; `f32` upper bits unspecified; baseline SSE2). Values live across calls spill to slots; unaligned vector slots load into a register before use.
 
 - **MXCSR, NaNs & conversions:** Startup runs `ldmxcsr` (round-to-nearest, keep subnormals, unmask nothing; Linux restores it on exit). [C functions](../../system/README.md#functions-of-c) use C runtime MXCSR, take first 8 floats in `xmm0`–`xmm7` (rest on stack), and return in `xmm0`. Where [NaN bits are observable](../../graph/vectors.md#one-nan), self-comparison canonicalizes NaNs (float repair lives [behind the function](behind.lyr) off the fast path). `cmpsd` avoids `ucomisd`'s NaN-equal quirk; float-to-int checks range before trapping (`cvttsd2si` returns `INT_MIN` on overflow); unsigned 64-bit int-to-float halves high-bit values with sticky rounding bit and doubles.
+- **Variable vector shifts.** [vectors.lyr](vectors.lyr) masks the count to the
+  lane width and uses `movd` to clear the rest of `xmm15`. Adjacent shifts with
+  the same instruction, shape and count can share that register. Pair stores
+  and delayed NaN repairs also use it, so functions with either reload the
+  count. Byte and signed 64-bit right shifts still use memory for the count.
+  In [runtime_counts](../../../tests/compiler/coda/graph/modules/runtime_counts.coda)
+  with inputs 68 and 37, four shifts by 4 give `6789`. Changing the count to
+  37 reads the high word of the first pair (`96 >> 5`), then narrowing the
+  lanes gives `128 >> 5`. Suites 87 and 88 expect `678934` ([#9783](https://github.com/lyren-lang/lyren/issues/9783)).
 - **Multi-instruction SSE2 vector ops:**
 
 | Operation | Lowering |

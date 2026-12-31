@@ -131,9 +131,9 @@ let combine : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | lanes.vand    -> wides.pair b packed.and true x y d to
       | lanes.vor     -> wides.pair b packed.or  true x y d to
       | lanes.vxor    -> wides.pair b packed.xor true x y d to
-      | lanes.vshl    -> shift b packed.to_left         shape x y d to
-      | lanes.vshr_u  -> shift b packed.to_right        shape x y d to
-      | lanes.vshr_s  -> shift b packed.signed_to_right shape x y d to
+      | lanes.vshl    -> shift b v packed.to_left         shape x y d to
+      | lanes.vshr_u  -> shift b v packed.to_right        shape x y d to
+      | lanes.vshr_s  -> shift b v packed.signed_to_right shape x y d to
       | lanes.veq     -> equal b shape x y d to
       | lanes.vlt_u   -> below b shape x y d to
       | lanes.vlt_s   -> match shape with
@@ -424,38 +424,72 @@ let shift_by : bytes -> u32 -> u32 -> u32 -> amount -> u32 -> u32 :=
     | there   ->
       packed.shift b way width x (encoder.fixed layout.made_lanes) to
 
-let shift : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b way shape x y d to -> (
+let shift : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v way shape x y d to -> (
     let width := 8 * lanes.lane_bytes shape;
     match constants.is_known b y with
       | true  -> (
         let n := constants.low b y % width;
-        match is_direct b way shape with
+        match immediate b way shape with
           | true  -> (
             let (r, next) := wides.in_register b x d to;
             packed.shift_from b way shape d r n next
           )
           | false -> wides.bring b x d to |> shift_lanes b way shape d (known n)
       )
-      | false ->
-        values.bring b y bank.spare to
-          |> encoder.operation_number b words.and 0 bank.spare (width - 1)
-          |> encoder.store b 1 bank.spare (encoder.fixed layout.made_lanes)
-          |> wides.bring b x d
-          |> shift_lanes b way shape d there
+      | false -> match is_direct way shape with
+        | true  -> (
+          let next := match same_count b v y with
+            | true  -> to
+            | false ->
+              masked_count b y width to |> encoder.load_float b 0 second spare;
+          wides.bring b x d next |> packed.shift b way shape d (encoder.register second)
+        )
+        | false ->
+          masked_count b y width to
+            |> encoder.store b 1 bank.spare (encoder.fixed layout.made_lanes)
+            |> wides.bring b x d
+            |> shift_lanes b way shape d there
   )
 
-// A shift by a number is one instruction that does not change its operand, if all lanes are
-// shifted as they are.
-let is_direct : bytes -> u32 -> u32 -> bool :=
+let masked_count : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b y width to ->
+    values.bring b y bank.spare to
+      |> encoder.operation_number b words.and 0 bank.spare (width - 1)
+
+let immediate : bytes -> u32 -> u32 -> bool :=
   | b way shape -> match encoder.is_new b with
+    | true  -> is_direct way shape
     | false -> false
-    | true  -> match shape with
-      | 0 -> false
-      | 3 -> match way = packed.signed_to_right with
-        | true  -> false
-        | false -> true
-      | _ -> true
+
+// Byte shifts and signed shifts of long lanes use the second scratch
+// register themselves. All other shapes can take a count from it.
+let is_direct : u32 -> u32 -> bool :=
+  | way shape -> match shape with
+    | 0 -> false
+    | 3 -> match way = packed.signed_to_right with
+      | true  -> false
+      | false -> true
+    | _ -> true
+
+// Only reuse xmm15 across adjacent, emitted shifts with identical opcode,
+// shape and count. A pair store or a deferred NaN repair can take xmm15.
+let same_count : bytes -> u32 -> u32 -> bool :=
+  | b v y -> match v with
+    | 0 -> false
+    | _ when pairs.are_there b         -> false
+    | _ when marks.has_late b          -> false
+    | _ when tables.spot b (v - 1) = 0 -> false
+    | _ -> (
+      let at := constants.definition b v;
+      match constants.definition b (v - 1) with
+        | 0 -> false
+        | last when code.after b last = at ->
+          match cells.load b last = cells.load b at with
+            | true  -> cells.load b (last + 4) = y
+            | false -> false
+        | _                                -> false
+    )
 
 let shift_lanes : bytes -> u32 -> u32 -> u32 -> amount -> u32 -> u32 :=
   | b way shape d n to -> match shape with
