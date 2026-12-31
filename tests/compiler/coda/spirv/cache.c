@@ -1,4 +1,4 @@
-// Replay trusted scan and sum shaders or two wide maps with real Vulkan calls.
+// Replay trusted scan and sum shaders or wide maps with real Vulkan calls.
 // Count module creation, including injected setup failures before submit.
 #include <assert.h>
 #include <stdint.h>
@@ -92,12 +92,12 @@ static void limits(void) {
   ++b.words[0];
   assert(!fits(&a, &b));
   b = (struct recording){.count = 2, .chunk = 512, .words = {513, 1, 2}};
-  assert(payload(&b) == 4 * (1024 + 1 + 2));
-  assert(same_storage(&b, &b));
+  assert(payload(&b, 0) == 4 * (1024 + 1 + 2));
+  assert(shared_prefix(&b, &b) == 2);
   struct recording direct = {.count = 2, .words = {513, 1}};
-  assert(!same_storage(&b, &direct));
+  assert(!shared_prefix(&b, &direct));
   direct.words[0] = 1024;
-  assert(same_storage(&b, &direct) && same_storage(&direct, &b));
+  assert(shared_prefix(&b, &direct) == 2 && shared_prefix(&direct, &b) == 2);
   // Synthetic sizes near the payload limit. Smaller chunks double
   // the second set of partials without changing either host binding.
   struct recording x = {.count = 2, .chunk = 2048, .words = {4190208, 2, 2046}};
@@ -105,7 +105,19 @@ static void limits(void) {
   struct recording y = x;
   y.chunk /= 2;
   y.words[2] *= 2;
-  assert(same_storage(&x, &y) && !fits(&x, &y) && !fits(&y, &x));
+  assert(shared_prefix(&x, &y) == 2 && !fits(&x, &y) && !fits(&y, &x));
+  // A split must never lend its partials, even to a third host binding
+  // with an identical byte length.
+  direct.count = 3;
+  direct.words[2] = b.words[2];
+  assert(shared_prefix(&b, &direct) == 2 && shared_prefix(&direct, &b) == 2);
+  // The first buffer fits exactly once. One more private word tips the pair.
+  a.count = 3;
+  a.words[2] = 1048576;
+  b = (struct recording){.count = 3, .words = {1048576, 1, 1048575}};
+  assert(shared_prefix(&a, &b) == 1 && fits(&a, &b) && fits(&b, &a));
+  ++b.words[2];
+  assert(!fits(&a, &b) && !fits(&b, &a));
   a.count = 4;
   a.words[2] = a.words[3] = 1048576;
   b = a;
@@ -115,7 +127,7 @@ static void limits(void) {
   a = b;
   --b.words[0];
   ++b.words[3];
-  assert(payload(&a) == payload(&b) && !fits(&a, &b));
+  assert(payload(&a, 0) == payload(&b, 0) && !fits(&a, &b));
 }
 
 // DP vector at the request limit. Each recording uses 12 MiB. Both
@@ -143,6 +155,32 @@ static int vectors(struct gpu_session *s) {
   for (unsigned i = 0; i < 3; ++i)
     assert(s->last.buffers[i] == s->previous.buffers[i]);
   return 0;
+}
+
+// Feed the product through host memory to a 64-row reduction. Without
+// sharing the first binding these recordings exceed 16 MiB by 256 bytes.
+static void products(struct gpu_session *s) {
+  enum { n = 1048576, rows = 64, width = n / rows };
+  static uint32_t a[n], b[n], product[n];
+  struct binding map[] = {{a, n}, {b, n}, {NULL, n}};
+  struct binding sum[] = {{product, n}, {NULL, rows}};
+  for (unsigned r = 0; r < 4; ++r) {
+    uint32_t expected[rows] = {0};
+    for (unsigned i = 0; i < n; ++i) {
+      a[i] = (i + r + 1) * UINT32_C(2654435769);
+      b[i] = ~i ^ r;
+      expected[i / width] += a[i] * b[i];
+    }
+    assert(!submit_bindings(s, shader[0], length[0], n / 4, 1, 1, 1, 3, map, 0));
+    memcpy(product, s->last.mapped[2], sizeof(product));
+    for (unsigned i = 0; i < n; ++i) assert(product[i] == a[i] * b[i]);
+    assert(!submit_bindings(s, shader[1], length[1], 64, 1, rows, 1, 2, sum, 0));
+    assert(!memcmp(s->last.mapped[1], expected, sizeof(expected)));
+  }
+  assert(attempts == 2 && submissions == 8);
+  assert(live_buffers == 4 && requested == 4 * (3 * n + rows));
+  assert(s->shared == 1 && s->last.mapped[0] == s->previous.mapped[0]);
+  assert(s->last.mapped[1] != s->previous.mapped[1]);
 }
 
 // Use the same width-specialized tree for both passes and the direct sum.
@@ -209,9 +247,10 @@ static void split(struct gpu_session *s) {
 int main(int argc, char **argv) {
   int wide = argc == 4 && !strcmp(argv[1], "--vectors");
   int rows = argc == 4 && !strcmp(argv[1], "--split");
-  if (argc != 3 && !wide && !rows) return 2;
+  int mixed = argc == 4 && !strcmp(argv[1], "--products");
+  if (argc != 3 && !wide && !rows && !mixed) return 2;
   for (unsigned i = 0; i < 2; ++i) {
-    FILE *f = fopen(argv[i + 1 + (wide || rows)], "rb");
+    FILE *f = fopen(argv[i + argc - 2], "rb");
     if (!f) return 2;
     length[i] = fread(shader[i], 1, sizeof(shader[i]), f);
     if (!length[i] || length[i] % 4 || fgetc(f) != EOF || ferror(f)) return 2;
@@ -219,8 +258,9 @@ int main(int argc, char **argv) {
   }
   limits();
   struct gpu_session s = {0};
-  if (rows) {
-    split(&s);
+  if (rows || mixed) {
+    if (mixed) products(&s);
+    else split(&s);
     close_device(&s);
     assert(!live_buffers);
     assert(!s.shared && !s.last.shader && !s.previous.shader);
@@ -237,9 +277,10 @@ int main(int argc, char **argv) {
     assert(!run(&s, 0, 4, i));
     assert(!run(&s, 1, 4, ~i));
   }
-  assert(attempts == 2 && submissions == 64 && s.shared);
+  assert(attempts == 2 && submissions == 64 && s.shared == 2);
   // C changes just the size of B's output. A is least recently used.
-  assert(!run(&s, 1, 1, 33) && attempts == 3 && !s.shared);
+  assert(!run(&s, 1, 1, 33) && attempts == 3 && s.shared == 1);
+  assert(live_buffers == 3 && s.last.mapped[1] != s.previous.mapped[1]);
   assert(!run(&s, 1, 4, 34) && attempts == 3);
   assert(!run(&s, 0, 4, 35) && attempts == 4);
   failure = VK_ERROR_OUT_OF_DEVICE_MEMORY;
@@ -273,8 +314,14 @@ int main(int argc, char **argv) {
   late = 1;
   assert(!run(&s, 0, 4, 43) && attempts == 13 && submissions == 73);
   assert(!s.shared && !s.previous.shader);
-  assert(!run(&s, 1, 4, 44) && s.shared);
+  assert(!run(&s, 1, 4, 44) && s.shared == 2);
+  // Fail after borrowing only the input. Discard the private short output.
+  failure = VK_ERROR_DEVICE_LOST;
+  late = 1;
+  assert(run(&s, 1, 1, 45) && submissions == 74);
+  assert(live_buffers == 2 && !s.shared && !s.last.shader && s.previous.shader);
+  assert(!run(&s, 1, 4, 46) && attempts == 15 && submissions == 75);
   close_device(&s);
-  assert(!s.shared && !s.last.shader && !s.previous.shader);
+  assert(!live_buffers && !s.shared && !s.last.shader && !s.previous.shader);
   return 0;
 }

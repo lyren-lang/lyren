@@ -107,8 +107,8 @@ struct gpu_session {
   // Physical device choices belong to this instance, across device switches.
   struct tuned_choice *choices[2];
   struct recording last, previous;
-  // Shared host bindings stay with the survivor. Partials are private.
-  int shared;
+  // Number of leading host bindings retained by either survivor.
+  uint32_t shared;
   // Only the single-dispatch experiment supplies a timeout. An outstanding
   // fence keeps the whole session alive until the host process exits.
   const uint32_t *timeout_ms;
@@ -189,7 +189,7 @@ static void discard(struct gpu_session *s, struct recording *p) {
   }
   vkDestroyCommandPool(device, p->commands, NULL);
   vkDestroyDescriptorPool(device, p->pool, NULL);
-  uint32_t first = s->shared ? p->count : 0;
+  uint32_t first = s->shared;
   uint32_t count = p->count + (p->chunk != 0);
   s->shared = 0;
   for (uint32_t i = first; i < count; ++i) {
@@ -277,13 +277,13 @@ static size_t storage_bytes(const struct recording *p, uint32_t i) {
 }
 
 // The queue is idle and every host binding is refreshed before submission.
-// Compare the actual buffer spans, including row padding. Logical lengths
-// stay in the command key. Each split keeps its own partials after the bindings.
-static int same_storage(const struct recording *a, const struct recording *b) {
-  if (a->count != b->count) return 0;
-  for (uint32_t i = 0; i < a->count; ++i)
-    if (storage_bytes(a, i) != storage_bytes(b, i)) return 0;
-  return 1;
+// Share the longest prefix of equal physical spans, including padding.
+// Logical lengths stay in the command key. Stop before either set of partials.
+static uint32_t shared_prefix(const struct recording *a, const struct recording *b) {
+  uint32_t i = 0;
+  while (i < a->count && i < b->count && storage_bytes(a, i) == storage_bytes(b, i))
+    ++i;
+  return i;
 }
 
 static int record(struct gpu_session *s) {
@@ -324,9 +324,9 @@ static int record(struct gpu_session *s) {
   VkDescriptorSet sets[2];
   SETUP(vkAllocateDescriptorSets(device, &ai, sets));
   struct recording *other = &s->previous;
-  s->shared = same_storage(p, other);
+  s->shared = shared_prefix(p, other);
   for (uint32_t i = 0; i < count + (p->chunk != 0); ++i) {
-    if (s->shared && i < count) {
+    if (i < s->shared) {
       p->buffers[i] = other->buffers[i];
       p->memory[i] = other->memory[i];
       p->mapped[i] = other->mapped[i];
@@ -421,18 +421,16 @@ static int submit_timed(struct gpu_session *s, const VkSubmitInfo *submit) {
 
 // Count padded inputs and private partials against the same payload
 // limit as the original four host bindings.
-static uint64_t payload(const struct recording *p) {
+static uint64_t payload(const struct recording *p, uint32_t first) {
   uint64_t bytes = 0;
-  for (uint32_t i = 0; i < p->count + (p->chunk != 0); ++i)
+  for (uint32_t i = first; i < p->count + (p->chunk != 0); ++i)
     bytes += storage_bytes(p, i);
   return bytes;
 }
 
 static int fits(const struct recording *a, const struct recording *b) {
-  uint64_t extra = same_storage(a, b) ? (b->chunk ? storage_bytes(b, 2) : 0)
-                                      : payload(b);
   return a->length + b->length <= 4 * 1024 * 1024 &&
-         payload(a) + extra <= 16 * 1024 * 1024;
+         payload(a, 0) + payload(b, shared_prefix(a, b)) <= 16 * 1024 * 1024;
 }
 
 static int prepare(struct gpu_session *s, const struct recording *key,

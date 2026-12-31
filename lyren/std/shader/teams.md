@@ -446,8 +446,8 @@ Switching devices releases both. This applies to `--run` and `--typed`.
 The queue finishes before the host reads or replaces any data. The
 buffers are host coherent. Every submission refreshes the entire contents
 of each binding, including zeroes for a write-only output. No data is
-implicitly carried to the next call. Two recordings share buffers when
-each host binding has the same byte length in both, including row padding.
+implicitly carried to the next call. Two recordings share leading host
+bindings up to the first different or missing byte length, counting padding.
 The logical lengths still distinguish commands and tuning choices.
 Each recording keeps its own pipelines, commands and any partial sums.
 Either can be evicted first. The other retains the shared buffers.
@@ -498,7 +498,7 @@ The replay expects two module creations for 64 submissions. It checks
 output sentinels, eviction after changing one binding size, memory limits
 and cleanup. After reusing a sum recording with a larger output, it
 also checks that the three unwritten words are zero on the next call.
-Six injected errors on stderr are expected. They exercise recovery,
+Seven injected errors on stderr are expected. They exercise recovery,
 persistent memory pressure and device errors, including failures after
 the second recording has bound the shared buffers.
 
@@ -538,7 +538,7 @@ in four buffers on both drivers, down from 8,392,712 in six at
 
 For timing, compare [searches](#split-wide-rows) of the same `DP tune`
 bundle with and without split sharing. In a private copy of `rows.c`,
-disable sharing in `same_storage` when either chunk is nonzero for one
+disable sharing in `shared_prefix` when either chunk is nonzero for one
 of the two sessions. Use `--search` for ten alternating pairs after
 opening each device. Reverse the sessions and repeat. At 1,048,576 × 1
 the M2 Max search medians in microseconds went from 32,565.5 to 32,478
@@ -562,7 +562,20 @@ for op in times sum; do
   spirv-val --target-env vulkan1.1 "$D/$op.map.spv"
 done
 "$D/cache" --vectors "$D/times.map.spv" "$D/sum.map.spv"
+{ echo "DP sum 16384 64 1 sum"; cat "$D/ops.cw"; } |
+  "$D/compile_spirv" | tail -c +65 > "$D/rows.spv"
+"$D/cache" --products "$D/times.map.spv" "$D/rows.spv"
 ```
+
+The second replay sums each row of the product through host memory.
+Only the first binding matches. Sharing it keeps both recordings in
+12 MiB plus 256 bytes. At `2733611554` they exceeded 16 MiB by 256 bytes
+and eight submissions created eight modules. Now they create two.
+For the old host, copy only `products` and its option, omitting the final
+resource assertions. Warm both once and alternate 16 process pairs. Check
+each product and sum. Median time including startup for four rounds
+fell from 94.0 to 86.3 ms on M2 Max via MoltenVK and 316.8 to 114.4 ms on
+SwiftShader. First-round medians rose from 50.8 to 51.8 and 80.1 to 80.3 ms.
 
 ### Large replies from a Lyren program
 
