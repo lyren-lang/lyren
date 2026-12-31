@@ -16,7 +16,7 @@ and before any submission.
 
 ## Replay
 
-After [building the cache test](teams.md#repeated-calls), run two schedules.
+After [building the cache test](teams.md#repeated-calls), run the schedules below.
 The first cycles through 16, 32 and 64 rows of 16,384 words. The second
 forces a split with one, two and three rows of 349,525 words, always
 using the three-row shader. As in the [split test](teams.md#split-wide-rows),
@@ -31,7 +31,7 @@ done
 "$D/cache" --batches "$D/16384.spv" "$D/349525.spv"
 ```
 
-Each schedule runs twelve submissions. Cycling through three heights
+Each of these two schedules runs twelve submissions. Cycling through three heights
 evicts the oldest command every time. The test checks every row against
 a wrapping host sum and compares the uploaded inputs. Each schedule
 creates one shader module, down from twelve at `df51c32450`. Teardown
@@ -90,3 +90,37 @@ on M2 Max follow, with 16 process pairs per row.
 The clearest improvement was in later MoltenVK calls. Only seven of the
 sixteen direct MoltenVK processes finished sooner. Both SwiftShader
 process medians rose.
+
+## Alternating widths and heights
+
+The same `--batches` replay also interleaves six calls of each schedule,
+starting with the direct sum. Each width cycles through its three heights
+twice. On a command miss, the older recording can own exactly the pipeline
+the next call needs. Transfer its private shader copy, layouts and pipelines
+to the new recording. Rebuild the descriptors and commands for the current
+height. If both recordings shared a pipeline, the newer one still owns it
+and can lend it as usual.
+
+The twelve calls now create two shader modules, down from twelve at
+`7a1c151152`. The test checks descriptor ranges and every sum. A final
+direct call injects one allocation error after acquiring the pipeline.
+Expect one error on stderr, a fresh setup and exactly one more submission.
+The ordinary [scan and sum replay](teams.md#alternating-kernels) checks
+that a failed transfer leaves the other kernel usable.
+
+Repeat the [timing procedure](#pipeline-timing-on-apple-m2-max) with
+just the twelve interleaved calls, excluding the injected failure.
+Keep the checks on results and descriptor ranges. Both initial calls
+build pipelines. The last two columns give the medians of the five
+remaining calls per width across 16 process pairs. All times are in ms.
+
+| Driver | Process | First direct | First split | Later direct | Later split |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| MoltenVK | 95.49 → 90.28 | 45.17 → 45.14 | 2.17 → 2.16 | 1.187 → 0.691 | 1.422 → 0.721 |
+| SwiftShader | 995.68 → 213.41 | 61.29 → 62.10 | 104.96 → 107.19 | 52.683 → 0.449 | 105.173 → 1.632 |
+
+Fifteen MoltenVK processes and all sixteen SwiftShader processes finished
+sooner. Each of the 160 later calls per driver took less time. Both initial
+SwiftShader medians rose. The replay forces the split on SwiftShader.
+The normal CPU search still skips it. This measures host pipeline reuse
+with identical shaders. It does not measure faster shader execution.

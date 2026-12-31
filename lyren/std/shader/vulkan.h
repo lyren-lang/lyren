@@ -183,12 +183,8 @@ static int open_device(struct gpu_session *s, VkPhysicalDevice gpu) {
   return 0;
 }
 
-static void discard(struct gpu_session *s, struct recording *p) {
+static void discard_commands(struct gpu_session *s, struct recording *p) {
   VkDevice device = s->device;
-  if (!p->shader) {
-    *p = (struct recording){0};
-    return;
-  }
   vkDestroyCommandPool(device, p->commands, NULL);
   vkDestroyDescriptorPool(device, p->pool, NULL);
   uint32_t first = s->shared;
@@ -199,6 +195,15 @@ static void discard(struct gpu_session *s, struct recording *p) {
     vkDestroyBuffer(device, p->buffers[i], NULL);
     vkFreeMemory(device, p->memory[i], NULL);
   }
+}
+
+static void discard(struct gpu_session *s, struct recording *p) {
+  VkDevice device = s->device;
+  if (!p->shader) {
+    *p = (struct recording){0};
+    return;
+  }
+  discard_commands(s, p);
   if (s->shared_pipeline) {
     s->shared_pipeline = 0;
   } else {
@@ -301,19 +306,25 @@ static uint32_t shared_prefix(const struct recording *owner,
 
 // The descriptor count fixes the layout. Only a split sum specializes
 // the shader, once for the chunk and once for the partials per row.
-static int same_pipeline(const struct recording *a, const struct recording *b) {
+static int same_pipeline(const struct recording *a, const struct recording *b,
+                         const uint32_t *shader) {
   return a->shader && a->count == b->count && a->chunk == b->chunk &&
          (!a->chunk || a->words[2] / a->height == b->words[2] / b->height) &&
-         a->length == b->length && !memcmp(a->shader, b->shader, a->length);
+         a->length == b->length && !memcmp(a->shader, shader, a->length);
+}
+
+static void copy_pipeline(struct recording *p, const struct recording *other) {
+  p->layout = other->layout;
+  p->pipeline_layout = other->pipeline_layout;
+  p->pipeline[0] = other->pipeline[0];
+  p->pipeline[1] = other->pipeline[1];
 }
 
 static int prepare_pipeline(struct gpu_session *s, uint32_t passes) {
   struct recording *p = &s->last, *other = &s->previous;
-  if (same_pipeline(other, p)) {
-    p->layout = other->layout;
-    p->pipeline_layout = other->pipeline_layout;
-    p->pipeline[0] = other->pipeline[0];
-    p->pipeline[1] = other->pipeline[1];
+  if (p->layout) return 0;
+  if (same_pipeline(other, p, p->shader)) {
+    copy_pipeline(p, other);
     s->shared_pipeline = 1;
     return 0;
   }
@@ -482,18 +493,35 @@ static int prepare(struct gpu_session *s, const struct recording *key,
     return 0;
   }
 
-  discard(s, other);
+  // A failed recording can leave only the older entry alive.
+  if (!p->shader && other->shader) {
+    *p = *other;
+    *other = (struct recording){0};
+  }
+  struct recording next = *key;
+  // Keep the evicted entry's private pipeline when only the commands
+  // change. A shared pipeline is already available from the survivor.
+  if (!s->shared_pipeline && same_pipeline(other, key, shader)) {
+    discard_commands(s, other);
+    next.shader = other->shader;
+    copy_pipeline(&next, other);
+    *other = (struct recording){0};
+  } else {
+    discard(s, other);
+  }
   if (fits(p, key)) {
     *other = *p;
   } else {
     discard(s, p);
   }
+  *p = next;
   for (;;) {
-    *p = *key;
-    p->shader = malloc(key->length);
+    if (!p->shader) {
+      p->shader = malloc(key->length);
+      if (p->shader) memcpy(p->shader, shader, key->length);
+    }
     int result = -1;
     if (p->shader) {
-      memcpy(p->shader, shader, key->length);
       result = record(s);
       if (!result) return 0;
     }
@@ -502,6 +530,7 @@ static int prepare(struct gpu_session *s, const struct recording *key,
     // No command was submitted. Release the one remaining recording
     // before trying again with the original single-recording footprint.
     discard(s, other);
+    *p = *key;
   }
 }
 

@@ -327,21 +327,61 @@ static void batches(struct gpu_session *s, unsigned split) {
   uint64_t private_bytes = 4 * heights * 4 * parts;
   assert(requested - start == host + private_bytes);
   struct recording key = s->last;
-  assert(same_pipeline(&s->last, &s->previous));
+  assert(same_pipeline(&s->last, &s->previous, s->previous.shader));
   // Compare an equal-length edit without submitting the changed module.
   key.shader = shader[split];
   key.shader[2] ^= 1;
-  assert(!same_pipeline(&s->last, &key));
+  assert(!same_pipeline(&s->last, &key, key.shader));
   key.shader[2] ^= 1;
   ++key.count;
-  assert(!same_pipeline(&s->last, &key));
+  assert(!same_pipeline(&s->last, &key, key.shader));
   if (split) {
     key = s->last;
     key.words[2] += key.height;
-    assert(!same_pipeline(&s->last, &key));
+    assert(!same_pipeline(&s->last, &key, key.shader));
   }
   release_device(s);
   assert(!s->shared_pipeline && !live_buffers);
+}
+
+// Change both heights while alternating between two different pipelines.
+// Each new command replaces the older one, never its immediate predecessor.
+static void interleave(struct gpu_session *s) {
+  static uint32_t input[1048576];
+  unsigned before = attempts;
+  for (unsigned r = 0; r < 12; ++r) {
+    unsigned split = r % 2;
+    unsigned width = split ? 349525 : 16384;
+    unsigned batch = r / 2 % 3;
+    unsigned rows = split ? batch + 1 : 16u << batch;
+    unsigned words = width * rows;
+    uint32_t expected[64] = {0};
+    for (unsigned i = 0; i < words; ++i) {
+      input[i] = (i + r) * UINT32_C(2654435769);
+      expected[i / width] += input[i];
+    }
+    struct binding b[] = {{input, words}, {NULL, rows}};
+    writes = 0;
+    assert(!submit_bindings(s, shader[split], length[split], 64, 1, rows,
+                            1, 2, b, split ? 2048 : 0));
+    assert(writes == (split ? 4 : 2));
+    assert(ranges[0] == 4 * rows * (split ? 171 * 2048 : width));
+    assert(ranges[writes - 1] == 4 * rows);
+    if (split) assert(ranges[1] == 4 * rows * 171 && ranges[2] == ranges[1]);
+    assert(!memcmp(s->last.mapped[1], expected, 4 * rows));
+    assert(!s->shared_pipeline);
+  }
+  assert(attempts == before + 2);
+
+  // A retry must drop the transferred direct pipeline and start fresh.
+  failure = VK_ERROR_OUT_OF_HOST_MEMORY;
+  late = 1;
+  struct binding retry[] = {{NULL, 16 * 16384}, {NULL, 16}};
+  assert(!submit_bindings(s, shader[0], length[0], 64, 1, 16, 1, 2, retry, 0));
+  assert(!s->previous.shader && !s->shared_pipeline && attempts == before + 3);
+  for (unsigned i = 0; i < 16; ++i) assert(!s->last.mapped[1][i]);
+  release_device(s);
+  assert(!live_buffers);
 }
 
 int main(int argc, char **argv) {
@@ -364,6 +404,8 @@ int main(int argc, char **argv) {
     assert(destroyed == 1 && submissions == 12);
     batches(&s, 1);
     assert(destroyed == 3 && submissions == 24);
+    interleave(&s);
+    assert(destroyed == 7 && submissions == 37);
     close_device(&s);
     return 0;
   }
@@ -393,6 +435,12 @@ int main(int argc, char **argv) {
   assert(live_buffers == 2 && s.last.mapped[1] == s.previous.mapped[1]);
   assert(!run(&s, 1, 4, 34) && attempts == 2);
   assert(!run(&s, 0, 4, 35) && attempts == 3);
+  // Fail after taking the older sum pipeline. Only the scan survives.
+  failure = VK_ERROR_DEVICE_LOST;
+  late = 1;
+  assert(run(&s, 1, 1, 36) && attempts == 3 && submissions == 67);
+  assert(!s.last.shader && s.previous.shader && !s.shared_pipeline);
+  assert(!memcmp(s.previous.shader, shader[0], length[0]));
   failure = VK_ERROR_OUT_OF_DEVICE_MEMORY;
   failures = 1;
   assert(!run(&s, 1, 1, 36) && attempts == 5 && submissions == 68);

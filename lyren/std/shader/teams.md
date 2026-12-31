@@ -497,7 +497,7 @@ The replay expects two module creations for 64 submissions. It checks
 output sentinels, eviction after changing one binding size, memory limits
 and cleanup. After reusing a sum recording with a larger output, it
 also checks that the three unwritten words are zero on the next call.
-Eight injected errors on stderr are expected. They exercise recovery,
+Nine injected errors on stderr are expected. They exercise recovery,
 persistent memory pressure and device errors, including failures after
 the second recording has bound the shared buffers.
 
