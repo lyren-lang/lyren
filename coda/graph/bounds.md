@@ -12,7 +12,7 @@ The `ranges` pass tracks unsigned `[min, max]` bounds for `i32` values. [bounds.
 | `check` operand nonzero | Remove `check` |
 | Switch case impossible | Drop edge; collapse if 1 edge remains |
 
-Divisions stay while divisor can be `0`. For `wrap (x & mask)`, the low 32 bits of a constant mask bound the result. Per-block work caps may leave some tests undecided.
+Divisions stay while divisor can be `0`. For `wrap (x & mask)`, the low 32 bits of a constant mask bound the result. A word of 64 bits has no bounds, but `(x & mask) <u limit` is true where both literals have no high half and the mask is below the limit, as in the [wide masks](../../tests/compiler/coda/graph/modules/wide_masks.coda) that guard a shift count. Per-block work caps may leave some tests undecided.
 
 ## Bounds from callers
 
