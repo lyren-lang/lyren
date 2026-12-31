@@ -165,7 +165,7 @@ incomplete batch.
 Compare against `99b173991c`. At 159 × 129 the old dispatch used
 129 groups. Now nine groups suffice. Each lane sums 39 words and
 the first lane adds the last three. Only one row is live in group
-eight. At 127 rows the original tree still runs.
+eight. For 96–127 rows see [six groups](short_sums.md#six-groups).
 
 Use the loop and reverse sweep above with this list. The first
 36 shapes have whole batches. The next 93 cover all nonzero

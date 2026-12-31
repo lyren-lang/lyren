@@ -39,7 +39,7 @@ of 15.88 and 14.91.
 A pilot at 127 × 351 went from 430.5 to 456.5 µs on M2 Max and
 from 203 to 194.5 µs in reverse. At 64 rows just 13 of 19 widths
 improved in each direction. Keep the tree below 128 rows for widths
-above 16. The cutoff is empirical.
+from 17 through 128. The cutoff is empirical.
 
 ## Prefix scans
 
@@ -179,3 +179,44 @@ In a pilot covering every width from 97 to 128 at 512, 1,024 and one
 intermediate row count per width, only 45 of 96 M2 Max medians fell
 forward and 43 in reverse. Larger batches could lose even with no
 tail. At 120 × 8,192 the old to new ratios were 0.96 both ways.
+
+## Six groups
+
+For integer sums of 129–512 words, 96 rows give six groups of
+16 rows. At 159 × 97 a seventh group has one live row. Its four
+lanes each add 39 words and the first lane adds the last three.
+The other lanes still reach the barrier. At 95 rows keep one group
+per row.
+
+Compare against `522cb626f2` with the [same loop and reverse
+sweep](rows.md#whole-batches-for-four-lanes). Use this list in
+place of the original batches.
+
+```bash
+{
+  for base in 129 225 321 481; do
+    for ((i = 0; i < 32; ++i)); do
+      echo "$((base + i)) $((96 + (i * 17 + base / 32) % 32))"
+    done
+  done
+  for n in 129 159 255 511 {160..512..32}; do
+    for r in 96 97 127; do echo "$n $r"; done
+  done
+} > "$D/batches"
+```
+
+Each of the 176 shapes had six warmups and 32 alternating pairs
+per direction. Times include transfers and completion. On M2 Max
+via MoltenVK the median fell for 175 shapes forward and all 176
+in reverse. The median of the ratios of old to new medians was
+1.051 and 1.055. The middle half ranged from 1.038 to 1.068
+and 1.041 to 1.071. At 159 × 97 the median fell from 216 to
+201.5 µs and from 196 to 184 µs. At 323 × 108 it rose from
+203.5 to 206.5 µs forward and fell from 198 to 190.5 µs in reverse.
+SwiftShader improved on all shapes in both sweeps, with median
+ratios of 4.62 and 4.65.
+
+A pilot starting at 64 rows lost in both directions at 416 × 64,
+416 × 65 and 511 × 64 on M2 Max. At 511 × 64 the median rose
+from 168.5 to 174 µs and from 318 to 327.5 µs. The six-group
+cutoff is empirical.
