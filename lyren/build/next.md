@@ -133,6 +133,10 @@ declarations. An example inside a multiline literal cannot add imports or
 classify its file as a standard module.
 Only a module with callable exports or the entry point
 contributes an object to `coda_link` after excluding standard modules.
+Only those cuts ask `lsp_check M` for type marks. The others use
+`lsp_check C`, keeping the same scope, type, settlement and staging
+checks. The [staging test](tests/separate_declarations.lyr) records
+`C C M` for two constant providers and an entry point returning 42.
 Each object has its own offset in the shared data area. Large `nat` and
 `int` literals use that offset for their digit blocks just as strings do
 for their bytes. The splitter counts long numerals when reserving space.
