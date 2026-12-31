@@ -193,6 +193,14 @@ and the last field is zero. Taking the low 13 bits of the mixed word
 would use only 2,048 slots for all products. Use the high 13 bits
 instead. A hit still requires a live record with matching fields.
 
+For a numeral limb pointing to another limb, take bits 2 through 14 of
+the mixed word, counting from zero. With a fixed low digit the bottom two
+bits cannot distinguish links to aligned records. The last limb record
+holds the most significant digit directly. Losing it can force the checker
+to rebuild every limb below it, so try the high 13 bits first there and
+use bits 2 through 14 as a second choice. Both probes check the live range
+and fields. Intermediate links need only one probe.
+
 For numerals of the same type that fit in one limb, adding 8,192
 leaves the low 13 bits of the mixed word unchanged. Add the next
 13 bits of the value before choosing a slot. Values below 8,192
