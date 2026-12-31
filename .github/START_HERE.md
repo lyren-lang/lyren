@@ -171,11 +171,13 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
 - [Sums](../lyren/compiler/dependent/sums.md#sharing-a-closed-method) reuse closed motives/methods (suite 35: two 80-addition folds); [checking releases scratch](../lyren/compiler/dependent/specialize.md#sharing-during-checking) (Hall, interpolation, folds, certificates) and CLI exports `schedule`, `max_flow`, `reed_solomon` ([binder reuse](../lyren/compiler/dependent/specialize.md#keeping-a-binder)), monads, lists, stable, [locks](../lyren/compiler/dependent/pairs.md#structures), [range transports](../lyren/std/proof/README.md#recovering-the-range-of-any-map-into-a-set), `menger`, and `dilworth` ([longer fresh units](../lyren/compiler/dependent/modules.md#audit-request)).
 - Suite 20 checks [constructor order across mutual sums](../lyren/compiler/dependent/trusted.md#constructor-order), [delayed bodies](../lyren/compiler/dependent/trusted.md#delayed-unfolding)/[domains](../lyren/compiler/dependent/implicits.md#calls-of-transparent-functions) and [nested function](../tests/compiler/evidence/usages.md#nested-function-types)/[pair types](../tests/compiler/evidence/usages.md#nested-pair-types); suite 92 checks [accepted-module LF header](../lyren/compiler/dependent/modules.md#checked-once); [long natural equality errors](../lyren/compiler/dependent/paths.md#reading-a-long-equality-error) inspect ≤4 reordered products/side and differing digits.
 - [Suite 92](../tests/compiler/evidence/theorems.lyr) checks `limits.lyr`, its imports
-  and twelve more uses of `product_kept` in one request D. For the transparent
-  example in [#8785](https://github.com/lyren-lang/lyren/issues/8785), run
-  `lyr check --dependent fuel_probe.lyr` beside the three imported theorem files.
-  On Darwin arm64, [delaying function and pair domains](../tests/compiler/evidence/usages.md#delaying-a-domain)
-  raises the count from nineteen at `e41e7d1895` to twenty copies of
+  and [seventeen uses](../tests/compiler/evidence/usages.md#probing-a-long-environment)
+  of `product_kept` after the original proof in one request D.
+  For the example in [#8785](https://github.com/lyren-lang/lyren/issues/8785),
+  run `lyr check --dependent fuel_probe.lyr` beside the three imported theorem files.
+  On Darwin arm64,
+  [delaying domains](../tests/compiler/evidence/usages.md#delaying-a-domain)
+  raises the count from nineteen at `2007631a26` to twenty copies of
   `functions_pairs` (suffixes `_2` through `_20` after the first). Export
   with an empty policy rises from sixteen to seventeen. Check the next
   copy for E39 during kernel replay in each case.

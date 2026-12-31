@@ -173,7 +173,7 @@ which side repeats. A pair against a neutral still uses projection.
 that determines the order a discarded proof must establish.
 [Suite 92](../../../tests/compiler/evidence/theorems.lyr) repeats the state
 monad construction and rejects a different state set for the last adjunction.
-It also checks `limits.lyr` with twelve more uses of `product_kept` under one
+It also checks `limits.lyr` with seventeen more uses of `product_kept` under one
 fuel budget and rejects a wrong second projection
 ([#8785](https://github.com/lyren-lang/lyren/issues/8785)).
 
@@ -183,7 +183,8 @@ caller's environment and collects inputs while the next body is a plain
 lambda. A function or pair domain keeps its outer tag when rebound, so
 this step can skip opening either domain. For other domains, check whether
 substitution exposes an order and open the binder first in that case to
-introduce the proof ([scope cases 229–231](../../../tests/compiler/evidence/usages.md#delaying-a-domain)).
+introduce the proof
+([cases 229–231](../../../tests/compiler/evidence/usages.md#delaying-a-domain)).
 Source calls still need the substituted domain to check the argument.
 Only a complete value enters the application cache. For these
 inner calls the kernel still [substitutes](substitution.lyr) one argument
@@ -291,7 +292,11 @@ check both paths.
 in the position word of cell 25. Each extension takes the smaller of its key
 and the bound for the tail. A saved call contributes its lambda key. A plain
 binding has a zero bound, which propagates through all extensions.
-Only a key strictly below the bound can skip the search. Equal keys still
+Only a key strictly below the bound can skip the search. This also lets
+the elaborator keep a binder when a key is absent from more than 32
+bindings.
+[Cases 232–239](../../../tests/compiler/evidence/usages.md#probing-a-long-environment)
+check that an unfinished search still forces substitution. Equal keys
 select the innermost binding. The independent lookup in
 [`assigned`](kernel_uses.lyr) ignores the bound.
 

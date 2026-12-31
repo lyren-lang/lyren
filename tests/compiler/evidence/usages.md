@@ -194,6 +194,32 @@ only the final claim to `x+1` must reach the proof and give `E38@11411`.
 The [numeric label cases](proofs.lyr) stay in suite 92 so that the
 plain binder has room for the generated test in suite 35.
 
+## Probing a long environment
+
+[Scope cases](../../../lyren/compiler/dependent/tests/assigned.lyr)
+232–237 put 33 bindings for a newer key in front of the tail below.
+A reuse probe has 32 steps. For 232 and 233 a lower bound strictly
+above `w` proves that `w -> w` can stay in a full arena. The other
+cases need a substitution and must return `nat -> nat`.
+
+| Byte | Tail |
+| --- | --- |
+| 232 | Empty. |
+| 233 | A saved call on a newer key. |
+| 234 | An argument binding for `w`, equal to the lower bound. |
+| 235 | A plain binding for `w`, with zero as the bound. |
+| 236 | A saved call binding `w`. |
+| 237 | `w` then an older key. Only the codomain of `nat -> w` needs it. |
+
+Cases 238 and 239 have only the binding for `w`. In `nat -> (nat = w)`
+and `nat -> (w = nat)`, each endpoint must become `nat`. A scan can
+stop as soon as one child needs substitution. It must visit the last
+child if every preceding child is unchanged.
+
+All eight reply `K`. Treating an exhausted search as a miss loses the
+substitutions in 234–237. Excluding the key at the bound loses 234 and
+236.
+
 ## Symbolic substitution
 
 In [assigned.lyr](../../../lyren/compiler/dependent/tests/assigned.lyr),
