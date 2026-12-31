@@ -277,13 +277,13 @@ static size_t storage_bytes(const struct recording *p, uint32_t i) {
 }
 
 // The queue is idle and every host binding is refreshed before submission.
-// A split can borrow the host bindings only without padding. The partials
-// after those bindings are always owned by the individual recording.
+// Compare the actual buffer spans, including row padding. Logical lengths
+// stay in the command key. Each split keeps its own partials after the bindings.
 static int same_storage(const struct recording *a, const struct recording *b) {
-  return a->count == b->count &&
-         (!a->chunk || a->words[2] * a->chunk == a->words[0]) &&
-         (!b->chunk || b->words[2] * b->chunk == b->words[0]) &&
-         !memcmp(a->words, b->words, a->count * sizeof(*a->words));
+  if (a->count != b->count) return 0;
+  for (uint32_t i = 0; i < a->count; ++i)
+    if (storage_bytes(a, i) != storage_bytes(b, i)) return 0;
+  return 1;
 }
 
 static int record(struct gpu_session *s) {

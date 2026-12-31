@@ -446,8 +446,9 @@ Switching devices releases both. This applies to `--run` and `--typed`.
 The queue finishes before the host reads or replaces any data. The
 buffers are host coherent. Every submission refreshes the entire contents
 of each binding, including zeroes for a write-only output. No data is
-implicitly carried to the next call. Recordings with identical host
-binding sizes in order share the buffers unless either needs row padding.
+implicitly carried to the next call. Two recordings share buffers when
+each host binding has the same byte length in both, including row padding.
+The logical lengths still distinguish commands and tuning choices.
 Each recording keeps its own pipelines, commands and any partial sums.
 Either can be evicted first. The other retains the shared buffers.
 
@@ -525,7 +526,15 @@ done
 On M2 Max via MoltenVK and on SwiftShader, holding the direct and split
 recordings for 1,048,576 words used three buffers requesting 4,196,356
 bytes in total. Separate storage took five buffers and 8,390,664 bytes.
-These counts exclude driver overhead. The padded pair still needs five.
+These counts exclude driver overhead. At 1,048,575 words the direct
+input is one word shorter than the split input, so that pair needs five.
+
+The last eight calls alternate **two split reductions** of 1,048,576
+and 1,048,575 words. Both inputs occupy 1,048,576 words after padding.
+The last word changes from data to zero and back. With separate partials
+of 512 words each, the two recordings together requested 4,198,404 bytes
+in four buffers on both drivers, down from 8,392,712 in six at
+`80606897d1`. This measures storage. It gives no timing guarantee.
 
 For timing, compare [searches](#split-wide-rows) of the same `DP tune`
 bundle with and without split sharing. In a private copy of `rows.c`,

@@ -93,7 +93,11 @@ static void limits(void) {
   assert(!fits(&a, &b));
   b = (struct recording){.count = 2, .chunk = 512, .words = {513, 1, 2}};
   assert(payload(&b) == 4 * (1024 + 1 + 2));
-  assert(!same_storage(&b, &b));
+  assert(same_storage(&b, &b));
+  struct recording direct = {.count = 2, .words = {513, 1}};
+  assert(!same_storage(&b, &direct));
+  direct.words[0] = 1024;
+  assert(same_storage(&b, &direct) && same_storage(&direct, &b));
   // Synthetic sizes near the payload limit. Smaller chunks double
   // the second set of partials without changing either host binding.
   struct recording x = {.count = 2, .chunk = 2048, .words = {4190208, 2, 2046}};
@@ -187,6 +191,19 @@ static void split(struct gpu_session *s) {
   assert(!reduction(s, 1, 2048) && !s->shared);
   assert(!reduction(s, 1, 0) && attempts == 9);
   assert(live_buffers == 5 && submissions == 10);
+
+  // Both split inputs fill the same span. Alternate a nonzero final
+  // word with a padding zero. Only the two partial buffers are private.
+  release_device(s);
+  assert(!live_buffers);
+  uint64_t before = requested;
+  for (unsigned i = 0; i < 8; ++i)
+    assert(!reduction(s, i % 2, 2048));
+  assert(attempts == 11 && submissions == 18);
+  assert(live_buffers == 4 && requested - before == 4 * (1048576 + 1 + 2 * 512));
+  assert(s->shared && s->last.mapped[0] == s->previous.mapped[0]);
+  assert(s->last.mapped[1] == s->previous.mapped[1]);
+  assert(s->last.mapped[2] != s->previous.mapped[2]);
 }
 
 int main(int argc, char **argv) {
