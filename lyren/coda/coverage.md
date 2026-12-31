@@ -393,8 +393,9 @@ The second table has what is only not built. No chapter speaks against it.
 | A cleanup of a cancelled child that fails with an owner of more than 64 bytes, or with one that has other parts than `bool` and `u32` | None yet |
 | A `join` or a `race` with tasks that a function or a value gets. One that has a name or a `match` around it [runs](suspension.md#tasks-of-a-scope) if each use awaits it, or each one is a child of a group | None yet |
 | An owner with a destructor in an arm of a `match`, in a unit that also has a `nat` or an `int` of no known range, such as `1 < 2` | None yet |
-| A closure that composes functions with functions as inputs | `MEM.OWN.053` |
-| A function at all types that gives a provider, one that gives it as a future, and one that takes a loan beside it. Any other call [runs in its own place](providers.md#functions-that-give-a-provider) | `MEM.ALLOC.084` |
+| A closure that composes functions with functions as inputs, as the function value it gives [holds another one](moved_envs.lyr) | `MEM.OWN.053`, [`composed_over_functions`](../../tests/compiler/coda/next/program_refusals.txt) |
+| A function at all types that gives a provider, one that takes a loan beside it, and one that gives it as a future and takes an owner. Any other call [runs in its own place](providers.md#functions-that-give-a-provider) | [`provider_of_a_future_beside_an_owner`](../../tests/compiler/coda/next/program_refusals.txt) |
+| A place that starts at a multiple of 2^30, which no frame has | [`layout_frame_offset_wrap`](../../tests/compiler/coda/next/refusals.txt) |
 | A `spawn` in a turn that may go on without its result. The scope needs [room for each turn](suspension.md#9-what-stays-open) ([#3582](https://github.com/lyren-lang/lyren/issues/3582)). In an arm without `next` it runs | `MEM.BORROW.427`, `scope_repeated_spawn`, [`scope_spawn_around_last_turn`, `scope_spawn_before_next`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A function at all types in a tuple, in another function without a name, or as a local name that calls take at two types | `INF.RANK.018`, `INF.RANK.042`, `INF.NAME.040` |
 | A function with a failure behind a letter or as a lambda that is called at once, and `string.copy` as a value | `EFF.FAIL.291`, `INF.APP.654`, `MEM.OWN.365`, `MEM.TEXT.038` |

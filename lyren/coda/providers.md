@@ -103,6 +103,9 @@ attacks on [ownership](../../tests/soundness/ownership) fail on that day.
 
 In a program a call of such a function runs in its own place ([given_providers.lyr](given_providers.lyr)): `make 2` with `| n -> arena n` becomes `(let n := 2; arena n)`. The counter then lies in the frame of the caller, and no function gives it. This also holds for a provider in a tuple, a record or a sum, for a handler as `alloc p`, and for a function that a `let` names, which goes once all of its uses are calls. The call stays as it is, and the rules above refuse it, for:
 
-- a function at all types, a function value and a future;
+- a function at all types and a function value;
+- a future that is not awaited where the call is, or whose maker takes an owner;
 - an input that is a loan, since a `let` has no place for it;
 - more than 64 such calls in a program, copies included.
+
+A maker whose body is a future gives the provider where the call is awaited: with `| n -> future (arena n)`, `(make 2).await` becomes `(let n := 2; arena n)` too. The work of such a future runs in the turn of the caller, so a `give_turn` in it works as before.
