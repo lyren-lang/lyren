@@ -84,9 +84,10 @@ is the median across widths of the old median divided by the new one.
 | SwiftShader | 40/64 | 1.021 | 38/64 | 1.072 |
 
 At 14,337 words the M2 Max medians in µs fell from 258 to 244
-and from 263 to 252. At 16,368 they rose from 231 to 237 and
-from 620.5 to 626.5. The latter width also lost both ways in a
-pilot. On SwiftShader at 16,021 the reverse median rose from
+and from 263 to 252. At 15,344 they rose from 231.5 to 236 and
+from 229 to 233. At 16,368 they rose from 231 to 237 and from
+620.5 to 626.5. The latter width also lost both ways in a pilot.
+On SwiftShader at 16,021 the reverse median rose from
 691.5 to 792.5.
 
 Four groups would reread twelve chunks in place of four. In a
@@ -94,3 +95,57 @@ pilot on these widths they reduced M2 Max medians in 63 cases
 each way, but only 19 and 18 on SwiftShader. Splitting two rows
 into two groups each also lost on SwiftShader, with just 9 and 18
 lower medians among 39 widths. Keep those rows on one group each.
+
+### First launch and reuse
+
+The warm comparison excludes setup. To include it, use the same
+two compilers and build the current [row host](../../tests/compiler/coda/spirv/rows.c).
+Run once per driver with a separate output directory.
+
+```bash
+for n in 14337 14848 15344 15360 16368 16383; do
+  { echo "DP scan $n 1 1 sum"; cat "$D/ops.cw"; } > "$D/in"
+  "$before" < "$D/in" > "$D/old.rows"
+  "$D/compile_spirv" < "$D/in" > "$D/new.rows"
+  for ((i=0; i<10; ++i)); do
+    left=old right=new
+    if ((i % 2)); then left=new right=old; fi
+    "$D/rows" --scan-series "$D/$left.rows" "$D/$right.rows" \
+      > "$D/$n-$i.csv" || exit 1
+  done
+done
+```
+
+Each process opens a separate session per shader on the primary
+device. Time all 2,048 launches per session, starting with empty
+recordings. Include pipeline construction, recording, transfers,
+submission and completion. Exclude opening the device, reading the
+files and checking every input and prefix against the scalar loop.
+The shaders take turns launching first on successive rounds.
+
+For a total over N launches, sum the first N entries in each of
+columns four and five (nanoseconds). Column four belongs to the
+left argument throughout. It runs first on round zero.
+Compare the five even runs with the five odd runs **within each
+column**. On M2 Max at 14,337 words, the old shader's first launch
+took a median 16.57 ms in the first position and 2.15 ms in the second.
+
+At 14,337 words these are median cumulative times in ms, from
+one group to two. On M2 Max both positions lost at 32 launches
+and gained at 128. SwiftShader still lost in both positions at 128.
+
+| Launches | M2 Max first | M2 Max second | SwiftShader first | SwiftShader second |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 16.57 → 18.56 | 2.15 → 2.61 | 221.85 → 234.20 | 220.33 → 229.40 |
+| 32 | 24.91 → 26.25 | 10.38 → 10.48 | 224.74 → 237.38 | 223.38 → 232.31 |
+| 128 | 50.02 → 49.52 | 35.27 → 34.02 | 232.96 → 246.31 | 232.98 → 239.86 |
+| 512 | 150.91 → 144.41 | 133.92 → 128.77 | 267.44 → 289.98 | 277.77 → 270.26 |
+| 2,048 | 564.01 → 526.26 | 542.43 → 513.85 | 413.54 → 414.46 | 421.24 → 391.49 |
+
+Across all six widths, the first launch cost more in 11 of 12
+M2 Max comparisons and all 12 on SwiftShader. At 2,048 launches
+the split reduced totals in nine and eight comparisons respectively.
+At 15,344 words both M2 Max medians still rose, from 520.71 to
+529.07 ms and from 498.21 to 519.72 ms. At 16,368 the first fell
+from 508.75 to 508.15 ms and the second rose from 477.67 to 500.53 ms.
+The warm ratios alone cannot predict a break-even point.

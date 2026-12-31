@@ -112,7 +112,7 @@ static int choices(struct gpu_session *s, const struct variant *plans,
 // Compare row groups or split scans with either layout or a lane per row.
 // Change a different word of every input row each round.
 enum operation {
-  scan_rows, sum_rows, float_rows, indexed_fold, tuned_rows, search_rows
+  scan_rows, sum_rows, float_rows, indexed_fold, tuned_rows, search_rows, scan_series
 };
 
 // Accept the previous two groups per row as well as the current four
@@ -140,8 +140,13 @@ static uint32_t float_word(uint32_t value) {
 
 static int compare_rows(char **paths, enum operation op) {
   int search = op == search_rows;
-  int sum = op != scan_rows, tuned = search || op == tuned_rows;
+  int series = op == scan_series;
+  int sum = op != scan_rows && !series, tuned = search || op == tuned_rows;
   unsigned skip = search ? 0 : 6, pairs = search ? 10 : 32;
+  if (series) {
+    skip = 0;
+    pairs = 2048;
+  }
   static uint32_t code[2][tune_words], source[max_count];
   uint32_t header[2][16];
   size_t length[2];
@@ -224,17 +229,18 @@ static int compare_rows(char **paths, enum operation op) {
         memcpy(shader, code[k], length[k]);
         if (!variants(plans, length[k] / 4)) goto done;
       }
-      if (search) {
-        // Start each search on the open primary device with empty
-        // recordings and choices. Device switches stay inside the timer.
+      if (search || (series && !round)) {
+        // Each search starts with empty recordings. A scan series times
+        // the first recording and its reuse in two independent sessions.
         close_device(&gpu[k]);
         gpu[k] = (struct gpu_session){0};
         if (open_instance(&gpu[k]) || select_device(&gpu[k], gpu[k].primary))
           goto done;
       }
+      struct gpu_session *session = series ? &gpu[k] : gpu;
       uint64_t start = nanos();
       int status = tuned ? tune(&gpu[k], plans, length[k], b)
-                         : launch(gpu, code[k], length[k], header[k][1], 1,
+                         : launch(session, code[k], length[k], header[k][1], 1,
                                   header[k][2], 1, 2, b);
       uint64_t end = nanos();
       if (status || !start || end <= start || memcmp(input, source, 4 * words) ||
@@ -303,6 +309,8 @@ int main(int argc, char **argv) {
     return compare_sixth(argv + 2);
   if (argc == 4 && !strcmp(argv[1], "--indexed"))
     return compare_rows(argv + 2, indexed_fold);
+  if (argc == 4 && !strcmp(argv[1], "--scan-series"))
+    return compare_rows(argv + 2, scan_series);
   if (argc == 4 && !strcmp(argv[1], "--search"))
     return compare_rows(argv + 2, search_rows);
   if (argc == 4 && !strcmp(argv[1], "--tuned"))
