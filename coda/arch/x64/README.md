@@ -72,6 +72,12 @@ result that takes the register of a call, whose lowering in turns has to equal t
 [product_inherit](../../../tests/compiler/coda/graph/modules/product_inherit.coda).
 
 - **Fixed-reg tracking & products:** [products.lyr](products.lyr) tracks liveness in `rax`/`rcx`/`rdx` across blocks to avoid dead saves, fuses adjacent 64-bit `mul`/`mul_high_u` on equal operands into one `mul`, and restores a wrapping `i32` sum in `rax`/`rdx` via 32-bit `lea` if both inputs survive in other registers ([across_product](../../../tests/compiler/coda/graph/modules/bounded.coda)).
+- **Leading zeros**. [The matcher](../../machine/bit_counts.lyr) follows
+  the six shifts and ORs that fill a word below its highest set bit.
+  Counting the ones in the complement takes one `bsr`, a zero selection
+  and an XOR with 63. On zero, select 127 before the XOR to return 64.
+  This works without LZCNT. [The tests](../../../tests/compiler/coda/graph/modules/leading.coda)
+  also return an intermediate value to keep the arithmetic live.
 - **Trailing zeros**. [The shared matcher](../../machine/bit_counts.lyr)
   recognizes the population count of `(~x) & (x - 1)` in a block. Both
   operations must read the same word. [The scan](products.lyr) uses

@@ -1,5 +1,5 @@
 // Match the arithmetic of count_ones before instruction selection. The target
-// either counts all bits or needs the specific mask below the first set bit.
+// can count all bits, or only the zeros at one end of a word.
 // A read count of three must be distinguishable from two.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
@@ -15,6 +15,7 @@ let env.package.machine.tables
 let {pub} goal := (
   | population
   | trailing
+  | leading
 )
 
 // The top byte of a product by 0x01010101... sums the byte counts.
@@ -27,10 +28,20 @@ let {pub} finish : bytes -> goal -> u32 -> u32 -> u32 :=
       | true  -> match own b start at 2 1 with
         | 0    -> 0
         | from -> match code.operation b from with
-          | 3             -> replace b want start at t from
+          | 3             -> counts b want start at t from
           | 18 when t = 0 -> split b want start at from
           | _             -> 0
   )
+
+// Before the last shift a leading count needs six pairs of shifts and
+// ORs, an inversion and eleven population steps. Try it before the
+// general population count can consume the same final operations.
+let counts : bytes -> goal -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b want start at t product -> match t with
+    | 1 when 143 < at - start -> match replace b leading start at 1 product with
+      | 0 -> replace b want start at 1 product
+      | n -> n
+    | _                       -> replace b want start at t product
 
 let split : bytes -> goal -> u32 -> u32 -> u32 -> u32 :=
   | b want start at wrap -> (
@@ -48,14 +59,18 @@ let split : bytes -> goal -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // Mark the final shr_u in its type byte. The low bit is the input width.
-// The literal still occupies the second operand and needs no register.
+// Tags 2 and 3 select the target's usual count. Tag 5 selects a 64-bit
+// leading count. The second operand is still a literal without a register.
 let replace : bytes -> goal -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b want start at t product -> match masked b t product 3 16843009 with
     | false -> 0
     | true  -> match octets b want start t product with
       | 0     -> 0
       | input -> (
-        let _ := cells.store b at (12 + 256 * (2 + t));
+        let tag := match want with
+          | leading -> 4
+          | _       -> 2;
+        let _ := cells.store b at (12 + 256 * (tag + t));
         let _ := cells.load b input |> cells.store b (at + 2);
         let _ := erase b product;
         let _ := erase b (input - 2);
@@ -127,11 +142,43 @@ let pairs : bytes -> goal -> u32 -> u32 -> u32 -> u32 :=
 let source : bytes -> goal -> u32 -> u32 -> u32 -> u32 :=
   | b want start t sub -> match want with
     | population -> cells.load b (sub + 2) + 1
+    | leading    -> (
+      let flip := own b start sub 2 2;
+      match masked b t flip 10 4294967295 with
+        | false -> 0
+        | true  -> match spread b start flip 1 32 with
+          | 0     -> 0
+          | input -> (
+            let _ := erase b flip;
+            input
+          )
+    )
     | trailing   -> match binary b start t sub 2 2 8 with
       | 0    -> 0
       | mask -> match low b start t mask 2 4 with
         | 0     -> low b start t mask 4 2
         | input -> input
+
+// Follow the six steps of x | (x >> k) back to the original word.
+// Each inner result feeds both the next shift and its OR. Erase only
+// after the last shift matches, so a near miss leaves all reads intact.
+let spread : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start parent readers k -> match binary b start 1 parent 2 readers 9 with
+    | 0    -> 0
+    | bits -> match shift_of b start 1 bits bits 4 k 0 with
+      | 0     -> 0
+      | shift -> (
+        let input := match k with
+          | 1 -> cells.load b (bits + 2) + 1
+          | _ -> spread b start bits 2 (k / 2);
+        match input with
+          | 0 -> 0
+          | _ -> (
+            let _ := erase b shift;
+            let _ := erase b bits;
+            input
+          )
+      )
 
 // (~x) & (x - 1). For zero all bits are set. The two operations must
 // read the same word. A loop can still need x - 1 as its next counter.
