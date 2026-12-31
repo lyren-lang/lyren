@@ -18,9 +18,12 @@ start](../../tests/compiler/coda/graph/modules/wasi_start.coda) in a command of 
 in components of WASI 0.2 and 0.3. All have to read the same arguments and trap at the same
 places.
 
-[generated_copy.lyr](generated_copy.lyr) goes through the generator, binder and
-lifter directly. Its copy through a hard link must return 22 and a new file must
-receive the original bytes.
+[generated_copy.lyr](generated_copy.lyr) is a Full command. Run
+`lyr check .x/wasi/generated_copy.lyr` from the repository root. The replay
+checks for missing core imports on the parsed tree, then sends that same tree
+directly to the generator. It binds and lifts the result for Preview 1 and
+both component profiles. Copying through a hard link must return 22 and a
+new file must receive the original bytes.
 
 [command_tests.lyr](../command_tests.lyr) builds the programs of
 [tests/next/commands](../../tests/next/commands) for Preview 1, as components and for the
