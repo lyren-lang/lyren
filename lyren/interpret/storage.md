@@ -100,13 +100,13 @@ A box is a level of a value, and a value has at most 16, as
   `try_push` and `write` return the element on refusal. Neither grows a buffer.
 - **Private writes.** A tail holds the slots and a private end, initially the
   published length. The row table can grow while that length stays put.
-  Only `finish` publishes the private end. The elements copy and have no
-  destructor, so an unfinished tail leaves the rows free for reuse. See
+  Only `finish` publishes the private end. An unfinished tail drops what it
+  wrote, the last element first, and leaves the rows free for reuse. See
   [rollback through propagation](../../tests/next/vecs/storage/rollback.lyr).
 - **Reservation.** `reserve` checks the slot count and byte extent before
   requesting storage. A zero stride needs no provider. For the first growth
-  write the element type on the vec or its parameter. An inferred integer
-  stride survives a pop. A layout the evaluator cannot determine is unsupported.
+  write the element type on the vec or its parameter. An inferred stride of
+  an integer or a box survives a pop. A layout the evaluator cannot determine is unsupported.
 - **Construction.** `vec.empty_in r ()` keeps `r`. For `vec.empty ()`, `r` is the
   current provider, or zero for the heap. Neither requests slots. Each later
   request goes to that same provider, also inside `with (alloc q) (e)` and in

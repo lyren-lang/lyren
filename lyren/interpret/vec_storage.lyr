@@ -1,6 +1,6 @@
-// Chapter 43. The checker only lends a named owner here, with elements
-// that copy and have no cleanup duty. A tail keeps the owner's slots and
-// a private end. Dropping it leaves the published length untouched.
+// Chapter 43. The checker only lends a named owner here. A tail keeps the
+// owner's slots and a private end. Dropping it drops the elements up to there
+// and leaves the published length untouched.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -54,13 +54,24 @@ let reserve_slots : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> grant :=
       | width -> reserve_bytes v vec need capacity width at
     | ty when unit_group b ty            -> grow_to v (value_first v vec) most_slots
     | ty when word_code b ty = word_unit -> grow_to v (value_first v vec) most_slots
+    | ty when names_box b ty             -> reserve_bytes v vec need capacity 4 at
     | ty -> match value_first v (evaluate_query b v 1 ty at) with
       | _ when run_halted v -> slot_refused
       | 0     -> grow_to v (value_first v vec) most_slots
       | width -> reserve_bytes v vec need capacity width at
 
-// The second byte of the slots metadata keeps the inferred integer
-// stride, even after the last element was popped. Zero means unknown.
+// Whether a written type is that of a box.
+let names_box : bytes -> u32 -> bool :=
+  | b ty -> (
+    let t := inside_parentheses b ty;
+    match node_kind b t = tree_apply with
+      | true  -> layout_word b (first_child b t) = word_box
+      | false -> false
+  )
+
+// The second byte of the slots metadata keeps the inferred stride of an
+// integer or a box, whose address has four bytes in the memory of a program.
+// It stays after the last element was popped. Zero means unknown.
 let remember_stride : bytes -> u32 -> u32 -> u32 :=
   | v slots element -> match true with
     | _ when 0 < get (v, slots + 17) -> 0
@@ -73,6 +84,7 @@ let remember_stride : bytes -> u32 -> u32 -> u32 :=
         | 64 -> put (v, slots + 17, 8)
         | _  -> 0
     )
+    | _ when value_kind v element = value_box -> put (v, slots + 17, 4)
     | _                                       -> 0
 
 let reserve_bytes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> grant :=
@@ -104,6 +116,19 @@ let publish_tail : bytes -> bytes -> u32 -> u32 -> u32 :=
         shared_value shared_unit
       )
       | _                                         -> lacking v lacking_call at
+  )
+
+// An unfinished tail drops what it wrote, the last element first.
+let drop_tail : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v tail end at -> (
+    let slots := value_first v tail;
+    match value_second v slots < end with
+      | false -> 0
+      | true  -> (
+        let _ := take_steps v 1;
+        let _ := drop_value b v (value_first v (element_row v slots (end - 1))) at;
+        drop_tail b v tail (end - 1) at
+      )
   )
 
 // try_push writes through the published end. write and put advance the

@@ -341,6 +341,10 @@ in [soundness tests](../../tests/soundness/README.md).
     code after a `match` whose other arms all `fail` guarantees `>= k` free slots
     ([granted.lyr](../.x/tests/operations/storage/granted.lyr)). Smaller reservations
     preserve larger guarantees; ignoring `reserve` adds none.
+  - On a growable owner the elements may own storage, as `box u32` does: `reserve` and
+    `spare` take any element that `push` takes. An unfinished guard drops what it wrote,
+    the last element first. A unit with a destructor stays unsupported there, since no
+    row says yet that a guard runs one.
   - Direct [moves](../.x/tests/operations/storage/moves.lyr) transfer the loan and room
     (`let held := tail; let rest := mut held`; `mut tail` reborrows under [chapter
     21](../.x/spec/21-resources.md)).
