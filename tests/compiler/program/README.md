@@ -21,9 +21,11 @@ and adds one through each of 97 distinct records. The totals after 96 and 97
 records must be 104 and 105. The checker gives each tuple its own declaration.
 Both generator passes used to stop at limit 15 before executing the read.
 
-`expect_call_chain` in [replay.lyr](replay.lyr) generates a chain of 1,002
-functions plus one unreachable declaration, checks that both draft modes agree
-and drop the unreachable function, and runs the native binary for `value 1002`.
+`expect_call_chain` in [replay.lyr](replay.lyr) generates a chain of 2,048
+functions. The entry calls `f1046`, so only the last 1,002 are reachable.
+With the entry the old [name table](../../../lyren/generate/reach.lyr)
+overflowed by one. Collecting the whole chain then hit `limit 1@46963`.
+Both draft modes must agree, omit `f0` and give `value 1002` natively.
 `expect_folded_chain` lists the even functions of a second chain in increasing
 order and the odd ones in decreasing order before the last function. Each
 of the 999 tail calls adds 12 to its input. Both draft modes must produce

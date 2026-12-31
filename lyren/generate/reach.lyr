@@ -1,5 +1,5 @@
 // The declarations that main needs. A program may join many modules of a library, and
-// the table of the generator has room for a few hundred names. So the collect filter
+// the table of the generator has room for 1,024 names. So the collect filter
 // keeps those that main names, itself or through others, and a module costs a program
 // what it uses of it: a function that only another one needs may do what no native
 // program can yet. The value target of a test stands for its main, see targets.lyr.
@@ -12,24 +12,28 @@
 // The region holds the number of names, 1 once the walk gave up, and the declarations
 // that wait for it and those that it took. Then come the buckets of the names, the names
 // of 12 bytes, those of constructors among them, the declarations found, the word
-// reach_unit, and a byte for each node, 1 once the walk came by.
+// reach_unit, and a byte for four nodes, one bit per visited node.
+// Room for the checker's 4,096 declarations and 1,024 more names of
+// constructors. The queue takes declarations only.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, slack)
 
-let reach_name_limit  := 2048
+let reach_name_limit  := 5120
+
+let reach_found_limit := 4096
 
 let reach_bucket_base := 16
 
 let reach_name_base   := 1040
 
-let reach_found_base  := 25616
+let reach_found_base  := reach_name_base + reach_name_limit * 12
 
-let reach_unit        := 33808
+let reach_unit        := reach_found_base + reach_found_limit * 4
 
-let reach_mark_base   := 33812
+let reach_mark_base   := reach_unit + 4
 
-let reach_size        := reach_mark_base + syntax_node_limit
+let reach_size        := reach_mark_base + (syntax_node_limit + 3) / 4
 
 // The calls of the program that a level of the walk needs at most.
 let reach_calls := 16
@@ -89,11 +93,38 @@ let owner_found : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
 // Whether a node is part of what main needs.
 let main_needs : bytes -> u32 -> bool :=
   | r node -> match load_word r 4 with
-    | 0 -> 0 < get (r, reach_mark node)
+    | 0 -> reach_seen r node
     | _ -> true
 
-let reach_mark : u32 -> u32 :=
-  | node -> reach_mark_base + (node - syntax_node_base) / 20
+let reach_seen : bytes -> u32 -> bool :=
+  | r node -> (
+    let i := (node - syntax_node_base) / 20;
+    match get (r, reach_mark_base + i / 4) with
+      | 0    -> false
+      | bits -> bits / reach_bit i % 2 = 1
+  )
+
+// Only the first visit sets the bit.
+let reach_visit : bytes -> u32 -> bool :=
+  | r node -> (
+    let i    := (node - syntax_node_base) / 20;
+    let at   := reach_mark_base + i / 4;
+    let bits := get (r, at);
+    let bit  := reach_bit i;
+    match bits / bit % 2 with
+      | 0 -> (
+        let _ := put (r, at, bits + bit);
+        true
+      )
+      | _ -> false
+  )
+
+let reach_bit : u32 -> u32 :=
+  | i -> match i % 4 with
+    | 0 -> 1
+    | 1 -> 2
+    | 2 -> 4
+    | _ -> 8
 
 let give_up : bytes -> u32 :=
   | r -> store_word r 4 1
@@ -149,15 +180,14 @@ let reach_main : bytes -> bytes -> u32 -> u32 :=
 // Put a declaration that nobody found before behind those that wait.
 let take_declaration : bytes -> u32 -> u32 :=
   | r declaration -> (
-    let mark  := reach_mark declaration;
     let count := load_word r 8;
-    match get (r, mark) with
-      | 0 -> (
-        let _ := put (r, mark, 1);
+    match true with
+      | _ when opposite (reach_visit r declaration) -> 0
+      | _ when count = reach_found_limit            -> give_up r
+      | _ -> (
         let _ := store_word r (reach_found_base + count * 4) declaration;
         store_word r 8 (count + 1)
       )
-      | _ -> 0
   )
 
 let walk_found : bytes -> bytes -> u32 :=
@@ -179,10 +209,9 @@ let walk_found : bytes -> bytes -> u32 :=
 let walk_named : bytes -> bytes -> u32 -> u32 :=
   | r b node -> match node with
     | 0 -> 0
-    | _ when 0 < get (r, reach_mark node) -> 0
-    | _ when slack () < reach_calls       -> give_up r
+    | _ when opposite (reach_visit r node) -> 0
+    | _ when slack () < reach_calls        -> give_up r
     | _ -> (
-      let _ := put (r, reach_mark node, 1);
       let _ := match node_kind b node with
         | 1  -> (
           let name := denoted_name b node;

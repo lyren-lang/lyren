@@ -77,9 +77,18 @@ Fifteen declared providers fit, and a sixteenth reaches limit 9 at its
 capacity. A function is typed on its first call, within its caller, unless a
 chain of calls is longer than four. Then the functions are typed from the last
 callee up. Only a cycle has no last one, so its fifth function reaches limit
-10 at its name. The collect filter leaves out what `main` does not name, itself or
-through others, unless the unit has no `main`, see [reach.lyr](reach.lyr). So a module
-costs a program what it uses of it. The filter counts every literal of the rest that
+10 at its name.
+
+The [collect filter](reach.lyr) follows the declarations that `main`
+names directly or through others. It can index 5,120 names including
+constructors and queue 4,096 declarations. Four nodes share one byte
+of visit marks. The whole walk takes 95,248 bytes of scratch space.
+With no entry, a full queue or index that would overflow, or too little
+stack for the walk, the filter keeps every declaration. The limit of
+1,024 applies to the declarations kept. The [program replay](../../tests/compiler/program/README.md)
+checks a unit with 2,049 functions of which only 1,003 are live.
+
+The filter counts every literal of the rest that
 decodes, run or not, before any program is written, so limit 12 is its verdict: 2,048
 texts of 16 bytes fit, and a 2,049th text or a 32,769th byte reaches it at that literal.
 A text of 16 bytes takes some 250 bytes of the executable, since S0 has no data beside
