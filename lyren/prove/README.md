@@ -144,14 +144,16 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
   the facts at the question have to show that an operand of another type fits.
   Once both operands fit, adding a literal zero on either side cannot overflow
   an unsigned type. For `b[j + 0]` this saves the search for representability.
-  For a free `u32` input `j` and positive literal `d`, a guard `j < n`
-  with literal `n` also suffices for `j + d` or `d + j` if `n - 1 < 2^32 - d`.
-  For `j ≤ n`, the corresponding test is `n < 2^32 - d`. At equality
-  the sum can wrap. For subtraction, `j - 0` always fits. With a positive
+  For a free input `j` of width `w` in `u8`, `u16` or `u32` and positive
+  literal `d`, a guard `j < n` with literal `n` also suffices for `j + d`
+  or `d + j` if `n - 1 < 2^w - d`. For `j ≤ n`, the corresponding test is
+  `n < 2^w - d`. At equality the sum can wrap. A product of the same
+  width fits if either operand is a literal zero or one. For a literal
+  factor `d ≥ 2`, the greatest allowed `j` must be at most
+  `floor((2^w - 1) / d)`. For example, `85 * 3` fits in `u8` and `86 * 3`
+  does not. For subtraction of `u32`, `j - 0` always fits. With a positive
   literal `d`, a guard `n ≤ j` suffices for `j - d` when `d ≤ n`, and
-  `n < j` suffices when `d - 1 ≤ n`. A product of two unsigned words
-  fits if either is a literal zero or one. For a literal factor `d ≥ 2`,
-  the greatest allowed `j` must be at most `floor((2^32 - 1) / d)`.
+  `n < j` suffices when `d - 1 ≤ n`.
   A left shift of a word by a literal count `d` from 1 to 31 fits when
   the guard puts `j` strictly below `2^(32 - d)`. A shift by zero preserves
   the word. The count must still be in range.

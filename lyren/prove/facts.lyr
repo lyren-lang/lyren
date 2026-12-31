@@ -164,41 +164,46 @@ let {package} widen : bytes -> u32 -> u32 :=
 let {package} first_usable : bytes -> u32 :=
   | p -> get4 (p, 64)
 
-// Once the operands fit, a sum of an unsigned word x and a positive
-// offset d fits too if a visible guard puts x below 2^32 - d.
-// Compare the greatest allowed x with the word 0 - d. For x < 0,
-// subtracting one from zero gives the largest word and fails safely.
-// Look back at most eight facts before falling back to the ordinary search.
-// This proves only representability. An index still needs its own proof.
+// Once both operands fit, use the greatest allowed x from a visible
+// guard to check x + d or x * d. Only representability follows here.
+// An index still needs a proof at the access.
 let {package} sum_fits : bytes -> u32 -> bool :=
-  | p step -> match true with
-    | _ when steps.adds_zero p step -> true
-    | _                             -> with_literal p step false
+  | p step -> match steps.adds_zero p step with
+    | true  -> true
+    | false -> with_literal p step false
 
 let {package} product_fits : bytes -> u32 -> bool :=
   | p step -> with_literal p step true
 
 let with_literal : bytes -> u32 -> bool -> bool :=
-  | p step multiply -> match steps.form_of p step with
-    | 32 -> (
-      let x := steps.first  p step;
-      let y := steps.second p step;
-      match steps.is_number p y with
-        | true  -> upper_limit p x (steps.first p y) multiply
-        | false -> match steps.is_number p x with
-          | true  -> upper_limit p y (steps.first p x) multiply
-          | false -> false
-    )
-    | _  -> false
+  | p step multiply -> (
+    let width := steps.form_of p step;
+    let top   := match width with
+      | 8  -> 255
+      | 16 -> 65535
+      | 32 -> 0 - 1
+      | _  -> 0;
+    let x := steps.first  p step;
+    let y := steps.second p step;
+    match true with
+      | _ when top = 0 -> false
+      | _ when steps.is_number p y ->
+        upper_limit p width top x (steps.first p y) multiply
+      | _ when steps.is_number p x ->
+        upper_limit p width top y (steps.first p x) multiply
+      | _                          -> false
+  )
 
-// Operands already fit. Zero and one need no bound for multiplication.
-// With a larger factor, one past the greatest safe x also fits in a word.
-let upper_limit : bytes -> u32 -> u32 -> bool -> bool :=
-  | p x d multiply -> match multiply with
-    | false -> guarded_word p x (0 - d) false
-    | true  -> match d < 2 with
-      | true  -> true
-      | false -> guarded_word p x ((0 - 1) / d + 1) false
+// For a positive offset or a factor above one, one past the greatest
+// safe x fits in a word even when top is 2^32 - 1.
+let upper_limit : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | p width top x d multiply -> match true with
+    | _ when top < d  -> false
+    | _ when d = 0    -> true
+    | _ when multiply -> match d with
+      | 1 -> true
+      | _ -> guarded_unsigned p x width (top / d + 1) false
+    | _               -> guarded_unsigned p x width (top - d + 1) false
 
 // For x - d the guard goes the other way. Only the right operand
 // may be the offset. In particular, 0 - x can wrap.
@@ -250,10 +255,13 @@ let {package} positive_word : bytes -> u32 -> bool :=
 
 // The lower limit is inclusive and the upper one is exclusive.
 let guarded_word : bytes -> u32 -> u32 -> bool -> bool :=
-  | p x limit lower -> match steps.value_kind p x with
-    | free -> match steps.form_of p x with
-      | 32 -> guarded_offset p x limit lower (count p) 8
-      | _  -> false
+  | p x limit lower -> guarded_unsigned p x 32 limit lower
+
+let guarded_unsigned : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | p x width limit lower -> match steps.value_kind p x with
+    | free -> match steps.form_of p x = width with
+      | true  -> guarded_offset p x limit lower (count p) 8
+      | false -> false
     | _    -> false
 
 let guarded_offset : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> bool :=
