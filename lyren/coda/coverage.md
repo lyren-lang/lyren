@@ -325,13 +325,14 @@ stay refused as long as the chapter reads as it does.
 
 | Refused on purpose | Chapter |
 | --- | --- |
-| A `main` with an input, or one that gives a function, a cell, a provider or evidence of a processor feature, also inside of another value (`cell_entry`, `name_passed`, `stored_shown`, `feature_default`). The host has nothing to give it and no way to show it | [30](../.x/spec/30-execution.md) |
+| A `main` with an input, or one that gives a function, a cell, a provider or evidence of a processor feature, also inside of another value (`cell_entry`, `name_passed`, `stored_shown`, `feature_default`), and a file whose `main` is a type or that has none. The host has nothing to give it and no way to show it | [30](../.x/spec/30-execution.md) |
 | A second use of a `nat` or an `int` without checked bounds. The first one took the digits ([#3597](https://github.com/lyren-lang/lyren/issues/3597)) | [15](../.x/spec/15-numeric.md#ownership-of-digits) |
-| A pointer to a place that has ended or has no name, and one to a register | [23](../.x/spec/23-provenance.md), [36](../.x/spec/36-freestanding.md) |
+| A pointer to a place that has ended or has no name, and one to a register (`pointer_unnamed`, `ptr_child_moved`, `ptr_register`) | [23](../.x/spec/23-provenance.md), [36](../.x/spec/36-freestanding.md) |
 | A write of a function through a pointer. What it captured may end before the place | [23](../.x/spec/23-provenance.md) |
-| A rest of `comptime`. It belongs to the stage before this one | [52](../.x/spec/52-comptime.md) |
+| A rest of `comptime` (`stages`, `built`, `width`). It belongs to the stage before this one | [52](../.x/spec/52-comptime.md) |
 | An owner that a handler wants back from a clause that is cancelled, but for one box. No chapter says yet what it has then ([#9674](https://github.com/lyren-lang/lyren/issues/9674)) | [28](../.x/spec/28-computation.md) |
-| More than a table holds: 512 instances of a function, the steps of a text or a record | None. The limits are ours |
+| A state of a loop with a loan, a cell or the header of a vec, which are places of the frame (`loan_past_turn_twin`, `loop_next_cell_mutated_twin`, `loop_next_vec_arena_twin`). A box or a recursion does it instead | None. The limit is [ours](iterations.lyr) |
+| More than a table holds: 512 instances of a function (`generic_many`), a type that triples at each call (`partial_grown_twin`), 65 nested boxes (`box_levels`), the steps of a text or a record (`text_full`, `record_many_parts_twin`) | None. The limits are ours |
 
 The second table has what is only not built. No chapter speaks against it.
 
@@ -341,9 +342,19 @@ The second table has what is only not built. No chapter speaks against it.
 | A function value that goes through a generic `same : a -> a` in the recursion that makes it. Without the recursion, or with the type written out, it runs | `closure_same` |
 | An array with a letter for its count that a pattern takes out of a tuple with the number | `nat_identity_from_tuple_twin` |
 | An `async` function whose state would hold itself ([#3582](https://github.com/lyren-lang/lyren/issues/3582)) | `turn_words`, [`task_recursion`](../../tests/compiler/coda/next/program_refusals.txt) |
-| A letter that hides a failure of a function behind another letter | `letter_hides_failure_composed_twin` |
+| A letter that hides a failure of a function behind another letter. A value of the letter's type is called without a column for that failure, so it would be lost. To take it, the lowering has to show that each function that reaches the letter has the same failures in its row, and that each call of it, also in another instance, asks for exactly these | `letter_hides_failure_composed_twin`, `letter_input_hides_failure_twin` |
+| Forms of types that instances do not carry: a function on types for a letter, a type `type 0` below that of its place, a local that names a type, a record of functions whose letter is a handler | `type_function_constant_twin`, `type_above_its_place_twin`, `local_hides_type_twin`, `handler_input_in_record_twin` |
+| A constructor of a sum that holds itself as a value, which would ask for a block, and `println` as one. `\| s -> println s` runs | `closure_constructor_slots`, `println_as_pure_callback_twin` |
+| A `spawn` in a turn of a loop whose task gets a name. Nothing shows that its place is free at the next turn. `(spawn f).await` runs | `task_left_by_turn_twin`, `task_of_last_turn_twin` |
+| A task that takes an owner out of a place that others use later | `exchange_beside_task_twin`, `lent_then_taken_by_task_twin` |
+| `join` of a task that `spawn` made, in place of a future | `task_abandoned_join_text_copy_twin` |
+| A reader of an `rw_lock` beside a future or in the rest of a scope | `rw_reader_beside_future_twin`, `rw_reader_in_rest_twin` |
+| `debug` of a `vec`, and the loan that `debug` of a `mut` gives back | `debug_vec_moved_twin`, `debug_copies_mut_twin` |
+| A loan of a record that a pattern takes out of a lent record with other parts | `rows_lent` |
+| A vec whose elements have one value only but a word each. The evaluator does not run it either | `vec_sole` |
+| A numeral with an exponent of more than 64 bits. The evaluator reads none either | `wide` |
 | [Type descriptions](programs.md#types-without-an-instance-of-their-own) for a recursion whose types grow at each turn. No program that ends needs them | `ends_at_larger_type`, which `lyr check` rejects, and `lacking_end`, a sum whose constructor holds it at a larger type |
-| Pointers to boxes, to integers of an odd width and to what a task captured. The evaluator does not run these either, so nothing says yet what they give | `ptr_box`, `ptr_odd_width`, `ptr_child_captured` |
+| Pointers to boxes and sums that hold themselves, to integers of an odd width and to what a task captured. The evaluator does not run these either, so nothing says yet what they give | `ptr_box`, `lent_written`, `ptr_odd_width`, `ptr_child_captured` |
 | A pointer to an input `ref t` of a partial application | `ptr_kept_loan_first` |
 
 ## 4. How this list was made
