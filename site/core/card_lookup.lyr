@@ -9,39 +9,44 @@ let env.core.(
 )
 let env.site.core.card_text.(find, letter, line_end, name_end, same, starts)
 
-// An import wins. Otherwise prefer the S0 entry in an S0 example,
-// falling back to the first row with the requested name.
+// An explicit import wins immediately. Remember the first row and the
+// first S0 row in the same pass. Only inspect the source for the S0
+// fallback when the two candidates differ.
 let {pub} row_of : ref (slice u8) -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
-  | b (words, last, source, stop) at end -> (
-    let room := last - words;
-    match search b words last at end room (explicit (source, stop)) with
-      | 0   -> (
-        match find b source stop (str.bytes "env.s0.") with
-          | i when i = stop -> search b words last at end room any
-          | _ -> (
-            match search b words last at end room legacy with
-              | 0   -> search b words last at end room any
-              | row -> row
+  | b (words, last, source, stop) at end ->
+    search b words last source stop at end (last - words) 0 0
+
+// Each step skips at least one byte, including an empty row.
+let search :
+  ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 :=
+  | b row last source stop at end left first seed when row < last ∧ 0 < left -> (
+    match names b row at end with
+      | false ->
+        search b (line_end b row last + 1) last source stop at end (left - 1) first seed
+      | true  -> (
+        let (from, past) := field b row 1;
+        match imports b source stop (from, past) at end (stop - source) with
+          | true  -> row
+          | false -> (
+            let any := match first with
+              | 0 -> row
+              | _ -> first;
+            let legacy := match seed with
+              | 0 when starts b from past (str.bytes "env.s0.") -> row
+              | _                                               -> seed;
+            let next := line_end b row last + 1;
+            search b next last source stop at end (left - 1) any legacy
           )
       )
-      | row -> row
   )
-
-let choice := (
-  | explicit (u32, u32)
-  | legacy
-  | any
-)
-
-// A jump skips at least one byte, so a range of n bytes can require
-// at most n jumps between rows, lines or identifiers.
-let search : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> choice -> u32 :=
-  | b row last at end left pick when row < last ∧ 0 < left -> (
-    match names b row at end with
-      | true when chosen b row at end pick -> row
-      | _ -> search b (line_end b row last + 1) last at end (left - 1) pick
+  | b _ _ source stop _ _ _ first seed -> (
+    match seed with
+      | 0 -> first
+      | _ when first = seed -> first
+      | _ when find b source stop (str.bytes "env.s0.") < stop -> seed
+      | _                                                      -> first
   )
-  | _ _ _ _ _ _ _ -> 0
 
 let names : ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
   | b row at end -> (
@@ -53,15 +58,6 @@ let names : ref (slice u8) -> u32 -> u32 -> u32 -> bool :=
       )
       | _                      -> false
   )
-
-let chosen : ref (slice u8) -> u32 -> u32 -> u32 -> choice -> bool :=
-  | _ _ _ _ any -> true
-  | b row _ _ legacy -> (
-    let (start, stop) := field b row 1;
-    starts b start stop (str.bytes "env.s0.")
-  )
-  | b row at end (explicit (source, stop)) ->
-    imports b source stop (field b row 1) at end (stop - source)
 
 // The list after let MODULE.( may continue across several lines.
 let imports : ref (slice u8) -> u32 -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> bool :=
@@ -114,6 +110,72 @@ let field_end : ref (slice u8) -> u32 -> u32 :=
       | _  -> field_end b (i + 1)
   )
   | _ i -> i
+
+// A type path explains the first word of each part once. A zero start
+// means there was no description. A present but empty field keeps its
+// position so the renderer can still emit the surrounding element.
+let {pub} description :
+  ref (slice u8) -> bool -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b ja page first at end -> (
+    let start := head b at end (end - at);
+    let stop  := name_end b start end;
+    match said b first at start stop (at - first) with
+      | true  -> (0, 0)
+      | false -> (
+        match row_of b page start stop with
+          | 0   -> (0, 0)
+          | row -> (
+            let (from, last) := told b ja row;
+            (from, sentence b from last)
+          )
+      )
+  )
+
+// Pass brackets and loan qualifiers before looking up the word.
+let head : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+  | b at end left when 0 < left ∧ at < end ∧ at < slice.len b -> (
+    match letter (u32 b[at]) with
+      | false -> head b (at + 1) end (left - 1)
+      | true when starts b at end (str.bytes "ref ") -> head b (at + 4) end (left - 1)
+      | true when starts b at end (str.bytes "mut ") -> head b (at + 4) end (left - 1)
+      | _                                            -> at
+  )
+  | _ _ end _ -> end
+
+let said : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | _ _ _ start stop _ when start = stop -> true
+  | b i at start stop left when i < at ∧ i < slice.len b ∧ 0 < left -> (
+    match letter (u32 b[i]) with
+      | false -> said b (i + 1) at start stop (left - 1)
+      | true  -> (
+        match name_end b i at with
+          | past when decide_bool (past - i = stop - start) ∧ same b start stop i ->
+            true
+          | past -> said b past at start stop (left - 1)
+      )
+  )
+  | _ _ _ _ _ _ -> false
+
+// Use a nonempty translation when requested, otherwise the English text.
+let {pub} told : ref (slice u8) -> bool -> u32 -> (u32, u32) :=
+  | b false row -> field b row 3
+  | b true  row -> (
+    match field b row 4 with
+      | (from, last) when from = last -> field b row 3
+      | pair -> pair
+  )
+
+// A full-width stop takes precedence over a period followed by a space.
+let sentence : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | b at end -> (
+    match find b at end (str.bytes "．") with
+      | wide when wide < end -> wide + 3
+      | _ -> (
+        match find b at end (str.bytes ". ") with
+          | latin when latin < end -> latin + 1
+          | _                      -> end
+      )
+  )
 
 // Find the top-level declaration, with or without a public marker.
 let {pub} declared : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 :=
