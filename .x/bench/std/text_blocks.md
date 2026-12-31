@@ -205,3 +205,27 @@ more time and one byte took 1.4% more. Both native executables were
 33,896 bytes with unchanged median peak footprint. A Wasm comparison
 export taking the case, input and expected string grew from 1,490
 to 1,826 bytes with the explicit oom handler at `7cda914c0d`.
+
+## Hexadecimal input on Apple M2 Max
+
+Use the output experiment above at `a3b355aff6` with and without
+the packed decoder. Pass the spelling to `hex.into`. Truncate the
+same vector to zero before each call, require success and the correct
+length each time, then compare the final bytes with the input. Include
+the 33-byte gzip member named `rose` in `tests/next/compress/members.lyr`.
+Use the same timing procedure and counters.
+
+| Input | Calls | Before | After | Time | Cycles | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Compressed lexer | 384 | 7.39 | 6.96 | -5.4% | -11.1% | -34.0% |
+| Lexer | 384 | 12.50 | 10.94 | -12.1% | -16.8% | -41.0% |
+| All bytes, 1 KiB | 12,000 | 16.26 | 13.98 | -14.4% | -17.9% | -42.0% |
+| 64 bytes | 120,000 | 13.09 | 11.70 | -10.2% | -13.5% | -37.2% |
+| Gzip member | 120,000 | 9.86 | 9.12 | -7.7% | -12.8% | -29.6% |
+
+The first four rows won all 25 pairs and the last won 24. A four-byte
+prefix used the scalar tail and won 14 pairs (-0.6% time, +0.2% cycles).
+The AArch64 loop reads two 64-bit words and writes two 32-bit words
+only if all digits pass. Native sizes were both 33,896 bytes and median
+peak footprint was unchanged. The Wasm export checking decoded bytes
+and reported errors grew from 2,711 to 2,879 bytes.

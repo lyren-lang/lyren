@@ -289,32 +289,35 @@ let into_runs :
   )
   | _ _ _ _ _ _ -> ()
 
+// Check both words before writing eight bytes to private scratch.
 let decode_chunk :
   ref (array u8 256) -> u32 -> bytes -> u32 -> mut {s} (slice u8) -> u32 ->
     bool / state s :=
   | values rem data at buf out
-    when 3 < rem
-      ∧ 7 < slice.len data
-      ∧ at < slice.len data - 7
-      ∧ 3 < slice.len buf
-      ∧ out < slice.len buf - 3 -> (
-        let h0 := values[u32 data[at]];
-        let l0 := values[u32 data[at + 1]];
-        let h1 := values[u32 data[at + 2]];
-        let l1 := values[u32 data[at + 3]];
-        let h2 := values[u32 data[at + 4]];
-        let l2 := values[u32 data[at + 5]];
-        let h3 := values[u32 data[at + 6]];
-        let l3 := values[u32 data[at + 7]];
-        match (((h0 | l0) | (h1 | l1)) | ((h2 | l2) | (h3 | l3))) < 16 with
-          | true  -> (
-            buf[out] := (h0 << 4) | l0;
-            buf[out + 1] := (h1 << 4) | l1;
-            buf[out + 2] := (h2 << 4) | l2;
-            buf[out + 3] := (h3 << 4) | l3;
-            decode_chunk values (rem - 4) data (at + 8) buf (out + 4)
+    when 8 ≤ rem
+      ∧ 16 ≤ slice.len data
+      ∧ at ≤ slice.len data - 16
+      ∧ 8 ≤ slice.len buf
+      ∧ out ≤ slice.len buf - 8 -> (
+        let a := pack data[at] data[at + 1] data[at + 2] data[at + 3];
+        let b := pack data[at + 4] data[at + 5] data[at + 6] data[at + 7];
+        let (bad0, n0) := unhex (u64 a | (u64 b << 32));
+        let c := pack data[at + 8]  data[at + 9]  data[at + 10] data[at + 11];
+        let d := pack data[at + 12] data[at + 13] data[at + 14] data[at + 15];
+        let (bad1, n1) := unhex (u64 c | (u64 d << 32));
+        match bad0 | bad1 with
+          | 0 -> (
+            buf[out] := u8 (n0 & 255);
+            buf[out + 1] := u8 ((n0 >> 8) & 255);
+            buf[out + 2] := u8 ((n0 >> 16) & 255);
+            buf[out + 3] := u8 ((n0 >> 24) & 255);
+            buf[out + 4] := u8 (n1 & 255);
+            buf[out + 5] := u8 ((n1 >> 8) & 255);
+            buf[out + 6] := u8 ((n1 >> 16) & 255);
+            buf[out + 7] := u8 ((n1 >> 24) & 255);
+            decode_chunk values (rem - 8) data (at + 16) buf (out + 8)
           )
-          | false -> false
+          | _ -> false
       )
   | values rem data at buf out
     when 0 < rem
@@ -332,6 +335,28 @@ let decode_chunk :
       )
   | _ 0 _ _ _ _ -> true
   | _ _ _ _ _ _ -> false
+
+// Bit 6 separates ASCII digits from letters. Only for the latter
+// clear the case bit. For digits add 128 - 48 and 128 - 58, and
+// for letters add 128 - 65 and 128 - 71. A valid byte sets bit 7
+// only in the first sum. The original high bit rejects non-ASCII.
+// Each sum stays in one byte even on invalid input. The first sum
+// then gives a zero-based index, biased by ten for letters. Ignore
+// the packed result if any lane failed and replay the original chunk.
+let unhex : u64 -> (u64, u32) :=
+  | word -> (
+    let ones : u64 := 0x0101010101010101;
+    let flags  := (word >> 6) & ones;
+    let folded := (word & 0x7f7f7f7f7f7f7f7f) & ~(flags << 5);
+    let lower  := folded + 0x5050505050505050 - flags * 17;
+    let upper  := folded + 0x4646464646464646 - flags * 13;
+    let bad    := (word | ~lower | upper) & 0x8080808080808080;
+    let v      := (lower & 0x7f7f7f7f7f7f7f7f) + flags * 10;
+    let lanes  := ((v << 4) | (v >> 8)) & 0x00ff00ff00ff00ff;
+    let pair   := (lanes | (lanes >> 8)) & 0x0000ffff0000ffff;
+    let code   := u32 ((pair | (pair >> 16)) & 0xffffffff);
+    (bad, code)
+  )
 
 let append_part : u32 -> ref (slice u8) -> mut {r} (vec u8) -> bool / alloc, state r :=
   | take buf xs when take ≤ slice.len buf -> (
