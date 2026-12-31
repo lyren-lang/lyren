@@ -13,6 +13,13 @@ void coda_upper(uint8_t *from, uint32_t count) {
   for (uint32_t i = 0; i < count; i++) from[i] -= 32;
 }
 
+uint32_t coda_blend(const uint8_t *src, size_t n, const float *add, size_t m,
+                    uint8_t *dst, size_t len) {
+  if (n != 2 || m != 2 || len != 2) return 0;
+  for (size_t i = 0; i < n; ++i) dst[i] = src[i] + (uint8_t)add[i];
+  return (uint32_t)n;
+}
+
 // Behind the first six or eight inputs come some of every width, which a system can pack.
 int64_t coda_mix(int8_t a, uint8_t b, int16_t c, uint16_t d, int32_t e, int64_t f,
                  int8_t g, uint8_t h, int8_t i, uint16_t j, int32_t k, int16_t l,

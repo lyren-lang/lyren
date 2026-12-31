@@ -196,27 +196,16 @@ let fill : bytes -> u32 -> u32 -> u32 -> u32 :=
       fill b kind next (i + 1)
     )
 
-// Verify the direct next-dialect Coda pipeline (lsp_parse -> lsp_check M ->
-// next_coda P, or PM on a Mac -> coda_lower -> coda_finish -> optimize all -> aarch64_macos, plus Linux targets
-// on Linux)
-// emits valid code with zero refusals.
+// Check the direct Full pipeline through all passes and the native targets.
 let check_next_coda : place -> u32 :=
   | at -> (
-    let place (tools := tools, coda := coda, kind := kind, ..) := at;
+    let place (coda := coda, kind := kind, ..) := at;
     let head   := literal "let main := | () -> (log \"\\u{202E}\"; ((), true, false, ";
     let ints   := literal "u32 4294967295, i32 (-2147483648), ";
     let wide   := literal "u64 18446744073709551615, i64 (-9223372036854775808), ";
     let marks  := literal "\"\\u{61C}\\u{200E}\\u{2069}\"))\n";
     let source := cat head ints (append wide marks);
-    let tree   := run_filter (under tools "lsp_parse") (append (literal "I") source);
-    let marked := run_filter (under tools "lsp_check") (append (literal "M") tree);
-    let asked  := match kind with
-      | linux      -> literal "P"
-      | mac (_, _) -> literal "PM";
-    let req    := cat asked marked tree;
-    let plan   := run_filter (under tools "next_coda")   req;
-    let state  := run_filter (under tools "coda_lower")  plan;
-    let module := run_filter (under tools "coda_finish") state;
+    let module := direct_module at source;
     let w1    := literal "\\u{202e}\nvalue ((), true, false, 4294967295, -2147483648, ";
     let w2    := literal "18446744073709551615, -9223372036854775808, ";
     let shown := literal "\"\\u{61c}\\u{200e}\\u{2069}\")\n";
@@ -235,6 +224,20 @@ let check_next_coda : place -> u32 :=
               ensure (same got want) "Wrong next_coda Mach-O output.\n"
             )
         )
+  )
+
+let direct_module : place -> u32 -> u32 :=
+  | at source -> (
+    let place (tools := tools, kind := kind, ..) := at;
+    let tree   := run_filter (under tools "lsp_parse") (append (literal "I") source);
+    let marked := run_filter (under tools "lsp_check") (append (literal "M") tree);
+    let asked  := match kind with
+      | linux      -> literal "P"
+      | mac (_, _) -> literal "PM";
+    let req   := cat asked marked tree;
+    let plan  := run_filter (under tools "next_coda")  req;
+    let state := run_filter (under tools "coda_lower") plan;
+    run_filter (under tools "coda_finish") state
   )
 
 // The module that all passes together make of this one.
@@ -485,10 +488,23 @@ let check_links : place -> u32 :=
       | mac (sdk, _) -> (
         let from   := literal "-c\ttests/compiler/coda/linked/callee.c\t-o\t";
         let _      := append from (under work "callee.o") |> compile_c sdk;
+        let _      := check_byte_slices at;
         let linked := file (literal "tests/compiler/coda/linux/symbols.txt");
         let _      := each_link at unlimited linked 0;
         let small  := file (literal "tests/compiler/coda/linux/stacks.txt");
         each_link at limited small 0
+      )
+  )
+
+let check_byte_slices : place -> u32 :=
+  | at -> (
+    let place (coda := coda, ..) := at;
+    let source := file (literal "tests/compiler/coda/linked/slices.lyr");
+    match object_of coda (direct_module at source) with
+      | refused (program, why) -> fail_next_coda program why
+      | given object -> (
+        let got := run_filter (link_symbols at object) 0;
+        ensure (is got "value (2, 7, 12, 243, 8)\n") "Wrong C slice arguments.\n"
       )
   )
 
