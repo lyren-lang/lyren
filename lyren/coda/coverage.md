@@ -20,12 +20,12 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | --- | --- | --- |
 | 02, 04, 06, 07, 16 | Products, clauses, patterns, sums, order of evaluation | Now |
 | [08](../.x/spec/08-recursion.md) | Recursion, delayed fields | Now for recursion. A delayed field is a function without an input. Productivity is the checker's work |
-| [27](../.x/spec/27-transport.md) | Transport of owned values | Design: a map that computes is a call, and a proof is [erased](#erasure-and-evidence) |
+| [27](../.x/spec/27-transport.md) | Transport of owned values | Design: a map that computes is a call. No such program reaches Coda yet, since the [checker of programs](../elaborate/propositions.md#not-supported-yet) takes neither `transport`, `ua` and `glue` nor `cast h t` |
 | [09](../.x/spec/09-types.md) | `comptime`, constants | Now for staged numerals and constants that a program [fills once](#constants). Design for the others there, as in a library |
 | [10](../.x/spec/10-elaboration.md) | Instances, erasure, use at other types | Now for [reachable instances](programs.md#6-instances) and for a function that [works at many types](links.md#functions-that-work-at-many-types) where a call names it. Design for [type descriptions](programs.md#types-without-an-instance-of-their-own) |
 | | A size that is known only at run time | Now for an array in a pair with its size: [a place for the longest one](programs.md#places-of-a-size-that-is-an-input). Design for an array of a computed length, which the checker has no form for yet |
 | [11](../.x/spec/11-levels.md), [13](../.x/spec/13-solver.md), [41](../.x/spec/41-semantics.md), [42](../.x/spec/42-inference.md) | Levels, solver, judgments, inference | Nothing at run time. What they leave are types, evidence and checks that are gone |
-| [12](../.x/spec/12-kernel.md) | Paths and transport | Design: code comes only from terms without paths. A map that computes is an ordinary call |
+| [12](../.x/spec/12-kernel.md) | Paths and transport | Now for proofs, which leave [no words](#erasure-and-evidence). Transport is the row of chapter 27 |
 | [20](../.x/spec/20-std-crosswalk.md), [46](../.x/spec/46-library-laws.md) | The library | Library code. It asks for no form of its own. Its laws are tests |
 | [40](../.x/spec/40-reflection.md) | Reflection, generated terms | Nothing at run time. They are expanded before, and a rest of `comptime` is an error of the checker |
 | [14](../.x/spec/14-data.md) | Texts | Now in part, then [below](#texts). The checker asks for `alloc, fail oom` at a text with holes ([#3566](https://github.com/lyren-lang/lyren/issues/3566)). No program can catch that `oom` yet |
@@ -147,9 +147,13 @@ Only [`nat.copy` and `int.copy`](exact_convert.lyr) do, from the provider in pla
 
 - What is used 0 times is no input, no capture and no field. Its argument is still
   evaluated if it has effects.
+- Now: a proof that a call gives, as `{h := refl}`, a witness or a [lemma](../elaborate/propositions.md#lemmas),
+  is gone. `decide p` is the `bool` of `p`, and the arms `yes h` and `no k` switch on it.
 - Evidence that is known at the use is part of the key, and its methods are direct calls.
-  Today it is passed. Where a type has one dictionary, the dispatcher of a method has one
-  arm, and `optimize` leaves the direct call and drops the input.
+  Now where a type has one dictionary: it is passed, but the dispatcher of a method has
+  one arm, and `optimize` leaves the direct call and drops the input. With a second one,
+  as for `{d := other}`, each call of a method branches on a word. A key for each constant
+  that a call gives is still a design.
 - Evidence that comes as a value is a record of functions, in the tagged form.
 - The proposed [package](programs.md#6-instances) for `dyn` would use one
   `switch` for each method.
