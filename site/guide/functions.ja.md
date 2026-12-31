@@ -10,7 +10,7 @@
 let env.core.(
   bool.(bool, false, true),
   io.(print, println),
-  text.(string),
+  text.(str),
 )
 
 let main :=
@@ -20,7 +20,7 @@ let main :=
     println (signal false)
   )
 
-let signal : bool -> string :=
+let signal : bool -> str :=
   | true  -> "+"
   | false -> "-"
 
@@ -36,7 +36,7 @@ Playground で開く
 
 ## パターンから関数を読む {#section-2}
 
-`bool -> string` は，関数 `signal` が真偽値を受け取って文字列を返すことを表します．`|` で始まる各行を節と呼びます．矢印の左にあるパターンを読むと，どの引数でその節が選ばれるかが分かります．
+`bool -> str` は，関数 `signal` が真偽値を受け取って文字列を返すことを表します．`|` で始まる各行を節と呼びます．矢印の左にあるパターンを読むと，どの引数でその節が選ばれるかが分かります．
 
 `signal true` が `"+"` を返し，外側の `print` がその文字列を出力します．次に `signal false` が `"-"` を返し，`println` がそれを出力して改行します．
 

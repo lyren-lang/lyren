@@ -24,7 +24,7 @@ let main :=
           // ^?
   )
 
-let classify : option (ref u8) -> string :=
+let classify : option (ref u8) -> str :=
   | none               -> "-"
   | some b when b < 48 -> "?"
   | some b when b < 58 -> "D"
@@ -86,7 +86,7 @@ Playground で開く
 
 ## 読み取った数字をそのまま返す {#echo-digit}
 
-読み取りを 1 回に戻します．`classify` で数字を埋め込むと，文字列のためにメモリを確保します．その際にメモリが足りなくなることもあります．`env.core` のインポートで `mem.(ref)` を `effect.(fail), failure.(oom), mem.(alloc, ref)` に，`classify` の型で `-> string :=` を `-> string / alloc, fail oom :=` に置き換えます．
+読み取りを 1 回に戻します．`classify` で数字を埋め込むと，文字列のためにメモリを確保します．その際にメモリが足りなくなることもあります．`env.core` のインポートで `mem.(ref)` を `effect.(fail), failure.(oom), mem.(alloc, ref)` に，`classify` の型で `-> str :=` を `-> string / alloc, fail oom :=` に置き換えます．
 
 `"D"` を `"${u8 b - 48}"` に置き換えます．ガードの順序から，ここに来るバイトの値は 48 から 57 までです．[ASCII の数字の起点](/ja/learn/hello/#decimal-digits)を引くと，0 から 9 までの数が得られます．
 

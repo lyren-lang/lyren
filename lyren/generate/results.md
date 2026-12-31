@@ -7,17 +7,19 @@ gives:
 ```lyren full
 let env.core.(
   effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc),
   num.(u32),
   result.(err, ok, result),
   text.(string),
 )
 
-let checked : u32 -> result u32 string :=
+let checked : u32 -> result u32 string / alloc, fail oom :=
   | n -> match n with
     | 0 -> err "zero"
     | _ -> ok (n * 2)
 
-let twice : u32 -> u32 / fail string :=
+let twice : u32 -> u32 / fail string, alloc, fail oom :=
   | n -> (checked n)? + 1
 
 let main :=

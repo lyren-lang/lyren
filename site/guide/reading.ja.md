@@ -35,9 +35,9 @@ Playground で `full` dialect の例 [関数と場合分け](/ja/playground/?exa
 ## 一つずつ節を読む {#input}
 
 ```lyren
-let env.core.(bool.(bool, false, true), text.(string))
+let env.core.(bool.(bool, false, true), text.(str))
 
-let signal : bool -> string :=
+let signal : bool -> str :=
  // ^?
   | true  -> "+"
   | false -> "-"
@@ -45,7 +45,7 @@ let signal : bool -> string :=
 
 先頭の行は，真偽値の型とその二つの値，文字列の型を取り込みます．
 
-次の `let` で関数に名前を付けます．`bool -> string` は，真偽値を受け取って文字列を返すことを表します．`|` から節が始まり，矢印の右側がその節の結果です．
+次の `let` で関数に名前を付けます．`bool -> str` は，真偽値を受け取って文字列を返すことを表します．`|` から節が始まり，矢印の右側がその節の結果です．
 
 最初の `true` は，引数と照らし合わせるパターンです．一致すれば `"+"` を返します．では `signal false` はどうでしょうか．最初の節には一致せず，次の節に一致するので，結果は `"-"` です．
 

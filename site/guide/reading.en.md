@@ -35,9 +35,9 @@ Start with [Functions and cases](/playground/?example=functions) in the full dia
 ## Read one clause at a time {#input}
 
 ```lyren
-let env.core.(bool.(bool, false, true), text.(string))
+let env.core.(bool.(bool, false, true), text.(str))
 
-let signal : bool -> string :=
+let signal : bool -> str :=
  // ^?
   | true  -> "+"
   | false -> "-"
@@ -45,7 +45,7 @@ let signal : bool -> string :=
 
 The import brings in the Boolean type and its two values, along with the type of a string.
 
-The next `let` names the function. Its type `bool -> string` says that it takes a Boolean and returns text. Each bar starts a clause. The expression after the arrow gives its result.
+The next `let` names the function. Its type `bool -> str` says that it takes a Boolean and returns text. Each bar starts a clause. The expression after the arrow gives its result.
 
 The first `true` is a pattern. If it matches, the result is `"+"`. Trace `signal false` in your head. The first pattern fails, the second succeeds and the result is `"-"`.
 

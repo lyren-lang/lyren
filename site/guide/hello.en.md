@@ -7,9 +7,9 @@ Find the line that chooses the letter and the line that adds the line break.
 :::
 
 ```lyren
-let env.core.(io.(println), text.(string))
+let env.core.(io.(println), text.(str))
 
-let letter : string := "L"
+let letter : str := "L"
 
 let main :=
   | () -> println letter
@@ -27,7 +27,7 @@ Press Run. Expect `L` followed by a line break. You can also open the program in
 
 ## Where the names come from {#names}
 
-The first line brings in `println` from `env.core.io` and `string` from `env.core.text`. The line `let letter : string := "L"` gives the text `"L"` a name and states its type. Change the text to `"M"` and run again. The letter changes and the line break stays.
+The first line brings in `println` from `env.core.io` and `str` from `env.core.text`. The line `let letter : str := "L"` gives the text `"L"` a name and states its type. Change the text to `"M"` and run again. The letter changes and the line break stays.
 
 ## Return values and output {#section-2}
 
@@ -59,7 +59,7 @@ Return to [the first program](#section-1). Change `"L"` to `"76"`. The two chara
 
 ## Check the type of the message {#byte-limit}
 
-Remove the quotes from `"76"` and press Check in Playground. The declaration asks for a `string` and you have given it a number. Put the quotes back and check again.
+Remove the quotes from `"76"` and press Check in Playground. The declaration asks for a `str` and you have given it a number. Put the quotes back and check again.
 
 ## Workshop — check a seating plan with a second program {#hello-seating}
 

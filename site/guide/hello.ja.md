@@ -7,9 +7,9 @@
 :::
 
 ```lyren
-let env.core.(io.(println), text.(string))
+let env.core.(io.(println), text.(str))
 
-let letter : string := "L"
+let letter : str := "L"
 
 let main :=
   | () -> println letter
@@ -27,7 +27,7 @@ Playground で開く
 
 ## 名前を取り込む {#names}
 
-先頭の行で `env.core.io` から `println` を，`env.core.text` から `string` を取り込みます．`let letter : string := "L"` は，文字列 `"L"` に `letter` と名前を付け，型を明記しています．`"M"` に変えて実行すると，文字が変わり，改行は残ります．
+先頭の行で `env.core.io` から `println` を，`env.core.text` から `str` を取り込みます．`let letter : str := "L"` は，文字列 `"L"` に `letter` と名前を付け，型を明記しています．`"M"` に変えて実行すると，文字が変わり，改行は残ります．
 
 ## 戻り値と出力の違い {#section-2}
 
@@ -59,7 +59,7 @@ Playground で開く
 
 ## 出力する値の型を確かめる {#byte-limit}
 
-`"76"` の引用符を外して Playground で「Check」を押します．`string` と宣言した場所に数値を渡したため，エラーが出ます．引用符を戻してもう一度確かめてください．
+`"76"` の引用符を外して Playground で「Check」を押します．`str` と宣言した場所に数値を渡したため，エラーが出ます．引用符を戻してもう一度確かめてください．
 
 ## 実習　座席表を別のプログラムで検査する {#hello-seating}
 

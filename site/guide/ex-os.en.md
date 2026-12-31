@@ -130,7 +130,7 @@ let pick : ref ring -> option u32 :=
   | queue (_, _, cpu (_, _, _, _, ready, _)) -> some 2
   | _                                        -> none
 
-let outcome : ref ring -> string :=
+let outcome : ref ring -> str :=
   | queue (
     cpu (_, _, _, _, halted, _),
     cpu (_, _, _, _, halted, _),
@@ -138,7 +138,7 @@ let outcome : ref ring -> string :=
   ) -> "complete"
   | _ -> "deadlock"
 
-let name : u32 -> string :=
+let name : u32 -> str :=
   | 0 -> "A"
   | 1 -> "B"
   | _ -> "C"

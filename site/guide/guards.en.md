@@ -24,7 +24,7 @@ let main :=
           // ^?
   )
 
-let classify : option (ref u8) -> string :=
+let classify : option (ref u8) -> str :=
   | none               -> "-"
   | some b when b < 48 -> "?"
   | some b when b < 58 -> "D"
@@ -86,7 +86,7 @@ The second lookup finds no byte, so you get `D-`. With index 0 in both places yo
 
 ## Keep the digit you recognized {#echo-digit}
 
-Return to one lookup. Interpolating the digit in `classify` allocates a string and can run out of memory. In the `env.core` imports, replace `mem.(ref)` with `effect.(fail), failure.(oom), mem.(alloc, ref)`. In the type of `classify`, change `-> string :=` to `-> string / alloc, fail oom :=`.
+Return to one lookup. Interpolating the digit in `classify` allocates a string and can run out of memory. In the `env.core` imports, replace `mem.(ref)` with `effect.(fail), failure.(oom), mem.(alloc, ref)`. In the type of `classify`, change `-> str :=` to `-> string / alloc, fail oom :=`.
 
 Replace `"D"` with `"${u8 b - 48}"`. The guard order guarantees a byte from 48 through 57, so subtracting the [ASCII offset](/learn/hello/#decimal-digits) gives a number from 0 through 9.
 

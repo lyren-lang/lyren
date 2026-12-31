@@ -10,7 +10,7 @@ Follow `signal true` to the clause whose pattern matches `true`. Which call adds
 let env.core.(
   bool.(bool, false, true),
   io.(print, println),
-  text.(string),
+  text.(str),
 )
 
 let main :=
@@ -20,7 +20,7 @@ let main :=
     println (signal false)
   )
 
-let signal : bool -> string :=
+let signal : bool -> str :=
   | true  -> "+"
   | false -> "-"
 
@@ -36,7 +36,7 @@ Expect `+-` followed by a line break. As in [the first lesson](/learn/hello/), t
 
 ## Read a clause from the pattern {#section-2}
 
-The signature `bool -> string` says that `signal` takes a Boolean and returns text. Each line beginning with a bar is a clause. The pattern before the arrow tells you which input selects that clause.
+The signature `bool -> str` says that `signal` takes a Boolean and returns text. Each line beginning with a bar is a clause. The pattern before the arrow tells you which input selects that clause.
 
 The call `signal true` returns `"+"`. The outer call to `print` writes that text. Then `signal false` returns `"-"` and `println` writes it and ends the line.
 

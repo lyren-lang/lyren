@@ -42,7 +42,7 @@ let play : pitch -> () / log, fail out_of_range, alloc, fail oom :=
       | err _ -> print "�"
   )
 
-let level : volume -> string :=
+let level : volume -> str :=
   | (volume_of n) -> match n with
     | _ when n < 64 -> "-"
     | _             -> "+"
