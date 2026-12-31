@@ -314,7 +314,7 @@ let cut_files : bytes -> bytes -> unit_cut -> u32 -> u32 -> u32 :=
     let _     := store_word b (row + 4) after;
     match next with
       | 0 -> after
-      | _ -> cut_files b words cut (row + 12) (write_part b b end next after)
+      | _ -> cut_files b words cut (row + 12) (shift_part b end next after)
   )
 
 let cut_file : bytes -> bytes -> unit_cut -> u32 -> u32 -> u32 :=
@@ -327,10 +327,10 @@ let cut_file : bytes -> bytes -> unit_cut -> u32 -> u32 -> u32 :=
         write_declarations b words (module_word b row) first end after
       )
       | own_text lines     -> match lines with
-        | with_strings -> write_part b b start end n
+        | with_strings -> shift_part b start end n
         | with_code    -> match cut with
           | comments_go  -> write_lines b start end n
-          | library_goes -> write_part b b start end n
+          | library_goes -> shift_part b start end n
   )
 
 let write_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -339,26 +339,43 @@ let write_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     n + (end - i)
   )
 
-// Keep a line feed for a comment on its own line. Turn a bare CR into LF
-// as well, so it cannot form a CRLF with the next shortened line.
+// A cut shifts text only to the left. The first run usually stays in place.
+let shift_part : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i end n -> match i = n with
+    | true  -> end
+    | false -> write_part b b i end n
+
+// Move a run of kept lines together. Keep the LF of a comment on its
+// own line, also at the end of a CRLF. Turn a bare CR into LF before
+// moving it so it cannot form a CRLF with the next shortened line.
 let write_lines : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end n -> match i < end with
-    | false -> n
-    | true  -> (
-      let feed := source_break b i end;
-      let skip := match has_comment b i feed with
-        | false -> false
-        | true  -> valid_comment b i feed;
-      let after := match skip with
-        | true  -> n
-        | false -> write_part b b i feed n;
-      match feed < end with
-        | false -> after
+  | b i end n -> keep_lines b i i end n
+
+let keep_lines : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start i end n -> (
+    let feed := source_break b i end;
+    let skip := match has_comment b i feed with
+      | false -> false
+      | true  -> valid_comment b i feed;
+    match skip with
+      | false -> match feed < end with
+        | false -> shift_part b start end n
         | true  -> (
-          let _ := put (b, after, 10);
-          write_lines b (feed + 1) end (after + 1)
+          let _ := put (b, feed, 10);
+          keep_lines b start (feed + 1) end n
         )
-    )
+      | true  -> (
+        let after := match start = i with
+          | true  -> n
+          | false -> shift_part b start i n;
+        match feed < end with
+          | false -> after
+          | true  -> (
+            let _ := put (b, after, 10);
+            keep_lines b (feed + 1) (feed + 1) end (after + 1)
+          )
+      )
+  )
 
 // Leave a refused line for the lexer to diagnose at its original column.
 // A line break or the padding of whole_unit ends a truncated sequence.
@@ -508,7 +525,7 @@ let write_listing : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
     | false -> write_breaks b (i + 4) end n
     | true  -> (
       let close := list_stop b at end 0 - 1;
-      let after := write_part b b (i + 4) at (write_let b n);
+      let after := shift_part b (i + 4) at (write_let b n);
       write_lines b close end (write_listed b words whose at end after false)
     )
 
@@ -566,9 +583,9 @@ let write_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b words whose i last end n -> (
     let open := import_stop b (past_blanks b i end) end;
     match open < last with
-      | false -> write_part b b i last n
+      | false -> shift_part b i last n
       | true  -> (
-        let inner := write_part b b i (open + 1) n;
+        let inner := shift_part b i (open + 1) n;
         let after := write_listed b words whose (open + 1) end inner false;
         let _     := put (b, after, 41);
         after + 1
