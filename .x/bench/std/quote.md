@@ -36,3 +36,29 @@ footprint fell 16 KiB. Both values stayed constant for decoding.
 In 25,000 iterations on 128 backslashes, encoding took 1.6% longer and
 decoding 0.2% longer. On four copies of
 `日本語のドキュメントとコードを表示します。`, the costs rose 1.2% and 0.5%.
+
+## Decoding a plain run after an escape
+
+When a short prefix leads to a possible two-byte escape, check the
+next 16 bytes for a plain run. If both words are plain, limit the
+mixed chunk to the prefix and one decoded byte. The decoder still
+validates the escape and reports its first error. A four-byte escape
+may also trigger this hint. The decoder consumes its full spelling
+and the next iteration checks the actual new cursor. The chunk limit
+never increases because the prefix was shorter than the capacity span.
+
+Repeat the decoding procedure above on `5296c1bf7a` and this change.
+Keep all three input files fixed at that revision. The AArch64 code
+has two guarded 64-bit loads and packed ASCII and delimiter tests.
+Use two warmup pairs then 25 alternating AB/BA pairs per input.
+
+| Input | Before ms | After ms | Time | Cycles |
+| --- | ---: | ---: | ---: | ---: |
+| Library guide | 14.72 | 10.68 | -27.9% | -36.6% |
+| Lexer | 29.19 | 21.51 | -26.3% | -30.2% |
+| `lyren/std/next/encoding/quote.lyr` | 30.41 | 25.46 | -16.3% | -19.2% |
+
+For 25,000 calls on eight copies of `<a x='y'>&"</a>`, time rose
+2.7%. The backslash and Japanese controls changed by +0.7% and
+-0.1%. Median peak footprint grew 16 KiB. The executable stayed
+at 33,896 bytes.
