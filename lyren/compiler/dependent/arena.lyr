@@ -207,7 +207,8 @@ let shared_words : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       | false -> false
     | _                  -> false
 
-// Fixed-size records end before the open blocks and the 1024 top-level name buckets.
+// A scope (30) keeps its allocation round in bytes 2 and 3. Slot 52
+// advances by 2^18, leaving the tag and obligation bytes separate.
 let {super} node : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b kind pos x y z -> (
     let p := load32 b 20;
@@ -216,9 +217,9 @@ let {super} node : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when blocks b < p + 20 -> exhausted b 2 (here b)
       | _ -> (
         let _ := store32 b 20 (p + 20);
-        let _ := put (b, p, kind);
-        let _ := put (b, p + 1, obligation kind);
-        let _ := put (b, p + 2, 0);
+        let _ := match kind with
+          | 30 -> store32 b p (30 + load32 b 52 / 4)
+          | _  -> store32 b p (kind + obligation kind * 256);
         let _ := store32 b (p + 4)  pos;
         let _ := store32 b (p + 8)  x;
         let _ := store32 b (p + 12) y;
@@ -381,7 +382,7 @@ let {super} reject_at : bytes -> u32 -> u32 -> u32 :=
   | b reason p -> reject b reason (at_pos b p)
 
 // The wide arena holds 1,024 derivation slots at 3936904 (12 bytes each),
-// 512 formation slots at 3949192 (8 each) and the generation word at 3953288.
+// 512 check slots at 3949192 (8 each) and the generation word at 3953288.
 // Index by word address. A stride of five visits every slot in both tables.
 let {super} memo_begin : bytes -> u32 :=
   | b -> match size b with
@@ -433,21 +434,16 @@ let {super} memo_scope : bytes -> u32 -> u32 -> u32 -> u32 :=
       | false -> 1
       | true  -> relevant_scope b scope term
 
-// Only non-trivial terms benefit from closed-term memoization. Skip O(1)
-// leaf rules (variables, numerals, universes, bools, nat, usage, sums,
-// constructors, and already-verified opaque definitions).
+// Skip constant-time leaves, sums, constructors and checked opaque definitions.
 let worth_memo : u32 -> bool :=
   | k -> match k with
-    | 34 -> false
-    | 35 -> false
-    | 49 -> false
-    | 50 -> false
-    | 67 -> false
-    | _  -> 9 < k
+    | _ when k - 34 < 2 -> false
+    | _ when k - 49 < 2 -> false
+    | 67                -> false
+    | _                 -> 9 < k
 
-// Strip scope bindings strictly newer than term when prepare_evidence
-// confirmed child-before-parent order (byte 25 = 0) and term is in
-// [base, perm).
+// For permanent terms in child-before-parent order (byte 25 = 0),
+// strip bindings strictly newer than the term.
 let {super} relevant_scope : bytes -> u32 -> u32 -> u32 :=
   | b scope term -> match scope with
     | 0 -> 0
@@ -459,16 +455,12 @@ let {super} relevant_scope : bytes -> u32 -> u32 -> u32 :=
 let {super} memo_derive_get : bytes -> u32 -> u32 :=
   | b term -> match size b with
     | 3953292 -> (
-      let slot  := 3936904 + term / 4 % 1024 * 12;
-      let stamp := load32 b (slot + 8);
-      let ok    := match stamp = load32 b 3953288 with
-        | true  -> true
-        | false -> stamp = load32 b 52;
-      match ok with
-        | true  -> match load32 b slot = term with
-          | true  -> load32 b (slot + 4)
-          | false -> 0
-        | false -> 0
+      let slot := 3936904 + term / 4 % 1024 * 12;
+      match load32 b (slot + 8) with
+        | _ when 0 < load32 b slot - term     -> 0
+        | stamp when stamp = load32 b 3953288 -> load32 b (slot + 4)
+        | stamp when stamp = load32 b 52      -> load32 b (slot + 4)
+        | _                                   -> 0
     )
     | _       -> 0
 
@@ -477,25 +469,28 @@ let {super} sort_code := 1000000000
 
 // Codes and permanent types use the generation. Scratch types use the round (slot 52).
 let {super} memo_derive_save : bytes -> u32 -> u32 -> u32 :=
-  | b term res -> match failed b with
-    | true  -> 0
-    | false -> match res with
-      | 0 -> 0
-      | _ when in_perm b res -> memo_derive_put b term res (load32 b 3953288)
-      | _                    -> memo_derive_const b term res
-
-let memo_derive_const : bytes -> u32 -> u32 -> u32 :=
-  | b term res -> match get (b, res) with
-    | 3 -> (
-      let rank := first b res;
-      match get (b, rank) with
-        | 15 when first b rank = 0 -> match second b rank < 1000000000 with
-          | true  -> memo_derive_put b term (sort_code + second b rank)
-              (load32 b 3953288)
-          | false -> memo_derive_put b term res (load32 b 52)
-        | _                        -> memo_derive_put b term res (load32 b 52)
+  | b term res -> match res with
+    | 0               -> 0
+    | _ when failed b -> 0
+    | _ -> (
+      let (value, stamp) := match permanent_type b res with
+        | 0  -> (res, load32 b 52)
+        | ty -> (ty,  load32 b 3953288);
+      memo_derive_put b term value stamp
     )
-    | _ -> memo_derive_put b term res (load32 b 52)
+
+let permanent_type : bytes -> u32 -> u32 :=
+  | b res -> match true with
+    | _ when in_perm b res     -> res
+    | _ when closed_type b res -> match second b (first b res) with
+      | n when n < sort_code -> n + sort_code
+      | _                    -> 0
+    | _                        -> 0
+
+let {super} closed_type : bytes -> u32 -> bool :=
+  | b t -> match tag_of b t with
+    | 3 when tag_of b (first b t) = 15 -> first b (first b t) = 0
+    | _                                -> false
 
 // A shared term's spare word points to its last substitution result or
 // the matching term in composition.same_body. A reused cell must still
@@ -553,24 +548,29 @@ let memo_derive_put : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | _       -> 0
 
-let {super} memo_form_get : bytes -> u32 -> bool :=
-  | b term -> match size b with
+let {super} memo_check : bytes -> u32 -> u32 -> bool -> bool :=
+  | b term scope save -> match size b with
     | 3953292 -> (
-      let slot := 3949192 + term / 4 % 512 * 8;
-      match load32 b (slot + 4) = load32 b 3953288 with
-        | true  -> load32 b slot = term
-        | false -> false
+      let slot  := 3949192 + term / 4 % 512 * 8;
+      let stamp := check_stamp b scope;
+      match save with
+        | true  -> (
+          let _ := store32 b slot term;
+          let _ := store32 b (slot + 4) stamp;
+          true
+        )
+        | false -> match load32 b slot = term with
+          | true  -> load32 b (slot + 4) = stamp
+          | false -> false
     )
     | _       -> false
 
-let {super} memo_form_put : bytes -> u32 -> u32 :=
-  | b term -> match size b with
-    | 3953292 -> (
-      let slot := 3949192 + term / 4 % 512 * 8;
-      let _    := store32 b slot term;
-      store32 b (slot + 4) (load32 b 3953288)
-    )
-    | _       -> 0
+// Closed formation uses the generation below first_round. An open pair
+// uses its scope's birth round and record index, independent of later rewinds.
+let check_stamp : bytes -> u32 -> u32 :=
+  | b scope -> match scope with
+    | 0 -> load32 b 3953288
+    | _ -> load32 b scope / 65536 * 262144 + scope / 20
 
 // A list or an obligation can go on with a younger record.
 let {super} check_list : bytes -> u32 -> u32 :=

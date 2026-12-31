@@ -77,11 +77,26 @@ marking it. A constructor cannot be marked twice in that walk. The replay
 clears those marks before checking the evidence again. See
 [higher cases 17–20](../../../tests/compiler/evidence/mutations.md#paths-numbers-orders-transports-compositions-and-higher-sums).
 
-## Rechecking closed terms
+## Rechecking shared terms
 
-[kernel.lyr](kernel.lyr) caches closed-term derivations (`1,024` wide slots) and formation judgments (`512` slots) in [arena.lyr](arena.lyr) for permanent records with empty effective scope (indexed by 5-word record word address so all power-of-two slots are hit, vs. 1-in-4 by byte address; full address checked; permanent/constant-universe results last one recheck, scratch types one round; `replay` starts a fresh round if a value check exceeds `1/32` of remaining records).
+[kernel.lyr](kernel.lyr) caches closed-term derivations (`1,024` wide slots) and successful checks (`512` slots shared by closed formation and open pairs) in [arena.lyr](arena.lyr) for permanent records with empty effective scope (indexed by 5-word record word address so all power-of-two slots are hit, vs. 1-in-4 by byte address; full address checked; permanent/constant-universe results last one recheck, scratch types one round; `replay` starts a fresh round if a value check exceeds `1/32` of remaining records).
 
 On a formation miss, a cached `sort_code + k` derivation (`t : type k`, constant `k < 10^9`) satisfies formation directly; record-typed derivations still take normal formation (so [record case 47](tests/cases.records.lyr), where `t : (bool, bool)`, still fails at `main`). `derive_step` inherits pending leaves; `closed_binder` and `form_closed_arrow` [tail-call](../../.x/spec/s0/nested-calls.md#loops) body checks and cache only closed results.
+
+For a pair value (47), the derived type is exactly its third field. The
+kernel can therefore reuse a successful check of a permanent pair in the
+same effective scope without retaining any newly derived type. A miss
+still checks formation of the pair type and both components, including
+the second at the first. A failed check leaves no entry.
+
+Each slot holds the full term address and a stamp. Closed formation uses
+a generation below `first_round`. An open pair uses the round when its
+scope (30) was allocated plus the scope's record index. The round is a
+multiple of 2^18 and the index is smaller. A live outer scope keeps its
+stamp when an inner check releases scratch. A scope rebuilt at that
+address has a new round, even if it binds the same key. A reset to the
+first round clears the tables. [Cases 236–241](../../../tests/compiler/evidence/mutations.md)
+distinguish the round, the scope address and the term address.
 
 On [suite 35 closed arrows](../../../tests/compiler/evidence/rows.lyr) (`a0 := nat`, `a1 := bool`, `a[i] := a[max(0, i - lag)] -> a[i - 1]`; identity passes, wrong return gives `E38` at `x`): at `83fc8c01c5`, `(n=640, lag=192)` hit arena limit in derivation and `(n=1,024, lag=80)` in formation; with word indexing in `108376971b`, `derive_step` calls fell from `57,665` to `512` at `(512, 192)` and `verify_form_step` from `90,347` to `768` at `(768, 80)`; reusing derived universes cut formation calls to `1` and made `(1,536, 512)` pass where `108376971b` gave `E39`.
 
@@ -119,7 +134,7 @@ The final type and reduction must still convert to the recorded ones.
 that determines the order a discarded proof must establish.
 [Suite 92](../../../tests/compiler/evidence/theorems.lyr) repeats the state
 monad construction and rejects a different state set for the last adjunction.
-It also checks `limits.lyr` with eight more uses of `product_kept` under one
+It also checks `limits.lyr` with twelve more uses of `product_kept` under one
 fuel budget and rejects a wrong second projection
 ([#8785](https://github.com/lyren-lang/lyren/issues/8785)).
 
@@ -193,7 +208,7 @@ Before substituting under a binder, [`verify_parameter`](kernel_calls.lyr) check
 
 ## Comparing two binders
 
-[`same_input`](substitution.lyr) checks domains, usages, and braces first (short-circuiting identical-self bodies and primitive tags). `convertible` tail-calls [`direct_binder`](kernel_calls.lyr) for older domains (matching primitives, [constant universes](terms.lyr), domain [copies](arena.lyr), or shared results); on [closed arrows](#rechecking-closed-terms) with `lag = 2`, this avoided stack overflow so `n = 2,048` (1,023 steps) and `n = 2,304` (1,151 steps, `E39` at `0e8a98a78d`) both reach `E38` ([controls](../../../tests/compiler/levels/README.md#controls)).
+[`same_input`](substitution.lyr) checks domains, usages, and braces first (short-circuiting identical-self bodies and primitive tags). `convertible` tail-calls [`direct_binder`](kernel_calls.lyr) for older domains (matching primitives, [constant universes](terms.lyr), domain [copies](arena.lyr), or shared results); on [closed arrows](#rechecking-shared-terms) with `lag = 2`, this avoided stack overflow so `n = 2,048` (1,023 steps) and `n = 2,304` (1,151 steps, `E39` at `0e8a98a78d`) both reach `E38` ([controls](../../../tests/compiler/levels/README.md#controls)).
 
 When opening both bodies, [`bind_both`](kernel_calls.lyr) saves the arena cursor, requires the first new record to be a variable matching the domain, and checks both bindings before opening ([probes](../../../tests/compiler/evidence/usages.md#comparing-two-binders)). [`compare_open`](substitution.lyr) threads both environments across nested function types ([space checks](../../../tests/compiler/evidence/usages.md#nested-function-types)) and [pair types](pairs.md) (`same_input` compares field names as written, including the final label stored in the last key; [nested pairs](../../../tests/compiler/evidence/usages.md#nested-pair-types)).
 
