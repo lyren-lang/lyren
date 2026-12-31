@@ -150,17 +150,20 @@ static int compare_rows(char **paths, enum operation op) {
   }
   uint32_t *h = header[0], rows = h[2], words = h[8];
   uint32_t results = sum ? rows : words;
+  if (!rows || rows > 65535 || !words || words > max_count || words % rows)
+    return 2;
+  uint32_t width = words / rows;
+  int packed_sum = width >= 129 &&
+                   (width <= 512 || (words <= 524288 && width % 32 == 0));
   int compact = !tuned && header[1][2] == 1 &&
                 (header[1][1] == rows ||
                  (rows >= 512 && header[1][1] == 4 * rows &&
-                  (sum ? words >= 129 * rows && words <= 512 * rows
-                       : words >= 25 * rows && words <= 96 * rows)));
+                  (sum ? packed_sum : width >= 25 && width <= 96)));
   if (memcmp(h, tuned ? "LGA1" : "LGP2", 4) || memcmp(h, header[1], 4) ||
       memcmp(h + 3, header[1] + 3, 13 * 4) ||
-      !rows || rows > 65535 || !row_grid(h, rows, sum) ||
+      !row_grid(h, rows, sum) ||
       (tuned && rows > 16384) || (!compact && !row_grid(header[1], rows, sum)) ||
-      h[3] != 1 || h[4] != 2 ||
-      h[5] != 1 || !words || words > max_count || words % rows ||
+      h[3] != 1 || h[4] != 2 || h[5] != 1 ||
       h[9] != results || h[12] != 1 || h[13] != 2) return 2;
 
   if (op == float_rows && !row_grid(header[1], rows, 1)) return 2;
@@ -170,7 +173,6 @@ static int compare_rows(char **paths, enum operation op) {
   struct gpu_session gpu[2] = {0};
   int result = 1;
   struct binding b[] = {{input, words}, {output, results}};
-  uint32_t width = words / rows;
   for (uint32_t i = 0; i < words; ++i)
     source[i] = input[i] = ((i + 5) * UINT32_C(2654435769) ^ (i >> 6)) - 3;
   if (op == float_rows) {

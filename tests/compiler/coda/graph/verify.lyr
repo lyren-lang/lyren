@@ -427,45 +427,35 @@ let shader_bytes : bytes -> bytes -> bytes :=
     load out
   )
 
-// Fix the complete dispatch layout and compare both independent walks
-// byte for byte with standalone shaders, including their ID bounds.
+// Fix every byte of the two-binding sum record independently of the compiler.
+let sum_record : u32 -> u32 -> u32 -> u32 -> u32 -> bytes :=
+  | magic x y inputs rows -> (
+    let b := alloc 64;
+    let _ := put4 (b, 0,  magic);
+    let _ := put4 (b, 4,  x);
+    let _ := put4 (b, 8,  y);
+    let _ := put4 (b, 12, 1);
+    let _ := put4 (b, 16, 2);
+    let _ := put4 (b, 20, 1);
+    let _ := put4 (b, 32, inputs);
+    let _ := put4 (b, 36, rows);
+    let _ := put4 (b, 48, 1);
+    let _ := put4 (b, 52, 2);
+    b
+  )
+
+// Compare both walks byte for byte with standalone shaders, including ID bounds.
 let check_bundle : bytes -> bytes -> bytes -> u32 :=
   | dir input wire -> (
-    let (shape, words, dims) := match true with
-      | _ when starts_with input "DP tune 16 65 1 sum\n"    -> (
-        octets "4c 47 41 31 40 00 00 00 41 00 00 00 01 00 00 00",
-        octets "10 04 00 00 41 00 00 00 00 00 00 00 00 00 00 00",
-        "16 65 1 sum\n"
-      )
-      | _ when starts_with input "DP tune 8192 2 1 sum\n"   -> (
-        octets "4c 47 41 31 40 00 00 00 02 00 00 00 01 00 00 00",
-        octets "00 40 00 00 02 00 00 00 00 00 00 00 00 00 00 00",
-        "8192 2 1 sum\n"
-      )
-      | _ when starts_with input "DP tune 32769 4 1 sum\n"  -> (
-        octets "4c 47 41 31 40 00 00 00 04 00 00 00 01 00 00 00",
-        octets "04 00 02 00 04 00 00 00 00 00 00 00 00 00 00 00",
-        "32769 4 1 sum\n"
-      )
-      | _ when starts_with input "DP tune 349525 3 1 sum\n" -> (
-        octets "4c 47 41 31 40 00 00 00 03 00 00 00 01 00 00 00",
-        octets "ff ff 0f 00 03 00 00 00 00 00 00 00 00 00 00 00",
-        "349525 3 1 sum\n"
-      )
-      | _ when starts_with input "DP tune 65537 15 1 sum\n" -> (
-        octets "4c 47 41 31 40 00 00 00 0f 00 00 00 01 00 00 00",
-        octets "0f 00 0f 00 0f 00 00 00 00 00 00 00 00 00 00 00",
-        "65537 15 1 sum\n"
-      )
-      | _ -> (
-        octets "4c 47 41 31 40 00 00 00 02 00 00 00 01 00 00 00",
-        octets "02 01 00 00 02 00 00 00 00 00 00 00 00 00 00 00",
-        "129 2 1 sum\n"
-      );
-    let jobs  := octets "02 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00";
-    let modes := octets "01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00";
-    let head  := append_bytes (append_bytes shape jobs) (append_bytes words modes);
-    let tail  := append_bytes dims wire;
+    let (inputs, rows, dims) := match true with
+      | _ when starts_with input "DP tune 16 65 1 sum\n"    -> (1040, 65, "16 65")
+      | _ when starts_with input "DP tune 8192 2 1 sum\n"   -> (16384, 2, "8192 2")
+      | _ when starts_with input "DP tune 32769 4 1 sum\n"  -> (131076, 4, "32769 4")
+      | _ when starts_with input "DP tune 349525 3 1 sum\n" -> (1048575, 3, "349525 3")
+      | _ when starts_with input "DP tune 65537 15 1 sum\n" -> (983055, 15, "65537 15")
+      | _                                                   -> (258, 2, "129 2");
+    let head  := sum_record 826361676 64 rows inputs rows; // LGA1
+    let tail  := append_bytes (append_bytes dims " 1 sum\n") wire;
     let tree  := shader_bytes dir (append_bytes "KP sum " tail);
     let group := shader_bytes dir (append_bytes "KP subgroup " tail);
     let full  := append_bytes head (append_bytes tree group);
@@ -478,6 +468,7 @@ let check_trace : bytes -> bytes -> bytes -> bytes -> u32 :=
     let prefix := part line 2;
     let offset := match true with
       | _ when starts_with prefix "TP"         -> typed_header bytes
+      | _ when starts_with prefix "DP sum "    -> sum_header (part line 0) bytes
       | _ when starts_with prefix "DP matmul " -> matrix_header (part line 0) bytes
       | _ when starts_with prefix "DF matmul " -> matrix_header (part line 0) bytes
       | _ when starts_with prefix "DG"         -> grid_header (part line 0) bytes
@@ -569,6 +560,20 @@ let matrix_header : bytes -> bytes -> u32 :=
     64
   )
 
+let sum_header : bytes -> bytes -> u32 :=
+  | name bytes -> (
+    let (x, y, inputs, rows) := match true with
+      | _ when same name "batch_odd"   -> (2052, 1, 279072, 513)
+      | _ when same name "batch_limit" -> (2048, 1, 524288, 512)
+      | _ when same name "batch_tail"  -> (64, 513, 279585, 513)
+      | _ when same name "batch_few"   -> (64, 511, 277984, 511)
+      | _ when same name "batch_over"  -> (64, 513, 525312, 513)
+      | _                              -> (fail name, 0, 0, 0);
+    let head := sum_record 844121932 x y inputs rows; // LGP2
+    let _    := require (starts_with bytes head) "sum dispatch";
+    64
+  )
+
 let dispatch_header : bytes -> u32 :=
   | bytes -> (
     let header := octets "4c 47 50 31 05 00 00 00 04 00 00 00 02 00 00 00";
@@ -580,14 +585,9 @@ let dispatch_header : bytes -> u32 :=
 // Permission two selects 129 rounds with one initial and one final word.
 let typed_header : bytes -> u32 :=
   | bytes -> (
-    let tag   := octets "4c 47 54 31 02 00 00 00 81 00 00 00";
-    let shape := octets "4c 47 50 32 40 00 00 00 01 00 00 00 01 00 00 00";
-    let jobs  := octets "02 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00";
-    let words := octets "01 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00";
-    let modes := octets "01 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00";
-    let head  := append_bytes tag  (append_bytes shape jobs);
-    let full  := append_bytes head (append_bytes words modes);
-    let _     := require (starts_with bytes full) "typed dispatch header";
+    let tag  := octets "4c 47 54 31 02 00 00 00 81 00 00 00";
+    let full := append_bytes tag (sum_record 844121932 64 1 1 1);
+    let _    := require (starts_with bytes full) "typed dispatch header";
     76
   )
 

@@ -138,8 +138,13 @@ In a partial group, inactive lanes read from the beginning of the
 buffer and reach the barrier. They skip every store.
 
 Integer `DP` sums of 129–512 words with at least 512 rows also use
-4r × 1. Each lane sums ⌊n/4⌋ consecutive words with the eight-word
-loop above. All lanes publish their sums and reach one barrier,
+4r × 1. For wider rows keep this grid when r ≥ 512, n is divisible by
+32 and n × r ≤ 524,288. Each lane then has whole batches of eight,
+up to 256 words. Larger inputs lost time on the M2 Max in the
+[comparison](rows.md#whole-batches-for-four-lanes).
+
+Each lane sums ⌊n/4⌋ consecutive words with the eight-word loop above.
+All lanes publish their sums and reach one barrier,
 including inactive lanes that read from the start of the first row.
 Only the first lane of each live row reads its three neighbors,
 adds the last n mod 4 words and stores the result. Integer addition

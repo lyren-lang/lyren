@@ -119,6 +119,47 @@ were mixed on M2 Max. At 512 × 2,048 the median rose from 574 to
 585.5 µs on M2 Max and fell from 6,764.5 to 828 µs on SwiftShader.
 Each replay checks every row against a wrapping scalar sum.
 
+### Whole batches for four lanes
+
+Compare `DP sum` with a control compiler at `7ca136a1d3`. Build the
+current `rows` host. The first file supplies the logical row count.
+At 768 × 597 the control launches 597 groups. Four lanes per row
+need 38 groups. Each lane takes 24 batches of eight inputs. Only
+five rows in the last group are live. The other lanes still reach
+the barrier.
+
+```bash
+for ((n = 544; n <= 1024; n += 32)); do
+  limit=$((524288 / n))
+  for r in $((512 + (n / 32) % 16)) $(((512 + limit) / 2)) "$limit"; do
+    if ((r <= limit)); then echo "$n $r"; fi
+  done
+done | uniq > "$D/batches"
+while read -r n r; do
+  { echo "DP sum $n $r 1 sum"; cat "$D/ops.cw"; } > "$D/in"
+  "$before" < "$D/in" > "$D/old.rows"
+  "$D/compile_spirv" < "$D/in" > "$D/new.rows"
+  "$D/rows" --sum "$D/old.rows" "$D/new.rows"
+done < "$D/batches" > "$D/batches.csv"
+```
+
+For the reverse sweep, reverse the lines of `batches` and use
+`j ^ (round & 1) ^ 1` for the launch order in `compare_rows`. Keep
+the file arguments in order. Each run checks every wrapping sum
+and the unchanged inputs over six warmups and 32 alternating pairs.
+
+On M2 Max via MoltenVK, 35 of 46 medians fell forward and 37 in
+reverse. At 768 × 597 the median in µs went from 282.5 to 268 and
+from 283 to 267. At 768 × 520 it rose from 322.5 to 326.5 forward.
+On SwiftShader all 46 medians fell in each sweep. The median of the
+per-shape ratios of old to new medians was 6.94 and 6.80 there,
+compared with 1.02 and 1.03 on the M2 Max.
+
+A pilot used the same grid at `r = 786432 / n` for these 16 widths.
+On M2 Max no median fell forward and five fell in reverse. Keep one
+group per row above the input limit and for widths above 512 with an
+incomplete batch.
+
 ## Wide native float sums
 
 Continue with the same trusted tools as above. Build `before` from
