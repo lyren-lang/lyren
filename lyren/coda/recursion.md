@@ -128,6 +128,12 @@ let go : u32 -> u32 / diverge :=
 
 both functions ask, although `twice` names no other one. A lambda always asks.
 
+A call in tail position can wait as well: when it lends an array of the caller's frame, or
+when an owner with a destructor ends behind it. The scan cannot see that, so it takes each
+tail call as one that waits if the callee has a loan or a function among its inputs, if a
+value is called, or if the program has destructors. A function that asks without need still
+gives its frame back in front of such a call, so a loop stays in constant room.
+
 Nothing relies on this scan. The graph of the finished functions drops each call of a function
 that asks, and what is left must have no cycle with a call that waits. Otherwise the answer is
 `unsupported memory`.

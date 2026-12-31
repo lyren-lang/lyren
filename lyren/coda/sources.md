@@ -232,6 +232,7 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     array the row of the whole.
 28. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
     [arm_names.lyr](arm_names.lyr) lets the name of a clause mean an input that lends.
+    A name for a part of such an input lies in no frame here, so a tail call passes it on.
     A `mut` name inside the pattern of a sum or of a record points into that input. In an
     inline sum
     the payload follows the tag at the alignment of all alternatives. A single
