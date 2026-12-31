@@ -134,16 +134,33 @@ than its data for that moment, but only within its capacity, so this takes no st
 
 ## Speed
 
-Megabytes of unpacked data in a second, on one core of an Apple M3 Pro. The frames to read
-come from zstd at level 3, and zstd writes at level 1. All frames have a sum, which is checked.
+Megabytes of unpacked data in a second, on one core of an Apple M3 Pro. Each number is the
+median of ten measurements, with the programs in turn. The first table is about frames of
+zstd at level 3 with a sum.
 
-| Data | Bytes | Read | zstd 1.6.0 | Write | zstd 1.6.0 |
+| Read | Lyren | libzstd, C | Node.js | klauspost, Go | Go `internal/zstd` | ruzstd, Rust | Zig `std` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Lyren sources, 4,055,010 bytes | 545 | 1,512 | 1,216 | 1,495 | 309 | 539 | 143 |
+| A program of macOS, 5,634,880 bytes | 458 | 1,187 | 1,033 | 1,159 | 234 | 267 | 26 |
+| Random words, 4,000,000 bytes | 562 | 1,515 | 1,346 | 1,568 | 365 | 813 | 228 |
+| A page in Japanese, 10,050 bytes | 396 | 1,037 | 752 | 972 | 299 | 382 | 52 |
+| A part of a source, 1,000 bytes | 189 | 499 | 207 | 411 | 165 | 210 | 29 |
+
+For writing, the size of the frame stands behind the speed. libzstd and Node.js have level 1
+and the others their fastest one. Go `internal/zstd` and Zig `std` only read.
+
+| Write | Lyren | libzstd, C | Node.js | klauspost, Go | ruzstd, Rust |
 | --- | --- | --- | --- | --- | --- |
-| Lyren sources | 4,055,010 | 544 | 1,475 | 156 | 550 |
-| A program of macOS | 5,634,880 | 448 | 1,210 | 143 | 649 |
-| Random words | 4,000,000 | 576 | 1,547 | 138 | 606 |
-| A page in Japanese | 10,050 | 405 | 1,058 | 167 | 508 |
-| A part of a source | 1,000 | 189 | 479 | 69 | 267 |
+| Lyren sources | 152 (1,181,975) | 542 (1,152,949) | 486 (1,152,952) | 345 (1,165,618) | 118 (1,581,105) |
+| A program of macOS | 132 (3,336,966) | 585 (3,415,414) | 465 (3,420,931) | 346 (3,331,176) | 88 (3,942,550) |
+| Random words | 128 (1,090,763) | 569 (914,466) | 526 (914,466) | 367 (994,209) | 137 (1,593,323) |
+| A page in Japanese | 166 (4,507) | 500 (4,383) | 367 (4,383) | 407 (4,639) | 145 (4,818) |
+| A part of a source | 68 (606) | 264 (608) | 128 (608) | 217 (607) | 59 (865) |
+
+- The versions are libzstd 1.6.0, Node.js 24.24.0 with the same libzstd, klauspost/compress
+  1.20.3, Go 1.27.3, ruzstd 0.9.1 and Zig 0.17.1.
+- ruzstd and Zig `std` took a frame with a wrong sum here. The others refuse it.
+- Node.js makes a new buffer for each call, which counts most for small data.
 
 Lanes of `simd` in [moves.lyr](moves.lyr) made the reader about a fifth faster. They are
 not there, since a program built with `--memory` cannot have them yet.
