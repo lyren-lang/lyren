@@ -12,6 +12,7 @@ as such lists.
 | [accelerate](accelerate.lyr) | The same product by Apple's BLAS | Apple silicon, [linked](#link-the-adapters) |
 | [metal](metal.lyr) | Command lists on the GPU | Apple silicon, [linked](#link-the-adapters) |
 | [commands](commands.lyr) | The commands, without a way to run them | Everything |
+| [stream](stream.lyr) | Lists that go to a device while it still runs the one before | Everything |
 | [host](host.lyr) | Command lists on the CPU with any product kernel | Everything |
 | [spans](spans.lyr) | The loops of the host over whole slices, sixteen items at a time | Everything |
 | [activation](activation.lyr), [loss](loss.lyr) | Elementwise functions and softmax cross entropy with their slopes | Everything |
@@ -88,6 +89,28 @@ take sixteen items at a time. The other commands take one. Both ways give the sa
 bits. The [measurements](../../../.x/bench/autograd.md#commands-on-the-cpu) give the
 time of each command.
 
+### Streams
+
+A device waits for its list, so the GPU rests while the program prepares the next one.
+A [stream](stream.lyr) takes that list early. It has five operations on a `session`:
+
+| Operation | What it does |
+| --- | --- |
+| `open values grads s` | Take both buffers, which stay empty until `close`. False if the device is missing, and then they keep their items |
+| `send at items s` | Put items among the values for the next list |
+| `start list at count s` | Run a list and keep count values from an index on, as this list leaves them |
+| `receive out s` | Wait for the oldest list and take what it kept. The length of out is that count |
+| `close values grads s` | Wait for all lists and give both buffers back |
+
+The results are those of lists that run one after another. Two lists may be under way.
+A third `start`, or a `send` for it, fails with `bounds` until a `receive`. So do an index
+past the end and a `receive` without a list. After `oom` the buffers stay in the session,
+and what they hold is undefined.
+
+`metal.on_gpu` is a stream, and `stream.at_once device` makes one of any device, which
+then runs each list at `start`. [autograd.ahead](../autograd/README.md#batches-ahead)
+trains with either.
+
 ### Another GPU
 
 `commands.encode` writes a list as words, eleven per command. It is all that
@@ -120,6 +143,11 @@ whether the GPU ran the list.
 - The GPU works on the pages of the two buffers without a copy. An import
   [may not keep an address](../../coda/README.md#native-calls), so every call maps
   the pages again. That took about 0.2 ms for 30 MB on an M3 Pro.
+- `metal.on_gpu` copies both buffers at `open` and works on the copy, so it needs no
+  address after a call. `send` copies its items to a buffer of their own, and the GPU
+  moves them in front of the next list. A session that nobody closes keeps its memory
+  until the program ends. A class without a column counts as the last one there, since
+  the CPU cannot look at the copy while the GPU works.
 - Metal declines a list before it starts if the GPU lacks SIMD group matrices
   (family 7, from the M1 on), if a result overlaps an operand of the same
   command, or if a class has no column when the list starts. The host then

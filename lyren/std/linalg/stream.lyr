@@ -1,0 +1,180 @@
+// Devices that keep the values and gradients between lists. The program can
+// prepare the next list while the last one still runs.
+let env.core.(
+  arith.(bits),
+  array.(slice, vec),
+  bool.(bool, true),
+  effect.(fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mem, mut, provider, ref),
+  num.(f32, u32),
+  result.(err, ok),
+)
+let env.std.(linalg.commands.(command, device), vec)
+
+// Lists that may run or wait for receive at the same time.
+let {pub} most : u32 := 2
+
+// What a device holds. A GPU counts its lists itself and finds its copy of
+// the buffers by the number. In kept each result follows its length.
+let {pub} session := (
+  number   : u32,
+  started  : u32,
+  received : u32,
+  values   : vec f32,
+  grads    : vec f32,
+  kept     : vec f32,
+  work     : vec f32,
+)
+
+let {pub} empty_in : provider -> session :=
+  | room ->
+    session (
+      number   := 0,
+      started  := 0,
+      received := 0,
+      values   := vec.empty_in room (),
+      grads    := vec.empty_in room (),
+      kept     := vec.empty_in room (),
+      work     := vec.empty_in room (),
+    )
+
+// Every operation acts as if the lists ran one after another at start.
+let {pub} stream := (
+  // Take the values and the gradients, so that both are empty until close. If
+  // the device is missing, leave them and say so.
+  open : mut (vec f32) -> mut (vec f32) -> mut session -> bool / (fail bounds, state),
+  // Put items among the values, from an index on, for the next list.
+  send : u32 -> slice f32 -> mut session -> () / (fail oom, fail bounds, state),
+  // Run a list and keep some of the values as they are then: the first and how many.
+  start :
+    slice command -> u32 -> u32 -> mut session ->
+      () / (alloc, fail oom, fail bounds, state),
+  // Wait for the oldest list and take what it kept.
+  receive : mut (vec f32) -> mut session -> () / (fail oom, fail bounds, state),
+  // Wait for all lists and give both buffers back.
+  close :
+    mut (
+      vec f32
+    ) -> mut (vec f32) -> mut session -> () / (fail oom, fail bounds, state),
+)
+
+// Let a device that waits for each list run it at start.
+let {pub} at_once : device -> stream :=
+  | run -> stream (
+    open  := open,
+    send  := send,
+    start :=
+      | (list : slice command) at count s -> start run list at count s,
+    receive := receive,
+    close   := close,
+  )
+
+let open : mut (vec f32) -> mut (vec f32) -> mut session -> bool / fail bounds, state :=
+  | values grads s -> (
+    take values grads s;
+    s.started := 0;
+    s.received := 0;
+    vec.truncate 0 s.kept;
+    true
+  )
+
+let {pub} take :
+  mut (vec f32) -> mut (vec f32) -> mut session -> () / fail bounds, state :=
+  | values grads s -> (
+    move values s.values;
+    move grads  s.grads
+  )
+
+let {pub} give :
+  mut (vec f32) -> mut (vec f32) -> mut session -> () / fail bounds, state :=
+  | values grads s -> (
+    move s.values values;
+    move s.grads  grads
+  )
+
+// Nothing may get lost, so the target has to be empty.
+let move : mut (vec f32) -> mut (vec f32) -> () / fail bounds, state :=
+  | from to -> match vec.len to with
+    | 0 -> mem.swap from to
+    | _ -> fail (bounds ())
+
+let send : u32 -> slice f32 -> mut session -> () / fail oom, fail bounds, state :=
+  | at items s -> (
+    admit s;
+    put at items s.values
+  )
+
+// Refuse a list if two have started and nobody received the first.
+let admit : ref session -> () / fail bounds :=
+  | s -> match s.started - s.received with
+    | n when n < most -> ()
+    | _               -> fail (bounds ())
+
+let put : u32 -> slice f32 -> mut (vec f32) -> () / fail bounds, state :=
+  | at xs out -> (
+    let n := slice.len xs;
+    copy n xs (mut out[at..at + n])
+  )
+
+let copy : u32 -> slice f32 -> mut (slice f32) -> () / fail bounds, state :=
+  | 0 _ _    -> ()
+  | n xs out -> (
+    out[n - 1] := xs[n - 1];
+    copy (n - 1) xs out
+  )
+
+let start :
+  device -> slice command -> u32 -> u32 -> mut session ->
+    () / alloc, fail oom, fail bounds, state :=
+  | run list at count s -> (
+    admit s;
+    run list s.values s.grads s.work;
+    let all  := vec.view s.values;
+    let size := [bits.f32 count];
+    join size[0..1] s.kept;
+    join all[at..at + count] s.kept;
+    s.started := s.started + 1;
+    ()
+  )
+
+let join : slice f32 -> mut (vec f32) -> () / alloc, fail oom, state :=
+  | xs out -> match vec.append xs out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let receive : mut (vec f32) -> mut session -> () / fail oom, fail bounds, state :=
+  | out s -> (
+    waiting s;
+    let kept := vec.view s.kept;
+    let n    := bits.u32 kept[0];
+    match vec.len out with
+      | size when size = n -> put 0 kept[1..1 + n] out
+      | _                  -> fail (bounds ());
+    let left := vec.len s.kept - 1 - n;
+    shift 0 (1 + n) left s.kept;
+    vec.truncate left s.kept;
+    s.received := s.received + 1;
+    ()
+  )
+
+// Some list has started that nobody received.
+let waiting : ref session -> () / fail bounds :=
+  | s -> match s.started - s.received with
+    | 0 -> fail (bounds ())
+    | _ -> ()
+
+let shift : u32 -> u32 -> u32 -> mut (vec f32) -> () / fail bounds, state :=
+  | i by n xs when i < n -> (
+    xs[i] := xs[i + by];
+    shift (i + 1) by n xs
+  )
+  | _ _ _ _ -> ()
+
+let close :
+  mut (vec f32) -> mut (vec f32) -> mut session -> () / fail oom, fail bounds, state :=
+  | values grads s -> (
+    give values grads s;
+    s.received := s.started;
+    ()
+  )

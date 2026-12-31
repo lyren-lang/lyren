@@ -9,7 +9,12 @@ let env.core.(
   num.(f32, u32, u64),
   ptr.(unsafe),
 )
-let env.std.(linalg.accelerate, linalg.commands, linalg.commands.(command))
+let env.std.(
+  linalg.accelerate, linalg.commands,
+  linalg.commands.(command),
+  linalg.stream,
+  linalg.stream.(session),
+)
 
 let {pub} available : () -> bool :=
   | () -> (
@@ -61,6 +66,112 @@ let {pub} offer :
 let native : slice f32 -> mut (slice f32) -> mut (slice f32) -> u32 / unsafe :=
   foreign (
     symbol     := "lyren_linalg_metal_run",
+    target     := "aarch64-macos",
+    convention := "aapcs64",
+    failure    := "infallible",
+  )
+
+// Work on a copy in buffers of the GPU. A session that nobody closes holds
+// them until the program ends.
+let {pub} on_gpu : stream.stream := stream.stream (
+  open    := open,
+  send    := send,
+  start   := start,
+  receive := receive,
+  close   := close,
+)
+
+let open : mut (vec f32) -> mut (vec f32) -> mut session -> bool / fail bounds, state :=
+  | values grads s -> (
+    stream.take values grads s;
+    let number := with unsafe
+      native_open (vec.view s.values) (vec.view s.grads);
+    s.number := number;
+    match number with
+      | 0 -> (
+        stream.give values grads s;
+        false
+      )
+      | _ -> true
+  )
+
+let native_open : slice f32 -> slice f32 -> u32 / unsafe := foreign (
+  symbol     := "lyren_linalg_metal_open",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible",
+)
+
+let send : u32 -> slice f32 -> mut session -> () / fail oom, fail bounds, state :=
+  | at items s -> (
+    let status := with unsafe
+      native_send s.number at items;
+    done status
+  )
+
+let native_send : u32 -> u32 -> slice f32 -> u32 / unsafe := foreign (
+  symbol     := "lyren_linalg_metal_send",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible",
+)
+
+let done : u32 -> () / fail oom, fail bounds :=
+  | 0 -> fail (bounds ())
+  | 1 -> ()
+  | _ -> fail (oom ())
+
+let start :
+  slice command -> u32 -> u32 -> mut session ->
+    () / alloc, fail oom, fail bounds, state :=
+  | list at count s -> (
+    commands.encode list s.work;
+    let status := with unsafe
+      native_start s.number (vec.view s.work) at count;
+    done status
+  )
+
+let native_start : u32 -> slice f32 -> u32 -> u32 -> u32 / unsafe := foreign (
+  symbol     := "lyren_linalg_metal_start",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible",
+)
+
+let receive : mut (vec f32) -> mut session -> () / fail oom, fail bounds, state :=
+  | out s -> (
+    let n      := vec.len out;
+    let status := with unsafe
+      native_receive s.number (mut out[0..n]);
+    done status
+  )
+
+let native_receive : u32 -> mut (slice f32) -> u32 / unsafe := foreign (
+  symbol     := "lyren_linalg_metal_receive",
+  target     := "aarch64-macos",
+  convention := "aapcs64",
+  failure    := "infallible",
+)
+
+let close :
+  mut (vec f32) -> mut (vec f32) -> mut session -> () / fail oom, fail bounds, state :=
+  | values grads s -> (
+    let status := finish s.number s.values s.grads;
+    done status;
+    stream.give values grads s
+  )
+
+let finish : u32 -> mut (vec f32) -> mut (vec f32) -> u32 / fail bounds, state :=
+  | number values grads -> (
+    let n := vec.len values;
+    let g := vec.len grads;
+    with unsafe
+      native_close number (mut values[0..n]) (mut grads[0..g])
+  )
+
+let native_close : u32 -> mut (slice f32) -> mut (slice f32) -> u32 / unsafe :=
+  foreign (
+    symbol     := "lyren_linalg_metal_close",
     target     := "aarch64-macos",
     convention := "aapcs64",
     failure    := "infallible",

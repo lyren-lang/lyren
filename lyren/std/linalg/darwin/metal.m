@@ -1,9 +1,10 @@
-// Encodes the commands of ../commands.lyr for one Metal submission. Every call
-// waits for the GPU and keeps no address of its arguments.
+// Encodes the commands of ../commands.lyr for Metal. No call keeps an address of
+// its arguments. A run waits for the GPU, and a session has buffers of its own.
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <mach/vm_page_size.h>
 #include <stdint.h>
+#include <string.h>
 
 __asm__(".section __TEXT,__const\n"
         ".globl _lyren_linalg_kernels, _lyren_linalg_kernels_end\n"
@@ -19,6 +20,7 @@ enum {
 };
 enum { ADD = 1, FLIP_X = 2, FLIP_Y = 4, SINGLE = 8, BANKS = 16 };
 enum { DECLINED, DONE, FAILED };
+enum { AHEAD = 2 };
 enum { TEAM = 256, FOLD = 16 * TEAM, LANES = 32 };
 
 typedef struct {
@@ -113,6 +115,7 @@ typedef struct {
 
 typedef struct {
     __unsafe_unretained id<MTLComputeCommandEncoder> encoder;
+    __unsafe_unretained id<MTLBuffer> scratch;
     touch uses[64];
     unsigned count;
     bool broken;
@@ -188,7 +191,7 @@ static void fold(pass *p, uint32_t code, span x, span y, uint64_t at, span out, 
     for (;;) {
         uint64_t groups = (n + FOLD - 1) / FOLD;
         bool last = groups == 1;
-        span to = last ? out : (span){scratch, 4 * at, 4 * groups};
+        span to = last ? out : (span){p->scratch, 4 * at, 4 * groups};
         dispatch(p, @"folds", (variant){.code = code, .add = last && add}, (span[4]){x, y, {0}, to}, false,
                  (shape){.rows = (uint32_t)n, .real = last ? real : 1}, MTLSizeMake(groups, 1, 1), TEAM, 32, false);
         if (last) return;
@@ -279,7 +282,7 @@ static void encode(pass *p, const command *c, const span banks[2]) {
         fold(p, c->code, spans[0], spans[1], 0, spans[3], n, 1, add);
         return;
     case CLASSIFY: {
-        span losses = {scratch, 0, 4 * (uint64_t)c->rows};
+        span losses = {p->scratch, 0, 4 * (uint64_t)c->rows};
         span slopes = {spans[3].buffer, spans[3].at + 4, 4 * n};
         dispatch(p, @"classes", (variant){0}, (span[4]){spans[0], spans[1], losses, slopes}, true, s,
                  MTLSizeMake(c->rows, 1, 1), LANES, 0, false);
@@ -300,6 +303,36 @@ static void encode(pass *p, const command *c, const span banks[2]) {
 
 uint32_t lyren_linalg_metal_available(void) { return ready(); }
 
+// The scratch bytes that a list needs, or none if it must not reach the GPU.
+static bool measure(const command *commands, size_t count, const size_t counts[2], uint64_t *bytes) {
+    uint64_t spare = 0;
+    for (size_t i = 0; i < count; i++) {
+        const command *c = &commands[i];
+        if (!valid(c, counts)) return false;
+        uint64_t n = (uint64_t)c->rows * c->cols;
+        if (c->code == SUM || c->code == SQUARED) spare = MAX(spare, folded(n));
+        if (c->code == CLASSIFY) spare = MAX(spare, c->rows + folded(c->rows));
+    }
+    *bytes = 4 * spare;
+    return true;
+}
+
+static bool encode_all(id<MTLCommandBuffer> buffer, const command *commands, size_t count, const span banks[2],
+                       id<MTLBuffer> spare) {
+    pass p = {.encoder = [buffer computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent], .scratch = spare};
+    if (!p.encoder) return false;
+    for (size_t i = 0; i < count && !p.broken; i++) encode(&p, &commands[i], banks);
+    [p.encoder endEncoding];
+    return !p.broken;
+}
+
+static uint32_t outcome(id<MTLCommandBuffer> buffer) {
+    [buffer waitUntilCompleted];
+    if (buffer.status == MTLCommandBufferStatusCompleted) return DONE;
+    NSLog(@"lyren linalg: %@", buffer.error);
+    return FAILED;
+}
+
 uint32_t lyren_linalg_metal_run(const float *list, size_t words, float *values, size_t value_count, float *grads,
                                 size_t grad_count) {
     if (!ready() || words % 11) return DECLINED;
@@ -307,33 +340,180 @@ uint32_t lyren_linalg_metal_run(const float *list, size_t words, float *values, 
     @autoreleasepool { @synchronized (queue) {
         const command *commands = (const command *)list;
         size_t count = words / 11, counts[2] = {value_count, grad_count};
-        uint64_t spare = 0;
-        for (size_t i = 0; i < count; i++) {
-            const command *c = &commands[i];
-            if (!valid(c, counts) || !classed(c, (const uint32_t *)(bank(c, 2) ? grads : values))) return DECLINED;
-            uint64_t n = (uint64_t)c->rows * c->cols;
-            if (c->code == SUM || c->code == SQUARED) spare = MAX(spare, folded(n));
-            if (c->code == CLASSIFY) spare = MAX(spare, c->rows + folded(c->rows));
-        }
-        if (4 * spare > scratch.length)
-            scratch = [device newBufferWithLength:4 * spare
+        uint64_t spare;
+        if (!measure(commands, count, counts, &spare)) return DECLINED;
+        for (size_t i = 0; i < count; i++)
+            if (!classed(&commands[i], (const uint32_t *)(bank(&commands[i], 2) ? grads : values))) return DECLINED;
+        if (spare > scratch.length)
+            scratch = [device newBufferWithLength:spare
                                           options:MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeUntracked];
-        if (4 * spare > scratch.length) return DECLINED;
+        if (spare > scratch.length) return DECLINED;
         span banks[2] = {0};
         id<MTLBuffer> v = borrow(values, value_count, &banks[0].at), g = borrow(grads, grad_count, &banks[1].at);
         if (!v || !g) return DECLINED;
         banks[0].buffer = v;
         banks[1].buffer = g;
         id<MTLCommandBuffer> buffer = [queue commandBuffer];
-        pass p = {.encoder = [buffer computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent]};
-        if (!p.encoder) return DECLINED;
-        for (size_t i = 0; i < count && !p.broken; i++) encode(&p, &commands[i], banks);
-        [p.encoder endEncoding];
-        if (p.broken) return DECLINED;
+        if (!encode_all(buffer, commands, count, banks, scratch)) return DECLINED;
         [buffer commit];
-        [buffer waitUntilCompleted];
-        if (buffer.status == MTLCommandBufferStatusCompleted) return DONE;
-        NSLog(@"lyren linalg: %@", buffer.error);
-        return FAILED;
+        return outcome(buffer);
     } }
+}
+
+// A copy of the values and gradients that outlives a call. Metal tracks the
+// hazards of these buffers, so each list sees the results of the one before.
+@interface LyrenFlight : NSObject {
+@public
+    id<MTLCommandBuffer> buffer;
+    id<MTLBlitCommandEncoder> sends;
+    id<MTLBuffer> staging, results;
+    size_t used, count;
+}
+@end
+@implementation LyrenFlight
+@end
+
+@interface LyrenSession : NSObject {
+@public
+    id<MTLBuffer> banks[2], scratch;
+    size_t counts[2];
+    LyrenFlight *flights[AHEAD];
+    uint32_t started, received;
+}
+@end
+@implementation LyrenSession
+@end
+
+static NSMutableDictionary<NSNumber *, LyrenSession *> *sessions;
+
+static LyrenSession *session_of(uint32_t number) {
+    if (!ready()) return nil;
+    @synchronized (queue) { return sessions[@(number)]; }
+}
+
+static id<MTLBuffer> shared(size_t bytes) {
+    return [device newBufferWithLength:MAX(bytes, 4) options:MTLResourceStorageModeShared];
+}
+
+// The flight of the next list, with an open command buffer. None if all fly.
+static LyrenFlight *next_flight(LyrenSession *s) {
+    if (s->started - s->received == AHEAD) return nil;
+    LyrenFlight *f = s->flights[s->started % AHEAD];
+    if (!f->buffer) {
+        f->buffer = [queue commandBuffer];
+        f->used = 0;
+    }
+    return f->buffer ? f : nil;
+}
+
+// The number of a new session, or 0.
+uint32_t lyren_linalg_metal_open(const float *values, size_t value_count, const float *grads, size_t grad_count) {
+    static uint32_t last;
+    if (!ready()) return 0;
+    @autoreleasepool {
+        LyrenSession *s = [LyrenSession new];
+        const float *from[2] = {values, grads};
+        s->counts[0] = value_count;
+        s->counts[1] = grad_count;
+        for (int i = 0; i < 2; i++) {
+            if (!(s->banks[i] = shared(4 * s->counts[i]))) return 0;
+            if (s->counts[i]) memcpy(s->banks[i].contents, from[i], 4 * s->counts[i]);
+        }
+        for (int i = 0; i < AHEAD; i++) s->flights[i] = [LyrenFlight new];
+        @synchronized (queue) {
+            if (!sessions) sessions = [NSMutableDictionary new];
+            if (last == UINT32_MAX) return 0;
+            sessions[@(++last)] = s;
+            return last;
+        }
+    }
+}
+
+// Copy items now and let the next list find them among the values.
+uint32_t lyren_linalg_metal_send(uint32_t number, uint32_t at, const float *items, size_t count) {
+    @autoreleasepool {
+        LyrenSession *s = session_of(number);
+        if (!s || at > s->counts[0] || count > s->counts[0] - at) return DECLINED;
+        LyrenFlight *f = next_flight(s);
+        if (!f) return DECLINED;
+        if (!count) return DONE;
+        size_t bytes = 4 * count;
+        if (f->used + bytes > f->staging.length) {
+            // The command buffer keeps the old one for what it holds already.
+            f->staging = shared(f->used + bytes);
+            f->used = 0;
+            if (!f->staging) return FAILED;
+        }
+        if (!f->sends) f->sends = [f->buffer blitCommandEncoder];
+        memcpy((char *)f->staging.contents + f->used, items, bytes);
+        [f->sends copyFromBuffer:f->staging sourceOffset:f->used toBuffer:s->banks[0] destinationOffset:4 * (size_t)at size:bytes];
+        f->used += bytes;
+        return DONE;
+    }
+}
+
+// Run a list behind those that fly, then keep some of the values for receive.
+uint32_t lyren_linalg_metal_start(uint32_t number, const float *list, size_t words, uint32_t at, uint32_t count) {
+    @autoreleasepool {
+        LyrenSession *s = session_of(number);
+        uint64_t spare;
+        if (!s || words % 11 || at > s->counts[0] || count > s->counts[0] - at) return DECLINED;
+        if (!measure((const command *)list, words / 11, s->counts, &spare)) return DECLINED;
+        LyrenFlight *f = next_flight(s);
+        if (!f) return DECLINED;
+        if (spare > s->scratch.length) s->scratch = [device newBufferWithLength:spare options:MTLResourceStorageModePrivate];
+        if (4 * (size_t)count > f->results.length) f->results = shared(4 * (size_t)count);
+        if (spare > s->scratch.length || 4 * (size_t)count > f->results.length) return FAILED;
+        [f->sends endEncoding];
+        f->sends = nil;
+        const span banks[2] = {{s->banks[0], 0, 0}, {s->banks[1], 0, 0}};
+        bool whole;
+        // Threads of the program share the pipelines.
+        @synchronized (queue) { whole = encode_all(f->buffer, (const command *)list, words / 11, banks, s->scratch); }
+        if (!whole) {
+            f->buffer = nil;
+            return DECLINED;
+        }
+        if (count) {
+            id<MTLBlitCommandEncoder> copy = [f->buffer blitCommandEncoder];
+            [copy copyFromBuffer:s->banks[0] sourceOffset:4 * (size_t)at toBuffer:f->results destinationOffset:0 size:4 * (size_t)count];
+            [copy endEncoding];
+        }
+        f->count = count;
+        [f->buffer commit];
+        s->started++;
+        return DONE;
+    }
+}
+
+// Wait for the oldest list that flies and copy what start kept.
+uint32_t lyren_linalg_metal_receive(uint32_t number, float *items, size_t count) {
+    @autoreleasepool {
+        LyrenSession *s = session_of(number);
+        if (!s || s->started == s->received) return DECLINED;
+        LyrenFlight *f = s->flights[s->received % AHEAD];
+        if (count != f->count) return DECLINED;
+        uint32_t status = outcome(f->buffer);
+        if (status == DONE && count) memcpy(items, f->results.contents, 4 * count);
+        f->buffer = nil;
+        s->received++;
+        return status;
+    }
+}
+
+// Wait for all lists, copy both buffers back and end the session.
+uint32_t lyren_linalg_metal_close(uint32_t number, float *values, size_t value_count, float *grads, size_t grad_count) {
+    @autoreleasepool {
+        LyrenSession *s = session_of(number);
+        if (!s || value_count != s->counts[0] || grad_count != s->counts[1]) return DECLINED;
+        uint32_t status = DONE;
+        for (; s->received != s->started; s->received++)
+            if (outcome(s->flights[s->received % AHEAD]->buffer) != DONE) status = FAILED;
+        LyrenFlight *open = s->flights[s->started % AHEAD];
+        [open->sends endEncoding];
+        if (status == DONE && value_count) memcpy(values, s->banks[0].contents, 4 * value_count);
+        if (status == DONE && grad_count) memcpy(grads, s->banks[1].contents, 4 * grad_count);
+        @synchronized (queue) { [sessions removeObjectForKey:@(number)]; }
+        return status;
+    }
 }

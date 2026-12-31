@@ -1,19 +1,21 @@
 // Apple silicon only. Use the linker in lyren/std/linalg/darwin. Every case
 // is one command that the GPU and the CPU run on equal buffers. The answer
 // is 0, or the number of the first case that differs or that Metal declines.
+// Then lists go ahead of each other on a copy that the GPU keeps.
 let env.core.(
   arith.(bits, div, mod),
   array.(slice, vec),
   bool.(bool, decide_bool, false, true),
-  effect.(attempt, fail, state),
+  effect.(attempt, diverge, fail, state),
   failure.(bounds, oom),
   mem.(alloc, arena, mut, ref),
   num.(f32, u32),
+  result.(err, ok, result),
 )
 let env.std.(
   linalg.commands,
   linalg.commands.(blank, command, grad, value),
-  linalg.host, linalg.metal, vec,
+  linalg.host, linalg.metal, linalg.stream, vec,
 )
 
 let main :=
@@ -29,7 +31,10 @@ let main :=
     vec.grow 40000 (| _ -> f32 0) c
     vec.grow 40000 (| _ -> f32 0) d
     match metal.available () with
-      | true  -> (true, exercise (shapes + others) a b c d w + wrong a b w)
+      | true  -> (
+        let plain := exercise (shapes + others) a b c d w + wrong a b w;
+        (true, plain + ahead metal.on_gpu)
+      )
       | false -> (false, 0)
 
 // Nine sizes for rows and columns, four depths, all flips, both ways to store.
@@ -52,6 +57,90 @@ let exercise :
         | true  -> exercise (n - 1) a b c d w
         | false -> n
   )
+
+let copies := arena 4000
+
+// Double two items that arrive while the list before may still run. The
+// answer is 0, or the number of the first check that fails plus 200000.
+let ahead : ref stream.stream -> u32 / alloc, diverge, fail oom, fail bounds, state :=
+  | device -> (
+    let xs   := mut (vec.empty_in copies ());
+    let gs   := mut (vec.empty_in copies ());
+    let two  := mut (vec.empty_in copies ());
+    let gone := mut (vec.empty_in copies ());
+    let s    := mut (stream.empty_in copies);
+    vec.grow 4 (| _ -> f32 0) xs;
+    vec.grow 1 (| _ -> f32 7) gs;
+    vec.grow 2 (| _ -> f32 0) two;
+    let twice := mut (blank commands.scale 1 2 (value 0));
+    twice.x := value 2;
+    twice.real := 2;
+    let past := mut (blank commands.scale 1 2 (value 0));
+    past.x := value 3;
+    let list := [twice, past];
+    let data := [f32 3, 4, 5, 6];
+    let want := [f32 6, 8, 10, 12, 5, 6, 7];
+    let (open, send, start) := (device.open, device.send, device.start);
+    let (receive, close) := (device.receive, device.close);
+    let there   := open xs gs s;
+    let early   := declined (with (attempt bounds) (receive two s));
+    let long    := declined (with (attempt bounds) (send 3 data[0..2] s));
+    let outside := declined (with (attempt bounds) (start list[1..2] 0 2 s));
+    let keeps   := declined (with (attempt bounds) (start list[0..1] 3 2 s));
+    send 2 data[0..2] s;
+    start list[0..1] 0 2 s;
+    send 2 data[2..3] s;
+    send 3 data[3..4] s;
+    start list[0..1] 0 2 s;
+    let short := declined (with (attempt bounds) (receive gone s));
+    let third := declined (with (attempt bounds) (start list[0..1] 0 2 s));
+    receive two s;
+    let first := holds 0 (vec.view two) want[0..2];
+    receive two s;
+    let second := holds 0 (vec.view two) want[2..4];
+    let lent   := decide_bool (vec.len xs = 0);
+    send 0 data[0..1] s;
+    close xs gs s;
+    let values := holds 0 (vec.view xs) want[2..6];
+    let grads  := holds 0 (vec.view gs) want[6..7];
+    let ended  := declined (with (attempt bounds) (send 0 data[0..1] s));
+    let checks := [
+      there,
+      early,
+      long,
+      outside,
+      keeps,
+      short,
+      third,
+      first,
+      second,
+      lent,
+      values,
+      grads,
+      ended,
+    ];
+    failing 0 checks[0..13]
+  )
+
+let declined : result () bounds -> bool :=
+  | ok _  -> false
+  | err _ -> true
+
+let holds : u32 -> slice f32 -> slice f32 -> bool / fail bounds :=
+  | i xs want when i < slice.len want -> (
+    match bits.u32 xs[i] with
+      | x when x = bits.u32 want[i] -> holds (i + 1) xs want
+      | _                           -> false
+  )
+  | _ _ _ -> true
+
+let failing : u32 -> slice bool -> u32 / fail bounds :=
+  | i checks when i < slice.len checks -> (
+    match checks[i] with
+      | true  -> failing (i + 1) checks
+      | false -> 200001 + i
+  )
+  | _ _ -> 0
 
 // Metal must leave an operand that overlaps the result and a class without
 // a column to the host. Count the lists that it runs all the same.
