@@ -108,6 +108,11 @@ longer word, with more [copies of the sign](signed_shifts.lyr) above x. `shr_s_f
 what the result means: the quotient of the signed number by `two n`, rounded down. A
 division rounds to zero, so it is not such a shift for a number below zero.
 
+## Instruction selection
+
+[Ten AArch64 forms](aarch64.md) include the unsigned comparison with a negative
+immediate. Its carry condition is `negative_carry` in [shorter.lyr](shorter.lyr).
+
 ## Not yet
 
 - The [ranges](../graph/bounds.md) (S7, S12) of the operations other than `shr_s`.
