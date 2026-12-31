@@ -18,10 +18,11 @@ Each module loses its words of 64 bits first, through the pass
 - Modules of [grow.lyr](../graph/README.md#generated-modules), 20 of the kind `values` and
   20 of the kind `crowded`, which has many values in slots.
 
-For flat requests that need nonzero initial bytes, use explicit stores
-as in [branch_load](../graph/modules/branch_load.coda). The board
-lowerer rejects [start data](../../../../coda/system/README.md#start-data)
-before the emulator runs, even if the requested export reads no bytes.
+The board lowerer rejects [start data](../../../../coda/system/README.md#start-data)
+before the emulator runs, even if the requested export reads no bytes. So for a row whose
+module has a `data` line, the suite only checks that the lowerer says `unsupported data`.
+To run such a request on a board too, use explicit stores as in
+[branch_load](../graph/modules/branch_load.coda).
 
 ## Check the lane assignment
 
