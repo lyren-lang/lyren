@@ -19,6 +19,12 @@ the public directory. The artwork uses [Strings](../DESIGN.md),
   four bits and coverage in the lower four. Each cell is 112 pixels
   square with the baseline at (10, 84).
 
+The [Full title module](../core/cover_text.lyr) looks up the exact face
+and scalar within the loaded file length. It also scores line breaks for
+the [renderer](../tools/cover.lyr). The [frame tests](../tests/frames.lyr)
+reject an absent face and a character available only on the other face
+before the renderer writes a PNG.
+
 ## Change the artwork or add a glyph
 
 Serve the tracked `site` directory on localhost. Open

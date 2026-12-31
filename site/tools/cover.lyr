@@ -6,11 +6,10 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
 let env.deps.driver.native.host.(transfer)
+let env.site.core.cover_text.(glyph, line_cost, penalty, width)
 let env.site.tools.ssg_io.(load, stop_build)
 let env.site.tools.png.(palette, plate_size, png, stride)
 let env.std.text.utf8.(utf8_advance)
-
-let width := 720
 
 let main :=
   | () -> (
@@ -72,23 +71,13 @@ let shape : bytes -> u32 -> u32 -> bytes -> u32 -> bytes -> u32 -> u32 :=
         | 2 -> a % 32 * 64 + get (title, at + 1) % 64
         | 3 -> a % 16 * 4096 + get (title, at + 1) % 64 * 64 + get (title, at + 2) % 64
         | _ -> stop_build "unsupported cover character" title;
-      let offset := lookup masks limit 0 face code title;
-      let _      := put4 (text, 4 * i, offset);
+      let (found, offset) := glyph masks limit face code;
+      let _ := match found with
+        | true  -> 0
+        | false -> stop_build "missing cover glyph" title;
+      let _ := put4 (text, 4 * i, offset);
       shape masks limit face title next text (i + 1)
     )
-
-let lookup : bytes -> u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
-  | masks limit i face code title -> match i with
-    | _ when limit < i + 6 -> stop_build "missing cover glyph" title
-    | _ when face = get (masks, i) -> match half masks (i + 1) = code with
-      | true  -> i
-      | false -> lookup masks limit (i + 6 + half masks (i + 4)) face code title
-    | _ -> lookup masks limit (i + 6 + half masks (i + 4)) face code title
-
-// Each record has face, scalar (two bytes), advance, length (two bytes),
-// then coverage runs in a 112 by 112 cell. Never substitute another face.
-let half : bytes -> u32 -> u32 :=
-  | data i -> get (data, i) + get (data, i + 1) * 256
 
 // The plan holds the cost and next start of the best suffix at every glyph.
 // A line costs a million plus squared unused width, so a short last line
@@ -131,13 +120,17 @@ let breaks : bytes -> bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
 let scalar : bytes -> bytes -> u32 -> u32 :=
   | masks text i -> half masks (get4 (text, i * 4) + 1)
 
+// Each record has face, scalar (two bytes), advance, length (two bytes),
+// then coverage runs in a 112 by 112 cell. Never substitute another face.
+let half : bytes -> u32 -> u32 :=
+  | data i -> get (data, i) + get (data, i + 1) * 256
+
 let advance : bytes -> bytes -> u32 -> u32 :=
   | masks text i -> get (masks, get4 (text, i * 4) + 3)
 
 let consider : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | plan start next used extra -> (
-    let slack := width - used;
-    let cost  := 1000000 + slack * slack / 4 + extra + get4 (plan, next * 8);
+    let cost := line_cost used extra (get4 (plan, next * 8));
     match cost < get4 (plan, start * 8) with
       | false -> 0
       | true  -> (
@@ -145,31 +138,6 @@ let consider : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         put4 (plan, start * 8 + 4, next)
       )
   )
-
-let penalty : u32 -> u32 -> u32 :=
-  | before after -> match after with
-    | _ when before < 128 -> 0
-    | _ when after < 128  -> 0
-    | _ when member before [12300, 12302, 12304, 65288] -> 0
-    | _ when member after [
-      12289, 12290, 12301, 12303, 12305, 65289, 65292, 65294, 65281, 65311,
-      12539, 12540, 12353, 12355, 12357, 12359, 12361, 12387, 12419, 12421,
-      12423, 12449, 12451, 12453, 12455, 12457, 12483, 12515, 12517, 12519,
-    ] -> 0
-    | _ when particle after  -> 45000
-    | _ when particle before -> 1
-    | _                      -> 18000
-
-// Break after a comma or a particle such as no, ni, wo or to.
-let particle : u32 -> bool :=
-  | c -> member c [65292, 12289, 12398, 12395, 12434, 12392, 12391, 12364, 12399]
-
-let member : u32 -> [u32] -> bool :=
-  | c values -> match values with
-    | [] -> false
-    | [x, ..rest] -> match x = c with
-      | true  -> true
-      | false -> member c rest
 
 let draw : bytes -> bytes -> bytes -> u32 -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | plate masks text count plan step start y -> match start = count with
