@@ -120,6 +120,11 @@ The linker must also refuse the tables of the four programs above if they end
 one byte before the header of the image, at 23, 63, 67 and 135 bytes, and if their tag
 is unknown or `LRP5`, whose header is then read as indices.
 
+The standalone fuel test spends 4,999,999,997 steps in a counted loop
+and the last three on Read and two Dups. Zero then branches on a NUL
+or falls through on A. Both runs must report exhausted fuel, exit 1
+and leave stdout empty. Neither Halt nor Write can succeed.
+
 The standalone lowerer also takes two valid B0 images of exactly 65,536
 records. Each starts with Halt and has a slot store followed by 31 constants
 and a final helper pair. The last pair reads a slot or moves the frame.

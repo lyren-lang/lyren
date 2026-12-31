@@ -62,20 +62,19 @@ let append : bytes -> u32 -> bytes -> u32 :=
       )
   )
 
-// SUBS leaves C set if the fuel charge succeeded. CCMP folds that
-// condition into the first stack check. On failure NZCV=2 defeats LO
-// and NZCV=0 defeats HI or HS. Halt, Jump and Zero on a cached register
-// test fuel alone.
-let require_carry : bytes -> u32 -> u32 :=
-  | t op -> append t op "\x42\x00\x00\x54\x40\x03\x1f\xd6"
+// SUBS passes on PL. A cached Zero may leave -1, so carry alone would
+// accept an already exhausted budget. CCMP folds PL into the first stack
+// check. On failure NZCV=2 defeats LO and NZCV=0 defeats HI.
+let require_fuel : bytes -> u32 -> u32 :=
+  | t op -> append t op "\x45\x00\x00\x54\x40\x03\x1f\xd6"
 
-// ccmp x20,x24,#2,hs. Check available space before Read.
+// ccmp x20,x24,#2,pl. Check available space before Read.
 let room : bytes -> u32 -> u32 :=
-  | t op -> append t op "\x82\x22\x58\xfa\x43\x00\x00\x54\x40\x03\x1f\xd6"
+  | t op -> append t op "\x82\x52\x58\xfa\x43\x00\x00\x54\x40\x03\x1f\xd6"
 
 let pop : bytes -> u32 -> u32 :=
   | t op -> (
-    let _ := append t op "\x80\x22\x57\xfa\x48\x00\x00\x54\x40\x03\x1f\xd6";
+    let _ := append t op "\x80\x52\x57\xfa\x48\x00\x00\x54\x40\x03\x1f\xd6";
     // ldr w9,[x20,#-4]!
     append t op "\x89\xce\x5f\xb8"
   )
@@ -84,18 +83,17 @@ let pop : bytes -> u32 -> u32 :=
 // so their checked templates stay empty.
 let template : bytes -> u32 -> u32 :=
   | t op -> match op with
-    | 0  -> require_carry t op
-    | 12 -> require_carry t op
-    | _ when cached_zero op -> require_carry t op
+    | 0  -> require_fuel t op
+    | 12 -> require_fuel t op
     | 13 -> pop t op
-    | 14 -> append t op "\xa2\x22\x59\xfa"
-    | 15 -> append t op "\xa0\x22\x58\xfa"
+    | 14 -> append t op "\xa2\x52\x59\xfa"
+    | 15 -> append t op "\xa0\x52\x58\xfa"
     | 18 -> room t op
     | 19 -> (
       let _ := pop t op;
       append t op "\x3f\x01\x04\x71\x43\x00\x00\x54\x40\x03\x1f\xd6"
     )
-    | 25 -> append t op "\x82\x22\x58\xfa\xa2\x32\x59\xfa"
+    | 25 -> append t op "\x82\x52\x58\xfa\xa2\x32\x59\xfa"
     | _  -> 0
 
 // Finish a Call or Return after SUBS and CCMP. A fused Const checks both
@@ -127,19 +125,25 @@ let span : u32 -> u32 :=
   | 71 -> 9
   | _  -> 1
 
-// SUBS x22,x22,#records. The following stack check consumes the carry flag.
+// SUBS x22,x22,#records. The following stack check tests PL.
 let charge : bytes -> u32 -> u32 -> u32 :=
   | t op records -> (
     let _ := append t op "\xd6\x06\x00\xf1";
     put (t, template_stride * op + 2, 2 + 4 * records)
   )
 
+// A cached Zero only follows a checked segment. SUB keeps the flags of Lt.
+// Both successors check fuel before any effect, or fall off through x26.
+// Even the largest budget (5120 billion) and a further debit of at most
+// 4095 after -1 are far from signed overflow.
 let prepare : bytes -> u32 -> u32 :=
-  | t op -> match op = 35 with
-    // SUB x22,x22,#1 / TBZ x22,#63,+8 / BR x26. Keep the flags from
-    // Lt across Zero's charge. Only a failed charge sets the sign bit.
-    | true  -> append t op "\xd6\x06\x00\xd1\x56\x00\xf8\xb6\x40\x03\x1f\xd6"
-    | false -> (
+  | t op -> match op with
+    | 36 -> 0
+    | _ when cached_zero op -> (
+      let _ := append t op "\xd6\x06\x00\xd1";
+      prepare t (op + 1)
+    )
+    | _ -> (
       let _ := charge t op (span op);
       let _ := template t op;
       prepare t (op + 1)
@@ -208,9 +212,9 @@ let validate : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
         )
     )
 
-// HS after SUBS alone, LO after checking the input depth.
+// PL after SUBS alone, LO after checking the input depth.
 let after_check : u32 -> u32 :=
-  | 0 -> 2
+  | 0 -> 5
   | _ -> 3
 
 // x14 is x24 - 12. Three slots fit for x14 >= x20, four for
@@ -533,13 +537,13 @@ let emit_template : bytes -> u32 -> u32 :=
     length
   )
 
-// SUBS x22,x22,#1 / B.HS target / BR x26.
+// SUBS x22,x22,#1 / B.PL target / BR x26.
 let jump_nearby : bytes -> bytes -> u32 -> u32 -> u32 :=
   | image offsets p pos -> (
     let target := load_word image (p + 1);
     let to     := load_word offsets (target * 4);
     let charge := word 4043310806;
-    let take   := short_branch 1409286146 (pos + 4) to;
+    let take   := short_branch 1409286149 (pos + 4) to;
     charge + take + word 3592356672
   )
 

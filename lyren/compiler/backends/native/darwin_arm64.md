@@ -49,9 +49,9 @@ operands and absolute branch targets. It marks every target before
 layout selects variable-length ARM64 blocks and records their byte offsets.
 Emission uses those same blocks in one `__TEXT,__text` section.
 Const uses MOVZ/MOVK. Jump charges one record with SUBS. For a target
-1 to 2,047 records ahead, B.HS takes the successful charge directly
+1 to 2,047 records ahead, B.PL takes the successful charge directly
 to that target. A failed charge falls through to BR x26. For a
-self-jump, a backward jump or a longer forward jump, B.HS skips the
+self-jump, a backward jump or a longer forward jump, B.PL skips the
 trap and a separate B reaches the target. Call also uses B with a
 signed 26-bit word displacement. A Zero within 2,047 records
 of its target in either direction uses a single CBZ, CBNZ or B.HS. Each step
@@ -89,8 +89,7 @@ dispatch loop. The backend needs no external code generator.
   other predecessor also needs the ordinary Eq result.
   For Lt followed by an untargeted Zero, id 58 emits CMP without CSET.
   If the result was not folded, id 35 uses B.HS for a false unsigned
-  comparison. The flush preserves flags. SUB and TBZ on bit 63 of x22
-  charge Zero separately without changing them. Folded comparisons
+  comparison. The flush and the SUB charging Zero preserve flags. Folded comparisons
   keep the boolean and the checked pop.
   For Lt, Const 0, Eq, Zero, id 40 charges the first three records
   together if none of the last three is a target. The skipped Eq
@@ -101,10 +100,14 @@ dispatch loop. The backend needs no external code generator.
   segment checked the slot. A marked target, constant or empty cache
   keeps the checked pop from memory.
 * Every B0 instruction spends one fuel unit, including Halt. The program has
-  5,000,000,000 of them for each MiB of its memory. SUBS leaves carry set
-  when the charge succeeds. CCMP checks the stack or sets flags that force a
-  trap on insufficient fuel. Halt, Jump and Zero on a register only test carry. Blocking I/O has
-  no timeout.
+  5,000,000,000 of them for each MiB of its memory. A cached Zero
+  subtracts one even when x22 is zero. Both paths lead to a checked
+  instruction or segment, or fall off the image through the trap.
+  No path reaches another cached Zero without a check. The next SUBS
+  must pass PL, since subtracting from -1 would still set carry. Even
+  5,120 billion steps and the lowest possible result of -4,096 fit in
+  a signed 64-bit register. CCMP checks the stack or forces a trap
+  when PL fails. Halt and Jump test PL directly. Blocking I/O has no timeout.
 * Read and Write use single-byte file descriptor operations. EOF pushes
   0xffffffff. SIGPIPE is ignored so a broken pipe takes the I/O trap. `host_exec`
   restores its default action for the new program and ignores it again if `execve`
@@ -315,8 +318,9 @@ range. Both paths test w9 and leave the source registers intact.
 
 A segment opens at its first plain record and ends at a Jump, Zero or
 Call target. Halt, Read, Write, Jump, Zero, Call and Return end it too
-and keep their own checks. The header charges at most 4095 records.
-The header subtracts the charge and requires HS (no borrow). Check
+and pay separately. Only a cached Zero leaves its fuel check to the
+next instruction. The header charges at most 4095 records.
+It subtracts the charge and requires PL (nonnegative). Check
 each nonzero stack requirement with CCMP. For n inputs require
 `x23 < x20 - 4 * (n - 1)`, for n free slots require
 `x20 + 4 * (n - 1) < x24`, and for a helper require `x21 < x25`.
