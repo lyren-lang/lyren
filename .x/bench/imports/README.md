@@ -85,7 +85,7 @@ src=.x/bench/imports
 for tool in "$t"/*; do
   case "${tool##*/}" in
     lyr|lyr.id|choose*|optimize*|list*|coda_link*|next_split*|next_coda*) continue ;;
-    coda_lower*|coda_finish*) continue ;;
+    coda_lower*|coda_close*|coda_finish*) continue ;;
     lsp_check*|lsp_settle*|lsp_parse*|next_groups*|aarch64_macos*) continue ;;
   esac
   ln -s "$tool" "$p/"
@@ -129,6 +129,7 @@ filter_unit coda_link lyren/coda/link/link.files
 filter_unit next_split lyren/coda/split/split.files
 filter_unit next_coda lyren/coda/coda.files
 filter_unit coda_lower lyren/coda/lower.files
+filter_unit coda_close lyren/coda/close.files
 filter_unit coda_finish lyren/coda/finish.files
 filter_unit lsp_parse lyren/elaborate/parse.files
 filter_unit next_groups lyren/elaborate/groups.files

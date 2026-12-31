@@ -7,12 +7,12 @@ observer. Both consume validated text. Joining the UTF-8 scanner and pattern
 search here exhausted the wide C0 instruction table after
 [#8228](https://github.com/lyren-lang/lyren/pull/8228), since C0 counts unused
 functions too. The line `--used` in [coda.files](coda.files),
-[lower.files](lower.files) and [finish.files](finish.files) leaves them out of each
+[lower.files](lower.files), [close.files](close.files) and [finish.files](finish.files) leaves them out of each
 unit now, see [Room for next_coda](README.md#room-for-next_coda).
 
-[parts.files](parts.files) lists the sources of the three filters in binding order.
-Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) for `coda_lower` or
-[finish.lyr](finish.lyr) for `coda_finish`:
+[parts.files](parts.files) lists the sources of the four filters in binding order.
+Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) for `coda_lower`,
+[close.lyr](close.lyr) for `coda_close` or [finish.lyr](finish.lyr) for `coda_finish`:
 
 1. [memory.lyr](memory.lyr) sets the 15 MiB arena budget.
 2. [output.lyr](output.lyr) keeps what the module needs, such as its pages of memory and
@@ -384,7 +384,8 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let` bindings,
     tuples and calls. [node_forms.source.lyr](node_forms.source.lyr) picks what lowers a
     node by its form in `coda_lower`, and
-    [node_forms.names.lyr](node_forms.names.lyr) knows only names in `coda_finish`. [known_callees.lyr](known_callees.lyr) has names for what can fail,
+    [node_forms.names.lyr](node_forms.names.lyr) knows only names in the two
+    filters behind it. [known_callees.lyr](known_callees.lyr) has names for what can fail,
     and [evidence.lyr](evidence.lyr) for a constant dictionary.
     [field_inputs.lyr](field_inputs.lyr) looks at a direct callee before writing
     the call. For an ordinary or layout record of up to 32 like scalars it tracks
@@ -435,13 +436,13 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
 44. [lower.lyr](lower.lyr) closes the dispatchers and lowers the request wrappers with
     [closure_emit.lyr](closure_emit.lyr) after the last reachable lambda.
     [later.lyr](later.lyr) lists what follows them and needs no expression of the
-    source. `coda_finish` emits that at the number which `coda_lower` keeps for it.
+    source. `coda_close` emits that at the number which `coda_lower` keeps for it.
     [closing.lyr](closing.lyr) adds drops, the program entry and frame space in
-    `coda_finish`.
+    `coda_close`.
 45. [kept_functions.lyr](kept_functions.lyr) lists the tables that each function carries
     across the pipe. [added.kept.lyr](added.kept.lyr) saves them in `coda_lower`.
     [added.written.lyr](added.written.lyr) adds each function to the module in
-    `coda_finish`.
+    `coda_close`.
 46. [state.lyr](state.lyr) hands the tables of each filter to the next one. A table that
     [output.lyr](output.lyr) or [builder.lyr](builder.lyr) gives a new place goes along
     without a change there.

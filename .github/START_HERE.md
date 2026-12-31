@@ -200,7 +200,7 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
 Observed on 31 December 2026. `next_coda` lowers steps 1 to 10b of both orders of work
 ([storage](../lyren/coda/programs.md#9-order-of-work),
 [futures and hosts](../lyren/coda/suspension.md#8-order-of-work)) and step 11 on Linux
-x86-64. It is a pipe, `next_coda | coda_lower | coda_finish`, see
+x86-64. It is a pipe, `next_coda | coda_lower | coda_close | coda_finish`, see
 [room](../lyren/coda/README.md#room-for-next_coda). Refused programs are rows of
 [program_refusals.txt](../tests/compiler/coda/next/program_refusals.txt). Each table says
 what one step still refuses. After `./x boot`, `./x room` shows what each unit has left,

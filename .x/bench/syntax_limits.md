@@ -91,7 +91,8 @@ else
   chmod 700 native
 fi
 ./native | grep -Fx 'value 7'
-printf P | cat - marks tree | "$t/next_coda" | "$t/coda_lower" | "$t/coda_finish" > unit.cw
+printf P | cat - marks tree | "$t/next_coda" | "$t/coda_lower" |
+  "$t/coda_close" | "$t/coda_finish" > unit.cw
 "$verify" < unit.cw
 { echo front; cat unit.cw; } | "$t/compile_wasi" > direct.wasm
 node --no-warnings <<'JS' | grep -Fx 'value 7'

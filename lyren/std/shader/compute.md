@@ -34,7 +34,7 @@ LYREN
 printf I | cat - "$D/functions.lyr" | "$tools/lsp_parse" > "$D/tree"
 printf M | cat - "$D/tree" | "$tools/lsp_check" > "$D/marks"
 printf C | cat - "$D/marks" "$D/tree" | "$tools/lsp_settle" | grep -x accepted
-cat "$D/marks" "$D/tree" | "$tools/next_coda" | "$tools/coda_lower" |
+cat "$D/marks" "$D/tree" | "$tools/next_coda" | "$tools/coda_lower" | "$tools/coda_close" |
   "$tools/coda_finish" > "$D/functions.cw"
 ```
 
@@ -222,7 +222,7 @@ LYREN
 printf I | cat - "$D/real.lyr" | "$tools/lsp_parse" > "$D/tree"
 printf M | cat - "$D/tree" | "$tools/lsp_check" > "$D/marks"
 printf C | cat - "$D/marks" "$D/tree" | "$tools/lsp_settle" | grep -x accepted
-cat "$D/marks" "$D/tree" | "$tools/next_coda" | "$tools/coda_lower" |
+cat "$D/marks" "$D/tree" | "$tools/next_coda" | "$tools/coda_lower" | "$tools/coda_close" |
   "$tools/coda_finish" > "$D/real.cw"
 cat "$D/request" "$D/real.cw" | "$D/compile_spirv" > "$D/real.gpu"
 tail -c +33 "$D/real.gpu" | spirv-val --target-env vulkan1.1 -

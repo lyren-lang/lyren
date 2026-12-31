@@ -431,7 +431,7 @@ also cover builds that still invoke the generator.
 
 `lyr build [--memory MIB|--frame-room KIB] [--stack KIB] [--origins] FILE... [--out PROGRAM]` compiles
 units in the [direct Coda fragment](../coda/README.md) via `next_coda` -> `coda_lower` ->
-`coda_finish` -> `optimize` -> host target (`x64_linux` ELF / `aarch64_macos` Mach-O + SDK `ld`), reporting `through Coda`.
+`coda_close` -> `coda_finish` -> `optimize` -> host target (`x64_linux` ELF / `aarch64_macos` Mach-O + SDK `ld`), reporting `through Coda`.
 A reported `unsupported` operation, `limit` or recognized fuel exhaustion
 can transfer the unit to the [S0 generator](../generate/README.md)
 (`through the generator`). An unexpected failure of a direct filter,

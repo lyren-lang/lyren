@@ -6,7 +6,7 @@ front of any other [request](README.md), `coda_finish` writes a list of source r
 instead of the module. A refusal stays the same.
 
 ```bash
-printf S | cat - marked tree | next_coda | coda_lower | coda_finish
+printf S | cat - marked tree | next_coda | coda_lower | coda_close | coda_finish
 ```
 
 For this source

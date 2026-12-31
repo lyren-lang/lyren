@@ -12,7 +12,7 @@ Neither the HTTP endpoints nor their batch protocol accept these entries.
 | --- | --- | --- |
 | `lyren-lift-v1` | lift identity, lift request, image, optimizer identity, passes | Complete optimized Coda module |
 | `lyren-optimize-v1` | optimizer identity, passes, input module | Complete optimized Coda module |
-| `lyren-cut-v1` | next_coda, coda_lower, coda_finish and optimizer identities, object passes, fields of request O | Optimized separate object |
+| `lyren-cut-v1` | next_coda, coda_lower, coda_close, coda_finish and optimizer identities, object passes, fields of request O | Optimized separate object |
 | `lyren-s0-test-v3` | target, B0 image, case filter, `suite_key`, `suite`, `interfaces`, `c0_wide`, runner identities | Successful suite stdout |
 
 For an [optimized profile](optimize.lyr) the hit skips lifting and optimization.

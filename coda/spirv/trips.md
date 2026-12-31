@@ -230,14 +230,14 @@ for name in functions real total_gpu; do
   printf M | cat - "$D/tree" | "$tools/lsp_check" > "$D/marks"
   printf C | cat - "$D/marks" "$D/tree" | "$tools/lsp_settle" | grep -x accepted
   if [[ $name == total_gpu ]]; then
-    printf V | cat - "$D/marks" "$D/tree" | "$tools/next_coda" | "$tools/coda_lower" |
+    printf V | cat - "$D/marks" "$D/tree" | "$tools/next_coda" | "$tools/coda_lower" | "$tools/coda_close" |
       "$tools/coda_finish" > "$D/typed"
     { echo 'AP auto 129 1 1 total_gpu'; cat "$D/typed"; } |
       "$D/compile_spirv" | grep -x 'parallel auto-closed i32'
     printf 'kernel total_gpu\n' | cmp - <(head -c 17 "$D/typed")
     tail -c +18 "$D/typed" > "$D/$name.cw"
   else
-    cat "$D/marks" "$D/tree" | "$tools/next_coda" | "$tools/coda_lower" |
+    cat "$D/marks" "$D/tree" | "$tools/next_coda" | "$tools/coda_lower" | "$tools/coda_close" |
       "$tools/coda_finish" > "$D/$name.cw"
   fi
   "$D/trips" < "$D/$name.cw"
