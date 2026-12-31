@@ -236,7 +236,9 @@ At 320 px, verify profile links wrap and biographies span full width below the a
   also show types, B0, x86-64, and Wasm. Shared links carry `dialect=full` (absent = S0).
 - `symbols.lyr` builds a tolerant single-file index (approximate types, UTF-16 positions,
   <= 4096 tokens, not the full LSP). Check uses pinned C0 (fragments without `main` may
-  pass); Run requires a complete program.
+  pass); Run requires a complete program. The [token reader](core/index_tokens.lyr)
+  is written in Full. Both `symbols` and the guide's `contents` use the
+  `--full` join to lower it for their S0 callers.
 - Compile and run use separate bounded worker jobs (only explicit Run executes user Wasm
   with byte I/O): 10 s timeout, 81,919-byte source cap, 65,536-byte input/output caps,
   UTF-8 text.

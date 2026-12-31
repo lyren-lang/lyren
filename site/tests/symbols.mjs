@@ -96,6 +96,12 @@ assert.equal(index('let f := | (x : u32) -> (x').at(-1).type, 'u32')
 assert.equal(index('x '.repeat(4096)).length, 4096)
 assert.throws(() => index('x '.repeat(4097)), WebAssembly.RuntimeError)
 
+// Only exact spellings are keywords. Skip digit-led tokens, escaped
+// quotes and the rest of a comment, then resume on the next line.
+const edges = index('let let2 := 123abc // hidden\n"skip \\" this" when1 _ _2')
+assert.deepEqual(edges.map(r => r.name), ['let2', 'when1', '_2'])
+assert.deepEqual(index('let only := "unfinished\\').map(r => r.name), ['only'])
+
 const examples = [
   'uppercase', 'count', 'frames', 'clauses', 'identifiers', 'postfix',
   'tree', 'example', 'unknown',
