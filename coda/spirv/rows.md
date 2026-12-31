@@ -190,10 +190,10 @@ and 1.07 on M2 Max, 7.11 and 7.33 on SwiftShader. At 288 × 302 the
 M2 Max median fell from 223 to 207 µs and from 204.5 to 191 µs in
 reverse. Both launch positions improved on 128 shapes per sweep.
 Individual runs varied. A pilot at 302 × 214 rose from 479 to 486.5 µs
-forward and fell from 222.5 to 213 µs in reverse. Wider rows keep the
-512-row threshold. For widths 544–1,024 at the same three row counts
-per width, only 31 of 48 improved in both positions forward and 26 in
-reverse on M2 Max.
+forward and fell from 222.5 to 213 µs in reverse. For 544–1,024 words at
+the same three row counts per width, only 31 of 48 improved in both
+positions forward and 26 in reverse on M2 Max. See the [narrower
+range](short_sums.md#aligned-sums).
 
 ## Wide native float sums
 

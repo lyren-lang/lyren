@@ -220,3 +220,41 @@ A pilot starting at 64 rows lost in both directions at 416 × 64,
 416 × 65 and 511 × 64 on M2 Max. At 511 × 64 the median rose
 from 168.5 to 174 µs and from 318 to 327.5 µs. The six-group
 cutoff is empirical.
+
+## Aligned sums
+
+In batches of 128–511 rows, pack sums of 544 through 704 words
+in steps of 32. At 544 × 511 each of four lanes reads 17 batches of
+eight. The dispatch has 2,044 invocations in 32 groups. The final
+four lanes participate in the barrier without writing. At 544 × 127,
+545 × 511 and 736 × 511 keep the tree.
+
+Compare against `de8d5c2cd3`. Repeat the [forward and reverse
+sweeps](rows.md#whole-batches-for-four-lanes) with this list.
+
+```bash
+for n in {544..704..32}; do
+  for r in 128 129 191 256 257 383 448 511; do echo "$n $r"; done
+  for ((j = 0; j < 8; ++j)); do
+    echo "$n $((144 + j * 48 + (n / 32 + 5 * j) % 24))"
+  done
+done > "$D/batches"
+```
+
+With six warmups and 32 alternating pairs per shape, the M2 Max
+via MoltenVK had lower medians on 87 of 96 shapes forward and 93
+in reverse. Both launch positions improved on 81 and 84 shapes.
+The median ratios of old to new medians were 1.042 and 1.039.
+The middle half ranged from 1.023 to 1.057 and 1.025 to 1.067.
+SwiftShader improved on all shapes in both directions with median
+ratios of 5.94 and 5.69. Times include transfers and completion.
+
+At 704 × 129 the M2 Max median fell from 220.5 to 214 µs and from
+227 to 219 µs. At 576 × 350 it rose from 1,266 to 1,486 µs forward
+and fell from 249.5 to 230 µs in reverse. Repeating all 12 ties or
+losses gave eight lower medians forward and 12 in reverse. At
+608 × 163 the repeat still rose from 226.5 to 230.5 µs forward.
+
+A wider pilot lost in both directions at 736 × 248 on the M2 Max,
+from 228.5 to 233.5 µs and from 222.5 to 228.5 µs. Keep the
+512-row minimum above 704 words.

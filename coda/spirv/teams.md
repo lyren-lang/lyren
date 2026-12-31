@@ -141,10 +141,10 @@ In a partial group, inactive lanes read from the beginning of the
 buffer and reach the barrier. They skip every store.
 
 Integer `DP` sums of 129–512 words with [≥96 rows](short_sums.md#six-groups) use
-4r × 1. For wider rows keep this grid when r ≥ 512, n is divisible by
-32 and n × r ≤ 524,288. Each lane then has whole batches of eight,
-up to 256 words. Larger inputs lost time on the M2 Max in the
-[comparison](rows.md#whole-batches-for-four-lanes).
+4r × 1. Wider rows must have whole batches of eight per lane, so
+n must be divisible by 32. For [128–511 rows](short_sums.md#aligned-sums)
+use this grid through 704 words. From 512 rows use it when
+[n × r ≤ 524,288](rows.md#whole-batches-for-four-lanes).
 
 Each lane sums ⌊n/4⌋ consecutive words with the eight-word loop above.
 All lanes publish their sums and reach one barrier,

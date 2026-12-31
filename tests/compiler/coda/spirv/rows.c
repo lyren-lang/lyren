@@ -157,8 +157,9 @@ static int compare_rows(char **paths, enum operation op) {
   if (!rows || rows > 65535 || !words || words > max_count || words % rows)
     return 2;
   uint32_t width = words / rows;
-  int packed_sum = width >= 129 && rows >= 96 &&
-                   (width <= 512 || (rows >= 512 && words <= 524288 && width % 32 == 0));
+  int whole_batches = width % 32 == 0 && words <= 524288 &&
+                      (rows >= 512 || (rows >= 128 && width <= 704));
+  int packed_sum = width >= 129 && rows >= 96 && (width <= 512 || whole_batches);
   int even_runs = width <= 128 && width % 8 == 0 && rows <= 1024;
   int packed_scan = width >= 25 && rows >= 64 &&
                     (width <= 64 || even_runs || (width <= 96 && rows >= 512));
