@@ -62,7 +62,6 @@ let action := (
   | close u32
 )
 
-// Only a loop closes with a backward jump.
 let row := (act : action, first : u32, stop : u32, after : u32)
 
 let plan := (
@@ -339,7 +338,6 @@ let cell := (key : string, value : option u32)
 
 let vm := (locals : vec cell, values : vec u32, steps : u32, lines : u32)
 
-// Reserve all names in this scope before its first statement runs.
 let reserve :
   ref plan -> mut vm -> u32 -> () / state, alloc, fail oom, diverge :=
   | s m i when i < vec.len s.rows -> (
