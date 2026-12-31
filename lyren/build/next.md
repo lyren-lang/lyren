@@ -122,10 +122,10 @@ Pruning and limits ([cli/joined.lyr](../cli/joined.lyr), [cli/named.lyr](../cli/
   reporting `N15`) and unused coverage decls are pruned ([tests/next/units](../../tests/next/units)).
   Multi-file `check` and native builds [process modules separately](../cli/separate.lyr)
   above the byte limit, when the joined parse runs out of tokens, nodes or
-  [closed module IDs](tests/dialects.lyr) (more than 126 source files), or
+  [closed module IDs](tests/dialects.lyr) (more than 160 source files), or
   when the group checker exhausts its [4,096 declarations](tests/separate_declarations.lyr).
   Each file and its cut with imported interfaces must still fit, including
-  the limit of 126 closed modules per cut. The splitter and linker have 512 slots for
+  the limit of 160 closed modules per cut. The splitter and linker have 512 slots for
   a program with up to 511 imported files. The native cache key includes
   the splitter, linker and retained file boundaries for multi-file units
   so a hit needs no parse. [Moving one newline](tests/separate_cache.lyr)
@@ -412,7 +412,7 @@ See the [transcript](../../tests/next/transcript.txt) and [driver](../cli/next.l
 | `0` | Accepted / completed | `N44`, a [warning](../elaborate/effects.md#race-arms-that-never-start) of `lyr check` |
 | `1` | Rejected, uncaught `main` failure, or `comptime` failure | `N1`–`N20`, `N29`, `N30`, `N33`, `N34`, `N37`, `N40`–`N42` |
 | `2` | Unsupported by checker, evaluator, or generator | `N31`, `N35`, `N38` |
-| `3` | Parser, checker, evaluator, or generator limit | `N21`–`N28`, `N32`, `N36`, `N39`, `N43` (`> 126` closed modules) |
+| `3` | Parser, checker, evaluator, or generator limit | `N21`–`N28`, `N32`, `N36`, `N39`, `N43` (`> 160` closed modules) |
 
 (`N1`–`N33` [editor](../lsp/README.md#sources-in-the-full-dialect); `N34`–`N37`
 [evaluator](../interpret/README.md#reports-for-lyr); `N38`–`N39` generator; `N40`

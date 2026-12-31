@@ -162,7 +162,7 @@ Any limit fails the parse with `L<reason>@<offset>` and traps (arena remains reu
 | --- | --- |
 | 1 / 2 / 3 | 524,287 source bytes / 81,920 tokens (incl. EOF & block signs) / 65,520 nodes (incl. [checker](../elaborate/README.md) nodes) |
 | 4 / 5 / 6 | 32 nested expr/operand/hole levels / 1,024 missing+error nodes / `4 * tokens + 64` loop steps (incl. hole tokens) |
-| 7 / 8 / 9 | Tree height 64 (62 infix ops, 61 indices, 20 matches) / 400,000 output bytes / 126 closed [modules](../elaborate/modules.md) |
+| 7 / 8 / 9 | Tree height 64 (62 infix ops, 61 indices, 20 matches) / 400,000 output bytes / 160 closed [modules](../elaborate/modules.md) |
 
 Nesting caps native recursion: 15 parens/brackets/scopes, 10 callbacks, 10 nested [block+binding+match](../../tests/compiler/syntax/README.md#limits) levels, 15 nested holes (16th stops; lexer alone allows 32). Effect rows are height 1 (40,956 effects fit and the next one hits the token limit).
 

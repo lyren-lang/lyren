@@ -216,9 +216,12 @@ path that no closed module of the unit has is the missing feature `import`,
 since the unit cannot tell whether that module exists, and so are an empty
 list, a selection inside a list, as `(option.map)`, and an import of a whole module
 with a scope. An input without a written type cannot take the name
-of a renamed import yet, unsupported `binder`. A unit holds at most 126
-closed modules and one open module. The parse filter stops at the first
-header beyond that bound with `L9` ([N43](../build/next.md)). The last two
+of a renamed import yet, unsupported `binder`. A unit holds at most 160
+closed modules and one open module. The first 126 retain module numbers
+128 through 253. The next 34 use 92 through 125 on name nodes. The linker
+keeps the rows in source order. Detail 127 still marks a text binder.
+The parse filter stops at the first header beyond that bound with `L9`
+([N43](../build/next.md)). The last two
 module numbers stand for built-in and unresolved names. Leaving the tail
 unlinked would make the checker report a missing import even for a built-in.
 LIB.MOD shows each rule, for [imports](../.x/tests/library/modules/imports.lyr),
