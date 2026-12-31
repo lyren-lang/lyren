@@ -105,10 +105,15 @@ budget below, so one look at each of 12,000 nodes takes about nine million. A
 question that each call or each input asks must not walk that far.
 [A program](../../tests/compiler/program/searches.lyr) of 70 functions that did takes 6
 instead of 25 billion. `writes_input` asks which declarations write a whole input or lead
-to one that does, and [fillers.lyr](fillers.lyr) finds them in rounds until one finds no
-more. A round goes over the nodes of the unit once. It went over those that the checker has
-added once for each declaration in question, which a program with
-[regular expressions](../std/regex/README.md) had no steps for. [keepers.lyr](keepers.lyr)
+to one that does, and [fillers.lyr](fillers.lyr) finds the direct writes and calls of `mem.replace`
+and `mem.swap` first. If it finds any writer, each call that hands an input
+to a possible writer can leave a link back to its caller. Becoming a writer
+spends all those links once. Functions passed as values still wait for
+direct calls to settle. The work list and links take eight bytes per
+declaration and per application plus sixteen bytes. Scanning the unit
+again for each link exhausted the collect filter's fuel on a chain of
+750 [calls](../../tests/compiler/program/README.md).
+[keepers.lyr](keepers.lyr)
 asks a question that spreads along the calls too. It goes over the nodes a fixed number of
 times, notes who hands a record to whom and then follows these notes backwards from each
 function that is out. A round for each link of a chain of 300 functions ran out of steps.

@@ -28,6 +28,9 @@ and drop the unreachable function, and runs the native binary for `value 1002`.
 order and the odd ones in decreasing order before the last function. Each
 of the 999 tail calls adds 12 to its input. Both draft modes must produce
 the same text and the program must print `value 11989` from an input of 1.
+`expect_filler_chain` passes a mutable box through 750 calls to a function
+that replaces it. The callers follow the writer in the source. Both draft
+modes must agree and the caller must see the replacement, `value 756`.
 
 [arguments.lyr](arguments.lyr) receives a 144-byte word, `x`, an empty word and
 `end`. Repeated reads used to fill the name area after 2,218 copies of that
