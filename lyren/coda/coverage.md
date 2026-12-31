@@ -221,6 +221,10 @@ a dictionary. So can `bytes "…"`, alone or as a part, if the constant has only
 constructors. The bytes that a call hands out could lie in the frame of the constant. A function that captures, as `adds 2`, is
 [made where it is named](programs.md#functions-that-a-call-makes).
 
+A constant for every type, as `let empty : option a := none`, has an
+[instance](selected.lyr) for each type that a use gives it, without inputs. Such an instance
+has no place in memory, so a loan of one that does not fit into words is refused.
+
 - If the build can evaluate it, as it does for `comptime`, its bytes are `data` or a literal.
   An address in it that has 8 bytes [gets the base](hosts.md#2-addresses-in-memory) at the start.
 - Any other has a place in flat memory, which its first use fills. So one that nobody
