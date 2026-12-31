@@ -17,9 +17,16 @@
 | 11 | 16 local providers per function |
 | 12 | 2,048 decoded text literals with 32,768 bytes of text |
 | 13 | 512 arms and 256 distinct heads of a match on a bool, an option, a result or a sum, whose patterns look at 128 places |
-| 14 | 512 instances of functions and sums and calls choosing one, with 11 type parameters and functions each, 256 type constructors, 88,064 bytes of function shapes, 512 functions in places and 2,048 words for the types of tuples and records |
+| 14 | 674 instances of functions and sums and calls choosing one, with 11 type parameters and functions each, 256 type constructors, 88,064 bytes of function shapes, 512 functions in places and 2,048 words for the types of tuples and records |
 | 15 | 96 types of options, results, [arrays and `fin`s](arrays.md#limits) that a `none` and literals are checked against |
 | 16 | 40 words per tuple or record value |
+
+The [instance table](rows.lyr) shares 65,520 bytes with the
+[constructor table](kinds.lyr). After three constructor registers,
+256 four-word records and 512 words of parts, 59,364 bytes remain for
+88-byte rows. [Seven groups and eight extra rows](../../tests/compiler/placement/values/generic_many.lyr)
+use 7 + 57 + 456 = 520 instances. [Nine groups of nine](../../tests/compiler/placement/values/generic_many_over.lyr)
+would use 9 + 81 + 648 = 738 and still stop at limit 14.
 
 A [function shape](closures.lyr) with no held value and no known type
 argument uses a 20-byte header. Every other shape takes 172 bytes including
