@@ -549,3 +549,36 @@ The seven-byte stride exercises unaligned loads. On AArch64 the key
 starts with one guarded `ldr w`, a subtraction and masks. The native
 program stayed at 50,408 bytes with unchanged median peak footprint.
 A Wasm probe of categories and eight predicates grew 193 bytes.
+
+## Map whole strings with Unicode case rules
+
+At d84948d394 read each UTF-8 file and its expected output once, separated
+by NUL. Apply one operation floor(150,000 / input byte length) times and
+compare the full result on every pass. Use Python's Unicode lower, upper
+and casefold for these inputs. For title, leave the prefix before the
+first cased character alone, title that character, then lowercase the
+suffix with a cased left neighbor. Check the count and exit status.
+
+Use two warmup pairs and 25 alternating release pairs per operation on
+the M2 Max. The table gives median paired changes in process time,
+including startup, input and comparison. Every measured pair improved.
+
+| File | Lower | Upper | Fold | Title |
+| --- | ---: | ---: | ---: | ---: |
+| lyren/syntax/lexer.lyr | -51.6% | -53.8% | -62.8% | -54.3% |
+| lyren/std/next/text.lyr | -50.9% | -52.4% | -62.0% | -53.0% |
+| tests/next/text/normal/edges.lyr | -52.3% | -54.7% | -62.1% | -54.6% |
+
+For the lexer the lower median fell from 11.337 to 5.488 ms, with
+86.3% fewer retired instructions. A scalar ASCII shortcut alone saved
+42.7% in a pilot. The eight-byte path combines two word loads, tests
+the high bits and reuses the letter mask from `text.ascii`. An ignorable
+eighth byte needs a shorter step to retain the context of a later sigma.
+
+For 350 copies of `日本語の文、ÉLÈVE 👩‍💻.` with LF the savings ranged from
+7.7 to 12.9%. For 155 copies of `利用者の氏名と住所を確認する` the time
+changed by at most 1.1% and retired instructions rose by 0.4–1.9%.
+Each single-operation executable stayed at 50,408 bytes with unchanged
+or one page lower median peak footprint. A separate test of all four
+operations grew from 50,408 to 66,920 native bytes and from 15,183 to
+16,030 Wasm bytes.

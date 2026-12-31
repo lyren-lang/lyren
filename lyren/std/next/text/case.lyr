@@ -7,12 +7,13 @@ let env.core.(
   effect.(fail, state),
   failure.(oom),
   mem.(alloc, arena, mut),
-  num.(u8, u32),
+  num.(u8, u32, u64),
+  result.(err, ok),
   option.(none, some),
   text.(bytes, str, string),
 )
 let env.std.(
-  text.case.tables, text.rules.case_rules,
+  text.ascii, text.case.tables, text.rules.case_rules,
   text.normal.(kept_nfd, made_nfd, nfd, nfd_view, put_char, text_of),
   text.utf8,
 )
@@ -76,9 +77,15 @@ let mapped : case_rules.operation -> bool -> str -> string / alloc, fail oom :=
 
 // previous records the last significant neighbor in the unmodified
 // input. An expansion must not change the context of a later sigma.
+// Keep the original title search until the first cased scalar.
 let walk :
   u32 -> u32 -> case_rules.operation -> bool -> bool -> bytes -> mut {r} (vec u8) ->
     () / alloc, fail oom, state r :=
+  | left at mode false previous input out
+    when 0 < left ∧ at < slice.len input ∧ input[at] < 128 -> (
+      let (size, prior) := ascii_run mode previous input[at..slice.len input] out;
+      walk (left - 1) (at + size) mode false prior input out
+    )
   | left at mode title previous input out when 0 < left ∧ at < slice.len input -> (
     let first := input[at];
     let code  := utf8.code first at input;
@@ -104,6 +111,64 @@ let walk :
       )
   )
   | _ _ _ _ _ _ _ -> ()
+
+// An ASCII letter changes only at bit 5. If the eighth byte is
+// significant, its letter bit also gives the context for a later sigma.
+// Otherwise advance one byte to keep the last significant neighbor.
+let ascii_run :
+  case_rules.operation -> bool -> bytes -> mut {r} (vec u8) ->
+    (u32, bool) / alloc, fail oom, state r :=
+  | mode previous input out when 7 < slice.len input -> (
+    let word := utf8.byte_word input;
+    match word & 0x8080808080808080 with
+      | 0 when ¬ignored (u8 (word >> 56)) -> (
+        let letters := ascii.letters_of word;
+        let mapped  := match mode with
+          | case_rules.raising -> word & ~letters
+          | _                  -> (word | letters);
+        let a    := u32 (mapped & 4294967295);
+        let b    := u32 (mapped >> 32);
+        let part := [
+          u8 (a & 255),
+          u8 ((a >> 8)  & 255),
+          u8 ((a >> 16) & 255),
+          u8 (a >> 24),
+          u8 (b & 255),
+          u8 ((b >> 8)  & 255),
+          u8 ((b >> 16) & 255),
+          u8 (b >> 24)
+        ];
+        match vec.append part[0..8] out with
+          | ok _  -> (8, 0 < (letters >> 56))
+          | err _ -> fail (oom ())
+      )
+      | _                                 -> ascii_one mode previous input[0] out
+  )
+  | mode previous input out when 0 < slice.len input ->
+    ascii_one mode previous input[0] out
+  | _ previous _ _ -> (0, previous)
+
+let ascii_one :
+  case_rules.operation -> bool -> u8 -> mut {r} (vec u8) ->
+    (u32, bool) / alloc, fail oom, state r :=
+  | mode previous byte out -> (
+    let c      := u32 byte;
+    let letter := (c | 32) - 97 < 26;
+    let image  := match letter with
+      | false -> c
+      | true  -> match mode with
+        | case_rules.raising -> c & 95
+        | _                  -> (c | 32);
+    put_char image out;
+    match ignored byte with
+      | true  -> (1, previous)
+      | false -> (1, letter)
+  )
+
+// The ASCII Case_Ignorable set is apostrophe, period, colon, caret
+// and grave accent. The mask counts from apostrophe (39).
+let ignored : u8 -> bool :=
+  | c -> c - 39 < 58 ∧ 0 < (u64 0x0280000000080081 >> (u32 (c - 39) & 63) & 1)
 
 let mapping :
   case_rules.action -> u32 -> u32 -> bool -> u32 -> bytes -> (u32, u32, u32) :=
