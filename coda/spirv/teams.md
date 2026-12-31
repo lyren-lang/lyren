@@ -130,7 +130,9 @@ zero to seven more terms. The loop enters from the active arm of the
 row guard. Shorter rows expand fully. Neither path needs shared storage.
 
 For integer `DP` scans, launch 4r × 1 for [25–64 words](short_sums.md#smaller-scan-batches)
-from 64 rows and for 65–96 words from 512 rows.
+from 64 rows and for 65–96 words from 512 rows. With 64–1,024 rows,
+also use this grid for [multiples of eight up to 128 words](short_sums.md#even-runs)
+above 64 words.
 Each group holds up to 16 rows. Four adjacent lanes handle one
 row, each scanning ⌊n/4⌋ consecutive words. After one barrier, each
 lane adds the totals of earlier lanes in its own four to every local

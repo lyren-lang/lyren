@@ -256,8 +256,9 @@ from 1,418 to 1,596.5 µs but a reverse repeat went from 983 to 955.5 µs.
 
 To isolate scans with two words per lane, repeat the loop with `before`
 from `0fb191f41e` and the shapes below. At 65–96 words and 512 or more
-rows, `DP` still packs several rows into a group. The comparison uses
-only shapes with one group per row.
+rows, `DP` still packs several rows into a group. Use `1738de3f79` as
+the second compiler so that 96 × 511 and 128 × 512 still use one group
+per row. See [even runs](short_sums.md#even-runs) for the newer schedule.
 
 ```text
 65 2

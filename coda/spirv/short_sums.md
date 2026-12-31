@@ -123,4 +123,59 @@ forward and ten in reverse. At 45 × 64 the repeat rose from 205 to
 
 The width limit is empirical. Extending the same schedule to 85 × 403
 in a pilot raised M2 Max medians from 231.5 to 247 µs and from 213 to
-225.5 µs in reverse. For 65–96 words keep the 512-row threshold.
+225.5 µs in reverse. For 65–96 words keep the 512-row threshold
+except for even runs below.
+
+## Even runs
+
+At 64–1,024 rows, pack widths from 72 to 128 that are multiples of
+eight. Each lane gets an even number of words and the last lane has
+no tail. At 104 × 513 each lane holds
+26 prefixes across the barrier. Only the first four lanes of the last
+group write results. At 128 × 512 every lane writes 32 prefixes.
+
+Repeat the [smaller batch comparison](#smaller-scan-batches) with
+`before` from `1738de3f79`. Replace the loop that writes `scan-batches`
+with this one. Reverse both the file and the initial launch order for
+the second sweep.
+
+```bash
+for n in 104 112 120 128; do
+  for r in 512 513 527 528 545 576 607 639 640 672 703 736 767 768 800 833 \
+           864 896 927 960 991 1008 1023 1024; do
+    echo "$n $r"
+  done
+done > "$D/scan-batches"
+```
+
+For these 96 shapes on the same Darwin setup, M2 Max via MoltenVK
+gave 94 lower medians forward and 96 in reverse. The median ratios
+of old to new medians were 1.11 and 1.12. At 128 × 512 the medians
+fell from 218 to 192.5 µs and from 221.5 to 194 µs. At 112 × 527
+the forward median rose from 522.5 to 570.5 µs. The reverse median
+fell from 212.5 to 191.5 µs. SwiftShader had 96 lower medians both
+ways with ratios of 8.67 and 9.14.
+
+Repeat with these smaller batches.
+
+```bash
+for n in 72 80 88 96 104 112 120 128; do
+  for r in 64 65 95 127 128 177 223 256 287 378 479 511; do
+    echo "$n $r"
+  done
+done > "$D/scan-batches"
+```
+
+M2 Max had 94 of 96 lower medians forward and 96 in reverse, with
+ratios of 1.08 both ways. SwiftShader had 96 each way with ratios
+of 6.19 and 6.33. At 120 × 64 the forward M2 Max medians tied at
+182 µs. At 120 × 287 the forward median rose from 272.5 to 496 µs
+and the reverse median fell from 201.5 to 190 µs. A separate repeat
+of the four ties or losses across both sets gave lower M2 Max medians
+in both directions for all four. At 120 × 287 the repeat gave 208 to
+199 µs forward and 205 to 195 µs in reverse.
+
+In a pilot covering every width from 97 to 128 at 512, 1,024 and one
+intermediate row count per width, only 45 of 96 M2 Max medians fell
+forward and 43 in reverse. Larger batches could lose even with no
+tail. At 120 × 8,192 the old to new ratios were 0.96 both ways.
