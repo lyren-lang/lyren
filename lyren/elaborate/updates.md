@@ -187,8 +187,11 @@ path from the header to a read of `p.x` must restore it first. The
 [initialization and loan cases](../.x/tests/ownership/places/iterations.lyr)
 include a write that conflicts with a read in a later iteration.
 
-The state may be a `ref`, a `mut`, a `str` view, a slice, a value free
-of loans or a product of such states. Each `next` checks that the new
+The state may be a `ref`, a `mut`, a `str` view, a slice, a function, a
+value free of loans or a product of such states. A function counts with
+the loans, owners and arenas that it captured, as where a body returns
+it: `next (| () -> see r)` with a loan `r` of a local of the turn is
+rejected. Each `next` checks that the new
 state can outlive the arm. It joins any arena brought by the new state
 into the loop header's state type (component by component for tuple
 literals, and across the whole state otherwise) and sets its loans aside

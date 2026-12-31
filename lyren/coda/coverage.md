@@ -80,7 +80,6 @@ In the checker, `lsp_check`. Coda follows once the program gets through:
 | Writes of a bit field | None yet |
 | A destructor with effects beyond `log` and `alloc` for an owner without a name | None yet |
 | Refuse a state that holds itself, and let a helper `spawn` into the scope of its caller ([#3582](https://github.com/lyren-lang/lyren/issues/3582)) | `task_recursion`, `turn_words`, `RUN.UNIT.212`, `RUN.UNIT.314` |
-| Take a function in the state of a loop, and an exclusive loan of a word or of a named array in a tuple | None yet |
 
 In Coda, its lowerers and tools:
 
@@ -325,7 +324,9 @@ A pass must preserve the guarantee even when it changes the calls.
   too, and is compared for all values, as an index is.
 - The state of a loop is passed by value, owners and loans included. A state with a cell, an
   array or a vec has a room around the loop, and [each turn moves its own](iterations.lyr)
-  into it. One with a function does not pass the checker yet.
+  into it. A function that a turn makes for the next one has its captures in a place around
+  the loop, which each turn writes again. One that holds the function of the state before it
+  would grow with each turn and is unsupported.
 - The number of turns of a loop is not visible here. [Step 0](programs.md#9-order-of-work)
   hands over those that the proof used. A loop without one makes the quantity unknown.
 - An import counts as unknown for each quantity that its reviewed contract does not name.

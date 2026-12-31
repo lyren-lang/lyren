@@ -5,6 +5,10 @@
 // makes is where the last turn made its own. So a state with such a place has a room
 // around the loop. next first stores the new state aside, since that may hold places of
 // the old one, ends the locals of the turn and then moves it to the room.
+//
+// A function of the state can have its environment in the frame. So a program with such a
+// closure is lowered a second time, as for one in a result, see moved_envs.lyr. Then each
+// function of the state has a slot behind the room, and next copies the environment there.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -33,7 +37,22 @@ let lower_loop : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
       | loop_room    -> lower_loop_from b e f node ty true  tail at
   )
 
+// A closure of the state or of the arms may go to the next turn.
 let lower_loop_from :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> (u32, u32) :=
+  | b e f node ty placed tail at -> (
+    let leaves := load_word f fr_esc_cl_off;
+    let _      := match true with
+      | _ when 0 < leaves -> 0
+      | _ when fr_ty_has_arrow e f ty ->
+        store_word f fr_esc_cl_off (fr_leaves_turn + dr_mark f)
+      | _                             -> 0;
+    let res := lower_loop_there b e f node ty placed tail at;
+    let _   := store_word f fr_esc_cl_off leaves;
+    res
+  )
+
+let lower_loop_there :
   bytes -> bytes -> bytes -> u32 -> u32 -> bool -> bool -> u32 -> (u32, u32) :=
   | b e f node ty placed tail at -> (
     let (vs, vc) := lower_expr b e f (match_input b node) false;
@@ -48,13 +67,16 @@ let lower_loop_from :
       | _             -> enter_loop b e f node (vs, vc, ty) tail at
   )
 
-// Functions can have an environment in the frame, which no room keeps. A loan goes to the
-// next turn as its words. The checker sees that its place does not end with a turn.
+// A loan goes to the next turn as its words. The checker sees that its place does not end
+// with a turn. A library has no second lowering for the environments of functions.
 let loop_state : bytes -> bytes -> u32 -> u32 -> loop_way :=
   | e f ty at -> (
     let (size, _, _) := fr_owned_stats e ty at;
+    let lost := match fr_is_prog f with
+      | true  -> false
+      | false -> fr_ty_has_arrow e f ty;
     match true with
-      | _ when fr_ty_has_arrow e f ty            -> loop_refused
+      | _ when lost -> loop_refused
       | _ when fr_walk_type e f ty fr_walk_sized -> loop_refused
       | _ when size = 0 -> loop_words
       | _ when coda_holds_place e ty true false 0 -> loop_refused
@@ -93,17 +115,58 @@ let enter_loop_room :
         match true with
           | _ when elaborate_failed e -> (0, 0)
           | _ when opposite (n = vc)  -> (unsupported e missing_expression at, 0)
-          | _ -> loop_turn b e f node (header, state, room, ty) tail at
+          | _ -> loop_turn b e f node (header, state, room + 1, ty) tail at
       )
   )
 
 // A room for a state, with these words in it.
 let loop_new_room : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f ty vs at -> (
-    let size := larger 1 (coda_layout_size e ty at);
-    let room := fr_alloc_slot e f size (coda_layout_align e ty at) at;
-    let _    := coda_layout_store e f ty room 0 vs at;
+    let (behind, align) := loop_slots e f ty at;
+    let size  := larger 1 (coda_layout_size e ty at);
+    let space := match behind with
+      | 0 -> size
+      | _ -> behind + loop_slot_bytes e ty at;
+    let room := fr_alloc_slot e f space align at;
+    let _    := match behind with
+      | 0 -> coda_layout_store e f ty room 0 vs at
+      | _ -> loop_keep e f ty room behind vs at;
     room
+  )
+
+// Where the slots for the functions of a state start in its room, or 0 without any, and
+// the alignment of the room.
+let loop_slots : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f ty at -> (
+    let own := coda_layout_align e ty at;
+    match fr_ty_has_arrow e f ty with
+      | false -> (0, own)
+      | true  -> (
+        let (_, align, _) := fr_owned_stats e ty at;
+        let size := larger 1 (coda_layout_size e ty at);
+        (round_up size align, larger own align)
+      )
+  )
+
+let loop_slot_bytes : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> (
+    let (size, _, _) := fr_owned_stats e ty at;
+    size
+  )
+
+// Keep a state whose functions have slots at `behind` in the room.
+let loop_keep : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty room behind vs at -> (
+    let made := loop_moved e f ty room behind vs at;
+    coda_layout_store e f ty room 0 made at
+  )
+
+let loop_moved : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty room behind vs at -> (
+    let vc := coda_flat_count e f ty at;
+    let (made, _) :=
+      fr_materialize_into e f ty vs vc room behind false false at;
+    made
   )
 
 let loop_turn :
@@ -156,16 +219,33 @@ let loop_next : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f header vs vc at -> match load_word f fr_loop_room_off with
     | 0 when opposite (vc = ir_blk_args_count f header) ->
       unsupported e missing_expression at
-    | 0    -> (
+    | 0 -> (
       let _ := dr_emit_drops_keep e f (load_word f fr_loop_mark_off) at;
       let _ := scope_turn_end e f at;
       ir_end_jump f header vs vc
     )
-    | room -> (
-      let ty    := load_word f fr_loop_type_off;
-      let aside := loop_new_room e f ty vs at;
-      let _     := dr_emit_drops_keep e f (load_word f fr_loop_mark_off) at;
-      let _     := coda_copy_bytes e f room aside (coda_layout_size e ty at) false at;
-      let _     := scope_turn_end e f at;
+    | placed -> (
+      let room := placed - 1;
+      let ty   := load_word f fr_loop_type_off;
+      let (behind, _) := loop_slots e f ty at;
+      let _ := match behind with
+        | 0 -> (
+          let aside := loop_new_room e f ty vs at;
+          let _     := dr_emit_drops_keep e f (load_word f fr_loop_mark_off) at;
+          coda_copy_bytes e f room aside (coda_layout_size e ty at) false at
+        )
+        | _ -> loop_change e f ty room behind vs at;
+      let _ := scope_turn_end e f at;
       ir_end_jump f header 0 0
     )
+
+// The new state may have the environments of the old one in another order, so all of them
+// go aside before the first one moves to its slot.
+let loop_change : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty room behind vs at -> (
+    let (_, align) := loop_slots e f ty at;
+    let aside := fr_alloc_slot e f (loop_slot_bytes e ty at) align at;
+    let made  := loop_moved e f ty aside 0 vs at;
+    let _     := dr_emit_drops_keep e f (load_word f fr_loop_mark_off) at;
+    loop_keep e f ty room behind made at
+  )
