@@ -159,7 +159,8 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     [worker_starts.lyr](worker_starts.lyr) starts the threads, calls them for a
     scope and joins them behind `main`. [locks.lyr](locks.lyr) makes cells of `mutex` and
     `rw_lock`, and [lock_calls.lyr](lock_calls.lyr) has their operations.
-    [channels.lyr](channels.lyr) lowers [typed channels](channels.md).
+    [channels.lyr](channels.lyr) lowers [typed channels](channels.md), and
+    [channel_wakes.lyr](channel_wakes.lyr) wakes threads whose tasks wait for them.
     [shared_places.lyr](shared_places.lyr) lets one thread fill the place of a constant.
 16. [strings.lyr](strings.lyr) lowers plain and interpolated string literals (via
     [text.lyr](../syntax/text.lyr) and [fragments.lyr](../syntax/fragments.lyr)),

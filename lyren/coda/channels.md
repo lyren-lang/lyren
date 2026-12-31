@@ -1,26 +1,50 @@
 # Channels
 
 [channels.lyr](channels.lyr) lowers the [typed channels](../elaborate/channels.md) of a
-program. Both ends are the address of one block. It has the count of the items, the place
-of the first one, the capacity, a word with flags and then the items in a ring.
+program. Both ends are the address of one block: its state, the place of the first item,
+the capacity, the place behind the last item, and then the items in a ring. The state has
+32 for each item and these flags:
 
 | Flag | Meaning |
 | --- | --- |
-| 1, 2 | The sender or the receiver is gone. Who goes second gives the block back |
+| 1, 2 | The sender or the receiver is gone. No send commits behind the second one |
 | 4 | The channel has no room of its own, so its one place is for a meeting |
 | 8 | A receive waits at this meeting, so a send may use the place |
+| 16 | The receiver has dropped the queue. Of this one and flag 1, who comes second gives the block back |
 
-- An operation looks at the block and commits in one step between two points. While it
-  cannot, it gives its turn. Its item stays in its state until then, so a cancellation
-  drops the item there and leaves the block as it was.
+- An operation commits by one change of the state. A send writes its item behind the
+  others first, where nobody looks yet, and a receive reads the first one.
+- While it cannot commit, it gives its turn. Its item stays in its frame until then, so a
+  cancellation drops the item there and leaves the block as it was.
 - An item that came to a meeting belongs to the receive. If that ends first, the item goes
   with it.
 - The receiver drops what is in the queue, in its order. The type of the item tells how,
   and an end counts as an [owner](programs.md#counted-owners) for the cycles of a type.
-- A program with a channel has no [workers](suspension.md#6-workers) yet, see
-  [#9430](https://github.com/lyren-lang/lyren/issues/9430).
 - `channel.new` below a chosen provider is `unsupported expression`. So is a `race` whose
-  child takes a lent end along: move the end into the child.
+  child takes a lent end along: move the end into the child. A block has 128 MiB at most.
 
-[channel_programs.txt](../../tests/compiler/coda/next/channel_programs.txt) has the
-programs.
+## Between threads
+
+There is one sender and one receiver, so each of the two places in the ring has one writer.
+The state is the only word that both change. A send uses `atomic_cas` and looks again if the
+receiver took an item or left meanwhile. A receive subtracts, since the sender can only add
+items. In a program without [workers](suspension.md#6-workers) these are plain loads and
+stores.
+
+Nothing bounds how long a queue stays empty, so a task that waits does not keep its thread.
+It gives turns, and a thread whose tasks all wait sleeps at the end of its round.
+[channel_wakes.lyr](channel_wakes.lyr) has the one word that they sleep on. Each commit, each
+end of an end and what threads tell each other about tasks change it. A thread reads it in
+front of a round and compares it behind the round, so a change between the two begins the
+next round at once. The first bit says that somebody sleeps, so the others make no call of
+the system. A sleep ends after 1 ms anyway, for a thread that may take a task of others only
+after a while.
+
+## Tests
+
+[channel_programs.txt](../../tests/compiler/coda/next/channel_programs.txt) has the programs
+on one thread, and `worker_channels` meetings of two. Suites 93 and 94 hold up each atomic
+operation of [held_channels.txt](../../tests/compiler/coda/next/stress/held_channels.txt).
+There a sleep of 1 ms has no end, so a lost wake stops the program, and `main` counts its
+blocks. Four controls find a receive that undoes a send, a send behind the end of the
+receiver, a block that goes back too early and a wake that nobody sees.

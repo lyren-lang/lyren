@@ -64,7 +64,11 @@ let repeat_stated : bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
 // sleeps until a time although a worker has a task, and a worker that sleeps until a time
 // although its scope may end. Then a scope that does not wait for its threads, a lock that
 // wakes one of those that sleep, and a lock that a second one gets while it is taken. The
-// place of a constant that wakes one, and one that counts as filled before it is.
+// place of a constant that wakes one, and one that counts as filled before it is. The
+// others are about channels: a receive that takes back what a send did meanwhile, a send
+// that commits behind the end of the receiver, a sender that frees the block while the
+// receiver is in the queue, and a thread that asks how often channels changed when it goes
+// to sleep.
 let test_held : bytes -> u32 -> u32 :=
   | dir part -> (
     let reads := "let seen  := emit_acquire e f (heap_addr_at e f rec work_done 0) 0;";
@@ -83,6 +87,18 @@ let test_held : bytes -> u32 -> u32 :=
       | 7  -> ("(emit_binary e f op_and had bars 0)", "(emit_const32 e f 0 0)")
       | 9  -> ("emit_wake e f state workers_limit 0", "emit_wake e f state 1 0")
       | 10 -> ("e f state none fills mine loop", "e f state none done mine loop")
+      | 12 -> (
+        "emit_atomic_rmw e f 2 2 order_release block less at",
+        "emit_store32 e f block (emit_binary e f op_sub told less at) at"
+      )
+      | 13 -> (
+        "channel_swap e f block (told, more) (goes, look) at;",
+        "(\n        let _ := emit_store32 e f block more at;\n        ir_end_jump f goes 0 0\n      );"
+      )
+      | 14 -> ("sender_gone at) queue_gone at", "sender_gone at) receiver_gone at")
+      | 15 -> (
+        "emit_load32 e f (emit_header e f wakes_seen at) at", "emit_acquire e f word at"
+      )
       | _  -> (
         let first := append_bytes reads (append_bytes gap claim);
         let last  := append_bytes claim (append_bytes gap reads);
@@ -103,7 +119,9 @@ let held_name : u32 -> bytes :=
     | 8  -> "stress/held_places.txt"
     | 9  -> "stress/held_places.txt"
     | 10 -> "stress/held_places.txt"
-    | _  -> "stress/held_workers.txt"
+    | n  -> match 10 < n with
+      | true  -> "stress/held_channels.txt"
+      | false -> "stress/held_workers.txt"
 
 // Hold up each step of the protocol once, in a program that says how it ends. A step is
 // an atomic operation, a wait, a wake, a start, a join or a call of the functions of
@@ -112,7 +130,9 @@ let held_name : u32 -> bytes :=
 // main stops with 9 unless each block is on its own lists, see
 // stress/held_workers.coda. The tasks of held_workers.txt only compute, and those of
 // held_stops.txt stop. Those of held_times.txt and main wait for a time, and those of
-// held_locks.txt for each other.
+// held_locks.txt for each other. Those of held_channels.txt meet at channels. There every
+// atomic operation of the program is a step, and what sleeps for 1 ms does so without an
+// end, since each change has to wake it.
 //
 // The pace chooses the steps. With 1 it is each of them, as in suite 94. Suite 93 takes
 // some. With 0 the tool has a mistake, and the steps go on until one shows it.
@@ -170,7 +190,7 @@ let held_text : bytes -> bytes -> bytes -> bytes :=
     let first  := place_of text "\n  @" 0 + 1;
     let path   := append_bytes dir "held.coda";
     let _      := write_changes path text (size text)
-      [(first, adds, first), ..held_cuts text first false];
+      [(first, adds, first), ..held_cuts (rings_channels text) text first false];
     load_within 262144 path
   )
 
@@ -180,12 +200,15 @@ let behind_open : bytes -> u32 -> u32 :=
     | _  -> behind_open text (i - 1)
 
 // The changes of each line: a wait is a call, and main counts its blocks at the end.
-let held_cuts : bytes -> u32 -> bool -> [(u32, bytes, u32)] :=
-  | text at in_main -> match size text - at with
+let held_cuts : bool -> bytes -> u32 -> bool -> [(u32, bytes, u32)] :=
+  | long text at in_main -> match size text - at with
     | 0 -> []
     | _ -> (
       let stop := find text 10 at;
       let wait := place_before_end text " := wait [" at stop;
+      let soon := match long with
+        | false -> stop
+        | true  -> place_before_end text " 1000000:i64" at stop;
       match true with
         | _ when wait < stop -> (
           let shut := find text 93 wait;
@@ -193,15 +216,22 @@ let held_cuts : bytes -> u32 -> bool -> [(u32, bytes, u32)] :=
             (wait + 4, "@limited(", wait + 10),
             (shut, "", shut + 1),
             (stop, ")", stop),
-            ..held_cuts text (stop + 1) in_main
+            ..held_cuts long text (stop + 1) in_main
           ]
         )
+        | _ when soon < stop -> [
+          (soon, " 2000000000", soon + 8), ..held_cuts long text (stop + 1) in_main
+        ]
         | _ when stands_at text "  @" at 0   ->
-          held_cuts text (stop + 1) (stands_at text "  @main(" at 0)
+          held_cuts long text (stop + 1) (stands_at text "  @main(" at 0)
         | _ when leaves_main text at in_main ->
-          [(at, "    @blocks()\n", at), ..held_cuts text (stop + 1) false]
-        | _                                  -> held_cuts text (stop + 1) in_main
+          [(at, "    @blocks()\n", at), ..held_cuts long text (stop + 1) false]
+        | _                                  -> held_cuts long text (stop + 1) in_main
     )
+
+// Whether the program has the function of channel_wakes.lyr.
+let rings_channels : bytes -> bool :=
+  | text -> has_one text 0 (size text) ["  @cl_settle_18814() "]
 
 let leaves_main : bytes -> u32 -> bool -> bool :=
   | text at in_main -> match in_main with
@@ -226,7 +256,7 @@ let hold_steps :
       match true with
         | _ when stands_at text "  @" at 0 -> (
           let now := any_holds (stands_at text "  @cl_settle_" at 0)
-            (stands_at text "  @rt_" at 0);
+            (stands_at text "  @rt_" at 0) |> any_holds (rings_channels text);
           hold_steps dir text want (pace, next) now (count, bad)
         )
         | _ when is_step own text at (next - 1) -> (

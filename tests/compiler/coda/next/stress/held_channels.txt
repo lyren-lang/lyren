@@ -1,0 +1,120 @@
+//> value (21, 9, 1, 6, 2)
+// Boxes go through channels between tasks. A step in the wrong order takes one twice, or
+// leaves one behind, and main counts its blocks.
+let give_turn : () -> () / async
+
+// With room for two. The receiver drains the queue behind the last sender.
+let feed : sender (box u32) -> u32 -> u32 / async, state, alloc, fail oom, diverge :=
+  | tx n -> (
+    let own := mut tx;
+    feeds own n
+  )
+
+let feeds : mut (sender (box u32)) -> u32 -> u32
+  / async, state, alloc, fail oom, diverge :=
+  | tx n -> match n with
+    | 0 -> 0
+    | _ -> match send (box n) tx with
+      | ok ()          -> feeds tx (n - 1)
+      | err (box x, _) -> x
+
+let sum : receiver (box u32) -> u32 / async, state, diverge :=
+  | rx -> (
+    let own := mut rx;
+    sums own 0
+  )
+
+let sums : mut (receiver (box u32)) -> u32 -> u32 / async, state, diverge :=
+  | rx got -> match recv rx with
+    | some (box x) -> sums rx (got + x)
+    | none         -> got
+
+// The receiver leaves a while after the first box, when the next send has begun.
+let first : receiver (box u32) -> u32 / async, state, diverge :=
+  | rx -> (
+    let own := mut rx;
+    match recv own with
+      | some _ -> passes 300000 + 6
+      | none   -> 100
+  )
+
+let passes : u32 -> u32 / diverge :=
+  | n -> match n with
+    | 0 -> 0
+    | _ -> passes (n - 1)
+
+// Meetings, there and back.
+let asks : sender u32 -> receiver u32 -> u32 / async, state :=
+  | tx rx -> (
+    let out := mut tx;
+    let in_ := mut rx;
+    let _   := send 5 out;
+    let a := match recv in_ with
+      | some x -> x
+      | none   -> 100;
+    let _ := send a out;
+    match recv in_ with
+      | some x -> a + x - 6
+      | none   -> 200
+  )
+
+let answers : receiver u32 -> sender u32 -> u32 / async, state :=
+  | rx tx -> (
+    let in_ := mut rx;
+    let out := mut tx;
+    let a := match recv in_ with
+      | some x -> x
+      | none   -> 100;
+    let _ := send (a + 1) out;
+    let b := match recv in_ with
+      | some x -> x
+      | none   -> 100;
+    let _ := send (b + 3) out;
+    0
+  )
+
+// A race ends a receive that a box may have come to already.
+let leaves : receiver (box u32) -> u32 / async, state, diverge :=
+  | rx -> (race (future (first rx), future (turns 2))).await
+
+let turns : u32 -> u32 / async, diverge :=
+  | n -> match n with
+    | 0 -> 3
+    | _ -> (
+      give_turn ();
+      turns (n - 1)
+    )
+
+// How far the feed came depends on the order, but not that it ends.
+let ends : u32 -> u32 :=
+  | n -> decide_u32 (n < 7) 1 100
+
+let decide_u32 : bool -> u32 -> u32 -> u32 :=
+  | c a b -> match c with
+    | true  -> a
+    | false -> b
+
+let run : () -> (u32, u32, u32, u32, u32) / alloc, fail oom, async, state, diverge :=
+  | () -> with scope 3
+    let (te, re) := channel.new 1
+    let e := spawn (future (feed te 4))
+    let f := spawn (future (first re))
+    let left := ends (e.await)
+    let one  := f.await
+    let (ta, ra) := channel.new 2
+    let a := spawn (future (feed ta 6))
+    let b := spawn (future (sum ra))
+    let (tb, rb) := channel.new 0
+    let (tc, rc) := channel.new 0
+    let c := spawn (future (asks tb rc))
+    let d := spawn (future (answers rb tc))
+    let sums := a.await + b.await
+    let met  := c.await + d.await
+    let (tg, rg) := channel.new 0
+    let g := spawn (future (feed tg 3))
+    let h := spawn (future (leaves rg))
+    let gone := ends (g.await) + ends (h.await)
+    (sums, met, left, one, gone)
+
+let main :=
+  | () -> run ()

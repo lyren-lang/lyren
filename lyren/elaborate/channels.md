@@ -30,7 +30,7 @@
   [#9541](https://github.com/lyren-lang/lyren/issues/9541).
 - A numeral without a type as the first item of a channel that nothing else tells.
 
-The evaluator runs [them](../interpret/channels.lyr), and `next_coda` lowers them
-[on one thread](../coda/channels.md). The [generator](../generate/README.md) does not.
+The evaluator runs [them](../interpret/channels.lyr), and `next_coda` lowers them,
+[also between threads](../coda/channels.md). The [generator](../generate/README.md) does not.
 
 [counted]: ../.x/spec/21-resources.md#counted-owners-and-synchronization

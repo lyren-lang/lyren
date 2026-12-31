@@ -1,0 +1,121 @@
+// Threads that wait for channels. A round that moved nothing ends in a sleep, and what the
+// channels of its tasks wait for can happen on any other thread. So one word of the header
+// of main counts what happens to all channels, in steps of two. Its first bit says that
+// somebody sleeps:
+//
+//   who sleeps   reads the word before the round and sets the bit behind it. If the word
+//                is another one by now, the next round begins at once
+//   who commits  goes to the next even number behind its commit, and wakes all that sleep
+//
+// The two meet in the order of that word. Either the bit is there before the commit, which
+// then wakes, or the sleeper finds another number.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Words behind those of clocks.lyr, the second one in the header of each thread.
+let wakes_count := 224
+
+let wakes_seen  := 228
+
+// Something happened to a channel, so tasks that wait may go on.
+let channel_rings : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> (
+    let _ := clock_moved e f at;
+    work_rings e f
+  )
+
+// The same for what threads tell each other about their tasks.
+let work_rings : bytes -> bytes -> u32 :=
+  | e f -> match channels_cross f with
+    | false -> 0
+    | true  -> (
+      // From 4 on the program has the function.
+      let told := load_word f lock_some_off;
+      let _    := store_word f lock_some_off (told % 4 + 4);
+      emit_call e f channel_ring_id (ir_vlist_start f) 0 0 0
+    )
+
+// Whether tasks on two threads can have the ends of a channel.
+let channels_cross : bytes -> bool :=
+  | f -> match has_workers f with
+    | false -> false
+    | true  -> 1 < load_word f lock_some_off
+
+// A task waits for a channel. A thread that has tasks takes no other one at once, so it
+// has to look again after a while, although each change wakes it.
+let channel_rests : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match channels_cross f with
+    | false -> 0
+    | true  -> clock_soon e f at
+
+// A new round begins.
+let channel_notes : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match channels_cross f with
+    | false -> 0
+    | true  -> (
+      let seen := emit_acquire e f (channel_ticks e f at) at;
+      emit_store32 e f (emit_header e f wakes_seen at) seen at
+    )
+
+let channel_ticks : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> emit_const32 e f (fr_base_addr f - req_hdr_size + wakes_count) at
+
+// End a round of main, and sleep until a time that is read with a sign.
+let channel_round : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f stop at -> (
+    let wait := ir_new_block e f 0 0 at;
+    let goes := ir_new_block e f 0 0 at;
+    let now  := clock_read e f at;
+    let _    := clock_note e f clock_now_at now at;
+    let _    := host_when e f (emit_binary e f op_lt_s now stop at) wait goes;
+    let _    := ir_enter_block f wait;
+    let _    := channel_sleeps e f (emit_binary e f op_sub stop now at) at;
+    let _    := clock_note e f clock_now_at (clock_read e f at) at;
+    let _    := ir_end_jump f goes 0 0;
+    ir_enter_block f goes
+  )
+
+// The round moved nothing. Sleep for a span, unless a channel changed meanwhile.
+let channel_sleeps : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f span at -> (
+    let sleep := ir_new_block e f 0 0 at;
+    let done  := ir_new_block e f 0 0 at;
+    let word  := channel_ticks e f at;
+    let seen  := emit_load32 e f (emit_header e f wakes_seen at) at;
+    let told  := emit_binary e f op_or seen (emit_const32 e f 1 at) at;
+    let had   := emit_atomic_cas e f 2 order_acquire order_relaxed word seen told at;
+    let _     := host_when e f (had + 1) sleep done;
+    let _     := ir_enter_block f sleep;
+    let _     := emit_wait e f word told span at;
+    let _     := ir_end_jump f done 0 0;
+    ir_enter_block f done
+  )
+
+// ring() -> (): count, and wake those that sleep.
+let channel_emit : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> match load_word f lock_some_off / 4 with
+    | 0 -> 0
+    | _ -> (
+      let _     := ir_begin_words e f 0 0;
+      let look  := ir_new_block e f 0 0 0;
+      let told  := ir_new_block e f 0 0 0;
+      let wakes := ir_new_block e f 0 0 0;
+      let done  := ir_new_block e f 0 0 0;
+      let word  := channel_ticks e f 0;
+      let one   := emit_const32 e f 1 0;
+      let _     := ir_end_jump f look 0 0;
+      let _     := ir_enter_block f look;
+      let had   := emit_atomic_load e f 2 order_relaxed word 0;
+      let next  := emit_binary e f op_add (emit_binary e f op_or had one 0) one 0;
+      let old   := emit_atomic_cas e f 2 order_release order_relaxed word had next 0;
+      let _     := host_when e f (old + 1) told look;
+      let _     := ir_enter_block f told;
+      let _     := host_when e f (emit_binary e f op_and had one 0) wakes done;
+      let _     := ir_enter_block f wakes;
+      let _     := emit_wake e f word workers_limit 0;
+      let _     := ir_end_jump f done 0 0;
+      let _     := ir_enter_block f done;
+      let _     := ir_end_return f (ir_vlist_start f) 0;
+      workers_add b e o f channel_ring_id
+    )
