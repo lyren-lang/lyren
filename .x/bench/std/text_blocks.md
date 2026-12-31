@@ -229,3 +229,31 @@ The AArch64 loop reads two 64-bit words and writes two 32-bit words
 only if all digits pass. Native sizes were both 33,896 bytes and median
 peak footprint was unchanged. The Wasm export checking decoded bytes
 and reported errors grew from 2,711 to 2,879 bytes.
+
+## Source line display on Apple M2 Max
+
+For `place.line` at `4827b428cd`, keep the NEON search for the next LF.
+On the way back, check the preceding byte first, then test the next
+eight bytes together. In the release build a single 64-bit load reads
+those bytes. Three shifted ORs spread the last match down through
+the lower lanes. Sum the resulting marks to find the line start.
+
+Build the same Full release package as for line and column lookup.
+Read each file from stdin, validate UTF-8 and sum the byte lengths of
+262,144 lines at offsets `(size * (n & 255)) >> 8` with n counting
+down to one. Check the sum and number of calls against Python's
+`bytes.rfind` and `bytes.find` on LF, dropping one final CR per line.
+Use 25 alternating process pairs after two warm-ups, including startup
+and input. Times are medians in ms and changes are paired medians.
+
+| File | Before | After | Time | Cycles | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| lyren/syntax/lexer.lyr | 15.46 | 9.08 | -41.1% | -54.1% | -40.8% |
+| lyren/std/next/text.lyr | 15.91 | 9.22 | -42.1% | -55.0% | -41.5% |
+| lyren/std/README.md | 22.21 | 10.64 | -51.9% | -62.4% | -48.1% |
+
+All three won every pair. On 4,096 consecutive LFs time changed
+by -2.1% (16 wins). Seven ASCII bytes without LF changed by -0.7%
+(13 wins, +1.2% cycles and +4.0% instructions). Native size stayed
+at 33,896 bytes and median peak footprint fell by 16 KiB. A Wasm
+export returning the line slice grew from 503 to 632 bytes.
