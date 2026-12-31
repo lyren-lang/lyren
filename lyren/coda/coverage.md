@@ -20,7 +20,7 @@ language has to decide first, and what these designs leave out themselves. And a
 | --- | --- | --- |
 | 02, 04, 06, 07, 16 | Products, clauses, patterns, sums, order of evaluation, calls of `default` | Now. A clause of a constructor can fail |
 | [08](../.x/spec/08-recursion.md) | Recursion, delayed fields | Now for recursion. A delayed field is a function without an input. Productivity is the checker's work |
-| [27](../.x/spec/27-transport.md) | Transport of owned values | [Step](#what-can-be-built-now): the [checker of programs](../elaborate/propositions.md#not-supported-yet) takes neither `transport`, `ua` and `glue` nor `cast h t`. Behind it a map that computes is a call |
+| [27](../.x/spec/27-transport.md) | Transport of owned values | The [checker of programs](../elaborate/propositions.md#not-supported-yet) takes neither `transport`, `ua` and `glue` nor `cast h t`, and [#10255](https://github.com/lyren-lang/lyren/issues/10255) has to say what they are there. Behind it a map that computes is a call |
 | [09](../.x/spec/09-types.md) | `comptime`, constants | Now for `comptime` with a number or a `bool`, and for constants that a program or a library with one thread [fills once](#constants). [Step](#what-can-be-built-now) for other values of `comptime` and for a library that several threads call |
 | [10](../.x/spec/10-elaboration.md) | Instances, erasure, use at other types | Now for [reachable instances](programs.md#6-instances) and for a function that [works at many types](links.md#functions-that-work-at-many-types) where a call names it. [Type descriptions](programs.md#types-without-an-instance-of-their-own) wait for a program that needs them: none that ends does |
 | | A size that is known only at run time | Now for an array in a pair with its size: [a place for the longest one](programs.md#places-of-a-size-that-is-an-input). [Step](#what-can-be-built-now) for an [array of a computed length](../.x/spec/10-elaboration.md#runtime-indices), which the checker does not take |
@@ -74,7 +74,6 @@ In the checker, `lsp_check`. Coda follows once the program gets through:
 
 | Step | Shown by |
 | --- | --- |
-| Take `transport`, `ua`, `glue` and `cast h t` in a program ([#4838](https://github.com/lyren-lang/lyren/issues/4838)). In Coda a map that computes is then a call | `RUN.PROG.148` |
 | Take an [array of a computed length](../.x/spec/10-elaboration.md#runtime-indices). Its place waits for the room of [#10014](https://github.com/lyren-lang/lyren/issues/10014) | None yet |
 
 In Coda, its lowerers and tools:
@@ -124,6 +123,7 @@ The single forms that are not built stand [at the end](#what-a-program-is-still-
 | Numeral patterns at a float | What such a pattern compares. Every format waits for it | [#10074](https://github.com/lyren-lang/lyren/issues/10074) |
 | Rounding with a mode that the source names | The names of the operations and modes. `T.round` is nearest with ties to even | [#9353](https://github.com/lyren-lang/lyren/issues/9353) |
 | Conversions to `float 16` and to `float 128` | A name for that destination. Conversions from them work | [#9352](https://github.com/lyren-lang/lyren/issues/9352) |
+| `cast h t`, `transport`, `ua` and `glue` in a program, `RUN.PROG.148` | A declaration of `cast`, which index it rewrites, and a form for the evidence that `ua` keeps owners | [#10255](https://github.com/lyren-lang/lyren/issues/10255) |
 | Bounds that a source states, chapter 31 | How a source writes a contract on a subject | [#9355](https://github.com/lyren-lang/lyren/issues/9355) |
 
 Room for text is decided and built: `oom` for a full text space on both paths
