@@ -280,15 +280,16 @@ count](../coda/dec_powers.lyr) costs bytes in `timers`, and the
 [request class tests](../coda/requests.lyr) in `clock`. The last line of `paired` interpolates the results of the join and race.
 [Checking its storage effects](../elaborate/literals.lyr) adds 42 bytes to the
 Preview 1 command, 167 to Preview 2 and 165 to Preview 3. A text with holes
-reports a [refused slot](../coda/joined_texts.lyr) as `oom`. That adds 79 bytes
-to `timers` in Preview 1 and 632 to `files`. These are the measured byte counts.
+reports a [refused slot](../coda/joined_texts.lyr) as `oom`. This includes the
+digits of a number in a hole. At `71e7f63be8`, `files` exceeds its earlier
+bounds on all three profiles. `timers` fits its existing bounds.
 
 | Program | `wasip1` | `wasip2` | `wasip3` |
 | --- | ---: | ---: | ---: |
 | [ends](../../tests/next/commands/ends.lyr) | 1,727 | 2,550 | 2,756 |
 | [clock](../../tests/next/commands/clock.lyr) | 2,844 | 3,793 | 4,025 |
-| [timers](../../tests/next/commands/timers.lyr) | 2,870 | 3,395 | 3,312 |
-| [files](../../tests/next/commands/files.lyr) | 15,115 | 21,719 | 20,159 |
+| [timers](../../tests/next/commands/timers.lyr) | 2,767 | 3,286 | 3,209 |
+| [files](../../tests/next/commands/files.lyr) | 15,197 | 21,801 | 20,241 |
 | [paired](../../tests/next/commands/paired.lyr) | 1,182 | 1,818 | 1,732 |
 
 Every other component profile requires two listed `run` tasks that wait for none. For
