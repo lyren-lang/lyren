@@ -282,9 +282,10 @@ let range_of : bytes -> bytes -> u32 -> u32 -> u32 :=
         | _                            -> 1
       | _ when numeral_node b node    -> 0
       | _ when digit_operation b node -> (
-        let first := range_of b e left entered;
-        newer first (range_of b e (next_sibling b left) entered)
+        let first := operand_range b e left entered;
+        newer first (operand_range b e (next_sibling b left) entered)
       )
+      | _ when node_kind b node = tree_match -> arms_range b e (matching_arms b node)
       | _ when node_kind b node = tree_name  -> (
         let found := match entered with
           | 0 -> find_local b e node
@@ -330,6 +331,94 @@ let range_of : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
       | _                                    -> 1
   )
+
+// What an operator reads has a known range also where a guard around it bounds the name on
+// every side that its type leaves open. The result is a new number, so that is enough. The
+// digits of the name itself may still lie in storage, so by chapter 15 it does not copy.
+let operand_range : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node entered -> match range_of b e node entered with
+    | 0     -> 0
+    | range -> match entered with
+      | 0 when guards_bound b e (unwrapped b node) -> 0
+      | _                                          -> range
+
+let guards_bound : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match named_local b e node with
+    | 0     -> false
+    | found -> (
+      let ty    := resolve e (binding_type e (found - 1));
+      let rows  := evidence_count e;
+      let below := tightest e found 4 (least_bits e ty) rows;
+      let above := tightest e found 8 side_open rows;
+      match true with
+        | _ when opposite (exact_type e ty) -> false
+        | _ when below = side_open          -> false
+        | _ when above = side_open          -> false
+        | _                                 -> 0 < steady_local b e node
+    )
+
+// The range of a match, if check_arms has found that of the value of every arm. The names
+// of an arm are gone behind it.
+let arms_range : bytes -> bytes -> u32 -> u32 :=
+  | b e arm -> match arm with
+    | 0 -> 0
+    | _ when opposite (elaborate_step e (node_start b arm)) -> 1
+    | _ when meaning_mark e arm = known_range -> arms_range b e (next_sibling b arm)
+    | _                                       -> 1
+
+let keep_arm_range : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e arm body result -> (
+    let ty     := resolve e result;
+    let counts := match is_open e ty with
+      | true  -> true
+      | false -> dynamic_digits e ty;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when opposite counts    -> 0
+      | _ -> match range_of b e body 0 with
+        | 0 -> mark_meaning e arm known_range
+        | _ -> 0
+  )
+
+// The parts of a pattern such as (n, k) whose numbers have a known range, one bit for each
+// of the first 32. The names of the pattern are not in scope yet.
+let known_parts : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e pattern value -> (
+    let taken := unwrapped b pattern;
+    let given := unwrapped b value;
+    match true with
+      | _ when opposite (node_kind b taken = tree_tuple) -> 0
+      | _ when opposite (node_kind b given = tree_tuple) -> 0
+      | _ -> known_parts_from b e (first_child b taken) (first_child b given) 1
+  )
+
+let known_parts_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e part value bit -> match true with
+    | _ when part = 0  -> 0
+    | _ when value = 0 -> 0
+    | _ when bit = 0   -> 0
+    | _ -> (
+      let rest := known_parts_from b e (next_sibling b part) (next_sibling b value)
+        (bit + bit);
+      match range_of b e value 0 with
+        | 0 -> rest + bit
+        | _ -> rest
+    )
+
+let note_known_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e part known mark -> match true with
+    | _ when part = 0  -> 0
+    | _ when known = 0 -> 0
+    | _ -> (
+      let found := named_local b e part;
+      let _     := match true with
+        | _ when known % 2 = 0           -> 0
+        | _ when opposite (mark < found) -> 0
+        | _ when dynamic_digits e (resolve e (binding_type e (found - 1))) ->
+          note_zero e found known_range
+        | _                                                                -> 0;
+      note_known_parts b e (next_sibling b part) (known / 2) mark
+    )
 
 // Whether an argument is a call whose stated result has a fixed width, as in nat (read ()).
 let converts_width : bytes -> bytes -> u32 -> bool :=

@@ -10,7 +10,13 @@ have a known range:
 - a numeral bound by a pattern through `some`, `ok`, `err`, `inl` or `inr`,
 - a number of a fixed width under `nat` or `int`, as `nat x` for a `u8`,
 - what these operators make of such numbers,
-- a name that a `let` without `mut` or a declaration gives to one.
+- a `match` whose arms all give one,
+- a name that a `let` without `mut` or a declaration gives to one, also as a part, as in
+  `let (n, k) := (nat b, b)`.
+
+An operator also reads a name whose range a [guard](conversions.lyr) around it shows on
+every open side, as `n < 100` does for a `nat`. The sum is a new number, so `n + 1` has a
+known range then. The name itself may still own digits and does not copy.
 
 An order or an equality builds no number. An operator that waits for its second operand,
 as `(_ + _) x`, requests on the arrow that takes it.
@@ -80,8 +86,10 @@ never emits a dynamic comparison.
 ## Not yet
 
 - Under a row without the request a sum is unsupported `effects` where the range of an
-  operand is unread, as that of the result of a call or of an input that a guard speaks
-  of. A proof could still bound it, so this is no rejection.
+  operand is unread, as that of the result of a call or of an input that a guard compares
+  with anything but a numeral. A proof could still bound it, so this is no rejection.
+- A second use of an input that a guard bounds is unsupported `effects` in a function of
+  several clauses. Chapter 15 rejects it (`TYP.ARITH.153`).
 - Where a provider in scope serves the digits, as in `with (alloc r) (n + n)`, the sum is
   unsupported `region`, and so is a call there that may request storage and gives an
   exact number. The type of a number has no region that could tell where its digits end.
