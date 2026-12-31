@@ -13,7 +13,8 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.deps.driver.names.import_lists.(
-  holds_list, past_comments, past_element, past_list, starts_line,
+  element_stop, find_byte, holds_list, import_item, lists_name, past_comments,
+  past_element, past_list, sorts_behind, starts_line,
 )
 
 // The bytes from the first place to the second one change into the text, which has so many
@@ -255,24 +256,6 @@ let comes_later : bytes -> u32 -> import_row -> bool :=
       sorts_behind b (i + 4) (path_letters b (i + 4)) text from path
     )
 
-// Whether the first word comes behind the second one. Of two that differ in a digit the
-// shorter one is first, so u16 comes behind u8.
-let sorts_behind : bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> bool :=
-  | a i m b j n -> match i < m with
-    | false -> false
-    | true  -> match j < n with
-      | false -> true
-      | true  -> (
-        let x := get (a, i);
-        let y := get (b, j);
-        match true with
-          | _ when x = y         -> sorts_behind a (i + 1) m b (j + 1) n
-          | _ when 9 < x - 48    -> y < x
-          | _ when 9 < y - 48    -> y < x
-          | _ when m - i = n - j -> y < x
-          | _                    -> n - j < m - i
-      )
-
 // Where the comment ends that heads a source, or zero. A blank line comes behind it.
 let heading_end : bytes -> u32 -> u32 -> u32 :=
   | b i end -> match get (b, i) with
@@ -340,34 +323,40 @@ let longer_list : bytes -> u32 -> import_row -> import_edit :=
     import_edit (at, end, room, n)
   )
 
-// Write the names of the list from i on and those of the row from j on that the list does
-// not have. Write a comma in front of each but the first one.
+// Check each proposed name once, even if many existing names come
+// before it. The row separates successive names with a comma and space.
 let merge_names : name_lists -> u32 -> u32 -> bytes -> u32 -> u32 :=
   | lists i j room n -> (
     let name_lists (b, at, end, text, until) := lists;
-    let first := past_commas b i end;
-    let last  := element_stop b    first end;
-    let word  := element_stop text j     until;
-    let given := last_name b first last;
-    match true with
-      | _ when lists_name b at end text j word -> merge_names lists i (word + 2) room n
-      | _ when first = end   -> match j < until with
-        | false -> n
-        | true  -> (
-          let more := write_name_in room n text j word;
-          merge_names lists i (word + 2) room more
-        )
-      | _ when until < j + 1 -> (
-        let more := write_name_in room n b first last;
-        merge_names lists last j room more
+    match j < until with
+      | false -> merge_before lists i until until room n
+      | true  -> (
+        let word := element_stop text j until;
+        match lists_name b at end text j word with
+          | true  -> merge_names lists i (word + 2) room n
+          | false -> merge_before lists i j word room n
       )
-      | _ when sorts_behind b given last text j word -> (
+  )
+
+// Keep the pending name while copying earlier items. When the row
+// runs out, copy the rest of the list without any further searches.
+let merge_before : name_lists -> u32 -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | lists i j word room n -> (
+    let name_lists (b, _, end, text, until) := lists;
+    let (first, last, given) := import_item b i end;
+    let insert := match true with
+      | _ when until < j + 1 -> false
+      | _ when first = end   -> true
+      | _                    -> sorts_behind b given last text j word;
+    match true with
+      | _ when insert -> (
         let more := write_name_in room n text j word;
         merge_names lists i (word + 2) room more
       )
+      | _ when first = end -> n
       | _ -> (
         let more := write_name_in room n b first last;
-        merge_names lists last j room more
+        merge_before lists last j word room more
       )
   )
 
@@ -379,59 +368,3 @@ let write_name_in : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
       let _ := put (room, n + 1, 32);
       write_part b room i end (n + 2)
     )
-
-// Whether a list has a name as it is, and not renamed.
-let lists_name : bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> bool :=
-  | b i end text j until -> (
-    let first := past_commas b i end;
-    let last  := element_stop b first end;
-    match first < end with
-      | false -> false
-      | true  -> match last - first = until - j with
-        | false -> lists_name b last end text j until
-        | true  -> match equal_chunk b first text j (until - j) with
-          | true  -> true
-          | false -> lists_name b last end text j until
-      )
-
-let past_commas : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match i < end with
-    | false -> end
-    | true  -> match get (b, i) with
-      | 10 -> past_commas b (i + 1) end
-      | 13 -> past_commas b (i + 1) end
-      | 32 -> past_commas b (i + 1) end
-      | 44 -> past_commas b (i + 1) end
-      | _  -> i
-
-// Where an element of a list ends, without the blanks behind it.
-let element_stop : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match i < end with
-    | false -> end
-    | true  -> solid_until b i (find_byte b i end 44)
-
-let solid_until : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match i < end with
-    | false -> end
-    | true  -> match get (b, end - 1) with
-      | 10 -> solid_until b i (end - 1)
-      | 13 -> solid_until b i (end - 1)
-      | 32 -> solid_until b i (end - 1)
-      | _  -> end
-
-let find_byte : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i end x -> match i < end with
-    | false -> end
-    | true  -> match get (b, i) = x with
-      | true  -> i
-      | false -> find_byte b (i + 1) end x
-
-// The name that a module gives, which stands last in local := name.
-let last_name : bytes -> u32 -> u32 -> u32 :=
-  | b i end -> match i < end with
-    | false -> i
-    | true  -> match get (b, end - 1) with
-      | 32 -> end
-      | 10 -> end
-      | 13 -> end
-      | _  -> last_name b i (end - 1)

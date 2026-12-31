@@ -515,6 +515,24 @@ test('import edits skip commented delimiters and keep the line ending', () => {
   }
 })
 
+test('import edits merge new names once and keep aliases in numeric order', () => {
+  const tail = '\n\nlet x : u16 := 42\n'
+  const line = names => 'let env.core.num.(' + names + ')' + tail
+  for (const [before, names, after] of [
+    ['u8, u32, u64', 'u16, u32', 'u8, u16, u32, u64'],
+    ['u8, a := u16, u32', 'u16, u32, u64', 'u8, a := u16, u16, u32, u64'],
+    ['i8, u8, u16, u64', 'i8, i16, u16, u32', 'i8, i16, u8, u16, u32, u64'],
+    ['u8, // keep\n  u32', 'u16, u64', 'u16, u64, u8, // keep\n  u32']
+  ]) {
+    const source = line(before)
+    const row = 'env.core.num.(' + names + ')@' + source.lastIndexOf('u16') + '@0\n'
+    const header = Buffer.alloc(8)
+    header.writeUInt32LE(Buffer.byteLength(row), 4)
+    const input = Buffer.concat([header, Buffer.from(row + source)])
+    assert.equal(invoke('imports', input).toString(), line(after))
+  }
+})
+
 test('full diagnostics map byte offsets to UTF-16 across CRLF and astral text', () => {
   const source = 'é\r\n𠮷foo_2\n'
   const library = 17
