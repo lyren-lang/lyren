@@ -1,0 +1,96 @@
+// Run a primer from a clean directory. Every program must be followed by
+// its exact output. Reject stray or incomplete fences instead of skipping them.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  task.(async),
+  text.(str, string),
+)
+
+let env.std.(
+  fs,
+  host.(
+    argument, exit, failure, print, print_error, program, reason, success,
+    with_argument, with_environment
+  ),
+  process, text,
+)
+
+let main :
+  () -> exit / async, fs.read, fs.write, io, process, alloc, fail oom, diverge :=
+  | () -> match (argument 0, argument 1, argument 2) with
+    | (some lyr, some dir, some page) -> (match fs.read_to_string page with
+      | err why -> refused "${page}: ${reason why}"
+      | ok raw  -> examples lyr dir 0 (string.view raw))
+    | _                               -> refused "Expected LYR DIRECTORY PAGE"
+
+let refused : string -> exit / io, alloc, fail oom :=
+  | why -> (
+    let _ := print_error "primer: ${why}\n";
+    failure 1
+  )
+
+// Consume exactly one pair and continue after its answer.
+let examples :
+  ref string -> ref string -> u32 -> str ->
+    exit / async, fs.write, io, process, alloc, fail oom, diverge :=
+  | lyr dir n rest -> match text.cut "```" rest with
+    | none when n = 0 -> refused "No examples"
+    | none -> (
+      let _ := print "Checked ${n} examples\n";
+      success
+    )
+    | some (_, body) -> match example body with
+      | none -> refused "Expected program and output at example ${n + 1}"
+      | some (source, answer, tail) -> (
+        let path := "${dir}/example_${n + 1}.lyr";
+        match fs.write_text path "${source}" with
+          | err why -> refused "${path}: ${reason why}"
+          | ok _    -> match run lyr path "check" "" with
+            | false -> failure 1
+            | true  -> match run lyr path "exec" answer with
+              | false -> failure 1
+              | true  -> examples lyr dir (n + 1) tail
+      )
+
+let example : str -> option (str, str, str) :=
+  | body -> match text.drop_start "lyren full\n" body with
+    | none -> none
+    | some code -> match text.cut "```" code with
+      | none -> none
+      | some (source, rest) -> match text.drop_start "\n\n```text\n" rest with
+        | none -> none
+        | some output -> match text.cut "```" output with
+          | none                -> none
+          | some (answer, tail) -> some (source, answer, tail)
+
+let run :
+  ref string -> ref string -> str -> str ->
+    bool / async, io, process, alloc, fail oom :=
+  | lyr path mode expected -> (
+    let cmd := program lyr
+      |> with_environment
+      |> with_argument "${mode}"
+      |> with_argument "--dialect"
+      |> with_argument "full"
+      |> with_argument path;
+    match process.output cmd with
+      | err why -> failed path "${mode}: ${reason why}"
+      | ok done when ¬(done.status = 0) -> failed path "${mode} exited ${done.status}"
+      | ok done -> compare path expected (string.view done.text)
+  )
+
+let compare : ref string -> str -> str -> bool / io, alloc, fail oom :=
+  | _ expected actual when expected = actual -> true
+  | path expected actual -> failed path "expected [${expected}], got [${actual}]"
+
+let failed : ref string -> string -> bool / io, alloc, fail oom :=
+  | path why -> (
+    let _ := print_error "${path}: ${why}\n";
+    false
+  )
