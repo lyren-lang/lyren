@@ -408,7 +408,8 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     `string`/`str`, tuples, labeled products, `new t` (including constructor
     clauses), records, record families, boxes, `bytes`, sums that hold themselves (one
     function for each type and stream), `option`, `result`, `(a | b)`, copy sums,
-    and prelude failures.
+    and prelude failures. A number of more than a word prints through a text, which ends
+    in the arm that writes it.
 36. [float_rt.lyr](float_rt.lyr) emits on-demand memory-free `rt_f32`
     and `rt_f64` formatting helpers for Program mode.
 37. [host.lyr](host.lyr) emits the imports of a program and lowers operations of the host
