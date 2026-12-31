@@ -314,8 +314,9 @@ let a : u32 := 3;
   `str` or `string`, as in [label_width](../../tests/programs/label_width.lyr).
   The evaluator checks for a [hidden declaration](../../tests/next/refusals/captured_callee.lyr)
   before leaving the maker. Otherwise the value must tell all of its type, as
-  in `let t := n * 2;`. An untyped text, a `none` or an empty array there is
-  unsupported `value at build time`, as are a slice and a type naming a local.
+  in `let t := n * 2;`. An untyped text, a `none`, an empty array, a type naming a
+  local or a number whose width has no word, such as `u5`, does not. The detail of the
+  literal says so, and the function that binds it is an unsupported `expression`.
 - A letter in such a type stands for what the use of the value asks. The literal carries
   no other instantiation of type parameters.
 

@@ -29,11 +29,26 @@ let clause_literal : bytes -> bytes -> u32 -> u32 -> u32 :=
         match first with
           | 0 -> body
           | _ -> (
-            let _ := link_literal b v (last_binding b first) body;
-            new_record b v at (tree_captured + 327680) start end first
+            let _      := link_literal b v (last_binding b first) body;
+            let untold := gather_untold b first 0 * 256;
+            new_record b v at (tree_captured + 327680 + untold) start end first
           )
       )
   )
+
+// Whether a binding from this one on has no type of its own. The clause and not the
+// binding says so in the end, since a reader of the tree takes a binding as any other.
+let gather_untold : bytes -> u32 -> u32 -> u32 :=
+  | b binding found -> match binding with
+    | 0 -> found
+    | _ -> match node_kind b binding = tree_binding with
+      | false -> found
+      | true  -> match node_detail b binding with
+        | 0 -> gather_untold b (next_sibling b binding) found
+        | n -> (
+          let _ := store_word b binding (load_word b binding - n * 256);
+          gather_untold b (next_sibling b binding) untold_binding
+        )
 
 let closed_literal : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v at node -> (
@@ -80,6 +95,8 @@ let binds_already : bytes -> u32 -> u32 -> bool :=
 // let k : t := e with the type that the source writes for k. Without one the value has
 // to tell its whole type, since the checker found it from uses that the literal lacks.
 // A name in the type that is itself a local would mean something else at the literal.
+// If neither tells the type, the captured clause says so. next_coda reads the types of its
+// names, and next_generate refuses it, see captured_values.lyr there.
 let capture_binding : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v at capture captures next -> (
     let binder := value_first  v capture;
@@ -89,22 +106,28 @@ let capture_binding : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when held = 0 -> false
       | _ when ty = 0   -> tells_type b v held at
       | _               -> opposite (depends_on_local b v ty captures);
-    let word := match ty with
+    let stated := match known with
+      | true  -> ty
+      | false -> 0;
+    let word := match stated with
       | 0 -> 0
       | _ -> word_u32;
-    let value := match known with
-      | true  -> literal_of b v at held word
-      | false -> lacking v lacking_expression at;
+    let value := match held with
+      | 0 -> lacking v lacking_expression at
+      | _ -> literal_of b v at held word;
+    let untold := match known with
+      | true  -> 0
+      | false -> untold_binding * 256;
     let start := node_start b binder;
     let end   := node_end   b binder;
     let name  := new_record b v at (tree_name     + 65536)  start end 0;
     let binds := new_record b v at (tree_patterns + 131072) start end name;
-    let kind  := tree_binding + 262144;
+    let kind  := tree_binding + 262144 + untold;
     match run_halted v with
       | true  -> 0
       | false -> (
         let _       := number_name b name (name_number b binder);
-        let _       := link_literal b v binds (typed_literal b v at ty value);
+        let _       := link_literal b v binds (typed_literal b v at stated value);
         let binding := new_record b v at kind start end binds;
         let _       := link_literal b v binding next;
         binding
@@ -210,8 +233,9 @@ let behind_label : bytes -> u32 -> u32 :=
 // waits for a use.
 let tells_type : bytes -> bytes -> u32 -> u32 -> bool :=
   | b v value at -> match value_kind v value with
-    | 1  -> true
-    | 2  -> 0 < value_second v value
+    | 1 -> true
+    | 2 -> names_scalar (value_second v value)
+    | _ when value_kind v value = value_feature -> true
     | 4  -> true
     | 5  -> 0 = first_clause b (run_declaration_value v (value_first v value))
     | 7  -> tells_type b v (value_first v value) at

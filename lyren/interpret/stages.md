@@ -16,13 +16,13 @@ literal in the place of its expression, for the [generator](../generate/),
 which knows nothing of `comptime`. It writes the literals once every
 expression has its value, since an outer expression reads the scalar of an
 inner one. [built.lyr](built.lyr) writes `true`, `false`, a text, an integer of
-8 to 128 bits, an `f32` or an `f64`, and an array or a tuple of these. It writes a
-floating number as its bits, `bits.f64 4602678819172646912` for 0.5, which also spells
-an infinity and each NaN.
+any width, a `char` as `'\u{0000e9}'`, an `f32` or an `f64`, and an array or a tuple of
+these. It writes a floating number as its bits, `bits.f64 4602678819172646912` for 0.5,
+which also spells an infinity and each NaN.
 [composed_literals.lyr](composed_literals.lyr) writes `()`, options, results, sums, records
 and functions of the unit, as a program would: `some 3`, `circle 2` or
-`point (x := 1, y := 2)`. Bytes are `bytes "a\xff"`, a function with some of its arguments
-is `add (40)`. For clauses, request `K` writes a leaf that refers to the original clause
+`point (x := 1, y := 2)`. A processor feature is its name, `avx2`. Bytes are
+`bytes "a\xff"`, a function with some of its arguments is `add (40)`. For clauses, request `K` writes a leaf that refers to the original clause
 list by its node number. If they name locals of the function that made them,
 [captured_literals.lyr](captured_literals.lyr) puts a `let` for each of those in front, with
 its written type and its value. The generator then resolves the names of the clauses
@@ -35,13 +35,14 @@ declaration tells its type.
 A `none`, an `err "no"` or a constructor does not tell the whole type of the value. The
 checker does, in the [answers](../elaborate/README.md) that the generator reads after the
 table, and `tell_stages` in [told.lyr](../generate/told.lyr) marks the literal with it. So
-it does with a `fin n`, whose literal is the digits alone, and with a text that is a
-`str`. A type that holds a loan or a type parameter has no mark, so a `none` there is an
+it does with a `fin n` and a width without a word, such as `u5` or `i24`, whose literals
+are the digits alone, and with a text that is a `str`. A type that holds a loan or a type parameter has no mark, so a `none` there is an
 `option u32`.
 
-Any other value is unsupported there: a `float 16`, a `float 128` and a fast type, and
-clauses with cleanup marks or with a capture whose type neither the source nor the value
-tells, see [functions as values at build time](../generate/stored.md#from-the-build). The checker
+Any other value is unsupported there: a `nat`, an `int`, a `float 16`, a `float 128` and a
+fast type, and clauses with cleanup marks. If neither the source nor the value tells the
+type of a capture, the literal is written and its detail says so. The generator refuses
+that one, see [functions as values at build time](../generate/stored.md#from-the-build). The checker
 refuses a declared `comptime [1, 2]` whose use would tell the type, as it does without
 `comptime`. A unit that declares `bits`, `f32` or `f64` itself, or binds one with a `let`
 or as an input with a type, has no literal for a floating number. A value that owns a
