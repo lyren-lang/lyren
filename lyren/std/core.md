@@ -28,7 +28,7 @@ Read on 2026-12-26: the standard library of go1.27.5, `core`, `alloc` and `std` 
 | 11 | [`sorted_map` and `sorted_set`](next/sorted_map.md): a map in the order of its keys that changes in place, with the next key and all between two | none | `BTreeMap`, `BTreeSet` | `sorted_map`, `sorted_set` | `hash_map` has no order, and the [map](next/map.md) that has one makes new nodes for each change | done |
 | 12 | [`vec`](next/vec.md): `insert`, `split_off`, `extend` for items that move | `slices.Insert` | `Vec` | `insert`, `drain` of `array` | The rest of step 1 | done |
 | 13 | [`regex`](regex/README.md) | `regexp` | none | `Regex` in `string` | A search that `find` and `matches` of a [text](next/text.md) cannot say | done |
-| 14 | [`net.url`](next/url.md) | `net/url` | none | `net/url` | Programs need the parts of a link to follow it | the pairs of a query left |
+| 14 | [`net.url`](next/url.md) | `net/url` | none | `net/url` | Programs need the parts of a link to follow it | done |
 | 15 | `compress.deflate` | `compress/gzip` | none | `compress/gzip` | Files and answers of servers come packed, and the [checksums](checksum/README.md) of both formats are here | unpacking, the frames of zlib and gzip, and packing with the fixed codes, also into both frames, done |
 | 16 | `text.diff` | none for programs | none | `diff` | A test that misses could show the lines that differ | changes and unified done |
 
@@ -47,12 +47,12 @@ that, and `lazy`, which [functional.md](functional.md) decides.
 
 ## Where to pick up
 
-Steps 1 to 13 are on main. Steps 14, 15 and 16 have begun. The
+Steps 1 to 14 are on main. Steps 15 and 16 have begun. The
 [library in S0](README.md) has a part of each, whose cases show what the answers are:
 
 | Step | In S0 | To decide or to write |
 | --- | --- | --- |
-| 14, `net.url` | [`url` and `query`](net/README.md#urls): `parse`, `join`, `resolve`, the target and the host of a request, and the pairs of a query | [`parse`](next/url.md) lends the parts from the text in a record with an `option str` for each, evaluated and native. `join` writes them as one text again, `resolve` follows a link, and three functions tell the target, the host and the port of a request. The pairs of a query are to write |
+| 14, `net.url` | [`url` and `query`](net/README.md#urls): `parse`, `join`, `resolve`, the target and the host of a request, and the pairs of a query | [`parse`](next/url.md) lends the parts from the text in a record with an `option str` for each, evaluated and native. `join` writes them as one text again, `resolve` follows a link, and three functions tell the target, the host and the port of a request. [`query`](next/url.md#query-pairs) reads and writes the pairs of a query |
 | 15, `compress.deflate` | [Unpacking](compress/README.md) a stream of RFC 1951 with a limit for its size | [`zlib`](compress/README.md#the-frame-of-zlib) reads the frame of RFC 1950 and [`gzip`](compress/README.md#the-members-of-gzip) the members of RFC 1952, and both check the sums. [`pack`](compress/README.md#packing) writes a stream of one block with the fixed codes, and `zlib.write` and `gzip.write` put the frames around it. Codes that fit the data are to write |
 | 16, `text.diff` | [`changes` and `unified`](text/diff.lyr), by the search of Myers | [`changes`](next/diff.md) gives a list of the lines that go and come and `unified` the format of `diff -u`, evaluated and native. The same on slices of lines, and whether `expect` of [testing](next/testing.md) shows it are to write |
 
