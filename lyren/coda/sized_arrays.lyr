@@ -1,0 +1,283 @@
+// Arrays whose length is known only at run time, as the second part of
+// (size : nat, array u8 size).
+//
+// No checked term makes such an array of its own: each one starts as an array with a
+// closed length in a pair. So the longest one that a program can put there is known
+// before the first function is lowered, and a place for it always fits. Such an array is
+// the product (array t most, u32), whose second part counts the elements in use. Its two
+// words are those of a slice, and layouts, results, boxes and closures need no case of
+// their own. The records of the types change in place, as for the integers of
+// tall_ints.lyr, so no later pass meets an open length.
+//
+// The inputs of functions stay as they are, since an instance gives them a number. For
+// such an array that number is sized_index.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The record of the second part, by which such a product is known, and the length most.
+let sized_count_off := 25588
+
+let sized_most_off  := 25592
+
+// The largest closed index stands for a length that is known only at run time.
+let sized_index := index_open - 1
+
+// A place of more elements would fill the frames.
+let sized_limit := 4096
+
+// Marks in the second word of the record of a number, which is zero otherwise or leads to
+// another record.
+let sized_by_pair     := 1
+
+let sized_by_function := 2
+
+// Whether the words of a value are the address of its elements and their count.
+let words_are_slice : bytes -> u32 -> u32 -> bool :=
+  | e t kind -> match kind with
+    | 28 -> true
+    | 44 -> is_sized e t
+    | _  -> false
+
+let is_sized : bytes -> u32 -> bool :=
+  | e t -> match load_word e sized_count_off with
+    | 0     -> false
+    | count -> match type_kind e t = type_product with
+      | false -> false
+      | true  -> type_second e t = count
+
+// Whether count * n + rest is to be a length that is known only at run time, though it
+// is not n itself. Then n has no number that an instance could take.
+let sized_only : u32 -> u32 -> u32 -> bool :=
+  | length count rest -> match length = sized_index with
+    | false -> false
+    | true  -> 1 < count + rest
+
+// The type of the elements, their number and the word behind those of an array.
+let coda_printed_array : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | e f t word at -> match is_sized e t with
+    | true  -> (sized_element e t, ir_vlist_at f (word + 1), word + 2)
+    | false ->
+      (resolve e (type_first e t), emit_const32 e f (index_of e t) at, word + 1)
+
+let sized_element : bytes -> u32 -> u32 :=
+  | e t -> resolve e (type_first e (resolve e (type_first e t)))
+
+let sized_begin : bytes -> bytes -> u32 :=
+  | b e -> (
+    let last := load_word e 12;
+    match sized_note_numbers e elaborate_type_base last false with
+      | false -> 0
+      | true  -> (
+        let stop := load_word b 20;
+        let most := sized_longest b e syntax_node_base stop last 0;
+        let made := new_scalar e type_u32 0 0;
+        let _    := store_word e sized_most_off most;
+        let _    := store_word e sized_count_off (new_type e type_product made 0 0 0);
+        let _    := sized_rewrite e elaborate_type_base last;
+        sized_forget e elaborate_type_base last
+      )
+  )
+
+// Find the numbers that pairs bind, but no function. Tell whether there is any.
+let sized_note_numbers : bytes -> u32 -> u32 -> bool -> bool :=
+  | e t last any -> match t < last with
+    | false -> any
+    | true  -> (
+      let kind := type_kind e t;
+      let how  := match true with
+        | _ when kind = type_product -> sized_by_pair
+        | _ when kind = type_arrow   -> sized_by_function
+        | _                          -> 0;
+      let param := match how with
+        | 0 -> 0
+        | _ -> integer_parameter e (type_first e t);
+      let old := match true with
+        | _ when param = 0 -> sized_by_function
+        | _ when opposite (type_effects e param = rigid_index) -> sized_by_function
+        | _                                                    -> type_second e param;
+      let _ := match old < how with
+        | true  -> store_word e (param + 8) how
+        | false -> 0;
+      let more := match how with
+        | 1 when old < how -> true
+        | _                -> any;
+      sized_note_numbers e (t + 16) last more
+    )
+
+let sized_forget : bytes -> u32 -> u32 -> u32 :=
+  | e t last -> match t < last with
+    | false -> 0
+    | true  -> (
+      let param := match type_kind e t with
+        | 10 -> integer_parameter e (type_first e t)
+        | 44 -> integer_parameter e (type_first e t)
+        | _  -> 0;
+      let _ := match true with
+        | _ when param = 0 -> 0
+        | _ when sized_by_function < type_second e param -> 0
+        | _ when type_effects e param = rigid_index      -> store_word e (param + 8) 0
+        | _                                              -> 0;
+      sized_forget e (t + 16) last
+    )
+
+let sized_rewrite : bytes -> u32 -> u32 -> u32 :=
+  | e t last -> match t < last with
+    | false -> 0
+    | true  -> (
+      let _ := match sized_open e t with
+        | false -> 0
+        | true  -> (
+          let made := sized_type e (resolve e (type_first e t));
+          let _    := store_word e t type_product;
+          let _    := store_word e (t + 4) (type_first  e made);
+          let _    := store_word e (t + 8) (type_second e made);
+          store_word e (t + 12) 0
+        );
+      sized_rewrite e (t + 16) last
+    )
+
+// Whether the length of an array is a number of a pair by itself.
+let sized_open : bytes -> u32 -> bool :=
+  | e t -> match type_kind e t = type_array with
+    | false -> false
+    | true  -> (
+      let index := settled_index e (type_second e t);
+      match true with
+        | _ when closed_index index -> false
+        | _ when is_factor e index  -> false
+        | _ -> (
+          let (number, count, rest) := index_term e index;
+          match true with
+            | _ when 0 < rest             -> false
+            | _ when opposite (count = 1) -> false
+            | _ when opposite (type_effects e number = rigid_index) -> false
+            | _ -> type_second e number = sized_by_pair
+        )
+    )
+
+let sized_type : bytes -> u32 -> u32 :=
+  | e elem -> (
+    let most  := coda_shared_type e type_array elem (load_word e sized_most_off) 0;
+    let count := load_word e sized_count_off;
+    coda_shared_type e type_product most count 0
+  )
+
+// The longest array that a pair of the source takes.
+let sized_longest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e node stop last most -> match node < stop with
+    | false -> most
+    | true  -> (
+      let found := match node_kind b node = tree_tuple with
+        | false -> 0
+        | true  -> sized_parts b e (first_child b node)
+          (sized_product e (marked_type b e node)) last 0;
+      sized_longest b e (node + 20) stop last (sized_greater most found)
+    )
+
+let sized_greater : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> y
+    | false -> x
+
+let sized_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e part product last most -> match true with
+    | _ when part = 0    -> most
+    | _ when product = 0 -> most
+    | _ when opposite (type_kind e product = type_product) -> most
+    | _ -> (
+      let wanted := resolve e (type_first e product);
+      let found  := match sized_open e wanted with
+        | false -> 0
+        | true  -> (
+          let (_, value) := labeled_value b part;
+          let given := marked_type b e value;
+          match true with
+            | _ when given = 0 -> 0
+            | _ when opposite (type_kind e given = type_array) -> 0
+            | _ when closed_index (index_of e given)           -> index_of e given
+            | _ when sized_open e given -> 0
+            | _ -> sized_longest_type e elaborate_type_base last 0
+        );
+      let now := match sized_limit < found with
+        | true  -> most
+        | false -> sized_greater most found;
+      let rest := resolve e (type_second e product);
+      sized_parts b e (next_sibling b part) rest last now
+    )
+
+// A generic function can put an array of any length there that the program has.
+let sized_longest_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e t last most -> match t < last with
+    | false -> most
+    | true  -> (
+      let length := match type_kind e t = type_array with
+        | false -> 0
+        | true  -> index_of e t;
+      let next := match sized_limit < length with
+        | true  -> most
+        | false -> sized_greater most length;
+      sized_longest_type e (t + 16) last next
+    )
+
+// Lower a part of a pair. An array with a closed length moves into a place for the
+// longest one, behind which its length stands. Dropping it would need a loop over the
+// elements in use, so an element may own nothing.
+let lower_sized_part :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node part at -> (
+    let wanted := sized_part b e node part;
+    let (_, value) := labeled_value b part;
+    let (vs, vc)   := lower_expr b e f value false;
+    let given := coda_node_type b e value;
+    match true with
+      | _ when wanted = 0                -> (vs, vc)
+      | _ when opposite (ir_goes_on e f) -> (0, 0)
+      | _ when is_sized e given          -> (vs, vc)
+      | _ when opposite (type_kind e given = type_array) ->
+        (unsupported e missing_type_form at, 0)
+      | _ -> (
+        let most  := load_word e sized_most_off;
+        let count := index_of e given;
+        let elem  := sized_element e wanted;
+        match true with
+          | _ when most < count             -> (unsupported e missing_memory at, 0)
+          | _ when dr_type_owns e f elem at -> (unsupported e missing_memory at, 0)
+          | _ -> (
+            let align := coda_layout_align e elem at;
+            let total := fr_array_bytes e most (coda_layout_size e elem at) at;
+            let addr  := match total with
+              | 0 -> emit_const32 e f 0 at
+              | _ -> fr_alloc_slot e f total align at;
+            let _ := heap_store_value e f given addr 0 vs at;
+            coda_two_i32 e f addr (emit_const32 e f count at) at
+          )
+      )
+  )
+
+// The type of a part of a pair, where its array counts its elements.
+let sized_part : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node part -> match load_word e sized_count_off with
+    | 0 -> 0
+    | _ -> sized_part_at b e (first_child b node) part
+      (sized_product e (coda_node_type b e node))
+
+// A type of its own can stand for the product.
+let sized_product : bytes -> u32 -> u32 :=
+  | e t -> match type_kind e t = type_nominal with
+    | true  -> resolve e (type_second e t)
+    | false -> t
+
+let sized_part_at : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e at part product -> match true with
+    | _ when at = 0      -> 0
+    | _ when product = 0 -> 0
+    | _ when opposite (type_kind e product = type_product) -> 0
+    | _ when opposite (at = part) ->
+      sized_part_at b e (next_sibling b at) part (resolve e (type_second e product))
+    | _ -> (
+      let wanted := resolve e (type_first e product);
+      match is_sized e wanted with
+        | true  -> wanted
+        | false -> 0
+    )

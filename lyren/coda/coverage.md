@@ -23,7 +23,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [27](../.x/spec/27-transport.md) | Transport of owned values | Design: a map that computes is a call, and a proof is [erased](#erasure-and-evidence) |
 | [09](../.x/spec/09-types.md) | `comptime`, constants | Now for staged numerals and some constants. Design for [initialization](#constants) |
 | [10](../.x/spec/10-elaboration.md) | Instances, erasure, use at other types | Now for [reachable instances](programs.md#6-instances) and for a function that [works at many types](links.md#functions-that-work-at-many-types) where a call names it. Design for [type descriptions](programs.md#types-without-an-instance-of-their-own) |
-| | A size that is known only at run time | Design: [a region of its own](programs.md#places-of-a-size-that-is-an-input) |
+| | A size that is known only at run time | Now for an array in a pair with its size: [a place for the longest one](programs.md#places-of-a-size-that-is-an-input). Design for an array of a computed length, which the checker has no form for yet |
 | [11](../.x/spec/11-levels.md), [13](../.x/spec/13-solver.md), [41](../.x/spec/41-semantics.md), [42](../.x/spec/42-inference.md) | Levels, solver, judgments, inference | Nothing at run time. What they leave are types, evidence and checks that are gone |
 | [12](../.x/spec/12-kernel.md) | Paths and transport | Design: code comes only from terms without paths. A map that computes is an ordinary call |
 | [20](../.x/spec/20-std-crosswalk.md), [46](../.x/spec/46-library-laws.md) | The library | Library code. It asks for no form of its own. Its laws are tests |
