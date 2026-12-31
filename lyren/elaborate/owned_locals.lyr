@@ -476,10 +476,10 @@ let grouped_site : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // sibling of a local binding or the first step of a function's body.
 let follow_owner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b unit name owner span link nominal -> (
-    let next := load_word b link;
-    let _    := match nominal with
-      | true  -> 0
-      | false -> record_discard b next name owner;
+    let next    := load_word b link;
+    let discard := match nominal with
+      | true  -> false
+      | false -> discards_local b next owner;
     let local  := local_owner b next;
     let call   := explicit_cleanup b unit next;
     let action := owner_action b unit name owner call nominal;
@@ -494,6 +494,7 @@ let follow_owner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
       | _ when lone_hole b local -> false
       | _                        -> same_owner b (local_source b next) owner;
     match true with
+      | _ when discard    -> record_discard b next name
       | _ when 0 < action -> put (b, call + 3, action)
       | _ when 0 < site   -> mark_transfer b site
       | _ when branches_owner b next ->
@@ -582,31 +583,33 @@ let schedule_work : bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // An explicit drop after some statements ends the protected interval.
-// Stop looking at a binding: moving it into a new scope could hide a name
-// or change the order in which its own value ends.
+// Only the discard plan can carry bindings out of that interval.
 let before_drop : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b prior name owner -> match prior with
     | 0 -> 0
-    | _ when node_kind b prior = tree_binding -> 0
+    | _ when node_kind b prior = tree_binding -> before_discard b prior name owner
     | _ -> (
       let next := next_sibling b prior;
       match true with
         | _ when next = 0 -> 0
         | _ when drops_owner b next name owner -> prior
+        | _ when discards_local b next owner   -> prior
         | _                                    -> before_drop b next name owner
     )
 
-// Protect the prefix even if it fails before reaching the written drop.
-// The prefix discards each value and gives unit, just as the call did.
-// The cleanup takes the names of that call, so an editor finds them.
-let until_drop : bytes -> u32 -> u32 -> u32 :=
-  | b pending prior -> (
+// Protect the prefix even if it fails before reaching the drop.
+// Use the written call or wildcard so an editor finds the original names.
+let until_drop : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b pending prior name -> (
     let first := next_sibling b pending;
     let call  := next_sibling b prior;
     let work  := next_sibling b (first_child b (first_child b pending));
-    let _     := hold b work (first_child b call);
-    let _     := store_word b (pending + 16) (next_sibling b call);
-    cleanup_steps b first prior
+    let _     := match node_kind b call = tree_binding with
+      | true  -> record_discard b call name
+      | false -> 0;
+    let _ := hold b work (first_child b call);
+    let _ := store_word b (pending + 16) (next_sibling b call);
+    finish_discard b pending first prior call
   )
 
 let cleanup_steps : bytes -> u32 -> u32 -> u32 :=
@@ -636,7 +639,7 @@ let close_local : bytes -> u32 -> u32 -> u32 -> u32 :=
         let _    := store_word b (pending + 16) 0;
         cleanup_transition b unit pending rest last
       )
-      | _ -> finish_cleanup b pending (until_drop b pending prior) last
+      | _ -> until_drop b pending prior name
   )
 
 let finish_cleanup : bytes -> u32 -> u32 -> u32 -> u32 :=

@@ -14,12 +14,20 @@ The planner leaves no second call at scope exit. If a future captures
 the local for that discard, cancellation before the step closes the capture.
 Cancellation after the step finds it already gone.
 
-For a record, the planner turns a plain discard into the same call as
-`drop h`. It can cross calls before that step, so the existing cleanup
-scope covers failure in the prefix. It stops at other bindings and leaves
-explicit type annotations in place for the checker.
+For a record, the planner keeps the wildcard binding as the argument
+of the destructor, giving it a private name. The checker still sees
+the original move and any annotation in `let _ : file := h`.
+The cleanup protects calls and simple bindings up to the discard. It
+returns the intervening names as a value or tuple and binds them again
+after the destructor runs. A value already handed to another binding
+without further uses needs no second move. A shadow of the owner or
+destructor, a compound pattern or another cleanup stops this search.
+
 [RUN.UNIT.420–429](../.x/tests/evaluation/units/discards.lyr) check the
 order, capture, failure, cancellation, repeated use and cleanup effect.
+[RUN.UNIT.569–581](../.x/tests/evaluation/units/record_discards.lyr)
+check annotations, partial moves, bindings kept or consumed across the
+discard and cancellation on both sides of it.
 
 ## Linear patterns
 

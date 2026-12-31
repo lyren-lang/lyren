@@ -18,18 +18,102 @@ let discard_owner : bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// A record needs an explicit destructor call. Turn a plain discard
-// into that statement so before_drop also protects an earlier failure.
-// Keep ascriptions for the checker and stop at any other binding.
-let record_discard : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b step name owner -> match step with
-    | 0 -> 0
-    | _ when node_kind b step = tree_apply ->
-      record_discard b (next_sibling b step) name owner
-    | _ when opposite (discards_local b step owner)             -> 0
-    | _ when node_kind b (second_child b step) = tree_signature -> 0
-    | _ when tight b 1 (node_start b step) -> 0
-    | _ -> replace_with_drop b step name (discard_name b (local_source b step))
+// Follow simple bindings until the wildcard. Never cross an opening,
+// a pattern that may bind several names or a shadow of either name.
+let before_discard : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b prior name owner -> (
+    let local  := local_owner b prior;
+    let simple := match local with
+      | 0 -> node_kind b prior = tree_apply
+      | _ -> true;
+    let next := next_sibling b prior;
+    match true with
+      | _ when next = 0                 -> 0
+      | _ when planned_cleanup b prior  -> 0
+      | _ when opposite simple          -> 0
+      | _ when same_owner b local owner -> 0
+      | _ when same_owner b local name  -> 0
+      | _ when discards_local b next owner -> prior
+      | _                                  -> before_discard b next name owner
+  )
+
+// Keep the original move and its optional annotation in the argument
+// of drop. A partial move must still point to this use of the whole.
+// The synthetic name includes the let, so no user can refer to it.
+let record_discard : bytes -> u32 -> u32 -> u32 :=
+  | b step name -> match tight b 5 (node_start b step) with
+    | true  -> 0
+    | false -> (
+      let local := local_owner b step;
+      let _     := store_word b (local + 4) (node_start b step);
+      let bind  := copy_node b step;
+      let _     := store_word b (bind + 16) (copy_node b local);
+      replace_with_drop b step name (grouped b tree_sequence bind)
+    )
+
+// Return the intervening bindings from the protected prefix. Their
+// initializers still run exactly once, including on failure or suspension.
+// The following statements see the same names after the destructor.
+let finish_discard : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b pending first prior call -> (
+    let (values, names) := discard_bindings b first call;
+    match true with
+      | _ when syntax_failed b -> 0
+      | _ when values = 0 ->
+        finish_cleanup b pending (cleanup_steps b first prior) call
+      | _ when tight b 6 (node_start b first) -> 0
+      | _ -> (
+        let (result, pattern) := match next_sibling b values with
+          | 0 -> (values, names)
+          | _ -> (grouped b tree_tuple values, grouped b tree_tuple names);
+        let _    := store_word b (prior + 16) result;
+        let body := grouped b tree_sequence first;
+        let kept := finish_cleanup b pending body call;
+        match kept with
+          | 0 -> 0
+          | _ when tight b 3 (node_start b first) -> 0
+          | _ -> (
+            let bound := kept_binding b pattern (copy_node b kept);
+            let _     := store_word b pending (load_word b bound);
+            hold b pending (first_child b bound)
+          )
+      )
+  )
+
+let discard_bindings : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b step stop -> match step with
+    | _ when step = stop -> (0, 0)
+    | _ -> (
+      let (values, names) := discard_bindings b (next_sibling b step) stop;
+      match local_owner b step with
+        | 0 -> (values, names)
+        | local when lone_hole b local -> (values, names)
+        | local when handed_on b (next_sibling b step) stop local -> (values, names)
+        | _ when tight b 2 (node_start b step) -> (0, 0)
+        | local -> (
+          let value := copy_node b local;
+          let name  := copy_node b local;
+          let _     := store_word b (value + 16) values;
+          let _     := store_word b (name  + 16) names;
+          (value, name)
+        )
+    )
+
+// A direct move to another binding (including _) already dealt with
+// this value. Do not make a second move just to carry it out. Keep a
+// later reference visible to the checker even if it would be invalid.
+let handed_on : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b step stop name -> match step = stop with
+    | true  -> false
+    | false -> (
+      let next := next_sibling b step;
+      match local_owner b step with
+        | 0 -> handed_on b next stop name
+        | local when same_owner b local name -> false
+        | _ when same_owner b (discard_name b (local_source b step)) name ->
+          opposite (mentions b next name)
+        | _ -> handed_on b next stop name
+    )
 
 let discards_local : bytes -> u32 -> u32 -> bool :=
   | b step owner -> match local_owner b step with
