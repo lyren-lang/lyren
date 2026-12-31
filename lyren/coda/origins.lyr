@@ -7,22 +7,87 @@ let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(bytes, get, put, size)
 
+// What stands here for an instruction is its node and, times 2^21, its use. A use is an
+// expression that led to code in another place: the call of a function that is lowered
+// there, or of a macro. Number 0 is the function itself.
+//
+// Behind a count come two words for each use but that one: the expression with the use that
+// it has itself, and the first node of the code that it led to.
+let origins_use_limit := 2047
+
+let origins_use_step  := 2097152
+
+let origins_uses      := ir_arena_size - 8 * (origins_use_limit + 1)
+
 // Three bytes for each number, which only coda_finish has room for: for each function its
-// row, its node and the count of its blocks, for each block the count of its instructions,
-// the node of each and that of its ending.
+// row, its node, the counts of its uses and its blocks and the first word of each use, for
+// each block the count of its instructions, the word of each and that of its ending. A
+// word takes two numbers.
 let origins_rows  : u32 := st_arena_total + 4
 
 let origins_limit := 2097152
 
 let origins_total : u32 := origins_rows + origins_limit
 
-// Note the clause of a function, where all comes from that no node in it makes. Return it.
+// Note the clause of a function, where all comes from that no node in it makes, or 0 for a
+// helper. Return it.
 let origins_enter : bytes -> u32 -> u32 :=
   | f node -> (
     let _ := store_word f ir_ends_base node;
     let _ := store_word f ir_node_off  node;
+    let _ := store_word f origins_uses 0;
     node
   )
+
+// The word of a node that is lowered next, below or behind the one of the word `from`. If
+// no list is asked for, nobody reads the uses.
+let origins_visit : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node from -> match origins_asked f with
+    | false -> node
+    | true  -> (
+      let use := origins_use b e f node from (from / origins_use_step);
+      node + origins_use_step * use
+    )
+
+// The code of a use can go on with what stands around it, as the clause of a handler does
+// with the work behind an operation. So look for the node in each use around, and in that
+// of the function last. A node that none of them has starts another use.
+let origins_use : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node from use -> (
+    let row := origins_uses + 8 * use;
+    let top := match use with
+      | 0 -> load_word f ir_ends_base
+      | _ -> load_word f (row + 4);
+    match true with
+      | _ when origins_within b top node -> use
+      | _ when 0 < use ->
+        origins_use b e f node from (load_word f row / origins_use_step)
+      | _ -> (
+        let k := load_word f origins_uses + 1;
+        match origins_use_limit < k with
+          | true  -> exhausted e limit_steps (node_start b node)
+          | false -> (
+            let _ := store_word f origins_uses k;
+            let _ := store_word f (origins_uses + 8 * k) from;
+            let _ := store_word f (origins_uses + 8 * k + 4) node;
+            k
+          )
+      )
+  )
+
+// Whether a node lies in another one. Those that the compiler made lie anywhere.
+let origins_within : bytes -> u32 -> u32 -> bool :=
+  | b top node -> match true with
+    | _ when opposite (origins_known b top)       -> true
+    | _ when opposite (origins_known b node)      -> true
+    | _ when node_start b node < node_start b top -> false
+    | _ -> node_end b node < node_end b top + 1
+
+let origins_known : bytes -> u32 -> bool :=
+  | b node -> match true with
+    | _ when node = 0 -> false
+    | _ when opposite (image_place b node) -> false
+    | _                                    -> node_start b node < node_end b node
 
 // Keep the nodes of a function that w2_body has just written. Its blocks and instructions
 // have the numbers that the module gives them, so a literal has none.
@@ -32,9 +97,25 @@ let origins_keep : bytes -> u32 -> u32 -> u32 :=
     | true  -> (
       let _ := origins_add f k;
       let _ := load_word f ir_ends_base |> origins_add f;
+      let _ := load_word f origins_uses |> origins_add f;
       let _ := origins_add f count;
+      let _ := origins_kept_uses f 1 (load_word f origins_uses);
       origins_blocks f 0 count
     )
+
+let origins_kept_uses : bytes -> u32 -> u32 -> u32 :=
+  | f k count -> match count < k with
+    | true  -> 0
+    | false -> (
+      let _ := load_word f (origins_uses + 8 * k) |> origins_word f;
+      origins_kept_uses f (k + 1) count
+    )
+
+let origins_word : bytes -> u32 -> u32 :=
+  | f word -> (
+    let _ := origins_add f (word % 65536);
+    origins_add f (word / 65536)
+  )
 
 let origins_asked : bytes -> bool :=
   | f -> load_word f origins_flag = 1
@@ -47,7 +128,7 @@ let origins_blocks : bytes -> u32 -> u32 -> u32 :=
       let head := load_word f (ir_blk_row blk + 12);
       let _    := w2_count_insts f head 0 |> origins_add f;
       let _    := origins_insts f head;
-      let _    := load_word f (ir_ends_base + 4 + 4 * blk) |> origins_add f;
+      let _    := load_word f (ir_ends_base + 4 + 4 * blk) |> origins_word f;
       origins_blocks f (k + 1) count
     )
 
@@ -58,7 +139,7 @@ let origins_insts : bytes -> u32 -> u32 :=
       let row := ir_inst_row idx;
       let _   := match load_word f (row + 4) |> w2_is_literal with
         | true  -> 0
-        | false -> load_word f (ir_nodes_base + 4 * idx) |> origins_add f;
+        | false -> load_word f (ir_nodes_base + 4 * idx) |> origins_word f;
       load_word f row |> origins_insts f
     )
 
@@ -84,54 +165,65 @@ let origins_write : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b o f i -> match i < load_word f st_arena_total with
     | false -> 0
     | true  -> (
-      let k := origins_at f i;
-      let _ := write 64;
-      let _ := write_arena_bytes o (w2_func o k 0) (w2_func o k 1);
-      let _ := origins_at f (i + 3) |> origins_range b;
-      origins_show b f 0 (origins_at f (i + 6)) (i + 9) |> origins_write b o f
+      let k    := origins_at f i;
+      let _    := write 64;
+      let _    := write_arena_bytes o (w2_func o k 0) (w2_func o k 1);
+      let _    := origins_at f (i + 3) |> origins_range b;
+      let _    := write 10;
+      let uses := origins_at f (i + 6);
+      let next := i + 12 + 6 * uses;
+      origins_show b f (i + 6) 0 (origins_at f (i + 9)) next |> origins_write b o f
     )
 
 let origins_at : bytes -> u32 -> u32 :=
   | f i -> get (f, origins_rows + i) + 256 * get (f, origins_rows + i + 1)
     + 65536 * get (f, origins_rows + i + 2)
 
-// Write the lines of the blocks and return the place behind their numbers.
-let origins_show : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b f k count i -> match k < count with
+// Write the lines of the blocks and return the place behind their numbers. The first word
+// of use k stands 6 * k bytes behind `uses`.
+let origins_show : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f uses k count i -> match k < count with
     | false -> i
     | true  -> (
       let own := origins_at f i;
-      let end := origins_places b f k 0 own (i + 3);
+      let end := origins_places b f uses k 0 own (i + 3);
       let _   := origins_number k;
       let _   := origins_say ".end" 0;
-      let _   := origins_at f end |> origins_range b;
-      origins_show b f (k + 1) count (end + 3)
+      let _   := origins_ranges b f uses end;
+      origins_show b f uses (k + 1) count (end + 6)
     )
 
-let origins_places : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b f k place count i -> match place < count with
+let origins_places : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b f uses k place count i -> match place < count with
     | false -> i
     | true  -> (
       let _ := origins_number k;
       let _ := write 46;
       let _ := origins_number place;
-      let _ := origins_at f i |> origins_range b;
-      origins_places b f k (place + 1) count (i + 3)
+      let _ := origins_ranges b f uses i;
+      origins_places b f uses k (place + 1) count (i + 6)
     )
+
+// The range of a node, and behind it that of each use around it, the nearest first.
+let origins_ranges : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b f uses i -> (
+    let word := origins_at f i + 65536 * origins_at f (i + 3);
+    let _    := origins_range b (word % origins_use_step);
+    match word / origins_use_step with
+      | 0   -> write 10
+      | use -> origins_ranges b f uses (uses + 6 * use)
+  )
 
 // Two offsets of the linked source, the second behind the last byte. A helper of the
 // compiler has none, and neither has a node that the compiler made, which has no end.
 let origins_range : bytes -> u32 -> u32 :=
-  | b node -> match true with
-    | _ when node = 0 -> origins_say " none\n" 0
-    | _ when opposite (image_place b node)           -> origins_say " none\n" 0
-    | _ when node_end b node < node_start b node + 1 -> origins_say " none\n" 0
-    | _ -> (
+  | b node -> match origins_known b node with
+    | false -> origins_say " none" 0
+    | true  -> (
       let _ := write 32;
       let _ := origins_number (node_start b node);
       let _ := write 32;
-      let _ := origins_number (node_end b node);
-      write 10
+      origins_number (node_end b node)
     )
 
 let origins_say : bytes -> u32 -> u32 :=

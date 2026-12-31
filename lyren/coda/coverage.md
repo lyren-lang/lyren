@@ -339,12 +339,12 @@ A list beside the module has the ranges of source text for each *place*: a funct
 and in it an instruction or the ending. A store, a `check`, a call without a result and a
 jump have no value, but `cell := x` still needs its range. The list is no part of the
 module, so the code is the same with and without it. [origins.md](origins.md) has what
-`coda_finish` writes now, one range for each place.
+`coda_finish` writes now.
 
-- One place can have several ranges: the use, the macro that wrote it, and the definition
-  of an instance. A segment of a [state](suspension.md#3-the-state-of-a-computation) names
-  its function and its point, so a debugger can show the chain of awaits apart from the
-  stack.
+- One place can have several ranges: the macro or the function that has its text, and each
+  use that led there. An instance still has to name its types. A segment of a
+  [state](suspension.md#3-the-state-of-a-computation) names its function and its point, so
+  a debugger can show the chain of awaits apart from the stack.
 - A second list has the variables: from which place to which one a value or a place in the
   frame holds one, or which part of it. Where nothing holds it, it is not available.
 - A pass of `optimize` moves and removes places. Each one has to give a list from old to new

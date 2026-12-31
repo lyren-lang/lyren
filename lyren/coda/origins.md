@@ -33,6 +33,32 @@ behind it have the block and the number of an instruction, as the
 two offsets count bytes of the source that `lsp_parse` got, and the second is that of the
 first byte behind the range. A literal is no instruction of the module, so it has no line.
 
+A place can have several ranges on its line. Code of a macro, of a function that is
+lowered where it is called, or of a [lambda](closures.lyr) that is called there has its
+own range first. Behind it stands the range of the expression that led to this code, and
+so on up to the function whose clause has the place. With
+
+```lyren
+let env.core.num.(u32)
+
+let twice := macro (| (x : u32) : u32 -> x + x)
+
+let {pub} six : u32 -> u32 :=
+  | n -> twice n * 3
+```
+
+the function `six` is
+
+```text
+@six 105 123
+0.0 65 70 112 119
+0.1 112 123
+0.end 112 123
+```
+
+where 65 to 70 is `x + x` and 112 to 119 is `twice n`. A lambda leads from the expression
+that gave it, since that is where the lowering reads its body.
+
 `none` says that no source has the place. The compiler made it: a runtime helper, the
 wrapper around `main`, or a part of what cuts a [function that
 waits](suspension.md#3-the-state-of-a-computation). An instruction that a function needs
@@ -40,8 +66,10 @@ for its frame has the range of the clause.
 
 [builder.lyr](builder.lyr) notes the node being lowered with each instruction and each
 ending. `coda_lower` passes these notes on only if the request asks for them, and
-[origins.lyr](origins.lyr) keeps three bytes for each place. The notes change nothing that
-goes into the module. A list of more than 2 MiB of them gives `limit steps`.
+[origins.lyr](origins.lyr) keeps six bytes for each place. A node outside the ones that
+led to the place before starts another use. The notes change nothing that goes into the
+module. A list of more than 2 MiB of them gives `limit steps`, and so does a function with
+more than 2,047 uses.
 
 ## Beside a program
 
@@ -61,7 +89,7 @@ head -n 6 "$dir/pick.origins"
 | `lyren-origins 1` | The form of the list |
 | `program SHA256` | The bytes of the finished program that the list belongs to |
 | `file N NAME` | The files of the unit from 0 on, by the names of their modules. The last one, which has `main`, has its path as the command gave it, or only its name if that starts at the root of the system |
-| `@pick N START STOP` | A function, and with `0.1` or `0.end` a place in it, as above. The offsets count bytes of file N as it is on the disk |
+| `@pick N START STOP` | A function, and with `0.1` or `0.end` a place in it, as above. Each range behind the first has its own `N START STOP`. The offsets count bytes of file N as it is on the disk |
 
 The driver joins the files and drops what [nothing names](../build/next.md#modules-and-files),
 so [cli/origins.lyr](../cli/origins.lyr) leads each offset back to the line of its file. The
@@ -71,9 +99,7 @@ numbers of the places are those of the module in front of the passes. A unit tha
 
 ## What is missing
 
-- The list has one range for each place. What an inlined function or a
-  [lambda](closures.lyr) became does not tell where it was used, and an instance does not
-  name its types.
+- An instance does not name its types or the calls that asked for it.
 - A pass of [optimize](../../coda/graph/README.md#optimize-a-module) moves and removes
   places, so the list fits only the module as `coda_finish` writes it.
 - No lowerer adds the bytes of the code.

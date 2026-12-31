@@ -80,16 +80,17 @@ let placed_origins : bytes -> bytes -> u32 :=
     let table := alloc (12 * count);
     let _     := origin_lines files parts table 0 0 0;
     let last  := last_place files parts 0 0;
-    let rows  := line_count list 0 0;
-    let room  := alloc (size list + 24 * rows);
+    let room  := alloc (size list + 24 * space_count list 0 0);
     let n     := origin_rows (list, table, last) room 0 0;
     append (origin_files files 0) (record_bytes room 0 n)
   )
 
-let line_count : bytes -> u32 -> u32 -> u32 :=
+// A space stands in front of each range, which can get 24 bytes longer.
+let space_count : bytes -> u32 -> u32 -> u32 :=
   | b i n -> match get (b, i) with
-    | 0 -> n
-    | _ -> line_count b (line_end b i + 1) (n + 1)
+    | 0  -> n
+    | 32 -> space_count b (i + 1) (n + 1)
+    | _  -> space_count b (i + 1) n
 
 // A line `file N NAME` for each file. NAME is its module, since no list says where a
 // checkout or an install is. A program without a header has its path, if the command gave
@@ -162,8 +163,7 @@ let origin_line : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     n + 1
   )
 
-// The lines from i on, written into room from at on. Only the last two fields of one are
-// offsets, and `none` is one field.
+// The lines from i on, written into room from at on.
 let origin_rows : (bytes, bytes, u32) -> bytes -> u32 -> u32 -> u32 :=
   | texts room i at -> (
     let (list, _, _) := texts;
@@ -171,33 +171,53 @@ let origin_rows : (bytes, bytes, u32) -> bytes -> u32 -> u32 -> u32 :=
       | 0 -> at
       | _ -> (
         let end  := line_end list i;
-        let stop := after_last list end 32;
-        let next := match get (list, stop) - 48 < 10 with
-          | false -> origin_copy list room i end at
-          | true  -> origin_row texts room (i, stop, end) at;
-        let _ := put (room, next, 10);
+        let stop := word_stop list i end;
+        let name := origin_copy list room i stop at;
+        let next := origin_row texts room (stop, end) name;
+        let _    := put (room, next, 10);
         origin_rows texts room (end + 1) (next + 1)
       )
   )
 
-// A place behind the last file has no source. Some pass of the compiler wrote it.
-let origin_row : (bytes, bytes, u32) -> bytes -> (u32, u32, u32) -> u32 -> u32 :=
-  | (list, table, last) room (i, stop, end) at -> (
-    let start := after_last list (stop - 1) 32;
-    let from  := row_offset list start (stop - 1) 0;
-    let to    := row_offset list stop end 0;
-    let name  := origin_copy list room i start at;
-    match last < to with
-      | true  -> origin_copy "none" room 0 4 name
-      | false -> (
-        let high := size table / 12;
-        let (file, here) := origin_place table from 0 high;
-        let (_, there)   := origin_place table to 0 high;
-        let text := cat (digits file) (literal " ") (digits here);
-        let all  := cat text (literal " ") (digits there) |> buffer;
-        origin_copy all room 0 (size all - 1) name
-      )
+// The ranges behind the name, a space in front of each. A range is two offsets or the word
+// `none`. One behind the last file has no source. Some pass of the compiler wrote it.
+let origin_row : (bytes, bytes, u32) -> bytes -> (u32, u32) -> u32 -> u32 :=
+  | texts room (i, end) at -> match i < end with
+    | false -> at
+    | true  -> (
+      let (list, table, last) := texts;
+      let stop := word_stop list (i + 1) end;
+      match get (list, i + 1) - 48 < 10 with
+        | false -> (
+          origin_copy list room i stop at |> origin_row texts room (stop, end)
+        )
+        | true  -> (
+          let close := word_stop list (stop + 1) end;
+          let from  := row_offset list (i    + 1) stop  0;
+          let to    := row_offset list (stop + 1) close 0;
+          let next  := match last < to with
+            | true  -> origin_copy " none" room 0 5 at
+            | false -> origin_range table room (from, to) at;
+          origin_row texts room (close, end) next
+        )
+    )
+
+let origin_range : bytes -> bytes -> (u32, u32) -> u32 -> u32 :=
+  | table room (from, to) at -> (
+    let high := size table / 12;
+    let (file, here) := origin_place table from 0 high;
+    let (_, there)   := origin_place table to 0 high;
+    let text := cat (literal " ") (digits file) (literal " ");
+    let all  := cat (append text (digits here)) (literal " ") (digits there) |> buffer;
+    origin_copy all room 0 (size all - 1) at
   )
+
+let word_stop : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i < end with
+    | false -> end
+    | true  -> match get (b, i) with
+      | 32 -> i
+      | _  -> word_stop b (i + 1) end
 
 // The file and the offset there. The last part that starts at the place or before has it.
 let origin_place : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
