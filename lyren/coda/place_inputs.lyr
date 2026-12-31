@@ -8,26 +8,22 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // Each change can ask for one in a caller that comes earlier, so the walk starts again.
-let place_inputs : bytes -> bytes -> u32 -> u32 :=
-  | b e node -> match node < load_word b 20 with
-    | false -> match place_ends b e 0 with
-      | true  -> place_inputs b e syntax_node_base
-      | false -> 0
-    | true  -> match place_node b e node with
-      | true  -> place_inputs b e syntax_node_base
-      | false -> place_inputs b e (node + 20)
+let place_inputs : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e s node -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> match place_node b e s node with
+      | true  -> place_inputs b e s syntax_node_base
+      | false -> place_inputs b e s (node + 20)
 
-let place_node : bytes -> bytes -> u32 -> bool :=
-  | b e node -> match node_kind b node = tree_apply with
-    | false -> match node_with b node tree_binding 0 with
-      | false -> false
-      | true  -> place_named b e node
+let place_node : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e s node -> match node_kind b node = tree_apply with
+    | false -> false
     | true  -> (
       let head := first_child b node;
       let arg  := coda_explicit_from b (next_sibling b head);
       match true with
-        | _ when place_points b e head arg -> place_value b e arg
-        | _                                -> place_args b e (place_callee b e head) arg
+        | _ when place_points b e head arg -> place_value b e s arg
+        | _ -> place_args b e s (place_callee b e head) arg
     )
 
 // Whether a call is `ptr.from_ref arg`.
@@ -51,63 +47,37 @@ let place_callee : bytes -> bytes -> u32 -> u32 :=
       | means_prelude        -> 0
       | means_nothing        -> 0
 
-let place_args : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e ty arg -> match true with
+let place_args : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s ty arg -> match true with
     | _ when arg = 0 -> false
     | _ when ty = 0  -> false
     | _ -> (
       let arrow := resolve e ty;
       match true with
         | _ when opposite (type_kind e arrow = type_arrow) -> false
-        | _ when place_given b e arrow arg                 -> true
-        | _ -> place_args b e (type_second e arrow) (coda_next_explicit b arg)
+        | _ when place_given b e s arrow arg               -> true
+        | _ -> place_args b e s (type_second e arrow) (coda_next_explicit b arg)
     )
 
-let place_given : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e arrow arg -> match type_kind e (resolve e (type_first e arrow)) = type_mut with
+let place_given : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s arrow arg ->
+    match type_kind e (resolve e (type_first e arrow)) = type_mut with
     | false -> false
-    | true  -> place_value b e arg
+    | true  -> place_value b e s arg
 
-let place_find : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e binder index -> match index < declaration_count e with
-    | false -> false
-    | true  -> (
-      let clause := place_clause b e index;
-      let count  := match clause with
-        | 0 -> 0
-        | _ -> place_number b e (first_child b (first_child b clause)) binder 1;
-      match count with
-        | 0 -> place_find b e binder (index + 1)
-        | _ -> place_change b e index (count - 1)
-    )
-
-// Which of the inputs from pat on has the binder, counted from n, or zero.
-let place_number : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e pat binder n -> match coda_explicit_from b pat with
-    | 0   -> 0
-    | cur -> match coda_param_binder b e cur = binder with
-      | true  -> n
-      | false -> place_number b e (next_sibling b cur) binder (n + 1)
-
-let place_change : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e index at -> (
-    let mark := declared_mark + index + 1;
-    let last := load_word b 20;
-    let old  := resolve e (declaration_type e index);
-    match true with
-      | _ when opposite (place_calls b e mark (at + 1) syntax_node_base last 0) -> false
-      | _ -> (
-        let ty := place_type e old at;
-        match true with
-          | _ when ty = old           -> false
-          | _ when elaborate_failed e -> false
-          | _ -> (
-            let _ := set_declaration e index (declaration_state e index)
-              (declaration_kind e index) ty;
-            let _ := mark_type e (declaration_value e index) ty;
-            let _ := place_heads b e mark at syntax_node_base last;
-            true
-          )
+let place_input : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e index at path -> (
+    let old := resolve e (declaration_type e index);
+    let ty  := place_type e old at path;
+    match ty = old with
+      | true  -> false
+      | false -> (
+        let _ := set_declaration e index (declaration_state e index)
+          (declaration_kind e index) ty;
+        let _ := mark_type e (declaration_value e index) ty;
+        let _ := place_heads b e (declared_mark + index + 1) at path syntax_node_base
+          (load_word b 20);
+        true
       )
   )
 
@@ -122,7 +92,8 @@ let place_calls : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
       let called := match place_called b e mark arity node with
         | true  -> 1
         | false -> 0;
-      place_calls b e mark arity (node + 20) last (open + named - called)
+      place_calls b e mark arity (node + 20) last
+        (open + named - called - place_spare b e mark node)
     )
 
 let place_called : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
@@ -136,19 +107,20 @@ let place_names : bytes -> bytes -> u32 -> u32 -> bool :=
     | false -> false
     | true  -> load_word e (mark_row node + 4) = mark
 
-let place_heads : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e mark at node last -> match node < last with
+let place_heads : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e mark at path node last -> match node < last with
     | false -> 0
     | true  -> (
       let _ := match place_names b e mark node with
         | false -> 0
-        | true  -> mark_type e node (place_type e (marked_type b e node) at);
-      place_heads b e mark at (node + 20) last
+        | true  -> mark_type e node
+          (place_type e (marked_type b e node) at path);
+      place_heads b e mark at path (node + 20) last
     )
 
-// The type of a function whose input number at takes a place.
-let place_type : bytes -> u32 -> u32 -> u32 :=
-  | e ty at -> (
+// The type of a function whose input number at takes a place, or has one at a path.
+let place_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e ty at path -> (
     let arrow := resolve e ty;
     let first := type_first   e arrow;
     let after := type_second  e arrow;
@@ -156,14 +128,17 @@ let place_type : bytes -> u32 -> u32 -> u32 :=
     match true with
       | _ when opposite (type_kind e arrow = type_arrow) -> ty
       | _ when 0 < at -> (
-        let rest := place_type e after (at - 1);
+        let rest := place_type e after (at - 1) path;
         match rest = after with
           | true  -> ty
           | false -> new_type e type_arrow first rest row 0
       )
-      | _ when opposite (place_lent e first) -> ty
-      | _ -> new_type e type_arrow
-        (new_type e type_mut (type_first e (resolve e first)) 0 0 0) after row 0
+      | _ -> (
+        let taken := place_part_loan e first path;
+        match taken = first with
+          | true  -> ty
+          | false -> new_type e type_arrow taken after row 0
+      )
   )
 
 // Whether an argument for such an input is a new value. It gets a place in the frame of

@@ -1,0 +1,354 @@
+// Whether a loan leads back to its place, see place_loans.lyr. Each step on the way has
+// to give the address, or none may: a number that is read as an address is a wrong
+// result. So this walk comes before the change, and writes down what the change takes.
+//
+// A step can be in a tuple. Its path is 0 for the value itself, and otherwise the number
+// of the part, from 1 on, and 16 times the path in that part.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The number of steps, and then a row for each: what it is, its node or its number among
+// the declarations, its path and the inputs in front of it.
+let place_rows  := 8
+
+let place_most  := 1024
+
+let place_table := place_rows + place_most * 16
+
+// The kinds of steps.
+let place_is_node  := 1
+
+let place_is_input := 2
+
+let place_is_end   := 3
+
+// Whether the value of an expression can give the address of its place.
+let place_leads : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s given path -> (
+    let node  := place_of b e given;
+    let first := written_child b node;
+    // Only the parentheses around a block have its type.
+    let plain := match true with
+      | _ when 0 < path -> false
+      | _ when place_lent e (marked_type b e given) -> false
+      | _ -> opposite (place_lent e (marked_type b e node));
+    match node_kind b node with
+      | 26 when place_whole b e node path -> place_leads b e s first 0
+      | _ when plain    -> true
+      | 9 when 0 < path -> match place_leads_part b e s first path with
+        | true  -> place_note_both s given node path
+        | false -> false
+      | 10 -> match place_leads b e s (last_sibling b first) path with
+        | true  -> place_note_both s given node path
+        | false -> false
+      | 17 -> match place_leads_arms b e s (first_arm b node) path with
+        | true  -> place_note_both s given node path
+        | false -> false
+      | _ when 0 < path -> false
+      | 1 -> match place_leads_name b e s node with
+        | true  -> place_note_both s given node path
+        | false -> false
+      | 7 -> match place_leads_call b e s node with
+        | true  -> place_note_both s given node path
+        | false -> false
+      | _ -> false
+  )
+
+// Whether a field is no loan itself, so that the record around it leads to it. The
+// checker can lend the field here, so ask the type of the record then.
+let place_whole : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node path -> match true with
+    | _ when 0 < path -> false
+    | _ when opposite (place_lent e (marked_type b e node)) -> true
+    | _ -> (
+      let around := written_child b node;
+      let given  := resolve e (marked_type b e around);
+      let held   := match type_kind e given with
+        | kind when kind = type_ref -> resolve e (type_first e given)
+        | kind when kind = type_mut -> resolve e (type_first e given)
+        | _                         -> given;
+      let lent  := resolve e (type_first e (resolve e (marked_type b e node)));
+      let ty    := coda_labeled_type e held;
+      let label := next_sibling b (first_child b node);
+      match 0 < coda_fields_of e ty with
+        | true  -> place_field_whole b e lent (coda_fields_of e ty) label
+        | false -> place_label_whole b e lent ty label
+    )
+
+let place_field_whole : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e lent field label -> match field with
+    | 0 -> false
+    | _ -> match same_name b label (field_name b (field_element e field)) with
+      | true  -> place_holds_value e lent (resolve e (field_type e field))
+      | false -> place_field_whole b e lent (next_field e field) label
+
+let place_label_whole : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e lent part label -> match type_kind e part = type_product with
+    | false -> false
+    | true  -> match same_name b label (component_label e part) with
+      | true  -> place_holds_value e lent (resolve e (type_first e part))
+      | false -> place_label_whole b e lent (resolve e (type_second e part)) label
+
+// A letter can stand for a loan, unless what is lent here has the same one.
+let place_holds_value : bytes -> u32 -> u32 -> bool :=
+  | e lent t -> match type_kind e t with
+    | kind when kind = type_ref       -> false
+    | kind when kind = type_mut       -> false
+    | kind when kind = type_parameter -> t = lent
+    | _                               -> 0 < t
+
+let place_note_both : bytes -> u32 -> u32 -> u32 -> bool :=
+  | s given node path -> match place_note s place_is_node given path 0 with
+    | true  -> place_note s place_is_node node path 0
+    | false -> false
+
+// A part of a tuple is a loan with a name here, or a place behind `ref`.
+let place_leads_part : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s part path -> match true with
+    | _ when part = 0      -> false
+    | _ when 1 < path % 16 -> place_leads_part b e s (next_sibling b part) (path - 1)
+    | _ when 15 < path     -> place_leads b e s part (path / 16)
+    | _ -> match place_lent e (marked_type b e part) with
+      | false -> false
+      | true  -> match place_leads b e s part 0 with
+        | true  -> place_note s place_is_node part 0 0
+        | false -> false
+
+let place_leads_arms : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s arm path -> match arm with
+    | 0 -> true
+    | _ -> match place_leads b e s (arm_value b arm) path with
+      | true  -> place_leads_arms b e s (next_sibling b arm) path
+      | false -> false
+
+// Write a step down. A step that is there already needs no second look, and a table that
+// is full stops the walk.
+let place_note : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | s kind what path count -> match place_noted s kind what path count 0 with
+    | true  -> true
+    | false -> (
+      let n := load_word s 0;
+      match n < place_most with
+        | false -> false
+        | true  -> (
+          let row := place_rows + 16 * n;
+          let _   := store_word s row kind;
+          let _   := store_word s (row + 4)  what;
+          let _   := store_word s (row + 8)  path;
+          let _   := store_word s (row + 12) count;
+          let _   := store_word s 0 (n + 1);
+          true
+        )
+    )
+
+let place_noted : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | s kind what path count k -> match k < load_word s 0 with
+    | false -> false
+    | true  -> (
+      let row := place_rows + 16 * k;
+      match true with
+        | _ when opposite (load_word s row = kind) ->
+          place_noted s kind what path count (k + 1)
+        | _ when opposite (load_word s (row + 4) = what)   ->
+          place_noted s kind what path count (k + 1)
+        | _ when opposite (load_word s (row + 8) = path)   ->
+          place_noted s kind what path count (k + 1)
+        | _ when opposite (load_word s (row + 12) = count) ->
+          place_noted s kind what path count (k + 1)
+        | _                                                -> true
+    )
+
+// A name of a loan stands in a let, in an arm or among the inputs of a function.
+let place_leads_name : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e s name -> match marked_meaning e name with
+    | means_local binder -> match true with
+      | _ when opposite (place_lent e (marked_type b e binder)) -> true
+      | _ when place_noted s place_is_node binder 0 0 0         -> true
+      | _ when opposite (place_note s place_is_node binder 0 0) -> false
+      | _ -> place_leads_binder b e s binder syntax_node_base
+    | means_declared _   -> false
+    | means_prelude -> false
+    | means_nothing -> false
+
+// Find the pattern that has the name.
+let place_leads_binder : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s binder node -> match node < load_word b 20 with
+    | false -> place_leads_input b e s binder 0
+    | true  -> match true with
+      | _ when node_with b node tree_binding 0 -> place_leads_let   b e s binder node
+      | _ when node_kind b node = tree_match   -> place_leads_match b e s binder node
+      | _ -> place_leads_binder b e s binder (node + 20)
+
+let place_leads_let : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s binder node -> (
+    let given := first_child b node;
+    let value := next_sibling b given;
+    match place_path b e given binder with
+      | 0                -> place_leads_binder b e s binder (node + 20)
+      | _ when value = 0 -> false
+      | n                -> place_leads b e s value (n - 1)
+  )
+
+let place_leads_match : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s binder node -> (
+    let arms := first_arm b node;
+    match place_arm_path b e arms binder with
+      | 0 -> place_leads_binder b e s binder (node + 20)
+      | n -> match place_leads b e s (first_child b node) (n - 1) with
+        | true  -> place_arms_take b e s arms (n - 1)
+        | false -> false
+  )
+
+// The path of a name in a pattern and 1, or zero if it is not there.
+let place_path : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e pat binder -> (
+    let (head, held) := pattern_parts b pat;
+    match true with
+      | _ when coda_param_binder b e pat = binder -> 1
+      | _ when 0 < held -> 0
+      | _ when node_kind b head = tree_tuple ->
+        place_path_in b e (first_child b head) binder 1
+      | _                                    -> 0
+  )
+
+let place_path_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e part binder n -> match true with
+    | _ when part = 0 -> 0
+    | _ when n = 16   -> 0
+    | _ -> match place_path b e part binder with
+      | 0                -> place_path_in b e (next_sibling b part) binder (n + 1)
+      | m when m < 65536 -> 1 + n + 16 * (m - 1)
+      | _                -> 0
+
+let place_arm_path : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e arm binder -> match arm with
+    | 0 -> 0
+    | _ -> match place_path b e (first_child b arm) binder with
+      | 0 -> place_arm_path b e (next_sibling b arm) binder
+      | n -> n
+
+// The other arms get the address too. A name there takes it, and a pattern that looks at
+// the number of a part cannot.
+let place_arms_take : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s arm path -> match arm with
+    | 0 -> true
+    | _ -> match place_arm_takes b e s (first_child b arm) path with
+      | true  -> place_arms_take b e s (next_sibling b arm) path
+      | false -> false
+
+let place_arm_takes : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s pat path -> (
+    let (head, held) := pattern_parts b pat;
+    let name := coda_param_binder b e pat;
+    match true with
+      | _ when wildcard b head -> true
+      | _ when path = 0 -> match name with
+        | 0 -> true
+        | _ -> place_note s place_is_node name 0 0
+      | _ when 0 < held -> false
+      | _ when node_kind b head = tree_tuple ->
+        place_part_takes b e s (first_child b head) path
+      | _                                    -> false
+  )
+
+let place_part_takes : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s part path -> match true with
+    | _ when part = 0      -> false
+    | _ when 1 < path % 16 -> place_part_takes b e s (next_sibling b part) (path - 1)
+    | _ when 15 < path     -> place_arm_takes b e s part (path / 16)
+    | _ -> (
+      let (head, held) := pattern_parts b part;
+      match true with
+        | _ when wildcard b head -> true
+        | _ when 0 < held        -> false
+        | _ -> match coda_param_binder b e part with
+          | 0    -> false
+          | name -> place_note s place_is_node name 0 0
+    )
+
+// An input of a function gives the place if each caller hands it over. What an argument
+// that is no part of a tuple can do, its call finds out.
+let place_leads_input : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s binder index -> match index < declaration_count e with
+    | false -> false
+    | true  -> match place_clause b e index with
+      | 0 -> place_leads_input b e s binder (index + 1)
+      | clause -> (
+        let pats := first_child b (first_child b clause);
+        let (at, path) := place_input_path b e pats binder 0;
+        match at with
+          | 0 -> place_leads_input b e s binder (index + 1)
+          | _ -> place_leads_taken b e s index at path
+      )
+
+let place_leads_taken : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e s index at path -> (
+    let mark := declared_mark + index + 1;
+    let last := load_word b 20;
+    match true with
+      | _ when place_noted s place_is_input index path (at - 1) 0         -> true
+      | _ when opposite (place_calls b e mark at syntax_node_base last 0) -> false
+      | _ when opposite (place_note s place_is_input index path (at - 1)) -> false
+      | _ when path = 0 -> true
+      | _               -> place_callers_lead b e s mark at path syntax_node_base
+  )
+
+// Which of the inputs has the binder, from 1 on, and the path in it.
+let place_input_path : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e pat binder n -> match coda_explicit_from b pat with
+    | 0   -> (0, 0)
+    | cur -> match place_path b e cur binder with
+      | 0 -> place_input_path b e (next_sibling b cur) binder (n + 1)
+      | m -> (n + 1, m - 1)
+
+let place_callers_lead :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e s mark at path node -> match node < load_word b 20 with
+    | false -> true
+    | true  -> (
+      let fine := match place_called b e mark at node with
+        | false -> true
+        | true  -> (
+          let arg := cl_nth_explicit b (second_child b node) (at - 1);
+          place_leads b e s arg path
+        );
+      match fine with
+        | true  -> place_callers_lead b e s mark at path (node + 20)
+        | false -> false
+    )
+
+// A call gives a place if its function does.
+let place_leads_call : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e s node -> match marked_meaning e (first_child b node) with
+    | means_declared index -> place_leads_end b e s node index
+    | means_local binder   -> match place_renamed b e binder with
+      | 0    -> false
+      | mark -> place_leads_end b e s node (mark - declared_mark - 1)
+    | means_prelude -> false
+    | means_nothing -> false
+
+let place_leads_end : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s node index -> match place_clause b e index with
+    | 0 -> false
+    | clause -> (
+      let count := coda_count_explicit b (first_child b (first_child b clause));
+      let mark  := declared_mark + index + 1;
+      let last  := load_word b 20;
+      match true with
+        | _ when place_noted s place_is_end index 0 count 0 -> true
+        | _ when opposite (coda_count_explicit b (second_child b node) = count) -> false
+        | _ when opposite (place_calls b e mark count syntax_node_base last 0)  -> false
+        | _ when opposite (place_note s place_is_end index 0 count)             -> false
+        | _ -> place_leads b e s (clause_body b clause) 0
+    )
+
+// The name in `let name := …`, or zero for another pattern.
+let place_only_name : bytes -> u32 -> u32 :=
+  | b step -> (
+    let name := first_child b (first_child b step);
+    match true with
+      | _ when 0 < next_sibling b name                 -> 0
+      | _ when opposite (node_kind b name = tree_name) -> 0
+      | _                                              -> name
+  )

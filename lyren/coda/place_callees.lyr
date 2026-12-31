@@ -1,0 +1,137 @@
+// An input that is a function, on the way of a loan to its place, see place_sources.lyr:
+// where each call hands over the same one, as in `show same x`, a use of the input is one
+// of that function. The type of the function changes when it gives a place, and that of
+// each other name for it had to follow. So the input gives way to the function, as the
+// name in `let g := same` did in local_functions.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The mark of the function that a local stands for, whose uses then mean it, or zero.
+let place_renamed : bytes -> bytes -> u32 -> u32 :=
+  | b e binder -> (
+    let mark := place_input_callee b e binder 0;
+    match mark with
+      | 0 -> 0
+      | _ -> (
+        let _ := place_rename b e binder mark syntax_node_base;
+        mark
+      )
+  )
+
+let place_rename : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e binder mark node -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> (
+      let _ := match place_uses b e binder node with
+        | false -> 0
+        | true  -> store_word e (mark_row node + 4) mark;
+      place_rename b e binder mark (node + 20)
+    )
+
+let place_uses : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e binder node -> match node_kind b node = tree_name with
+    | false -> false
+    | true  -> match node = binder with
+      | true  -> false
+      | false -> match marked_meaning e node with
+        | means_local at   -> at = binder
+        | means_declared _ -> false
+        | means_prelude    -> false
+        | means_nothing    -> false
+
+let place_input_callee : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e binder index -> match index < declaration_count e with
+    | false -> 0
+    | true  -> match place_clause b e index with
+      | 0 -> place_input_callee b e binder (index + 1)
+      | clause -> (
+        let pats := first_child b (first_child b clause);
+        let mark := declared_mark + index + 1;
+        let last := load_word b 20;
+        let (at, path) := place_input_path b e pats binder 0;
+        match true with
+            | _ when at = 0   -> place_input_callee b e binder (index + 1)
+            | _ when 0 < path -> 0
+            | _ when opposite (place_calls b e mark at syntax_node_base last 0) -> 0
+            | _ -> place_handed b e binder mark at syntax_node_base 0
+      )
+
+// The function that all calls hand over as this input. A call in the function itself can
+// hand on what it got.
+let place_handed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e binder mark at node seen -> match true with
+    | _ when opposite (node < load_word b 20) -> seen
+    | _ when opposite (place_called b e mark at node) ->
+      place_handed b e binder mark at (node + 20) seen
+    | _ -> (
+      let arg := unwrapped b (cl_nth_explicit b (second_child b node) (at - 1));
+      match place_uses b e binder arg with
+        | true  -> place_handed b e binder mark at (node + 20) seen
+        | false -> match place_callee_mark b e arg with
+          | 0 -> 0
+          | one when seen = 0   ->
+            place_handed b e binder mark at (node + 20) one
+          | one when one = seen ->
+            place_handed b e binder mark at (node + 20) seen
+          | _                   -> 0
+    )
+
+// The mark of a declared function that has one type.
+let place_callee_mark : bytes -> bytes -> u32 -> u32 :=
+  | b e given -> match given with
+    | 0 -> 0
+    | _ -> (
+      let name := unwrapped b given;
+      match lift_callee b e name with
+        | false -> 0
+        | true  -> (
+          let mark  := meaning_mark e name;
+          let index := mark - declared_mark - 1;
+          match coda_type_has_open e (declaration_type e index) with
+            | true  -> 0
+            | false -> mark
+        )
+    )
+
+// How many arguments of a call name the function for an input that nobody uses.
+let place_spare : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e mark node -> match node_kind b node = tree_apply with
+    | false -> 0
+    | true  -> match marked_meaning e (first_child b node) with
+      | means_declared index -> match place_clause b e index with
+        | 0 -> 0
+        | clause -> place_spare_in b e mark (second_child b node)
+          (first_child b (first_child b clause))
+      | means_local _ -> 0
+      | means_prelude -> 0
+      | means_nothing -> 0
+
+let place_spare_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e mark given wanted -> (
+    let arg := coda_explicit_from b given;
+    let pat := coda_explicit_from b wanted;
+    match true with
+      | _ when arg = 0 -> 0
+      | _ when pat = 0 -> 0
+      | _ -> (
+        let one := match place_names b e mark (unwrapped b arg) with
+          | false -> 0
+          | true  -> place_unread b e pat;
+        one + place_spare_in b e mark (next_sibling b arg) (next_sibling b pat)
+      )
+  )
+
+let place_unread : bytes -> bytes -> u32 -> u32 :=
+  | b e pat -> match coda_param_binder b e pat with
+    | 0 -> 0
+    | binder -> match place_used b e binder syntax_node_base with
+      | true  -> 0
+      | false -> 1
+
+let place_used : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e binder node -> match node < load_word b 20 with
+    | false -> false
+    | true  -> match place_uses b e binder node with
+      | true  -> true
+      | false -> place_used b e binder (node + 20)
