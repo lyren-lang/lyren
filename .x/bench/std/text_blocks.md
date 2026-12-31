@@ -481,3 +481,37 @@ On ten copies of `利用者の氏名と住所を確認する`, time was within n
 (-0.9%, 16 of 25 faster) and retired instructions rose 0.5%.
 The native program stayed at 50,408 bytes with unchanged median peak
 footprint. A Wasm export checking the prefix and XID flags grew 59 bytes.
+
+## Validate mixed UTF-8 in generated Full programs
+
+At 4d1b1303c1 concatenate regular `.lyr` files recursively in sorted path
+order without separators for each tree below. Read once into a byte vector,
+call `str.from_utf8` on that slice floor(18,000,000 / byte length) times,
+and sum the lengths or first error offsets. Check the total and exit status
+against strict UTF-8 decoding on every run. Use two warmup pairs and 25
+alternating release pairs on the M2 Max including startup and input. Times
+are process medians. Changes are medians of paired ratios.
+
+| Input | Before ms | After ms | Paired time | Retired |
+| --- | ---: | ---: | ---: | ---: |
+| lyren/std/next/text | 6.685 | 6.460 | -3.8% | -4.5% |
+| tests/next/text | 7.006 | 6.699 | -4.6% | -8.2% |
+| tests/next/text/normal/edges.lyr alone | 7.483 | 6.844 | -8.7% | -18.2% |
+| lyren/examples/editor | 6.506 | 6.406 | -0.7% | -3.8% |
+| lyren/syntax | 6.176 | 6.195 | -0.6% | 0.0% |
+
+The first two trees improved in 20 and 23 pairs. The last two improved in
+15 and 14 pairs, too close to call. The paired 64-bit loads, OR and high
+bit mask still skip 16 clean bytes. A nonzero mask now guarantees a high
+byte within the pair, so a byte scan can reach it without repeatedly
+loading overlapping pairs. Resume paired loads at a second ASCII byte
+when there are at least 16 bytes left there.
+
+Repeating `日本語の文、élève 👩‍💻.` with LF 350 times took 8.3% less time.
+Repeating `let foo := abc 1234567890 abcdefghijklmnopqrstuvwxyz // π.`
+with LF 64 times took 25.2% less. Dense Japanese and an ASCII lexer file
+changed less than 0.5%. With 300 copies of N ASCII a's followed by é,
+N = 1, 2, 7 and 15 saved 14–52%, but 17 and 33 took 3.7% and 1.9% longer.
+An invalid FF byte followed by 48 a's cost 2.5% more at the start and
+38.9% less after 15 a's. Native size stayed at 33,896 bytes, peak
+footprint rose one 16 KiB page and the Wasm probe grew from 571 to 678 bytes.
