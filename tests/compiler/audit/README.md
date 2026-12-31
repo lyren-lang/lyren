@@ -16,18 +16,34 @@ a product overwrites the factor of the sum around it: Tono takes 3 alone, ...
 | Mistakes in | Number | Who notices |
 | --- | --- | --- |
 | What the search of Tono and the first replay share | 14 | The second replay refuses a proof that Tono takes. |
-| The first replay alone | 11 | The same |
+| The first replay alone | 12 | The same |
 | The search alone | 3 | The search replays what it finds, so a proof is lost and nothing wrong is taken. |
-| The second replay | 15 | Tono refuses a proof that the second replay takes. |
+| The second replay | 16 | Tono refuses a proof that the second replay takes. |
 
 [faults.lyr](faults.lyr) lists them. The first one is the mistake of 25 December 2026.
 
-For [rule 13](../../../tono/bounds.md#rule-13) the faulty replay adds one too
-much to the constant. The version 10 sessions give weight two for
-`x < 2 or k <= 2*x`. At `k = 4` both replays accept. At `k = 5` the value
-`x = 2` refutes the claim. The faulty replay accepts it and the independent
-one refuses it. The [512 search cases](../../experiments/README.md#searching-the-original-goal)
+For [rule 13](../../../tono/bounds.md#rule-13) the version 10 sessions
+ask for `x < m or k <= a*x` on naturals. The first comparison gives
+`E = m - x - 1` and the second gives `F = a*x - k`. The certificate
+supplies `q`. Both coefficients of
+
+```
+F + q*(E + 1) = (a - q)*x + (q*m - k)
+```
+
+must be nonnegative. For `m = a = 2` and `k = 4`, only weight two works.
+One makes the constant negative and three makes the slope negative.
+Raising `k` to five makes the claim false at two. The faulty replay
+that adds one too much to the constant accepts it. The
+[512 search cases](../../experiments/README.md#searching-the-original-goal)
 exercise the same boundary with the weight chosen by Tono.
+
+Two other mistakes change the weight. Reading an explicit zero as the
+default one accepts `x < 2 or 2 <= x` even though `F` alone has constant
+`-2`. At the largest weight `M = 4294967295`, take `m = k = M` and
+`a = M - 1`. The constant needs two words and the slope is `-1`.
+Dropping the high bit of the weight makes both coefficients positive.
+In both examples the claim is true but the supplied certificate fails.
 
 Before introducing mistakes, the suite gives the unmodified pair another
 320 certificates from [bounded.lyr](bounded.lyr). Command 12 replays each
@@ -87,8 +103,8 @@ but took the first arm. Only 255 reaches the second read, at index zero.
 The test also compares the goal alone with the expected arithmetic comparison
 on all inputs, even those outside the guard. In both `reads` and `paired`,
 the [visible guard](../../../lyren/prove/facts.lyr) `i < 3` establishes
-that `i + 1` fits a byte. Only the array accesses need index proofs. Each
-such proof uses the exact sum.
+that `i + 1` fits a byte. Each array access under this guard still needs
+its own proof about the exact sum.
 
 Three controls attach valid proofs to the wrong array checks. For `xs[i + 1]` under
 `i < 4`, a premise of `i < 3` loses input 3 and a bound of 256 admits index 4.
