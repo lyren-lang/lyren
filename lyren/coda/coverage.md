@@ -411,9 +411,9 @@ The second table has what is only not built. No chapter speaks against it.
 | A closure that composes functions with functions as inputs, as the function value it gives [holds another one](moved_envs.lyr) | `MEM.OWN.053`, [`composed_over_functions`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A function at all types that gives a provider, one that takes a loan beside it, and one that gives it as a future and takes an owner. Any other call [runs in its own place](providers.md#functions-that-give-a-provider) | [`provider_of_a_future_beside_an_owner`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A place that starts at a multiple of 2^30, which no frame has | [`layout_frame_offset_wrap`](../../tests/compiler/coda/next/refusals.txt) |
+| `bytes` in a constant that a call gives, and a loan of a constant for every type that does not fit into words | [`constant_cut`, `open_constant_lent`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A `spawn` in a turn that may go on without its result. The scope needs [room for each turn](suspension.md#9-what-stays-open) ([#3582](https://github.com/lyren-lang/lyren/issues/3582)). In an arm without `next` it runs | `MEM.BORROW.427`, `scope_repeated_spawn`, [`scope_spawn_around_last_turn`, `scope_spawn_before_next`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A function at all types in a tuple, in another function without a name, or as a local name that calls take at two types | `INF.RANK.018`, `INF.RANK.042`, `INF.NAME.040` |
-| A lambda called at once in another one, where nothing tells the letter in the row of its input | `INF.APP.654` |
 | A generic function that gives a partial call behind a failure, such as `f (g x)` where `f x y` takes two inputs and `g` can fail | [`fail_before_kept_call`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A call of a generic function that gives one with a letter in its row, such as `let h := same again`, in a program whose function values can fail | None yet |
 | An operation of the host that the program declares itself, and `oom` as the name of a declared function | `EFF.HOST.014` to `029`, `EFF.JOIN.058` |
