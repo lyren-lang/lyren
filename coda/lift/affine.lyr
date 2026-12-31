@@ -107,3 +107,54 @@ let {pub} suffix : bytes -> u32 -> u32 -> u32 :=
     let _ := values.push b word;
     stop - first - 2
   )
+
+// Keep the original arguments below the new ones until every slot
+// has been read. Copy down in increasing order so overlapping lists
+// work even when the target takes more words. Charge the jump once.
+// expand emits both frame moves and enters the target after release.
+let {pub} arguments : bytes -> u32 -> u32 -> u32 :=
+  | b first takes -> (
+    let base  := values.below b takes;
+    let start := first + 2 + 2 * takes;
+    let cost  := takes * (1 + runtime.records_of runtime.store_slot);
+    let units := replay b start base cost;
+    let from  := base + takes;
+    let _     := slide b from base (values.height b - from);
+    units + 1
+  )
+
+let slide : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from to left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := values.on_stack b from |> values.replace b to;
+      slide b (from + 1) (to + 1) (left - 1)
+    )
+
+// list_size proved that every binary operation consumes two words
+// above the saved arguments. Only a frame release ends this walk.
+let replay : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i base cost -> match image.code_at b i with
+    | 1  -> match image.code_at b (i + 1) with
+      | 14 -> match runtime.moves_frame b (i + 1) with
+        | true  -> cost
+        | false -> (
+          let k := (image.operand b i - runtime.first_slot) / 4;
+          let _ := values.on_stack b (base + k) |> values.push b;
+          replay b (i + 2) base (cost + 1 + runtime.records_of runtime.load_slot)
+        )
+      | _  -> (
+        let _ := image.operand b i |> values.literal b |> values.push b;
+        replay b (i + 1) base (cost + 1)
+      )
+    | op -> (
+      let code := match op with
+        | 5 -> codes.add
+        | 6 -> codes.sub
+        | _ -> codes.mul;
+      let y := values.pop b;
+      let x := values.pop b;
+      let _ := out.pair b code x y;
+      let _ := values.define b |> values.push b;
+      replay b (i + 1) base (cost + 1)
+    )

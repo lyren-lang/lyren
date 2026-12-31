@@ -141,6 +141,14 @@ At one and eight call sites the image and module both write `5` on
 `three.` and spend 1,876 units. Loading slot one, subtracting instead
 of multiplying or adding a ninth site must each keep the table too large.
 
+The extra wrapper at 73,955 saves two arguments, takes them in reverse
+order, multiplies the second by three and jumps to the counter at 264.
+The main function supplies zero and the first input byte. With `three.`
+both the image and the module print `5` and spend 1,970 units. Neither
+can finish on 100 units. Replacing multiplication with division keeps
+the wrapper numbered and the image too large. See
+[tail forwarding](../../../../coda/lift/README.md#wire-v2).
+
 The interval leaf computes `(x - (-3)) <u 5` in 32 bits. Both −4 and 2
 are outside this interval, which crosses zero. Each case writes `5` and
 costs 1,876 units. At zero the result is one. Decrease the digit bias by

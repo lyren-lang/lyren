@@ -86,6 +86,25 @@ If definitions exceed 4,094, numbering retries once:
   This preserves nested frame checks, bounds tests, memory reads and
   arithmetic traps. See the
   [reader cases](../../tests/compiler/coda/lift/README.md#boundary-cases).
+- **Tail forwarding:** A short function can shuffle its arguments,
+  compute offsets and jump to an earlier numbered function. On the
+  retry, expand it at one to eight ordinary call sites. Require at
+  most 32 records, matching frame moves and an exact save of one
+  to four arguments. Accept only literals, reads of the saved slots
+  and wrapping addition, subtraction or multiplication. Evaluate
+  the stack effect from height zero. The final height must equal the
+  target's input count, from one to five.
+  [identical.lyr](identical.lyr) encodes the target number above the
+  existing expansion tags. [functions.lyr](functions.lyr) uses the
+  wrapper's input count and waits for the target's result count.
+  [affine.lyr](affine.lyr) keeps the caller's slots untouched, copying
+  the new arguments down the stack after the last read. Charge the
+  frame moves, slot operations, arithmetic and jump. Release the frame
+  before calling the target. Its call replaces the jump and carries
+  no further charge. See the
+  [boundary cases](../../tests/compiler/coda/lift/README.md#boundary-cases).
+  At `e41cfa736b` this recovers 20 names on both boot targets. The
+  module shrinks by 748 bytes and the Linux optimizer grows by 448 bytes.
 - **Affine leaves:** At one through eight ordinary call sites, expand a
   single argument used as `base + x` or `base + x * stride` modulo 2^32.
   Match the complete 11 to 17 records, including the store and load of
