@@ -242,3 +242,4 @@ alone. The other lists `--allow-escape-sequences[=true|false]`, as `gh`
 | Help lists only a longer name, or fails | Neither request has the option. |
 | One job writes a timing and exits 1 | The fetcher fails. Only the other job contributes to `--learn` with the glob above. |
 | Both jobs succeed on retry | Only the incomplete job is requested. Its log replaces the partial file. |
+
