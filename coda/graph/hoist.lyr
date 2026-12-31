@@ -42,6 +42,12 @@ let env.package.graph.rings
 
 let env.package.graph.remaining
 
+let env.package.graph.sink.(append, current_block, has_room, is_moved, max_per_loop)
+
+let env.package.graph.sink.(move_literal, operand_cost)
+
+let env.package.graph.steady_calls
+
 let env.package.graph.steady
 
 // Count a whole reduction as one change. Otherwise count instructions moved.
@@ -71,10 +77,6 @@ let invariants : bytes -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> steady.find b reached count values
         | n -> n
     )
-
-// Cap hoisted instructions per loop to bound register pressure in single-pass
-// native allocation.
-let max_per_loop := 12
 
 // A block behind a loop can read a literal from it, since `share` keeps the first of two that
 // are equal. Put it in front of the loop. Then the block needs nothing of the loop itself,
@@ -151,17 +153,6 @@ let leave_loop : bytes -> u32 -> u32 -> u32 :=
         )
   )
 
-// Count the moves already queued for this preheader, including operands
-// moved with their users and literals from earlier uses behind the loop.
-let has_room : bytes -> u32 -> u32 -> bool :=
-  | b head left -> match left with
-    | 0               -> false
-    | _ when head = 0 -> true
-    | _ -> has_room b (cells.load b (stand.hoist_next + 2 * (head - 1))) (left - 1)
-
-let is_moved : bytes -> u32 -> bool :=
-  | b v -> 0 < cells.load b (stand.hoist_dest + 2 * v)
-
 // Process natural loops outer-to-inner in dominator-tree preorder.
 let each_header : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached k found -> match k with
@@ -175,9 +166,9 @@ let each_header : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // Hoist invariants from header h's loop if h has a single outside predecessor
-// ending in an unconditional jump (opcode 23) that dominates h, and the loop
-// contains no call (hoisting across calls forces callee-saved spills in native
-// backends).
+// ending in an unconditional jump (opcode 23) that dominates h. Calls that give
+// the same in each turn go first. If others stay, nothing else moves, since
+// hoisting across calls forces callee-saved spills in native backends.
 let hoist_header : bytes -> u32 -> u32 -> u32 :=
   | b h stamp -> (
     let found := rings.way_in b h;
@@ -188,12 +179,18 @@ let hoist_header : bytes -> u32 -> u32 -> u32 :=
         match flow.ending b p |> code.operation b with
           | 23 when flow.dominates b p h -> (
             let total := rings.members b h stamp;
-            let mode  := steady.inspect b total;
-            match mode with
-              | steady.calls -> rings.let_go b total
-              | _ -> (
+            let first := steady.inspect b total;
+            let calls := steady_calls.function b (p, h, stamp, first) total 0;
+            match steady.inspect b total with
+              | steady.calls       -> rings.let_go b total + calls
+              | steady.quiet_calls -> rings.let_go b total + calls
+              | steady.stable   -> (
                 let shifted := remaining.shift b p h stamp;
-                hoist_loop b p (first_round mode) total 0 + shifted
+                hoist_loop b p reads total calls + shifted
+              )
+              | steady.unstable -> (
+                let shifted := remaining.shift b p h stamp;
+                hoist_loop b p wholes total calls + shifted
               )
           )
           | _                            -> 0
@@ -207,11 +204,6 @@ let round := (
   | reads
   | parts
 )
-
-let first_round : steady.effects -> round :=
-  | mode -> match mode with
-    | steady.stable -> reads
-    | _             -> wholes
 
 // Hoist loop-invariant instructions from work[0..total-1] into preheader p
 // until a fixed point or the per-loop cap is reached.
@@ -454,42 +446,6 @@ let hoist_op : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
             cost
           )
       )
-  )
-
-// An available operand costs nothing, a local literal costs one place and
-// anything else cannot fit even in an empty preheader budget.
-let operand_cost : bytes -> u32 -> u32 -> u32 :=
-  | b p v -> match flow.dominates b (current_block b v) p with
-    | true  -> 0
-    | false -> match stand.definition b v with
-      | 0 -> max_per_loop
-      | at when code.operation b at = 0 -> 1
-      | _                               -> max_per_loop
-
-let current_block : bytes -> u32 -> u32 :=
-  | b v -> (
-    let to := cells.load b (stand.hoist_dest + 2 * v);
-    match to with
-      | 0 -> homes.block b v
-      | _ -> to - 1
-  )
-
-let move_literal : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b p v cost -> match cost with
-    | 0 -> 0
-    | _ -> append b v p
-
-// Let a value be defined at the end of another block.
-let {pub} append : bytes -> u32 -> u32 -> u32 :=
-  | b v to -> (
-    let _    := stand.mark_hoists b;
-    let _    := cells.store b (stand.hoist_dest + 2 * v) (to + 1);
-    let _    := cells.store b (stand.hoist_next + 2 * v) 0;
-    let last := cells.load b (stand.hoist_tail + 2 * to);
-    let _    := match cells.load b (stand.hoist_head + 2 * to) with
-      | 0 -> cells.store b (stand.hoist_head + 2 * to) (v + 1)
-      | _ -> cells.store b (stand.hoist_next + 2 * (last - 1)) (v + 1);
-    cells.store b (stand.hoist_tail + 2 * to) (v + 1)
   )
 
 // Hoist tiny pure arms of a two-way comparison switch into the switching block so

@@ -238,7 +238,8 @@ reject unsigned wrap and compare the last byte's page to the declared
 page count. This also works at the [4 GiB limit](../.x/spec/semantics.md).
 
 [steady.lyr](steady.lyr) checks the loop members for calls and memory
-changes in one walk. A call blocks ordinary hoisting. A memory barrier
+changes in one walk. A call blocks ordinary hoisting, unless it is a
+[quiet call](README.md#quiet-calls) that left the loop. A memory barrier
 still allows pure computations. Limit speculative reads to loops of at
 most 16 blocks in unthreaded, unmetered modules. The address and the
 load share the usual twelve-instruction budget with other invariants.

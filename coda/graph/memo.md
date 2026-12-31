@@ -44,7 +44,7 @@ The key has three parts:
 | Context | The [room that is left](depth.lyr) when the function starts | `frames` |
 | | One above the [upper bound on room](checks.md#addresses-relative-to-room) at entry, or zero if unavailable | `loads`, `retest` |
 | | For each callee: the types of its results | All |
-| | Whether a call of it [does nothing](summary.lyr) | `dead` |
+| | Whether a call of it [does nothing](summary.lyr), and what it looks at | `dead`, `hoist` |
 | | Whether it can tell how much room is left | `frames` |
 | | Whether it is the function itself | `jumps`, which makes a loop of a tail call |
 

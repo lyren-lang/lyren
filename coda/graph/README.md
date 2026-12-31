@@ -190,9 +190,9 @@ cmp "$D/sum.cw" "$D/passed.cw"
 | Pass | Effect | [Plan](../optimizations/values.md) |
 | --- | --- | --- |
 | `fold` | Literal eval, identities (`x×1`, `x-x`), [offset cancellation](../../tests/compiler/coda/graph/modules/offsets.coda) `(x±y)∓y`, [rejoined halves](shorter.md#halves-of-a-word), `bits`/`fbits` cancellation, literal switch → jump, [shorter tests](shorter.md) | S1, S2 |
-| `dead` | Drops unused non-trapping ops, pure total calls, unused `room`, dead block params | S5, I6 |
+| `dead` | Drops unused non-trapping ops, [quiet calls](#quiet-calls), unused `room`, dead block params | S5, I6 |
 | `share` | Dominated CSE fitting [frame limit](tails.md#values-kept-by-sharing), [rem from div](reduction.md#quotient-and-remainder), [divisibility tests](reduction.md#divisibility), [reassociated inner sums](shorter.md#sums-of-an-inner-sum) (≤ 3 hash probes/value) | S4 |
-| `pure` | Dominated CSE of pure total calls (incl. across actions and multi-result) | S4, I6 |
+| `pure` | Dominated CSE of [quiet calls](#quiet-calls) that only compute (incl. across actions and multi-result), or that also load, in one state of the memory | S4, I6 |
 | `ranges` | Unsigned [bounds & bit facts](bounds.md) of `i32` and [`i64`](bounds.md#words-of-64-bits); folds ops, checks, and switches | S7, S12, C4, K1 |
 | `callers` | [Combine argument bounds](bounds.md#bounds-from-callers) across direct calls to remove checks and branches | S7, I6 |
 | `inputs` | Uniform/self-loop block-param elimination (worklist + reverse-round chain collapse); merges [word halves](shorter.md#halves-that-a-block-gets) and [float bits](shorter.md#floats-that-a-block-gets) | C3 |
@@ -204,10 +204,10 @@ cmp "$D/sum.cw" "$D/passed.cw"
 | `loads`, `checks`, `gather` | [Forward/kill stores/loads](checks.md#what-a-load-knows) (`ld16`/`ld64` stay); [elide/merge checks & dead loads](checks.md#one-check-for-two); [merge byte/half loads/stores](checks.md#bytes-that-make-a-word) | [M6](../optimizations/memory.md), K1 |
 | `bare` | Replaces [`cpu`](features.md#who-answers) with `0` (alone = `bare` + `all`) | – |
 | `fuse`, `plan` | [Fuse adjacent equal-counter loops](fusion.md); `plan` keeps SIMD maps separate | – |
-| `hoist`, `ahead`, `seek`, `seek_x64`, `seek_a64`, `assured` | Hoist invariants/[header loads](reduction.md#a-read-on-the-entry-edge)/[scaled bases](reduction.md#a-base-that-a-loop-scales)/[demanded literals](assured.md#what-a-loop-demands), sink [rarely read values](reduction.md#a-value-that-few-ways-read), shift [exit counters](reduction.md#a-counter-that-only-stops-the-loop), [reductions](reduction.md); [loop check hoisting](checks.md#checks-in-front-of-a-loop); [8-byte search](reduction.md#a-byte-that-a-loop-looks-for), on x86-64 and AArch64 [16-byte](reduction.md#sixteen-bytes-in-a-vector); [bounds-guarded loop clone](assured.md), [shrinking intervals](assured.md#a-shrinking-interval), [ordered indices](assured.md#ordered-indices), [adjacent reads](assured.md#adjacent-reads) | [L2, L3, L5, L13, L14, K1, L7](../optimizations/loops.md) |
+| `hoist`, `ahead`, `seek`, `seek_x64`, `seek_a64`, `assured` | Hoist invariants/[quiet calls](#quiet-calls)/[header loads](reduction.md#a-read-on-the-entry-edge)/[scaled bases](reduction.md#a-base-that-a-loop-scales)/[demanded literals](assured.md#what-a-loop-demands), sink [rarely read values](reduction.md#a-value-that-few-ways-read), shift [exit counters](reduction.md#a-counter-that-only-stops-the-loop), [reductions](reduction.md); [loop check hoisting](checks.md#checks-in-front-of-a-loop); [8-byte search](reduction.md#a-byte-that-a-loop-looks-for), on x86-64 and AArch64 [16-byte](reduction.md#sixteen-bytes-in-a-vector); [bounds-guarded loop clone](assured.md), [shrinking intervals](assured.md#a-shrinking-interval), [ordered indices](assured.md#ordered-indices), [adjacent reads](assured.md#adjacent-reads) | [L2, L3, L5, L13, L14, K1, L7](../optimizations/loops.md) |
 | `abreast`, `across`, `vec_a64`, `vec_x64`, `vec_wasm` | [SLP 4-store packs](vectors.md#straight-line-packs), [inner](vectors.md#loops-in-lanes)/[outer](vectors.md#loops-around-others) loop vectorization, [target profiles](vectors.md#target-profiles) (`all lanes`/`bare lanes`) | [V1](../optimizations/loops.md) |
 
-Every pass drops unreachable blocks (C2) via [stand.lyr](stand.lyr) + [rewrite.lyr](rewrite.lyr) and re-verifies each rewritten function (reverting on refusal, reporting e.g. `dead main refused G1@main.0.0`). Invariants: divisions stay unless divisor is a nonzero literal (repeated dominated divisions may share); calls stay unless [summary.lyr](summary.lyr) proves pure & terminating (no CFG or call/tail-call cycle); actions keep order except elided checks/loads; idle loops stay.
+Every pass drops unreachable blocks (C2) via [stand.lyr](stand.lyr) + [rewrite.lyr](rewrite.lyr) and re-verifies each rewritten function (reverting on refusal, reporting e.g. `dead main refused G1@main.0.0`). Invariants: divisions stay unless divisor is a nonzero literal (repeated dominated divisions may share); calls stay unless they are [quiet](#quiet-calls); actions keep order except elided checks/loads; idle loops stay.
 
 Standard local sequence (after `inline inline loop uncalled`):
 ```text
@@ -250,6 +250,29 @@ Max request price is `72,000,000` (32× with [`wide`](groups.md#a-wide-request))
 | `rank` | Moves [hot functions](webassembly.md#one-place-for-many-functions) first when > 120 functions exist | – |
 
 Report counts: calls (`inline`/`embed`/`spare`/`absorb`/`move`/`bring`/`jumps`/`loop`), edges (`thread`), loops (`once`), truncated blocks (`halt`), dropped params/args/loads (`given`), results (`unread`), call answers (`answers`), removed functions (`uncalled`). `too large` enforces ≤ 131,072 cell bytes/fn, ≤ 4,096 blocks/fn, and ≤ 3× module growth per pass.
+
+### Quiet calls
+
+[summary.lyr](summary.lyr) looks at the body of each function and trusts no signature. A
+call of a *quiet* function always comes back and leaves nothing behind. The function has no
+action, charge or trap, no cycle in its blocks or calls, and calls only quiet functions. Two
+things are allowed, since nobody can tell afterwards that they happened: asking for `room`,
+and a plain load under the [`core` prefix](webassembly.md#core-libraries) in a module
+without threads. Elsewhere a load may trap, so its function is not quiet.
+
+| What the function does | Unused call (`dead`) | Two equal calls (`pure`) | Same operands in each turn (`hoist`) |
+| --- | --- | --- | --- |
+| Only computes | Goes | Share one | Goes in front of the loop from a block that each turn runs |
+| Also loads | Goes | Share one if no write can stand between them | The same, if the loop writes nothing and only quiet instructions come before it in the first block |
+| Also asks for `room` | Goes | Stay | Stays |
+| Writes, calls the host, charges, may trap or may not end | Stays | Stay | Stays |
+
+[steady_calls.lyr](steady_calls.lyr) moves only calls with one result, with the literals
+that they need. A call that loads only moves from a loop of at most 16 blocks. The other
+invariants of a loop still stay if it keeps any call. The modules
+[steady_calls.coda](../../tests/compiler/coda/graph/modules/steady_calls.coda) and
+[reading_calls.coda](../../tests/compiler/coda/graph/modules/reading_calls.coda) have
+a function for each row.
 
 ## Files
 

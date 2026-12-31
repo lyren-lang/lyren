@@ -415,3 +415,57 @@ let {pub} brought_to : bytes -> u32 -> u32 :=
 
 let {pub} is_one_edge : bytes -> u32 -> bool :=
   | b n -> get (b, edges_in + n) = 1
+
+// What goes to the end of another block instead. For each block hoist.lyr and others keep a
+// list of such values in stand.lyr, in the order in which rewrite.lyr writes them.
+//
+// Cap hoisted instructions per loop to bound register pressure in single-pass
+// native allocation.
+let {pub} max_per_loop := 12
+
+// Count the moves already queued for this preheader, including operands
+// moved with their users and literals from earlier uses behind the loop.
+let {pub} has_room : bytes -> u32 -> u32 -> bool :=
+  | b head left -> match left with
+    | 0               -> false
+    | _ when head = 0 -> true
+    | _ -> has_room b (cells.load b (stand.hoist_next + 2 * (head - 1))) (left - 1)
+
+let {pub} is_moved : bytes -> u32 -> bool :=
+  | b v -> 0 < cells.load b (stand.hoist_dest + 2 * v)
+
+// An available operand costs nothing, a local literal costs one place and
+// anything else cannot fit even in an empty preheader budget.
+let {pub} operand_cost : bytes -> u32 -> u32 -> u32 :=
+  | b p v -> match flow.dominates b (current_block b v) p with
+    | true  -> 0
+    | false -> match stand.definition b v with
+      | 0 -> max_per_loop
+      | at when code.operation b at = 0 -> 1
+      | _                               -> max_per_loop
+
+let {pub} current_block : bytes -> u32 -> u32 :=
+  | b v -> (
+    let to := cells.load b (stand.hoist_dest + 2 * v);
+    match to with
+      | 0 -> homes.block b v
+      | _ -> to - 1
+  )
+
+let {pub} move_literal : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b p v cost -> match cost with
+    | 0 -> 0
+    | _ -> append b v p
+
+// Let a value be defined at the end of another block.
+let {pub} append : bytes -> u32 -> u32 -> u32 :=
+  | b v to -> (
+    let _    := stand.mark_hoists b;
+    let _    := cells.store b (stand.hoist_dest + 2 * v) (to + 1);
+    let _    := cells.store b (stand.hoist_next + 2 * v) 0;
+    let last := cells.load b (stand.hoist_tail + 2 * to);
+    let _    := match cells.load b (stand.hoist_head + 2 * to) with
+      | 0 -> cells.store b (stand.hoist_head + 2 * to) (v + 1)
+      | _ -> cells.store b (stand.hoist_next + 2 * (last - 1)) (v + 1);
+    cells.store b (stand.hoist_tail + 2 * to) (v + 1)
+  )

@@ -1,0 +1,148 @@
+// Calls that a loop makes with the same operands in each turn, and that give the same each
+// time, go in front of it (L2 in coda/optimizations/loops.md).
+//
+// The function has to be quiet, see summary.lyr. Then nobody can tell how often it ran, and
+// a call that the loop would never have reached does no harm but takes time. So it moves
+// only from a block that each turn goes through.
+//
+// If the function loads, no instruction of the loop may change the memory. The load also
+// counts on the checks in front of it, so the call has to come first in the loop, with only
+// quiet instructions before it. One that asks for room stays.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.sink
+
+let env.package.graph.rings
+
+let env.package.graph.sink.(max_per_loop, operand_cost)
+
+let env.package.graph.summary
+
+let env.package.graph.steady
+
+// Move such calls from a loop, and return how many values go after those found so far. The
+// loop has the block p in front, starts at h and has the blocks that rings.lyr gathered
+// under a stamp. The mode is what steady.lyr says of them.
+let {pub} function :
+  bytes -> (u32, u32, u32, steady.effects) -> u32 -> u32 -> u32 :=
+  | b loop total found -> (
+    let (_, _, _, mode) := loop;
+    match mode with
+      | steady.unstable -> found
+      | steady.stable   -> found
+      | _ -> match blocks b loop total 0 found with
+        | more when more = found        -> found
+        // A call can need the result of another one, which a later block may have.
+        | more when more < max_per_loop -> function b loop total more
+        | more -> more
+  )
+
+let blocks : bytes -> (u32, u32, u32, steady.effects) -> u32 -> u32 -> u32 -> u32 :=
+  | b loop total k found -> match k with
+    | _ when k = total -> found
+    | _ -> (
+      let (_, h, stamp, _) := loop;
+      let n := rings.member b k;
+      match runs_each_turn b n stamp (rings.first_way b h) with
+        | false -> blocks b loop total (k + 1) found
+        | true  -> (
+          let list := flow.start b n;
+          let from := code.after_list b list;
+          let v    := flow.first_value b n + cells.load b list;
+          let more := instructions b loop from (flow.ending b n) v (n = h) found;
+          blocks b loop total (k + 1) more
+        )
+    )
+
+// Whether block n dominates each block of the loop with an edge back to its start.
+let runs_each_turn : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n stamp way -> match way with
+    | 0 -> true
+    | _ -> (
+      let from := rings.way_from b way;
+      match rings.is_member b from stamp with
+        | false -> runs_each_turn b n stamp (rings.next_way b way)
+        | true  -> match flow.dominates b n from with
+          | false -> false
+          | true  -> runs_each_turn b n stamp (rings.next_way b way)
+    )
+
+// Here `first` says that the loop only did quiet things so far, which neither trap nor leave
+// anything behind.
+let instructions :
+  bytes -> (u32, u32, u32, steady.effects) -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b loop at last v first found -> match at with
+    | _ when at = last -> found
+    | _ -> (
+      let (p, _, _, mode) := loop;
+      let calm := match mode with
+        | steady.quiet_calls -> first
+        | _                  -> false;
+      let is_free := is_free_call b at calm;
+      let more    := match is_free with
+        | false -> 0
+        | true  -> take_out b p at v (max_per_loop - found);
+      let still := match first with
+        | false -> false
+        | true  -> stays_first b at;
+      let (next, behind) := code.step b at v;
+      instructions b loop next last behind still (found + more)
+    )
+
+let is_free_call : bytes -> u32 -> bool -> bool :=
+  | b at calm -> match code.operation b at with
+    | 21 when stand.is_settled b at -> false
+    | 21 -> match cells.load b (at + 2) |> summary.looks_at b with
+      | 0 -> code.defined b at = 1
+      | 1 -> match calm with
+        | true  -> code.defined b at = 1
+        | false -> false
+      | _ -> false
+    | _  -> false
+
+// Take the call that gives v out if there is room for it and the literals that it needs.
+// Return how many values go. A literal that comes twice counts twice here, but moves once.
+let take_out : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b p at v room -> (
+    let list := at + 4;
+    let stop := code.after_list b list;
+    match operands b p (list + 2) stop false 0 < room with
+      | false -> 0
+      | true  -> (
+        let some := operands b p (list + 2) stop true 0;
+        let _    := stand.settle b at;
+        let _    := sink.append b v p;
+        some + 1
+      )
+  )
+
+// How many literals the operands need in front of the loop. They go there if they may.
+let operands : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b p at stop may_go sum -> match at with
+    | _ when at = stop          -> sum
+    | _ when max_per_loop < sum -> sum
+    | _ -> (
+      let v    := cells.load b at;
+      let cost := operand_cost b p v;
+      let _    := match may_go with
+        | false -> 0
+        | true  -> sink.move_literal b p v cost;
+      operands b p (at + 2) stop may_go (sum + cost)
+    )
+
+let stays_first : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at with
+    | 0  -> true
+    | 21 -> cells.load b (at + 2) |> summary.is_quiet b
+    | _  -> match sink.movement_at b at with
+      | sink.stays -> summary.only_looks b at
+      | _          -> true

@@ -20,13 +20,17 @@ let env.package.graph.rings
 
 let env.package.graph.memory_versions
 
+let env.package.graph.summary
+
 let env.package.graph.detours
 
-// Scan members once. A call prevents all motion. A memory barrier
-// still permits pure arithmetic. Check every latch and every block
+// Scan members once. A call prevents all motion, unless hoist.lyr has taken it out of the
+// loop. If all calls are quiet and the memory stays as it is, calls that load can go, see
+// steady_calls.lyr. A memory barrier still permits pure arithmetic. Check every latch and every block
 // on any path back to the header, just as for load forwarding.
 let {pub} effects := (
   | calls
+  | quiet_calls
   | unstable
   | stable
 )
@@ -57,17 +61,24 @@ let block : bytes -> u32 -> u32 -> effects -> effects :=
   | b at last mode -> match code.operation b at with
     | op when at = last -> match op < 25 with
       | true  -> mode
-      | false -> unstable
-    | 21 -> calls
+      | false -> match mode with
+        | quiet_calls -> calls
+        | _           -> unstable
     | 63 -> calls
-    | _  -> (
-      let next := match mode with
-        | stable -> match memory_versions.changes b at with
-          | true  -> unstable
-          | false -> stable
-        | _      -> mode;
-      block b (code.after b at) last next
-    )
+    | 21 -> after_call b at last mode
+    | _ when memory_versions.changes b at -> match mode with
+      | quiet_calls -> calls
+      | _           -> block b (code.after b at) last unstable
+    | _                                   -> block b (code.after b at) last mode
+
+let after_call : bytes -> u32 -> u32 -> effects -> effects :=
+  | b at last mode -> match stand.is_settled b at with
+    | true  -> block b (code.after b at) last mode
+    | false -> match cells.load b (at + 2) |> summary.is_quiet b with
+      | false -> calls
+      | true  -> match mode with
+        | unstable -> calls
+        | _        -> block b (code.after b at) last quiet_calls
 
 // A literal address can be read even on paths that skip the original
 // block when every byte fits and no iteration changes memory.

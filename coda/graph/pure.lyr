@@ -1,11 +1,17 @@
-// Share repeated calls to proven pure and total functions. If an earlier call
-// to the same function with equal operands stands in a dominating block, its
-// results replace those of the later call and the later call is dropped.
-// Because a pure, total callee has no action, no trap and always terminates,
-// sharing stays valid across intervening actions and across multiple results.
+// Share repeated calls of functions that only compute. If an earlier call of the same
+// function with equal operands stands in a dominating block, its results replace those of
+// the later call, and the later call is dropped.
+//
+// See summary.lyr for what a function does. A pure one has no action, no trap and always
+// comes back, so what stands between the two calls does not matter, nor how many results
+// there are. One that also loads gives the same only if the memory is the same. Then both
+// calls have to stand in the same state, as two loads do in loads.lyr. One that asks for
+// room can get another answer each time, so it is never shared.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
+let env.package.graph.places
+
 let env.package.graph.cells
 
 let env.package.graph.words
@@ -24,14 +30,27 @@ let env.package.graph.share.(above, patience, same_values, slot)
 
 let env.package.graph.summary
 
+let env.package.graph.loads
+
+let env.package.graph.memory_versions
+
+// The state of the memory at each call of a function that loads, in two bytes for its first
+// result. The states of the blocks in loads.lyr stand behind this.
+let states := places.notes
+
 // Bound unequal comparisons per call so worst-case hash collisions stay linear.
 let for_a_call := 3
 
-// Return how many pure calls were shared.
-let {pub} function : bytes -> u32 -> u32 :=
-  | b reached -> (
+// Return how many calls were shared among so many blocks.
+let {pub} function : bytes -> u32 -> u32 -> u32 :=
+  | b reached count -> (
     let _ := share.begin b;
-    blocks b reached 0 0
+    match get (b, summary.any_loads) with
+      | 0 -> blocks b reached 0 0
+      | _ -> (
+        let _ := loads.open_states b reached count;
+        blocks b reached 0 0
+      )
   )
 
 // Dominator-tree preorder: every block dominated by n follows n before any other.
@@ -42,41 +61,63 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
       let n    := flow.nth b reached k;
       let list := flow.start b n;
       let v    := flow.first_value b n + cells.load b list;
+      let from := code.after_list b list;
       let last := flow.ending b n;
-      let more := instructions b n (code.after_list b list) last v found;
+      let more := match get (b, summary.any_loads) with
+        | 0 -> instructions b n from last v 0 found
+        | _ -> (
+          let state := loads.enter_state b n;
+          instructions b n from last v state found
+        );
       blocks b reached (k + 1) more
     )
 
-let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n at last v found -> match at with
-    | _ when at = last -> found
+// A state of 0 says that no function loads, so nobody has to follow the memory.
+let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at last v state found -> match at with
+    | _ when at = last -> (
+      let _ := match state with
+        | 0 -> 0
+        | _ -> loads.leave_state b last state;
+      found
+    )
     | _ -> (
       let (next, behind) := code.step b at v;
-      let more := match code.operation b at |> words.is_call with
-        | true  -> pure_call b n at v (behind - v)
-        | false -> 0;
-      instructions b n next last behind (found + more)
-    )
-
-let pure_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n at v count -> match count with
-    | 0 -> 0
-    | _ -> (
-      let g := cells.load b (at + 2);
-      match summary.is_pure_total b g with
+      let is_call := code.operation b at |> words.is_call;
+      let more    := match is_call with
         | false -> 0
-        | true  -> share_call b n at v count g
+        | true  -> (
+          let g := cells.load b (at + 2);
+          match summary.looks_at b g with
+            | _ when behind = v -> 0
+            | 0                 -> share_call b n at v (behind - v) g 0
+            | 1                 -> share_call b n at v (behind - v) g state
+            | _                 -> 0
+        );
+      // A quiet function has no store either.
+      let changes := match state with
+        | 0 -> false
+        | _ when is_call -> match cells.load b (at + 2) |> summary.is_quiet b with
+          | true  -> false
+          | false -> true
+        | _              -> memory_versions.changes b at;
+      let after := match changes with
+        | true  -> loads.new_state b
+        | false -> state;
+      instructions b n next last behind after (found + more)
     )
 
-let share_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b n at v count g -> (
+// The state only matters for a function that loads, and is 0 for any other.
+let share_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at v count g state -> (
     let _     := cells.load4 b patience + for_a_call |> cells.store4 b patience;
+    let _     := cells.store b (states + 2 * v) state;
     let list  := at + 4;
-    let seed  := g * 31 + cells.load b list;
+    let seed  := (g * 31 + state) * 31 + cells.load b list;
     let hash  := hash_args b (list + 2) (code.after_list b list) seed;
     let place := slot b hash;
     let first := cells.load b place |> above b n;
-    let found := earlier b at first;
+    let found := earlier b at state first;
     match found with
       | 0 -> (
         let _ := cells.store b (stand.spare + 2 * v) first;
@@ -104,22 +145,24 @@ let hash_args : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when at = stop -> acc
     | _                -> hash_args b (at + 2) stop (acc * 31 + operand b at)
 
-let earlier : bytes -> u32 -> u32 -> u32 :=
-  | b at next -> match next with
+// The last call before this one with the same function, state and operands, plus one, or 0.
+let earlier : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at state next -> match next with
     | 0 -> 0
-    | _ when stand.definition b (next - 1) |> same_call b at -> next
     | _ -> (
+      let there   := stand.definition b (next - 1);
+      let is_same := match cells.load b (states + 2 * (next - 1)) = state with
+        | false -> false
+        | true  -> match cells.load b (at + 2) = cells.load b (there + 2) with
+          | false -> false
+          | true  -> same_values b (at + 6) (code.after_list b (at + 4)) (there + 6);
       let left := cells.load4 b patience;
-      match left with
-        | 0 -> 0
-        | _ -> (
-          let _ := cells.store4 b patience (left - 1);
-          cells.load b (stand.spare + 2 * next - 2) |> earlier b at
-        )
+      match is_same with
+        | true  -> next
+        | false -> match left with
+          | 0 -> 0
+          | _ -> (
+            let _ := cells.store4 b patience (left - 1);
+            cells.load b (stand.spare + 2 * next - 2) |> earlier b at state
+          )
     )
-
-let same_call : bytes -> u32 -> u32 -> bool :=
-  | b at there -> match cells.load b (at + 2) with
-    | _ when cells.load b (at + 2) = cells.load b (there + 2) ->
-      same_values b (at + 6) (code.after_list b (at + 4)) (there + 6)
-    | _                                                       -> false

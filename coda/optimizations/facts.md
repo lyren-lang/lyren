@@ -142,7 +142,7 @@ Accepted by the next checker. After the guard, `checked.add` becomes plain addit
 ## F6. Calls removed, shared and moved
 
 - **Fact:** A call's effect row (empty = pure, total, non-failing).
-- **Today / Missing:** Next checker infers [effect rows](../../lyren/elaborate/rules.md) with effect variables and regions. Missing: rows in lowered Coda calls.
+- **Today / Missing:** Next checker infers [effect rows](../../lyren/elaborate/rules.md) with effect variables and regions. A signature may claim too much, and `lyr check` [warns about it](../../lyren/elaborate/effects.md#effects-named-in-vain). Coda infers the same from [bodies](../graph/README.md#quiet-calls), so a coarse row costs the caller nothing there. Missing: rows and regions in lowered Coda calls.
 - **In Coda / Recheck:** Function summaries declare effects by region, failures, and termination; verifier recomputes summaries from bodies and callees (summaries may over-approximate, never under-approximate).
 - **If wrong / Prior work:** Lost, duplicated, or reordered output. [Effect-dependent optimisations][effects].
 

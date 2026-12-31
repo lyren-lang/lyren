@@ -1,13 +1,21 @@
-// Which functions of a module are pure and total: a call of one can go if nobody needs
-// its results, and two calls with the same operands give the same. Each of these takes that
-// from a function:
+// What a call of a function does beside its results. A call of a quiet function always comes
+// back and leaves nothing behind, so it can go if nobody needs its results. A quiet function
+// that looks at nothing else is pure too: calls with the same operands give the same. The
+// others are quiet, but what they give can change in between:
 //
-// - It runs an acting or charging instruction.
+// - It loads from the memory. That counts only where a load cannot trap and no other thread
+//   writes, see only_looks.
+// - It asks how much room is left.
+//
+// Nobody trusts what a signature says of this. Each of these takes the quiet from a
+// function:
+//
+// - It runs any other acting instruction, or a charging one.
 // - It may trap: it executes trap, a division or remainder whose divisor is not a known
 //   nonzero literal, or a conversion of a float that a word may not hold.
 // - It may run forever: its blocks have a cycle, reducible or irreducible, or it stands in
 //   a cycle of calls.
-// - It calls a function that is not pure and total. Nobody can look into an import, a
+// - It calls a function that is not quiet. Nobody can look into an import, a
 //   reference, or the start and the join of a thread. To make a reference is no call.
 //
 // Only what the entry of a function reaches counts. Most functions act in their first
@@ -36,14 +44,25 @@ let env.package.graph.graft
 
 let env.package.graph.outgoing
 
-// Four bytes for each function: 1 if it is not pure and total, 1 if it was not the last
-// time, and two free ones. This table stays intact while passes make their notes and
-// rewrite functions, and from one time to the next. Only the writer of the whole module
-// takes the room, behind all passes.
+// Four bytes for each function: what it does, what it did the last time, and two free
+// ones. This table stays intact while passes make their notes and rewrite functions, and
+// from one time to the next. Only the writer of the whole module takes the room, behind
+// all passes.
 let rows := graft.summaries
 
 let row : u32 -> u32 :=
   | f -> rows + 4 * f
+
+// What a function does, as a sum. One that acts has nothing else in it, so a smaller number
+// always says that a call can do less.
+let loads := 1
+
+let asks  := 2
+
+let acts  := 4
+
+// The first free byte is 1 if some function only loads. Then `pure` has to follow the memory.
+let {pub} any_loads := rows + 2
 
 // The rest is only in use during compute, and fits well inside evolution.stop. It stands
 // where a pass makes its notes.
@@ -55,10 +74,10 @@ let seen := places.notes
 // Two bytes for each function: the number of its last call in the list below, or 0.
 let callers := seen + 2 * places.name_room
 
-// Two bytes for each function: how many of its callees have not turned out to be pure.
+// Two bytes for each function: how many of its callees have not turned out to be quiet.
 let pending := callers + 2 * places.name_room
 
-// How many calls there are. If there is no room for one, the caller counts as not pure.
+// How many calls there are. If there is no room for one, the caller counts as acting.
 let call_count := pending + 2 * places.name_room
 
 let call_room  := 32768
@@ -77,24 +96,44 @@ let stack := color + places.block_room
 // One byte for each value of the function at hand: 1 if it is a literal other than 0.
 let nonzero := stack + 8 * places.block_room
 
-// Two bytes for each pure function whose callers do not know yet.
+// Two bytes for each quiet function whose callers do not know yet.
 let queue := nonzero + places.value_room
 
-let {pub} is_pure_total : bytes -> u32 -> bool :=
-  | b f -> get (b, row f) = 0
+// Whether a call of a function can go if nobody reads its results.
+let {pub} is_quiet : bytes -> u32 -> bool :=
+  | b f -> get (b, row f) < acts
 
-// Whether a function is pure and total now, but was not the last time.
+// What a quiet function looks at: 0 for nothing, so that calls with the same operands give
+// the same, or 1 for the memory alone, so that they do as long as nobody writes to it.
+// Any greater number says that they need not.
+let {pub} looks_at : bytes -> u32 -> u32 :=
+  | b f -> get (b, row f)
+
+// Whether a quiet function does less now than the last time.
 let has_turned : bytes -> u32 -> bool :=
-  | b f -> cells.load b (row f) = 256
+  | b f -> match is_quiet b f with
+    | true  -> get (b, row f) < get (b, row f + 1)
+    | false -> false
 
 let refuse : bytes -> u32 -> u32 :=
-  | b f -> put (b, row f, 1)
+  | b f -> put (b, row f, acts)
 
-// Look at all functions of the module. Return how many have become pure and total since
-// the last time.
+// next_coda checks indices and makes the addresses of its loads. With that guarantee a
+// plain load only looks at the memory. For other producers even one that nobody reads may
+// trap, and with threads another one can write. Atomic reads never come here.
+let {pub} only_looks : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at with
+    | op when op = words.room               -> true
+    | _ when get (b, places.safe_loads) = 0 -> false
+    | _ when get (b, places.threads) = 1    -> false
+    | _                                     -> 0 < code.width_of_load b at
+
+// Look at all functions of the module. Return how many quiet ones do less than the last
+// time.
 let {pub} compute : bytes -> u32 :=
   | b -> (
     let count := names.count b;
+    let _     := put (b, any_loads, 0);
     let _     := start_over b 0 count;
     let _     := cells.clear b seen    (seen    + 2 * count);
     let _     := cells.clear b callers (callers + 2 * count);
@@ -128,14 +167,15 @@ let functions : bytes -> u32 -> u32 :=
     | _ -> (
       let at := starts.at b k;
       let f  := cells.load b at;
-      let _  := match is_quiet b f at with
+      let _  := match stays_quiet b f at with
         | true  -> 0
         | false -> refuse b f;
       functions b (k + 1)
     )
 
-// Whether a function has no reason of its own, and calls none that has one so far.
-let is_quiet : bytes -> u32 -> u32 -> bool :=
+// Whether a function has no reason of its own, and calls none that has one so far. What it
+// looks at is in its row then.
+let stays_quiet : bytes -> u32 -> u32 -> bool :=
   | b f at -> (
     let list  := code.blocks b at;
     let given := cells.load b (list + 2);
@@ -147,17 +187,14 @@ let is_quiet : bytes -> u32 -> u32 -> bool :=
       | _ when v = loud -> false
       | _ -> match cells.load b list with
         | 1     -> true
-        | count -> has_quiet_blocks b f at count v
-  )
-
-// The same for the blocks behind the first one, whose values begin with v.
-let has_quiet_blocks : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b f at count v -> (
-    let _ := flow.survey b at;
-    let _ := cells.clear b color (color + count + count % 2);
-    match open b 0 0 |> has_cycle b with
-      | true  -> false
-      | false -> blocks b f 1 count v
+        // The values of the blocks behind the first one begin with v.
+        | count -> (
+          let _ := flow.survey b at;
+          let _ := cells.clear b color (color + count + count % 2);
+          match open b 0 0 |> has_cycle b with
+            | true  -> false
+            | false -> blocks b f 1 count v
+        )
   )
 
 // Go on with block n. Return how many blocks are on the stack.
@@ -234,7 +271,7 @@ let forget : bytes -> u32 -> u32 -> u32 :=
       forget b (v + 1) stop
     )
 
-// In place of a value, for code with a reason not to be pure.
+// In place of a value, for code with a reason not to be quiet.
 let loud := 4294967295
 
 // Return the number of the first value behind a block, or that there is a reason.
@@ -243,9 +280,16 @@ let block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let w := instructions b f at last v;
     match w with
       | _ when w = loud -> loud
-      | _ -> match is_quiet_end b f last with
-        | true  -> w
-        | false -> loud
+      | _ -> match code.finish b last with
+        | words.trap     -> loud
+        | words.endless  -> loud
+        | words.tail_ref -> loud
+        | words.tail     -> match cells.load b (last + 2) |> may_call b f with
+          | true  -> w
+          | false -> loud
+        | words.return   -> w
+        | words.jump     -> w
+        | words.switch   -> w
   )
 
 // The same for the instructions alone.
@@ -257,15 +301,22 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let (next, more) := code.step b at v;
       match op with
         | 0 -> (
-          let _ := put (b, nonzero + v, is_nonzero_literal b at);
+          let one := match cells.load4 b (at + 2) with
+            | 0 when code.high b at = 0 -> 0
+            | _                         -> 1;
+          let _ := put (b, nonzero + v, one);
           instructions b f next last more
         )
-        | _ when words.is_plain op -> match divides_badly b op at with
-          | true  -> loud
-          | false -> (
-            let _ := put (b, nonzero + v, 0);
-            instructions b f next last more
-          )
+        | _ when words.is_plain op -> (
+          // Division and remainder are the operations from 4 to 7.
+          let least := match op - 4 < 4 with
+            | true  -> get (b, nonzero + cells.load b (at + 4))
+            | false -> 1;
+          let _ := put (b, nonzero + v, 0);
+          match least with
+            | 0 -> loud
+            | _ -> instructions b f next last more
+        )
         | _ -> match is_quiet_other b f op at with
           | false -> loud
           | true  -> (
@@ -274,28 +325,22 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           )
     )
 
-let is_nonzero_literal : bytes -> u32 -> u32 :=
-  | b at -> match cells.load4 b (at + 2) with
-    | 0 -> match code.high b at with
-      | 0 -> 0
-      | _ -> 1
-    | _ -> 1
-
-// Division and remainder are the operations from 4 to 7.
-let divides_badly : bytes -> u32 -> u32 -> bool :=
-  | b op at -> match op - 4 < 4 with
-    | false -> false
-    | true  -> get (b, nonzero + cells.load b (at + 4)) = 0
-
 let is_quiet_other : bytes -> u32 -> u32 -> u32 -> bool :=
   | b f op at -> match words.form_of op with
-    | words.literal    -> true
-    | words.pair       -> true
-    | words.single     -> true
-    | words.calling    -> cells.load b (at + 2) |> may_call b f
-    | words.acting     -> false
-    | words.charging   -> false
-    | words.on_vectors -> true
+    | words.literal  -> true
+    | words.pair     -> true
+    | words.single   -> true
+    | words.calling  -> cells.load b (at + 2) |> may_call b f
+    | words.acting   -> match only_looks b at with
+      | false -> false
+      | true  -> (
+        let _ := match op = words.room with
+          | true  -> note b f asks
+          | false -> note b f loads;
+        true
+      )
+    | words.charging -> false
+    | words.on_vectors  -> true
     | words.on_floats   -> match words.can_miss op with
       | true  -> false
       | false -> true
@@ -307,21 +352,29 @@ let is_quiet_other : bytes -> u32 -> u32 -> u32 -> bool :=
     | words.joining  -> false
     | words.formless -> false
 
-let is_quiet_end : bytes -> u32 -> u32 -> bool :=
-  | b f at -> match code.finish b at with
-    | words.trap     -> false
-    | words.tail     -> cells.load b (at + 2) |> may_call b f
-    | words.endless  -> false
-    | words.tail_ref -> false
-    | words.return   -> true
-    | words.jump     -> true
-    | words.switch   -> true
+// A quiet function also does this, a sum of loads and asks.
+let note : bytes -> u32 -> u32 -> u32 :=
+  | b f deeds -> (
+    let has  := get (b, row f);
+    let less := match has % asks with
+      | 0 -> deeds % asks
+      | _ -> loads;
+    let more := match has / asks with
+      | 0 -> deeds / asks
+      | n -> n;
+    let _ := match less with
+      | 0 -> 0
+      | _ -> put (b, any_loads, 1);
+    match has < acts with
+      | true  -> put (b, row f, less + asks * more)
+      | false -> 0
+  )
 
-// Note that f calls g, unless g is already a reason for f not to be pure.
+// Note that f calls g, unless g is already a reason for f not to be quiet.
 let may_call : bytes -> u32 -> u32 -> bool :=
   | b f g -> match g with
-    | _ when g = f              -> false
-    | _ when get (b, row g) = 1 -> false
+    | _ when g = f                 -> false
+    | _ when get (b, row g) = acts -> false
     | _ when cells.load b (seen + 2 * g) = f + 1 -> true
     | _ -> (
       let n    := cells.load4 b call_count + 1;
@@ -340,7 +393,7 @@ let may_call : bytes -> u32 -> u32 -> bool :=
         )
     )
 
-// Put the functions that are pure and call nobody in the queue. Return how many there are.
+// Put the functions that are quiet and call nobody in the queue. Return how many there are.
 let without_callees : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b f count length -> match f with
     | _ when f = count -> length
@@ -348,31 +401,33 @@ let without_callees : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // A function with neither a reason nor a callee that may be one goes into the queue.
 let is_done : bytes -> u32 -> u32 -> u32 :=
-  | b f length -> match cells.load b (pending + 2 * f) + get (b, row f) with
-    | 0 -> (
+  | b f length -> match cells.load b (pending + 2 * f) with
+    | 0 when is_quiet b f -> (
       let _ := cells.store b (queue + 2 * length) f;
       1
     )
-    | _ -> 0
+    | _                   -> 0
 
-// A function is pure when its last callee is. So those in a cycle of calls never are.
+// A function is quiet when its last callee is, and looks at what any of them does. So those
+// in a cycle of calls never are.
 let tell_callers : bytes -> u32 -> u32 :=
   | b length -> match length with
     | 0 -> 0
     | _ -> (
       let g := cells.load b (queue + 2 * (length - 1));
-      cells.load b (callers + 2 * g) |> tell_from b (length - 1) |> tell_callers b
+      cells.load b (callers + 2 * g) |> tell_from b g (length - 1) |> tell_callers b
     )
 
-let tell_from : bytes -> u32 -> u32 -> u32 :=
-  | b length n -> match n with
+let tell_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b g length n -> match n with
     | 0 -> length
     | _ -> (
       let f    := cells.load b (calls + 4 * n);
+      let _    := get (b, row g) |> note b f;
       let left := pending + 2 * f;
       let _    := cells.load b left - 1 |> cells.store b left;
       let more := length + is_done b f length;
-      cells.load b (calls + 4 * n + 2) |> tell_from b more
+      cells.load b (calls + 4 * n + 2) |> tell_from b g more
     )
 
 // Refuse those that still wait for a callee, and count what has changed for the better.
@@ -389,7 +444,7 @@ let turned : bytes -> u32 -> u32 -> u32 :=
         | false -> turned b (k + 1) found
     )
 
-// Whether a function calls one that has become pure and total, also in its last step.
+// Whether a function calls one that does less than the last time, also in its last step.
 let {pub} calls_turned : bytes -> u32 -> u32 -> bool :=
   | b f at -> match outgoing.list_of b f at with
     | 0    -> true
