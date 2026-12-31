@@ -409,8 +409,10 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     [wire2_write.lyr](wire2_write.lyr) fills the gaps and writes the sections. A new
     operation of [builder.lyr](builder.lyr) needs a line in `wire2_code.lyr`, or in
     `wire2_lanes.lyr` if it is about vectors.
-44. [lower.lyr](lower.lyr) finishes the closure dispatchers and request wrappers with
+44. [lower.lyr](lower.lyr) closes the dispatchers and lowers the request wrappers with
     [closure_emit.lyr](closure_emit.lyr) after the last reachable lambda.
+    [later.lyr](later.lyr) lists what stands between them and needs no expression of the
+    source. `coda_finish` emits that at the number which `coda_lower` keeps for it.
     [closing.lyr](closing.lyr) adds drops, the program entry and frame space in
     `coda_finish`.
 45. [kept_functions.lyr](kept_functions.lyr) lists the tables that each function carries
