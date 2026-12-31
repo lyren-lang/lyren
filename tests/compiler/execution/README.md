@@ -23,7 +23,7 @@ argument_failure accepted entries 0 body - drops explode,main failed "boom"@432
 box_escape rejected region@294; invalid 5@248
 ```
 
-The comparator reads verdict lines, scenario rows, [cases.jsonl](cases.jsonl), and each program's first line (which names its row, staying within 192 KiB), matching [rows.txt](rows.txt). It never dispatches by id: missing programs are `pending`, orphan programs fail. Row ids are unique and checked via a hash table with full-id collision comparison.
+The comparator reads verdict lines, scenario rows, [cases.jsonl](cases.jsonl), and each program's first line (which names its row, staying within 256 KiB), matching [rows.txt](rows.txt). It never dispatches by id: missing programs are `pending`, orphan programs fail. Row ids are unique and checked via a hash table with full-id collision comparison.
 
 | Scenario `expect` | Required verdict and run |
 | --- | --- |
