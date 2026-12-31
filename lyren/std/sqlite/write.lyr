@@ -14,7 +14,9 @@ let env.core.(
 let env.std.(
   cmp.(less),
   sqlite.(integer, null, real, value),
-  sqlite.indexes.(erase, extend, holder_of, replace, replace_row),
+  sqlite.indexes.(
+    alone, apart, erase, extend, holder_of, insert_at, oust, replace, replace_row
+  ),
   sqlite.parser.(atom, finish, need, prepared, take),
   sqlite.predicate.(
     accepts, cell, compare, declared, conditions, eq, is_null, same, term
@@ -47,13 +49,14 @@ let {package} insert_rows :
   conflict -> mut (vec (vec value)) -> batch -> mut counters -> mut table ->
     answer / work :=
   | policy pending prepared counts t ->
-    let staged  := mut prepared
-    let extends := append_only policy pending t
+    let staged := mut prepared
+    settle_defaults policy pending t
+    let extends    := append_only policy pending t
+    let single_row := decide_bool (vec.len pending = 1)
     match replacement policy pending t with
       | some i ->
         let row := mut (single pending)
         counts.changes := 0
-        required 0 t.columns row
         validate true 0 i t row t.rows
         let id := rowid t.key row
         staged.counts.last := id
@@ -62,7 +65,12 @@ let {package} insert_rows :
         replace_row i row t.rows t.indexes
         let (rows := _, counts := _, columns := _, output := out) := staged
         complete out counts
-      | none when extends ->
+      | none when single_row ->
+        counts.changes := 0
+        insert_one policy (single pending) staged counts t
+        let (rows := _, counts := _, columns := _, output := out) := staged
+        complete out counts
+      | none when extends    ->
         counts.changes := 0
         check_tail 0 pending t staged counts
         extend pending t
@@ -75,39 +83,88 @@ let {package} insert_rows :
           append policy t pending staged
         publish done staged counts t
 
+// One row needs no copy of the table. All checks and RETURNING come before the first
+// change, and REPLACE erases the rows in its way last.
+let insert_one :
+  conflict -> vec value -> mut batch -> mut counters -> mut table -> () / work :=
+  | policy input staged counts t ->
+    let row := mut input
+    allocate t.key t.rows row
+    let id  := rowid t.key row
+    let at  := lower t.key (integer id) 0 (vec.len t.rows) t.rows
+    let old := match at with
+      | i when i < vec.len t.rows -> same (integer id) (cell t.key t.rows[i])
+      | _                         -> false
+    match fits policy old row t with
+      | false -> ()
+      | true  ->
+        staged.counts.last := id
+        counts.last := id
+        report row staged
+        insert_at at row t
+        match old with
+          | true  -> erase (at + 1) t
+          | false -> ()
+        match policy with
+          | overwrite -> oust 0 at t
+          | _         -> ()
+
+let fits : conflict -> bool -> mut (vec value) -> ref table -> bool / work :=
+  | overwrite _ row t ->
+    allowed 0 t row
+    true
+  | ignore true _ _   -> false
+  | abort true _ _    -> fail constraint
+  | policy _ row t    ->
+    match with (attempt problem) (validate true 0 absent t row t.rows) with
+      | ok _           -> true
+      | err constraint -> passes policy
+      | err why        -> fail why
+
+let passes : conflict -> bool / fail problem :=
+  | ignore -> false
+  | _      -> fail constraint
+
+let {package} allowed : u32 -> ref table -> ref (vec value) -> () / reading :=
+  | i t row when i < vec.len t.columns ∧ i < vec.len row ->
+    check t.columns[i] row[i]
+    allowed (i + 1) t row
+  | _ t row ->
+    let _ := rowid t.key row
+    ()
+
+// REPLACE gives a required column its default for a null. That value can meet other rows,
+// so it has to be there before the search for them.
+let settle_defaults : conflict -> mut (vec (vec value)) -> ref table -> () / work :=
+  | overwrite rows t when 0 < vec.len rows ∧ vec.len rows < 2 ->
+    required 0 t.columns rows[0]
+  | _ _ _ -> ()
+
 // A second UNIQUE constraint could evict another row. Only reuse the slot
-// when the proposed integer rowid is the sole possible conflict.
+// when the row with this rowid is the only one that conflicts.
 let replacement :
   conflict -> ref (vec (vec value)) -> ref table ->
     option u32 / diverge, alloc, fail oom :=
   | overwrite rows t when 0 < vec.len rows ∧ vec.len rows < 2 -> (
-    let key  := cell t.key rows[0];
-    let sole := sole_key 0 t;
+    let key := cell t.key rows[0];
     match ref key with
-      | integer _ when sole -> (
+      | integer _ -> (
         let i := lower t.key key 0 (vec.len t.rows) t.rows;
         match i with
           | j when j < vec.len t.rows -> (
-            match same key (cell t.key t.rows[j]) with
+            let taken := same key (cell t.key t.rows[j]);
+            match taken ∧ alone 0 j rows[0] t with
               | true  -> some j
               | false -> none
           )
           | _                         -> none
       )
-      | _                   -> none
+      | _         -> none
   )
   | _ _ _ -> none
 
-let sole_key : u32 -> ref table -> bool / diverge :=
-  | i t when i < vec.len t.columns -> (
-    match unique_at i t with
-      | true when ¬(i = t.key) -> false
-      | _                      -> sole_key (i + 1) t
-  )
-  | _ _ -> true
-
-// With ABORT, strictly increasing keys can only append. Several rows could still meet
-// each other in a second unique column, but one row meets those of the table only.
+// With ABORT, strictly increasing keys can only append, unless rows of the statement meet
+// each other in a second unique column. The general path finds the first that does.
 // Assign implicit keys in order. A later out-of-order key can still use this prefix in
 // the general path, since no row can be skipped.
 let append_only : conflict -> mut (vec (vec value)) -> ref table -> bool / filling :=
@@ -115,11 +172,8 @@ let append_only : conflict -> mut (vec (vec value)) -> ref table -> bool / filli
     let last := match vec.len t.rows - 1 with
       | i when i < vec.len t.rows -> cell t.key t.rows[i]
       | _                         -> null;
-    let sole := match vec.len rows with
-      | 1 -> true
-      | _ -> sole_key 0 t;
-    match sole with
-      | true  -> ascending 0 t.key last rows
+    match ascending 0 t.key last rows with
+      | true  -> apart 0 t rows
       | false -> false
   )
   | _ _ _ -> false
@@ -444,7 +498,9 @@ let {package} publish :
       | err why -> fail why
       | ok _    ->
         let (rows := rows, counts := _, columns := _, output := out) := staged
-        replace rows t
+        match out.changes with
+          | 0 -> ()
+          | _ -> replace rows t
         complete out counts
 
 let {package} complete : answer -> mut counters -> answer / state :=
@@ -564,7 +620,8 @@ let rebuild :
     match accepts 0 tests t.rows[i] with
       | true  -> update (i + 1) edits t t.rows[i] staged
       | false ->
-        let at := checked_slot t t.rows[i] staged.rows
+        // The edits before it left its unique values alone, see remaining.
+        let at := slot 0 t.key t.rows[i] staged.rows
         store at (copy_row t.rows[i]) staged.rows;
     rebuild (i + 1) tests edits t staged
   )
@@ -577,10 +634,26 @@ let update :
     let row := mut (copy_row old)
     apply 0 edits staged.counts old row
     remaining 0 next edits t row
-    let at := checked_slot t row staged.rows
+    let at := slot 0 t.key row staged.rows
+    allowed 0 t row
+    preceding 0 edits t row staged.rows
     report row staged
     store at row staged.rows
   | _ _ _ old staged -> report old staged
+
+// A unique column without an edit keeps values that no other row has.
+let preceding :
+  u32 -> ref (vec assignment) -> ref table -> ref (vec value) ->
+    ref (vec (vec value)) -> () / reading :=
+  | i edits t row rows when i < vec.len edits ->
+    let key   := edits[i].index
+    let alone := unique_at key t
+    match key with
+      | k when k = t.key               -> ()
+      | k when alone ∧ k < vec.len row -> ensure_new 0 k row[k] rows
+      | _                              -> ()
+    preceding (i + 1) edits t row rows
+  | _ _ _ _ _ -> ()
 
 let {package} apply :
   u32 -> ref (vec assignment) -> ref counters -> ref (vec value) -> mut (vec value) ->
