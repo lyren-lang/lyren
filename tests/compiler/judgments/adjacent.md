@@ -66,7 +66,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [divided](cases/divided.lyr) | difference | `/` is not for integers, as law R127 of [chapter 16](../../../lyren/.x/spec/16-division.md#failure-and-evidence) says: an operator error at it. |
 | [remainder_sign](cases/remainder_sign.lyr) | divided | So is `%`, also when only the right operand has a type. |
 | [divided_numerals](cases/divided_numerals.lyr) | divided | `1 / 2` is the exact fraction, a `rational`. |
-| [division_numerals](cases/division_numerals.lyr) | minus_numerals | Two numerals, as for a difference. |
+| [division_numerals](cases/division_numerals.lyr) | minus_numerals | Two numerals, as for a difference. Both are of `int`, and `div` rounds 7 / 2 to 3. |
 | [division_float](cases/division_float.lyr) | division_numerals | [Chapter 16](../../../lyren/.x/spec/16-division.md#arithmetic) divides integers, so a floating dividend is unsupported. |
 | [division_dynamic](cases/division_dynamic.lyr) | difference | A divisor that may be zero infers the failure effect of the check that [chapter 30](../../../lyren/.x/spec/30-execution.md#operation-preconditions) asks for. |
 | [division_pure](cases/division_pure.lyr) | division_dynamic | A signature without `fail` refuses that division. |

@@ -131,8 +131,8 @@ dividend for the correction. A zero trial digit skips the subtraction.
 The [boundary cases](../.x/tests/evaluation/numbers/quotient_widths.lyr)
 exercise both lengths. The
 [wide_division](../../tests/compiler/execution/cases/wide_division.lyr) compares
-seven of those widths. Two numbers of a type without a width, as `nat`, do not
-divide yet, which the checker refuses.
+seven of those widths. Numbers of `nat` and `int` divide in the same way, and no
+quotient of theirs is out of range.
 
 ## Wide numbers
 

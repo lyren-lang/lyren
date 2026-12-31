@@ -1,0 +1,236 @@
+// Division of `nat` and `int`, whose form is in exact_ints.lyr. Two small numbers divide in
+// line. For others rt_exact_divide has room for both numbers and the rest in one block,
+// which keeps the result. What a divisor of one digit leaves needs no block.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Behind the parts of names.lyr, one for each of the 65 functions in names_code.lyr.
+let rt_exact_divide := 320
+
+let lower_exact_division :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node divides left at -> (
+    let mark  := dr_mark f;
+    let right := next_sibling b left;
+    let (x, y) := match node_detail b node = call_piped with
+      | true  -> (
+        let second := lower_exact b e f right at;
+        (lower_exact b e f left at, second)
+      )
+      | false -> (
+        let first := lower_exact b e f left at;
+        (first, lower_exact b e f right at)
+      );
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let one := emit_const64 e f 1 0 at;
+        let _   := match eff_has_handler e f (fixed_failure failure_zero_divisor) with
+          | false -> 0
+          | true  -> (
+            let some := emit_binary e f op_ne y one at;
+            eff_guard_failure e f some (fixed_failure failure_zero_divisor) at
+          );
+        let ty     := coda_node_type b e node;
+        let signed := 0 < integer_form e ty / integer_signed % 2;
+        let join   := exact_join e f 1 at;
+        let short  := ir_new_block e f 0 0 at;
+        let slow   := ir_new_block e f 0 0 at;
+        let odd    := emit_binary e f op_and (emit_binary e f op_and x y at) one at;
+        let _      := host_when e f (emit_unary e f op_wrap odd at) short slow;
+        let _      := ir_enter_block f short;
+        let _      := exact_end_short e f divides x y signed join slow at;
+        let _      := ir_enter_block f slow;
+        let block  := match divides % 2 with
+          | 0 when exact_one_digit b e right 0 -> emit_const32 e f 0 at
+          | _ -> (
+            let bounded := match exact_bounded b e f left with
+              | true  -> exact_bounded b e f right
+              | false -> false;
+            exact_division_room e f x y bounded at
+          );
+        let args := command_pair e f x y;
+        let _    := ir_vlist_push e f (emit_const32 e f divides at) at;
+        let _    := ir_vlist_push e f block at;
+        let word := emit_rt_call_n e f rt_exact_divide args 4 1 at;
+        let _    := ir_end_jump f join (ir_vlist_push e f word at) 1;
+        let _    := ir_enter_block     f join;
+        let made := ir_blk_args_vstart f join;
+        let _    := dr_emit_drops_to e f mark at;
+        ir_vlist_one e f made at
+      )
+  )
+
+// Divide two small numbers. Only the least one by -1 gives a quotient that is not small.
+let exact_end_short :
+  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | e f divides x y signed join slow at -> (
+    let one   := emit_const64 e f 1 0 at;
+    let a     := emit_binary e f op_shr_s x one at;
+    let c     := emit_binary e f op_shr_s y one at;
+    let value := match signed with
+      | true  -> lower_signed_div e f divides a c (new_scalar e 24 0 at) at
+      | false -> match divides % 2 with
+        | 1 -> emit_binary e f op_div_u a c at
+        | _ -> emit_binary e f op_rem_u a c at;
+    let twice := emit_binary e f op_shl value one at;
+    let word  := ir_vlist_push e f (emit_binary e f op_or twice one at) at;
+    let wraps := match divides % 2 with
+      | 1 -> signed
+      | _ -> false;
+    match wraps with
+      | false -> ir_end_jump f join word 1
+      | true  -> (
+        let back := emit_binary e f op_shr_s twice one at;
+        ir_end_test e f (emit_binary e f op_eq back value at) join word 1 slow 0 0
+      )
+  )
+
+// The block for the quotient and the rest, and behind them for the divisor.
+let exact_division_room : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f x y bounded at -> (
+    let _     := exact_needs_heap f;
+    let n     := exact_division_words e f x y;
+    let bytes := exact_do e f op_add (exact_do e f op_mul n (exact_n e f 24))
+      (exact_n e f 8);
+    let k := emit_rt_call_n e f req_rt_class (ir_vlist_push e f bytes at) 1 1 at;
+    exact_request e f k bounded at
+  )
+
+// How many words of 64 bits hold either number.
+let exact_division_words : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f x y -> (
+    let first := exact_count e f x;
+    let most  := exact_larger e f first (exact_count e f y);
+    exact_do e f op_shr_u (exact_next e f most) (exact_n e f 1)
+  )
+
+// Whether an operand is a numeral of one digit, by the rule of short_divisor in
+// elaborate/division.lyr. The checker asks for no storage then.
+let exact_one_digit : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e written entered -> (
+    let node := unwrapped b written;
+    match node_kind b node with
+      | _ when numeral_node b node -> number_size b (unsigned_number b node) < 33
+      | _ when 8 < entered         -> false
+      | k when k = tree_apply -> match exact_converts b e node with
+        | true  -> exact_one_digit b e (next_sibling b (first_child b node)) entered
+        | false -> false
+      | k when k = tree_name  -> match marked_meaning e node with
+        | means_declared index -> match declaration_value e index with
+          | 0     -> false
+          | value -> exact_one_digit b e value (entered + 1)
+        | _                    -> false
+      | _                     -> false
+  )
+
+// rt_exact_divide(a, b, divides, block) -> w: the operation of lower_division. The block is
+// 0 if only the rest of a divisor of one digit is asked, and a is large then.
+let exact_emit_divide : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let a      := exact_begin e f "llii" "l";
+    let below  := exact_is_below e f a;
+    let under  := exact_is_below e f (a + 1);
+    let unlike := exact_do e f op_xor below under;
+    let floors := exact_do e f op_lt_u (a + 2) (exact_n e f 3);
+    let turns  := exact_do e f op_and unlike floors;
+    let long   := ir_empty_block e f;
+    let short  := ir_empty_block e f;
+    let _      := host_when e f (a + 3) long short;
+    let _      := ir_enter_block f short;
+    let _      := exact_end_rest e f a below under turns;
+    let _      := ir_enter_block f long;
+    let n      := exact_division_words e f a (a + 1);
+    let count  := exact_do e f op_shl n (exact_n e f 1);
+    let size   := exact_do e f op_shl n (exact_n e f 3);
+    let both   := exact_do e f op_add (a + 3) (exact_n e f 8);
+    let rest   := exact_do e f op_add both size;
+    let by     := exact_do e f op_add rest size;
+    let whole  := exact_do e f op_mul n (exact_n e f 24);
+    let _      := emit_fill e f both (exact_n e f 0) whole 0;
+    let _      := digits_call e f rt_digits_load (exact_list e f a both) 2;
+    let _      := digits_call e f rt_digits_load (exact_list e f (a + 1) by) 2;
+    let args   := exact_list e f both by;
+    let _      := ir_vlist_push e f n 0;
+    let _      := emit_rt_call_n e f rt_tall_divide args 3 0 0;
+    let left   := digits_stripped e f rest count (exact_n e f 0);
+    let some   := exact_do e f op_ne left (exact_n e f 0);
+    let more   := exact_do e f op_and some turns;
+    let ratio  := ir_empty_block e f;
+    let keeps  := ir_empty_block e f;
+    let odd    := exact_do e f op_and (a + 2) (exact_n e f 1);
+    let _      := host_when e f odd ratio keeps;
+    let _      := ir_enter_block f ratio;
+    let _      := exact_next_number e f both count more;
+    let _      := exact_end_close e f (a + 3) count unlike;
+    let _      := ir_enter_block f keeps;
+    let _      := exact_end_modulus e f (a + 3) (both, rest, by) count more below under;
+    exact_add b e o f rt_exact_divide
+  )
+
+// Return the rest, or what it lacks to the divisor where `more` is 1.
+let exact_end_modulus :
+  bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f block (both, rest, by) count more below under -> (
+    let size  := exact_do e f op_shl count (exact_n e f 2);
+    let lacks := ir_empty_block e f;
+    let same  := ir_empty_block e f;
+    let _     := host_when e f more lacks same;
+    let _     := ir_enter_block f same;
+    let _     := emit_copy e f both rest size 0;
+    let _     := exact_end_close e f block count below;
+    let _     := ir_enter_block f lacks;
+    let args  := exact_four e f by count rest count;
+    let _     := emit_rt_call_n e f rt_digits_take args 4 0 0;
+    let _     := emit_copy e f both by size 0;
+    exact_end_close e f block count under
+  )
+
+// Add one, or nothing where `more` is 0, to digits that have room for it.
+let exact_next_number : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f from count more -> (
+    let first := exact_list e f (exact_n e f 0) more;
+    let (turn, body, done, i) := exact_turns e f "ii" first;
+    let _     := host_when e f (i + 1) body done;
+    let _     := ir_enter_block f body;
+    let place := exact_at e f from i;
+    let digit := exact_next e f (emit_load32 e f place 0);
+    let _     := emit_store32 e f place digit 0;
+    let carry := exact_do e f op_eq digit (exact_n e f 0);
+    let _     := ir_end_jump f turn (exact_list e f (exact_next e f i) carry) 2;
+    ir_enter_block f done
+  )
+
+// Return what a divisor of one digit leaves of a large number.
+let exact_end_rest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f a below under turns -> (
+    let one   := exact_l e f 1;
+    let by    := exact_without_sign e f (exact_do e f op_shr_s (a + 1) one) under;
+    let block := emit_unary e f op_wrap a 0;
+    let from  := exact_do e f op_add block (exact_n e f 8);
+    let first := exact_list e f (exact_used e f block) (exact_l e f 0);
+    let (turn, body, done, i) := exact_turns e f "il" first;
+    let _     := host_when e f i body done;
+    let _     := ir_enter_block f body;
+    let last  := exact_do e f op_sub i (exact_n e f 1);
+    let high  := exact_do e f op_shl (i + 1) (exact_l e f 32);
+    let part  := exact_do e f op_or high (exact_digit e f from last);
+    let over  := exact_do e f op_rem_u part by;
+    let _     := ir_end_jump f turn (exact_list e f last over) 2;
+    let _     := ir_enter_block f done;
+    let some  := exact_do e f op_ne (i + 1) (exact_l e f 0);
+    let more  := exact_do e f op_and some turns;
+    let sign  := host_either e f more under below;
+    let lacks := exact_do     e f op_sub by    (i + 1);
+    let found := exact_chosen e f more   lacks (i + 1);
+    let value := exact_without_sign e f found sign;
+    host_return e f (exact_do e f op_or (exact_do e f op_shl value one) one)
+  )
+
+let exact_chosen : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f which yes no -> (
+    let mask := exact_mask e f which;
+    let bits := exact_do e f op_and (exact_do e f op_xor yes no) mask;
+    exact_do e f op_xor no bits
+  )

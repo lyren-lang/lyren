@@ -18,6 +18,10 @@ An operator also reads a name whose range a [guard](conversions.lyr) around it s
 every open side, as `n < 100` does for a `nat`. The sum is a new number, so `n + 1` has a
 known range then. The name itself may still own digits and does not copy.
 
+[`div`, `mod`, `quot` and `rem`](division.lyr) follow the same rule, also for a divisor
+that is a power of two. What `mod` and `rem` leave for a numeral under 2^32 is known
+whatever the dividend is: it is below the divisor, and a place for one digit computes it.
+
 An order or an equality builds no number. An operator that waits for its second operand,
 as `(_ + _) x`, requests on the arrow that takes it.
 
