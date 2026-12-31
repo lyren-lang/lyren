@@ -258,6 +258,10 @@ held input must also be a plain scalar. For example, `let f := digits 1`
 followed by `let g := f 2` stores 1 once and builds `g` from the declared
 function with both integers. Up to 128 adjacent aliases, each naming
 the original binding or any earlier alias, can share those inputs.
+Each pair of parentheses on the right also spends one of those steps.
+A signature as in `let g : u32 -> u32 := (f)` must preserve the
+original calling convention, including failure and suspension results.
+An effectful block such as `(log "alias"; f)` stays in place.
 For `let g := f` followed by either `let h := g` or `let h := f`,
 calls to any of `f`, `g` and `h` use the same captured
 values. Check every use by binder before dropping the aliases. If any

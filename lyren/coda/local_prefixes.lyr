@@ -73,29 +73,52 @@ let lift_marked_args : bytes -> bytes -> u32 -> bool :=
 let lift_after_aliases : bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
   | b e step (name, start, last) room -> match room with
     | 0 -> step
-    | _ -> match lift_alias b e step last (name, start, step) with
-      | 0 -> step
-      | binder -> (
-        let group := (name, start, binder);
-        lift_after_aliases b e (next_sibling b step) group (room - 1)
-      )
+    | _ -> (
+      let (binder, left) := lift_alias b e step last (name, start, step) room;
+      match binder with
+        | 0 -> step
+        | _ -> (
+          let group := (name, start, binder);
+          lift_after_aliases b e (next_sibling b step) group left
+        )
+    )
 
-let lift_alias : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) -> u32 :=
-  | b e step last names -> match true with
-    | _ when step = 0 -> 0
-    | _ when opposite (node_with b step tree_binding 0) -> 0
+// Charge the binding and each pair of parentheses to the same scan.
+// A signature must preserve the calling convention, including the
+// extra results for failure or suspension, as for an instance key.
+let lift_alias :
+  bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) -> u32 -> (u32, u32) :=
+  | b e step last names room -> match true with
+    | _ when step = 0 -> (0, 0)
+    | _ when opposite (node_with b step tree_binding 0) -> (0, 0)
     | _ -> (
       let patterns := first_child b step;
       let binder   := first_child b patterns;
-      let value    := next_sibling b patterns;
+      let slot     := next_sibling b patterns;
+      let value    := match node_kind b slot = tree_signature with
+        | true  -> next_sibling b slot
+        | false -> slot;
+      let (name, left) := lift_call_name b value room;
+      let (original, _, _) := names;
       match true with
-        | _ when opposite (node_kind b binder = tree_name) -> 0
-        | _ when 0 < next_sibling b binder                 -> 0
-        | _ when 0 < next_sibling b value -> 0
-        | _ when lift_is_use b e value (lift_meaning last) last -> binder
-        | _ when lift_prefix_use b e value names                -> binder
-        | _                                                     -> 0
+        | _ when name = 0 -> (0, 0)
+        | _ when opposite (node_kind b binder = tree_name) -> (0, 0)
+        | _ when 0 < next_sibling b binder                 -> (0, 0)
+        | _ when 0 < next_sibling b value -> (0, 0)
+        | _ when opposite (lift_alias_use b e name last names) -> (0, 0)
+        | _ when slot = value               -> (binder, left - 1)
+        // The name on the right may already carry the expected type.
+        // Compare the signature with the original binding instead.
+        | _ when marked_type b e binder = 0 -> (0, 0)
+        | _ when inst_same_type e (marked_type b e binder) (marked_type b e original) ->
+          (binder, left - 1)
+        | _ -> (0, 0)
     )
+
+let lift_alias_use : bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) -> bool :=
+  | b e name last names -> match lift_is_use b e name (lift_meaning last) last with
+    | true  -> true
+    | false -> lift_prefix_use b e name names
 
 // Return the remaining budget (zero to decline) and the number of calls.
 // Every use must head a plain call. Descend into its arguments,
