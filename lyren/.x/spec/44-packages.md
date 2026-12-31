@@ -82,6 +82,67 @@ Editor hover shows declared origin, constraint and locked version; opening resol
 
 **Conditional dependencies.** Optionality lives on edge conditions; active edges are mandatory. Target/host tool selection must be total and unambiguous (explicit portable fallbacks apply only to unmatched targets, never after fetch/verify/build/link errors). Features default off, combine additively with positive guards only (exclusive choices use explicit provider parameters; [runtime plugins](36-freestanding.md#dynamic-linking-and-plugins) and CPU dispatch are separate). Check disabled descriptors/catalog refs locally without querying origins, requesting credentials, fetching or adding imports/units (referencing a disabled dep fails name resolution; enabled unused deps may still be dead-stripped). One lock may store multiple target/feature closures (fetch only the active closure unless prefetching; switching targets keeps other closures; frozen missing configs fail; failed updates preserve prior closures).
 
+## GitHub package paths and commit pins
+
+**Proposal for the full build library.** The [current driver](../../build/packages.md)
+only resolves local packages. A repository can publish several packages,
+each with its own release history. A consumer can also pin the Git commit
+that a particular release must come from.
+
+```lyren
+let env.std.build.(github)
+
+let catalog := (
+  json := github "acme/libs" "1.2.0" (
+    path   := "packages/json",
+    commit := "0123456789abcdef0123456789abcdef01234567",
+  ),
+  yaml := github "acme/libs" "2.0.0" (path := "packages/yaml",),
+)
+```
+
+`github` requires both a repository and a version requirement. It returns
+a function that takes one [record](07-defaults.md#expected-record-type)
+with optional fields `path` and `commit`, in that order. When a dependency
+is that function, the build library applies the default record. This keeps
+`github "acme/libs" "1.2.0"` for the root without a pin. To pin the root,
+pass only `(commit := "0123456789abcdef0123456789abcdef01234567",)` after
+the version.
+
+### Package root
+
+`path` defaults to `.`, the repository root. Otherwise use a relative path
+of nonempty components separated by `/`. Reject absolute paths, backslashes,
+`.` and `..` components and symlink aliases. Require a package at exactly
+that path in the verified release. Never search parents or fall back to
+the root. A sibling enters the graph only through a declared dependency.
+
+Scope the logical origin by the package path within the approved repository.
+This keeps the [choice rule](#choice-rule) and compatibility history separate
+even for two packages with the same name. Updating `json` alone leaves an
+unrelated `yaml` locked. Changing a local label preserves the selected package.
+Two paths at one revision may [share bytes](#physical-sharing) while their
+nominal types remain distinct.
+
+### Commit check
+
+`commit` adds a constraint to the version requirement. Use the full
+hexadecimal Git commit ID in the repository's object format. Reject
+abbreviations, branch names and tags. Before scoring candidates, require
+both a matching version and the same commit ID in the
+[verified manifest](#origins-publication-and-private-distribution) for
+that path and version. An absent or different revision fails the pin,
+even for identical source trees. Never fetch the pinned commit as a
+substitute for a mismatched release. The archive still needs its own
+SHA-256 check.
+
+Record the path, version, verified revision and content digest in the lock
+even without a consumer pin. Adding a matching pin keeps the same package
+identity. A frozen build checks the path, version and any pin against the
+locked evidence offline. A mismatch stops the operation and preserves the
+previous lock and store. See the
+[selection cases](../tests/packages/github/selection.lyr).
+
 ## Host-supplied dependencies
 
 Plugins require consumer-supplied dependencies as ordinary typed configuration inputs constraining an existing edge (no new keyword, directory search, singleton or implicit lookup):
