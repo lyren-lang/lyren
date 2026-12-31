@@ -2,7 +2,7 @@
 // keeps every code unit. File input requires and consumes one signature.
 let env.core.(
   array.(slice, vec),
-  bool.(bool, false, true),
+  bool.(false, true),
   effect.(attempt, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref, stack),
@@ -10,7 +10,7 @@ let env.core.(
   result.(err, ok),
   text.(bytes, str, string),
 )
-let env.std.(encoding.binary, encoding.utf16.ascii, text.normal)
+let env.std.(encoding.binary, encoding.utf16.ascii, encoding.utf16.mixed, text.normal)
 
 let {pub} flaw := (
   | no_mark
@@ -127,108 +127,11 @@ let decode_chunk :
     match 4 ≤ limit ∧ n ≤ limit - 4 ∧ next < slice.len data with
       | true  -> (
         match order with
-          | binary.little -> fill_utf8_le (limit - n) next data buf limit n
-          | binary.big    -> fill_utf8_be (limit - n) next data buf limit n
+          | binary.little -> mixed.fill_utf8_le (limit - n) next data buf limit n
+          | binary.big    -> mixed.fill_utf8_be (limit - n) next data buf limit n
       )
       | false -> ((u64 next << 32) | u64 n)
   )
-
-let fill_utf8_le :
-  u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 -> u32 -> u64 / state s :=
-  | rem at data buf limit out
-    when 0 < rem
-      ∧ 2 ≤ slice.len data
-      ∧ at ≤ slice.len data - 2
-      ∧ limit ≤ slice.len buf
-      ∧ 4 ≤ limit
-      ∧ out ≤ limit - 4 -> (
-        let lo := data[at];
-        let hi := data[at + 1];
-        match hi with
-          | 0 when lo < 128 -> (
-            buf[out] := lo;
-            fill_utf8_le (rem - 1) (at + 2) data buf limit (out + 1)
-          )
-          | _ -> (
-            let unit := u32 lo | (u32 hi << 8);
-            match write_utf8_unit false unit at data buf limit out with
-              | 0 -> ((u64 at << 32) | u64 out)
-              | 2 -> fill_utf8_le (rem - 1) (at + 2) data buf limit (out + 2)
-              | 3 -> fill_utf8_le (rem - 1) (at + 2) data buf limit (out + 3)
-              | _ -> fill_utf8_le (rem - 1) (at + 4) data buf limit (out + 4)
-          )
-      )
-  | _ at _ _ _ out -> ((u64 at << 32) | u64 out)
-
-let fill_utf8_be :
-  u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 -> u32 -> u64 / state s :=
-  | rem at data buf limit out
-    when 0 < rem
-      ∧ 2 ≤ slice.len data
-      ∧ at ≤ slice.len data - 2
-      ∧ limit ≤ slice.len buf
-      ∧ 4 ≤ limit
-      ∧ out ≤ limit - 4 -> (
-        let hi := data[at];
-        let lo := data[at + 1];
-        match hi with
-          | 0 when lo < 128 -> (
-            buf[out] := lo;
-            fill_utf8_be (rem - 1) (at + 2) data buf limit (out + 1)
-          )
-          | _ -> (
-            let unit := (u32 hi << 8) | u32 lo;
-            match write_utf8_unit true unit at data buf limit out with
-              | 0 -> ((u64 at << 32) | u64 out)
-              | 2 -> fill_utf8_be (rem - 1) (at + 2) data buf limit (out + 2)
-              | 3 -> fill_utf8_be (rem - 1) (at + 2) data buf limit (out + 3)
-              | _ -> fill_utf8_be (rem - 1) (at + 4) data buf limit (out + 4)
-          )
-      )
-  | _ at _ _ _ out -> ((u64 at << 32) | u64 out)
-
-// Returns UTF-8 byte count written (2, 3, or 4), or 0 for an unmatched surrogate.
-let write_utf8_unit :
-  bool -> u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 -> u32 -> u32 / state s :=
-  | _ unit _ _ buf limit out
-    when unit < 2048 ∧ limit ≤ slice.len buf ∧ 4 ≤ limit ∧ out ≤ limit - 4 -> (
-      let hi := (unit >> 6) & 31;
-      buf[out] := u8 (192 | hi);
-      buf[out + 1] := u8 (128 | (unit & 63));
-      2
-    )
-  | is_big unit at data buf limit out
-    when unit - 55296 < 1024
-      ∧ 4 ≤ slice.len data
-      ∧ at ≤ slice.len data - 4
-      ∧ limit ≤ slice.len buf
-      ∧ 4 ≤ limit
-      ∧ out ≤ limit - 4 -> (
-        let second := match is_big with
-          | true  -> ((u32 data[at + 2] << 8) | u32 data[at + 3])
-          | false -> (u32 data[at + 2] | (u32 data[at + 3] << 8));
-        match second - 56320 < 1024 with
-          | false -> 0
-          | true  -> (
-            let code := 65536 + ((unit - 55296) << 10) + (second - 56320);
-            buf[out] := u8 (240 | ((code >> 18) & 7));
-            buf[out + 1] := u8 (128 | ((code >> 12) & 63));
-            buf[out + 2] := u8 (128 | ((code >> 6) & 63));
-            buf[out + 3] := u8 (128 | (code & 63));
-            4
-          )
-      )
-  | _ unit _ _ _ _ _ when unit - 55296 < 2048 -> 0
-  | _ unit _ _ buf limit out
-    when limit ≤ slice.len buf ∧ 4 ≤ limit ∧ out ≤ limit - 4 -> (
-      let b0 := (unit >> 12) & 15;
-      let b1 := (unit >> 6)  & 63;
-      buf[out] := u8 (224 | b0);
-      buf[out + 1] := u8 (128 | b1);
-      buf[out + 2] := u8 (128 | (unit & 63));
-      3
-    )
-  | _ _ _ _ _ _ _ -> 0
 
 // Read a scalar inside a larger packet. A complete unit proves that
 // adding two to its offset stays within the input, even at the u32 limit.

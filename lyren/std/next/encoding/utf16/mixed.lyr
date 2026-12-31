@@ -1,0 +1,129 @@
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(state),
+  mem.(mut),
+  num.(u8, u32, u64),
+  text.(bytes),
+)
+let env.std.encoding.utf16.ascii
+
+// The caller reserves four bytes per step. A non-surrogate unit
+// writes its bytes here. Only the pair path needs a second unit.
+// After one ASCII byte, resume packed reads even inside a mixed chunk.
+// next includes that byte, so each byte since out consumed two input
+// bytes. One fuel step covers at least one output byte.
+let {package} fill_utf8_le :
+  u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 -> u32 -> u64 / state s :=
+  | rem at data buf limit out
+    when 0 < rem
+      ∧ 2 ≤ slice.len data
+      ∧ at ≤ slice.len data - 2
+      ∧ limit ≤ slice.len buf
+      ∧ 4 ≤ limit
+      ∧ out ≤ limit - 4 -> (
+        let unit := (u32 data[at] | (u32 data[at + 1] << 8));
+        match 0 with
+          | _ when unit < 128 -> (
+            buf[out] := u8 unit;
+            let next := ascii.run rem (at + 2) data buf limit (
+              out + 1
+            ) 0xff80ff80ff80ff80 0;
+            let stop := at + (next - out) * 2;
+            fill_utf8_le (rem - 1) stop data buf limit next
+          )
+          | _ when unit < 2048 ∧ 2 ≤ slice.len buf ∧ out ≤ slice.len buf - 2 -> (
+            let hi := (unit >> 6) & 31;
+            buf[out] := u8 (192 | hi);
+            buf[out + 1] := u8 (128 | (unit & 63));
+            fill_utf8_le (rem - 1) (at + 2) data buf limit (out + 2)
+          )
+          | _ when unit - 55296 < 2048 -> (
+            match write_pair false unit at data buf limit out with
+              | 0 -> ((u64 at << 32) | u64 out)
+              | _ -> fill_utf8_le (rem - 1) (at + 4) data buf limit (out + 4)
+          )
+          | _ when 3 ≤ slice.len buf ∧ out ≤ slice.len buf - 3 -> (
+            let hi  := (unit >> 12) & 15;
+            let mid := (unit >> 6)  & 63;
+            buf[out] := u8 (224 | hi);
+            buf[out + 1] := u8 (128 | mid);
+            buf[out + 2] := u8 (128 | (unit & 63));
+            fill_utf8_le (rem - 1) (at + 2) data buf limit (out + 3)
+          )
+          | _ -> ((u64 at << 32) | u64 out)
+      )
+  | _ at _ _ _ out -> ((u64 at << 32) | u64 out)
+
+// Keep byte order outside the loop. The same masks as the initial
+// run select the other byte of each big-endian unit.
+let {package} fill_utf8_be :
+  u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 -> u32 -> u64 / state s :=
+  | rem at data buf limit out
+    when 0 < rem
+      ∧ 2 ≤ slice.len data
+      ∧ at ≤ slice.len data - 2
+      ∧ limit ≤ slice.len buf
+      ∧ 4 ≤ limit
+      ∧ out ≤ limit - 4 -> (
+        let unit := ((u32 data[at] << 8) | u32 data[at + 1]);
+        match 0 with
+          | _ when unit < 128 -> (
+            buf[out] := u8 unit;
+            let next := ascii.run rem (at + 2) data buf limit (
+              out + 1
+            ) 0x80ff80ff80ff80ff 8;
+            let stop := at + (next - out) * 2;
+            fill_utf8_be (rem - 1) stop data buf limit next
+          )
+          | _ when unit < 2048 ∧ 2 ≤ slice.len buf ∧ out ≤ slice.len buf - 2 -> (
+            let hi := (unit >> 6) & 31;
+            buf[out] := u8 (192 | hi);
+            buf[out + 1] := u8 (128 | (unit & 63));
+            fill_utf8_be (rem - 1) (at + 2) data buf limit (out + 2)
+          )
+          | _ when unit - 55296 < 2048 -> (
+            match write_pair true unit at data buf limit out with
+              | 0 -> ((u64 at << 32) | u64 out)
+              | _ -> fill_utf8_be (rem - 1) (at + 4) data buf limit (out + 4)
+          )
+          | _ when 3 ≤ slice.len buf ∧ out ≤ slice.len buf - 3 -> (
+            let hi  := (unit >> 12) & 15;
+            let mid := (unit >> 6)  & 63;
+            buf[out] := u8 (224 | hi);
+            buf[out + 1] := u8 (128 | mid);
+            buf[out + 2] := u8 (128 | (unit & 63));
+            fill_utf8_be (rem - 1) (at + 2) data buf limit (out + 3)
+          )
+          | _ -> ((u64 at << 32) | u64 out)
+      )
+  | _ at _ _ _ out -> ((u64 at << 32) | u64 out)
+
+// A zero result leaves both offsets at the suspect unit. The caller
+// reads it again to report the precise failure and input offset.
+let write_pair :
+  bool -> u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 -> u32 -> u32 / state s :=
+  | is_big unit at data buf limit out
+    when unit - 55296 < 1024
+      ∧ 4 ≤ slice.len data
+      ∧ at ≤ slice.len data - 4
+      ∧ limit ≤ slice.len buf
+      ∧ 4 ≤ limit
+      ∧ out ≤ limit - 4 -> (
+        let second := match is_big with
+          | true  -> ((u32 data[at + 2] << 8) | u32 data[at + 3])
+          | false -> (u32 data[at + 2] | (u32 data[at + 3] << 8));
+        match second - 56320 < 1024 with
+          | false -> 0
+          | true  -> (
+            let code := 65536 + ((unit - 55296) << 10) + (second - 56320);
+            buf[out] := u8 (240 | ((code >> 18) & 7));
+            buf[out + 1] := u8 (128 | ((code >> 12) & 63));
+            buf[out + 2] := u8 (128 | ((code >> 6) & 63));
+            buf[out + 3] := u8 (128 | (code & 63));
+            4
+          )
+      )
+  | _ _ _ _ _ _ _ -> 0
+
+let env.module := env.std.encoding.utf16.mixed
