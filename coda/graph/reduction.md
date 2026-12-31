@@ -240,9 +240,13 @@ page count. This also works at the [4 GiB limit](../.x/spec/semantics.md).
 [steady.lyr](steady.lyr) checks the loop members for calls and memory
 changes in one walk. A call blocks ordinary hoisting, unless it is a
 [quiet call](README.md#quiet-calls) that left the loop. A memory barrier
-still allows pure computations. Limit speculative reads to loops of at
-most 16 blocks in unthreaded, unmetered modules. The address and the
-load share the usual twelve-instruction budget with other invariants.
+still allows pure computations. Only unthreaded, unmetered modules qualify.
+In loops of up to 16 blocks the load can be anywhere. In loops of 17
+through 32 blocks first look for a fixed, in-bounds load in the header.
+Every trip visits it. This limits the risk of keeping values live over
+many branches just for a rare path. Still check all paths back to the
+header for writes. The address and the load share the usual
+twelve-instruction budget with other invariants.
 Only after both fit can the old load be omitted. See the
 [boundary cases](../../tests/compiler/coda/graph/forward.md#fixed-reads).
 

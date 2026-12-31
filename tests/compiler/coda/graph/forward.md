@@ -52,6 +52,16 @@ a byte store on the way back to the header makes the three terms
 The [pass tests](frame_accesses.txt) cover all four scalar widths,
 wrap, a second page, changes on a back edge or only on exit, a metered
 loop and a threaded module. The [runs](rewrites.txt) check both forms.
+
+[wide_reads](modules/wide_reads.coda) has 32 blocks in the loop and
+two ways back to its header. The last word of the page supplies 5
+on every trip. At count two add 3 from the preceding byte as well.
+Starting at four with no early exit gives 23. Stopping at guard 8
+gives 10. The [result](modules/wide_reads_less.coda) moves both reads.
+Remove either back edge to leave 17 blocks. A store on just one of
+the two paths, an unproved header address or a 33rd loop block must
+prevent both moves. A store on exit does not reach another iteration.
+
 See [fixed addresses](../../../../coda/graph/reduction.md#a-read-at-a-fixed-address).
 
 ## Disjoint fields
