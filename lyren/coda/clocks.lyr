@@ -63,13 +63,17 @@ let clock_place : bytes -> bytes -> u32 -> u32 -> u32 :=
     | false -> emit_const32 e f place at
     | true  -> emit_header e f (work_clock + place - clock_wake_at) at
 
-// Wait for a span in nanoseconds. With no other task the program sleeps at once.
+// Wait for a span in nanoseconds. With no other task the program sleeps at once. So does
+// the work of a defer behind a cancellation, as nobody would poll it again.
 let clock_pass : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f span at -> (
     let stop := emit_binary e f op_add (clock_read e f at) span at;
-    match st_stops f with
-      | false -> clock_sleep e f stop at
-      | true  -> (
+    let work := load_word f st_work_off;
+    match true with
+      | _ when opposite (st_stops f) -> clock_sleep e f stop at
+      | _ when work = st_work_ends   -> clock_sleep e f stop at
+      | _ when 0 < work              -> clock_pass_work e f work stop at
+      | _ -> (
         let ask  := ir_new_block e f 0 0 at;
         let look := ir_new_block e f 0 0 at;
         let done := ir_new_block e f 0 0 at;
@@ -83,6 +87,27 @@ let clock_pass : bytes -> bytes -> u32 -> u32 -> u32 :=
         let _    := host_when e f (emit_binary e f op_lt_u now stop at) ask done;
         ir_enter_block f done
       )
+  )
+
+// A wait in work that nothing has cancelled yet. It gives turns until its time, or until a
+// cancellation comes, and sleeps for what is left then.
+let clock_pass_work : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f work stop at -> (
+    let ask  := ir_new_block e f 0 0 at;
+    let gone := ir_new_block e f 0 0 at;
+    let done := ir_new_block e f 0 0 at;
+    let _    := ir_end_jump f ask 0 0;
+    let _    := ir_enter_block f ask;
+    let _    := st_work_seen e f work gone at;
+    let _    := clock_lower e f stop at;
+    let _    := st_work_stop e f work at;
+    let _    := st_work_seen e f work gone at;
+    let now  := clock_word e f clock_now_at at;
+    let _    := host_when e f (emit_binary e f op_lt_u now stop at) ask done;
+    let _    := ir_enter_block f gone;
+    let _    := clock_sleep e f stop at;
+    let _    := ir_end_jump f done 0 0;
+    ir_enter_block f done
   )
 
 // Nobody sleeps longer than until this time.
