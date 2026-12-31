@@ -512,7 +512,11 @@ only runs after rejection. A proof of `x <= x` still proves `y <= y`.
   multiplier and a constant offset on `n` or `n * n`. For a closed square
   [solutions.lyr](solutions.lyr) takes two limbs at a time, most significant
   first. Each pair contributes one base-`10^9` digit to the candidate root
-  `r`. Multiplication checks `r*r = q` before supplying it, including zero.
+  `r`. Keep the leading digit directly. Each later digit replaces the high
+  limb of its consumed pair in the private copy. Its link points to the
+  preceding root prefix. The input is untouched, and the checker can
+  release all trial remainders before multiplying to check `r*r = q`,
+  including zero.
   On success the checker can release the multiplication scratch while
   keeping the root. On failure it can also release the candidate and its
   remainders before the independent check for an impossible index.
