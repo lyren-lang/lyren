@@ -375,6 +375,18 @@ a second input with the same literal offset, and stores on both sides
 of the memory limit. Packing the first two bytes with a shifted operand
 makes the byte case enter the pass in [zeros.lyr](../../../../coda/arch/aarch64/zeros.lyr).
 
+In [load_swaps](../graph/modules/load_swaps.coda) a walk follows the
+word at offset 8 and checks the previous index at the end of the chain.
+The new index lands in the register for the previous one. On a lone
+jump [steps.lyr](../../../../coda/arch/aarch64/steps.lyr) can use x16
+for the address, copy the parent and load the child into its final
+register. Start at −8 to wrap the addition to zero, or at 65527 to
+trap on a word crossing the end of memory. `marked` has a third input,
+set to 2 only when the walk takes a step. `narrow` reads the low byte
+of 300 and visits 44. A word load there would end the walk too soon.
+The mutations lose the parent, change the offset or marker, or accept
+the byte load.
+
 [Broadcast stores](../graph/modules/broadcast_stores.coda) repeat the
 four distinct bytes of a word starting at address 1. `page` reaches the
 last byte with the second vector. `last` ends at displacement 252.

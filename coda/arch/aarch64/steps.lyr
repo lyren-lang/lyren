@@ -17,7 +17,75 @@ let env.package.arch.encoder
 let env.package.arch.behind
 
 let {pub} move : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b d x to -> encoder.move b d x to
+  | b d x to -> match x with
+    | _ when x = bank.spare -> match swap b d to with
+      | 0    -> encoder.move b d x to
+      | next -> next
+    | _                     -> encoder.move b d x to
+
+// A tree walk can carry the current index D and a child loaded into A.
+// order.lyr breaks the cycle with x16, which dies on the final move.
+// Before copying x16 to D, match both preceding moves in full.
+//   add wA, wB, #k            add w16, wB, #k
+//   ldr wA, [x28, wA, uxtw]   mov xA, xD
+//   mov x16, xA               ldr wD, [x28, w16, uxtw]
+//   mov xA, xD
+//   mov xD, x16
+// The addition still wraps at 32 bits. The load keeps its position
+// relative to every other memory operation and every possible trap.
+let swap : bytes -> u32 -> u32 -> u32 :=
+  | b d to -> match cells.load4 b tables.jump_moves with
+    | 0 -> 0
+    | start when to - start = 8  -> copies b d start to 0
+    | start when to - start = 12 -> (
+      let word := cells.load4 b start;
+      // A MOVZ of the low 16 bits for an independent third input.
+      match word - 1384120320 < 2097152 with
+        | true  -> copies b d start to word
+        | false -> 0
+    )
+    | _                          -> 0
+
+let copies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b d start to word -> (
+    let copy := cells.load4 b (to - 4);
+    let a    := copy % 32;
+    match a with
+      | _ when a = d -> 0
+      | _ when bank.last_free < a + 1 -> 0
+      | _ when bank.last_free < d + 1 -> 0
+      | _ when copy = 2852127712 + 65536 * d + a ->
+        match cells.load4 b (to - 8) with
+          | saved when saved = 2852127712 + 65536 * a + bank.spare ->
+            with_literal b a d start word
+          | _                                                      -> 0
+      | _                                        -> 0
+  )
+
+let with_literal : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b a d start word -> match word with
+    | 0 -> redirected b a d start
+    | _ when word % 32 = a -> 0
+    | _ when word % 32 = d -> 0
+    | _ when word % 32 < bank.last_free -> match redirected b a d start with
+      | 0    -> 0
+      | next -> encoder.word b word next
+    | _                                 -> 0
+
+// Match LDR W with UXTW, and ADD W with an unshifted immediate.
+// In particular a wide address or a sign extension cannot use this.
+let redirected : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b a d start -> match cells.load4 b (start - 4) with
+    | load when load = 3093317632 + 32 * bank.memory + 65537 * a ->
+      match cells.load4 b (start - 8) with
+        | add when add - 285212672 < 4194304 -> match add % 32 with
+          | dest when dest = a ->
+            encoder.word b (add - a + bank.spare) (start - 8)
+              |> encoder.move b a d
+              |> encoder.load_half_at b d bank.memory bank.spare
+          | _                  -> 0
+        | _                                  -> 0
+    | _                                                          -> 0
 
 // The literal v in a register. An i32 has zeros above it, as everywhere.
 let {pub} literal : bytes -> u32 -> u32 -> u32 -> u32 :=
