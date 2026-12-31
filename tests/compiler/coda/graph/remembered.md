@@ -18,6 +18,7 @@ stays the same with and without the log.
 
 | Part | Where the mistake shows |
 | --- | --- |
+| `frame_capacity`, `frame_caller`, `frame_exposed` | Change the initial room, a caller's charge or the exports. Replaying [the unchanged leaf](modules/frame_gaps.coda) can then miss an overlapping store. |
 | `passes`, `memory`, `threads`, `vectors`, `level_calls` | The setting: other passes, a larger memory, a thread, a vector in another function, a call that keeps some room |
 | `callee_write`, `callee_grant` | Reuse a caller across a change to a store behind a tail call or to the scale of a writable host argument. Lower the replay margin so a small module exercises a hit. |
 | `retest_write` | [Changing a callee](modules/retest_calls.coda) makes its store overlap a read exposed by a guard split. Check that the caller reloads it. |

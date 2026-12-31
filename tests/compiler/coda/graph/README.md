@@ -120,7 +120,8 @@ checks literals/decisions/quotients at 0, 2, 13, 14, last 3 words, `k * n`, and 
 (at `k * n`, `x < k * n` -> 0, `zero` traps, `overflow` -> 1; [#3987](https://github.com/lyren-lang/lyren/issues/3987)).
 
 [Suite 52](passes.lyr) runs [passes.txt](passes.txt), [bounds.txt](bounds.txt),
-[remaining.txt](remaining.txt), and [forwarding.txt](forwarding.txt) on the
+[remaining.txt](remaining.txt), [forwarding.txt](forwarding.txt), and
+[frame_accesses.txt](frame_accesses.txt) on the
 [optimizer](../../../../coda/graph/README.md#optimize-a-module) ([runs.lyr](runs.lyr)
 reuses action rows; `NAME | MODULE | EDIT | REQUEST | ANSWER`; for `stretched`, `d` =
 chain length reading block 0, `p` = scaled sum near value limit; `window` uses

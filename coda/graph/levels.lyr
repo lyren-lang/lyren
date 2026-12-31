@@ -14,6 +14,8 @@ let env.package.graph.code
 
 let env.package.graph.flow
 
+let env.package.graph.names
+
 // A caller has so many bytes for the table: four for each block with what is taken at its
 // start and 1 more, or 0 before a way led there, and two for each one that waits for its
 // turn.
@@ -31,9 +33,14 @@ let {pub} at_start : bytes -> u32 -> u32 -> u32 :=
 // Fill the table for a function of COUNT blocks that flow.lyr knows. Return whether all of
 // it holds.
 let {pub} find : bytes -> u32 -> u32 -> bool :=
-  | b to count -> (
+  | b to count -> measure b to 0 count
+
+// The survey for loads passes the function number plus one and records call depths in
+// names.values. Readers that only ask for block levels keep no marks.
+let {pub} measure : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b to gather count -> (
     let _ := cells.clear b to (to + 4 * count);
-    reach b to 0 1 0 |> blocks b to
+    reach b to 0 1 0 |> blocks b gather to
   )
 
 let reach : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -43,55 +50,58 @@ let reach : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     count + 1
   )
 
-let blocks : bytes -> u32 -> u32 -> bool :=
-  | b to count -> match count with
+let blocks : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b gather to count -> match count with
     | 0 -> true
     | _ -> (
       let n    := cells.load b (waiting to + 2 * (count - 1));
       let from := flow.start b n |> code.after_list b;
       let last := flow.ending b n;
-      let took := cells.load4 b (to + 4 * n) |> walk b from last;
+      let took := cells.load4 b (to + 4 * n) |> walk b gather from last;
       match took with
         | 0 -> false
         | _ -> match code.finish b last with
-          | words.return   -> level b to took (count - 1)
-          | words.tail     -> level b to took (count - 1)
-          | words.tail_ref -> level b to took (count - 1)
-          | words.trap     -> blocks b to (count - 1)
-          | words.endless  -> blocks b to (count - 1)
-          | words.jump     -> follow b to last took (count - 1)
-          | words.switch   -> follow b to last took (count - 1)
+          | words.return   -> level b gather to took (count - 1)
+          | words.tail     -> (
+            let _ := note b gather last 1;
+            level b gather to took (count - 1)
+          )
+          | words.tail_ref -> level b gather to took (count - 1)
+          | words.trap     -> blocks b gather to (count - 1)
+          | words.endless  -> blocks b gather to (count - 1)
+          | words.jump     -> follow b gather to last took (count - 1)
+          | words.switch   -> follow b gather to last took (count - 1)
     )
 
-let level : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b to took count -> match took with
-    | 1 -> blocks b to count
+let level : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b gather to took count -> match took with
+    | 1 -> blocks b gather to count
     | _ -> false
 
-let follow : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b to last took count -> (
+let follow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b gather to last took count -> (
     let (way, left) := code.first_edge b last;
-    targets b to took way left count
+    targets b gather to took way left count
   )
 
-let targets : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b to took way left count -> match left with
-    | 0 -> blocks b to count
+let targets : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b gather to took way left count -> match left with
+    | 0 -> blocks b gather to count
     | _ -> (
       let (following, rest) := code.next_edge b way left;
       let n    := cells.load b way;
       let here := cells.load4 b (to + 4 * n);
       match here with
-        | 0 -> reach b to n took count |> targets b to took following rest
-        | _ when here = took -> targets b to took following rest count
+        | 0 -> reach b to n took count |> targets b gather to took following rest
+        | _ when here = took -> targets b gather to took following rest count
         | _                  -> false
     )
 
 // What is taken and 1 more at the end of a block, or 0 if that is less than nothing or
 // more than any module has.
 // Only enter (36) and leave (37) change the level. Spend counts units.
-let walk : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at last taken -> match at with
+let walk : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b gather at last taken -> match at with
     | _ when at = last -> taken
     | _ -> (
       let cell := cells.load b at;
@@ -99,9 +109,46 @@ let walk : bytes -> u32 -> u32 -> u32 -> u32 :=
       match cell % 256 with
         | 36 -> match cells.load4 b (at + 2) with
           | n when most - taken < n -> 0
-          | n -> walk b next last (taken + n)
+          | n -> walk b gather next last (taken + n)
         | 37 -> match cells.load4 b (at + 2) with
-          | n when n < taken -> walk b next last (taken - n)
+          | n when n < taken -> walk b gather next last (taken - n)
           | _                -> 0
-        | _  -> walk b next last taken
+        | 30 -> (
+          let _ := match gather with
+            | 0 -> 0
+            | _ -> (
+              let f := gather - 1;
+              let n := names.values b f % 2147483648;
+              names.set_values b f (2147483648 + n)
+            );
+          walk b gather next last taken
+        )
+        | 21 -> (
+          let _ := note b gather at taken;
+          walk b gather next last taken
+        )
+        | 62 -> exposed b gather at next last taken
+        | 70 -> exposed b gather at next last taken
+        | _  -> walk b gather next last taken
+    )
+
+// A reference or spawn can expose the full allowance.
+let exposed : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b gather at next last taken -> (
+    let _ := note b gather at 1;
+    walk b gather next last taken
+  )
+
+// Keep one plus the least total taken by the caller on any path.
+let note : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b gather at n -> match gather with
+    | 0 -> 0
+    | _ -> (
+      let f     := cells.load b (at + 2);
+      let state := names.values b f;
+      let mark  := state - state % 2147483648;
+      match state % 2147483648 with
+        | 0                -> names.set_values b f (mark + n)
+        | old when n < old -> names.set_values b f (mark + n)
+        | _                -> 0
     )

@@ -28,6 +28,31 @@ block 3: v = load32 a                 block 3 (v):
 
 - **Dead store elimination:** In single-threaded modules, a literal-range store is dropped if a [later in-block store covers it](../../tests/compiler/coda/graph/forward.md#covered-stores) before any possible read (checks/charges may intervene since post-trap memory is [unobservable](../.x/spec/semantics.md); eliminates fixed-address multi-return slots after [`embed`](embed.md)).
 
+### Addresses relative to room
+
+In a single-threaded module, [levels](levels.lyr) checks that every
+reachable block has one nonnegative depth and every return and tail
+call restores the entry depth. If this holds throughout the module,
+each `room` read in the same activation is `R - d`, where `R` is the
+unknown entry allowance and `d` is the depth at the read. Therefore
+
+```text
+(m * (R - d) + p) - (m * (R - e) + q) = p - q + m * (e - d) mod 2^32
+```
+
+For a unit scale and a literal address, use `0 ≤ R - d ≤ C - d`.
+The [entry bound](level.lyr) `C` starts at the initial room and
+subtracts the smallest depth among direct callers. A reference, tail
+call, export or missing caller keeps the full allowance. If the
+interval is empty or the unsigned difference can cross zero, keep
+the read. Test both access widths even for an exact difference.
+
+The [memory version table](memory_versions.lyr) keeps 128 recent
+depths tagged with the full value number. On a miss or a failed
+level check use the ordinary affine proof. A disjointness proof only
+permits looking through a write. Every charge and the original
+possibly trapping access remain. See [examples](../../tests/compiler/coda/graph/forward.md#frame-addresses).
+
 ## Redundant and implied checks
 
 A dominated duplicate check is dropped (without `ranges`'s per-block capacity limit). Checks on related fields also imply one another using dominating per-base comparisons and [fixed low bits](../../tests/compiler/coda/graph/forward.md#field-residues): in [aligned_fields.coda](../../tests/compiler/coda/graph/modules/aligned_fields.coda), `16*i + 18 < 64` allows groups `0..3` so `16*i + 24 ≤ 56` drops `< 61` (keeps `< 56`, keeps intervening writes).

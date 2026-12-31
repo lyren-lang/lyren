@@ -41,7 +41,7 @@ any other pass is a `malformed request`.
 | `move` | Which one has the only call or tail call to them | A function that already holds another one moves with it. The one inside has no caller then. What a moved function calls has two calls until `uncalled` runs, and stays |
 | `dead` | Whether they [act, trap or may not end](summary.lyr) | The next request asks again. By then a function can only do less |
 | `once` | Whether each gives back [the room that it takes](level.lyr) | Nothing, since no pass changes that |
-| `loads`, [`retest`](thread.md#a-guard-repeated-after-a-join) | Which bytes calls may write | Check those effects again before forwarding a read |
+| `loads`, [`retest`](thread.md#a-guard-repeated-after-a-join) | Which bytes calls may write and [how much room they can leave](checks.md#addresses-relative-to-room) | Recheck writes and rebuild entry bounds. Reserve two units per work cell for the whole level survey even on a suffix |
 | [`callers`](bounds.md#bounds-from-callers) | Bounds on arguments at every direct call | Pay for the first walk of the entire module again. Only the second walk resumes at the next function |
 
 So `inline` and `move` in parts can write a few more functions in place of calls. [portion.lyr](portion.lyr) decides where to stop:

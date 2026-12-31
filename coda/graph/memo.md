@@ -42,6 +42,7 @@ The key has three parts:
 | | Whether every function leaves as much [room](level.lyr) as it found | `frames`, `once` |
 | Form | The code, in which the function has the name 0 and each callee the number of its first call | All |
 | Context | The [room that is left](depth.lyr) when the function starts | `frames` |
+| | One above the [upper bound on room](checks.md#addresses-relative-to-room) at entry, or zero if unavailable | `loads`, `retest` |
 | | For each callee: the types of its results | All |
 | | Whether a call of it [does nothing](summary.lyr) | `dead` |
 | | Whether it can tell how much room is left | `frames` |

@@ -26,6 +26,10 @@ let env.package.graph.stand
 
 let env.package.graph.bounds
 
+let env.package.graph.level
+
+let env.package.graph.levels
+
 // Only the current loads pass owns these rows. The gap cache uses 256
 // bytes. Each of 32 definitions needs 76 bytes for its two states, the
 // grant count and at most eight (address, width, offset) triples.
@@ -428,6 +432,100 @@ let {pub} separate : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
         | false -> last < cells.load b (slot + 6) + 1
     )
 
+// The loads tables end before this space. A local pass that changes
+// charges does not run at the same time. Keep the level of each block
+// plus a small direct-mapped cache of room readings. Use the full SSA
+// number as the tag. A collision only loses the older proof.
+let snapshots := stand.charge_stop - 8 * 128
+
+let entry     := snapshots - 4
+
+let held      := entry - 4
+
+let taken     := held - levels.extent
+
+let slot_for : u32 -> u32 :=
+  | v -> snapshots + 8 * (v % 128)
+
+let {pub} frames : bytes -> u32 -> u32 :=
+  | b count -> match level.ceiling b (stand.name b) with
+    | 0     -> cells.store4 b entry 0
+    | limit -> match levels.find b taken count with
+      | false -> cells.store4 b entry 0
+      | true  -> (
+        let _ := cells.store4 b entry limit;
+        cells.clear b snapshots stand.charge_stop
+      )
+
+let {pub} block : bytes -> u32 -> u32 :=
+  | b n -> match cells.load4 b entry with
+    | 0 -> 0
+    | _ -> cells.store4 b held (levels.at_start b taken n + 1)
+
+let {pub} remember : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b op at v -> match op with
+    | _ when cells.load4 b entry = 0 -> 0
+    | 30 -> (
+      let _ := cells.store4 b (slot_for v) (v + 1);
+      cells.store4 b (slot_for v + 4) (cells.load4 b held)
+    )
+    | 36 -> cells.store4 b held (cells.load4 b held + cells.load4 b (at + 2))
+    | 37 -> cells.store4 b held (cells.load4 b held - cells.load4 b (at + 2))
+    | _  -> 0
+
+// An affine base is zero for a literal or one above an SSA value.
+// The saved depth also has one added. Zero means unknown.
+let reading : bytes -> u32 -> u32 :=
+  | b base -> match base with
+    | 0 -> 0
+    | _ -> (
+      let row := slot_for (base - 1);
+      match cells.load4 b row = base with
+        | true  -> cells.load4 b (row + 4)
+        | false -> 0
+    )
+
+// Each reading is the same unknown entry value minus a known depth.
+// Equal scales cancel the entry value, even in wrapping arithmetic.
+// A comparison to a literal can use the upper bound on the entry.
+let distances : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32) :=
+  | b a c -> match cells.load4 b entry with
+    | 0   -> affine.residues b a c 0
+    | cap -> (
+      let (x, m, p) := a;
+      let (y, n, q) := c;
+      let left  := reading b x;
+      let right := reading b y;
+      match true with
+        | _ when m = 0     -> match n with
+          | 1 when 0 < right -> bounded p q right cap false
+          | _                -> affine.residues b a c 0
+        | _ when n = 0     -> match m with
+          | 1 when 0 < left -> bounded q p left cap true
+          | _               -> affine.residues b a c 0
+        | _ when left = 0  -> affine.residues b a c 0
+        | _ when right = 0 -> affine.residues b a c 0
+        | _ when m = n     -> (
+          let d := p - q + m * (right - left);
+          (d, d)
+        )
+        | _                -> affine.residues b a c 0
+    )
+
+// room + offset - fixed has the unsigned range [lo, hi] unless it
+// crosses zero. Negating that range reverses both endpoints.
+let bounded : u32 -> u32 -> u32 -> u32 -> bool -> (u32, u32) :=
+  | fixed offset depth cap direct -> (
+    let lo := offset - fixed;
+    let hi := lo + (cap - depth);
+    match true with
+      | _ when cap < depth -> (0, bounds.most)
+      | _ when hi < lo     -> (0, bounds.most)
+      | _ when lo = 0      -> (0, bounds.most)
+      | _ when direct      -> (lo, hi)
+      | _                  -> (0 - hi, 0 - lo)
+  )
+
 // Cache distances from zero and from the largest word. Rounding
 // either down is conservative for all widths. The definitions
 // dominate the accesses, so later substitutions cannot change them.
@@ -439,7 +537,7 @@ let gap_between : bytes -> u32 -> u32 -> u32 :=
       | true  -> slot
       | false -> (
         let (a, c) := affine.align b (affine.address b y) (affine.address b x);
-        let (lo, hi) := affine.residues b a c 0;
+        let (lo, hi) := distances b a c;
         let _ := cells.store4 b slot key;
         let _ := cells.store b (slot + 4) (bounds.lesser lo 65535);
         let _ := cells.store b (slot + 6) (bounds.lesser (bounds.most - hi) 65535);

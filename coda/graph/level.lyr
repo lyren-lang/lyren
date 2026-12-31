@@ -4,10 +4,11 @@
 //
 // This asks for two things. A function has taken as much at a block whichever way led
 // there, and nothing where it returns or calls another one in its place. The programs of
-// C0 and of the full dialect are like that. No pass changes it, so a run asks only once.
+// C0 and of the full dialect are like that. Once can reuse the answer. Loads also asks
+// about the current set of direct calls.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -17,6 +18,8 @@ let env.package.graph.code
 let env.package.graph.flow
 
 let env.package.graph.levels
+
+let env.package.graph.names
 
 let env.package.graph.starts
 
@@ -35,19 +38,65 @@ let {pub} choose : bytes -> u32 :=
   | b -> match cells.load4 b answer with
     | 0 -> match cells.load4 b places.room with
       | 0 -> cells.store4 b answer 2
-      | _ -> match each b 0 with
+      | _ -> match each b 0 false with
         | true  -> cells.store4 b answer 1
         | false -> cells.store4 b answer 2
     | _ -> 0
 
-let each : bytes -> u32 -> bool :=
-  | b k -> match k with
+let each : bytes -> u32 -> bool -> bool :=
+  | b k gather -> match k with
     | _ when k = starts.count b -> true
     | _ -> (
-      let at    := starts.at b k;
-      let _     := flow.survey b at;
-      let count := code.blocks b at |> cells.load b;
-      match levels.find b places.notes count with
-        | true  -> each b (k + 1)
+      let at     := starts.at b k;
+      let _      := flow.survey b at;
+      let count  := code.blocks b at |> cells.load b;
+      let reader := match gather with
+        | false -> 0
+        | true  -> cells.load b at + 1;
+      match levels.measure b places.notes reader count with
+        | true  -> each b (k + 1) gather
         | false -> false
     )
+
+// Local passes leave the function weights in names.values available.
+// Use the high bit to mark functions reading room. Below it keep the
+// least consumption at any incoming call, plus one, or zero if not
+// yet seen. A call can only subtract from the module's initial room
+// when every function is balanced. Rebuild on each group: changes to
+// callers need not change the callee. A tail call, reference, thread
+// or export can expose the full initial allowance.
+let {pub} readings : bytes -> u32 :=
+  | b -> match true with
+    | _ when 0 < get (b, places.threads)   -> 0
+    | _ when cells.load4 b answer = 2      -> 0
+    | _ when cells.load4 b places.room = 0 -> cells.store4 b answer 2
+    | _ -> (
+      let _ := clear b (names.count b);
+      match each b 0 true with
+        | true  -> cells.store4 b answer 1
+        | false -> cells.store4 b answer 2
+    )
+
+let clear : bytes -> u32 -> u32 :=
+  | b count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := names.set_values b (count - 1) 0;
+      clear b (count - 1)
+    )
+
+// One above the entry bound, or zero to disable both the absolute
+// and relative facts. Include this number in the memo context.
+let {pub} ceiling : bytes -> u32 -> u32 :=
+  | b f -> match holds b with
+    | false -> 0
+    | true  -> match get (b, places.threads) with
+      | 0 when most < names.values b f -> (
+        let room := cells.load4 b places.room;
+        match names.values b f % 2147483648 with
+          | 0 -> room + 1
+          | _ when names.is_exported b f -> room + 1
+          | n when room < n - 1          -> 1
+          | n -> room - (n - 1) + 1
+      )
+      | _                              -> 0

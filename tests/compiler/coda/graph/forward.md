@@ -43,6 +43,24 @@ steps. Grouping adjacent stores lets the pass forward all 30 loads.
 The run takes 253 steps and the Wasm module grows from 1791 to 1808
 bytes compared with the single-store walk. Both return the bits of 30.0.
 
+## Frame addresses
+
+In [frame_gaps](modules/frame_gaps.coda) the caller takes 16 of 128
+bytes and the callee takes 16 more. Its first word covers [100, 104).
+After taking 8 more bytes it writes [96, 100), then [104, 108).
+The [first value survives](modules/frame_gaps_less.coda) by the
+[relative and absolute bounds](../../../../coda/graph/checks.md#addresses-relative-to-room).
+The [edits](frame_accesses.txt) close either gap by one byte or
+invalidate the entry bound with a second call, tail call, reference
+or export. A change to a caller also tests [replay](remembered.md).
+
+In [frame_paths](modules/frame_paths.coda), both arms take 8 bytes.
+Scaling both readings by four leaves a difference of 32. Adding 28
+to the second address keeps it one word below the first. A different
+depth on one arm or a one-byte overlap prevents the
+[rewrite](modules/frame_paths_less.coda). With only 23 bytes of room,
+the charge still traps. [Run both arms](rewrites.txt).
+
 ## Call grants
 
 In [packed_writes](modules/packed_writes.coda) the ninth store at offset
