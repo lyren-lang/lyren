@@ -147,8 +147,9 @@ and without an input behind it, and 24 bytes.
 | Result | Lowering |
 | --- | --- |
 | At most 8 bytes | One word |
+| 9 to 16 bytes | [Two results](../../coda/graph/imports.md#records-of-c) of the import, *built* |
 | Larger than 16 bytes, System V | The address of the place as the first input, a range. *Tried* |
-| 9 to 16 bytes, and larger ones on AAPCS64 | Refused: they come in two registers, or their address goes in one that no import reaches. A function of C with an output address helps |
+| Larger ones on AAPCS64 | Refused: their address goes in a register that no import reaches. A function of C with an output address helps |
 
 ### Exports
 

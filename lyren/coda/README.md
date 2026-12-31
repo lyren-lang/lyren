@@ -54,6 +54,12 @@ let main :=
 
 On Linux x86-64 use `x86_64-linux-none` and `sysv64` ([numbers.lyr](../../tests/next/foreign/numbers.lyr), run via `lyr exec --dialect full --native tests/next/foreign/numbers.lyr`). macOS links system libraries automatically; Linux objects with C symbols need `cc -no-pie` and C startup files (missing symbols fail at link time; programs without C imports stay standalone ELF). [c_imports.lyr](c_imports.lyr) preserves narrow-integer signedness at the [boundary](../../coda/system/README.md#functions-of-c), takes `f32` and `f64` but no fast type, up to 128 inputs and 128 reachable imports. These imports assume (unchecked) no callbacks and `<= 32 KiB` C stack; mark external effects `unsafe`. Unused declarations need no matching arm; calls require the build environment and cannot be reached by remade values. Unsupported in evaluator, generator, separate objects, and Wasm.
 
+[c_records.lyr](c_records.lyr) takes records with `layout c` by value, of at most 16
+bytes and with numbers only. A result of two words is a [second result](../../coda/graph/imports.md#records-of-c)
+of the import. See [what each convention does](hosts.md#records-by-value) with one.
+A `ptr` or `ptr_mut` input to a number or such a record gives C the address of the place
+and lets it touch the value there. A pointer that C returns is refused.
+
 On Apple silicon a [slice adapter](c_slices.lyr) handles imports returning
 `u32` that take at least one `slice u8` or `slice f32` (plain, `ref` or `mut`).
 Other inputs can be `u32`, `u64` or strict `f32`. Each slice takes two of the 128 input

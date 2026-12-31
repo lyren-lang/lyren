@@ -54,7 +54,7 @@ language has to decide first, and what these designs leave out themselves. And a
 | | Workers | Now for tasks that compute, stop and wait for a time or a lock, in [programs](suspension.md#6-workers) for Linux x86-64. Open for tasks that log or ask the host: [#9277](https://github.com/lyren-lang/lyren/issues/9277) has to say the order of the lines. [Step](#what-can-be-built-now) for [handlers and providers across threads](suspension.md#what-still-stays-with-the-parent) and for other targets |
 | [30](../.x/spec/30-execution.md) | Failures, `main` | Now for [printable failures and exit status](README.md). Open for [`stack_full`](recursion.md#what-is-left): [#10014](https://github.com/lyren-lang/lyren/issues/10014) has to say its capacity and charges. [Step](#what-can-be-built-now) for `net` beyond [local lines](lines.md) on macOS |
 | [31](../.x/spec/31-cost.md) | Bounds that a source states | Open: [#9355](https://github.com/lyren-lang/lyren/issues/9355) has to say how. Then the design [below](#bounds). Now for the bound of the stack on Linux and macOS |
-| [35](../.x/spec/35-abi.md), [36](../.x/spec/36-freestanding.md) | C, WebAssembly, processor features, boards | Now for [World mode](README.md#world-mode), [AVX2 detection](hosts.md#features-of-the-processor) and [functions of C](c_imports.lyr) with numbers, `bool`, slices and small records. Open for callbacks and interrupts: [#10016](https://github.com/lyren-lang/lyren/issues/10016) has to say how a module names the address of an export. [Step](#what-can-be-built-now) for the rest of both chapters |
+| [35](../.x/spec/35-abi.md), [36](../.x/spec/36-freestanding.md) | C, WebAssembly, processor features, boards | Now for [World mode](README.md#world-mode), [AVX2 detection](hosts.md#features-of-the-processor) and [functions of C](c_imports.lyr) with numbers, slices, and [records](c_records.lyr) of at most 16 bytes with the layout of C. Open for callbacks and interrupts: [#10016](https://github.com/lyren-lang/lyren/issues/10016) has to say how a module names the address of an export. [Step](#what-can-be-built-now) for the rest of both chapters |
 | [43](../.x/spec/43-operations.md) | Vecs | Now for [buffer requests](programs.md#4-requests), the [tail guard](vec_tails.lyr) of `spare`, which drops what it wrote unless `finish` comes, and `fixed`, whose slots lie in a frame and move along when the vec leaves that frame. A guard runs the destructors of its items too |
 | | Elements of size 0 | Now: a buffer of zero bytes with its capacity at the largest index |
 | | Iterators | Now for the [stages](programs.md#functions-that-a-call-makes) of `env.std.iter.pull` in a program, also of those [that fail](programs.md#values-that-can-fail). The calls between stages are [direct](#iterators), apart from a test of one word where two functions share a type |
@@ -86,7 +86,7 @@ In Coda, its lowerers and tools:
 | Step | Shown by |
 | --- | --- |
 | `wait` and `wake` in the lowerer for [macOS](../../coda/graph/threads.md), threads in the one for Linux on aarch64 | The worker tests there |
-| A [second result](hosts.md#records-by-value) at the boundary, for records of 9 to 16 bytes that a function of C gives | None yet |
+| [Records of C](hosts.md#records-by-value) above 16 bytes, those of which only one word finds a register, several `f32` alone on Apple silicon, and records in the exports for C | [`record_too_large`, `record_in_half`](../../tests/compiler/coda/next/c_refusals.txt) |
 | [Further features](../../coda/graph/features.md#what-is-not-there) of processors, with their tests | None yet |
 | For a board: a copy of `data` at the start, the base of flat memory, a status for a failure, and the bound of the stack, which the lowerer only checks at run time | None yet |
 | Object files for C with a memory, and a tool that reads [exports with a signature](../../coda/.x/spec/host.md#32-exports-with-a-signature) | None yet |
@@ -101,7 +101,7 @@ In `next_coda` and `coda_lower`:
 | Evidence of a processor feature as a value, given on, stored or shown | `ABI.CPU.016` to `038`, `feature_default` |
 | Constants of a library that several threads of a host call: the word goes to *busy* by `atomic_cas` | None yet |
 | A pointer from a loan that an arm of a `match` or a part of a tuple names, or that a function value gives | `MEM.ADDR.086` to `094`, [`ptr_from_tuple_input`, `ptr_from_arm`](../../tests/compiler/coda/next/program_refusals.txt) |
-| Pointers of C [by copies](hosts.md#3-pointers-of-the-program-and-of-c), and calls that name [`!memory`](../../coda/graph/imports.md#what-a-module-promises) | None yet |
+| Pointers that C gives, and accesses through them [by copies](hosts.md#3-pointers-of-the-program-and-of-c), since a pointer has an offset of flat memory so far. Pointers to an array of a foreign function, which the checker does not know yet, and calls that name [`!memory`](../../coda/graph/imports.md#what-a-module-promises) | [`pointer_of_c`](../../tests/compiler/coda/next/c_refusals.txt) |
 | [Addresses of 8 bytes](hosts.md#2-addresses-in-memory) in a unit that can see them | None yet |
 | Sockets, names and programs, and files with `async`, on macOS | `net_on_macos`, `reads_and_runs_macos` |
 | Tasks under a handler or a provider of their scope on [other workers](suspension.md#what-still-stays-with-the-parent) | None yet |

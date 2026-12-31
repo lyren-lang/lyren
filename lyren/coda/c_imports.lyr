@@ -51,13 +51,18 @@ let c_keep : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let c_keep_signature :
   bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e o f id ty count at -> match c_has_slice e ty with
-    | true  -> c_adapter b e o f id ty count at
-    | false -> (
-      let row := import_row count;
-      let _   := store_word o row id;
-      c_signature e o row ty 0 at
-    )
+  | b e o f id ty count at -> (
+    let row := import_row count;
+    let _   := put (o, row + c_second_tag,  0);
+    let _   := put (o, row + c_record_mark, 0);
+    match true with
+      | _ when c_has_slice e ty  -> c_adapter b e o f id ty count at
+      | _ when c_has_record e ty -> c_record_adapter b e o f id ty count at
+      | _ -> (
+        let _ := store_word o row id;
+        c_signature e o row ty 0 at
+      )
+  )
 
 let c_body : bytes -> bytes -> u32 -> u32 :=
   | b o value -> match node_kind b value with
@@ -99,10 +104,15 @@ let c_signature : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         )
     )
 
-// Keep Wire's narrow tags. For the four full words keep 5 to 8 instead.
-// A sole unit argument has no machine input.
 let c_tag : bytes -> u32 -> u32 -> u32 :=
-  | e ty at -> match type_kind e ty with
+  | e ty at -> match c_number_tag e ty with
+    | 0   -> unsupported e missing_type_form at
+    | tag -> tag
+
+// Keep Wire's narrow tags. For the four full words keep 5 to 8 instead. Anything but a
+// number has no tag, which is 0. A sole unit argument has no machine input.
+let c_number_tag : bytes -> u32 -> u32 :=
+  | e ty -> match type_kind e ty with
     | k when k = type_i8     -> 1
     | k when k = type_i8 + 1 -> 2
     | k when k = type_u8     -> 3
@@ -111,15 +121,15 @@ let c_tag : bytes -> u32 -> u32 -> u32 :=
     | k when k = type_i8 + 3 -> 5
     | k when k = type_u64    -> 6
     | k when k = type_i8 + 4 -> 6
-    | k when k = type_f32    -> c_float_tag e ty 7 at
-    | k when k = type_f64    -> c_float_tag e ty 8 at
-    | _                      -> unsupported e missing_type_form at
+    | k when k = type_f32    -> c_float_tag e ty 7
+    | k when k = type_f64    -> c_float_tag e ty 8
+    | _                      -> 0
 
 // A fast format makes no promise about the bits of a NaN, so only the strict ones go.
-let c_float_tag : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e ty tag at -> match type_first e ty with
+let c_float_tag : bytes -> u32 -> u32 -> u32 :=
+  | e ty tag -> match type_first e ty with
     | 0 -> tag
-    | _ -> unsupported e missing_type_form at
+    | _ -> 0
 
 let c_symbols : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b o k i n -> match i = n with
@@ -157,15 +167,22 @@ let c_imports : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _    := w2_put o 0;
       let _    := match get (o, row + 8) with
         | 0 -> w2_number o 0
-        | _ -> (
-          let _ := w2_number o 1;
-          c_words o (row + 8) 0 1
-        );
+        | _ -> match get (o, row + c_second_tag) with
+          | 0 -> (
+            let _ := w2_number o 1;
+            c_words o (row + 8) 0 1
+          )
+          | _ -> (
+            let _ := w2_number o 2;
+            let _ := c_words o (row + 8) 0 1;
+            c_words o (row + c_second_tag) 0 1
+          );
       let _ := w2_put o 0;
       let _ := w2_put o 4;
-      let _ := match load_word o row < c_slice_base with
-        | true  -> w2_number o host_c_stack
-        | false -> w2_number o c_slice_stack;
+      let _ := match true with
+        | _ when load_word o row < c_slice_base   -> w2_number o host_c_stack
+        | _ when 0 < get (o, row + c_record_mark) -> w2_number o host_c_stack
+        | _                                       -> w2_number o c_slice_stack;
       c_imports o (k + 1) (symbol + 1) (i + 1) n
     )
 
@@ -175,8 +192,9 @@ let c_words : bytes -> u32 -> u32 -> u32 -> u32 :=
     | false -> (
       let tag := get (o, start + i);
       let _   := match true with
-        | _ when tag < 5      -> w2_put o tag
-        | _ when tag < c_read -> w2_foreign_word o (tag - 5)
+        | _ when tag < 5        -> w2_put o tag
+        | _ when tag < c_read   -> w2_foreign_word o (tag - 5)
+        | _ when tag = c_hidden -> w2_put o 7
         | _ -> (
           // The next input counts elements. Only the grant scales to bytes.
           let width := match tag < c_read_bytes with
