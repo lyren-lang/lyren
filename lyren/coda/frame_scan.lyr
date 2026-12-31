@@ -123,10 +123,7 @@ let fr_scan_expr : bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :
       | _ when node = 0   -> 0
       | _ when 96 < depth -> exhausted e limit_steps (node_start b node)
       | _ -> match node_kind b node with
-        | 1  -> (
-          let _ := fr_note_reference e f caller node;
-          fr_scan_name b e f caller node (depth + 1)
-        )
+        | 1  -> fr_note_reference e f caller node
         | 7  -> fr_scan_apply b e f caller node tail depth
         | 8  -> fr_scan_expr b e f caller (first_child b node) tail (depth + 1)
         | 10 -> fr_scan_seq b e f caller (first_child b node) (node_detail b node)
@@ -142,69 +139,6 @@ let fr_scan_expr : bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :
           fr_scan_children b e f caller (first_child b node) (depth + 1)
         )
         | _  -> fr_scan_children b e f caller (first_child b node) (depth + 1)
-
-// The child of a name from another module is the name in its declaration, and the
-// signature and the value follow as siblings, see link_to in lyren/elaborate/link.lyr.
-// So each use leads through all that the declaration holds.
-let fr_scan_name : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e f caller node depth -> match first_child b node with
-    | 0     -> 0
-    | child -> match marked_meaning e node with
-      | means_declared index -> match declaration_name e index = child with
-        | true  -> fr_scan_linked b e f caller index child depth
-        | false -> fr_scan_children b e f caller child depth
-      | means_local _ -> fr_scan_children b e f caller child depth
-      | means_prelude -> fr_scan_children b e f caller child depth
-      | means_nothing -> fr_scan_children b e f caller child depth
-
-// Below a name no call is in tail position, so two uses differ only in the caller and
-// the depth. A row keeps the depth of a walk that failed nowhere, how many edges it
-// added and the first of them, which lie side by side. From there or further up the walk
-// cannot fail either, so copy its edges, which count against the limit again. Walk where
-// they do not fit, to refuse at the same place.
-let fr_scan_linked : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e f caller index child depth -> (
-    let row   := fr_dfs_base + index * 8;
-    let kept  := load_word f row;
-    let added := kept % 65536;
-    let full  := fr_edge_limit < load_word f fr_edge_count_off + added;
-    match true with
-      | _ when kept / 65536 < depth -> fr_walk_linked b e f caller row child depth
-      | _ when full                 -> fr_walk_linked b e f caller row child depth
-      | _ -> (
-        let from := load_word f (row + 4);
-        fr_copy_edges e f caller from (from + added)
-      )
-  )
-
-// Deeper than fr_scan_expr goes.
-let fr_walk_open := 98
-
-let fr_walk_linked : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e f caller row child depth -> (
-    let start := load_word f fr_edge_count_off;
-    // The function of an operator may use the operator, which leads back here. This walk
-    // adds the edges then, so the inner one has none to add.
-    let _ := store_word f row (fr_walk_open * 65536);
-    let _ := fr_scan_children b e f caller child depth;
-    match elaborate_failed e with
-      | true  -> 0
-      | false -> (
-        let added := load_word f fr_edge_count_off - start;
-        let _     := store_word f row (depth * 65536 + added);
-        store_word f (row + 4) start
-      )
-  )
-
-let fr_copy_edges : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e f caller k stop -> match k < stop with
-    | false -> 0
-    | true  -> (
-      let row    := fr_edge_row k;
-      let callee := load_word f (row + 4);
-      let _      := fr_add_cg_edge e f caller callee (load_word f (row + 8));
-      fr_copy_edges e f caller (k + 1) stop
-    )
 
 // Go through the node records, not down the tree. So this finds each literal that the
 // lowering can meet, also in the default of a field, and one text cannot take the room of
@@ -289,7 +223,7 @@ let fr_scan_apply : bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 
         | true  -> store_word f fr_mod_frame_off 1
         | false -> fr_scan_apply_head b e f caller head arg tail;
     let _ := match node_kind b head with
-      | 1 when depth < 96 -> fr_scan_name b e f caller head (depth + 2)
+      | 1 when depth < 96 -> 0
       | _                 -> fr_scan_expr b e f caller head false (depth + 1);
     fr_scan_children b e f caller arg (depth + 1)
   )
