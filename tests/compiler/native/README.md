@@ -161,8 +161,9 @@ fixtures stay in the copy. Changes to the reference engine in
 
 The ordered paths come from the same `suite_files` call as the join. For
 example, dropping `poll_process` from the board's host calls must invalidate
-suite 81 even though the file is still in the tree. The last row with a
-matching key must say exactly `KEY suite N` with the expected suite number
+suite 81 even though the file is still in the tree. The runner scans the history
+backwards for each suite and stops at the first row with its key. That row
+must say exactly `KEY suite N` with the expected suite number
 and a final line feed. A failed, malformed or truncated row with that key
 supersedes the previous pass.
 
