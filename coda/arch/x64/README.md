@@ -326,7 +326,9 @@ blocks in the graph to choose candidates, in the order that
 [rare.lyr](../../machine/rare.lyr) gives. This estimate never establishes
 that a jump fits. After writing the function, the lowerer measures from the
 end of each candidate to the target in machine code. Only distances from
-0 through 127 bytes are accepted.
+0 through 127 bytes are accepted. When a short conditional branch goes to
+the next block and an unconditional jump follows it, [switches.lyr](switches.lyr)
+inverts the condition to the jump target and omits that jump.
 
 Two logs grow towards each other in the space released by register allocation,
 after the last switch case offset in [behind.lyr](behind.lyr).
