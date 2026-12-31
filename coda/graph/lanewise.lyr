@@ -1,5 +1,12 @@
 // Write the function whose loops abreast.lyr found. Its own blocks stay as they are, but for
-// the ways into those loops, and four new ones for each loop come behind them.
+// the ways into those loops, and new ones for each loop come behind them: four, and with
+// totals a fifth one:
+//
+//   first (i, s)     there are enough rounds, or jump h (i, s)
+//   second ()        jump head (i, words that change nothing)
+//   head (i, t)      a vector of rounds is left, or jump rest (i, t)
+//   turn ()          x = load128 (from + 4 * i);  jump head (i + 4, vadd t x)
+//   rest (i, t)      jump h (i, s + the lanes of t)
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -31,6 +38,10 @@ let env.package.graph.fast
 
 let env.package.graph.abreast
 
+let env.package.graph.totals
+
+let env.package.graph.words
+
 let env.package.graph.affine
 
 let env.package.graph.tiles
@@ -51,14 +62,13 @@ let {pub} function : bytes -> u32 -> u32 -> u32 :=
       let found := cells.load b ahead.loop_count;
       let count := annex.block_count b at;
       let _     := annex.lead b ahead.ways at to;
-      let _     := each_loop b found 0 count;
-      annex.finish b at to (count + 4 * found)
+      each_loop b found 0 count |> annex.finish b at to
     )
 
-// The stamps of these loops are above those of all blocks.
+// The stamps of these loops are above those of all blocks. Return how many blocks there are.
 let each_loop : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b found k first -> match k with
-    | _ when k = found -> 0
+    | _ when k = found -> first
     | _ -> (
       let h      := cells.load b (ahead.rows + 2 * k);
       let _      := fast.begin_moves b k;
@@ -68,7 +78,10 @@ let each_loop : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _      := ask_streams b h first;
       let _      := head b h first copies;
       let _      := turn b h first copies;
-      each_loop b found (k + 1) (first + 4)
+      let last   := match cells.load b totals.count with
+        | 0 -> 0
+        | _ -> rest b h;
+      each_loop b found (k + 1) (first + 4 + last)
     )
 
 let both : bytes -> u32 -> u32 -> u32 :=
@@ -102,7 +115,7 @@ let ask_rounds : bytes -> u32 -> u32 -> u32 :=
   )
 
 // The second block has the tests for the addresses of the first round, and a vector for each
-// value that all lanes share.
+// value that all lanes share or start a total with.
 let ask_streams : bytes -> u32 -> u32 -> u32 :=
   | b h first -> (
     let _    := annex.put_cell b 0;
@@ -110,9 +123,11 @@ let ask_streams : bytes -> u32 -> u32 -> u32 :=
     let n    := cells.load b even.latch;
     let list := flow.start b n;
     let _    := each_splat b (code.after_list b list) (flow.first_value b n);
+    let _    := each_total b begin (cells.load b totals.count);
     let _    := match may with
       | 0 -> annex.put_cell b 23
       | _ -> fast.back_or b h may;
+    let _ := each_total b set_out (cells.load b totals.count);
     fast.edge b (first + 2) (flow.first_value b h) (fast.inputs_of b h)
   )
 
@@ -138,10 +153,10 @@ let address : bytes -> u32 -> u32 :=
   | b k -> cells.load b (abreast.stream k) |> fast.again b
 
 let vector_of : bytes -> u32 -> u32 :=
-  | b v -> cells.load b (abreast.vectors + 2 * v)
+  | b v -> cells.load b (totals.vectors + 2 * v)
 
 let set_vector : bytes -> u32 -> u32 -> u32 :=
-  | b v w -> cells.store b (abreast.vectors + 2 * v) w
+  | b v w -> cells.store b (totals.vectors + 2 * v) w
 
 let each_splat : bytes -> u32 -> u32 -> u32 :=
   | b at v -> (
@@ -155,7 +170,7 @@ let each_splat : bytes -> u32 -> u32 -> u32 :=
           | 34           -> splat b (at + 4)
           | 43           -> splat b (at + 4)
           | _ when v = w -> 0
-          | _ -> match abreast.is_wide b v with
+          | _ -> match 0 < totals.kind_of b v with
             | false -> 0
             | true  -> (
               let (_, from, to) := code.operands b at;
@@ -199,11 +214,12 @@ let lanes : bytes -> u32 :=
 
 // The two halves of a single stream are disjoint. Its accesses
 // advance by exactly one word per lane. A proof for two different
-// streams at 16 bytes would not imply the same at 32 bytes.
+// streams at 16 bytes would not imply the same at 32 bytes. A total
+// has no second half to go into the same register.
 let paired : bytes -> bool :=
-  | b -> match stand.marked_loops b with
-    | 38 when cells.load b abreast.stream_count = 1 -> names.needs b (stand.name b) = 1
-    | _                                             -> false
+  | b -> match cells.load b abreast.stream_count + cells.load b totals.count with
+    | 1 when stand.marked_loops b = 38 -> names.needs b (stand.name b) = 1
+    | _                                -> false
 
 // Keep the portable writer for alias tests or large
 // bodies. Two small blocks leave ample room in the 2048-value reserve
@@ -254,12 +270,100 @@ let head : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b h first copies -> (
     // The addresses of the first round no longer stand for this round.
     let _    := rings.clear_values b fast.moved 2;
-    let _    := fast.open_like b h;
+    let _    := open_head b h;
+    let _    := each_total b follow (cells.load b totals.count);
     let left := rounds b;
     let some := annex.pair b 16 (annex.number b (lanes b * copies - 1)) left;
-    let _    := fast.back_or b h some;
+    let _    := match cells.load b totals.count with
+      | 0 -> fast.back_or b h some
+      | _ -> (
+        let _ := annex.open_switch b some;
+        fast.edge b (first + 4) (flow.first_value b h) (fast.inputs_of b h)
+      );
     annex.edge_alone b (first + 3)
   )
+
+// The inputs of the loop, but a vector for each total.
+let open_head : bytes -> u32 -> u32 :=
+  | b h -> (
+    let v     := flow.first_value b h;
+    let count := fast.inputs_of b h;
+    let _     := annex.put_cell b count;
+    let _     := each_type b v count;
+    fast.define b v count
+  )
+
+let each_type : bytes -> u32 -> u32 -> u32 :=
+  | b v left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let type := match vector_of b v with
+        | 0 -> homes.type b v
+        | _ -> words.vector;
+      let _ := annex.put_cell b type;
+      each_type b (v + 1) (left - 1)
+    )
+
+// The last block puts the lanes together and goes on with the loop as it is.
+let rest : bytes -> u32 -> u32 :=
+  | b h -> (
+    let _ := open_head b h;
+    let _ := each_total b join (cells.load b totals.count);
+    let _ := annex.put_cell b 23;
+    let _ := fast.edge b h (flow.first_value b h) (fast.inputs_of b h);
+    1
+  )
+
+// What happens to the totals on the way through the new blocks.
+let step_of_total := (
+  | begin
+  | set_out
+  | follow
+  | hand_on
+  | join
+)
+
+let each_total : bytes -> step_of_total -> u32 -> u32 :=
+  | b which k -> match k with
+    | 0 -> 0
+    | _ -> (
+      let row := totals.rows + totals.row_size * (k - 1);
+      let v   := cells.load b row;
+      let op  := cells.load b (row + 4);
+      let _   := match which with
+        // Keep the total in front of the loop. All bits change nothing for `&`, and none
+        // of them for the other operations.
+        | begin   -> (
+          let _    := fast.now b v |> cells.store b (row + 6);
+          let none := match op % 256 with
+            | 8 -> 4294967295
+            | _ -> 0;
+          annex.number b none |> annex.single b 584 |> cells.store b (row + 8)
+        )
+        | set_out -> cells.load b (row + 8) |> fast.move b v
+        // The vector of a total is the input of this round.
+        | follow  -> fast.now b v |> set_vector b v
+        // What the lanes have now goes into the next copy, or into the next round.
+        | hand_on -> (
+          let w := cells.load b (row + 2) |> vector_of b;
+          let _ := set_vector b v w;
+          fast.move b v w
+        )
+        | join    -> (
+          let read := 73 + 256 * shape_of (homes.type b v);
+          let s    := cells.load b (row + 6);
+          each_lane b op (fast.now b v) read (lanes b) s |> fast.move b v
+        );
+      each_total b which (k - 1)
+    )
+
+// Put so many lanes of vector v into a word, and return its number.
+let each_lane : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op v read left s -> match left with
+    | 0 -> s
+    | _ -> annex.single b read v
+      |> annex.pair b op s
+      |> each_lane b op v (read + 2048) (left - 1)
 
 let turn : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b h first copies -> (
@@ -290,6 +394,7 @@ let groups : bytes -> u32 -> u32 -> u32 -> u32 :=
     let start := flow.start b n |> code.after_list b;
     let _     := each_step b start (flow.first_value b n) 0;
     let _     := write_waiting b;
+    let _     := cells.load b totals.count |> each_total b hand_on;
     match k + 1 = copies with
       | true  -> match k with
         | 0 -> 0
@@ -361,7 +466,7 @@ let step : bytes -> u32 -> u32 -> u32 -> u32 :=
     | 41 -> load b at v upper
     | 34 -> wait b at upper
     | 43 -> wait b at upper
-    | op -> match abreast.is_wide b v with
+    | op -> match 0 < totals.kind_of b v with
       | false -> 0
       | true  -> (
         let s := 256 * shape_of (homes.type b v);
@@ -383,7 +488,7 @@ let calculate : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let y    := cells.load b (at + 4) |> vector_of b |> half upper;
         let word := match op - 46 < 4 with
           | true  -> op + 30 + shape
-          | false -> abreast.in_shape b at shape;
+          | false -> totals.in_shape b at shape;
         annex.pair b word x y
       )
   )

@@ -59,7 +59,7 @@ When no loop takes a vector plan or [ordered fold](#ordered-word-folds), [slp.ly
 
 ### Loops in lanes
 
-[abreast.lyr](abreast.lyr) + [lanewise.lyr](lanewise.lyr) vectorize 2-block counted loops (header counts as in [`ahead`](checks.md#checks-in-front-of-a-loop); all header inputs step by literals, excluding float reductions; all accesses are `ld32`/`st32` or `ld64`/`st64` advancing by exact width; allowed body ops: `+.`/`-.`/`×.`/`÷.`/`√`/`bits`/`fbits` or `+`/`-`/`×`(no `i64`)/`&`/`|`/`⊕`; no `div`/`rem` even if unused; skipped at 65,536 pages where wrap differs from vector trap). Skipped if [entry distance](checks.md#short-loops) rules out minimum trips (e.g., `n & 7 < 8`). Emits 4 blocks before falling back to the scalar loop:
+[abreast.lyr](abreast.lyr) + [lanewise.lyr](lanewise.lyr) vectorize 2-block counted loops (header counts as in [`ahead`](checks.md#checks-in-front-of-a-loop); all header inputs step by literals or are [totals](#totals); all accesses are `ld32`/`st32` or `ld64`/`st64` advancing by exact width; allowed body ops: `+.`/`-.`/`×.`/`÷.`/`√`/`bits`/`fbits` or `+`/`-`/`×`(no `i64`)/`&`/`|`/`⊕`; no `div`/`rem` even if unused; skipped at 65,536 pages where wrap differs from vector trap). Skipped if [entry distance](checks.md#short-loops) rules out minimum trips (e.g., `n & 7 < 8`). Emits 4 blocks, or 5 with totals, before falling back to the scalar loop:
 1. **First:** Checks trips `≥ 8 + floor(alias_tests / 2)`.
 2. **Second:** Runs runtime alias checks and splats loop-invariant operands.
 3. **Head / Turn:** Vector loop using `ld128`/`vmul`/etc. (stores flush before next load or block end for batched [NaN checks](#one-nan); trapping runs may differ in written bytes).
@@ -70,6 +70,24 @@ When no loop takes a vector plan or [ordered fold](#ordered-word-folds), [slp.ly
 - **Shifted residues & equality:** Shifts unsafe distances to `0..14` (one-way: `-1`) or `0..30` (both orders: `+15`) and checks [residue](bit_facts.lyr) mod `gcd_pow2(scales)` (e.g., `4x` vs `20x` gives `16x`, min `15` clears both). Both-order tests allow `0` only if residue admits `15` (`max == 2^32 - 1`) and index range reaches `0` ([equal starts](../../tests/compiler/coda/graph/dependences.md#equal-starts)). If [confined](bounds.lyr) proves every shifted gap lies in `0..cap` (excluding `0` for two-way), keeps loop scalar ([unavoidable dependences](../../tests/compiler/coda/graph/loops.md#unavoidable-dependences)).
 - **Test deduplication:** Normalizes `(bases, coeffs, offset)` up to sign in a 64 B hash table in [abreast.lyr](abreast.lyr) (merging opposite single-way tests into one two-way test; up to 40 distinct tests, then stays scalar).
 - When [cloning](fast.lyr), [rings.lyr](rings.lyr) forgets only prior-loop values (and first-round addresses) so later loops still see outer definitions.
+
+### Totals
+
+[totals.lyr](totals.lyr) finds up to four totals, as `s` in `s = s + x`. A total starts with any `i32` or `i64` as wide as the accesses. Each round puts lane values or shared ones into it by one operation: `+` and `-`, `&`, `|` or `⊕`. These give the same word in any order, also when they wrap. So each lane starts with the word that changes nothing (`0`, or all ones for `&`), and a fifth block joins them behind the vector loop:
+
+```text
+rest (i, t):   jump h (i, s + lane.i32 t[0] + … + lane.i32 t[3])
+```
+
+- `s - x` takes away from the lanes, and `rest` adds them up. `x - s` turns the sign of `s` in each round, so the loop stays.
+- Only operations on a total may read it inside the loop, and a round hands on just what it put into the same total. A store of the running sum, an address made of it, `s + s`, `31 * s + x`, two operations in one total and two totals that change places keep the loop scalar.
+- The scalar loop goes on with the joined total, so blocks behind it and values that the first block makes of the total need no change. A loop that only reads needs no store and no overlap test.
+- A float sum keeps its order and stays scalar.
+- A product of all words stays scalar, too. Each vector waits for the one before it, and SSE2 has no product of `i32` lanes. With it, 200,000 passes over 4,096 words took twice as long on x86-64 (598 → 1,187 ms). A product inside of a sum, as in `s + x × y`, does go into lanes.
+- [rings.lyr](rings.lyr) knows a scalar loop behind such a block by the `lane` at its start, so a second `abreast` leaves it alone.
+- Copies for a [target](#target-profiles) put one vector after the other into the same total. A loop with a total has no 256-bit pairs yet.
+
+[lane_totals.coda](../../tests/compiler/coda/graph/modules/lane_totals.coda) → [lane_totals_less.coda](../../tests/compiler/coda/graph/modules/lane_totals_less.coda) has nine loops that change, and [lane_totals_kept.coda](../../tests/compiler/coda/graph/modules/lane_totals_kept.coda) has twelve that must not. [vector_loops.txt](../../tests/compiler/coda/graph/vector_loops.txt) runs them with no rounds, around the least number of rounds, with each length of the tail, and up to the last word of the memory and past it.
 
 ### Target profiles
 

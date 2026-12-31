@@ -52,12 +52,12 @@ let env.package.graph.ahead.(both, is_by)
 
 let env.package.graph.ordered
 
-// Two bytes for each value: 1 for one that differs from lane to lane, else 0. Then
-// lanewise.lyr has the number of its vector there.
-let {pub} vectors := stand.spare
+let env.package.graph.totals
+
+let env.package.graph.totals.(kind_of, vectors)
 
 // The width of all accesses of the loop in bytes, and how many addresses and tests it has.
-let {pub} width        := ahead.table_end
+let {pub} width        := totals.stop
 
 let {pub} stream_count := width + 2
 
@@ -109,7 +109,7 @@ let most_steps  := 512
 
 let most_values := 2048
 
-let blocks_more := 4
+let blocks_more := 5
 
 // In a full memory the last word can be followed by the word at zero. A single
 // load128 or store128 across that boundary would trap. In a smaller memory the
@@ -151,7 +151,11 @@ let each_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | true  -> (
           let _ := cells.store b (ahead.ways + 2 * h)     count;
           let _ := cells.store b (ahead.rows + 2 * found) h;
-          each_block b reached (k + 1) blocks sum (found + 1)
+          // The last block only puts totals together.
+          let none := match cells.load b totals.count with
+            | 0 -> 1
+            | _ -> 0;
+          each_block b reached (k + 1) (count + blocks_more - none) sum (found + 1)
         )
     )
 
@@ -160,12 +164,12 @@ let {pub} looks : bytes -> u32 -> u32 -> bool :=
   | b h mark -> match rings.members b h mark with
     | 2 -> (
       let _ := cells.clear b even.facts even.tests;
-      let _ := cells.clear b width tests;
-      let _ := cells.store b even.stamp mark;
+      let _ := cells.clear b totals.count      tests;
+      let _ := cells.store b even.stamp        mark;
       let _ := cells.store b even.member_count 2;
       match true with
         | _ when misses (rings.first_way b h |> ahead.is_simple b h 0) -> false
-        | _ when rings.first_way b h |> is_rest b h         -> false
+        | _ when rings.first_way b h |> rings.is_rest b h              -> false
         | _ when cells.load b even.latch = h                -> false
         | _ when misses (flow.ending b h |> ahead.counts b) -> false
         | _ when misses (is_steady_end b) -> false
@@ -173,22 +177,6 @@ let {pub} looks : bytes -> u32 -> u32 -> bool :=
         | _ -> misses (ahead.most_rounds b h < fewest_rounds b)
     )
     | _ -> false
-
-// Whether the loop is left over from one like it: the first block of another loop leads here
-// when its condition does not hold. So no loop gets the new blocks twice.
-let {pub} is_rest : bytes -> u32 -> u32 -> bool :=
-  | b h e -> match e with
-    | 0 -> false
-    | _ -> (
-      let n    := rings.way_from b e;
-      let last := flow.ending b n;
-      let ends := match code.operation b last with
-        | 24 -> cells.load b (last + 10) = h
-        | _  -> false;
-      match rings.is_header b n |> both ends with
-        | true  -> true
-        | false -> rings.next_way b e |> is_rest b h
-    )
 
 // One of the two numbers that the first block compares stays the same. lanewise.lyr asks for
 // them in each round.
@@ -210,28 +198,33 @@ let has_lanes : bytes -> u32 -> bool :=
     let v    := flow.first_value b h;
     let n    := cells.load b even.latch;
     let turn := flow.start b n;
-    match both (all_change b v (cells.load b list)) (cells.load b turn = 0) with
+    let _    := totals.unmark b v (flow.first_value b n);
+    let next := flow.ending b n + 6;
+    match both (all_change b v next (cells.load b list)) (cells.load b turn = 0) with
       | false -> false
       | true  -> match is_plain b (code.after_list b list) with
         | false -> false
         | true  -> (
           let _    := cells.store4 b entry (affine.entry b h (rings.way_in b h));
-          let _    := unmark b v (flow.first_value b n);
           let most := most_steps;
           let fits := each_step b (code.after_list b turn) (flow.first_value b n) most;
-          match both fits (0 < cells.load b store_count) with
+          let sums := cells.load b totals.count;
+          let some := 0 < cells.load b store_count + sums;
+          match totals.all_run b sums |> both some |> both fits with
             | true  -> each_pair b 0 1
             | false -> false
         )
   )
 
-// Whether all inputs of the first block change by a literal. A sum over the rounds does not.
-let all_change : bytes -> u32 -> u32 -> bool :=
-  | b v left -> match left with
+// Whether all inputs of the first block change by a literal or are totals.
+let all_change : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v next left -> match left with
     | 0 -> true
     | _ -> match even.change_of b v 0 with
-      | by _ -> all_change b (v + 1) (left - 1)
-      | _    -> false
+      | by _ -> all_change b (v + 1) (next + 2) (left - 1)
+      | _    -> match totals.note b v next with
+        | true  -> all_change b (v + 1) (next + 2) (left - 1)
+        | false -> false
 
 // The first block only computes with words. What the others need of that comes from
 // even.change_of.
@@ -254,15 +247,6 @@ let is_number : bytes -> u32 -> bool :=
     | words.single  -> true
     | _             -> false
 
-let unmark : bytes -> u32 -> u32 -> u32 :=
-  | b v stop -> cells.clear b (vectors + 2 * v) (vectors + 2 * stop)
-
-// Nothing is noted yet for a value from outside of the loop.
-let {pub} is_wide : bytes -> u32 -> bool :=
-  | b v -> match even.is_outer b v with
-    | true  -> false
-    | false -> 0 < cells.load b (vectors + 2 * v)
-
 // Go over the block. An instruction works in lanes, or it computes with words for an
 // address or for the next round.
 let each_step : bytes -> u32 -> u32 -> u32 -> bool :=
@@ -272,7 +256,7 @@ let each_step : bytes -> u32 -> u32 -> u32 -> bool :=
       | 0                -> false
       | _ when next = at -> true
       | _ -> (
-        let _ := unmark b v w;
+        let _ := totals.unmark b v w;
         match step b at v with
           | false -> false
           | true  -> each_step b next w (left - 1)
@@ -293,39 +277,38 @@ let step : bytes -> u32 -> u32 -> bool :=
       let (_, from, to) := code.operands b at;
       match any_wide b from to with
         | false -> is_number b at
-        | true  -> match on_words b at with
+        | true  -> match totals.on_words b at with
           | 0 -> false
-          | _ -> both_wide b at v 4
+          | _ -> puts_in b at v (cells.load b (at + 2)) (cells.load b (at + 4))
     )
 
-// The operation on vectors for one on words, or 0. A product of two i64 takes many
-// instructions on most processors.
-let {pub} on_words : bytes -> u32 -> u32 :=
-  | b at -> match cells.load b at with
-    | 1   -> 76
-    | 2   -> 77
-    | 3   -> 78
-    | 8   -> 83
-    | 9   -> 84
-    | 10  -> 85
-    | 257 -> 76
-    | 258 -> 77
-    | 264 -> 83
-    | 265 -> 84
-    | 266 -> 85
-    | _   -> 0
-
-// The same with the shape of its lanes. The operations on bits have none.
-let {pub} in_shape : bytes -> u32 -> u32 -> u32 :=
-  | b at shape -> match on_words b at with
-    | op when op < 79 -> op + shape
-    | op              -> op
+// Work in lanes, or put y into the total x or x into y. Two totals cannot join, so what a
+// round adds never depends on the rounds before. A word minus a total would turn the sign
+// of the total in each round.
+let puts_in : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at v x y -> (
+    let kind  := kind_of b x;
+    let other := kind_of b y;
+    let row   := totals.rows + totals.row_size * (kind - totals.running);
+    match true with
+      | _ when kind < totals.running -> match other < totals.running with
+        | true  -> both_wide b at v 4
+        | false -> match cells.load b at = totals.joining b at with
+          | true  -> puts_in b at v y x
+          | false -> false
+      | _ when misses (cells.load b (row + 4) = totals.joining b at) -> false
+      | _ when misses (is_ready b y) -> false
+      | _ -> (
+        let _ := cells.store b (vectors + 2 * v) kind;
+        true
+      )
+  )
 
 let any_wide : bytes -> u32 -> u32 -> bool :=
   | b from to -> match from with
     | _ when from = to -> false
-    | _ when cells.load b from |> is_wide b -> true
-    | _                                     -> any_wide b (from + 2) to
+    | _ when 0 < kind_of b (cells.load b from) -> true
+    | _                                        -> any_wide b (from + 2) to
 
 // Whether an operation has a vector among its inputs, stays the same in the others, and
 // takes lanes of the right width. So many bytes of inputs stand behind it.
@@ -356,7 +339,7 @@ let is_ready : bytes -> u32 -> bool :=
         | d when code.is_literal b d -> true
         | _                          -> even.is_outer b v;
       match is_shared with
-        | false -> is_wide b v
+        | false -> kind_of b v = 1
         | true  -> (
           let _ := cells.store b (vectors + 2 * v) 0;
           true

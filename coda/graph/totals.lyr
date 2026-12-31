@@ -1,0 +1,119 @@
+// The totals that a loop in lanes keeps (V1 in coda/optimizations/loops.md):
+//
+//   block h (i, s)   i < end, or out of the loop
+//   block b ()       x = load32 (from + 4 * i);  jump h (i + 1, s + x)
+//
+// Sums and operations on bits give the same word in any order. So each lane has
+// a total of its own that starts with a word that changes nothing, and the end of the
+// vector loop puts them together with s. A float sum has to keep its order. abreast.lyr
+// asks for the totals, and lanewise.lyr writes them. See vectors.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.homes
+
+let env.package.graph.stand
+
+let env.package.graph.even
+
+let env.package.graph.ahead
+
+// Two bytes for each value: 1 for one that differs from lane to lane, `running` and more
+// for a total on its way through a round, else 0. Then lanewise.lyr has the number of its
+// vector there.
+let {pub} vectors := stand.spare
+
+let {pub} running := 2
+
+// How many totals the loop has.
+let {pub} count := ahead.table_end
+
+// Ten bytes for each: the input of the first block, what the jump back hands on for it, the
+// operation of the total on words, and then in lanewise.lyr the total in front of the loop
+// and the vector that the lanes start with.
+let {pub} rows     := count + 2
+
+let {pub} row_size := 10
+
+let most           := 4
+
+let {pub} stop     := rows + row_size * most
+
+// The operation on vectors for one on words, or 0. A product of two i64 takes many
+// instructions on most processors.
+let {pub} on_words : bytes -> u32 -> u32 :=
+  | b at -> match cells.load b at with
+    | 1   -> 76
+    | 2   -> 77
+    | 3   -> 78
+    | 8   -> 83
+    | 9   -> 84
+    | 10  -> 85
+    | 257 -> 76
+    | 258 -> 77
+    | 264 -> 83
+    | 265 -> 84
+    | 266 -> 85
+    | _   -> 0
+
+// The same with the shape of its lanes. The operations on bits have none.
+let {pub} in_shape : bytes -> u32 -> u32 -> u32 :=
+  | b at shape -> match on_words b at with
+    | op when op < 79 -> op + shape
+    | op              -> op
+
+// The operation on words that joins the lanes of a total which goes on by the instruction
+// at a place, or 0. They add up also after words were taken away. A product waits for the
+// one before it, and without an instruction for lanes of 32 bits, as in SSE2, a vector of
+// them takes longer than four products of words.
+let {pub} joining : bytes -> u32 -> u32 :=
+  | b at -> match on_words b at with
+    | 0  -> 0
+    | 77 -> cells.load b at - 1
+    | 78 -> 0
+    | _  -> cells.load b at
+
+// Nothing is noted yet for a value from outside of the loop.
+let {pub} kind_of : bytes -> u32 -> u32 :=
+  | b v -> match even.is_outer b v with
+    | true  -> 0
+    | false -> cells.load b (vectors + 2 * v)
+
+let {pub} unmark : bytes -> u32 -> u32 -> u32 :=
+  | b v stop -> cells.clear b (vectors + 2 * v) (vectors + 2 * stop)
+
+// Note input v of the first block, which does not change evenly. The jump back hands on the
+// value at a place for it, and the operation behind that is the one of the total.
+let {pub} note : bytes -> u32 -> u32 -> bool :=
+  | b v place -> (
+    let next := cells.load b place;
+    let k    := cells.load b count;
+    let row  := rows + row_size * k;
+    match stand.definition b next with
+      | 0 -> false
+      | d -> match joining b d with
+        | 0               -> false
+        | _ when k = most -> false
+        | op -> (
+          let _ := cells.store b row v;
+          let _ := cells.store b (row + 2) next;
+          let _ := cells.store b (row + 4) op;
+          let _ := cells.store b count (k + 1);
+          let _ := cells.store b (vectors + 2 * v) (running + k);
+          true
+        )
+  )
+
+// Whether each round hands on what it has put into a total, and not into another one.
+let {pub} all_run : bytes -> u32 -> bool :=
+  | b k -> match k with
+    | 0 -> true
+    | _ -> match cells.load b (rows + row_size * k - 8) |> kind_of b with
+      | kind when kind = running + k - 1 -> all_run b (k - 1)
+      | _                                -> false
