@@ -162,6 +162,20 @@ A guard can also disprove a comparison. With unsigned `a ≤ n`, the test
 `n < i` is false if `a = i + d` and the addition cannot wrap. A wrapped
 sum is strictly below `d` and requires `i ≥ 2^32 - d`. Either endpoint's
 bounds may exclude that case. This gives no nonzero divisor for `n ÷u i`.
+
+The guard can also bound a shorter length, as in `4 ≤ n` and `i ≤ n - 4`.
+By `4 ≤ n` the difference does not wrap, so `i + d ≤ n` for each `d ≤ 4`, and
+none of these sums wraps. That denies `n < i` and `n < i + 4`, the tests of
+`xs[i..i + 4]`. Behind `3 ≤ n` and `i < n - 3` the same holds, since a strict
+test is worth one more. Without `4 ≤ n` nothing follows: for `n = 3` the
+difference is `2^32 - 1`, and `i = 0` passes the guard. `n < i + 5` stays too.
+The [shifted guards](../../tests/compiler/coda/graph/modules/shifted_guard.coda)
+have each case, also with a difference computed before its guard, and the
+[rows](../../tests/compiler/coda/graph/subranges.txt) weaken one step of each.
+A `vec.len` of a source is a load. The pass `loads` makes them one value unless
+a store that may overlap stands between them, and then the two tests are about
+different numbers.
+
 If an earlier xor inverts the guard before the branch, [notes.lyr](notes.lyr)
 can drop a later check of the xor where the operands cannot be equal.
 The [slice cases](../../tests/compiler/coda/graph/modules/slice_guard.coda)

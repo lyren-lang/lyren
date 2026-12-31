@@ -61,23 +61,61 @@ let ask : bytes -> u32 -> u32 -> u32 -> u32 -> search -> search :=
       let (a, c) := match gap with
         | 0 -> (right, left)
         | _ -> (left, right);
-      match c = x with
+      match disproves b a c x y gap with
+        | true  -> refuted
         | false -> forward b a c x y gap seen
-        | true  -> match no_later b y a with
-          | true  -> refuted
-          | false -> forward b a c x y gap seen
     )
 
-// The edge gives a <= c. If y <= a, then c < y is false, even on
-// equality. For a = y + d either endpoint can rule out unsigned wrap.
-// A wrapped sum is below d and needs y >= 2^32 - d. The second
-// test is reached only for positive d.
-let no_later : bytes -> u32 -> u32 -> bool :=
-  | b y a -> match affine.difference b (affine.address b a) (affine.address b y) with
-    | affine.unknown -> false
-    | affine.fixed d -> match notes.least b a < d with
-      | false -> true
-      | true  -> notes.greatest b y < 0 - d
+// We have a + gap <= c, x = c + back and y = a + up modulo 2^32. If c + back
+// did not wrap, x is at least a + gap + back. Then x < y is false for each
+// up to gap + back, and a + up did not wrap either. So 4 <= n and i <= n - 4
+// deny n < i + 4. Without the first test n - 4 can wrap, and i + 4 may be
+// far past n. A larger up is a step back. It needs y <= a.
+let disproves : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b a c x y gap -> (
+    let upper := affine.address b x;
+    match affine.difference b upper (affine.address b c) with
+      | affine.unknown    -> false
+      | affine.fixed back -> match least_of b x upper < back with
+        | true  -> false
+        | false -> stays_within b a y (back, gap)
+  )
+
+let stays_within : bytes -> u32 -> u32 -> (u32, u32) -> bool :=
+  | b a y (back, gap) -> (
+    let delta := affine.difference b (affine.address b y) (affine.address b a);
+    match delta with
+      | affine.unknown  -> false
+      | affine.fixed up -> match true with
+        | _ when up < back       -> true
+        | _ when up = back       -> true
+        | _ when up - back = gap -> true
+        | _                      -> no_later b y a up
+  )
+
+// For y = a - d, that is up = 2^32 - d, either endpoint can rule out
+// unsigned wrap. A wrapped y + d is below d and needs y >= 2^32 - d.
+let no_later : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b y a up -> match notes.least b a < 0 - up with
+    | false -> true
+    | true  -> notes.greatest b y < up
+
+// The least number of y. A hoisted y = n - d may predate the guard that
+// makes n >= d.
+let least_of : bytes -> u32 -> (u32, u32, u32) -> u32 :=
+  | b y (base, scale, offset) -> (
+    let low := notes.least b y;
+    match scale with
+      | 1 when 0 < base -> (
+        let n := notes.least b (base - 1);
+        let d := 0 - offset;
+        match true with
+          | _ when n < d       -> low
+          | _ when low < n - d -> n - d
+          | _                  -> low
+      )
+      | _               -> low
+  )
 
 let forward : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> search -> search :=
   | b a c x y gap seen -> (
@@ -155,19 +193,7 @@ let {pub} checked : bytes -> u32 -> u32 -> search -> search :=
 let reaches : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b a c x y step gap -> (
     let upper := affine.address b y;
-    let (base, scale, offset) := upper;
-    // A hoisted y = n - d may predate the guard that makes n >= d.
-    let low   := notes.least b y;
-    let least := match scale with
-      | 1 when 0 < base -> (
-        let n := notes.least b (base - 1);
-        let d := 0 - offset;
-        match true with
-          | _ when n < d       -> low
-          | _ when low < n - d -> n - d
-          | _                  -> low
-      )
-      | _               -> low;
+    let least := least_of b y upper;
     match affine.difference b upper (affine.address b c) with
       | affine.unknown    -> false
       | affine.fixed back -> match true with
