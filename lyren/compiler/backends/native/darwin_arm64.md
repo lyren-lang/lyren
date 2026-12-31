@@ -339,7 +339,14 @@ UMULL or UMADDL forms the product in the dividend register. The latter
 adds x9 to include one more copy of the multiplier without incrementing
 the dividend. LSR by 33 to 63 bits leaves the quotient in the low word.
 The X fixture divides 165 by 3 and 55, checking both forms at exact
-multiples. Rem keeps its usual path. A zero divisor still traps.
+multiples.
+
+For Rem with the same inputs, the quotient goes to the register of
+the consumed divisor. The cache assigns consecutive slots to distinct
+registers, including the wrap from w8 to w0. Reload the divisor into
+w9 and use MSUB to subtract the product from the original dividend.
+The X fixture also checks that 165 leaves a remainder of 5 modulo 10.
+A zero divisor still traps.
 
 A factor of 2^n on either side of Mul gives a 32-bit
 left shift. For 2^n + 1 with n from 1 through 31, ADD reads the same
