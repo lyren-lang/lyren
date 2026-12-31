@@ -122,3 +122,5 @@ The language wants more than this. A growth without a bound has to be
 handle, and a proved bound needs no question. The lowering recognizes [some fixed bounds](depth.md). A checked retry still
 ends the program on exhaustion. Issue
 [#3575](https://github.com/lyren-lang/lyren/issues/3575) has the decision.
+The checker cannot apply it before a profile states the default capacity and what a
+transfer charges. The issue lists the [open numbers](https://github.com/lyren-lang/lyren/issues/3575#issuecomment-8240941859).
