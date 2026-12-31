@@ -362,7 +362,8 @@ let text_test_split : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :
 
 // rt_text_end(start, stop) -> i32: where the bytes stop being UTF-8 of chapter 14, or
 // `stop`. Sixteen ASCII bytes pass at once. On a high bit, read characters
-// until two ASCII bytes allow another pair starting at the second one.
+// until ASCII resumes. Native code probes a second byte to limit overlapping
+// loads. Keep the smaller scalar recovery in size-limited Wasm commands.
 let text_emit_end : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
     let start := ir_begin_words e f 2 1;
@@ -412,37 +413,49 @@ let text_emit_end : bytes -> bytes -> bytes -> bytes -> u32 :=
 // Use the first bit already loaded, then walk to the first high byte.
 // The scan stays within the pair and leaves its lead byte for validation.
 let text_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f at last loop few -> (
-    let hit := ir_new_i32_block e f 1;
-    let (none, leading) := text_low_pair e f at last;
-    let choose    := ir_new_block e f 0 0 0;
-    let here      := ir_vlist_push e f at 0;
-    let _         := ir_end_test e f none loop (text_behind e f at 16) 1 choose 0 0;
-    let _         := ir_enter_block f choose;
-    let first_bit := emit_binary e f op_and leading   (emit_const64 e f 128 0 0) 0;
-    let clean     := emit_binary e f op_eq  first_bit (emit_const64 e f 0   0 0) 0;
-    let _         := ir_end_test e f clean hit (text_behind e f at 1) 1 few here 1;
-    let _         := ir_enter_block     f hit;
-    let cursor    := ir_blk_args_vstart f hit;
-    let byte      := emit_load8 e f cursor 0;
-    let ascii     := host_is_from e f byte 0 128;
-    let spot      := ir_vlist_push e f cursor 0;
-    ir_end_test e f ascii hit (text_behind e f cursor 1) 1 few spot 1
-  )
+  | e f at last loop few -> match is_native f with
+    | true  -> (
+      let hit := ir_new_i32_block e f 1;
+      let (none, leading) := text_low_pair e f at last;
+      let choose    := ir_new_block e f 0 0 0;
+      let here      := ir_vlist_push e f at 0;
+      let _         := ir_end_test e f none loop (text_behind e f at 16) 1 choose 0 0;
+      let _         := ir_enter_block f choose;
+      let first_bit := emit_binary e f op_and leading   (emit_const64 e f 128 0 0) 0;
+      let clean     := emit_binary e f op_eq  first_bit (emit_const64 e f 0   0 0) 0;
+      let _         := ir_end_test e f clean hit (text_behind e f at 1) 1 few here 1;
+      let _         := ir_enter_block     f hit;
+      let cursor    := ir_blk_args_vstart f hit;
+      let byte      := emit_load8 e f cursor 0;
+      let ascii     := host_is_from e f byte 0 128;
+      let spot      := ir_vlist_push e f cursor 0;
+      ir_end_test e f ascii hit (text_behind e f cursor 1) 1 few spot 1
+    )
+    | false -> (
+      let (none, _) := text_low_pair e f at last;
+      let here := ir_vlist_push e f at 0;
+      ir_end_test e f none loop (text_behind e f at 16) 1 few here 1
+    )
 
 // After one ASCII byte, check that a new pair could skip more.
 // Reuse the cursor at the probe so the next group keeps its alignment.
 let text_after_ascii : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f pos rest loop few -> (
-    let probe := ir_new_block e f 0 0 0;
-    let tail  := emit_binary e f op_lt_u rest (emit_const32 e f 17 0) 0;
-    let next  := emit_binary e f op_add  pos  (emit_const32 e f 1  0) 0;
-    let after := ir_vlist_push e f next 0;
-    let _     := ir_end_test e f tail few after 1 probe 0 0;
-    let _     := ir_enter_block f probe;
-    let low   := host_is_from e f (emit_load8 e f next 0) 0 128;
-    ir_end_test e f low loop after 1 few after 1
-  )
+  | e f pos rest loop few -> match is_native f with
+    | true  -> (
+      let probe := ir_new_block e f 0 0 0;
+      let tail  := emit_binary e f op_lt_u rest (emit_const32 e f 17 0) 0;
+      let next  := emit_binary e f op_add  pos  (emit_const32 e f 1  0) 0;
+      let after := ir_vlist_push e f next 0;
+      let _     := ir_end_test e f tail few after 1 probe 0 0;
+      let _     := ir_enter_block f probe;
+      let low   := host_is_from e f (emit_load8 e f next 0) 0 128;
+      ir_end_test e f low loop after 1 few after 1
+    )
+    | false -> (
+      let tail := emit_binary e f op_lt_u rest (emit_const32 e f 17 0) 0;
+      let next := text_behind e f pos 1;
+      ir_end_test e f tail few next 1 loop next 1
+    )
 
 // With n to 2n - 1 bytes left, the first and last n cover the tail.
 // Both reads stay inside it. A high bit anywhere sends the original

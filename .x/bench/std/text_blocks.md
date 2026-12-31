@@ -514,4 +514,6 @@ changed less than 0.5%. With 300 copies of N ASCII a's followed by é,
 N = 1, 2, 7 and 15 saved 14–52%, but 17 and 33 took 3.7% and 1.9% longer.
 An invalid FF byte followed by 48 a's cost 2.5% more at the start and
 38.9% less after 15 a's. Native size stayed at 33,896 bytes, peak
-footprint rose one 16 KiB page and the Wasm probe grew from 571 to 678 bytes.
+footprint rose one 16 KiB page and the Wasm probe stayed byte-identical
+at 571 bytes. Applying the same walk to Wasm cost 107 bytes, exceeding
+the command bounds for pi and ends. Keep the compact path for Wasm.
