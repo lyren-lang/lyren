@@ -57,7 +57,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [35](../.x/spec/35-abi.md), [36](../.x/spec/36-freestanding.md) | C, WebAssembly, processor features, boards | Now for [World mode](README.md#world-mode) and [AVX2 detection](hosts.md#features-of-the-processor). Open for callbacks, interrupts and more features |
 | [43](../.x/spec/43-operations.md) | Vecs | Now for [buffer requests](programs.md#4-requests), the tail guard of `spare` for copy elements and `fixed`, whose slots lie in a frame and move along when the vec leaves that frame. Design for a guard of `spare` with owners, which the checker does not take yet |
 | | Elements of size 0 | Now: a buffer of zero bytes with its capacity at the largest index |
-| | Iterators | Now for the [stages](programs.md#functions-that-a-call-makes) of `env.std.iter.pull` in a program, also of those [that fail](programs.md#values-that-can-fail). Design for [direct calls](#iterators) between them |
+| | Iterators | Now for the [stages](programs.md#functions-that-a-call-makes) of `env.std.iter.pull` in a program, also of those [that fail](programs.md#values-that-can-fail). The calls between stages are [direct](#iterators), apart from a test of one word where two functions share a type |
 | | Lanes | Now for [groups of 128 bits](hosts.md#lanes) and scalar accesses at the end of a short buffer |
 | [45](../.x/spec/45-inspection.md) | From code back to the source, reports | Design: [below](#from-code-back-to-the-source) |
 | | Measurement | A tool over the finished program. It needs the build identity from the same list and nothing from the lowering |
@@ -181,16 +181,23 @@ Today the state of a stage and the function that it captures lie in the frame th
 [calls its maker](programs.md#functions-that-a-call-makes), so a pipeline asks for no block
 and `fold` over it is one loop. Each pull goes through the dispatcher of its function type.
 Each stage has a type of its own, so its dispatcher has one arm unless two sources share
-the type, and `optimize` leaves direct calls. They are not merged into one body.
+the type, and `optimize` leaves direct calls. Small stages end up in the body of the loop.
+
+`from`, `map` and `fold` over 100 million numbers became one loop without a call on x86-64
+Linux. With a function of another type in each place it took 0.10 s, as the loop written by
+hand did. With `x * 3` and `x ^ 5` in two stages of `u32 -> u32` it took 0.20 s. There a
+function is a word that tells which of the two it is, and each turn loads and tests it.
+A callee that [can fail](known_callees.lyr) is part of the key of an instance and has no
+such word, but it passes its environment alone, so other functions need that form first.
+
 The state of a stage has three times the type of the one before it. A type of 16,384 nodes
 or more is refused with `unsupported generic`. [`long_chain`](../../tests/compiler/coda/next/iterator_programs.txt)
 has five stages. With a sixth `map` of the same kind it compiled in a local run and gave
 the value of the source, and with a seventh it was refused.
 
-An `iter a` is a state with a function that pulls. Its type does not show the state, so it
-is treated as a function is: a known one is part of the key, and the state is a product
-in the frame. A pipeline of known stages is then one loop of tail calls, without a block
-and without an indirect call. One whose stages are not known is a tagged sum, or a package
+An `iter a` is a state with a function that pulls. The design makes each known function
+part of the key, also where two share a type, and keeps the state as a product in the
+frame. One whose stages are not known is a tagged sum, or a package
 if the source supplies the storage.
 
 ### Operations of the host
