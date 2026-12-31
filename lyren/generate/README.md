@@ -33,9 +33,13 @@ tables on again. `next_finish` ([finish.files](finish.files)) adds the entry, th
 and all else that follows from the tables, and writes the S0. Each passes on a refusal in
 front of it and ends with 1 too, so the pages here say `next_generate` for all three
 ([adding a file](../elaborate/README.md#add-a-file)). Sequential bootstrap builds `next_module` first, lowering [hex.lyr](../std/num/words/hex.lyr) and
-[indices/words.lyr](indices/words.lyr) for all filters and
+[indices/words.lyr](indices/words.lyr) for all four filters and
 [phases/phases.lyr](phases/phases.lyr) for `generate` (kept first so their imports
-precede S0 declarations).
+precede S0 declarations). The Full word reader scans decimal and hexadecimal
+literals within the syntax arena. It reports overflow at the first digit that cannot
+fit. [names.lyr](names.lyr) converts arena offsets to source positions and asks the
+syntax reader to decode characters. See the [word boundary
+test](../../tests/compiler/placement/values/int_boundary.lyr).
 
 The lists of all parts of the generator use `--used` to keep shared helpers that their
 entry points reach. That of `next_generate` has the line `--called` too, see
