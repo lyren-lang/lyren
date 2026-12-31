@@ -17,9 +17,17 @@
 | 11 | 16 local providers per function |
 | 12 | 2,048 decoded text literals with 32,768 bytes of text |
 | 13 | 512 arms and 256 distinct heads of a match on a bool, an option, a result or a sum, whose patterns look at 128 places |
-| 14 | 512 instances of functions and sums and calls choosing one, with 11 type parameters and functions each, 256 type constructors, 512 kinds of function values, 512 functions in places and 2,048 words for the types of tuples and records |
+| 14 | 512 instances of functions and sums and calls choosing one, with 11 type parameters and functions each, 256 type constructors, 88,064 bytes of function shapes, 512 functions in places and 2,048 words for the types of tuples and records |
 | 15 | 96 types of options, results, [arrays and `fin`s](arrays.md#limits) that a `none` and literals are checked against |
 | 16 | 40 words per tuple or record value |
+
+A [function shape](closures.lyr) with no held value and no known type
+argument uses a 20-byte header. Every other shape takes 172 bytes including
+that header. [Both ranges](scalars/shapes.lyr) share the same space, so
+512 complete shapes or 4,403 headers fit. The draft is separate and a
+matching shape can still be reused when the ranges meet. Instance rows
+have their own limit. The [placement test](../../tests/compiler/placement/programs.lyr)
+fills the table with 482 complete shapes and 258 headers.
 
 The 96 slots of limit 15 are the indices 160 through 255 in a byte.
 [Record literals](conversions.lyr) keep their declaration in the tuple node's

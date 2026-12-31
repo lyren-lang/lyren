@@ -34,8 +34,8 @@ and all else that follows from the tables, and writes the S0. Each passes on a r
 front of it and ends with 1 too, so the pages here say `next_generate` for all three
 ([adding a file](../elaborate/README.md#add-a-file)). Sequential bootstrap builds
 `next_module` first, lowering [hex.lyr](../std/num/words/hex.lyr),
-[indices/words.lyr](indices/words.lyr) and
-[scalars/binary.lyr](scalars/binary.lyr) for all four filters and
+[indices/words.lyr](indices/words.lyr), [scalars/binary.lyr](scalars/binary.lyr)
+and [shape layout](scalars/shapes.lyr) for all four filters and
 [phases/phases.lyr](phases/phases.lyr) for `generate` (kept first so their imports
 precede S0 declarations). The Full classifier distinguishes order, logic, bit
 joins, shifts and arithmetic. The [mixed operator
