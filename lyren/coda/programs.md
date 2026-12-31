@@ -287,9 +287,16 @@ remaining steps before rewriting any of them. Every use must
 head a plain call. If it takes fewer inputs than remain, each newly
 held input must also be a plain scalar. For example, `let f := digits 1`
 followed by `let g := f 2` stores 1 once and builds `g` from the declared
-function with both integers. Up to 128 adjacent aliases, each naming
+function with both integers. Up to 128 aliases, each naming
 the original binding or any earlier alias, can share those inputs.
 Each pair of parentheses on the right also spends one of those steps.
+An intervening scalar binding can stay between aliases if the walk
+finds no use of the prefix or its aliases in the value. Its binding
+and the nodes of its value count toward the same limit. For example,
+in `let f := digits x y; let z := seen 3; let g := f; g z`, the call
+to `seen` runs once after both captures. A call of `f` in place of
+`seen` ends the alias scan. The ordinary use check starts after the
+last alias, so it also checks any trailing scalar bindings.
 A signature as in `let g : u32 -> u32 := (f)` must preserve the
 original calling convention, including failure and suspension results.
 An effectful block such as `(log "alias"; f)` stays in place.

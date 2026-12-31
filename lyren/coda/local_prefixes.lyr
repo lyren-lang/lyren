@@ -30,7 +30,7 @@ let lift_scalar : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ when opposite (lift_scalar_inputs e (declaration_type e index) held) -> 0
         | _ -> (
           let group := (name, after, name);
-          let rest  := lift_after_aliases b e after group lift_use_budget;
+          let rest  := lift_after_aliases b e after group lift_use_budget after;
           let names := (name, after, rest);
           let (left, n) := lift_direct_uses b e rest names arity lift_use_budget 0;
           // Each extra input needs four nodes from future_bind.
@@ -43,7 +43,7 @@ let lift_scalar : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             | _ when syntax_node_limit < used + needed -> 0
             | _ -> (
               let extra := next_sibling b given;
-              let (steps, uses) := future_bind b e extra rest;
+              let (steps, uses) := future_bind b e extra 0;
               let _ := store_word b (step  + 16) steps;
               let _ := store_word b (given + 16) 0;
               // The old head now carries the uses of the extra bindings.
@@ -55,7 +55,7 @@ let lift_scalar : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
               let _ := mark_type e name own;
               let _ := lift_direct_uses b e rest names arity
                 lift_use_budget head;
-              1
+              lift_keep b e (last_sibling b step) after rest
             )
         )
     )
@@ -67,19 +67,43 @@ let lift_marked_args : bytes -> bytes -> u32 -> bool :=
     | _ when opposite (lift_scalar_type e (marked_type b e arg)) -> false
     | _ -> lift_marked_args b e (next_sibling b arg)
 
-// An adjacent alias runs no code. Its right side must refer to the
+// Only remove aliases after the second walk. Both walks need the
+// same list of binders. Keep the intervening scalars in source order.
+let lift_keep : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e tail step stop -> match step = stop with
+    | true  -> (
+      let _ := store_word b (tail + 16) stop;
+      1
+    )
+    | false -> (
+      let binder := first_child b (first_child b step);
+      let next   := match lift_scalar_type e (marked_type b e binder) with
+        | false -> tail
+        | true  -> (
+          let _ := store_word b (tail + 16) step;
+          step
+        );
+      lift_keep b e next (next_sibling b step) stop
+    )
+
+// An alias runs no code. Its right side must refer to the
 // original binding or an earlier alias in the range [start, step).
 // Check the previous binder first so a simple chain takes one pass.
-let lift_after_aliases : bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
-  | b e step (name, start, last) room -> match room with
-    | 0 -> step
+// Stop just after the last alias. Trailing scalars still count
+// against the ordinary use walk, even when this scan saw them.
+let lift_after_aliases :
+  bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | b e step (name, start, last) room stop -> match room with
+    | 0 -> stop
     | _ -> (
       let (binder, left) := lift_alias b e step last (name, start, step) room;
       match binder with
-        | 0 -> step
+        | 0 when left = 0 -> stop
+        | 0 ->
+          lift_after_aliases b e (next_sibling b step) (name, start, last) left stop
         | _ -> (
-          let group := (name, start, binder);
-          lift_after_aliases b e (next_sibling b step) group left
+          let next := next_sibling b step;
+          lift_after_aliases b e next (name, start, binder) left next
         )
     )
 
@@ -101,10 +125,16 @@ let lift_alias :
       let (name, left) := lift_call_name b value room;
       let (original, _, _) := names;
       match true with
-        | _ when name = 0 -> (0, 0)
         | _ when opposite (node_kind b binder = tree_name) -> (0, 0)
         | _ when 0 < next_sibling b binder                 -> (0, 0)
         | _ when 0 < next_sibling b value -> (0, 0)
+        // A scalar binding cannot alias the prefix. Only cross it
+        // when the value has no use of the function or its aliases.
+        | _ when lift_scalar_type e (marked_type b e binder) -> (
+          let (more, _) := lift_direct_uses b e value names 0 (room - 1) 0;
+          (0, more)
+        )
+        | _ when name = 0 -> (0, 0)
         | _ when opposite (lift_alias_use b e name last names) -> (0, 0)
         | _ when slot = value               -> (binder, left - 1)
         // The name on the right may already carry the expected type.
@@ -183,7 +213,10 @@ let lift_prefix_use : bytes -> bytes -> u32 -> (u32, u32, u32) -> bool :=
     | _ when step = stop -> false
     | _ -> (
       let binder := first_child b (first_child b step);
-      lift_prefix_use b e node (binder, next_sibling b step, stop)
+      let alias  := match lift_scalar_type e (marked_type b e binder) with
+        | true  -> name
+        | false -> binder;
+      lift_prefix_use b e node (alias, next_sibling b step, stop)
     )
 
 // Supplying fewer inputs than remain makes another prefix. Only
