@@ -247,6 +247,9 @@ a score. New cases need repairers, since they have no repairs yet.
 
 ### Record real mistakes
 
+The [short guide experiment](../guide/README.md) uses this writer and the
+recorded mistakes to compare three ways to learn the full dialect.
+
 A mistake that somebody made is worth more than one that you think of. Give each writer a
 directory of its own with this file as `lyr`, which keeps every call. Set `log` to an
 empty directory outside of it and `real` to the path in `.work/boot-path`:
