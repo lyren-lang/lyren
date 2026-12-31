@@ -395,7 +395,6 @@ The second table has what is only not built. No chapter speaks against it.
 | A cleanup of a cancelled child that fails with an owner of more than 64 bytes, or with one that has other parts than `bool` and `u32` | None yet |
 | A `join` or a `race` with tasks that a function or a value gets. One that has a name or a `match` around it [runs](suspension.md#tasks-of-a-scope) if each use awaits it, or each one is a child of a group | None yet |
 | An owner with a destructor in an arm of a `match`, in a unit that also has a `nat` or an `int` of no known range, such as `1 < 2` | None yet |
-| A numeral for an owner whose destructor has a name, in a place with a type | `RUN.PROG.825` to `828`, `array_owner_numerals` |
 | A closure over a loan of a record or an option that holds a cell, a vec or an array | `TYP.ARRAY.337`, `TYP.ARRAY.376` to `384`, `EFF.HANDLE.255`, `MEM.OWN.053` |
 | A function that gives a provider, alone or in a value | `MEM.ALLOC.072`, `MEM.ALLOC.084`, `RUN.STORE.047`, `kept_counter` |
 | A `with` whose block makes the provider | `MEM.PLACE.332` |
