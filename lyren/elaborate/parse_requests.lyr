@@ -1,7 +1,8 @@
 // The parse filter of parse.files reads one request byte, then the source. Request I
 // writes the image for tree.lyr, J the poll image with host imports,
-// and E the expansions, see expansions.lyr. P pairs two I requests. R has two
-// sources, see rereading.lyr. A syntax limit prints only L<reason>@<offset> and traps.
+// and E the expansions, see expansions.lyr. P pairs two I requests and Q
+// takes three to six. R has two sources, see rereading.lyr. A syntax limit
+// prints only L<reason>@<offset> and traps.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
@@ -13,42 +14,43 @@ let main : u32 -> u32 :=
     let b       := alloc (syntax_parse_size + syntax_source_limit + 1);
     match request with
       | 82 -> write_rereading b
-      | _  -> write_parsed b request (request = 80)
+      | 80 -> write_parsed b 80 2
+      | 81 -> match read 0 with
+        | n when n - 3 < 4 -> write_parsed b 80 n
+        | _                -> write 256
+      | _  -> write_parsed b request 1
   )
 
-// P reads a little-endian length, that many bytes, then the second
-// source to EOF. The first image is written before reuse. A stop in
-// the pair invalidates both frames. The driver can always retry I.
-let write_parsed : bytes -> u32 -> bool -> u32 :=
-  | b request first -> (
-    let (length, wide) := match first with
-      | false -> read_parse_source_wide b 0 0
-      | true  -> (
+// Q adds a one-byte count before the same sequence as P. Each
+// source except the last has a little-endian length. Read the last
+// to EOF. A stop invalidates the whole reply. The driver retries I.
+let write_parsed : bytes -> u32 -> u32 -> u32 :=
+  | b request left -> (
+    let (length, wide) := match left with
+      | 1 -> read_parse_source_wide b 0 0
+      | _ -> (
         let n := read_length 0;
         match syntax_source_limit < n with
           | true  -> (write 256, 0)
-          // As for R, put rejects EOF. Check for marked names below.
-          | false -> (read_counted b n 0, 1)
+          | false -> read_parse_frame b n 0 0
       );
-    // A wide second source can assign spelling numbers. Clear the
-    // accessible slots first. give_numbers writes only nonzero entries
-    // and the first file may also have used these bytes for call locals.
+    // give_numbers writes only nonzero entries. An earlier parse
+    // may have used the spelling slots for numbering or call locals.
     let _ := match true with
-      | _ when first    -> 0
       | _ when wide = 0 -> 0
       | _ when syntax_source_limit < length -> 0
       | _ when request = 80 ->
         clear_call_words b syntax_parse_size (syntax_parse_size + (length + 3) / 4 * 4)
       | _                   -> 0;
     let result := parse_loaded b request length wide;
-    match first with
-      | false -> result
-      | true  -> (
+    match left with
+      | 1 -> result
+      | _ -> (
         // write_tree used the registers for its header. fixity_parse
         // resets the grammar and syntax, but numbering outlives both.
         let _ := clear_call_words b 0 syntax_source_base;
         let _ := store_word b names_numbered 0;
-        write_parsed b request false
+        write_parsed b request (left - 1)
       )
   )
 
@@ -91,6 +93,31 @@ let open_spellings : bytes -> u32 -> u32 :=
       | false -> expand_macros b root last;
     last
   )
+
+// A counted source ends before the next length. Only read complete
+// words within its frame. Reject EOF before packing the four bytes.
+let read_parse_frame : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n i wide -> match true with
+    | _ when i = n     -> (n, wide)
+    | _ when n - i < 4 -> (
+      let c := read 0;
+      let _ := put (b, syntax_source_base + i, c);
+      read_parse_frame b n (i + 1) (wide + c / 128)
+    )
+    | _ -> (
+      let a := read 0;
+      let c := read 0;
+      let d := read 0;
+      let e := read 0;
+      match e < 256 with
+        | false -> (write 256, 0)
+        | true  -> (
+          let word := a + 256 * c + 65536 * d + 16777216 * e;
+          let high := a / 128 + c / 128 + d / 128 + e / 128;
+          let _    := put4 (b, syntax_source_base + i, word);
+          read_parse_frame b n (i + 4) (wide + high)
+        )
+    )
 
 // Consume one byte past the limit to distinguish a full source from an
 // oversized one. Never write that byte into the token area. Read four bytes

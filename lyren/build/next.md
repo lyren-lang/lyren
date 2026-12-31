@@ -159,16 +159,21 @@ distinguishes an evaluation failure from a value without a literal.
 Checks still use `S` alone. Failures point to the original source. A separate object has no generator fallback,
 so its staged values must be [supported by Coda](../coda/README.md).
 
-Before extracting interfaces the driver pairs adjacent files in source
-order. [Request `P`](../elaborate/parse_requests.lyr) of `lsp_parse` takes
-the first file's four-byte little-endian length, its bytes and the second
-file to EOF. The parser resets its arena after writing the first image.
-The reply contains two independent `I` images, each preceded by its
-four-byte little-endian length. A pair shares the process memory and
-fuel limits. If it stops or the lengths do not frame two images, the
-driver discards the pair and retries both with `I` in order. A final
-unpaired file uses `I` directly. The [frame tests](tests/separate_frames.lyr)
-compare the images and force a retry.
+Before extracting interfaces the driver groups adjacent files in source
+order. It keeps the first pair together and adds up to four more while
+the group fits in 256 KiB of source. A single file uses `I` directly.
+[Request `P`](../elaborate/parse_requests.lyr) of `lsp_parse` reads two
+files. Request `Q` starts with the count in one byte, from three to
+six. Both requests give each file except the last a four-byte
+little-endian length before its bytes. The last file runs to EOF.
+
+The parser resets its arena between files. The reply contains independent
+`I` images in order, each preceded by its four-byte little-endian length.
+Files in one request share the process memory and fuel limits. If the
+parser stops or the lengths do not frame exactly the expected images,
+the driver discards the entire reply and retries each file with `I` in
+order. The [frame tests](tests/separate_frames.lyr) compare the images
+and force retries on a stop and an extra byte after the last image.
 
 The driver sends one [request `X`](../coda/split/batch.lyr) for the
 interfaces. A little-endian module count precedes the closing header

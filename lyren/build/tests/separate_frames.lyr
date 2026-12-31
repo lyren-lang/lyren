@@ -99,27 +99,40 @@ let check_close_limit : u32 -> u32 -> u32 -> u32 -> u32 :=
 // header. Only the importer needs another parse with a prefix.
 let check_parse_count : u32 -> u32 -> u32 :=
   | dir driver -> (
-    let _      := check_parse_frames dir driver;
-    let a      := build_pad_module "first" "four" 4;
-    let b      := build_pad_module "last"  "six"  6;
-    let first  := append a (literal "let env.module := env.first\n");
-    let last   := cat (literal "let env.first.(four)\n") b (literal "let x := four\n");
-    let _      := save (join dir (literal "first.lyr")) first;
-    let _      := save (join dir (literal "last.lyr"))  last;
-    let take   := literal "mode=$(dd bs=1 count=1 2>/dev/null)\n";
-    let note   := literal "echo \"$mode\" >> \"$0.asked\"\n";
-    let stop   := literal "test \"$mode\" = P && test -f \"$0.stop\" && exit 1\n";
-    let send   := literal "{ printf \"$mode\"; cat; } | \"${0}s\"\n";
-    let script := cat take note (append stop send);
+    let _     := check_parse_frames dir driver;
+    let a     := build_pad_module "first" "four" 4;
+    let b     := build_pad_module "last"  "six"  6;
+    let first := append a (literal "let env.module := env.first\n");
+    let last  := cat (literal "let env.first.(four)\n") b (literal "let x := four\n");
+    let _     := save (join dir (literal "first.lyr")) first;
+    let _     := save (join dir (literal "last.lyr"))  last;
+    let take  := literal "mode=$(dd bs=1 count=1 2>/dev/null)\n";
+    let note  := literal "echo \"$mode\" >> \"$0.asked\"\n";
+    let stop  := literal "test \"$mode\" = P && test -f \"$0.stop\" && exit 1\n";
+    let extra := literal "test \"$mode\" = Q && test -f \"$0.stop\" && printf x || :\n";
+    let send  := literal "{ printf \"$mode\"; cat; } | \"${0}s\" || exit $?\n";
+    let script := cat take note (cat stop send extra);
     let _      := command dir (other_filter "lsp_parse" script driver);
     let args   := literal "mute/lyr\tcheck\t--dialect\tfull\tfirst.lyr\tlast.lyr";
     let _      := ensure (length (check_result dir (join dir args) 0) = 0)
       "Expected a clean check of the two modules.\n";
-    let _ := was_asked dir "lsp_parse" "P\nI\n";
+    let _    := was_asked dir "lsp_parse" "P\nI\n";
+    let _    := save (join dir (literal "a.lyr")) (literal "let env.module := env.a\n");
+    let _    := save (join dir (literal "b.lyr")) (literal "let env.module := env.b\n");
+    let _    := save (join dir (literal "c.lyr")) (literal "let env.module := env.c\n");
+    let head := literal "mute/lyr\tcheck\t--dialect\tfull\ta.lyr\tb.lyr\tc.lyr";
+    let more := append head (literal "\tfirst.lyr\tlast.lyr");
+    let _    := ensure (length (check_result dir (join dir more) 0) = 0)
+      "Expected a clean check of the five modules.\n";
+    let _ := was_asked dir "lsp_parse" "Q\nP\nI\n";
     let _ := save (join dir (literal "mute/lsp_parse.stop")) (literal "1");
     let _ := ensure (length (check_result dir (join dir args) 0) = 0)
       "Expected a clean check after a stopped pair.\n";
-    was_asked dir "lsp_parse" "P\nI\nI\nI\n"
+    let _ := was_asked dir "lsp_parse" "P\nI\nI\nI\n";
+    // An extra byte after the third frame invalidates the first two too.
+    let _ := ensure (length (check_result dir (join dir more) 0) = 0)
+      "Expected a clean check after an invalid group.\n";
+    was_asked dir "lsp_parse" "Q\nI\nI\nI\nP\nI\nI\nI\n"
   )
 
 // Both frames are independent I replies. The second parse repairs a
@@ -136,5 +149,8 @@ let check_parse_frames : u32 -> u32 -> u32 :=
     let req    := cat (literal "P") (cut_field one) two;
     let got    := cut_filter path parser req;
     let want   := append (cut_field left) (cut_field right);
-    ensure (same got want) "Paired parse changed a tree.\n"
+    let _      := ensure (same got want) "Paired parse changed a tree.\n";
+    let head   := cat (literal "Q\x03") (cut_field one) (cut_field two);
+    let group  := cut_filter path parser (append head one);
+    ensure (same group (append want (cut_field left))) "Grouped parse changed a tree.\n"
   )

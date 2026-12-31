@@ -113,49 +113,92 @@ let spent_program : bytes -> u32 -> u32 -> bool :=
       equal_data (reply + 4) (magic + 4) (chunk (length reply, length magic))
     )
 
-// Two independent files share parser startup. Each P frame has a
-// record length, so both images stay in place for extraction and cuts.
-// A stop (including resource exhaustion) discards both frames. Retry I
-// in source order to recover the first error and its file.
-let sep_parse : bytes -> u32 -> u32 -> u32 -> filter_end :=
-  | mods m count source -> (
-    let at   := m * sep_stride;
-    let tree := match m % 2 with
-      | 1 -> load_word mods (at + 28)
-      | _ when m + 1 < count -> sep_pair mods (at + sep_stride) source
-      | _                    -> 0;
-    match tree with
-      | 0 -> ask next_parser "I" [source]
-      | _ -> finished tree
-  )
+// Parse in source order and retain each tree for both extraction paths.
+// A later parse error must not mask an earlier failure of extraction.
+let sep_inputs : bytes -> u32 -> u32 -> u32 -> [u32] :=
+  | mods m count next -> match m < count with
+    | false -> []
+    | true  -> (
+      let at     := m * sep_stride;
+      let source := load_word mods (at + 4);
+      let close  := load_word mods (at + 8);
+      let end    := match m = next with
+        | true  -> sep_prefetch mods m count
+        | false -> next;
+      let parsed := match load_word mods (at + 28) with
+        | 0   -> ask next_parser "I" [source]
+        | img -> finished img;
+      let tree := match parsed with
+        | finished img -> img
+        | stopped line -> (
+          let _ := sep_extract_from mods 0 m 0;
+          sep_explain_file (sep_location mods at) source (framed "f" line source) 0
+        );
+      let _ := store_word mods (at + 28) tree;
+      [sep_u32 (length close), close, tree, ..sep_inputs mods (m + 1) count end]
+    )
 
-let sep_pair : bytes -> u32 -> u32 -> u32 :=
-  | mods next source -> (
-    let other := load_word mods (next + 4);
-    let req   := [sep_u32 (length_only source), source, other];
-    let err   := scratch_file 0;
-    let run   := start_tool_onto next_parser "P" req err;
-    let _     := io_result (host_close err);
-    match end_of (finish_tool run) with
-      | stopped _    -> 0
-      | finished out -> sep_pair_frames mods next (out + 4) (length_only out)
-  )
-
-// Each image needs at least its 55-byte header after the length.
-let sep_pair_frames : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | mods next first total -> match total < 2 * (4 + 55) with
-    | true  -> 0
-    | false -> (
-      let n      := length_only first;
-      let second := first + 4 + n;
+// Keep the first pair together. Add up to four more files if the
+// sources together fit in 256 KiB. All share the parser fuel limit.
+let sep_parse_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | mods m count n total -> match true with
+    | _ when m = count -> m
+    | _ when n = 6     -> m
+    | _ -> (
+      let source := load_word mods (m * sep_stride + 4);
+      let more   := total + length_only source;
       match true with
-        | _ when n < 55             -> 0
-        | _ when total - 8 - 55 < n -> 0
-        | _ when length_only second = total - n - 8 -> (
-          let _ := store_word mods (next + 28) second;
-          first
+        | _ when n < 2         -> sep_parse_end mods (m + 1) count (n + 1) more
+        | _ when 262144 < more -> m
+        | _                    -> sep_parse_end mods (m + 1) count (n + 1) more
+    )
+
+// A stop or an incomplete reply leaves all tree handles zero. Retry
+// each I in order, even when the first failure was late in the group.
+let sep_prefetch : bytes -> u32 -> u32 -> u32 :=
+  | mods m count -> (
+    let end := sep_parse_end mods m count 0 0;
+    let n   := end - m;
+    match n with
+      | 1 -> end
+      | _ -> (
+        let rows := sep_sources mods m end;
+        let err  := scratch_file 0;
+        let run  := match n with
+          | 2 -> start_tool_onto next_parser "P" rows err
+          | _ -> start_tool_onto next_parser "Q" [sep_u8 n, ..rows] err;
+        let _ := io_result (host_close err);
+        let _ := match end_of (finish_tool run) with
+          | stopped _    -> false
+          | finished out -> sep_parse_frames mods m end (out + 4) (length_only out);
+        end
+      )
+  )
+
+let sep_sources : bytes -> u32 -> u32 -> [u32] :=
+  | mods m end -> (
+    let source := load_word mods (m * sep_stride + 4);
+    match m + 1 = end with
+      | true  -> [source]
+      | false -> [sep_u32 (length_only source), source, ..sep_sources mods (m + 1) end]
+  )
+
+// Publish handles on return, once all frames and the final length
+// agree. Each image needs at least its 55-byte header after the length.
+let sep_parse_frames : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | mods m end h total -> match true with
+    | _ when m = end        -> total = 0
+    | _ when total < 4 + 55 -> false
+    | _ -> (
+      let n := length_only h;
+      match true with
+        | _ when n < 55        -> false
+        | _ when total - 4 < n -> false
+        | _ when sep_parse_frames mods (m + 1) end (h + 4 + n) (total - 4 - n) -> (
+          let _ := store_word mods (m * sep_stride + 28) h;
+          true
         )
-        | _                                         -> 0
+        | _                                                                    -> false
     )
 
 // Each X frame starts with its own length, just like a record in the
