@@ -10,14 +10,14 @@ fuzz lsp_parse: 64 runs from seed 0, 63 passed, 1 stopped at a limit
 ```
 
 A run passes, stops at a documented limit or fails. The first failure
-saves its source as `.work/fuzz/TARGET/SEED.lyr` in the current
+saves its source, [made smaller](#smaller-sources), as `.work/fuzz/TARGET/SEED.lyr` in the current
 directory, names the seed on stderr and exits 1:
 
 ```text
 fuzz fmt_next: seed 7 failed, saved .work/fuzz/fmt_next/7.lyr
 ```
 
-A seed alone reproduces its source, so `--seed 7 --runs 1` reruns that
+A seed alone reproduces the drawn source, so `--seed 7 --runs 1` reruns that
 case. Feed the saved file to the filter to debug it. For `native`, run it with
 `lyr exec` and see [below](#native-programs) for the other side.
 
@@ -41,6 +41,14 @@ depth limit. Pieces join with or without a space. A 32-bit linear congruential g
 them, and the seed is multiplied by 2654435761 first so that neighboring
 seeds start far apart. [command.lyr](command.lyr) makes the expression the
 body of `let x :=` and runs the target.
+
+## Smaller sources
+
+Before a failing source of a filter is saved, `lyr fuzz` cuts pieces out of
+it: pieces of half its length first and single bytes last. A cut stays as
+long as the run still fails, perhaps in another way than before, so rerun the
+seed if the saved source does not show what the drawn one did. A cut can
+split a character. Each try runs the filter once.
 
 ## Programs
 
@@ -143,7 +151,7 @@ digits and traps without a word on any source.
 
 ## Not yet
 
-- Shrinking a failing source of the filters.
+- Holding a smaller source of a filter to the same failure.
 - Programs of `native` with generics, several modules or workers, boxes of other
   types than `u32`, and closures that capture an owner.
 - Mutating sources by coverage.
