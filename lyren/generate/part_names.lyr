@@ -1,9 +1,158 @@
 // The local names that a new part can read. Count the rows reachable from
 // the buckets. Replacing a hidden head adds no row. A hidden name further
 // down a chain can leave the count high, so the walk may reach the end.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+
+// A name left unread can make every part walk to the end. Remember the
+// last binding seen for each spelling in a run of simple bindings.
+// Resolve the names afresh in each part. The same spelling can now
+// refer to a local hiding an earlier one.
+//
+// Three words for the first element, its ordinal and the row count.
+// Sixteen pairs of a name node and the ordinal of its last occurrence.
+// One word for the first element we did not finish, zero at the end.
+let part_read_base  := 39636
+
+let part_read_limit := 16
+
+let part_read_tail  := 39776
+
+let mark_remaining : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b element left -> match true with
+    | _ when left = 0               -> 0
+    | _ when element = 0            -> 0
+    | _ when part_read_limit < left -> mark_names g b element left
+    | _ when not_kind b element tree_binding -> mark_names g b element left
+    | _ -> (
+      let rank := part_distance g b (load_word g part_read_base) element
+        (load_word g (part_read_base + 4)) 0;
+      match rank with
+        | 0 -> (
+          let _     := store_word g (part_read_base + 8) 0;
+          let _     := record_bindings g b element left 1;
+          let _     := store_word g (part_read_base + 4) 1;
+          let saved := match true with
+            | _ when generation_failed g            -> 0
+            | _ when load_word g part_read_tail = 0 -> 0
+            | _ when part_read_limit < load_word g (part_read_base + 8) -> 0
+            | _                                                         -> element;
+          store_word g part_read_base saved
+        )
+        | _ -> (
+          let _    := store_word g part_read_base element;
+          let _    := store_word g (part_read_base + 4) rank;
+          let used := mark_saved_names g b rank (load_word g (part_read_base + 8));
+          mark_names g b (load_word g part_read_tail) (left - used)
+        )
+    )
+
+// Only a suffix of this very list can use its rows. A distant split
+// or a different list takes the ordinary walk.
+let part_distance : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b node element rank distance -> match true with
+    | _ when node = 0       -> 0
+    | _ when node = element -> rank
+    | _ when node = load_word g part_read_tail -> 0
+    | _ when distance = 64 -> 0
+    | _ -> part_distance g b (next_sibling b node) element (rank + 1) (distance + 1)
+
+let mark_saved_names : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b rank n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let row  := part_read_base + 4 + n * 8;
+      let seen := match rank < load_word g (row + 4) + 1 with
+        | true  -> mark_named g b (load_word g row)
+        | false -> 0;
+      seen + mark_saved_names g b rank (n - 1)
+    )
+
+let note_part_read : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b name rank -> (
+    let n := load_word g (part_read_base + 8);
+    let _ := match part_read_limit < n with
+      | true  -> 0
+      | false -> save_part_read g b name rank n;
+    mark_named g b name
+  )
+
+let save_part_read : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b name rank n -> match n with
+    | 0 -> (
+      let count := load_word g (part_read_base + 8) + 1;
+      let _     := store_word g (part_read_base + 8) count;
+      match part_read_limit < count with
+        | true  -> 0
+        | false -> (
+          let row := part_read_base + 4 + count * 8;
+          let _   := store_word g row name;
+          store_word g (row + 4) rank
+        )
+    )
+    | _ -> (
+      let row := part_read_base + 4 + n * 8;
+      let old := load_word g row;
+      match name_number b old = name_number b name with
+        | false -> save_part_read g b name rank (n - 1)
+        | true  -> match spelled_one_way b old name with
+          | true  -> store_word g (row + 4) rank
+          | false -> save_part_read g b name rank (n - 1)
+    )
+
+// Keep the first element we did not finish. Another part might need
+// the rest of its names even if we found every local of this part.
+// A binding without a successor can have a temporarily cut link
+// (openings.lyr). Never keep a run ending at such a cut.
+let record_bindings : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b node left rank -> (
+    let _ := store_word g part_read_tail node;
+    match true with
+      | _ when node = 0 -> 0
+      | _ when not_kind b node tree_binding -> mark_names g b node left
+      | _ when part_read_limit < load_word g (part_read_base + 8) ->
+        mark_names g b node left
+      | _ -> match record_below g b node left rank with
+        | 0    -> 0
+        | rest -> record_bindings g b (next_sibling b node) rest (rank + 1)
+  )
+
+// Only record trees whose links and spellings stay fixed. In particular
+// the generator can relink clauses and applications during lowering.
+let record_terms : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b node left rank -> match true with
+    | _ when left = 0 -> 0
+    | _ when node = 0 -> left
+    | _ when part_read_limit < load_word g (part_read_base + 8) ->
+      mark_names g b node left
+    | _ when stable_term (node_kind b node) -> (
+      let rest := match is_kind b node tree_name with
+        | true  -> left - note_part_read g b node rank
+        | false -> record_below g b node left rank;
+      record_terms g b (next_sibling b node) rest rank
+    )
+    | _ -> (
+      let _ := store_word g (part_read_base + 8) (part_read_limit + 1);
+      mark_names g b node left
+    )
+
+let stable_term : u32 -> bool :=
+  | kind -> match true with
+    | _ when kind = tree_name     -> true
+    | _ when kind = tree_patterns -> true
+    | _ when kind = tree_infix    -> true
+    | _                           -> kind = tree_number
+
+let record_below : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b node left rank -> (
+    let at := node_start b node;
+    match generation_step g at with
+      | false -> 0
+      | true  -> match generation_descend g at with
+        | false -> 0
+        | true  -> generation_ascend g (record_terms g b (first_child b node) left rank)
+  )
 
 // Return how many rows have not yet been marked. After the last one,
 // no later name or captured path can add a word to the part.

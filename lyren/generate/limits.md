@@ -160,6 +160,16 @@ and paused input. Repeated scans to the end used to exhaust the step
 limit without drafts on the [seven reads](../../tests/compiler/program/README.md)
 of the same input in each of 511 bindings.
 
+One local can go unread until the last expression or never be read at
+all. In a run of simple bindings the planner remembers the last binding
+seen for each spelling, including the name number, in 144 bytes of
+scratch space. The next part must start on that same sibling chain.
+It resolves each remaining spelling in its own scope and walks from
+the first element the last scan did not finish. A gap over 64 elements,
+more than 16 candidate locals or spellings, or a tree with calls or
+clauses takes a fresh walk. The generator can change links within a
+call or a group of clauses.
+
 In [runs_names](../../tests/compiler/placement/runs.md), `aa` and `bB`
 have equal sums but different spellings. Reading `aa` four times for
 each of 511 bindings of `bB` exhausted the generator's fuel before

@@ -41,6 +41,9 @@ modes must [retry in rank order](../../../lyren/generate/limits.md#local-names)
 and emit the same text. Scanning every remaining name for each part used
 to stop the run without drafts at `limit 4@18041`. The last expression
 adds the input 7 to the last binding 50, giving `value 57`.
+A second run keeps `zz := aa + 2` across 510 bindings of `bB`.
+Only the final expression reads `zz`, adding 9 to 50 to give 59.
+Walking to that expression from every split exhausted the step limit.
 
 [part_reads.lyr](part_reads.lyr) reads the colliding inputs in different
 parts. Counting a second read of `aa` as a new name can leave `bB` behind,
