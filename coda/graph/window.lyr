@@ -19,11 +19,22 @@ let {pub} search := (
   | need_left  (u32, u32)
   | need_right (u32, u32)
   | proved
+  | refuted
 )
+
+// A unique switch edge may tell us that its comparison is false.
+let {pub} switched : bytes -> u32 -> u32 -> u32 -> search -> search :=
+  | b door x y found -> match cells.load b (door + 4) - 1 < 2 with
+    | false -> found
+    | true  -> (
+      let from := cells.load4 b (door + 16);
+      let key  := cells.load b (from + 2) |> stand.resolve b;
+      from_key b key x y found
+    )
 
 // A false unsigned comparison gives the reverse order with ties.
 // An unknown result tells us nothing, even behind a switch.
-let {pub} switched : bytes -> u32 -> u32 -> u32 -> search -> search :=
+let from_key : bytes -> u32 -> u32 -> u32 -> search -> search :=
   | b key x y seen -> match stand.meaning_of key with
     | stand.known -> seen
     | stand.other_value -> (
@@ -45,19 +56,39 @@ let ask : bytes -> u32 -> u32 -> u32 -> u32 -> search -> search :=
       let (a, c) := match gap with
         | 0 -> (right, left)
         | _ -> (left, right);
-      let delta := affine.difference b (affine.address b x) (affine.address b a);
-      let next  := match delta with
-        | affine.unknown    -> join a c y 2 gap seen
-        | affine.fixed step -> match reaches b a c x y step gap with
-          | true  -> proved
-          | false -> join a c y step gap seen;
-      match gap with
-        | 0 -> next
-        | _ -> match stand.meaning_of c with
-          | stand.known -> next
-          | stand.other_value ->
-            remaining b x y (notes.least b a) (stand.definition b c) next
+      match c = x with
+        | false -> forward b a c x y gap seen
+        | true  -> match no_later b y a with
+          | true  -> refuted
+          | false -> forward b a c x y gap seen
     )
+
+// The edge gives a <= c. If y <= a, then c < y is false, even on
+// equality. For a = y + d either endpoint can rule out unsigned wrap.
+// A wrapped sum is below d and needs y >= 2^32 - d. The second
+// test is reached only for positive d.
+let no_later : bytes -> u32 -> u32 -> bool :=
+  | b y a -> match affine.difference b (affine.address b a) (affine.address b y) with
+    | affine.unknown -> false
+    | affine.fixed d -> match notes.least b a < d with
+      | false -> true
+      | true  -> notes.greatest b y < 0 - d
+
+let forward : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> search -> search :=
+  | b a c x y gap seen -> (
+    let delta := affine.difference b (affine.address b x) (affine.address b a);
+    let next  := match delta with
+      | affine.unknown    -> join a c y 2 gap seen
+      | affine.fixed step -> match reaches b a c x y step gap with
+        | true  -> proved
+        | false -> join a c y step gap seen;
+    match gap with
+      | 0 -> next
+      | _ -> match stand.meaning_of c with
+        | stand.known -> next
+        | stand.other_value ->
+          remaining b x y (notes.least b a) (stand.definition b c) next
+  )
 
 // For x = start + step, step <= last < y - start is enough only if
 // start < y. A zero gap asks for that strict comparison in either order.
@@ -86,14 +117,18 @@ let remaining : bytes -> u32 -> u32 -> u32 -> u32 -> search -> search :=
 
 // Try at most the last two checked comparisons on the current path.
 // Keep any intermediate word found at a switch.
-let {pub} checked : bytes -> u32 -> u32 -> search -> bool :=
+let {pub} checked : bytes -> u32 -> u32 -> search -> search :=
   | b x y seen -> (
     let (first, second) := notes.checks b;
     match first with
-      | 0 -> false
-      | _ -> match ask b first x y 1 seen |> ask b second x y 1 with
-        | proved -> true
-        | _      -> false
+      | 0 -> seen
+      | _ -> (
+        let next := ask b first x y 1 seen;
+        match next with
+          | proved  -> next
+          | refuted -> next
+          | _       -> ask b second x y 1 next
+      )
   )
 
 // We have a + gap <= c, x = a + step and y = c + back modulo 2^32.
@@ -142,7 +177,7 @@ let join : u32 -> u32 -> u32 -> u32 -> u32 -> search -> search :=
     | need_right (m, left)  -> match m = a with
       | true  -> finish seen (c = y) (0 < left + gap)
       | false -> seen
-    | proved -> proved
+    | _                     -> seen
 
 let finish : search -> bool -> bool -> search :=
   | seen fits same -> match fits with

@@ -158,6 +158,15 @@ Subtracting two same-turn affine expressions gives a progression `(entry_diff, d
 - `x + 3 < n` → `x < n` iff `x ≤ 2^32 - 4` or `x + 3 ≥ 3` (else [`x = 2^32 - 3, n = 1`](../../tests/compiler/coda/graph/runs.md#earlier-items) wraps).
 Walks ≤ 4 affine ops per side, switches in ≤ 32 blocks, and the last 2 [checked comparisons](../../tests/compiler/coda/graph/runs.md#checked-orders) on the path.
 
+A guard can also disprove a comparison. With unsigned `a ≤ n`, the test
+`n < i` is false if `a = i + d` and the addition cannot wrap. A wrapped
+sum is strictly below `d` and requires `i ≥ 2^32 - d`. Either endpoint's
+bounds may exclude that case. This gives no nonzero divisor for `n ÷u i`.
+If an earlier xor inverts the guard before the branch, [notes.lyr](notes.lyr)
+can drop a later check of the xor where the operands cannot be equal.
+The [slice cases](../../tests/compiler/coda/graph/modules/slice_guard.coda)
+include wrap, a join with an unguarded path and a zero divisor.
+
 ## Transitive bounds
 
 The walk tracks one shared middle word `m` (either order; negated unsigned tests reverse with `≤`): `a < m ≤ n` and `a ≤ m < n` imply `a < n` ([mixed orders](../../tests/compiler/coda/graph/runs.md#mixed-orders); two `≤` do not). Each strict `<` adds `1` to minimum gap: two strict comparisons prove `a + 1 < n` (preventing wrap since `a + 1 ≤ m < n`, while `a=4, m=5, n=6` blocks `a+2`; `i+1 < m < n` proves `i+2 < n` even though `i` itself can wrap: [between.coda](../../tests/compiler/coda/graph/modules/between.coda)).
