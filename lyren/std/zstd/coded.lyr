@@ -1,0 +1,328 @@
+// env.std.zstd.coded: the literals of a block as literals.lyr reads them, chapter
+// 3.1.1.3.1 of RFC 8878. A frequent byte gets a short code. If codes save nothing, the
+// literals stay as they are. See README.md.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(u8, u32, u64),
+  text.(bytes),
+)
+let env.std.(
+  zstd.bits.(keep),
+  zstd.fse, zstd.turns,
+  zstd.turns.(turns),
+  zstd.writer.(close, number, patch, put),
+)
+
+// Put the section of some literals behind the bytes of a vec. Fewer than 32 are not worth
+// the weights of a code.
+let {pub} section : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | data xs when slice.len data < 32 -> plain data xs
+  | data xs -> (
+    let counts := mut (stack.array u32 256);
+    count 0 data counts;
+    let top := highest 256 counts;
+    match counts[top & 255] with
+      | n when n = slice.len data -> (
+        head 1 n xs;
+        number 1 top xs
+      )
+      | _ -> (
+        let codes := mut (stack.array u32 256);
+        let log   := lengths 32 counts codes;
+        packed data top log codes xs
+      )
+  )
+
+let plain : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | data xs -> (
+    head 0 (slice.len data) xs;
+    keep data xs
+  )
+
+// The head of literals that have no codes: the kind and their number.
+let head : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | kind n xs when n < 32   -> number 1 (n << 3 | kind) xs
+  | kind n xs when n < 4096 -> number 2 (n << 4 | 4  | kind) xs
+  | kind n xs               -> number 3 (n << 4 | 12 | kind) xs
+
+let count : u32 -> bytes -> mut {c} (array u32 256) -> () / state c :=
+  | at data counts when at < slice.len data -> (
+    let byte := u32 data[at] & 255;
+    counts[byte] := counts[byte] + 1;
+    count (at + 1) data counts
+  )
+  | _ _ _ -> ()
+
+// The highest byte below n that occurs.
+let highest : u32 -> ref (array u32 256) -> u32 :=
+  | 0 _ -> 0
+  | n counts -> (
+    match counts[n - 1 & 255] with
+      | 0 -> highest (n - 1) counts
+      | _ -> n - 1
+  )
+
+// Find how many bits the code of each byte gets, and give the largest number, which is 11
+// at most. If a code gets longer, all counts are halved. Once they are all 1 no code has
+// more than 8 bits, so 32 rounds are enough.
+let lengths :
+  u32 -> mut {c} (array u32 256) -> mut {o} (array u32 256) -> u32 / state c, state o :=
+  | 0 _ _ -> 0
+  | rounds counts codes -> (
+    let sums  := mut (stack.array u32 512);
+    let above := mut (stack.array u32 512);
+    copied 0 counts sums;
+    joined 256 sums above;
+    let log := deep 512 above codes 0;
+    match log ≤ 11 with
+      | true  -> log
+      | false -> (
+        halved 0 counts;
+        lengths (rounds - 1) counts codes
+      )
+  )
+
+let copied : u32 -> ref (array u32 256) -> mut {s} (array u32 512) -> () / state s :=
+  | at counts sums when at < 256 -> (
+    sums[at] := counts[at];
+    copied (at + 1) counts sums
+  )
+  | _ _ _ -> ()
+
+let halved : u32 -> mut {c} (array u32 256) -> () / state c :=
+  | at counts when at < 256 -> (
+    counts[at] := counts[at] + 1 >> 1;
+    halved (at + 1) counts
+  )
+  | _ _ -> ()
+
+// Join the two smallest nodes until one is left. The bytes are the nodes below 256. A
+// node that is joined has the sum 0 and knows the one above it.
+let joined :
+  u32 -> mut {s} (array u32 512) -> mut {a} (array u32 512) -> () / state a, state s :=
+  | next sums above when next < 512 -> (
+    let first := smallest 0 next 512 sums;
+    let one   := sums[first & 511];
+    sums[first & 511] := 0;
+    match smallest 0 next 512 sums with
+      | 512    -> ()
+      | second -> (
+        sums[next] := one + sums[second & 511];
+        sums[second & 511] := 0;
+        above[first & 511] := next;
+        above[second & 511] := next;
+        joined (next + 1) sums above
+      )
+  )
+  | _ _ _ -> ()
+
+// The node with the smallest sum above 0, or 512 if there is none.
+let smallest : u32 -> u32 -> u32 -> ref (array u32 512) -> u32 :=
+  | at stop best sums when at < stop ∧ at < 512 -> (
+    match sums[at] with
+      | 0 -> smallest (at + 1) stop best sums
+      | n when best < 512 ∧ sums[best & 511] ≤ n -> smallest (at + 1) stop best sums
+      | _                                        -> smallest (at + 1) stop at   sums
+  )
+  | _ _ best _ -> best
+
+// Turn the node above each one into its depth, from the root down, since a node always
+// has a lower index than the one above it. A byte that does not occur has none above it,
+// so its code gets no bits. The answer is the largest depth of a byte.
+let deep :
+  u32 -> mut {a} (array u32 512) -> mut {o} (array u32 256) -> u32 ->
+    u32 / state a, state o :=
+  | 0 _ _ most -> most
+  | n above codes most -> (
+    let at    := n - 1 & 511;
+    let depth := match above[at] with
+      | 0    -> 0
+      | node -> above[node & 511] + 1;
+    above[at] := depth;
+    match at < 256 with
+      | true  -> (
+        codes[at & 255] := depth;
+        deep (n - 1) above codes (greater depth most)
+      )
+      | false -> deep (n - 1) above codes most
+  )
+
+let greater : u32 -> u32 -> u32 :=
+  | a b when b < a -> a
+  | _ b            -> b
+
+// The section with codes, or the plain one if that is not larger. Up to 1,023 literals
+// stand in one stream, and more in four.
+let packed :
+  bytes -> u32 -> u32 -> mut {o} (array u32 256) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state o, state r :=
+  | data top log codes xs -> (
+    let n     := slice.len data;
+    let start := vec.len xs;
+    let (size, form, wide) := match n with
+      | _ when n < 1024  -> (u32 3, u32 0, u64 14)
+      | _ when n < 16384 -> (4, 2, 18)
+      | _                -> (5, 3, 22);
+    number size 0 xs;
+    let told := weights top log codes xs;
+    weighed 1 0 log codes;
+    match form with
+      | 0 -> stream 0 n data codes xs
+      | _ -> four data codes xs;
+    let made := vec.len xs - start - size;
+    match told ∧ made < n with
+      | true  ->
+        patch size start (u64 (2 | form << 2 | n << 4) | (u64 made << (wide & 63))) xs
+      | false -> (
+        vec.truncate start xs;
+        plain data xs
+      )
+  )
+
+// Put the weights of the bytes below the last one that occurs, whose weight follows from
+// them. They are packed if that is smaller. Else they have four bits each, which only 128
+// can, and the answer is whether there was a way.
+let weights :
+  u32 -> u32 -> ref (array u32 256) -> mut {r} (vec u8) ->
+    bool / alloc, fail oom, state r :=
+  | top log codes xs -> (
+    let start := vec.len xs;
+    number 1 0 xs;
+    paired top log codes xs;
+    let made := vec.len xs - start - 1;
+    match top ≤ 128 ∧ (made < 1 ∨ top + 1 >> 1 ≤ made) with
+      | true  -> (
+        vec.truncate start xs;
+        number 1 (127 + top) xs;
+        pairs 0 top log codes xs;
+        true
+      )
+      | false -> (
+        patch 1 start (u64 made) xs;
+        made < 128
+      )
+  )
+
+// Two weights or more by the turns of two states, the last one first. The last two can
+// take any state of theirs.
+let paired :
+  u32 -> u32 -> ref (array u32 256) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r :=
+  | top log codes xs when 2 ≤ top -> (
+    // The shares 21, 12, 11, 7, 4 and 3 and six times 1 for the weights from 0 to 11, as
+    // fse.read takes them. None is above 32, so each step takes a bit at least, by which
+    // a reader sees the end.
+    let shares := bytes "\x61\x35\x86\x45\x49\x3a";
+    let table  := mut (fse.empty ());
+    let _      := fse.read 6 12 shares table;
+    let t      := mut (turns.empty ());
+    turns.take table t;
+    keep shares xs;
+    let held   := mut (stack.array u64 2);
+    let last   := turns.last (weight (top - 1) log codes) t;
+    let before := turns.last (weight (top - 2) log codes) t;
+    let (first, second) := turned (top - 2) before last log codes t held xs;
+    put second 6 held xs;
+    put first  6 held xs;
+    close held xs
+  )
+  | _ _ _ _ -> ()
+
+// now is the state of the weight at n, and behind the one of the weight after it.
+let turned :
+  u32 -> u32 -> u32 -> u32 -> ref (array u32 256) -> ref turns ->
+    mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    (u32, u32) / alloc, fail oom, state r, state w :=
+  | 0 now behind _ _ _ _ _ -> (now, behind)
+  | n now behind log codes t held xs -> (
+    let at := turns.before (weight (n - 1) log codes) behind t held xs;
+    turned (n - 1) at now log codes t held xs
+  )
+
+let pairs :
+  u32 -> u32 -> u32 -> ref (array u32 256) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r :=
+  | at top log codes xs when at < top ∧ at < 256 -> (
+    let second := match at + 1 < top with
+      | true  -> weight (at + 1) log codes
+      | false -> 0;
+    number 1 (weight at log codes << 4 | second) xs;
+    pairs (at + 2) top log codes xs
+  )
+  | _ _ _ _ _ -> ()
+
+// One more than the bits that the code of a byte has less than the longest, or 0 if the
+// byte does not occur.
+let weight : u32 -> u32 -> ref (array u32 256) -> u32 :=
+  | at log codes -> (
+    match codes[at & 255] with
+      | 0 -> 0
+      | n -> log + 1 - n
+  )
+
+// Put the code of each byte before its number of bits. The codes count up from the
+// smallest weight, and in it from the lowest byte. A code of one more weight takes twice
+// as many cells of the table that the reader makes.
+let weighed : u32 -> u32 -> u32 -> mut {o} (array u32 256) -> () / state o :=
+  | weight place log codes when weight < 12 ∧ weight ≤ log ->
+    weighed (weight + 1) (coded 0 (log + 1 - weight) weight place codes) log codes
+  | _ _ _ _ -> ()
+
+// Give the bytes with so many bits their codes, and give the cell behind them. The codes
+// that are done have a bit above the lowest four.
+let coded : u32 -> u32 -> u32 -> u32 -> mut {o} (array u32 256) -> u32 / state o :=
+  | at bits weight place codes when at < 256 -> (
+    let shift := weight - 1 & 15;
+    match codes[at] with
+      | n when n = bits -> (
+        codes[at] := place >> shift << 8 | 16 | bits;
+        coded (at + 1) bits weight (place + (u32 1 << shift)) codes
+      )
+      | _               -> coded (at + 1) bits weight place codes
+  )
+  | _ _ _ place _ -> place
+
+// Three sizes, and four streams, of which each but the last one has a quarter of the
+// literals, rounded up.
+let four :
+  bytes -> ref (array u32 256) -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | data codes xs -> (
+    let each  := slice.len data + 3 >> 2;
+    let start := vec.len xs;
+    number 6 0 xs;
+    stream 0 each data codes xs;
+    let first := vec.len xs;
+    stream each (each * 2) data codes xs;
+    let second := vec.len xs;
+    stream (each * 2) (each * 3) data codes xs;
+    let third := vec.len xs;
+    stream (each * 3) (slice.len data) data codes xs;
+    patch 2 start (u64 (first - start - 6)) xs;
+    patch 2 (start + 2) (u64 (second - first))  xs;
+    patch 2 (start + 4) (u64 (third  - second)) xs
+  )
+
+// The codes of the bytes between two indices, the last one first.
+let stream :
+  u32 -> u32 -> bytes -> ref (array u32 256) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r :=
+  | from stop data codes xs -> (
+    let held := mut (stack.array u64 2);
+    backward (stop - from) from data codes held xs;
+    close held xs
+  )
+
+let backward :
+  u32 -> u32 -> bytes -> ref (array u32 256) -> mut {w} (array u64 2) ->
+    mut {r} (vec u8) -> () / alloc, fail oom, state r, state w :=
+  | 0 _ _ _ _ _ -> ()
+  | left from data codes held xs when from + (left - 1) < slice.len data -> (
+    let code := codes[u32 data[from + (left - 1)] & 255];
+    put (code >> 8) (code & 15) held xs;
+    backward (left - 1) from data codes held xs
+  )
+  | _ _ _ _ _ _ -> ()

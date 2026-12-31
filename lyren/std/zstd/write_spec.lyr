@@ -1,0 +1,221 @@
+// What env.std.zstd writes. zstd 1.6.0, by way of Node.js, unpacked each of these frames
+// to the same data before its bytes, or its size and its sum, went into the suite.
+let env.core.(
+  arith.(mod),
+  array.(slice, vec),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  checksum.crc32, encoding.hex,
+  encoding.hex.(lower),
+  num.u32.(width),
+  testing.(expect, it, missed, suite),
+  zstd,
+  zstd.(flaw),
+)
+
+let main :=
+  | () -> with suite
+    with it "writes a frame with its size and its sum"
+      expect (framed "" "")  "28b52ffd240001000099e9d851"
+      expect (framed "" "a") "28b52ffd2401090000615b6e8ca9"
+    with it "writes a copy for bytes that stood before"
+      expect (
+        framed "" "a rose is a rose is a rose"
+      ) "28b52ffd241a850000506120726f7365206973200100450a12ea67ab79"
+    with it "keeps the fixed tables for a few steps"
+      expect (
+        framed "" "one rose and two roses and one tulip and two tulips and one rose"
+      ) "28b52ffd244095010014026f6e6520726f736520616e642074776f736f6e652074756c697074776f726f73650500406d107346ccbb98ed02612e014edf9dac"
+    with it "puts a frame behind what the vec has"
+      expect (framed "0102" "") "010228b52ffd240001000099e9d851"
+    with it "gives a text back through zstd.into"
+      whole (bytes "")
+      whole (bytes "a")
+      whole (bytes "a rose is a rose is a rose")
+      whole (bytes "日本語と日本語と日本語")
+    with it "takes one, two and four bytes for the size"
+      ruled 255   0 "21 4045152459"
+      ruled 256   0 "22 1536015344"
+      ruled 65791 0 "23 1845953723"
+      ruled 65792 0 "25 1555614639"
+    with it "gives bytes of a rule back"
+      ruled 6000 3   "1855 2224752317"
+      ruled 6000 255 "6014 2046090033"
+    with it "goes on in another block after 131,072 bytes"
+      ruled 131072 1   "25217 2037197966"
+      ruled 131073 255 "65690 1289200774"
+      ruled 300000 3   "90130 3030504240"
+    with it "gives a code 11 bits at most"
+      // Each byte occurs half as often as the one before it.
+      halves 40000 "13139 3894869918"
+    with it "writes the literals in one stream or in four"
+      ruled 1023 31 "675 3732628979"
+      ruled 1024 31 "686 3776783479"
+      products 16383 "15315 4013248918"
+      products 16384 "15317 3232914395"
+    with it "packs the weights of more than 128 bytes"
+      few_high 16384 "14464 1416826441"
+    with it "leaves literals as they are if codes do not save bytes"
+      repeated 100 "122 1379800051"
+    with it "writes one byte for literals that are all the same"
+      same_between 40  "65741 502780944"
+      same_between 150 "65979 1865934805"
+    with it "writes frames that zstd.into reads one after another"
+      expect (twice "a rose" " is a rose") "a rose is a rose"
+
+// The bytes of a vec that had some bytes and got the frame of a text.
+let framed : str -> str -> string / alloc, fail oom :=
+  | before text -> (
+    let xs := mut (vec.empty ());
+    match with (attempt hex.problem) (hex.into xs before) with
+      | ok () -> ()
+      | err _ -> fail (oom ());
+    zstd.write xs (str.bytes text);
+    hex.encode lower (vec.view xs)
+  )
+
+let whole : bytes -> () / alloc, fail oom, missed :=
+  | data -> expect (back data) "${slice.len data} ${crc32.of data}"
+
+let back : bytes -> string / alloc, fail oom :=
+  | data -> (
+    let packed := mut (vec.empty ());
+    let xs     := mut (vec.empty ());
+    zstd.write packed data;
+    match with (attempt flaw) (zstd.into (slice.len data) xs (vec.view packed)) with
+      | ok ()   -> "${vec.len xs} ${crc32.of (vec.view xs)}"
+      | err why -> "${zstd.explain why}"
+  )
+
+// So many bytes of the rule x -> 75 x + 74 modulo 65,537 from 1 on, of which the bits
+// of a mask stay. Wanted are the size and the sum of the frame.
+let ruled : u32 -> u32 -> str -> () / alloc, fail oom, missed :=
+  | count mask wanted -> (
+    let data := mut (vec.empty ());
+    rule count mask 1 data;
+    written (vec.view data) wanted
+  )
+
+let written : bytes -> str -> () / alloc, fail oom, missed :=
+  | data wanted -> (
+    whole data;
+    let xs := mut (vec.empty ());
+    zstd.write xs data;
+    expect "${vec.len xs} ${crc32.of (vec.view xs)}" "${wanted}"
+  )
+
+// So many bytes that say how many zeros the numbers of the rule end with, and 1 more.
+let halves : u32 -> str -> () / alloc, fail oom, missed :=
+  | count wanted -> (
+    let data := mut (vec.empty ());
+    zeros count 1 data;
+    written (vec.view data) wanted
+  )
+
+let zeros : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ _     -> ()
+  | left x xs -> (
+    let ending := x ^ (x - 1);
+    added (width ending) xs;
+    zeros (left - 1) (mod (x * 75 + 74) 65537) xs
+  )
+
+// So many products of the two bytes of a number of the rule, of which the high byte stays.
+let products : u32 -> str -> () / alloc, fail oom, missed :=
+  | count wanted -> (
+    let data := mut (vec.empty ());
+    product count 1 data;
+    written (vec.view data) wanted
+  )
+
+let product : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ _     -> ()
+  | left x xs -> (
+    added ((x & 255) * (x >> 8 & 255) >> 8) xs;
+    product (left - 1) (mod (x * 75 + 74) 65537) xs
+  )
+
+// Bytes below 128 that occur about as often as each other, and four rare ones above.
+let few_high : u32 -> str -> () / alloc, fail oom, missed :=
+  | count wanted -> (
+    let data := mut (vec.empty ());
+    sometimes count 1 data;
+    written (vec.view data) wanted
+  )
+
+let sometimes : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ _     -> ()
+  | left x xs -> (
+    match x >> 7 with
+      | 0 -> added (128 | x & 3) xs
+      | _ -> added (x & 127) xs;
+    sometimes (left - 1) (mod (x * 75 + 74) 65537) xs
+  )
+
+// So many bytes of the rule two times.
+let repeated : u32 -> str -> () / alloc, fail oom, missed :=
+  | count wanted -> (
+    let data := mut (vec.empty ());
+    rule count 255 1 data;
+    rule count 255 1 data;
+    written (vec.view data) wanted
+  )
+
+// A block of the rule, and behind it parts of its last bytes, each after a zero.
+let same_between : u32 -> str -> () / alloc, fail oom, missed :=
+  | count wanted -> (
+    let data := mut (vec.empty ());
+    rule 131072 255 1 data;
+    parts count data;
+    written (vec.view data) wanted
+  )
+
+let parts : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _     -> ()
+  | left xs -> (
+    added 0 xs;
+    part 8 (131072 - left * 9) xs;
+    parts (left - 1) xs
+  )
+
+let part : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | left at xs when 0 < left ∧ at < vec.len xs -> (
+    added (u32 xs[at]) xs;
+    part (left - 1) (at + 1) xs
+  )
+  | _ _ _ -> ()
+
+let added : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | x xs -> match vec.push (u8 (x & 255)) xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let rule : u32 -> u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ _ _ -> ()
+  | left mask x xs -> (
+    added (x & mask) xs;
+    rule (left - 1) mask (mod (x * 75 + 74) 65537) xs
+  )
+
+// What zstd.into reads in two frames that were written after each other.
+let twice : str -> str -> string / alloc, fail oom :=
+  | first second -> (
+    let packed := mut (vec.empty ());
+    let xs     := mut (vec.empty ());
+    zstd.write packed (str.bytes first);
+    zstd.write packed (str.bytes second);
+    match with (attempt flaw) (zstd.into 1000 xs (vec.view packed)) with
+      | ok ()   -> text_of (vec.view xs)
+      | err why -> "${zstd.explain why}"
+  )
+
+let text_of : bytes -> string / alloc, fail oom :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "${text}"
+    | err _   -> "no text"

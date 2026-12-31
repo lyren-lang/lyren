@@ -1,0 +1,259 @@
+// What env.std.zstd reads. The frames come from zstd 1.6.0 by way of Node.js, but for the
+// ones made by hand, which it reads or refuses in the same way. So do the answers for each
+// changed bit.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(attempt, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(
+  checksum.crc32, encoding.hex,
+  testing.(expect, it, missed, suite),
+  zstd,
+  zstd.(cut, damaged, dictionary, flaw, too_large),
+)
+
+let main :=
+  | () -> with suite
+    with it "unpacks bytes as they are, one that repeats and copies"
+      gives "28b52ffd2000010000" "+"
+      gives stored "+stored"
+      gives rose   "+a rose is a rose is a rose"
+      gives "28b52ffd20094b000061" "+aaaaaaaaa"
+      gives same "+tea aaaaa"
+      expect (read size 300 run) "300 2308380937"
+    with it "reads literals in codes, with packed weights and with plain ones"
+      expect (read size 420 words) "420 593912746"
+      expect (read size 122 plain) "122 3205623832"
+    with it "reads literals in four streams"
+      expect (read size 1100 four) "1100 2881398706"
+    with it "takes the code and the tables of the block before"
+      expect (read size 900 again) "900 3396868765"
+    with it "reads tables of one symbol"
+      gives "28b52ffd2008200000746561204500000861015401020004" "+tea aaaa"
+    with it "unpacks all frames of a file and steps over the ones to skip"
+      let twice := "${rose}${rose}"
+      gives (string.view twice) "+a rose is a rose is a rosea rose is a rose is a rose"
+      let between := "${skipped}${rose}${skipped}"
+      gives (string.view between) "+a rose is a rose is a rose"
+      gives skipped "+"
+      expect (
+        read shown 52 (string.view twice)
+      ) "+a rose is a rose is a rosea rose is a rose is a rose"
+      expect (read shown 51 (string.view twice)) "too large"
+      expect (read shown 25 (string.view twice)) "too large"
+    with it "stops at the limit where the head has no size"
+      expect (read shown 6   stored) "+stored"
+      expect (read shown 5   stored) "too large"
+      expect (read size  899 again)  "too large"
+    with it "says cut for each shorter part of a file"
+      cut_short stored
+      cut_short rose
+      cut_short run
+      cut_short same
+      cut_short skipped
+      cut_short words
+      cut_short again
+    with it "refuses a head that is not of RFC 8878"
+      gives "29"       "damaged 0"
+      gives "28b52ffe" "damaged 3"
+      gives "5a2a4e18" "damaged 2"
+      gives "28b52ffd280109000061"   "damaged 4"
+      gives "28b52ffd21070109000061" "dictionary 7"
+    with it "refuses a block that cannot stand there"
+      // The kind 3, more bytes than the window, and fewer than the head says.
+      gives "28b52ffd200427000074656120" "damaged 6"
+      gives "28b52ffd200221000074656120" "damaged 6"
+      gives "28b52ffd200521000074656120" "damaged 13"
+      // The window has 1,152 bytes, and so has a block at most.
+      expect (read size 5000 "28b52ffd000103240061") "1152 541650997"
+      gives "28b52ffd00010b240061" "damaged 6"
+    with it "refuses codes that do not fit their streams"
+      expect (read size 9 "28b52ffd00003d000022c00080100600") "2 1489118142"
+      // A bit too many, one too few, no bit that ends them, and no byte with the longest
+      // code.
+      gives "28b52ffd00003d000022c00080100c00" "damaged 9"
+      gives "28b52ffd00003d000022c00080100200" "damaged 9"
+      gives "28b52ffd00003d000022c00080100000" "damaged 9"
+      gives "28b52ffd00003d000022c00080200600" "damaged 9"
+    with it "keeps the last three distances in their order"
+      gives third  "+xyz-rosexyz-cupxyz-Btea tea cupScupJrosexyz-abtea xyz-rosexyz-"
+      gives second "+12tea Fxyz-xyz-M12Qxyz-rosetea xyz-Droseroserose12cupabScupx"
+    with it "refuses what needs a block before the first one"
+      gives "28b52ffd20052d00005340000100" "damaged 9"
+      gives "28b52ffd2009200000746561202d0000086101fc01" "damaged 18"
+    with it "refuses sequences that do not fit"
+      // Bits that RFC 8878 keeps, a copy from before the data, a distance of 0, a bit
+      // too many, no bit that ends them, a literal too few and no such symbol.
+      gives "28b52ffd2009200000746561202d00000861010101"       "damaged 18"
+      gives "28b52ffd200820000074656120450000086101540103000f" "damaged 18"
+      gives "28b52ffd2008200000746561203d000000015400010003"   "damaged 17"
+      gives "28b52ffd2008200000746561204500000861015401020008" "damaged 18"
+      gives "28b52ffd2008200000746561204500000861015401020000" "damaged 18"
+      gives "28b52ffd2008200000746561204500000861015402020004" "damaged 18"
+      gives "28b52ffd2008200000746561204500000861015424020004" "damaged 18"
+    with it "refuses a sum that is not the one of the bytes, and bytes behind a frame"
+      gives "28b52ffd241a850000506120726f7365206973200100450a12ea67ab78" "damaged 25"
+      gives "28b52ffd200001000000" "damaged 9"
+    with it "answers as zstd does when one bit is different"
+      expect (changed rose)  "2243034522"
+      expect (changed run)   "2500521052"
+      expect (changed words) "3792223798"
+      expect (changed same)  "1617447903"
+      expect (changed plain) "2655761508"
+      expect (changed four)  "1292087279"
+    with it "reads a frame from an index behind what a vec has"
+      let two := "${skipped}${stored}"
+      expect (behind 9 0  (string.view two)) "11 abc"
+      expect (behind 9 11 (string.view two)) "26 abcstored"
+      expect (behind 5 11 (string.view two)) "too large abc"
+      expect (behind 9 12 (string.view two)) "damaged 12 abc"
+      expect (behind 9 26 (string.view two)) "cut abc"
+      expect (behind 9 99 (string.view two)) "cut abc"
+      // No copy reaches what the vec had before the frame.
+      expect (
+        behind 99 0 "28b52ffd2008200000746561204500000861015401030009"
+      ) "damaged 18 abc"
+    with it "leaves the vec as it was after a flaw"
+      expect (
+        behind 99 0 "28b52ffd241a850000506120726f7365206973200100450a12ea67ab78"
+      ) "damaged 25 abc"
+      expect (
+        behind 99 0 "28b52ffd241a850000506120726f7365206973200100450a12ea67"
+      ) "cut abc"
+
+let stored := "28b52ffd000031000073746f726564"
+
+// A frame to step over, with three bytes.
+let skipped := "5a2a4d1803000000616263"
+
+// "tea " as it is, and then a packed block that repeats an a.
+let same := "28b52ffd2009200000746561201d0000296100"
+
+let rose := "28b52ffd241a850000506120726f7365206973200100450a12ea67ab79"
+
+// Copies that name the third of the last distances and then others, and the second.
+let third :=
+  "28b52ffd243e8d0100340278797a2d726f736563757078797a2d4274656120637570536375704a61627465612078040055193314f137d2e072012b91914b"
+
+let second :=
+  "28b52ffd243c8d010004023132746561204678797a2d4d313251726f73654431326375706162536375707806003b0298716f049e41de2082eb0503879d2b"
+
+let run := "28b52ffd642c004d00001061610100272ac002c7cfcfb9"
+
+let words :=
+  "28b52ffd64a40035050072051011c0eb304dc82bcbee0a4a4903004698d3032347dedd6939ae163ce06b445fe334d72d0488258f3c8af46d5adc540613f2002359eb1660dcaf1a1dd7aa8feb0731a8819eb420b9ff061010629c841e1030495c9a690d54a229068643c6ecca75a920770dbf39034848a3703ce73603c3145cf106662d4b8bf37991c92855c561c3e028eaa5dbc20db7a00f97801b68cf23b7175cf7f217e8732120108239460dd65005bb074401"
+
+let plain :=
+  "28b52ffd247a9d010002c505823210571a15d015da01082c9a8ae5b0253c26814035600a003c0376014205d019d6555c5321e81ca225c25011272862d314eefa"
+
+let four :=
+  "28b52ffd644c03350c009657220ad0a5032925b900003a031c001e002000a9eb915efe75af8ff7bedcc31b4807fbaf7d7ca8037ffe4e1adfcf011736bc1bc6e6614f50da42c81d7f796e4a421fb8aed16d58c8348f1f8c3da1eb4129dd74dcd061393df43a7c7211b8f101e801c2218d1cd90f31e2c17ff09ecbd93027688085cbc318da61768cf1262ae891079961133cfc4e19716f8082a8b1a14354332449b2712002420c92ee0e101054eb22409a5142d442799aea3c2c84ffe19759265153247b1cc34d49a1e225c06366c5e84b4e5c0a9ea1e00e58d540560d7906897cacb2c92c599011ef6a29249aa3dedea81c846e7e0fa7373d125da066746741690473db6881864838135f24834b41438ad26afb0521aced8c284ba205727c947c209dc4c80d92a8f25c1d0dd722e0911234e3522093effcfd081e1bc97fd0cc2384f710a3bc6c7d8a49fbaf5a1914bb0e884408bf619767dbc1525553383f60b6756061d2192cc9cc69a71c5a0294d1434c6efb292c627764c742d4069dd1d20cc24c0a09e230f7224e55faee8a1a00555c805cd2"
+
+let again :=
+  "28b52ffd0468940400e2461312b0b901b8167ad7d834e736c10c43992ec00827600b5ef6ef59f0dab875b45863cdc16a76d962ed6e2ed335877326f6d90b4fc016fc420b2efb692e8987739aa3cf9a128d3a96bce9dc8a670d1da8b0c868649d76031012c8ac3b10628bae8c01fa806e0e607010cd1a34bd3c9977d7852e01a04d9a4fd28fd2bf22c6bbd267d9bd51ef4e68285255cf6bd771ef0e14030013820459f05a2cebb0cbbe6ce34d622ff6b2efac0125a870376e1024a3acbb0110108551a6c61daacb8503e6fcfb5875e8da995e82182829b337a2624c31198ecb95da6a610485dc060f336faaf3e3c69a95c1100e5c35a5c828df2e5591a029bd1dcc0200680a68696f66656169736f66206228f810524952a1e17b1c8d3367aa7221195eb8e039c4395fd3ab547aa67aa8464a7900366c7532aaf1bebdc757bc2f55943cd02b5c2ccd6e79686b8e38cd4a249d210eda957b45025d7d010100007f768e74"
+
+let gives : str -> str -> () / alloc, fail oom, missed :=
+  | source wanted -> expect (read shown 99 source) "${wanted}"
+
+// What a file means in one text, with the place of the damage.
+let shown : bytes -> string / alloc, fail oom :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "+${text}"
+    | err _   -> "no text"
+
+let size : bytes -> string / alloc, fail oom :=
+  | data -> "${slice.len data} ${crc32.of data}"
+
+let read :
+  (bytes -> string / (alloc, fail oom)) -> u32 -> str -> string / alloc, fail oom :=
+  | show limit source -> (
+    let packed := mut (vec.empty ());
+    let xs     := mut (vec.empty ());
+    from_hex source packed;
+    match with (attempt flaw) (zstd.into limit xs (vec.view packed)) with
+      | ok ()   -> show (vec.view xs)
+      | err why -> told why
+  )
+
+let from_hex : str -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | source xs -> match with (attempt hex.problem) (hex.into xs source) with
+    | ok () -> ()
+    | err _ -> fail (oom ())
+
+let told : flaw -> string / alloc, fail oom :=
+  | cut           -> "cut"
+  | damaged at    -> "damaged ${at}"
+  | too_large     -> "too large"
+  | dictionary id -> "dictionary ${id}"
+
+let cut_short : str -> () / alloc, fail oom, missed :=
+  | source -> (
+    let packed := mut (vec.empty ());
+    from_hex source packed;
+    shorter 0 (vec.view packed)
+  )
+
+let shorter : u32 -> bytes -> () / alloc, fail oom, missed :=
+  | n packed when n < slice.len packed -> (
+    let xs   := mut (vec.empty ());
+    let said := match with (attempt flaw) (zstd.into 1000 xs packed[0..n]) with
+      | ok ()   -> "whole"
+      | err why -> told why;
+    expect said "cut";
+    shorter (n + 1) packed
+  )
+  | _ _ -> ()
+
+// Change each bit of a file in turn. The answers go into one checksum: the data and an
+// m, or an e for a flaw.
+let changed : str -> string / alloc, fail oom :=
+  | source -> (
+    let packed := mut (vec.empty ());
+    let xs     := mut (vec.empty ());
+    from_hex source packed;
+    "${turned 0 (vec.len packed << 3) packed xs 0}"
+  )
+
+// The bit n is the bit n & 7 of the byte n >> 3. xs is the room for the answers.
+let turned :
+  u32 -> u32 -> mut {p} (vec u8) -> mut {r} (vec u8) -> u32 ->
+    u32 / alloc, fail oom, state p, state r :=
+  | n bits packed xs so_far when n < bits ∧ n >> 3 < vec.len packed -> (
+    let byte := packed[n >> 3];
+    packed[n >> 3] := byte ^ (u8 1 << (n & 7));
+    vec.truncate 0 xs;
+    let next := match with (attempt flaw) (zstd.into 100000 xs (vec.view packed)) with
+      | ok () -> crc32.add (vec.view xs) so_far |> crc32.add (bytes "m")
+      | err _ -> crc32.add (bytes "e") so_far;
+    match n >> 3 < vec.len packed with
+      | true  -> (
+        packed[n >> 3] := byte;
+      )
+      | false -> ();
+    turned (n + 1) bits packed xs next
+  )
+  | _ _ _ _ so_far -> so_far
+
+// Unpack the frame at an index into a vec that has "abc", and say where the frame ends
+// and what the vec has.
+let behind : u32 -> u32 -> str -> string / alloc, fail oom :=
+  | limit start source -> (
+    let packed := mut (vec.empty ());
+    let xs     := mut (vec.empty ());
+    from_hex source   packed;
+    from_hex "616263" xs;
+    let stop := match with (
+      attempt flaw
+    ) (zstd.frame limit xs start (vec.view packed)) with
+      | ok at   -> "${at}"
+      | err why -> told why;
+    match str.from_utf8 (vec.view xs) with
+      | ok text -> "${stop} ${text}"
+      | err _   -> stop
+  )

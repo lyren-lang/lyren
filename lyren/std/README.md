@@ -101,6 +101,7 @@ joins before its own code.
 | [thread](thread/README.md) | Jobs on worker threads |
 | [time](time/README.md) | Durations, instants and dates of the calendar |
 | [web](web/README.md) | HTML components, routing, browser bindings and edge rendering |
+| [zstd](zstd/README.md) | The frames of Zstandard, reading and writing, with codes that fit each block |
 
 Only the `{pub}` names of a library reach the package that depends on
 it. Run `./x std_tests` to check the workspace suites. `//std:spec` links the five

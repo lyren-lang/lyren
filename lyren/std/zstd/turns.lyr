@@ -1,0 +1,102 @@
+// env.std.zstd.turns: a table of fse.lyr the other way round. A writer knows a symbol and
+// the state that has to follow, and looks for the state before it.
+let env.core.(
+  array.(array, vec),
+  bool.(false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(u8, u32, u64),
+)
+let env.std.(
+  num.u32.(width),
+  zstd.fse,
+  zstd.fse.(table),
+  zstd.writer.(put),
+)
+
+// order has the cells by their symbol. Those of a symbol start at its place in starts, and
+// shares says how many there are.
+let {pub} turns := (
+  log    : u32,
+  shares : array u32 64,
+  starts : array u32 64,
+  order  : array u32 512,
+)
+
+let {pub} empty : () -> turns :=
+  | () -> (
+    let shares := stack.array u32 64;
+    let starts := stack.array u32 64;
+    let order  := stack.array u32 512;
+    turns (log := 0, shares := shares, starts := starts, order := order)
+  )
+
+// Take the cells of a table in place of those that are there.
+let {pub} take : ref table -> mut {t} turns -> () / state t :=
+  | from t -> (
+    let size := u32 1 << (from.log & 15);
+    t.log := from.log;
+    cleared 0 t;
+    counted 0 size from t;
+    placed 0 0 t;
+    let used := mut (stack.array u32 64);
+    ordered 0 size from used t
+  )
+
+let cleared : u32 -> mut {t} turns -> () / state t :=
+  | at t when at < 64 -> (
+    t.shares[at] := 0;
+    cleared (at + 1) t
+  )
+  | _ _ -> ()
+
+let counted : u32 -> u32 -> ref table -> mut {t} turns -> () / state t :=
+  | at size from t when at < size ∧ at < 512 -> (
+    let symbol := fse.symbol (fse.cell at from) & 63;
+    t.shares[symbol] := t.shares[symbol] + 1;
+    counted (at + 1) size from t
+  )
+  | _ _ _ _ -> ()
+
+let placed : u32 -> u32 -> mut {t} turns -> () / state t :=
+  | at start t when at < 64 -> (
+    t.starts[at] := start;
+    placed (at + 1) (start + t.shares[at]) t
+  )
+  | _ _ _ -> ()
+
+let ordered :
+  u32 -> u32 -> ref table -> mut {u} (array u32 64) -> mut {t} turns ->
+    () / state t, state u :=
+  | at size from used t when at < size ∧ at < 512 -> (
+    let symbol := fse.symbol (fse.cell at from) & 63;
+    let place  := t.starts[symbol] + used[symbol];
+    t.order[place & 511] := at;
+    used[symbol] := used[symbol] + 1;
+    ordered (at + 1) size from used t
+  )
+  | _ _ _ _ _ -> ()
+
+// A state with a symbol, for the last step, which no state follows.
+let {pub} last : u32 -> ref turns -> u32 :=
+  | symbol t -> t.order[t.starts[symbol & 63] & 511]
+
+// Put the bits that lead to the next state, and give the state with the symbol from which
+// they do. fse.build numbers the cells of a symbol from its share on. Such a number is
+// the next state with a 1 above it, without the bits that lead there.
+let {pub} before :
+  u32 -> u32 -> ref turns -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, state r, state w :=
+  | symbol next t held xs -> (
+    let share := t.shares[symbol & 63];
+    let whole := next + (u32 1 << (t.log & 15));
+    let most  := t.log + 1 - width share;
+    let bits  := match whole >> (most & 15) < share with
+      | true  -> most - 1
+      | false -> most;
+    let ones := (u32 1 << (bits & 15)) - 1;
+    put (whole & ones) bits held xs;
+    let place := t.starts[symbol & 63] + (whole >> (bits & 15)) - share;
+    t.order[place & 511]
+  )

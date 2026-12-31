@@ -199,6 +199,7 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 | `checksum` | Go `hash/crc32`, `crc64`, `adler32` | Next dialect: [CRC-32, Adler-32](checksum/README.md) | `integers`, `storage` | none | small |
 | `compress.deflate` | Go `compress/flate`, `gzip`, `zlib` | Next dialect: [decompression](compress/README.md) | `integers`, `storage`, `io` | caller's | large |
 | `compress.lzw` / `bzip2` | Go `compress/lzw`, `bzip2` (read only) | None | same as above | caller's | small / medium |
+| `zstd` | none | Next dialect: [reading and writing](zstd/README.md) | same as above | caller's | large |
 | `archive.tar` | `tar.h`, `cpio.h`, Go `archive/tar` | None | `io`, `parse` | caller's | medium |
 | `archive.zip` | Go `archive/zip` | Tool: [stored entries only](../goals/README.md#package-a-vsix) | `checksum`, `compress.deflate` | caller's | medium |
 

@@ -1,0 +1,76 @@
+// env.std.zstd.bits: what the modules for a Zstandard frame share. A place is the index
+// of a bit in a section, counted from the lowest bit of its first byte. A block has at
+// most 131,072 bytes, so 32 bits are enough for a place.
+let env.core.(
+  array.(slice, vec),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32, u64),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes),
+)
+let env.std.(encoding.binary, encoding.binary.(little), num.u32.(width))
+
+// Why packed bytes stand for nothing.
+let {pub} flaw := (
+  // They end too early. The ones that are there have no flaw.
+  | cut
+  // The head, the block, the section or the sum from this index on cannot stand there.
+  | damaged    u32
+  // The data is larger than the limit that the program gave.
+  | too_large
+  // The frame needs the dictionary with this number, and the reader takes none.
+  | dictionary u32
+)
+
+// The bits from a place on, the first one lowest. At least 57 of them count, and those
+// behind the end are 0.
+let {pub} peek : u32 -> bytes -> u64 :=
+  | bit part -> (
+    let word := match binary.u64_at little (bit >> 3) part with
+      | some word -> word
+      | none      -> last 8 (bit >> 3) part;
+    word >> (bit & 7)
+  )
+
+let last : u32 -> u32 -> bytes -> u64 :=
+  | 0 _ _ -> 0
+  | n at part when at < slice.len part -> (
+    last (n - 1) (at + 1) part << 8 | u64 part[at]
+  )
+  | _ _ _ -> 0
+
+// The lowest n bits of a word, for n up to 31.
+let {pub} low : u32 -> u64 -> u32 :=
+  | n word -> u32 (word & 0xffffffff) & (u32 1 << (n & 31)) - 1
+
+// Two kinds of sections are read from their end. These are the n bits below a place, for
+// n up to 31. Those below the first bit of the section are 0.
+let {pub} below : u32 -> u32 -> bytes -> u32 :=
+  | n bit part when n ≤ bit -> low n (peek (bit - n) part)
+  | n bit part              -> low bit (peek 0 part) << (n - bit & 31)
+
+// The place of the highest 1 of the last byte, which ends such a section, or none if the
+// section is empty or its last byte is 0.
+let {pub} top : bytes -> u32 :=
+  | part when 0 < slice.len part -> (
+    match u32 part[slice.len part - 1] with
+      | 0    -> nowhere
+      | byte -> ((slice.len part - 1) << 3) + width byte - 1
+  )
+  | _                            -> nowhere
+
+let {pub} nowhere : u32 := 4294967295
+
+// The bytes between two indices, or none if the data does not have them.
+let {pub} piece : u32 -> u32 -> bytes -> bytes :=
+  | from stop data when from ≤ stop ∧ stop ≤ slice.len data -> data[from..stop]
+  | _ _ data -> data[0..0]
+
+// Put some bytes behind those of a vec.
+let {pub} keep : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | part xs -> match vec.append part xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

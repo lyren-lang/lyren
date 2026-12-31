@@ -1,0 +1,122 @@
+// env.std.zstd.literals: the first section of a packed block, chapter 3.1.1.3.1 of
+// RFC 8878. It has the bytes that no copy gives, as they are, as one byte that repeats,
+// or in codes.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(bytes),
+)
+let env.std.(
+  zstd.bits.(damaged, flaw, keep, peek, piece),
+  zstd.huffman,
+  zstd.huffman.(code),
+)
+
+// Put the literals of a block behind the bytes of a vec. The section is at the start of
+// the block, which has the index at in the frame. most is the largest number of literals.
+// The answer is the size of the section. The code stays for the blocks behind.
+let {pub} read :
+  u32 -> u32 -> bytes -> mut {s} code -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, fail flaw, state r, state s :=
+  | most at part code xs -> (
+    let head := u32 (peek 0 part & 0xffffffff);
+    let form := head >> 2 & 3;
+    match head & 3 with
+      | 0    -> (
+        let (count, from) := plain_size head form;
+        sized count most from part at;
+        let stop := past count from part at;
+        keep (piece from stop part) xs;
+        stop
+      )
+      | 1    -> (
+        let (count, from) := plain_size head form;
+        sized count most from part at;
+        let stop := past 1 from part at;
+        repeated count (piece from stop part) xs;
+        stop
+      )
+      | kind -> (
+        let wide := match form with
+          | 2 -> u32 14
+          | 3 -> 18
+          | _ -> 10;
+        let whole := peek 0 part >> 4;
+        let mask  := (u64 1 << (wide & 31)) - 1;
+        let count := u32 (whole & mask & 0xffffffff);
+        let size  := u32 (whole >> (wide & 31) & mask & 0xffffffff);
+        let from  := (wide * 2 + 4) >> 3;
+        sized count most from part at;
+        let stop := past size from part at;
+        let body := piece from stop part;
+        let used := match kind with
+          | 2 -> (
+            match huffman.read body code with
+              | 0    -> fail (damaged at)
+              | used -> used
+          )
+          | _ -> (
+            match code.log with
+              | 0 -> fail (damaged at)
+              | _ -> 0
+          );
+        let streams := piece used (slice.len body) body;
+        match form with
+          | 0 -> one count at streams code xs
+          | _ -> four count at streams code xs;
+        stop
+      )
+  )
+
+// The number of literals that are not in codes, and the size of the head.
+let plain_size : u32 -> u32 -> (u32, u32) :=
+  | head 1 -> (head >> 4 & 0xfff,   2)
+  | head 3 -> (head >> 4 & 0xfffff, 3)
+  | head _ -> (head >> 3 & 31,      1)
+
+let sized : u32 -> u32 -> u32 -> bytes -> u32 -> () / fail flaw :=
+  | count most from part _ when count ≤ most ∧ from ≤ slice.len part -> ()
+  | _ _ _ _ at -> fail (damaged at)
+
+// The index a number of bytes behind another one, if the block has that many.
+let past : u32 -> u32 -> bytes -> u32 -> u32 / fail flaw :=
+  | count from part _ when from ≤ slice.len part ∧ count ≤ slice.len part - from ->
+    from + count
+  | _ _ _ at -> fail (damaged at)
+
+let one :
+  u32 -> u32 -> bytes -> ref code -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail flaw, state r :=
+  | count at part code xs -> match huffman.stream count code part xs with
+    | true  -> ()
+    | false -> fail (damaged at)
+
+// Three sizes of two bytes each stand before four streams. Each stream but the last one
+// has a quarter of the literals, rounded up.
+let four :
+  u32 -> u32 -> bytes -> ref code -> mut {r} (vec u8) ->
+    () / alloc, fail oom, fail flaw, state r :=
+  | count at part code xs when 6 ≤ count ∧ 6 ≤ slice.len part -> (
+    let sizes  := peek 0 part;
+    let first  := past (u32 (sizes & 0xffff)) 6 part at;
+    let second := past (u32 (sizes >> 16 & 0xffff)) first  part at;
+    let third  := past (u32 (sizes >> 32 & 0xffff)) second part at;
+    let each   := (count + 3) >> 2;
+    one each at (piece 6      first  part) code xs;
+    one each at (piece first  second part) code xs;
+    one each at (piece second third  part) code xs;
+    one (count - each * 3) at (piece third (slice.len part) part) code xs
+  )
+  | _ at _ _ _ -> fail (damaged at)
+
+let repeated : u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ _ -> ()
+  | left one xs -> (
+    keep one xs;
+    repeated (left - 1) one xs
+  )

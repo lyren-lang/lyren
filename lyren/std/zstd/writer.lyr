@@ -1,0 +1,68 @@
+// env.std.zstd.writer: how the parts of a frame are written. Bits go into bytes from the
+// lowest one on. Those that do not fill a byte yet wait in the first of two numbers, and
+// the second says how many they are.
+let env.core.(
+  array.(array, vec),
+  bool.(false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32, u64),
+  result.(err, ok),
+)
+
+// The lowest bytes of a number, the lowest one first.
+let {pub} number : u32 -> u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | 0 _ _     -> ()
+  | size x xs -> (
+    match vec.push (u8 (x & 255)) xs with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
+    number (size - 1) (x >> 8) xs
+  )
+
+// The same in place of so many bytes from an index on, for a size that is known late.
+let {pub} patch : u32 -> u32 -> u64 -> mut {r} (vec u8) -> () / state r :=
+  | size at x xs when 0 < size ∧ at < vec.len xs -> (
+    xs[at] := u8 (x & 255);
+    patch (size - 1) (at + 1) (x >> 8) xs
+  )
+  | _ _ _ _ -> ()
+
+// End the bits with a 1, by which a reader finds the last one. Zeros fill the byte.
+let {pub} close :
+  mut {w} (array u64 2) -> mut {r} (vec u8) -> () / alloc, fail oom, state r, state w :=
+  | held xs -> (
+    put 1 1 held xs;
+    fill held xs
+  )
+
+// Give the bits that wait to the vec, with zeros above them.
+let {pub} fill :
+  mut {w} (array u64 2) -> mut {r} (vec u8) -> () / alloc, fail oom, state r, state w :=
+  | held xs -> match held[1] with
+    | 0 -> ()
+    | _ -> number 1 (u32 (held[0] & 255)) xs
+
+// Add some bits behind those that wait, and give each whole byte to the vec. At most 23
+// bits come at once and fewer than 8 wait, so three bytes leave at most.
+let {pub} put :
+  u32 -> u32 -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state w :=
+  | bits count held xs -> (
+    held[0] := held[0] | (u64 bits << (held[1] & 63));
+    held[1] := held[1] + u64 count;
+    given held xs;
+    given held xs;
+    given held xs
+  )
+
+let given :
+  mut {w} (array u64 2) -> mut {r} (vec u8) -> () / alloc, fail oom, state r, state w :=
+  | held xs -> match 8 ≤ held[1] with
+    | true  -> (
+      number 1 (u32 (held[0] & 255)) xs;
+      held[0] := held[0] >> 8;
+      held[1] := held[1] - 8;
+    )
+    | false -> ()

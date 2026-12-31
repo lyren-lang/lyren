@@ -1,0 +1,183 @@
+// env.std.zstd.fitted: which table the codes of a block get, chapter 3.1.1.3.2.1.1 of RFC
+// 8878. A table of their own has shares that follow their counts, and costs the bytes
+// that name the shares. See README.md.
+let env.core.(
+  arith.(div),
+  array.(array, vec),
+  bool.(false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(u8, u32, u64),
+)
+let env.std.(
+  num.u32.(width),
+  zstd.fse, zstd.turns,
+  zstd.turns.(turns),
+  zstd.writer.(fill, number, put),
+)
+
+// Choose a table for n codes with these counts, and put what names it behind the bytes of
+// a vec. t has the table that the format fixes, and then the chosen one. most is the
+// largest log. The answer is the mode: 0 for the fixed table, 1 for a single code and 2
+// for a table of their own.
+let {pub} choose :
+  u32 -> u32 -> ref (array u32 64) -> mut {t} turns -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, state r, state t :=
+  | most n counts t xs when 2 ≤ n -> (
+    let largest := highest 0 0 counts;
+    match counts[largest & 63] with
+      | count when count = n -> (
+        let table := mut (fse.empty ());
+        number 1 largest xs;
+        fse.single largest table;
+        turns.take table t;
+        1
+      )
+      | _                    -> own (smaller most (greater 5 (width n))) n counts t xs
+  )
+  | _ _ _ _ _ -> 0
+
+// Try a table with two to the power of log cells, which are more than n unless log is the
+// largest one, so there is one for each code.
+let own :
+  u32 -> u32 -> ref (array u32 64) -> mut {t} turns -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, state r, state t :=
+  | log n counts t xs -> (
+    let size   := u32 1 << (log & 15);
+    let shares := mut (stack.array u32 64);
+    let sum    := shared 0 0 n size counts shares;
+    settled 64 sum size shares;
+    let start := vec.len xs;
+    told log size shares xs;
+    let named := vec.len xs - start << 11;
+    let fixed := cost 0 0 t.log counts t.shares;
+    match named + cost 0 0 log counts shares < fixed with
+      | true  -> (
+        let table := mut (fse.empty ());
+        fse.build log shares[0..64] table;
+        turns.take table t;
+        2
+      )
+      | false -> (
+        vec.truncate start xs;
+        0
+      )
+  )
+
+let smaller : u32 -> u32 -> u32 :=
+  | a b when a < b -> a
+  | _ b            -> b
+
+let greater : u32 -> u32 -> u32 :=
+  | a b when b < a -> a
+  | _ b            -> b
+
+// Give each code that occurs its part of the cells, and one at least. The answer is how
+// many cells that takes. A block has fewer than 32,768 steps, so a count times 512 fits
+// in 32 bits.
+let shared :
+  u32 -> u32 -> u32 -> u32 -> ref (array u32 64) -> mut {s} (array u32 64) ->
+    u32 / state s :=
+  | at sum n size counts shares when at < 64 ∧ 0 < n -> (
+    let share := match counts[at] with
+      | 0     -> 0
+      | count -> greater 1 (div (count * size) n);
+    shares[at] := share;
+    shared (at + 1) (sum + share) n size counts shares
+  )
+  | _ sum _ _ _ _ -> sum
+
+// The largest share takes the cells that are left. If there are too many, the largest one
+// gives one back at a time. There are 53 codes at most, so 64 steps are enough.
+let settled : u32 -> u32 -> u32 -> mut {s} (array u32 64) -> () / state s :=
+  | steps sum size shares when 0 < steps -> (
+    let at := highest 0 0 shares & 63;
+    match sum ≤ size with
+      | true  -> (
+        shares[at] := shares[at] + (size - sum);
+      )
+      | false -> (
+        shares[at] := shares[at] - 1;
+        settled (steps - 1) (sum - 1) size shares
+      )
+  )
+  | _ _ _ _ -> ()
+
+// The index of the largest number from an index on, or best if none is larger than that.
+let highest : u32 -> u32 -> ref (array u32 64) -> u32 :=
+  | at best numbers when at < 64 -> (
+    match numbers[best & 63] < numbers[at] with
+      | true  -> highest (at + 1) at   numbers
+      | false -> highest (at + 1) best numbers
+  )
+  | _ best _ -> best
+
+// Put the shares as fse.read takes them.
+let told :
+  u32 -> u32 -> ref (array u32 64) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r :=
+  | log size shares xs -> (
+    let held := mut (stack.array u64 2);
+    put (log - 5) 4 held xs;
+    listed 0 size shares held xs;
+    fill held xs
+  )
+
+// The shares from a code on, of which left cells are still to give. The width of a share
+// follows from left, and the smaller ones take one bit less. Behind a share of 0, two
+// bits say how many more follow.
+let listed :
+  u32 -> u32 -> ref (array u32 64) -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state w :=
+  | at left shares held xs when 0 < left ∧ at < 64 -> (
+    let share := shares[at];
+    let value := share + 1;
+    let wide  := width (left + 1);
+    let half  := u32 1 << (wide - 1 & 31);
+    let short := half + half - 2 - left;
+    match value with
+      | _ when value < short -> put value (wide - 1) held xs
+      | _ when value < half  -> put value wide held xs
+      | _                    -> put (value + short) wide held xs;
+    match share with
+      | 0 -> skipped (at + 1) 0 left shares held xs
+      | _ -> listed (at + 1) (left - share) shares held xs
+  )
+  | _ _ _ _ _ -> ()
+
+// zeros of them are not told yet. 3 means that two more bits follow.
+let skipped :
+  u32 -> u32 -> u32 -> ref (array u32 64) -> mut {w} (array u64 2) ->
+    mut {r} (vec u8) -> () / alloc, fail oom, state r, state w :=
+  | at zeros left shares held xs when at < 64 -> (
+    match (shares[at], zeros) with
+      | (0, 2) -> (
+        put 3 2 held xs;
+        skipped (at + 1) 0 left shares held xs
+      )
+      | (0, _) -> skipped (at + 1) (zeros + 1) left shares held xs
+      | _ -> (
+        put zeros 2 held xs;
+        listed at left shares held xs
+      )
+  )
+  | _ _ _ _ _ _ -> ()
+
+// About how many bits the codes take with some shares, in parts of 256.
+let cost : u32 -> u32 -> u32 -> ref (array u32 64) -> ref (array u32 64) -> u32 :=
+  | at sum log counts shares when at < 64 -> (
+    let each := match counts[at] with
+      | 0     -> 0
+      | count -> count * ((log << 8) - logarithm shares[at]);
+    cost (at + 1) (sum + each) log counts shares
+  )
+  | _ sum _ _ _ -> sum
+
+// The logarithm to the base of 2 in parts of 256, on a line between two powers of 2.
+let logarithm : u32 -> u32 :=
+  | 0 -> 0
+  | n -> (
+    let whole := width n - 1;
+    (whole << 8) + ((n << 8) >> (whole & 31)) - 256
+  )

@@ -1,0 +1,171 @@
+// env.std.zstd.pack: bytes as a frame of RFC 8878, which zstd.lyr unpacks. Bytes that
+// stood before become copies. The literals and the copies get codes that fit each block.
+// See README.md.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(u8, u32, u64),
+  result.(err, ok),
+  text.(bytes),
+)
+let env.std.(
+  zstd.bits.(keep, piece),
+  zstd.coded, zstd.steps,
+  zstd.writer.(number, patch),
+  zstd.xxh64,
+)
+
+// Put the frame of some bytes behind the bytes of a vec.
+let {pub} frame : mut {r} (vec u8) -> bytes -> () / alloc, fail oom, state r :=
+  | xs data -> (
+    head (slice.len data) xs;
+    let heads := mut (stack.array u32 16384);
+    let parts := mut (vec.empty ());
+    let plain := mut (vec.empty ());
+    blocks ((slice.len data >> 17) + 1) 0 data heads parts plain xs;
+    let sum := xxh64.of data;
+    number 4 (u32 (sum & 0xffffffff)) xs
+  )
+
+// The head has the size of the data and says that a sum follows. Up to 8 MiB the window
+// is the data itself. For more the head names a window of 8 MiB, which each reader has
+// to take.
+let head : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | size xs -> (
+    number 4 0xfd2fb528 xs;
+    match size with
+      | _ when size < 256    -> (
+        number 1 0x24 xs;
+        number 1 size xs
+      )
+      | _ when size < 65792  -> (
+        number 1 0x64 xs;
+        number 2 (size - 256) xs
+      )
+      | _ when size ≤ window -> (
+        number 1 0xa4 xs;
+        number 4 size xs
+      )
+      | _ -> (
+        number 2 0x6884 xs;
+        number 4 size   xs
+      )
+  )
+
+let window : u32 := 8388608
+
+// Blocks of 131,072 bytes and a last one with the rest. A block that would not get
+// smaller has its bytes as they are.
+let blocks :
+  u32 -> u32 -> bytes -> mut {h} (array u32 16384) -> mut {q} (vec (u32, u32, u32)) ->
+    mut {l} (vec u8) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state h, state l, state q, state r :=
+  | left from data heads parts plain xs when 0 < left ∧ from ≤ slice.len data -> (
+    let size := match slice.len data - from ≤ 131072 with
+      | true  -> slice.len data - from
+      | false -> 131072;
+    let stop  := from + size;
+    let final := match stop < slice.len data with
+      | true  -> 0
+      | false -> 1;
+    let start := vec.len xs;
+    number 3 0 xs;
+    vec.truncate 0 parts;
+    let used := scan size from from stop data heads parts;
+    body from used stop data parts plain xs;
+    let made := vec.len xs - start - 3;
+    match made < size with
+      | true  -> patch 3 start (u64 (final | 4 | made << 3)) xs
+      | false -> (
+        vec.truncate start xs;
+        number 3 (final | size << 3) xs;
+        keep (piece from stop data) xs
+      );
+    match final with
+      | 1 -> ()
+      | _ -> blocks (left - 1) stop data heads parts plain xs
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// Look for copies up to the end of a block. A step is a number of literals, the length of
+// a copy and its distance. since is where the literals start that no step has yet, and
+// the answer is where the last ones do. A place takes at most one step of the first
+// number, so the size of the block bounds them.
+let scan :
+  u32 -> u32 -> u32 -> u32 -> bytes -> mut {h} (array u32 16384) ->
+    mut {q} (vec (u32, u32, u32)) -> u32 / alloc, fail oom, state h, state q :=
+  | left at since stop data heads parts
+    when 0 < left ∧ stop ≤ slice.len data ∧ 4 ≤ stop ∧ at ≤ stop - 4 -> (
+      let word   := four at data;
+      let key    := key_of word;
+      let before := heads[key & 16383];
+      heads[key & 16383] := at + 1;
+      let count := match 0 < before ∧ before ≤ at ∧ at - before < window with
+        | true  -> same (before - 1) at 0 (stop - at) data
+        | false -> 0;
+      match count < 5 with
+        | true  -> scan (left - 1) (at + 1) since stop data heads parts
+        | false -> (
+          match vec.push (at - since, count, at - (before - 1)) parts with
+            | ok _  -> ()
+            | err _ -> fail (oom ());
+          noted (count - 1) (at + 1) data heads;
+          scan (left - 1) (at + count) (at + count) stop data heads parts
+        )
+    )
+  | _ _ since _ _ _ _ -> since
+
+// Remember the places inside a copy as well, so that a later copy can start there.
+let noted : u32 -> u32 -> bytes -> mut {h} (array u32 16384) -> () / state h :=
+  | 0 _ _ _ -> ()
+  | left at data heads -> (
+    heads[key_of (four at data) & 16383] := at + 1;
+    noted (left - 1) (at + 1) data heads
+  )
+
+let key_of : u32 -> u32 :=
+  | word -> word * 2654435761 >> 18
+
+let four : u32 -> bytes -> u32 :=
+  | at data when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+    let low  := u32 data[at] | (u32 data[at + 1] << 8);
+    let high := (u32 data[at + 2] << 16) | (u32 data[at + 3] << 24);
+    low | high
+  )
+  | _ _ -> 0
+
+// How many bytes from two places on are the same, up to most.
+let same : u32 -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | before at n most data
+    when n < most ∧ before < at ∧ at < slice.len data ∧ n < slice.len data - at -> (
+      match data[before + n] with
+        | byte when byte = data[at + n] -> same before at (n + 1) most data
+        | _                             -> n
+    )
+  | _ _ n _ _ -> n
+
+// The two sections of a block. The literals stand in the data between the copies, and
+// plain is the room to put them together.
+let body :
+  u32 -> u32 -> u32 -> bytes -> ref (vec (u32, u32, u32)) -> mut {l} (vec u8) ->
+    mut {r} (vec u8) -> () / alloc, fail oom, state l, state r :=
+  | from used stop data parts plain xs -> (
+    vec.truncate 0 plain;
+    gathered 0 from data parts plain;
+    keep (piece used stop data) plain;
+    coded.section (vec.view plain) xs;
+    steps.section parts xs
+  )
+
+let gathered :
+  u32 -> u32 -> bytes -> ref (vec (u32, u32, u32)) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r :=
+  | at from data parts xs when at < vec.len parts -> (
+    let (plain, count, _) := parts[at];
+    keep (piece from (from + plain) data) xs;
+    gathered (at + 1) (from + plain + count) data parts xs
+  )
+  | _ _ _ _ _ -> ()

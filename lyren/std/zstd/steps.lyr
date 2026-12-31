@@ -1,0 +1,149 @@
+// env.std.zstd.steps: the sequences of a block as sequences.lyr reads them, chapter
+// 3.1.1.3.2 of RFC 8878. A step is a number of literals, the length of the copy behind
+// them and its distance. See README.md.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(u8, u32, u64),
+)
+let env.std.(
+  num.u32.(width),
+  zstd.codes, zstd.fitted, zstd.fse, zstd.turns,
+  zstd.turns.(turns),
+  zstd.writer.(close, number, patch, put),
+)
+
+let tables := (
+  runs   : turns,
+  places : turns,
+  copies : turns,
+)
+
+// How often each code occurs.
+let counts := (
+  runs   : array u32 64,
+  places : array u32 64,
+  copies : array u32 64,
+)
+
+// Put the section of some steps behind the bytes of a vec. A copy has 5 bytes at least,
+// so a block has fewer steps than the 32,512 that would need another head.
+let {pub} section :
+  ref (vec (u32, u32, u32)) -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | steps xs -> match vec.len steps with
+    | 0 -> number 1 0 xs
+    | n -> (
+      match n < 128 with
+        | true  -> number 1 n xs
+        | false -> (
+          let high := n >> 8;
+          number 2 (high + 128 | (n & 255) << 8) xs
+        );
+      let t  := mut (none_yet ());
+      let at := vec.len xs;
+      number 1 0 xs;
+      let modes := chosen n steps t xs;
+      patch 1 at (u64 modes) xs;
+      stream n t steps xs
+    )
+
+let none_yet : () -> tables :=
+  | () -> (
+    let runs   := turns.empty ();
+    let places := turns.empty ();
+    let copies := turns.empty ();
+    tables (runs := runs, places := places, copies := copies)
+  )
+
+// Choose the three tables in the order in which a reader takes them, and give their modes.
+let chosen :
+  u32 -> ref (vec (u32, u32, u32)) -> mut {t} tables -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, state r, state t :=
+  | n steps t xs -> (
+    let runs   := stack.array u32 64;
+    let places := stack.array u32 64;
+    let copies := stack.array u32 64;
+    let seen   := mut (counts (runs := runs, places := places, copies := copies));
+    counted 0 steps seen;
+    let usual := mut (fse.empty ());
+    codes.usual_runs usual;
+    turns.take usual t.runs;
+    let first := fitted.choose 9 n seen.runs t.runs xs;
+    codes.usual_places usual;
+    turns.take usual t.places;
+    let second := fitted.choose 8 n seen.places t.places xs;
+    codes.usual_copies usual;
+    turns.take usual t.copies;
+    let third := fitted.choose 9 n seen.copies t.copies xs;
+    first << 6 | second << 4 | third << 2
+  )
+
+let counted : u32 -> ref (vec (u32, u32, u32)) -> mut {c} counts -> () / state c :=
+  | at steps seen when at < vec.len steps -> (
+    let (plain, count, back) := steps[at];
+    let run   := code_of 35 plain codes.runs[0..36]   & 63;
+    let copy  := code_of 52 count codes.copies[0..53] & 63;
+    let place := width (back + 3) - 1 & 63;
+    seen.runs[run] := seen.runs[run] + 1;
+    seen.copies[copy] := seen.copies[copy] + 1;
+    seen.places[place] := seen.places[place] + 1;
+    counted (at + 1) steps seen
+  )
+  | _ _ _ -> ()
+
+// The reader starts at the end of the bits, so the last step goes in first, and the
+// parts of a step in the opposite order. A state is known once the one behind it is.
+let stream :
+  u32 -> ref tables -> ref (vec (u32, u32, u32)) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r :=
+  | n t steps xs -> (
+    let held := mut (stack.array u64 2);
+    let (run, copy, place) := written n true 0 0 0 t steps held xs;
+    put copy  t.copies.log held xs;
+    put place t.places.log held xs;
+    put run   t.runs.log   held xs;
+    close held xs
+  )
+
+let written :
+  u32 -> bool -> u32 -> u32 -> u32 -> ref tables -> ref (vec (u32, u32, u32)) ->
+    mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    (u32, u32, u32) / alloc, fail oom, state r, state w :=
+  | n last run copy place t steps held xs when 0 < n ∧ n ≤ vec.len steps -> (
+    let (plain, count, back) := steps[n - 1];
+    let run_code   := code_of 35 plain codes.runs[0..36];
+    let copy_code  := code_of 52 count codes.copies[0..53];
+    let far        := back + 3;
+    let place_code := width far - 1;
+    let place_at   := turned last place_code place t.places held xs;
+    let copy_at    := turned last copy_code  copy  t.copies held xs;
+    let run_at     := turned last run_code   run   t.runs   held xs;
+    ranged run_code  plain codes.runs[0..36]   held xs;
+    ranged copy_code count codes.copies[0..53] held xs;
+    put (far - (u32 1 << (place_code & 31))) place_code held xs;
+    written (n - 1) false run_at copy_at place_at t steps held xs
+  )
+  | _ _ run copy place _ _ _ _ -> (run, copy, place)
+
+let turned :
+  bool -> u32 -> u32 -> ref turns -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    u32 / alloc, fail oom, state r, state w :=
+  | true symbol _ t _ _         -> turns.last symbol t
+  | false symbol next t held xs -> turns.before symbol next t held xs
+
+// The last code whose range starts at a number or before it.
+let code_of : u32 -> u32 -> slice u32 -> u32 :=
+  | 0 _ _ -> 0
+  | code n entries when code < slice.len entries ∧ entries[code] >> 5 ≤ n -> code
+  | code n entries -> code_of (code - 1) n entries
+
+// Put the place of a number in the range of its code.
+let ranged :
+  u32 -> u32 -> slice u32 -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state w :=
+  | code n entries held xs when code < slice.len entries ->
+    put (n - (entries[code] >> 5)) (entries[code] & 31) held xs
+  | _ _ _ _ _ -> ()

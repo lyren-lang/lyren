@@ -1,0 +1,232 @@
+// env.std.zstd.huffman: the codes for the literals, chapter 4.2 of RFC 8878. A code
+// comes from the weight of each byte: one more weight means one bit less. The streams are
+// read from their end. See README.md.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref, stack),
+  num.(u8, u16, u32, u64),
+  result.(err, ok),
+  text.(bytes),
+)
+let env.std.(num.u32.(width), zstd.bits.(below, nowhere, peek, top), zstd.fse)
+
+// The next log bits lead to a cell with a byte and the length of its code. A log of 0
+// says that there is no code yet.
+let {pub} code := (
+  log   : u32,
+  cells : array u16 2048,
+)
+
+let {pub} empty : () -> code :=
+  | () -> (
+    let cells := stack.array u16 2048;
+    code (log := 0, cells := cells)
+  )
+
+// Read the weights at the start of a section and make the code. The answer is the number
+// of bytes that they take, or 0 if they are wrong. The first byte says how they stand
+// there: below 128 it is the size of their packed form, and from there on the number of
+// weights of four bits.
+let {pub} read : bytes -> mut {s} code -> u32 / state s :=
+  | part made when 0 < slice.len part -> (
+    let weights := mut (stack.array u8 256);
+    let first   := u32 part[0];
+    let size    := match first < 128 with
+      | true  -> first
+      | false -> first - 126 >> 1;
+    match size ≤ slice.len part - 1 with
+      | false -> 0
+      | true  -> (
+        let body  := part[1..1 + size];
+        let count := match first < 128 with
+          | true  -> packed body weights
+          | false -> (
+            plain 0 (first - 127) body weights;
+            first - 127
+          );
+        match build count weights made with
+          | true  -> size + 1
+          | false -> 0
+      )
+  )
+  | _ _ -> 0
+
+// Two weights a byte, the first one in the upper half.
+let plain : u32 -> u32 -> bytes -> mut {w} (array u8 256) -> () / state w :=
+  | at count body weights when at < count ∧ at < 256 ∧ at >> 1 < slice.len body -> (
+    let pair := body[at >> 1];
+    weights[at] := match at & 1 with
+      | 0 -> pair >> 4
+      | _ -> pair & 15;
+    plain (at + 1) count body weights
+  )
+  | _ _ _ _ -> ()
+
+// Two states take turns, until the one that goes on would need more bits than are left.
+// The other one then gives the last weight. The answer is the number of weights, or 0.
+let packed : bytes -> mut {w} (array u8 256) -> u32 / state w :=
+  | body weights -> (
+    let table := mut (fse.empty ());
+    let used  := fse.read 6 12 body table;
+    match 0 < used ∧ used ≤ slice.len body with
+      | false -> 0
+      | true  -> (
+        let stream := body[used..slice.len body];
+        let bit    := top stream;
+        let log    := table.log;
+        match bit with
+          | n when (n = nowhere) ∨ n < 2 * log -> 0
+          | _ -> (
+            let first  := below log bit stream;
+            let second := below log (bit - log) stream;
+            turns 0 first second (bit - 2 * log) stream table weights
+          )
+      )
+  )
+
+let turns :
+  u32 -> u32 -> u32 -> u32 -> bytes -> ref fse.table -> mut {w} (array u8 256) ->
+    u32 / state w :=
+  | at now other bit stream table weights when at < 254 -> (
+    let cell := fse.cell now table;
+    let wide := fse.bits cell;
+    weights[at] := u8 (fse.symbol cell & 255);
+    match wide ≤ bit with
+      | true  -> (
+        let next := fse.base cell + below wide bit stream;
+        turns (at + 1) other next (bit - wide) stream table weights
+      )
+      | false -> (
+        weights[at + 1] := u8 (fse.symbol (fse.cell other table) & 255);
+        at + 2
+      )
+  )
+  | _ _ _ _ _ _ _ -> 0
+
+// The weights leave out the last one, which fills the code up to a power of two. The code
+// has at most 11 bits, and at least two bytes with the longest one.
+let build : u32 -> mut {w} (array u8 256) -> mut {s} code -> bool / state s, state w :=
+  | count weights made -> (
+    let ranks := mut (stack.array u32 16);
+    let sum   := ranked 0 count 0 weights ranks;
+    let log   := width sum;
+    match 0 < count ∧ count < 256 ∧ 0 < sum ∧ log ≤ 11 with
+      | false -> false
+      | true  -> (
+        let left := (u32 1 << (log & 15)) - sum;
+        let last := width left;
+        weights[count & 255] := u8 (last & 15);
+        ranks[last & 15] := ranks[last & 15] + 1;
+        match u32 1 << (last - 1 & 15) with
+          | n when (n = left) ∧ 2 ≤ ranks[1] -> (
+            made.log := log;
+            starts 1 0 ranks;
+            filled 0 (count + 1) log weights ranks made;
+            true
+          )
+          | _                                -> false
+      )
+  )
+
+// Count the weights, and add up how many cells the bytes get. A weight above 11 makes the
+// sum too large for a code, since 2^11 and more need 12 bits.
+let ranked :
+  u32 -> u32 -> u32 -> ref (array u8 256) -> mut {n} (array u32 16) -> u32 / state n :=
+  | at count sum weights ranks when at < count ∧ at < 256 -> (
+    let weight := u32 weights[at] & 15;
+    ranks[weight] := ranks[weight] + 1;
+    ranked (at + 1) count (sum + (u32 1 << weight >> 1)) weights ranks
+  )
+  | _ _ sum _ _ -> sum
+
+// Turn the number of bytes of each weight into the first cell of the weight.
+let starts : u32 -> u32 -> mut {n} (array u32 16) -> () / state n :=
+  | weight place ranks when weight < 16 -> (
+    let count := ranks[weight];
+    ranks[weight] := place;
+    starts (weight + 1) (place + (count << (weight - 1 & 15))) ranks
+  )
+  | _ _ _ -> ()
+
+let filled :
+  u32 -> u32 -> u32 -> ref (array u8 256) -> mut {n} (array u32 16) -> mut {s} code ->
+    () / state n, state s :=
+  | at count log weights ranks made when at < count ∧ at < 256 -> (
+    match u32 weights[at] & 15 with
+      | 0 -> ()
+      | weight -> (
+        let place := ranks[weight];
+        let size  := u32 1 << (weight - 1 & 15);
+        ranks[weight] := place + size;
+        same size place (u16 ((at << 8 | log + 1 - weight) & 65535)) made
+      );
+    filled (at + 1) count log weights ranks made
+  )
+  | _ _ _ _ _ _ -> ()
+
+let same : u32 -> u32 -> u16 -> mut {s} code -> () / state s :=
+  | left place entry made when 0 < left ∧ place < 2048 -> (
+    made.cells[place] := entry;
+    same (left - 1) (place + 1) entry made
+  )
+  | _ _ _ _ -> ()
+
+// Put so many bytes of a stream behind those of a vec. The answer says whether the stream
+// has exactly these. A code has 11 bits at most, so one look is enough for five.
+let {pub} stream :
+  u32 -> ref code -> bytes -> mut {r} (vec u8) -> bool / alloc, fail oom, state r :=
+  | count made part xs -> match top part with
+    | bit when bit = nowhere -> false
+    | bit -> five count bit made part xs
+
+let five :
+  u32 -> u32 -> ref code -> bytes -> mut {r} (vec u8) ->
+    bool / alloc, fail oom, state r :=
+  | left bit made part xs when 5 ≤ left ∧ 56 ≤ bit -> (
+    let word := peek (bit - 56) part << 8;
+    let log  := made.log;
+    let a    := first word log made;
+    let w1   := word << (a & 15);
+    let b    := first w1 log made;
+    let w2   := w1 << (b & 15);
+    let c    := first w2 log made;
+    let w3   := w2 << (c & 15);
+    let d    := first w3 log made;
+    let w4   := w3 << (d & 15);
+    let e    := first w4 log made;
+    put (a >> 8) xs;
+    put (b >> 8) xs;
+    put (c >> 8) xs;
+    put (d >> 8) xs;
+    put (e >> 8) xs;
+    let used := (a & 15) + (b & 15) + (c & 15) + (d & 15) + (e & 15);
+    five (left - 5) (bit - used) made part xs
+  )
+  | left bit made part xs -> one left bit made part xs
+
+// The cell for the highest bits of a word.
+let first : u64 -> u32 -> ref code -> u32 :=
+  | word log made -> u32 made.cells[u32 (word >> 53) >> (11 - log & 15) & 2047]
+
+let one :
+  u32 -> u32 -> ref code -> bytes -> mut {r} (vec u8) ->
+    bool / alloc, fail oom, state r :=
+  | 0 0 _ _ _ -> true
+  | 0 _ _ _ _ -> false
+  | left bit made part xs -> (
+    let cell := u32 made.cells[below made.log bit part & 2047];
+    match cell & 15 ≤ bit with
+      | false -> false
+      | true  -> (
+        put (cell >> 8) xs;
+        one (left - 1) (bit - (cell & 15)) made part xs
+      )
+  )
+
+let put : u32 -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | byte xs -> match vec.push (u8 (byte & 255)) xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())

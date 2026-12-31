@@ -1,0 +1,183 @@
+// env.std.zstd.fse: the tables of Finite State Entropy, chapter 4.1 of RFC 8878. A state
+// is the index of a cell. The cell has a symbol, and says how many bits to read and what
+// to add to them for the next state. See README.md.
+let env.core.(
+  array.(array, slice),
+  bool.(false, true),
+  effect.(state),
+  mem.(mut, ref, stack),
+  num.(u8, u32, u64),
+  text.(bytes),
+)
+let env.std.(num.u32.(width), zstd.bits.(low, peek))
+
+// A table has two to the power of log cells. A cell is the symbol in the lowest eight
+// bits, the number of bits in the next eight, and the base of the next state.
+let {pub} table := (
+  log   : u32,
+  cells : array u32 512,
+)
+
+// The share of a symbol that is rarer than one cell. It gets one all the same.
+let {pub} rare : u32 := 1000
+
+let {pub} empty : () -> table :=
+  | () -> (
+    let cells := stack.array u32 512;
+    table (log := 0, cells := cells)
+  )
+
+let {pub} symbol : u32 -> u32 :=
+  | cell -> cell & 255
+
+let {pub} bits : u32 -> u32 :=
+  | cell -> cell >> 8 & 15
+
+let {pub} base : u32 -> u32 :=
+  | cell -> cell >> 16
+
+let {pub} cell : u32 -> ref table -> u32 :=
+  | at t -> t.cells[at & 511]
+
+// The table of one symbol, which needs no bits.
+let {pub} single : u32 -> mut {s} table -> () / state s :=
+  | symbol t -> (
+    t.log := 0;
+    t.cells[0] := symbol & 255;
+  )
+
+// Read the shares at the start of a section and make their table. most is the largest
+// log, and count the number of symbols, up to 64. The answer is the number of bytes that
+// the shares take, or 0 if they are wrong.
+let {pub} read : u32 -> u32 -> bytes -> mut {s} table -> u32 / state s :=
+  | most count part t -> (
+    let shares := mut (stack.array u32 64);
+    let log    := u32 (peek 0 part & 15) + 5;
+    match log ≤ most with
+      | false -> 0
+      | true  -> (
+        let stop := listed 64 4 0 (u32 1 << (log & 15)) count part shares;
+        let size := (stop + 7) >> 3;
+        match 0 < stop ∧ size ≤ slice.len part with
+          | false -> 0
+          | true  -> (
+            build log shares[0..64] t;
+            size
+          )
+      )
+  )
+
+// The shares from a symbol on, of which left cells are still to give. The width of a
+// share follows from left, and the smaller ones take one bit less. The answer is the bit
+// behind them, or 0. Each step takes a symbol, so 64 are enough.
+let listed :
+  u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> mut {s} (array u32 64) -> u32 / state s :=
+  | _ bit _ 0 _ _ _ -> bit
+  | steps bit symbol left count part shares
+    when 0 < steps ∧ symbol < count ∧ symbol < 64 -> (
+      let wide  := width (left + 1);
+      let half  := u32 1 << (wide - 1 & 31);
+      let short := half + half - 2 - left;
+      let value := low wide (peek bit part);
+      let under := value & half - 1;
+      let (found, used) := match under < short with
+        | true  -> (under, wide - 1)
+        | false -> match value < half with
+          | true  -> (value, wide)
+          | false -> (value - short, wide);
+      let next := bit + used;
+      match found with
+        | 0 -> (
+          shares[symbol] := rare;
+          listed (steps - 1) next (symbol + 1) (left - 1) count part shares
+        )
+        | 1 -> (
+          let (after, behind) := skipped 32 next (symbol + 1) part;
+          listed (steps - 1) after behind left count part shares
+        )
+        | _ when found - 1 ≤ left -> (
+          shares[symbol] := found - 1;
+          listed (steps - 1) next (symbol + 1) (left - (found - 1)) count part shares
+        )
+        | _                       -> 0
+    )
+  | _ _ _ _ _ _ _ -> 0
+
+// Behind a share of 0, two bits say how many more follow. 3 means that two more bits do.
+let skipped : u32 -> u32 -> u32 -> bytes -> (u32, u32) :=
+  | 0 bit symbol _ -> (bit, symbol)
+  | steps bit symbol part -> match low 2 (peek bit part) with
+    | 3    -> skipped (steps - 1) (bit + 2) (symbol + 3) part
+    | more -> (bit + 2, symbol + more)
+
+// Make the table of some shares, which add up to its number of cells. Each symbol gets
+// as many cells as its share says, spread over the table. The rare ones stand at its end.
+let {pub} build : u32 -> slice u32 -> mut {s} table -> () / state s :=
+  | log shares t -> (
+    let size  := u32 1 << (log & 15);
+    let nexts := mut (stack.array u32 64);
+    t.log := log;
+    let top  := rares 0 size shares nexts t;
+    let step := (size >> 1) + (size >> 3) + 3;
+    spread 0 0 step (size - 1) top shares nexts t;
+    linked 0 size log nexts t
+  )
+
+// Put the rare symbols at the end, and give the number of cells before them.
+let rares :
+  u32 -> u32 -> slice u32 -> mut {n} (array u32 64) -> mut {s} table ->
+    u32 / state n, state s :=
+  | at top shares nexts t when at < 64 ∧ at < slice.len shares -> (
+    match shares[at] with
+      | 1000 when 0 < top -> (
+        nexts[at] := 1;
+        t.cells[top - 1 & 511] := at;
+        rares (at + 1) (top - 1) shares nexts t
+      )
+      | share -> (
+        nexts[at] := share;
+        rares (at + 1) top shares nexts t
+      )
+  )
+  | _ top _ _ _ -> top
+
+let spread :
+  u32 -> u32 -> u32 -> u32 -> u32 -> slice u32 -> ref (array u32 64) -> mut {s} table ->
+    () / state s :=
+  | at place step mask top shares nexts t when at < 64 ∧ at < slice.len shares -> (
+    let next := match shares[at] with
+      | 1000  -> place
+      | share -> cells share at place step mask top t;
+    spread (at + 1) next step mask top shares nexts t
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let cells : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> mut {s} table -> u32 / state s :=
+  | 0 _ place _ _ _ _ -> place
+  | left symbol place step mask top t -> (
+    t.cells[place & 511] := symbol;
+    cells (left - 1) symbol (
+      free 512 (place + step & mask) step mask top
+    ) step mask top t
+  )
+
+// The next place that no rare symbol has.
+let free : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | steps place step mask top when 0 < steps ∧ top ≤ place ->
+    free (steps - 1) (place + step & mask) step mask top
+  | _ place _ _ _ -> place
+
+// The cells of a symbol count up from its share. That number says how many bits lead to
+// the next state, so that all of them together reach each state once.
+let linked :
+  u32 -> u32 -> u32 -> mut {n} (array u32 64) -> mut {s} table ->
+    () / state n, state s :=
+  | at size log nexts t when at < size ∧ at < 512 -> (
+    let symbol := t.cells[at] & 63;
+    let number := nexts[symbol];
+    nexts[symbol] := number + 1;
+    let wide := log + 1 - width number;
+    t.cells[at] := symbol | (wide << 8) | ((number << (wide & 31)) - size << 16);
+    linked (at + 1) size log nexts t
+  )
+  | _ _ _ _ _ -> ()
