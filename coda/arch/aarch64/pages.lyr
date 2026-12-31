@@ -1,10 +1,15 @@
-// A module that spends no units has no budget, so x27 is free. It holds the place of a
-// page of the memory then, and an access to a fixed address in that page takes no other
-// instruction, see access.lyr. That is the page that most literals of the module fall
-// in. One below 4096 needs no page, and one from 16 MiB on has none.
+// A program that spends no units can hold a page of its memory in x27.
+// Avoid turning a short register offset into a large immediate.
+// In a loop that feeds a store back to a load this can slow down
+// every turn (ca8fc5f9ce).
 //
-// Before the first function the table of definitions is free. It counts the literals of
-// each page until the choice.
+// The low 12 bits of the saved choice give the page in x27. Its high
+// four bits give a former low page whose scaled accesses can use x28.
+// The definitions table is free before the first function. Use the
+// first 4096 words for the original literal counts and the next 4096
+// for a difference array. Word zero of each gives its last page.
+// Another 16 count short accesses we would lose.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
 let env.package.graph.places
@@ -22,14 +27,28 @@ let pages := 4096
 let count : u32 -> u32 :=
   | page -> tables.definitions + 4 * page
 
+let delta : u32 -> u32 :=
+  | page -> count (pages + page)
+
+let short : u32 -> u32 :=
+  | page -> delta (pages + page)
+
 let {pub} choose : bytes -> u32 :=
   | b -> match get (b, places.spends) with
     | 0 when 0 < cells.load4 b places.memory -> (
-      let _    := cells.clear b (count 0) (count pages);
+      let _    := cells.clear b (count 0) (short 16);
       let _    := functions b (imports.stop b);
-      let page := most b 1 0 0;
-      let _    := cells.clear b (count 0) (count pages);
-      cells.store b tables.held_page page
+      let base := most b (cells.load4 b (count 0)) 1 0 0;
+      let last := cells.load4 b (delta 0);
+      let page := match base with
+        | p when p < 16 -> best b last 16 0 p (cells.load4 b (short p))
+        | p             -> best b last 16 0 p 0;
+      let _   := cells.clear b (count 0) (short 16);
+      let low := match base with
+        | p when p = page -> 0
+        | p when p < 16   -> p
+        | _               -> 0;
+      cells.store b tables.held_page (page + pages * low)
     )
     | _                                      -> forget b
 
@@ -37,39 +56,111 @@ let {pub} choose : bytes -> u32 :=
 let {pub} forget : bytes -> u32 :=
   | b -> cells.store b tables.held_page 0
 
-// The page that x27 holds, or 0 if the module keeps its budget there.
 let {pub} held : bytes -> u32 :=
-  | b -> cells.load b tables.held_page
+  | b -> cells.load b tables.held_page % pages
+
+let {pub} moved : bytes -> u32 :=
+  | b -> cells.load b tables.held_page / pages
 
 let functions : bytes -> u32 -> u32 :=
   | b at -> match at with
     | _ when at = cells.load4 b places.code_end -> 0
     | _ -> (
       let list := code.blocks b at;
-      blocks b (list + 2) (cells.load b list) |> functions b
+      blocks b (list + 2) (cells.load b list) 0 |> functions b
     )
 
-let blocks : bytes -> u32 -> u32 -> u32 :=
-  | b at left -> match left with
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left v -> match left with
     | 0 -> at
     | _ -> (
-      let last := code.after_list b at |> body b;
-      blocks b (code.after_ending b last) (left - 1)
+      let (last, next) := body b (code.after_list b at) (v + cells.load b at);
+      blocks b (code.after_ending b last) (left - 1) next
     )
 
-// Return the place of the ending.
-let body : bytes -> u32 -> u32 :=
-  | b at -> (
-    let next := code.after b at;
+let body : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b at v -> (
+    let (next, more) := code.step b at v;
     match next with
-      | _ when next = at -> at
+      | _ when next = at -> (at, v)
       | _ -> (
         let _ := match code.operation b at with
-          | 0 when code.high b at = 0 -> cells.load4 b (at + 2) |> tally b
+          | 0 when code.high b at = 0 -> (
+            let n := cells.load4 b (at + 2);
+            let _ := tally b n;
+            match cells.load b at with
+              | 0 when 4095 < n -> address b next v n
+              | _               -> 0
+          )
           | _                         -> 0;
-        body b next
+        body b next more
       )
   )
+
+// Wire writes each literal next to its use. A store can have a
+// second literal for the value. Check the actual address operand.
+let address : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b next v n -> (
+    let at := match code.operation b next with
+      | 0  -> code.after b next
+      | 97 -> code.after b next
+      | _  -> next;
+    let size := match code.operation b at with
+      | 33 -> 1
+      | 42 -> 2
+      | 34 -> 4
+      | 43 -> 8
+      | 99 -> 16
+      | _  -> code.width_of_load b at;
+    match size with
+      | 0 -> 0
+      | _ when cells.load b (at + 2) = v -> match n % size with
+        | 0 -> interval b (n / 4096) size
+        | _ -> 0
+      | _                                -> 0
+  )
+
+// At width w a page p reaches the aligned addresses on pages
+// [p, p+w). A long address on page j votes for each encodable p
+// in [j-w+1, j]. Write only the changes at the two ends.
+let interval : bytes -> u32 -> u32 -> u32 :=
+  | b j w -> match j with
+    | _ when j < w  -> 0
+    | _ when j < 16 -> add b (short j) 1
+    | _ when j - w + 1 < pages -> (
+      let start := match j - w + 1 with
+        | x when x < 16 -> 16
+        | x             -> x;
+      let _ := add b (delta start) 1;
+      match j + 1 < pages with
+        | true  -> (
+          let _ := add b (delta (j + 1)) (0 - 1);
+          extend b (delta 0) j
+        )
+        | false -> extend b (delta 0) (pages - 1)
+    )
+    | _                        -> 0
+
+let extend : bytes -> u32 -> u32 -> u32 :=
+  | b at page -> match cells.load4 b at < page with
+    | true  -> cells.store4 b at page
+    | false -> 0
+
+let add : bytes -> u32 -> u32 -> u32 :=
+  | b at n -> cells.store4 b at (cells.load4 b at + n)
+
+// Keep a short page on ties. Otherwise prefer the latest base to
+// minimize the displacements when several pages have the same score.
+let best : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b last page sum chosen times -> match page with
+    | _ when last < page -> chosen
+    | _ -> match sum + cells.load4 b (delta page) with
+      | n when times < n -> best b last (page + 1) n page   n
+      | 0                -> best b last (page + 1) 0 chosen times
+      | n when n = times -> match chosen with
+        | p when 15 < p -> best b last (page + 1) n page   times
+        | _             -> best b last (page + 1) n chosen times
+      | n -> best b last (page + 1) n chosen times
 
 // A literal at the start of a page is mostly a distance, as the 64 KiB that a checked
 // access of Lyren adds to its offset, and no address.
@@ -77,13 +168,15 @@ let tally : bytes -> u32 -> u32 :=
   | b n -> match n / 4096 with
     | 0 -> 0
     | _ when n % 4096 = 0    -> 0
-    | page when page < pages ->
-      cells.store4 b (count page) (cells.load4 b (count page) + 1)
+    | page when page < pages -> (
+      let _ := add b (count page) 1;
+      extend b (count 0) page
+    )
     | _                      -> 0
 
-let most : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b page best times -> match page with
-    | _ when page = pages -> best
+let most : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b last page best times -> match page with
+    | _ when last < page -> best
     | _ -> match cells.load4 b (count page) with
-      | n when times < n -> most b (page + 1) page n
-      | _                -> most b (page + 1) best times
+      | n when times < n -> most b last (page + 1) page n
+      | _                -> most b last (page + 1) best times

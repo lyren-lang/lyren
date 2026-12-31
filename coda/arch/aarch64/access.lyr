@@ -298,31 +298,50 @@ let ordinary : bytes -> u32 -> u32 -> width -> u32 -> (place, u32) :=
 
 let whole : bytes -> u32 -> width -> u32 -> (place, u32) :=
   | b v many to -> match covers.is_wide b v with
-    | false -> checked b v many to
+    | false -> address b v many true to
     | true  -> (
       let (x, next) := bring.value b v bank.spare to;
       (extended x, next)
     )
 
+// An atomic address may need a separate ADD. Its immediate counts
+// bytes even when the access itself could take a scaled offset.
 let {pub} checked : bytes -> u32 -> width -> u32 -> (place, u32) :=
-  | b v many to -> match v with
-    | _ when constants.is_known b v -> fixed b (constants.low b v) many to
+  | b v many to -> address b v many false to
+
+let address : bytes -> u32 -> width -> bool -> u32 -> (place, u32) :=
+  | b v many scaled to -> match v with
+    | _ when constants.is_known b v -> location b (constants.low b v) many scaled to
     | _ -> (
       let (x, next) := bring.value b v bank.spare to;
       (register x, inside b x many next)
     )
 
 let fixed : bytes -> u32 -> width -> u32 -> (place, u32) :=
-  | b n many to -> (
+  | b n many to -> location b n many true to
+
+let location : bytes -> u32 -> width -> bool -> u32 -> (place, u32) :=
+  | b n many scaled to -> (
     let next := match is_inside b n many with
       | true  -> to
       | false -> debts.trap b branches.jump to;
+    let page  := pages.held b;
+    let limit := match scaled with
+      | false -> 4096
+      | true  -> 4096 * (1 + beyond many);
+    let offset := n - page * 4096;
+    let reach  := match page with
+      | p when p < 16 -> 4096
+      | _             -> limit;
     match n % (1 + beyond many) with
-      | 0 when n < 4096                -> (number n, next)
-      | 0 when n / 4096 = pages.held b -> (relative (bank.budget, n % 4096), next)
-      | 0 when n < 65536               -> anywhere b n next
-      | 0 when n < 16777216            -> paged b n next
-      | _                              -> anywhere b n next
+      | 0 when n      < 4096  -> (number n, next)
+      | 0 when offset < reach -> (relative (bank.budget, offset), next)
+      | 0 when n      < limit -> match n / 4096 = pages.moved b with
+        | true  -> (number n, next)
+        | false -> anywhere b n next
+      | 0 when n < 65536    -> anywhere b n next
+      | 0 when n < 16777216 -> paged b n next
+      | _                   -> anywhere b n next
   )
 
 // From 65536 on the literal can take two instructions. The pages go into the

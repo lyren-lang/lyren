@@ -249,7 +249,7 @@ before replaying the edited lowerer.
 - **Limits & budgets**: [crowded.lyr](../graph/crowded.lyr) (`x93` fits without overflowing slots from [sharing](../../../../coda/graph/tails.md#values-kept-by-sharing)); [loop_budget.lyr](loop_budget.lyr) (61 back edges = 64 visits, +1 keeps check; switch 1 vs. 1,024 cases).
 - **Instruction selection**: [scales.lyr](../../../../coda/arch/aarch64/scales.lyr) fuses `i64` carry (`adds`/`adc` with zero rhs; [carry_words.coda](../graph/modules/carry_words.coda) tests bit 63, bit 31, high wrap, dead low word, and control cases), shifted [register_literals.coda](../graph/modules/register_literals.coda) (add/bitwise/mul/udiv/rem `4097` & `4294967297`, `differences`, `wraps` via [operations.lyr](../../../../coda/arch/aarch64/operations.lyr) for `lsr ≥ 32` / low-32 mask vs. 31/95/variable/high/signed/`joined`, `pieces` shifts 16 & 8, `chains`), base-displacement runs in `x15` ([byte_runs.coda](../graph/modules/byte_runs.coda) `0x87654321` -> `21 62 f8` in `shift_bytes`, [word_runs.coda](../graph/modules/word_runs.coda) mult of 4 up to 252 vs. 256 / marker starts 3 / float reg, [wide_runs.coda](../graph/modules/wide_runs.coda) mult of 8 up to 248 vs. 256/12; remainder ends runs and dead end-of-memory loads still fault, [memory.lyr](memory.lyr)), [paged_places.coda](../graph/modules/paged_places.coda) (`≥ 65536` split into `x16` pages + offset), and [room_compared.coda](../graph/modules/room_compared.coda) ([room.lyr](../../../../coda/machine/room.lyr) direct `room_left` literal compare vs. reused/`enter`/sum).
 - **System model**: [system.lyr](system.lyr) simulates macOS [programs](../../../../coda/arch/aarch64/README.md#programs) (memory, guard page, 7-byte stdin / 5-byte stdout chunks, caller-clobbered regs, read-only code holding [start data](../../../../coda/system/README.md#start-data)); [signals.lyr](signals.lyr) dispatches reserved-range faults to handlers. Answers report output and end (`return`, `trap`, `exhausted`, `inconclusive room`).
-- **Held page**: a module that spends no units keeps the page most of its literals fall in [in x27](../../../../coda/arch/aarch64/pages.lyr), so `paged_places` at page 17 takes no addition. `held_page_early` sets x27 one page too low. [held_page](../graph/modules/held_page.coda) spends a unit in a call before its store, and `held_page_beside_budget` keeps the page there anyway, so the charge moves the store.
+- **Held page**. Without unit charges, [x27](../../../../coda/arch/aarch64/pages.lyr) can hold the base of a range of literal accesses. `held_page_early` sets that base one page too low. [held_page](../graph/modules/held_page.coda) spends a unit in a call before its store, and `held_page_beside_budget` keeps the page there anyway, so the charge moves the store.
 
 | Model way | Behavior |
 [loop_budget.lyr](loop_budget.lyr) inspects the mark on the first load after
@@ -419,6 +419,19 @@ The module reads data on either side of a page, writes each width at the
 last place of a page and reads an unaligned word, which keeps the old
 form. The wrong lowerers leave out the pages, take one page too few or
 scale the uneven displacement.
+
+In [scaled_pages](../graph/modules/scaled_pages.coda) the repeated address
+4224 makes page 1 the original choice. A word there also fits as
+`x28 + 1056 * 4`, freeing x27 to cover addresses starting at 65536.
+At each width from 1 to 16 bytes, `far` reads at the last encodable
+displacement, 4095 times the width. The word at 81920 needs a separate
+base. Shifting the low address, keeping only the low twelve bits or
+scaling too far changes an answer. In `atom`, the sequentially consistent
+loads need a separate address. An ADD takes a byte displacement.
+Neither 4224 from x28 nor
+4464 from x27 fits that instruction. Repeat all three entries with
+unit charges to keep x27 reserved for the budget. See the
+[requests](programs.txt) and [mutations](wrong_programs.txt).
 
 A comparison with a literal may read the room register itself when it
 stands right behind `room_left` and nothing else reads the value, see
