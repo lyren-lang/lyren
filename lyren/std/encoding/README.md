@@ -86,7 +86,9 @@ not fit.
 A text that a program puts into a source file, a page or a link needs another
 form there. [quote.lyr](quote.lyr) has the quotes and escapes of Lyren sources,
 [html.lyr](html.lyr) the entities of HTML and [percent.lyr](percent.lyr) the
-`%20` of RFC 3986.
+`%20` of RFC 3986. The [Full percent helpers](quoted/percent_bytes.lyr)
+count destination bytes, write each escape only if all three bytes fit,
+and use the shared hexadecimal reader for both cases of a digit.
 
 | Function | Answer |
 | --- | --- |
