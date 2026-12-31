@@ -40,6 +40,10 @@ literals within the syntax arena. It reports overflow at the first digit that ca
 fit. [names.lyr](names.lyr) converts arena offsets to source positions and asks the
 syntax reader to decode characters. See the [word boundary
 test](../../tests/compiler/placement/values/int_boundary.lyr).
+[Wide numerals](wide.lyr) reuse the Full reader up to the first carry. The
+[remaining digits](../../tests/compiler/placement/values/int_resume.lyr)
+start with the digit that caused the carry, using the same radix. The S0
+adapter still owns the multiword registers and step counter.
 
 The lists of all parts of the generator use `--used` to keep shared helpers that their
 entry points reach. That of `next_generate` has the line `--called` too, see
