@@ -6,31 +6,63 @@
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-let line_slots := 96
+let line_slots  := 96
 
-let line_mark  := 2147483648
+let line_room   := 32768
 
-// clock_find reserves the words before fr_find_places. Only reached calls
-// decide whether the program needs lines. Until a transfer can wait on one,
-// refuse a program that uses both pairs and byte operations in either order.
+let line_header := 48
+
+let line_stride := line_header + line_room + line_room / 4
+
+let line_mark   := 2147483648
+
+// clock_find reserves places before the frame scan. A declaration of a pair
+// alone needs only the generation words. With byte calls reserve both ways
+// up front. Only reached calls decide whether workers need a line wake.
 let line_reserved := 1
 
-let line_used     := 2
+let line_transfer := 2
 
-let line_bytes    := 3
+let line_used     := 4
+
+let line_bytes    := 8
+
+let line_reserve : bytes -> u32 :=
+  | f -> match line_has f line_reserved with
+    | false -> 0
+    | true  -> (
+      let room := match line_has f line_transfer with
+        | false -> 0
+        | true  -> 2 * line_slots * line_stride;
+      store_word f fr_place_room_off (4 * line_slots + room)
+    )
+
+let line_has : bytes -> u32 -> bool :=
+  | f bit -> coda_has_bit (load_word f line_use_off) bit
 
 let line_byte_call : bytes -> bytes -> u32 -> u32 :=
-  | e f at -> match load_word f line_use_off with
-    | 0 -> 0
-    | n when n = line_used -> unsupported e missing_expression at
-    | _                    -> store_word f line_use_off line_bytes
+  | e f at -> match line_has f line_reserved with
+    | false -> 0
+    | true  -> match true with
+      | _ when line_local f         -> 0
+      | _ when line_has f line_used -> unsupported e missing_expression at
+      | _                           -> line_note f line_bytes
+
+let line_note : bytes -> u32 -> u32 :=
+  | f bit -> store_word f line_use_off (coda_add_bit (load_word f line_use_off) bit)
+
+let line_local : bytes -> bool :=
+  | f -> match has_workers f with
+    | true  -> false
+    | false -> line_has f line_reserved
 
 let lower_line_pair : bytes -> bytes -> u32 -> (u32, u32) :=
-  | e f at -> match load_word f line_use_off with
-    | 0 -> (unsupported e missing_expression at, 0)
-    | n when n = line_bytes -> (unsupported e missing_expression at, 0)
+  | e f at -> match true with
+    | _ when opposite (line_has f line_reserved) ->
+      (unsupported e missing_expression at, 0)
+    | _ when line_has f line_bytes -> (unsupported e missing_expression at, 0)
     | _ -> (
-      let _ := store_word f line_use_off line_used;
+      let _ := line_note f line_used;
       line_pair e f at
     )
 
@@ -63,6 +95,7 @@ let line_pair : bytes -> bytes -> u32 -> (u32, u32) :=
     let err   := socket_triple e f zero zero (emit_const32 e f 24 at);
     let _     := ir_end_jump f done err 3;
     let _     := ir_enter_block f got;
+    let _     := line_reset e f slot zero;
     let first := file_plus e f (emit_binary e f op_add old slot at) (line_mark + 256);
     let ok    := socket_triple e f first (file_plus e f first 1) zero;
     let _     := ir_end_jump f done ok 3;
@@ -84,7 +117,7 @@ let line_mask : bytes -> bytes -> u32 -> u32 -> u32 :=
 // In rt_net_drop, leave ordinary descriptors to the existing close. Check
 // generation and side on every retry before giving back the last end.
 let line_drop : bytes -> bytes -> u32 -> u32 :=
-  | e f peer -> match load_word f line_use_off = line_used with
+  | e f peer -> match line_has f line_used with
     | false -> 0
     | true  -> (
       let file  := ir_new_block e f 0 0 0;
@@ -101,7 +134,7 @@ let line_drop : bytes -> bytes -> u32 -> u32 :=
       let place := line_slot e f slot;
       let side  := line_mask e f peer 1;
       let bit   := emit_binary e f op_shl (emit_const32 e f 1 0) side 0;
-      let key   := line_mask e f peer 2147483392;
+      let key   := line_mask e f peer 268435200;
       let want  := emit_binary e f op_or key bit 0;
       let mask  := emit_binary e f op_or (emit_const32 e f 268435200 0) bit 0;
       let _     := host_when e f (emit_binary e f op_lt_u slot limit 0) loop bad;
@@ -110,12 +143,16 @@ let line_drop : bytes -> bytes -> u32 -> u32 :=
       let had   := emit_binary e f op_and old mask 0;
       let _     := host_when e f (emit_binary e f op_eq had want 0) take bad;
       let _     := ir_enter_block f take;
+      let _     := line_release e f peer bad;
       let next  := emit_binary e f op_sub old bit 0;
       let ok    := emit_atomic_cas e f 2 order_acq_rel order_relaxed place old next 0;
       let _     := host_when e f (ok + 1) done loop;
       let _     := ir_enter_block f done;
-      let _     := host_return e f zero;
-      let _     := ir_enter_block f bad;
-      let _     := host_return e f (emit_const32 e f 4294967287 0);
+      let _     := match line_local f with
+        | true  -> clock_moved e f 0
+        | false -> 0;
+      let _ := host_return e f zero;
+      let _ := ir_enter_block f bad;
+      let _ := host_return e f (emit_const32 e f 4294967287 0);
       ir_enter_block f file
     )

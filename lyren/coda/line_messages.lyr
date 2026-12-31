@@ -1,0 +1,227 @@
+// Private messages of env.std.channel. Like ../generate/program_messages.lyr,
+// a poll copies at most one ring. No source address survives the poll in the
+// line. Only a complete take acknowledges an oversized send.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// A tagged drop releases exactly the rights acquired by send, receive or
+// ask. The ordinary drop continues to close the end in line_ends.lyr.
+let line_release : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f peer bad -> (
+    let tag   := line_command e f peer;
+    let close := ir_new_block e f 0 0 0;
+    let _     := match true with
+      | _ when opposite (line_local f)             -> host_when e f tag bad close
+      | _ when opposite (line_has f line_transfer) -> host_when e f tag bad close
+      | _ -> (
+        let give := ir_new_block e f 0 0 0;
+        let _    := host_when e f tag give close;
+        let _    := ir_enter_block f give;
+        let way  := line_way e f (line_mask e f peer 255);
+        let had  := line_get e f way 28;
+        let some := emit_binary e f op_and had tag 0;
+        let _    := line_return_if e f (emit_binary e f op_ne some tag 0) 0;
+        let zero := emit_const32 e f 0 0;
+        let _    := line_clear_if e f (line_mask e f tag 1) way 8 16;
+        let back := line_way e f (line_other e f peer);
+        let _    := line_clear_if e f (line_mask e f tag 2) back 12 8;
+        let _    := line_put e f way 28 (emit_binary e f op_sub had tag 0);
+        let _    := clock_moved e f 0;
+        host_return e f zero
+      );
+    ir_enter_block f close
+  )
+
+// A sender abandons the offer and acknowledgement. A receiver only rewinds
+// the fragment offsets. A committed offer is still the sender's to observe.
+let line_clear_if : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f test way off count -> (
+    let clear := ir_new_block e f 0 0 0;
+    let done  := ir_new_block e f 0 0 0;
+    let _     := host_when e f test clear done;
+    let _     := ir_enter_block f clear;
+    let _     := emit_fill e f (file_plus e f way off)
+      (emit_const32 e f 0 0) (emit_const32 e f count 0) 0;
+    let _ := ir_end_jump f done 0 0;
+    ir_enter_block f done
+  )
+
+// Commands 1..3 acquire rights together. Finish (4) needs the sending
+// right only during this poll. Offer (5) requires a prior grant.
+let line_message :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f way mode tag gone addr count -> (
+    let grant := ir_new_block e f 0 0 0;
+    let more  := ir_new_block e f 0 0 0;
+    let seal  := ir_new_block e f 0 0 0;
+    let offer := ir_new_block e f 0 0 0;
+    let held  := line_get  e f way  28;
+    let busy  := line_mask e f held 1;
+    let shut  := line_get  e f way  24;
+    let zero  := emit_const32 e f 0 0;
+    let one   := emit_const32 e f 1 0;
+    let _     := line_require e f (socket_below e f tag 6) 22;
+    let _     := host_when e f (socket_is e f tag 5) offer more;
+    let _     := ir_enter_block f more;
+    let _     := line_mode e f mode 2;
+    let _     := host_when e f (socket_is e f tag 4) seal grant;
+    let _     := ir_enter_block f grant;
+    let _     := line_return_if e f (emit_binary e f op_and tag held 0) (0 - 39);
+    let _     := line_put e f way 28 (emit_binary e f op_or tag held 0);
+    let _     := host_return e f zero;
+    let _     := ir_enter_block f seal;
+    let _     := line_return_if e f busy (0 - 39);
+    let _     := line_return_if e f shut 0;
+    let _     := line_return_if e f gone (0 - 32);
+    let _     := line_put e f way 24 one;
+    let _     := clock_moved e f 0;
+    let _     := host_return e f zero;
+    let _     := ir_enter_block f offer;
+    let _     := line_require e f busy 9;
+    let _     := line_return_if e f (line_get e f way 20) 1;
+    let _     := line_return_if e f (emit_binary e f op_or gone shut 0) (0 - 32);
+    line_publish e f way addr count
+  )
+
+let line_publish : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f way addr count -> (
+    let push := ir_new_block e f 0 0 0;
+    let meet := ir_new_block e f 0 0 0;
+    let tail := line_get e f way 0;
+    let used := emit_binary e f op_sub tail (line_get e f way 4) 0;
+    let room := emit_const32 e f line_room 0;
+    let _    := host_when e f (emit_binary e f op_lt_u room count 0) meet push;
+    let _    := ir_enter_block f push;
+    let cost := line_charge e f count;
+    let free := emit_binary e f op_sub room used 0;
+    let _    := line_return_if e f (emit_binary e f op_lt_u free cost 0) socket_pending;
+    let _    := line_write_size e f way tail count;
+    let _    := line_copy e f way tail addr count true;
+    let _    := line_put e f way 0 (emit_binary e f op_add tail cost 0);
+    let _    := clock_moved e f 0;
+    let _    := host_return e f (emit_const32 e f 1 0);
+    let _    := ir_enter_block f meet;
+    let _    := line_return_if e f used socket_pending;
+    let sent := line_get       e f way  12;
+    let read := line_get       e f way  16;
+    let _    := line_require e f (emit_binary e f op_eq sent read 0) 11;
+    let _    := line_return_if e f (emit_binary e f op_lt_u count sent 0) (0 - 22);
+    let part := line_min e f room (emit_binary e f op_sub count sent 0);
+    let from := emit_binary e f op_add addr sent 0;
+    let _    := emit_copy e f (file_plus e f way line_header) from part 0;
+    let _    := line_put e f way 8 count;
+    let _    := line_put e f way 12 (emit_binary e f op_add sent part 0);
+    let _    := clock_moved e f 0;
+    host_return e f (emit_const32 e f socket_pending 0)
+  )
+
+let line_charge : bytes -> bytes -> u32 -> u32 :=
+  | e f count -> emit_binary e f op_add count (socket_is e f count 0) 0
+
+// Reserve the whole destination before taking the head or copying the first
+// fragment. A failed allocation changes neither the queue nor the offer.
+let line_take : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f way vec gone -> (
+    let pop   := ir_new_block e f 0 0 0;
+    let meet  := ir_new_block e f 0 0 0;
+    let ready := ir_new_block e f 0 0 0;
+    let full  := ir_new_block e f 0 0 0;
+    let head  := line_get e f way 4;
+    let used  := emit_binary e f op_sub (line_get e f way 0) head 0;
+    let _     := host_when e f used pop meet;
+    let _     := ir_enter_block f pop;
+    let size  := line_read_size e f way head;
+    let addr  := line_destination e f vec size full;
+    let _     := line_copy e f way head addr size false;
+    let _     := line_put e f vec 4 size;
+    let cost  := line_charge e f size;
+    let _     := line_put e f way 4 (emit_binary e f op_add head cost 0);
+    let _     := ir_end_jump f ready 0 0;
+    let _     := ir_enter_block f meet;
+    let _     := line_return_if e f gone 0;
+    let _     := line_return_if e f (line_get e f way 24) 0;
+    let sent  := line_get e f way 12;
+    let read  := line_get e f way 16;
+    let part  := emit_binary e f op_sub sent read 0;
+    let _     := line_require e f part 11;
+    let count := line_get     e f way  8;
+    let base  := line_destination e f vec count full;
+    let into  := emit_binary e f op_add base read 0;
+    let _     := emit_copy e f into (file_plus e f way line_header) part 0;
+    let _     := line_put e f way 16 sent;
+    let _     := clock_moved e f 0;
+    let _     := line_require e f (emit_binary e f op_eq sent count 0) 11;
+    let _     := line_put e f vec 4 count;
+    let _     := line_put e f way 20 (emit_const32 e f 1 0);
+    let _     := ir_end_jump f ready 0 0;
+    let _     := ir_enter_block f full;
+    let _     := host_return e f (emit_const32 e f (0 - 12) 0);
+    let _     := ir_enter_block f ready;
+    let _     := clock_moved e f 0;
+    host_return e f (emit_const32 e f 1 0)
+  )
+
+let line_destination : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f vec count full -> (
+    let grow := ir_new_block e f 0 0 0;
+    let done := ir_new_block e f 0 0 0;
+    let cap  := line_get e f vec 8;
+    let _    := host_when e f (emit_binary e f op_lt_u cap count 0) grow done;
+    let _    := ir_enter_block f grow;
+    let _    := native_vec_grow e f full vec (line_get e f vec 4) cap count 0;
+    let _    := ir_end_jump f done 0 0;
+    let _    := ir_enter_block f done;
+    emit_load32 e f vec 0
+  )
+
+let line_write_size : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f way tail count -> (
+    let loop := ir_new_i32_block e f 2;
+    let done := ir_new_block e f 0 0 0;
+    let _    := ir_end_jump f loop (command_pair e f tail count) 2;
+    let _    := ir_enter_block     f loop;
+    let pos  := ir_blk_args_vstart f loop;
+    let (place, shift) := line_digit e f way pos;
+    let old   := emit_load32 e f place 0;
+    let mask  := emit_binary e f op_shl (emit_const32 e f 3 0) shift 0;
+    let kept  := emit_binary e f op_sub old (emit_binary e f op_and old mask 0) 0;
+    let rest  := emit_binary e f op_shr_u (pos + 1) (emit_const32 e f 1 0) 0;
+    let more  := host_either e f rest (emit_const32 e f 2 0) (emit_const32 e f 0 0);
+    let digit := emit_binary e f op_or more (line_mask e f (pos + 1) 1) 0;
+    let bits  := emit_binary e f op_shl digit shift 0;
+    let _     := emit_store32 e f place (emit_binary e f op_or kept bits 0) 0;
+    let args  := command_pair e f (file_plus e f pos 1) rest;
+    let _     := ir_end_test e f rest loop args 2 done 0 0;
+    ir_enter_block f done
+  )
+
+// One two-bit digit per charge unit. The low bit gives a length bit, the
+// high bit says to read another. Every length n fits in max(1, n) digits.
+let line_digit : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f way pos -> (
+    let base := file_plus e f way (line_header + line_room);
+    let slot := line_mask e f pos (line_room - 1);
+    let word := emit_binary e f op_shr_u slot (emit_const32 e f 4 0) 0;
+    let bit  := line_mask e f pos 15;
+    (coda_elem_addr e f base word 4 0, emit_binary e f op_add bit bit 0)
+  )
+
+let line_read_size : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f way head -> (
+    let loop := ir_new_i32_block e f 2;
+    let done := ir_new_block e f 0 0 0;
+    let zero := emit_const32 e f 0 0;
+    let _    := ir_end_jump f loop (command_pair e f zero zero) 2;
+    let _    := ir_enter_block     f loop;
+    let bit  := ir_blk_args_vstart f loop;
+    let pos  := emit_binary e f op_add head bit 0;
+    let (place, shift) := line_digit e f way pos;
+    let digit := emit_binary e f op_shr_u (emit_load32 e f place 0) shift 0;
+    let value := emit_binary e f op_shl   (line_mask   e f digit 1) bit   0;
+    let size  := emit_binary e f op_or (bit + 1) value 0;
+    let args  := command_pair e f (file_plus e f bit 1) size;
+    let _     := ir_end_test e f (line_mask e f digit 2) loop args 2 done 0 0;
+    let _     := ir_enter_block f done;
+    size
+  )

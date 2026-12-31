@@ -341,36 +341,21 @@ evaluator. A command with more than [these forms](command.md#timers) needs the g
 
 ### Waits for a connection
 
-The operations of [tcp](../std/next/tcp.md) in a program for Linux are
-[system calls](net_rt.lyr) that do not block. One that has nothing yet [waits](net_waits.lyr):
+Linux [TCP](../std/next/tcp.md) uses [nonblocking calls](net_rt.lyr).
+A [wait](net_waits.lyr) records a descriptor and events, yields and retries
+on readiness. Between polls of `main`, `ppoll` checks all rows, sleeping until
+readiness or the first deadline only if nothing moved. Two alternating tables
+keep 128 results each. Without a row the task retries one millisecond later.
 
-- The task notes its descriptor and what it waits for as a row for `ppoll` and gives its
-  turn. It asks again once the system says that the row is ready.
-- Between two polls of `main`, one `ppoll` waits for all rows and for the earliest deadline.
-  If something moved on in the round, it only looks. So a task that turns goes on beside a
-  connection that waits, and a program in which all tasks wait takes no time.
-- A round has a table of 128 rows, and the next one has another, so a task finds its row
-  untouched. A task without a row asks again a millisecond later.
-- Nothing is taken for a task that is cancelled, since only its own turn asks. The caller
-  that it did not get goes to the next `take_peer`. A call that does not stand yet is closed.
-
-With no task beside it, the operation waits in its place. A call of a name that is no
-address needs the generator, and so do programs for macOS.
+Only the task can accept a caller. Cancellation leaves it for the next
+`take_peer` and closes unfinished outgoing connections. A lone task waits
+in place. Name resolution and macOS sockets still need the generator.
 
 ### Ends of a line
 
-On Linux, [pair_peers](line_ends.lyr) takes one of 96 places in front of the
-constants. Its word holds the generation and a bit per live end. Closing the
-last end makes the place available again, until the generation reaches its
-limit. A deferred close on cancellation uses the same operation. The
-[programs](../../tests/compiler/coda/next/net_programs.txt) exercise exhaustion,
-stale numbers and cancellation.
-
-[Transfers](../.x/spec/51-channels.md) still need the generator. A program
-that reaches both a pair and a byte send or receive is
-[refused](../../tests/compiler/coda/next/line_refusals.txt). A line must wake
-its waiters and commit a whole text before giving the sender its answer.
-See [#9430](https://github.com/lyren-lang/lyren/issues/9430).
+[Linux lines](lines.md) carry bytes or whole texts on one thread. A wait
+gives its turn without putting the end in a descriptor row. Waking a
+second worker is tracked in [#9430](https://github.com/lyren-lang/lyren/issues/9430).
 
 ### Waits for a program
 

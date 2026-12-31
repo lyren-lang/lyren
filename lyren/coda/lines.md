@@ -1,0 +1,40 @@
+# Lines on one thread
+
+On Linux, [pair_peers](line_ends.lyr) takes one of 96 places before the
+constants. Its word holds a generation and a bit per live end. Reuse the
+place only once both ends close. Retire it before the generation wraps.
+A deferred close uses the same operation. A peer can drain the queue after
+a close. A stale number cannot read, write or close a later pair.
+
+When a program declares both pairs and byte operations, reserve two
+41,008-byte ways per place. Each has a 48-byte header, 32,768 bytes of data
+and 8,192 bytes of lengths. Only the headers need clearing on reuse. The first
+transfer selects raw bytes or [whole texts](../.x/spec/51-channels.md#text-lines)
+for the pair. Ordinary descriptors still use [poll](suspension.md#waits-for-a-connection).
+
+[Transfers](line_transfers.lyr) on the same thread cannot interleave between
+the readiness test and saving the continuation. The continuation registers
+the wait. It retries the operation when polled. Changes clear the round's
+sleep deadline, including a close or the publication of a fragment. A grant
+or a take first gives its turn where another task can run. A cancellation
+before that poll acquires no right and takes no message.
+
+[Messages](line_messages.lyr) use the private commands of
+[env.std.channel](../std/next/channel.lyr). Acquire both rights for an ask
+together. Release by a tagged drop on every exit. The seal is independent
+of room. A take reserves the destination before releasing any charge.
+
+- A buffered message advances the tail by its length or one for an empty
+  text. The head and tail count units modulo 2^32. Their unsigned difference
+  never exceeds 32,768. Length digits wrap with the ring.
+- A larger message uses the empty ring as scratch. The sender supplies a
+  fragment and waits for its copy. Only the last copy sets the destination
+  length and acknowledges the offer. A withdrawing receiver resets both
+  offsets. A withdrawing sender also removes the offer. A receiver cannot
+  undo an acknowledgement. No pointer to another task lives in the ring.
+
+The [programs](../../tests/compiler/coda/next/net_programs.txt) exercise
+exhaustion, stale numbers, raw bytes, cancellation on both sides and a
+failed allocation before a retry. [Controls](../../tests/compiler/coda/next/line_refusals.txt)
+keep transfers with workers unsupported in either call order. Those need
+a wake for a sleeping thread, tracked in [#9430](https://github.com/lyren-lang/lyren/issues/9430).

@@ -1,0 +1,249 @@
+// Native lines between tasks on one thread. See line_ends.lyr for the pair
+// and line_messages.lyr for the private operations of env.std.channel.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let rt_line_send := 192
+
+let rt_line_read := 193
+
+let rt_line_take := 194
+
+// Each end owns its outgoing ring. Its header holds tail, head, offer length,
+// supplied, copied, acknowledgement, seal and rights. The even end also keeps
+// the mode of the pair. Old bytes and length digits outside the queue are dead.
+let line_reset : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f slot zero -> match line_has f line_transfer with
+    | false -> 0
+    | true  -> (
+      let way := line_way e f slot;
+      let len := emit_const32 e f line_header 0;
+      let _   := emit_fill e f way zero len 0;
+      emit_fill e f (file_plus e f way line_stride) zero len 0
+    )
+
+let line_way : bytes -> bytes -> u32 -> u32 :=
+  | e f slot -> (
+    let base := emit_const32 e f (fr_place_at f (1 + 4 * line_slots)) 0;
+    coda_elem_addr e f base slot line_stride 0
+  )
+
+// The private take uses the handle of the destination, even for an empty
+// message. Leave the byte count and the growth for other reads alone.
+let line_filled : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f peer vec last at -> match line_local f with
+    | false -> 0
+    | true  -> (
+      let text := ir_new_block e f 0 0 at;
+      let read := ir_new_block e f 0 0 at;
+      let tag  := emit_binary e f op_shr_u peer (emit_const32 e f 28 at) at;
+      let _    := host_when e f (socket_is e f tag 14) text read;
+      let _    := ir_enter_block f text;
+      let zero := emit_const32 e f 0 at;
+      let got  := line_attempt e f rt_line_take peer vec zero at;
+      let bad  := emit_binary e f op_lt_s got zero at;
+      let err  := command_pair e f (file_minus e f got) zero;
+      let ok   := command_pair e f zero got;
+      let _    := ir_end_test e f bad last err 2 last ok 2;
+      ir_enter_block f read
+    )
+
+let line_ready : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f part peer addr count at -> (
+    let line := ir_new_block e f 0 0 at;
+    let file := ir_new_block e f 0 0 at;
+    let done := ir_new_i32_block e f 1;
+    let zero := emit_const32 e f 0 at;
+    let _    := host_when e f (emit_binary e f op_lt_s peer zero at) line file;
+    let _    := ir_enter_block f file;
+    let read := net_polled e f part peer addr count at;
+    let _    := ir_end_jump f done (ir_vlist_push e f read at) 1;
+    let _    := ir_enter_block f line;
+    let id   := match part = socket_send with
+      | true  -> rt_line_send
+      | false -> rt_line_read;
+    let got := line_attempt e f id peer addr count at;
+    let _   := ir_end_jump f done (ir_vlist_push e f got at) 1;
+    let _   := ir_enter_block f done;
+    ir_blk_args_vstart f done
+  )
+
+// The continuation itself is the wait registration. No other task can
+// change a line between the attempt and giving up this turn. Every change
+// clears the sleep deadline, even a fragment whose caller still has to wait.
+let line_attempt : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f id peer addr count at -> (
+    let look := ir_new_block e f 0 0 at;
+    let wait := ir_new_block e f 0 0 at;
+    let done := ir_new_block e f 0 0 at;
+    let _    := line_begin e f id peer look at;
+    let _    := ir_enter_block f look;
+    let args := socket_triple e f peer addr count;
+    let got  := emit_rt_call_n e f id args 3 1 at;
+    let _    := host_when e f (socket_is e f got socket_pending) wait done;
+    let _    := ir_enter_block f wait;
+    let _    := channel_waits e f look at;
+    let _    := ir_enter_block f done;
+    got
+  )
+
+// As in generate/program_talks.lyr, admit a grant and take a message
+// only when the task comes back for its answer. Cancellation before
+// that poll leaves the rights and the committed head untouched.
+let line_begin : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f id peer look at -> match st_stops f with
+    | false -> ir_end_jump f look 0 0
+    | true  -> (
+      let _ := match id = rt_line_send with
+        | false -> 0
+        | true  -> (
+          let wait := ir_new_block e f 0 0 at;
+          let tag  := line_command e f peer;
+          let raw  := socket_is e f tag 0;
+          let send := emit_binary e f op_or raw (socket_is e f tag 5) at;
+          let _    := host_when e f send look wait;
+          ir_enter_block f wait
+        );
+      let _ := clock_moved e f at;
+      channel_waits e f look at
+    )
+
+let line_command : bytes -> bytes -> u32 -> u32 :=
+  | e f peer -> line_mask e f
+    (emit_binary e f op_shr_u peer (emit_const32 e f 28 0) 0) 7
+
+let line_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := line_emit b e o f rt_line_send;
+    let _ := line_emit b e o f rt_line_read;
+    line_emit b e o f rt_line_take
+  )
+
+let line_emit : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f id -> match host_is_needed o id with
+    | false -> 0
+    | true  -> (
+      let peer := ir_begin_words e f 3 1;
+      let slot := line_mask e f peer 254;
+      let _    := line_require e f (socket_below e f slot (2 * line_slots)) 9;
+      let old  := emit_atomic_load e f 2 order_relaxed (line_slot e f slot) 0;
+      let side := line_mask e f peer 1;
+      let bit  := emit_binary e f op_shl (emit_const32 e f 1 0) side 0;
+      let _    := line_require e f (emit_binary e f op_and old bit 0) 9;
+      let key  := line_mask e f peer 268435200;
+      let gen  := line_mask e f old  268435200;
+      let _    := line_require e f (emit_binary e f op_eq key gen 0) 9;
+      let both := socket_is e f (line_mask e f old 3) 3;
+      let gone := socket_is e f both 0;
+      let send := line_way e f (line_mask e f peer 255);
+      let mode := file_plus e f (line_way e f slot) 32;
+      let tag  := line_command e f peer;
+      let _    := match true with
+        | _ when id = rt_line_take -> (
+          let _ := line_require e f (line_mask e f (line_get e f send 28) 2) 9;
+          line_take e f (line_way e f (line_other e f peer)) (peer + 1) gone
+        )
+        | _ when id = rt_line_send -> (
+          let raw  := ir_new_block e f 0 0 0;
+          let text := ir_new_block e f 0 0 0;
+          let _    := host_when e f tag text raw;
+          let _    := ir_enter_block f text;
+          let _    := line_message e f send mode tag gone (peer + 1) (peer + 2);
+          let _    := ir_enter_block f raw;
+          let _    := line_mode e f mode 1;
+          line_raw e f send gone (peer + 1) (peer + 2) true
+        )
+        | _ -> (
+          let _ := line_require e f (socket_is e f tag 0) 22;
+          let _ := line_mode e f mode 1;
+          line_raw e f (line_way e f (line_other e f peer)) gone
+            (peer + 1) (peer + 2) false
+        );
+      file_print b e o f id
+    )
+
+let line_other : bytes -> bytes -> u32 -> u32 :=
+  | e f peer -> emit_binary e f op_xor (line_mask e f peer 255) (emit_const32 e f 1 0) 0
+
+let line_require : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f test code -> (
+    let good := ir_new_block e f 0 0 0;
+    let bad  := ir_new_block e f 0 0 0;
+    let _    := host_when e f test good bad;
+    let _    := ir_enter_block f bad;
+    let _    := host_return e f (emit_const32 e f (0 - code) 0);
+    ir_enter_block f good
+  )
+
+let line_get : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f way off -> emit_load32 e f (file_plus e f way off) 0
+
+let line_mode : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f place mode -> (
+    let old  := emit_load32 e f place 0;
+    let free := socket_is e f old 0;
+    let same := socket_is e f old mode;
+    let _    := line_require e f (emit_binary e f op_or free same 0) 22;
+    emit_store32 e f place (emit_const32 e f mode 0) 0
+  )
+
+let line_raw : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | e f way gone addr count send -> (
+    let tail := line_get e f way 0;
+    let head := line_get e f way 4;
+    let held := emit_binary e f op_sub tail head 0;
+    let (off, pos, room) := match send with
+      | true  -> (
+        let _ := line_return_if e f (socket_is e f count 0) 0;
+        let _ := line_return_if e f gone (0 - 32);
+        (0, tail, emit_binary e f op_sub (emit_const32 e f line_room 0) held 0)
+      )
+      | false -> (
+        let _ := line_return_if e f (emit_binary e f op_and gone
+          (socket_is e f held 0) 0) 0;
+        (4, head, held)
+      );
+    let part := line_min     e f room count;
+    let _    := line_require e f part 11;
+    let _    := line_copy e f way pos addr part send;
+    let _    := line_put e f way off (emit_binary e f op_add pos part 0);
+    let _    := clock_moved e f 0;
+    host_return e f part
+  )
+
+let line_put : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f way off value -> emit_store32 e f (file_plus e f way off) value 0
+
+let line_return_if : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f test value -> (
+    let done := ir_new_block e f 0 0 0;
+    let next := ir_new_block e f 0 0 0;
+    let _    := host_when e f test done next;
+    let _    := ir_enter_block f done;
+    let _    := host_return e f (emit_const32 e f value 0);
+    ir_enter_block f next
+  )
+
+let line_min : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f a b -> host_either e f (emit_binary e f op_lt_u a b 0) a b
+
+let line_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | e f way pos addr count send -> (
+    let ring  := file_plus e f way line_header;
+    let start := line_mask e f pos (line_room - 1);
+    let here  := emit_binary e f op_add ring start 0;
+    let left  := emit_binary e f op_sub (emit_const32 e f line_room 0) start 0;
+    let first := line_min e f count left;
+    let rest  := emit_binary e f op_sub count first 0;
+    let next  := emit_binary e f op_add addr  first 0;
+    match send with
+      | true  -> (
+        let _ := emit_copy e f here addr first 0;
+        emit_copy e f ring next rest 0
+      )
+      | false -> (
+        let _ := emit_copy e f addr here first 0;
+        emit_copy e f next ring rest 0
+      )
+  )

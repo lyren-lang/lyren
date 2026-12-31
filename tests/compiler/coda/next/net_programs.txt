@@ -415,3 +415,175 @@ let main :=
     let winner := (race (future (hold ()), future (u32 2))).await;
     (winner, pair_peers ())
   )
+
+=== line_bytes
+//? 0
+//> value (ok 2, ok 1, ok (), ok 1, ok 0, 2, err 9, err 32, err 22)
+// A close leaves the two bytes for the peer. A raw pair cannot turn into a text queue.
+let pair_peers : () -> result (u32, u32) u32 / net
+
+let tell_peer : u32 -> bytes -> result u32 u32 / async, net
+
+let pour_peer : u32 -> u32 -> mut (vec u8) -> result u32 u32 / alloc, async, net, state
+
+let drop_peer : u32 -> result () u32 / net
+
+let main :=
+  | () -> match pair_peers () with
+    | err n -> fail n
+    | ok (a, b) -> (
+      let data := mut (vec.empty ());
+      let sent := tell_peer a (bytes "hi");
+      let first := pour_peer b 1 data;
+      let close := drop_peer a;
+      let rest := pour_peer b 4 data;
+      let end := pour_peer b 1 data;
+      (sent, first, close, rest, end, u32 (slice.len (vec.view data)),
+        tell_peer a (bytes "x"), tell_peer b (bytes "x"),
+        tell_peer (b + 268435456) (bytes ""))
+    )
+
+=== line_head
+//? 0
+//> value (ok 0, err 39, ok 1, ok 1, ok 0, 7, err 12, (ok 1, 12), (ok 1, 0), (ok 0, 0), ok 0)
+// Rights are per side. Lose after admission but before taking the head.
+// The digits are payload and an empty text is different from a seal.
+let pair_peers : () -> result (u32, u32) u32 / net
+
+let tell_peer : u32 -> bytes -> result u32 u32 / async, net
+
+let pour_peer : u32 -> u32 -> mut (vec u8) -> result u32 u32 / alloc, async, net, state
+
+let drop_peer : u32 -> result () u32 / net
+
+let give_turn : () -> () / async
+
+let take :=
+  | (b : u32) -> (
+    let _ := tell_peer (b + 536870912) (bytes "");
+    let right := b + 536870912;
+    let _ := with defer
+      drop_peer right;
+    let data := mut (vec.empty ());
+    let got := pour_peer (b + 1610612736) 0 data;
+    (got, u32 (slice.len (vec.view data)))
+  )
+
+let first :=
+  | (b : u32) -> (
+    let _ := take b;
+    u32 3
+  )
+
+let other :=
+  | () -> (
+    give_turn ();
+    u32 7
+  )
+
+let main :=
+  | () -> match pair_peers () with
+    | err n -> fail n
+    | ok (a, b) -> (
+      let both := tell_peer (a + 805306368) (bytes "");
+      let busy := tell_peer (a + 536870912) (bytes "");
+      let sent := tell_peer (a + 1342177280) (bytes "1000000002hi");
+      let _ := drop_peer (a + 805306368);
+      let _ := tell_peer (a + 268435456) (bytes "");
+      let empty := tell_peer (a + 1342177280) (bytes "");
+      let _ := drop_peer (a + 268435456);
+      let seal := tell_peer (a + 1073741824) (bytes "");
+      let won := (race (future (first b), future (other ()))).await;
+      let small := arena 4;
+      let data : vec u8 := mut (vec.empty_in small ());
+      let _ := tell_peer (b + 536870912) (bytes "");
+      let short := pour_peer (b + 1610612736) 0 data;
+      let _ := drop_peer (b + 536870912);
+      let one := take b;
+      let two := take b;
+      let end := take b;
+      let _ := drop_peer b;
+      (both, busy, sent, empty, seal, won, short, one, two, end,
+        tell_peer (a + 1073741824) (bytes ""))
+    )
+
+=== line_fragments
+//? 0
+//> value ((9, ok 1, ok 1, ok 0), (ok 1, 5, 97, 114, (ok 1, 32768, 121), ok 0))
+// The receiver has copied a fragment when the sender loses. The next
+// message replaces that private prefix. An exact ring must then wait for
+// those five units before it can wrap around the end of the ring.
+let pair_peers : () -> result (u32, u32) u32 / net
+
+let tell_peer : u32 -> bytes -> result u32 u32 / async, net
+
+let pour_peer : u32 -> u32 -> mut (vec u8) -> result u32 u32 / alloc, async, net, state
+
+let drop_peer : u32 -> result () u32 / net
+
+let give_turn : () -> () / async
+
+let doubled : u32 -> string -> string / diverge, alloc, fail oom :=
+  | 0 text -> text
+  | n text -> doubled (n - 1) "${text}${text}"
+
+let offer :=
+  | (a : u32) (text : str) -> (
+    let right := a + 268435456;
+    let _ := tell_peer right (bytes "");
+    let _ := with defer
+      drop_peer right;
+    tell_peer (a + 1342177280) (str.bytes text)
+  )
+
+let big :=
+  | (a : u32) -> (
+    let text := doubled 17 "x";
+    let _ := offer a (string.view text);
+    u32 1
+  )
+
+let quick :=
+  | () -> (
+    give_turn ();
+    give_turn ();
+    give_turn ();
+    u32 9
+  )
+
+let send :=
+  | (a : u32) -> (
+    let won := (race (future (big a), future (quick ()))).await;
+    let sent := offer a "after";
+    let full := doubled 15 "y";
+    let more := offer a (string.view full);
+    (won, sent, more, tell_peer (a + 1073741824) (bytes ""))
+  )
+
+let byte : bytes -> u32 -> u32 :=
+  | s i when i < slice.len s -> u32 s[i]
+  | _ _ -> 256
+
+let take :=
+  | (b : u32) -> (
+    let data := mut (vec.empty ());
+    let _ := tell_peer (b + 536870912) (bytes "");
+    let text := pour_peer (b + 1610612736) 0 data;
+    let size := u32 (slice.len (vec.view data));
+    let first := byte (vec.view data) 0;
+    let last := byte (vec.view data) 4;
+    let _ := drop_peer (b + 536870912);
+    let _ := tell_peer (b + 536870912) (bytes "");
+    let full := pour_peer (b + 1610612736) 0 data;
+    let check := (full, u32 (slice.len (vec.view data)), byte (vec.view data) 32767);
+    let _ := drop_peer (b + 536870912);
+    let _ := tell_peer (b + 536870912) (bytes "");
+    let end := pour_peer (b + 1610612736) 0 data;
+    let _ := drop_peer (b + 536870912);
+    (text, size, first, last, check, end)
+  )
+
+let main :=
+  | () -> match pair_peers () with
+    | err n -> fail n
+    | ok (a, b) -> (join (future (send a), future (take b))).await
