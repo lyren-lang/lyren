@@ -53,13 +53,15 @@ let {pub} release : bytes -> u32 -> u32 :=
 
 // Consecutive tags for ordinary calls expanded in place.
 // The frame start and return have already been checked by the caller.
-let {pub} expanded := room.loop_tag + 1
+let {pub} expanded  := room.loop_tag + 1
 
-let {pub} affine   := expanded + 1
+let {pub} affine    := expanded + 1
 
-let {pub} derived  := affine + 1
+let {pub} derived   := affine + 1
 
-let {pub} checked  := derived + 1
+let {pub} checked   := derived + 1
+
+let {pub} by_offset := checked + 1
 
 // Mark a proven called expression in place of its nonzero site count,
 // including one kept in the function table. Leave zero for lookup.
@@ -171,8 +173,15 @@ let choose : bytes -> u32 -> u32 -> u32 :=
   | b first end -> match constant b first end with
     | tag when 0 < tag -> tag
     | _ -> match true with
-      | _ when linear b first end -> affine
-      | _ when reads b first end  -> checked
+      | _ when linear b first end  -> (
+        // Only copy a second frame if it contains no further calls.
+        let _ := match image.code_at b (first + 4) with
+          | 1 -> put (b, room.join_rows + first, unary)
+          | _ -> 0;
+        affine
+      )
+      | _ when reads b first end   -> checked
+      | _ when indexed b first end -> by_offset
       | _ -> (
         let _ := prove b first end;
         match bucket b first first end 1 with
@@ -210,6 +219,43 @@ let reader : bytes -> u32 -> u32 -> u32 -> bool :=
       |> runtime.keep b 1 |> runtime.keep b 0
       |> runtime.part b 0 "" |> runtime.part b 1 ""
       |> runtime.leads b 14 target;
+    loaded_at b first end opening
+  )
+
+// A third word indexes an earlier unary address calculation. The
+// reader can add a field offset before the checked load. Match the
+// whole suffix first, since get4 itself starts with adding three.
+let indexed : bytes -> u32 -> u32 -> bool :=
+  | b first end -> (
+    let sites := get (b, room.join_rows + first);
+    match true with
+      | _ when 7 < sites - 1    -> false
+      | _ when end - first < 20 -> false
+      | _ when 34 < end - first -> false
+      | _ -> (
+        let target := image.operand b (first + 14);
+        match proved b first target unary with
+          | false -> false
+          | true  -> by_index b first end target
+      )
+  )
+
+let by_index : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b first end target -> (
+    let opening := runtime.behind (first + 2)
+      |> runtime.keep b 2 |> runtime.keep b 1 |> runtime.keep b 0
+      |> runtime.part b 0 "" |> runtime.part b 1 "" |> runtime.part b 2 ""
+      |> runtime.leads b 14 target;
+    match opening with
+      | runtime.nowhere   -> false
+      | runtime.behind at -> match loaded_at b first end opening with
+        | true  -> true
+        | false -> runtime.number b (image.operand b at) opening
+          |> runtime.follow b "A" |> loaded_at b first end
+  )
+
+let loaded_at : bytes -> u32 -> u32 -> runtime.place -> bool :=
+  | b first end opening -> (
     let loaded := match opening with
       | runtime.nowhere   -> runtime.nowhere
       | runtime.behind at -> match image.code_at b at with
@@ -232,17 +278,17 @@ let closes : bytes -> u32 -> u32 -> bool :=
       runtime.moves_frame b (at + 1)
     | _                                                     -> false
 
-// Keep both heads numbered. Only later wrappers around the nullary
-// head can expand. A tail jump marks its target as required before
-// numbering begins. Never replace the zero of an unused function.
+// Keep these heads numbered. Later wrappers and readers may still
+// expand around a real call. A tail jump marks its target as required
+// before numbering begins. Preserve the zero of an unused function.
 let prove : bytes -> u32 -> u32 -> u32 :=
   | b first end -> (
     let calls := get (b, room.join_rows + first);
     match end - first with
-      | 9 when 0 < calls         -> confirm b first end known (tail b first)
-      | 13 when calls = required -> confirm b first end unary (address b first end)
-      | 15 when calls = required -> confirm b first end unary (address b first end)
-      | _                        -> 0
+      | 9 when 0 < calls  -> confirm b first end known (tail b first)
+      | 13 when 0 < calls -> confirm b first end unary (address b first end)
+      | 15 when 0 < calls -> confirm b first end unary (address b first end)
+      | _                 -> 0
   )
 
 // Require the closing frame move even after the tail jump.

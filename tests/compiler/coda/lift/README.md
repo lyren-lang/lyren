@@ -115,6 +115,14 @@ byte at one equals 86. Adjust the digit to print `5` for each, spending
 Changing the length slot or the address call must lose the expansion
 and leave the table too large.
 
+The reader at 73,968 takes a third argument and calls the unary
+leaf at 73,955. For index three, `-12 + 4 * 3` wraps to zero. Reading
+the same word modulo 97 at one or eight sites costs 2,559 units.
+Adding one before the byte read and comparing with 86 costs 2,525.
+Both must print `5`. Adding four instead must trap. Changing the index
+slot, subtracting the displacement or adding a ninth site must leave
+the image too large.
+
 In the affine cases use the call at 251 to supply the initial count.
 The leaf at 73,955 saves its one argument to slot zero. First it returns
 `0 + x` with input zero. Then it returns `(0 - 12) + x * 3` with input
