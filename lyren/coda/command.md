@@ -162,7 +162,7 @@ the lookup in [dial](../std/next/net/tcp.lyr). A computed host or a name
 that may need DNS keeps the command on the generator.
 
 The same loop waits for bytes or room to send. [A read](files.lyr) reserves
-space for up to 65,536 bytes before calling the host. A failed reservation
+space for up to 262,144 bytes before calling the host. A failed reservation
 leaves the input alone. The [library](../std/next/net/tcp.lyr) retries short
 writes. See [octets.lyr](../../tests/next/commands/octets.lyr).
 

@@ -9,7 +9,7 @@ caller.
 | --- | --- | --- |
 | `argument i` | `option string / io` | The argument `i` of the program, from zero |
 | `arguments ()` | `list string / alloc, fail oom, io` | All arguments in their order |
-| `read_input_into most data` | `result u32 io_error / alloc, fail oom, io, state` | Puts the next bytes of the standard input, at most `most` or 65,536, behind those of `data`, a `mut (vec u8)`. The answer is how many came, and 0 is the end. The vec first makes room for `most` more bytes, or for 65,536 if that is less. If its provider refuses that, the function fails with `oom` and has taken nothing |
+| `read_input_into most data` | `result u32 io_error / alloc, fail oom, io, state` | Puts the next bytes of the standard input, at most `most` or 262,144, behind those of `data`, a `mut (vec u8)`. The answer is how many came, and 0 is the end. The vec first makes room for `most` more bytes, or for 262,144 if that is less. If its provider refuses that, the function fails with `oom` and has taken nothing |
 | `gather_input data` | `result () io_error / io, state, alloc, fail oom, diverge` | Puts the rest of the standard input into a `mut (vec u8)`, behind what it holds |
 | `write_output data`, `write_error data` | `result () io_error / io` | Writes bytes to the output or to the error stream |
 | `print text`, `print_error text` | `result () io_error / io` | The same for a text, without a line break of its own |

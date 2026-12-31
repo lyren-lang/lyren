@@ -92,7 +92,7 @@ no call of the system reads single bytes:
   within the 128 MiB block limit and exceeds the current capacity. With less than 4,096 bytes
   of room the next ones come to a buffer first. A vec doubles, and one with more than half of
   the largest [block](requests.lyr), 128 MiB, gets exactly that.
-- `gather_input` and `read_input_into` ask for 65,536 bytes at most, as
+- `gather_input` and `read_input_into` ask for 262,144 bytes at most, as
   [`env.std.host`](../std/next/host.md) says.
 - `read_to_string` reads to the unused part of the heap.
 
