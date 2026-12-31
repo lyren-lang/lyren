@@ -124,9 +124,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - {uses: actions/checkout@v7, with: {persist-credentials: false}}
+      # The second commit is the base of a pull request, for base_keys.sh.
+      - {uses: actions/checkout@v7, with: {persist-credentials: false, fetch-depth: 2}}
       # The passes of earlier runs on main. A pull request takes them for suites that would
-      # get the same bytes, and only main adds to them, where every suite runs.
+      # get the same bytes, and only main adds to them, where every suite runs. It also
+      # leaves out the suites that get the same bytes in its base, which main tests.
       - {uses: actions/cache/restore@v5, with: {path: passes, key: 'native-passes-${{ github.run_id }}-${{ github.run_attempt }}', restore-keys: native-passes-}}
       # Here --stop does what lyr ci does without --all.
       - name: Bootstrap and replay native tools
@@ -139,8 +141,11 @@ jobs:
           readelf -lWd "$seed" > segments
           if grep -Eq 'INTERP|DYNAMIC|NEEDED' segments; then exit 1; fi
           nm -u "$seed" > undefined && test ! -s undefined && size "$seed"
+          touch passes
+          [ -z "$MODE" ] || bash "$t/native/base_keys.sh" passes "" &
           bash .x/first_stage.sh . && dir=$(mktemp -d)
           bash .x/join.sh --used "$t/runner.lyr" | ./bind | ./link > replay
+          wait
           chmod 700 replay && ./replay "$seed" "$dir" --all "$(nproc)" --results passes $MODE
           sed '/^[[:space:]]*\/\//d' "$c"/{layout,lexer,modules,image,signatures,expressions,variants,emit,clauses}.lyr | env -i -C "$(mktemp -d)" "$dir/fast/lyr-check" || {
             echo "C0 check failed with pipeline statuses ${PIPESTATUS[*]}" >&2
@@ -153,7 +158,8 @@ jobs:
             echo "Native reuse build failed with pipeline statuses ${PIPESTATUS[*]}" >&2
             exit 1
           }
-          chmod 700 "$probe/test"
+          bash .x/join.sh --used "$t/base_keys.lyr" | ./bind | ./link > "$probe/base_keys"
+          chmod 700 "$probe"/{test,base_keys}
           reuse_probe() {
             local mode=$1 run="$probe/$1"
             mkdir -p "$run/fast"
@@ -237,6 +243,14 @@ jobs:
                 cat "$run/rows" >> "$run/passes"
                 passes="$run/passes"
               fi
+              if [[ $mode == keys ]]; then
+                # It has to write each line that a real pass has left, from the same tools.
+                sed 's/^[0-9a-f]*  //; /\.sums$/d' "$probe/first/tools.sums" |
+                  xargs env -C "$probe/first" cp --parents -t "$run"
+                "$probe/base_keys" "" "$run" "$run/passes"
+                if grep -vxFf "$run/passes" "$passes"; then exit 1; fi
+                return
+              fi
               "$probe/test" "$mode" "$run" "$passes"
               if [[ $mode == first ]]; then
                 cp -a "$run/tree" "$probe/source"
@@ -274,7 +288,7 @@ jobs:
           }
           probe_group same changed masks pass_table pass_source scenario
           probe_group spirv graph arm unlisted x64 bad
-          probe_group adapters component tables wasm engine
+          probe_group adapters component tables wasm engine keys
           wasm="$probe/wasm/tree-52/tests/compiler/wasm"
           test ! -e "$wasm/core"
           test ! -e "$wasm/poll"
@@ -412,7 +426,7 @@ jobs:
           }
           (code=0; install || code=$?; echo "$code" > "$RUNNER_TEMP/emulator.code") \
             > "$RUNNER_TEMP/emulator.log" 2>&1 &
-      - {uses: actions/checkout@v7, with: {persist-credentials: false}}
+      - {uses: actions/checkout@v7, with: {persist-credentials: false, fetch-depth: 2}}
       # As in the job native.
       - {uses: actions/cache/restore@v5, with: {path: passes, key: 'processors-passes-${{ github.run_id }}-${{ github.run_attempt }}', restore-keys: processors-passes-}}
       - name: Run the suites of other processors
@@ -425,7 +439,10 @@ jobs:
           # The list of installed packages is in the key of each suite, so it has to be whole.
           until [ -s "$RUNNER_TEMP/emulator.code" ]; do sleep 0.1; done
           cat "$RUNNER_TEMP/emulator.log" && [ "$(cat "$RUNNER_TEMP/emulator.code")" = 0 ]
-          ./replay lyren/bootstrap/b0/native/linux0.static "$dir" --only "74 76 77 78 79 81 88" "$(nproc)" --results passes $MODE
+          suites="74 76 77 78 79 81 88"
+          touch passes
+          [ -z "$MODE" ] || bash tests/compiler/native/base_keys.sh passes "$suites"
+          ./replay lyren/bootstrap/b0/native/linux0.static "$dir" --only "$suites" "$(nproc)" --results passes $MODE
       - {name: Keep the newest passes, if: "!cancelled() && github.event_name == 'push'", run: 'touch passes && tail -n 2000 passes > newest && mv newest passes'}
       - {if: "!cancelled() && github.event_name == 'push'", uses: actions/cache/save@v5, with: {path: passes, key: 'processors-passes-${{ github.run_id }}-${{ github.run_attempt }}'}}
   # Keep all push gates in the same DAG. No cross-run token or

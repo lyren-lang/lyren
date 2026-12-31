@@ -108,7 +108,8 @@ In a pull request, the first failure ends the jobs `check`, `native` and `proces
 what is likely to fail [runs first](../.x/ci/README.md). The log names what did not run.
 Run the job again with debug logging to see all failures. The jobs `native` and
 `processors` take the [passes of main](../tests/compiler/native/README.md#take-passes-from-earlier-runs)
-for suites whose inputs did not change.
+for suites whose inputs did not change. They also leave out the suites whose inputs are
+the same in the base of the pull request, because main tests those.
 
 GitHub cannot make that merge while the two conflict. A pull request with a
 conflict therefore gets no run at all, and its page may still show the results
