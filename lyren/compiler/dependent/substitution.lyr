@@ -50,7 +50,7 @@ let {super} subst : bytes -> u32 -> u32 -> u32 :=
     | _ when arena.failed b -> 0
     | _ when env = 0        -> term
     | _ -> (
-      let kind := tag_of b term;
+      let kind := get (b, term);
       match kind with
         | 1 -> subst_var b env term
         // The frequent domains nat and usage contain no keys.
@@ -118,27 +118,24 @@ let subst_maximum : bytes -> u32 -> u32 -> u32 :=
 
 // In w -> w the shared w predates the key. Opening the arrow keeps w.
 let subst_checked : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b env term kind -> (
-    let active := relevant b env term;
-    match active with
-      | 0 -> term
-      | _ -> (
-        let _ := arena.enter b;
-        match kind with
-          | 10 -> arena.leave b (subst_application b active term)
-          | 11 -> rebind b active term
-          | 12 -> rebind b active term
-          | 17 -> rebind b active term
-          | 46 -> rebind b active term
-          | _  -> arena.leave b (
-            let key   := application_key b active;
-            let found := arena.kept b term key kind;
-            match found with
-              | 0 -> subst_composite b active term kind |> arena.keep b term key kind
-              | _ -> found
-          )
-      )
-  )
+  | b env term kind -> match relevant b env term with
+    | 0 -> term
+    | active -> (
+      let _ := arena.enter b;
+      match kind with
+        | 10 -> arena.leave b (subst_application b active term)
+        | 11 -> rebind b active term
+        | 12 -> rebind b active term
+        | 17 -> rebind b active term
+        | 46 -> rebind b active term
+        | _  -> arena.leave b (
+          let key   := application_key b active;
+          let found := arena.kept b term key kind;
+          match found with
+            | 0 -> subst_composite b active term kind |> arena.keep b term key kind
+            | _ -> found
+        )
+    )
 
 let replacement : bytes -> u32 -> u32 -> u32 :=
   | b env key -> second b (faces.binding b env key)
@@ -384,19 +381,22 @@ let rebind_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _                 -> subst b (bind_argument b term value env) body
   )
 
-// Children precede parents in the arena, and a key precedes every term that contains
-// it, so a binding of a newer key cannot occur in the term. The kernel looks for a term
-// that breaks this order. Then byte 25 is set and no binding is left out.
+// When children precede parents, a newer key cannot occur in the term.
+// The kernel sets byte 25 if the order breaks. Then keep every binding.
 let {super} relevant : bytes -> u32 -> u32 -> u32 :=
   | b env term -> match get (b, 25) with
     | 0 -> relevant_ordered b env term
     | _ -> env
 
+// mark_usage records the distance to the smallest key in a decreasing run.
 let relevant_ordered : bytes -> u32 -> u32 -> u32 :=
-  | b env term -> match tag_of b env with
+  | b env term -> match get (b, env) with
     | 25 when term < load32 b (env + 8) -> (
-      let e1 := load32 b (env + 16);
-      match tag_of b e1 with
+      let last := env - get (b, env + 2) * 20;
+      let e1   := match term < load32 b (last + 8) with
+        | true  -> load32 b (last + 16)
+        | false -> load32 b (env  + 16);
+      match get (b, e1) with
         | 25 when term < load32 b (e1 + 8) ->
           relevant_ordered b (load32 b (e1 + 16)) term
         | 32 when term < first b (load32 b (e1 + 8)) -> 0

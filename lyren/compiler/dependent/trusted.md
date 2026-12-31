@@ -281,6 +281,13 @@ distance would exceed 255, try just the immediate tail. Zero means the
 head alone. [`node`](arena.lyr) clears the byte on every allocation, so
 plain bindings and reused slots start with no jump.
 
+When the graph is ordered, [substitution](substitution.lyr) can also
+skip the run if the whole term precedes its last key. Equality must
+keep that binding. With byte 25 set, substitution keeps the entire
+environment. The hot dispatches read the low tag byte directly.
+[Suite 92](../../../tests/compiler/evidence/theorems.lyr) checks the
+five motives again after importing `elim` and `type` separately.
+
 If the requested key is smaller than the last key, every binding in the
 run misses. Resume at the last binding's tail. Otherwise inspect the head
 and its ordinary tail in order, preserving shadowing. A call ends the
