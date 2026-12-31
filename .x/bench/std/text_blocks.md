@@ -74,3 +74,30 @@ line, byte and UTF-16 unit totals excluding LF. Paired time changed
 by −2.9%, −1.7% and +12.2% respectively, cycles by −7.8%, −7.3%
 and −12.1%. The whole-file results do not predict a consistent
 elapsed-time gain on streams.
+
+## Counting Unicode scalars in 64-byte blocks
+
+The [counter](../../../lyren/std/next/text/utf8.lyr) now loads
+eight words. If every byte is ASCII, there are no continuations.
+Otherwise add the eight sets of marks for `10` prefixes by lane and
+sum once. A continuation counts where it occurs, including when its
+lead is in a previous block. The [points test](../../../tests/next/text/utf8/points.lyr)
+splits two four-byte characters at consecutive boundaries.
+
+Use the same M2 Max procedure, three paths, 1,536 calls per buffer,
+two warmup pairs and 25 alternating process pairs as for UTF-16 above.
+Compare `7e7a0d2f6a` and the change. Sum `utf8.count` and check
+against the length of the decoded text in Python.
+
+| File | Before (ms) | After (ms) | Time | Cycles | Retired |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| text | 9.58 | 6.59 | −31.0% | −48.8% | −54.5% |
+| lexer | 8.77 | 6.46 | −25.9% | −47.8% | −54.1% |
+| guide | 7.09 | 6.08 | −14.8% | −33.7% | −43.0% |
+
+On 4,096 four-byte emoji, time fell 5.9%. For 7, 8, 16, 32 and
+63 ASCII bytes the changes ranged from −1.4% to +1.1%. The
+streaming control above changed by +0.5%, −0.1% and −0.9% on
+the respective files. Median peak footprint fell 16 KiB on the
+whole files and rose 16 KiB on the streams. The separate loop for
+the remaining 16-byte blocks keeps the wider test out of that loop.

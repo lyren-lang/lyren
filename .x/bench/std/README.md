@@ -259,10 +259,11 @@ cover the last byte, NULs, empty fields and multibyte input.
 
 ### Counting Unicode scalars
 
-[utf8.count](../../../lyren/std/next/text/utf8.lyr) marks the continuation
-bytes of two eight-byte words, adds corresponding byte lanes, then sums
-those lanes once. On Apple M2 Max the loop uses two guarded 64-bit loads
-and one multiply per sixteen bytes. The same Full code runs on the
+The [utf8.count](../../../lyren/std/next/text/utf8.lyr) loop marked continuation
+bytes of two eight-byte words, added corresponding byte lanes, then summed
+those lanes once. On Apple M2 Max the loop used two guarded 64-bit loads
+and one multiply per sixteen bytes. See [64-byte blocks](text_blocks.md)
+for the subsequent change. The same Full code runs on the
 interpreter. A [test](../../../tests/next/text/utf8/points.lyr) checks
 an exact block multiple and an offset slice with a split character.
 
