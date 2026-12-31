@@ -141,6 +141,10 @@ other status is success.
   providers/handlers/escaping temporaries unsupported; see [counts.md](counts.md) for
   tasks). Higher-order functions monomorphize per function value; partial apps wait
   until saturated; extra args apply to the result.
+  [Capture discovery](copied_parts.lyr) skips the declaration walk when
+  the local range is empty and no earlier pass recorded a path by spelling.
+  The [placement replay](../../tests/compiler/placement/programs.lyr)
+  exercises 512 such clauses in one function.
 - **Arrows & multi-function results.** Function values type immediately against expected
   arrows (open generics defer until the last argument or binding use; unresolved stays
   `unsupported instance`; higher-order parameters like `run (| h -> h 1) next` wait for
