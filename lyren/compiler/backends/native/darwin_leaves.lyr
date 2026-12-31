@@ -285,7 +285,9 @@ let put_half : bytes -> u32 -> u32 :=
 // Id 81 is unavailable because leaf_body recognizes Const modulo 40.
 let reader_id : bytes -> bytes -> bytes -> u32 -> u32 :=
   | image codes texts i -> match spells codes ".C.C.C.C.C.C" i 0 12 with
-    | true  -> reader_fields image codes texts i 0
+    | true  -> match load_word image (5 * i + 15) with
+      | 36 -> indirect_id image codes texts i
+      | _  -> reader_fields image codes texts i 0
     | false -> 1
 
 let reader_fields : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -354,6 +356,41 @@ let reader_end : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                                    -> 1
   )
 
+// Read a word at an index held in a second word. Both accesses
+// use the same base and length, reloaded twice in the original.
+let indirect_id : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b c t i -> match reader_text b c ".Ck3AD3T3M-C.AC3AD3T3M-C.AC.Cr" (i + 12) 0 with
+    | false -> 1
+    | true  -> match indirect_parts b c t i 0 with
+      | false -> 1
+      | true  -> match reader_pair b c t (i + 39) 16 62 with
+        | true  -> 86
+        | false -> 1
+
+let indirect_parts : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b c t i j -> match j with
+    | 14 -> match word_calls_at b c t (i + 23) with
+      | true  -> word_calls_at b c t (i + 35)
+      | false -> false
+    | _  -> (
+      let (arg, op) := match j with
+        | 0  -> (4294967280, 62)
+        | 2  -> (36, 61)
+        | 4  -> (32, 61)
+        | 6  -> (32, 60)
+        | 10 -> (32, 60)
+        | _  -> (36, 60);
+      match reader_pair b c t (i + j) arg op with
+        | true  -> indirect_parts b c t i (j + 2)
+        | false -> false
+    )
+
+let word_calls_at : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b c t i -> match helper_value b c t i with
+    | 63 when helper_value b c t (i + 1) = 4294967293 ->
+      helper_value b c t (i + 3) = 64
+    | _                                               -> false
+
 // Store all three arguments before overwriting the index register.
 // For a word check the final index and bounds before the unaligned load.
 // The load can observe the frame pointer, either scratch word or any
@@ -378,14 +415,40 @@ let read_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let at := pre + index_add t (pos + pre) 0;
         at + cache_load t (pos + at)
       )
-      | false -> (
-        let last := pre + last_byte t;
-        let at   := last + index_add t (pos + last) 3;
-        at + word_load t (pos + at)
-      );
+      | false -> pre + checked_word t (pos + pre);
+    end + undo_reader t
+  )
+
+// STP keeps the base and length in their two registers. Push a
+// second pair for the first check. Its result is the second index.
+let read_twice : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | t image at pos -> (
+    let p     := 5 * load_word image (at + 1) + 5;
+    let enter := frame_move t 4294967280 pos;
+    let args  := store_pair t 32;
+    let left  := word_left t;
+    let _     := push_entry t 1 0;
+    let _     := push_entry t 1 0;
+    let pair  := slot_pair t 32;
+    let spare := reserve t;
+    let _     := push_entry t 2 (load_word image (p + 70));
+    let pre   := enter + args + left + pair + spare;
+    let first := pre + checked_word t (pos + pre);
+    first + checked_word t (pos + first) + undo_reader t
+  )
+
+let checked_word : bytes -> u32 -> u32 :=
+  | t pos -> (
+    let last := last_byte t;
+    let at   := last + index_add t (pos + last) 3;
+    at + word_load t (pos + at)
+  )
+
+let undo_reader : bytes -> u32 :=
+  | t -> (
     let _    := put (t, 2564, 1);
     let back := step t 285212672 184549376 16;
-    end + back + gen (t, 2030043757)
+    back + gen (t, 2030043757)
   )
 
 // Combine the optional field offset with the base modulo 2^32.

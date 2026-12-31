@@ -169,6 +169,12 @@ ABCD at 11 through 15 in separate runs. Check both returned addresses and
 the seven bytes at 12 through 18, respectively BCDDBCA, ABCDBCA, AAAAACA,
 ABABABA and ABCABCA.
 
+The indirect reader uses the first word as a second index. With a
+frame of 20 the retreated pointer is four. At base zero the first
+read sees that pointer and the second sees seven, the last index
+just stored at address four. Also read the index from scratch and
+from the saved base. Check both short reads and a frame below 16.
+
 The four row readers use a stride of twelve. Two add a field of four
 to an offset of −4. Read the retreated frame, the checked last index,
 the saved length and an unaligned word ending at the saved base. Check

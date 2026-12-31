@@ -146,6 +146,25 @@ that holds it gets the code in place:
 | 77, 78 | Call reading a byte | Check offset + i or offset + i × factor and use LDRB |
 | 79 | Call writing two bytes | Use STP, AND and LSR and keep both checked byte writes |
 | 80, 82–84 | Call reading a word from a row | Scale the row index and check the last byte before LDR |
+| 86 | Call reading a word through a stored index | Keep the original pair across both checked reads |
+
+Group 86 matches the 42 records of a nested get4, as in the C0
+compiler's peek. Check the two moves, two stores, four loads and
+both word sequences. Only the inner offset may vary. As with group
+81, skip 85 because the leaf scan would see Add modulo 40.
+
+After retreating by 16, save the base and length at slots 32 and
+36 with STP. Leave the base at 12. Keep these registers and load a
+second pair with LDP. The first read uses the constant offset and
+supplies the second index. Both reads adjust the last byte, save it
+at 4 and check the wrapping address before LDR. Either may observe
+scratch, the frame pointer or an argument slot. Restore the pointer
+after both loads.
+
+Two inputs become one word. Reserve six spare operands and two
+return slots. Charge 44 records for moves, 120 for stores, 144 for
+loads, one for the offset, 88 per checked word and two for Call
+and Return. The total is 487.
 
 Groups 80 and 82–84 share the frame and argument stores of the byte
 readers below. Match the exact C0 calls for the three stores, three
