@@ -286,14 +286,14 @@ went from 2,160 to 2,530.5 µs despite a small win in 17 of 32 pairs.
 ### Subgroup sums and device search
 
 `KP subgroup 129 2 1 sum` uses the same per-lane serial fold as `sum`.
-All 64 lanes, including zero-padded lanes, reach both barriers. Lane zero
-clears a shared accumulator before the first one. Each subgroup uses
-`OpGroupNonUniformIAdd` with Reduce, then `OpGroupNonUniformElect` selects
-one writer of that sum. Writers use relaxed `OpAtomicIAdd` at workgroup
-scope. The second barrier makes the completed sum visible before lane
-zero writes it. Both barriers have AcquireRelease and WorkgroupMemory.
-The number of subgroups and the size of a partial subgroup do not enter
-the calculation. Addition modulo 2³² permits any grouping.
+All 64 lanes, including padded lanes, reach both barriers with
+AcquireRelease and WorkgroupMemory. Lane zero clears a shared word
+before the first barrier. Each subgroup uses `OpGroupNonUniformIAdd`
+with Reduce and `OpGroupNonUniformElect` to choose one writer. Writers
+use relaxed `OpAtomicIAdd` at workgroup scope. After the second barrier
+the same lane-zero predicate guards both the load and the output store
+(`H?RSJ` in the [traces](../../tests/compiler/coda/graph/kernels.txt)).
+Addition modulo 2³² permits any grouping, including partial subgroups.
 
 The shader declares GroupNonUniform and GroupNonUniformArithmetic.
 For `DP subgroup` the host checks [compute support and feature flags](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceSubgroupProperties.html)
