@@ -244,7 +244,7 @@ attack now, and without them the checker accepts it:
 | `unify_products` in [open_numbers.lyr](../../lyren/elaborate/open_numbers.lyr) | `pair_opened_by_generic` |
 | `drops_agree` in [cleanup_effects.lyr](../../lyren/elaborate/cleanup_effects.lyr) | `destructor_closure_forwarded_callback`, `destructor_closure_wrapped_callback` |
 | `finish_closure_cleanup` in [cleanup_effects.lyr](../../lyren/elaborate/cleanup_effects.lyr), for a call without all inputs, see `held_callee` | `destructor_closure_partial_callback` |
-| `may_write` in [lent_owners.lyr](../../lyren/elaborate/lent_owners.lyr) | `unnamed_owner_behind_write` |
+| `may_write` in [lent_owners.lyr](../../lyren/elaborate/lent_owners.lyr) | `unnamed_owner_behind_write`, `unnamed_owner_lent_behind_write` |
 
 A new refusal needs a program that meets it. Take the refusal out once. If no test
 fails, the attack is missing.

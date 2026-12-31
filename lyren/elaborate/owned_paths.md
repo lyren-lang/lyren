@@ -308,10 +308,20 @@ This needs a function of the same unit with a written type, whose result can hol
 loan and whose row has no `async`. The constructor or a function of the unit makes the
 owner. Only names and literals may stand in front of it, since they would run after it
 now. Behind a name the owner must write no place, as in `both n (set n)`. Everything else
-stays `unsupported destructor`, for instance `look (view (file 3))`, where the owner lives
-to the end of the expression around. See
-[RUN.PROG.833 to 836](../.x/tests/evaluation/programs/unnamed_owners.lyr) and the attacks
+stays `unsupported destructor`. See
+[RUN.PROG.833 to 838](../.x/tests/evaluation/programs/unnamed_owners.lyr) and the attacks
 `unnamed_owner_*` in [tests/soundness/ownership](../../tests/soundness/ownership).
+
+In `look (view (file 3))` for a `view : ref file -> ref file` the owner lives to the end
+of the expression around. [lent_ends.lyr](lent_ends.lyr) puts the name in front of that
+one, as in `(let t := file 3; look (view t))`. The expression is the value of a binding or
+an assignment, a step, a body, a guard, or the right side of `∧` and `∨`. The way from
+there to the owner goes through arithmetic, calls and the subject of a match, whose owner
+lasts through the arms. Nothing but names and literals may stand on its left. So
+`look (view (file 3)) + other ()` works and `other () + look (view (file 3))` is not
+supported yet. The type of `view` must show the loan in its result, as `ref file` and
+`option (ref file)` do. For a named region or a type of the program the owner might have
+to end with the call, so that stays unsupported, too.
 
 ## Array elements
 
