@@ -1,0 +1,215 @@
+// MEM.SHARE - chapters 21 and 51. channel.new gives the two ends of a queue. An end
+// closes where its owner drops it. handles.lyr has the signatures.
+
+// A full channel gives the item back. After the last sender the queue drains first.
+let first_in := (
+  id := "MEM.SHARE.651",
+  source := raw """
+    let main :=
+      | () -> (
+        let (tx, rx) := channel.new 2;
+        let tx := mut tx;
+        let rx := mut rx;
+        let _  := try_send (u32 1) tx;
+        let _  := try_send 2 tx;
+        let a  := match try_send 3 tx with
+          | err (x, full) -> x
+          | _             -> 0;
+        let b := recv rx;
+        let _ := try_send 4 tx;
+        let _ := drop tx;
+        (a, b, recv rx, recv rx, recv rx)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value :=
+      "(3, some 1, some 2, some 4, none)",
+    native := pending,
+  ),
+)
+
+let closed_item := (
+  id := "MEM.SHARE.652",
+  source := raw """
+    let main :=
+      | () -> (
+        let (tx, rx) := channel.new 2;
+        let tx := mut tx;
+        let _  := drop rx;
+        match try_send "kept${1}" tx with
+          | err (x, closed) -> x
+          | _               -> "gone${0}"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "\"kept1\"", native := pending),
+)
+
+// Without room a send completes only with a receiver that waits.
+let no_room := (
+  id := "MEM.SHARE.653",
+  source := raw """
+    let main :=
+      | () -> (
+        let (tx, rx) := channel.new 0;
+        let tx := mut tx;
+        let a  := match try_send (u32 5) tx with
+          | err (x, full) -> x
+          | _             -> 0;
+        let _ := drop rx;
+        a
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "5", native := pending),
+)
+
+// A receive that ends before an item is there takes none. The next one gets it.
+let item_after_cancel := (
+  id := "MEM.SHARE.654",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let take : mut (receiver string) -> string / async, state, alloc, fail oom :=
+      | rx -> match recv rx with
+        | some x -> x
+        | none   -> "no${0}"
+
+    let quick : () -> string / async, alloc, fail oom :=
+      | () -> (
+        give_turn ();
+        "quick${1}"
+      )
+
+    let first : mut (receiver string) -> string / async, state, alloc, fail oom :=
+      | rx -> (race (future (take rx), future (quick ()))).await
+
+    let both : u32 -> (string, bool, string, string) / async, state, alloc, fail oom :=
+      | room -> (
+        let (tx, rx) := channel.new room;
+        let tx := mut tx;
+        let rx := mut rx;
+        let a  := first rx;
+        let b  := match try_send "late${room}" tx with
+          | ok () -> true
+          | _     -> false;
+        let _ := drop tx;
+        (a, b, take rx, take rx)
+      )
+
+    let main :=
+      | () -> (both 0, both 1)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value :=
+      "((\"quick1\", false, \"no0\", \"no0\"), (\"quick1\", true, \"late1\", \"no0\"))",
+    native := pending,
+  ),
+)
+
+let item_moved := (
+  id := "MEM.SHARE.655",
+  source := raw """
+    let f : string -> mut (sender string) -> string / state :=
+      | x tx -> match try_send x tx with
+        | ok ()      -> x
+        | err (y, _) -> y
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 3, text := "x"),
+    message := "A send that completes keeps the item.",
+  ),
+)
+
+let case_closed := (
+  id := "MEM.SHARE.656",
+  source := raw """
+    let f : u32 -> mut (sender u32) -> u32 / state :=
+      | x tx -> match try_send x tx with
+        | ok ()         -> 0
+        | err (y, full) -> y
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := missing_case,
+    at := (line := 2, text := "match"),
+    message := "A send can also find the channel closed.",
+  ),
+)
+
+let wrong_item := (
+  id := "MEM.SHARE.657",
+  source := raw """
+    let f : mut (sender u32) -> () / state :=
+      | tx -> match try_send "no" tx with
+        | _ -> ()
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := argument_type,
+    at := (line := 2, text := "tx with"),
+    message := "The channel carries u32 items.",
+  ),
+)
+
+let wrong_end := (
+  id := "MEM.SHARE.658",
+  source := raw """
+    let f : mut (receiver u32) -> () / state :=
+      | tx -> match try_send 3 tx with
+        | _ -> ()
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := argument_type,
+    at := (line := 2, text := "tx with"),
+    message := "A receiver does not send.",
+  ),
+)
+
+let shared_end := (
+  id := "MEM.SHARE.659",
+  source := raw """
+    let f : ref (sender u32) -> () / state :=
+      | tx -> match try_send 3 tx with
+        | _ -> ()
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := shared_to_exclusive,
+    at := (line := 2, text := "tx with"),
+    message := "Sending needs the end alone.",
+  ),
+)
+
+let copied_end := (
+  id := "MEM.SHARE.660",
+  source := raw """
+    let f : sender u32 -> (sender u32, sender u32) :=
+      | tx -> (tx, tx)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 2, text := "tx)"),
+    message := "A sender moves like any other owner.",
+  ),
+)

@@ -1,0 +1,272 @@
+// Typed channels, chapters 21 and 51. Both ends lead to one state of two records: the
+// first item in the queue, how many are there and how many fit, then what each end did,
+// 1 while a receive waits, and the last item. An item has a record with its value and
+// the next one. An end holds zero in place of the state once it is dropped.
+//
+// A send or a receive that cannot complete becomes a request of loops.lyr without a
+// deadline. Each turn of its task tries again. Nothing changes before the operation
+// commits, so one that is given up only drops the item that it still has.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let value_channel  := 72
+
+let value_sender   := 73
+
+let value_receiver := 74
+
+// In the place of a deadline: the state, the item of a send or zero, and what waits.
+let value_transfer := 75
+
+let waits_receive  := 0
+
+let waits_send     := 1
+
+let sender_gone    := 1
+
+let receiver_gone  := 2
+
+let names_channel : bytes -> bytes -> u32 -> bool :=
+  | b v head -> match channel_member b head with
+    | 0 -> false
+    | _ -> (
+      let name := channel_name b head;
+      match local_place b v name with
+        | true  -> false
+        | false -> lookup_declaration b v name = 0
+    )
+
+let evaluate_channel : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v head argument open at -> (
+    let _      := take_steps v 1;
+    let member := channel_member b head;
+    match true with
+      | _ when member = makes_channel -> (
+        let room := evaluate b v argument take_consume;
+        new_channel v room at
+      )
+      | _ when member = receives_item -> (
+        let lent  := evaluate b v argument take_loan;
+        let state := channel_state v value_receiver lent at;
+        match run_halted v with
+          | true  -> 0
+          | false -> transfer b v state 0 waits_receive open at
+      )
+      | _ -> send_item b v argument (member = sends_item) open at
+  )
+
+let new_channel : bytes -> u32 -> u32 -> u32 :=
+  | v room at -> match run_halted v with
+    | true  -> 0
+    | false -> match request_slot v at with
+      | false -> 0
+      | true  -> (
+        let state    := new_value v value_channel 0 0 (value_first v room) at;
+        let _        := new_value v value_rest 0 0 0 at;
+        let receiver := plain_value v value_receiver state at;
+        let last     := new_value v value_product receiver 0 0 at;
+        let sender   := plain_value v value_sender state at;
+        new_value v value_product sender last 1 at
+      )
+
+let channel_state : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v kind target at -> (
+    let end := lent_value v target;
+    match true with
+      | _ when run_halted v -> 0
+      | _ when opposite (value_kind v end = kind) -> lacking v lacking_call at
+      | _ when value_first v end = 0              -> broken v broken_dangling at
+      | _                                         -> value_first v end
+  )
+
+let send_item : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | b v argument waits open at -> (
+    let item  := evaluate b v argument take_consume;
+    let state := match run_halted v with
+      | true  -> 0
+      | false -> channel_state v value_sender
+        (evaluate b v (next_sibling b argument) take_loan) at;
+    match true with
+      | _ when run_halted v -> drop_item b v item at
+      | _ when waits        -> transfer b v state item waits_send open at
+      | _ when put_item v state item at ->
+        made_result b v word_ok (shared_value shared_unit) at
+      | _ when run_halted v -> drop_item b v item at
+      | _ when channel_ended v state receiver_gone ->
+        unsent b v item channel_closed at
+      | _                                          -> unsent b v item channel_full at
+  )
+
+let drop_item : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v item at -> match item with
+    | 0 -> 0
+    | _ -> (
+      let _ := drop_value b v item at;
+      0
+    )
+
+let channel_alternative : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v head value -> match true with
+    | _ when opposite (value_kind v value = value_sum) -> false
+    | _ when value_first v value - result_base - channel_full < 2 ->
+      0 < channel_case b head
+    | _                                                           -> false
+
+let unsent : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v item cause at -> (
+    let reason := made_result b v cause (shared_value shared_unit) at;
+    let last   := new_value v value_product reason 0 1 at;
+    let height := greater (value_height v item) 1 + 1;
+    made_result b v word_err (new_value v value_product item last height at) at
+  )
+
+let channel_ended : bytes -> u32 -> u32 -> bool :=
+  | v state gone -> value_first v (state + 16) / gone % 2 = 1
+
+// Whether the item went into the queue. Without room of its own a channel only has room
+// for a receive that waits.
+let put_item : bytes -> u32 -> u32 -> u32 -> bool :=
+  | v state item at -> (
+    let count := value_second v state;
+    let room  := match value_third v state with
+      | 0     -> count < value_second v (state + 16)
+      | limit -> count < limit;
+    match true with
+      | _ when channel_ended v state receiver_gone -> false
+      | _ when opposite room -> false
+      | _ -> (
+        let row := new_value v value_rest item 0 0 at;
+        match run_halted v with
+          | true  -> false
+          | false -> (
+            let place := match count with
+              | 0 -> state + 4
+              | _ -> value_third v (state + 16) + 8;
+            let _ := store_word v place row;
+            let _ := store_word v (state + 28) row;
+            let _ := store_word v (state + 8) (count + 1);
+            let _ := note_progress v 1;
+            true
+          )
+      )
+  )
+
+// The first item, which leaves the queue.
+let take_item : bytes -> u32 -> u32 :=
+  | v state -> (
+    let row := value_first v state;
+    let _   := store_word v (state + 4) (value_second v row);
+    let _   := store_word v (state + 8) (value_second v state - 1);
+    let _   := note_progress v 1;
+    value_first v row
+  )
+
+// An operation that completes at once keeps its turn.
+let transfer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v state item what open at -> (
+    let wait := new_value v value_transfer state item what at;
+    match true with
+      | _ when run_halted v        -> drop_item b v item at
+      | _ when transfers v wait at -> transferred b v wait at
+      | _ when run_halted v        -> drop_item b v item at
+      | _ -> (
+        let loop := loop_state v at;
+        let _    := new_value v value_transfer state item what at;
+        pass_request b v (link_request v loop at) open at
+      )
+  )
+
+// Whether the operation commits now. If so, the wait has no item of a send any more, but
+// that of a receive.
+let transfers : bytes -> u32 -> u32 -> bool :=
+  | v wait at -> (
+    let state := value_first v wait;
+    match value_third v wait with
+      | 0 -> match true with
+        | _ when 0 < value_second v state -> (
+          let _ := store_word v (state + 24) 0;
+          commit v wait transfer_made (take_item v state)
+        )
+        | _ when channel_ended v state sender_gone -> commit v wait transfer_ended 0
+        | _ -> (
+          let _ := store_word v (state + 24) 1;
+          false
+        )
+      | _ -> (
+        let item := value_second v wait;
+        match true with
+          | _ when channel_ended v state receiver_gone ->
+            commit v wait transfer_ended item
+          | _ when put_item v state item at -> commit v wait transfer_made 0
+          | _                               -> false
+      )
+  )
+
+let transfer_made  := 2
+
+let transfer_ended := 3
+
+let commit : bytes -> u32 -> u32 -> u32 -> bool :=
+  | v wait outcome item -> (
+    let _ := store_word v (wait + 8)  item;
+    let _ := store_word v (wait + 12) outcome;
+    true
+  )
+
+let transferred : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v wait at -> (
+    let item := value_second v wait;
+    match value_third v wait = transfer_made with
+      | true  -> match item with
+        | 0 -> made_result b v word_ok (shared_value shared_unit) at
+        | _ -> plain_value v value_some item at
+      | false -> match item with
+        | 0 -> shared_value shared_none
+        | _ -> unsent b v item channel_closed at
+  )
+
+// Only the operation that gave up has the item of a send. A receive that waits without
+// room may already have one in the queue, which nobody else may take.
+let withdraw : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v wait at -> (
+    let state := value_first  v wait;
+    let item  := value_second v wait;
+    let _     := store_word v (wait + 8) 0;
+    match value_third v wait with
+      | 1 -> drop_item b v item at
+      | 0 -> (
+        let _ := store_word v (state + 24) 0;
+        match true with
+          | _ when 0 < value_third v state  -> 0
+          | _ when value_second v state = 0 -> 0
+          | _                               -> drop_item b v (take_item v state) at
+      )
+      | _ -> 0
+  )
+
+// The end of a sender seals what is in the queue, and that of a receiver drops it, the
+// first item first.
+let drop_end : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v end gone at -> (
+    let state := value_first v end;
+    match state with
+      | 0 -> broken v broken_dropped at
+      | _ -> (
+        let _ := store_word v (end + 4) 0;
+        let _ := count_drop v;
+        let _ := store_word v (state + 20) (value_first v (state + 16) + gone);
+        let _ := note_progress v 1;
+        match gone = receiver_gone with
+          | true  -> drop_queue b v state at
+          | false -> 0
+      )
+  )
+
+let drop_queue : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v state at -> match value_second v state with
+    | 0 -> 0
+    | _ -> (
+      let _ := drop_item b v (take_item v state) at;
+      drop_queue b v state at
+    )

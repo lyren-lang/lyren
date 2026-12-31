@@ -50,7 +50,8 @@ writer](../modules/README.md) lowers [formats.lyr](words/formats.lyr) and
   5. *Concurrency, storage, staging, text, entry:* [futures.lyr](futures.lyr),
      [joins.lyr](joins.lyr), [tasks.lyr](tasks.lyr), [pauses.lyr](pauses.lyr)
      ([turns](ownership.md#turns-of-tasks)), [loops.lyr](loops.lyr),
-     [atomics.lyr](atomics.lyr), [mutexes.lyr](mutexes.lyr), [counts.lyr](counts.lyr)
+     [atomics.lyr](atomics.lyr), [mutexes.lyr](mutexes.lyr), [channels.lyr](channels.lyr),
+     [counts.lyr](counts.lyr)
      ([sharing.md](../elaborate/sharing.md#strong-and-weak-handles)),
      [vecs.lyr](vecs.lyr), [vec_storage.lyr](vec_storage.lyr),
      [appends.lyr](appends.lyr), [vec_turns.lyr](vec_turns.lyr),

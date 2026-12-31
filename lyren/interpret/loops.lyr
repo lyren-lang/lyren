@@ -94,7 +94,7 @@ let pass_request : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when turns = turns_nested -> (
         let _ := wait_for_tasks b v (load_word v run_open_tasks) until_round at;
         match run_halted v with
-          | true  -> forget_request v request
+          | true  -> abandon b v request at
           | false -> pause_step v step_turn request 0 at
       )
       | _ when 0 < open -> pause_step v step_turn request 0 at
@@ -109,7 +109,7 @@ let wait_in_body : bytes -> bytes -> u32 -> u32 -> u32 :=
       | 0 -> 0
       | _ -> wait_for_tasks b v scope until_round at;
     match true with
-      | _ when run_halted v          -> forget_request v request
+      | _ when run_halted v          -> abandon b v request at
       | _ when asks_due v request at -> given_answer b v request at
       | _ when run_halted v          -> 0
       | _                            -> wait_in_body b v request at
@@ -128,9 +128,15 @@ let submit_time : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when left < seconds         -> 4294967295
       | _ when left - seconds < carry -> 4294967295
       | _                             -> now + seconds + carry;
+    let _ := new_value v value_rest second (sum % 1000000000) given at;
+    link_request v state at
+  )
+
+// The request behind the record that was just made, which tells what it waits for.
+let link_request : bytes -> u32 -> u32 -> u32 :=
+  | v state at -> (
     let round   := value_first v (state + 16);
     let head    := value_first v state;
-    let _       := new_value v value_rest second (sum % 1000000000) given at;
     let request := new_value v value_request (state + 4) round head at;
     let _       := match run_halted v with
       | true  -> 0
@@ -161,6 +167,7 @@ let given_answer : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v request at -> (
     let given := value_third v (request - 16);
     match given with
+      | _ when awaits_transfer v request -> transferred b v (request - 16) at
       | 0 -> shared_value shared_unit
       | _ -> end_pour b v given at
   )
@@ -174,7 +181,7 @@ let asks_due : bytes -> u32 -> u32 -> bool :=
       | false -> 0;
     match true with
       | _ when run_halted v -> false
-      | _ when is_due v state request -> (
+      | _ when is_ready v state request at -> (
         let _ := forget_request v request;
         let _ := note_progress v 1;
         true
@@ -184,6 +191,14 @@ let asks_due : bytes -> u32 -> u32 -> bool :=
         false
       )
   )
+
+let awaits_transfer : bytes -> u32 -> bool :=
+  | v request -> value_kind v (request - 16) = value_transfer
+
+let is_ready : bytes -> u32 -> u32 -> u32 -> bool :=
+  | v state request at -> match awaits_transfer v request with
+    | true  -> transfers v (request - 16) at
+    | false -> is_due v state request
 
 let end_round : bytes -> u32 :=
   | v -> match load_word v run_loop with
@@ -215,8 +230,9 @@ let next_deadline : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> (
       let deadline := request - 16;
       let better   := match true with
-        | _ when is_due v state request -> false
-        | _ when found = 0              -> true
+        | _ when awaits_transfer v request -> false
+        | _ when is_due v state request    -> false
+        | _ when found = 0                 -> true
         | _ -> comes_before (value_first v deadline) (value_second v deadline)
           (value_first v found) (value_second v found);
       let kept := match better with
@@ -245,3 +261,14 @@ let forget_request : bytes -> u32 -> u32 :=
         let _     := link_back v after place;
         store_word v (request + 4) (request - 16)
       )
+
+// The same for a wait that never completes.
+let abandon : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v request at -> (
+    let _ := forget_request v request;
+    match request with
+      | 0 -> 0
+      | _ -> match awaits_transfer v request with
+        | true  -> withdraw b v (request - 16) at
+        | false -> 0
+  )
