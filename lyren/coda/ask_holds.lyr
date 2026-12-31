@@ -1,0 +1,181 @@
+// The box that a handler has back when its clause is cancelled, see links.md. The clause
+// passes it to k as it is, or a function of the program takes it and makes the next one.
+// Until the answer is there the link holds the box: rt_req_free finds it in a list that
+// starts in the request header, and notes that it is gone. A cancellation takes the
+// record out, and the handler has the box as it was. Its record stands behind the words
+// of ask_queues.lyr:
+//
+//   +8    the next record, or 0
+//   +12   the box
+//   +16   0, or one more than the class of its block when it is gone
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let ask_hold_off := 120
+
+// Behind the rows of link_work.lyr, one word for each handler.
+let ask_hold_rows : u32 := link_work_rows + link_part_limit * 12
+
+let ask_hold_total : u32 := ask_hold_rows  + link_limit * 4
+
+// Note whether the clauses of a handler leave its box alone. Any other owner stays
+// refused in ask_begin.
+let ask_note_hold : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f row set at -> (
+    let first := load_word f (row + 8);
+    let holds := match true with
+      | _ when load_word f ask_cancel_off = 0         -> false
+      | _ when 0 < load_word f (row + 12) - 1         -> false
+      | _ when opposite (ask_plain_box e f first at)  -> false
+      | _ when box_delivery b e set box_unchanged = 0 -> false
+      | _                                             -> ask_helpers_keep b e set;
+    match holds with
+      | false -> store_word f (ask_hold_row row) 0
+      | true  -> (
+        let _ := store_word f ask_turns_off 2;
+        store_word f (ask_hold_row row) 1
+      )
+  )
+
+let ask_hold_row : u32 -> u32 :=
+  | row -> ask_hold_rows + (row - link_rows) / 4
+
+let ask_holds : bytes -> u32 -> bool :=
+  | f row -> 0 < load_word f (ask_hold_row row)
+
+// The block goes back alone, so the payload owns nothing, and it has no word in front.
+let ask_plain_box : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f k at -> (
+    let ty := resolve e (load_word f (link_state_rows + k * 8));
+    match type_kind e ty = type_box with
+      | false -> false
+      | true  -> (
+        let inner := type_first e ty;
+        match dr_type_owns e f inner at with
+          | true  -> false
+          | false -> coda_layout_align e inner at < 9
+      )
+  )
+
+// Each function between a clause and its k can put the box only into what it gives.
+let ask_helpers_keep : bytes -> bytes -> u32 -> bool :=
+  | b e set -> match set with
+    | 0 -> true
+    | _ -> (
+      let clause := first_child b set;
+      let result := next_input b (last_sibling b (first_child b clause));
+      let place  := input_place b result;
+      let keeps  := match node_kind b place = tree_apply with
+        | false -> true
+        | true  -> match find_declaration b e (first_child b place) with
+          | 0     -> false
+          | found -> ask_keeps e (resolve e (declaration_type e (found - 1))) 0;
+      match keeps with
+        | false -> false
+        | true  -> ask_helpers_keep b e (next_sibling b set)
+    )
+
+// The box is the first input. The others are plain, and the row names no request.
+let ask_keeps : bytes -> u32 -> u32 -> bool :=
+  | e ty n -> match type_kind e ty = type_arrow with
+    | false -> true
+    | true  -> match n with
+      | 0 -> ask_keeps_row e ty
+      | _ -> match ask_plain_input (type_kind e (resolve e (type_first e ty))) with
+        | false -> false
+        | true  -> ask_keeps_row e ty
+
+let ask_keeps_row : bytes -> u32 -> bool :=
+  | e ty -> match ask_names_requests e (names_of (type_effects e ty)) with
+    | true  -> false
+    | false -> ask_keeps e (resolve e (type_second e ty)) 1
+
+let ask_plain_input : u32 -> bool :=
+  | kind -> match kind - 1 < 5 with
+    | true  -> true
+    | false -> kind - 16 < 11
+
+let ask_names_requests : bytes -> u32 -> bool :=
+  | e names -> match names with
+    | 0 -> false
+    | _ when opposite (is_payload (first_name e names)) -> true
+    | _ -> ask_names_requests e (later_names e names)
+
+// The records of one box lie within each other, so the newest one stands first.
+let ask_hold : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f row link place at -> (
+    let node := ask_hold_node e f place at;
+    let head := emit_header e f ask_hold_off at;
+    let from := load_word f (link_state_rows + load_word f (row + 8) * 8 + 4);
+    let box  := emit_load32 e f (heap_addr_at e f link from at) at;
+    let _    := emit_store32 e f node (emit_load32 e f head at) at;
+    let _    := emit_store32 e f (heap_addr_at e f node 4 at) box at;
+    let _ := emit_store32 e f (heap_addr_at e f node 8 at) (emit_const32 e f 0 at) at;
+    let _ := emit_store32 e f head node at;
+    dr_push_raw e f dr_kind_hold 0 0 node 0 at
+  )
+
+let ask_hold_node : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f place at -> heap_addr_at e f place 8 at
+
+// The answer is there, so a box that is gone is gone for good. An outer handler may hold
+// the same one, so the block goes the usual way.
+let ask_hold_end : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f place at -> (
+    let node := ask_hold_node e f place at;
+    let _    := ask_hold_out  e f node  at;
+    let gone := emit_load32 e f (heap_addr_at e f node 8 at) at;
+    let free := ir_new_block e f 0 0 at;
+    let next := ir_new_block e f 0 0 at;
+    let _    := ir_end_test e f gone free 0 0 next 0 0;
+    let _    := ir_enter_block f free;
+    let box  := emit_load32 e f (heap_addr_at e f node 4 at) at;
+    let own  := emit_binary e f op_sub gone (emit_const32 e f 1 at) at;
+    let args := ir_vlist_start f;
+    let _    := ir_vlist_push e f box at;
+    let _    := ir_vlist_push e f own at;
+    let _    := emit_rt_call_n e f req_rt_free args 2 0 at;
+    let _    := ir_end_jump f next 0 0;
+    ir_enter_block f next
+  )
+
+let ask_hold_out : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f node at -> ask_leave e f (ask_hold_list e f at) node at
+
+// The word of the header that names the first record, as ask_walk takes it.
+let ask_hold_list : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> emit_header e f (ask_hold_off - 4) at
+
+// The start of rt_req_free: a held box is only noted.
+let ask_hold_test : bytes -> bytes -> u32 -> u32 :=
+  | e f addr -> match load_word f ask_turns_off < 2 with
+    | true  -> 0
+    | false -> (
+      let list := ask_hold_list e f 0;
+      let (_, node, turn) := ask_walk e f list;
+      let look  := ir_new_block e f 0 0 0;
+      let free  := ir_new_block e f 0 0 0;
+      let hit   := ir_new_block e f 0 0 0;
+      let on    := ir_new_block e f 0 0 0;
+      let _     := ir_end_test e f node look 0 0 free 0 0;
+      let _     := ir_enter_block f look;
+      let box   := emit_load32 e f (heap_addr_at e f node 4 0) 0;
+      let gone  := emit_load32 e f (heap_addr_at e f node 8 0) 0;
+      let same  := emit_binary e f op_eq box addr 0;
+      let still := emit_binary e f op_eq gone (emit_const32 e f 0 0) 0;
+      let _     := ir_end_test e f (emit_binary e f op_and same still 0) hit 0 0 on 0 0;
+      let _     := ir_enter_block f on;
+      let _     := ir_end_jump f turn (ir_vlist_push e f node 0) 1;
+      let _     := ir_enter_block f hit;
+      let class := emit_binary e f op_add (addr + 1) (emit_const32 e f 1 0) 0;
+      let _     := emit_store32 e f (heap_addr_at e f node 8 0) class 0;
+      let _     := ir_end_return f 0 0;
+      ir_enter_block f free
+    )
+
+// The function of the program that a name calls, for retained_inputs.lyr.
+let input_helper : bytes -> bytes -> u32 -> u32 :=
+  | b e head -> match find_declaration b e head with
+    | 0     -> 0
+    | found -> declaration_value e (found - 1)

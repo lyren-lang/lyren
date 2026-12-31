@@ -325,13 +325,13 @@ stay refused as long as the chapter reads as it does.
 | A pointer to a place that has ended or has no name, and one to a register | [23](../.x/spec/23-provenance.md), [36](../.x/spec/36-freestanding.md) |
 | A write of a function through a pointer. What it captured may end before the place | [23](../.x/spec/23-provenance.md) |
 | A rest of `comptime`. It belongs to the stage before this one | [52](../.x/spec/52-comptime.md) |
+| An owner that a handler wants back from a clause that is cancelled, but for one box. No chapter says yet what it has then ([#9674](https://github.com/lyren-lang/lyren/issues/9674)) | [28](../.x/spec/28-computation.md) |
 | More than a table holds: 512 instances of a function, the steps of a text or a record | None. The limits are ours |
 
 The second table has what is only not built. No chapter speaks against it.
 
 | Not built | Example |
 | --- | --- |
-| An owner that a handler wants back from a clause that is cancelled | `turns_over_a_box` |
 | A function whose captures would outlive the frame of its maker, as in a list or a text that a future stores | [`made_over_an_owner`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A letter that hides a failure of a function in a record or behind another letter | `letter_hides_failure_composed` |
 | A letter for `mut t` beside an input with a function | [above](#places-without-a-value-bit-fields-and-ref_cell) |

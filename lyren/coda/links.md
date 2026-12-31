@@ -198,10 +198,13 @@ let keep : u32 -> (() -> a / (ask, e)) -> a / (async, e) :=
 - Meanwhile the handler has given its inputs away. A request of another task waits in a
   [queue](ask_queues.lyr) in the link, and the first one there goes on when the clause is
   through. Other tasks keep their turns.
-- A clause that is cancelled leaves the inputs of the handler as they were. The clause would
-  have dropped an owner among them, so this is refused with `unsupported memory` if the
-  program has a `race`, a scope or a function that gives turns and fails
-  (`turns_over_a_box`). A handler beside other threads is refused with `unsupported effects`.
+- A clause that is cancelled leaves the inputs of the handler as they were. One box without
+  an owner inside may be in use then, if each clause passes it to `k` or hands it to a
+  function that gives the next one. The link [holds](ask_holds.lyr) the box: `rt_req_free`
+  only notes that it is gone, and the handler has it back or the block goes with the answer.
+- Any other owner is refused with `unsupported memory` if the program has a `race`, a scope
+  or a function that gives turns and fails (`turns_over_an_option`,
+  [#9674](https://github.com/lyren-lang/lyren/issues/9674)). A handler beside other threads is refused with `unsupported effects`.
 - If the work behind a `k` is cancelled, its function drops what it took along. The older
   records are dropped behind it.
 
