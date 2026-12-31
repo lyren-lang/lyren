@@ -583,7 +583,12 @@ result whenever a check, I/O or branch can observe them.
 
 Layout runs the same generator in a counting mode, so both passes
 choose identical code. A generator returns the bytes it emitted, and
-that sum is the only size layout records.
+that sum is the only size layout records. The Mach-O writer uses
+little-endian `get4` for complete words of a template or literal, even
+at unaligned offsets, and byte loads for the final one to three bytes.
+Its `output_word` returns the high byte for the same buffered path as the
+parser image writer. Both `word` and the instruction generator `gen`
+return four regardless of that byte. In counting mode `gen` writes nothing.
 
 A segment checks the maximum number of free return slots required by
 its groups. A helper needs one. For groups 72 through 75, check that

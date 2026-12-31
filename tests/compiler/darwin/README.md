@@ -71,6 +71,11 @@ With argument `word`, echo the input byte 80 hex. Write 4,096 copies of
 the word D3B2A180 in little-endian order, then write the returned high
 byte D3. The last word puts three bytes before the flush and one after it.
 
+[macho_bytes.lyr](macho_bytes.lyr) uses the Mach-O writer directly. An
+unaligned 19-byte slice ends at the buffer limit. Check the bytes, the
+end positions of this and an empty slice, and the four-byte counts for
+a word and an instruction. Counting the instruction emits no bytes.
+
 [host.lyr](host.lyr) and [clock.lyr](clock.lyr) start with the calls through
 `host_process.lyr`. The clock supplies only the LRP3 extension. [report.lyr](report.lyr)
 uses the record store of the workspace, which imports the full LRP7 signatures.
