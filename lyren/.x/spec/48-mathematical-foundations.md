@@ -275,21 +275,28 @@ under its own binder, before choosing an index. Take both paths at
 the same dimension.
 
 For an implicit path `s = t` of particular pairs, first try a witness
-for that path. Otherwise use a local implicit path `p : s.0 = t.0`, or
-`refl` if no such path is in scope and the projections convert.
+for that path. Otherwise try a local implicit path `p : s.0 = t.0`.
+If there is none, use `refl` when the projections convert. Failing that,
+derive p from uniqueness of the first type as above.
 
 - If the second type is fixed, try a local implicit `q : s.1 = t.1` in the
   same way, including the fallback to `refl`. Return `| i -> (p i, q i)`.
   With neither, derive a path using uniqueness as above. For example,
   `h : is_prop B` gives `q := h s.1 t.1` for `s t : (A, B)`.
-- If the second type varies, lift p with a local implicit k or, in its
-  absence, with order uniqueness as above. A witness at one index alone
-  cannot justify this step.
+- If the checker chose `refl` for p, apply the same rule at `B s.0` even
+  for a varying family B. The index stays at `s.0` throughout the path.
+  A direct proof of uniqueness there takes priority over a proof for
+  every index.
+- Otherwise, for a varying family lift p with a local implicit k or,
+  in its absence, with order uniqueness as above. Even when the indices
+  convert, a given loop p can change the fiber. A witness at one index
+  alone cannot justify this step.
 
 A tie at any step blocks its fallback. Missing or ambiguous evidence
 leaves the input open (E36). The usual usage checks apply to every
-inserted witness ([PRF.PAIR.034–041](../tests/evidence/pairs/dependent.lyr)
-and [PRF.PAIR.042–051](../tests/evidence/pairs/paths.lyr)).
+inserted witness ([PRF.PAIR.034–041](../tests/evidence/pairs/dependent.lyr),
+[PRF.PAIR.042–051](../tests/evidence/pairs/paths.lyr) and
+[PRF.PAIR.052–064](../tests/evidence/pairs/fibers.lyr)).
 
 Do not identify arbitrary equality proofs. For two paths in the Boolean
 universe, the constant path and the univalence path given by Boolean

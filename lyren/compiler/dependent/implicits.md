@@ -262,6 +262,9 @@ at arbitrary levels.
 A call can also ask for a particular equality `s = t` of pairs. A direct
 witness takes priority. Otherwise the checker looks for a local implicit
 path `p : s.0 = t.0`. With no p it can use `refl` if the projections convert.
+Otherwise it looks for a proof of uniqueness of the first type or builds
+the path by its structure. For instance, `h : is_prop A` gives
+`p := h s.0 t.0` in `from_first` and `across` below.
 
 For `s t : (A, B)` the second type stays fixed. Look for a local implicit
 `q : s.1 = t.1`, again trying `refl` only after an empty search. The path
@@ -270,16 +273,23 @@ is `| i -> (p i, q i)`. Without q or reflexivity the checker can still use
 second path recursively. See `projected`, `fixed`, `constant` and `nested`
 in [lift_pair](../../../tests/dependent/library/lift_pair.lyr).
 
-For a varying family, the checker follows `p i` in the first component
-and `over k p s.1 t.1 i` in the second. With no k it can use order
-uniqueness. In the same file, `by_index` needs only p and `rechecked`
-needs neither input. In `common` the indices agree and k proves
-uniqueness in an arbitrary family.
+For `s t : (x : A, B x)` the same search works at `B s.0` when the
+checker chose `refl` on the left. In `stationary` a path between the two
+fields wins. In `at_index` the proof at this index wins even with two
+family witnesses in scope. In `common` only the family witness is
+available.
+
+A local `p : x = x` can still move the second field through other types.
+For a varying family and any first path except the generated `refl`, use
+`p i` in the first component and `over k p s.1 t.1 i` in the second.
+With no k the checker can use order uniqueness. In the same file,
+`by_index` needs only p and `rechecked` needs neither input.
 
 A tie still needs an explicit choice (E36). The checker counts uses of
 each inserted witness, even when `refl` would also work (E49).
-See [PRF.PAIR.034–041](../../.x/tests/evidence/pairs/dependent.lyr) and
-[PRF.PAIR.042–051](../../.x/tests/evidence/pairs/paths.lyr).
+See [PRF.PAIR.034–041](../../.x/tests/evidence/pairs/dependent.lyr),
+[PRF.PAIR.042–051](../../.x/tests/evidence/pairs/paths.lyr) and
+[PRF.PAIR.052–064](../../.x/tests/evidence/pairs/fibers.lyr).
 
 Under a dimension, reducing an order proof to `refl` too early would give
 the first projection or application at both ends. Instead the checker uses
