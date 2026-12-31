@@ -152,10 +152,11 @@ A cut with `comptime` expressions uses the solution from `lsp_settle u`,
 which admits the generated foreign declarations. On a native build a
 successful solution also proves the cut passed settlement. If it stops,
 the driver asks `U` for the reason. Checks still use `U` first for
-warnings. Unstaged cuts only need `U`. As in a joined unit,
-`next_run S` checks even unreachable expressions. Failures are reported
-at the original source location. A native build passes the valued tree
-from `next_run K` to Coda. A separate object has no generator fallback,
+warnings. Unstaged cuts only need `U`. Both `next_run S` and `next_run K`
+evaluate even unreachable expressions. A native build requests `K` once
+and passes its valued tree to Coda. If `K` cannot return a tree, `S`
+distinguishes an evaluation failure from a value without a literal.
+Checks still use `S` alone. Failures point to the original source. A separate object has no generator fallback,
 so its staged values must be [supported by Coda](../coda/README.md).
 
 The driver sends one [request `X`](../coda/split/batch.lyr) for the
