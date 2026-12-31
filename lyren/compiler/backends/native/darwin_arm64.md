@@ -145,8 +145,12 @@ two slots can reuse both registers. STP takes the lower word first,
 exactly where LDP would put it. Both inputs were in registers and the
 store freed two cache positions. A single store to the lower slot frees
 one position. Push that register first, then reserve space and use LDR
-for the higher slot. A store to the higher slot alone leaves the LDP
-unchanged. A single read after a load can duplicate
+for the higher slot unless the preceding group stored it. Byte 2567
+records the group immediately before a single store. Read it only when
+2565 names that single store. A descending STP ending at the higher
+slot leaves that register intact across the STR, even when the STR
+must reload its own input from the operand stack. A store to the higher
+slot alone leaves the LDP unchanged. A single read after a load can duplicate
 the word on top if its offset matches the last load. After a paired read this
 is the higher slot, including when the pair reused two stored values.
 Reserve space for the duplicate before writing its register.
@@ -488,7 +492,7 @@ stdout and exit status separately.
 | n | BBAB | 0 | Put B at the last byte, observe the result, scratch, index and destination |
 | o | empty | 1 | Reject a value of 256 before any output |
 | I | ABC | 0 | Lt across a flush, unsigned EOF and a Jump to Zero |
-| K | ABBAABBAEBBEEEFFE | 0 | Replace both slots, neither, the lower slot, then the higher one |
+| K | ABBAABBAEBBEEEFFEDFFDCDDC | 0 | Check matching and mismatched store runs and single stores to each slot |
 | L | ABCEEE | 0 | Read after a pair, a different slot, a skipped store and twice after a matching store, then check address 12 |
 | A | ABA | 0 | Store at 256 and 252 and read the last word at 12 |
 | B | BCB | 0 | Jump to the second store and preserve C at 256 |
