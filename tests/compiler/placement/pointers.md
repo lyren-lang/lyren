@@ -58,7 +58,7 @@ say of them.
 | pointer_unnamed | A pointer to a value without a name. | unsupported expression at `(u32 3)` |
 
 The checker accepts all of them. The evaluator gives the same values and logs.
-The run of pointer_unnamed ends there as invalid, since the place ended before the access.
+For pointer_unnamed it gives 3, as the place lasts until the body ends.
 
 The checker accepts the six about places too. The evaluator gives the same values for
 place_owner and place_tries. It does not write fields yet, and place_turns, place_kept

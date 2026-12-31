@@ -39,6 +39,7 @@ writer](../modules/README.md) lowers [formats.lyr](words/formats.lyr) and
      failures](../elaborate/results.md#several-failures)), [requests.lyr](requests.lyr)
      ([handlers.md](../elaborate/handlers.md)), [settled.lyr](settled.lyr),
      [storage.lyr](storage.lyr), [pointers.lyr](pointers.lyr),
+     [kept_numbers.lyr](kept_numbers.lyr),
      [addresses.lyr](addresses.lyr), [part_places.lyr](part_places.lyr).
   4. *Collections & binders:* [arrays.lyr](arrays.lyr),
      [array_copies.lyr](array_copies.lyr), [stored_arrays.lyr](stored_arrays.lyr)

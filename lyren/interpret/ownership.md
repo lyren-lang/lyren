@@ -17,8 +17,11 @@ bindings in reverse acquisition order; views never drop.
   failure types.
 - **Argument passing & temporaries.** `ref`/`mut` inputs borrow places as views; other
   inputs move. Temporaries lent to `ref`/`mut` (or enclosing a lent
-  [part](#parts-of-temporaries)) belong to and drop with the callee's frame; if a
-  returned loan keeps a temporary alive, checker `E` answers let
+  [part](#parts-of-temporaries)) belong to and drop with the callee's frame. A lent
+  number or truth value lasts until the body around the call ends, as [Chapter
+  26](../.x/spec/26-destruction.md) says, so a partial application may keep it, see
+  [kept_numbers.lyr](kept_numbers.lyr). If a returned loan keeps another temporary
+  alive, checker `E` answers let
   [lasting.lyr](lasting.lyr) bind it around the enclosing expression. Implicit inputs
   (`{e : effect}`, `{f := option}`) take/pass no values.
 - **Type letters & braced loans.** In `apply size h`, the evaluator infers loan passing
