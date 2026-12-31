@@ -496,6 +496,25 @@ test('full actions decode observer bytes before hiding one final unit result', (
   assert.throws(() => observed('no separator'), WebAssembly.RuntimeError)
 })
 
+test('import edits skip commented delimiters and keep the line ending', () => {
+  for (const eol of ['\n', '\r', '\r\n']) {
+    const before = ['let env.core.(', '  bool.(bool), // ), (', '  text.(str),',
+      ')', '', 'let x : u32 := 42', '']
+    const source = Buffer.from(before.join(eol))
+    const row = Buffer.from('env.core.num.(u32)@' + source.indexOf('u32') + '@0\n')
+    const header = Buffer.alloc(8)
+    header.writeUInt32LE(row.length, 4)
+    const repair = () => invoke('imports', Buffer.concat([header, row, source]))
+    const after = [...before]
+    after.splice(2, 0, '  num.(u32),')
+    assert.equal(repair().toString(), after.join(eol))
+
+    // A use belonging to a library must leave the edited source alone.
+    header.writeUInt32LE(source.length, 0)
+    assert.deepEqual(repair(), source)
+  }
+})
+
 test('full diagnostics map byte offsets to UTF-16 across CRLF and astral text', () => {
   const source = 'é\r\n𠮷foo_2\n'
   const library = 17
