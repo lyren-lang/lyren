@@ -77,7 +77,8 @@ without letters such as `g` only, where each unknown is one that the checker lef
 call of `f` makes would then lie in the frame of `ap`. So such a use means a copy that has
 the types of the use ([given_letters.lyr](given_letters.lyr)), and
 [full_inputs.lyr](full_inputs.lyr) gives it the later inputs too: `| f x y -> f x y`. An
-input that owns something still keeps the later ones away.
+input that owns something needs a call with all inputs at each use of the maker, which
+[full_uses.lyr](full_uses.lyr) checks.
 
 ### Inputs that a pointer reads
 

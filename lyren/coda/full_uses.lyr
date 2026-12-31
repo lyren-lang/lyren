@@ -1,0 +1,104 @@
+// Which makers of functions get all of their inputs at once although an input owns
+// something, and calls of a match that gives a function. See full_inputs.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Whether each use of a maker is a call with all of the inputs, the later ones too, once
+// its body hands them on. Then no value keeps the owner, and each one goes to one call.
+let full_is_spent : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e mark arity count clause -> (
+    let passed := full_passed_on b e mark arity (clause_body b clause);
+    let last   := load_word b 20;
+    full_loose_uses b e mark (arity + count) syntax_node_base last 0 = passed
+  )
+
+// How many names of the maker have fewer inputs than that.
+let full_loose_uses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e mark most node last loose -> match node < last with
+    | false -> loose
+    | true  -> (
+      let use := match full_means b e node mark with
+        | true  -> 1
+        | false -> 0;
+      let call := match node_kind b node = tree_apply with
+        | false -> 0
+        | true  -> match full_calls_with b e node mark < most with
+          | true  -> 0
+          | false -> 1;
+      full_loose_uses b e mark most (node + 20) last (loose + use - call)
+    )
+
+// The number of inputs that a call gives to the maker.
+let full_calls_with : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e call mark -> match full_means b e (first_child b call) mark with
+    | false -> 0
+    | true  -> match full_plain_call b call with
+      | false -> 0
+      | true  -> coda_count_explicit b (second_child b call)
+
+// The calls in a body whose results it gives. These get the later inputs.
+let full_passed_on : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e mark arity node -> (
+    let body := unwrapped b node;
+    match node_kind b body with
+      | 7  -> match full_calls_with b e body mark = arity with
+        | true  -> 1
+        | false -> 0
+      | 10 -> full_passed_on b e mark arity (last_sibling b (first_child b body))
+      | 17 -> full_arms_pass b e mark arity (matching_arms b body) 0
+      | _  -> 0
+  )
+
+let full_arms_pass : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e mark arity arm sum -> match arm with
+    | 0 -> sum
+    | _ -> full_arms_pass b e mark arity (next_sibling b arm)
+      (sum + full_passed_on b e mark arity (clause_body b arm))
+
+// (match x with | p -> f a) y, where f a leaves an input open. The arms take y, which
+// costs nothing, so it may as well stand in front of the match.
+let full_match_call : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match full_plain_call b node with
+    | false -> false
+    | true  -> (
+      let head  := first_child b node;
+      let given := next_sibling b head;
+      let body  := unwrapped b head;
+      match true with
+        | _ when opposite (node_kind b body = tree_match) -> false
+        | _ when opposite (full_all_cheap b e given)      -> false
+        | _ -> full_arms_take b e (matching_arms b body) (cl_count_siblings b given)
+    )
+
+let full_push_inputs : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let ty     := marked_type b e node;
+    let head   := first_child b node;
+    let given  := next_sibling b head;
+    let inputs := full_names_for b e given;
+    let made   := full_give b e head inputs ty;
+    let steps  := full_name_each b e inputs given made;
+    let whole  := future_node b e tree_sequence steps 0;
+    let _      := mark_type e whole ty;
+    let _      := store_word b node (tree_group + 40 * 256);
+    store_word b (node + 12) whole
+  )
+
+let full_names_for : bytes -> bytes -> u32 -> u32 :=
+  | b e given -> match given with
+    | 0 -> 0
+    | _ -> (
+      let next := full_names_for b e (next_sibling b given);
+      let name := full_new_name b e (marked_type b e given) next;
+      let _    := lift_means e name name;
+      name
+    )
+
+let full_name_each : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e name given last -> match name with
+    | 0 -> last
+    | _ -> (
+      let rest := full_name_each b e (next_sibling b name) (next_sibling b given) last;
+      full_let b e (full_alone b name) (full_alone b given) rest
+    )
