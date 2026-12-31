@@ -105,3 +105,4 @@ and reject the change at `main` (`1, E38@229`).
 | `6`, `11` / `8`, `12–14` / `9` / `10`, `28` | `E38@{162,236,266,303}` | Grant/app on `clean` (`6`, `11`); lose/cycle/dup/alter `low` app (`8`, `12–14`); level 0 on `high` (`9`); lose inherited instance (`10`) or axiom head (`28`) in `alias`. |
 | `16`, `17` / `18`, `23` / `19` | `E38@{379,400}` / `E38@457` / `E38@480` | Complete `midway` early (`16`) / drop `done` instance (`17`); drop `erased` grant (`18`) or ignored arg (`23`); drop `diamond` grant (`19`). |
 | `20`, `29` / `21` / `22` / `24` / `25`–`27` / `30` | `E38@{507,523,554,640,577,668,702,771}` | Lose `direct` ref (`20`) or event only (`29`), `sealed` body (`21`), `inserted` proof (`22`), `prefix` ignored arg (`24`), `pair` uses (`25`), `in_type` domain (`26`), `nested` binder proof (`27`), `mixed` `boxed`+level-0 (`30`). |
+| `32` | `E38@507` | Change the group on a reference in `direct` to `clean`, keeping the published entry and both sets intact. |

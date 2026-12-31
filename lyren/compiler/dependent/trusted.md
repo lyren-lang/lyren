@@ -14,6 +14,14 @@ In [assumption audits](modules.md#assumption-audits), [trust.lyr](trust.lyr) hol
 
 Before printing any row, the kernel runs [ledger.lyr](ledger.lyr) over 20-byte audit records in allocation order: `102` (declaration/group start + name), `103` (direct reference to a published entry/selected proof), `104` (level application; only complete applications of axiom schemas count). Bodyless seals contribute their grant; earlier-group refs contribute their verified sets; same-group refs add nothing.
 
+Within one group, several uses of the same published numeral can share
+a reference record. Its key contains both the entry and the group that
+used it. Equal numbers can depend on different grants. Replay checks
+the group of every reference against the preceding group marker and
+rejects a mismatch at that marker. An evicted record can appear again
+because inheriting the same sets twice leaves their union unchanged.
+Each occurrence still goes through name resolution and usage checking.
+
 The kernel marks expected identities (1 byte/slot), then walks group checked entries (`31`), saved calls (`32`, including erased arguments and prefix `92`), and seal (`67`) bodies/signatures (stopping at named seals; [anonymous order lemmas](implicits.md) and shared normal forms count independently; visited composite terms skip only if current marks cover the earlier group's sets). Every seal's defining-group sets must be covered, and at group end every reported grant/application must consume its mark once (`E38` at group name otherwise; [mutations](../../../tests/compiler/evidence/mutations.md#assumption-ledgers)). Audits with grants use one extra word/slot for seal ownership and non-recursive traversal. This establishes a lower bound only (cannot recover references leaving no seal; resolution/selection/level args remain elaborator-trusted; the driver also [byte-compares saved reports](modules.md#verify-a-saved-ledger)).
 
 ## Code that both halves use
