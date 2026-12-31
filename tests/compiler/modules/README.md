@@ -19,10 +19,14 @@ must be one complete line. Its offset counts from the start of the input to the
 writer, including any shared modules. The first colon and space in the expected
 outcome separate the verdict from the source fragment.
 
-All written modules are closed modules of one S0 program, which C0 compiles. A source
-that begins with an import, as `let env.case.shared_shapes`, stands behind the modules so
-far whose names begin with `shared`. So the checker reads them once more, and the text of
-the case uses the ones of the program.
+A separate 1,026-declaration source checks that marking later declarations private
+leaves the first private name and its use intact. The writer must rename both
+because S0 reserves `get`.
+
+C0 compiles one S0 program containing the written modules from the case files.
+A source that starts with an import, as `let env.case.shared_shapes`, follows the
+preceding modules whose names begin with `shared`. The checker reads them once more
+and the case uses the ones in the program.
 [driver.lyr](driver.lyr) prints what each `answer` gives. A second run for each letter
 calls a public function with a number, a part or a length that its type does
 not have, and has to end with exit 1. The calls with the last value of each type come
