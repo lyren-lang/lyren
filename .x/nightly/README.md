@@ -1,7 +1,9 @@
 # Lyren nightlies
 
-Each successful push to `main` is eligible for one GitHub prerelease at
-the exact commit tested. A push containing several commits builds its tip.
+Every eight hours the newest push to `main` that passed all checks becomes one GitHub
+prerelease at the exact commit tested. To have one sooner, a maintainer runs
+`gh workflow run nightly.yml`. A push containing several commits builds its tip. If no
+push has passed since the last nightly, there is no new one.
 The date in `nightly-2026-12-26.1` is the original workflow creation date
 in Japan. The positive decimal number starts at 1 each day and follows
 reservation order. Nightlies never update the stable Latest pointer.
@@ -29,9 +31,10 @@ publisher signature.
 
 ## How publication works
 
-[Checks](../../.github/workflows/check.yml) requires bootstrap, workspace,
-native replay, emulation, differential replay, coverage, site integration
-and the scheduled Mac slot when selected. Pull requests exercise the
+[nightly.yml](../../.github/workflows/nightly.yml) looks up the newest successful run of
+[checks](../../.github/workflows/check.yml) for a push to main. That run has passed
+bootstrap, workspace, native replay, emulation, differential replay, coverage, site
+integration and the scheduled Mac slot when selected. Pull requests exercise the
 [offline driver](offline.lyr) and a relocated package without publishing.
 The test process uses the [local command helpers](local.lyr) directly.
 This keeps the GitHub launcher out of the joined test unit. The offline
@@ -82,7 +85,7 @@ paths with `lyr exec --dialect full .x/nightly/core/check_listings.lyr`.
 Keep imports from each reader together. The joined source includes the
 import lists and has little room left in the first-stage binder.
 
-Only the final job for a push to the upstream main branch has write access.
+Only the job of `nightly.yml` has write access, and only on the main branch of upstream.
 Its last step supplies the job token to the [publisher](publish.lyr).
 The [host](host.lyr) passes explicit arguments to programs. Only the
 GitHub CLI inherits the environment. No credentials are written to disk.
@@ -97,7 +100,7 @@ GitHub CLI inherits the environment. No credentials are written to disk.
    a working example and build metadata. Test the extracted archive outside
    the workspace and attach the archive and SHA-256 file as a prerelease.
 
-Retry the original failed job. An existing tagged commit keeps its
+Run `nightly.yml` again. An existing tagged commit keeps its
 number on that day. A completed prerelease is left alone. A reserved
 tag without a release can resume. Conflicting metadata, a draft or
 an inconclusive lookup stops publication. A failed run can leave a gap.

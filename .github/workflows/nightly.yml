@@ -1,0 +1,42 @@
+name: nightly
+# Publish the newest commit of main that passed all of check.yml. This runs no test again.
+on:
+  schedule: [{cron: '23 */8 * * *'}]
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency: {group: nightly, cancel-in-progress: false}
+jobs:
+  publish:
+    if: github.repository == 'lyren-lang/lyren' && github.ref == 'refs/heads/main'
+    permissions: {contents: write, actions: read}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - id: passed
+        name: Find the newest push to main that passed
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs"
+          gh api "$runs?branch=main&event=push&status=success&per_page=1" \
+            --jq '.workflow_runs[] | "run=\(.id)\nsha=\(.head_sha)"' > found
+          cat found >> "$GITHUB_OUTPUT"
+          if [ -s found ]; then cat found; else echo "::warning::No push to main has passed"; fi
+      - if: steps.passed.outputs.sha
+        uses: actions/checkout@v7
+        with: {persist-credentials: false, ref: '${{ steps.passed.outputs.sha }}'}
+      - if: steps.passed.outputs.sha
+        run: ./x boot && mkdir .work/nightly && bash .x/first_stage.sh .work/nightly
+      - name: Compile the Lyren publisher
+        if: steps.passed.outputs.sha
+        shell: bash
+        run: |
+          bash .x/join.sh .x/nightly/publish.lyr |
+            .work/nightly/bind | .work/nightly/link > .work/nightly/publish
+          chmod 700 .work/nightly/publish
+      - name: Publish that push as a prerelease, unless it is one
+        if: steps.passed.outputs.sha
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.passed.outputs.sha }}
+          RUN: ${{ steps.passed.outputs.run }}
+        run: .work/nightly/publish "$SHA" "$RUN"
