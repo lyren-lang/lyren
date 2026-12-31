@@ -68,10 +68,6 @@ let cache_components : bytes -> u32 -> u32 -> bool :=
         | _                               -> cache_components b (end + 1) (left - 1)
     )
 
-let cache_mode : bool -> u32 :=
-  | true  -> literal "read-write"
-  | false -> literal "read-only"
-
 let set_preference : u32 -> u32 -> u32 -> u32 :=
   | path mode dir -> (
     let writer := is mode "read-write";
@@ -112,6 +108,10 @@ let show_preference : sharing -> u32 :=
       | person -> out (literal "off\n")
       | agent  -> out (literal "{\"mode\":\"off\"}\n")
 
+let cache_mode : bool -> u32 :=
+  | true  -> literal "read-write"
+  | false -> literal "read-only"
+
 let read_preference : u32 -> sharing :=
   | 0    -> local_only
   | path -> match path_status path with
@@ -141,7 +141,8 @@ let ignored_cache : u32 -> sharing :=
   | _ -> (
     let _ := match read_by 0 with
       | person -> note "lyr: Ignoring an invalid or unavailable user cache.\n"
-      | agent -> note "{\"warning\":\"Ignoring an invalid or unavailable user cache.\"}\n";
+      | agent  ->
+        note "{\"warning\":\"Ignoring an invalid or unavailable user cache.\"}\n";
     local_only
   )
 
@@ -176,6 +177,21 @@ let remember_access : sharing -> u32 :=
     store_word b (sharing_cell + 4) mode
   )
 
+// A private regular file must have the same owner as its trusted directory.
+let private_setting : u32 -> bool :=
+  | path -> (
+    let (mode, owner) := cache_metadata path;
+    let parent := parent_dir path;
+    match mode / 4096 with
+      | 8 when mode % 64 = 0 -> match private_folder parent false with
+        | false -> false
+        | true  -> (
+          let (_, user) := cache_metadata parent;
+          owner = user
+        )
+      | _                    -> false
+  )
+
 // The native stat record starts with the mode offset (file_process.lyr).
 // Linux x86-64 keeps the uid at 28 and Darwin arm64 at 16.
 let cache_metadata : u32 -> (u32, u32) :=
@@ -195,21 +211,6 @@ let cache_metadata : u32 -> (u32, u32) :=
       | _ -> (0, 0)
   )
 
-// A private regular file must have the same owner as its trusted directory.
-let private_setting : u32 -> bool :=
-  | path -> (
-    let (mode, owner) := cache_metadata path;
-    let parent := parent_dir path;
-    match mode / 4096 with
-      | 8 when mode % 64 = 0 -> match private_folder parent false with
-        | false -> false
-        | true  -> (
-          let (_, user) := cache_metadata parent;
-          owner = user
-        )
-      | _                    -> false
-  )
-
 // Check the directory on every invocation. Never create one on a read.
 let trusted_store : u32 -> bool -> bool :=
   | dir create -> match length dir with
@@ -223,6 +224,34 @@ let outside_checkout : u32 -> bool :=
     | _ when 0 < standing_kind (entry_path dir (literal ".git"))        -> false
     | _ when 0 < standing_kind (entry_path dir (literal ".config.lyr")) -> false
     | _ -> outside_checkout (parent_dir dir)
+
+let private_folder : u32 -> bool -> bool :=
+  | dir create -> match dir with
+    | 0 -> false
+    | _ -> match path_status dir with
+      | blocked_path -> false
+      | present_path -> trusted_folder dir
+      | absent_path  -> match create with
+        | false -> false
+        | true  -> create_cache_folder dir
+
+let create_cache_folder : u32 -> bool :=
+  | dir -> match private_folder (parent_dir dir) true with
+    | false -> false
+    | true  -> (
+      let _ := host_make_folder (448, buffer dir);
+      trusted_folder dir
+    )
+
+let trusted_folder : u32 -> bool :=
+  | dir -> match entry_kind dir with
+    | 1 -> (
+      let (mode, user) := cache_metadata dir;
+      match mode / 4096 with
+        | 4 -> trusted_parents (parent_dir dir) user
+        | _ -> false
+    )
+    | _ -> false
 
 // The leaf must pass the same ownership check as a packaged tool directory.
 // Ancestors must also be stable. Allow the system's sticky temporary directory
@@ -248,28 +277,3 @@ let check_parent : u32 -> u32 -> u32 -> bool :=
     | 4 when mode / 16  % 2 = 1 -> false
     | 4 -> trusted_parents parent user
     | _ -> false
-
-let trusted_folder : u32 -> bool :=
-  | dir -> match entry_kind dir with
-    | 1 -> (
-      let (mode, user) := cache_metadata dir;
-      match mode / 4096 with
-        | 4 -> trusted_parents (parent_dir dir) user
-        | _ -> false
-    )
-    | _ -> false
-
-let private_folder : u32 -> bool -> bool :=
-  | dir create -> match dir with
-    | 0 -> false
-    | _ -> match path_status dir with
-      | blocked_path -> false
-      | present_path -> trusted_folder dir
-      | absent_path  -> match create with
-        | false -> false
-        | true  -> match private_folder (parent_dir dir) true with
-          | false -> false
-          | true  -> (
-            let _ := host_make_folder (448, buffer dir);
-            trusted_folder dir
-          )
