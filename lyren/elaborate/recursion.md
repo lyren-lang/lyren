@@ -120,13 +120,14 @@ A function may `spawn` outside of any `with scope` in it. Then each call gives t
 | A call back into the group while a task of this level may run | `rejected capacity`, since each level would need another place |
 | Such a call after each task was awaited | `unsupported recursion` |
 | The function as a value, a call without its last inputs, or one in a future, a lambda or the clause of a handler | `unsupported expression` |
-| A generic function | `unsupported generic` |
-| A task that takes a loan, or a name whose type may hold one | `unsupported region`. Move the value into the task or await it in the scope of the owner |
+| A generic function whose tasks have fixed effects | Accepted. What a type parameter stands for may hold no loan if a task takes it ([type parameters without loans](loans.md)) |
+| A task whose effects have a variable | `unsupported generic` |
+| A task that takes a loan, or a function, future or other value that may hold one | `unsupported region`. Move the value into the task or await it in the scope of the owner |
 | A task that allocates, or takes what an arena may serve, where an arena inside the scope serves the call or a name | `unclear region` |
 | A result that is a task | `unclear region` |
 | Any such function in a program that needs [separate compilation](../build/next.md) | Refused by `next_split`, since an interface has only the type |
 
-Examples: [EFF.TASK.892–897](../.x/tests/effects/tasks/retention.lyr). 894 to 896 need an environment with a fixed number of slots, which nothing provides yet.
+Examples: [EFF.TASK.892–897 and 907](../.x/tests/effects/tasks/retention.lyr). 894 to 896 need an environment with a fixed number of slots, which nothing provides yet.
 
 ## Limits and cost
 
