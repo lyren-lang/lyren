@@ -53,7 +53,7 @@ filter the local chapter list. Its output has no authority on the server.
 
 The [reader](../../../site/ui/contents.lyr) checks the article header and
 the ranges used for the outline and tutorial. The shell checks a nonempty
-title of at most 256 bytes, an exact alternate [catalog](../../../site/ui/catalog.lyr)
+title of at most 256 bytes, an exact alternate [catalog](../../../site/core/chapters.lyr)
 path of at most 128 bytes, and a nonempty child up to 245,760 bytes. Neither
 slot accepts arbitrary HTML from an HTTP request. Valid UTF-8 alone does
 not establish that markup came from a trusted renderer.
