@@ -32,6 +32,7 @@ let lend_nodes : bytes -> u32 -> u32 -> u32 -> u32 :=
     | false -> 0
     | true  -> (
       let _ := match node_kind b node with
+        | 6 when node_detail b node = token_pipe -> lend_piped  b unit node
         | 7 -> lend_owners b unit node
         | _ -> lend_ends   b unit node;
       lend_nodes b unit (node + 20) last
@@ -44,11 +45,68 @@ let lend_owners : bytes -> u32 -> u32 -> u32 :=
     let lends := match node_kind b head with
       | 1 -> makes_argument b (next_sibling b head)
       | _ -> false;
-    match lends with
+    let ty := match lends with
       | false -> 0
-      | true  -> match written_type b (first_child b unit) head with
-        | 0  -> 0
-        | ty -> lend_input b unit call ty (head + 16) false
+      | true  -> written_type b (first_child b unit) head;
+    match ty with
+      | 0 -> 0
+      | _ -> (
+        let (first, link, named) := first_input b call ty (head + 16);
+        lend_input b unit call first link named
+      )
+  )
+
+// Where the walk over the arguments of a call begins, with the type from there on, and
+// whether a name runs before. The input of a pipeline runs first and is the last one.
+let first_input : bytes -> u32 -> u32 -> u32 -> (u32, u32, bool) :=
+  | b call ty link -> match piped_input b call with
+    | 0     -> (ty, link, false)
+    | input -> match node_kind b (input_place b input) with
+      | 1 -> (ty, link, true)
+      | 2 -> (ty, link, false)
+      | _ -> (
+        let (last, at) := last_input b ty link;
+        (last, at, false)
+      )
+
+let last_input : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b ty link -> match next_sibling b (load_word b link) with
+    | 0 -> (ty, link)
+    | _ -> last_input b (result_type b ty) (load_word b link + 16)
+
+// Make the call of a pipeline here if an owner goes into it, as parse.lyr would later.
+// An owner without parentheses gets a group, as an argument has one.
+let lend_piped : bytes -> u32 -> u32 -> u32 :=
+  | b unit node -> (
+    let input := first_child b node;
+    let stage := next_sibling b input;
+    let head  := match node_kind b stage with
+      | 7 -> first_child b stage
+      | _ -> stage;
+    let makes := match node_kind b input with
+      | 7 -> node_kind b (first_child b input) = tree_name
+      | _ -> 0 < lent_construction b input;
+    let known := match node_kind b head with
+      | 1 -> 0 < written_type b (first_child b unit) head
+      | _ -> false;
+    match true with
+      | _ when opposite makes                -> 0
+      | _ when opposite known                -> 0
+      | _ when tight b 1 (node_start b node) -> 0
+      | _ -> (
+        let _ := match node_kind b input * 256 + node_detail b input with
+          | 1792 -> (
+            let value := copy_node b input;
+            let _     := store_word b (value + 16) 0;
+            let _     := put (b, input, tree_group);
+            let _     := put (b, input + 1, 40);
+            let _     := put (b, input + 3, 0);
+            hold b input value
+          )
+          | _    -> 0;
+        let _ := call_stage b node input stage;
+        lend_owners b unit node
+      )
   )
 
 // Whether an argument may make an owner. That decides cheaply for most calls.
@@ -269,12 +327,19 @@ let effect_word : u32 -> u32 -> bool :=
 
 // The group of the argument becomes the sequence, which keeps the order of the table.
 // The name runs from the call to behind the argument, as no name of a source can. The
-// names of the scope that keeps the drop end before that, with the owner.
+// input of a pipeline can stand first or have no parentheses, so the space behind it
+// belongs to the name, too. That of another owner of the call ends elsewhere.
+// The names of the scope that keeps the drop end before that, with the owner.
 let name_lent : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b call link value -> (
-    let arg     := load_word b link;
-    let start   := node_start b call;
-    let local   := new_node b tree_name 1 start (node_end b arg);
+    let arg   := load_word b link;
+    let start := node_start b call;
+    let past  := node_end   b arg;
+    let end   := match true with
+      | _ when node_start b arg = start -> past + 1
+      | _ when past = node_end b value  -> past + 1
+      | _                               -> past;
+    let local   := new_node b tree_name 1 start end;
     let used    := copy_node b local;
     let _       := store_word b (used + 16) (next_sibling b arg);
     let _       := store_word b link used;

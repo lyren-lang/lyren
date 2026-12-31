@@ -309,7 +309,7 @@ loan and whose row has no `async`. The constructor or a function of the unit mak
 owner. Only names and literals may stand in front of it, since they would run after it
 now. Behind a name the owner must write no place, as in `both n (set n)`. Everything else
 stays `unsupported destructor`. See
-[RUN.PROG.833 to 838](../.x/tests/evaluation/programs/unnamed_owners.lyr) and the attacks
+[RUN.PROG.833 to 839](../.x/tests/evaluation/programs/unnamed_owners.lyr) and the attacks
 `unnamed_owner_*` in [tests/soundness/ownership](../../tests/soundness/ownership).
 
 In `look (view (file 3))` for a `view : ref file -> ref file` the owner lives to the end
@@ -322,6 +322,11 @@ lasts through the arms. Nothing but names and literals may stand on its left. So
 supported yet. The type of `view` must show the loan in its result, as `ref file` and
 `option (ref file)` do. For a named region or a type of the program the owner might have
 to end with the call, so that stays unsupported, too.
+
+The input of a pipeline is lent in the same way, as in `file 3 |> look` or `open 3 |> view |>
+look`. It runs before the other inputs of its call, so it ends behind their owners, and nothing
+has to stand on its left. A stage that is a function of the unit becomes the call before the
+plan of the locals, and any other one later in [parse.lyr](parse.lyr).
 
 ## Array elements
 
