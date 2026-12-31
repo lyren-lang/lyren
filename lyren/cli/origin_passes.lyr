@@ -1,0 +1,261 @@
+// The list of lyr build --origins behind the passes of Coda. Each request to
+// optimize_origins says which places of its input the places of its answer come from, see
+// ../../coda/graph/origins.md. Here they lead back to the list of coda_finish.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+// The list for the module behind the passes, and at its end what is gone. The module and
+// the first list are those of coda_finish.
+let behind_passes : u32 -> u32 -> u32 :=
+  | module list -> (
+    let target := match record_byte (native_selector 0) 0 with
+      | 69 -> linux_tool
+      | _  -> macos_tool;
+    let (first, table) := indexed_list (buffer list);
+    let request := literal (passes_for target);
+    let lists   := pass_lists "wide " request module [first, table];
+    match lists with
+      | []             -> list
+      | [last, ..rest] -> composed last (behind_table rest) (first, table)
+  )
+
+let behind_table : [bytes] -> [bytes] :=
+  | rest -> match rest with
+    | []          -> []
+    | [_, ..more] -> more
+
+// The lists of all requests, the last one first, each with its table behind it.
+let pass_lists : bytes -> u32 -> u32 -> [bytes] -> [bytes] :=
+  | wide request module earlier -> match ask optimize_origins wide
+      [request, module] with
+    | stopped verdict -> match length verdict with
+      | 0 when size wide = 5 -> pass_lists "" request module earlier
+      | _ -> (
+        let _ := literal "--origins failed in "
+          |> append (verdict_line optimize_origins verdict)
+          |> fatal 0 0;
+        earlier
+      )
+    | finished answer -> (
+      let stop := pass_list_stop (buffer answer) 0;
+      let text := slice answer 0 stop |> buffer;
+      let (list, table) := indexed_list text;
+      let rest := slice answer (stop + 1) (length answer);
+      match starts rest "CODA" with
+        | true  -> [list, table, ..earlier]
+        | false -> pass_lists wide (literal "") rest [list, table, ..earlier]
+    )
+
+// The place of the first empty line.
+let pass_list_stop : bytes -> u32 -> u32 :=
+  | b at -> (
+    let next := line_end b at + 1;
+    match get (b, next) with
+      | 10 -> next
+      | 0  -> fail "Unexpected list of optimize_origins."
+      | _  -> pass_list_stop b next
+  )
+
+// A list, and a table with the place of each of its lines that is at most half full. A row
+// has the start of a line and one, and the start of the line of its function.
+let indexed_list : bytes -> (bytes, bytes) :=
+  | list -> (
+    let table := alloc (16 * line_count list 0 0 + 8);
+    let _     := index_places list table 0 0;
+    (list, table)
+  )
+
+let line_count : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> match get (b, i) with
+    | 0 -> n
+    | _ -> line_count b (line_end b i + 1) (n + 1)
+
+let index_places : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | list table at owner -> match get (list, at) with
+    | 0    -> 0
+    | byte -> (
+      let name := match byte with
+        | 64 -> at
+        | _  -> owner;
+      let row := index_row (list, table) (list, name, at);
+      let _   := store_word table row (at + 1);
+      let _   := store_word table (row + 4) name;
+      index_places list table (line_end list at + 1) name
+    )
+
+// The row of a place, or the free one where it would be. A place is a text with the start
+// of its function and its own. For a function itself both are the same.
+let index_row : (bytes, bytes) -> (bytes, u32, u32) -> u32 :=
+  | (list, table) (text, name, at) -> (
+    let half := word_hash text name 7 |> word_hash text at;
+    let row  := 8 * (half % (size table / 8));
+    free_place_row (list, table) (text, name, at) row
+  )
+
+let free_place_row : (bytes, bytes) -> (bytes, u32, u32) -> u32 -> u32 :=
+  | (list, table) (text, name, at) row -> match load_word table row with
+    | 0    -> row
+    | here -> (
+      let owner := load_word table (row + 4) % 2147483648;
+      let next  := match row + 8 with
+        | n when n = size table -> 0
+        | n -> n;
+      match same_origin_word list (here - 1) text at with
+        | false -> free_place_row (list, table) (text, name, at) next
+        | true  -> match same_origin_word list owner text name with
+          | true  -> row
+          | false -> free_place_row (list, table) (text, name, at) next
+    )
+
+let word_hash : bytes -> u32 -> u32 -> u32 :=
+  | b i hash -> match ends_word (get (b, i)) with
+    | true  -> hash
+    | false -> word_hash b (i + 1) ((hash * 31 + get (b, i)) % 16777213)
+
+let same_origin_word : bytes -> u32 -> bytes -> u32 -> bool :=
+  | a i b j -> match ends_word (get (a, i)) with
+    | true  -> ends_word (get (b, j))
+    | false -> match get (a, i) = get (b, j) with
+      | true  -> same_origin_word a (i + 1) b (j + 1)
+      | false -> false
+
+let ends_word : u32 -> bool :=
+  | byte -> match byte with
+    | 32 -> true
+    | 10 -> true
+    | _  -> byte = 0
+
+// Go through the lines twice, first only to count the bytes.
+let composed : bytes -> [bytes] -> (bytes, bytes) -> u32 :=
+  | last rest source -> (
+    let count := composed_into "" last rest source;
+    let room  := alloc count;
+    let _     := composed_into room last rest source;
+    record_bytes room 0 count
+  )
+
+let composed_into : bytes -> bytes -> [bytes] -> (bytes, bytes) -> u32 :=
+  | room last rest source -> (
+    let at  := composed_lines room last rest 0 0 0;
+    let end := put_until room "gone\n" 0 5 at;
+    gone_lines room source 0 0 4294967295 end
+  )
+
+// A place comes from others, and a function from the one with its name.
+let composed_lines : bytes -> bytes -> [bytes] -> u32 -> u32 -> u32 -> u32 :=
+  | room list rest i owner at -> match get (list, i) with
+    | 0    -> at
+    | byte -> (
+      let end   := line_end list i;
+      let start := put_origin_word room list i at;
+      let name  := match byte with
+        | 64 -> i
+        | _  -> owner;
+      let stop := match byte with
+        | 64 -> own_origin room rest (list, i, i) start
+        | _  -> each_origin room rest list (origin_word_end list i) end start;
+      let next := match stop = start with
+        | true  -> put_until room " none" 0 5 start
+        | false -> stop;
+      put_byte room 10 next |> composed_lines room list rest (end + 1) name
+    )
+
+// The ranges of all pairs of a function and a place on the rest of the line.
+let each_origin : bytes -> [bytes] -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | room rest list i end at -> match i < end with
+    | false -> at
+    | true  -> match get (list, i + 1) with
+      | 64 -> (
+        let place := origin_word_end list (i + 1) + 1;
+        let next  := own_origin room rest (list, i + 1, place) at;
+        each_origin room rest list (origin_word_end list place) end next
+      )
+      | _  -> at
+
+// The ranges of a place in the module in front of a request, or in that of the source.
+let own_origin : bytes -> [bytes] -> (bytes, u32, u32) -> u32 -> u32 :=
+  | room rest key at -> match rest with
+    | [] -> at
+    | [list, ..more] -> match more with
+      | []              -> at
+      | [table, ..next] -> listed_origin room (list, table) next key at
+
+let listed_origin :
+  bytes -> (bytes, bytes) -> [bytes] -> (bytes, u32, u32) -> u32 -> u32 :=
+  | room (list, table) rest (text, name, place) at -> (
+    let row := index_row (list, table) (text, name, place);
+    match load_word table row with
+      | 0 when name = place -> at
+      | 0    -> fail "A place of optimize_origins is not in its input."
+      | here -> (
+        let _    := mark_place table row;
+        let from := origin_word_end list (here - 1);
+        let end  := line_end list from;
+        match rest with
+          | [] -> put_ranges room list from end at
+          | [_, .._] -> match name = place with
+            | true  -> own_origin room rest (text, name, name) at
+            | false -> each_origin room rest list from end at
+      )
+  )
+
+let mark_place : bytes -> u32 -> u32 :=
+  | table row -> (
+    let owner := load_word table (row + 4) % 2147483648;
+    store_word table (row + 4) (owner + 2147483648)
+  )
+
+// Nothing for `none`.
+let put_ranges : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | room list from end at -> match get (list, from + 1) with
+    | 110 -> at
+    | _   -> put_until room list from end at
+
+// What has a range in the source, but no place behind the passes. In front of the places
+// stands their function, and also in front of none if the function itself is gone.
+let gone_lines : bytes -> (bytes, bytes) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | room (list, table) i owner shown at -> match get (list, i) with
+    | 0    -> at
+    | byte -> (
+      let end  := line_end list i;
+      let name := match byte with
+        | 64 -> i
+        | _  -> owner;
+      let row  := index_row (list, table) (list, name, i);
+      let gone := match load_word table (row + 4) < 2147483648 with
+        | false -> false
+        | true  -> get (list, origin_word_end list i + 1) < 58;
+      match gone with
+        | false -> gone_lines room (list, table) (end + 1) name shown at
+        | true  -> (
+          let head := match true with
+            | _ when name = i     -> at
+            | _ when name = shown -> at
+            | _ -> put_until room list name (line_end list name + 1) at;
+          put_until room list i (end + 1) head
+            |> gone_lines room (list, table) (end + 1) name name
+        )
+    )
+
+let origin_word_end : bytes -> u32 -> u32 :=
+  | b i -> match ends_word (get (b, i)) with
+    | true  -> i
+    | false -> origin_word_end b (i + 1)
+
+let put_origin_word : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | room b i at -> put_until room b i (origin_word_end b i) at
+
+// Nothing is written into an empty room.
+let put_until : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | room b i end at -> match i < end with
+    | false -> at
+    | true  -> put_byte room (get (b, i)) at |> put_until room b (i + 1) end
+
+let put_byte : bytes -> u32 -> u32 -> u32 :=
+  | room byte at -> (
+    let _ := match size room with
+      | 0 -> 0
+      | _ -> put (room, at, byte);
+    at + 1
+  )

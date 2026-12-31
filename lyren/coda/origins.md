@@ -90,20 +90,22 @@ head -n 6 "$dir/pick.origins"
 | `program SHA256` | The bytes of the finished program that the list belongs to |
 | `file N NAME` | The files of the unit from 0 on, by the names of their modules. The last one, which has `main`, has its path as the command gave it, or only its name if that starts at the root of the system |
 | `@pick N START STOP` | A function, and with `0.1` or `0.end` a place in it, as above. Each range behind the first has its own `N START STOP`. The offsets count bytes of file N as it is on the disk |
+| `gone` | The last one of its kind. The functions and places behind it had a range in the module of `coda_finish`, and no instruction of the program comes from them. A function without places behind it is only gone itself: its code went where it was called |
 
 The driver joins the files and drops what [nothing names](../build/next.md#modules-and-files),
 so [cli/origins.lyr](../cli/origins.lyr) leads each offset back to the line of its file. The
-numbers of the places are those of the module in front of the passes. A unit that only the
+numbers of the places are those of the module behind the passes, as the lowerer reads it.
+[cli/origin_passes.lyr](../cli/origin_passes.lyr) sends the module of `coda_finish` through
+the [optimizer that lists where each instruction comes from](../../coda/graph/origins.md)
+and leads its places back, request by request. A place in code that was put where a
+function was called has the ranges of the function first and those of the call behind them.
+`none` also stands for an instruction that a pass wrote without an old one. A unit that only the
 [generator](../generate/README.md) takes has no list, and neither has one that is compiled
 [in parts](../cli/separate.lyr). Then the command ends without a program and says why.
 
 ## What is missing
 
 - An instance does not name its types or the calls that asked for it.
-- A pass of [optimize](../../coda/graph/README.md#optimize-a-module) moves and removes
-  places, so the list fits only the module as `coda_finish` writes it. An
-  [optimizer of its own](../../coda/graph/origins.md) lists the old place of each new one.
-  The driver does not ask it yet.
 - No lowerer adds the bytes of the code.
 - The views of `lyr inspect` in [chapter 45](../.x/spec/45-inspection.md), which should read
   such a list.

@@ -59,7 +59,7 @@ language has to decide first, and what these designs leave out themselves. And a
 | | Elements of size 0 | Now: a buffer of zero bytes with its capacity at the largest index |
 | | Iterators | Now for the [stages](programs.md#functions-that-a-call-makes) of `env.std.iter.pull` in a program, also of those [that fail](programs.md#values-that-can-fail). The calls between stages are [direct](#iterators), apart from a test of one word where two functions share a type |
 | | Lanes | Now for [groups of 128 bits](hosts.md#lanes) and scalar accesses at the end of a short buffer |
-| [45](../.x/spec/45-inspection.md) | From code back to the source, reports | Now for the range of each instruction [in the module](origins.md) before the passes, also beside a program of `lyr build`. [Step](#what-can-be-built-now) for the [rest](#from-code-back-to-the-source) |
+| [45](../.x/spec/45-inspection.md) | From code back to the source, reports | Now for the range of each instruction [in the module](origins.md) before the passes, and beside a program of `lyr build` behind them. [Step](#what-can-be-built-now) for the [rest](#from-code-back-to-the-source) |
 | | Measurement | A tool over the finished program. It needs the build identity from the same list and nothing from the lowering |
 
 ## 2. What is missing
@@ -94,7 +94,7 @@ In Coda, its lowerers and tools:
 | For a board: a copy of `data` at the start, the base of flat memory, a status for a failure, and the bound of the stack, which the lowerer only checks at run time | None yet |
 | Object files for C with a memory, and a tool that reads [exports with a signature](../../coda/.x/spec/host.md#32-exports-with-a-signature) | None yet |
 | Two libraries linked into one memory: data that can move, and a convention. Until then each has its own, and they meet at exports | None yet |
-| [Ranges and variables](#from-code-back-to-the-source) through the passes of `optimize`, then DWARF, source maps and the views of chapter 45 | None yet |
+| The bytes of each [place](#from-code-back-to-the-source) and a list of the variables, then DWARF, source maps and the views of chapter 45 | None yet |
 
 In `next_coda` and `coda_lower`:
 
@@ -350,7 +350,7 @@ module, so the code is the same with and without it. [origins.md](origins.md) ha
 - A pass of `optimize` moves and removes places. Each one has to give a list from old to new
   ones, and the lists are applied one after the other. A place that is gone has no
   range, and is reported as such. [An optimizer](../../coda/graph/origins.md) writes such a
-  list for each request. The driver does not apply them yet.
+  list for each request, and `lyr build --origins` [applies them](origins.md#beside-a-program).
 - The lowerer adds which bytes of the code belong to which place. It already
   [prints](../../coda/machine/README.md#print-the-spots) where a value lives.
 - From these lists a tool writes DWARF, a source map, or the views of
