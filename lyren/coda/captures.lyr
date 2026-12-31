@@ -104,6 +104,9 @@ let cl_by_place :
   bytes -> bytes -> bytes -> (u32, u32) -> u32 -> u32 -> u32 -> bool :=
   | b e f (clause, last) binder ty at -> match true with
     | _ when writer_holds b e f clause binder ty -> true
+    // A copy might be told apart, but the array itself stays as it is. The closure lends
+    // it, so nobody writes there while the closure is in use, and it stays in the frame.
+    | _ when writer_of_array e ty -> opposite (cl_can_hold e f last ty at)
     | _ when opposite (writer_is_place f binder) -> false
     | _ when coda_is_heap_mut_target e ty        -> false
     | _ when copied_whole e (resolve e ty)       -> false
@@ -222,16 +225,29 @@ let cl_can_hold : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
 
 // Whether a function cannot tell a copy of a place from the place: it surely neither
 // writes nor reads a cell, which are both state, and its result lends nothing. A letter
-// in its effects may stand for state.
+// in its effects may stand for state. A failure does not, but what it carries leaves the
+// function as the result does.
 let cl_takes_copy : bytes -> bytes -> u32 -> bool :=
   | e f last -> (
     let effects := type_effects e last;
     match true with
-      | _ when mask_has (effect_bits effects) effect_state -> false
-      | _ when mask_has (effect_bits effects) effect_sync  -> false
-      | _ when 0 < names_of effects -> false
-      | _                           -> opposite (cl_lends_more e f last)
+      | _ when mask_has (effect_bits effects) effect_state     -> false
+      | _ when mask_has (effect_bits effects) effect_sync      -> false
+      | _ when opposite (cl_only_fails e f (names_of effects)) -> false
+      | _ -> opposite (cl_lends_more e f last)
   )
+
+let cl_only_fails : bytes -> bytes -> u32 -> bool :=
+  | e f names -> match names with
+    | 0 -> true
+    | _ -> (
+      let name := first_name e names;
+      match is_payload name with
+        | false -> false
+        | true  -> match fr_ty_carries_borrow e f (named_payload name) with
+          | true  -> false
+          | false -> cl_only_fails e f (later_names e names)
+    )
 
 let cl_lends_more : bytes -> bytes -> u32 -> bool :=
   | e f last -> fr_ty_carries_borrow e f (type_second e last)
