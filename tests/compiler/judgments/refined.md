@@ -27,3 +27,5 @@ holds the programs that the chapters decide, and
 | [refined_function_test](cases/refined_function_test.lyr) | refined_guard | The predicate cannot call a function yet. Unsupported. |
 | [refined_clauses](cases/refined_clauses.lyr) | refined_guard | The second clause of the predicate takes nine. |
 | [refined_atomic](cases/refined_atomic.lyr) | refined_guard | Another thread can write nine before the sum, so it could leave ten. Unsupported. |
+| [refined_divisor](cases/refined_divisor.lyr) | refined_guard | A single clause divides by the positive part of a refined pair. |
+| [refined_dividend](cases/refined_dividend.lyr) | refined_divisor | The predicate says nothing about the first part, which can be zero. |
