@@ -363,6 +363,21 @@ and [animation curves](site/core/motion.lyr) use the full dialect.
 [Coverage](.x/coverage.md) counts the rules that have tests, and
 [Start here](.github/START_HERE.md) lists what is missing.
 
+### Where Lyren runs
+
+The [boot script](.x/boot.sh) builds `lyr` on Linux x86-64 and Apple silicon.
+[Coda](coda/targets/README.md) can also generate programs for other machines.
+Only the two boot hosts have native build profiles.
+
+| System and processor | `lyr` and `./x boot` | Program output | Where the tests run |
+| --- | --- | --- | --- |
+| [Linux x86-64](.x/setup.md#on-linux) | Native | ELF | [Native suites](tests/compiler/native/README.md) on Linux x86-64 |
+| [macOS on Apple silicon](.x/setup.md#on-apple-silicon) | Native | Mach-O after linking | [Mac workflow](.github/workflows/mac.yml) on Apple silicon |
+| Linux AArch64 | No host driver | Static ELF | [Suites 74 and 88](tests/compiler/coda/linux/README.md) in QEMU |
+| Linux RISC-V 64, LoongArch64, s390x and ppc64le | No host driver | Static ELF | [Suites 76–79](tests/compiler/coda/linux/README.md) in QEMU |
+| [Windows x86-64](.x/setup.md#on-windows) | Linux driver through WSL 2 | Native PE | [Suites 90 and 91](tests/compiler/coda/windows/README.md) build on Linux and run the programs on Windows without WSL |
+| Cortex-M3 board | No host driver | Flash image | [Suite 81](tests/compiler/coda/board/README.md) in QEMU |
+
 ## Find your way
 
 | Folder | What is inside |
