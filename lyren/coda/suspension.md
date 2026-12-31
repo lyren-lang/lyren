@@ -195,11 +195,10 @@ their order: one that waits is cancelled, the result of one that is done is drop
 that never began drops what it took along.
 
 [turn_owners.lyr](turn_owners.lyr) finds what a child takes along: an owner that it uses up.
-Any other owner is only lent. The child then has its words, but no entry to drop them, and
-code that would take them all the same is refused. A child with a name is a function value,
-which has its owners [in it](programs.md#who-owns) and is dropped as a whole.
-The capture moves when the child is made. The drop stack protects it like any other
-product element while the other children are made. A failure then cleans up the
+Any other owner is only lent. The child then has its words, but no entry to drop them, or
+the address of the place if it writes there. Code that would take them is refused. A child
+with a name is a function value, which has its owners [in it](programs.md#who-owns) and is dropped as a whole.
+The capture moves when the child is made. The drop stack protects it like any other product element while the other children are made. A failure then cleans up the
 [initialized prefix](../.x/spec/29-concurrency.md#inputs-and-effects) in reverse order
 (see `task_partial`). Once all children are ready, the group takes over cleanup.
 
@@ -294,8 +293,7 @@ other in the order of the spawns.
 - The scope is an entry of the [list of drops](programs.md#5-drops). Whichever way leaves
   the body closes its tasks in the order of the spawns. The value of the body waits until
   no task does.
-- In a function whose row has no `async` the body of a scope can make no task. It then runs
-  as if the scope were not there. See `scope_without_tasks`.
+- In a function without `async` in its row a scope has no task and is only its body.
 - Of two scopes in one function the inner one gives the turns, unless the body awaits a task
   of the other one.
 
@@ -317,14 +315,8 @@ turn. This also applies to a final binding immediately followed by
 `next t.await`. See `future_repeated_task`, `future_repeated_failure`
 and `future_repeated_cancel`.
 
-A task with a name keeps its place until its await. [scope_loops.lyr](scope_loops.lyr) looks
-in the tree of a turn for `let t := spawn f` with a `t.await` that runs in any case before the
-first `next`, and with no handler between the scope and the turn. Then no turn leaves its task
-behind, and `next` restores the tail and the address. An inner loop does the same for its own
-turns. See `scope_named_turns` and `scope_named_turn_fails`.
-
-A discarded handle can leave its task running. Refuse a repeated spawn
-without that proof of retirement, and a spawn outside the text of a scope.
+[scope_loops.lyr](scope_loops.lyr) does the same for a task with a name that each turn ends.
+Refuse any other repeated spawn, and a spawn outside the text of a scope.
 [scope_programs.txt](../../tests/compiler/coda/next/scope_programs.txt) has the turns and
 the ways out.
 
