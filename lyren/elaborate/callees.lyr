@@ -15,7 +15,17 @@ let env.s0.mem.(alloc, bytes, size)
 // S0 retains every multi-word sum payload until the filter exits.
 let reading_bytes := reading_size
 
-let checker_size  := 1856252
+// The current future, a proposed field and its call, then the count and
+// pairs of field resolutions survive clear_reading. Bound the rereadings.
+let field_future : u32 := reading_bytes + 4
+
+let field_proposal : u32 := field_future + 4
+
+let captured_field_count := field_proposal + 8
+
+let captured_field_rows  := captured_field_count + 4
+
+let checker_size         := 1856396
 
 let reserve_reading : bytes -> u32 -> u32 -> bool :=
   | e bytes_needed at -> (
@@ -36,9 +46,15 @@ let reserve_reading : bytes -> u32 -> u32 -> bool :=
 // a provisional type if the rows fail to settle within the nesting limit.
 let check_rows : bytes -> bytes -> u32 -> bytes -> u32 -> u32 :=
   | b e root walk pass_count -> (
-    let _     := store_word e changed_row 0;
+    let _     := store_word e changed_row    0;
+    let _     := store_word e field_proposal 0;
     let found := elaborate_unit b e root walk;
     match load_word e changed_row with
+      | _ when try_field_capture b e root   -> (
+        let _ := clear_words e traced_size recursive_size;
+        let _ := clear_reading b e;
+        check_rows b e root walk 0
+      )
       | 0 when load_word e deferred_row = 0 -> found
       | 0 -> (
         let _ := clear_reading b e;
@@ -54,6 +70,31 @@ let check_rows : bytes -> bytes -> u32 -> bytes -> u32 -> u32 :=
         let _ := clear_reading b e;
         check_rows b e root walk (pass_count + 1)
       )
+  )
+
+// Only a failed consuming selection in a future can propose this reading.
+// Reread with the ordinary binding in place: it must pass the same ownership,
+// cleanup and crossing checks as a written move, including on every exit.
+let try_field_capture : bytes -> bytes -> u32 -> bool :=
+  | b e root -> (
+    let field := load_word e field_proposal;
+    let call  := load_word e (field_proposal + 4);
+    let count := load_word e captured_field_count;
+    match true with
+      | _ when field = 0 -> false
+      | _ when opposite (verdict e = verdict_unsupported)       -> false
+      | _ when opposite (verdict_detail e = missing_expression) -> false
+      | _ when opposite (verdict_offset e = node_start b field) -> false
+      | _ when count = elaborate_nesting_limit -> false
+      | _ when syntax_height_limit < node_height b root + (count + 1) * 4 -> false
+      | _ when bind_capture_field b field call -> (
+        let row := captured_field_rows + count * 8;
+        let _   := store_word e row field;
+        let _   := store_word e (row + 4) (call + 2);
+        let _   := store_word e captured_field_count (count + 1);
+        true
+      )
+      | _                                      -> false
   )
 
 let clear_reading : bytes -> bytes -> u32 :=

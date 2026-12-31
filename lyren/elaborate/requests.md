@@ -23,9 +23,13 @@ type.
 
 Request `E` writes, for a unit that `C` accepts, what the reference evaluator reads
 after the tree image and the generator after its table. After `LTR9` comes a count of
-`default` calls and [dictionary places](dictionaries.md), then a pair for each. A call
-names its node and the nominal declaration whose unit entry it runs. A dictionary place
-names its node and the name chosen for it. Next come the node and type of each numeral
+resolutions and a pair for each. First come [fields captured by futures](owned_paths.md#fields-in-futures),
+each selection and its future call plus two. Replay these in order before reading
+marks or moves. Request `K` of the evaluator already includes the bindings.
+A `default` call names its node and the nominal declaration whose unit entry it runs.
+A [dictionary place](dictionaries.md) names its node and the name chosen for it.
+An [unnamed owner](lasting.lyr) gives its node and the expression where it ends
+plus one. Next come the node and type of each numeral
 checked against a type or given one by its uses or by default. A local name in this list
 reads the bound numeral at the indicated integer width, and the name of a declaration
 that [varies](fractions.md#declarations-that-vary) its value at that type. A zero ends

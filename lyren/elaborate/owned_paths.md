@@ -147,6 +147,28 @@ owner. A transfer hands it on. An arm that keeps it runs its cleanup even
 if the arm fails. The decision precedes these scopes, so evaluating the
 subject must be unable to fail.
 
+## Fields in futures
+
+When a future consumes `p.left`, it takes that field at construction. A
+sibling such as `p.right` can move into another child of the same `join`.
+The caller cannot use `p.left` or all of `p` again until the field is
+restored. See [chapter 28](../.x/spec/28-computation.md#functions) and
+[RUN.UNIT.753–759](../.x/tests/evaluation/units/other_fields.lyr).
+
+[Field moves](field_moves.lyr) resolve a consuming projection of an outer
+local before reading the receiver, which may already lack a sibling.
+[The checker](callees.lyr) reads the unit again with a binding at the
+construction site, as in `(let a := p.left; future (use a))`. The ordinary
+move rules check the initializer and the future takes the local through
+the same capture path as a written name. A shared use or a copy does
+not introduce that binding. Guards, counted inputs, loans and repeatable
+closures keep their existing restrictions.
+
+The [resolution](requests.md#what-the-later-stages-read) lets each reader
+[build the same binding](field_captures.lyr) before using node numbers.
+The evaluator, generator and direct Coda path can then drop the field on
+cancellation or failure without dropping the caller's remaining fields.
+
 ## Callbacks that log
 
 `run (| n -> shut a) 0` may end the callback, and with it `a`, anywhere inside `run`.

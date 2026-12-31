@@ -12,7 +12,7 @@ What stops the [checker](README.md) with a limit, and what a check costs.
 | `snapshots` | 4,096 bytes for branches and [loops](updates.md#loop-headers). A loop adds 28 bytes and two rows of one byte per name to the two rows of a match. Each saved state has a two-byte field mask in a parallel table. Loop arm binding-type deferral keeps 32 active bind rows and 64 deferred exit rows, pinning live writes into the header if either fills. |
 | `nesting` | 16 declarations checked within one another, also in a [second](#a-second-reading) and a [third reading](#a-third-reading) |
 | `solutions` | 128 rows in the calls being checked: what was found for an effect variable, or what an argument allows it |
-| `resolutions` | 256 `default` calls in a unit |
+| `resolutions` | 256 default calls, dictionaries, lifetime ends and field captures in total |
 | `references` | 65,520 slots in the [group filter](recursion.md), one per possible tree node |
 | `calls` | 512 size-change graphs of the [first eight inputs](recursion.md) and 65,536 steps of their closure per group, in the group filter, where a member asks to be total. Any other group keeps `diverge` |
 | `candidates` | 32 clauses of a function, an overload set or a nominal type's constructors |
@@ -72,14 +72,20 @@ After 16 further readings a row that still changes gives `limit steps`.
 A provisional error type in an attempt requires a final reading without that
 assumption. A change of order starts row inference again.
 
+A [field captured by a future](owned_paths.md#fields-in-futures) takes a
+resolution and a new reading. Each adds six nodes and reserves four levels
+against the original tree height. The checker leaves the projection
+unsupported if either tree bound would be exceeded or if it has used the
+16 slots for these readings.
+
 S0 keeps allocations until the filter exits. The 9 MiB include 65,536 bytes
-for frames, 3,367,244 for the tree and spellings, 1,856,252 for the checker
+for frames, 3,367,244 for the tree and spellings, 1,856,396 for the checker
 and at most 335,836 for the callee walk. Each pass clears the walk's header
 and declaration rows. Stack entries and hidden names are written before use.
 
 All readings in both orders share one 409,600-byte allowance for multi-word
 sum payloads, dictionary marks and repeated byte literals. Running out gives
-`limit types`. This leaves 3,402,716 bytes for the image tags and spare room.
+`limit types`. This leaves 3,402,572 bytes for the image tags and spare room.
 Charge new allocations to `reserve_reading` before constructing them. A sum
 payload of two or more words takes four bytes per word. A selector step
 reserves 80 bytes for its own temporaries. Combining two periodic operands

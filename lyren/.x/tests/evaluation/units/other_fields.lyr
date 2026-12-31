@@ -233,3 +233,272 @@ let effect_in_value := (
   ),
   execute := (status := pass, value := "(1, 11, 2, 1)", native := pass),
 )
+
+// The losing future already owns the left box when it yields.
+let cancelled_field := (
+  id := "RUN.UNIT.753",
+  law := "R011",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pair := (
+      left  : box u32,
+      right : box u32
+    )
+
+    let main :=
+      | () ->
+        let p := pair (left := box (u32 7), right := box (u32 8))
+        let y := (
+          race (
+            future (
+              give_turn ();
+              match p.left with
+                | box n -> n
+            ),
+            future (u32 4)
+          )
+        ).await
+        (
+          y,
+          match p.right with
+            | box n -> n
+        )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(4, 8)",
+    drops := ("main", "main"),
+    destroys := ("box", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// The move at construction rules out a second take even before a poll.
+let captured_field_again := (
+  id := "RUN.UNIT.754",
+  source := raw """
+    let pair := (
+      left  : box u32,
+      right : box u32
+    )
+
+    let main :=
+      | () ->
+        let p := pair (left := box (u32 7), right := box (u32 8))
+        let t := future p.left
+        match p.left with
+          | box n -> n
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 10, text := "p"),
+    message := "The future already took the left field.",
+  ),
+)
+
+// Two children take disjoint fields and resume with their own boxes.
+let field_in_each_child := (
+  id := "RUN.UNIT.755",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pair := (
+      left  : box u32,
+      right : box u32
+    )
+
+    let main :=
+      | () ->
+        let p := pair (left := box (u32 7), right := box (u32 8))
+        (
+          join (
+            future (
+              give_turn ();
+              match p.left with
+                | box n -> n
+            ),
+            future (
+              give_turn ();
+              match p.right with
+                | box n -> n
+            )
+          )
+        ).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(7, 8)",
+    drops := ("main", "main"),
+    destroys := ("box", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// A failure after a yield unwinds the captured field before the other is used.
+let field_on_failure := (
+  id := "RUN.UNIT.756",
+  law := "R011",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pair := (
+      left  : box u32,
+      right : box u32
+    )
+
+    let main :=
+      | () ->
+        let p := pair (left := box (u32 7), right := box (u32 8))
+        let r := with attempt u32
+          (
+            future (
+              give_turn ();
+              fail (u32 3);
+              match p.left with
+                | box n -> n
+            )
+          ).await
+        let y := match r with
+          | ok k  -> k
+          | err m -> m
+        (
+          y,
+          match p.right with
+            | box n -> n
+        )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(3, 8)",
+    drops := ("main", "main"),
+    destroys := ("box", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// Cancelling the loser closes its file before the caller drops the sibling.
+let field_closed_on_cancel := (
+  id := "RUN.UNIT.757",
+  law := "R011",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> log "closed ${n}"
+
+    let pair := (
+      left  : option file,
+      right : option file
+    )
+
+    let open : u32 -> option file :=
+      | n -> some (file n)
+
+    let main :=
+      | () ->
+        let p := pair (left := open 7, right := open 8)
+        let y := (
+          race (
+            future (
+              give_turn ();
+              let _ := p.left;
+              u32 1
+            ),
+            future (u32 4)
+          )
+        ).await
+        log "won ${y}"
+        let _ := p.right
+        ()
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 7", "won 4", "closed 8"),
+    drops := ("drop", "drop"),
+    destroys := ("file", "file"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Even without a first poll the discarded future drops its field.
+let field_never_polled := (
+  id := "RUN.UNIT.758",
+  law := "R011",
+  source := raw """
+    let pair := (
+      left  : box u32,
+      right : box u32
+    )
+
+    let main :=
+      | () ->
+        let p := pair (left := box (u32 7), right := box (u32 8))
+        let _ := future p.left
+        match p.right with
+          | box n -> n
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "8",
+    drops := ("main", "main"),
+    destroys := ("box", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// A spawned task takes one field and the parent keeps the other.
+let field_in_task := (
+  id := "RUN.UNIT.759",
+  law := "R022",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let pair := (
+      left  : box u32,
+      right : box u32
+    )
+
+    let main :=
+      | () ->
+        let p := pair (left := box (u32 7), right := box (u32 8))
+        with scope
+          let t := spawn (
+            future (
+              give_turn ();
+              match p.left with
+                | box n -> n
+            )
+          )
+          (
+            t.await,
+            match p.right with
+              | box n -> n
+          )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(7, 8)",
+    drops := ("main", "main"),
+    destroys := ("box", "box"),
+    native := pass,
+    heap := "2",
+  ),
+)
