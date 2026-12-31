@@ -225,6 +225,7 @@ attack now, and without them the checker accepts it:
 | `raise_inputs` in [payloads.lyr](../../lyren/elaborate/payloads.lyr) | `letter_holds_dropped` and the others with `letter_holds` |
 | `runs_caught` in [caught_loans.lyr](../../lyren/elaborate/caught_loans.lyr) | `error_text_of_function`, `error_text_of_future`, `error_text_of_made_function` |
 | `raise_rows` in [payloads.lyr](../../lyren/elaborate/payloads.lyr), for one of several failures | `text_beside_number_escapes`, `text_beside_number_moved` |
+| `check_unnamed` in [payloads.lyr](../../lyren/elaborate/payloads.lyr), for `fail` as a value | `failure_by_value` |
 | `raise_answered` in [scoped.lyr](../../lyren/elaborate/scoped.lyr), where no type tells what the failure holds | `lost_request_rethrown_by_value`, `lost_request_rethrown_by_local`, `lost_request_rethrown_applied` |
 | `end_waiting` in [lent_requests.lyr](../../lyren/elaborate/lent_requests.lyr), for a request that takes an input | `lost_request_by_itself`, `lost_request_by_group`, `lost_request_by_ring`, `lost_request_chosen_input` |
 | `end_waiting`, where nothing tells which input the request takes | `lost_request_by_new_name` |
