@@ -91,7 +91,18 @@ Suite 37 builds the [goal reporter](../../../lyren/compiler/dependent/goals.md) 
 
 ## Theorems
 
-Suite 92 runs [indices.lyr](indices.lyr), [library.lyr](library.lyr) and [theorems.lyr](theorems.lyr) ([theorems](../../dependent/theorems/README.md) + [false claims](theorems.md)) together via [proofs.lyr](proofs.lyr) (`./replay LOWER0 DIR --only "35 92" 1` after [native build](../native/README.md#build); split due to C0 instruction limit, [#6933](https://github.com/lyren-lang/lyren/issues/6933)). [library.lyr](library.lyr) also tests [long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error) (hidden constants/coefficients in `E38`, swaps/rotations, neutral-application guard).
+Suite 92 runs [library.lyr](library.lyr) and [theorems.lyr](theorems.lyr)
+via [proofs.lyr](proofs.lyr). They include the
+[theorems](../../dependent/theorems/README.md) and the corresponding
+[false claims](theorems.md). The library rows check
+[long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
+for hidden constants and coefficients, swaps, rotations and neutral applications.
+
+[Suite 46](../levels/README.md) runs the [index cases](indices.lyr) with
+the same CLI as the level cases. Keeping these groups in separate runners
+lets the [first binder](https://github.com/lyren-lang/lyren/issues/6933)
+compile both. After the [native build](../native/README.md#run-chosen-suites),
+run `./replay LOWER0 DIR --only "35 46 92" 1` to include the acceptance rows too.
 
 For [implicit inputs](../../../lyren/compiler/dependent/implicits.md) of the form
 `p (d * n + k)`, check the recovered value, including a divisor

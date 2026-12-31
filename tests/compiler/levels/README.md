@@ -7,7 +7,10 @@ with the [dependent checker](../../../lyren/compiler/dependent/).
 [acceptance rows](../evidence/README.md#usage-annotations): the grammar
 scan, the checker core, the specializer and the CLI entry, compiled by the
 [wide compiler](../../../lyren/bootstrap/c0/core/README.md#units-with-more-tokens).
+[cli.lyr](../evidence/cli.lyr) builds it once for both sets of cases.
 [binders.lyr](../evidence/binders.lyr) supplies the helpers that run it.
+The [natural indices](../evidence/indices.lyr) run in a child so their
+large inputs and exports leave room for the level shards in the parent.
 
 Before the corpus replay, request D checks the level diagnostics for
 nested inputs, first components and flat tuples at the 32-node limit.
