@@ -28,7 +28,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [12](../.x/spec/12-kernel.md) | Paths and transport | Now for proofs, which leave [no words](#erasure-and-evidence). Transport is the row of chapter 27 |
 | [20](../.x/spec/20-std-crosswalk.md), [46](../.x/spec/46-library-laws.md) | The library | Library code. It asks for no form of its own. Its laws are tests |
 | [40](../.x/spec/40-reflection.md) | Reflection, generated terms | Nothing at run time. They are expanded before, and a rest of `comptime` is an error of the checker |
-| [14](../.x/spec/14-data.md) | Texts | Now in part, then [below](#texts). The checker asks for `alloc, fail oom` at a text with holes ([#3566](https://github.com/lyren-lang/lyren/issues/3566)). No program can catch that `oom` yet |
+| [14](../.x/spec/14-data.md) | Texts | Now in part, then [below](#texts). The checker asks for `alloc, fail oom` at a text with holes, and a program can [catch](providers.md#a-request) that `oom` ([#3566](https://github.com/lyren-lang/lyren/issues/3566)) |
 | [15](../.x/spec/15-numeric.md) | Integers up to 64 bits | Now |
 | | Refined numbers and tuples | Now in a program as the [value below](bare_types.lyr). A library refuses them with `unsupported type`, since a host could give a value that breaks the condition |
 | | Floats, wide integers, `nat` and `int` | Now for the four formats of chapter 15, also as `fast` ones, `fma`, integers up to 65,535 bits, and `nat` and `int` in a program: [below](#numbers) |
@@ -82,7 +82,7 @@ waits for code, not for an answer.
 | Two libraries linked into one memory | Data that can move, and a convention | Coda, gap 3. Until then each has its own memory, and they meet at exports |
 | A recursion without a bound, memory for work behind `k`, a place of run-time size | The inferred [`fail stack_full`](../.x/spec/31-cost.md#depth-and-effects) | Lyren, the checker. Decided in [#3575](https://github.com/lyren-lang/lyren/issues/3575) |
 | Recursive `async` functions, `spawn` in a helper | A check of the states that are kept. It accepts a function that awaits itself today | Lyren, the checker. Decided in [#3582](https://github.com/lyren-lang/lyren/issues/3582) |
-| Texts with holes | `oom` for a full text space, and the provider of `with alloc` | Coda and the generator. The checker asks for `alloc, fail oom` ([#3566](https://github.com/lyren-lang/lyren/issues/3566)) |
+| Texts with holes | `oom` for a full text space | Coda for the [digits](data.md) of a hole, and the generator for each text. Both ask the provider of `with alloc` ([#3566](https://github.com/lyren-lang/lyren/issues/3566)) |
 | A second owner of a `nat` whose range the checker knows but which may take more than 62 bits, as `let n := nat b; (n, n)` for a `u64` | A copy in place of a number that may have a block. [exact_uses.lyr](exact_uses.lyr) lets a name with fewer bits copy, but not yet in a closure or as a part. The checker refuses any other second owner ([#3597](https://github.com/lyren-lang/lyren/issues/3597)) | Coda (`exact_twice`). The generator runs it |
 | `dyn` | How a program makes, calls and stores one. A use is rejected | Lyren, [#9318](https://github.com/lyren-lang/lyren/issues/9318) |
 | `ref_cell` | Its operations, its guards and the answer on a conflict. A use is rejected | Lyren, [#9316](https://github.com/lyren-lang/lyren/issues/9316) |

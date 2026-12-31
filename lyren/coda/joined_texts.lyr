@@ -15,6 +15,10 @@ let env.s0.mem.(bytes)
 // Behind the parts of aside.lyr.
 let rt_text_back := 49
 
+// No mask of the parts has a bit left, so this one takes the last bit of the helpers in
+// str_rt.lyr. Only World mode uses that too, whose texts never go back.
+let rt_text_ask := 163
+
 // A function that accepts the owner can precede the copy, so mark the
 // program during the same scan that finds the texts with holes.
 let text_note_copy : bytes -> bytes -> bytes -> u32 -> u32 :=
@@ -75,6 +79,7 @@ let text_emit_drop : bytes -> bytes -> u32 -> u32 -> u32 :=
   )
 
 // rt_str_alloc(len: i32) -> i32: room for a text of a length, which stands in front of it.
+// It serves the digits that a hole shows and texts from the host, which no program catches.
 let text_emit_rt_alloc : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
     let len  := ir_begin_rt e f 1 coda_i32 0 1;
@@ -88,11 +93,16 @@ let text_emit_rt_alloc : bytes -> bytes -> bytes -> bytes -> u32 :=
     let text := emit_rt_call_n e f req_rt_alloc (ir_vlist_push e f k 0) 1 1 0;
     let _    := host_when e f text made full;
     let _    := ir_enter_block f made;
-    let _    := emit_store32 e f text len 0;
-    let _    := host_return e f text;
+    let _    := host_return e f (text_put_length e f text len);
     let _    := ir_enter_block f full;
     let _    := host_stop e f "Not completed: the text space is full" 3;
     ir_add_rt_func b e o f "rt_str_alloc"
+  )
+
+let text_put_length : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f text len -> (
+    let _ := emit_store32 e f text len 0;
+    text
   )
 
 // rt_text_back(text: i32) -> (): give the block of a text back if it lies in the heap.
@@ -129,29 +139,76 @@ let text_emit_class : bytes -> bytes -> u32 -> u32 :=
     emit_rt_call_n e f req_rt_class (ir_vlist_push e f whole 0) 1 1 0
   )
 
+// rt_text_ask(len: i32) -> i32: the same room from the provider that the word names, or 0
+// if that or the heap refuses. A text without bytes asks no provider (chapter 14).
+let text_emit_rt_ask : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let len  := ir_begin_rt e f 1 coda_i32 0 1;
+    let some := ir_new_block e f 0 0 0;
+    let made := ir_new_i32_block e f 1;
+    let full := ir_new_block e f 0 0 0;
+    let most := emit_const32 e f (req_max_bytes - 3) 0;
+    let _    := host_when e f (emit_binary e f op_lt_u len most 0) some full;
+    let _    := ir_enter_block f some;
+    let k    := text_emit_class e f len;
+    let _    := match fr_has_scopes f with
+      | false -> 0
+      | true  -> (
+        let asks := ir_new_block e f 0 0 0;
+        let none := ir_new_block e f 0 0 0;
+        let _    := host_when e f len asks none;
+        let _    := ir_enter_block f asks;
+        let _    := text_emit_granted e f (req_emit_charged e f k 4 0) made full;
+        ir_enter_block f none
+      );
+    let _    := text_emit_granted e f (req_alloc_class e f k 4 0) made full;
+    let _    := ir_enter_block     f made;
+    let text := ir_blk_args_vstart f made;
+    let _    := host_return e f (text_put_length e f text len);
+    let _    := ir_enter_block f full;
+    let _    := host_return e f (emit_const32 e f 0 0);
+    exact_add b e o f rt_text_ask
+  )
+
+let text_emit_granted : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f text made full ->
+    ir_end_test e f text made (ir_vlist_push e f text 0) 1 full 0 0
+
 // string.copy borrows its input before it asks the current provider.
-// Lack of room raises the catchable failure oom. Interpolation does so only where
-// texts never go back. Elsewhere rt_str_alloc ends the program.
 let lower_text_copy : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b e f arg at -> (
     let (from, len) := lower_text_parts b e f arg at;
     match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> (
-        let fits := ir_new_block e f 0 0 at;
-        let made := ir_new_block e f 0 0 at;
-        let full := ir_new_block e f 0 0 at;
-        let most := emit_const32 e f (req_max_bytes - 3) at;
-        let _    := host_when e f (emit_binary e f op_lt_u len most at) fits full;
-        let _    := ir_enter_block f fits;
-        let text := req_from_provider e f (text_emit_class e f len) 4 at;
-        let _    := host_when e f text made full;
-        let _    := ir_enter_block f full;
-        let _    := eff_raise_or_trap e f (fixed_failure failure_oom) at;
-        let _    := ir_enter_block f made;
-        let _    := emit_store32 e f text len at;
+        let text := text_ask_room e f len at;
         let dst  := emit_binary e f op_add text (emit_const32 e f 4 at) at;
         let _    := emit_copy e f dst from len at;
         ir_vlist_one e f text at
       )
   )
+
+// Room for a text of a program, or the failure oom, which leaves the owners of this
+// function as any other does. Code without a place for the failure ends the program.
+let text_ask_room : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f len at -> (
+    let given := ir_vlist_push e f len at;
+    match text_can_ask e f with
+      | false -> (
+        let text := emit_rt_call_n e f rt_str_alloc given 1 1 at;
+        let _    := text_guard_room e f text at;
+        text
+      )
+      | true  -> (
+        let _    := text_need f req_bit_alloc;
+        let _    := text_need f req_bit_class;
+        let text := emit_rt_call_n e f rt_text_ask given 1 1 at;
+        let _    := eff_guard_failure e f text (fixed_failure failure_oom) at;
+        text
+      )
+  )
+
+let text_can_ask : bytes -> bytes -> bool :=
+  | e f -> match texts_go_back f with
+    | false -> false
+    | true  -> eff_has_handler e f (fixed_failure failure_oom)

@@ -162,7 +162,11 @@ need. A program can use all six together, as in
   rooms, since nobody knows its length before, and moves to a free room of its size.
 - **Requests.** `string.copy` calls `text_copy`, which asks the selected provider for one
   slot. If that refuses, or no record or room is left, it fails with `oom`, which a program
-  can catch. Any other text ends the program there, as `Not completed`.
+  can catch. A literal with holes asks for its slot in `text_paid` once all its bytes are
+  there, so a text that grows pays again. A text without bytes asks for nothing. Only a
+  program with `alloc p` has this call, see `selects_provider` in
+  [handlers.lyr](handlers.lyr), since the heap refuses no slot. Without a record or room,
+  a literal with holes still ends the program, as `Not completed`.
 - **Records.** A free record has 4,294,967,295 as its length. The table takes no more
   records than the most texts that lived at once.
 - **Rare cases.** A new text nearly always finds a free record and a free room.

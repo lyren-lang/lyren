@@ -35,7 +35,8 @@ waits in it. So nothing waits longer than its statement:
   of its line in it, so that program needs no buffer.
 - A text with holes comes in pieces. The holes have their values before the first piece goes out,
   so nothing that can trap runs in between. If a hole shows a number, the pieces wait in the
-  buffer and go out with the last one.
+  buffer and go out with the last one. A program with `with alloc` makes the text first, as
+  its provider can refuse it.
 - `log` shows a text as a source has it, with `\n` for the end of a line. The compiler
   [spells](spelled.lyr) what it knows. The code that looks at each character as the program
   runs is only in a module that logs a text from elsewhere.

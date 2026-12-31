@@ -42,7 +42,7 @@ let text_growing : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e f hole count -> (
     let name := unwrapped b (first_child b hole);
     match true with
-      | _ when opposite (texts_go_back f) -> 0
+      | _ when opposite (text_can_ask e f) -> 0
       // The steps of a function that waits may lie in more than one body.
       | _ when st_on f   -> 0
       | _ when 0 < count -> 0
@@ -91,14 +91,16 @@ let text_emit_growth : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _   := text_grow_needs f;
     // The place behind the old bytes is the value after this one.
     let made := emit_rt_call_n e f rt_text_grow vl 2 2 at;
-    let _    := dr_mark_moved e f (load_word f (row + 8)) at;
+    // A refused text leaves the old one to its owner.
+    let _ := eff_guard_failure e f made (fixed_failure failure_oom) at;
+    let _ := dr_mark_moved e f (load_word f (row + 8)) at;
     made
   )
 
 // The parts that rt_text_grow calls. A part does not ask for others itself.
 let text_grow_needs : bytes -> u32 :=
   | f -> (
-    let _ := text_need f (coda_pow2 (rt_str_alloc - 1));
+    let _ := host_needs_part f rt_text_ask;
     let _ := text_need f 1024;
     let _ := text_need f req_bit_free;
     host_needs_part f rt_text_back
@@ -256,7 +258,9 @@ let text_member_called : bytes -> bytes -> u32 -> text_member :=
 
 // rt_text_grow(text: i32, whole: i32) -> (i32, i32): a text of `whole` bytes that starts
 // with those of `text`, and the place behind them. The block of `text` holds it or is free
-// afterwards. A literal and an argument keep theirs, see rt_text_back.
+// afterwards. A literal and an argument keep theirs, see rt_text_back. The provider pays
+// for the new text in both cases (chapter 14). If it refuses, the answer is (0, 0) and
+// `text` stays.
 //
 // The size of a block grows at 8, 16, 32 and so on, so two lengths ask for the same one if
 // their highest bits, with 3 for the length word and at least 7, are in the same place.
@@ -277,12 +281,20 @@ let text_emit_rt_grow : bytes -> bytes -> bytes -> bytes -> u32 :=
     let differ := emit_binary e f op_xor old new 0;
     let share  := emit_binary e f op_and old new 0;
     let _      := host_when e f (emit_binary e f op_lt_u differ share 0) stays moves;
+    let full   := ir_new_block e f 0 0 0;
     let _      := ir_enter_block f stays;
+    let _      := text_emit_payment e f whole full;
     let _      := emit_store32 e f text whole 0;
     let start  := emit_binary e f op_add text four 0;
     let _      := text_return_two e f text (emit_binary e f op_add start count 0);
     let _      := ir_enter_block f moves;
-    let made   := emit_rt_call_n e f rt_str_alloc (ir_vlist_push e f whole 0) 1 1 0;
+    let made   := emit_rt_call_n e f rt_text_ask (ir_vlist_push e f whole 0) 1 1 0;
+    let copied := ir_new_block e f 0 0 0;
+    let _      := host_when e f made copied full;
+    let _      := ir_enter_block f full;
+    let none   := emit_const32 e f 0 0;
+    let _      := text_return_two e f none none;
+    let _      := ir_enter_block f copied;
     let vl     := ir_vlist_push e f (emit_binary e f op_add made four 0) 0;
     let _      := ir_vlist_push e f (emit_binary e f op_add text four 0) 0;
     let _      := ir_vlist_push e f count 0;
@@ -291,6 +303,30 @@ let text_emit_rt_grow : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _      := text_return_two e f made behind;
     exact_add b e o f rt_text_grow
   )
+
+// Take a slot of the provider in place for a text that needs no new block, or go to
+// `full`. The heap counts nothing, and a text without bytes asks nobody.
+let text_emit_payment : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f whole full -> match fr_has_scopes f with
+    | false -> 0
+    | true  -> (
+      let asks   := ir_new_block e f 0 0 0;
+      let counts := ir_new_block e f 0 0 0;
+      let pays   := ir_new_block e f 0 0 0;
+      let done   := ir_new_block e f 0 0 0;
+      let _      := host_when e f whole asks done;
+      let _      := ir_enter_block f asks;
+      let chosen := emit_load32 e f (emit_scope_word e f 0) 0;
+      let _      := host_when e f chosen counts done;
+      let _      := ir_enter_block f counts;
+      let left   := emit_load32 e f chosen 0;
+      let _      := host_when e f left pays full;
+      let _      := ir_enter_block f pays;
+      let less   := emit_binary e f op_sub left (emit_const32 e f 1 0) 0;
+      let _      := emit_store32 e f chosen less 0;
+      let _      := ir_end_jump f done 0 0;
+      ir_enter_block f done
+    )
 
 let text_room_bits : bytes -> bytes -> u32 -> u32 :=
   | e f count -> (

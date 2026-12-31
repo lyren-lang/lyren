@@ -116,7 +116,7 @@ what the host says about a file, the name of a folder, and a path with a single 
 
 - `read_to_string` reads to the heap where that has never been used, so it needs no guess of how
   long a file is and copies it once. A file with 30,000,000 bytes fits. A longer one ends the
-  program with `Not completed: the text space is full`, as every text does.
+  program with `Not completed: the text space is full`, as every text from the host does.
 - `read_into` and `read_from` let the host write behind the bytes of the vec. Under WASI, for
   `read_from`, or when `fstat` cannot pre-reserve (non-regular files, growing files, or a
   refused reserve), once the vec has no room left the next bytes come to the buffer first, so

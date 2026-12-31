@@ -30,8 +30,8 @@ memory is at the start.
 - A failure that leaves the body writes it back too. The saved word is an entry among
   the [owners](drops.lyr), so each exit that drops what the body holds restores it, in
   the reverse order of the scopes, and an `attempt` inside of the body leaves it alone.
-- A `box` or `string.copy` asks the provider that the word names when it runs. So a
-  function or a closure asks where it runs, regardless of where it was made.
+- A `box`, a `string.copy` or a text with holes asks the provider that the word names when
+  it runs. So a function or a closure asks where it runs, regardless of where it was made.
 
 ## A request
 
@@ -46,10 +46,16 @@ and skips `e`. The slot stays spent when `e` then fails, and a drop gives no slo
 as [chapter 25](../.x/spec/25-placement.md) lets an arena do.
 
 [`string.copy`](joined_texts.lyr) reads the source span first. It asks for one
-slot and a block for the four-byte length and the bytes, even for the empty
-string. A full provider or heap raises `oom`. The copy can outlive the
-source, and the [drop](joined_texts.lyr) returns the block as for a text
-with holes. See [prov_copy](../../tests/compiler/coda/next/provider_programs.txt).
+slot and a block for the four-byte length and the bytes. A full provider or heap
+raises `oom`. The copy can outlive the source, and the [drop](joined_texts.lyr)
+returns the block as for a text with holes. See
+[prov_copy](../../tests/compiler/coda/next/provider_programs.txt).
+
+A text with holes evaluates them once from left to right and then makes the same request
+for its whole length. A refusal writes no byte, and nothing evaluates a hole again. An
+empty copy or text takes a block but no slot, as
+[chapter 14](../.x/spec/14-data.md#literal-ownership) asks. See
+[prov_joined and prov_grown](../../tests/compiler/coda/next/provider_programs.txt).
 
 `vec.empty ()` saves the word in the vec header. `vec.empty_in p ()` saves
 the address of the counter of `p`. On growth, [both](vecs.lyr) read the

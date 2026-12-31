@@ -69,10 +69,13 @@ joins no text keeps no such drops.
   in tail position that gets one is an ordinary call if the text ends in this function.
 - A constant without a place, as `"a ${u32 1}"` with a name, is a new text at each use, so
   each use ends its own. The text of a constant with a place stays.
-- A text has at most 2^26 - 4 bytes, as the greatest block of the heap holds it. A program
-  that joins a longer one, or whose heap is full, ends with
-  `Not completed: the text space is full` and status 3. `lyr build --memory MIB` takes the
-  generator, whose texts can be longer.
+- A text has at most 2^26 - 4 bytes, as the greatest block of the heap holds it. A longer
+  one, a full heap and a full [provider](providers.md#a-request) are the failure `oom`,
+  which a program can catch. `rt_text_ask` answers 0 for each. The digits of a number in
+  a hole have a block of their own until the text is complete. A heap without room for
+  them, for a text from the host or in code without a place for the failure still ends
+  the program with `Not completed: the text space is full` and status 3.
+  `lyr build --memory MIB` takes the generator, whose texts can be longer.
 - [Interpolation](strings.lyr) reserves one pair of words per hole before evaluating
   the holes from left to right. Each pair gives the address and length of the bytes.
   The length sum starts with the literal parts. Before another group of 62 holes
@@ -102,6 +105,7 @@ joins no text keeps no such drops.
   other use of the name can run before or behind this one, except `str.len` of its view
   and a hole that copies its bytes before. A text in a `mut` place, one that a function
   value has captured and a literal with bytes in front of the first hole get a
-  new block, and so does each text of a function that waits.
+  new block, and so does each text of a function that waits. The longer text pays its
+  provider as any other does. A refusal leaves `made` with its owner, whose end drops it.
 
 A library and World mode keep joined texts in the bump heap.
