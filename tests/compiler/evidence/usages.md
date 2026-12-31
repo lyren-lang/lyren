@@ -189,8 +189,8 @@ All three must reply `K`. Opening both wide domains gave `E39@94` in
 
 [Suite 35](usages.lyr) defines `fn a` with 128 arrows and `pr a` with
 129 fields. The application `use call f p x` opens `call nat f p x`.
-All 108 declarations must prove that the result equals `x`. Changing
-only the final claim to `x+1` must reach the proof and give `E38@11411`.
+All 132 declarations must prove that the result equals `x`. Changing
+only the final claim to `x+1` must reach the proof and give `E38@13691`.
 The [numeric label cases](proofs.lyr) stay in suite 92 so that the
 plain binder has room for the generated test in suite 35.
 
@@ -249,7 +249,7 @@ key equal to the bound.
 
 Before reuse, cases 240 and 241 gave `E39@94`. Returning every unchanged
 projection would keep the extra data in 245–247. The [theorem
-replay](theorems.lyr) also checks twenty-one extra uses of `product_kept`
+replay](theorems.lyr) also checks thirty extra uses of `product_kept`
 under one budget and rejects a copy with the wrong second projection.
 
 ## Looking up a variable

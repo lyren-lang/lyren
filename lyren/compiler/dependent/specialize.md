@@ -135,13 +135,23 @@ For a list of bindings (25), the elaborator can keep a function, lambda or
 pair type when no binding reaches it. [The scan](terms.lyr) compares keys
 by identity. It follows both the domain and the body, including arguments
 of applications, and spends at most 256 visits across all branches. This
-covers the labeled state and its uses in the lock invariant. The final
-label of a pair is a spelling. In the same field of a function key a
+covers the labeled state and its uses in the lock invariant.
+
+In `a -> a -> b`, check the first domain before entering the body.
+Pass its identity to the next function or lambda under the same bindings.
+If the domains are the same record, skip the second walk over `a`.
+Each binder still costs a visit. Check each key's usage and follow the
+result. A bound variable in the first domain stops the scan immediately.
+[Record cases 129–136](../../../tests/compiler/evidence/mutations.md#records-casesrecordslyr)
+exercise this rule and the visit limit.
+
+The final label of a pair is a spelling. In the same field of a function key a
 written usage can depend on an earlier input, so it requests ordinary
 freshening, as do unknown forms, low stack space and unfinished scans.
 
 Each variable can inspect up to 32 ordinary bindings and a final saved
-call. A longer list falls back to freshening. Otherwise each of the 256
+call. A key equal to the lower bound requests substitution immediately.
+An unfinished search also falls back to freshening. Otherwise each of the 256
 visits could search the entire enclosing scope again at every binder.
 The actual substitution still looks up keys without this cutoff.
 

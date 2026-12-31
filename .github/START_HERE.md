@@ -187,24 +187,17 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
 - [Sums](../lyren/compiler/dependent/sums.md#sharing-a-closed-method) reuse closed motives/methods (suite 35: two 80-addition folds); [checking releases scratch](../lyren/compiler/dependent/specialize.md#sharing-during-checking) (Hall, interpolation, folds, certificates) and CLI exports `schedule`, `max_flow`, `reed_solomon` ([binder reuse](../lyren/compiler/dependent/specialize.md#keeping-a-binder)), monads, lists, stable, [locks](../lyren/compiler/dependent/pairs.md#structures), [range transports](../lyren/std/proof/README.md#recovering-the-range-of-any-map-into-a-set), `menger`, and `dilworth` ([longer fresh units](../lyren/compiler/dependent/modules.md#audit-request)).
 - Suite 20 checks [constructor order across mutual sums](../lyren/compiler/dependent/trusted.md#constructor-order), [delayed bodies](../lyren/compiler/dependent/trusted.md#delayed-unfolding)/[domains](../lyren/compiler/dependent/implicits.md#calls-of-transparent-functions) and [nested function](../tests/compiler/evidence/usages.md#nested-function-types)/[pair types](../tests/compiler/evidence/usages.md#nested-pair-types); suite 92 checks [accepted-module LF header](../lyren/compiler/dependent/modules.md#checked-once); [long natural equality errors](../lyren/compiler/dependent/paths.md#reading-a-long-equality-error) inspect ≤4 reordered products/side and differing digits.
 - [Suite 92](../tests/compiler/evidence/theorems.lyr) checks `limits.lyr`, its imports
-  and [twenty-one uses](../tests/compiler/evidence/usages.md#substituting-a-projection)
+  and [thirty uses](../tests/compiler/evidence/usages.md#substituting-a-projection)
   of `product_kept` after the original proof in one request D.
   For the example in [#8785](https://github.com/lyren-lang/lyren/issues/8785),
   run `lyr check --dependent fuel_probe.lyr` beside the three imported theorem files.
-  On Darwin arm64,
-  [reusing projections](../lyren/compiler/dependent/trusted.md#dependent-projections)
-  raised the count from twenty at `88f8343dac` to twenty-one copies of
-  `functions_pairs`. [Releasing scratch between pair comparisons](../lyren/compiler/dependent/trusted.md#rechecking-shared-terms)
-  raised it to twenty-two. [Checking pair arguments under their bindings](../lyren/compiler/dependent/trusted.md#delayed-unfolding)
-  and releasing scratch after domain formation raise it to twenty-three
-  (suffixes `_2` through `_23` after the first), up from twenty-two at
-  `22fa7b5833`. The next copy gives E39. Export with an empty policy rises
-  from seventeen to eighteen. The nineteenth runs out of records during replay.
-  With [variable lookup](../tests/compiler/evidence/usages.md#looking-up-a-variable),
-  requests D and P check twenty-one copies, up from twenty at `d33207bfb9`.
-  The [shorter scan](../tests/compiler/evidence/usages.md#scanning-an-older-domain)
-  lets request E with an empty policy export eleven extra uses of `product_kept`
-  in `limits.lyr`, up from ten at `7617c8daf9`.
+  On Darwin arm64 with the 8 MB command arena, [scanning a shared domain
+  once](../lyren/compiler/dependent/specialize.md#keeping-a-binder) raises the
+  count from 27 copies of `functions_pairs` at `bed2f02b8d` to 29 (suffixes
+  `_2` through `_29` after the first). Requests D and P go from 25 to 27
+  copies, E with an empty policy from 25 to 26. In `limits.lyr`, D and P
+  check 31 extra uses of `product_kept`, up from 29. E with an empty policy
+  exports 29, up from 28. The next copy or use exhausts fuel in each case.
 - Priorities & ops: ownership, dependent types and effects come first ([roadmap](../lyren/.x/roadmap.md), [ticks](../lyren/.x/tests/finish.md), [issues](https://github.com/lyren-lang/lyren/issues), [profile-to-test map](../lyren/.x/spec/01-profile.md), [CI coverage](../.x/coverage.md)). [WASI guards](../lyren/build/wasi_worker.md#interrupt-a-running-guest) stop managed workers across 4 lanes; [lease simulator](../lyren/build/lease_simulation.md) checks 112 transitions; [CI](../.x/ci/README.md#keep-a-run-short) at `d3c7fa32a2` ran handoff/cache tests beside docs; the [Batch Spot trial](../lyren/build/aws_batch_spot.md) has never run on AWS and is not planned. Keep PRs open and conflict-free when authors ask to wait; [#3569](https://github.com/lyren-lang/lyren/pull/3569) follows its design steps.
 ## Next-dialect programs in Coda
 

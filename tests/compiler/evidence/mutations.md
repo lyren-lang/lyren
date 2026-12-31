@@ -45,8 +45,9 @@ All rejections exit `1` with `<CODE>@<OFFSET>` + LF; accepted cases exit `0` wit
 
 ## Records (`cases.records.lyr`)
 
-Bytes `31`, `38`, `50`, `51`, `56`, `57`, `59`, `60`, `62–118`, `122`, and `126` give
-exit status `0` and print `K`. The other cases give status `1` and print
+Bytes `31`, `38`, `50`, `51`, `56`, `57`, `59`, `60`, `62–118`, `122`, `126`,
+and `129–135` give exit status `0` and print `K`. The other cases give
+status `1` and print
 [E38 or E39](damaged.lyr) followed by LF.
 
 | Bytes | Evidence |
@@ -63,6 +64,7 @@ exit status `0` and print `K`. The other cases give status `1` and print
 | `113`–`121` | [Comparing open pairs](../../../lyren/compiler/dependent/tests/pairs.lyr) with one or two spare records. |
 | `122`–`125` | Compare an argument with a pair type under a pending substitution. |
 | `126`–`128` | Recover the binder and domain after checking formation. |
+| `129`–`136` | [Scan a shared domain](../../../lyren/compiler/dependent/specialize.md#keeping-a-binder) before substituting. |
 
 Compare `(g x, h x)` at `(f x, f x)` under `x := y` with its instance at `y`.
 Each field needs one scratch record. Case `113` expects equality. Cases
@@ -81,6 +83,16 @@ and checks the returned key and both occurrences of the domain.
 Cases `127–128` put a free variable in the domain or body and expect
 `E38@4`. Before releasing the scratch used to check the domain, `126`
 ran out of records. Opening the whole pair type did the same in `122` (`E39@91`).
+
+Case `129` substitutes `p := (nat, bool)` into `a -> a -> bool` in a full arena.
+Both occurrences of `a` point to the same 64 applications of `f` to `nat`.
+Scanning each takes 129 visits. Repeating that walk used to exceed the
+256 visits and force a fresh arrow (`E39@91`). Cases `130–133` check the
+exact types after reducing `p.0` to `nat` in both domains, in only the first or
+second domain, and in the result. Case `134` substitutes `p := 1` in the usage
+of the inner binder even though both domains are the same `bool`.
+Case `135` repeats `129` with two lambdas. With 256 arrows over the same
+`bool`, case `136` still reaches the visit limit and gives `E39@91`.
 
 ## Paths, numbers, orders, transports, compositions, and higher sums
 

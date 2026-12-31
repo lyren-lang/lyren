@@ -186,7 +186,7 @@ which side repeats. A pair against a neutral still uses projection.
 that determines the order a discarded proof must establish.
 [Suite 92](../../../tests/compiler/evidence/theorems.lyr) repeats the state
 monad construction and rejects a different state set for the last adjunction.
-It also checks `limits.lyr` with twenty-one more uses of `product_kept` under one
+It also checks `limits.lyr` with thirty more uses of `product_kept` under one
 fuel budget and rejects a wrong second projection
 ([#8785](https://github.com/lyren-lang/lyren/issues/8785)).
 
@@ -324,9 +324,10 @@ check both paths.
 in the position word of cell 25. Each extension takes the smaller of its key
 and the bound for the tail. A saved call contributes its lambda key. A plain
 binding has a zero bound, which propagates through all extensions.
-Only a key strictly below the bound can skip the search. This also lets
-the elaborator keep a binder when a key is absent from more than 32
-bindings.
+A key strictly below the bound is absent. This lets the elaborator keep
+a binder even when the list has more than 32 bindings. At the bound
+the scan requests substitution immediately. It cannot choose a value,
+since a newer binding may shadow the one that supplied the bound.
 [Cases 232–239](../../../tests/compiler/evidence/usages.md#probing-a-long-environment)
 check that an unfinished search still forces substitution. Equal keys
 select the innermost binding. The independent lookup in
