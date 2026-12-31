@@ -236,10 +236,10 @@ failed with "too large"`):
 
 | Limit | Bound |
 | --- | --- |
-| Declarations | 1,024 (in 1,024 hash buckets) |
+| Declarations | 4,096 (including constructors, in 1,024 hash buckets) |
 | Bindings | 512 |
 | Events | 262,144 (105,000 alongside max values) |
-| Resources | 262,144 |
+| Resources | 262,144 (two states per byte in [storage.lyr](storage.lyr)) |
 | Values | 640,000 16-byte records (522,000 alongside max events; never freed; unit/bools/`none`/prelude/unit vals shared; wide numbers take +1 per 4 words, so `2^65535 - 1` = 513) |
 | Steps | 2,000,000 ([Steps](#steps)) |
 | Depth | 120 minus `ceil(max_value_levels / 2)` (64 value levels max; direct `cons (n, box (build (n - 1)))` fits 19 boxes, `let rest := ...` fits 31) |
