@@ -145,10 +145,18 @@ Program stdout prints first (ending with newline), then answer, then `spent N` i
 | `return A...` / `return_as K A...` | 0 | Signed results (`i64` as two halves); [multi-outcome](owned.md#in-the-interpreter) |
 | `trap` / `stop N` / `race N` / `exhausted` | 0 | Trap / exit status / [thread data race](threads.md#in-the-interpreter) at byte `N` / budget exhausted |
 | `inconclusive fuel` | 0 | Out of fuel or interpreter step limit |
-| `inconclusive room` | 0 | Frame stack > 342,304 B (16 + 8/value; tail calls reuse frames), code/block-table overflow (> 750,000 B code shares 40,000×6 B table), memory > 216 pages (210 with [vectors](vectors.md#in-the-interpreter), 191 with [owned](owned.md#in-the-interpreter), less with [threads](threads.md#in-the-interpreter)), or start data overflow |
+| `inconclusive room` | 0 | Frame stack > 342,304 B (16 + 8/value; tail calls reuse frames), code/block-table overflow (> 750,000 B code shares 40,000×6 B table), flat memory > 240 pages or use of bytes beyond page 216 (210 pages with [vectors](vectors.md#in-the-interpreter), 191 with [owned](owned.md#in-the-interpreter), less with [threads](threads.md#in-the-interpreter)), or start data overflow |
 | `inconclusive import` / `stream` | 0 | Foreign [import](imports.md) present / `send` to stream other than 1 |
 | `D...`, `P...`, `G...`, `unsupported size` | 1 | Module [refusal](#refusals) (offsets from module start) |
 | `malformed request` / `unknown export` / `wrong number of inputs` | 1 | Request error |
+
+For a scalar module without threads or owned memory, the interpreter can
+run a small input even when the module reserves up to 15 MiB for larger
+ones. Only the first 216 pages have storage. The declared size decides
+whether an access traps. A valid access beyond the stored prefix gives
+`inconclusive room` before any byte of the action is read or written.
+An empty range at the declared end fits. Start data must fit the prefix
+before execution begins. See the [page checks](../../tests/compiler/coda/graph/pages.txt).
 
 `evaluate` requests 15 MiB (max 800,000 work) and caps self-cost at `3,000,000 - 2×work` steps: 1 step normally; `&`/`|`/`⊕` (and `armw`) = 2 (`i32`) or 3 (`i64`); `i64` div = 9; floats = [1–8](floats.md#in-the-interpreter); edge/tail call = `1 + args`; call/ref-call/return = `1 + vals/2`; `send` = `1 + bytes`; `mcpy`/`mfill` = `1 + ceil(bytes/32)`; switch = edge + `ceil(skipped_cases/5)`.
 

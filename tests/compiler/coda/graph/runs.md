@@ -8,6 +8,13 @@ For fixed fixtures, `compiled_fixture` in [modules.lyr](modules.lyr) caches the 
 
 ## Run tables and fixtures
 
+[pages.txt](pages.txt) edits a module before running it in the interpreter.
+Each line gives the name, module, edit, request and answer. It checks
+the 16-page limit for threads and the 240-page declaration limit for
+scalar modules that touch only the first 216 pages. The 225-page
+`large` module touches none, so the interpreter completes it while the
+reference Wasm engine still reports its memory limit.
+
 - **Actions**: [actions.txt](actions.txt), [remaining_actions.txt](remaining_actions.txt), [access_actions.txt](access_actions.txt), [loop_actions.txt](loop_actions.txt), [slot_actions.txt](slot_actions.txt), and [field_actions.txt](field_actions.txt) run [action modules](../../../../coda/graph/README.md#actions) in the interpreter, Wasm engine (except custom-budget rows), and [suite 64](../machine/README.md#programs). Requests may end with `< TEXT` (stdin) and `> TEXT` (stdout); spent units follow `; `:
   `pay_exact | effects | 100/40 pay 3 > ABC | return 3; spent 40`
 - **Sends**: [sends.txt](sends.txt) ([sends.coda](modules/sends.coda), using `send`/`stop`) runs only in the interpreter (also after passes and `halves`) and [suite 69](../linux/README.md).

@@ -77,11 +77,27 @@ let {pub} limit : bytes -> u32 :=
 let {pub} has_threads : bytes -> bool :=
   | b -> get (b, places.threads) = 1
 
-// How many pages a module can ask for.
+// A flat scalar filter may declare up to 15 MiB for its largest inputs.
+// Only the first most_pages pages have storage here. Keep the declared
+// bound for traps. Check the actual ranges before applying start data,
+// before plain actions in races.lyr and before atomic accesses in run.lyr.
+// Threads, vectors and owned objects still need the complete memory.
 let {pub} page_room : bytes -> u32 :=
   | b -> match has_threads b with
     | true  -> threaded_pages
-    | false -> most_pages - last_pages b
+    | false -> match last_pages b with
+      | 0 -> 240
+      | n -> most_pages - n
+
+// After link every admitted page count fits in the low byte.
+let {pub} partial : bytes -> bool :=
+  | b -> most_pages < get (b, places.memory)
+
+// Only called for a range inside a memory of at most 240 pages.
+let {pub} resident : u32 -> u32 -> bool :=
+  | at n -> match n with
+    | 0 -> true
+    | _ -> at + n < most_pages * 65536 + 1
 
 // With threads the room for frames has a part of this size for each, the one of the export
 // first.
@@ -121,8 +137,19 @@ let {pub} types_reach_data : bytes -> bool :=
 
 let {pub} has_data : bytes -> bool :=
   | b -> match segments.end b with
-    | 0 -> false
-    | _ -> true
+    | 0                -> false
+    | _ when partial b -> data_fits b (segments.first b)
+    | _                -> true
+
+let data_fits : bytes -> u32 -> bool :=
+  | b at -> match at = segments.end b with
+    | true  -> true
+    | false -> (
+      let next := segments.after b at;
+      match resident (segments.address b at) (next - segments.content at) with
+        | false -> false
+        | true  -> data_fits b next
+    )
 
 // Write it into the memory, whose other bytes are 0.
 let {pub} apply_data : bytes -> u32 :=
