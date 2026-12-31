@@ -24,10 +24,17 @@ let id_path : ∀ (n : nat) -> id n = n :=
   (E31), so a nested path type needs parentheses. A numeral on its left
   takes the type of the right endpoint, as in `3 = n`. Of two numerals, one
   that does not fit `u32` gives `nat`, as in `4294967296 = 4294967296`.
-  Messages and hover print a path type as `(x = y)`. When the same two
-  numerals hide different carriers, a mismatch names the expected and
-  found carriers. The [printer](facts.lyr) also checks inputs and results
-  of functions and components of pairs within one preview budget.
+  Messages and hover print a path type as `(x = y)`. The same numerals
+  or pair values can live in different carriers. On a mismatch the
+  [printer](facts.lyr) can name both carriers, for example `(nat, nat)`
+  and `(left : nat, right : nat)`. The values omit those labels. Even
+  with matching labels, a [fixed bound](../../../tests/dependent/library/fixed_path.lyr)
+  can mention an outer index where the other bound uses the first field.
+
+  The search visits function inputs, results and pair components within
+  one preview budget. It compares saved endpoints to depth four and looks
+  to depth three for different pair labels, numeral types or order
+  bounds. It does not retry conversion after a rejection.
 - **Formation.** The left endpoint gives the carrier `a`, and `path x` is
   a function on `a`, so it can stand where `a -> type u` is expected. The
   right endpoint must inhabit `a` (E37). A path in `a : type u` lives in
