@@ -89,7 +89,7 @@ let test_held : bytes -> u32 -> u32 :=
         (append_bytes front first, append_bytes front last)
       );
     let _ := change_coda dir "coda-emit" old new "wrong-held";
-    run_held dir "wrong-held" (held_name part) true
+    run_held dir "wrong-held" (held_name part) 0
   )
 
 let held_name : u32 -> bytes :=
@@ -113,8 +113,11 @@ let held_name : u32 -> bytes :=
 // stress/held_workers.coda. The tasks of held_workers.txt only compute, and those of
 // held_stops.txt stop. Those of held_times.txt and main wait for a time, and those of
 // held_locks.txt for each other.
-let run_held : bytes -> bytes -> bytes -> bool -> u32 :=
-  | dir tool name wrong -> match same own_readers "PE" with
+//
+// The pace chooses the steps. With 1 it is each of them, as in suite 94. Suite 93 takes
+// some. With 0 the tool has a mistake, and the steps go on until one shows it.
+let run_held : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | dir tool name pace -> match same own_readers "PE" with
     | false -> 0
     | true  -> (
       let _     := build_graph dir "asm";
@@ -124,33 +127,29 @@ let run_held : bytes -> bytes -> bytes -> bool -> u32 :=
       let first := match runs_held dir text (size text) want with
         | true  -> 0
         | false -> 1;
-      let (count, bad) := hold_again dir text want wrong first 5;
-      let _    := require (any_holds wrong (89 < count)) "too few steps of workers";
-      let fits := match wrong with
-        | true  -> 0 < bad
-        | false -> bad = 0;
+      let (count, bad) := hold_again dir text want pace first 5;
+      let (fits, counted) := match pace with
+        | 0 -> (0 < bad, true)
+        | _ -> (bad = 0, 89 < count);
+      let _ := require counted "too few steps of workers";
       let _ := require fits (append_bytes "held steps of " tool);
-      match wrong with
-        | true  -> show "a step of workers that was held up showed a mistake\n"
-        | false -> report count " steps of workers were held up\n"
+      match pace with
+        | 0 -> show "a step of workers that was held up showed a mistake\n"
+        | 1 -> report count " steps of workers were held up\n"
+        | _ -> report count " steps of workers, and some were held up\n"
     )
 
 // A mistake needs its order of the threads, which a busy machine may not give at once.
 let hold_again :
-  bytes -> bytes -> bytes -> bool -> u32 -> u32 -> (u32, u32) :=
-  | dir text want wrong first times -> (
-    let (count, bad) := hold_steps dir text want (wrong, 0) false (0, first);
-    match wrong with
-      | false -> (count, bad)
-      | true  -> match bad with
-        | 0 when 1 < times -> hold_again dir text want wrong 0 (times - 1)
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | dir text want pace first times -> (
+    let (count, bad) := hold_steps dir text want (pace, 0) false (0, first);
+    match pace with
+      | 0 -> match bad with
+        | 0 when 1 < times -> hold_again dir text want 0 0 (times - 1)
         | _                -> (count, bad)
+      | _ -> (count, bad)
   )
-
-let any_holds : bool -> bool -> bool :=
-  | a b -> match a with
-    | true  -> true
-    | false -> b
 
 // The text of the module with the functions of held_workers.coda, whose waits have a
 // limit, and which counts its blocks before it ends.
@@ -215,34 +214,46 @@ let place_before_end : bytes -> bytes -> u32 -> u32 -> u32 :=
     | i when i < stop -> i
     | _               -> stop
 
-// Hold up the steps from this line on. Answer how many there were and how many of them
-// changed the run. The search for a mistake ends with the first one.
+// Hold up the chosen steps from this line on. Answer how many steps there were and how
+// many of them changed the run. The search for a mistake ends with the first one.
 let hold_steps :
-  bytes -> bytes -> bytes -> (bool, u32) -> bool -> (u32, u32) -> (u32, u32) :=
-  | dir text want (wrong, at) own (count, bad) -> match true with
-    | _ when at = size text        -> (count, bad)
-    | _ when wrong_found wrong bad -> (count, bad)
+  bytes -> bytes -> bytes -> (u32, u32) -> bool -> (u32, u32) -> (u32, u32) :=
+  | dir text want (pace, at) own (count, bad) -> match true with
+    | _ when at = size text       -> (count, bad)
+    | _ when wrong_found pace bad -> (count, bad)
     | _ -> (
       let next := find text 10 at + 1;
       match true with
         | _ when stands_at text "  @" at 0 -> (
           let now := any_holds (stands_at text "  @cl_settle_" at 0)
             (stands_at text "  @rt_" at 0);
-          hold_steps dir text want (wrong, next) now (count, bad)
+          hold_steps dir text want (pace, next) now (count, bad)
         )
         | _ when is_step own text at (next - 1) -> (
-          let more := match runs_held dir text at want with
-            | true  -> bad
-            | false -> bad + 1;
-          hold_steps dir text want (wrong, next) own (count + 1, more)
+          let more := match is_chosen pace count with
+            | false -> bad
+            | true  -> match runs_held dir text at want with
+              | true  -> bad
+              | false -> bad + 1;
+          hold_steps dir text want (pace, next) own (count + 1, more)
         )
-        | _ -> hold_steps dir text want (wrong, next) own (count, bad)
+        | _ -> hold_steps dir text want (pace, next) own (count, bad)
     )
 
-let wrong_found : bool -> u32 -> bool :=
-  | wrong bad -> match wrong with
-    | true  -> 0 < bad
-    | false -> false
+let any_holds : bool -> bool -> bool :=
+  | a b -> match a with
+    | true  -> true
+    | false -> b
+
+let wrong_found : u32 -> u32 -> bool :=
+  | pace bad -> match pace with
+    | 0 -> 0 < bad
+    | _ -> false
+
+let is_chosen : u32 -> u32 -> bool :=
+  | pace step -> match pace with
+    | 0 -> true
+    | _ -> step % pace = 0
 
 // Whether a line of a function that the lowering adds is a step.
 let is_step : bool -> bytes -> u32 -> u32 -> bool :=

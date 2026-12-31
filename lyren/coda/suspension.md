@@ -618,7 +618,8 @@ write sets *dirty*. A failure that takes a guard with it then poisons the lock
 - Who waits sets the bit of the sleepers and sleeps on the word. The end of a guard takes
   both bits away in one step. It wakes all, since there may be readers.
 - The wait keeps its thread. It ends, as who has a lock never sleeps before giving it back.
-  Channels, not lowered yet, have no such bound. Theirs has to register as in section 4.
+  Channels ([#9430](https://github.com/lyren-lang/lyren/issues/9430)) are not lowered yet.
+  They have no such bound, so their wait has to register as in section 4.
 - A last call behind a guard comes back. A program without workers uses no atomics.
 
 ## 7. Time limits, repetition and reports

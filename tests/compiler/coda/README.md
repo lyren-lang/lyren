@@ -16,6 +16,7 @@ with one case in a line, so most new cases need no code.
 | 90, 91 | [windows/keeping.lyr](windows/keeping.lyr) | The same programs for [Windows](windows/README.md), which another job starts |
 | 75 | [next/replay.lyr](next/replay.lyr) | Next-dialect modules lowered directly to Coda by `next_coda`, compared with the evaluator, optimizer, Wasm and native programs |
 | 93 | [next/limits.lyr](next/limits.lyr) | Host and command requests, GPU exports, wide modules, refusals and deep calls in `next_coda` |
+| 94 | [next/held.lyr](next/held.lyr) | Every step of the workers held up once. Suite 93 takes each seventh. It runs only if it is named |
 | 80 | [graph/halves.lyr](graph/halves.lyr) | Modules before and after they lose their words of 64 bits |
 | 81 | [board/programs.lyr](board/programs.lyr) | Whole programs for a board without a system, and the same modules in the interpreter |
 | 82 | [ownership/replay.lyr](ownership/replay.lyr) | Standalone F2 owned-memory verifier (`F2.01`–`F2.15`), wrong modules, and wrong-verifier mutants |
