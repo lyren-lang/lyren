@@ -61,10 +61,11 @@ fixture checks Darwin-specific errno and flags.
 ## Calls of a process
 
 [buffered.lyr](buffered.lyr) uses only LRP1. Read one byte from stdin, check
-the arguments and reopen the same file by name. Copy 8,192 pairs of `aB`
-and `1234567` to stdout. The first 16 KiB fill a buffer and switching to
-stderr flushes the last seven bytes. Write the original `a` to stderr and
-exit with the number of bytes beyond the full buffer (7).
+the arguments and reopen the same file by name. Copy 8,191 pairs of
+`aB` followed by `a!` to stdout. The `!` fills the 16 KiB buffer. Run
+again with `1234567` appended. Switching to stderr flushes the remaining
+zero or seven bytes. Write the original `a` to stderr and exit with the
+number of bytes beyond the full buffer (0 or 7).
 
 [host.lyr](host.lyr) and [clock.lyr](clock.lyr) start with the calls through
 `host_process.lyr`. The clock supplies only the LRP3 extension. [report.lyr](report.lyr)

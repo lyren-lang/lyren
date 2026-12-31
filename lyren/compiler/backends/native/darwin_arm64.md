@@ -312,7 +312,14 @@ already restored both registers. LDRH and ADD preserve the flags of Lt.
 Images without frame helpers skip both frame instructions at each site.
 
 The [LRP1 runtime](darwin_process.lyr) uses `w12` for the input limit and
-output count so buffer hits keep `x10`. After a refill (including EOF), a
+output count so buffer hits keep `x10`. After the checked Write pop,
+LRP1 tests bit 14 of the next count with TBNZ. A count below 16 KiB
+stores the byte at the old index and skips the call. The filling byte
+goes through the original routine at 208 with the old count and byte
+intact. Other process formats still flush each byte before a possible
+fork. See the [boundary cases](../../../../tests/compiler/darwin/README.md#calls-of-a-process).
+
+After a refill (including EOF), a
 flush or a returning process import, rebuild the stack limits and any
 frame registers. Refill keeps the read count in `w0` and recovers its link
 from the stack. Flush has already recovered its link. Imports keep the
