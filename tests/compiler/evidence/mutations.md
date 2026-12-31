@@ -66,6 +66,11 @@ Bytes `31`, `38`, `50`, `51`, `56`, `57`, `59`, `60`, and `62–79` exit `0, K`;
   - `14–15` give `K` for `f 0 = f 1` and `f 0 = f 2` when the result type
     becomes `m ≤ n`. Replacing either proof with a number (`16–17`), dropping
     the right proof (`18`) or reversing the order (`19`) gives `E38@4`.
+  - `20` gives `K` for a five-input call returning only the last argument.
+    The fourth input proves `p x`, which opens to `0 ≤ 1`. Change `x` to `2`
+    (`21`), replace the proof with `2` (`22`) or change the returned argument
+    to `0` (`23`). Each must give `E38@82` during
+    [replay](../../../lyren/compiler/dependent/trusted.md#delayed-unfolding).
   - `64–127` and `128–191` repeat cases `0` and `1` with 0 through 504 records
     in steps of eight. Expect `E39` until the case fits, then its usual result.
 - **Transports (`cases.transports.lyr`, [transport](../../../lyren/.x/spec/12-kernel.md#transport))**: `0`, `9`, `15`, `17–18`, `23` (`0, K`); `3`, `22` (`E38@0`: link as face); `1–2`, `4–8`, `10–14`, `16`, `19–21`, `24` (`E38@90`: false const/face/line/end/value/unbound dim).

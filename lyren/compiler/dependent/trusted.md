@@ -104,28 +104,32 @@ such argument after elaboration and requires replay to reject it.
 
 A prefix heads only a call record (`32`). [Replay](kernel_calls.lyr) checks
 the open lambda once in the caller's scope, before any argument can erase
-part of the body. It carries the resulting type alongside the value. Each
-step checks the saved body link, checks the argument and substitutes it
-separately in both records. If instantiating the value alone takes more
-than an eighth of the remaining scratch, the next step derives its type
-again. This avoids a second expansion of a large domain such as the
-[21-factor fourth power](../../../tests/compiler/evidence/indices.lyr)
-in suite 92. The two substitutions can introduce different keys.
-[The kernel](kernel.lyr) compares the next domains by conversion
-and checks level arguments as ranks. Neither the elaborator's pending
-environment nor its result type supplies the derivation. The final type
-and reduction must still convert to the recorded ones, even for a discarded
-call ([suite 20](../../../tests/compiler/evidence/mutations.md)).
+part of the body. Every prefix must be older than the next step. Replay
+walks the original body and the type derived by [the kernel](kernel.lyr)
+together. Each lambda must have the same key and domain as its derived
+binder. Each saved body link must point to the next body in this walk.
+
+Replay builds its own bindings. It opens each domain under the preceding
+inputs, checks the argument in the caller's scope and only then binds it.
+It checks a level as a rank. This avoids rebuilding the remaining lambdas
+and their types after every input, including large domains such as the
+[21-factor fourth power](../../../tests/compiler/evidence/indices.lyr).
+The final type and reduction must still convert to the recorded ones.
+[Suite 20](../../../tests/compiler/evidence/mutations.md) changes an input
+that determines the order a discarded proof must establish.
 [Suite 92](../../../tests/compiler/evidence/theorems.lyr) repeats the state
-monad construction under one fuel budget and rejects a different state
-set for the last adjunction ([#8785](https://github.com/lyren-lang/lyren/issues/8785)).
+monad construction and rejects a different state set for the last adjunction.
+It also checks `limits.lyr` with eight more uses of `product_kept` under one
+fuel budget and rejects a wrong second projection
+([#8785](https://github.com/lyren-lang/lyren/issues/8785)).
 
 Substitution can also expose a function inside an already checked body.
 For `f x y`, [the elaborator](calls.lyr) substitutes each argument in the
 caller's environment and collects inputs while the next body is a plain
 lambda. If its domain becomes an order, open the binder first to introduce
-the proof. Only a complete value enters the application cache. The kernel
-still [substitutes](substitution.lyr) one argument at a time.
+the proof. Only a complete value enters the application cache. For these
+inner calls the kernel still [substitutes](substitution.lyr) one argument
+at a time.
 [Suite 35](../../../tests/compiler/evidence/usages.lyr) checks the result
 of 84 alternating inputs and rejects swapped coefficients.
 

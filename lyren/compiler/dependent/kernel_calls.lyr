@@ -20,36 +20,31 @@ let {super} verify_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u
       let _ := kernel.next_round b;
       let (kept, ty) := cached_head b scope base prior prior_ty item;
       let end := load32 b 20;
-      let _   := replay b scope kept ty item;
+      let _   := replay b scope ty item;
       let _   := arena.store32 b 20 end;
       verify_inputs b env scope base kept ty (arena.at_pos b item)
     )
     | _                                    -> item
 
+// Cache only an identical outer lambda in this scope. Check it ahead of
+// time if the next call can reuse it. A prefix always starts afresh.
 let cached_head : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b scope base prior prior_ty item -> match prior with
-    | _ when 0 < prior -> match first b item = prior with
-      | true  -> (prior, prior_ty)
-      | false -> reset_head b scope base item
-    | _                -> reset_head b scope base item
-
-// Only derive a head ahead of time if the next call could reuse it.
-// Otherwise verify_input checks it after we release the result check.
-let reset_head : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b scope base item -> (
-    let _    := arena.store32 b 20 base;
+  | b scope base prior prior_ty item -> (
     let head := first b item;
-    let next := arena.at_pos b item;
-    match tag_of b head with
-      | 12 when first b next = head -> (head, kernel.verify_open b scope head)
-      | _                           -> (0, 0)
+    match head = prior with
+      | true  -> (prior, prior_ty)
+      | false -> (
+        let _    := arena.store32 b 20 base;
+        let next := arena.at_pos b item;
+        match tag_of b head with
+          | 12 when first b next = head -> (head, kernel.verify_open b scope head)
+          | _                           -> (0, 0)
+      )
   )
 
-// The kernel checks each saved call in scratch by ordinary single
-// substitution. Neither the collected environment nor a cached result
-// of the elaborator is evidence. Every prefix link must be older.
-let replay : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b scope prior prior_ty redex -> (
+// Check the saved result independently of the input derivation.
+let replay : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b scope prior_ty redex -> (
     let entry := third b redex;
     match tag_of b entry with
       | _ when failed b -> 0
@@ -59,79 +54,60 @@ let replay : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _     := release_check b start;
         match failed b with
           | true  -> 0
-          | false -> replay_input b scope prior prior_ty redex
+          | false -> replay_input b scope prior_ty redex entry
       )
       | _                                    -> kernel.invalid_evidence b
   )
 
-// Only the reconstructed head is needed to compare the two bodies.
-// The derived function type and its instance can go after conversion.
+// Keep the checked bindings across type conversion for the body comparison.
 let replay_input : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b scope prior prior_ty redex -> (
-    let (head, carried) := replay_head b scope (first b redex) redex;
-    let known := match head = prior with
-      | true  -> prior_ty
-      | false -> carried;
-    let arg      := second b redex;
+  | b scope prior_ty redex entry -> (
+    let (body, result, env) := replay_step b scope redex prior_ty;
     let start    := load32 b 20;
-    let ty       := kernel.verify_input b scope head arg known;
-    let expected := instance b ty arg;
-    let entry    := third b redex;
+    let expected := substitution.opened b env result;
     match true with
       | _ when failed b     -> 0
       | _ when expected = 0 -> kernel.invalid_evidence b
       | _ when convertible b expected (second b entry) -> (
-        let _   := release_check b start;
-        let env := match head = first b redex with
-          | true  -> redex
-          | false -> bind_argument b head arg 0;
-        check_call b env head (first b entry)
+        let _ := release_check b start;
+        match substitution.compare_open b env body 0 (first b entry) with
+          | true  -> 0
+          | false -> kernel.invalid_evidence b
       )
       | _                                              -> kernel.invalid_evidence b
   )
 
-let check_call : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b env head normal ->
-    match substitution.compare_open b env (third b head) 0 normal with
-      | true  -> 0
-      | false -> kernel.invalid_evidence b
-
-// A zero type requests a fresh check of the open lambda and discarded body.
-// Carry its derivation alongside the value only after a successful step.
-let replay_head : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b scope prefix end -> match tag_of b prefix with
-    | 92 when prefix < end -> (
-      let result := match arena.enter b with
-        | _ when failed b -> (0, 0)
-        | _               -> replay_step b scope prefix;
-      match arena.leave b 1 with
-        | 0 -> (0, 0)
-        | _ -> result
-    )
-    | 92 -> (kernel.invalid_evidence b, 0)
-    | _  -> (prefix, 0)
-
-let replay_step : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b scope prefix -> (
-    let prev := first b prefix;
-    let (head, known) := replay_head b scope prev prefix;
-    let arg := second b prefix;
-    let ty  := kernel.verify_input b scope head arg known;
-    match true with
-      | _ when failed b -> (0, 0)
-      | _ when third b prefix = saved_body b prev -> advance b head ty arg
-      | _                                         -> (kernel.invalid_evidence b, 0)
-  )
-
-// Derive the type again after a large step to avoid expanding a large
-// polynomial domain twice in scratch.
-let advance : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b head ty arg -> (
-    let start := load32 b 20;
-    let next  := instance b head arg;
-    match (arena.blocks b - start) / 8 < load32 b 20 - start with
-      | true  -> (next, 0)
-      | false -> (next, instance b ty arg)
+// Return the original body, its derived type and the checked inputs.
+// Each earlier step (92) must point to the body we reached independently.
+// The final call (32) can serve as its own binding for a single input.
+let replay_step : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b scope item prior_ty -> (
+    let prev := first b item;
+    let (head, ty, names) := match tag_of b prev with
+      | 92 when prev < item -> (
+        let result := match arena.enter b with
+          | _ when failed b -> (0, 0, 0)
+          | _               -> replay_step b scope prev 0;
+        match arena.leave b 1 with
+          | 0 -> (0, 0, 0)
+          | _ -> result
+      )
+      | 12 -> (
+        let ty := match prior_ty with
+          | 0 -> kernel.verify_open b scope prev
+          | _ -> prior_ty;
+        (prev, ty, 0)
+      )
+      | _  -> (kernel.invalid_evidence b, 0, 0);
+    let arg  := second b item;
+    let _    := kernel.verify_input b scope head ty names arg;
+    let body := third b head;
+    let env  := match tag_of b item with
+      | _ when failed b                 -> 0
+      | 32 when names = 0               -> item
+      | 92 when 0 < body - third b item -> kernel.invalid_evidence b
+      | _                               -> bind_argument b head arg names;
+    (body, third b ty, env)
   )
 
 // Only the verdict survives these checks. All inputs still needed
@@ -152,13 +128,6 @@ let {super} release_check : bytes -> u32 -> u32 :=
         0
       )
     | _                                        -> 0
-
-// The first step starts at the outer lambda. A later one starts
-// at the lambda checked against the previous prefix's third field.
-let saved_body : bytes -> u32 -> u32 :=
-  | b prev -> match tag_of b prev with
-    | 92 -> third b (third b prev)
-    | _  -> third b prev
 
 // When the inputs decide equality, no frame has to wait for the bodies.
 // Both paths check usages, labels and braces in the empty environments.
