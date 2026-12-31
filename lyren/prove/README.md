@@ -162,9 +162,14 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
   At every unsigned width, `j - 0` always fits. With a positive
   literal `d`, a guard `n ≤ j` suffices for `j - d` when `d ≤ n`, and
   `n < j` suffices when `d - 1 ≤ n`.
-  A left shift of a word by a literal count `d` from 1 to 31 fits when
-  the guard puts `j` strictly below `2^(32 - d)`. A shift by zero preserves
-  the word. The count must still be in range.
+  A left shift of an unsigned input by a positive literal count `d`
+  fits width `w` when the guard puts `j` strictly below `2^(w - d)`.
+  Where this bound needs more than a word, a strict bound of `2^32 - 1`
+  suffices. A shift by zero preserves the input. The count must still
+  be in range. For a sum or product above that requires `j << d` below
+  a positive word limit `L`, the guard can bound `j` by
+  `floor((L - 1) / 2^d)`. The [shift tests](tests/shifts.lyr) cover
+  the boundary and the first offset that can wrap.
   [The test](facts.lyr) checks up to eight of the latest visible facts.
   A negated comparison reverses the operands and exchanges `<` with `≤`.
   For example, after an arm `| _ j when 16 ≤ j -> j`, the next arm knows

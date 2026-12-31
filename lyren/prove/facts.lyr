@@ -11,7 +11,7 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, get4, put4, slack)
 let env.package.steps
 let env.package.steps.(
-  atmost, both, denied, either, free, less, related, truth, unstated
+  atmost, both, computed, denied, either, free, less, related, shifted, truth, unstated
 )
 
 // The registers of this file, then its tables: a word for each fact, two for each
@@ -203,11 +203,32 @@ let upper_limit : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
     | _ when d = 0      -> true
     // Numerals occupy one word. If the guard bounds x below the
     // largest word, the sum and product both fit in two words.
-    | _ when width = 64 -> guarded_unsigned p x width top false
+    | _ when width = 64 -> below_limit p x width top
     | _ when multiply -> match d with
       | 1 -> true
-      | _ -> guarded_unsigned p x width (top / d + 1) false
-    | _               -> guarded_unsigned p x width (top - d + 1) false
+      | _ -> below_limit p x width (top / d + 1)
+    | _               -> below_limit p x width (top - d + 1)
+
+// A scaled index (x << d) below a positive limit L needs
+// x <= floor((L - 1) / 2^d). L fits in a word, so only zero can
+// qualify at d >= 32. Check one literal shift at the same width.
+let below_limit : bytes -> u32 -> u32 -> u32 -> bool :=
+  | p x width limit -> match steps.value_kind p x with
+    | computed -> match steps.operation_of p x with
+      | shifted -> match true with
+        | _ when 0 < steps.form_of p x - width -> false
+        | _ when literal_count p x -> (
+          let d := steps.first p (steps.second p x);
+          guarded_unsigned p (steps.first p x) width (before_shift limit d) false
+        )
+        | _                        -> false
+      | _       -> false
+    | _        -> guarded_unsigned p x width limit false
+
+let before_shift : u32 -> u32 -> u32 :=
+  | limit d -> match d < 32 with
+    | true  -> (limit - 1) / steps.two_to d 1 + 1
+    | false -> 1
 
 // Once both operands fit an unsigned width, x - d cannot exceed x.
 // Only the right operand may be the offset. In particular, 0 - x can
@@ -244,16 +265,27 @@ let {package} guarded_count : bytes -> u32 -> bool :=
       | false -> false
   )
 
-// A nonzero left shift by d fits a word precisely below 2^(32 - d).
-// A shift by zero preserves the input and needs no upper guard.
+// A nonzero left shift by d fits an unsigned width w below 2^(w - d).
+// If that power needs more than a word, a strict word bound suffices.
 let {package} shift_fits : bytes -> u32 -> bool :=
-  | p step -> match steps.form_of p step with
-    | 32 -> match literal_count p step with
+  | p step -> (
+    let width := steps.form_of p step;
+    match steps.natural_form width with
       | false -> false
-      | true  -> match steps.first p (steps.second p step) with
-        | 0 -> true
-        | d -> guarded_word p (steps.first p step) (steps.two_to (32 - d) 1) false
-    | _  -> false
+      | true  -> match literal_count p step with
+        | false -> false
+        | true  -> match steps.first p (steps.second p step) with
+          | 0 -> true
+          | d -> (
+            let limit := shift_limit (width - d);
+            guarded_unsigned p (steps.first p step) width limit false
+          )
+  )
+
+let shift_limit : u32 -> u32 :=
+  | bits -> match bits < 32 with
+    | true  -> steps.two_to bits 1
+    | false -> 0 - 1
 
 // Either 0 < x or 1 <= x proves that a free word is positive.
 let {package} positive_word : bytes -> u32 -> bool :=
