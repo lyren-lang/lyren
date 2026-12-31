@@ -106,6 +106,8 @@ In `size (view (open 1))` or `let v := view (open 1);`, temporary owners live un
 
 Earlier operands must still run first (`comes_before`, `keeps_lenders`). Unsupported: behind non-liftable operands (`xs[i] + size (view (open 1))`), owners holding loans/functions, loans captured by closures/futures/tasks/cells/failures, positions forbidding `let` (defaults, proof targets), and non-plain-function builtins (`cell.set c (size (view (open 1)))`). Immediate copies (`(view (open 1)).id`) need no row. Surely returning a temporary's loan rejects `ownership`; doubtful ones give `unsupported region`.
 
+A number without a name (`same 5`, `add (n + 1)`) needs no such row: its place lasts until the body or the `attempt` scope around the call ends. A body checks what leaves it in `leave_body`, and an `attempt` scope in `leave_attempt` ([caught_loans.lyr](caught_loans.lyr)). So `let k := add 5;` keeps the number, while `with attempt (add 5)` and `| () -> add 5` reject `ownership`.
+
 ## Open parts
 
 The following produce `unsupported region` (never accepted):
