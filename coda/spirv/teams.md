@@ -620,15 +620,15 @@ rose from 257 to 406 µs. At 1,048,576 the records were identical.
 
 ### Automatic folds
 
-For at least 8,192 inputs, a fold batches eight contributions per lane
-when its verified loop body occupies at most 96 bytes before the terminator.
-This compiler limit caps code growth. Longer expressions keep the
-single-term path. Each lane visits positions 64 apart with a separate
-index and input for every term. Mask the whole contribution at each
-missing position. For example, `input[i] + i` can still contribute i if
-only the load returns zero.
+A verified fold body of at most 96 bytes before its terminator batches
+eight terms per lane from 8,192 inputs. At 6,144 to 8,191, batch only
+if the last 512-word group has six or seven full stripes and a partial
+one. Longer bodies keep the single-term loop. Repeated calls can benefit,
+but at 8,191 the first SwiftShader launch rose from 43 to 63 ms.
+Each term uses its own index and input, 64 apart. Mask the entire term
+since a padded zero load still contributes i in `input[i] + i`.
 
-If 1 through 384 words remain after the complete 512-word batches,
+For batched folds with 1 through 384 words after the full batches,
 evaluate those words first with their original indices. Use their sum
 as the initial carry. Otherwise keep the tail in the loop. Omit checks
 only for stripes that fit even in the last batch. With 448 words left,
@@ -642,8 +642,8 @@ It computes the wrapping sum independently after every input change.
 
 ```bash
 "$D/coda_asm" < tests/compiler/coda/graph/modules/indexed_fold.coda > "$D/index.cw"
-for n in 8191 8192 8193 8576 8577 8640 8641 8703 16383 65536 131073 262145 349525 \
-         524287 524288 1048065 1048575 1048576; do
+for n in 6143 6527 6529 6592 6593 8191 8192 8193 8576 8577 8640 8641 8703 \
+         16383 65536 131073 262145 349525 524287 524288 1048065 1048575 1048576; do
   { echo "DP auto $n 1 1 indexed"; echo 'kernel indexed'; cat "$D/index.cw"; } > "$D/in"
   "$before" < "$D/in" > "$D/old.rows"
   "$D/compile_spirv" < "$D/in" > "$D/new.rows"
