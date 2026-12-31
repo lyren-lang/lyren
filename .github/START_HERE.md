@@ -177,12 +177,13 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
   run `lyr check --dependent fuel_probe.lyr` beside the three imported theorem files.
   On Darwin arm64,
   [reusing projections](../lyren/compiler/dependent/trusted.md#dependent-projections)
-  raises the count from twenty at `88f8343dac` to twenty-one copies of
-  `functions_pairs` (suffixes `_2` through `_21` after the first). The next
-  copy gives E39 during kernel replay. Export with an empty policy rises
+  raised the count from twenty at `88f8343dac` to twenty-one copies of
+  `functions_pairs`. [Releasing scratch between pair comparisons](../lyren/compiler/dependent/trusted.md#rechecking-shared-terms)
+  raises it to twenty-two (suffixes `_2` through `_22` after the first).
+  The next copy gives E39 during kernel replay. Export with an empty policy rises
   from seventeen to eighteen. The nineteenth runs out of records during replay.
   With [variable lookup](../tests/compiler/evidence/usages.md#looking-up-a-variable),
-  requests D and P also check twenty-one copies, up from twenty at `d33207bfb9`.
+  requests D and P check twenty-one copies, up from twenty at `d33207bfb9`.
   The [shorter scan](../tests/compiler/evidence/usages.md#scanning-an-older-domain)
   lets request E with an empty policy export eleven extra uses of `product_kept`
   in `limits.lyr`, up from ten at `7617c8daf9`.

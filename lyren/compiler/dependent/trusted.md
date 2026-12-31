@@ -96,7 +96,13 @@ reach only one in four. Each hit requires the full record address.
 
 A permanent type or constant universe survives one recheck. A scratch
 type lasts one round. During replay, a value check using more than
-1/32 of the remaining records can start a fresh round.
+1/32 of the remaining records can start a fresh round. When comparing
+two open pairs, only a Boolean survives the comparison of their types
+or their first components. All terms and environments needed by the
+next comparison predate the saved cursor. [The same release rule](kernel_calls.lyr)
+applies after each of these checks. Advance the round before restoring
+the cursor so that reopening a term cannot return a cached application
+whose record now holds a different field. See [record cases 113–121](../../../tests/compiler/evidence/mutations.md#records-casesrecordslyr).
 
 On a formation miss, a cached `sort_code + k` derivation (`t : type k`, constant `k < 10^9`) satisfies formation directly; record-typed derivations still take normal formation (so [record case 47](tests/cases.records.lyr), where `t : (bool, bool)`, still fails at `main`). `derive_step` inherits pending leaves; `closed_binder` and `form_closed_arrow` [tail-call](../../.x/spec/s0/nested-calls.md#loops) body checks and cache only closed results.
 

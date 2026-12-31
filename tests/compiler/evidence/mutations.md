@@ -45,7 +45,7 @@ All rejections exit `1` with `<CODE>@<OFFSET>` + LF; accepted cases exit `0` wit
 
 ## Records (`cases.records.lyr`)
 
-Bytes `31`, `38`, `50`, `51`, `56`, `57`, `59`, `60`, and `62–79` exit `0, K`; all others exit `1` with [E38 or E39](damaged.lyr) + LF:
+Bytes `31`, `38`, `50`, `51`, `56`, `57`, `59`, `60`, and `62–118` exit `0, K`; all others exit `1` with [E38 or E39](damaged.lyr) + LF:
 
 | Bytes | Evidence |
 | --- | --- |
@@ -56,7 +56,17 @@ Bytes `31`, `38`, `50`, `51`, `56`, `57`, `59`, `60`, and `62–79` exit `0, K`;
 | `31`–`37` | Opaque defs: valid (`31`: `0, K`), self-value (`32`), older->younger (`33`), `true : u32` (`34`), cleared obligation (`35`), captures `main` input `x` (`36`), pre-marked self-value (`37`). |
 | `38`–`47` | 3-input call prefixes valid (`38`: `0, K`), bad type/val/unused inputs (`39–41`), self-headed prefix (`42`), prior lambda as next (`43`), wrong result (`44`), `.2` projection (`45–46`: fails `prepare_term`/`derive_projection`), `(true, false)` as domain (`47`). |
 | `48`–`56` | Shared type in `t -> t` key (`48–49`, `55` fail; `50`, `56` `0, K`); inferred id-on-`true` (`51`: `0, K`; bad level/type/result `52–54`). |
-| `57`–`79` | `g := f` open `| x -> f x` full arena (`57`: `K`; `f := g` `58`: `E39@49`; with room `g x` `59`: `K`); labeled tail full arena (`60`: `K`; `61` fails; `62–63`: `p.0` specialization `K`); [repeated type parameters](usages.md#repeated-type-parameters) (`64–79`: `0, K`). |
+| `57`–`63` | `g := f` open `| x -> f x` full arena (`57`: `K`; `f := g` `58`: `E39@49`; with room `g x` `59`: `K`); labeled tail full arena (`60`: `K`; `61` fails; `62–63`: `p.0` specialization `K`). |
+| `64`–`112` | [Repeated type parameters](usages.md#repeated-type-parameters) (`0, K`). |
+| `113`–`121` | [Comparing open pairs](../../../lyren/compiler/dependent/tests/pairs.lyr) with one or two spare records. |
+
+Compare `(g x, h x)` at `(f x, f x)` under `x := y` with its instance at `y`.
+Each field needs one scratch record. Case `113` expects equality. Cases
+`114–116` change the argument in the type, first or second component
+respectively and expect inequality. With two slots, `117–118` reopen `f x`
+after `h y` has overwritten the record for `f y`. It must still equal `f y`
+and differ from `h y`. With one slot, `119–121` expect `E39@91` outside kernel
+replay, with no active round or in the last round, respectively.
 
 ## Paths, numbers, orders, transports, compositions, and higher sums
 
