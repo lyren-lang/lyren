@@ -257,3 +257,41 @@ by -2.1% (16 wins). Seven ASCII bytes without LF changed by -0.7%
 (13 wins, +1.2% cycles and +4.0% instructions). Native size stayed
 at 33,896 bytes and median peak footprint fell by 16 KiB. A Wasm
 export returning the line slice grew from 503 to 632 bytes.
+
+## URL component decoding on Apple M2 Max
+
+Compare `percent.into` at `cfa66eb21e` with the four-byte scan using
+the packed tools including #9344 and the same Full release setup as
+for hex input. The initial NEON scan still ends at the provider span.
+Inside a chunk, plain bytes go to private scratch. A packed XOR,
+subtraction and high-bit test locate the first percent sign. AArch64
+uses byte loads and shifted ORs to form the word. Only the bytes
+before that sign count toward the output.
+
+Read a little-endian 16-bit decoded length, the expected bytes and
+the URL spelling. Use Python's `urllib.parse.unquote_to_bytes` for
+the answers. Start each call with the same vector truncated to zero,
+check success and length, then compare the final contents. Join the
+166 names from `git ls-files 'lyren/std/next/*.lyr'` with `%0A`.
+For the second run also replace each slash with `%2F`. Use Python's
+`quote_from_bytes` on the lexer with its default safe characters.
+Use the mixed and long queries in [the HTTP measurements](http.md)
+and repeat `%c3%A9%2F` 100 times for the dense case.
+
+After two warm-up pairs, alternate 25 process pairs per input. Include
+startup and input in median times in ms. Changes are paired medians.
+
+| Input | Calls | Before | After | Time | Cycles | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Paths | 1,024 | 13.35 | 8.73 | -34.5% | -46.5% | -32.5% |
+| Escaped paths | 1,024 | 15.74 | 9.99 | -36.3% | -46.8% | -23.0% |
+| Lexer source | 1,024 | 84.22 | 34.56 | -59.0% | -61.6% | -14.3% |
+| Mixed query | 120,000 | 14.42 | 11.25 | -22.2% | -28.5% | -19.2% |
+| Dense | 16,000 | 15.55 | 13.97 | -9.9% | -12.9% | -14.7% |
+| Long query | 16,000 | 6.67 | 6.68 | +0.2% | +0.1% | 0.0% |
+
+The first four inputs won every pair and the dense case won 24.
+The long query with no escapes won 10. The short `foo=100%25`
+control took 0.1% more time. Both native programs were 33,896 bytes
+and median peak footprint fell by 16 KiB. The Wasm export checking
+decoded bytes and error offsets grew from 3,910 to 4,194 bytes.

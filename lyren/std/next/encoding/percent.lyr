@@ -306,23 +306,54 @@ let into_chunk :
 let decode_chunk :
   ref (array u8 256) -> u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 ->
     u64 / state s :=
-  | values rem at data buf out
-    when 0 < rem ∧ at < slice.len data ∧ out < slice.len buf -> (
-      let b    := data[at];
-      let code := match b with
-        | 37 -> decode_esc values at data
-        | _  -> u32 b;
-      match code < 512 with
-        | true  -> (
-          buf[out] := u8 (code & 255);
-          let next := match code < 256 with
-            | true  -> at + 1
-            | false -> at + 3;
-          decode_chunk values (rem - 1) next data buf (out + 1)
-        )
-        | false -> ((u64 at << 32) | u64 out)
-    )
+  | values rem at data buf out when 0 < rem ∧ at < slice.len data -> (
+    let current := data[at];
+    match current with
+      | 37 when out < slice.len buf -> (
+        let code := decode_esc values at data;
+        match code < 512 with
+          | true  -> (
+            buf[out] := u8 (code & 255);
+            decode_chunk values (rem - 1) (at + 3) data buf (out + 1)
+          )
+          | false -> ((u64 at << 32) | u64 out)
+      )
+      | _
+        when 4 ≤ rem
+          ∧ 4 ≤ slice.len data
+          ∧ at ≤ slice.len data - 4
+          ∧ 4 ≤ slice.len buf
+          ∧ out ≤ slice.len buf - 4 -> (
+            // Only the prefix before the next % leaves this private buffer.
+            // The rest will be overwritten or left beyond the returned count.
+            let word := pack data[at] data[at + 1] data[at + 2] data[at + 3];
+            buf[out] := u8 (word & 255);
+            buf[out + 1] := u8 ((word >> 8) & 255);
+            buf[out + 2] := u8 ((word >> 16) & 255);
+            buf[out + 3] := u8 ((word >> 24) & 255);
+            // XOR turns % into zero. Subtracting one marks zero bytes
+            // in their high bits. A borrow may mark a later byte too,
+            // so take only the first hit. The first byte was plain.
+            let diff := word ^ 0x25252525;
+            let mask := (diff - 0x01010101) & ~diff & 0x80808080;
+            match mask with
+              | 0 -> decode_chunk values (rem - 4) (at + 4) data buf (out + 4)
+              | _ when 0 < (mask & 0x8000)   ->
+                decode_chunk values (rem - 1) (at + 1) data buf (out + 1)
+              | _ when 0 < (mask & 0x800000) ->
+                decode_chunk values (rem - 2) (at + 2) data buf (out + 2)
+              | _ -> decode_chunk values (rem - 3) (at + 3) data buf (out + 3)
+          )
+      | _ when out < slice.len buf -> (
+        buf[out] := current;
+        decode_chunk values (rem - 1) (at + 1) data buf (out + 1)
+      )
+      | _                          -> ((u64 at << 32) | u64 out)
+  )
   | _ _ at _ _ out -> ((u64 at << 32) | u64 out)
+
+let pack : u8 -> u8 -> u8 -> u8 -> u32 :=
+  | a b c d -> (u32 a | (u32 b << 8) | (u32 c << 16) | (u32 d << 24))
 
 // 256..511 for a valid %XX escape, 512 for a truncated or non-hex escape.
 let decode_esc : ref (array u8 256) -> u32 -> bytes -> u32 :=
