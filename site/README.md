@@ -182,6 +182,10 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
 - Type notes use `// ^?` on its own line with spaces counting UTF-8 bytes (see
   [functions](guide/functions.en.md)). [examples.lyr](ui/examples.lyr) strips labels on
   copy, highlights fences up to 12 KiB, and omits labels for unresolved names.
+- [Listing names](core/listing_names.lyr) indexes earlier spellings for keyboard
+  focus. Each listing starts fresh, including names in comments and strings. The
+  table uses bytes 16,384 through 41,471 of the [index](tools/index.lyr) only
+  for the 12 KiB listings. Playground sources can occupy this region themselves.
 - Hovering/focusing/tapping a listing name or prose keyword opens its [card](DESIGN.md#cards)
   via `card.wasm` ([card.lyr](ui/card.lyr)) and `words.txt` ([words.lyr](tools/words.lyr),
   from [std/core](../lyren/std/core) comments and [words.ja.txt](ui/words.ja.txt);

@@ -1,0 +1,105 @@
+// Only the first spelling of a typed name takes a keyboard stop. Like the
+// listing itself, the search counts words inside strings and comments too.
+let env.core.(
+  arith.(div, mod),
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(state),
+  mem.(mut, ref),
+  num.(u8, u32),
+)
+let env.site.core.card_text.(same)
+
+let {pub} letter : u32 -> bool :=
+  | 95                 -> true
+  | c when c - 65 < 26 -> true
+  | c -> c - 97 < 26
+
+let {pub} name_end : ref (slice u8) -> u32 -> u32 :=
+  | s i when i < slice.len s -> (
+    let c := u32 s[i];
+    match letter c ∨ c - 48 < 10 with
+      | true  -> name_end s (i + 1)
+      | false -> i
+  )
+  | _ i -> i
+
+// analyze_in has copied at most 12288 bytes and a zero terminator into
+// the index. Use its free space before the symbol buckets at 81920.
+// Links and 256 bucket heads hold a previous offset plus one, or zero.
+let heads := 16384
+
+let links := 16896
+
+let {pub} prepare : mut (slice u8) -> u32 -> () / state :=
+  | s n when n ≤ 12288 ∧ links + 2 * n ≤ slice.len s -> (
+    let count := match n < 512 with
+      | true  -> 16
+      | false -> 256;
+    clear s heads (heads + 2 * count);
+    scan s 0 n n
+  )
+  | _ _ -> ()
+
+let clear : mut (slice u8) -> u32 -> u32 -> () / state :=
+  | s i end when i < end ∧ i < slice.len s -> (
+    s[i] := 0;
+    clear s (i + 1) end
+  )
+  | _ _ _ -> ()
+
+let scan : mut (slice u8) -> u32 -> u32 -> u32 -> () / state :=
+  | s i n left when 0 < left ∧ i < n ∧ i < slice.len s -> (
+    let c := u32 s[i];
+    match letter c with
+      | false -> scan s (i + 1) n (left - 1)
+      | true  -> (
+        let end    := name_end s (i + 1);
+        let hash   := c * 31 + end - i;
+        let bucket := match n < 512 with
+          | true  -> heads + 2 * mod hash 16
+          | false -> heads + 2 * mod hash 256;
+        chain s bucket (links + 2 * i) (i + 1);
+        scan s end n (left - 1)
+      )
+  )
+  | _ _ _ _ -> ()
+
+let chain : mut (slice u8) -> u32 -> u32 -> u32 -> () / state :=
+  | s head slot value
+    when head < slice.len s
+      ∧ head + 1 < slice.len s
+      ∧ slot < slice.len s
+      ∧ slot + 1 < slice.len s -> (
+        s[slot] := s[head];
+        s[slot + 1] := s[head + 1];
+        s[head] := u8 (mod value 256);
+        s[head + 1] := u8 (mod (div value 256) 256);
+        ()
+      )
+  | _ _ _ _ -> ()
+
+let {pub} earlier : ref (slice u8) -> u32 -> u32 -> bool :=
+  | s i end when i < end ∧ end ≤ 12288 -> previous s i end i i
+  | _ _ _ -> false
+
+// A bucket hit is only a candidate. Check the complete word before
+// dropping a focus stop, even on a length collision.
+let previous : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | _ _ _ _ 0 -> false
+  | s i end pos left -> (
+    let slot := links + 2 * pos;
+    match before s slot with
+      | 0 -> false
+      | p when p ≤ pos -> (
+        let at := p - 1;
+        match name_end s at with
+          | stop when decide_bool (stop - at = end - i) ∧ same s i end at -> true
+          | _ -> previous s i end at (left - 1)
+      )
+      | _              -> false
+  )
+
+let before : ref (slice u8) -> u32 -> u32 :=
+  | s i when i < slice.len s ∧ i + 1 < slice.len s -> u32 s[i] + u32 s[i + 1] * 256
+  | _ _ -> 0
