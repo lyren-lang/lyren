@@ -222,7 +222,8 @@ pending addition still needs room for the state it awaits.
 [`defer`](../elaborate/cleanups.lyr) runs its work on the way of a cancellation too. There
 its turns do not give way, as in the evaluator, so nobody polls a child again that it
 cancelled. A cancellation at a turn of the work waits in the frame until the work is
-through, see [stop_works.lyr](stop_works.lyr).
+through, see [stop_works.lyr](stop_works.lyr). The work of a `defer` inside such a work
+waits with it.
 [task_programs.txt](../../tests/compiler/coda/next/task_programs.txt) compares the order of
 turns, drops and cleanups with the evaluator.
 
