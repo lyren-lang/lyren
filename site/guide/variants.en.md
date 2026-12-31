@@ -32,7 +32,7 @@ let pitch := (
 A function over a sum has one clause for each case.
 
 ```lyren
-let name : pitch -> string :=
+let name : pitch -> string / alloc, fail oom :=
   | do -> "do"
   | re -> "re"
   | mi -> "mi"

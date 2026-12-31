@@ -32,7 +32,7 @@ let pitch := (
 直和を受け取る関数には，場合ごとに節を一つずつ書きます．
 
 ```lyren
-let name : pitch -> string :=
+let name : pitch -> string / alloc, fail oom :=
   | do -> "do"
   | re -> "re"
   | mi -> "mi"

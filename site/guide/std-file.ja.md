@@ -71,10 +71,10 @@ let add : ref string -> () / fs.write, log, alloc, fail oom :=
   | item when text.has "\r" (string.view item) -> println "give one nonempty line"
   | item -> fs.append_text "shop.txt" "${item}\n" |> told
 
-let clear : () -> () / fs.write, log :=
+let clear : () -> () / fs.write, log, alloc, fail oom :=
   | () -> fs.remove_file "shop.txt" |> told
 
-let told : result () io_error -> () / log :=
+let told : result () io_error -> () / log, alloc, fail oom :=
   | ok _      -> println "done"
   | err cause -> println (reason cause)
 ```
@@ -234,7 +234,7 @@ wed.txt: there is no such file
 | `host.arguments` | `() -> list string / alloc, fail oom, io` | すべての引数のリスト |
 | `host.variable` | `ref string -> result (option string) io_error / process` | 環境変数 |
 | `host.warn` | `ref string -> () / io, alloc, fail oom` | エラー出力に 1 行書く |
-| `host.reason` | `io_error -> string` | 失敗の理由を言葉にする |
+| `host.reason` | `io_error -> string / alloc, fail oom` | 失敗の理由を言葉にする |
 
 `--seed 4` のようなオプションは `env.std.flags` で読みます．メモリに収まらないほど大きなファイルは，[`env.std.text.scan`](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/scan.md) で 1 行ずつ読みます．
 

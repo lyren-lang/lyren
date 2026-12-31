@@ -81,7 +81,7 @@ test('indexed lessons distinguish missing bytes from data', async () => {
       ['9', '?\n', ['b < 58', 'b < 57']],
       ['7', '7\n',
         ['mem.(ref)', 'effect.(fail), failure.(oom), mem.(alloc, ref)'],
-        ['-> string :=', '-> string / alloc, fail oom :='],
+        ['-> str :=', '-> string / alloc, fail oom :='],
         ['"D"', '"${u8 b - 48}"']]
     ]],
     ['packets', 'AZ', 'Z\n', [

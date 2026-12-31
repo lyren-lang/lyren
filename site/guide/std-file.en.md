@@ -71,10 +71,10 @@ let add : ref string -> () / fs.write, log, alloc, fail oom :=
   | item when text.has "\r" (string.view item) -> println "give one nonempty line"
   | item -> fs.append_text "shop.txt" "${item}\n" |> told
 
-let clear : () -> () / fs.write, log :=
+let clear : () -> () / fs.write, log, alloc, fail oom :=
   | () -> fs.remove_file "shop.txt" |> told
 
-let told : result () io_error -> () / log :=
+let told : result () io_error -> () / log, alloc, fail oom :=
   | ok _      -> println "done"
   | err cause -> println (reason cause)
 ```
@@ -235,7 +235,7 @@ An `io_error` says why something did not work, such as `missing`, `denied` or `f
 | `host.arguments` | `() -> list string / alloc, fail oom, io` | All arguments as a list |
 | `host.variable` | `ref string -> result (option string) io_error / process` | An environment variable |
 | `host.warn` | `ref string -> () / io, alloc, fail oom` | Writes a line to the error stream |
-| `host.reason` | `io_error -> string` | What went wrong, in words |
+| `host.reason` | `io_error -> string / alloc, fail oom` | What went wrong, in words |
 
 `env.std.flags` reads options such as `--seed 4`. A file that is too large for memory can be read line by line with [`env.std.text.scan`](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/scan.md).
 
