@@ -264,6 +264,12 @@ and the module index. The 32,768 rows reserve 384 KiB. The
 [batch test](tests/separate_declarations.lyr) selects the last two
 declarations and rejects a shortened final frame and one extra row.
 
+Selecting any declaration marks its module. Core imports consult that
+mark because they are kept exactly when the provider contributes a
+declaration. After selection, the topological walk reuses the mark for
+visits. The [core import test](tests/separate_names.lyr) alternates
+between selecting a final declaration and keeping just the module header.
+
 The splitter shares 640 KiB between three passes. During selection it
 records every newly occupied hash key, at most 512 KiB across both
 tables. Once the row marks and order are final it clears the keys.
