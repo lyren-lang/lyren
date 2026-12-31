@@ -215,10 +215,103 @@ let edge_is_empty : bytes -> u32 -> bool :=
 
 // Take the first edge if the branch w goes, or else the second one.
 let two_ways : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b follower w yes no to -> match follower with
-    | _ when cells.load b yes = follower ->
-      dispatch.case_edge b (branches.unless w) no to |> last_edge b follower yes
-    | _ -> dispatch.case_edge b w yes to |> last_edge b follower no
+  | b follower w yes no to -> match try_choose b follower w yes no to with
+    | 0   -> match follower with
+      | _ when cells.load b yes = follower ->
+        dispatch.case_edge b (branches.unless w) no to |> last_edge b follower yes
+      | _ -> dispatch.case_edge b w yes to |> last_edge b follower no
+    | end -> end
+
+// Both edges of a condition can reach one block with one differing word input in
+// registers. Choose it with cmov instead of a branch over a move.
+let try_choose : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b follower condition yes no to -> match condition < 16 with
+    | false -> 0
+    | true  -> (
+      let target := cells.load b yes;
+      match cells.load b no = target with
+        | false -> 0
+        | true  -> match dispatch.is_level b target with
+          | false -> 0
+          | true  -> (
+            let count := cells.load b (yes + 2);
+            let first := flow.first_value b target;
+            let found := choose_scan b first (yes + 4) (no + 4) 0 count 0;
+            match found with
+              | 0 -> 0
+              | _ -> choose_word b follower condition target first (found - 1)
+                  (yes + 4) (no + 4) to
+          )
+    )
+
+let choose_scan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first y_at n_at i count found -> match i with
+    | _ when i = count -> found
+    | _ -> (
+      let next := choose_input b (first + i) (cells.load b y_at)
+        (cells.load b n_at) i found;
+      match next with
+        | 65535 -> 0
+        | _     -> choose_scan b first (y_at + 2) (n_at + 2) (i + 1) count next
+    )
+
+let choose_input : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v yv nv i found -> (
+    let dst := tables.spot b v;
+    match dst with
+      | 0 -> found
+      | _ when yv = nv   -> match tables.spot b yv = dst with
+        | true  -> found
+        | false -> 65535
+      | _ when 0 < found -> 65535
+      | _ -> match choice_word b v yv nv with
+        | true  -> i + 1
+        | false -> 65535
+  )
+
+let word_register : bytes -> u32 -> u32 :=
+  | b v -> match tables.spot b v with
+    | 0 -> 16
+    | _ -> values.register b v
+
+let choice_word : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v yv nv -> match marks.kind b v = marks.word with
+    | false -> false
+    | true  -> match marks.kind b yv = marks.word with
+      | false -> false
+      | true  -> match marks.kind b nv = marks.word with
+        | false -> false
+        | true  -> match values.register b v < 16 with
+          | false -> false
+          | true  -> match word_register b yv < 16 with
+            | false -> false
+            | true  -> match word_register b nv < 16 with
+              | false -> false
+              | true  -> match word_register b yv = word_register b nv with
+                | true  -> false
+                | false -> true
+
+let choose_word :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b follower condition target first index yes_at no_at to -> (
+    let v    := first + index;
+    let yv   := cells.load b (yes_at + 2 * index);
+    let nv   := cells.load b (no_at  + 2 * index);
+    let d    := values.register b v;
+    let yr   := word_register b yv;
+    let nr   := word_register b nv;
+    let type := values.load_width b v;
+    let next := match d = nr with
+      | true  -> encoder.conditional_move b type condition d yr to
+      | false -> match d = yr with
+        | true  -> encoder.conditional_move b type (branches.unless condition) d nr to
+        | false -> values.move b d nr to
+            |> encoder.conditional_move b type condition d yr;
+    let _ := forms.forget_zero b;
+    match target = follower with
+      | true  -> next
+      | false -> shorts.to_block b branches.jump target next
+  )
 
 // Keep range and bit tests when consecutive edges carry identical arguments.
 // Distinct edges can be indexed directly or searched with one loaded key.
