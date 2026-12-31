@@ -356,7 +356,8 @@ let take : mut (option (box u32)) -> option (box u32) / state :=
   The caller may own the collection or hold a `mut` loan of it.
   This also works within a mutable slice. A disjoint part of the parent
   can remain lent across the call.
-  Either index may be a numeral. The declared function must take
+  Parentheses around a collection, an index or an element preserve the
+  place. Either index may be a numeral. The declared function must take
   exactly those two inputs and return such a scalar or unit. The call holds
   the whole collection exclusively until it returns. Bounds checks cannot
   substitute for a proof of disjointness. A missing proof rejects the loan
@@ -364,7 +365,7 @@ let take : mut (option (box u32)) -> option (box u32) / state :=
   [MEM.BORROW.681–693](../.x/tests/ownership/borrows/disjoint.lyr),
   [MEM.BORROW.694–714](../.x/tests/ownership/borrows/collection_indices.lyr),
   [MEM.BORROW.715–721](../.x/tests/ownership/borrows/characters.lyr) and
-  [MEM.BORROW.722–733](../.x/tests/ownership/borrows/mixed_indices.lyr).
+  [MEM.BORROW.722–738](../.x/tests/ownership/borrows/mixed_indices.lyr).
 - The new contents may not lie in an arena that ends before the place, also where a
   callee puts them there. A swap may put the contents of each place into the other one,
   so both have to end before the arenas of both, as `x` and `y` with an older arena.
