@@ -123,8 +123,10 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
 - A quotient and a remainder are the exact ones if the divisor is proved to be above zero
   and the dividend not to be below zero. Then all four functions of [chapter
   16](../.x/spec/16-division.md#arithmetic) agree. A positive number step or a
-  free `u32` with a visible lower bound of at least one needs no search for
-  its sign. The latter uses the same eight-fact window as subtraction.
+  free unsigned word with a visible lower bound of at least one needs no
+  search for its sign. For example, after a guard `j < 1` fails, the
+  divisor in `div 7 j` is positive. At every unsigned width this uses
+  the same eight-fact window as subtraction.
   Other divisors still need the ordinary proof. The index bound and the
   separate check for division by zero remain in force.
 - If only the divisor `k` is proved to be above zero, `x` has a sign that nobody knows.
