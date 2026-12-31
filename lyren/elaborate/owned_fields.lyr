@@ -22,6 +22,57 @@ let field_cleanup : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _                                                   -> 0
   )
 
+// Moving the duty into an arm must not reverse two cleanups. A final
+// boolean match after calls and literal bindings has no later work
+// and no intervening owner to end first.
+let field_exit : bytes -> u32 -> u32 :=
+  | b step -> match true with
+    | _ when step = 0              -> 0
+    | _ when branches_owner b step -> step
+    | _ when node_kind b step = tree_apply -> field_exit b (next_sibling b step)
+    | _ when local_owner b step = 0        -> 0
+    | _ -> (
+      let value := input_place b (local_source b step);
+      match node_kind b value with
+        | 1 when denoted_word b value - 3 < 2 -> field_exit b (next_sibling b step)
+        | _                                   -> 0
+    )
+
+// In the chosen arm, move the whole receiver once to a local whose
+// required projections replace the outer duty before any field moves.
+let take_field_arm : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit body name owner -> (
+    let steps := input_place b body;
+    let first := first_child b steps;
+    match true with
+      | _ when opposite (node_kind b steps = tree_sequence) -> 0
+      | _ when local_owner b first = 0 -> 0
+      | _ when opposite (takes_projection b first owner) -> 0
+      | _ -> match field_cleanup b unit name owner first with
+        | 0 -> 0
+        | _ when tight b 4 (node_start b first) -> 0
+        | call -> (
+          let own   := copy_node b owner;
+          let local := kept_binding b own (copy_node b owner);
+          // The deferred work gives its private names distinct offsets
+          // within the binding. The receiver alone may be one byte long.
+          let _ := store_word b (local + 4) (node_start b first);
+          let _ := store_word b (local + 8) (node_end   b first);
+          let _ := store_word b (local + 16) first;
+          let _ := hold b steps local;
+          let _ := schedule_field b call own local (local + 16);
+          local
+        )
+  )
+
+let takes_projection : bytes -> u32 -> u32 -> bool :=
+  | b first owner -> (
+    let part := input_place b (local_source b first);
+    match node_kind b part = tree_select with
+      | false -> false
+      | true  -> same_owner b (input_place b (first_child b part)) owner
+  )
+
 // A projection can occur in any expression of the protected body.
 // Stop at a rebinding. The checker resolves the actual binding.
 let projects_owner : bytes -> u32 -> u32 -> bool :=
@@ -114,6 +165,9 @@ let schedule_field : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let args := copy_fields b path owner span;
         let work := drop_call b helper args start end;
         let _    := put (b, work + 3, cleanup_field);
+        let _    := match node_kind b span = tree_binding with
+          | true  -> put (b, span + 3, cleanup_field)
+          | false -> 0;
         schedule_work b span link work
       )
   )

@@ -192,6 +192,13 @@ in the selected arm disarms it. A `next` ends the current iteration's
 locals, and the [loop check](updates.md#loop-headers) verifies the next
 use of an outer owner. An arm that shadows a name has its own binding.
 
+An arm can also move the receiver to a new binding before moving a
+field. The destination registers its own [field plan](#moving-a-field).
+For a final boolean match after calls and boolean literals, an arm
+starting with a field binding can take this step implicitly. The
+original owner remains live until the decision. No intervening cleanup
+may be reordered. See [RUN.UNIT.133–140](../.x/tests/evaluation/units/field_exits.lyr).
+
 The [checker](destructors.lyr) remembers a field move separately from
 the joined whole-value state. A direct projection needed by the
 destructor cannot move. If one path would leave an incomplete record
