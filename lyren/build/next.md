@@ -221,15 +221,24 @@ after that module's check.
 The [separate compilation test](tests/separate_compile.lyr) places
 large interface-only modules on either side of a mutually recursive pair.
 
-The driver groups eight module rows at a time for
-[the splitter](../coda/split/batch.lyr). When all eight have no import
-paths and need no package header, their prefixes must be empty. The
-driver shares the same interface batch with the next group, repeating
-until at most one group can have nonempty prefixes. If that longer
-request fails, the driver retries the first group alone. Request `B`
-starts with the module count, the framed package header and the framed
-interfaces. Each non-standard target supplies its index, framed closing
-header and framed source. Interface flag 16 says that every import path
+The driver sends [the splitter](../coda/split/batch.lyr) groups of
+eight module rows. A group with no import paths and no need for a package
+header contributes only empty frames. The driver includes such leading
+groups before the first group that could need a prefix.
+
+Each prefix includes a given interface range and the package header at
+most once. The [Full helper](capacity/cuts.lyr) allows up to 32 rows
+after the leading groups if all framed interfaces and the package header
+fit in 256 KiB, or 16 rows if they fit in 512 KiB. Otherwise the group
+of eight stands. In every case prefix payloads together fit in 8 MiB,
+the space for eight individual 1 MiB limits. A failed longer request
+retries the first eight rows alone. The [frame tests](tests/separate_frames.lyr)
+compare an exported constant with a function whose body stays out of
+the interface.
+
+Request `B` starts with the module count, the framed package header
+and the framed interfaces. Each non-standard target supplies its index,
+framed closing header and framed source. Interface flag 16 says that every import path
 is empty, including the core imports kept only for their text. No source
 identifier can then select another module. The driver sends a zero-length
 source frame for this target in a batch. A single cut still takes the
