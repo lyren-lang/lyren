@@ -96,7 +96,7 @@ In `next_coda` and `coda_lower`:
 | `comptime` with a value that is no number: an option, a tuple, a record, an array, a text or a function. The evaluator has it, and the lowering has to write it as `data` or as a call | `EFF.STAGE.032` to `067`, `610` to `629`, `INF.KIND.036`, `MEM.ALLOC.415`, `ABI.CPU.010` |
 | Evidence of a processor feature as a value, given on, stored or shown | `ABI.CPU.016` to `038`, `feature_default` |
 | Constants of a library that several threads of a host call: the word goes to *busy* by `atomic_cas` | None yet |
-| A pointer from a loan that an arm of a `match` or a part of a tuple names, or that a function value gives | `MEM.ADDR.086` to `094`, [`ptr_from_tuple_input`, `ptr_from_arm`](../../tests/compiler/coda/next/program_refusals.txt) |
+| A pointer from a loan that an arm of a `match` or a part of a tuple names, or that a function value gives | `MEM.ADDR.086` to `094`, [`ptr_from_tuple_input`, `ptr_from_arm`, `ptr_from_function_value`, `ptr_from_kept_function`](../../tests/compiler/coda/next/program_refusals.txt) |
 | Pointers that C gives, and accesses through them [by copies](hosts.md#3-pointers-of-the-program-and-of-c), since a pointer has an offset of flat memory so far. Pointers to an array of a foreign function, which the checker does not know yet, and calls that name [`!memory`](../../coda/graph/imports.md#what-a-module-promises) | [`pointer_of_c`](../../tests/compiler/coda/next/c_refusals.txt) |
 | [Addresses of 8 bytes](hosts.md#2-addresses-in-memory) in a unit that can see them | None yet |
 | Sockets, names and programs, and files with `async`, on macOS | `net_on_macos`, `reads_and_runs_macos` |
