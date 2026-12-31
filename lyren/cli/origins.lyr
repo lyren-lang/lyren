@@ -1,0 +1,223 @@
+// lyr build --origins writes where each instruction of a program comes from beside it, as
+// PROGRAM.origins. See ../coda/origins.md for the lines and for what the places count.
+//
+// coda_finish gives offsets of the joined unit. Here each one becomes a file and an offset
+// of that file as it is on the disk, although the unit has lost parts of it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+// The program with its list. A unit without a list gets no program either.
+let build_origins : dialect_choice -> native_room -> u32 -> u32 :=
+  | choice room at -> (
+    let files := unit_files at;
+    let after := behind_files at;
+    let place := output_path (after - 1) after;
+    let _     := match is place "/dev/null" with
+      | true  -> fail "--origins needs a place for the list."
+      | false -> 0;
+    let list  := unit_origins files room;
+    let _     := build_full choice room at;
+    let stamp := cat (literal "program ") (shared_digest (file place)) (lf 0);
+    let text  := cat (literal "lyren-origins 1\n") stamp list;
+    publish_file (append place (literal ".origins")) text 420
+  )
+
+let unit_origins : bytes -> native_room -> u32 :=
+  | files room -> match check_or_split files (joined_source files) for_program with
+    | joined_unit unit -> checked_origins files room unit
+    | split_unit ->
+      fail "--origins has no list yet for a unit that is compiled in parts."
+
+let checked_origins : bytes -> native_room -> accepted -> u32 :=
+  | files (native_room (memory, stack)) unit -> (
+    let frames := match memory with
+      | asked_frames n -> n
+      | asked_memory _ -> no_origins files direct_memory
+      | usual_memory   -> match stack with
+        | 0 -> 0
+        | _ -> no_origins files direct_stack;
+    let accepted (_, _, _, marks) := unit;
+    let image  := valued_image files unit |> direct_image unit;
+    let answer := match coda_answer "lsp_check" (end_of marks) with
+      | direct_skipped why   -> direct_skipped why
+      | direct_object marked -> origin_answer frames [marked, image];
+    match answer with
+      | direct_skipped why -> no_origins files why
+      | direct_object list -> placed_origins files (buffer list)
+  )
+
+let no_origins : bytes -> direct_reason -> u32 :=
+  | files why -> (
+    let lead := literal "--origins needs direct native compilation";
+    let note := direct_note files why;
+    match length note with
+      | 0 -> fatal 0 0 lead
+      | _ -> fatal 0 0 (cat lead (literal " but ") note)
+  )
+
+let origin_answer : u32 -> [u32] -> direct_result :=
+  | frames input -> match record_byte (native_selector 0) 0 with
+    | 69 -> origin_request "SPE" "SPER" "SPEF" frames input
+    | 77 -> origin_request "SPM" "SPMR" "SPMF" frames input
+    | _  -> direct_skipped no_direct_reason
+
+// The letter S in front of the requests of coda_program, which ask for more at each step.
+let origin_request : bytes -> bytes -> bytes -> u32 -> [u32] -> direct_result :=
+  | plain deep framed frames input -> match frames with
+    | 0 -> match coda_module plain input with
+      | finished list -> direct_object list
+      | stopped reply -> match asks_for_depth plain reply with
+        | true  -> coda_module deep input |> coda_answer "next_coda"
+        | false -> coda_refusal "next_coda" reply
+    | n -> coda_module framed [sep_u32 n, ..input] |> coda_answer "next_coda"
+
+// The files of the unit, and the list with their numbers and offsets.
+let placed_origins : bytes -> bytes -> u32 :=
+  | files list -> (
+    let parts := joined_parts files;
+    let count := origin_lines files parts "" 0 0 0;
+    let table := alloc (12 * count);
+    let _     := origin_lines files parts table 0 0 0;
+    let last  := last_place files parts 0 0;
+    let rows  := line_count list 0 0;
+    let room  := alloc (size list + 24 * rows);
+    let n     := origin_rows (list, table, last) room 0 0;
+    append (origin_files files 0) (record_bytes room 0 n)
+  )
+
+let line_count : bytes -> u32 -> u32 -> u32 :=
+  | b i n -> match get (b, i) with
+    | 0 -> n
+    | _ -> line_count b (line_end b i + 1) (n + 1)
+
+// A line `file N NAME` for each file. NAME is its module, since no list says where a
+// checkout or an install is. A program without a header has its path, if the command gave
+// one below the current directory.
+let origin_files : bytes -> u32 -> u32 :=
+  | files at -> match load_word files at with
+    | 0    -> literal ""
+    | path -> (
+      let head := cat (literal "file ") (digits (at / 12)) (literal " ");
+      let text := load_word files (at + 4);
+      let name := origin_name path text (load_word files (at + 8));
+      cat (append head name) (lf 0) (origin_files files (at + 12))
+    )
+
+let origin_name : u32 -> u32 -> u32 -> u32 :=
+  | path source close -> (
+    let lead := "\nlet env.module := ";
+    let own  := headers_of (alloc (header_block + header_reach)) source;
+    match true with
+      | _ when starts close lead ->
+        slice close (size lead) (line_end (buffer close) (size lead))
+      | _ when 0 < length own    ->
+        append (literal "env.") (slice own 0 (line_end (buffer own) 0))
+      | _ when record_byte path 0 = 47 -> basename path
+      | _                              -> plain_note path
+  )
+
+// Where a part of the unit starts, its file and the offset there: three words for a file
+// that stands in the unit as it is, and three for each line of any other. An empty table
+// only counts them.
+let origin_lines : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | files parts table row start n -> match load_word files row with
+    | 0 -> n
+    | _ -> (
+      let source := load_word files (row + 4);
+      let part   := load_word parts (row + 4);
+      let next   := match source = part with
+        | true  -> origin_line table n start (row / 12) 0
+        | false -> (
+          let texts := (buffer source, buffer part);
+          origin_breaks table texts (start, row / 12) (0, 0) n
+        );
+      let end := part_end files parts row start;
+      origin_lines files parts table (row + 12) (end + 1) next
+    )
+
+let origin_breaks :
+  bytes -> (bytes, bytes) -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
+  | table (source, part) (start, file) (i, line) n -> (
+    let next := origin_line table n (start + line) file i;
+    let end  := size part - 1;
+    let feed := source_break part line end;
+    match feed < end with
+      | false -> next
+      | true  -> (
+        let from := (break_from source i (size source - 1), feed + 1);
+        origin_breaks table (source, part) (start, file) from next
+      )
+  )
+
+let origin_line : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | table n start file offset -> (
+    let _ := match size table with
+      | 0 -> 0
+      | _ -> (
+        let _ := store_word table (12 * n) start;
+        let _ := store_word table (12 * n + 4) file;
+        store_word table (12 * n + 8) offset
+      );
+    n + 1
+  )
+
+// The lines from i on, written into room from at on. Only the last two fields of one are
+// offsets, and `none` is one field.
+let origin_rows : (bytes, bytes, u32) -> bytes -> u32 -> u32 -> u32 :=
+  | texts room i at -> (
+    let (list, _, _) := texts;
+    match get (list, i) with
+      | 0 -> at
+      | _ -> (
+        let end  := line_end list i;
+        let stop := after_last list end 32;
+        let next := match get (list, stop) - 48 < 10 with
+          | false -> origin_copy list room i end at
+          | true  -> origin_row texts room (i, stop, end) at;
+        let _ := put (room, next, 10);
+        origin_rows texts room (end + 1) (next + 1)
+      )
+  )
+
+// A place behind the last file has no source. Some pass of the compiler wrote it.
+let origin_row : (bytes, bytes, u32) -> bytes -> (u32, u32, u32) -> u32 -> u32 :=
+  | (list, table, last) room (i, stop, end) at -> (
+    let start := after_last list (stop - 1) 32;
+    let from  := row_offset list start (stop - 1) 0;
+    let to    := row_offset list stop end 0;
+    let name  := origin_copy list room i start at;
+    match last < to with
+      | true  -> origin_copy "none" room 0 4 name
+      | false -> (
+        let high := size table / 12;
+        let (file, here) := origin_place table from 0 high;
+        let (_, there)   := origin_place table to 0 high;
+        let text := cat (digits file) (literal " ") (digits here);
+        let all  := cat text (literal " ") (digits there) |> buffer;
+        origin_copy all room 0 (size all - 1) name
+      )
+  )
+
+// The file and the offset there. The last part that starts at the place or before has it.
+let origin_place : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | table place low high -> match low + 1 < high with
+    | false -> (
+      let row := 12 * low;
+      let off := place - load_word table row;
+      (load_word table (row + 4), load_word table (row + 8) + off)
+    )
+    | true  -> (
+      let mid := (low + high) / 2;
+      match place < load_word table (12 * mid) with
+        | true  -> origin_place table place low mid
+        | false -> origin_place table place mid high
+    )
+
+let origin_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b room i end at -> match i < end with
+    | false -> at
+    | true  -> (
+      let _ := put (room, at, get (b, i));
+      origin_copy b room (i + 1) end (at + 1)
+    )

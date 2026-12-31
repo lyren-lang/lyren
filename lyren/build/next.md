@@ -429,7 +429,7 @@ program contract](../.x/spec/33-build.md#one-checked-program) governs
 which refusals may switch lowerings. The [retirement checks](../.x/spec/32-toolchain.md#retiring-s0)
 also cover builds that still invoke the generator.
 
-`lyr build [--memory MIB|--frame-room KIB] [--stack KIB] FILE... [--out PROGRAM]` compiles
+`lyr build [--memory MIB|--frame-room KIB] [--stack KIB] [--origins] FILE... [--out PROGRAM]` compiles
 units in the [direct Coda fragment](../coda/README.md) via `next_coda` -> `coda_lower` ->
 `coda_finish` -> `optimize` -> host target (`x64_linux` ELF / `aarch64_macos` Mach-O + SDK `ld`), reporting `through Coda`.
 A reported `unsupported` operation, `limit` or recognized fuel exhaustion
@@ -446,7 +446,8 @@ Both read `comptime` from the
 `--stack` alone forces the generator. On Linux, [Coda passes](../generate/program.md#through-coda)
 also speed up generator binaries.
 
-Default output is `.work/next/<last-file>` (`--out` refuses `.lyr` or unit sources).
+`--origins` also writes [where each instruction comes from](../coda/origins.md#beside-a-program)
+to `PROGRAM.origins`. Default output is `.work/next/<last-file>` (`--out` refuses `.lyr` or unit sources).
 `.work/next/.cache` reuses builds when exact source (guarding
 [hash collisions](../../tests/next/twins/README.md)), tools, and macOS SDK/linker match
 (concurrent builds wait; obeys [workspace cache budget](README.md#budget-of-the-cache) or

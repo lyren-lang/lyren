@@ -43,6 +43,32 @@ ending. `coda_lower` passes these notes on only if the request asks for them, an
 [origins.lyr](origins.lyr) keeps three bytes for each place. The notes change nothing that
 goes into the module. A list of more than 2 MiB of them gives `limit steps`.
 
+## Beside a program
+
+`lyr build --origins` writes the list of a [native program](../build/next.md#native-programs)
+beside it, as `PROGRAM.origins`. The program has the same bytes as without the option.
+
+```bash
+lyr=$(cat .work/boot-path); dir=$(mktemp -d .work/origins.XXXXXXXX)
+printf '%s\n' 'let env.core.num.(u32)' '' 'let twice : u32 -> u32 :=' \
+  '  | x -> x + x' '' 'let main :=' '  | () -> twice 4' > "$dir/pick.lyr"
+"$lyr" build --dialect full --origins "$dir/pick.lyr" --out "$dir/pick"
+head -n 6 "$dir/pick.origins"
+```
+
+| Line | Meaning |
+| --- | --- |
+| `lyren-origins 1` | The form of the list |
+| `program SHA256` | The bytes of the finished program that the list belongs to |
+| `file N NAME` | The files of the unit from 0 on, by the names of their modules. The last one, which has `main`, has its path as the command gave it, or only its name if that starts at the root of the system |
+| `@pick N START STOP` | A function, and with `0.1` or `0.end` a place in it, as above. The offsets count bytes of file N as it is on the disk |
+
+The driver joins the files and drops what [nothing names](../build/next.md#modules-and-files),
+so [cli/origins.lyr](../cli/origins.lyr) leads each offset back to the line of its file. The
+numbers of the places are those of the module in front of the passes. A unit that only the
+[generator](../generate/README.md) takes has no list, and neither has one that is compiled
+[in parts](../cli/separate.lyr). Then the command ends without a program and says why.
+
 ## What is missing
 
 - The list has one range for each place. What an inlined function or a
@@ -50,6 +76,7 @@ goes into the module. A list of more than 2 MiB of them gives `limit steps`.
   name its types.
 - A pass of [optimize](../../coda/graph/README.md#optimize-a-module) moves and removes
   places, so the list fits only the module as `coda_finish` writes it.
-- No lowerer adds the bytes of the code, no list names its build, and `lyr` does not ask
-  for one yet.
+- No lowerer adds the bytes of the code.
+- The views of `lyr inspect` in [chapter 45](../.x/spec/45-inspection.md), which should read
+  such a list.
 - The places of variables.

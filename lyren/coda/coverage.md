@@ -59,7 +59,7 @@ language has to decide first, and what these designs leave out themselves. And a
 | | Elements of size 0 | Now: a buffer of zero bytes with its capacity at the largest index |
 | | Iterators | Now for the [stages](programs.md#functions-that-a-call-makes) of `env.std.iter.pull` in a program, also of those [that fail](programs.md#values-that-can-fail). The calls between stages are [direct](#iterators), apart from a test of one word where two functions share a type |
 | | Lanes | Now for [groups of 128 bits](hosts.md#lanes) and scalar accesses at the end of a short buffer |
-| [45](../.x/spec/45-inspection.md) | From code back to the source, reports | Now for the range of each instruction [in the module](origins.md) before the passes. [Step](#what-can-be-built-now) for the [rest](#from-code-back-to-the-source) |
+| [45](../.x/spec/45-inspection.md) | From code back to the source, reports | Now for the range of each instruction [in the module](origins.md) before the passes, also beside a program of `lyr build`. [Step](#what-can-be-built-now) for the [rest](#from-code-back-to-the-source) |
 | | Measurement | A tool over the finished program. It needs the build identity from the same list and nothing from the lowering |
 
 ## 2. What is missing
