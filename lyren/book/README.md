@@ -28,17 +28,20 @@ without C0 controls in group/title/law, sharing the JSON reader's `262,144`-byte
 deterministic output, compares ordered links and double-quoted book anchors with the index
 (not arbitrary HTML), and verifies a duplicate last ID fails without partial output.
 
-### Rule items in the next dialect
+### Rule items in Full
 
-[next/rule_item.lyr](next/rule_item.lyr) renders the same list item in the next dialect (a
-rule record and multiline literal with field holes). Combine with a `main` logging `item`,
-run through the [lyren/elaborate](../elaborate/) parse filter and checker, then request `L`
-on the [lyren/interpret](../interpret/) run filter and observer.
-[tests/compiler/book/items.lyr](../../tests/compiler/book/items.lyr) (suite 23) builds all
-four tools, splits the 269 rules across two mains (`135` and `134`; two events per item),
-and checks that the observer reproduces all 269 `rules.html` items verbatim (no HTML
-escaping; no field needs character references and the next dialect has no text operations
-yet).
+Run `lyr check lyren/book/next/rule_item.lyr` from the repository root.
+The [Full source module](next/rule_item.lyr) exports the record `rule` and
+the renderer `item`. It interpolates the fixed index fields without escaping
+HTML. The standalone S0 writer still produces the bootstrap page. The S0
+module writer cannot export the Full string interface.
+
+[Suite 23](../../tests/compiler/book/items.lyr) adds a `log` import and a
+`main` to the source for each batch of 135 and 134 rules. It parses each
+unit, checks for missing core imports with the groups filter, checks the
+types and runs the reference evaluator. Each record copies and each call
+logs one item. The observer must reproduce every item of `rules.html`
+byte for byte.
 
 ## Migrating the draft
 
