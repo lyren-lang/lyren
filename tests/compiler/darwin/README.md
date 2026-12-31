@@ -120,6 +120,13 @@ The linker must also refuse the tables of the four programs above if they end
 one byte before the header of the image, at 23, 63, 67 and 135 bytes, and if their tag
 is unknown or `LRP5`, whose header is then read as indices.
 
+The standalone lowerer also takes two valid B0 images of exactly 65,536
+records. Each starts with Halt and has a slot store followed by 31 constants
+and a final helper pair. The last pair reads a slot or moves the frame.
+Only its first record fits in the store lookahead. Both objects must link
+and exit 0. The tests use the [native B0 cases](../native/cases.lyr) and
+[helper encodings](../native/helpers.lyr).
+
 ## Word reader leaf
 
 [words.lyr](words.lyr) is compiled alone with the native compiler and lowered

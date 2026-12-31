@@ -244,7 +244,9 @@ to the lower address and the first to the higher address.
 A group charges all its records and needs as much room on both stacks as they do.
 It also leaves the lowest 16 bytes of the memory as they do, since a program can
 read them. The word at 12 is the only exception: ids 66 and 69 omit it where a later
-store in the same segment replaces it before anything reads it.
+store replaces it before anything reads it. Inspect at most 32 more
+records. If the last record starts a slot read or a frame move, stop
+there. Skipping both records would wrap the remaining count.
 
 When both operands are constants, id 65 uses STR from x19 for a
 destination divisible by four below 16,384, or STUR at an unaligned
