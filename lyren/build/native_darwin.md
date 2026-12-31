@@ -13,8 +13,9 @@ emits arm64 Mach-O objects for `ld`. The [process linker](#process-boundary) sup
 From the repository root using `c0` and `darwin_arm64` from a boot's `workspace-tools`
 and the [wide binder](../bootstrap/c0/core/README.md#units-with-more-tokens).
 The driver exceeds plain C0's 122,879-byte limit. [join.sh](../../.x/join.sh)
-blanks comment-only lines. Use the boot script's dense prefix for both
-the linker and shim to fit the plain compiler's input limit.
+blanks comment-only lines. Use the boot script's dense prefix to fit the linker
+into plain C0. The [shim generator](../../.x/darwin_units.lyr) reads only
+the Mach-O and host modules of the backend before its four tool modules.
 
 ```sh
 set -e
@@ -174,11 +175,11 @@ threads via [darwin_threads.lyr](../compiler/backends/native/darwin_threads.lyr)
 
 ## Workspace integration
 
-Using `$work/bind`, `$work/link`, `$work/arm64.lyr`, and `$sdk` from [Build lyr](#build-lyr)
+Using `$work/bind`, `$work/link`, and `$sdk` from [Build lyr](#build-lyr)
 in a private directory on a trusted filesystem:
 
 ```bash
-package=$(mktemp -d); cp "$work"/{link,arm64.lyr} "$package/"
+package=$(mktemp -d); cp "$work/link" "$package/"
 bash .x/join.sh "$core"/{layout_wide,lexer,modules,image,signatures,expressions,variants,emit,clauses}.lyr \
   "$native"/{process_entry,process}.lyr > "$package/bind.lyr"
 bash .x/join.sh lyren/cli/memory.lyr lyren/build/native/records.lyr \
