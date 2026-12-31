@@ -55,3 +55,30 @@ The MIME value is `application/vnd.openxmlformats-officedocument.wordprocessingm
 The short target still pays for dispatch. Consuming a leading tab
 directly avoids restarting the vector scan for each byte of a tab run.
 All three driver executable sizes were unchanged.
+
+## Plain path and query prefixes
+
+With the grammar change already on `ff5d0d5705`, repeat the complete-head
+measurement above with just the [reader](../../../lyren/std/next/http/reader.lyr)
+changed. For a part of eight bytes or more it skips the initial span up to
+a percent sign, plus, DEL or byte below space. The original rules then
+resume at that byte. This keeps a path plus literal and turns a query plus
+into a space. Disassembly shows one `ldr q`, three `cmeq.16b` and one
+`cmhi.16b` for each full block, then a `dup.2d` word tail when applicable.
+
+Use the ordinary fields for the query cases. The long query is
+`/search?key=` followed by 1,024 x bytes. The mixed query is
+`/search?q=lyren+full&lang=en&file=lyren%2Fstd%2Fnext%2Fencoding%2Fjson%2Fnames.lyr`.
+The tiny fields repeat `key=x&arg=y&` eight times after `/search?`.
+
+| 50,000 complete heads | Before ms | After ms | Time | Cycles |
+| --- | ---: | ---: | ---: | ---: |
+| Short | 17.29 | 17.04 | -2.0% | +0.3% |
+| Ordinary | 28.15 | 26.64 | -5.0% | -6.2% |
+| Long target | 120.41 | 58.79 | -51.1% | -52.9% |
+| Long query | 145.69 | 63.26 | -56.8% | -58.5% |
+| Mixed query | 51.47 | 50.99 | -0.7% | -0.9% |
+| Tiny fields | 68.59 | 69.29 | +0.8% | +1.2% |
+
+The executable stayed at 66,920 bytes. Median peak footprint grew by
+16 KiB. The short and mixed cases give little evidence of a speedup.
