@@ -217,8 +217,9 @@ let output := (
   optional `dependent_at := (line, text)` when the dependent lexer stops at a different
   whole reordering control.
 - `check := (status, context, verdict, ...)`: `context` is `target`'s declared type (empty
-  if none; omitted for whole-unit checks without `target`, e.g. `TYP.INDEX`). `accept`
-  adds exact `inferred` type (by conversion unless open), optional `zero := ("n", "h")` or
+  if none; omitted for whole-unit checks without `target`, e.g. `TYP.INDEX`). Parse a nonempty context as a
+  signature, including every effect after `/` as in
+  [INF.VEC.189](operations/storage/moves.lyr). `accept` adds exact `inferred` type (by conversion unless open), optional `zero := ("n", "h")` or
   `()` (erased outer-telescope inputs of `target`; omitted for unit checks), optional
   `identity := (name, origin := fresh | "u64")` (pending, no adapter yet), or prose
   `observation`. `reject` adds `rule`, `at`, and illustrative `message`; parser errors,
