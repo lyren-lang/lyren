@@ -15,27 +15,51 @@ stay out.
 | [train.lyr](train.lyr) | Records the network once and replays it for each batch |
 | [compare.py](compare.py) | The same training with MLX or PyTorch, on the same files |
 
-## Try it
+## Get the data
 
-This needs Apple silicon, the Xcode command line tools and Python 3.12. Boot first,
-then run this at the root of the checkout. It downloads 19 MB of
-[MNIST](https://huggingface.co/datasets/ylecun/mnist), which has the MIT license.
+The repository holds no images. Download them from Hugging Face into `.work`, which
+Git ignores, and do not commit them. Both sets have the MIT license, and the commands
+name a fixed revision of each.
+
+| Set | Images | Download |
+| --- | --- | ---: |
+| [MNIST](https://huggingface.co/datasets/ylecun/mnist) | Handwritten digits | 18 MB |
+| [Fashion-MNIST](https://huggingface.co/datasets/zalando-datasets/fashion_mnist) | Clothes | 36 MB |
+
+This needs Python 3.12. Run it at the root of the checkout:
 
 ```sh
 work=$(mktemp -d .work/digits.XXXXXXXX)
 python3.12 -m venv "$work/venv"
 "$work/venv/bin/pip" install mlx==0.33.0 torch==2.16.0 numpy==2.6.0 \
   pyarrow==27.0.0 pillow==13.0.0
-from=https://huggingface.co/datasets/ylecun/mnist/resolve/77f3279092a1c1579b2250db8eafed0ad422088c
-for part in train test; do
-  curl -fsSL -o "$work/$part.parquet" "$from/mnist/$part-00000-of-00001.parquet"
-done
-"$work/venv/bin/python" lyren/examples/autograd/prepare.py \
-  "$work/train.parquet" "$work/test.parquet" "$work/digits" 5
+get() {  # get NAME REPOSITORY REVISION DIRECTORY
+  mkdir "$work/$1"
+  for part in train test; do
+    curl -fsSL -o "$work/$1/$part.parquet" \
+      "https://huggingface.co/datasets/$2/resolve/$3/$4/$part-00000-of-00001.parquet"
+  done
+  "$work/venv/bin/python" lyren/examples/autograd/prepare.py \
+    "$work/$1/train.parquet" "$work/$1/test.parquet" "$work/$1/plain" 5
+}
+get mnist ylecun/mnist 77f3279092a1c1579b2250db8eafed0ad422088c mnist
+get fashion zalando-datasets/fashion_mnist \
+  531be5e2ccc9dba0c201ad3ae567a4f3d16ecdd2 fashion_mnist
+```
+
+The last argument of `prepare.py` is the number of epochs to draw an order for. A
+longer training needs a larger one.
+
+## Try it
+
+This needs Apple silicon and the Xcode command line tools. Boot first, then go on in
+the same shell:
+
+```sh
 LYREN_LD="$PWD/lyren/std/linalg/darwin/ld.sh" "$(cat .work/boot-path)" build \
   --dialect full lyren/examples/autograd/train.lyr --out "$work/train"
-"$work/train" metal "$work/digits" 5
-"$work/venv/bin/python" lyren/examples/autograd/compare.py mlx "$work/digits" 5
+"$work/train" metal "$work/mnist/plain" 5
+"$work/venv/bin/python" lyren/examples/autograd/compare.py mlx "$work/mnist/plain" 5
 ```
 
 Each line gives the epoch, the milliseconds of training, those of them spent on
@@ -44,9 +68,7 @@ The test is not part of the time. The other devices of `train` are `accelerate` 
 `host`. The other programs of `compare.py` are `torch-mps`, `torch-cpu` and
 `torch-f64`.
 
-For [Fashion-MNIST](https://huggingface.co/datasets/zalando-datasets/fashion_mnist),
-also under the MIT license, take `zalando-datasets/fashion_mnist` at
-`531be5e2ccc9dba0c201ad3ae567a4f3d16ecdd2` and its directory `fashion_mnist`.
+For Fashion-MNIST give `"$work/fashion/plain"` instead.
 
 ## Accuracy
 
