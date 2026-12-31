@@ -442,6 +442,14 @@ one-limb quotient needs no temporary limbs, even for a large divisor.
 | `split b x` | x without the numeral at its end, and that numeral |
 | `recur b p methods n` | `elim p z s n`, computed as far as that numeral goes |
 
+When checking an order fails, the renderer compares the saved left
+endpoints of the expected and supplied orders, then the right endpoints.
+For numerals that differ only in [hidden digits](paths.md#reading-a-long-equality-error),
+it reports the first such digit from the right. For example, let x and y
+be 1 and 2 followed by 144 zeros. Trying `refl` at `y <= x` gives
+`y <= y`, so the right endpoints differ at digit 145. The renderer
+only runs after rejection. A proof of `x <= x` still proves `y <= y`.
+
 ## What it does not do
 
 - **Order.** `at_most` compares counts alone. It does not find `n ≤ n * n`, which holds
