@@ -166,7 +166,7 @@ A slot access keeps both registers. A move updates the offset and drops
 the old address. Swap, remainder and checked loads can use `w9` without
 losing the offset.
 
-In a standalone image with a recognized frame move or slot access, keep
+In standalone and LRP1 images with a recognized frame move or slot access, keep
 both registers valid across branches, calls and returns. Byte 2566 holds
 2 for these images and zero otherwise. A byte or word store to an arbitrary
 address can change either byte of the offset. Forget both registers and
@@ -174,9 +174,15 @@ reload before the next frame use or at the outgoing flush, whichever
 comes first. After a frame move only the address needs rebuilding.
 The repair goes before the next branch target. Every incoming path has
 already restored both registers. LDRH and ADD preserve the flags of Lt.
-The process linker keeps the segment-local convention, since host calls
-can use these registers. Images without frame helpers skip this setup
-and repair entirely.
+Images without frame helpers skip both frame instructions at each site.
+
+The [LRP1 runtime](darwin_process.lyr) uses `w12` for the input limit and
+output count so buffer hits keep `x10`. After a refill (including EOF), a
+flush or a returning process import, rebuild the stack limits and any
+frame registers. Refill keeps the read count in `w0` and recovers its link
+from the stack. Flush has already recovered its link. Imports keep the
+checked B0 return address in `x9`. The other process formats use the
+segment-local convention and reserve no registers across host calls.
 
 Helper 63 compares the unsigned index with its length. Word helpers 64
 and 65 with memory below 16 MiB compute the last byte in 64 bits before
@@ -274,8 +280,8 @@ each nonzero stack requirement with CCMP. For n inputs require
 Both stacks are aligned and in bounds at entry. A one-slot check uses
 the pointers directly. Three slots fit when `x14 >= x20`, four when
 `x20 < x14`. Five slots fit when `x15 >= x20`, six when `x20 < x15`.
-Each saves an addition. The process linker keeps the general checks,
-leaving both registers available to host routines. Each comparison requires
+Each saves an addition in standalone and LRP1 images. The other process
+formats keep the general checks. Each comparison requires
 the previous test to pass. The three- and five-slot tests succeed on HS and
 clear carry when skipped. The others succeed on LO and set carry
 when skipped.

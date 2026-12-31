@@ -123,8 +123,8 @@ let process_symbols : bytes -> u32 -> bytes -> u32 -> u32 :=
 // LR at 120, write progress at 128 and the report environment at 136.
 // Every exit calls flush at 340 from 120 and ends at 784. LRP5 first joins
 // its workers.
-let process_entry : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | mib billions start exit -> (
+let process_entry : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | mib billions start exit entry -> (
     let _ := raw "\xfd\x7b\xb7\xa9\xfd\x03\x00\x91";
     let _ := raw "\xf3\x53\x01\xa9\xf5\x5b\x02\xa9\xf7\x63\x03\xa9\xf9\x6b\x04\xa9";
 
@@ -145,9 +145,9 @@ let process_entry : u32 -> u32 -> u32 -> u32 -> u32 :=
     let _ := raw "\xa0\x01\x80\x52\x21\x00\x80\xd2\x00\x00\x00\x94";
     let _ := raw "\x1f\x04\x00\xb1\xa0\x15\x00\x54\x0a\x00\x00\x14";
 
-    // 92: load the fuel, then go to the first lowered instruction.
+    // 92: LRP1 starts with the setup after its return paths.
     let _ := load_fuel billions;
-    let _ := branch 335544320 104 start;
+    let _ := branch 335544320 104 entry;
 
     // 108: trap. 116: Halt. Even reject's write 256 must flush stderr.
     let _ := raw "\x34\x00\x80\x52\x02\x00\x00\x14\x14\x00\x80\x52";
@@ -172,7 +172,11 @@ let process_entry : u32 -> u32 -> u32 -> u32 -> u32 :=
 let process_streams : bool -> u32 :=
   | buffered -> (
     // 156: Read has already checked for room. Refill at 276 if empty.
-    let _ := raw "\xe9\x2b\x4d\x29\x3f\x01\x0a\x6b\x80\x03\x00\x54";
+    // Keep x10 live on a buffer hit. Use w12 for the end and output count.
+    let _ := match buffered with
+      | true  -> raw "\xe9\x33\x4d\x29\x3f\x01\x0c\x6b"
+      | false -> raw "\xe9\x2b\x4d\x29\x3f\x01\x0a\x6b";
+    let _ := raw "\x80\x03\x00\x54";
     let _ := raw "\x2b\x6b\x69\x38\x29\x05\x00\x11\xe9\x6b\x00\xb9";
     let _ := raw "\x8b\x46\x00\xb8\xc0\x03\x5f\xd6";
 
@@ -183,13 +187,16 @@ let process_streams : bool -> u32 :=
     let _ := branch 335544320 204 120;
 
     // 208: Write popped and checked w9. Tail-call flush when full.
-    let _ := raw "\xea\x73\x40\xb9\x2b\x13\x40\x91\x69\x69\x2a\x38";
-    let _ := raw "\x4a\x05\x00\x11\xea\x73\x00\xb9";
-
-    // Flush every host byte so fork cannot duplicate pending output.
     let _ := match buffered with
-      | true  -> raw "\x5f\x11\x40\x71"
-      | false -> raw "\x5f\x05\x00\x71";
+      | true  -> (
+        let _ := raw "\xec\x73\x40\xb9\x2b\x13\x40\x91\x69\x69\x2c\x38";
+        raw "\x8c\x05\x00\x11\xec\x73\x00\xb9\x9f\x11\x40\x71"
+      )
+      | false -> (
+        // Flush every host byte so fork cannot duplicate pending output.
+        let _ := raw "\xea\x73\x40\xb9\x2b\x13\x40\x91\x69\x69\x2a\x38";
+        raw "\x4a\x05\x00\x11\xea\x73\x00\xb9\x5f\x05\x00\x71"
+      );
     let _ := raw "\x60\x03\x00\x54\xc0\x03\x5f\xd6";
 
     // 240: free(x19), return w20 and restore the caller's frame.
@@ -208,7 +215,10 @@ let process_refill : bool -> u32 :=
     let _ := raw "\x00\x00\x00\x94\x1f\x00\x00\xf1\xab\x00\x00\x54";
 
     // 304: zero goes to EOF. Otherwise reset cursor/end to 0/w0.
-    let _ := raw "\xfe\x3f\x40\xf9\x40\xfc\xff\x34\xff\x03\x0d\x29";
+    let _ := match buffered with
+      | true  -> branch 335544320 304 (host_start + 8)
+      | false -> raw "\xfe\x3f\x40\xf9";
+    let _ := raw "\x40\xfc\xff\x34\xff\x03\x0d\x29";
     let _ := branch 335544320 316 156;
 
     // 320: retry EINTR only.
@@ -216,8 +226,8 @@ let process_refill : bool -> u32 :=
     branch 335544320 336 448
   )
 
-let process_flush : u32 -> u32 :=
-  | _ -> (
+let process_flush : bool -> u32 :=
+  | buffered -> (
     // 340: empty returns immediately. Save LR once and start at offset 0.
     let _ := raw "\xe2\x73\x40\xb9\x82\x02\x00\x34\xfe\x3f\x00\xf9\x09\x00\x80\x52";
 
@@ -229,7 +239,10 @@ let process_flush : u32 -> u32 :=
     let _ := raw "\x1f\x00\x00\xf1\x4b\x01\x00\x54\xc0\x01\x00\x54";
     let _ := raw "\xe9\x83\x40\xb9\x29\x01\x00\x0b\xea\x73\x40\xb9";
     let _ := raw "\x3f\x01\x0a\x6b\x43\xfe\xff\x54";
-    let _ := raw "\xff\x73\x00\xb9\xfe\x3f\x40\xf9\xc0\x03\x5f\xd6";
+    let _ := raw "\xff\x73\x00\xb9\xfe\x3f\x40\xf9";
+    let _ := match buffered with
+      | true  -> branch 335544320 424 (host_start + 20)
+      | false -> word 3596551104;
 
     // 428: retry EINTR at the saved offset.
     let _ := raw "\x00\x00\x00\x94\x09\x00\x40\xb9\x3f\x11\x00\x71";
@@ -241,14 +254,17 @@ let process_flush : u32 -> u32 :=
     raw "lyr: IO error\n\x00\x00"
   )
 
-let process_argc : u32 -> u32 :=
-  | _ -> (
+let process_argc : bool -> u32 :=
+  | buffered -> (
     // 484: require one operand and load argc.
     let _ := raw "\x9f\x02\x17\xeb\x29\xf4\xff\x54\xe9\x53\x40\xb9";
 
     // 496: replace top with w9. 500: checked B0 Return shared by imports.
     let _ := raw "\x89\xc2\x1f\xb8\xbf\x02\x18\xeb\x48\x00\x00\x54";
-    raw "\x40\x03\x1f\xd6\xa9\x8e\x5f\xf8\x20\x01\x1f\xd6"
+    let _ := raw "\x40\x03\x1f\xd6\xa9\x8e\x5f\xf8";
+    match buffered with
+      | true  -> branch 335544320 516 host_start
+      | false -> raw "\x20\x01\x1f\xd6"
   )
 
 let process_arg_is : u32 -> u32 :=
@@ -320,18 +336,52 @@ let process_report : u32 -> u32 :=
     fuel_line billions
   )
 
-let process_runtime : u32 -> u32 -> u32 -> u32 -> u32 :=
-  | mib billions start exit -> (
-    let _        := process_entry mib billions start exit;
+// LRP1 alone has no extended host code. Every returning import goes through
+// 516, with the checked B0 return address in x9. Refill still has its caller
+// at sp + 120 and the byte count in w0. Flush already restored x30 at 420.
+// Buffer hits use none of the four registers and keep their direct RET.
+let buffered_returns : u32 -> u32 :=
+  | frames -> (
+    let repair := host_start + 20;
+    let _      := branch 2483027968 host_start repair;
+    let _      := raw "\x20\x01\x1f\xd6";
+    let _      := branch 2483027968 (host_start + 8) repair;
+    let _      := raw "\xfe\x3f\x40\xf9";
+    let _      := branch 335544320 (host_start + 16) 308;
+    let _      := buffered_registers frames;
+    let _      := word 3596551104;
+    buffered_registers frames
+  )
+
+// SUB x14,x24,#12 / SUB x15,x24,#20. The optional LDRH and ADD restore
+// w13 and x10 even after a library call. At entry the memory is zeroed.
+let buffered_registers : u32 -> u32 :=
+  | frames -> (
+    let _ := word 3506451214;
+    let _ := word 3506459407;
+    match frames with
+      | 2 -> (let _ := word 2034238061; word 2332885610)
+      | _ -> 0
+  )
+
+let process_runtime : u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | mib billions start exit frames -> (
     let buffered := start = host_start;
-    let _        := process_streams buffered;
-    let _        := process_refill  buffered;
-    let _        := process_flush 0;
-    let _        := process_argc  0;
-    let _        := process_arg_is mib;
-    let _        := process_open    0;
-    let _        := process_control 0;
-    process_report billions
+    let entry    := match buffered with
+      | true  -> start + 32 + 4 * frames
+      | false -> start;
+    let _ := process_entry mib billions start exit entry;
+    let _ := process_streams buffered;
+    let _ := process_refill  buffered;
+    let _ := process_flush   buffered;
+    let _ := process_argc    buffered;
+    let _ := process_arg_is mib;
+    let _ := process_open    0;
+    let _ := process_control 0;
+    let _ := process_report billions;
+    match buffered with
+      | true  -> buffered_returns frames
+      | false -> 0
   )
 
 let process_target : u32 -> u32 :=
@@ -501,11 +551,16 @@ let main : u32 -> u32 :=
     let billions := match budget with
       | 0 -> 5 * mib
       | _ -> budget;
-    let host    := host_entry mib slots;
-    let _       := bind_process image offsets n table host 0;
-    let exit    := exit_path host slots;
-    let start   := host_position host;
-    let length  := plan_image image t offsets codes start;
+    let host  := host_entry mib slots;
+    let _     := bind_process image offsets n table host 0;
+    let exit  := exit_path host slots;
+    let start := host_position host;
+    // The five words before repair, RET and two SUB pairs take 40 bytes.
+    // body_start counts both optional frame pairs in layout and emission.
+    let body := match slots with
+      | 5 -> (let _ := put (t, 3239, 1); start + 40)
+      | _ -> start;
+    let length  := plan_image image t offsets codes body;
     let padding := length % 8;
     let imports := host_imports slots;
     let names   := alloc 768;
@@ -513,9 +568,9 @@ let main : u32 -> u32 :=
     let strings := (used + 7) / 8 * 8;
     let calls   := 12 + load_word host 4;
     let _       := header (length + padding) calls (imports + 2) strings;
-    let _       := process_runtime mib billions start exit;
+    let _       := process_runtime mib billions start exit (get (t, 2566));
     let _       := emit_host host;
-    let _       := lower image t offsets 0 n start;
+    let _       := lower image t offsets 0 n (body_start t body);
     let _       := zeros padding;
     process_symbols host imports names strings
   )

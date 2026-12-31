@@ -60,6 +60,12 @@ fixture checks Darwin-specific errno and flags.
 
 ## Calls of a process
 
+[buffered.lyr](buffered.lyr) uses only LRP1. Read one byte from stdin, check
+the arguments and reopen the same file by name. Copy 8,192 pairs of `aB`
+and `1234567` to stdout. The first 16 KiB fill a buffer and switching to
+stderr flushes the last seven bytes. Write the original `a` to stderr and
+exit with the number of bytes beyond the full buffer (7).
+
 [host.lyr](host.lyr) and [clock.lyr](clock.lyr) start with the calls through
 `host_process.lyr`. The clock supplies only the LRP3 extension. [report.lyr](report.lyr)
 uses the record store of the workspace, which imports the full LRP7 signatures.
@@ -108,8 +114,8 @@ of the program stay empty.
 | M | Runtime exit 0 | Exactly 557056 records |
 | N | Reject | 557057 records |
 
-The linker must also refuse the tables of the three programs above if they end
-one byte before the header of the image, at 63, 67 and 87 bytes, and if their tag
+The linker must also refuse the tables of the four programs above if they end
+one byte before the header of the image, at 23, 63, 67 and 135 bytes, and if their tag
 is unknown or `LRP5`, whose header is then read as indices.
 
 ## Word reader leaf
