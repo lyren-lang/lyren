@@ -80,8 +80,11 @@ After four misses with at least 128 candidates, the parser can use
 the gap between the two lists for 1,024 bucket heads and up to two
 links per candidate. It indexes both spelling and normalization number
 and rechecks every hit. It retains the scan if the gap is too small
-or a binding has an invalid span or exceeds 128 bytes. The index
-expires with the answers, before either list can grow.
+or a binding has an invalid span. For each declaration, the parser hashes
+at most as many bytes of binding names as the length of that declaration.
+Ordinary names occupy disjoint spans. Repeated generated spans can exceed
+this budget, in which case the scan still applies. The index expires
+with the answers, before either list can grow.
 
 The [unit limits test](../build/tests/limits.lyr) puts 1,024 bindings
 and 8,192 grouped calls in one declaration and shadows the callee
@@ -89,6 +92,8 @@ in another, including with different spellings of the same name.
 It also alternates two names with equal hashes after 2,048 bindings
 and reverses which name is local in the next declaration.
 Another case cycles through 512 names eight times after 2,048 bindings.
+Three names have the same 64-byte ends and differ only in the middle byte.
+Only one is local.
 
 After four lookups the parser also indexes the unit list. A plain name
 has a link by spelling and, if numbered, another by normalization
