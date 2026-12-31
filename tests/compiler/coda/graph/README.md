@@ -121,7 +121,8 @@ checks literals/decisions/quotients at 0, 2, 13, 14, last 3 words, `k * n`, and 
 
 [Suite 52](passes.lyr) runs [passes.txt](passes.txt), [bounds.txt](bounds.txt),
 [remaining.txt](remaining.txt), [forwarding.txt](forwarding.txt),
-[frame_accesses.txt](frame_accesses.txt) and [result_paths.txt](result_paths.txt) on the
+[frame_accesses.txt](frame_accesses.txt), [result_paths.txt](result_paths.txt)
+and [subranges.txt](subranges.txt) on the
 [optimizer](../../../../coda/graph/README.md#optimize-a-module) ([runs.lyr](runs.lyr)
 reuses action rows; `NAME | MODULE | EDIT | REQUEST | ANSWER`; for `stretched`, `d` =
 chain length reading block 0, `p` = scaled sum near value limit; `window` uses
@@ -315,6 +316,18 @@ Its second argument still needs a check. The [edits](bounds.txt) include
 wraparound, a wider step, an export, a reference and a [thread start](modules/argument_worker.coda).
 On `r60` the three requests start at functions 0, 21 and 41. The first
 walk still covers every caller each time.
+
+### Shrinking intervals
+
+[subranges](modules/subranges.coda) searches the ordered sequence
+from zero up to a length without allocating an array. The answer is
+the unsigned minimum of the length and the key. Compare [the two
+decisions](modules/subranges_less.coda) with the original using
+[rewrites.txt](rewrites.txt), including lengths near 2³². The
+[edits](subranges.txt) vary the four updates, the seed, the guards
+for small lengths and the comparison bound. In particular, a change
+in one residue class invalidates an [interval proof](../../../../coda/graph/assured.md#a-shrinking-interval)
+even if both probes still fit on the first turn.
 
 ### Bounds, masks, switches, lanes, shelf, and work budgets
 

@@ -1,0 +1,235 @@
+// Prove a search interval stays inside its original extent. At the
+// header the two inputs are a start i and a length n. Enter with (0, N).
+// For every back edge (i + d, m), require d + m <= n without wrap.
+// This makes i + n <= N inductive, including at N = 0xffffffff.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.number.(misses, power)
+
+let env.package.graph.stand
+
+let env.package.graph.rings
+
+let env.package.graph.limits
+
+// For 0 <= n < 4 take one point at a time. For 4 <= n take one
+// residue at a time, n = r + 4k with 4 <= r < 8. A value then has
+// the form a*i + c + s*k modulo 2^32. Keep that interpretation until
+// a right shift or a bound on the final sum requires an ordered word.
+let form := (
+  | unknown
+  | linear (u32, u32, u32)
+)
+
+let express : bytes -> u32 -> u32 -> u32 -> u32 -> form :=
+  | b i r v depth -> match v with
+    | _ when v = i     -> linear (1, 0, 0)
+    | _ when v = i + 1 -> match r < 4 with
+      | true  -> linear (0, r, 0)
+      | false -> linear (0, r, 4)
+    | _ when depth = 0 -> unknown
+    | _ -> match stand.definition b v with
+      | 0  -> unknown
+      | at -> match cells.load b at with
+        | 0 -> linear (0, cells.load4 b (at + 2), 0)
+        | 12 when stand.is_i32_literal b (cells.load b (at + 4)) ->
+          express b i r (cells.load b (at + 2)) (depth - 1)
+            |> divide r (stand.word_of b (cells.load b (at + 4)))
+        | op when op - 1 < 2 -> (
+          let x := express b i r (cells.load b (at + 2)) (depth - 1);
+          let y := express b i r (cells.load b (at + 4)) (depth - 1);
+          combine op x y
+        )
+        | _                  -> unknown
+
+let combine : u32 -> form -> form -> form :=
+  | op left right -> match left with
+    | unknown -> unknown
+    | linear (a, c, s) -> match right with
+      | unknown -> unknown
+      | linear (x, y, z) -> match op with
+        | 1 -> linear (a + x, c + y, s + z)
+        | _ -> linear (a - x, c - y, s - z)
+
+// An invariant word can always be shifted. Otherwise require c + s*k
+// to stay below or equal to r + 4k and s to divide evenly by 2^shift.
+let divide : u32 -> u32 -> form -> form :=
+  | r shift value -> match value with
+    | unknown -> unknown
+    | linear (a, c, s) -> match true with
+      | _ when 0 < a               -> unknown
+      | _ when 2 < shift           -> unknown
+      | _ when s = 0               -> linear (0, c / power shift, 0)
+      | _ when r < c               -> unknown
+      | _ when 4 < s               -> unknown
+      | _ when 0 < s % power shift -> unknown
+      | _                          -> linear (0, c / power shift, s / power shift)
+
+// The two offsets add up to at most r, and their growth to at most
+// four per stride. For a strict comparison use (i + d, 1).
+let fits : u32 -> form -> form -> bool :=
+  | r left size -> match left with
+    | unknown -> false
+    | linear (a, c, s) -> match size with
+      | unknown -> false
+      | linear (x, y, z) -> match true with
+        | _ when misses (a = 1) -> false
+        | _ when 0 < x          -> false
+        | _ when r < c          -> false
+        | _ when r - c < y      -> false
+        | _ when 4 < s          -> false
+        | _                     -> z < 5 - s
+
+// For a small length the two operands of a strict comparison may
+// agree for every i. Or neither depends on i and the comparison
+// fails. Only use the unique entering edge of a dominating block.
+let excludes : form -> form -> bool :=
+  | left right -> match left with
+    | unknown -> false
+    | linear (a, c, _) -> match right with
+      | unknown -> false
+      | linear (x, y, _) -> match true with
+        | _ when misses (a = x) -> false
+        | _ when a = 0          -> misses (c < y)
+        | _                     -> c = y
+
+let skipped : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h n r steps -> match n with
+    | _ when n = h     -> false
+    | _ when steps = 0 -> false
+    | _ -> (
+      let i    := flow.first_value b h;
+      let gone := match limits.told b n with
+        | limits.silent -> false
+        | limits.apart (x, y, gap) -> match gap with
+          | 1 -> excludes (express b i r x 4) (express b i r y 4)
+          | _ -> false;
+      match gone with
+        | true  -> true
+        | false -> skipped b h (flow.parent b n) r (steps - 1)
+    )
+
+// A location of zero in place of an edge asks about a comparison.
+let prove : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h n x edge r -> match r with
+    | 8 -> true
+    | _ -> (
+      let i    := flow.first_value b h;
+      let left := express b i r x 6;
+      let size := match edge with
+        | 0 -> linear (0, 1, 0)
+        | _ -> express b i r (cells.load b (edge + 6)) 6;
+      match true with
+        | _ when fits r left size  -> prove b h n x edge (r + 1)
+        | _ when 3 < r             -> false
+        | _ when skipped b h n r 8 -> prove b h n x edge (r + 1)
+        | _                        -> false
+    )
+
+// Each predecessor must have just one edge to the header. Reject a
+// switch with two distinct updates to check from the same block.
+let latch : bytes -> u32 -> u32 -> u32 :=
+  | b h n -> (
+    let last := flow.ending b n;
+    match code.operation b last with
+      | 23 -> last + 2
+      | 24 when cells.load b (last + 4) = 1 -> (
+        let yes := last + 10;
+        let no  := code.after_edge b yes;
+        match cells.load b yes = h with
+          | false -> no
+          | true  -> match cells.load b no = h with
+            | true  -> 0
+            | false -> yes
+      )
+      | _                                   -> 0
+  )
+
+let backs : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b h from edge left -> match edge with
+    | 0               -> true
+    | _ when left = 0 -> false
+    | _ -> (
+      let n  := rings.way_from b edge;
+      let ok := match n with
+        | _ when n = from -> true
+        | _ when flow.dominates b h n -> match latch b h n with
+          | 0   -> false
+          | way -> prove b h n (cells.load b (way + 4)) way 0
+        | _                           -> false;
+      match ok with
+        | false -> false
+        | true  -> backs b h from (rings.next_way b edge) (left - 1)
+    )
+
+// Only decide a switch on an unsigned index comparison with this
+// invariant bound. Leave both arms and all their arguments intact.
+let below : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h n bound -> (
+    let at := flow.ending b n;
+    match true with
+      | _ when misses (code.operation b at = 24)  -> 0
+      | _ when misses (cells.load b (at + 4) = 1) -> 0
+      | _ when 0 < cells.load4 b (at + 6)         -> 0
+      | _ -> (
+        let test := cells.load b (at + 2) |> stand.definition b;
+        match true with
+          | _ when misses (stand.is_operation b test 16)     -> 0
+          | _ when misses (cells.load b (test + 4) = bound)  -> 0
+          | _ when prove b h n (cells.load b (test + 2)) 0 0 -> (
+            let _ := code.after_edge b (at + 10) |> stand.decide b n;
+            1
+          )
+          | _                                                -> 0
+      )
+  )
+
+let checks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached h bound k found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n := flow.nth b reached k;
+      match flow.dominates b h n with
+        | false -> found
+        | true  -> checks b reached h bound (k + 1) (found + below b h n bound)
+    )
+
+let start : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached h k -> match rings.way_in b h with
+    | 0     -> 0
+    | prior -> (
+      let from := prior - 1;
+      let at   := flow.ending b from;
+      match true with
+        | _ when misses (code.operation b at = 23) -> 0
+        | _ when misses (stand.is_i32_literal b (cells.load b (at + 6))) -> 0
+        | _ when 0 < stand.word_of b (cells.load b (at + 6))             -> 0
+        | _ when misses (flow.dominates b from h) -> 0
+        | _ when backs b h from (rings.first_way b h) 9 ->
+          checks b reached h (cells.load b (at + 8)) (k + 1) 0
+        | _                                             -> 0
+    )
+
+// Use the predecessor lists from assured. Leave large functions alone.
+let {pub} find : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when 64 < reached -> 0
+    | _ when k = reached  -> 0
+    | _ -> (
+      let h     := flow.nth b reached k;
+      let found := match rings.is_header b h with
+        | false -> 0
+        | true  -> match cells.load b (flow.start b h) with
+          | 2 -> start b reached h k
+          | _ -> 0;
+      match found with
+        | 0 -> find b reached (k + 1)
+        | _ -> found
+    )

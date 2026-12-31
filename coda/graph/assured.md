@@ -150,11 +150,47 @@ time for the whole program. These are paired medians across 12 placements
 with 14 timed rounds each, using `wide bare lanes aarch64`. The object grew
 by 844 bytes. The other 12 programs produced identical optimized modules.
 
+## A shrinking interval
+
+If no loop needs a copy, `assured` can prove an index is in bounds
+throughout a search. Look for a header with two inputs `i, n` and a
+single jump into it with `0, N`. Every path back must supply
+`i + d, m` with `d + m ≤ n`. These are inequalities on nonnegative
+integers. It follows by induction that `i + n ≤ N` and that the next
+start cannot wrap. Test a candidate `i + d < N` by the same proof
+with `m = 1`. Keep every load and its own address checks.
+
+Check lengths 0 through 3 separately. For each remaining length use
+`n = r + 4k` with `4 ≤ r < 8`. Track an expression as
+`a*i + c + s*k` modulo 2³². Addition and subtraction preserve this
+form. A logical shift by one or two requires a zero coefficient of
+`i` and either a constant or `c ≤ r`, `s ≤ 4` and a slope divisible
+by the shift divisor. This keeps the dividend at most `n` and makes
+rounding independent of `k`. Require the two intercepts to fit in
+`r` together and the two slopes to fit in four together.
+
+For example, after two probes a right turn can advance by
+`floor(n/2) + floor((n-1)/4) + 2` and keep `floor((n-3)/4)`
+elements. At lengths 4 through 7 the respective sums are 4, 5, 6
+and 7. Each grows by four when the length grows by four. For the
+small lengths only 3 can reach this update if the path requires
+`2 < n`. Replacing 3 in the subtraction with 2 makes the sum seven
+at length six and invalidates the proof.
+
+Use a strict comparison from a unique incoming edge of a dominating
+block to rule out a small length. Two equal expressions cannot be
+strictly ordered, even after wraparound. Stop at the header. Limit
+the search to 64 reachable blocks, eight back edges, six expression
+levels and eight blocks on the dominator path. Reject two updates
+from one switch. Report the number of switches decided in the first
+loop for which the proof removes a test. See the [examples](../../tests/compiler/coda/graph/README.md#shrinking-intervals).
+
 ## Files
 
 | File | Contents |
 | --- | --- |
 | [assured.lyr](assured.lyr) | Which loops get a copy |
+| [subranges.lyr](subranges.lyr) | Which intervals stay inside the original extent |
 | [limits.lyr](limits.lyr) | What a value has to do to stay below a limit |
 | [twice.lyr](twice.lyr), [annex.lyr](annex.lyr) | The tests and the copy, and how blocks are written behind a function |
 | [rings.lyr](rings.lyr) | The loops of a function |
