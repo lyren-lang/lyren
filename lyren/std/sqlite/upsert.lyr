@@ -1,0 +1,259 @@
+// INSERT with ON CONFLICT. As in SQLite, NOT NULL and CHECK come first, then the key that
+// the clause names, and any other key that is taken fails the statement.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(attempt, diverge, fail),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.std.(
+  sqlite.(null, value),
+  sqlite.indexes.(replace_row),
+  sqlite.parser.(has, need, prepared, take),
+  sqlite.predicate.(accepts, cell, declared, filter, same, term),
+  sqlite.store.(
+    filling, reading, work, absent, answer, column, counters, empty, copy_row,
+    copy_rows, problem, push, table, unique_at, unsupported
+  ),
+  sqlite.write.(
+    abort, allocate, apply, assignment, assignments, batch, check, checked_slot,
+    complete, conflict, inputs, insert_rows, keeps_key, lower, prepare_batch, publish,
+    report, rowid, single, store, validate
+  ),
+  vec,
+)
+
+// The key is absent for a clause without one, and nothing stands for DO NOTHING.
+let clause := (
+  key     : u32,
+  nothing : bool,
+  edits   : vec assignment,
+  tests   : vec term
+)
+
+let {package} insert :
+  conflict -> ref (vec value) -> mut prepared -> mut counters -> mut table ->
+    answer / work :=
+  | policy args q counts t ->
+    let pending := mut (empty ())
+    inputs t args q pending
+    match policy with
+      | abort when has "on" q ->
+        let rule := clause_of t args q
+        settle rule pending (prepare_batch args q counts t) counts t
+      | _ -> insert_rows policy pending (prepare_batch args q counts t) counts t
+
+let clause_of : ref table -> ref (vec value) -> mut prepared -> clause / work :=
+  | t args q ->
+    need "on" q
+    need "conflict" q
+    let key := match take "(" q with
+      | true  ->
+        let k := declared t q
+        need ")" q
+        k
+      | false -> absent
+    let alone := unique_at key t
+    match key with
+      | _ when alone      -> ()
+      | k when k = absent -> ()
+      | k when k = t.key  -> ()
+      | _                 -> fail unsupported
+    need "do" q
+    let nothing := take "nothing" q
+    let edits   := mut (empty ())
+    let tests   := match nothing with
+      | true  -> empty ()
+      | false ->
+        need "update" q
+        need "set"    q
+        let scope := scope_of t
+        assignments t scope args q edits
+        filter true scope args q
+    clause (key := key, nothing := nothing, edits := edits, tests := tests)
+
+// The columns of the row that is there and then those of the new one. A hidden rowid
+// has its own place in both.
+let scope_of : ref table -> table / filling :=
+  | t ->
+    let columns := mut (empty ())
+    name_columns 0 "" t columns
+    name_columns 0 "excluded." t columns
+    table (
+      name    := "${t.name}",
+      columns := columns,
+      key     := t.key,
+      indexes := empty (),
+      rows    := empty ()
+    )
+
+let name_columns : u32 -> str -> ref table -> mut (vec column) -> () / filling :=
+  | i before t out when i < vec.len t.columns ->
+    push (named "${before}${t.columns[i].name}") out
+    name_columns (i + 1) before t out
+  | i before t out when i = t.key -> push (named "${before}rowid") out
+  | _ _ _ _ -> ()
+
+let named : string -> column / alloc, fail oom :=
+  | name ->
+    column (
+      name        := name,
+      kind        := "",
+      initial     := null,
+      spelling    := "",
+      required    := false,
+      unique      := false,
+      primary     := false,
+      nonnegative := false
+    )
+
+// One row that meets one other needs no copy of the table, unless its rowid moves.
+let settle :
+  clause -> mut (vec (vec value)) -> batch -> mut counters -> mut table ->
+    answer / work :=
+  | rule pending prepared counts t ->
+    let staged := mut prepared
+    let still  := keeps_key 0 t.key rule.edits
+    match vec.len pending with
+      | n when still ∧ n < 2 -> alone rule pending staged counts t
+      | _ ->
+        staged.rows := copy_rows t.rows
+        vec.reverse pending
+        let done := with attempt problem
+          each rule t pending staged
+        publish done staged counts t
+
+let alone :
+  ref clause -> mut (vec (vec value)) -> batch -> mut counters -> mut table ->
+    answer / work :=
+  | rule pending prepared counts t ->
+    let staged := mut prepared
+    counts.changes := 0
+    let row := mut (single pending)
+    allocate t.key t.rows row
+    allowed 0 t row
+    match hit rule.key row t t.rows with
+      | i when i < vec.len t.rows ->
+        let new := revised rule t.rows[i] row staged.counts
+        revise i new staged t
+        let (rows := _, counts := _, columns := _, output := out) := staged
+        complete out counts
+      | _ ->
+        push row pending
+        insert_rows abort pending staged counts t
+
+let revise : u32 -> option (vec value) -> mut batch -> mut table -> () / work :=
+  | _ none _ _ -> ()
+  | i (some new) staged t ->
+    validate 0 i t new t.rows
+    report new staged
+    replace_row i new t.rows t.indexes
+
+let each : ref clause -> ref table -> mut (vec (vec value)) -> mut batch -> () / work :=
+  | rule t pending staged -> match vec.pop pending with
+    | none -> ()
+    | some input ->
+      let row := mut input
+      allocate t.key staged.rows row
+      allowed 0 t row
+      take_row rule row t staged
+      each rule t pending staged
+
+let take_row : ref clause -> vec value -> ref table -> mut batch -> () / work :=
+  | rule row t staged -> match hit rule.key row t staged.rows with
+    | i when i < vec.len staged.rows ->
+      let new := revised rule staged.rows[i] row staged.counts
+      exchange i new t staged
+    | _ ->
+      let at := checked_slot t row staged.rows
+      staged.counts.last := rowid t.key row
+      report row staged
+      store at row staged.rows
+
+let exchange : u32 -> option (vec value) -> ref table -> mut batch -> () / work :=
+  | _ none _ _ -> ()
+  | i (some new) t staged ->
+    let _  := vec.remove i staged.rows
+    let at := checked_slot t new staged.rows
+    report new staged
+    store at new staged.rows
+
+let allowed : u32 -> ref table -> ref (vec value) -> () / reading :=
+  | i t row when i < vec.len t.columns ∧ i < vec.len row ->
+    check t.columns[i] row[i]
+    allowed (i + 1) t row
+  | _ t row ->
+    let _ := rowid t.key row
+    ()
+
+// The row whose key the new one has. Without a named key the rowid goes first.
+let hit :
+  u32 -> ref (vec value) -> ref table -> ref (vec (vec value)) ->
+    u32 / diverge, alloc, fail oom :=
+  | k row t rows when k = absent -> (
+    match by_rowid row t rows with
+      | i when i < vec.len rows -> i
+      | _ -> any (vec.len t.columns + vec.len t.indexes) row t rows
+  )
+  | k row t rows when k = t.key  -> by_rowid row t rows
+  | k row _ rows -> holding 0 k (cell k row) rows
+
+let by_rowid :
+  ref (vec value) -> ref table -> ref (vec (vec value)) ->
+    u32 / diverge, alloc, fail oom :=
+  | row t rows ->
+    let id := cell t.key row
+    match lower t.key id 0 (vec.len rows) rows with
+      | i when i < vec.len rows -> (
+        match same id (cell t.key rows[i]) with
+          | true  -> i
+          | false -> absent
+      )
+      | _                       -> absent
+
+// SQLite looks at the newest index first and at the keys of the columns after that, from
+// the last one. This decides which row changes if the new one meets several.
+let any :
+  u32 -> ref (vec value) -> ref table -> ref (vec (vec value)) ->
+    u32 / diverge, alloc, fail oom :=
+  | 0 _ _ _ -> absent
+  | n row t rows ->
+    let i := n - 1
+    let k := match i - vec.len t.columns with
+      | j when j < vec.len t.indexes ∧ t.indexes[j].unique -> t.indexes[j].key
+      | _ when i < vec.len t.columns ∧ t.columns[i].unique -> i
+      | _                                                  -> absent
+    let found := match k with
+      | j when j = absent -> absent
+      | _                 -> holding 0 k (cell k row) rows
+    match found with
+      | j when j < vec.len rows -> j
+      | _                       -> any i row t rows
+
+let holding :
+  u32 -> u32 -> ref value -> ref (vec (vec value)) -> u32 / diverge, alloc, fail oom :=
+  | i k v rows when i < vec.len rows -> (
+    match same v (cell k rows[i]) with
+      | true  -> i
+      | false -> holding (i + 1) k v rows
+  )
+  | _ _ _ _ -> absent
+
+let revised :
+  ref clause -> ref (vec value) -> ref (vec value) -> ref counters ->
+    option (vec value) / work :=
+  | rule _ _ _ when rule.nothing -> none
+  | rule old row counts ->
+    let source := mut (copy_row old)
+    let other  := mut (copy_row row)
+    vec.extend other source
+    match accepts 0 rule.tests source with
+      | false -> none
+      | true  ->
+        let new := mut (copy_row old)
+        apply 0 rule.edits counts source new
+        some new

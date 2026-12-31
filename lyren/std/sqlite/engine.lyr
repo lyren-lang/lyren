@@ -12,14 +12,16 @@ let env.core.(
   text.(string),
 )
 let env.std.(
+  sqlite.store.(filling, work),
   vec, sqlite.cursor,
   sqlite.(
     null, statement, value,
-    indexes.(create_index, free),
+    indexes.(create_index, drop_index, free),
     select.(select),
     projection.(compute),
     transactions.(control),
-    write.(abort, change, check, conflict, ignore, insert, overwrite),
+    upsert.(insert),
+    write.(abort, change, check, conflict, ignore, overwrite),
     parser.(initial, finish, has, identifier, need, take, wrong),
     store.(
       bindings, changed, column, constraint, counters, duplicate, duplicate_value,
@@ -29,7 +31,7 @@ let env.std.(
   ),
 )
 let {pub} env.std.(
-  sqlite.parser.(prepare, prepared),
+  sqlite.parser.(prepare, prepared, slot),
   sqlite.store.(answer, database, message, problem),
 )
 
@@ -64,9 +66,7 @@ let {pub} run :
 
 // None means a validated listing is ready in the connection. It keeps
 // column positions, so either consumer can start at the first live row.
-let start :
-  ref (vec value) -> mut prepared -> mut database ->
-    option answer / alloc, fail oom, fail problem, state, diverge :=
+let start : ref (vec value) -> mut prepared -> mut database -> option answer / work :=
   | args q db when ¬(vec.len args = q.parameters) -> fail bindings
   | args q db when 0 < vec.len db.cached -> (
     match ref db.cached[0] with
@@ -81,8 +81,7 @@ let start :
   | args q db -> uncached args q db
 
 let uncached :
-  ref (vec value) -> mut prepared -> mut database ->
-    option answer / alloc, fail oom, fail problem, state, diverge :=
+  ref (vec value) -> mut prepared -> mut database -> option answer / work :=
   | args q db ->
     q.at := 0
     (
@@ -120,9 +119,7 @@ let reduce :
     ) (begin out.width) out.rows
     (result, out.changes)
 
-let dispatch :
-  ref (vec value) -> mut prepared -> mut database ->
-    answer / alloc, fail oom, fail problem, state, diverge :=
+let dispatch : ref (vec value) -> mut prepared -> mut database -> answer / work :=
   | _ q db when has "create" q ->
     need "create" q
     define q db
@@ -139,9 +136,14 @@ let dispatch :
     modify deleting args q db
   | _ q db when has "alter" q     -> alter q db
   | _ q db when has "drop" q ->
-    need "drop"  q
-    need "table" q
-    drop_table q db
+    need "drop" q
+    (
+      match has "index" q with
+        | true  -> drop_index q db
+        | false ->
+          need "table" q
+          drop_table q db
+    )
   | _ q db -> control q db
 
 let insertion : mut prepared -> conflict / fail problem, state :=
@@ -172,8 +174,7 @@ let action := (
 )
 
 let modify :
-  action -> ref (vec value) -> mut prepared -> mut database ->
-    answer / alloc, fail oom, fail problem, state, diverge :=
+  action -> ref (vec value) -> mut prepared -> mut database -> answer / work :=
   | op args q db ->
     let name := identifier q
     let i    := find (string.view name) db.tables 0
@@ -181,7 +182,7 @@ let modify :
 
 let write :
   u32 -> action -> ref (vec value) -> mut prepared -> mut counters -> mut (vec table) ->
-    answer / alloc, fail oom, fail problem, state, diverge :=
+    answer / work :=
   | i op args q counts tables when i < vec.len tables -> (
     match op with
       | inserting mode -> insert mode args q counts tables[i]
@@ -190,21 +191,18 @@ let write :
   )
   | _ _ _ _ _ _ -> fail no_table
 
-let define :
-  mut prepared -> mut database ->
-    answer / alloc, fail oom, fail problem, state, diverge :=
-  | q db when has "index" q ->
-    need "index" q
-    create_index q db
+let define : mut prepared -> mut database -> answer / work :=
+  | q db when has "index"  q -> create_index false q db
+  | q db when has "unique" q ->
+    need "unique" q
+    create_index true q db
   | q db ->
     need "table" q
     create q db
 
 // Resolve DDL against declared names only. An unshadowed rowid alias is
 // readable but is not a column that can be renamed or dropped.
-let alter :
-  mut prepared -> mut database ->
-    answer / alloc, fail oom, fail problem, state, diverge :=
+let alter : mut prepared -> mut database -> answer / work :=
   | q db ->
     need "alter" q
     need "table" q
@@ -224,8 +222,7 @@ let alter :
       | _                                     -> fail no_table
     changed 0
 
-let rename_column :
-  mut prepared -> mut table -> () / fail problem, state, diverge, alloc, fail oom :=
+let rename_column : mut prepared -> mut table -> () / work :=
   | q t ->
     let k := declared_column q t
     need "to" q
@@ -241,8 +238,7 @@ let rename_column :
       )
       | _                            -> fail no_column
 
-let declared_column :
-  mut prepared -> ref table -> u32 / fail problem, state, diverge, alloc, fail oom :=
+let declared_column : mut prepared -> ref table -> u32 / work :=
   | q t ->
     let _    := take "column" q
     let name := identifier q
@@ -250,8 +246,7 @@ let declared_column :
       | i when i < vec.len t.columns -> i
       | _                            -> fail no_column
 
-let resize :
-  mut prepared -> mut table -> () / alloc, fail oom, fail problem, state, diverge :=
+let resize : mut prepared -> mut table -> () / work :=
   | q t when has "add" q ->
     need "add" q
     let _ := take "column" q
@@ -266,8 +261,7 @@ let resize :
 
 // A constant default is the same for every old row. Validate it once, then
 // undo just the added cells if a later row cannot grow.
-let add_column :
-  column -> mut table -> () / alloc, fail oom, fail problem, state, diverge :=
+let add_column : column -> mut table -> () / work :=
   | c _ when c.unique -> fail constraint
   | c t ->
     match vec.len t.rows with
@@ -288,9 +282,7 @@ let add_column :
       )
       | _            -> ()
 
-let extend :
-  u32 -> u32 -> ref value -> mut (vec (vec value)) ->
-    bool / alloc, state, diverge, fail oom :=
+let extend : u32 -> u32 -> ref value -> mut (vec (vec value)) -> bool / filling :=
   | i k v rows when i < vec.len rows -> (
     // Insert before the hidden rowid, or at the end for an explicit key.
     match vec.insert k (duplicate_value v) rows[i] with
@@ -343,9 +335,7 @@ let remove_cells : u32 -> u32 -> u32 -> mut (vec (vec value)) -> () / state, div
     remove_cells (i + 1) end k rows
   | _ _ _ _ -> ()
 
-let drop_table :
-  mut prepared -> mut database ->
-    answer / alloc, fail oom, fail problem, state, diverge :=
+let drop_table : mut prepared -> mut database -> answer / work :=
   | q db ->
     let optional := take "if" q
     match optional with
@@ -360,9 +350,7 @@ let drop_table :
       | _ when optional -> changed 0
       | _               -> fail no_table
 
-let create :
-  mut prepared -> mut database ->
-    answer / alloc, fail oom, fail problem, state, diverge :=
+let create : mut prepared -> mut database -> answer / work :=
   | q db ->
     let optional := take "if" q
     match optional with
@@ -397,9 +385,7 @@ let row_key : u32 -> u32 -> u32 :=
   | k n when k = absent -> n
   | k _                 -> k
 
-let columns :
-  u32 -> bool -> mut prepared -> mut (vec column) ->
-    u32 / alloc, fail oom, fail problem, state, diverge :=
+let columns : u32 -> bool -> mut prepared -> mut (vec column) -> u32 / work :=
   | key primary q cs ->
     let c    := definition q cs
     let next := match c.primary with
@@ -412,9 +398,7 @@ let columns :
       | true  -> columns next declared q cs
       | false -> next
 
-let definition :
-  mut prepared -> ref (vec column) ->
-    column / alloc, fail problem, state, diverge, fail oom :=
+let definition : mut prepared -> ref (vec column) -> column / work :=
   | q cs ->
     let name := identifier q
     distinct (position (string.view name) cs 0)
@@ -438,8 +422,7 @@ let distinct : u32 -> () / fail problem :=
   | i when i = absent -> ()
   | _                 -> fail duplicate
 
-let constraints :
-  mut prepared -> mut column -> () / alloc, state, fail problem, diverge, fail oom :=
+let constraints : mut prepared -> mut column -> () / work :=
   | q c when has "default" q ->
     need "default" q
     let (v, spelling) := initial q

@@ -1,0 +1,143 @@
+// SQLite 3.55.0 gave the expected rows. A message stands for its error.
+let env.core.(
+  mem.(mut),
+  effect.(attempt),
+  option.(none, some),
+  result.(err, ok),
+)
+let env.std.(
+  sqlite, vec,
+  sqlite.(integer),
+  sqlite.checks.(query, show),
+  sqlite.engine.(open, prepare, run, slot),
+  sqlite.store.(message, problem),
+  testing.(expect, it, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "changes the row that has the key and sees both rows"
+      let db := mut (open ())
+      query
+        db "CREATE TABLE t(id INTEGER PRIMARY KEY,u TEXT UNIQUE,n INT CHECK(n>=0))" "0"
+      query db "INSERT INTO t VALUES(1,'a',1),(2,'b',2)" "2"
+      query
+        db
+        "INSERT INTO t VALUES(1,'b',5) ON CONFLICT(u) DO UPDATE SET n=excluded.n RETURNING *"
+        "[2,b,5]"
+      query
+        db
+        "INSERT INTO t VALUES(1,'z',5) ON CONFLICT(id) DO UPDATE SET n=t.n+excluded.n RETURNING *"
+        "[1,a,6]"
+      query db "SELECT changes(),last_insert_rowid(),total_changes()" "[1,2,4]"
+      query
+        db
+        "INSERT INTO t(u,n) VALUES('a',4) ON CONFLICT(u) DO UPDATE SET n=excluded.id RETURNING *"
+        "[1,a,3]"
+      query
+        db
+        "INSERT INTO t VALUES(1,'q',9),(4,'c',1),(4,'d',2) ON CONFLICT(id) DO UPDATE SET u=excluded.u,n=n+excluded.n RETURNING id,u,n"
+        "[1,q,12][4,c,1][4,d,3]"
+      query
+        db
+        "INSERT INTO t VALUES(4,'x',0) ON CONFLICT(id) DO UPDATE SET id=3 RETURNING *"
+        "[3,d,3]"
+      query db "SELECT * FROM t ORDER BY id" "[1,q,12][2,b,5][3,d,3]"
+    with it "leaves the row alone for DO NOTHING and for a WHERE that is not true"
+      let db := mut (open ())
+      query db "CREATE TABLE t(id INTEGER PRIMARY KEY,n INT)" "0"
+      query db "INSERT INTO t VALUES(1,5)" "1"
+      query db "INSERT INTO t VALUES(1,9) ON CONFLICT DO NOTHING RETURNING *" ""
+      query
+        db
+        "INSERT INTO t VALUES(1,4) ON CONFLICT(id) DO UPDATE SET n=excluded.n WHERE excluded.n>t.n"
+        "0"
+      query
+        db
+        "INSERT INTO t VALUES(1,8) ON CONFLICT(id) DO UPDATE SET n=excluded.n WHERE excluded.n>t.n"
+        "1"
+      query
+        db "INSERT INTO t VALUES(1,0),(2,7) ON CONFLICT(id) DO NOTHING RETURNING *"
+        "[2,7]"
+      query db "SELECT * FROM t ORDER BY id" "[1,8][2,7]"
+    with it "fails for another key, a broken constraint and a target without a key"
+      let db := mut (open ())
+      query
+        db
+        "CREATE TABLE t(id INTEGER PRIMARY KEY,u TEXT UNIQUE,n INT NOT NULL CHECK(n>=0))"
+        "0"
+      query db "INSERT INTO t VALUES(1,'a',1),(2,'b',2)" "2"
+      query db "CREATE INDEX ix ON t(n)" "0"
+      query
+        db "INSERT INTO t VALUES(3,'b',5) ON CONFLICT(id) DO UPDATE SET n=9"
+        "constraint failed"
+      query
+        db "INSERT INTO t VALUES(1,'c',NULL) ON CONFLICT DO NOTHING" "constraint failed"
+      query
+        db "INSERT INTO t VALUES(1,'c',1) ON CONFLICT(id) DO UPDATE SET n=-1"
+        "constraint failed"
+      query
+        db "INSERT INTO t VALUES(1,'x',5),(9,'b',6) ON CONFLICT(id) DO UPDATE SET n=9"
+        "constraint failed"
+      query
+        db "INSERT INTO t VALUES(1,'x',5) ON CONFLICT(n) DO NOTHING" "unsupported SQL"
+      query
+        db "INSERT INTO t VALUES(1,'x',5) ON CONFLICT(id) DO UPDATE SET n=excluded.zz"
+        "no such column"
+      query db "SELECT id FROM t WHERE n>=1 ORDER BY n" "[1][2]"
+      query db "SELECT changes(),last_insert_rowid()"   "[0,2]"
+    with it "takes the newest key if the clause names none"
+      let db := mut (open ())
+      query db "CREATE TABLE t(a INT UNIQUE,b INT UNIQUE,n INT)" "0"
+      query db "INSERT INTO t VALUES(1,1,0),(2,2,0)" "2"
+      query
+        db "INSERT INTO t VALUES(1,2,0) ON CONFLICT DO UPDATE SET n=1 RETURNING rowid"
+        "[2]"
+      query db "CREATE UNIQUE INDEX ix ON t(a)" "0"
+      query
+        db "INSERT INTO t VALUES(1,2,0) ON CONFLICT DO UPDATE SET n=1 RETURNING rowid"
+        "[1]"
+    with it "keeps the values of a unique index apart until it is dropped"
+      let db := mut (open ())
+      query db "CREATE TABLE t(k TEXT,n INT)" "0"
+      query db "INSERT INTO t VALUES('a',1),('b',1),(NULL,2),(NULL,3)" "4"
+      query db "CREATE UNIQUE INDEX i ON t(n)" "constraint failed"
+      query db "CREATE UNIQUE INDEX i ON t(k)" "0"
+      query db "INSERT INTO t VALUES(NULL,4)"  "1"
+      query db "INSERT INTO t VALUES('a',5)"   "constraint failed"
+      query db "UPDATE t SET k='a' WHERE n=4"  "constraint failed"
+      query db "REPLACE INTO t VALUES('a',6) RETURNING rowid,k,n" "[6,a,6]"
+      query db "CREATE UNIQUE INDEX i ON t(n)" "duplicate name"
+      query db "CREATE UNIQUE INDEX IF NOT EXISTS i ON t(n)" "0"
+      query db "SAVEPOINT s"  "0"
+      query db "DROP INDEX i" "0"
+      query db "INSERT INTO t VALUES('a',7)" "1"
+      query db "ROLLBACK TO s" "0"
+      query db "INSERT INTO t VALUES('a',7)" "constraint failed"
+      query db "DROP INDEX i" "0"
+      query db "DROP INDEX i" "no such index"
+      query db "DROP INDEX IF EXISTS i" "0"
+    with it "gives a named parameter one place"
+      let db   := mut (open ())
+      let q    := mut (prepare "SELECT :a,@b,:a,?,$c,?2")
+      let args := mut (vec.empty ())
+      let _    := vec.push (integer 1) args
+      let _    := vec.push (integer 2) args
+      let _    := vec.push (integer 3) args
+      expect (
+        match with (attempt problem) (run args q db) with
+          | ok a    -> show a
+          | err why -> message why
+      ) "wrong number of bindings"
+      let _ := vec.push (integer 4) args
+      expect (show (run args q db)) "[1,2,1,3,4,2]"
+      expect (
+        match slot "$c" q with
+          | some i -> "${i}"
+          | none   -> "none"
+      ) "3"
+      expect (
+        match slot ":A" q with
+          | some i -> "${i}"
+          | none   -> "none"
+      ) "none"

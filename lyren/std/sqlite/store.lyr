@@ -4,7 +4,7 @@ let env.core.(
   arith.(ieee),
   array.(vec),
   bool.(bool, false, true),
-  effect.(diverge, fail, state),
+  effect.(effect, diverge, fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
   num.(i64, u32),
@@ -14,11 +14,19 @@ let env.core.(
 )
 let env.std.(sqlite.(flag, integer, null, real, value, words), text.ascii)
 
+// The effects of most functions here. A row costs a tree less under a name.
+let {package} work : effect := (alloc, fail oom, fail problem, state, diverge)
+
+let {package} filling : effect := (alloc, fail oom, state, diverge)
+
+let {package} reading : effect := (alloc, fail oom, fail problem, diverge)
+
 let {pub} problem := (
   | syntax u32
   | bindings
   | no_table
   | no_column
+  | no_index
   | duplicate
   | constraint
   | mismatch
@@ -34,6 +42,7 @@ let {pub} message : problem -> string / alloc, fail oom :=
   | bindings     -> "wrong number of bindings"
   | no_table     -> "no such table"
   | no_column    -> "no such column"
+  | no_index     -> "no such index"
   | duplicate    -> "duplicate name"
   | constraint   -> "constraint failed"
   | mismatch     -> "datatype mismatch"
@@ -61,9 +70,10 @@ let {pub} column := (
 )
 
 let {pub} index := (
-  name : string,
-  key  : u32,
-  ids  : vec u32
+  name   : string,
+  key    : u32,
+  unique : bool,
+  ids    : vec u32
 )
 
 let {pub} table := (
@@ -188,15 +198,30 @@ let {package} position : str -> ref (vec column) -> u32 -> u32 / diverge :=
   )
   | _ _ _ -> absent
 
-let {package} snapshot :
-  ref (vec table) -> vec table / alloc, fail oom, state, diverge :=
+// Whether two rows may not share a value here, by the column or by an index.
+let {package} unique_at : u32 -> ref table -> bool / diverge :=
+  | k t when k < vec.len t.columns ∧ t.columns[k].unique -> true
+  | k t -> indexed 0 k t.indexes
+
+let indexed : u32 -> u32 -> ref (vec index) -> bool / diverge :=
+  | i k xs when i < vec.len xs ->
+    let here := match xs[i].key with
+      | n when n = k -> xs[i].unique
+      | _            -> false
+    (
+      match here with
+        | true  -> true
+        | false -> indexed (i + 1) k xs
+    )
+  | _ _ _ -> false
+
+let {package} snapshot : ref (vec table) -> vec table / filling :=
   | ts ->
     let out := mut (empty ())
     copy_tables 0 ts out
     out
 
-let copy_tables :
-  u32 -> ref (vec table) -> mut (vec table) -> () / alloc, fail oom, state, diverge :=
+let copy_tables : u32 -> ref (vec table) -> mut (vec table) -> () / filling :=
   | i ts out when i < vec.len ts ->
     let cs := mut (empty ())
     copy_columns 0 ts[i].columns cs
@@ -214,37 +239,32 @@ let copy_tables :
     copy_tables (i + 1) ts out
   | _ _ _ -> ()
 
-let {package} copy_rows :
-  ref (vec (vec value)) -> vec (vec value) / alloc, fail oom, state, diverge :=
+let {package} copy_rows : ref (vec (vec value)) -> vec (vec value) / filling :=
   | rows ->
     let out := mut (empty ())
     append_rows 0 rows out
     out
 
 let append_rows :
-  u32 -> ref (vec (vec value)) -> mut (vec (vec value)) ->
-    () / alloc, fail oom, state, diverge :=
+  u32 -> ref (vec (vec value)) -> mut (vec (vec value)) -> () / filling :=
   | i rows out when i < vec.len rows ->
     push (copy_row rows[i]) out
     append_rows (i + 1) rows out
   | _ _ _ -> ()
 
-let {package} copy_row :
-  ref (vec value) -> vec value / alloc, fail oom, state, diverge :=
+let {package} copy_row : ref (vec value) -> vec value / filling :=
   | row ->
     let out := mut (empty ())
     append_values 0 row out
     out
 
-let append_values :
-  u32 -> ref (vec value) -> mut (vec value) -> () / alloc, fail oom, state, diverge :=
+let append_values : u32 -> ref (vec value) -> mut (vec value) -> () / filling :=
   | i row out when i < vec.len row ->
     push (duplicate_value row[i]) out
     append_values (i + 1) row out
   | _ _ _ -> ()
 
-let copy_columns :
-  u32 -> ref (vec column) -> mut (vec column) -> () / alloc, fail oom, state, diverge :=
+let copy_columns : u32 -> ref (vec column) -> mut (vec column) -> () / filling :=
   | i cs out when i < vec.len cs ->
     push (copy_column cs[i]) out
     copy_columns (i + 1) cs out
@@ -263,12 +283,18 @@ let copy_column : ref column -> column / alloc, fail oom :=
       nonnegative := c.nonnegative
     )
 
-let copy_indexes :
-  u32 -> ref (vec index) -> mut (vec index) -> () / alloc, fail oom, state, diverge :=
+let copy_indexes : u32 -> ref (vec index) -> mut (vec index) -> () / filling :=
   | i src out when i < vec.len src ->
     let ids := mut (empty ())
     copy_ids 0 src[i].ids ids
-    push (index (name := "${src[i].name}", key := src[i].key, ids := ids)) out
+    push (
+      index (
+        name   := "${src[i].name}",
+        key    := src[i].key,
+        unique := src[i].unique,
+        ids    := ids
+      )
+    ) out
     copy_indexes (i + 1) src out
   | _ _ _ -> ()
 
@@ -289,8 +315,7 @@ let {package} duplicate_value : ref value -> value / alloc, fail oom :=
   | flag true  -> integer 1
   | flag false -> integer 0
 
-let copy_ids :
-  u32 -> ref (vec u32) -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+let copy_ids : u32 -> ref (vec u32) -> mut (vec u32) -> () / filling :=
   | i src out when i < vec.len src ->
     push src[i] out
     copy_ids (i + 1) src out

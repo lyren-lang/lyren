@@ -138,7 +138,13 @@ The supported subset covers the following operations.
   the whole statement, including earlier replacements. A single replacement
   of an existing integer rowid can reuse its slot and move just the affected
   index entries if no other unique key can conflict.
-- Add or subtract a numeric literal or binding from a number or column.
+- `INSERT ... ON CONFLICT(column) DO NOTHING` and `DO UPDATE SET ... WHERE ...` act on the
+  row that has the key already. The target is the rowid or a unique column or index, and a
+  clause without one takes any key. `excluded.name` is the value of the new row. In this
+  WHERE a column can also stand on the right. NOT NULL, CHECK and any other unique key
+  fail the statement. One clause is supported, and not beside `OR IGNORE` or `OR REPLACE`.
+  For a single row that keeps its rowid the engine copies no table.
+- Add or subtract a numeric literal, a binding or a column from a number or column.
   Scalar integer overflow promotes the result to a real. Integer `sum` fails on
   overflow. Real literals allow a leading or trailing decimal point. The parser
   passes the significant digits and decimal position to `num.exact_f64`.
@@ -166,6 +172,11 @@ The supported subset covers the following operations.
   Integer primary keys support binary search. A single-column `CREATE INDEX` can
   supply ascending order and both bounds for a range query. Ordered scans
   can stop once enough rows pass all filters to satisfy LIMIT.
+- `CREATE UNIQUE INDEX`, `IF NOT EXISTS` and `DROP INDEX`. Rows that already share a value
+  refuse a unique index. NULL is like no other value. A write reads the rows of the table
+  to check a unique value, so that takes linear time.
+- `:name`, `@name` and `$name` as parameters. The same name has one place, and a new one the
+  next after the highest so far. `slot ":name" statement` gives its place among the values.
 - `count(*)`, `count(column)`, integer `sum`, `min` and `max` over one column.
   A single `GROUP BY` column groups NULLs together. A grouped query can order
   by that column in either direction. `LIMIT` counts output groups. With empty
@@ -329,6 +340,7 @@ lyr=$(cat .work/boot-path)
 "$lyr" test //std/sqlite:conflict_spec
 "$lyr" test //std/sqlite:alter_spec
 "$lyr" test //std/sqlite:aggregate_spec
+"$lyr" test //std/sqlite:upsert_spec
 "$lyr" test //std/sqlite:image_spec
 "$lyr" build lyren/std/sqlite/demo.lyr --out .work/sql_demo
 python3 -B lyren/std/sqlite/test_sqlike.py -v
@@ -360,7 +372,7 @@ SQLite checks the SQL. The wire format takes unsigned words, so the update binds
 The [engine](engine_spec.lyr), [cursor](cursor_spec.lyr), [changes](changes_spec.lyr),
 [update](update_spec.lyr), [access](access_spec.lyr), [rows](rows_spec.lyr),
 [transaction](transaction_spec.lyr), [conflict](conflict_spec.lyr),
-[alter](alter_spec.lyr), [aggregate](aggregate_spec.lyr) and [image](image_spec.lyr)
+[alter](alter_spec.lyr), [aggregate](aggregate_spec.lyr), [upsert](upsert_spec.lyr) and [image](image_spec.lyr)
 suites run in `./x std_tests`.
 They exercise the Lyren engine with `constraints-and-rollback` in
 `tests/compatibility/corpus.ts` and the `rowid`, `transaction-metadata`,
