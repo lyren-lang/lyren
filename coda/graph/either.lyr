@@ -25,6 +25,8 @@ let env.package.graph.arms
 
 let env.package.graph.number
 
+let env.package.graph.regroup
+
 let not_equal := words.first_comparison + 1
 
 // Without a sign, and behind it with one.
@@ -180,4 +182,183 @@ let pack : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
             true
           )
       | _                      -> false
+  )
+
+// A comparison builds a tagged result. The next switch immediately
+// turns it into a scaled word and a low bit. For example:
+//
+//   A  guard ? B : C(1, 0, x)           A  guard ? B : C(0, x)
+//   B  p != q ? C(1, 0, y) : C(0, y, _) B  jump C(p = q, y)
+//   C(t, u, v) t ? E : D                C(bit, v) jump F(k*v + bit)
+//   D  jump F(k*u + 1)
+//   E  jump F(k*v)
+//
+// Only B may evaluate p and q. Leave A and B in place, use the
+// inactive zero of A as the bit and complement the comparison in B.
+// Look for one such join before line joins blocks. No pending edits.
+let {pub} results : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n with
+    | _ when n = count -> 0
+    | _ -> (
+      let at    := flow.ending b n;
+      let found := match code.operation b at with
+        | 24 when cells.load b (at + 4) = 1 -> candidate b n at
+        | _                                 -> 0;
+      match found with
+        | 0 -> results b (n + 1) count
+        | _ -> found
+    )
+
+// Both outcomes in B carry the same active payload. One other edge
+// comes from the only predecessor A of B. This accounts for all
+// arrivals at C, including different arms of the same switch.
+let candidate : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> (
+    let left  := at + 10;
+    let right := at + 20;
+    let c     := cells.load b left;
+    match true with
+      | _ when number.misses (cells.load b (left + 2) = 3) -> 0
+      | _ when number.misses (cells.load b right = c)      -> 0
+      | _ when 0 < cells.load4 b (at + 6) -> 0
+      | _ when number.misses (cells.load b (arms.arrivals c) = 3)                 -> 0
+      | _ when number.misses (cells.load b (arms.arrivals n) = 1)                 -> 0
+      | _ when number.misses (cells.load b (left + 6) = cells.load b (right + 8)) -> 0
+      | _ when number.misses (literal b (left + 4) 0)  -> 0
+      | _ when number.misses (literal b (right + 4) 1) -> 0
+      | _ -> match bypass b c (flow.ending b (flow.parent b n)) with
+        | 0    -> 0
+        | edge -> match true with
+          | _ when number.misses (literal b (edge + 4) 1) -> 0
+          | _ when literal b (edge + 6) 0                 -> result b n c edge
+          | _                                             -> 0
+  )
+
+let literal : bytes -> u32 -> u32 -> bool :=
+  | b at value -> (
+    let v := cells.load b at;
+    match stand.is_i32_literal b v with
+      | true  -> stand.word_of b v = value
+      | false -> false
+  )
+
+let bypass : bytes -> u32 -> u32 -> u32 :=
+  | b c at -> match code.operation b at with
+    | 24 when cells.load b (at + 4) = 1 -> (
+      let first := at + 10;
+      match cells.load b first = c with
+        | true  -> first
+        | false -> match code.after_edge b first with
+          | other when cells.load b other = c -> other
+          | _                                 -> 0
+    )
+    | _                                 -> 0
+
+let result : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n c edge -> (
+    let at  := flow.ending b c;
+    let v   := flow.first_value b c;
+    let key := cells.load b (flow.ending b n + 2);
+    let d   := stand.definition b key;
+    match true with
+      | _ when number.misses (code.after_list b (flow.start b c) = at) -> 0
+      | _ when number.misses (code.operation b at = 24)                -> 0
+      | _ when number.misses (cells.load b (at + 4) = 1)               -> 0
+      | _ when 0 < cells.load4 b (at + 6)                -> 0
+      | _ when number.misses (cells.load b (at + 2) = v) -> 0
+      | _ when 0 < cells.load b (at + 12)                -> 0
+      | _ when 0 < cells.load b (at + 16)                -> 0
+      | _ when d = 0 -> 0
+      | _ when cells.load b d - words.first_comparison < 2 -> (
+        let yes   := cells.load b (at + 10);
+        let no    := cells.load b (at + 14);
+        let plus  := product b yes (v + 1) true;
+        let scale := product b no  (v + 2) false;
+        match true with
+          | _ when plus = 0  -> 0
+          | _ when scale = 0 -> 0
+          | _ -> (
+            let f := cells.load b (flow.ending b yes + 2);
+            let k := stand.word_of b (cells.load b (plus + 2));
+            match true with
+              | _ when number.misses (cells.load b (flow.ending b no + 2) = f) -> 0
+              | _ when stand.word_of b (cells.load b (scale + 2)) = k ->
+                arrange b n c edge key plus
+              | _                                                     -> 0
+          )
+      )
+      | _                                                  -> 0
+  )
+
+// Except for literals, account for every instruction and every
+// argument leaving each arm. The unique entry makes its result
+// unavailable outside the arm except through that jump.
+let product : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b n arg extra -> (
+    let last := flow.ending b n;
+    match code.operation b last with
+      | 23 when cells.load b (last + 4) = 1 -> (
+        let mul  := second_at b n;
+        let sent := stand.definition b (cells.load b (last + 6));
+        match true with
+          | _ when number.misses (stand.is_operation b mul 3)   -> 0
+          | _ when number.misses (cells.load b (mul + 4) = arg) -> 0
+          | _ when number.misses (stand.is_i32_literal b (cells.load b (mul + 2))) -> 0
+          | _ -> finish b mul last sent extra
+      )
+      | _                                   -> 0
+  )
+
+let finish : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b mul last sent extra -> match true with
+    | _ when number.misses extra -> match true with
+      | _ when number.misses (mul = sent) -> 0
+      | _ when mul + 6 = last             -> mul
+      | _                                 -> 0
+    | _ when stand.is_operation b sent 1 -> (
+      let from := stand.definition b (cells.load b (sent + 2));
+      match true with
+        | _ when number.misses (behind_literals b (mul + 6) = sent) -> 0
+        | _ when number.misses (sent + 6 = last) -> 0
+        | _ when number.misses (from = mul)      -> 0
+        | _ when literal b (sent + 4) 1          -> mul
+        | _                                      -> 0
+    )
+    | _                                  -> 0
+
+// Keep the new jump in the switch's notes. No changes to the input
+// graph survive a refused rewrite. A common payload dominates C.
+let arrange : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n c edge key mul -> (
+    let v := flow.first_value b c;
+    match true with
+      | _ when number.misses (regroup.read_count b key = 1)     -> 0
+      | _ when number.misses (regroup.read_count b v = 1)       -> 0
+      | _ when number.misses (regroup.read_count b (v + 1) = 1) -> 0
+      | _ when number.misses (regroup.read_count b (v + 2) = 1) -> 0
+      | _ -> (
+        let at      := flow.ending b n;
+        let next    := flow.ending b c;
+        let d       := stand.definition b key;
+        let inverse := 2 * words.first_comparison + 1 - cells.load b d;
+        let add     := behind_literals b (mul + 6);
+        let copy    := stand.note_place b at;
+        let _       := cells.copy b (at + 20) (at + 30) copy;
+        let _       := cells.store b (copy + 6) key;
+        let _       := stand.set_way b n copy;
+        let _       := arms.drop b (at + 10);
+        let _       := stand.set_way b c (next + 10);
+        let _       := arms.drop b (next + 14);
+        let _       := stand.set b v (v + 1);
+        let y       := cells.load b (copy + 8);
+        let _       := match cells.load b (edge + 8) = y with
+          | true  -> stand.set b (v + 2) y
+          | false -> 0;
+        let x := cells.load b (d + 2);
+        let _ := regroup.change_pair b d inverse x (cells.load b (d + 4));
+        let _ := regroup.change_pair b mul 3 (cells.load b (mul + 2)) (v + 2);
+        let _ := regroup.change_pair b add 1 (cells.load b (add + 2)) (v + 1);
+        let _ := stand.shape b;
+        2
+      )
   )

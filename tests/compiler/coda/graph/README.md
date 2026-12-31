@@ -284,6 +284,17 @@ check a collision, a missing key, and faults on the selected arm.
 the tag, the selected edge, uses of both parameters, loop headers and
 effects in the join. The runs cover both arms and a faulting initial store.
 
+### Scaled results
+
+[tagged_scale](modules/tagged_scale.coda) has a guarded load and two
+different payloads. Check [the combined result](modules/tagged_scale_less.coda)
+with [result_paths.txt](result_paths.txt). Vary the comparison, bypass,
+payloads, arm effects and later readers. The [runs](rewrites.txt) check
+a hit, both misses, wraparound and a bad address on each path. See the
+[proof](../../../../coda/graph/README.md#a-scaled-result).
+
+### Steady reads
+
 [steady_reads](modules/steady_reads.coda) checks the
 [entry edge](../../../../coda/graph/reduction.md#a-read-on-the-entry-edge).
 Compare [the split edges](modules/steady_reads_less.coda) after one and

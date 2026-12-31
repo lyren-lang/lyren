@@ -196,7 +196,7 @@ cmp "$D/sum.cw" "$D/passed.cw"
 | `ranges` | Unsigned [bounds & bit facts](bounds.md); folds ops, checks, and switches | S7, S12, C4, K1 |
 | `callers` | [Combine argument bounds](bounds.md#bounds-from-callers) across direct calls to remove checks and branches | S7, I6 |
 | `inputs` | Uniform/self-loop block-param elimination (worklist + reverse-round chain collapse); merges [word halves](shorter.md#halves-that-a-block-gets) and [float bits](shorter.md#floats-that-a-block-gets) | C3 |
-| `line` | Identical [switch arms](arms.lyr) → jump, 0/1 comparison arms, [`x<y`/`y<x` → `x≠y`](either.lyr), [tag and payload](#testing-a-packed-word), [conditional increments](#conditional-increments), [guarded joins](#guarded-joins), single-pred block merge, empty jump-block elision | C1 |
+| `line` | Identical [switch arms](arms.lyr) → jump, 0/1 comparison arms, [`x<y`/`y<x` → `x≠y`](either.lyr), [tag and payload](#testing-a-packed-word), [scaled results](#a-scaled-result), [conditional increments](#conditional-increments), [guarded joins](#guarded-joins), single-pred block merge, empty jump-block elision | C1 |
 | `thread` | Jump threading across blocks decided by edge literals ([thread.md](thread.md)) | C5 |
 | `retest` | [Specialize a join](thread.md#a-guard-repeated-after-a-join) on a repeated guard or a [known result tag](thread.md#a-known-result-tag) | C5 |
 | `unroll` | [Fully unroll a short search](assured.md#a-short-search) with a call and several latches | [L5](../optimizations/loops.md) |
@@ -317,6 +317,25 @@ holds the number of tests and their operands. [plain](plain.lyr) renumbers
 them after joining the blocks and emits one OR per additional test. Reserve
 one value per reachable block for the disjoint chains, or skip this rewrite
 near the value limit. See [tally](../../tests/compiler/coda/graph/modules/tally.coda).
+
+### A scaled result
+
+A search can return a tag and two payloads. One arm computes `k*u + 1`
+and the other `k*v`. When the tag comes from an equality test on one
+path and a miss on the other, [line](either.lyr) can pass a single bit
+and a payload instead. Keep the comparison on its original path. Negate
+it by interchanging `eq` and `ne`, then pass its result and the payload
+that both outcomes supply. Pass zero and the original miss value on the
+bypass. Compute `k*payload + bit` once, modulo 2³². A payload shared by
+both paths already dominates the join.
+
+Require three edges in all, private uses of the comparison and all three
+inputs, and a single entry to each arithmetic arm. Check both products,
+the extra one and the common destination. The only other instructions
+allowed in those arms are literals. Use the comparison switch's notes
+for the new jump and the ordinary binary instruction notes for the
+three substitutions. A refused rewrite keeps the original graph.
+See [the cases](../../tests/compiler/coda/graph/README.md#scaled-results).
 
 ### Testing a packed word
 
