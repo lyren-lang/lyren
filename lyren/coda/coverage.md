@@ -18,7 +18,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 
 | Chapter | Subject | State |
 | --- | --- | --- |
-| 02, 04, 06, 07, 16 | Products, clauses, patterns, sums, order of evaluation | Now |
+| 02, 04, 06, 07, 16 | Products, clauses, patterns, sums, order of evaluation, calls of `default` | Now. A clause of a constructor can fail |
 | [08](../.x/spec/08-recursion.md) | Recursion, delayed fields | Now for recursion. A delayed field is a function without an input. Productivity is the checker's work |
 | [27](../.x/spec/27-transport.md) | Transport of owned values | Design: a map that computes is a call. No such program reaches Coda yet, since the [checker of programs](../elaborate/propositions.md#not-supported-yet) takes neither `transport`, `ua` and `glue` nor `cast h t` |
 | [09](../.x/spec/09-types.md) | `comptime`, constants | Now for staged numerals and constants that a program [fills once](#constants). Design for the others there, as in a library |
