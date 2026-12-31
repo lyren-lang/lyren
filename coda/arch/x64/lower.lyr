@@ -62,6 +62,8 @@ let env.package.arch.rooms
 
 let env.package.arch.frame
 
+let env.package.machine.framing
+
 let env.package.arch.behind
 
 let env.package.arch.early
@@ -177,7 +179,7 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
       | 1 -> (
         let _ := shorts.disable b;
         let _ := loops.stop b;
-        write_at b at reached room to
+        write_at b at reached room false to
       )
       | _ -> try_short b at reached room to;
     let _ := encoder.set_coding b 0;
@@ -192,24 +194,30 @@ let try_short : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at reached room to -> (
     let owed := debts.written b;
     let asks := cells.load b tables.call_count;
-    attempt b at reached room to owed asks
+    // Leave spill slots at entry. A register-only frame has no slot
+    // bytes, so give the planner the number of saves as its nonzero test.
+    let later := match room with
+      | 0 -> framing.plan b at reached (sizes.kept b)
+      | _ -> false;
+    attempt b at reached room later to owed asks
   )
 
-let attempt : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
-  | b at reached room to owed asks -> (
-    let _   := shorts.begin b;
-    let end := write_at b at reached room to;
+let attempt :
+  bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
+  | b at reached room later to owed asks -> (
+    let _   := shorts.begin b later;
+    let end := write_at b at reached room later to;
     match loops.again b with
       | true  -> (
         let _ := shorts.disable b;
         let _ := rewind b owed asks;
-        attempt b at reached room to owed asks
+        attempt b at reached room later to owed asks
       )
-      | false -> match shorts.finish b with
+      | false -> match shorts.finish b later with
         | true  -> end
         | false -> (
           let _ := rewind b owed asks;
-          write_at b at reached room to
+          write_at b at reached room later to
         )
   )
 
@@ -222,17 +230,20 @@ let rewind : bytes -> (u32, u32, u32) -> u32 -> u32 :=
     scales.retry b 0 (cells.load b places.value_count)
   )
 
-let write_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at reached room to -> (
+let write_at : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b at reached room later to -> (
     let list  := code.inputs b at;
     let count := code.blocks b at |> cells.load b;
     let _     := debts.plan b reached;
     let _     := rooms.plan b reached;
     let _     := behind.begin b;
-    let next  := jumps.start_function b (cells.load b at) count (filled b to)
-      |> frame.enter b room
+    let first := match later with
+      | true  -> frame.absent
+      | false -> room;
+    let next := jumps.start_function b (cells.load b at) count (filled b to)
+      |> frame.enter b first
       |> handover.arrive b 0 (cells.load b list);
-    blocks b room reached 0 next |> debts.close b |> behind.close b
+    blocks b room later reached 0 next |> debts.close b |> behind.close b
   )
 
 // Align each function to the 32 bytes the processor takes at once.
@@ -243,8 +254,8 @@ let filled : bytes -> u32 -> u32 :=
     | 27 when 0 < get (b, places.spends) -> debts.way_out b to |> filled b
     | _                                  -> encoder.byte b 204 to |> filled b
 
-let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b room reached k to -> match k with
+let blocks : bytes -> u32 -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | b room later reached k to -> match k with
     | _ when k = reached -> to
     | _ -> (
       let n        := flow.nth b reached k;
@@ -257,10 +268,17 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _ := debts.start_block b n;
       let _ := rooms.start_block b n;
       let _ := products.start_block b n list;
+      let (opens, owns) := match later with
+        | false -> (frame.absent, room)
+        | true  -> match framing.mark_of b n with
+          | 1 -> (frame.absent, frame.absent)
+          | 2 -> (room, room)
+          | _ -> (frame.absent, room);
       jumps.start_block b n (loops.start b n to)
+        |> frame.enter b opens
         |> body b n (code.after_list b list) last v 0
-        |> ending b room last follower
-        |> blocks b room reached (k + 1)
+        |> ending b owns last follower
+        |> blocks b room later reached (k + 1)
     )
 
 let no_block := 65535
