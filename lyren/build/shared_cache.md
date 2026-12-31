@@ -3,18 +3,31 @@
 The [workspace driver](README.md#native-workspace-driver) can reuse B0 binaries and suites
 across checkouts (experimental, off by default) via an absolute shared directory or an
 [HTTP store](#http-store) (only HTTP makes network requests). **Trust every writer like
-the compiler**: checksums detect corruption, not malicious code; enforce read-only access
-for consumers and write only from trusted CI jobs.
+the compiler**. Checksums detect corruption. A malicious writer can still supply code.
+Keep a personal directory private. In CI, enforce read-only access for consumers
+and allow only trusted jobs to write.
 
 ## Try two checkouts
 
-With identical packed toolchains and clean workspaces, run:
+Pass the same absolute directory in both workspaces. This also works in
+linked Git worktrees. Each checkout keeps its own `.work`. Saving the
+directory [once per user](../.x/spec/34-artifacts.md#a-shared-build-cache-for-one-user)
+is a proposal. Today each command that uses the store needs a flag.
+
+From the repository root after `./x boot`, try two clean copies of the
+[package fixture](tests/packages/) with the same driver.
 
 ```sh
-lyr --write-shared-cache /mnt/lyren-cache build //bootstrap:compiler
-lyr --shared-cache /mnt/lyren-cache build //bootstrap:compiler
-cmp .work/dev/bootstrap/compiler.b0 lyren/bootstrap/c0/core/compiler.b0
-lyr build //bootstrap:compiler
+set -e
+lyr=$(cat .work/boot-path)
+work=$(mktemp -d)
+mkdir "$work/store"
+cp -R lyren/build/tests/packages "$work/first"
+cp -R lyren/build/tests/packages "$work/second"
+(cd "$work/first" && "$lyr" --write-shared-cache "$work/store" build //app:run)
+(cd "$work/second" && "$lyr" --shared-cache "$work/store" build //app:run)
+cmp "$work/first/.work/dev/app/run.b0" "$work/second/.work/dev/app/run.b0"
+(cd "$work/second" && "$lyr" build //app:run)
 ```
 
 Expect `Built`, `Restored` (`"build":"hit","through":"shared"` under `--ai`), and `Reused`.

@@ -226,4 +226,7 @@ Store verification decisions in a host-protected store outside workspace control
 
 ## Physical sharing
 
+For build results across projects and Git worktrees, see the
+[user cache proposal](34-artifacts.md#a-shared-build-cache-for-one-user).
+
 Within one authorized storage domain, content-intern verified file bytes by digest across versions/projects with immutable tree manifests read directly by the compiler (avoiding per-project checkouts, full Git histories and keeping both compressed and expanded copies; writable views use copy-on-write or private copies, never writable hard links). Partition private sources, indexes, build outputs and cache-hit visibility by access domain (digests grant no read rights; reuse only on matching semantic build keys). Apply [storage pressure](34-artifacts.md#storage-pressure) to workspace artifacts, counting shared objects once per store, reporting logical/unique/reclaimable bytes separately, and preserving other roots/leases/pins when deleting one workspace reference.

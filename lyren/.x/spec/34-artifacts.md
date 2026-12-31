@@ -75,6 +75,85 @@ an imported inline body. LTO decisions use stable symbol order and
 logical work and growth budgets. A time limit may abort, never silently
 select a different optimization. Recheck revisions at publication.
 
+## A shared build cache for one user
+
+**Proposal.** The [current driver](../../build/shared_cache.md) takes a
+shared directory on each invocation. Let a user choose it once for builds
+in separate workspaces, independent checkouts and linked Git worktrees.
+Keep sharing off until the user opts in.
+
+```sh
+lyr cache set --user read-write "$HOME/.cache/lyren/build"
+lyr cache show --user
+lyr build //app:run
+```
+
+Run the first command once. In another checkout, only the last command
+is needed. With an empty store and identical inputs the first workspace
+builds the program and the second restores it. A repeat in the second
+workspace reuses its local product.
+
+The preference selects a store for the same results as the directory
+flags, including B0 binaries and suites, [Coda modules, separate objects
+and eligible S0 reports](../../build/shared_results.md). Native executables,
+library products and configuration rows stay local.
+
+### User preference
+
+Store one mode and absolute directory as private data under
+`$XDG_CONFIG_HOME/lyren` (default `$HOME/.config/lyren`). The driver reads
+the preference outside project evaluation. These commands work without
+a workspace and never evaluate project code.
+
+- `lyr cache set --user MODE DIR` accepts `read-only` or `read-write`.
+  Require a trusted directory outside the checkout. A writer may create
+  a private directory. A reader never creates it. Reject relative paths
+  and URLs. Validate before replacing the previous preference atomically.
+- `lyr cache show --user` reports the saved mode and directory or `off`.
+- `lyr cache unset --user` forgets the preference without deleting entries
+  or changing any workspace.
+
+For each invocation choose exactly one policy, in this order.
+
+1. An explicit `--shared-cache`, `--write-shared-cache` or
+   `--batch-shared-cache` replaces the whole preference for this command.
+   The proposed `--no-shared-cache` selects local reuse only. Reject
+   conflicting flags. Never fall through to another store on a miss.
+2. Otherwise use the saved directory. Read-only access permits restoration
+   into the workspace. Only read-write access can publish freshly computed
+   results. Local hits never populate the store.
+3. Without a preference use local reuse alone. If the saved setting is
+   malformed or the directory is unavailable or no longer trusted, warn
+   and continue locally. Never enable network access from a preference.
+
+A workspace, dependency or Git configuration cannot grant access, choose
+a directory or elevate a reader to a writer. The
+[first boot](33-build.md#bootstrap-exit-criteria) ignores user settings.
+Keep private results and even hit visibility within their
+[access domain](44-packages.md#physical-sharing). Sharing a user account
+alone grants no access across domains.
+
+### Reuse across workspaces
+
+Check the workspace lock and inputs as usual. Try local reuse first. On
+a miss, look up the [action key](#query-identity) in the selected store.
+Neither the store path nor the checkout directory, branch, worktree ID or
+ambient Git HEAD identifies the action. A declared revision or an observed
+source edit still counts. Two applications with different lockfiles can
+reuse a dependency's build when its resolved instance, observed dependencies,
+toolchain, target, features and other action inputs agree. A different
+[package path](44-packages.md#github-package-paths-and-commit-pins) or
+provider can change the instance even with identical source bytes.
+
+Validate a hit before installing a private copy or copy-on-write view.
+Keep each workspace's `.work`, lockfile and mutable outputs independent.
+A missing or corrupt entry causes local work. A failed build publishes
+nothing. Apply [storage pressure](#storage-pressure) separately to the
+shared store and each workspace. The `--cache SIZE` budget governs only
+the workspace. Local eviction or removal of one worktree cannot delete
+a shared entry. See the
+[user cache cases](../tests/build/cache/user.lyr).
+
 ## Storage pressure
 
 Use immutable content objects. Write and validate in a private temporary
