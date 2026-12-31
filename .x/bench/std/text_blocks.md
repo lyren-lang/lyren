@@ -358,3 +358,30 @@ byte path. At 20,000 calls the paired time changes on 16, 17 and
 were 33,896 bytes with unchanged median peak footprint. A Wasm
 export checking both charsets, capacity and errors grew from
 1,329 to 2,266 bytes.
+
+## Latin-1 decoding on Apple M2 Max
+
+Compare `charset.decode charset.latin1` at `6bf9fd6dfb` with the
+run scan. Use the encoding setup above in reverse. Read each file
+as UTF-8, encode it as Latin-1 in Python and keep the original text
+for the expected string. Read the little-endian two-byte Latin-1
+length, Latin-1 bytes and UTF-8 text from stdin. Check the string
+view against that text every time. Run 128 calls per process and
+alternate 25 process pairs after two warm-ups. Times are medians
+in ms including startup and input. Changes are paired medians.
+
+| File | Before | After | Time | Cycles | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| lyren/std/iter/README.md | 11.01 | 6.47 | -40.9% | -60.9% | -77.1% |
+| lyren/generate/program.md | 9.64 | 6.34 | -34.7% | -55.3% | -74.0% |
+| lyren/.x/tests/operations/adapters.md | 10.71 | 6.58 | -38.2% | -58.6% | -76.4% |
+| lyren/lsp/clauses.lyr | 7.79 | 5.89 | -24.5% | -45.9% | -67.0% |
+| lyren/std/next/text/normal/forms.lyr | 9.87 | 6.19 | -36.6% | -57.9% | -74.9% |
+
+The first four files include non-ASCII characters. All five won all
+25 pairs. On the mail and upper-half inputs above with the original
+call counts the time changes were +0.3% and -0.4%. For 2,048 calls
+on 127, 128 and 129 ASCII bytes, changes were +1.3%, -2.4% and -2.8%.
+The scan uses a guarded `ldr q` and `cmhi.16b`. Native size stayed at
+33,896 bytes and median peak footprint stayed fixed. A Wasm export
+checking decoded text grew from 1,687 to 2,736 bytes.

@@ -59,7 +59,7 @@ let {pub} decode : kind -> bytes -> string / alloc, fail oom, fail problem :=
   )
   | latin1 data   -> (
     let out := mut (vec.empty_in page ());
-    expand 0 data out;
+    expand_runs (slice.len data) 0 data out;
     normal.text_of out
   )
   | unicode8 data -> checked data
@@ -81,6 +81,52 @@ let checked : bytes -> string / fail problem, alloc, fail oom :=
   | data -> match str.from_utf8 data with
     | ok text -> "${text}"
     | err at  -> fail (problem (at := at, what := bad_utf8))
+
+// Keep short fields and dense Latin-1 on the byte loop. After copying
+// an ASCII run, append the high byte as one complete UTF-8 character.
+// This preserves the two-byte growth request even with one slot left.
+let expand_runs :
+  u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | left at data out
+    when 0 < left ∧ 128 ≤ slice.len data ∧ at ≤ slice.len data - 128 -> (
+      let stop := utf8.first_high at data;
+      match stop - at with
+        | span when 16 ≤ span -> (
+          copy_ascii span at stop data out;
+          match stop with
+            | i when i < slice.len data -> (
+              normal.put_char (u32 data[i]) out;
+              expand_runs (left - 1) (i + 1) data out
+            )
+            | _                         -> ()
+        )
+        | _                   -> expand at data out
+    )
+  | _ at data out -> expand at data out
+
+// Fill spare space before growing. At capacity, append at most the current
+// length (one byte for an empty vec). Each request then matches one push.
+// If at + room wraps, the whole remaining run already fits in room.
+let copy_ascii :
+  u32 -> u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | left at stop data out when 0 < left ∧ at < stop ∧ stop ≤ slice.len data -> (
+    let have := vec.len out;
+    let cap  := vec.capacity out;
+    let room := match have with
+      | n when n < cap -> cap - n
+      | 0              -> 1
+      | _              -> have;
+    match at + room with
+      | n when at < n ∧ n < stop ∧ n ≤ slice.len data -> (
+        match vec.append data[at..n] out with
+          | ok _  -> copy_ascii (left - 1) n stop data out
+          | err _ -> fail (oom ())
+      )
+      | _ -> match vec.append data[at..stop] out with
+        | ok _  -> ()
+        | err _ -> fail (oom ())
+  )
+  | _ _ _ _ _ -> ()
 
 let expand : u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
   | at data out when at < slice.len data -> (
@@ -146,30 +192,6 @@ let narrow :
       )
       | b -> match vec.push b out with
         | ok _  -> narrow (left - 1) (at + 1) limit data out
-        | err _ -> fail (oom ())
-  )
-  | _ _ _ _ _ -> ()
-
-// Fill spare space before growing. At capacity, append at most the current
-// length (one byte for an empty vec). Each request then matches one push.
-// If at + room wraps, the whole remaining run already fits in room.
-let copy_ascii :
-  u32 -> u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
-  | left at stop data out when 0 < left ∧ at < stop ∧ stop ≤ slice.len data -> (
-    let have := vec.len out;
-    let cap  := vec.capacity out;
-    let room := match have with
-      | n when n < cap -> cap - n
-      | 0              -> 1
-      | _              -> have;
-    match at + room with
-      | n when at < n ∧ n < stop ∧ n ≤ slice.len data -> (
-        match vec.append data[at..n] out with
-          | ok _  -> copy_ascii (left - 1) n stop data out
-          | err _ -> fail (oom ())
-      )
-      | _ -> match vec.append data[at..stop] out with
-        | ok _  -> ()
         | err _ -> fail (oom ())
   )
   | _ _ _ _ _ -> ()
