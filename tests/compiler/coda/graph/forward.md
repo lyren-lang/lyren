@@ -12,6 +12,23 @@ The [full Lyren model](masks/masks.lyr) clears the low byte of `mask` and finds 
 
 The suite checks the exact output of `loads` and runs the original, optimized, and proposed replacement Wire v2 modules at the last page byte on the first differing input and its predecessor (`1023` for `safe`). All three must trap one byte past the page because the store remains.
 
+## Loop entries
+
+[read_rounds](modules/read_rounds.coda) reads the same word on two
+paths back to the header. In [the result](modules/read_rounds_less.coda),
+`run` returns the initial value and still traps on a store at 65533.
+At four turns with an initial value of 37, `later` writes on the odd
+turns and returns 0, `different` enters with 4, and `inside` writes
+in an inner loop and returns 0. The [edits](frame_accesses.txt) also
+cover frame charges, threads, partial stores, fences, calls and loads
+of another width or address. See the [run cases](rewrites.txt).
+
+In [reread](modules/reread.coda), `asks` emits bytes but preserves
+memory. Reuse its entry byte on every turn. `rounds` updates the
+word on each turn. Making [the pass](../../../../coda/graph/checks.md#memory-on-a-back-edge)
+ignore that store returns 12 instead of 24 on input 3. The
+[mutated optimizer](passes.lyr) must expose the difference.
+
 ## Disjoint fields
 
 In [disjoint_loads](modules/disjoint_loads.coda), `next` writes at `x` then `x+4` so the reload at `x` forwards; `partial` (`x+3`) may change one byte; `chain` keeps the first two fields across a third write; `merge` passes `12` or `3` as a block argument per edge. In `literal`, a word at address `3` covers the byte stored there, removing the byte store (saving 3 cells vs. 2 for load forwarding; report counts 1 change) while keeping the byte load for the low byte.

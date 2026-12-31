@@ -10,7 +10,7 @@ b = lt_u q 65533; check b; y = load32 q            y = load32 q
 
 ## What a load knows
 
-Stores, `copy`, `fill`, opaque calls, and atomics increment memory state. A load reuses a dominating load/store of [equal address](../../tests/compiler/coda/graph/forward.md#equal-fields) and width ([all 5 widths](../../tests/compiler/coda/graph/forward.md#five-widths); [discarded bits](../../tests/compiler/coda/graph/forward.md#stored-bits) must be 0) if memory states match or every intervening mutation is provably disjoint. Disagreeing incoming edges or loop headers start a fresh state.
+Stores, `copy`, `fill`, opaque calls, and atomics increment memory state. A load reuses a dominating load/store of [equal address](../../tests/compiler/coda/graph/forward.md#equal-fields) and width ([all 5 widths](../../tests/compiler/coda/graph/forward.md#five-widths); [discarded bits](../../tests/compiler/coda/graph/forward.md#stored-bits) must be 0) if memory states match or every intervening mutation is provably disjoint. Disagreeing incoming edges start a fresh state. A [loop header](#memory-on-a-back-edge) does too unless every path back preserves the entry state.
 
 - Plain stores retain up to four recent [disjoint-field](../../tests/compiler/coda/graph/forward.md#disjoint-fields) facts.
   [Memory versions](memory_versions.lyr) allow eight more steps checking
@@ -27,6 +27,30 @@ block 3: v = load32 a                 block 3 (v):
 ```
 
 - **Dead store elimination:** In single-threaded modules, a literal-range store is dropped if a [later in-block store covers it](../../tests/compiler/coda/graph/forward.md#covered-stores) before any possible read (checks/charges may intervene since post-trap memory is [unobservable](../.x/spec/semantics.md); eliminates fixed-address multi-return slots after [`embed`](embed.md)).
+
+### Memory on a back edge
+
+In a single-threaded module, [loads](loads.lyr) can carry a memory
+state across a loop. Collect the sources of backward edges in [block
+order](flow.lyr). For each target remember the last source. Disqualify
+the target if it fails to dominate even one such source.
+
+Check the interval from the header through that last source, inclusive.
+Stop on a [possible mutation](memory_versions.lyr), including a call,
+fence or atomic operation. Also stop before any other backward edge
+target. This catches a path that visits a write beyond the interval
+and comes back inside. It keeps the scanned intervals disjoint.
+
+Every path from the header to a latch before the next visit must stay
+in the interval. A block before the header on such a path would let
+the latch be reached without visiting the header. A detour past the
+last latch would need a backward edge into the interval. So every
+return to the header preserves the memory state. Merge the forward
+edges as usual. Keep all effects and the original access that proves
+the bounds. Only dominating facts can supply a value. Never request
+a new block argument from an unvisited latch.
+
+See [examples and controls](../../tests/compiler/coda/graph/forward.md#loop-entries).
 
 ### Addresses relative to room
 

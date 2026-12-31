@@ -45,7 +45,7 @@ let list_count := literals + places.value_room
 // One per width unless literals collide.
 let most_seen := 5
 
-// Three halfwords per block hold incoming state, final state and height.
+// Three halfwords per block hold incoming state, last latch order and height.
 let rows   := lists + 2 * list_count
 
 let states := rows + 6 * places.block_room
@@ -132,34 +132,45 @@ let {pub} new_state : bytes -> u32 :=
     state
   )
 
-// In the order of the blocks a way back to a loop goes up.
+// In block order a backward edge goes up. Mark the target mixed
+// for both loads and gather. Save the last source order for loads
+// only if the target dominates every such source. Zero disqualifies
+// a header even if the next edge to it closes a natural loop.
 let mark_loops : bytes -> u32 -> u32 -> u32 :=
   | b reached k -> match k with
     | _ when k = reached -> 0
     | _ -> (
       let n := flow.nth b reached k;
       let (way, left) := flow.ending b n |> code.first_edge b;
-      let _ := mark_back b (flow.order b n) way left;
+      let _ := mark_back b n (flow.order b n) way left;
       mark_loops b reached (k + 1)
     )
 
-let mark_back : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b order way left -> match left with
+let mark_back : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n order way left -> match left with
     | 0 -> 0
     | _ -> (
       let (following, rest) := code.next_edge b way left;
       let t := cells.load b way;
       let _ := match flow.order b t < order with
         | true  -> 0
-        | false -> cells.store b (row t) mixed;
-      mark_back b order following rest
+        | false -> (
+          let slot := row t;
+          let last := match cells.load b slot with
+            | 1 when cells.load b (slot + 2) = 0 -> 0
+            | _ when flow.dominates b t n        -> order
+            | _                                  -> 0;
+          let _ := cells.store b (slot + 2) last;
+          cells.store b slot mixed
+        );
+      mark_back b n order following rest
     )
 
 let most_inputs := 128
 
-// Ask for the first load of each block that can become an input. Behind a way back in a loop
-// nobody knows the memory when the block has its turn. A block with as many inputs as it can
-// have gets no more.
+// Ask for the first load of each block that can become an input.
+// Never request an input from an unvisited latch. Instead try carrying
+// the entry state if every path back preserves memory.
 let ask_all : bytes -> u32 -> u32 -> u32 :=
   | b reached k -> match k < reached with
     | false -> 0
@@ -170,9 +181,41 @@ let ask_all : bytes -> u32 -> u32 -> u32 :=
       let _    := match row n |> cells.load b with
         | 0 when cells.load b list < most_inputs ->
           ask b n (code.after_list b list) (flow.ending b n) v
+        | 1 when get (b, places.threads) = 0     -> (
+          let last := cells.load b (row n + 2);
+          match last with
+            | 0 -> 0
+            | _ when steady b reached k (reached - last) -> cells.store b (row n) 0
+            | _                                          -> 0
+        )
         | _                                      -> 0;
       ask_all b reached (k + 1)
     )
+
+// One scan in block order, up to the final latch. The header
+// dominates all latches. Any other backward edge inside the interval
+// could bring in a write from beyond it. Stop at its target before
+// scanning that block, so the scanned intervals never overlap.
+let steady : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b reached k last -> (
+    let n     := flow.nth b reached k;
+    let clear := preserves b (code.after_list b (flow.start b n)) (flow.ending b n);
+    match true with
+      | _ when k = last -> clear
+      | _ when clear    -> match cells.load b (row (flow.nth b reached (k + 1))) with
+        | 0 -> steady b reached (k + 1) last
+        | _ -> false
+      | _               -> false
+  )
+
+let preserves : bytes -> u32 -> u32 -> bool :=
+  | b at last -> (
+    let (p, _) := code.past_plain b at 0;
+    match true with
+      | _ when p = last -> true
+      | _ when memory_versions.changes b p -> false
+      | _                                  -> preserves b (code.after b p) last
+  )
 
 let ask : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n at last v -> match at with
@@ -249,7 +292,6 @@ let forget : bytes -> u32 -> u32 -> u32 :=
 // Tell the blocks behind this one.
 let behind : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n last state count found -> (
-    let _ := cells.store b (row n + 2) state;
     let _ := cells.store b (row n + 4) count;
     let (way, left) := code.first_edge b last;
     let _ := tell_all b n state way left;
