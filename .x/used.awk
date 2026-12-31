@@ -30,12 +30,13 @@ waiting_assign && !/^[ \t\r]*(\/\/|$)/ {
     sum_head($0)
 }
 
-/^let / {
+# S0 also accepts tabs and carriage returns between tokens on a line.
+/^let[ \t\r]/ {
     flush_lines()
     waiting_bar = 0
     from[++count] = blocks + 1
     name = $0
-    sub(/^let ([{][^}]*[}] )?/, "", name)
+    sub(/^let[ \t\r]+([{][^}]*[}][ \t\r]+)?/, "", name)
     rest = name
     sub(/^[a-z0-9_]+/, "", rest)
     sum_head(rest)
