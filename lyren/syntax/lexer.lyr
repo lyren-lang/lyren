@@ -43,10 +43,11 @@ let lex_tokens : bytes -> u32 -> u32 -> u32 :=
 // split ends in an error token from register 36, which can be empty.
 let lex_next : bytes -> u32 -> u32 -> (u32, u32, u32) :=
   | b i n -> (
-    let start := store_word b 36 (lex_trivia b (lex_bom_end b i) n);
+    let (start, word) := lex_trivia b (lex_bom_end b i) n;
+    let _ := store_word b 36 start;
     match start with
       | _ when start < n -> (
-        let (found, end) := lex_token b start n;
+        let (found, end) := lex_token b start n word;
         let rest := load_word b 36;
         let kind := match found with
           | _ when start < rest      -> token_error
@@ -60,19 +61,24 @@ let lex_next : bytes -> u32 -> u32 -> (u32, u32, u32) :=
 // Whitespace and line comments separate tokens, so the bytes between two
 // token spans keep the source whole. The zero sentinel after the source
 // ends trivia, names and runs of digits, quotes and indentation without a
-// length check. Each call costs about as much as its test, so this loop
-// and the one over names test their bytes in place.
-let lex_trivia : bytes -> u32 -> u32 -> u32 :=
+// length check. The arena has room for a word even at the sentinel.
+// Neither four spaces (0x20202020) nor // (0x2f2f) can cross that zero
+// or a closing brace. Keep the first word of the next token for names
+// and punctuation. Their own length checks still apply.
+let lex_trivia : bytes -> u32 -> u32 -> (u32, u32) :=
   | b i n -> (
-    let c := source_byte b i;
+    let word := load_word b (syntax_source_base + i);
+    let c    := word % 256;
     match c with
-      | 32 -> lex_trivia b (i + 1) n
-      | 10 -> lex_trivia b (i + 1) n
-      | 9  -> lex_trivia b (i + 1) n
-      | 13 -> lex_trivia b (i + 1) n
-      | 47 when source_byte b (i + 1) = 47 ->
+      | _ when word = 538976288     -> lex_trivia b (i + 4) n
+      | _ when word % 65536 = 12079 ->
         lex_trivia b (lex_comment_end b (i + 2) n between_tokens) n
-      | _                                  -> i
+      | _ when 32 < c -> (i, word)
+      | 32            -> lex_trivia b (i + 1) n
+      | 10            -> lex_trivia b (i + 1) n
+      | 9             -> lex_trivia b (i + 1) n
+      | 13            -> lex_trivia b (i + 1) n
+      | _             -> (i, word)
   )
 
 // A line comment ends before its line break or at the end of input. What no source
@@ -155,16 +161,16 @@ let lex_bom_end : bytes -> u32 -> u32 :=
     | 0 when load_word b syntax_source_base % 16777216 = word_bom -> 3
     | _                                                           -> i
 
-let lex_token : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b i n -> (
-    let c := source_byte b i;
+let lex_token : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b i n word -> (
+    let c := word % 256;
     match true with
-      | _ when lex_letter c -> lex_word b i n
+      | _ when lex_letter c -> lex_word b i n word
       | _ when c - 48 < 10  -> lex_number b i
       | _ when c = 34       -> lex_quote b i n cooked
       | _ when c = 39       -> lex_char b (i + 1) n
       | _ when 127 < c      -> lex_unicode b i
-      | _                   -> lex_punctuation b i n
+      | _                   -> lex_punctuation i n word
   )
 
 let lex_letter : u32 -> bool :=
@@ -175,9 +181,8 @@ let lex_letter : u32 -> bool :=
 
 // raw before a quote, after optional spaces and tabs, makes that string
 // raw, and the token keeps the prefix. Any other name is a word.
-let lex_word : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b i n -> (
-    let word   := load_word b (syntax_source_base + i);
+let lex_word : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b i n word -> (
     let end    := lex_name_tail b i word;
     let length := end - i;
     match length with
@@ -418,7 +423,7 @@ let lex_hole : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
         | _ when c - 40 < 8 -> lex_hole b (i + 1) n nested
         | _ when c - 58 < 7 -> lex_hole b (i + 1) n nested
         | _ -> (
-          let (kind, end) := lex_token b i n;
+          let (kind, end) := lex_token b i n (load_word b (syntax_source_base + i));
           let next := match kind with
             | 4 -> lex_hole_error b i c end
             | _ -> end;
@@ -488,18 +493,18 @@ let lex_alias : u32 -> u32 :=
 
 // Any other byte, including each byte of a non-ASCII scalar, becomes a
 // one-byte error token that the parser keeps in the tree.
-let lex_punctuation : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b i n -> (
-    let c    := source_byte b i;
+let lex_punctuation : u32 -> u32 -> u32 -> (u32, u32) :=
+  | i n word -> (
+    let c    := word % 256;
     let next := i + 1;
-    // Parentheses and commas never start pairs. They need no lookahead.
+    // Parentheses and commas never start pairs.
     match c with
       | _ when c - 40 < 2 -> (c, next)
       | 44                -> (c, next)
       | _ -> (
         let pair := match next with
           | _ when next = n -> 0
-          | _               -> lex_pair (load_word b (syntax_source_base + i) % 65536);
+          | _               -> lex_pair (word % 65536);
         match true with
           | _ when 0 < pair     -> (pair, i + 2)
           | _ when lex_single c -> (c, next)

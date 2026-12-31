@@ -3,6 +3,14 @@
 One program of the [syntax tests](README.md) checks the token table of
 [lexer.lyr](../../../lyren/syntax/lexer.lyr).
 
+## Packed trivia
+
+`tokens_spaces` in [tokens.lyr](tokens.lyr) reuses one arena. Four spaces
+can be skipped together, including before a comment. A final slash in a
+shorter input must stay a single token, and three final spaces end at the
+sentinel. A word load may include old bytes beyond it. The punctuation
+tests also present one word with two different input lengths ([#4949](https://github.com/lyren-lang/lyren/issues/4949)).
+
 ## Cases
 
 [tokens.lyr](tokens.lyr) and the tables of [token_cases.lyr](token_cases.lyr)
