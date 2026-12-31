@@ -94,6 +94,7 @@ joins before its own code.
 | [s0](s0/) | The words that only [S0](../.x/spec/s0/modules.md#the-words-of-the-language) has, as `read` and `alloc` |
 | [sat](sat/README.md) | Whether clauses can all hold, with reasons if they cannot |
 | [shader](shader/README.md) | GLSL ES stages and [Vulkan compute plans](shader/compute.md) |
+| [smt](smt/README.md) | Formulas of SMT-LIB over truth values and linear integers |
 | [sqlite](sqlite/README.md) | In-memory SQL, SQLite file export and typed queries |
 | [sync](sync/README.md) | Word channels and atomic orders |
 | [text](text/README.md) | UTF-8 validation, borrowed text, copying, finding and splitting, and [Unicode](text/unicode/README.md) |

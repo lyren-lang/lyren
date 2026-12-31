@@ -29,7 +29,7 @@ let either_one : () -> bool / alloc, fail oom, state, diverge :=
 
 The variables are `0` to `n - 1`. The literal `2 * v` says that `v` is true, and `2 * v + 1` that it is false. The values are 1 for true and 0 for false. More clauses can follow after an answer.
 
-It learns clauses from conflicts, as [MiniSat](http://minisat.se) does. `begin`, `follow`, `guess`, `ends`, `fixed`, `value` and `refuse` are for a solver that knows more than the clauses.
+It learns clauses from conflicts, as [MiniSat](http://minisat.se) does. `begin`, `follow`, `guess`, `ends`, `fixed`, `value` and `refuse` are for a solver that knows more than the clauses, as [smt](../smt/README.md) does.
 
 | Module | Holds |
 | --- | --- |

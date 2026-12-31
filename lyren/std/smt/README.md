@@ -1,0 +1,28 @@
+# Formulas over integers
+
+[smt.lyr](smt.lyr) · [Suite](spec.lyr) · [Standard library](../README.md)
+
+`env.std.smt` reads a formula of SMT-LIB over truth values and linear integers, and tells whether it can hold.
+
+```text
+let p := mut (smt.parse "(declare-const x Int)(assert (< 3 (* 2 x) 5))");
+smt.trouble p   none, or what is wrong with the text
+smt.solve p     fit values, none_fit or unknown reason
+smt.name 0 p    "x", the name of the first value
+```
+
+It takes `set-logic` with `QF_UF`, `QF_LIA` or `QF_IDL`, `declare-const`, `declare-fun` without arguments, `assert` and `check-sat`. It has no `push` and `pop`. The values stand in the order of the declarations, and a truth value is 1 or 0.
+
+Integers have 64 bits. If a sum or a product does not fit, the answer is `unknown "overflow"` and never a wrong one. Some systems of long equations end with `unknown "depth"`.
+
+| Module | Holds |
+| --- | --- |
+| [source.lyr](source.lyr) | The text and its declarations |
+| [gates.lyr](gates.lyr), [terms.lyr](terms.lyr) | The clauses and comparisons that a formula stands for |
+| [graph.lyr](graph.lyr) | Differences of two variables, as a graph without cycles below zero after [Cotton and Maler](https://doi.org/10.1007/11814948_19) |
+| [tableau.lyr](tableau.lyr) | Longer sums, by a simplex tableau of integers and a search for whole numbers |
+| [cells.lyr](cells.lyr) | Regions of words that the others share |
+
+The [SAT solver](../sat/README.md) guesses which comparisons hold. The graph and the tableau give those that cannot hold together back as a clause.
+
+Its behaviour and its messages follow [rusmt](https://github.com/mizchi/idealis/tree/d8690fe2e47ef09913b6c0ef442cf2e0f7df1ff9/crates/rusmt). [xlibs](https://github.com/lyren-lang/xlibs) compares both on random formulas.
