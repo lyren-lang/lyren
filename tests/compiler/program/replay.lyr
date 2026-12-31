@@ -223,7 +223,7 @@ let expect_call_chain :=
   | (tools runtime work : u32) : u32 -> (
     let head := append (literal "let env.core.num.(u32)\n\n")
       (literal "let dead : u32 -> u32 :=\n  | n -> n + 99\n\n");
-    let body := chain_links 0 1001;
+    let body := links chain_call 0 1001;
     let tail := append (literal "let f1001 : u32 -> u32 :=\n  | n -> n\n\n")
       (literal "let main :=\n  | () -> f0 1\n");
     let source := cat head body tail;
@@ -246,18 +246,36 @@ let expect_value :=
       )
   )
 
-let chain_links :=
-  | (lo hi : u32) : u32 -> match hi - lo with
+let series := (
+  | chain_call
+  | folded_call
+  | filler_call
+  | repeated_name
+  | distinct_name
+)
+
+let links : series -> u32 -> u32 -> u32 :=
+  | kind lo hi -> match hi - lo with
     | 0 -> literal ""
-    | 1 -> (
-      let sig := literal " : u32 -> u32 :=\n  | n -> n + f";
-      let a   := cat (literal "let f") (digits lo) sig;
-      cat a (digits (lo + 1)) (literal " n\n\n")
-    )
+    | 1 -> match kind with
+      | chain_call    -> (
+        let sig := literal " : u32 -> u32 :=\n  | n -> n + f";
+        let a   := cat (literal "let f") (digits lo) sig;
+        cat a (digits (lo + 1)) (literal " n\n\n")
+      )
+      | folded_call   -> folded_link lo
+      | filler_call   ->
+        filler_link lo (cat (literal "f") (digits (lo - 1)) (literal " b (n + 1)"))
+      | repeated_name -> binding_line (literal "B")
+      | distinct_name -> binding_line (digits  lo)
     | _ -> (
       let mid := lo + (hi - lo) / 2;
-      append (chain_links lo mid) (chain_links mid hi)
+      append (links kind lo mid) (links kind mid hi)
     )
+
+let binding_line : u32 -> u32 :=
+  | suffix -> cat (literal "    let b") suffix
+    (literal " := aa + aa + aa + aa + aa + aa + aa + 1;\n")
 
 // List even functions first, then odd ones in reverse. The next callee
 // switches sides on every link. A full sweep per link ran out of fuel
@@ -267,26 +285,21 @@ let expect_folded_chain :=
     let head := literal "let env.core.num.(u32)\n\n";
     let tail := append (literal "let f999 : u32 -> u32 :=\n  | n -> n\n\n")
       (literal "let main :=\n  | () -> f0 1\n");
-    let text := generated tools (cat head (folded_links 0 999) tail) "\x18";
+    let text := generated tools (cat head (links folded_call 0 999) tail) "\x18";
     expect_value tools runtime work text "folded_chain" "value 11989\n"
   )
 
-let folded_links :=
-  | (lo hi : u32) : u32 -> match hi - lo with
-    | 1 -> (
-      let i := match lo < 500 with
-        | true  -> lo * 2
-        | false -> (999 - lo) * 2 - 1;
-      let sig  := literal " : u32 -> u32 :=\n  | n -> (let m := n";
-      let add  := literal " + 1 + 1 + 1 + 1 + 1 + 1";
-      let step := cat add add (literal "; f");
-      let name := cat (literal "let f") (digits i) sig;
-      cat name step (append (digits (i + 1)) (literal " m)\n\n"))
-    )
-    | _ -> (
-      let mid := lo + (hi - lo) / 2;
-      append (folded_links lo mid) (folded_links mid hi)
-    )
+let folded_link : u32 -> u32 :=
+  | lo -> (
+    let i := match lo < 500 with
+      | true  -> lo * 2
+      | false -> (999 - lo) * 2 - 1;
+    let sig  := literal " : u32 -> u32 :=\n  | n -> (let m := n";
+    let add  := literal " + 1 + 1 + 1 + 1 + 1 + 1";
+    let step := cat add add (literal "; f");
+    let name := cat (literal "let f") (digits i) sig;
+    cat name step (append (digits (i + 1)) (literal " m)\n\n"))
+  )
 
 // aa and bB have the same sum. Keep reading aa across every part.
 let expect_shadowed :=
@@ -294,23 +307,17 @@ let expect_shadowed :=
     let head := append (literal "let env.core.num.(u32)\n\nlet first : u32 -> u32 :=\n")
       (literal "  | x -> pick x\n\nlet pick : u32 -> u32 :=\n  | aa -> (\n");
     let tail  := literal "    aa + bB\n  )\n\nlet main :=\n  | () -> first 7\n";
-    let text  := generated tools (cat head (shadows 9) tail) "\x18";
+    let text  := generated tools (cat head (links repeated_name 0 511) tail) "\x18";
     let _     := expect_value tools runtime work text "shadowed" "value 57\n";
     let start := append head (literal "    let zz := aa + 2;\n");
-    let half  := shadows 8;
+    let half  := links repeated_name 0 255;
     let end   := literal "    zz + bB\n  )\n\nlet main :=\n  | () -> first 7\n";
     let late  := generated tools (cat start (append half half) end) "\x18";
-    expect_value tools runtime work late "late_read" "value 59\n"
+    let _     := expect_value tools runtime work late "late_read" "value 59\n";
+    let last  := literal "    b0 + b509\n  )\n\nlet main :=\n  | () -> first 7\n";
+    let many  := generated tools (cat head (links distinct_name 0 510) last) "\x18";
+    expect_value tools runtime work many "distinct" "value 100\n"
   )
-
-let shadows :=
-  | (depth : u32) : u32 -> match depth with
-    | 0 -> literal ""
-    | _ -> (
-      let half := shadows (depth - 1);
-      let line := literal "    let bB := aa + aa + aa + aa + aa + aa + aa + 1;\n";
-      cat half line half
-    )
 
 // Only f0 replaces the whole box. List the callers after it so a backwards
 // scan finds just one more writer at a time. Read the replacement in main.
@@ -322,7 +329,7 @@ let expect_filler_chain :=
     let head := cat imports read (filler_link 0 (literal "b := box n"));
     let tail := append (literal "let main :=\n  | () -> (\n    let b := mut (box 1);\n")
       (literal "    f750 b 6;\n    get b\n  )\n");
-    let text := generated tools (cat head (filler_links 1 751) tail) "\x18";
+    let text := generated tools (cat head (links filler_call 1 751) tail) "\x18";
     expect_value tools runtime work text "filler_chain" "value 756\n"
   )
 
@@ -332,14 +339,6 @@ let filler_link :=
     let b := literal " / alloc, fail oom, state :=\n  | b n -> (\n    ";
     cat (append a b) body (literal ";\n  )\n\n")
   )
-
-let filler_links :=
-  | (lo hi : u32) : u32 -> match hi - lo with
-    | 1 -> filler_link lo (cat (literal "f") (digits (lo - 1)) (literal " b (n + 1)"))
-    | _ -> (
-      let mid := lo + (hi - lo) / 2;
-      append (filler_links lo mid) (filler_links mid hi)
-    )
 
 // How many tasks of a program may go to another worker. Its output does not tell.
 let expect_leaving :=

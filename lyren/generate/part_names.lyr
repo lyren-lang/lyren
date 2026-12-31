@@ -19,11 +19,15 @@ let part_read_limit := 16
 
 let part_read_tail  := 39776
 
+// With many locals the patterns alone can fill the table. For a run
+// of single-name bindings, keep just the right sides in that case and
+// read the patterns directly at every split.
+let part_read_locals := 39780
+
 let mark_remaining : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b element left -> match true with
-    | _ when left = 0               -> 0
-    | _ when element = 0            -> 0
-    | _ when part_read_limit < left -> mark_names g b element left
+    | _ when left = 0    -> 0
+    | _ when element = 0 -> 0
     | _ when not_kind b element tree_binding -> mark_names g b element left
     | _ -> (
       let rank := part_distance g b (load_word g part_read_base) element
@@ -31,6 +35,7 @@ let mark_remaining : bytes -> bytes -> u32 -> u32 -> u32 :=
       match rank with
         | 0 -> (
           let _     := store_word g (part_read_base + 8) 0;
+          let _     := store_word g part_read_locals left;
           let _     := record_bindings g b element left 1;
           let _     := store_word g (part_read_base + 4) 1;
           let saved := match true with
@@ -44,9 +49,24 @@ let mark_remaining : bytes -> bytes -> u32 -> u32 -> u32 :=
           let _    := store_word g part_read_base element;
           let _    := store_word g (part_read_base + 4) rank;
           let used := mark_saved_names g b rank (load_word g (part_read_base + 8));
-          mark_names g b (load_word g part_read_tail) (left - used)
+          let tail := load_word g part_read_tail;
+          match part_read_limit < load_word g part_read_locals with
+            | true  -> mark_part_patterns g b element tail (left - used)
+            | false -> mark_names g b tail (left - used)
         )
     )
+
+let mark_part_patterns : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b node tail left -> match true with
+    | _ when left = 0    -> 0
+    | _ when node = tail -> mark_names g b tail left
+    | _ -> match generation_step g (node_start b node) with
+      | false -> 0
+      | true  -> (
+        let name := first_child b (first_child b node);
+        let seen := mark_named g b name;
+        mark_part_patterns g b (next_sibling b node) tail (left - seen)
+      )
 
 // Only a suffix of this very list can use its rows. A distant split
 // or a different list takes the ordinary walk.
@@ -151,7 +171,40 @@ let record_below : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | false -> 0
       | true  -> match generation_descend g at with
         | false -> 0
-        | true  -> generation_ascend g (record_terms g b (first_child b node) left rank)
+        | true  -> generation_ascend g (record_children g b node left rank)
+  )
+
+let record_children : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b node left rank -> (
+    let child := first_child b node;
+    match true with
+      | _ when not_kind b node tree_binding -> record_terms g b child left rank
+      | _ when part_read_limit < load_word g part_read_locals ->
+        record_part_right g b child left rank
+      | _ -> record_terms g b child left rank
+  )
+
+// The initial walk still counts each pattern and marks its name.
+// Keep the whole run out of the table if any pattern is more complex.
+let record_part_right : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b pattern left rank -> (
+    let name := match pattern with
+      | 0 -> 0
+      | _ -> first_child b pattern;
+    let plain := match true with
+      | _ when name = 0 -> false
+      | _ when not_kind b pattern tree_patterns -> false
+      | _ when not_kind b name tree_name        -> false
+      | _                                       -> next_sibling b name = 0;
+    match plain with
+      | true  -> (
+        let rest := mark_below g b name (node_start b pattern) left;
+        record_terms g b (next_sibling b pattern) rest rank
+      )
+      | false -> (
+        let _ := store_word g (part_read_base + 8) (part_read_limit + 1);
+        mark_names g b pattern left
+      )
   )
 
 // Return how many rows have not yet been marked. After the last one,
