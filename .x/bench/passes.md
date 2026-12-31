@@ -611,3 +611,29 @@ In a second run with f4702e3e4a, only CD had different objects, both
 cycles. The second run had more background load. The CD and JSON cycle
 changes of −0.22% and +0.90% were smaller than their repeat differences
 of −1.03% and +1.84% in magnitude.
+
+## Guarding a row of words
+
+[Nodes](std/nodes.lyr) evaluates, hashes and checks a graph of 8,192
+nodes. Each sweep reads six words per node. [Testing the last index](../../coda/graph/assured.md#adjacent-reads)
+saves five comparisons and five pointer reads per complete row in each
+of the three loops. The partial row keeps its separate reads. Wire
+grew by 220 bytes and the macOS object by 60. The other 31 captured
+Full inputs produced identical Wire.
+
+Replay the same `wide bare lanes aarch64` request with both optimizers
+and the same `aarch64_macos` lowerer on an M4 Max. Link with `cc`,
+preceding the code with zero through seven AArch64 nops. At each
+placement, warm up once and run twelve rounds, rotating and reversing
+the order. Check every output. Times include startup. Percentages are
+medians of paired changes. Repeat compares cycles for two runs of the
+original executable.
+
+| Program | Before ms | After ms | Time | Instructions | Cycles | Repeat |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Nodes | 134.052 | 90.013 | −33.31% | −33.19% | −34.07% | −0.59% |
+
+The new executable took less time in all 96 pairs. Median cycle savings
+ranged from 30.34% to 35.85% across placements. These sweeps always
+read complete rows. Short rows pay for the last comparison before
+testing their individual fields.

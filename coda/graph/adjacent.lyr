@@ -1,0 +1,393 @@
+// Group a row of guarded i32 loads. See assured.md. A row starts
+// with i * width and reads consecutive words through a common base.
+// The final index and comparison remain available after the join.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.cells
+
+let env.package.graph.cells.(load, load4)
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.stand
+
+let env.package.graph.rings
+
+let env.package.graph.limits
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.use_counts
+
+let env.package.graph.origins
+
+let env.package.graph.pen.(cell, number, three, word)
+
+let env.package.graph.graft.(number_of, set_number)
+
+// Use the space for a guest. The first six cells name the entry,
+// width, first index, length and pointer slot. Then comes one byte
+// per value to keep external uses across block numbering.
+let origin  := stand.grafted + 4
+
+let extent  := stand.grafted + 6
+
+let slot    := stand.grafted + 8
+
+let readers := stand.grafted + 12
+
+// The constants need not be local. In a group of passes, sharing
+// can hoist them into a common dominator. A Wire round trip gives
+// each operand its own literal instead. Allow only i32 literals
+// between the operations proved below, in the same block and order.
+let literals : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match true with
+    | _ when at = stop      -> true
+    | _ when 24 < stop - at -> false
+    | _ when 0 < load b at  -> false
+    | _                     -> literals b (at + 6) stop
+
+let {pub} find : bytes -> u32 -> u32 -> u32 :=
+  | b count h -> match true with
+    | _ when count < h + 7               -> 0
+    | _ when 0 < load b (flow.start b h) -> find b count (h + 1)
+    | _ when guard b h -> match candidate b count h (flow.ending b h) with
+      | 0 -> find b count (h + 1)
+      | w -> (
+        let _ := cells.store b stand.grafted h;
+        let _ := cells.store b (stand.grafted + 2) w;
+        let _ := stand.mark_loops b 11;
+        w - 1
+      )
+    | _                -> find b count (h + 1)
+
+// The first block computes i * width and reads the length. Prove
+// that i * width + width - 1 cannot wrap before using its comparison.
+let candidate : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b count h last -> (
+    let d     := stand.definition b (load b (last + 2));
+    let index := load b (d + 2);
+    let limit := load b (d + 4);
+    let mul   := stand.definition b index;
+    let size  := stand.definition b limit;
+    match true with
+      | _ when misses (stand.is_operation b mul 3)                 -> 0
+      | _ when misses (stand.is_operation b size 28)               -> 0
+      | _ when misses (stand.is_i32_literal b (load b (mul + 4)))  -> 0
+      | _ when misses (stand.is_i32_literal b (load b (size + 2))) -> 0
+      | _ when misses (literals b (flow.start b h + 2) mul)        -> 0
+      | _ when misses (literals b (mul + 6) size) -> 0
+      | _ when misses (literals b (size + 4) d)   -> 0
+      | _ -> (
+        let w := stand.word_of b (load b (mul + 4));
+        let _ := cells.store b origin index;
+        let _ := cells.store b extent limit;
+        match true with
+          | _ when 5 < w - 3             -> 0
+          | _ when count < h + 2 * w + 1 -> 0
+          | _ when misses (fits b h (load b (mul + 2)) w) -> 0
+          | _ when chain b count h w 0 -> w
+          | _                          -> 0
+      )
+  )
+
+let fits : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b h i w -> match limits.told b h with
+    | limits.silent -> false
+    | limits.apart (x, y, gap) -> match true with
+      | _ when gap = 0        -> false
+      | _ when misses (x = i) -> false
+      | _ when misses (stand.is_i32_literal b y) -> false
+      // The last row must start no later than 2^32 - w.
+      | _ -> misses ((4294967295 - (w - 1)) / w + 1 < stand.word_of b y)
+
+// A single predecessor for the read, exactly two for the join.
+// Both are accounted for by the switch and jump being matched.
+let chain : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b count h width k -> (
+    let n := h + 2 * k;
+    match true with
+      | _ when misses (flow.nth b count n = n) -> false
+      | _ when k = width -> match load4 b (flow.start b n) with
+        | 1 -> (
+          let _ := cells.clear b readers (readers + 512);
+          let _ := use_counts.blocks b readers 0 h;
+          let _ := use_counts.blocks b readers n count;
+          closed b h (n - 2)
+        )
+        | _ -> false
+      | _ when misses (flow.nth b count (n + 1) = n + 1)        -> false
+      | _ when 0 < rings.next_way b (rings.first_way b (n + 1)) -> false
+      | _ when 0 < rings.next_way b (rings.next_way b (rings.first_way b (n + 2))) ->
+        false
+      | _ when misses (guard b n)       -> false
+      | _ when misses (arm b n k width) -> false
+      | _                               -> chain b count h width (k + 1)
+  )
+
+// A zero on a miss, otherwise enter the read without arguments.
+let guard : bytes -> u32 -> bool :=
+  | b n -> (
+    let at := flow.ending b n;
+    match true with
+      | _ when misses (flow.start b (n + 1) = at + 20) -> false
+      | _ when misses (load b at = 24)                 -> false
+      | _ when misses (load4 b (at + 4) = 1)           -> false
+      | _ when 0 < load b (at + 8) -> false
+      | _ when misses (load4 b (at + 10) = 65536 + n + 2)         -> false
+      | _ when misses (load4 b (at + 16) = n + 1)                 -> false
+      | _ when misses (stand.is_i32_literal b (load b (at + 14))) -> false
+      | _ when 0 < stand.word_of b (load b (at + 14))             -> false
+      | _ -> (
+        let d := stand.definition b (load b (at + 2));
+        match stand.is_operation b d 16 with
+          | true  -> literals b (d + 6) at
+          | false -> false
+      )
+  )
+
+// Subsequent guards have the previous word as their sole input,
+// add a fixed offset to the origin and test against the same length.
+let offset : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n k d -> (
+    let a := flow.start b n;
+    let x := stand.definition b (load b (d + 2));
+    match true with
+      | _ when misses (load4 b a = 1) -> false
+      | _ when misses (load b (d + 4) = load b extent)          -> false
+      | _ when misses (stand.is_operation b x 1)                -> false
+      | _ when misses (load b (x + 2) = load b origin)          -> false
+      | _ when misses (stand.is_i32_literal b (load b (x + 4))) -> false
+      | _ when misses (stand.word_of b (load b (x + 4)) = k)    -> false
+      | _ when misses (literals b (a + 4) x) -> false
+      | _                                    -> literals b (x + 6) d
+  )
+
+// From the value passed to the join, trace the word load through
+// its address. Check the exact instruction order including both loads.
+let arm : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n k width -> (
+    let a    := flow.start  b (n + 1);
+    let last := flow.ending b (n + 1);
+    let d    := stand.definition b (load b (flow.ending b n + 2));
+    match true with
+      | _ when 0 < load b a -> false
+      | _ when misses (flow.start b (n + 2) = last + 8)     -> false
+      | _ when misses (load4 b last = 23 + 65536 * (n + 2)) -> false
+      | _ when misses (load b (last + 4) = 1)               -> false
+      | _ -> (
+        let x := stand.definition b (load b (last + 6));
+        match true with
+          | _ when misses (stand.is_operation b x 28) -> false
+          | _ when misses (literals b (x + 4) last)   -> false
+          | _ when k = 0 -> (
+            let i := stand.definition b (load b origin);
+            match address b a x (load b (i + 2)) (4 * width) true with
+              | true  -> true
+              | false -> address b a x (load b origin) 4 true
+          )
+          | _ when offset b n k d -> address b a x (load b (d + 2)) 4 false
+          | _                     -> false
+      )
+  )
+
+let address : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b at x i scale first -> (
+    let sum := stand.definition b (load b (x + 2));
+    match stand.is_operation b sum 1 with
+      | false -> false
+      | true  -> (
+        let p := stand.definition b (load b (sum + 2));
+        let m := stand.definition b (load b (sum + 4));
+        match true with
+          | _ when misses (stand.is_operation b p 28)               -> false
+          | _ when misses (stand.is_operation b m 3)                -> false
+          | _ when misses (stand.is_i32_literal b (load b (p + 2))) -> false
+          | _ when misses (load b (m + 2) = i) -> false
+          | _ when misses (stand.is_i32_literal b (load b (m + 4)))  -> false
+          | _ when misses (stand.word_of b (load b (m + 4)) = scale) -> false
+          | _ when misses (literals b (at + 2) p)  -> false
+          | _ when misses (literals b (p + 4) m)   -> false
+          | _ when misses (literals b (m + 6) sum) -> false
+          | _ when misses (literals b (sum + 6) x) -> false
+          | _ -> (
+            let place := stand.word_of b (load b (p + 2));
+            let _     := match first with
+              | true  -> cells.store4 b slot place
+              | false -> 0;
+            place = load4 b slot
+          )
+      )
+  )
+
+// Exhaustive shape checks rule out hidden uses inside the chain.
+// Only earlier comparisons and the intermediate offsets disappear.
+let closed : bytes -> u32 -> u32 -> bool :=
+  | b n last -> match n with
+    | _ when n = last -> true
+    | _ -> (
+      let bit := load b (flow.ending b n + 2);
+      let i   := load b (stand.definition b bit + 2);
+      match true with
+        | _ when 0 < get (b, readers + bit) -> false
+        | _ when i = load b origin          -> closed b (n + 2) last
+        | _ when 0 < get (b, readers + i)   -> false
+        | _                                 -> closed b (n + 2) last
+    )
+
+// Keep the original block count. The first two blocks now test the
+// last index and read the whole row. That leaves one pair of blocks
+// per earlier word for a short row, where the last field is zero.
+let {pub} here : bytes -> u32 -> bool :=
+  | b n -> match stand.marked_loops b with
+    | 11 -> load b stand.grafted = n
+    | _  -> false
+
+// Preserve any literal used outside the row, wherever it occurs in
+// a guard. The prefix and each guard contain only single-result ops.
+let retain : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b h end to v -> match h with
+    | _ when h = end -> (to, v)
+    | _ -> (
+      let at := flow.start b h;
+      let x  := flow.first_value b h + load b at;
+      let (next, more) := copies b (code.after_list b at) (flow.ending b h) x to v;
+      retain b (h + 2) end next more
+    )
+
+let copies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at stop x to v -> match at with
+    | _ when at = stop -> (to, v)
+    | _ when 0 = get (b, readers + x) ->
+      copies b (code.after b at) stop (x + 1) to v
+    | _ when load b at = 0 -> (
+      let _    := set_number b x v;
+      let next := source b at to |> number b 0 (load4 b (at + 2));
+      copies b (at + 6) stop (x + 1) next (v + 1)
+    )
+    | _                    -> copies b (code.after b at) stop (x + 1) to v
+
+// Keep the origin of each original access on both paths. Associate
+// synthesized arithmetic with the computation whose result it supplies.
+let source : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
+    let _ := origins.say b origins.comes at 0 to;
+    to
+  )
+
+let {pub} emit : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b h to value -> (
+    let width := load b (stand.grafted + 2);
+    let end   := h + 2 * width;
+    let mul   := stand.definition b (load b origin);
+    let limit := stand.definition b (load b extent);
+    let bit   := load b (flow.ending b (end - 2) + 2);
+    let index := load b (stand.definition b bit + 2);
+    let (at, v) := retain b h end (cell b 0 to) value;
+    let i    := number_of b (load b (mul + 2));
+    let _    := set_number b (load b origin) (v + 1);
+    let _    := set_number b (load b extent) (v + 3);
+    let _    := set_number b index (v + 5);
+    let _    := set_number b bit   (v + 6);
+    let test := source b mul at |> number b 0 width |> three b 3 i v
+      |> source b limit |> number b 0 (stand.word_of b (load b (limit + 2)))
+      |> cell b 28 |> cell b (v + 2)
+      |> source b (stand.definition b index)
+      |> number b 0 (width - 1) |> three b 1 (v + 1) (v + 4)
+      |> source b (stand.definition b bit)
+      |> three b 16 (v + 5) (v + 3) |> number b 0 0
+      |> source b (flow.ending b (end - 2))
+      |> three b 24 (v + 6) 1 |> word b 0 |> cell b (h + 2)
+      |> three b 0 (h + 1) 0;
+    let next := field b h (v + 1) (v + 8) test
+      |> consecutive b (v + 12) 1 width
+      |> three b 23 end width |> results b (v + 13) width;
+    let (last, more) := partial b h end v h next (v + 11 + 3 * width);
+    let body := cell b width last |> inputs b h end more;
+    (end, body, more + width)
+  )
+
+// A word address wraps modulo 2^32, even when the array index
+// cannot wrap. Keep separate loads in their original order.
+let field : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n index v to -> (
+    let last := flow.ending b (n + 1);
+    let data := stand.definition b (load b (last + 6));
+    let sum  := stand.definition b (load b (data + 2));
+    let ptr  := stand.definition b (load b (sum  + 2));
+    let mul  := stand.definition b (load b (sum  + 4));
+    cell b 0 to |> source b ptr
+      |> number b 0 (load4 b slot) |> cell b 28 |> cell b v
+      |> source b mul |> number b 0 4 |> three b 3 index (v + 2)
+      |> source b sum |> three b 1 (v + 1) (v + 3)
+      |> source b data |> cell b 28 |> cell b (v + 4)
+      |> source b last
+  )
+
+let consecutive : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b base k width to -> match k with
+    | _ when k = width -> to
+    | _ -> (
+      let v    := base + 2 + 3 * (k - 1);
+      let last := flow.ending b (load b stand.grafted + 2 * k + 1);
+      let data := stand.definition b (load b (last + 6));
+      source b (stand.definition b (load b (data + 2))) to
+        |> number b 0 (4 * k) |> three b 1 base v
+        |> source b data |> cell b 28 |> cell b (v + 1)
+        |> source b last
+        |> consecutive b base (k + 1) width
+    )
+
+let results : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v left to -> match left with
+    | 0 -> to
+    | _ -> cell b v to |> results b (v + 3) (left - 1)
+
+// Test each earlier field independently. On the last pair both
+// exits supply the previous fields, this one and the final zero.
+let partial : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b h end first n to v -> match true with
+    | _ when n + 2 = end -> (to, v)
+    | _ -> (
+      let last := flow.ending b n;
+      let cmp  := stand.definition b (load b (last + 2));
+      let (at, index, bit) := match n with
+        | _ when n = h -> (cell b 0 to, first + 1, v)
+        | _ -> (
+          let _     := set_number b (flow.first_value b n) v;
+          let add   := stand.definition b (load b (cmp + 2));
+          let start := cell b 1 to |> cell b 0 |> source b add
+            |> number b 0 ((n - h) / 2) |> three b 1 (first + 1) (v + 1);
+          (start, v + 2, v + 3)
+        );
+      let zero := first + 7;
+      let test := source b cmp at |> three b 16 index (first + 3)
+        |> source b last |> three b 24 bit 1
+        |> word b 0 |> cell b (n + 4)
+        |> give b h end n zero zero |> cell b (n + 3) |> cell b 0;
+      let jump := field b n index (bit + 1) test
+        |> cell b 23 |> cell b (n + 4) |> give b h end n zero (bit + 6);
+      partial b h end first (n + 2) jump (bit + 7)
+    )
+
+let give : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h end n zero x to -> match n + 4 = end with
+    | false -> cell b 1 to |> cell b x
+    | true  -> cell b ((end - h) / 2) to |> earlier b h n |> cell b x |> cell b zero
+
+let earlier : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b h n to -> match h with
+    | _ when h = n -> to
+    | _ -> cell b (number_of b (flow.first_value b (h + 2))) to
+      |> earlier b (h + 2) n
+
+let inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b h end v to -> match h with
+    | _ when h = end -> to
+    | _ -> (
+      let _ := set_number b (flow.first_value b (h + 2)) v;
+      cell b 0 to |> inputs b (h + 2) end (v + 1)
+    )

@@ -217,12 +217,56 @@ incoming edges for the unconditional decision. Otherwise consider the
 first eight incoming edges separately. Report one decision or the number
 of redirected jumps. See the [tests](../../tests/compiler/coda/graph/README.md#ordered-indices).
 
+## Adjacent reads
+
+Consider a row of `w` consecutive words. Each read tests its own
+unsigned index against a common length and returns zero on a miss.
+For a row number `i` below a literal bound `N`, require
+
+```text
+N <= floor((2^32 - w) / w) + 1
+```
+
+Then `i * w + (w - 1)` fits in a word. If this last index is below
+the length, every earlier index is too. Test it first and read all
+the words from one base in ascending order. The address calculation
+can still wrap. Keep each word load and its own possible fault.
+A short row can have a nonempty prefix, so keep the individual tests
+and reads for the earlier words on a miss. Supply zero for the last
+word. An empty row need never touch the pointer slot.
+
+Require a single incoming edge proving the bound. Each read arm
+must have one incoming edge and each join two, with only the word
+as an input. Match every instruction, including the length and
+pointer reads from fixed slots. No intervening writes, calls or
+charges are allowed. The first address may use `i * (4 * w)` or
+`(i * w) * 4`. Only the index proof needs arithmetic without wrap.
+
+The [origin list](origins.md) keeps the original location of each
+load, including those duplicated along the partial path. The single
+full-row guard comes from the last comparison and switch. The
+[origin test](../../tests/compiler/coda/graph/origins.txt) checks
+these associations and the unchanged exit.
+
+Reuse the first pair of blocks for the full row and the remaining
+pairs for the partial row. The final join takes all the words.
+Preserve the origin, length, last index, last comparison and any
+literals used outside the row. Reject other uses of an intermediate
+index or comparison. A read arm cannot dominate the join.
+
+Try one row of three through eight words after the other rules.
+Require at most 512 values and 64 blocks, all reachable, and keep
+the block numbers of the whole region. Skip modules with threads
+or ownership records. Report the number of comparisons saved on a
+full row. See the [tests](../../tests/compiler/coda/graph/README.md#adjacent-reads).
+
 ## Files
 
 | File | Contents |
 | --- | --- |
 | [assured.lyr](assured.lyr) | Which loops get a copy |
 | [subranges.lyr](subranges.lyr) | Shrinking intervals and ordered index pairs |
+| [adjacent.lyr](adjacent.lyr) | A last-index test for a row of word reads |
 | [limits.lyr](limits.lyr) | What a value has to do to stay below a limit |
 | [twice.lyr](twice.lyr), [annex.lyr](annex.lyr) | The tests and the copy, and how blocks are written behind a function |
 | [rings.lyr](rings.lyr) | The loops of a function |

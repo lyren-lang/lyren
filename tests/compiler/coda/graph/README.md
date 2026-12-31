@@ -351,6 +351,17 @@ reverse order, both updates and unsigned limits. [subranges.txt](subranges.txt)
 varies one latch at a time, the seed, the guarding edge, the signedness,
 a second entry and charges. See the [proof](../../../../coda/graph/assured.md#ordered-indices).
 
+### Adjacent reads
+
+[Three fields](modules/guarded_fields.coda) contribute decimal digits
+to the result, with the last index added on a hit. The [new join](modules/guarded_fields_less.coda)
+takes the three values together. [flat.txt](flat.txt) runs both forms
+on every prefix, including a pointer into the length slot, address
+wrap and traps in each row. [subranges.txt](subranges.txt) checks
+the largest safe row bound, both forms of the first address, shared
+literals, external uses, extra predecessors, writes and charges.
+See the [proof](../../../../coda/graph/assured.md#adjacent-reads).
+
 ### Shrinking intervals
 
 [subranges](modules/subranges.coda) searches the ordered sequence
