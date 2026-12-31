@@ -336,7 +336,7 @@ The second table has what is only not built. No chapter speaks against it.
 | Not built | Example |
 | --- | --- |
 | A function whose captures would outlive the frame of its maker, as in a list or a text that a future stores | [`made_over_an_owner`](../../tests/compiler/coda/next/program_refusals.txt) |
-| A letter that hides a failure of a function in a record or behind another letter | `letter_hides_failure_composed` |
+| A letter that hides a failure of a function behind another letter | `letter_hides_failure_composed_twin` |
 | A letter for `mut t` beside an input with a function | [above](#places-without-a-value-bit-fields-and-ref_cell) |
 | [Type descriptions](programs.md#types-without-an-instance-of-their-own) for a recursion whose types grow at each turn | `ends_at_larger_type`, which never ends |
 | A dependent pair at an instance that a frame opens | `dependent_field_write_fin` |

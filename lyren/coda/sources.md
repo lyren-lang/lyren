@@ -220,6 +220,9 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
 27. [effects.lyr](effects.lyr) lowers catchable `fail e`, prelude failures,
     multi-failure rows, `with attempt` / `with (attempt E)` / `let _ := with attempt;`,
     `x?`, and tagged-return calling/propagation conventions.
+    [bare_failures.lyr](bare_failures.lyr) names what a row with a plain `fail` fails with.
+    [joined_rows.lyr](joined_rows.lyr) gives the arms of a `match` and the elements of an
+    array the row of the whole.
 28. [matches.lyr](matches.lyr) lowers patterns and `match` expressions.
     [arm_names.lyr](arm_names.lyr) lets the name of a clause mean an input that lends.
     A `mut` name inside a sum pattern points into that input. In an inline sum
