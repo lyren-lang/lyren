@@ -1,0 +1,151 @@
+// Constants whose value takes a recursion to make. No other one can take long: a `loop` has
+// the effect diverge, which a constant cannot have. A use of any other constant calls its
+// function, which optimize mostly turns into a number. Here that would do the work again
+// at each use, and no pass takes it out of a loop. So such a constant has a place in static
+// memory as well, with a word that says that it is filled, and the first use leaves its
+// words there. See shared_places.lyr for the place.
+//
+// A constant is pure and ends, so nobody sees when it is made. Only a program has such
+// places. The type has to be one of words that belong to nobody: numbers, `bool`, and
+// options, results, tuples and records of them.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put)
+
+let costly_unseen := 0
+
+let costly_begun  := 1
+
+let costly_not    := 2
+
+let costly_yes    := 3
+
+// A chain of names and nodes that is longer counts as cheap.
+let costly_depth := 2048
+
+let costly_words := 16
+
+// Give each such constant its place.
+let costly_plan : bytes -> bytes -> bytes -> u32 :=
+  | b e f -> match fr_is_prog f with
+    | false -> 0
+    | true  -> match sep_is_object f with
+      | true  -> 0
+      | false -> costly_each b e f (alloc (declaration_count e + 1)) 0
+
+let costly_each : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f seen index -> match index < declaration_count e with
+    | false -> 0
+    | true  -> (
+      let count := match declaration_kind e index = 3 with
+        | false -> 0
+        | true  -> plain_words e (declaration_type e index) 0;
+      let _ := match true with
+        | _ when opposite (count - 1 < costly_words)         -> 0
+        | _ when 0 < load_word f (fr_place_word index)       -> 0
+        | _ when opposite (costly_declared b e seen index 0) -> 0
+        | _ -> (
+          let room  := load_word f fr_place_room_off;
+          let taken := shared_words 0 + 16 * count;
+          match fr_place_limit - room < taken with
+            | true  -> 0
+            | false -> (
+              let _ := store_word f (fr_place_word index) (room + 1);
+              store_word f fr_place_room_off (room + taken)
+            )
+        );
+      costly_each b e f seen (index + 1)
+    )
+
+// How many words a value of a type has if they are all that it is, or more than any
+// constant with a place may have.
+let plain_words : bytes -> u32 -> u32 -> u32 :=
+  | e ty depth -> (
+    let t := resolve e ty;
+    match true with
+      | _ when t = 0     -> costly_words + 1
+      | _ when 8 < depth -> costly_words + 1
+      | _ -> match type_kind e t with
+        | 3 -> costly_words + 1
+        | 6 when 0 < fields_of e t -> plain_fields e (fields_of e t) 0 depth
+        | 6  -> plain_words e (type_second e t) (depth + 1)
+        | 7  -> 1 + plain_words e (type_first e t) (depth + 1)
+        | 27 -> plain_fields e (coda_fields_of e t) 0 depth
+        | 33 -> 1 + plain_pair e t depth
+        | 44 -> plain_pair e t depth
+        | _ when coda_is_multiword e t -> coda_word_count e t
+        | _ when coda_is_int e t       -> 1
+        | _ -> match coda_fixed_word e t with
+          | coda_unit     -> 0
+          | coda_single _ -> 1
+          | coda_inspect  -> costly_words + 1
+  )
+
+let plain_pair : bytes -> u32 -> u32 -> u32 :=
+  | e t depth -> (
+    let first := plain_words e (type_first e t) (depth + 1);
+    match type_second e t with
+      | 0    -> first
+      | rest -> first + plain_words e rest (depth + 1)
+  )
+
+let plain_fields : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e field count depth -> match field with
+    | 0 -> count
+    | _ when costly_words < count -> count
+    | _ -> plain_fields e (next_field e field)
+      (count + plain_words e (field_type e field) (depth + 1)) depth
+
+// Whether what a declaration does reaches one that is on the way to it.
+let costly_declared : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e seen index depth -> match get (seen, index) with
+    | state when state = costly_not    -> false
+    | state when state = costly_unseen -> (
+      let _     := put (seen, index, costly_begun);
+      let found := costly_under b e seen (declaration_value e index) (depth + 1);
+      let state := match found with
+        | true  -> costly_yes
+        | false -> costly_not;
+      let _ := put (seen, index, state);
+      found
+    )
+    | _                                -> true
+
+let costly_under : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e seen node depth -> match true with
+    | _ when node = 0             -> false
+    | _ when costly_depth < depth -> false
+    | _ when node_kind b node = tree_name -> costly_name b e seen node depth
+    | _ -> costly_any b e seen (first_child b node) (depth + 1)
+
+let costly_name : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e seen node depth -> match marked_meaning e node with
+    | means_declared index -> match declaration_kind e index with
+      | 2 -> costly_declared b e seen index depth
+      | 3 -> costly_declared b e seen index depth
+      | 5 -> costly_declared b e seen index depth
+      | _ -> false
+    | means_local _ -> false
+    | means_prelude -> false
+    | means_nothing -> false
+
+let costly_any : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e seen node depth -> match node with
+    | 0 -> false
+    | _ -> match costly_under b e seen node depth with
+      | true  -> true
+      | false -> costly_any b e seen (next_sibling b node) depth
+
+// Whether a use of this constant reads a place that the plan gave it.
+let costly_kept : bytes -> bytes -> u32 -> bool :=
+  | e f index -> match load_word f (fr_place_word index) with
+    | 0 -> false
+    | _ -> fr_place_bytes e index 0 = 0
+
+// The words of the constant. Whoever comes first makes them.
+let lower_costly : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f index at -> (
+    let ty    := resolve e (declaration_type e index);
+    let place := fr_place_at f (load_word f (fr_place_word index));
+    lower_shared_place e f index ty place at
+  )

@@ -21,7 +21,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | 02, 04, 06, 07, 16 | Products, clauses, patterns, sums, order of evaluation | Now |
 | [08](../.x/spec/08-recursion.md) | Recursion, delayed fields | Now for recursion. A delayed field is a function without an input. Productivity is the checker's work |
 | [27](../.x/spec/27-transport.md) | Transport of owned values | Design: a map that computes is a call, and a proof is [erased](#erasure-and-evidence) |
-| [09](../.x/spec/09-types.md) | `comptime`, constants | Now for staged numerals and some constants. Design for [initialization](#constants) |
+| [09](../.x/spec/09-types.md) | `comptime`, constants | Now for staged numerals and constants that a program [fills once](#constants). Design for the others there, as in a library |
 | [10](../.x/spec/10-elaboration.md) | Instances, erasure, use at other types | Now for [reachable instances](programs.md#6-instances) and for a function that [works at many types](links.md#functions-that-work-at-many-types) where a call names it. Design for [type descriptions](programs.md#types-without-an-instance-of-their-own) |
 | | A size that is known only at run time | Now for an array in a pair with its size: [a place for the longest one](programs.md#places-of-a-size-that-is-an-input). Design for an array of a computed length, which the checker has no form for yet |
 | [11](../.x/spec/11-levels.md), [13](../.x/spec/13-solver.md), [41](../.x/spec/41-semantics.md), [42](../.x/spec/42-inference.md) | Levels, solver, judgments, inference | Nothing at run time. What they leave are types, evidence and checks that are gone |
@@ -157,20 +157,23 @@ Only [`nat.copy` and `int.copy`](exact_convert.lyr) do, from the provider in pla
 ### Constants
 
 A constant is evaluated [once, before whoever uses it](../.x/spec/18-interfaces.md#loading-and-coherence).
-Today only a loan of an array or of a joined text [keeps what it made](constants.lyr). Each
-other use evaluates the constant again. So only values without an identity can be constants
-there: numbers, texts, arrays, functions, and records, tuples and options of those, such as
+A constant is pure and ends, so a program cannot see when that happens, only what it costs.
+Today a loan of an array or of a joined text [keeps what it made](constants.lyr). So does
+the first use of a number, or of an option, result, tuple or record of numbers, whose value
+[takes a recursion](costly_constants.lyr), in a program and also between
+[threads](shared_places.lyr). Any other use evaluates the constant again: one of a record
+that has an array, on one thread, and each one in a library but the loan of an array.
+
+Only values without an identity can be constants: numbers, texts, arrays, functions, and records, tuples and options of those, such as
 a dictionary. A function that captures, as `adds 2`, is
 [made where it is named](programs.md#functions-that-a-call-makes).
 
 - If the build can evaluate it, as it does for `comptime`, its bytes are `data` or a literal.
   An address in it that has 8 bytes [gets the base](hosts.md#2-addresses-in-memory) at the start.
-- Any other has a place in flat memory. `main` fills these before its body: a module after
-  all that it uses, and modules that are ready together in the order of their normalized
-  paths. Nothing drops them at the end, as in the
-  [evaluator](../interpret/ownership.md).
-- A library has no start. Each export looks at a word first and fills them on the first
-  call. If several threads of a host may call, the word goes from *empty* to *busy* by
+- Any other has a place in flat memory, which its first use fills. So one that nobody
+  comes to costs nothing, and one that needs another fills that first. Nothing drops them
+  at the end, as in the [evaluator](../interpret/ownership.md).
+- A library can do the same. If several threads of a host may call, the word goes from *empty* to *busy* by
   `atomic_cas` and then to *full*, and a second caller waits. That needs atomic forms.
 
 ### Texts
