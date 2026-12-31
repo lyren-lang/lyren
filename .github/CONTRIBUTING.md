@@ -95,7 +95,8 @@ Check every commit on the branch. A compliant PR title alone is insufficient.
 The [checks](workflows/check.yml) run once for each push to a pull request and
 once for each push to main. In a pull request they test the merge of the branch
 with main, so a change on main that breaks the branch shows up before landing.
-A new push cancels the run of the push before it. Runs on main always finish.
+A new push cancels the run of the push before it. Merging or closing the pull
+request cancels a run that has not finished. Runs on main always finish.
 
 In a pull request, the first failure ends the jobs `check`, `native` and `processors`, and
 what is likely to fail [runs first](../.x/ci/README.md). The log names what did not run.
