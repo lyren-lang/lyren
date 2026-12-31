@@ -52,12 +52,15 @@ and w14 change. See the [measurements](../../../.x/bench/passes.md#bounded-doubl
   `0xf00000000000000f` rotates eight ones right by four. Multiple runs
   in unequal halves, all ones and zero have no logical immediate.
 - **Division**. Unsigned division by powers of two uses a shift or mask where possible. For other literal divisors from 3 through 2^32 − 1, [quotients.lyr](quotients.lyr) uses a product and a shift for both word widths. The 32-bit path can use a widening multiply-add. The 64-bit path can shift out trailing zeros first or correct the upper product with half the difference. Multiply-subtract gives the remainder. Division by zero still traps.
-- **Signed division by two**. For an exact positive literal two on the
-  right, [operations.lyr](operations.lyr) adds the sign bit with a shifted
-  register and shifts the sum right arithmetically by one. This rounds
-  negative odd inputs toward zero. [forms.lyr](forms.lyr) checks the
-  high half too. Other signed divisors and remainders keep their usual
-  lowering.
+- **Signed division by positive powers of two**. For a literal 2^n
+  with n from 1 through 30 (i32) or 62 (i64), [operations.lyr](operations.lyr)
+  adds 2^n − 1 to negative inputs before ASR by n. This rounds toward
+  zero without overflow. ASR of the input by the word width minus one
+  gives a sign mask. ADD shifts that mask right logically by the width
+  minus n, so nonnegative inputs get no bias. For n = 1 use the sign
+  bit directly. [forms.lyr](forms.lyr) tests the entire literal and
+  excludes the signed minimum. Other divisors and signed remainders
+  keep their usual lowering.
 - **Zero-extension, shifts & biased signed comparisons:** 32-bit writes clear upper bits, so [zeros.lyr](zeros.lyr) feeds `extend_u` consumers the source word directly (register move or no-op otherwise; promoted literals are non-negative). [scales.lyr](scales.lyr) folds single-use same-block/same-width fixed shifts (including power-of-two mul/udiv) into `add`/`and`/`orr`/`eor`/RHS-`sub`, folds right-shift + low-mask into `ubfx`, and undoes the [generator's](../../../lyren/generate/lowering.md) `+2^31` signed-comparison bias into direct signed comparisons (`cmp`/`cmn`, including ×4096 or small negatives) when single-use in-block ([compared.coda](../../../tests/compiler/coda/graph/modules/compared.coda) keeps sums if live on an edge, mismatched bias, or `i64`).
 - **Sign tests**. For the value of `x <s 0`, use `lsr` by 31 or 63 to
   extract the sign bit. Check the condition after exchanging operands,
