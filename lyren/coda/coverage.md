@@ -49,7 +49,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [24](../.x/spec/24-layout.md) | Sizes, niches, explicit layouts | Now for [layout](programs.md#layout). Design for [observable native addresses](hosts.md#2-addresses-in-memory) |
 | [25](../.x/spec/25-placement.md) | Providers, construction in place | Now for [provider scopes](providers.md), boxes and vecs. Design for [other providers](programs.md#other-providers), which the checker cannot state yet: an arena is its only one |
 | [26](../.x/spec/26-destruction.md) | Destructors, partial moves, every exit | Now for drops, also of [cycles](programs.md#drops-without-recursion), and failure unwind, and for the [destructor](programs.md#destructors) of a type that `new` makes, inside of any owner. Design for a destructor in the cycle of a type and for the effects other than `log` |
-| [28](../.x/spec/28-computation.md) | Functions, packages, handlers, futures | Now for closures, also ones [that own](programs.md#functions-that-own) what they capture, `attempt`, provider scopes, [handlers](links.md), and futures [without a state](suspension.md#futures-without-a-state) and [with one](suspension.md#states-on-one-worker). A future with a name on the stack of who waits only lends what its body does not use up. Design for packages and for a child that a call makes |
+| [28](../.x/spec/28-computation.md) | Functions, packages, handlers, futures | Now for closures, also ones [that own](programs.md#functions-that-own) what they capture, `attempt`, provider scopes, [handlers](links.md), and futures [without a state](suspension.md#futures-without-a-state) and [with one](suspension.md#states-on-one-worker). A future with a name on the stack of who waits only lends what its body does not use up. A call can also [make a child](suspension.md#states-on-one-worker). Open for packages, which have no form in the source: [#9428](https://github.com/lyren-lang/lyren/issues/9428) |
 | [29](../.x/spec/29-concurrency.md) | Scopes on one worker | Now for [`join` and `race`](suspension.md#states-on-one-worker), `give_turn`, [scopes](suspension.md#tasks-of-a-scope) and [times](suspension.md#waits-for-a-time) on Linux and macOS, [connections](suspension.md#waits-for-a-connection) and [programs](suspension.md#waits-for-a-program) on Linux, and [replays](suspension.md#replays). Repetition and history are [programs](../../tests/compiler/coda/next/time_programs.txt) |
 | | Workers | Now for tasks that compute, stop and wait for a time or a lock, in [programs](suspension.md#6-workers) for Linux x86-64. [Other tasks](suspension.md#what-still-stays-with-the-parent) and targets have one worker |
 | [30](../.x/spec/30-execution.md) | Failures, `main` | Now for [printable failures and exit status](README.md). Design for [`stack_full`](recursion.md#what-is-left), which no checker infers yet, and for `net` in the row of `main` on macOS |
@@ -156,9 +156,11 @@ moves. So the lowering counts no owners of digits and asks for no block to copy 
 ### Constants
 
 A constant is evaluated [once, before whoever uses it](../.x/spec/18-interfaces.md#loading-and-coherence).
-Today each use evaluates it again. So only values without an identity can be constants
-there: numbers, texts, arrays, and records, tuples and options of those and of functions, such
-as a dictionary. A constant function that captures, as `adds 2`, is refused.
+Today only a loan of an array or of a joined text [keeps what it made](constants.lyr). Each
+other use evaluates the constant again. So only values without an identity can be constants
+there: numbers, texts, arrays, functions, and records, tuples and options of those, such as
+a dictionary. A function that captures, as `adds 2`, is
+[made where it is named](programs.md#functions-that-a-call-makes).
 
 - If the build can evaluate it, as it does for `comptime`, its bytes are `data` or a literal.
   An address in it that has 8 bytes [gets the base](hosts.md#2-addresses-in-memory) at the start.
