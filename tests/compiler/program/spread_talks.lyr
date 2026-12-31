@@ -45,7 +45,7 @@ let number_of : result u32 u32 -> u32 :=
 
 // The worker reads the port chosen by the system before it waits for a caller.
 // It must see the same number as the parent, also on Linux without host_ring.
-let same_port : u32 -> u32 -> string / alloc, async, net, state, fail oom :=
+let same_port : u32 -> u32 -> string / alloc, async, net, state :=
   | port number -> with (scope 2) (
     let guest := spawn (future (reported_port port));
     let n     := call number "hello";
@@ -55,7 +55,7 @@ let same_port : u32 -> u32 -> string / alloc, async, net, state, fail oom :=
       | _                    -> "no"
   )
 
-let reported_port : u32 -> u32 / alloc, async, net, state, fail oom :=
+let reported_port : u32 -> u32 / alloc, async, net, state :=
   | port -> (
     let seen := number_of (read_port port);
     let _    := serves_one port;
@@ -64,7 +64,7 @@ let reported_port : u32 -> u32 / alloc, async, net, state, fail oom :=
 
 // Three tasks take twelve callers, whoever comes first. A caller that sends an x ends the
 // task that takes it.
-let answered : u32 -> u32 -> u32 / alloc, async, net, state, diverge, fail oom :=
+let answered : u32 -> u32 -> u32 / alloc, async, net, state, diverge :=
   | port number -> with (scope 4) (
     let first  := spawn (future (serves port 0));
     let second := spawn (future (serves port 0));
@@ -74,7 +74,7 @@ let answered : u32 -> u32 -> u32 / alloc, async, net, state, diverge, fail oom :
     told * 100 + first.await + second.await + third.await
   )
 
-let serves : u32 -> u32 -> u32 / alloc, async, net, state, diverge, fail oom :=
+let serves : u32 -> u32 -> u32 / alloc, async, net, state, diverge :=
   | port n -> match take_peer port with
     | err e   -> e
     | ok peer -> (
@@ -92,20 +92,32 @@ let serves : u32 -> u32 -> u32 / alloc, async, net, state, diverge, fail oom :=
     )
 
 // A race on a worker: the five seconds never pass.
-let heard : u32 -> result string u32 / alloc, async, net, state, fail oom :=
+let heard : u32 -> result string u32 / alloc, async, net, state :=
   | peer -> (race (future (heard_text peer), future (silence ()))).await
 
 // The octets that come next, as a text. A worker has an arena of its own for them.
-let heard_text : u32 -> result string u32 / alloc, async, net, state, fail oom :=
+let heard_text : u32 -> result string u32 / alloc, async, net, state :=
   | peer -> (
     let room := arena 200;
     let data := mut (vec.empty_in room ());
     match pour_peer peer 100 data with
       | err e -> err e
       | ok _  -> match str.from_utf8 (vec.view data) with
-        | ok text -> ok "${text}"
+        | ok text -> own_text text
         | err _   -> err 1
   )
+
+// A task that can fail stays on its worker, so the tasks catch the failure of a text with
+// holes.
+let own_text : str -> result string u32 / alloc :=
+  | text -> match with attempt ("${text}") with
+    | ok made -> ok made
+    | err _   -> err 1
+
+let titled : string -> string / alloc :=
+  | text -> match with attempt ("Mx ${text}") with
+    | ok made -> made
+    | err _   -> ""
 
 let silence : () -> result string u32 / async :=
   | () -> (
@@ -113,7 +125,7 @@ let silence : () -> result string u32 / async :=
     err 1
   )
 
-let calls : u32 -> u32 -> u32 -> u32 / alloc, async, net, state, diverge, fail oom :=
+let calls : u32 -> u32 -> u32 -> u32 / alloc, async, net, state, diverge :=
   | _ 0 n -> n
   | number k n -> (
     let (a, b) := (
@@ -122,14 +134,14 @@ let calls : u32 -> u32 -> u32 -> u32 / alloc, async, net, state, diverge, fail o
     calls number (k - 2) (n + div (a + b) 5)
   )
 
-let calls_last : u32 -> u32 -> u32 / alloc, async, net, state, diverge, fail oom :=
+let calls_last : u32 -> u32 -> u32 / alloc, async, net, state, diverge :=
   | _ 0 -> 0
   | number k -> (
     let _ := call number "x";
     calls_last number (k - 1)
   )
 
-let call : u32 -> string -> u32 / alloc, async, net, state, fail oom :=
+let call : u32 -> string -> u32 / alloc, async, net, state :=
   | number text -> match call_peer "127.0.0.1" number with
     | err e   -> e
     | ok peer -> (
@@ -151,13 +163,12 @@ let greeted : u32 -> u32 -> string / alloc, async, net, state, diverge, fail oom
   )
 
 let names :
-  u32 -> string ->
-    (string, string, u32) / alloc, async, net, state, diverge, fail oom :=
+  u32 -> string -> (string, string, u32) / alloc, async, net, state, diverge :=
   | port role -> match take_peer port with
     | err _   -> ("nobody", role, 0)
     | ok peer -> (
       let name := match heard_text peer with
-        | ok text -> "Mx ${text}"
+        | ok text -> titled text
         | err _   -> "silence";
       let _ := tell_peer peer (bytes "ok");
       let _ := drop_peer peer;
@@ -165,8 +176,8 @@ let names :
     )
 
 // Nobody calls. The task ends all the same once the scope has failed.
-let refused : u32 -> result u32 u32 / alloc, async, net, state, diverge, fail oom :=
-  | port -> with (attempt u32) (
+let refused : u32 -> result u32 u32 / alloc, async, net, state, diverge :=
+  | port -> with attempt (
     with (scope 3) (
       let first  := spawn (future (serves port 0));
       let second := spawn (future (serves port 0));
@@ -182,8 +193,7 @@ let refuse : u32 -> u32 / async, fail u32 :=
   )
 
 // More scopes than there are threads, and each closes what it opened.
-let again :
-  u32 -> u32 -> u32 -> u32 -> u32 / alloc, async, net, state, diverge, fail oom :=
+let again : u32 -> u32 -> u32 -> u32 -> u32 / alloc, async, net, state, diverge :=
   | _ _ 0 n -> n
   | port number k n -> (
     let one := with (scope 2) (
@@ -198,14 +208,14 @@ let again :
 // An arena counts what it grants, so a task that names one stays here.
 let few := arena 100
 
-let at_home : u32 -> u32 -> u32 / async, net, alloc, state, diverge, fail oom :=
+let at_home : u32 -> u32 -> u32 / async, net, alloc, state, diverge :=
   | port number -> with (scope 2) (
     let guest := spawn (future (stored port));
     let told  := call number "hello";
     told + guest.await
   )
 
-let stored : u32 -> u32 / async, net, alloc, state, diverge, fail oom :=
+let stored : u32 -> u32 / async, net, alloc, state, diverge :=
   | port -> (
     let n  := serves_one port;
     let xs := mut (vec.empty_in few ());
@@ -213,7 +223,7 @@ let stored : u32 -> u32 / async, net, alloc, state, diverge, fail oom :=
     vec.len xs
   )
 
-let serves_one : u32 -> u32 / alloc, async, net, state, fail oom :=
+let serves_one : u32 -> u32 / alloc, async, net, state :=
   | port -> match take_peer port with
     | err e   -> e
     | ok peer -> (
