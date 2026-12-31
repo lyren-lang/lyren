@@ -12,7 +12,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [divisors.lyr](divisors.lyr) | cases.lyr | What divides a number and what a prime is. A prime that divides a product divides a factor (Euclid). All other files about divisors share this |
 | [primes.lyr](primes.lyr) | divisors.lyr | Above every number stands a prime |
 | [pigeonhole.lyr](pigeonhole.lyr) | divisors.lyr | A function from the numbers below n to those below m takes two of them to the same one if `m < n` (pigeonhole principle), so these sets are equal only if `m = n` |
-| [sets.lyr](sets.lyr) | cases.lyr | Sets of numbers as functions to `off` and `on`, with the counts of a union and of what two sets have in common, and walks from number to number. The next files share this |
+| [sets.lyr](sets.lyr) | cases.lyr | Equality of numbers and sets as functions to `off` and `on`, with the counts of a union and of what two sets have in common, and walks from number to number. The next files share this |
 | [hall.lyr](hall.lyr) | sets.lyr | Each of m workers can get one of n jobs of their own that they accept, if and only if each set of workers accepts together at least as many jobs as it has members (Hall's marriage theorem) |
 | [konig.lyr](konig.lyr) | sets.lyr | A greatest matching has as many pairs as a least cover has members, where a cover has the worker or the job of each edge (Kőnig's theorem). So a cover shows that no assignment is larger |
 | [followers.lyr](followers.lyr) | konig.lyr | Where a matching of numbers with each other leads from each of them, and that this ends if no number comes twice. The next two files share this |
@@ -306,7 +306,7 @@ fails, the log shows the first line of the reply of the checker below its name.
   shows that the proof does not matter. The laws of a kept product and equalizer are
   opaque, so that a use does not open their proofs.
   [Suite 92](../../compiler/evidence/theorems.lyr) checks the file and its imports
-  in one request D, then repeats the check with four more uses of `product_kept`.
+  in one request D, then repeats the check with twelve more uses of `product_kept`.
   Giving the first projection twice gives E37 at the second one
   ([#8785](https://github.com/lyren-lang/lyren/issues/8785)).
 - **Algebras.** In algebras.lyr an initial algebra has exactly one arrow that keeps the

@@ -13,16 +13,17 @@ the input, malformed digits and a count that would wrap onto a real
 boundary. The next file can neither extend the header path nor supply
 a header under a longer name. A false opaque proof still fails at its body.
 
-The `all locks` row in `lock_cases` sends the entire
-[`locks` unit](../../dependent/theorems/locks.lyr) to request D. Its 65,535-byte
-limit includes the shared modules, their closing `env.module` headers and the
-line breaks that join them. If this row reports `E39@65535` after a change to a
-dependency, check the size of the unit that `requested_pair` returns.
+For the [locks](../../dependent/theorems/locks.lyr) the suite checks
+`lock_rules` from scratch. Each check after that uses only the modules
+that passed the previous one. The [false claim](../../dependent/theorems/reject/locks.lyr)
+must reach `writer_excludes` and report E38 on the last line.
 
-Appending the [false claim](../../dependent/theorems/reject/locks.lyr) takes the
-unit over the limit. Request K marks the prefix through `lock_steps` as already
-checked. The checker then reaches `writer_excludes` and reports `E38` on the
-last line.
+The `all locks` row checks every body again with request L and an empty
+policy. This leaves room for the shared modules to grow beyond the fresh D
+limit [reported in #8952](https://github.com/lyren-lang/lyren/issues/8952).
+To test that limit independently, `prefix_cases` pads a two-module example
+to 65,535 bytes. The last proof passes, a false proof of the same length
+gets E38 at the final `refl`, and one extra space gives E39 at byte 65,535.
 
 The [audit and export](../../../lyren/compiler/dependent/modules.md#audit-request)
 requests check a fresh unit through an axiom near the end of a 131,071-byte
@@ -48,6 +49,7 @@ must fail in its last line:
 | `reject/konig` | E38 at a least cover with members on one side only |
 | `reject/menger` | E38 at a least set between a and b without a member of a |
 | `reject/dilworth` | E38 at one chain less than there are tasks without an order |
+| `reject/sets` | E38 when the decision that x equals itself is used to prove x equals any y |
 | `reject/max_flow` | E38 at a flow that crosses each cut only once, so that nothing comes back over it |
 | `reject/schedule` | E38 at a plan for one worker with no more rounds than a longest chain has tasks |
 | `reject/shortest` | E38 at A* with any expectation, also one that a step can lower by more than it costs |
