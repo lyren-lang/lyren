@@ -16,6 +16,7 @@ const taskImports = `let env.core.(
 )
 `
 const release = 'let env.core.mem.(drop)\n'
+const owned = 'let env.core.text.(string)\n'
 
 // Native output has one line per log, then the value and exit status.
 function nativeTrace(path) {
@@ -185,7 +186,7 @@ let pause : u32 -> u32 / async, io
     ['shared_counts', 0, release],
     ['count_cleanup', 0, release],
     ['count_drop', 0],
-    ['count_logs', 0, 'let env.core.text.(string)\n'],
+    ['count_logs', 0, owned],
     ['count_cancel', 0],
     ['count_race', 0],
     ['count_join', 0],
