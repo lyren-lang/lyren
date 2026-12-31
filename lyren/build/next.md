@@ -124,14 +124,14 @@ Pruning and limits ([cli/joined.lyr](../cli/joined.lyr), [cli/named.lyr](../cli/
   [closed module IDs](tests/dialects.lyr) (more than 126 source files), or
   when the group checker exhausts its [4,096 declarations](tests/separate_declarations.lyr).
   Each file and its cut with imported interfaces must still fit, including
-  the limit of 126 closed modules per cut. The splitter and linker have 301 slots for
-  a program with up to 300 imported files. The native cache key includes
+  the limit of 126 closed modules per cut. The splitter and linker have 512 slots for
+  a program with up to 511 imported files. The native cache key includes
   the splitter, linker and retained file boundaries for multi-file units
   so a hit needs no parse. [Moving one newline](tests/separate_cache.lyr)
   across a boundary can exceed a per-file limit even when the joined
   bytes, file count and paths stay the same. The evaluator
   still requires one joined image.
-- Whole-unit cap: `3,000,000` bytes and `300` imported modules (exit `1`, no location).
+- Whole-unit cap: `3,000,000` bytes and `511` imported modules (exit `1`, no location).
 
 For separate compilation each module contributes an interface to
 `next_split`. The [extractor](../coda/split/extract.lyr) recovers core imports
