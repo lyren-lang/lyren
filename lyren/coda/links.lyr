@@ -157,6 +157,7 @@ let link_prepare : bytes -> bytes -> bytes -> u32 -> u32 :=
           | false -> 0
           | true  -> (
             let _ := st_begin_mode b e f syntax_node_base (load_word b 20);
+            let _ := ask_turns b e f syntax_node_base (load_word b 20);
             lost_find b e f syntax_node_base (load_word b 20)
           );
         st_prepare b e f
@@ -257,14 +258,18 @@ let lower_answers : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) 
         let _     := link_make_clauses b e f (first_child b word) set at;
         let last  := load_word f link_clauses_off;
         let (size, align) := link_place_states e f held count
-          (link_envs + 4 * (last - first)) 4 at;
+          (link_queue (last - first) + ask_queue_room f) 4 at;
         match elaborate_failed e with
           | true  -> (0, 0)
           | false -> (
             let row  := link_push_handler e f first (last - first) held count at;
             let link := fr_alloc_slot e f size align at;
             let _    := link_store_envs b e f link first 0 (last - first) set at;
-            let _    := link_store_states e f link held count vs at;
+            let _    := match ask_queue_room f with
+              | 0 -> 0
+              | _ -> ask_open_queue e f
+                (heap_addr_at e f link (link_queue (last - first)) at) at;
+            let _ := link_store_states e f link held count vs at;
             lower_under_link b e f node link row tail at
           )
       )
@@ -382,31 +387,33 @@ let link_make_clauses : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ when elaborate_failed e             -> 0
         | _ when opposite (k < link_part_limit) -> exhausted e limit_steps at
         | _ -> (
-          let row := link_clause_rows + k * 16;
-          let own := cl_entry_row tag;
-          let ty := link_never_fails e (load_word f (own + 8)) (load_word f (own + 12));
-          let _  := store_word f (own + 8) ty;
-          let _  := store_word f row name;
-          let _  := store_word f (row + 4) (cl_fn_base + tag);
-          let _  := store_word f (row + 8) ty;
-          let _  := store_word f (row + 12) (load_word f (own + 24));
-          let _  := store_word f link_clauses_off (k + 1);
+          let row  := link_clause_rows + k * 16;
+          let own  := cl_entry_row tag;
+          let n    := load_word f (own + 12);
+          let last := ask_clause_row b e name;
+          let ty   := link_never_fails e (load_word f (own + 8)) n last;
+          let _    := store_word f (own + 8) ty;
+          let _    := store_word f row name;
+          let _    := store_word f (row + 4) (cl_fn_base + tag);
+          let _    := store_word f (row + 8) ty;
+          let _    := store_word f (row + 12) (load_word f (own + 24));
+          let _    := store_word f link_clauses_off (k + 1);
           link_make_clauses b e f (next_sibling b name) (next_sibling b set) at
         )
     )
 
 // The row of a clause is that of the handler, which the computation shares. But the
 // checker lets no clause fail that comes back, so its function has the plain results.
-let link_never_fails : bytes -> u32 -> u32 -> u32 :=
-  | e ty arity -> (
+let link_never_fails : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e ty arity last -> (
     let t := resolve e ty;
     match type_kind e t = type_arrow with
       | false -> t
       | true  -> (
         let (rest, row) := match arity < 2 with
-          | true  -> (type_second e t, 0)
+          | true  -> (type_second e t, last)
           | false -> (
-            link_never_fails e (type_second e t) (arity - 1),
+            link_never_fails e (type_second e t) (arity - 1) last,
             type_effects e t
           );
         new_type e (noted_word e t) (type_first e t) rest row 0
@@ -426,6 +433,10 @@ let link_place_states :
       let _ := store_word f (row + 4) start;
       link_place_states e f (k + 1) (left - 1) next (larger align own) at
     )
+
+// Where the list of ask_queues.lyr stands in a link with so many clauses.
+let link_queue : u32 -> u32 :=
+  | clauses -> link_envs + 4 * clauses
 
 let link_push_handler : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f first clauses held count at -> (

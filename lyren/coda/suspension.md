@@ -50,7 +50,7 @@ keeps, the link and the provider around it, and what its clauses capture.
 
 | Clause | Lowering |
 | --- | --- |
-| Ends with `k` | It gives the answer and writes the new inputs into the link. What it owns and does not pass on is dropped before it returns, so before the rest goes on |
+| Ends with `k` | It gives the answer and writes the new inputs into the link. What it owns and does not pass on is dropped before it returns, so before the rest goes on. It can [give turns](links.md#requests-that-wait) before that |
 | Never comes back, `LOST` | A tag in the result as for a failure, and an [edge up to the handler](links.md#a-request-that-never-comes-back). The drops on the way run first, under the handlers around them, then the clause |
 | Works on behind `k`, `LATER` | It gives the answer first and puts a record in front of the list of the link: the number of the work and the values that it names. At the end `SETTLED` takes the final value through the list, the newest first |
 

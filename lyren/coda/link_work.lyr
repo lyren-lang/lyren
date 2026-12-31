@@ -58,9 +58,8 @@ let lower_settled : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) 
         let _     := ir_vlist_push e f first at;
         let _     := ir_vlist_push_range e f vs vc at;
         let more  := link_give_room e f ty at;
-        let got   := emit_call e f (link_settle_id + index) args (1 + vc + more) vc at;
-        let own   := ir_vlist_start f;
-        let _     := ir_vlist_push_seq e f got vc at;
+        let count := 1 + vc + more;
+        let own   := ask_call_work e f (link_settle_id + index) args count ty at;
         finish_tail e f (own, vc) tail
       )
   )
@@ -126,7 +125,7 @@ let lower_later : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
           | true  -> (0, 0)
           | false -> (
             let row   := cl_entry_row tag;
-            let ty    := link_never_fails e (load_word f (row + 8)) 1;
+            let ty    := link_never_fails e (load_word f (row + 8)) 1 (ask_work_row f);
             let _     := store_word f (row + 8) ty;
             let index := link_settle_type e f (type_first e ty) at;
             let _     := link_push_work e f index tag at;
@@ -258,14 +257,16 @@ let link_emit_settle : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
       let count  := coda_flatten_type e f ty at;
       let out_n  := link_push_room e f ty at;
       let rstart := load_word f ir_atype_count_off;
-      let _      := coda_flatten_type e f ty at;
+      let gives  := match ask_work_row f with
+        | 0   -> coda_flatten_type e f ty at
+        | row -> eff_setup_fn b e f ty row at;
       match true with
         | _ when elaborate_failed e -> 0
         | _ when 127 < count        -> exhausted e limit_bindings at
         | _ -> (
           let fn_id := link_settle_id + index;
           let _     := store_word f ir_fres_start_off rstart;
-          let _     := store_word f ir_fres_count_off count;
+          let _     := store_word f ir_fres_count_off gives;
           let blk   := ir_new_block e f astart (1 + count + out_n) at;
           let _     := ir_enter_block     f blk;
           let given := ir_blk_args_vstart f blk;
@@ -309,7 +310,9 @@ let link_emit_turns :
     let _      := ir_enter_block f done_b;
     let values := ir_vlist_start f;
     let _      := ir_vlist_push_seq e f (first + 1) count at;
-    let _      := ir_end_return f values count;
+    let _      := match st_stops f with
+      | false -> ir_end_return f values count
+      | true  -> eff_wrap_return e f values count at;
     let _      := ir_enter_block f look_b;
     let later  := emit_load32 e f first at;
     let word   := emit_load32 e f (heap_addr_at e f first 4 at) at;
@@ -394,9 +397,13 @@ let link_emit_work :
         let _ := ir_vlist_push e f place at;
         1
       );
-    let got  := emit_call e f (cl_fn_base + tag) args (held + count + more) count at;
-    let made := ir_vlist_start f;
-    let _    := ir_vlist_push_seq e f got count at;
+    let mark := dr_mark f;
+    let _    := match st_stops f with
+      | false -> 0
+      | true  -> dr_push_raw e f dr_kind_record class 0 later first at;
+    let made := ask_call_work e f (cl_fn_base + tag) args (held + count + more)
+      (type_first e ty) at;
+    let _    := dr_set_count f mark;
     let left := match more with
       | 0 -> made
       | _ -> (
@@ -417,6 +424,15 @@ let link_free_record : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _    := ir_vlist_push e f first at;
     let _    := ir_vlist_push e f class at;
     emit_rt_call_n e f req_rt_free args 2 0 at
+  )
+
+// The work of a record was cancelled. Free it and drop what waits behind it.
+let link_drop_rest : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f class later first at -> (
+    let _    := link_free_record e f first class at;
+    let args := ir_vlist_push e f later at;
+    let _    := emit_call e f link_drop_id args 1 0 at;
+    0
   )
 
 // rt_work_drop(first) -> (): give all blocks of a list back.

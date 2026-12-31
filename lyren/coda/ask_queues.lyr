@@ -1,0 +1,213 @@
+// The requests that wait for a handler, see links.md. While a clause gives turns, its
+// handler has given away what it keeps. Another task may ask it meanwhile. That one waits
+// in a list, and the first one there goes on when the clause is through. The words stand
+// behind the environments of the link:
+//
+//   +0   1 while a clause is at work
+//   +4   the first one that waits, or 0
+//
+// Who waits has a word in the frame of its request, the address of the next one or 0.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let ask_queue_bytes := 8
+
+// Behind the numbers of link_work.lyr.
+let ask_join_id  := 3970002
+
+let ask_leave_id := 3970003
+
+let ask_open_queue : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f place at -> (
+    let _ := emit_store32 e f place (emit_const32 e f 0 at) at;
+    emit_store32 e f (heap_addr_at e f place 4 at) (emit_const32 e f 0 at) at
+  )
+
+// How many bytes a link has for them.
+let ask_queue_room : bytes -> u32 :=
+  | f -> match load_word f ask_turns_off with
+    | 0 -> 0
+    | _ -> ask_queue_bytes
+
+// Take the handler of a request that can stop, whose clause may be cancelled. What is
+// around the request comes back then, and the inputs of the handler are as they were. So
+// the clause must not have dropped them.
+let ask_begin :
+  bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
+  | e f row start link inputs at -> (
+    let place := ask_queue_of e f row link at;
+    let owns := ask_keeps_owner e f (load_word f (row + 8)) (load_word f (row + 12)) at;
+    match true with
+      | _ when has_workers f -> unsupported e missing_effect_set at
+      | _ when owns * load_word f ask_cancel_off = 1 -> unsupported e missing_memory at
+      | _ -> (
+        let _ := ask_take e f place inputs at;
+        let _ := dr_push_raw e f dr_kind_busy 0 0 place 0 at;
+        dr_push_raw e f dr_kind_link 0 0 start 0 at
+      )
+  )
+
+let ask_queue_of : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f row link at -> heap_addr_at e f link (link_queue (load_word f (row + 4))) at
+
+let ask_keeps_owner : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f k left at -> match left with
+    | 0 -> 0
+    | _ -> match dr_type_owns e f (load_word f (link_state_rows + k * 8)) at with
+      | true  -> 1
+      | false -> ask_keeps_owner e f (k + 1) (left - 1) at
+
+let ask_call_work : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f id args count ty at ->
+    ask_results e f (0 < ask_work_row f) id (args, count) ty at
+
+// Call a clause or the work behind a k, which stops or not, and give its results.
+let ask_results :
+  bytes -> bytes -> bool -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | e f stops id (args, count) ty at -> match stops with
+    | true  -> (
+      let _ := store_word f eff_call_row_base (load_word f st_cancel_off);
+      let (vs, _) := eff_call_nontail_fail e f id args count ty 1 at;
+      vs
+    )
+    | false -> (
+      let words := coda_flat_count e f ty at;
+      let got   := emit_call e f id args count words at;
+      let vs    := ir_vlist_start f;
+      let _     := ir_vlist_push_seq e f got words at;
+      vs
+    )
+
+// Wait until the handler is free, and take it. A cancellation drops the inputs of the
+// request, which no clause has yet.
+let ask_take :
+  bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
+  | e f place inputs at -> (
+    let node  := fr_alloc_slot e f 4 4 at;
+    let wait  := ir_new_block e f 0 0 at;
+    let look  := ir_new_block e f 0 0 at;
+    let free  := ir_new_block e f 0 0 at;
+    let mine  := ir_new_block e f 0 0 at;
+    let next  := ir_new_block e f 0 0 at;
+    let taken := ask_busy  e f place at;
+    let first := ask_front e f place at;
+    let some  := emit_binary e f op_or taken first at;
+    let _     := ir_end_test e f some wait 0 0 next 0 0;
+    let _     := ir_enter_block f wait;
+    let _     := ask_call e f ask_join_id place node at;
+    let _     := ir_end_jump f look 0 0;
+    let _     := ir_enter_block f look;
+    let more  := ir_new_block e f 0 0 at;
+    let _     := ir_end_test e f (ask_busy e f place at) more 0 0 free 0 0;
+    let _     := ir_enter_block f more;
+    let _     := turn_give_own e f look at;
+    let mark  := dr_mark f;
+    let (ty, n, given) := inputs;
+    let _   := ask_push_inputs e f ty n given at;
+    let _   := dr_push_raw e f dr_kind_queue 0 0 place node at;
+    let _   := eff_raise_error e f (load_word f st_cancel_off) 0 0 at;
+    let _   := dr_set_count f mark;
+    let _   := ir_enter_block f free;
+    let own := emit_binary e f op_eq (ask_front e f place at) node at;
+    let _   := ir_end_test e f own mine 0 0 more 0 0;
+    let _   := ir_enter_block f mine;
+    let _   := ask_call e f ask_leave_id place node at;
+    let _   := ir_end_jump f next 0 0;
+    let _   := ir_enter_block f next;
+    emit_store32 e f place (emit_const32 e f 1 at) at
+  )
+
+let ask_busy : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f place at -> emit_load32 e f place at
+
+let ask_front : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f place at -> emit_load32 e f (heap_addr_at e f place 4 at) at
+
+let ask_push_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty n given at -> match n with
+    | 0 -> 0
+    | _ -> (
+      let arrow := resolve e ty;
+      let own   := type_first e arrow;
+      let count := coda_flat_count e f own at;
+      let vs    := ir_vlist_start f;
+      let _     := ir_vlist_push_seq e f given count at;
+      let _     := dr_push_inflight e f own vs count at;
+      ask_push_inputs e f (type_second e arrow) (n - 1) (given + count) at
+    )
+
+// The clause is through, or it was cancelled.
+let ask_release : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f place at -> (
+    let _ := clock_moved e f at;
+    emit_store32 e f place (emit_const32 e f 0 at) at
+  )
+
+let ask_leave : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f place node at -> ask_call e f ask_leave_id place node at
+
+let ask_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f id place node at -> (
+    let args := ir_vlist_start f;
+    let _    := ir_vlist_push e f place at;
+    let _    := ir_vlist_push e f node  at;
+    emit_call e f id args 2 0 at
+  )
+
+let ask_emit_queues : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> match load_word f ask_turns_off with
+    | 0 -> 0
+    | _ -> (
+      let _ := ask_emit_join b e o f;
+      ask_emit_leave b e o f
+    )
+
+// ask_join(place, node) -> (): put a request at the end of the list.
+let ask_emit_join : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let given := ir_begin_words e f 2 0;
+    let _     := emit_store32 e f (given + 1) (emit_const32 e f 0 0) 0;
+    let (link, next, turn) := ask_walk e f given;
+    let last := ask_go_on e f next next turn;
+    let _    := ir_enter_block f last;
+    let _    := emit_store32 e f link (given + 1) 0;
+    let _    := ir_end_return f 0 0;
+    ir_add_func b e o f ask_join_id
+  )
+
+// ask_leave(place, node) -> (): take a request out of the list, wherever it stands.
+let ask_emit_leave : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let given := ir_begin_words e f 2 0;
+    let (link, next, turn) := ask_walk e f given;
+    let other := emit_binary e f op_ne next (given + 1) 0;
+    let last  := ask_go_on e f other next turn;
+    let _     := ir_enter_block f last;
+    let _     := emit_store32 e f link (emit_load32 e f next 0) 0;
+    let _     := ir_end_return f 0 0;
+    ir_add_func b e o f ask_leave_id
+  )
+
+// Go along the words that name a request. Give the word at hand, the request that it
+// names, and the block that takes the next word.
+let ask_walk : bytes -> bytes -> u32 -> (u32, u32, u32) :=
+  | e f given -> (
+    let turn := ir_new_block e f 0 1 0;
+    let head := heap_addr_at e f given 4 0;
+    let _    := ir_end_jump f turn (ir_vlist_push e f head 0) 1;
+    let _    := ir_enter_block     f turn;
+    let link := ir_blk_args_vstart f turn;
+    (link, emit_load32 e f link 0, turn)
+  )
+
+// Take the word of the next request if there is more to do. Give the block for the end.
+let ask_go_on : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f more next turn -> (
+    let some := ir_new_block e f 0 0 0;
+    let last := ir_new_block e f 0 0 0;
+    let _    := ir_end_test e f more some 0 0 last 0 0;
+    let _    := ir_enter_block f some;
+    let _    := ir_end_jump f turn (ir_vlist_push e f next 0) 1;
+    last
+  )

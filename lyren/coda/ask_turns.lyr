@@ -1,0 +1,164 @@
+// Operations whose clause gives turns, see links.md. The row of such an operation
+// says nothing of that, as in
+//
+//   let ask : u32 -> u32 / ask
+//   let keep : u32 -> (() -> a / (ask, e)) -> a / (async, e) :=
+//     | s (ask n k) -> ( give_turn (); k (s + 1) n )
+//     | s x         -> x
+//
+// But the function that asks waits with the clause. So each row with the operation gets
+// async too, and what comes later finds functions that can stop.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let ask_turns : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f node last -> match true with
+    | _ when opposite (st_on f)     -> 0
+    | _ when opposite (node < last) -> ask_finds_ends b e f
+    | _ -> (
+      let _ := match ask_head b node with
+        | code when code = word_answers -> ask_handler b e f node
+        | code when code = word_later   -> ask_work    b e f node
+        | _                             -> 0;
+      ask_turns b e f (node + 20) last
+    )
+
+let ask_head : bytes -> u32 -> u32 :=
+  | b node -> match node_kind b node = tree_apply with
+    | false -> 0
+    | true  -> node_fact b (first_child b node)
+
+let ask_handler : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f node -> (
+    let word := first_child b node;
+    let sets := link_first_set b (next_sibling b (next_sibling b word));
+    match ask_some_waits b e sets with
+      | false -> 0
+      | true  -> (
+        let _ := store_word f ask_turns_off 1;
+        ask_mark b e (first_child b word)
+      )
+  )
+
+let ask_some_waits : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node with
+    | 0 -> false
+    | _ -> match ask_waits b e node with
+      | true  -> true
+      | false -> ask_some_waits b e (next_sibling b node)
+
+// Whether something in an expression gives a turn, but for the work behind a k.
+let ask_waits : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match true with
+    | _ when node_kind b node = 26 -> true
+    | _ when ask_head b node = word_later ->
+      ask_waits b e (next_sibling b (first_child b node))
+    | _ when ask_calls b e node -> true
+    | _                         -> ask_some_waits b e (first_child b node)
+
+let ask_calls : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node = tree_apply with
+    | false -> false
+    | true  -> (
+      let row := inst_last_effects e (marked_type b e (first_child b node));
+      mask_has (effect_bits row) effect_async
+    )
+
+// An operation of the host has async in its row, and its clause answers at once.
+let ask_mark : bytes -> bytes -> u32 -> u32 :=
+  | b e name -> match name with
+    | 0 -> 0
+    | _ -> (
+      let found := match link_host_code b name with
+        | 0 -> find_declaration b e name
+        | _ -> 0;
+      let _ := match found with
+        | 0 -> 0
+        | _ -> ask_rows e (first_operation + found) elaborate_type_base
+          (load_word e 12);
+      ask_mark b e (next_sibling b name)
+    )
+
+let ask_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e own t last -> match t < last with
+    | false -> 0
+    | true  -> (
+      let word := latent_effects e t;
+      let _    := match ask_lists e (names_of word) own with
+        | false -> 0
+        | true  -> (
+          let bits := mask_union (effect_bits word) effect_async 1;
+          store_word e (t + 12) (with_names bits (names_of word))
+        );
+      ask_rows e own (t + 16) last
+    )
+
+let ask_lists : bytes -> u32 -> u32 -> bool :=
+  | e names own -> match names with
+    | 0 -> false
+    | _ when plain_entry e (first_name e names) = own -> true
+    | _ -> ask_lists e (later_names e names) own
+
+let ask_work : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f node -> (
+    let given := next_sibling b (first_child b node);
+    match ask_waits b e (next_sibling b given) with
+      | false -> 0
+      | true  -> store_word f ask_works_off 1
+  )
+
+// Without race, scope and a failure of a function that gives turns, no task is cancelled.
+let ask_finds_ends : bytes -> bytes -> bytes -> u32 :=
+  | b e f -> match load_word f ask_turns_off with
+    | 0 -> 0
+    | _ -> match ask_ends_some b e syntax_node_base (load_word b 20) with
+      | true  -> store_word f ask_cancel_off 1
+      | false -> 0
+
+let ask_ends_some : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node last -> match true with
+    | _ when opposite (node < last)  -> false
+    | _ when st_opens_scope b e node -> true
+    | _ when ask_names_race b node   -> true
+    | _ when ask_can_fail b e node   -> true
+    | _                              -> ask_ends_some b e (node + 20) last
+
+let ask_names_race : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node = tree_name with
+    | false -> false
+    | true  -> word_code b node = word_race
+
+let ask_can_fail : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match marked_type b e node with
+    | 0  -> false
+    | ty -> (
+      let bits := effect_bits (inst_last_effects e ty);
+      match mask_has bits effect_async with
+        | false -> false
+        | true  -> mask_has bits effect_fail
+    )
+
+// The effect of a request that waits for its clause, or 0.
+let ask_row : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e name ty n -> match link_host_code b name with
+    | 0 -> ask_stops (link_last_effects e ty n)
+    | _ -> 0
+
+let ask_stops : u32 -> u32 :=
+  | word -> match mask_has (effect_bits word) effect_async with
+    | true  -> effect_async
+    | false -> 0
+
+// The same for the clause with that name.
+let ask_clause_row : bytes -> bytes -> u32 -> u32 :=
+  | b e name -> match find_declaration b e name with
+    | 0     -> 0
+    | found -> match link_host_code b name with
+      | 0 -> ask_stops (inst_last_effects e (declaration_type e (found - 1)))
+      | _ -> 0
+
+let ask_work_row : bytes -> u32 :=
+  | f -> match load_word f ask_works_off with
+    | 0 -> 0
+    | _ -> effect_async

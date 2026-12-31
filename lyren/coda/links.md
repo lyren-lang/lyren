@@ -179,6 +179,35 @@ no request to a provider, and no row names it. So a full memory ends the program
 `Not completed: the space for waiting work is full` and status 3, without any cleanup, as
 the end of the [call stack](recursion.md#what-is-left) does.
 
+## Requests that wait
+
+The clause of `ask` may give turns, although the row of who asks says only `ask`:
+
+```lyren
+let keep : u32 -> (() -> a / (ask, e)) -> a / (async, e) :=
+  | s (ask n k) -> (
+    give_turn ();
+    k (s + 1) n
+  )
+  | s x -> x
+```
+
+- [ask_turns.lyr](ask_turns.lyr) looks for such clauses and adds `async` to each row that
+  names one of their operations. So whoever asks can stop, and its state holds that of the
+  clause.
+- Meanwhile the handler has given its inputs away. A request of another task waits in a
+  [queue](ask_queues.lyr) in the link, and the first one there goes on when the clause is
+  through. Other tasks keep their turns.
+- A clause that is cancelled leaves the inputs of the handler as they were. The clause would
+  have dropped an owner among them, so this is refused with `unsupported memory` if the
+  program has a `race`, a scope or a function that gives turns and fails
+  (`turns_over_a_box`). A handler beside other threads is refused with `unsupported effects`.
+- If the work behind a `k` is cancelled, its function drops what it took along. The older
+  records are dropped behind it.
+
+[asked_programs.txt](../../tests/compiler/coda/next/asked_programs.txt) compares the order
+with the evaluator.
+
 ## Recursions
 
 A handler calls its body, a body can ask, and a clause can install a handler. The calls

@@ -1,0 +1,198 @@
+=== clause_turns
+// A clause gives turns. The next request waits until it is through, in the order in
+// which the requests came, while other tasks go on.
+let env.core.(effect.(log), num.(u32), task.(async, future, join))
+
+let give_turn : () -> () / async
+
+let ask : u32 -> u32 / ask
+
+let keep : u32 -> (() -> a / (ask, e)) -> (a, u32) / (async, log, e) :=
+  | s (ask n k) -> (
+    log "in {n}";
+    give_turn ();
+    log "mid {n}";
+    give_turn ();
+    log "out {n}";
+    k (s * 10 + n) n
+  )
+  | s x -> (x, s)
+
+let walk : u32 -> u32 / (async, log) :=
+  | n -> (
+    log "a";
+    give_turn ();
+    log "b";
+    give_turn ();
+    log "c";
+    give_turn ();
+    log "d";
+    n
+  )
+
+let late : u32 -> u32 / (async, log, ask) :=
+  | n -> (
+    log "late";
+    give_turn ();
+    ask 7
+  )
+
+let main :=
+  | () -> (
+    let ((a, b, c), x) := with keep 3
+      (join (future (ask 4), future (late 1), future (ask 5))).await;
+    (a, b, c, x)
+  )
+
+=== handler_waits
+// Another operation of the same handler waits as well. The clause of a task that lost is
+// cancelled, and the handler keeps what it had.
+let env.core.(effect.(log), num.(u32), task.(async, future, race))
+
+let give_turn : () -> () / async
+
+let ask : u32 -> u32 / ask
+
+let get : () -> u32 / get
+
+let keep : u32 -> (() -> a / (ask, get, e)) -> (a, u32) / (async, log, e) :=
+  | s (ask n k) -> (
+    log "ask";
+    give_turn ();
+    log "mid";
+    give_turn ();
+    k (s * 10 + n) n
+  )
+  | s (get () k) -> (
+    log "get";
+    k (s + 1) s
+  )
+  | s x -> (x, s)
+
+let one : u32 -> u32 / (async, log) :=
+  | n -> (
+    give_turn ();
+    log "one";
+    n
+  )
+
+let work : u32 -> (u32, u32, u32) / (async, log, ask, get) :=
+  | n -> (
+    let r := (race (future (ask 4), future (one n), future (get ()))).await;
+    let g := get ();
+    let h := ask 6;
+    (r, g, h)
+  )
+
+let main :=
+  | () -> (
+    let ((a, b, c), x) := with keep 3
+      work 2;
+    (a, b, c, x)
+  )
+
+=== work_turns
+// Work behind k gives turns, beside requests that wait, and is cancelled there.
+let env.core.(effect.(log), num.(u32), task.(async, future, join, race))
+
+let give_turn : () -> () / async
+
+let cup := new u32
+
+let spill : cup -> u32 / log :=
+  | _ -> (
+    log "spill";
+    1
+  )
+
+let ask : u32 -> u32 / ask
+
+let get : () -> u32 / get
+
+let answer : u32 -> (() -> a / (ask, get, e)) -> (a, u32) / (async, log, e) :=
+  | s (ask n k) -> (
+    let kept := cup n;
+    log "in";
+    give_turn ();
+    log "mid";
+    let (r, t) := k (s + n) n;
+    log "behind";
+    give_turn ();
+    log "end";
+    let m := spill kept;
+    (r, t + m)
+  )
+  | s (get () k) -> (
+    log "get";
+    k (s * 2) s
+  )
+  | s x -> (x, s)
+
+let slow : u32 -> u32 / (async, log) :=
+  | 0 -> 0
+  | n -> (
+    give_turn ();
+    log "slow";
+    slow (n - 1)
+  )
+
+let work : u32 -> u32 / (async, log, ask, get) :=
+  | n -> (
+    let a := (race (future (ask 4), future (ask 5), future (slow n))).await;
+    let (b, c, d) := (join (future (ask 7), future (get ()), future (ask 9))).await;
+    a * 1000 + b * 100 + c * 10 + d
+  )
+
+let turns : u32 -> u32 -> u32 / (async, log) :=
+  | 0 sum -> sum
+  | n sum -> (
+    let (x, s) := with answer 3
+      work n;
+    turns (n - 1) (sum * 7 + x + s)
+  )
+
+let main :=
+  | () -> (
+    let (a, b) := (join (future (turns 3 0), future (turns 2 1))).await;
+    let c := (race (future (turns 3 0), future (slow 7))).await;
+    (a, b, c)
+  )
+
+=== boxes_through_turns
+// The clause owns the box over its turns, and nothing can cancel it.
+let env.core.(
+  effect.(attempt),
+  mem.(alloc, box),
+  num.(u32),
+  result.(err, ok),
+  task.(async, future, join),
+)
+
+// The helper owns old at the first pause. At the second, exchange
+// may already have destroyed it.
+let give_turn : () -> () / async
+
+let ask : u32 -> u32 / ask
+
+let exchange : box u32 -> u32 -> box u32 / alloc :=
+  | old n -> match (with attempt (box n)) with
+    | ok fresh -> fresh
+    | err _    -> old
+
+let replace : box u32 -> u32 -> box u32 / (async, alloc) :=
+  | old n ->
+    give_turn ()
+    let fresh := exchange old n
+    give_turn ()
+    fresh
+
+let keep : box u32 -> (() -> a / (ask, e)) -> (a, box u32) / (async, alloc, e) :=
+  | s (ask n k) -> k (replace s n) n
+  | s x         -> (x, s)
+
+let main :=
+  | () ->
+    let (n, box x) := with keep (box (u32 3))
+      let (a, b) := (join (future (ask 4), future (ask 5))).await
+      a + b
+    n + x

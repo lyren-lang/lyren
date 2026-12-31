@@ -19,7 +19,7 @@ let lower_request :
     match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> lower_direct_call b e f (link_fn_base + id) arg ty n as_ ac
-        (cl_arrow_after e ty n) 0 tail at
+        (cl_arrow_after e ty n) (ask_row b e name ty n) tail at
   )
 
 let link_plain_inputs : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -99,7 +99,9 @@ let link_emit_one : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
     let acount := cl_flatten_n_arrows e f ty n at;
     let rstart := load_word f ir_atype_count_off;
     let answer := cl_arrow_after e ty n;
-    let rcount := coda_flatten_type e f answer at;
+    let rcount := match ask_row b e name ty n with
+      | 0   -> coda_flatten_type e f answer at
+      | row -> eff_setup_fn b e f answer row at;
     match true with
       | _ when elaborate_failed e -> 0
       | _ when 128 < acount       -> exhausted e limit_bindings at
@@ -112,7 +114,8 @@ let link_emit_one : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
         let _     := ir_enter_block     f blk;
         let given := ir_blk_args_vstart f blk;
         let _     := fr_begin_func e f fn_id 0 answer false at;
-        let _     := link_emit_walk b e f name ty n given acount rcount at;
+        let words := coda_flat_count e f answer at;
+        let _     := link_emit_walk b e f name ty n given acount words at;
         cl_finish_func b e o f fn_id at
       )
   )
@@ -277,6 +280,10 @@ let link_emit_arm :
     let index  := clause - load_word f row;
     let held   := load_word f (row + 8);
     let states := load_word f (row + 12);
+    let mark   := dr_mark f;
+    let _      := match st_stops f with
+      | false -> 0
+      | true  -> ask_begin e f row start link (ty, n, given) at;
     let _      := emit_store32 e f (link_word e f at) (emit_load32 e f link at) at;
     let chosen := match fr_has_scopes f with
       | false -> 0
@@ -284,6 +291,9 @@ let link_emit_arm :
         let now := emit_load32 e f (emit_scope_word e f at) at;
         let its := emit_load32 e f (heap_addr_at e f link 8 at) at;
         let _   := emit_scope_store e f its at;
+        let _   := match st_stops f with
+          | false -> 0
+          | true  -> dr_push_raw e f dr_kind_scope 0 0 now 0 at;
         now
       );
     let (es, ec) := match load_word f (own + 12) with
@@ -316,17 +326,22 @@ let link_emit_arm :
         let _ := ir_vlist_push e f place at;
         1
       );
-    let got := emit_call e f (load_word f (own + 4)) args (ec + gc + more)
-      (sc + rcount) at;
-    let _    := store_word f ir_scratch_top_off base;
-    let kept := ir_vlist_start f;
-    let _    := ir_vlist_push_seq e f got (sc + rcount) at;
-    let _    := link_store_states e f link held states kept at;
-    let _    := match fr_has_scopes f with
+    let count := ec + gc + more;
+    let kept  := ask_results e f (st_stops f) (load_word f (own + 4)) (args, count)
+      (cl_arrow_after e whole (states + n)) at;
+    let _ := store_word f ir_scratch_top_off base;
+    let _ := link_store_states e f link held states kept at;
+    let _ := match fr_has_scopes f with
       | false -> 0
       | true  -> emit_scope_store e f chosen at;
     let _ := emit_store32 e f (link_word e f at) start at;
-    ir_end_return f (kept + sc) rcount
+    match st_stops f with
+      | false -> ir_end_return f (kept + sc) rcount
+      | true  -> (
+        let _ := dr_set_count f mark;
+        let _ := ask_release e f (ask_queue_of e f row link at) at;
+        eff_wrap_return e f (kept + sc) rcount at
+      )
   )
 
 // Each text that the clause owns is a copy, which waits in the scratch room.
