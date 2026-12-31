@@ -173,8 +173,9 @@ The supported subset covers the following operations.
   supply ascending order and both bounds for a range query. Ordered scans
   can stop once enough rows pass all filters to satisfy LIMIT.
 - `CREATE UNIQUE INDEX`, `IF NOT EXISTS` and `DROP INDEX`. Rows that already share a value
-  refuse a unique index. NULL is like no other value. A write reads the rows of the table
-  to check a unique value, so that takes linear time.
+  refuse a unique index. NULL is like no other value. A write finds a
+  taken value in an index on the column with a binary search. A `UNIQUE` column without
+  one, and a write of several new rows, compare with the rows in turn.
 - `:name`, `@name` and `$name` as parameters. The same name has one place, and a new one the
   next after the highest so far. `slot ":name" statement` gives its place among the values.
 - `count(*)`, `count(column)`, integer `sum`, `min` and `max` over one column.

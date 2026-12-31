@@ -12,7 +12,7 @@ let env.core.(
 )
 let env.std.(
   sqlite.(null, value),
-  sqlite.indexes.(replace_row),
+  sqlite.indexes.(holder_of, replace_row, scan_for),
   sqlite.parser.(has, need, prepared, take),
   sqlite.predicate.(accepts, cell, declared, filter, same, term),
   sqlite.store.(
@@ -136,7 +136,7 @@ let alone :
     let row := mut (single pending)
     allocate t.key t.rows row
     allowed 0 t row
-    match hit rule.key row t t.rows with
+    match hit true rule.key row t t.rows with
       | i when i < vec.len t.rows ->
         let new := revised rule t.rows[i] row staged.counts
         revise i new staged t
@@ -149,7 +149,7 @@ let alone :
 let revise : u32 -> option (vec value) -> mut batch -> mut table -> () / work :=
   | _ none _ _ -> ()
   | i (some new) staged t ->
-    validate 0 i t new t.rows
+    validate true 0 i t new t.rows
     report new staged
     replace_row i new t.rows t.indexes
 
@@ -164,7 +164,7 @@ let each : ref clause -> ref table -> mut (vec (vec value)) -> mut batch -> () /
       each rule t pending staged
 
 let take_row : ref clause -> vec value -> ref table -> mut batch -> () / work :=
-  | rule row t staged -> match hit rule.key row t staged.rows with
+  | rule row t staged -> match hit false rule.key row t staged.rows with
     | i when i < vec.len staged.rows ->
       let new := revised rule staged.rows[i] row staged.counts
       exchange i new t staged
@@ -192,15 +192,22 @@ let allowed : u32 -> ref table -> ref (vec value) -> () / reading :=
 
 // The row whose key the new one has. Without a named key the rowid goes first.
 let hit :
-  u32 -> ref (vec value) -> ref table -> ref (vec (vec value)) ->
+  bool -> u32 -> ref (vec value) -> ref table -> ref (vec (vec value)) ->
     u32 / diverge, alloc, fail oom :=
-  | k row t rows when k = absent -> (
+  | live k row t rows when k = absent -> (
     match by_rowid row t rows with
       | i when i < vec.len rows -> i
-      | _ -> any (vec.len t.columns + vec.len t.indexes) row t rows
+      | _ -> any live (vec.len t.columns + vec.len t.indexes) row t rows
   )
-  | k row t rows when k = t.key  -> by_rowid row t rows
-  | k row _ rows -> holding 0 k (cell k row) rows
+  | _ k row t rows when k = t.key     -> by_rowid row t rows
+  | live k row t rows -> holding live k (cell k row) t rows
+
+// Without staged rows, an index can answer.
+let holding :
+  bool -> u32 -> ref value -> ref table -> ref (vec (vec value)) ->
+    u32 / diverge, alloc, fail oom :=
+  | true k v t _     -> holder_of k v t
+  | false k v _ rows -> scan_for 0 k v rows
 
 let by_rowid :
   ref (vec value) -> ref table -> ref (vec (vec value)) ->
@@ -218,10 +225,10 @@ let by_rowid :
 // SQLite looks at the newest index first and at the keys of the columns after that, from
 // the last one. This decides which row changes if the new one meets several.
 let any :
-  u32 -> ref (vec value) -> ref table -> ref (vec (vec value)) ->
+  bool -> u32 -> ref (vec value) -> ref table -> ref (vec (vec value)) ->
     u32 / diverge, alloc, fail oom :=
-  | 0 _ _ _ -> absent
-  | n row t rows ->
+  | _ 0 _ _ _ -> absent
+  | live n row t rows ->
     let i := n - 1
     let k := match i - vec.len t.columns with
       | j when j < vec.len t.indexes ∧ t.indexes[j].unique -> t.indexes[j].key
@@ -229,19 +236,10 @@ let any :
       | _                                                  -> absent
     let found := match k with
       | j when j = absent -> absent
-      | _                 -> holding 0 k (cell k row) rows
+      | _                 -> holding live k (cell k row) t rows
     match found with
       | j when j < vec.len rows -> j
-      | _                       -> any i row t rows
-
-let holding :
-  u32 -> u32 -> ref value -> ref (vec (vec value)) -> u32 / diverge, alloc, fail oom :=
-  | i k v rows when i < vec.len rows -> (
-    match same v (cell k rows[i]) with
-      | true  -> i
-      | false -> holding (i + 1) k v rows
-  )
-  | _ _ _ _ -> absent
+      | _                       -> any live i row t rows
 
 let revised :
   ref clause -> ref (vec value) -> ref (vec value) -> ref counters ->

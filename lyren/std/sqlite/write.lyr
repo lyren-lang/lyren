@@ -14,7 +14,7 @@ let env.core.(
 let env.std.(
   cmp.(less),
   sqlite.(integer, null, real, value),
-  sqlite.indexes.(erase, extend, replace, replace_row),
+  sqlite.indexes.(erase, extend, holder_of, replace, replace_row),
   sqlite.parser.(atom, finish, need, prepared, take),
   sqlite.predicate.(
     accepts, cell, compare, declared, conditions, eq, is_null, same, term
@@ -54,7 +54,7 @@ let {package} insert_rows :
         let row := mut (single pending)
         counts.changes := 0
         required 0 t.columns row
-        validate 0 i t row t.rows
+        validate true 0 i t row t.rows
         let id := rowid t.key row
         staged.counts.last := id
         counts.last := id
@@ -106,15 +106,19 @@ let sole_key : u32 -> ref table -> bool / diverge :=
   )
   | _ _ -> true
 
-// With ABORT and no other unique column, strictly increasing keys can
-// only append. Assign implicit keys in order. A later out-of-order key
-// can still use this prefix in the general path, since no row can be skipped.
+// With ABORT, strictly increasing keys can only append. Several rows could still meet
+// each other in a second unique column, but one row meets those of the table only.
+// Assign implicit keys in order. A later out-of-order key can still use this prefix in
+// the general path, since no row can be skipped.
 let append_only : conflict -> mut (vec (vec value)) -> ref table -> bool / filling :=
   | abort rows t -> (
     let last := match vec.len t.rows - 1 with
       | i when i < vec.len t.rows -> cell t.key t.rows[i]
       | _                         -> null;
-    match sole_key 0 t with
+    let sole := match vec.len rows with
+      | 1 -> true
+      | _ -> sole_key 0 t;
+    match sole with
       | true  -> ascending 0 t.key last rows
       | false -> false
   )
@@ -145,7 +149,7 @@ let next_id : ref value -> ref value -> option i64 :=
 let check_tail :
   u32 -> ref (vec (vec value)) -> ref table -> mut batch -> mut counters -> () / work :=
   | i rows t staged counts when i < vec.len rows ->
-    validate 0 absent t rows[i] t.rows
+    validate true 0 absent t rows[i] t.rows
     let id := rowid t.key rows[i]
     staged.counts.last := id
     counts.last := id
@@ -335,7 +339,7 @@ let {package} checked_slot :
   | t row rows ->
     // A rowid type error takes precedence over ignorable constraints.
     let at := slot 0 t.key row rows
-    validate 0 absent t row rows
+    validate false 0 absent t row rows
     at
 
 let slot : u32 -> u32 -> ref (vec value) -> ref (vec (vec value)) -> u32 / reading :=
@@ -373,16 +377,22 @@ let {package} lower :
 // The candidate replaces old, or has no predecessor during a rebuild.
 // An unchanged UNIQUE value already belongs to this row alone.
 let {package} validate :
-  u32 -> u32 -> ref table -> ref (vec value) -> ref (vec (vec value)) -> () / reading :=
-  | i old t row rows when i < vec.len t.columns ∧ i < vec.len row ->
+  bool -> u32 -> u32 -> ref table -> ref (vec value) -> ref (vec (vec value)) ->
+    () / reading :=
+  | live i old t row rows when i < vec.len t.columns ∧ i < vec.len row ->
     check t.columns[i] row[i]
     let alone := unique_at i t
     match i with
-      | _ when i = t.key                 -> ()
-      | _ when alone ∧ ¬(is_null row[i]) -> unique old i row[i] rows
-      | _                                -> ()
-    validate (i + 1) old t row rows
-  | _ _ _ _ _ -> ()
+      | _ when i = t.key -> ()
+      | _ when alone ∧ live ∧ ¬(is_null row[i]) -> free old (holder_of i row[i] t)
+      | _ when alone ∧ ¬(is_null row[i])        -> unique old i row[i] rows
+      | _                                       -> ()
+    validate live (i + 1) old t row rows
+  | _ _ _ _ _ _ -> ()
+
+let free : u32 -> u32 -> () / fail problem :=
+  | old i when (i = absent) ∨ (i = old) -> ()
+  | _ _ -> fail constraint
 
 let unique : u32 -> u32 -> ref value -> ref (vec (vec value)) -> () / reading :=
   | j i v rows when j < vec.len rows -> (
@@ -526,7 +536,7 @@ let patch :
       | true when i < vec.len t.rows -> (
         let row := mut (copy_row t.rows[i]);
         apply 0 edits staged.counts t.rows[i] row;
-        validate 0 i t row t.rows;
+        validate true 0 i t row t.rows;
         report row staged;
         replace_row i row t.rows t.indexes
       )
