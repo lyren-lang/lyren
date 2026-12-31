@@ -202,7 +202,8 @@ The plain calls use the portable CPU code. For Apple silicon pass
 The [suite](spec.lyr) compares a replay of all operations to a new recording.
 [metal.lyr](../../../tests/next/autograd/metal.lyr) trains a network on the
 GPU and on the CPU. The [benchmark](../../../.x/bench/autograd.md#training-on-the-gpu)
-measures a training step.
+measures a training step. The [example](../../examples/autograd/README.md) trains
+on MNIST and compares the speed and the losses with MLX and PyTorch.
 
 ## Product kernels
 

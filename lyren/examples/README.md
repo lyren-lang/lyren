@@ -71,6 +71,13 @@ Render a PPM image, or preview it in the terminal with colour half blocks. Set t
 mirror bounces to zero and see the large ball turn flat. Then follow one pixel from
 `shoot` through `trace` to the three bytes it writes.
 
+## [autograd](autograd/README.md)
+
+Train a classifier for images on an Apple GPU and compare it with MLX and PyTorch.
+
+Run five epochs of MNIST. The losses agree with the other libraries, and the times
+do not. Follow one step from the batch to the update of the weights to see why.
+
 ## [editor](editor/README.md)
 
 Edit a file in the terminal with search as you type and colours for Lyren.
