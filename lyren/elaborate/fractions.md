@@ -70,9 +70,9 @@ These stay unsupported and are never accepted with another meaning:
 - A decimal pattern such as `| 0.5 ->`
 - Uses of one local binding at two types, as in `let half := 0.5; (half * f64 2, half * f32 3)`
 - Native code for a declaration that varies, where a use has another type than `rational`
-  and the value is more than one numeral. `lyr run` reports the limitation as an
-  `unsupported declaration` at its name, as
-  [constant_at_f64](../../tests/next/rules/numbers/constant_at_f64.lyr) shows. Use
+  and the value is neither one numeral nor a quotient of two whole numerals with at most
+  seven decimal digits, as in `let sum := 0.1 + 0.2`. An `f16` takes no quotient either.
+  `lyr run` reports this as an `unsupported declaration` at its name. Use
   `lyr run --interpret` for it
 
 ## Fractions in text
