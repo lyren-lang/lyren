@@ -71,6 +71,15 @@ The kernel rechecks the filled values as ordinary arguments of the call.
 A level can no longer be passed positionally to an implicit `{u : level}`.
 Write `(u : level)` for that.
 
+When an input is missing, [the diagnostic](implicits.lyr) reuses the
+result of matching the first input. It tries the remaining inputs to
+show the most specific domain it knows. For example, matching
+`p (2 * n) m` against `p a 7` leaves `n` open but fixes `m` to 7. The
+[message](../../../tests/compiler/evidence/indices.lyr) shows
+`Expected p (2 * n) 7, found p a 7`. Only a separate check that the
+indices cannot agree justifies E37. For example, replacing `a` with 7
+would require `2 * n = 7`.
+
 ## Calls of neutral functions
 
 Consider `f 1 2` with a local `f : ∀ {a : type 0} -> a -> a -> a`. The first

@@ -121,7 +121,7 @@ let implicit_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match true with
       | _ when arena.failed b -> 0
       | _ when terms.implicit_input b ty -> (
-        let value  := implicit_value b env env ty arg actual wanted;
+        let (value, _) := implicit_value b env env ty arg actual wanted;
         let filled := match tag_of b value with
           | 0  -> 0
           | 14 -> 0
@@ -131,20 +131,22 @@ let implicit_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _                                -> fn
   )
 
-// The value of the first input of ty, or zero if nothing tells it. An input that no
-// argument tells can be a hypothesis, which a proof in scope fills. The scope is that of
-// the call, without the inputs that wait (env).
+// Return the checked value and the candidate that matching gave for this input.
+// They can differ. A type can lack a rank, and a hypothesis can get a proof
+// from the call's scope, without the inputs that wait in env. Diagnostics
+// need the original candidate, including zero when matching found none.
 let implicit_value :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b env scope ty arg actual wanted -> (
     let found := solution b env (first b ty) (third b ty) actual wanted;
-    match tag_of b ty with
+    let value := match tag_of b ty with
       | 17               -> found
       | _ when 0 < found -> inhabits b env arg found (second b ty)
       | _ when evidence.is_claim b (second b ty) -> match told b ty with
         | true  -> 0
         | false -> evidence.found b scope (second b ty)
-      | _                                        -> 0
+      | _                                        -> 0;
+    (value, found)
   )
 
 // A particular pair equality can use paths between its projections.
@@ -486,7 +488,7 @@ let filled_call :
     match terms.implicit_input b ty with
       | false -> given b env fn arg entry more
       | true  -> (
-        let value   := implicit_value b env scope ty arg (second b entry) wanted;
+        let (value, found) := implicit_value b env scope ty arg (second b entry) wanted;
         let missing := match tag_of b value with
           | 0  -> true
           | 14 -> true
@@ -495,7 +497,7 @@ let filled_call :
           | _ when arena.failed b -> 0
           | _ when missing -> match told_later b ty with
             | true  -> kept_open b env scope fn arg entry wanted
-            | false -> unfilled b env fn arg (second b entry) wanted value
+            | false -> unfilled b env ty arg (second b entry) wanted value found
           | _ -> (
             let next := calls.supplied b env fn value true;
             filled_call b env scope next arg entry wanted more |> spent b env ty value
@@ -580,38 +582,42 @@ let named_at : bytes -> u32 -> u32 -> bool :=
 // Say why an implicit input got no value. If the type of the next argument names it, show
 // this type and the one of the argument. They clash if no number makes them one, as n + 1
 // and 0 (E37). Else other choices may fit, or nothing determines the input (E36).
-let unfilled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env fn arg actual wanted detail -> (
-    let (domain, named) := partly_filled b env (second b fn) actual wanted false;
-    let ty := second b fn;
+let unfilled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env ty arg actual wanted detail found -> (
+    let (domain, named) := partly_filled b env ty actual wanted false found;
     match true with
       | _ when arena.failed b -> 0
-      | _ when named -> match clash b domain actual with
-        | true  -> check.mismatch b arg actual domain 37
-        | false -> check.mismatch b arg actual domain 36
+      | _ when named -> (
+        let code := match clash b domain actual with
+          | true  -> 37
+          | false -> 36;
+        check.mismatch b arg actual domain code
+      )
       | _ when tag_of b ty = 11 -> match evidence.is_claim b (second b ty) with
         | true  -> check.mismatch b arg detail (second b ty) 36
         | false -> arena.reject_at b 36 arg
       | _                       -> arena.reject_at b 36 arg
   )
 
-// The type of the next explicit input with the values that are known, and whether it names
-// an implicit input without one.
-let partly_filled : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> (u32, bool) :=
-  | b env ty actual wanted named -> match terms.implicit_input b ty with
-    | false -> (second b ty, named)
-    | true  -> (
-      let rest  := third b ty;
-      let value := solution b env (first b ty) rest actual wanted;
-      match value with
-        | _ when arena.failed b      -> (0, named)
-        | 0 when names_implicit b ty -> partly_filled b env rest actual wanted true
-        | 0 -> partly_filled b env rest actual wanted named
-        | _ -> (
-          let next := instance b ty value;
-          partly_filled b env next actual wanted named
-        )
-    )
+// Matching has already tried the first implicit input of ty. Apply its
+// candidate and solve only the remaining inputs. Remember whether the
+// explicit domain names an input that matching could not determine.
+let partly_filled :
+  bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, bool) :=
+  | b env ty actual wanted named value -> (
+    let (next, seen) := match value with
+      | 0 when names_implicit b ty -> (third b ty, true)
+      | 0 -> (third b ty, named)
+      | _ -> (instance b ty value, named);
+    match terms.implicit_input b next with
+      | false -> (second b next, seen)
+      | true  -> (
+        let found := solution b env (first b next) (third b next) actual wanted;
+        match arena.failed b with
+          | true  -> (0, seen)
+          | false -> partly_filled b env next actual wanted seen found
+      )
+  )
 
 // Whether the type of the next explicit input names the first input of ty. Another value
 // for that one changes any type that does.
