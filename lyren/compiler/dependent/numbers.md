@@ -430,6 +430,21 @@ limb a, the quotient digit of `r*B + a` is below B. Compare trial multiples
 of d one column at a time and subtract only the chosen one. An exact
 one-limb quotient needs no temporary limbs, even for a large divisor.
 
+Division and square root both need a remainder of the form `x - y*m`
+for a chosen digit m below B. Subtract each column as it is computed.
+Only the limbs of the difference need records. A zero digit leaves x
+unchanged. For m = 1 the same walk subtracts ordinary index offsets.
+
+At each step `x >= y*m + borrow`. For low limbs a and c of x and y,
+write `c*m + borrow = carry*B + unit`. Subtract unit from a, borrowing
+one base if needed. The next borrow is the carry plus that one bit.
+It stays below B because `(B-1)^2 + (B-1) = (B-1)*B`, so a carry of
+B-1 requires a zero unit. With m = 1, subtracting c and the incoming
+bit together also works when their sum is B. Once x fits in a limb,
+the remaining product and borrow fit too. The
+[inference cases](../../../tests/compiler/evidence/indices.lyr) use
+the decimal digits of `(10^k - 1)^2` to check both operations.
+
 | Function | Result |
 | --- | --- |
 | `numeral b n` | The numeral n |

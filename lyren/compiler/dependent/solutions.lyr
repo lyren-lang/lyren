@@ -24,11 +24,10 @@ let env.package.dependent.terms.(
 )
 let env.package.dependent.written_rows
 
-// The value of the implicit input key, or zero. rest is the type after key. Look at
-// wanted, the type that the call must give, or else at actual, the type of the next
-// explicit argument. Zero stands for a type that is not known. A later implicit input in
-// type u, or a family of types in type u, fixes u as the sort of its value in the scope
-// env.
+// Find the implicit input key from the result wanted or the next explicit input
+// actual. Zero means unknown. In rest, the type after key, a later implicit input
+// in type u or a family of types in type u fixes u as the sort of its value in
+// the scope env.
 let {super} solution : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b env key rest actual wanted -> solving b env key rest actual wanted false
 
@@ -281,7 +280,7 @@ let extend_root : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | 1 -> 0
           | 0 -> extend_root b actual choices u twice v root
           | _ -> (
-            let (q, r) := divide b (difference b n m 0 0) twice;
+            let (q, r) := divide b (difference b n m 1 0 0) twice;
             match r with
               | 0 -> extend_root b actual choices u twice v (counted b v q root)
               | _ -> 0
@@ -304,7 +303,7 @@ let without_offset : bytes -> u32 -> u32 -> u32 -> u32 :=
         match compare_nat b n k 0 with
           | 1 -> 0
           | _ -> (
-            let delta := difference b n k 0 0;
+            let delta := difference b n k 1 0 0;
             match scale with
               | 1 -> copy_sum b actual (numeral b delta) length
               | _ -> divided_sum b scale actual delta
@@ -352,9 +351,9 @@ let impossible_product : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b p scale n k -> match scale with
     | 0 -> false
     | 1 when repeated b p = 0 -> false
-    | 1 -> between_squares b p (difference b n k 0 0)
+    | 1 -> between_squares b p (difference b n k 1 0 0)
     | _ -> (
-      let (q, r) := divide b (difference b n k 0 0) scale;
+      let (q, r) := divide b (difference b n k 1 0 0) scale;
       match r with
         | 0 -> between_squares b p q
         | _ -> true
@@ -383,8 +382,7 @@ let exact_root : bytes -> u32 -> u32 :=
       | _ -> 0
   )
 
-// Each pair of base B = 10^9 limbs yields one digit of the root.
-// Stack the pairs with the most significant pair first.
+// Stack base 10^9 limb pairs highest first, one pair per root digit.
 let root_pairs : bytes -> u32 -> u32 -> u32 :=
   | b n pairs -> match n with
     | _ when arena.failed b -> 0
@@ -410,13 +408,12 @@ let root_from : bytes -> u32 -> u32 -> u32 -> u32 :=
       match second b (second b pairs) with
         | 0    -> next
         | more -> (
-          let cost := times_nat b (limb b d twice) d;
-          root_from b more next (difference b (limb b low high) cost 0 0)
+          let x := limb b low high;
+          root_from b more next (difference b x (limb b d twice) d 0 0)
         )
     )
 
-// The lower digit fits and the upper one does not. Compare a trial
-// digit without allocating any limbs for its product.
+// Search [left, right) without allocating trial products.
 let root_digit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b twice high low left right -> match right - left with
     | 1 -> left
@@ -469,7 +466,7 @@ let divide_digit : bytes -> u32 -> u32 -> (u32, u32) :=
 // low*d < x < high*d. Compare trial multiples without allocating.
 let digit_of : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b x d low high -> match high - low with
-    | 1 -> (low, difference b x (times_nat b d low) 0 0)
+    | 1 -> (low, difference b x d low 0 0)
     | _ -> (
       let mid := (low + high) / 2;
       match compare_multiple b d mid x 0 0 with
@@ -497,16 +494,15 @@ let compare_limb : u32 -> u32 -> u32 -> u32 :=
     | _ when a < c -> 1
     | _            -> 2
 
-// The inverse of terms.shift for one unknown u in u + n. Every summand
-// of the actual level must admit the same subtraction. This preserves
-// the order of the bases and all comparisons between their offsets.
+// Invert terms.shift for u + n. Every summand must admit the same
+// subtraction so the order of bases and comparisons of offsets survive.
 let {super} unshift : bytes -> u32 -> u32 -> u32 :=
   | b rank n -> match tag_of b rank with
     | _ when n = 0          -> rank
     | _ when arena.failed b -> 0
     | 15 -> match compare_nat b (second b rank) n 0 with
       | 1 -> 0
-      | _ -> terms.level b (first b rank) (difference b (second b rank) n 0 0)
+      | _ -> terms.level b (first b rank) (difference b (second b rank) n 1 0 0)
     | 16 -> (
       let depth  := arena.enter b;
       let x      := unshift b (first b rank) n;
@@ -520,22 +516,26 @@ let {super} unshift : bytes -> u32 -> u32 -> u32 :=
     )
     | _  -> 0
 
-// x >= y + borrow. Subtract base 10^9 limbs from low to high.
-// Once x fits in one limb, so does the remaining subtrahend.
-let difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b x y borrow pending -> match true with
+// x >= y * digit + borrow. Add the product carry to the next borrow.
+// For digit one, c + borrow can reach the base but never exceed it.
+let difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y digit borrow pending -> match digit with
     | _ when arena.failed b -> 0
-    | _ when x < 1000000000 -> trimmed b pending (x - y - borrow)
+    | 0 -> x
+    | _ when x < 1000000000 -> trimmed b pending (x - y * digit - borrow)
     | _ when y + borrow = 0 -> trimmed b pending x
     | _ -> (
       let (a, xs) := split_nat b x;
       let (c, ys) := split_nat b y;
-      let low  := 1000000000 + a - c - borrow;
+      let (unit, carry) := match digit with
+        | 1 -> (c + borrow, 0)
+        | _ -> column c digit borrow;
+      let low  := 1000000000 + a - unit;
       let next := pending_limb b (low % 1000000000) pending;
-      difference b xs ys (1 - low / 1000000000) next
+      difference b xs ys digit (carry + 1 - low / 1000000000) next
     )
 
-// A difference can lose several high limbs. Keep zero immediate.
+// Drop leading zeros and keep zero immediate.
 let trimmed : bytes -> u32 -> u32 -> u32 :=
   | b pending high -> match pending with
     | 0               -> high
