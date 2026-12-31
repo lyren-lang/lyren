@@ -26,27 +26,58 @@ let turn_result := 16
 
 let turn_group :
   bytes -> bytes -> bytes -> u32 -> bool -> u32 -> u32 -> (u32, u32) :=
-  | b e f group joins node at -> match node_kind b group = tree_tuple with
+  | b e f group joins node at -> match unit_group b group with
     // A join of nothing is done at once.
-    | false -> match joins with
+    | true  -> match joins with
       | false -> (unsupported e missing_expression at, 0)
-      | true  -> match unit_group b group with
-        | true  -> (0, 0)
-        | false -> (unsupported e missing_expression at, 0)
-    | true  -> (
-      let base  := load_word f st_child_off;
-      let mark  := dr_mark f;
-      let _     := turn_children b e f (first_child b group) at;
+      | true  -> (0, 0)
+    | false -> (
+      let base := load_word f st_child_off;
+      let mark := dr_mark f;
+      let _    := match node_kind b group = tree_tuple with
+        | true  -> turn_children b e f (first_child b group) at
+        | false -> turn_whole b e f group at;
       let count := load_word f st_child_off - base;
       let res   := match ir_goes_on e f with
         | false -> (0, 0)
         | true  -> (
           let rows := st_child_rows + base * 28;
           let _    := dr_disarm_inflight f mark;
-          turn_loop b e f (rows, count) joins (coda_node_type b e node) at
+          let call := unwrapped b (first_child b node);
+          let _    := match named_polls_own b call with
+            | true  -> store_word f st_alone_off 1
+            | false -> 0;
+          let done := turn_loop b e f (rows, count) joins (coda_node_type b e node) at;
+          let _    := store_word f st_alone_off 0;
+          done
         );
       let _ := store_word f st_child_off base;
       res
+    )
+
+// A value that has all children, such as a name. Its parts are what the elements of a
+// tuple would give.
+let turn_whole : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f group at -> (
+    let (vs, _) := lower_expr b e f group false;
+    let ty := resolve e (coda_node_type b e group);
+    match true with
+      | _ when elaborate_failed e            -> 0
+      | _ when type_kind e ty = type_product -> turn_parts b e f ty vs at
+      | _                                    -> unsupported e missing_expression at
+  )
+
+let turn_parts : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f rest vs at -> match true with
+    | _ when rest = 0 -> 0
+    | _ when opposite (ir_goes_on e f) -> 0
+    | _ -> (
+      let own := resolve e (type_first e rest);
+      let _   := match type_kind e own = type_task with
+        | true  -> group_value e f own vs at
+        | false -> turn_keep b e f (turn_called b e f own vs at) at;
+      let words := coda_flat_count e f own at;
+      turn_parts b e f (type_second e rest) (vs + words) at
     )
 
 let turn_children : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -77,8 +108,13 @@ let turn_made : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, u32) :=
 let turn_value : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, u32) :=
   | b e f part at -> (
     let (vs, _) := lower_expr b e f part false;
-    let ty := resolve e (coda_node_type b e part);
-    match true with
+    turn_called b e f (resolve e (coda_node_type b e part)) vs at
+  )
+
+// A function value without inputs is a child.
+let turn_called :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | b e f ty vs at -> match true with
       | _ when elaborate_failed e -> (0, 0, 0, 0)
       | _ when opposite (type_kind e ty = type_arrow) ->
         (unsupported e missing_expression at, 0, 0, 0)
@@ -88,7 +124,6 @@ let turn_value : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32, u32, u32) :
         let _ := fv_note_call e f ty 1 at;
         (cl_disp_fn_base + cl_register_dispatch e f ty 1 at, ir_vlist_at f vs, 1, ty)
       )
-  )
 
 let turn_keep :
   bytes -> bytes -> bytes -> (u32, u32, u32, u32) -> u32 -> u32 :=
@@ -167,7 +202,7 @@ let turn_rounds :
   | b e f all joins (head, done) at -> (
     let (first, count, _) := all;
     let tasks := group_tasks f first count;
-    let alone := match joins with
+    let alone := match group_shares f joins with
       | true  -> tasks = count
       | false -> false;
     let _ := match true with
@@ -197,6 +232,7 @@ let turn_wait :
     let _      := ir_enter_block f stop;
     let _      := group_skip e f first count at;
     let _      := turn_give_own e f head at;
+    let _      := group_unskip e f first count at;
     let before := lost_before e f at;
     let _      := turn_clean b e f all 0 at;
     let _      := lost_leave e f before at;

@@ -1,0 +1,191 @@
+// The tasks of a join or a race that never began. Such a group is a future, see
+// named_groups.lyr, and holds its tasks as captures:
+//
+//   its own await is not reached   the owners of the tasks go, and the tasks still run
+//   it is a child that lost        its children end from the last to the first, and that
+//                                  cancels its tasks and those of a group in it
+//
+// Only a group can hold a task or another group with one. That one was made before, so it
+// has a smaller tag. A race and its child may be of one type.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// End a child of that kind that never began. Whether it is one.
+let group_lost : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f row at -> (
+    let id    := load_word f row;
+    let given := load_word f (row + 4);
+    let end   := load_word f cl_count_off;
+    let ty    := turn_value_type f row;
+    match true with
+      | _ when id < cl_fn_base -> false
+      | _ when id < cl_disp_fn_base -> match group_holds e f (id - cl_fn_base) with
+        | false -> false
+        | true  -> (
+          let _ := group_lose_made e f (id - cl_fn_base) given at;
+          true
+        )
+      | _ -> match group_type_holds e f ty end with
+        | false -> false
+        | true  -> (
+          let _ := group_lose_value e f ty end given at;
+          true
+        )
+  )
+
+let group_lose_made : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f tag env at -> (
+    let row := cl_entry_row tag;
+    group_lose_caps e f tag (load_half f (row + 16)) (load_half f (row + 18)) env 4 at
+  )
+
+// Whether a closure is a lambda with a task, or with a group that has one.
+let group_holds : bytes -> bytes -> u32 -> bool :=
+  | e f tag -> (
+    let row := cl_entry_row tag;
+    match load_word f row = cl_kind_lambda with
+      | false -> false
+      | true  ->
+        group_holds_some e f tag (load_half f (row + 16)) (load_half f (row + 18))
+  )
+
+let group_holds_some : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f tag cs left -> match left with
+    | 0 -> false
+    | _ -> (
+      let row  := cl_cap_row cs;
+      let ty   := resolve e (load_word f (row + 4));
+      let here := match type_kind e ty with
+        | 51 -> true
+        | 10 -> match own_known_entry f (load_word f row) with
+          | 0    -> group_type_holds e f ty tag
+          | made -> group_holds e f (made - 1)
+        | _  -> false;
+      match here with
+        | true  -> true
+        | false -> group_holds_some e f tag (cs + 1) (left - 1)
+    )
+
+// Whether a value of the type may be one of the closures below the tag that hold a task.
+let group_type_holds : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty end -> match end with
+    | 0 -> false
+    | _ -> match group_fits e f ty (end - 1) with
+      | true  -> true
+      | false -> group_type_holds e f ty (end - 1)
+
+let group_fits : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty tag -> match cl_same_type e (load_word f (cl_entry_row tag + 8)) ty with
+    | false -> false
+    | true  -> group_holds e f tag
+
+let group_lose_caps :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f tag cs left env off at -> match left with
+    | 0 -> 0
+    | _ -> (
+      let row  := cl_cap_row cs;
+      let ty   := resolve e (load_word f (row + 4));
+      let kind := type_kind e ty;
+      let made := own_known_entry f (load_word f row);
+      let (start, next) := cl_place e (cl_cap_layout e ty at) off at;
+      let _ := group_lose_caps e f tag (cs + 1) (left - 1) env next at;
+      let _ := match kind = type_task with
+        | true  -> group_lose_task e f ty (group_word e f env start at) at
+        | false -> 0;
+      match true with
+        | _ when kind = type_task             -> 0
+        | _ when opposite (kind = type_arrow) -> group_lose_own e f tag cs env start at
+        | _ when 0 < made -> match group_holds e f (made - 1) with
+          | true  ->
+            group_lose_made e f (made - 1) (group_word e f env start at) at
+          | false -> group_lose_own e f tag cs env start at
+        | _ when group_type_holds e f ty tag ->
+          group_lose_value e f ty tag (group_word e f env start at) at
+        | _                                  -> group_lose_own e f tag cs env start at
+    )
+
+// What a child holds is all its own, and another closure says what it owns.
+let group_lose_own : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f tag cs env start at -> (
+    let row := cl_cap_row cs;
+    let own := match turn_owns f tag with
+      | true  -> true
+      | false -> cap_owned f cs;
+    match own with
+      | false -> 0
+      | true  -> match own_known_entry f (load_word f row) with
+        | 0    -> own_drop_at e f (load_word f (row + 4)) env start at
+        | made -> own_drop_made e f (made - 1) (group_word e f env start at) at
+  )
+
+let group_word : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f env start at -> emit_load32 e f (heap_addr_at e f env start at) at
+
+// The result of a task that is through goes, too.
+let group_lose_task : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty slot at -> match group_scope e f (type_second e ty) with
+    | 0     -> unsupported e missing_expression at
+    | scope -> (
+      let done := ir_empty_block_at e f at;
+      let runs := ir_empty_block_at e f at;
+      let next := ir_empty_block_at e f at;
+      let _    := ir_end_test e f (scope_is e f slot turn_done) done 0 0 runs 0 0;
+      let _    := ir_enter_block f runs;
+      let _    := group_cancel_slot e f slot scope at;
+      let _    := ir_end_jump f next 0 0;
+      let _    := ir_enter_block f done;
+      let own  := resolve e (type_first e ty);
+      let _    := match dr_type_owns e f own at with
+        | false -> 0
+        | true  -> (
+          let (vs, vc) := heap_load_value e f own slot turn_result at;
+          dr_drop_value e f own vs vc at
+        );
+      let _ := ir_end_jump f next 0 0;
+      ir_enter_block f next
+    )
+
+// Nothing is known of the closure but its type and what its tag is below, so ask the tag.
+let group_lose_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty end word at -> (
+    let done := ir_empty_block_at e f at;
+    let some := ir_empty_block_at e f at;
+    let odd  := emit_binary e f op_and word (emit_const32 e f 1 at) at;
+    let _    := ir_end_test e f odd done 0 0 some 0 0;
+    let _    := ir_enter_block f some;
+    let tag  := emit_load32 e f word at;
+    let _    := group_lose_tags e f ty word tag done end at;
+    ir_enter_block f done
+  )
+
+let group_lose_tags :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty env tag done end at -> match end with
+    | 0 -> ir_end_jump f done 0 0
+    | _ -> match group_ends_too e f ty (end - 1) with
+      | false -> group_lose_tags e f ty env tag done (end - 1) at
+      | true  -> (
+        let this := ir_empty_block_at e f at;
+        let next := ir_empty_block_at e f at;
+        let same := emit_binary e f op_eq tag (emit_const32 e f (end - 1) at) at;
+        let _    := ir_end_test e f same this 0 0 next 0 0;
+        let _    := ir_enter_block f this;
+        let _    := match group_holds e f (end - 1) with
+          | true  -> group_lose_made e f (end - 1) env at
+          | false -> own_drop_made e f (end - 1) env at;
+        let _ := ir_end_jump f done 0 0;
+        let _ := ir_enter_block f next;
+        group_lose_tags e f ty env tag done (end - 1) at
+      )
+
+// Whether a closure that a value of the type may be holds a task or an owner.
+let group_ends_too : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty tag -> (
+    let row := cl_entry_row tag;
+    match true with
+      | _ when group_fits e f ty tag -> true
+      | _ when opposite (cl_same_type e (load_word f (row + 8)) ty) -> false
+      | _ -> own_made_ends f row
+  )

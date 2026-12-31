@@ -1,0 +1,219 @@
+// A join or a race with tasks among its children that has no await in place. The checker
+// calls it a task of their scope. Here it is a future that waits for them, so its type
+// becomes the one that future_types gave all futures. That needs to know each use:
+//
+//   g.await, (match c with | _ -> join (…)).await   waits as an await in place does
+//   join (g, …), race (join (…), …)                 is polled in its turn and polls only
+//                                                   its own tasks, and so does the outer one
+//
+// With any other use the type stays, and the lowering refuses it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// In the detail of a join or a race beside awaited_detail: other tasks get no turn.
+let alone_detail := 4
+
+let named_groups : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match true with
+        | _ when node_with b node tree_binding 0 -> named_bound b e node last
+        | _ when named_waits b node   ->
+          named_given b e (first_child b node) false
+        | _ when named_group b e node ->
+          named_children b e node (group_children b node)
+        | _                           -> 0;
+      named_groups b e (node + 20) last
+    )
+
+let named_waits : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node = tree_select with
+    | false -> false
+    | true  -> word_code b (second_child b node) = 21
+
+let named_group : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match node_kind b node = tree_apply with
+    | false -> false
+    | true  -> future_is_group b e node
+
+// An expression in the place of a child or in front of an await. Whether it changed.
+let named_given : bytes -> bytes -> u32 -> bool -> u32 :=
+  | b e given nested -> match true with
+    | _ when opposite (named_is_task b e given) -> 0
+    // An await in place needs no future.
+    | _ when named_in_place b e given nested    -> 0
+    | _ when named_all b e given -> (
+      let _ := named_change b e given nested;
+      1
+    )
+    | _                          -> 0
+
+let named_is_task : bytes -> bytes -> u32 -> bool :=
+  | b e node -> type_kind e (resolve e (marked_type b e node)) = type_task
+
+let named_in_place : bytes -> bytes -> u32 -> bool -> bool :=
+  | b e given nested -> match nested with
+    | true  -> false
+    | false -> named_group b e (unwrapped b given)
+
+let named_children : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e group child -> match child with
+    | 0 -> 0
+    | _ -> (
+      let _ := match named_given b e child true with
+        | 0 -> 0
+        | _ -> named_alone b group;
+      named_children b e group (next_sibling b child)
+    )
+
+let named_alone : bytes -> u32 -> u32 :=
+  | b group -> match named_polls_own b group with
+    | true  -> 0
+    | false -> store_word b group (load_word b group + alone_detail * 256)
+
+let named_polls_own : bytes -> u32 -> bool :=
+  | b group -> 0 < node_detail b group / alone_detail
+
+// Whether an expression gives a group on each way.
+let named_all : bytes -> bytes -> u32 -> bool :=
+  | b e given -> (
+    let made := unwrapped b given;
+    match node_kind b made with
+      | 7  -> named_group b e made
+      | 17 -> named_arms b e (first_arm b made)
+      | 23 -> named_all b e (last_sibling b (first_child b made))
+      | _  -> false
+  )
+
+let named_arms : bytes -> bytes -> u32 -> bool :=
+  | b e arm -> match arm with
+    | 0 -> true
+    | _ -> match named_all b e (arm_value b arm) with
+      | false -> false
+      | true  -> named_arms b e (next_sibling b arm)
+
+let named_change : bytes -> bytes -> u32 -> bool -> u32 :=
+  | b e given nested -> (
+    let made := unwrapped b given;
+    let _    := named_type b e given;
+    let _    := named_type b e made;
+    match node_kind b made with
+      | 7  -> match nested with
+        | true  -> named_alone b made
+        | false -> 0
+      | 17 -> named_change_arms b e (first_arm b made) nested
+      | _  -> named_change b e (last_sibling b (first_child b made)) nested
+  )
+
+let named_change_arms : bytes -> bytes -> u32 -> bool -> u32 :=
+  | b e arm nested -> match arm with
+    | 0 -> 0
+    | _ -> (
+      let _ := named_change b e (arm_value b arm) nested;
+      named_change_arms b e (next_sibling b arm) nested
+    )
+
+let named_type : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let ty := resolve e (marked_type b e node);
+    match type_kind e ty = type_task with
+      | false -> 0
+      | true  -> (
+        // To wait for a task asks the runtime, and a type of a task need not say so.
+        let had  := type_effects e ty;
+        let bits := mask_union (effect_bits had) effect_async 1;
+        let row  := with_names bits (names_of had);
+        let made := new_type e type_arrow (prim type_unit) (type_first e ty) row
+          (node_start b node);
+        mark_type e node made
+      )
+  )
+
+// let g := … with a group on each way.
+let named_bound : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e step last -> (
+    let name := first_child b (first_child b step);
+    let made := next_sibling b (first_child b step);
+    match true with
+      | _ when made = 0 -> 0
+      | _ when opposite (node_kind b name = tree_name) -> 0
+      | _ when 0 < next_sibling b name                 -> 0
+      | _ when opposite (named_is_task b e made)       -> 0
+      | _ when opposite (named_all b e made)           -> 0
+      | _ -> (
+        let (all, waits, kids) := named_uses b e name syntax_node_base last (0, 0, 0);
+        match true with
+          | _ when opposite (all = waits + kids) -> 0
+          | _ when 0 < waits * kids              -> 0
+          | _ -> (
+            let _ := named_type b e name;
+            let _ := named_change b e made (0 < kids);
+            named_retype b e name syntax_node_base last
+          )
+      )
+  )
+
+// How often a name is used, how often in front of an await, and how often as a child.
+let named_uses :
+  bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) -> (u32, u32, u32) :=
+  | b e name node last (all, waits, kids) -> match true with
+    | _ when opposite (node < last) -> (all, waits, kids)
+    | _ when named_is b e name node ->
+      named_uses b e name (node + 20) last (all + 1, waits, kids)
+    | _ when named_waits b node     -> (
+      let more := match named_is b e name (unwrapped b (first_child b node)) with
+        | true  -> 1
+        | false -> 0;
+      named_uses b e name (node + 20) last (all, waits + more, kids)
+    )
+    | _ when named_group b e node   -> (
+      let more := named_kids b e name (group_children b node);
+      named_uses b e name (node + 20) last (all, waits, kids + more)
+    )
+    | _ -> named_uses b e name (node + 20) last (all, waits, kids)
+
+let named_is : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e name node -> lift_is_use b e node (lift_meaning name) name
+
+let named_kids : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name child -> match child with
+    | 0 -> 0
+    | _ -> (
+      let rest := named_kids b e name (next_sibling b child);
+      match named_is b e name (unwrapped b child) with
+        | true  -> rest + 1
+        | false -> rest
+    )
+
+let named_retype : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e name node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match true with
+        | _ when named_waits b node -> named_retype_one b e name (first_child b node)
+        | _ when opposite (named_group b e node)                 -> 0
+        | _ when named_kids b e name (group_children b node) = 0 -> 0
+        | _ -> (
+          let _ := named_alone b node;
+          named_retype_kids b e name (group_children b node)
+        );
+      named_retype b e name (node + 20) last
+    )
+
+let named_retype_kids : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name child -> match child with
+    | 0 -> 0
+    | _ -> (
+      let _ := named_retype_one b e name child;
+      named_retype_kids b e name (next_sibling b child)
+    )
+
+let named_retype_one : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e name given -> match named_is b e name (unwrapped b given) with
+    | false -> 0
+    | true  -> (
+      let _ := named_type b e given;
+      named_type b e (unwrapped b given)
+    )

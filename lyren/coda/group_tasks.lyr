@@ -15,8 +15,12 @@ let env.s0.mem.(bytes)
 
 let group_task : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e f part at -> (
-    let ty := resolve e (coda_node_type b e part);
     let (vs, _) := lower_expr b e f part false;
+    group_value e f (resolve e (coda_node_type b e part)) vs at
+  )
+
+let group_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty vs at -> (
     let scope := group_scope e f (type_second e ty);
     match true with
       | _ when opposite (ir_goes_on e f) -> 0
@@ -43,8 +47,26 @@ let group_scope : bytes -> bytes -> u32 -> u32 :=
     let own := match type_first e region with
       | 0 -> type_second e region
       | _ -> region;
-    group_scope_from f (type_first e own) (load_word f st_scope_off)
+    match group_scope_from f (type_first e own) (load_word f st_scope_off) with
+      | 0     -> group_scope_made f (type_first e own) 0 0
+      | scope -> scope
   )
+
+// A future that waits for tasks is a function of its own. Its maker comes first, so the
+// scope is known already. There is one for each instance.
+let group_scope_made : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f body k found -> match k < load_word f st_scopes_off with
+    | false -> found
+    | true  -> (
+      let row  := st_scope_row k;
+      let here := match load_word f row = inst_cur f with
+        | true  -> load_word f (row + 20) = body
+        | false -> false;
+      match true with
+        | _ when opposite here -> group_scope_made f body (k + 1) found
+        | _ when 0 < found     -> 0
+        | _                    -> group_scope_made f body (k + 1) (k + 1)
+    )
 
 let group_scope_from : bytes -> u32 -> u32 -> u32 :=
   | f body scope -> match scope with
@@ -132,7 +154,7 @@ let group_poll :
     let _         := ir_end_test e f (emit_load32 e f around at) next 0 0 run 0 0;
     let _         := ir_enter_block f run;
     let one       := emit_const32 e f 1 at;
-    let one_scope := match joins with
+    let one_scope := match group_shares f joins with
       | false -> false
       | true  -> (
         let (first, count, _) := all;
@@ -169,6 +191,12 @@ let group_poll :
     ir_enter_block f next
   )
 
+// Whether a join gives the other tasks of the scope their turns, see named_groups.lyr.
+let group_shares : bytes -> bool -> bool :=
+  | f joins -> match load_word f st_alone_off with
+    | 0 -> joins
+    | _ -> false
+
 // Whether no task is of another scope than that one.
 let group_one_scope : bytes -> u32 -> u32 -> u32 -> bool :=
   | f row left scope -> match true with
@@ -191,6 +219,19 @@ let group_skip : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       scope_put e f rec scope_want (emit_const32 e f scope_skip at) at
     )
 
+// A group around this one had a result behind the turn of this one, so nobody stopped.
+let group_unskip : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f row left at -> match group_first f row left with
+    | _ when load_word f st_alone_off = 0 -> 0
+    | 0    -> 0
+    | task -> (
+      let rec  := scope_get e f (load_word f (task + 20)) 20 at;
+      let want := scope_get e f rec scope_want at;
+      let skip := emit_const32 e f scope_skip at;
+      let keep := emit_binary e f op_ne want skip at;
+      scope_put e f rec scope_want (emit_binary e f op_mul want keep at) at
+    )
+
 // The row of the first task, or 0.
 let group_first : bytes -> u32 -> u32 -> u32 :=
   | f row left -> match true with
@@ -200,8 +241,11 @@ let group_first : bytes -> u32 -> u32 -> u32 :=
 
 // Cancel a task, or drop what it took along.
 let group_cancel : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f row at -> (
-    let one := emit_const32 e f 1 at;
-    let who := emit_binary e f op_add (load_word f (row + 20)) one at;
-    scope_close e f who (load_word f (row + 4) - 1) at
+  | e f row at ->
+    group_cancel_slot e f (load_word f (row + 20)) (load_word f (row + 4)) at
+
+let group_cancel_slot : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f slot scope at -> (
+    let who := emit_binary e f op_add slot (emit_const32 e f 1 at) at;
+    scope_close e f who (scope - 1) at
   )

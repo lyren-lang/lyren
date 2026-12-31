@@ -223,7 +223,7 @@ pending addition still needs room for the state it awaits.
 its turns do not give way, as in the evaluator, so nobody polls a child again that it
 cancelled. A cancellation at a turn of the work waits in the frame until the work is
 through, see [stop_works.lyr](stop_works.lyr). The work of a `defer` inside such a work
-waits with it.
+waits with it, and a wait for a time there [sleeps](clocks.lyr) on as if nobody had cancelled it.
 [task_programs.txt](../../tests/compiler/coda/next/task_programs.txt) compares the order of
 turns, drops and cleanups with the evaluator.
 
@@ -232,10 +232,10 @@ the first such failure, and the child still tells that it was cancelled.
 The low five bits identify the type. Zero means no error, 1 and 2 stand
 for bool and u32, and 3 through 31 name distinct owner types. The compiler
 registers these types before lowering any caller. Names with the same
-representation stay distinct. The second word holds the payload. It can
-be a `bool`, a `u32`, a box or a nominal owner made with `new` over `bool`
-or `u32`. For example, `false` and `flag false` both store zero, but only
-the tag for `flag` calls its destructor. See the
+representation stay distinct. The second word holds a `bool`, a `u32`, a
+box, a string or a nominal owner of one word. An owner made with `new` over a
+tuple of such words, up to 64 bytes, lies in a place of the module instead, and
+only one can be there at a time. See the
 [mixed cleanup programs](../../tests/compiler/coda/next/owned_cleanup_programs.txt).
 
 Cancellation bypasses attempts. On the way
@@ -264,8 +264,8 @@ otherwise drop it. A matching attempt drops the error once. While draining
 after an earlier failure, the occupied slot makes each later cleanup drop
 its own error. A task that escapes transfers ownership to the scope.
 [Suite 75](../../tests/compiler/coda/next/owned_cleanup_programs.txt) checks
-the order of these drops before and after optimization. Wider errors and
-multiple distinct owned cleanup types still need the generator.
+the order of these drops before and after optimization. Wider errors
+still need the generator.
 
 ### Tasks of a scope
 
@@ -303,20 +303,19 @@ before it is through, a mark tells its scope to drop the result then.
 A task is a child of a [group](group_tasks.lyr) too, in its own place. A `join` of tasks
 alone waits for one after the other. In a mixed one the first task that is not done gives
 all tasks of the scope a turn. A `race` looks for one that is done and otherwise polls its
-own ones only. So does a join whose tasks are of two scopes. The turn that ends such a round
-gives the tasks none.
+own ones only. So does a join whose tasks are of two scopes, and a group that is a child of
+another. The turn that ends such a round gives the tasks none. A group that has
+[a name or a `match` around it](named_groups.lyr) is a future that waits for its tasks. If it
+is a [child that never began](lost_groups.lyr), its tasks are cancelled as its own children.
 
-In a loop, `(spawn f).await` can reuse a place. After making `f`, save
-the current tail of the list and the address for the next state. The
-child stays linked during the wait, so failure and cancellation close it
-with its siblings. On success the queue has already removed the child.
-Restore the tail and the address and take the result before the next
-turn. This also applies to a final binding immediately followed by
-`next t.await`. See `future_repeated_task`, `future_repeated_failure`
-and `future_repeated_cancel`.
+In a loop, `(spawn f).await` can reuse a place. After making `f`, save the current tail of
+the list and the address for the next state. The child stays linked during the wait, so
+failure and cancellation close it with its siblings. On success the queue has already removed
+the child. Restore the tail and the address and take the result before the next turn. So does
+a final binding immediately followed by `next t.await`. See `future_repeated_task`.
 
 [scope_loops.lyr](scope_loops.lyr) does the same for a task with a name that each turn ends.
-Refuse any other repeated spawn, and a spawn outside the text of a scope.
+An arm without `next` runs once, so what it spawns can stay. Refuse any other repeated spawn, and one outside the text of a scope.
 [scope_programs.txt](../../tests/compiler/coda/next/scope_programs.txt) has the turns and
 the ways out.
 

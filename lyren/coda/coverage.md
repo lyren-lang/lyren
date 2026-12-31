@@ -395,17 +395,17 @@ The second table has what is only not built. No chapter speaks against it.
 | A letter that hides a failure of a function behind another letter. A value of the letter's type is called without a column for that failure, so it would be lost. To take it, the lowering has to show that each function that reaches the letter has the same failures in its row, and that each call of it, also in another instance, asks for exactly these | `letter_hides_failure_composed_twin`, `letter_input_hides_failure_twin` |
 | A function as a value whose input is a function at all types. An instance knows one type of each input, and the maker of the value does not know which types its body asks for | `type_above_its_place_twin` |
 | A `spawn` in a turn of a loop whose task gets a name, if the turn may leave it behind. Each turn that goes on has to await it first, and not in an arm or behind a handler of its own. The next turn uses its place again | [`scope_task_kept_by_turn`, `scope_task_kept_by_arm`, `scope_task_kept_by_failure`, `scope_task_of_inner_turn`](../../tests/compiler/coda/next/program_refusals.txt) |
-| A `join` or a `race` of a task that gets a name and an `await` later. One whose `await` follows at once runs, and so does one without an `await` | `task_group_later` in [program_refusals.txt](../../tests/compiler/coda/next/program_refusals.txt) |
 | A vec whose elements have one value only but a word each. The evaluator does not run it either | `vec_sole` |
-| A cleanup that waits for a time | `RUN.UNIT.558` to `568` |
-| An owned failure of a cleanup or of a child that is cancelled | `RUN.UNIT.733` to `750`, `EFF.TASK.931`, `EFF.TASK.932` |
-| A `join` or a `race` that a `match` chooses, or one of a group with a name | `RUN.UNIT.059`, `RUN.UNIT.446`, `RUN.UNIT.608` to `614`, `MEM.SHARE.121`, `MEM.SHARE.148` |
+| A cleanup of a cancelled child that fails with an owner of more than 64 bytes, or with one that has other parts than `bool` and `u32` | None yet |
+| A `join` or a `race` with tasks that a function or a value gets. One that has a name or a `match` around it [runs](suspension.md#tasks-of-a-scope) if each use awaits it, or each one is a child of a group | None yet |
+| An owner with a destructor in an arm of a `match`, in a unit that also has a `nat` or an `int` of no known range, such as `1 < 2` | None yet |
 | A numeral for an owner whose destructor has a name, in a place with a type | `RUN.PROG.825` to `828`, `array_owner_numerals` |
 | A closure over a loan of a record or an option that holds a cell, a vec or an array | `TYP.ARRAY.337`, `TYP.ARRAY.376` to `384`, `EFF.HANDLE.255`, `MEM.OWN.053` |
 | A function that gives a provider, alone or in a value | `MEM.ALLOC.072`, `MEM.ALLOC.084`, `RUN.STORE.047`, `kept_counter` |
 | A pattern that names a part of a `mut` record as a place, and a call in a closure that takes one of two places | `MEM.BORROW.378` to `382`, `MEM.OWN.283`, `MEM.PLACE.086` |
 | A `with` whose block makes the provider | `MEM.PLACE.332` |
-| A `spawn` in a loop whose task reads a place of the turn, and `ref (u32 4)` for an `async` function | `MEM.BORROW.414`, `MEM.BORROW.427`, `MEM.SHARE.604`, `MEM.SHARE.606` |
+| `ref (u32 4)` for an input that the function takes as a place | `MEM.SHARE.604`, `MEM.SHARE.606` |
+| A `spawn` in a turn that may go on without its result. The scope needs [room for each turn](suspension.md#9-what-stays-open) ([#3582](https://github.com/lyren-lang/lyren/issues/3582)). In an arm without `next` it runs | `MEM.BORROW.427`, `scope_repeated_spawn`, [`scope_spawn_around_last_turn`, `scope_spawn_before_next`](../../tests/compiler/coda/next/program_refusals.txt) |
 | A function at all types that is stored or handed on | `INF.RANK.018`, `INF.RANK.019`, `INF.RANK.033`, `INF.RANK.042`, `INF.NAME.040`, `INF.NAME.617`, `TYP.CLAUSE.196` |
 | A function with a failure behind a letter or as a lambda that is called at once, and `string.copy` as a value | `EFF.FAIL.291`, `INF.APP.654`, `MEM.OWN.365`, `MEM.TEXT.038` |
 | An erased input that is handed on | `TYP.ERASE.029`, `TYP.ERASE.030` |
