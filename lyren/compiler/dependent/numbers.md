@@ -201,6 +201,14 @@ slots while the sums still fit in one limb.
 The [audit test](../../../tests/compiler/evidence/editor.lyr) sums
 40,960 copies and checks both the exact result and a claim one higher.
 
+A checked numeral often occupies two consecutive records, the value
+and its entry. In a wide arena, keep the entry out of the table when
+it immediately follows the value. On reuse, check the entire next
+record is live and matches the entry tag, marks, position, value,
+type and final word. Fall back to the table if a different record
+intervenes. This keeps repeated partial sums from evicting their own
+values without reserving extra space.
+
 Budget six records per pair link, including two copied factors, the sum
 cell, its numeral and the numeral's type. Five suffice for an ordered
 linear left sum in a rectangle. Higher degrees and extra limbs use the
