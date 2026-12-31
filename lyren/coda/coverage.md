@@ -33,7 +33,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | | Refined numbers and tuples | Now in a program as the [value below](bare_types.lyr). A library refuses them with `unsupported type`, since a host could give a value that breaks the condition |
 | | Floats, wide integers, `nat` and `int` | Now for the four formats of chapter 15, also as `fast` ones, `fma`, integers up to 65,535 bits, and `nat` and `int` in a program: [below](#numbers) |
 | | `rational`, `decimal`, rounding | Now for `rational` in a program and for [conversions of floats](float_casts.lyr) in the directions of `T.trunc`, `floor`, `ceil` and `nearest`. Open for [`decimal`](https://github.com/lyren-lang/lyren/issues/9354) and [other rounding modes](https://github.com/lyren-lang/lyren/issues/9353) |
-| [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Now for implicit dictionaries, passed as records of functions. Design for direct calls: [below](#erasure-and-evidence). Open for `dyn`, which has no form for making or calling one: [#9318](https://github.com/lyren-lang/lyren/issues/9318) |
+| [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Now for implicit dictionaries, passed as records of functions, with [direct calls](#erasure-and-evidence) where a call gives a constant. Open for `dyn`, which has no form for making or calling one: [#9318](https://github.com/lyren-lang/lyren/issues/9318) |
 | [19](../.x/spec/19-services.md) | Operations of the host | Now in a program for [output, input and files](host.md), and for [times](suspension.md#waits-for-a-time). On Linux also [connections](suspension.md#waits-for-a-connection), [names of hosts](host.md#the-addresses-of-a-name) and [programs](suspension.md#waits-for-a-program). Design for these three on macOS: [below](#operations-of-the-host) |
 | [21](../.x/spec/21-resources.md) | Ownership, cells, `defer`, counted owners | Now for frame storage, owners, [counted owners](programs.md#counted-owners) in one thread and [`with defer`](../elaborate/cleanups.lyr), whose work may log, give turns and fail in a task. [Child attempts](suspension.md#states-on-one-worker) handle `bool` and `u32` cleanup failures during cancellation. [`mutex` and `rw_lock`](suspension.md#locks) also between threads, and [typed channels](channels.md) on one |
 | | `linear` | Now in a program, where a value is what it holds. The checker has seen to its end |
@@ -150,10 +150,11 @@ Only [`nat.copy` and `int.copy`](exact_convert.lyr) do, from the provider in pla
 - Now: a proof that a call gives, as `{h := refl}`, a witness or a [lemma](../elaborate/propositions.md#lemmas),
   is gone. `decide p` is the `bool` of `p`, and the arms `yes h` and `no k` switch on it.
 - Evidence that is known at the use is part of the key, and its methods are direct calls.
-  Now where a type has one dictionary: it is passed, but the dispatcher of a method has
-  one arm, and `optimize` leaves the direct call and drops the input. With a second one,
-  as for `{d := other}`, each call of a method branches on a word. A key for each constant
-  that a call gives is still a design.
+  Now for a constant that is a record of functions without captures and of values that
+  take no work, see [evidence.lyr](evidence.lyr). The function names the constant itself,
+  and `optimize` drops the input. This also holds where a function hands its own input on.
+  A local dictionary, a field of another one, and a dictionary of functions that an
+  instance makes are inputs as before. So is each one that is new behind 256 instances.
 - Evidence that comes as a value is a record of functions, in the tagged form.
 - The proposed [package](programs.md#6-instances) for `dyn` would use one
   `switch` for each method.

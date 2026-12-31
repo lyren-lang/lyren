@@ -1,0 +1,196 @@
+// Evidence that is known at the use, see "Erasure and evidence" in coverage.md. A call that
+// gives a constant for a dictionary makes an instance for it, and the function names the
+// constant itself instead of its input. So each call of a method goes to one function,
+// and `optimize` drops the input. The input is still passed: a call that gives another
+// value takes the instance without this key.
+//
+// A row of the key stands among those of known_callees.lyr, with evidence_mark on the
+// binder, so nobody takes it for a function. Its second word is the declaration.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let evidence_mark := 1073741824
+
+// Behind so many instances a call adds no key, since an instance more could be the one
+// that refuses the program.
+let evidence_most  := 256
+
+let evidence_depth := 16
+
+// Note each constant that is a record of functions and of values that take no work.
+let evidence_plan : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f index -> match index < declaration_count e with
+    | false -> 0
+    | true  -> (
+      let fixed := match declaration_kind e index = 3 with
+        | false -> false
+        | true  -> evidence_fixed b e (declaration_value e index) 0;
+      let _ := match fixed with
+        | true  -> put (f, fr_fixed_base + index, 1)
+        | false -> 0;
+      evidence_plan b e f (index + 1)
+    )
+
+let evidence_fixed : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node depth -> (
+    let inner := unwrapped b node;
+    let part  := first_child b inner;
+    match node_kind b inner with
+      | _ when evidence_depth < depth -> false
+      | kind when kind = tree_number  -> true
+      | kind when kind = tree_clauses -> true
+      | kind when kind = tree_text    -> part = 0
+      | kind when kind = tree_name    -> evidence_named b e inner depth
+      | kind when kind = tree_tuple   -> evidence_tuple b e inner part (depth + 1)
+      | _                             -> false
+  )
+
+let evidence_tuple : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e node part depth -> match node_kind b part = tree_assignment with
+    | false -> evidence_parts b e part depth
+    | true  -> (
+      let fields := coda_fields_of e (coda_node_type b e node);
+      evidence_fields b e fields part depth
+    )
+
+let evidence_named : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node depth -> match marked_meaning e node with
+    | means_prelude -> true
+    | means_declared index -> match declaration_kind e index with
+      | 2 -> true
+      | 3 -> evidence_fixed b e (declaration_value e index) (depth + 1)
+      | 5 -> true
+      | _ -> false
+    | means_local _ -> false
+    | means_nothing -> false
+
+let evidence_parts : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e part depth -> match part with
+    | 0 -> true
+    | _ -> match evidence_fixed b e part depth with
+      | true  -> evidence_parts b e (next_sibling b part) depth
+      | false -> false
+
+// A field that is left out has an initializer, which may see the ones in front of it.
+let evidence_fields : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e field given depth -> match true with
+    | _ when field = 0 -> given = 0
+    | _ when opposite (gives_field b e field given) -> false
+    | _ when evidence_fixed b e (next_sibling b (first_child b given)) depth ->
+      evidence_fields b e (next_field e field) (next_sibling b given) depth
+    | _                                                                      -> false
+
+// Whether a call of a function without letters gives such a constant.
+let evidence_some : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f decl argument given arity -> (
+    let clause := only_clause b (declaration_value e decl);
+    match true with
+      | _ when opposite (given = arity) -> false
+      | _ when clause = 0               -> false
+      | _ -> (
+        let inputs := first_child b (first_child b clause);
+        evidence_among b e f (coda_explicit_from b inputs) argument
+      )
+  )
+
+let evidence_among : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f pattern argument -> match true with
+    | _ when argument = 0 -> false
+    | _ when opposite (dictionary_input b pattern)     -> false
+    | _ when 0 < evidence_given b e f pattern argument -> true
+    | _ -> evidence_among b e f (coda_next_explicit b pattern)
+      (coda_next_explicit b argument)
+
+// One more than the constant that an argument for this input gives, or 0. Another
+// function hands on its own input, and then the key of its instance has it.
+let evidence_given : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f pattern argument -> (
+    let inner := unwrapped b argument;
+    match true with
+      | _ when opposite (dictionary_input b pattern)    -> 0
+      | _ when opposite (node_kind b inner = tree_name) -> 0
+      | _ -> match marked_meaning e inner with
+        | means_local name     -> match evidence_row e name with
+          | 0   -> 0
+          | row -> load_word e (row + 4) + 1
+        | means_declared index -> match get (f, fr_fixed_base + index) with
+          | 0 -> 0
+          | _ -> index + 1
+        | means_prelude -> 0
+        | means_nothing -> 0
+  )
+
+let evidence_row : bytes -> u32 -> u32 :=
+  | e name -> match coda_subst_active e with
+    | false -> 0
+    | true  -> known_among e (name + evidence_mark) coda_subst_kbase
+      (load_word e coda_subst_kcnt_off)
+
+// Add a row to the key that inst_match.lyr puts together.
+let evidence_note : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f fr ty pattern argument -> match evidence_given b e f pattern argument with
+    | 0     -> 0
+    | given -> match true with
+      | _ when evidence_most < load_word f inst_count_off          -> 0
+      | _ when opposite (load_word f (fr + 8) < coda_subst_klimit) -> 0
+      | _ when dr_type_owns e f ty (node_start b argument)         -> 0
+      | _ -> inst_push_kparam e f fr (coda_param_binder b e pattern + evidence_mark)
+        (given - 1) 0 0 0 0 (node_start b argument)
+
+// The name of an input stands for the constant from here on. A name whose address
+// somebody takes keeps its place.
+let evidence_enter : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f pattern at -> (
+    let binder := coda_param_binder b e pattern;
+    match evidence_row e binder with
+      | 0 -> 0
+      | _ when evidence_in_place f binder -> 0
+      | row -> (
+        let (vs, vc) := constant_here b e f (load_word e (row + 4));
+        ir_bind_node f binder vs vc
+      )
+  )
+
+// A constant is lowered where it is used. Its functions belong to no instance, so all
+// uses share them.
+let constant_here : bytes -> bytes -> bytes -> u32 -> (u32, u32) :=
+  | b e f index -> (
+    let outer := inst_cur f;
+    let _     := inst_set_cur f 0;
+    let _     := inst_restore_cur e f;
+    let res   := lower_expr b e f (declaration_value e index) false;
+    let _     := inst_set_cur f outer;
+    let _     := inst_restore_cur e f;
+    res
+  )
+
+let evidence_in_place : bytes -> u32 -> bool :=
+  | f binder -> match fr_get_bflag f binder with
+    | flag when flag = fr_flag_value    -> false
+    | flag when flag = fr_flag_borrowed -> false
+    | _                                 -> true
+
+// Without words for functions a constant gives a reference. The function behind one that
+// was made in this function, whose values have growing numbers, is called by its name.
+let known_reference : bytes -> bool -> u32 -> (bool, u32) :=
+  | f named target -> match named with
+    | true  -> (true, target)
+    | false -> (
+      let row := ir_inst_row (made_by f target 1 (load_word f ir_inst_count_off + 1));
+      match true with
+        | _ when load_word f ir_inst_count_off = 0          -> (false, target)
+        | _ when opposite (load_word f (row + 4) = op_ref)  -> (false, target)
+        | _ when opposite (load_word f (row + 20) = target) -> (false, target)
+        | _ -> (true, load_word f (row + 8))
+    )
+
+// The last instruction from `low` up to `high` whose values do not begin behind one.
+let made_by : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f value low high -> (
+    let half := low + (high - low) / 2;
+    match true with
+      | _ when high - low < 2 -> low
+      | _ when value < load_word f (ir_inst_row half + 20) -> made_by f value low  half
+      | _                                                  -> made_by f value half high
+  )

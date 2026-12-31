@@ -364,7 +364,8 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let` bindings,
     tuples and calls. [node_forms.source.lyr](node_forms.source.lyr) picks what lowers a
     node by its form in `coda_lower`, and
-    [node_forms.names.lyr](node_forms.names.lyr) knows only names in `coda_finish`. [known_callees.lyr](known_callees.lyr) has names for what can fail.
+    [node_forms.names.lyr](node_forms.names.lyr) knows only names in `coda_finish`. [known_callees.lyr](known_callees.lyr) has names for what can fail,
+    and [evidence.lyr](evidence.lyr) for a constant dictionary.
     [field_inputs.lyr](field_inputs.lyr) looks at a direct callee before writing
     the call. For an ordinary or layout record of up to 32 like scalars it tracks
     the fields read by a simple expression, including the arguments of a call.
