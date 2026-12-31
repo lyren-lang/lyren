@@ -158,8 +158,9 @@ let ask : u32 -> u32 :=
     | no _  -> 0
 ```
 
-- `p` is what `decide_bool` takes, see [Equality](rules.md). Its sums wrap as those of a
-  guard do, so `h` proves nothing about an exact sum that the program did not compute.
+- `p` is what `decide_bool` takes, see [Equality](rules.md), but no order without an
+  equality. Its sums wrap as those of a guard do, so `h` proves nothing about an exact
+  sum that the program did not compute.
 - An arm knows what was decided, also with `_` in the place of the proof.
 - `h` and `k` are proofs, so a use of one as a value is `rejected usage`.
 - A witness may be a name in parentheses. An [annotation on the name](../../tests/soundness/numbers/witness_ascribed.lyr)
