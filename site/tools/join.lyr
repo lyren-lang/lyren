@@ -4,7 +4,7 @@ let env.memory := 15
 
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, size)
+let env.s0.mem.(alloc, bytes, get4, put4, size)
 
 let main :=
   | () -> match argc 0 with
@@ -17,7 +17,11 @@ let resolve : bool -> u32 :=
   | full -> (
     let buf   := alloc 262144;
     let roots := read_members (read_source buf ".config.lyr") 0;
-    let files := expand buf (inputs 3) no_args 0;
+    let lists := expand buf (inputs 3) no_args 0;
+    let (files, steps) := separate_steps lists;
+    let out := match steps with
+      | no_args -> alloc 0
+      | arg _   -> unit_buffer ();
     let names := given roots files no_args false;
     let (closed, opened, modular) :=
       order roots buf files names no_sources no_sources false;
@@ -27,12 +31,13 @@ let resolve : bool -> u32 :=
       | _ -> header;
     let _ := match size request with
       | 0 -> 0
-      | _ -> (let _ := emit_text request; emit_text "\n");
+      | _ -> (let _ := emit_text out request; emit_text out "\n");
     let work := match full with
       | true  -> alloc 4194304
       | false -> alloc 0;
-    let _ := render closed no_sources modular modular buf work;
-    render opened closed modular false buf work
+    let _ := render closed no_sources modular modular buf work out;
+    let _ := render opened closed     modular false   buf work out;
+    finish_unit steps out work
   )
 
 let inputs : u32 -> argv :=
@@ -44,27 +49,35 @@ let inputs : u32 -> argv :=
       arg (path, inputs (i + 1))
     )
 
-let render : sources -> sources -> bool -> bool -> bytes -> bytes -> u32 :=
-  | files closed modular close buf work -> match files with
+let render : sources -> sources -> bool -> bool -> bytes -> bytes -> bytes -> u32 :=
+  | files closed modular close buf work out -> match files with
       | no_sources -> 0
       | unit_source (path, owner, name, s, needs, more) -> (
-        let _    := render more closed modular close buf work;
-        let text := match size work with
-          | 0 -> s
-          | _ when is_full buf path -> (
+        let _     := render more closed modular close buf work out;
+        let lower := match size work with
+          | 0 -> false
+          | _ -> is_full buf path;
+        let text := match lower with
+          | true  -> (
             let before := match close with
               | true  -> more
               | false -> closed;
             lower_module path (with_imports buf before needs s) work
           )
-          | _                       -> s;
-        let _ := write_lines text owner 0 modular true false outside;
+          | false -> s;
+        // A filtered unit counts words in the writer's own import rows.
+        let scan := match size out with
+          | 0 -> true
+          | _ -> match lower with
+            | true  -> false
+            | false -> true;
+        let _ := write_lines out text owner 0 modular scan 0 outside;
         match close with
           | false -> 0
           | true  -> (
-            let _ := emit_text "\nlet env.module := env.";
-            let _ := emit_text name;
-            emit_text "\n\n"
+            let _ := emit_text out "\nlet env.module := env.";
+            let _ := emit_text out name;
+            emit_text out "\n\n"
           )
       )
 
@@ -125,3 +138,24 @@ let accept : bytes -> bytes -> bytes -> bytes -> u32 :=
         stop_build (append_bytes tool " refused") path
       )
   )
+
+// Once all Full imports have been lowered we can reuse the workspace for
+// rewritten calls. Reachability only compacts the current buffer in place.
+let finish_unit : argv -> bytes -> bytes -> u32 :=
+  | steps out work -> match steps with
+    | no_args -> match size out with
+      | 0 -> 0
+      | _ -> drain 1 out 4 (get4 (out, 0)) "filtered source"
+    | arg (step, more) -> match same step "--called" with
+      | true  -> (
+        let dest := match size work with
+          | 0 -> unit_buffer ()
+          | _ -> work;
+        let _ := put4 (dest, 0, 4);
+        let _ := called_lines out 4 (get4 (out, 0)) dest;
+        finish_unit more dest out
+      )
+      | false -> (
+        let _ := used_only out work;
+        finish_unit more out work
+      )

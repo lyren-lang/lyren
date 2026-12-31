@@ -1,0 +1,115 @@
+// Match .x/called.awk. A single-clause reader adds zero to the word it
+// reads so C0 keeps a call instead of copying the load into each caller.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+let called_lines : bytes -> u32 -> u32 -> bytes -> u32 :=
+  | s at n dest -> match at with
+    | _ when at = n -> 0
+    | _ -> (
+      let end  := find_byte s at n 10;
+      let _    := emit_range dest s at (end + 1);
+      let next := match reader_header s at end with
+        | false -> end + 1
+        | true  -> reader_clause s at (end + 1) n dest;
+      called_lines s next n dest
+    )
+
+let reader_header : bytes -> u32 -> u32 -> bool :=
+  | s at end -> match true with
+    | _ when end < at + 11 -> false
+    | _ when starts s at "let " -> (
+      let name := word_past s (at + 4) end;
+      match true with
+        | _ when name = at + 4       -> false
+        | _ when starts s name " : " -> starts s (end - 3) " :="
+        | _                          -> false
+    )
+    | _                         -> false
+
+// The line after the clause has to be empty, or the unit must end.
+let reader_clause : bytes -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | s header at n dest -> match true with
+    | _ when n < at + 4 -> at
+    | _ when starts s at "  | " -> (
+      let end := find_byte s at n 10;
+      match true with
+        | _ when end + 1 = n           -> read_body s header at end dest
+        | _ when get (s, end + 1) = 10 -> read_body s header at end dest
+        | _                            -> at
+    )
+    | _                         -> at
+
+let read_body : bytes -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | s header at end dest -> (
+    let arrow := arrow_at s (at + 4) end;
+    let body  := arrow + 4;
+    match true with
+      | _ when arrow < at + 5 -> at
+      | _ when starts s body "load_word " ->
+        word_read s at body end dest
+      | _ when starts s body "get4 " -> match starts s header "let load_word :" with
+        | false -> at
+        | true  -> (
+          let _ := emit_range dest s at body;
+          let _ := emit_text dest "0 + ";
+          let _ := emit_range dest s body (end + 1);
+          end + 1
+        )
+      | _                            -> at
+  )
+
+let arrow_at : bytes -> u32 -> u32 -> u32 :=
+  | s i end -> match true with
+    | _ when end < i + 4              -> 0
+    | _ when starts s i " -> "        -> i
+    | _ when get (s, i) = 32          -> arrow_at s (i + 1) end
+    | _ when unit_letter (get (s, i)) -> arrow_at s (i + 1) end
+    | _                               -> 0
+
+let word_read : bytes -> u32 -> u32 -> u32 -> bytes -> u32 :=
+  | s at body end dest -> (
+    let arena := body + 10;
+    let past  := word_past s arena end;
+    match true with
+      | _ when arena = past -> at
+      | _ when get (s, past) = 32 -> (
+        let place := past + 1;
+        match find_byte s place end 62 with
+          | i when i = end -> (
+            let rest := place_end s place end 0;
+            let _    := emit_range dest s at body;
+            let _    := emit_text dest "0 + get4 (";
+            let _    := emit_range dest s arena past;
+            let _    := emit_text dest ", ";
+            let _    := emit_range dest s place rest;
+            let _    := emit_text dest ")";
+            let _    := emit_range dest s rest (end + 1);
+            end + 1
+          )
+          | _              -> at
+      )
+      | _                         -> at
+  )
+
+let place_end : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | s i end depth -> match i with
+    | _ when i = end -> end
+    | _ -> match get (s, i) with
+      | 32 when depth = 0 -> i
+      | 40                -> place_end s (i + 1) end (depth + 1)
+      | 41                -> place_end s (i + 1) end (depth - 1)
+      | _                 -> place_end s (i + 1) end depth
+
+// Both list filters recognize lowercase S0 words.
+let unit_letter : u32 -> bool :=
+  | 95                 -> true
+  | c when c - 97 < 26 -> true
+  | c -> c - 48 < 10
+
+let word_past : bytes -> u32 -> u32 -> u32 :=
+  | s i end -> match true with
+    | _ when i = end -> i
+    | _ when unit_letter (get (s, i)) -> word_past s (i + 1) end
+    | _                               -> i

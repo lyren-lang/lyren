@@ -1,0 +1,232 @@
+// Match .x/used.awk before C0 counts declarations. Keep the line numbers
+// and the transitive closure of words, including constructors of sums.
+// This is a conservative scan of the joined S0 text, not name resolution.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, get4, put, put4, size)
+
+// Each declaration has its start, its name and a link for the work list.
+// Zero denotes an unseen declaration. The work list ends at one, so a
+// popped row stays marked. The first row holds the head and host flags.
+let stride := 12
+
+// One cursor followed by 65536 bucket heads of four bytes each.
+let name_base := 262148
+
+let used_only : bytes -> bytes -> u32 :=
+  | s work -> (
+    let n     := get4 (s, 0);
+    let rows  := alloc ((16384 + 2) * stride);
+    let names := match size work with
+      | 0 -> alloc (name_base + 32768 * stride)
+      | _ -> (let _ := clear_buckets work 4; work);
+    let _    := put4 (names, 0, name_base);
+    let _    := put4 (rows,  0, 1);
+    let last := declarations s 4 n rows names 0 false;
+    let _    := put4 (rows, last + stride, n);
+    let _    := match get4 (rows, 4) + get4 (rows, 8) with
+      | 2 -> keep_hosts s rows stride last
+      | _ -> 0;
+    let _   := reachable s rows names;
+    let end := compact_rows s rows stride last (get4 (rows, stride));
+    put4 (s, 0, end)
+  )
+
+// The lowerer or a previous pass may have left text in the scratch buffer.
+let clear_buckets : bytes -> u32 -> u32 :=
+  | names i -> match i = name_base with
+    | true  -> 0
+    | false -> (
+      let _ := put4 (names, i, 0);
+      clear_buckets names (i + 4)
+    )
+
+let declarations : bytes -> u32 -> u32 -> bytes -> bytes -> u32 -> bool -> u32 :=
+  | s i n rows names row sum -> match i with
+    | _ when i = n -> row
+    | _ -> (
+      let end  := find_byte s i n 10;
+      let _    := single_line s i end;
+      let head := starts s i "let ";
+      let id   := match head with
+        | true  -> row + stride
+        | false -> row;
+      let tags := match head with
+        | true  -> (
+          let at   := declared_name s (i + 4) end;
+          let past := word_past s at end;
+          let _    := declare s rows names id i at past;
+          is_sum s past end n
+        )
+        | false -> sum;
+      let _ := match tags with
+        | true  -> constructors s names id i end
+        | false -> 0;
+      declarations s (end + 1) n rows names id tags
+    )
+
+let single_line : bytes -> u32 -> u32 -> u32 :=
+  | s i end -> match find_byte s i end 34 with
+    | at when at = end -> 0
+    | at when starts s at "\"\"\"" -> stop_build "--used does not take a multiline string" ""
+    | at -> single_line s (at + 1) end
+
+let declared_name : bytes -> u32 -> u32 -> u32 :=
+  | s i end -> match starts s i "{" with
+    | false -> i
+    | true  -> match find_byte s i end 125 with
+      | at when at + 1 < end -> at + 2
+      | _                    -> i
+
+// The opening parenthesis may be on the next non-comment line.
+let is_sum : bytes -> u32 -> u32 -> u32 -> bool :=
+  | s past end n -> (
+    let at := skip_space s past end;
+    match true with
+      | _ when at = past        -> false
+      | _ when starts s at ":=" -> starts s (config_space s (at + 2) n) "("
+      | _                       -> false
+  )
+
+let constructors : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | s names id i end -> match find_byte s i end 124 with
+    | bar when bar = end -> 0
+    | bar -> (
+      let at   := skip_space s (bar + 1) end;
+      let past := word_past s at end;
+      let _    := match at = past with
+        | true  -> 0
+        | false -> index_name s names id at past;
+      constructors s names id past end
+    )
+
+let declare : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | s rows names id i at past -> match true with
+    | _ when size rows < id + 2 * stride -> stop_build "--used declaration limit" ""
+    | _ -> (
+      let _ := put4 (rows, id, i);
+      let _ := put4 (rows, id + 4, at);
+      let _ := match past - at with
+        | 8 when starts s at "host_arg"  -> put4 (rows, 4, 1)
+        | 9 when starts s at "host_open" -> put4 (rows, 8, 1)
+        | _                              -> 0;
+      match root_name s at (past - at) with
+        | true  -> retain_row rows id
+        | false -> index_name s names id at past
+    )
+
+// The process binder binds these five names even in a direct Mac filter.
+let root_name : bytes -> u32 -> u32 -> bool :=
+  | s i n -> match n with
+    | 0  -> true
+    | 3  -> starts s i "env"
+    | 4  -> match starts s i "main" with
+      | true  -> true
+      | false -> starts s i "argc"
+    | 6  -> starts s i "arg_is"
+    | 8  -> starts s i "open_arg"
+    | 13 -> starts s i "select_output"
+    | 12 -> starts s i "process_exit"
+    | _  -> false
+
+let keep_hosts : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | s rows id last -> match true with
+    | _ when last < id -> 0
+    | _ -> (
+      let _ := match starts s (get4 (rows, id + 4)) "host_" with
+        | true  -> retain_row rows id
+        | false -> 0;
+      keep_hosts s rows (id + stride) last
+    )
+
+// Bucket heads precede the entries. A word can name several declarations.
+// Match the complete spelling before following an edge.
+let index_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | s names id at end -> (
+    let slot := bucket s at end 0;
+    let row  := get4 (names, 0);
+    match row = name_base + 32768 * stride with
+      | true  -> stop_build "--used name limit" ""
+      | false -> (
+        let _ := put4 (names, row, at);
+        let _ := put4 (names, row + 4, id);
+        let _ := put4 (names, row + 8, get4 (names, slot));
+        let _ := put4 (names, slot, row);
+        put4 (names, 0, row + stride)
+      )
+  )
+
+let bucket : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | s at end h -> match at = end with
+    | true  -> 4 + (h % 65536) * 4
+    | false -> bucket s (at + 1) end (h * 33 + get (s, at))
+
+let retain_row : bytes -> u32 -> u32 :=
+  | rows id -> match get4 (rows, id + 8) with
+    | 0 -> (
+      let _ := put4 (rows, id + 8, get4 (rows, 0));
+      put4 (rows, 0, id)
+    )
+    | _ -> 0
+
+let reachable : bytes -> bytes -> bytes -> u32 :=
+  | s rows names -> match get4 (rows, 0) with
+    | 1  -> 0
+    | id -> (
+      let _     := put4 (rows, 0, get4 (rows, id + 8));
+      let start := get4 (rows, id);
+      let end   := get4 (rows, id + stride);
+      let _     := references s rows names start end;
+      reachable s rows names
+    )
+
+let references : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | s rows names i end -> match i with
+    | _ when i = end -> 0
+    | _ when unit_letter (get (s, i)) -> (
+      let past := word_past s i end;
+      let slot := bucket s i past 0;
+      let _    := follow_names s rows names i past (get4 (names, slot));
+      references s rows names past end
+    )
+    | _                               -> references s rows names (i + 1) end
+
+let follow_names : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | s rows names i past entry -> match entry with
+    | 0 -> 0
+    | _ -> (
+      let _ := match word_matches s i past (get4 (names, entry)) with
+        | true  -> retain_row rows (get4 (names, entry + 4))
+        | false -> 0;
+      follow_names s rows names i past (get4 (names, entry + 8))
+    )
+
+let word_matches : bytes -> u32 -> u32 -> u32 -> bool :=
+  | s i past at -> match true with
+    | _ when i = past -> match unit_letter (get (s, at)) with
+      | true  -> false
+      | false -> true
+    | _ when get (s, i) = get (s, at) -> word_matches s (i + 1) past (at + 1)
+    | _                               -> false
+
+// Copy towards the start, after every reference to the original text is done.
+let compact_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | s rows id last at -> match true with
+    | _ when last < id -> at
+    | _ -> (
+      let i    := get4 (rows, id);
+      let end  := get4 (rows, id + stride);
+      let next := match get4 (rows, id + 8) with
+        | 0             -> blank_rows s at i end
+        | _ when at = i -> end
+        | _             -> move_bytes s at s i end;
+      compact_rows s rows (id + stride) last next
+    )
+
+let blank_rows : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | s at i end -> match find_byte s i end 10 with
+    | lf when lf = end -> at
+    | lf -> (
+      let _ := put (s, at, 10);
+      blank_rows s (at + 1) (lf + 1) end
+    )

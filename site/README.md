@@ -88,7 +88,13 @@ The resolver copies configuration sources and all inputs to `--raw` as S0.
 [Resolution](tools/resolve.lyr)
 expands nested file lists in order, visiting imports before users; files after the
 separator share the last module. [Emission](tools/source.lyr) puts the memory declaration
-first and preserves comments in multiline strings. Full modules also pass through parse,
+first and preserves comments in multiline strings. A list can request
+[`--called`](tools/reads.lyr) and [`--used`](tools/used.lyr). They run in list order
+on the joined S0 text, matching the workspace [call](../.x/called.awk) and
+[reachability](../.x/used.awk) filters. Keep filtered units under 3 MiB before and
+after rewriting, with at most 16,384 declarations and 32,768 indexed names.
+The reachability pass rejects multiline strings. Other units stream directly.
+Full modules also pass through parse,
 group, check, settle, and lower tools; any error discards partial output.
 
 Example: the formatter takes three explicit files and their imports; an absent import

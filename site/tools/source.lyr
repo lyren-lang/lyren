@@ -2,7 +2,7 @@
 // Find it before writing a byte of the unit.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, get, size)
+let env.s0.mem.(alloc, bytes, get, get4, put4, size)
 
 let memory_of : sources -> bytes :=
   | files -> match files with
@@ -31,58 +31,85 @@ let strings := (
   | inside (u32, bool, strings)
 )
 
-let write_lines : bytes -> bytes -> u32 -> bool -> bool -> bool -> strings -> u32 :=
-  | s owner i modular top listed state -> match i with
+let write_lines :
+  bytes -> bytes -> bytes -> u32 -> bool -> bool -> u32 -> strings -> u32 :=
+  | out s owner i modular top listed state -> match i with
       | _ when size s < i + 1 -> 0
       | _ -> (
         let end  := find_byte s i (size s) 10;
         let at   := skip_space s i end;
         let skip := comment_only s at state;
         let (head, more) := match i with
-          | _ when skip   -> (top, listed)
-          | _ when listed -> (top, find_byte s i end 41 = end)
-          | _ when starts s i "let env.memory :=" -> (top, false)
+          | _ when skip       -> (top, listed)
+          | _ when 0 < listed -> (top, import_depth s i end listed)
+          | _ when starts s i "let env.memory :=" -> (top, 0)
           | _ when starts s i "let " -> (
             let start := imports_at s i end;
             match start with
-              | 0          -> (let _ := emit_range s i end; (false, false))
-              | _ when top -> (true, import_line s owner i start end modular)
-              | _          -> (let _ := emit_range s i end; (top, false))
+              | 0          -> (let _ := emit_range out s i end; (false, 0))
+              | _ when top -> (true, import_line out s owner i start end modular)
+              | _          -> (let _ := emit_range out s i end; (top, 0))
           )
-          | _                        -> (let _ := emit_range s i end; (top, false));
-        let _    := emit_text "\n";
+          | _                        -> (let _ := emit_range out s i end; (top, 0));
+        let _    := emit_text out "\n";
         let next := match skip with
           | true  -> state
           | false -> delimiters s at end state;
-        write_lines s owner (end + 1) modular head more next
+        write_lines out s owner (end + 1) modular head more next
       )
 
-let emit_range : bytes -> u32 -> u32 -> u32 :=
-  | s i end -> drain 1 s i end "joined source"
+// Ordinary joins stream to stdout. Only a unit with filters needs the
+// complete source. Its first four bytes hold the next free position.
+let unit_buffer : () -> bytes :=
+  | () -> (
+    let out := alloc 3145728;
+    let _   := put4 (out, 0, 4);
+    out
+  )
 
-let emit_text : bytes -> u32 :=
-  | s -> emit_range s 0 (size s)
+let emit_range : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | out s i end -> match size out with
+    | 0 -> drain 1 s i end "joined source"
+    | n -> (
+      let at := get4 (out, 0);
+      match n - at < end - i with
+        | true  -> stop_build "filtered unit too large" ""
+        | false -> put4 (out, 0, move_bytes out at s i end)
+    )
+
+let emit_text : bytes -> bytes -> u32 :=
+  | out s -> emit_range out s 0 (size s)
 
 // A legacy import lists names, possibly on several lines. In a modular
 // unit C0 binds the names itself, after package has been made absolute.
-let import_line : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
-  | s owner i at end modular -> match modular with
+let import_line : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | out s owner i at end modular -> match modular with
     | false -> match starts s (import_end s at end) ".(" with
-      | true  -> find_byte s i end 41 = end
+      | true  -> import_depth s i end 0
       | false -> (
         let _ := stop_build "module import in a flat unit" (span s i end);
-        false
+        0
       )
     | true  -> (
       let _ := match keyword s at "package" with
-        | false -> emit_range s i end
+        | false -> emit_range out s i end
         | true  -> (
-          let _ := emit_range s i at;
-          let _ := emit_text owner;
-          emit_range s (at + 7) end
+          let _ := emit_range out s i at;
+          let _ := emit_text out owner;
+          emit_range out s (at + 7) end
         );
-      false
+      0
     )
+
+// A grouped import can close an inner list before the last line.
+let import_depth : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | s i end depth -> match i with
+    | _ when i = end -> depth
+    | _ -> match get (s, i) with
+      | 47 when starts s i "//" -> depth
+      | 40                -> import_depth s (i + 1) end (depth + 1)
+      | 41 when 0 < depth -> import_depth s (i + 1) end (depth - 1)
+      | _                 -> import_depth s (i + 1) end depth
 
 let comment_only : bytes -> u32 -> strings -> bool :=
   | s at state -> match state with
