@@ -228,8 +228,15 @@ neither observes memory nor charges a frame. [graft.lyr](graft.lyr)
 replaces block S with a regular call on the original arguments, so
 all effects, traps and charges happen on their original paths. Both
 the copied returns and this call send every result to the continuation.
-Skip calls that jump with their result count to the next block. This
-also leaves the fallback alone when Wire restores literal arguments.
+The fallback jumps with its result count to the next block. Skip
+calls with that ending even when Wire restores literal arguments.
+One common shape can be distinguished from a fallback. The immediate
+dominator switches on a single zero case with no arguments to the
+call block and sends the default edge straight to the continuation.
+Here the call is optional. In a copied guard the default edge enters
+the fast arm, which has at least one block before the continuation.
+See [the optional call](../../tests/compiler/coda/graph/modules/joined_calls.coda)
+and [its new guard](../../tests/compiler/coda/graph/modules/joined_calls_less.coda).
 
 Consider functions of 5–64 blocks with at least two blocks left out,
 3 ≤ S ≤ 8, up to six arguments and up to four results. Exclude calls

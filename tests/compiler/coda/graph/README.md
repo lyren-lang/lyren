@@ -246,6 +246,13 @@ aliases the written field. The second load can trap after a successful
 store. Edits add effects before the guard and change its edges, the
 comparison, the retry or an argument known to force the fallback.
 
+[joined_calls](modules/joined_calls.coda) bypasses a call on one
+edge and passes both results into the join on the other. Compare
+[the copy](modules/joined_calls_less.coda) after one and two passes
+and after assembling it again. [Edits](forwarding.txt) change the
+case value, arm order, edge arguments and destination. Execution
+checks cover a skipped trap, retries, charges and aliased memory.
+
 [steady_reads](modules/steady_reads.coda) checks the
 [entry edge](../../../../coda/graph/reduction.md#a-read-on-the-entry-edge).
 Compare [the split edges](modules/steady_reads_less.coda) after one and
