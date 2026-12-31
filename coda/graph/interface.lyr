@@ -12,8 +12,21 @@ let env.package.graph.stand
 
 let env.package.graph.graft
 
+let env.package.graph.homes
+
+let env.package.graph.names
+
+let env.package.graph.imports
+
+let env.package.graph.notes
+
+let env.package.graph.bounds
+
+let env.package.graph.value_facts
+
 // 1 while a pass takes inputs away, 2 while wholes.lyr makes one word of two inputs or
-// results, and 3 while unread.lyr takes results away.
+// results, and 3 while unread.lyr takes results away. The two walks of
+// callers use 4 and 5 and never change a signature.
 let active    := stand.rest + 12
 
 let row_count := graft.extent
@@ -144,6 +157,103 @@ let {pub} is_shorter : bytes -> bool :=
 
 let {pub} deactivate : bytes -> u32 :=
   | b -> cells.store4 b active 0
+
+// Reuse the input rows for unsigned intervals. The first walk starts
+// every function with unknown inputs. Only after all calls have been
+// seen may the second walk use the bounds, even for a recursive call.
+// In these two modes one_number holds inclusive endpoints in low and
+// high. A single unknown argument permanently sets its row to several.
+let {pub} collect : bytes -> u32 :=
+  | b -> cells.store4 b active 4
+
+let {pub} collecting : bytes -> bool :=
+  | b -> cells.load4 b active = 4
+
+let {pub} apply : bytes -> u32 :=
+  | b -> cells.store4 b active 5
+
+let {pub} applying : bytes -> bool :=
+  | b -> cells.load4 b active = 5
+
+// References and thread starts have callers outside the direct list.
+let {pub} escape : bytes -> u32 -> u32 :=
+  | b at -> match collecting b with
+    | false -> 0
+    | true  -> (
+      let f := cells.load b (at + 2);
+      names.code b f |> imports.inputs b |> lose b f
+    )
+
+let lose : bytes -> u32 -> u32 -> u32 :=
+  | b f left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := row_of b f (left - 1) |> give_other b;
+      lose b f (left - 1)
+    )
+
+// Read the facts at the actual call, before the next instruction or
+// a sibling in the dominator tree can change the path conditions.
+let {pub} observe : bytes -> u32 -> u32 :=
+  | b at -> match collecting b with
+    | false -> 0
+    | true  -> (
+      let first := row_of b (cells.load b (at + 2)) 0;
+      arguments b first (at + 6) (cells.load b (at + 4))
+    )
+
+let arguments : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b r at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let v := cells.load b at;
+      let _ := match homes.type b v with
+        | 0 -> include b r (stand.resolve b v)
+        | _ -> give_other b r;
+      arguments b (r + 1) (at + 2) (left - 1)
+    )
+
+let include : bytes -> u32 -> u32 -> u32 :=
+  | b r x -> match given_to b r with
+    | several -> 0
+    | _ -> (
+      let (lo, hi) := value_facts.interval b x;
+      let (a, z) := match given_to b r with
+        | one_number -> (bounds.lesser lo (low b r), bounds.greater hi (high b r))
+        | _          -> (lo, hi);
+      match true with
+        | _ when hi < lo             -> give_other b r
+        | _ when z - a = bounds.most -> give_other b r
+        | _ -> (
+          let _ := cells.store4 b (place r + 4) a;
+          let _ := cells.store4 b (place r + 8) z;
+          set_given b r one_number
+        )
+    )
+
+let {pub} inputs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b f v last -> match v with
+    | _ when v = last -> 0
+    | _ -> (
+      let r := row_of b f v;
+      let _ := match given_to b r with
+        | one_number -> notes.define b v (low b r) (high b r)
+        | _          -> notes.define b v 0 bounds.most;
+      let _ := value_facts.forget b v;
+      inputs b f (v + 1) last
+    )
+
+let {pub} unconstrained : bytes -> u32 -> u32 -> bool :=
+  | b f at -> match applying b with
+    | false -> true
+    | true  -> untouched b (row_of b f 0) (imports.inputs b at)
+
+let untouched : bytes -> u32 -> u32 -> bool :=
+  | b r left -> match left with
+    | 0 -> true
+    | _ -> match given_to b r with
+      | one_number -> false
+      | _          -> untouched b (r + 1) (left - 1)
 
 // Whether input k of a function goes.
 let {pub} goes : bytes -> u32 -> u32 -> bool :=

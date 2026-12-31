@@ -194,6 +194,7 @@ cmp "$D/sum.cw" "$D/passed.cw"
 | `share` | Dominated CSE fitting [frame limit](tails.md#values-kept-by-sharing), [rem from div](reduction.md#quotient-and-remainder), [reassociated inner sums](shorter.md#sums-of-an-inner-sum) (≤ 3 hash probes/value) | S4 |
 | `pure` | Dominated CSE of pure total calls (incl. across actions and multi-result) | S4, I6 |
 | `ranges` | Unsigned [bounds & bit facts](bounds.md); folds ops, checks, and switches | S7, S12, C4, K1 |
+| `callers` | [Combine argument bounds](bounds.md#bounds-from-callers) across direct calls to remove checks and branches | S7, I6 |
 | `inputs` | Uniform/self-loop block-param elimination (worklist + reverse-round chain collapse); merges [word halves](shorter.md#halves-that-a-block-gets) and [float bits](shorter.md#floats-that-a-block-gets) | C3 |
 | `line` | Identical [switch arms](arms.lyr) → jump, 0/1 comparison arms, [`x<y`/`y<x` → `x≠y`](either.lyr), [tag and payload](#testing-a-packed-word), [conditional increments](#conditional-increments), [guarded joins](#guarded-joins), single-pred block merge, empty jump-block elision | C1 |
 | `thread` | Jump threading across blocks decided by edge literals ([thread.md](thread.md)) | C5 |
@@ -217,7 +218,7 @@ Default `all` sequence (used by `./x boot` and [`lyr build`](../arch/x64/README.
 ranges halt answers unread inputs inline share thread line absorb uncalled fold share thread line embed inline
 uncalled loads given unread wholes fold share ranges dead line absorb uncalled thread line loads checks gather dead
 line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled fuse inputs share ranges dead thread
-loads fold share dead absorb uncalled thread line frames fold given wholes once loads inputs fold share ranges line
+loads fold share dead absorb uncalled thread line frames fold given wholes once loads inputs fold share ranges callers line
 checks gather checks dead retest inputs fold dead nest hoist ahead seek assured dead share hoist line charges dead uncalled
 ```
 

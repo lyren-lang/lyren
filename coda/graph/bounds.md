@@ -14,6 +14,36 @@ The `ranges` pass tracks unsigned `[min, max]` bounds for `i32` values. [bounds.
 
 Divisions stay while divisor can be `0`. For `wrap (x & mask)`, the low 32 bits of a constant mask bound the result. Per-block work caps may leave some tests undecided.
 
+## Bounds from callers
+
+`callers` walks the module twice. The first walk starts every function
+with unrestricted inputs. At each direct call or tail call it reads the
+unsigned interval of each `i32` argument under the current path conditions.
+The [input table](interface.lyr) keeps the smallest lower bound and the
+largest upper bound across those sites. The facts of one argument do
+not constrain another. An unrestricted argument rules out a bound even
+if every other site supplies a constant.
+
+Take a [recursive call](../../tests/compiler/coda/graph/modules/arguments.coda)
+that passes `x + 1` only where `x <u 7`. That edge supplies `[1, 7]`
+for any input. A caller passing `x & 3` supplies `[0, 3]`. Together
+these imply `[0, 7]`, so the check for a value below eight can go. The
+proof of the recursive edge uses no assumption about incoming arguments.
+Changing the step to two makes eight reachable and preserves the check.
+
+Exports, imports, references and thread starts keep unrestricted inputs.
+An input without a known caller also stays unrestricted. If the input
+rows run out or a caller is too large to inspect, discard the whole
+summary. The second walk gives entry values the completed bounds without
+changing signatures. It keeps a rewrite only when it removes a check or
+decides a switch. In the usual order this runs after the last `ranges`,
+before `line` and `checks`. The small order stays local at that point.
+
+The pass reuses the rows of [given.lyr](given.lyr) and the block scratch
+space of [ranges.lyr](ranges.lyr). It has no per-function memo entry.
+[Resuming a pass](groups.md#a-pass-in-several-requests) rebuilds the
+summary from all callers, including those before the resume position.
+
 ## Bits of a word
 
 [bit_facts.lyr](bit_facts.lyr) models an `i32` as `(must, may)` where `x & must == must` and `x & may == x` (`(x, x)` = exact, `(0, 4294967295)` = top, `may - must` = free bits):

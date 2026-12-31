@@ -249,6 +249,15 @@ function swaps the incoming arms and stores only on the case path.
 [Edits](bounds.txt) vary incoming edges, case labels, escaping values,
 traps, effects and the number of switch cases.
 
+[arguments](modules/arguments.coda) and its [rewrite](modules/arguments_less.coda)
+test [bounds from callers](../../../../coda/graph/bounds.md#bounds-from-callers).
+The recursion spends three units per call and stores every visited value.
+The two calls of `probe` constrain its first argument to 8 through 15.
+Its second argument still needs a check. The [edits](bounds.txt) include
+wraparound, a wider step, an export, a reference and a [thread start](modules/argument_worker.coda).
+On `r60` the three requests start at functions 0, 21 and 41. The first
+walk still covers every caller each time.
+
 ### Bounds, masks, switches, lanes, shelf, and work budgets
 
 - **Interval & bit-fact exhaustive tests**: [bounds.lyr](bounds.lyr) checks

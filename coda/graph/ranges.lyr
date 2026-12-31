@@ -36,14 +36,9 @@ let env.package.graph.value_facts
 
 let env.package.graph.evolution
 
-let env.package.graph.evolution.(door)
+let env.package.graph.evolution.(current, door)
 
-// Two bytes for the block that the pass is in, and two free ones.
-let current := evolution.stop
-
-// The room that a tool with this pass needs. It is also where the room of a pass for the
-// function that it visits ends: what stands behind holds for all functions.
-let {pub} extent := current + 4
+let env.package.graph.interface
 
 // Limit the search for comparisons that dominate the operation.
 let levels := 32
@@ -56,7 +51,13 @@ let {pub} function : bytes -> u32 -> u32 :=
     let _ := evolution.begin b;
     let _ := each_door b reached 0;
     let _ := each_edge b reached 0;
-    blocks b reached 0 0 0
+    // Keep a callers rewrite only if it drops a check or decides a switch.
+    let _     := cells.store b (current + 2) 0;
+    let found := blocks b reached 0 0 0;
+    match true with
+      | _ when stand.has_decided b  -> found
+      | _ when interface.applying b -> found * cells.load b (current + 2)
+      | _                           -> found
   )
 
 let each_door : bytes -> u32 -> u32 -> u32 :=
@@ -143,6 +144,9 @@ let inputs : bytes -> u32 -> u32 -> u32 -> access -> u32 :=
       given
     )
     | unseen -> match evolution.header b n first last with
+      | 0 when n = 0 -> match interface.applying b with
+        | true  -> interface.inputs b (stand.name b) first last
+        | false -> unknown b first last
       | 0 -> unknown b first last
       | _ -> settle b first last 0
     | barred -> unknown b first last
@@ -214,7 +218,10 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ -> (
           let (behind, next) := code.step b at v;
           let more := match words.is_call op with
-            | true  -> unknown b v next
+            | true  -> (
+              let _ := interface.observe b at;
+              unknown b v next
+            )
             | false -> other b at v next;
           instructions b behind last next (found + more)
         )
@@ -232,13 +239,19 @@ let other : bytes -> u32 -> u32 -> u32 -> u32 :=
     | words.charging -> 0
     | words.on_vectors  -> unknown b v next
     | words.on_floats   -> unknown b v next
-    | words.referring   -> unknown b v next
+    | words.referring   -> escape b at v next
     | words.testing     -> unknown b v next
     | words.calling_ref -> unknown b v next
     | words.atomic      -> unknown b v next
-    | words.spawning    -> unknown b v next
+    | words.spawning    -> escape b at v next
     | words.joining     -> unknown b v next
     | words.formless    -> 0
+
+let escape : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v next -> (
+    let _ := interface.escape b at;
+    unknown b v next
+  )
 
 let literal : bytes -> u32 -> u32 -> u32 :=
   | b at v -> match code.type b at with
@@ -285,6 +298,7 @@ let check : bytes -> u32 -> u32 -> u32 :=
       0
     )
     | _ -> (
+      let _ := cells.store b (current + 2) 1;
       let _ := stand.settle b at;
       1
     )
@@ -467,7 +481,7 @@ let ending : bytes -> u32 -> access -> u32 :=
         | _ -> jump b n (stand.way b n) at how
       | words.jump     -> jump b n (at + 2) at how
       | words.return   -> 0
-      | words.tail     -> 0
+      | words.tail     -> interface.observe b at
       | words.trap     -> 0
       | words.tail_ref -> 0
       | words.endless  -> 0
