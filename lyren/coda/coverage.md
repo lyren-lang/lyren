@@ -153,9 +153,11 @@ provider in place.
 - Evidence that is known at the use is part of the key, and its methods are direct calls.
   Now for a constant that is a record of functions without captures and of values that
   take no work, see [evidence.lyr](evidence.lyr). The function names the constant itself,
-  and `optimize` drops the input. This also holds where a function hands its own input on.
-  A local dictionary, a field of another one, and a dictionary of functions that an
-  instance makes are inputs as before. So is each one that is new behind 256 instances.
+  and `optimize` drops the input. This also holds where a function hands its own input on,
+  for a field of such a record, and for a record that the function of the call makes, if
+  its functions name no local and no letter from outside. A record that captures, that a
+  lambda takes along or that a branch chooses is an input as before. So is each one that
+  is new behind 256 instances.
 - Evidence that comes as a value is a record of functions, in the tagged form.
 - The proposed [package](programs.md#6-instances) for `dyn` would use one
   `switch` for each method.
