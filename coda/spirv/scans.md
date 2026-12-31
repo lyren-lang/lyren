@@ -49,3 +49,48 @@ at 262,144 × 4, two groups per row raised the SwiftShader median
 from 1,286.5 to 1,734 µs and from 1,257 to 1,357.5 µs in reverse.
 For one row keep four groups. Increasing to eight failed to improve 20 of
 24 software medians forward and 18 in reverse.
+
+## One row
+
+The eighth chunk begins at 14,337 words. Divide the eight chunks among
+two groups, four per group. The second group sums the first four
+chunks to recover its carry before scanning the last four. Only the
+eighth chunk is partial. At 14,336 words keep a single group.
+The same applies to two or more rows below 16,384 words per row.
+
+Use the same comparison as above with `before` built at `f338f12da1`.
+The 64 widths exercise each possible remainder modulo 32 twice.
+Reverse both the list and the initial launch order for the second run.
+
+```bash
+for ((i=0; i<64; ++i)); do
+  echo $((14337 + 32*i + (17*i)%32))
+done > "$D/widths"
+while read -r n; do
+  { echo "DP scan $n 1 1 sum"; cat "$D/ops.cw"; } > "$D/in"
+  "$before" < "$D/in" > "$D/old.rows"
+  "$D/compile_spirv" < "$D/in" > "$D/new.rows"
+  "$D/rows" "$D/old.rows" "$D/new.rows"
+done < "$D/widths" > "$D/one.csv"
+```
+
+With the same build and timing procedure, including transfers and
+completion, both drivers checked 4,096 pairs each. Each ratio below
+is the median across widths of the old median divided by the new one.
+
+| Device | Lower medians forward | Ratio | Lower in reverse | Ratio |
+| --- | ---: | ---: | ---: | ---: |
+| M2 Max via MoltenVK | 62/64 | 1.063 | 62/64 | 1.063 |
+| SwiftShader | 40/64 | 1.021 | 38/64 | 1.072 |
+
+At 14,337 words the M2 Max medians in µs fell from 258 to 244
+and from 263 to 252. At 16,368 they rose from 231 to 237 and
+from 620.5 to 626.5. The latter width also lost both ways in a
+pilot. On SwiftShader at 16,021 the reverse median rose from
+691.5 to 792.5.
+
+Four groups would reread twelve chunks in place of four. In a
+pilot on these widths they reduced M2 Max medians in 63 cases
+each way, but only 19 and 18 on SwiftShader. Splitting two rows
+into two groups each also lost on SwiftShader, with just 9 and 18
+lower medians among 39 widths. Keep those rows on one group each.

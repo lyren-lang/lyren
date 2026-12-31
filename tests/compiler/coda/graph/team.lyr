@@ -36,6 +36,7 @@ let main : u32 -> u32 :=
   | _ -> (
     let b    := alloc (writes + binding_bytes);
     let test := read 0;
+    let (scan, grid, height) := scan_shape test;
     // Lane cases add a width and a little-endian row count to the selector.
     let (n, rows) := match test with
       | _ when test < 5 -> (
@@ -43,7 +44,7 @@ let main : u32 -> u32 :=
         let low   := read 0;
         (width, low + 256 * read 0)
       )
-      | _               -> (0, 0);
+      | _               -> (scan, height);
     let end := copy b 0;
     let _   := check (get4 (b, 0)  = 844121932);
     let _   := check (get4 (b, 64) = 119734787);
@@ -51,15 +52,19 @@ let main : u32 -> u32 :=
     let _   := check (get4 (b, 12) = 1);
     let _   := check (get4 (b, 20) = 1);
     let _   := match test with
-      | 1 -> shape b rows 1 (n * rows) 0 rows
-      | 2 -> shape b rows 1 (n * rows) 0 (n * rows)
-      | 3 -> shape b (4 * rows) 1 (n * rows) 0 (n * rows)
-      | 4 -> shape b (4 * rows) 1 (n * rows) 0 rows
-      | _ -> setup b test;
-    let _ := index b 84 end 0 0;
-    let y := 15 * number.truth (test = 59); // Only the last two dense tile rows.
-    let _ := groups b 0 y;
-    results b test n (get4 (b, 16) - 1) 0
+      | 1               -> shape b rows 1 (n * rows) 0 rows
+      | 2               -> shape b rows 1 (n * rows) 0 (n * rows)
+      | 3               -> shape b (4 * rows) 1 (n * rows) 0 (n * rows)
+      | 4               -> shape b (4 * rows) 1 (n * rows) 0 rows
+      | _ when 0 < scan -> shape b grid rows (n * rows) 0 (n * rows)
+      | _               -> setup b test;
+    let _      := index b 84 end 0 0;
+    let y      := 15 * number.truth (test = 59); // Only the last two dense tile rows.
+    let _      := groups b 0 y;
+    let oracle := match scan with
+      | 0 -> test
+      | _ -> 2; // Check every wide prefix just like a single-lane scan.
+    results b oracle n (get4 (b, 16) - 1) 0
   )
 
 let check : bool -> u32 :=
@@ -73,6 +78,27 @@ let copy : bytes -> u32 -> u32 :=
     | x when i < code_end -> (let _ := put (b, i, x); copy b (i + 1))
     | _                   -> write 256
 
+// Row length, dispatch width and row count for the prefix oracle.
+let scan_shape : u32 -> (u32, u32, u32) :=
+  | 48  -> (1983,  64,  2) // 0 carry across 31 chunks
+  | 91  -> (512,   64,  2) // [ a single complete chunk
+  | 93  -> (513,   64,  2) // ] one word after the first chunk
+  | 41  -> (1023,  64,  2) // ) one short of two chunks
+  | 37  -> (1024,  64,  2) // % two complete chunks
+  | 63  -> (1025,  64,  2) // ? one last word
+  | 58  -> (8191,  64,  2) // : one missing word
+  | 49  -> (8192,  64,  2) // 1 complete scan chunks
+  | 50  -> (8193,  64,  2) // 2 one final word
+  | 51  -> (10239, 64,  2) // 3 one missing word
+  | 115 -> (8224,  64,  2) // s one final lane
+  | 116 -> (12305, 64,  2) // t seventeen final words
+  | 34  -> (14336, 64,  1) // " seven complete chunks
+  | 39  -> (14337, 128, 1) // ' one word in the eighth chunk
+  | 119 -> (16385, 256, 1) // w nine chunks in four groups
+  | 120 -> (16384, 256, 2) // x four groups per row
+  | 96  -> (16385, 128, 3) // ` two groups per row
+  | _   -> (0, 0, 0)
+
 let setup : bytes -> u32 -> u32 :=
   | b test -> match test with
     | 59 -> shape b 1088 17 8481 8547 66563 // ; odd corner at depth 33
@@ -81,20 +107,10 @@ let setup : bytes -> u32 -> u32 :=
     | 72 -> (let _ := put4 (b, stride, 16); shape b 64 2 258 0 2) // H width 4
     | 85 -> (let _ := put4 (b, stride, 2);  shape b 64 2 258 0 2)  // U width 32
     | 80 -> (let _ := put4 (b, stride, 1);  shape b 64 2 14  0 2)   // P width 64
-    | 73 -> shape b 64 2 2   0 2       // I single word
-    | 74 -> shape b 64 3 6   0 6       // J two-word prefix
-    | 75 -> shape b 64 2 14  0 2      // K padded reduction
-    | 76 -> shape b 64 2 128 0 128   // L full prefix
-    | 48 -> wide_scan b 1983 // 0 carry across 31 chunks
-    | 91 -> wide_scan b 512 // [ a single complete chunk
-    | 93 -> wide_scan b 513 // ] one word after the first chunk
-    | 41 -> wide_scan b 1023 // ) one short of two chunks
-    | 37 -> wide_scan b 1024 // % two complete chunks
-    | 63 -> wide_scan b 1025 // ? one last word
-    | 58 -> wide_scan b 8191 // : one missing word
-    | 49 -> wide_scan b 8192 // 1 complete scan chunks
-    | 50 -> wide_scan b 8193 // 2 one final word
-    | 51 -> wide_scan b 10239 // 3 one missing word
+    | 73 -> shape b 64  2 2   0   2       // I single word
+    | 74 -> shape b 64  3 6   0   6       // J two-word prefix
+    | 75 -> shape b 64  2 14  0   2      // K padded reduction
+    | 76 -> shape b 64  2 128 0   128   // L full prefix
     | 78 -> shape b 64  2 258 0   258   // N repeated carry
     | 82 -> shape b 64  2 130 0   2     // R reduction
     | 83 -> shape b 64  2 130 0   130   // S scan
@@ -126,36 +142,31 @@ let setup : bytes -> u32 -> u32 :=
     | 90 -> shape b 64  1 1   0   1 // Z fourth powers
     | 67 -> shape b 64  1 0   0   1       // C countdown
     | _  -> match test with
-      | 35  -> shape b 192 2  3945  6049  345 // # seven last terms
-      | 40  -> shape b 192 2  3840  5888  345 // ( guarded direct reads
-      | 36  -> shape b 192 2  4096  6144  384 // $ direct tile reads
-      | 112 -> shape b 192 2  256   384   384 // p six complete tiles
-      | 109 -> shape b 65  1  2080  32    65 // m first batched column
-      | 110 -> shape b 65  1  33    2145  65 // n first batched row with a tail
-      | 64  -> shape b 9   1  64    576   9 // @ complete strip batches
-      | 46  -> shape b 65  1  65    4225  65 // . one more term
-      | 44  -> shape b 64  2  132   4224  128 // , two more terms
-      | 94  -> shape b 65  1  4355  67    65 // ^ three terms in a column
-      | 61  -> shape b 128 2  514   514   4 // = first medium grid
-      | 60  -> shape b 256 4  4096  4096  16 // < one group per complete round
-      | 103 -> shape b 64  3  6144  2048  3 // g matrix times column
-      | 104 -> shape b 64  3  2049  6147  3 // h row times matrix
-      | 105 -> shape b 192 2  4098  6147  6 // i grid of dot products
-      | 106 -> shape b 64  2  16514 8257  2 // j one full round and a term
-      | 107 -> shape b 192 2  16386 24579 6 // k one last term
-      | 108 -> shape b 64  3  8703  26109 3 // l one missing term
-      | 113 -> shape b 64  64 1088  0     64 // q wider rows use the tree
-      | 114 -> shape b 64  63 1008  0     1008 // r fewer rows use the tree
-      | 115 -> wide_scan b 8224 // s one final lane
-      | 116 -> wide_scan b 12305 // t seventeen final words
-      | 117 -> shape b 64  1   8192  0 1 // u squares
-      | 118 -> shape b 64  1   8193  0 1 // v add the index
-      | 119 -> shape b 256 1   16385 0 16385 // w nine chunks in four groups
-      | 120 -> shape b 256 2   32768 0 32768 // x four groups per row
-      | 96  -> shape b 128 3   49155 0 49155 // ` two groups per row
-      | 38  -> shape b 64  127 2159  0 127 // & fewer rows use the tree
-      | 121 -> shape b 64  1   1     0 1 // y a single count before the loop
-      | 122 -> shape b 64  1   1     0 1 // z one count in the last stripe
+      | 35  -> shape b 192 2   3945  6049  345 // # seven last terms
+      | 40  -> shape b 192 2   3840  5888  345 // ( guarded direct reads
+      | 36  -> shape b 192 2   4096  6144  384 // $ direct tile reads
+      | 112 -> shape b 192 2   256   384   384 // p six complete tiles
+      | 109 -> shape b 65  1   2080  32    65 // m first batched column
+      | 110 -> shape b 65  1   33    2145  65 // n first batched row with a tail
+      | 64  -> shape b 9   1   64    576   9 // @ complete strip batches
+      | 46  -> shape b 65  1   65    4225  65 // . one more term
+      | 44  -> shape b 64  2   132   4224  128 // , two more terms
+      | 94  -> shape b 65  1   4355  67    65 // ^ three terms in a column
+      | 61  -> shape b 128 2   514   514   4 // = first medium grid
+      | 60  -> shape b 256 4   4096  4096  16 // < one group per complete round
+      | 103 -> shape b 64  3   6144  2048  3 // g matrix times column
+      | 104 -> shape b 64  3   2049  6147  3 // h row times matrix
+      | 105 -> shape b 192 2   4098  6147  6 // i grid of dot products
+      | 106 -> shape b 64  2   16514 8257  2 // j one full round and a term
+      | 107 -> shape b 192 2   16386 24579 6 // k one last term
+      | 108 -> shape b 64  3   8703  26109 3 // l one missing term
+      | 113 -> shape b 64  64  1088  0     64 // q wider rows use the tree
+      | 114 -> shape b 64  63  1008  0     1008 // r fewer rows use the tree
+      | 117 -> shape b 64  1   8192  0     1 // u squares
+      | 118 -> shape b 64  1   8193  0     1 // v add the index
+      | 38  -> shape b 64  127 2159  0     127 // & fewer rows use the tree
+      | 121 -> shape b 64  1   1     0     1 // y a single count before the loop
+      | 122 -> shape b 64  1   1     0     1 // z one count in the last stripe
       | _   -> (
         let n := sum_width test;
         let _ := match test with
@@ -178,9 +189,6 @@ let sum_width : u32 -> u32 :=
   | 111 -> 8703 // o one missing word in a fixed-width tree
   | 102 -> 8703 // f one missing word, subgroups of four
   | _   -> write 256
-
-let wide_scan : bytes -> u32 -> u32 :=
-  | b n -> shape b 64 2 (2 * n) 0 (2 * n)
 
 let shape : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b w h x y z -> (
@@ -243,18 +251,8 @@ let expected : u32 -> u32 -> u32 -> u32 :=
     | 73 -> i + 1
     | 74 -> prefix 2 i
     | 75 -> 28 + 49 * i
-    | 76 -> prefix 64    i
-    | 48 -> prefix 1983  i
-    | 91 -> prefix 512   i
-    | 93 -> prefix 513   i
-    | 41 -> prefix 1023  i
-    | 37 -> prefix 1024  i
-    | 63 -> prefix 1025  i
-    | 58 -> prefix 8191  i
-    | 49 -> prefix 8192  i
-    | 50 -> prefix 8193  i
-    | 51 -> prefix 10239 i
-    | 78 -> prefix 129   i
+    | 76 -> prefix 64  i
+    | 78 -> prefix 129 i
     | 82 -> 2145 + 4225 * i
     | 83 -> prefix 65 i
     | 52 -> reverse_group 128 i
@@ -307,14 +305,9 @@ let expected : u32 -> u32 -> u32 -> u32 :=
       | 107 -> dot (i / 3) (i % 3) 8193 3 0 0
       | 108 -> dot 0 i 8703 3 0 0
       | 113 -> prefix 17 (17 * i + 16)
-      | 114 -> prefix 16    i
-      | 115 -> prefix 8224  i
-      | 116 -> prefix 12305 i
+      | 114 -> prefix 16 i
       | 117 -> dot 0 0 8192 1 0 0
       | 118 -> 8193 * 8193
-      | 119 -> prefix 16385 i
-      | 120 -> prefix 16384 i
-      | 96  -> prefix 16385 i
       | 38  -> prefix 17 (17 * i + 16)
       | 121 -> sixth 8193 1
       | 122 -> sixth 8641 1

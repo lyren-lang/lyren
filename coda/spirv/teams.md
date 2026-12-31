@@ -270,12 +270,12 @@ The tail change alone leaves rows divisible by 2,048 untouched.
 
 ### Split scan groups
 
-For integer `DP scan` with at least 16,384 words per row, use g = 4
-groups per row for one or two rows and g = 2 for three rows. This
-launches four, eight or six groups in total. For each row let C be
-its length in 2,048-word chunks, rounded up. Group j within a row
-owns chunks from ⌊jC/g⌋ up to but excluding ⌊(j+1)C/g⌋. Clip the
-last chunk to the row. Rounding each range length up independently
+Integer `DP scan` uses two groups for [one row](scans.md#one-row)
+of 14,337 to 16,383 words. From 16,384 words per row, use four groups
+per row for one or two rows and two for three rows. Let g be the
+groups per row and C the row length in 2,048-word chunks, rounded up.
+Group j owns chunks from ⌊jC/g⌋ up to but excluding ⌊(j+1)C/g⌋.
+Clip the last chunk to the row. Rounding each range length up independently
 can put the fourth group past the end of a nine-chunk row.
 
 Each group sums all earlier chunks of its row to initialize its carry.

@@ -122,6 +122,9 @@ static int row_grid(const uint32_t *header, uint32_t rows, int sum) {
   if (header[2] != rows) return 0;
   if (header[1] == 64) return 1;
   if (sum) return 0;
+  // A single row can split in two when only its eighth chunk is partial.
+  if (header[1] == 128 && rows == 1)
+    return header[8] > 14336 && header[8] < 16384;
   return (header[1] == 256 && rows <= 2) ||
          (header[1] == 128 && (rows == 2 || rows == 3));
 }
