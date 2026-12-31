@@ -79,7 +79,6 @@ In the checker, `lsp_check`. Coda follows once the program gets through:
 | Texts, conversions and patterns of `f128`, and texts of `f16` | None yet |
 | Writes of a bit field | None yet |
 | A destructor with effects beyond `log` and `alloc` for an owner without a name | None yet |
-| Mark the bound that a guard gives to a name, so that a closure can take a `nat` of any known range along ([#3597](https://github.com/lyren-lang/lyren/issues/3597)). Today [exact_uses.lyr](exact_uses.lyr) reads the common forms, up to 8,192 bits | `exact_left_closure` |
 | Refuse a state that holds itself, and let a helper `spawn` into the scope of its caller ([#3582](https://github.com/lyren-lang/lyren/issues/3582)) | `task_recursion`, `turn_words`, `RUN.UNIT.212`, `RUN.UNIT.314` |
 | Take a function in the state of a loop, and an exclusive loan of a word or of a named array in a tuple | None yet |
 
