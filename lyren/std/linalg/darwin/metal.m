@@ -41,7 +41,7 @@ typedef struct {
 } span;
 
 typedef struct {
-    uint32_t code, rows, cols;
+    uint32_t code, rows, cols, parts;
     bool add, single, flip_a, flip_b, edge, tail;
 } variant;
 
@@ -74,8 +74,8 @@ static bool ready(void) {
 }
 
 static id<MTLComputePipelineState> pipeline(NSString *name, variant v) {
-    NSString *key = [NSString stringWithFormat:@"%@ %u %u %u %d%d%d%d%d%d", name, v.code, v.rows, v.cols,
-                                               v.add, v.single, v.flip_a, v.flip_b, v.edge, v.tail];
+    NSString *key = [NSString stringWithFormat:@"%@ %u %u %u %u %d%d%d%d%d%d", name, v.code, v.rows, v.cols,
+                                               v.parts, v.add, v.single, v.flip_a, v.flip_b, v.edge, v.tail];
     id<MTLComputePipelineState> state = pipelines[key];
     if (state) return state;
     MTLFunctionConstantValues *values = [MTLFunctionConstantValues new];
@@ -88,6 +88,7 @@ static id<MTLComputePipelineState> pipeline(NSString *name, variant v) {
     [values setConstantValue:&v.cols type:MTLDataTypeUInt atIndex:6];
     [values setConstantValue:&v.edge type:MTLDataTypeBool atIndex:7];
     [values setConstantValue:&v.tail type:MTLDataTypeBool atIndex:8];
+    [values setConstantValue:&v.parts type:MTLDataTypeUInt atIndex:9];
     NSError *error = nil;
     id<MTLFunction> function = [library newFunctionWithName:name constantValues:values error:&error];
     if (function) state = [device newComputePipelineStateWithFunction:function error:&error];
@@ -144,7 +145,7 @@ static void order(pass *p, const span spans[4], const bool writes[4]) {
 }
 
 static void dispatch(pass *p, NSString *name, variant v, const span spans[4], bool two, shape s,
-                     MTLSize grid, unsigned team, unsigned memory, bool exact) {
+                     MTLSize grid, MTLSize threads, unsigned memory, bool exact) {
     id<MTLComputePipelineState> state = pipeline(name, v);
     if (!state) {
         p->broken = true;
@@ -158,25 +159,43 @@ static void dispatch(pass *p, NSString *name, variant v, const span spans[4], bo
         else [p->encoder setBuffer:spans[3].buffer offset:spans[3].at atIndex:i];
     [p->encoder setBytes:&s length:sizeof s atIndex:4];
     if (memory) [p->encoder setThreadgroupMemoryLength:memory atIndex:0];
-    MTLSize threads = MTLSizeMake(team, 1, 1);
     if (exact) [p->encoder dispatchThreads:grid threadsPerThreadgroup:threads];
     else [p->encoder dispatchThreadgroups:grid threadsPerThreadgroup:threads];
+}
+
+static MTLSize line(unsigned threads) { return MTLSizeMake(threads, 1, 1); }
+
+static uint64_t tiles(uint64_t items, uint32_t blocks) { return (items + 8 * blocks - 1) / (8 * blocks); }
+
+// Sizes from a sweep on an M3 Pro, see .x/bench/autograd.md. Large tiles read
+// less per term, but a GPU needs some hundred SIMD groups to be busy.
+static variant tiled(variant v, uint32_t m, uint32_t k, uint32_t n) {
+    enum { LONG = 384, TILES = 24, GROUPS = 256, PARTS = 8, BLOCKS = 4, MEMORY = 128 };
+    v.rows = MIN(k < LONG ? 2 : 4, m / 8);
+    v.cols = MIN(4, n / 8);
+    while (v.rows * v.cols > BLOCKS && tiles(m, v.rows) * tiles(n, v.cols) < TILES) *(v.rows < v.cols ? &v.cols : &v.rows) -= 1;
+    v.parts = k < LONG ? 1 : 4;
+    uint64_t groups = tiles(m, v.rows) * tiles(n, v.cols);
+    // The sums of all parts and one more block have to fit into 32 KiB.
+    while (v.parts < PARTS && groups * v.parts < GROUPS && k / 8 >= 2 * v.parts && v.rows * v.cols * v.parts * 2 < MEMORY)
+        v.parts *= 2;
+    v.edge = m % (8 * v.rows) || n % (8 * v.cols);
+    v.tail = k % 8;
+    return v;
 }
 
 static void product(pass *p, const span spans[4], uint32_t m, uint32_t k, uint32_t n, bool ta, bool tb, bool add) {
     shape s = {m, n, k, 0, 0};
     variant v = {.add = add, .flip_a = ta, .flip_b = tb};
     if (m < 8 || n < 8) {
-        dispatch(p, @"dots", v, spans, false, s, MTLSizeMake(n, m, 1), LANES, 0, false);
+        dispatch(p, @"dots", v, spans, false, s, MTLSizeMake(n, m, 1), line(LANES), 0, false);
         return;
     }
-    v.rows = MIN(3, m / 8);
-    v.cols = MIN(3, n / 8);
-    uint32_t height = 8 * v.rows, width = 8 * v.cols;
-    v.edge = m % height || n % width;
-    v.tail = k % 8;
-    dispatch(p, @"product", v, spans, false, s, MTLSizeMake((n + width - 1) / width, (m + height - 1) / height, 1),
-             LANES, v.edge || v.tail ? 256 : 0, false);
+    v = tiled(v, m, k, n);
+    // One block for the ends of the operands, then the sums of each part.
+    unsigned blocks = v.parts > 1 ? 1 + v.rows * v.cols * v.parts : v.edge || v.tail;
+    dispatch(p, @"product", v, spans, false, s, MTLSizeMake(tiles(n, v.cols), tiles(m, v.rows), 1),
+             line(LANES * v.parts), 256 * blocks, false);
 }
 
 // The scratch items that folding n items to one needs in between.
@@ -193,7 +212,7 @@ static void fold(pass *p, uint32_t code, span x, span y, uint64_t at, span out, 
         bool last = groups == 1;
         span to = last ? out : (span){p->scratch, 4 * at, 4 * groups};
         dispatch(p, @"folds", (variant){.code = code, .add = last && add}, (span[4]){x, y, {0}, to}, false,
-                 (shape){.rows = (uint32_t)n, .real = last ? real : 1}, MTLSizeMake(groups, 1, 1), TEAM, 32, false);
+                 (shape){.rows = (uint32_t)n, .real = last ? real : 1}, line(groups), line(TEAM), 32, false);
         if (last) return;
         at += groups;
         n = groups;
@@ -285,20 +304,25 @@ static void encode(pass *p, const command *c, const span banks[2]) {
         span losses = {p->scratch, 0, 4 * (uint64_t)c->rows};
         span slopes = {spans[3].buffer, spans[3].at + 4, 4 * n};
         dispatch(p, @"classes", (variant){0}, (span[4]){spans[0], spans[1], losses, slopes}, true, s,
-                 MTLSizeMake(c->rows, 1, 1), LANES, 0, false);
+                 line(c->rows), line(LANES), 0, false);
         spans[3].size = 4;
         fold(p, SUM, losses, (span){0}, c->rows, spans[3], c->rows, 1 / (float)c->rows, false);
         return;
     }
     case GATHER: case GATHER_TIMES: case GATHER_OVER:
         if (small == n) break;
-        dispatch(p, @"gathers", v, spans, false, s, MTLSizeMake(small, 1, 1), TEAM, 32, false);
+        v.single = small < LANES / 2 && n / small > TEAM;
+        dispatch(p, @"gathers", v, spans, false, s, line(v.single ? small : (small + LANES - 1) / LANES), line(TEAM),
+                 4 * TEAM, false);
         return;
     case PLUS: case MINUS: case TIMES: case OVER:
         v.edge = small != n;
         break;
     }
-    dispatch(p, @"items", v, spans, false, s, MTLSizeMake(n, 1, 1), TEAM, 0, true);
+    // Rows and columns spare a repeated operand the divisions.
+    unsigned across = v.edge ? MIN(c->cols, TEAM) : TEAM;
+    dispatch(p, @"items", v, spans, false, s, v.edge ? MTLSizeMake(c->cols, c->rows, 1) : line(n),
+             MTLSizeMake(across, TEAM / across, 1), 0, true);
 }
 
 uint32_t lyren_linalg_metal_available(void) { return ready(); }

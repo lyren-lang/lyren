@@ -12,7 +12,8 @@ constant uint ROWS [[function_constant(5)]];
 constant uint COLS [[function_constant(6)]];
 constant bool EDGE [[function_constant(7)]];
 constant bool TAIL [[function_constant(8)]];
-constant bool SHARED = EDGE || TAIL;
+constant uint PARTS [[function_constant(9)]];
+constant bool SHARED = EDGE || TAIL || PARTS > 1;
 
 // The numbers of commands.lyr.
 enum : uint {
@@ -27,13 +28,15 @@ struct shape {
 
 #define UNROLL _Pragma("clang loop unroll(full)")
 
-// One SIMD group computes one tile of 8 ROWS by 8 COLS outputs, reading both
-// operands in place. A tile past the end moves back inside the matrix and
-// stores only the outputs that its neighbors leave out.
+// One threadgroup computes one tile of 8 ROWS by 8 COLS outputs, reading both
+// operands in place. Its SIMD groups share the terms of the sums. A tile past
+// the end moves back inside the matrix and stores only the outputs that its
+// neighbors leave out.
 kernel void product(device const float *a [[buffer(0)]], device const float *b [[buffer(1)]],
                     device float *c [[buffer(3)]], constant shape &s [[buffer(4)]],
                     threadgroup float *spare [[threadgroup(0), function_constant(SHARED)]],
                     uint2 group [[threadgroup_position_in_grid]],
+                    uint part [[simdgroup_index_in_threadgroup]],
                     uint lane [[thread_index_in_simdgroup]]) {
   const uint m = s.rows, n = s.cols, k = s.inner;
   const uint top = group.y * 8 * ROWS, left = group.x * 8 * COLS;
@@ -41,12 +44,14 @@ kernel void product(device const float *a [[buffer(0)]], device const float *b [
   const uint a_line = FLIP_A ? m : k, b_line = FLIP_B ? k : n;
   const uint a_row = FLIP_A ? 1 : k, a_term = FLIP_A ? m : 1;
   const uint b_col = FLIP_B ? k : 1, b_term = FLIP_B ? 1 : n;
-  device const float *pa = a + i * a_row, *pb = b + j * b_col;
-  simdgroup_float8x8 sums[3][3], x[3], y[3];
+  const uint whole = TAIL ? k & ~7u : k;
+  const uint from = PARTS > 1 ? part * (whole / 8) / PARTS * 8 : 0;
+  const uint to = PARTS > 1 ? (part + 1) * (whole / 8) / PARTS * 8 : whole;
+  device const float *pa = a + i * a_row + from * a_term, *pb = b + j * b_col + from * b_term;
+  simdgroup_float8x8 sums[4][4], x[4], y[4];
   UNROLL for (uint r = 0; r < ROWS; r++)
     UNROLL for (uint q = 0; q < COLS; q++) sums[r][q] = simdgroup_float8x8(0);
-  const uint whole = TAIL ? k & ~7u : k;
-  for (uint t = 0; t < whole; t += 8, pa += 8 * a_term, pb += 8 * b_term) {
+  for (uint t = from; t < to; t += 8, pa += 8 * a_term, pb += 8 * b_term) {
     UNROLL for (uint r = 0; r < ROWS; r++)
       simdgroup_load(x[r], pa + 8 * r * a_row, a_line, ulong2(0), FLIP_A);
     UNROLL for (uint q = 0; q < COLS; q++)
@@ -57,7 +62,7 @@ kernel void product(device const float *a [[buffer(0)]], device const float *b [
   }
   // Each lane owns two items of an 8 by 8 block in threadgroup memory.
   const uint u = lane & 7, v = lane >> 3;
-  if (TAIL) {
+  if (TAIL && part == PARTS - 1) {
     const uint rest = k - whole;
     UNROLL for (uint r = 0; r < ROWS; r++) {
       UNROLL for (uint w = v; w < 8; w += 4)
@@ -76,6 +81,26 @@ kernel void product(device const float *a [[buffer(0)]], device const float *b [
     UNROLL for (uint r = 0; r < ROWS; r++)
       UNROLL for (uint q = 0; q < COLS; q++)
         simdgroup_multiply_accumulate(sums[r][q], x[r], y[q], sums[r][q]);
+  }
+  if (PARTS > 1) {
+    threadgroup float *all = spare + 64;
+    UNROLL for (uint r = 0; r < ROWS; r++)
+      UNROLL for (uint q = 0; q < COLS; q++)
+        simdgroup_store(sums[r][q], all + 64 * ((part * ROWS + r) * COLS + q), 8);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    UNROLL for (uint r = 0; r < ROWS; r++)
+      UNROLL for (uint q = 0; q < COLS; q++) {
+        if ((r * COLS + q) % PARTS != part) continue;
+        device float *out = c + (i + 8 * r) * n + j + 8 * q;
+        UNROLL for (uint w = v; w < 8; w += 4) {
+          float sum = 0;
+          UNROLL for (uint p = 0; p < PARTS; p++)
+            sum += all[64 * ((p * ROWS + r) * COLS + q) + 8 * w + u];
+          if (!EDGE || (i + 8 * r + w >= top && j + 8 * q + u >= left))
+            out[w * n + u] = sum + (ADD ? out[w * n + u] : 0);
+        }
+      }
+    return;
   }
   const bool inside = !EDGE || (i == top && j == left);
   UNROLL for (uint r = 0; r < ROWS; r++)
@@ -134,12 +159,13 @@ static float2 bend(float v) {
 // One output per thread. A right operand may repeat down and across.
 kernel void items(device const float *x [[buffer(0)]], device const float *y [[buffer(1)]],
                   device const float *z [[buffer(2)]], device float *out [[buffer(3)]],
-                  constant shape &s [[buffer(4)]], uint i [[thread_position_in_grid]]) {
+                  constant shape &s [[buffer(4)]], uint2 at [[thread_position_in_grid]]) {
+  const uint i = EDGE ? at.y * s.cols + at.x : at.x;
   float r;
   if (CODE == FILL) r = s.real;
   else if (CODE >= PLUS && CODE <= OVER) {
     const float p = x[SINGLE ? 0 : i];
-    const uint j = EDGE ? (s.inner == 1 ? 0 : i / s.cols * s.width) + i % s.cols % s.width : i;
+    const uint j = EDGE ? (s.inner == 1 ? 0 : at.y * s.width) + (at.x < s.width ? at.x : at.x % s.width) : i;
     const float q = y[j];
     r = CODE == PLUS ? p + q : CODE == MINUS ? p - q : CODE == TIMES ? p * q : p / q;
   } else if (CODE == SCALE) r = x[SINGLE ? 0 : i] * s.real;
@@ -169,23 +195,27 @@ static float gathered(device const float *x, device const float *y, device const
   return CODE == GATHER_TIMES ? x[i] * y[i] : x[i] * (y[i] / z[j]);
 }
 
-// One threadgroup sums all copies of one item of a repeated operand.
+// Sum all copies of an item of a repeated operand. The SIMD groups of a
+// threadgroup share the copies. Each lane has an item of its own, so that
+// neighbors read along a row, or with SINGLE all lanes share one.
 kernel void gathers(device const float *x [[buffer(0)]], device const float *y [[buffer(1)]],
                     device const float *z [[buffer(2)]], device float *out [[buffer(3)]],
                     constant shape &s [[buffer(4)]], threadgroup float *parts [[threadgroup(0)]],
-                    uint j [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]],
+                    uint group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]],
                     uint sg [[simdgroup_index_in_threadgroup]],
                     uint sgs [[simdgroups_per_threadgroup]]) {
+  const uint j = SINGLE ? group : group * 32 + lane, slot = SINGLE ? 0 : lane;
   const uint across = s.cols / s.width, copies = s.rows / s.inner * across;
   const uint first = j / s.width * s.cols + j % s.width;
   float sum = 0;
-  for (uint t = lane; t < copies; t += TEAM)
-    sum += gathered(x, y, z, first + t / across * s.cols + t % across * s.width, j);
-  parts[sg] = simd_sum(sum);
+  if (j < s.inner * s.width)
+    for (uint t = SINGLE ? sg * 32 + lane : sg; t < copies; t += SINGLE ? sgs * 32 : sgs)
+      sum += gathered(x, y, z, first + (across == 1 ? t * s.cols : t / across * s.cols + t % across * s.width), j);
+  parts[sg * 32 + slot] = SINGLE ? simd_sum(sum) : sum;
   threadgroup_barrier(mem_flags::mem_threadgroup);
-  if (lane == 0) {
+  if (sg == 0 && slot == lane && j < s.inner * s.width) {
     float all = 0;
-    for (uint p = 0; p < sgs; p++) all += parts[p];
+    for (uint p = 0; p < sgs; p++) all += parts[p * 32 + slot];
     out[j] = s.real * all + (ADD ? out[j] : 0);
   }
 }
