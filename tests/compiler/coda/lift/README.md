@@ -107,7 +107,8 @@ with a five-operand base keeps that function numbered and spends 1,932.
 Refuse a ninth site, a different slot, a subtraction, a recursive base
 or one taking an argument.
 
-The [checked readers](../../../../coda/lift/README.md#wire-v2) at
+In [readers.lyr](readers.lyr) the
+[checked readers](../../../../coda/lift/README.md#wire-v2) at
 73,961 get a base and a length. The filler at 299 now allocates four
 bytes and stores 0x123456ab. The word at zero modulo 97 is 24, and the
 byte at one equals 86. Adjust the digit to print `5` for each, spending
@@ -122,6 +123,14 @@ Adding one before the byte read and comparing with 86 costs 2,525.
 Both must print `5`. Adding four instead must trap. Changing the index
 slot, subtracting the displacement or adding a ninth site must leave
 the image too large.
+
+Move the calculation into the reader at 73,955 and keep the same
+word and remainder. One and eight calls in the image both print `5`
+and spend 2,417 units. Refuse a load from slot one, a subtraction
+in place of multiplication or a ninth call. For the byte case the
+reader at 73,961 calls a nullary function returning -2 and adds the
+index directly. It prints `5` and spends 2,425 units. A recursive
+call must lose the expansion. Returning one makes index three trap.
 
 In the affine cases use the call at 251 to supply the initial count.
 The leaf at 73,955 saves its one argument to slot zero. First it returns

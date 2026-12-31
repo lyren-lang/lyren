@@ -78,8 +78,13 @@ If definitions exceed 4,094, numbering retries once:
   depth limits supplies the index. A third argument can instead feed
   an earlier unary function. It must be an expanded leaf with no
   calls or a numbered address calculation around a proven base. The
-  reader may add a constant field offset to the unary result. Match
-  the whole checked byte or word read, optionally followed by a
+  reader may add a constant field offset to the unary result.
+  Another three-argument form computes `origin + stride * index`
+  inside the reader. The origin is a literal or the same nullary call
+  as above. The stride is a literal or the index is used directly. Save
+  the index before computing the origin, then charge its reload and
+  replay the wrapping arithmetic in [affine.lyr](affine.lyr).
+  Match the whole checked byte or word read, optionally followed by a
   remainder or equality with a literal, then the matching frame
   release. Keep the arguments on the stack, charge every slot pair
   and replay the suffix through the ordinary instruction walk.

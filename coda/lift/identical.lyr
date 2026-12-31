@@ -63,6 +63,8 @@ let {pub} checked   := derived + 1
 
 let {pub} by_offset := checked + 1
 
+let {pub} scaled    := by_offset + 1
+
 // Mark a proven called expression in place of its nonzero site count,
 // including one kept in the function table. Leave zero for lookup.
 // A known head takes no arguments and returns one word. A unary
@@ -173,15 +175,16 @@ let choose : bytes -> u32 -> u32 -> u32 :=
   | b first end -> match constant b first end with
     | tag when 0 < tag -> tag
     | _ -> match true with
-      | _ when linear b first end  -> (
+      | _ when linear b first end   -> (
         // Only copy a second frame if it contains no further calls.
         let _ := match image.code_at b (first + 4) with
           | 1 -> put (b, room.join_rows + first, unary)
           | _ -> 0;
         affine
       )
-      | _ when reads b first end   -> checked
-      | _ when indexed b first end -> by_offset
+      | _ when reads b first end    -> checked
+      | _ when indexed b first end  -> by_offset
+      | _ when embedded b first end -> scaled
       | _ -> match forward b first end with
         | 0 -> shared_body b first end
         | k -> k
@@ -197,8 +200,8 @@ let shared_body : bytes -> u32 -> u32 -> u32 :=
 // The wrapper saves up to four arguments and passes a new list to
 // an earlier numbered function. A jump marks the destination required
 // before numbering. Keep the wrapper too if it has a jump to it.
-// Store the callee number above the five expansion tags in ways.
-let {pub} forwarding := by_offset + 1
+// Store the callee number above the six expansion tags in ways.
+let {pub} forwarding := scaled + 1
 
 let forward : bytes -> u32 -> u32 -> u32 :=
   | b first end -> match true with
@@ -291,16 +294,19 @@ let reads : bytes -> u32 -> u32 -> bool :=
       | _ when 28 < end - first -> false
       | _ -> (
         let target := image.operand b (first + 10);
-        match proved b first target known with
+        match reader_base b first target sites with
           | false -> false
-          | true  -> match true with
-            | _ when shallow b target sites 2    ->
-              reader b first end target
-            | _ when around b target 1 = derived ->
-              reader b first end target
-            | _                                  -> false
+          | true  -> reader b first end target
       )
   )
+
+// Count the reader's own frame in either kind of expansion.
+let reader_base : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b first target sites -> match proved b first target known with
+    | false -> false
+    | true  -> match shallow b target sites 2 with
+      | true  -> true
+      | false -> around b target 1 = derived
 
 let reader : bytes -> u32 -> u32 -> u32 -> bool :=
   | b first end target -> (
@@ -329,11 +335,15 @@ let indexed : bytes -> u32 -> u32 -> bool :=
       )
   )
 
+let first_two : bytes -> u32 -> runtime.place :=
+  | b first ->
+    runtime.behind (first + 2)
+      |> runtime.keep b 2 |> runtime.keep b 1 |> runtime.keep b 0
+      |> runtime.part b 0 "" |> runtime.part b 1 ""
+
 let by_index : bytes -> u32 -> u32 -> u32 -> bool :=
   | b first end target -> (
-    let opening := runtime.behind (first + 2)
-      |> runtime.keep b 2 |> runtime.keep b 1 |> runtime.keep b 0
-      |> runtime.part b 0 "" |> runtime.part b 1 "" |> runtime.part b 2 ""
+    let opening := first_two b first |> runtime.part b 2 ""
       |> runtime.leads b 14 target;
     match opening with
       | runtime.nowhere   -> false
@@ -341,6 +351,37 @@ let by_index : bytes -> u32 -> u32 -> u32 -> bool :=
         | true  -> true
         | false -> runtime.number b (image.operand b at) opening
           |> runtime.follow b "A" |> loaded_at b first end
+  )
+
+// The reader itself can compute base + stride * x. The first two
+// arguments are already back on the stack when it obtains the base.
+// Accept a literal or the same nullary call allowed for a plain read.
+let embedded : bytes -> u32 -> u32 -> bool :=
+  | b first end -> (
+    let sites := get (b, room.join_rows + first);
+    match true with
+      | _ when 7 < sites - 1    -> false
+      | _ when end - first < 21 -> false
+      | _ when 35 < end - first -> false
+      | _ when 0 - image.operand b first < 12 -> false
+      | _ -> match first_two b first with
+        | runtime.nowhere   -> false
+        | runtime.behind at -> match image.code_at b at with
+          | 1 -> scaled_at b first end (at + 1)
+          | 14 when reader_base b first (image.operand b at) sites ->
+            scaled_at b first end (at + 1)
+          | _                                                      -> false
+  )
+
+// The slot moves past the stride when it is present. Only the
+// untranslated read of slot two can supply the varying argument.
+let scaled_at : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b first end at -> (
+    let start := runtime.behind at;
+    let next  := match image.code_at b (at + 1) with
+      | 14 -> runtime.part b 2 "A" start
+      | _  -> runtime.number b (image.operand b at) start |> runtime.part b 2 "MA";
+    loaded_at b first end next
   )
 
 let loaded_at : bytes -> u32 -> u32 -> runtime.place -> bool :=

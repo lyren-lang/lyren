@@ -125,9 +125,9 @@ Observed on 25 December 2026 at `0a8ec7748`. Repeat observations before building
 - Refs, closures, and Wire v2: [ref_plan.lyr](../lyren/coda/ref_plan.lyr) & [refs.lyr](../lyren/coda/refs.lyr) (`ref_visits`, 254-spaced buckets, `ref_domains`/`ref_prefix`/`ref_alternate` `tail_ref`, [closure_emit](../lyren/coda/closure_emit.lyr) `ref_dispatch` 32/64-bit, `ref_frame` 20 inputs, `ref_signatures` 8 KiB / 32-bit hash collision), [wire2.lyr](../lyren/coda/wire2.lyr) (`wire_constants`), [wire2_tables.lyr](../lyren/coda/wire2_tables.lyr) (`wire_prefixes`, `wire_order`), [owner_cycles.lyr](../lyren/coda/owner_cycles.lyr) (`kept_inner_box` in [`entry_refusals.lyr`](../tests/compiler/coda/next/entry_refusals.lyr)), [closures.lyr](../lyren/coda/closures.lyr) (`fn_targets` in [`closure_programs.txt`](../tests/compiler/coda/next/closure_programs.txt), `ref_registry`), [captures.lyr](../lyren/coda/captures.lyr) (`inst_captures`), [dispatch.lyr](../lyren/coda/dispatch.lyr) (`fn_candidates`), and [direct native staged `u64`](../lyren/coda/README.md).
 
 #### Coda Wire v2, Wasm, machine, and lifter
-- Lifting the forked optimizer at `e41cfa736b` used 4,094 names on Mac.
-  [Tail forwarding](../coda/lift/README.md#wire-v2) brings it to 4,074
-  of 4,096. After `./x boot --jobs 1`, check the
+- Lifting the optimizer with ordered word folds used 4,090 names on Mac.
+  [Checked readers](../coda/lift/README.md#wire-v2) with embedded index
+  arithmetic bring it to 4,073 of 4,096. After `./x boot --jobs 1`, check the
   [suite 62 boundary cases](../tests/compiler/coda/lift/README.md#boundary-cases)
   and lift the bound optimizer with `MRP8192` and `RP8192` before adding
   more helpers. Recheck the Linux tool sizes as the graph grows.
