@@ -10,8 +10,9 @@ fuzz lsp_parse: 64 runs from seed 0, 63 passed, 1 stopped at a limit
 ```
 
 A run passes, stops at a documented limit or fails. The first failure
-saves its source, [made smaller](#smaller-sources), as `.work/fuzz/TARGET/SEED.lyr` in the current
-directory, names the seed on stderr and exits 1:
+saves its source, [made smaller](#smaller-sources), as
+`.work/fuzz/TARGET/SEED.lyr` in the current directory, names the seed on
+stderr and exits 1:
 
 ```text
 fuzz fmt_next: seed 7 failed, saved .work/fuzz/fmt_next/7.lyr
@@ -48,7 +49,7 @@ Before a failing source of a filter is saved, `lyr fuzz` cuts pieces out of
 it: pieces of half its length first and single bytes last. A cut stays as
 long as the run still fails, perhaps in another way than before, so rerun the
 seed if the saved source does not show what the drawn one did. A cut can
-split a character. Each try runs the filter once.
+split a character. Each try is one more run of the target.
 
 ## Programs
 
@@ -146,8 +147,8 @@ On the tools of this revision, seeds 0 to 63 pass every target, `native`
 without a skipped program. The
 [runner](../../tests/compiler/fuzz/runner.lyr) pins those tallies, the
 refused arguments, `lyr help fuzz` and a failure. For the failure it puts
-the generator beside a copy of `lyr` as `fmt_next`, which reads only
-digits and traps without a word on any source.
+a script beside a copy of `lyr` as `fmt_next`, which fails without a word on
+any source with a `=`, and expects the saved source to be that one byte.
 
 ## Not yet
 
