@@ -114,6 +114,67 @@ let wide_member : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | _                            -> 0
 
+// Leave 2 on load32 for early.lyr. The first access has displacement
+// zero. Subsequent ones add the distance in bytes to the same marker.
+let {pub} marker : u32 -> u32 :=
+  | cell -> match cell % 256 with
+    | 28 -> 3
+    | _  -> 2
+
+// Start a two-word run only if rebuilding a store freed the second
+// address. Otherwise setting up x15 can delay the first result. Allow
+// only the address add and its optional i32 literal between the loads.
+let {pub} word_pair : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b first at found flag -> match found with
+    | 0 when get (b, flag) = 1 -> match at - first with
+      | 0 -> true
+      | 6 -> cells.load b first = 0
+      | _ -> false
+    | _                        -> false
+
+// An address used by a field read and a distant write can live
+// across an entire allocation path. Rebuild the wrapping i32 sum
+// at the store instead. Require another use of the base so the change
+// can save a register when the base stays live.
+// Count the base as the store operand from here on.
+let {pub} rebuild : bytes -> u32 -> u32 -> u32 :=
+  | b at reads -> match outside.found_by b with
+    | outside.the_code   -> 0
+    | outside.the_system -> (
+      let v := cells.load b (at + 2);
+      // A single reader and no previous store rebuilt from this sum.
+      match cells.load b (reads + 2 * v) with
+        | 1 -> match constants.definition b v with
+          | 0 -> 0
+          | sum when sum + 128 < at -> field b at v sum reads
+          | _                       -> 0
+        | _ -> 0
+    )
+
+let field : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at v sum reads -> match cells.load b sum with
+    | 1 when cells.load b (sum + 6) = 28 -> match true with
+      | _ when 0 < get (b, places.threads) -> 0
+      | _ when get (b, reads + 2 * cells.load b (sum + 2)) < 2 -> 0
+      | _ when literal b (sum + 2)        -> 0
+      | _ when cells.load b (sum + 8) = v -> mark_store b at sum (reads + 2 * v + 1)
+      | _                                 -> 0
+    | _                                  -> 0
+
+let mark_store : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at sum flag -> match literal b (sum + 4) with
+    | false -> 0
+    | true  -> (
+      let n := cells.load b (sum + 4) |> constants.low b;
+      match n % 4 with
+        | 0 when n - 4 < 249 -> (
+          let _ := put (b, flag, 1);
+          let _ := put (b, at + 1, n);
+          cells.store b (at + 2) (cells.load b (sum + 2))
+        )
+        | _                  -> 0
+    )
+
 // Byte, word and wide runs all stop before a distance of 254 bytes.
 // Return that sentinel for an unrelated sum. A zero offset can still
 // be a member of a wide run.

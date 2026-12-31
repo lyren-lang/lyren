@@ -447,6 +447,9 @@ need not have the alignment of the displacement. With at least one page less tha
 of memory, the displacement cannot wrap after a successful first
 access. Where the code checks bounds, each access still needs its proof.
 
+A distant store can [rebuild a field address](fields.md). When that frees
+the second address, a pair of word reads can form a run on its own.
+
 Two successive loads of the same kind (W, X or D) can share one LDP.
 [access.lyr](access.lyr) checks the previous instruction after allocation.
 Both must use x15, the second field must immediately follow the first

@@ -402,6 +402,15 @@ word read into wzr can cross the end of memory. Check all eight bytes
 before fetching either word. Reject equal destinations. The mutations
 reverse a pair, move it by one word or drop one of its two reads.
 
+In [field_updates.coda](../graph/modules/field_updates.coda), `mix` reads
+two fields, computes five updates and writes both results. A base of −4
+places the first field at zero. The explicit guard must still trap on
+that base. Check both paths, a counted module, unaligned fields and the
+last valid and first invalid records. The mutations change the rebuilt
+offset, drop the guard or reverse the paired reads. In `separate` both
+addresses are used only for reads. Mutate an ordinary indexed load to
+ensure this case still uses it. See [field addresses](../../../../coda/arch/aarch64/fields.md).
+
 The `relative` entries also exercise [byte loads](../graph/modules/byte_runs.coda),
 word loads and word stores from a field at offset 24. The first sum can
 wrap to 0 or 1. Check the last encodable displacement of 253 or 252,

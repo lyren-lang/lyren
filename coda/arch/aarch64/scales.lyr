@@ -21,7 +21,7 @@
 // These counts also identify clipped differences and signed comparisons.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes, put)
+let env.s0.mem.(bytes, get, put)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -46,9 +46,13 @@ let env.package.arch.runs
 
 let env.package.arch.floats
 
-// Count up to three reads. needs.lyr and wishes.lyr reuse these two bytes.
+// The low byte counts up to three reads. The high byte records a
+// store rebuilt by runs.lyr. needs.lyr and wishes.lyr reuse both bytes.
 let reads : u32 -> u32 :=
   | v -> tables.wishes + 2 * v
+
+let count_of : bytes -> u32 -> u32 :=
+  | b v -> get (b, reads v)
 
 // The first test in zeros.lyr recorded the definitions for this walk.
 let {pub} function : bytes -> u32 -> u32 :=
@@ -78,6 +82,9 @@ let body : bytes -> u32 -> u32 -> u32 :=
   | b stop at -> match at with
     | _ when at = stop -> 0
     | _ -> (
+      let _ := match cells.load b at with
+        | 34 -> runs.rebuild b at (reads 0)
+        | _  -> 0;
       let (one, from, end) := code.operands b at;
       let _ := all b one from end;
       code.after b at |> body b stop
@@ -100,9 +107,9 @@ let all_from : bytes -> u32 -> u32 -> u32 :=
     )
 
 let count_one : bytes -> u32 -> u32 :=
-  | b v -> match cells.load b (reads v) with
+  | b v -> match count_of b v with
     | 3 -> 0
-    | n -> cells.store b (reads v) (n + 1)
+    | n -> put (b, reads v, n + 1)
 
 let edges : bytes -> u32 -> u32 -> u32 :=
   | b way left -> match left with
@@ -170,7 +177,7 @@ let combine : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
       | 47 -> (
         let v := cells.load b (at + 2);
-        let _ := match cells.load b (reads v) with
+        let _ := match count_of b v with
           | 1 -> floats.unbias b at v
           | _ -> 0;
         combine b start (at + 6) stop busy
@@ -228,10 +235,10 @@ let clip : bytes -> u32 -> u32 -> u32 :=
   | b start at -> match difference b start at with
     | 0   -> 0
     | sub -> match true with
-      | _ when 1 < cells.load b (reads (cells.load b (at + 2))) -> 0
-      | _ when 1 < cells.load b (reads (cells.load b (at + 4))) -> 0
-      | _ when is_literal b (sub + 2) -> 0
-      | _ when is_literal b (sub + 4) -> 0
+      | _ when 1 < count_of b (cells.load b (at + 2)) -> 0
+      | _ when 1 < count_of b (cells.load b (at + 4)) -> 0
+      | _ when is_literal b (sub + 2)                 -> 0
+      | _ when is_literal b (sub + 4)                 -> 0
       | _ -> (
         let _ := cells.load4 b (sub + 2) |> cells.store4 b (at + 2);
         put (b, at + 1, 128)
@@ -269,14 +276,14 @@ let carry : bytes -> u32 -> u32 -> u32 -> u32 :=
 // itself. The only two readers must be that sum and the dead extension.
 let private_carry : bytes -> u32 -> u32 -> u32 :=
   | b at sum -> match cells.load b (at + 8) with
-    | bit when bit = sum + 1 -> match cells.load b (reads bit) with
-      | 2 when cells.load b (reads (bit + 1)) = 0 -> match bit with
+    | bit when bit = sum + 1 -> match count_of b bit with
+      | 2 when count_of b (bit + 1) = 0 -> match bit with
         | _ when is_literal b (at - 4)        -> 0
         | _ when is_literal b (at - 2)        -> 0
         | _ when bit = cells.load b (at + 12) -> join_carry b at sum (at + 14)
         | _ when bit = cells.load b (at + 14) -> join_carry b at sum (at + 12)
         | _                                   -> 0
-      | _                                         -> 0
+      | _                               -> 0
     | _                      -> 0
 
 // Keep a dependency on the low sum even when only the high word is
@@ -302,24 +309,17 @@ let access_run : bytes -> u32 -> u32 -> u32 :=
     | true  -> group b at stop
     | false -> 0
 
-// Leave 2 on load32 for early.lyr. The first access has displacement
-// zero. Subsequent ones add the distance in bytes to the same marker.
-let marker : u32 -> u32 :=
-  | cell -> match cell % 256 with
-    | 28 -> 3
-    | _  -> 2
-
-// Look for two more accesses with the same operation and proof byte.
+// Look for a pair or two more accesses with the same operation and proof byte.
 let group : bytes -> u32 -> u32 -> u32 :=
   | b at stop -> (
     let cell := cells.load b at;
     let base := cells.load b (at + 2);
     let next := code.after b at;
-    match follow b cell base next stop 0 with
+    match follow b cell base next next stop 0 with
       | 0 -> 0
       | _ -> (
-        let _ := put (b, at + 1, marker cell);
-        follow b cell base next stop 2
+        let _ := put (b, at + 1, runs.marker cell);
+        follow b cell base next next stop 2
       )
   )
 
@@ -327,22 +327,24 @@ let group : bytes -> u32 -> u32 -> u32 :=
 // Only instructions that leave x15 untouched may separate the accesses.
 // Word loads often alternate with additions of the loaded values. Skip
 // a plain i32 addition, never an unmatched load.
-let follow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b cell base at stop found -> match at with
+let follow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b cell base first at stop found -> match at with
     | _ when at = stop       -> 0
-    | _ when runs.plain b at -> follow b cell base (code.after b at) stop found
+    | _ when runs.plain b at -> follow b cell base first (code.after b at) stop found
     | _ -> match runs.following b cell at stop with
       | 0   -> 0
       | hit -> match displacement b cell base at hit with
-        | 0 when cell % 256 = 28 -> follow b cell base hit stop found
-        | 0                -> 0
-        | _ when found = 0 -> follow b cell base (code.after b hit) stop 1
+        | 0 when cell % 256 = 28 -> follow b cell base first hit stop found
+        | 0 -> 0
+        | 4 when runs.word_pair b first at found
+            (reads (cells.load b (hit + 2)) + 1) -> 1
+        | _ when found = 0 -> follow b cell base first (code.after b hit) stop 1
         | _ when found = 1 -> 1
         | n -> (
           let offset := runs.word_offset b cell base n;
-          let _      := put (b, hit + 1, offset + marker cell);
+          let _      := put (b, hit + 1, offset + runs.marker cell);
           let _      := cells.store b (hit + 2) base;
-          follow b cell base (code.after b hit) stop 2
+          follow b cell base first (code.after b hit) stop 2
         )
 
 // An intervening sum must define the address. With no intervening
@@ -351,7 +353,7 @@ let displacement : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b cell base at hit -> match cells.load b hit with
     | op when op = cell -> (
       let v := cells.load b (hit + 2);
-      match cells.load b (reads v) with
+      match count_of b v with
         | 1 -> match constants.definition b v with
           | 0 -> 0
           | from when from = at -> runs.scaled b cell base from
@@ -377,7 +379,7 @@ let {pub} masked : bytes -> u32 -> u32 :=
 let narrow : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b start place span -> match masked b place with
     | from when from < start -> 0
-    | _ when 1 < cells.load b (reads (cells.load b place)) -> 0
+    | _ when 1 < count_of b (cells.load b place) -> 0
     | from -> match literal_of b from with
       | 0       -> 0
       | literal -> unmask b place span from literal
@@ -433,7 +435,7 @@ let spread_pair : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 let exchange : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at result place -> match cells.load b (reads result) with
+  | b at result place -> match count_of b result with
     | 1 -> match is_literal b place with
       | true  -> 0
       | false -> (
@@ -451,7 +453,7 @@ let own : bytes -> u32 -> u32 -> u32 -> u32 :=
     let v := cells.load b place;
     match v with
       | _ when constants.definition b v < start -> 0
-      | _ when 1 < cells.load b (reads v)       -> 0
+      | _ when 1 < count_of b v                 -> 0
       | _ -> match shift b at place with
         | k when 256 + 64 < k -> paired b start at v k
         | k -> k
@@ -464,12 +466,12 @@ let paired : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b start at v k -> (
     let multiplier := constants.definition b v |> literal_of b |> cells.load b;
     match true with
-      | _ when 1 < cells.load b (reads multiplier) -> 0
-      | _ when code.operation b at = 2 ->
+      | _ when 1 < count_of b multiplier -> 0
+      | _ when code.operation b at = 2   ->
         match constants.definition b multiplier < start with
           | true  -> 0
           | false -> k
-      | _                              -> k
+      | _                                -> k
   )
 
 // Whether an operand could lose a shift, or a sum could lose the sign bit.
@@ -655,7 +657,7 @@ let original : bytes -> u32 -> u32 -> u32 :=
     let v    := cells.load b place;
     let from := constants.definition b v;
     match from with
-      | _ when from < start               -> 0
-      | _ when cells.load b (reads v) = 1 -> bias b from
-      | _                                 -> 0
+      | _ when from < start     -> 0
+      | _ when count_of b v = 1 -> bias b from
+      | _                       -> 0
   )
