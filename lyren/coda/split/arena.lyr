@@ -5,9 +5,20 @@ let env.s0.io.(read, write)
 let env.s0.mem.(bytes, get, put, size)
 
 let sp_write_slice : bytes -> u32 -> u32 -> u32 :=
-  | b at stop -> match at < stop with
-    | false -> 0
-    | true  -> (
+  | b at stop -> match true with
+    | _ when at + 15 < stop -> (
+      let _ := sp_write4 (load_word b at);
+      let _ := sp_write4 (load_word b (at + 4));
+      let _ := sp_write4 (load_word b (at + 8));
+      let _ := sp_write4 (load_word b (at + 12));
+      sp_write_slice b (at + 16) stop
+    )
+    | _ when at + 3 < stop  -> (
+      let _ := sp_write4 (load_word b at);
+      sp_write_slice b (at + 4) stop
+    )
+    | _ when opposite (at < stop) -> 0
+    | _ -> (
       let _ := write (get (b, at));
       sp_write_slice b (at + 1) stop
     )
@@ -54,10 +65,24 @@ let sp_write_str : bytes -> u32 -> u32 :=
       sp_write_str s (i + 1)
     )
 
+// EOF persists for the rest of a request. Keep the payload diagnostic
+// distinct from the one for a truncated length word.
 let sp_read_bytes : bytes -> u32 -> u32 -> u32 :=
-  | dst at stop -> match at < stop with
-    | false -> 0
-    | true  -> (
+  | dst at stop -> match true with
+    | _ when at + 3 < stop -> (
+      let lo := read 0;
+      let a  := read 0;
+      let b  := read 0;
+      let hi := read 0;
+      match 255 < hi with
+        | true  -> sp_fail "next_split: truncated input"
+        | false -> (
+          let _ := store_word dst at (lo + a * 256 + b * 65536 + hi * 16777216);
+          sp_read_bytes dst (at + 4) stop
+        )
+    )
+    | _ when opposite (at < stop) -> 0
+    | _ -> (
       let c := read 0;
       match 255 < c with
         | true  -> sp_fail "next_split: truncated input"
@@ -187,7 +212,7 @@ let ex_total_size   := ex_meta_base + 64
 
 // Buffers for B and C (demand-driven unit cutter).
 // `ibuf` (4 MiB): all IFACE_j blobs + target_src + package_line + target_close
-// `cbuf` (4 MiB): parsed indices, hash sets, topo order, and output buffer
+// `cbuf`: parsed indices, hash sets, topo order and scratch space
 // headers/paths.lyr owns the shared module, import and declaration rows.
 // In `cbuf`:
 //   [0..256)          header scalars, including the next key offset
@@ -206,7 +231,7 @@ let ex_total_size   := ex_meta_base + 64
 //   global_used hash table (65536 x 8 B): off, len (in ibuf; 0 = empty)
 //   mod_used hash table (65536 x 8 B): off, (mod_idx+1) * 2^22 + len
 //   topo_order (301 x 4 B)
-//   output buffer (1 MiB), keys then cycle frames in the first 640 KiB,
+//   keys, cycle frames and prefix ranges in turn in the first 640 KiB,
 //   followed by up to 256 KiB of binding heads and links
 let ct_target_id  := 0
 
@@ -224,14 +249,11 @@ let ct_tsrc_off   := 32
 
 let ct_tsrc_len   := 36
 
-let ct_out_used   := 60
-
 let ct_indexed    := 72
 
 let ct_multi_stub := 76
 
-let ct_out_buf    := ct_topo_order + cut_mod_limit * 4
+let ct_scratch    := ct_topo_order + cut_mod_limit * 4
 
-let ct_out_limit  := 1048576
-
-let ct_total_size := ct_out_buf + ct_out_limit
+// A 20-byte cycle frame and two binding words per declaration.
+let ct_total_size := ct_scratch + cut_decl_limit * 28

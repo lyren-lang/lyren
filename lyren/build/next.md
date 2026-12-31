@@ -205,14 +205,18 @@ path with the selected name. For a renamed item, the
 caller's body and follows the exported name in the provider. A whole
 module import still permits qualified calls.
 
-While selecting declarations
-it records each newly occupied hash key in the unused prefix buffer. Once
-the row marks and order are final, it clears just those keys before writing
-the prefix over the list. Across both tables the list takes at most 512 KiB
-of the existing MiB. The cycle walk reuses the same space for up to
-32,768 frames of 20 bytes each. The binding index starts at 640 KiB and
-needs at most 256 KiB. A prefix longer than 640 KiB invalidates the
-index before the next target.
+The splitter shares 640 KiB between three passes. During selection it
+records every newly occupied hash key, at most 512 KiB across both
+tables. Once the row marks and order are final it clears the keys.
+The cycle walk then uses up to 32,768 frames of 20 bytes each.
+
+[Full](../coda/split/headers/paths.lyr) records one offset and length
+for each selected import, declaration, closing header and package
+header. At most 65,838 pairs take 526,704 bytes. The
+[emitter](../coda/split/cut_emit.lyr) checks the 1 MiB prefix limit
+before writing a length or any bytes, then reads the slices directly
+from the input. The 256 KiB binding index above the shared space
+survives even a maximum prefix.
 
 For a provider with 32 or more declarations, the cycle walk follows
 [all matching stubs](../coda/split/headers/paths.lyr) in declaration
