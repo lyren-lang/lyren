@@ -6,7 +6,7 @@ let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, put, size)
 let env.package.num.digits
 let env.package.text.scalar
-let env.package.text.utf16
+let env.package.encoding.quoted.json_escapes
 
 let {pub} encode : bytes -> bytes :=
   | text -> (
@@ -147,81 +147,11 @@ let {pub} ending := (
 
 // Read the string that starts at an index of the text and ends before stop.
 let {pub} check : bytes -> u32 -> u32 -> ending :=
-  | text at stop -> match code_at text at stop with
-    | 34 -> check_from text (at + 1) stop
-    | _  -> fails at
-
-let check_from : bytes -> u32 -> u32 -> ending :=
-  | text at stop -> match at with
-    | _ when at < stop -> (
-      let code := get (text, at);
-      match true with
-        | _ when code = 34 -> ends (at + 1)
-        | _ when code = 92 -> match escape_at text at stop with
-          | flaw place  -> fails place
-          | point value -> check_from text (past_escape text at value) stop
-        | _ when code < 32 -> fails at
-        | _                -> check_from text (at + 1) stop
-    )
-    | _                -> fails at
-
-// The byte at an index before stop, or 256.
-let code_at : bytes -> u32 -> u32 -> u32 :=
-  | text at stop -> match at with
-    | _ when at < stop -> get (text, at)
-    | _                -> 256
-
-// The scalar that an escape stands for, or the index of what is wrong.
-let escape := (
-  | point u32
-  | flaw  u32
-)
-
-// Read the escape whose backslash is at an index.
-let escape_at : bytes -> u32 -> u32 -> escape :=
-  | text at stop -> match code_at text (at + 1) stop with
-    | 34  -> point 34
-    | 47  -> point 47
-    | 92  -> point 92
-    | 98  -> point 8
-    | 102 -> point 12
-    | 110 -> point 10
-    | 114 -> point 13
-    | 116 -> point 9
-    | 117 -> match four_digits text (at + 2) stop 4 0 with
-      | flaw place -> flaw place
-      | point high -> match high with
-        | _ when 2047 < high - 55296 -> point high
-        | _                          -> pair_at text at stop high
-    | _   -> flaw (at + 1)
-
-// The scalar of a high half and the escape behind it.
-let pair_at : bytes -> u32 -> u32 -> u32 -> escape :=
-  | text at stop high -> match unit_at text (at + 6) stop with
-      | flaw _    -> flaw at
-      | point low -> match utf16.decode high low with
-        | utf16.scalar value -> point value
-        | utf16.no_pair      -> flaw at
-
-let unit_at : bytes -> u32 -> u32 -> escape :=
-  | text at stop -> match code_at text at stop with
-    | 92 when code_at text (at + 1) stop = 117 -> four_digits text (at + 2) stop 4 0
-    | _                                        -> flaw at
-
-let four_digits : bytes -> u32 -> u32 -> u32 -> u32 -> escape :=
-  | text at stop left word -> match left with
-    | 0 -> point word
-    | _ -> match code_at text at stop |> digits.value with
-      | digits.other -> flaw at
-      | digits.digit value ->
-        four_digits text (at + 1) stop (left - 1) (word * 16 + value)
-
-// The index after an escape for a scalar.
-let past_escape : bytes -> u32 -> u32 -> u32 :=
-  | text at value -> match get (text, at + 1) with
-    | 117 when value < 65536 -> at + 6
-    | 117 -> at + 12
-    | _   -> at + 2
+  | text at stop -> match json_escapes.scan_string text at stop with
+    | json_escapes.value end   -> ends end
+    | json_escapes.flaw  place -> fails place
+    // Keep the bounds trap of get for a read past the backing text.
+    | json_escapes.outside     -> fails (get (text, size text))
 
 // The functions below read a string that check accepts, from the index of its
 // first quote. In any other text, an escape that is wrong reads as U+FFFD, and
@@ -241,9 +171,14 @@ let decoded_from : bytes -> u32 -> u32 -> u32 :=
     | _  -> decoded_from text (at + 1) (sum + 1)
 
 let escaped : bytes -> u32 -> u32 :=
-  | text at -> match escape_at text at (size text) with
-    | point value -> value
-    | flaw _      -> 65533
+  | text at -> match json_escapes.read_escape text at (size text) with
+    | json_escapes.value code -> code
+    | _                       -> 65533
+
+let past_escape : bytes -> u32 -> u32 -> u32 :=
+  | text at value -> match json_escapes.escape_width text at value with
+    | 0 -> get (text, at + 1)
+    | n -> at + n
 
 // Put what a string means into a region from an index on. The answer is the
 // index after it.

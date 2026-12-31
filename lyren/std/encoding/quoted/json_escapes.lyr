@@ -1,0 +1,109 @@
+// JSON escapes and quoted strings. A logical end gives the first missing
+// byte. A read beyond the backing slice is a separate caller error.
+let env.core.(
+  array.(slice),
+  mem.(ref),
+  num.(u8, u32),
+  option.(none, some),
+)
+let env.std.(num.words.hex.(hex_digit), text.rules.code_units.(decode, no_pair, scalar))
+
+let {pub} reading := (
+  | value u32
+  | flaw  u32
+  | outside
+)
+
+// An opening quote through its closing quote. Leave raw bytes above 127
+// unchanged, as the byte-oriented JSON reader does.
+let {pub} scan_string : ref (slice u8) -> u32 -> u32 -> reading :=
+  | text at stop -> match byte_at text at stop with
+    | 34  -> scan_from text (at + 1) stop (stop - at - 1)
+    | 257 -> outside
+    | _   -> flaw at
+
+// Each step consumes at least one byte, including a complete escape.
+let scan_from : ref (slice u8) -> u32 -> u32 -> u32 -> reading :=
+  | text at stop left when 0 < left ∧ at < stop ∧ at < slice.len text -> (
+    match u32 text[at] with
+      | 34 -> value (at + 1)
+      | 92 -> (
+        match read_escape text at stop with
+          | value code -> (
+            let next := at + escape_width text at code;
+            scan_from text next stop (left - 1)
+          )
+          | other -> other
+      )
+      | code when code < 32 -> flaw at
+      | _                   -> scan_from text (at + 1) stop (left - 1)
+  )
+  | _ at stop _ when at < stop -> outside
+  | _ at _ _ -> flaw at
+
+let byte_at : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | text at stop when at < stop ∧ at < slice.len text -> u32 text[at]
+  | _ at stop when at < stop -> 257
+  | _ _ _ -> 256
+
+// The scalar of an escape starting at the backslash. An invalid second
+// half makes the pair wrong at the first backslash.
+let {pub} read_escape : ref (slice u8) -> u32 -> u32 -> reading :=
+  | text at stop when at < stop -> (
+    match byte_at text (at + 1) stop with
+      | 34  -> value 34
+      | 47  -> value 47
+      | 92  -> value 92
+      | 98  -> value 8
+      | 102 -> value 12
+      | 110 -> value 10
+      | 114 -> value 13
+      | 116 -> value 9
+      | 117 -> (
+        match four_digits text (at + 2) stop 4 0 with
+          | value high when high - 55296 < 2048 -> pair_at text at stop high
+          | other -> other
+      )
+      | 257 -> outside
+      | _   -> flaw (at + 1)
+  )
+  | _ at _ -> flaw at
+
+let pair_at : ref (slice u8) -> u32 -> u32 -> u32 -> reading :=
+  | text at stop high -> match byte_at text (at + 6) stop with
+    | 92  -> (
+      match read_unit text (at + 7) stop with
+        | value low -> (
+          match decode high low with
+            | scalar code -> value code
+            | no_pair     -> flaw at
+        )
+        | outside   -> outside
+        | flaw _    -> flaw at
+    )
+    | 257 -> outside
+    | _   -> flaw at
+
+let read_unit : ref (slice u8) -> u32 -> u32 -> reading :=
+  | text at stop -> match byte_at text at stop with
+    | 117 -> four_digits text (at + 1) stop 4 0
+    | 257 -> outside
+    | _   -> flaw at
+
+let four_digits : ref (slice u8) -> u32 -> u32 -> u32 -> u32 -> reading :=
+  | _ _ _ 0 word -> value word
+  | text at stop left word -> match byte_at text at stop with
+    | 257  -> outside
+    | code -> match hex_digit code with
+      | none       -> flaw at
+      | some digit -> four_digits text (at + 1) stop (left - 1) (word * 16 + u32 digit)
+
+// Called after reading an escape, with the index of its backslash.
+let {pub} escape_width : ref (slice u8) -> u32 -> u32 -> u32 :=
+  | text at code when at < slice.len text ∧ at + 1 < slice.len text -> (
+    match u32 text[at + 1] with
+      | 117 when code < 65536 -> 6
+      | 117 -> 12
+      | _   -> 2
+  )
+  | _ _ _ -> 0

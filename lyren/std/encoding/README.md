@@ -327,7 +327,12 @@ A row takes twelve bytes, and `parse` and `parse_lines` make a table that is
 large enough. A program that reads one text after the other, such as a server,
 can use one table for all of them with `parse_into`.
 
-[strings.lyr](json/strings.lyr) is the form of one string.
+[strings.lyr](json/strings.lyr) checks a string with the
+[Full escape reader](quoted/json_escapes.lyr). A JSON Lines value ends at
+its line break even when more bytes follow in the same slice. A bad hex
+digit in the first escape fails at that digit. A missing or invalid second
+half of a surrogate pair fails at the first backslash. Run
+`lyr test //std/encoding:json_spec --jobs 1` for both cases.
 
 | Function | Answer |
 | --- | --- |
