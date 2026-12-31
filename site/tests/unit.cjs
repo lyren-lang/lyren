@@ -140,12 +140,15 @@ test('pruned lines count CRLF once across a word scan boundary', () => {
   const source = 'let env.std.a\nlet main := | () -> a.y\n'
   const kept = 'let {pub} y : u32 := 1\n'
   for (const end of ['\r\n', '\r', '\n']) {
-    // CR can occupy the last byte of the eight-byte window. A tab
-    // inside the next line also trips the word filter.
-    const note = '// head' + end
-    const spare = 'let {pub} x : u32 :=\t0' + end
-    const library = 'lyren/std/next/a.lyr\n' + note + spare + kept + '\0'
-    assert.equal(join(library, source),
-      '\n\n' + kept + '\nlet env.module := env.std.a\n' + source)
+    // Cross the first scan boundary, then put the break in every byte
+    // position after a full window of tabs that resemble line endings.
+    const tabs = '// head\t' + '\t'.repeat(8)
+    const notes = Array.from({ length: 8 }, (_, lane) => tabs + 'a'.repeat(lane))
+    for (const note of ['// head', ...notes]) {
+      const spare = 'let {pub} x : u32 :=\t0' + end
+      const library = 'lyren/std/next/a.lyr\n' + note + end + spare + kept + '\0'
+      assert.equal(join(library, source),
+        '\n\n' + kept + '\nlet env.module := env.std.a\n' + source)
+    }
   }
 })
