@@ -489,8 +489,8 @@ let two_ways : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | false -> heads.case_edge b from w yes to |> last_edge b from follower no
     | end -> end
 
-// When both edges jump to the same block and differ in one word input, choose the value
-// without a branch if the processor has a conditional move for branch w.
+// Choose one or two word inputs without a branch when both edges go to
+// the same block and the processor has a conditional move for branch w.
 let try_choose : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b from follower w yes no to -> match steps.can_choose w with
     | false -> 0
@@ -507,6 +507,10 @@ let choose_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let first := flow.first_value b target;
     let found := choose_scan b first (yes + 4) (no + 4) 0 count 0;
     match found with
+      | 0 when count = 2 -> match choose_pair b first yes no w to with
+        | 0 -> 0
+        | end when target = follower -> end
+        | end -> heads.repeat_head b from follower 0 target end
       | 0 -> 0
       | _ -> (
         let i  := found - 1;
@@ -521,6 +525,61 @@ let choose_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | true  -> next
           | false -> heads.repeat_head b from follower 0 target next
       )
+  )
+
+// Parallel assignment with a shared condition. Only use word registers.
+// Neither select changes the flags. If both orders would overwrite an
+// input, hold the first result in the spare until the second is ready.
+let choose_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first yes no w to -> (
+    let a := choice_spot b first;
+    let d := choice_spot b (first + 1);
+    let x := choice_spot b (cells.load b (yes + 4));
+    let y := choice_spot b (cells.load b (no  + 4));
+    let z := choice_spot b (cells.load b (yes + 6));
+    let t := choice_spot b (cells.load b (no  + 6));
+    match true with
+      | _ when a = 0 -> 0
+      | _ when d = 0 -> 0
+      | _ when x = 0 -> 0
+      | _ when y = 0 -> 0
+      | _ when z = 0 -> 0
+      | _ when t = 0 -> 0
+      | _ when d = a -> 0
+      | _ when x = y -> 0
+      | _ when z = t -> 0
+      | _ -> (
+        let one := bank.register_of a;
+        let two := bank.register_of d;
+        let l   := bank.register_of x;
+        let r   := bank.register_of y;
+        let u   := bank.register_of z;
+        let v   := bank.register_of t;
+        match true with
+          | _ when free_to_write a z t ->
+            steps.choose b one l r w to |> steps.choose b two u v w
+          | _ when free_to_write d x y ->
+            steps.choose b two u v w to |> steps.choose b one l r w
+          | _ -> steps.choose b bank.spare l r w to
+            |> steps.choose b two u v w |> steps.move b one bank.spare
+      )
+  )
+
+let free_to_write : u32 -> u32 -> u32 -> bool :=
+  | dst x y -> match dst with
+    | _ when dst = x -> false
+    | _ when dst = y -> false
+    | _              -> true
+
+let choice_spot : bytes -> u32 -> u32 :=
+  | b v -> (
+    let spot := tables.spot b v;
+    match spot with
+      | _ when bank.last_kept < spot -> 0
+      | _ when marks.kind b v = marks.word -> match seats.is_home spot with
+        | true  -> spot
+        | false -> 0
+      | _                                  -> 0
   )
 
 // Return 1 + the index of the single differing live word input, or 0 if not eligible.

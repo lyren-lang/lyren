@@ -236,6 +236,22 @@ go to the same block so a conditional move can use the flags.
 [Edge moves](../../tests/compiler/coda/graph/modules/edge_moves.coda)
 checks both results, a value of 2, case 0 and a three-way switch.
 
+### Two conditional moves
+
+When both edges have the same target and both of its arguments
+differ, [lower](lower.lyr) can reuse the flags for two AArch64
+conditional selects. Require both destinations and all four sources
+in integer registers. Leave spills, inline literals and other cases
+to the ordinary edge moves. The comparison has already consumed its
+inputs. The selects preserve its flags.
+
+Treat the writes as a parallel assignment. Write the first destination
+if the second choice reads neither source from that register. Otherwise
+try the reverse order. If neither order works, select the first result
+into the spare, select the second, then copy from the spare. See the
+[register cases](../../tests/compiler/coda/machine/README.md#paired-inputs)
+and [measurements](../../.x/bench/paired.md).
+
 ## Without flags
 
 Flagless targets (riscv64, loongarch64) share [flagless/](flagless/):

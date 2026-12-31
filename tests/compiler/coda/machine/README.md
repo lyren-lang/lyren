@@ -73,6 +73,20 @@ cut -d'|' -f3 $here/words.thumbv7m.txt | tr -s ' ' '\n' | grep . > "$work/table"
 
 ## A model of the processor
 
+### Paired inputs
+
+[Paired inputs](../graph/modules/paired_inputs.coda) covers a forward
+assignment, a reverse assignment, a register cycle and a signed
+comparison. In `cycle`, return the two selected inputs as `100 * a + b`
+to distinguish a swap from either duplicated value. In `reverse`, both
+64-bit results may need the first argument. [Runs](runs.txt) checks
+both orders and the endpoint cases of `rank`. Six edits in
+[wrong.txt](wrong.txt) reverse an operand pair, copy the wrong result
+or force an unsafe order. Each edit must produce its specified wrong
+answer on the machine model.
+
+### Modeled instructions
+
 For [population counts](../graph/modules/populations.coda), the model counts
 bits in each of eight bytes for `cnt.8b` and sums the bytes for `addv.8b`.
 The narrow-input mutation drops the high half of the word. Replacing the

@@ -284,6 +284,17 @@ check a collision, a missing key, and faults on the selected arm.
 the tag, the selected edge, uses of both parameters, loop headers and
 effects in the join. The runs cover both arms and a faulting initial store.
 
+### Paired loop inputs
+
+In [rank](modules/paired_inputs.coda), each comparison keeps either
+the lower or the upper half of an interval. The next lower bound is
+the midpoint plus one on the nonempty arm. Run `hoist hoist line` in
+[subranges.txt](subranges.txt) to see the update move out once and
+stay out. Either ordering of the arms must remove the forwarding
+block. Check both argument lists. A division, a remainder by zero,
+a check, an explicit charge or two additions must keep the switch
+and the update in their original blocks.
+
 ### Scaled results
 
 [tagged_scale](modules/tagged_scale.coda) has a guarded load and two

@@ -19,6 +19,8 @@ let env.package.graph.words
 
 let env.package.graph.code
 
+let env.package.graph.homes
+
 let env.package.graph.flow
 
 let env.package.graph.stand
@@ -313,7 +315,58 @@ let going : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let goal_of : bytes -> u32 -> u32 -> goal :=
   | b n v -> match reading_of b v with
     | unread    -> home
-    | under low -> lowest b n low home
+    | under low -> match lowest b n low home with
+      | home     -> home
+      | below to -> match keep_update b n to v with
+        | true  -> home
+        | false -> below to
+
+// Two different word assignments back to the same header can share the
+// comparison on machines with conditional moves. Bound this to loops with
+// just two inputs, so there are no other parallel moves to schedule.
+let {pub} paired_latch : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n yes no -> (
+    let head := cells.load b yes;
+    let v    := flow.first_value b head;
+    match cells.load b (yes + 2) with
+      | 2 when cells.load b no = head -> match true with
+        | _ when cells.load b (yes + 4) = cells.load b (no + 4) -> false
+        | _ when cells.load b (yes + 6) = cells.load b (no + 6) -> false
+        | _ when 1 < homes.type b v       -> false
+        | _ when 1 < homes.type b (v + 1) -> false
+        | _                               -> flow.dominates b head n
+      | _                             -> false
+  )
+
+// A later hoist can undo the first one by sinking its update into the
+// empty arm. Leave the arm empty so line can bypass it.
+let keep_update : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n t v -> (
+    let last := flow.ending b t;
+    let arm  := match code.finish b last with
+      | words.jump -> flow.start b t + 2 = last
+      | _          -> false;
+    let (yes, count) := stand.edges b n;
+    let switch := match code.finish b (flow.ending b n) with
+      | words.switch -> flow.parent b t = n
+      | _            -> false;
+    match count with
+      | 2 when arm -> match switch with
+        | false -> false
+        | true  -> (
+          let way    := last + 2;
+          let direct := match cells.load b yes = t with
+            | true  -> code.after_edge b yes
+            | false -> yes;
+          let paired := paired_latch b n way direct;
+          match v with
+            | _ when cells.load b (way + 2) < 2 -> false
+            | _ when cells.load b (way + 4) = v -> paired
+            | _ when cells.load b (way + 6) = v -> paired
+            | _                                 -> false
+        )
+      | _          -> false
+  )
 
 // Climb from block t to n. The lowest block that one way of a switch leads to is the best
 // one, since the fewest ways come there, but none inside of a loop that n is not in.

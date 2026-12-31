@@ -299,6 +299,19 @@ join](#guarded-joins) strictly inside the interval. The old test inputs
 become the consumer inputs. See [both cases](../../tests/compiler/coda/graph/modules/early_return.coda)
 and [measurements](../../.x/bench/passes.md#returning-before-a-second-window).
 
+### Two inputs on a back-edge
+
+For a two-way integer comparison, [hoist](hoist.lyr) can move one
+short arm into the deciding block even when both loop inputs change.
+Both edges must return to the same dominator with exactly two integer
+inputs. The arm can supply at most two literals and one pure operation.
+Keep checks, charges, memory accesses, divisions and remainders in place.
+On a second run, [sink](sink.lyr) keeps the forwarding arm empty
+so [line](line.lyr) can bypass it. If both arms do work, keep the
+single differing input restriction. See the
+[examples](../../tests/compiler/coda/graph/README.md#paired-loop-inputs)
+and the [lowering](../machine/README.md#two-conditional-moves).
+
 ### Conditional increments
 
 When any of two to four comparisons takes the same increment, [line](line.lyr)
