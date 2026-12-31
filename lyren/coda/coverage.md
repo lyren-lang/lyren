@@ -277,6 +277,9 @@ answers the operation, that is called instead.
   there. Each name gets a copy with its own arrays ([lent_elements.lyr](lent_elements.lyr)).
   That goes for an array behind a box and in a case, too. A name for an owner or a cell
   is refused with `unsupported memory`.
+- A name such as `(x : mut t)` in a pattern stands for its place in the subject, also
+  behind a `box`. The subject is a loan by name, or `mut` of a name or of a field on a
+  path from one, as in `match mut o.a with`.
 - A letter for `mut t` stands for `ref (mut t)`, the loan as a value of one word
   ([lent_letters.lyr](lent_letters.lyr)). A function with `mut t` in its own type takes and
   gives the same word, so it can go to such a letter.
