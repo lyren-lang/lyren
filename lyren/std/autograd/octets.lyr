@@ -1,0 +1,49 @@
+// Leaves that take their items from bytes.
+let env.core.(
+  arith.(checked),
+  array.(slice, vec),
+  effect.(fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, ref),
+  num.(f32, u32, u8),
+  option.(some),
+)
+let env.std.(autograd, autograd.(tape, variable), linalg.packed)
+
+// A leaf whose items are bytes divided by a number. The bytes follow the items,
+// four of them in one, so that a replay can take others.
+let {pub} leaf :
+  u32 -> u32 -> f32 -> slice u8 -> mut tape ->
+    variable / alloc, fail oom, fail bounds, state :=
+  | rows cols by data t -> (
+    let n := autograd.size rows cols;
+    match checked.add n (packed.words n) with
+      | some length when slice.len data = n -> (
+        autograd.prepare length t.work;
+        divided n by data t.work;
+        packed.pack data n t.work;
+        autograd.save rows cols (autograd.unpacked by) length t
+      )
+      | _                                   -> fail (bounds ())
+  )
+
+let divided : u32 -> f32 -> slice u8 -> mut (vec f32) -> () / state, fail bounds :=
+  | 0 _ _ _ -> ()
+  | n by data out -> (
+    out[n - 1] := packed.item by (u32 data[n - 1]);
+    divided (n - 1) by data out
+  )
+
+// Replace the bytes of such a leaf before a replay, or fill another leaf with
+// bytes for replay.train_each_on.
+let {pub} write : ref variable -> slice u8 -> mut tape -> () / state, fail bounds :=
+  | x data t -> (
+    let s := t.steps[autograd.index x t];
+    let n := s.rows * s.cols;
+    let k := packed.words (slice.len data);
+    match s.op with
+      | autograd.unpacked _ when slice.len data = n ->
+        packed.pack data (s.start + n) t.values
+      | autograd.input when k = n -> packed.pack data s.start t.values
+      | _                         -> fail (bounds ())
+  )

@@ -2,19 +2,20 @@
 // same network on the GPU and on the CPU, first with one list for each step
 // and then with one for three steps. The answer tells whether Metal is
 // available, ran every step, and gave the same loss, weights and gradients.
-// Batches that go ahead to the GPU have to give the same bits as one list.
+// Batches that go ahead to the GPU have to give the same bits as one list. Bytes
+// have to train like on the CPU.
 let env.core.(
-  arith.(bits),
+  arith.(bits, div, mod),
   array.(array, slice, vec),
   bool.(bool, false, true),
   effect.(attempt, diverge, fail, state),
   failure.(bounds, oom),
   mem.(alloc, arena, mut, provider, ref),
-  num.(f32, u32),
+  num.(f32, u32, u8),
   result.(err, ok),
 )
 let env.std.(
-  autograd, autograd.ahead,
+  autograd, autograd.ahead, autograd.octets,
   autograd.(tape, variable),
   autograd.replay,
   linalg.commands.(command, device),
@@ -24,7 +25,7 @@ let env.std.(
 let main :=
   | () -> with attempt
     match metal.available () with
-      | true  -> (true, compare () ∧ goes_ahead metal.on_gpu)
+      | true  -> (true, compare () ∧ goes_ahead metal.on_gpu ∧ takes_bytes ())
       | false -> (false, false)
 
 let compare : () -> bool / alloc, fail oom, fail bounds, state :=
@@ -56,8 +57,9 @@ let train :
     let labels := mut (vec.empty_in room ());
     draw 90000 7 data;
     classes 900 labels;
-    let n := layers (vec.view data) labels[0..300] t;
-    let (x, w, v, error, loss) := (n.x, n.w, n.v, n.error, n.loss);
+    let x := autograd.leaf 300 100 data[0..30000] t;
+    let n := layers x (vec.view data) labels[0..300] t;
+    let (w, v, error, loss) := (n.w, n.v, n.error, n.loss);
     let weights := [w, v, n.bias];
     replay.train_on run loss weights[0..3] 0.05 t;
     replay.train_on run loss weights[0..3] 0.05 t;
@@ -88,9 +90,9 @@ let network := (
 )
 
 let layers :
-  slice f32 -> slice u32 -> mut tape -> network / alloc, fail oom, fail bounds, state :=
-  | data labels t -> (
-    let x      := autograd.leaf 300 100 data[0..30000]    t;
+  variable -> slice f32 -> slice u32 -> mut tape ->
+    network / alloc, fail oom, fail bounds, state :=
+  | x data labels t -> (
     let w      := autograd.leaf 240 100 data[3000..27000] t;
     let v      := autograd.leaf 10  240 data[100..2500]   t;
     let bias   := autograd.leaf 1   240 data[500..740]    t;
@@ -119,7 +121,8 @@ let goes_ahead :
     draw 90000 7 data;
     classes 900 labels;
     vec.grow 2 (| _ -> f32 0) pair;
-    let a       := layers (vec.view data) labels[0..300] t;
+    let x       := autograd.leaf 300 100 data[0..30000] t;
+    let a       := layers x (vec.view data) labels[0..300] t;
     let batches := autograd.leaf 900 100 (vec.view data) t;
     let marks   := autograd.leaf 900 1 data[0..900] t;
     let losses  := autograd.leaf 1   3 data[0..3]   t;
@@ -130,7 +133,8 @@ let goes_ahead :
     ];
     let weights := [a.w, a.v, a.bias];
     replay.train_each_on strict 3 a.loss weights[0..3] 0.05 all[0..2] losses t;
-    let b     := layers (vec.view data) labels[0..300] u;
+    let y     := autograd.leaf 300 100 data[0..30000] u;
+    let b     := layers y (vec.view data) labels[0..300] u;
     let sent  := autograd.leaf 600 100 data[0..60000] u;
     let kinds := autograd.leaf 600 1   data[0..600]   u;
     let costs := autograd.leaf 1   2   data[0..2]     u;
@@ -156,6 +160,49 @@ let goes_ahead :
       ∧ equal 24000 0 (autograd.value b.w u) (autograd.value a.w t)
       ∧ equal 2400 0 (autograd.value b.v u) (autograd.value a.v t)
       ∧ equal 24000 0 (autograd.grad b.w u) (autograd.grad a.w t)
+  )
+
+let takes_bytes : () -> bool / alloc, diverge, fail oom, fail bounds, state :=
+  | () -> (
+    let (a, b) := from_bytes metal.on_gpu;
+    let (c, d) := from_bytes (stream.at_once host.run);
+    near 2 (vec.view a) (vec.view c) ∧ near 24000 (vec.view b) (vec.view d)
+  )
+
+// The losses of two steps on bytes that went ahead, and the first weight.
+let from_bytes :
+  stream.stream -> (vec f32, vec f32) / alloc, diverge, fail oom, fail bounds, state :=
+  | device -> (
+    let data   := mut (vec.empty_in shared ());
+    let labels := mut (vec.empty_in shared ());
+    let raw    := mut (vec.empty_in shared ());
+    let out    := mut (vec.empty_in shared ());
+    let t      := mut (autograd.empty_in shared);
+    let c      := mut (ahead.empty_in    shared);
+    draw 30000 7 data;
+    classes 600 labels;
+    vec.grow 60000 (| i -> u8 (mod (div (i * 97) 8) 256)) raw;
+    vec.grow 2 (| _ -> f32 0) out;
+    let x     := octets.leaf 300 100 255 raw[0..30000] t;
+    let n     := layers x (vec.view data) labels[0..300] t;
+    let sent  := autograd.leaf 600 25 data[0..15000] t;
+    let kinds := autograd.leaf 600 1  data[0..600]   t;
+    let costs := autograd.leaf 1   2  data[0..2]     t;
+    autograd.write_classes kinds (vec.view labels) t;
+    let feeds := [
+      replay.feed (into := x,       from := sent),
+      replay.feed (into := n.error, from := kinds),
+    ];
+    let weights := [n.w, n.v, n.bias];
+    match ahead.open device 2 n.loss weights[0..3] 0.05 feeds[0..2] costs t c with
+      | true  -> ()
+      | false -> fail (bounds ());
+    ahead.send_bytes device sent (vec.view raw) t c;
+    ahead.send_classes device kinds 10 (vec.view labels) t c;
+    ahead.start   device 2   c;
+    ahead.receive device out c;
+    ahead.close   device t   c;
+    (copy (vec.view out) shared, copy (autograd.value n.w t) shared)
   )
 
 // The first n items have the bits of those behind an index.

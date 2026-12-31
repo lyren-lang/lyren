@@ -63,12 +63,14 @@ After ten steps the `f32` weight rounds to 2.
 | `empty_in provider` | An empty tape using the caller's storage provider |
 | `leaf rows cols data t` | A variable holding a copy of the `slice f32` |
 | `scalar x t` | A leaf holding one `f32` |
+| [`octets.leaf`](octets.lyr) `rows cols by data t` | A leaf holding each `u8` of a slice divided by a number |
 | `shape x t` | The pair of row and column counts |
 | `value x t`, `grad x t` | A borrowed `slice f32` in row order, with the shape of `x` |
 | `backward loss t` | Seed a scalar loss with 1 and compute gradients |
 | `pull y seed t` | Compute the gradient of the dot product of `y` and `seed` |
 | `clear t` | Discard all steps, keeping the buffers for reuse |
 | `write x data t` | Replace the items of a leaf before a [replay](#replay) |
+| `octets.write x data t` | The same for a leaf from `octets.leaf` |
 | `relabel y labels t` | Replace the classes of a cross entropy before a replay |
 
 Record one operation at a time, passing the mutable tape last. A variable belongs
@@ -188,8 +190,10 @@ The plain calls use the portable CPU code. For Apple silicon pass
 Every replay waits for the device. To wait once for several steps, put their data on the
 tape first and train with `train_each_on`. A `feed` says which leaf holds the items for
 all steps, one step after another, and what they stand for: another leaf, or the classes
-of a cross entropy, stored with `autograd.write_classes`. The leaf `losses` receives the
-loss of each step. The steps give the same bits as one `train_on` for each. The
+of a cross entropy, stored with `autograd.write_classes`. For a leaf from
+`octets.leaf` store the bytes with `octets.write`, four in an item. Each step needs a
+multiple of four. The leaf `losses` receives the loss of each step. The steps give the
+same bits as one `train_on` for each. The
 [benchmark](../../../.x/bench/autograd.md#several-steps-in-one-submission) shows what
 that saves.
 
@@ -205,6 +209,7 @@ ones before, so that a GPU never waits for the program. It takes a
 | `open device count loss weights rate feeds losses t c` | Prepare lists of up to count steps, with the inputs of `train_each_on`. False if the device is missing |
 | `send device leaf items t c` | New items for a leaf that a feed reads from, or for its first part |
 | `send_classes device leaf width labels t c` | The same for classes below width |
+| `send_bytes device leaf data t c` | The same for bytes, which the device divides itself |
 | `start device steps c` | Train for some steps on what was sent, without a wait |
 | `receive device out c` | Wait for the oldest list and take the loss of each of its steps |
 | `close device t c` | Wait for all lists and bring the values and gradients back |
@@ -213,7 +218,9 @@ Start two lists, then receive one before each further `send`. Between `open` and
 the device has the numbers of the tape, so `value` and `grad` fail with `bounds`. The
 weights and losses have the same bits as after `train_each_on`. The
 [example](../../examples/autograd/train.lyr) trains this way, and the
-[benchmark](../../../.x/bench/autograd.md#batches-ahead) shows what it saves.
+[benchmark](../../../.x/bench/autograd.md#batches-ahead) shows what it saves. Data that
+is stored as bytes [takes less time](../../../.x/bench/autograd.md#batches-as-bytes) and a
+quarter of the memory if it goes to the device as such.
 
 ### What a replay leaves
 

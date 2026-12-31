@@ -2,7 +2,7 @@
 // commands, so a device can take the forward and the backward pass, and the
 // update of the weights, in a single submission.
 let env.core.(
-  arith.(bits, checked),
+  arith.(bits, checked, mod),
   array.(slice, vec),
   bool.(bool, false, true),
   effect.(fail, state),
@@ -17,7 +17,7 @@ let env.std.(
   autograd.(derivative, operation, step, tape, variable),
   linalg.commands,
   linalg.commands.(blank, command, device, grad, opcode, place, value),
-  linalg.host, vec,
+  linalg.host, linalg.packed, vec,
 )
 
 // Evaluate the scalar loss again and compute every gradient below it.
@@ -56,7 +56,8 @@ let {pub} train_on :
 
 // What several steps read in place of the items of a leaf, or of the classes
 // of a cross entropy. From is a leaf that holds the items for all steps, one
-// step after another, and classes as autograd.write_classes stores them.
+// step after another. For classes and bytes it holds what autograd.write_classes
+// and octets.write store. A step needs a multiple of four bytes.
 let {pub} feed := (
   into : variable,
   from : variable,
@@ -126,6 +127,11 @@ let fits : u32 -> u32 -> slice feed -> ref tape -> () / fail bounds :=
         let all  := vec.view t.values;
         classes (count * each) cols all[from.start..from.start + count * each]
       )
+      | (autograd.unpacked _, _)   -> (
+        match mod (into.rows * into.cols) 4 with
+          | 0 -> ()
+          | _ -> fail (bounds ())
+      )
       | _                          -> ();
     fits (n - 1) count feeds t
   )
@@ -140,6 +146,10 @@ let classes : u32 -> u32 -> slice f32 -> () / fail bounds :=
 let region : ref step -> ref (vec step) -> (u32, u32) / fail bounds :=
   | s steps -> match s.op with
     | autograd.input -> (s.start, s.rows * s.cols)
+    | autograd.unpacked _   -> (
+      let n := s.rows * s.cols;
+      (s.start + n, packed.words n)
+    )
     | autograd.classified x -> (
       let a := steps[x];
       (s.start + 1 + a.rows * a.cols, a.rows)
@@ -239,6 +249,7 @@ let spread : u32 -> u32 -> mut (vec step) -> () / state, fail bounds :=
 
 let sources : operation -> option (u32, u32) :=
   | autograd.input                 -> none
+  | autograd.unpacked _            -> none
   | autograd.paired (_, x, y)      -> some (x, y)
   | autograd.projected (x, y)      -> some (x, y)
   | autograd.squared   (x, y)      -> some (x, y)
@@ -361,6 +372,12 @@ let evaluate :
     let out := value s.start;
     match s.op with
       | autograd.input -> ()
+      | autograd.unpacked by -> (
+        let c := mut (blank commands.unpack s.rows s.cols out);
+        c.x := value (s.start + s.rows * s.cols);
+        c.real := by;
+        push c list
+      )
       | autograd.paired (op, x, y) -> (
         let b := steps[y];
         let c := mut (blank (commands.zip op) s.rows s.cols out);
@@ -433,6 +450,7 @@ let pull :
     let dy := grad s.adj;
     match s.op with
       | autograd.input             -> ()
+      | autograd.unpacked _        -> ()
       | autograd.paired (op, x, y) -> pair_back op x y s steps list
       | autograd.projected (x, w) -> (
         let a := steps[x];

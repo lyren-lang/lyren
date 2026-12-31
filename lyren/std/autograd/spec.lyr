@@ -1,17 +1,17 @@
 // Matrix values and derivatives worked out on paper.
 let env.core.(
   arith.(bits),
-  array.(array, slice),
+  array.(array, slice, vec),
   bool.(bool, false, true),
   effect.(attempt, fail, state),
   failure.(bounds, oom),
   mem.(alloc, arena, mut, ref),
-  num.(f32, u32),
+  num.(f32, i64, u32, u8),
   result.(err, ok, result),
 )
 let env.std.(
-  autograd, autograd.ahead, autograd.replay, linalg.host, linalg.products,
-  linalg.stream,
+  autograd, autograd.ahead, autograd.octets, autograd.replay, linalg.host,
+  linalg.products, linalg.stream, num.f64,
   testing.(expect, it, missed, suite),
   vec,
 )
@@ -431,6 +431,86 @@ let main :=
       ahead.close device u c
       same (autograd.value q u) (autograd.value w t)
       same (autograd.grad  q u) (autograd.grad  w t)
+    with it "trains on bytes like on their quotients"
+      let t := mut (autograd.empty_in room)
+      let u := mut (autograd.empty_in room)
+      let v := mut (autograd.empty_in room)
+      let data : array u8 24 := [
+        0, 1, 2, 3, 250, 251, 252, 255, 9, 8, 7, 6, 5, 4, 3, 2, 128, 64, 32, 16, 1, 0,
+        99, 200
+      ]
+      let numbers := mut (vec.empty_in room ())
+      vec.grow 24 (| _ -> f32 0) numbers
+      quotients 24 data[0..24] numbers
+      let first  : array f32 8 := [0.5, 1.5, 1, -2, 0.75, 2, -1, 0.25]
+      let labels : array u32 2 := [1, 0]
+      let none   : array f32 6 := [0, 0, 0, 0, 0, 0]
+      let x := octets.leaf 2 4 255 data[0..8] t
+      let p := autograd.leaf 2 4 numbers[0..8] u
+      let z := octets.leaf 2 4 255 data[0..8] v
+      let (w, y) := scored x first[0..8] labels[0..2] t
+      let (q, l) := scored p first[0..8] labels[0..2] u
+      let (r, m) := scored z first[0..8] labels[0..2] v
+      same (autograd.value x t) numbers[0..8]
+      autograd.backward y t
+      autograd.backward l u
+      same (autograd.grad x t) (autograd.grad p u)
+      octets.write x data[8..16] t
+      autograd.write p numbers[8..16] u
+      replay.gradients y t
+      replay.gradients l u
+      same (autograd.value x t) numbers[8..16]
+      same (autograd.grad w t) (autograd.grad q u)
+      let batches := autograd.leaf 6 1 none[0..6]     t
+      let items   := autograd.leaf 6 4 numbers[0..24] u
+      let sent    := autograd.leaf 4 1 none[0..4]     v
+      let losses  := autograd.leaf 1 3 none[0..3]     t
+      let costs   := autograd.leaf 1 3 none[0..3]     u
+      let prices  := autograd.leaf 1 2 none[0..2]     v
+      octets.write batches data[0..24] t
+      let packed := [replay.feed (into := x, from := batches)]
+      let plain  := [replay.feed (into := p, from := items)]
+      let later  := [replay.feed (into := z, from := sent)]
+      let (one, two, three) := ([w], [q], [r])
+      replay.train_each_on host.run 3 y one[0..1] 0.25 packed[0..1] losses t
+      replay.train_each_on host.run 3 l two[0..1] 0.25 plain[0..1]  costs  u
+      same (autograd.value losses t) (autograd.value costs u)
+      same (autograd.value w t) (autograd.value q u)
+      let device := stream.at_once host.run
+      let c      := mut (ahead.empty_in room)
+      let there  := ahead.open device 2 m three[0..1] 0.25 later[0..1] prices v c
+      expect "${there}" "true"
+      refused (with (attempt bounds) (ahead.send_bytes device sent data[0..17] v c))
+      ahead.send_bytes device sent data[0..16] v c
+      ahead.start device 2 c
+      ahead.send_bytes device sent data[16..24] v c
+      ahead.start device 1 c
+      ahead.close device v c
+      same (autograd.value r v) (autograd.value q u)
+    with it "refuses bytes that do not fit their leaf or a feed"
+      let t := mut (autograd.empty_in room)
+      let data   : array u8 12 := [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+      let first  : array f32 6 := [0.5, 1.5, 1, -2, 0.75, 2]
+      let labels : array u32 2 := [1, 0]
+      refused (with (attempt bounds) (octets.leaf 2 3 255 data[0..5] t))
+      refused (with (attempt bounds) (octets.leaf 0 3 255 data[0..0] t))
+      let x := octets.leaf 2 3 255 data[0..6] t
+      let (w, y) := scored x first[0..6] labels[0..2] t
+      let batches := autograd.leaf 1 3 first[0..3] t
+      let losses  := autograd.leaf 1 1 first[0..1] t
+      refused (with (attempt bounds) (octets.write   x       data[0..5]  t))
+      refused (with (attempt bounds) (octets.write   w       data[0..12] t))
+      refused (with (attempt bounds) (octets.write   batches data[0..8]  t))
+      refused (with (attempt bounds) (autograd.write x       first[0..6] t))
+      octets.write batches data[0..9] t
+      let weights := [w]
+      let feeds   := [replay.feed (into := x, from := batches)]
+      refused (
+        with (
+          attempt bounds
+        ) (replay.train_each_on host.run 1 y weights[0..1] 1 feeds[0..1] losses t)
+      )
+      same (autograd.value w t) first[0..6]
     with it "refuses to replay a custom rule, a matrix or a computed weight"
       let t := mut (autograd.empty_in room)
       let a : array f32 2 := [2, 3]
@@ -455,6 +535,23 @@ let among :
 
 let kept : u32 -> slice f32 -> slice f32 -> () / missed, alloc, fail oom, fail bounds :=
   | k losses loss -> same losses[k..k + 1] loss
+
+let quotients : u32 -> slice u8 -> mut (vec f32) -> () / fail bounds, state :=
+  | 0 _ _ -> ()
+  | n data out -> (
+    out[n - 1] := f64.to_f32 (f64.of_i64 (i64 data[n - 1]) / 255);
+    quotients (n - 1) data out
+  )
+
+// The weights of two classes and the loss.
+let scored :
+  autograd.variable -> slice f32 -> slice u32 -> mut autograd.tape ->
+    (autograd.variable, autograd.variable) / alloc, fail oom, fail bounds, state :=
+  | x first labels t -> (
+    let (_, cols) := autograd.shape x t;
+    let w := autograd.leaf 2 cols first t;
+    (w, autograd.cross_entropy (autograd.linear x w t) labels t)
+  )
 
 // Two rows of three inputs and two classes.
 let classifier :
