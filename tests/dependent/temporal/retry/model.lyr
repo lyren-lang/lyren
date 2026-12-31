@@ -1,0 +1,184 @@
+// What retry.lyr does, as functions. Each step is one that the type of the place allows, and
+// the message is sent or lost in the end, whatever the network answers. The last claim
+// computes the number that the program prints. That the functions are the program is not
+// proved: the number compares them for two tries and all answers.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+
+let env.std.(
+  proof.temporal.branching.(relation),
+  proof.temporal.triples.(ends, one_step, repeat, skip, triple, turned),
+  proof.truth.(either, left, never, onto, right),
+)
+
+let {pub} phase : type 0 := (
+  | trying (nat)
+  | sent
+  | lost
+)
+
+let failed : nat -> phase :=
+  | n -> elim (| (n : nat) -> phase) lost (| (n : nat) (r : phase) -> trying n) n
+
+let {pub} step : phase -> bool -> phase :=
+  | x ok ->
+    elim (| (x : phase) -> phase) (
+      | (n : nat) -> elim (| (b : bool) -> phase) (failed n) sent ok
+    ) sent lost x
+
+let {pub} settled : phase -> type 0 :=
+  | x -> elim (| (x : phase) -> type 0) (| (n : nat) -> never) (0 = 0) (0 = 0) x
+
+// The table in the type of the place.
+let {pub} allowed : phase -> phase -> type 0 :=
+  | x y ->
+    elim (| (x : phase) -> type 0) (
+      | (a : nat) ->
+        elim (| (y : phase) -> type 0) (| (b : nat) -> a = b + 1) (0 = 0) (a = 0) y
+    ) never never x
+
+let stays_in :=
+  | (x y : phase) : type 0 -> either (allowed x y) (y = x)
+
+// The type of the place asks this of each write. Not to write is always possible.
+let {pub} keeps_table :
+  ∀ (n : nat) (ok : bool) -> stays_in (trying n) (step (trying n) ok) := opaque
+    | (n : nat) (ok : bool) ->
+      elim (| (ok : bool) -> stays_in (trying n) (step (trying n) ok)) (
+        elim (| (n : nat) -> stays_in (trying n) (failed n)) (left refl) (
+          | (n : nat) (r : stays_in (trying n) (failed n)) -> left refl
+        ) n
+      ) (left refl) ok
+
+// The network chooses the answer, so a claim about all next states is one about all answers.
+let {pub} sends : relation phase :=
+  | (x y : phase) -> (busy : settled x -> never, ok : bool, by : y = step x ok)
+
+let {pub} size : phase -> nat :=
+  | x -> elim (| (x : phase) -> nat) (| (n : nat) -> n + 1) 0 0 x
+
+let {pub} any : phase -> type 0 :=
+  | (x : phase) -> 0 = 0
+
+let turn_fails : ∀ (n : nat) -> turned any settled size (trying n) (failed n) := opaque
+  | (n : nat) ->
+    elim (| (n : nat) -> turned any settled size (trying n) (failed n)) (left refl) (
+      | (n : nat) (r : turned any settled size (trying n) (failed n)) ->
+        right (holds := refl, smaller := refl)
+    ) n
+
+let turn :
+  ∀ (n : nat) (ok : bool) -> turned any settled size (trying n) (step (trying n) ok) :=
+  opaque
+    | (n : nat) (ok : bool) ->
+      elim (
+        | (ok : bool) -> turned any settled size (trying n) (step (trying n) ok)
+      ) (turn_fails n) (left refl) ok
+
+let each_turn : ∀ (x : phase) -> any x -> ends sends (turned any settled size x) x :=
+  opaque
+    | (x : phase) (h : any x) ->
+      elim (| (x : phase) -> ends sends (turned any settled size x) x) (
+        | (n : nat) -> one_step sends (turned any settled size (trying n)) (trying n) (
+          moves := (
+            to   := sent,
+            step := (
+              busy :=
+                | (h : never) -> h,
+              ok := true,
+              by := refl
+            ),
+          ),
+          each :=
+            | (y : phase) (w : sends (trying n) y) ->
+              onto (
+                turned any settled size (trying n)
+              ) y (step (trying n) w.ok) w.by (turn n w.ok),
+        )
+      ) (skip sends (turned any settled size sent) sent (left refl)) (
+        skip sends (turned any settled size lost) lost (left refl)
+      ) x
+
+let {pub} settles : triple sends any settled := repeat sends any settled size each_turn
+
+// The loop of the program: one turn for each answer.
+let {pub} deliver : nat -> (nat -> bool) -> phase -> phase :=
+  | turns ->
+    elim (
+      | (turns : nat) -> (nat -> bool) -> phase -> phase
+    ) (| (net : nat -> bool) (x : phase) -> x) (
+      | (turns : nat) (rest : (nat -> bool) -> phase -> phase) (net : nat -> bool)
+        (x : phase) -> rest (| (i : nat) -> net (i + 1)) (step x (net 0))
+    ) turns
+
+let stays_sent :
+  ∀ (turns : nat) (net : nat -> bool) -> settled (deliver turns net sent) := opaque
+    | (turns : nat) ->
+      elim (
+        | (turns : nat) -> ∀ (net : nat -> bool) -> settled (deliver turns net sent)
+      ) (| (net : nat -> bool) -> refl) (
+        | (turns : nat) (r : ∀ (net : nat -> bool) -> settled (deliver turns net sent))
+          (net : nat -> bool) -> r (| (i : nat) -> net (i + 1))
+      ) turns
+
+let from_failed :=
+  | (n : nat) : type 0 -> ∀ (net : nat -> bool) -> settled (deliver n net (failed n))
+
+let from_trying :=
+  | (n : nat) : type 0 ->
+    ∀ (net : nat -> bool) -> settled (deliver (n + 1) net (trying n))
+
+let one_more : ∀ (n : nat) -> from_failed n -> from_trying n := opaque
+  | (n : nat) (r : from_failed n) (net : nat -> bool) ->
+    elim (
+      | (ok : bool) ->
+        settled (deliver n (| (i : nat) -> net (i + 1)) (step (trying n) ok))
+    ) (r (| (i : nat) -> net (i + 1))) (
+      stays_sent n (| (i : nat) -> net (i + 1))
+    ) (net 0)
+
+// The program itself, for each number of tries and each network.
+let {pub} deliver_settles : ∀ (n : nat) -> from_trying n := opaque
+  | (n : nat) ->
+    elim from_trying (one_more 0 (| (net : nat -> bool) -> refl)) (
+      | (n : nat) (r : from_trying n) -> one_more (n + 1) r
+    ) n
+
+// The number that retry.lyr prints.
+let answers : bool -> bool -> bool -> nat -> bool :=
+  | a b c i ->
+    elim (| (i : nat) -> bool) a (
+      | (i : nat) (r : bool) ->
+        elim (| (i : nat) -> bool) b (| (i : nat) (r : bool) -> c) i
+    ) i
+
+let taken : nat -> (nat -> bool) -> phase -> nat :=
+  | turns ->
+    elim (
+      | (turns : nat) -> (nat -> bool) -> phase -> nat
+    ) (| (net : nat -> bool) (x : phase) -> 0) (
+      | (turns : nat) (rest : (nat -> bool) -> phase -> nat) (net : nat -> bool)
+        (x : phase) ->
+          elim (| (x : phase) -> nat) (
+            | (n : nat) -> rest (| (i : nat) -> net (i + 1)) (step x (net 0)) + 1
+          ) 0 0 x
+    ) turns
+
+let digit : bool -> bool -> bool -> nat :=
+  | a b c ->
+    elim (| (x : phase) -> nat) (| (n : nat) -> 9) (
+      taken 3 (answers a b c) (trying 2)
+    ) 0 (deliver 3 (answers a b c) (trying 2))
+
+let four : bool -> nat :=
+  | c ->
+    digit false false c * 1000
+      + digit true false c * 100
+      + digit false true c * 10
+      + digit true true c
+
+let {pub} same_as_program : four false * 10000 + four true = 1213121 := refl

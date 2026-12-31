@@ -29,6 +29,8 @@ These modules say what a system does over time. A system is a relation `r x y`: 
 | `AF p`, so `F p` on each run | It makes a number smaller, and there is one until `p` holds | `ranked`, `inevitable_eventually` |
 | `AG (p => AF q)`, so `p ~> q` on each run | As for `AF q`, in each state with `p` that can be reached | `leads_leads_to` |
 
+No rule needs the law of the excluded middle or a second system. The first row is what a [refinement with a second condition](../../../elaborate/transitions.md) asks of a write. The second row is what a recursive function that ends asks of its input.
+
 ## One part after another
 
 `triple r p q` says that the system gets from `p` to `q` whatever way it takes, so it is `AG (p => AF q)` for every state. It is made of `ends`, the least property that holds with `q` and where each next state has it. These rules give the type of a computation from the types of its parts:
@@ -42,9 +44,9 @@ These modules say what a system does over time. A system is a relation `r x y`: 
 
 `ends_eventually` shows that the definition means what it should: along each run, `q` holds at some time. `inevitable_ends` turns a plan into it. The other direction is not proved.
 
-This is about a relation of states. That a function of Lyren takes such steps is not proved here.
+This is about a relation of states. That a function of Lyren takes such steps is not proved here. [An example](../../../../tests/dependent/temporal/retry/README.md) compares a program with its model.
 
-No rule needs the law of the excluded middle or a second system. The first row is what a [refinement with a second condition](../../../elaborate/transitions.md) asks of a write. The second row is what a recursive function that ends asks of its input.
+## Limits
 
 `rests` gives the limit: a system that may stay in a state without `p` does not have `AF p` there. A specification of TLA+ may always do so. So [tla/systems.lyr](../tla/systems.lyr) concludes with `needs_fairness` that it promises nothing new without fairness.
 
