@@ -19,12 +19,15 @@ let des_count_off := trail_arena_end
 // One more than the type whose destructor is being lowered, or 0.
 let des_now_off := des_count_off + 4
 
-// Three words for each destructor: one more than its type, its declaration and where its
-// name stands.
-let des_rows_base := des_count_off + 8
+// 1 if that function has only the body, see des_lower_body.
+let des_leaves_off := des_count_off + 8
+
+// Four words for each destructor: one more than its type, its declaration, where its
+// name stands, and the function that has only its body, or 0.
+let des_rows_base := des_count_off + 12
 
 // Room for one entry of the drop stack that changes its place.
-let des_held_base := des_rows_base + 12 * des_limit
+let des_held_base := des_rows_base + 16 * des_limit
 
 // One byte for each entry of the drop stack: whether its value has moved on every way to
 // here, although a flag in the frame says so too.
@@ -75,21 +78,85 @@ let des_add : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     match n < des_limit with
       | false -> exhausted e limit_bindings at
       | true  -> (
-        let row := des_rows_base + 12 * n;
+        let row := des_rows_base + 16 * n;
         let _   := store_word f row owner;
-        let _   := store_word f (row + 4) decl;
-        let _   := store_word f (row + 8) at;
+        let _   := store_word f (row + 4)  decl;
+        let _   := store_word f (row + 8)  at;
+        let _   := store_word f (row + 12) 0;
         store_word f des_count_off (n + 1)
       )
   )
 
 // Note that a function is a destructor. dr_reset_fn has the end of it.
 let des_enter : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f index ty -> match des_any f with
+  | e f fn_id ty -> match des_any f with
     | false -> 0
-    | true  -> match des_find_row_of f index (load_word f des_count_off) with
-      | false -> 0
-      | true  -> store_word f des_now_off (des_owner e ty)
+    | true  -> (
+      let decl := inst_decl_of_fn f fn_id;
+      match des_find_row_of f decl (load_word f des_count_off) with
+        | false -> 0
+        | true  -> (
+          let alone := match fn_id = decl with
+            | true  -> 0
+            | false -> 1;
+          let _ := store_word f des_leaves_off alone;
+          store_word f des_now_off (des_owner e ty)
+        )
+    )
+
+// Lower the body of a function with these inputs. The destructor of a type that leads
+// back to itself has two functions, since the loop of trail_emit.lyr drops what is in the
+// value itself. The first has only the body. The second calls it and drops the rest.
+let des_lower_body :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f ty clause vs count at -> match des_splits e f ty at with
+    | false -> (
+      let _ := lower_expr b e f (clause_body b clause) true;
+      0
+    )
+    | true  -> (
+      let body := des_body e f (load_word f des_now_off) at;
+      let _    := emit_call e f body vs count 0 at;
+      let _    := finish_tail e f (0, 0) true;
+      0
+    )
+
+let des_splits : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty at -> match true with
+    | _ when load_word f des_now_off = 0    -> false
+    | _ when load_word f des_leaves_off = 1 -> false
+    | _ -> dr_type_has e f (type_first e (resolve e ty)) at true
+
+// The function with only the body of the destructor of a type. It is an instance of
+// its own, without anything to put in.
+let des_body : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f owner at -> (
+    let row := des_row_from f owner des_rows_base;
+    match load_word f (row + 12) with
+      | 0  -> (
+        let decl := load_word f (row + 4);
+        let sp   := load_word f inst_tmp_sp_off;
+        match sp < inst_tmp_depth_lim with
+          | false -> unsupported e missing_memory at
+          | true  -> (
+            let ty := resolve e (declaration_type e decl);
+            let fr := inst_tmp_base + sp * inst_tmp_stride;
+            let _  := store_word f fr 0;
+            let _  := store_word f (fr + 4)  0;
+            let _  := store_word f (fr + 8)  0;
+            let _  := store_word f (fr + 12) ty;
+            let (id, _) := inst_intern e f decl fr ty at;
+            let _ := store_word f (row + 12) id;
+            id
+          )
+      )
+      | id -> id
+  )
+
+let des_row_from : bytes -> u32 -> u32 -> u32 :=
+  | f owner row -> match load_word f row = owner with
+    | true  -> row
+    | false -> des_row_from f owner (row + 16)
 
 let des_any : bytes -> bool :=
   | f -> 0 < load_word f des_count_off
@@ -97,21 +164,22 @@ let des_any : bytes -> bool :=
 let des_find_row_of : bytes -> u32 -> u32 -> bool :=
   | f index n -> match n with
     | 0 -> false
-    | _ -> match load_word f (des_rows_base + 12 * (n - 1) + 4) = index with
+    | _ -> match load_word f (des_rows_base + 16 * (n - 1) + 4) = index with
       | true  -> true
       | false -> des_find_row_of f index (n - 1)
 
 // A record has no single inner value. Wrap it in its ordinary layout so the
-// drop stack owns its fields without entering the same destructor again.
+// drop stack owns its fields without entering the same destructor again. The function
+// with only the body leaves them to its caller.
 let des_open : bytes -> bytes -> u32 -> u32 :=
-  | e f ty -> match des_is_now e f ty with
-    | false -> resolve e ty
-    | true  -> (
-      let t := resolve e ty;
-      match fields_of e t with
-        | 0 -> resolve e (type_second e t)
-        | _ -> new_type e type_layout_of t (type_second e t) 0 nowhere
-    )
+  | e f ty -> (
+    let t := resolve e ty;
+    match true with
+      | _ when opposite (des_is_now e f ty)   -> t
+      | _ when load_word f des_leaves_off = 1 -> prim type_unit
+      | _ when fields_of e t = 0              -> resolve e (type_second e t)
+      | _ -> new_type e type_layout_of t (type_second e t) 0 nowhere
+  )
 
 // Whether this is the type of the destructor that is being lowered.
 let des_is_now : bytes -> bytes -> u32 -> bool :=
@@ -145,7 +213,7 @@ let des_find_row : bytes -> u32 -> u32 -> u32 :=
   | f owner n -> match n with
     | 0 -> 0
     | _ -> (
-      let row := des_rows_base + 12 * (n - 1);
+      let row := des_rows_base + 16 * (n - 1);
       match load_word f row = owner with
         | true  -> load_word f (row + 4) + 1
         | false -> des_find_row f owner (n - 1)
@@ -158,7 +226,12 @@ let des_make : bytes -> bytes -> u32 -> u32 -> u32 :=
     | 0    -> 0
     | decl -> match des_is_now e f ty with
       | true  -> unsupported e missing_memory at
-      | false -> inst_enqueue_mono e f (decl - 1) at
+      | false -> (
+        let _ := match dr_type_has e f ty at true with
+          | false -> 0
+          | true  -> des_body e f (type_first e (resolve e ty) + 1) at;
+        inst_enqueue_mono e f (decl - 1) at
+      )
 
 // Call the destructor of the value that a drop function got. A value from outside of the
 // module has none here, and one with parts in memory needs a frame.
@@ -176,13 +249,30 @@ let des_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
+// Run the body of the destructor of a type on the value at `off` in the container of a
+// drop loop, which goes on with what is in there.
+let des_call_body : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f t here off at -> (
+    let row  := des_row_from f (type_first e t + 1) des_rows_base;
+    let body := load_word f (row + 12);
+    let (_, _, placed) := fr_owned_stats e t at;
+    match true with
+      | _ when 0 < placed -> unsupported e missing_memory (load_word f (row + 8))
+      | _ when body = 0   -> unsupported e missing_memory (load_word f (row + 8))
+      | _ -> (
+        let (vs, vc) := coda_layout_load e f t here off false at;
+        let _ := emit_call e f body vs vc 0 at;
+        0
+      )
+  )
+
 let des_place : bytes -> u32 -> u32 :=
   | f decl -> des_place_from f decl des_rows_base
 
 let des_place_from : bytes -> u32 -> u32 -> u32 :=
   | f decl row -> match load_word f (row + 4) = decl with
     | true  -> load_word f (row + 8)
-    | false -> des_place_from f decl (row + 12)
+    | false -> des_place_from f decl (row + 16)
 
 // Let the frames of the destructors that a drop function comes to count.
 let des_record : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -198,14 +288,22 @@ let des_bind_inside :
     let inner := match 0 < coda_fields_of e t with
       | true  -> t
       | false -> resolve e (type_second e t);
-    match des_closes e f t with
-      | false -> coda_bind_pattern b e f held inner vstart at
-      | true  -> (
+    match true with
+      | _ when des_closes e f t -> (
         let count := coda_flat_count e f t at;
         let _     := dr_push_val e f t 0 vstart count at;
         dr_bind_pattern_with b e f held inner vstart false at
       )
+      | _ when des_takes e f t  -> unsupported e missing_memory at
+      | _                       -> coda_bind_pattern b e f held inner vstart at
   )
+
+// Whether a pattern would take what the caller of the destructor still drops.
+let des_takes : bytes -> bytes -> u32 -> bool :=
+  | e f t -> match true with
+    | _ when opposite (dr_bind_owns f)      -> false
+    | _ when load_word f des_leaves_off = 0 -> false
+    | _                                     -> des_is_now e f t
 
 let des_closes : bytes -> bytes -> u32 -> bool :=
   | e f t -> match true with
