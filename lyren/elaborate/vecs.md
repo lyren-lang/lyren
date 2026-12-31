@@ -343,8 +343,9 @@ in [soundness tests](../../tests/soundness/README.md).
     preserve larger guarantees; ignoring `reserve` adds none.
   - On a growable owner the elements may own storage, as `box u32` does: `reserve` and
     `spare` take any element that `push` takes. An unfinished guard drops what it wrote,
-    the last element first. A unit with a destructor stays unsupported there, since no
-    row says yet that a guard runs one.
+    the last element first. So the effects of their destructors count where a guard may
+    end, also behind a call that writes a letter's elements. The [plan](owned_paths.md)
+    for a new owner with a destructor does not know the inserts of a guard yet.
   - Direct [moves](../.x/tests/operations/storage/moves.lyr) transfer the loan and room
     (`let held := tail; let rest := mut held`; `mut tail` reborrows under [chapter
     21](../.x/spec/21-resources.md)).
