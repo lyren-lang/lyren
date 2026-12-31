@@ -11,6 +11,11 @@
 // Until the child returns, its explicit attempts can still take the failure. Once
 // tagged with its owner, it belongs to the race and no sibling can take it.
 // See chapter 29, Closing and publication, and issue #8366.
+//
+// An owner of several words lies in a place of the module, which lost_register reserves,
+// and the second word has nothing. Nobody else may write there until the scope of a task
+// goes on with the failure. So the first word stays occupied until then, and what fails
+// on the way of that cancellation drops its own.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -49,20 +54,56 @@ let lost_register : bytes -> bytes -> u32 -> u32 :=
       | _ when 0 < lost_kind e f ty       -> 0
       | _ -> (
         let _ := store_word f (st_lost_types + 4 * tag) ty;
-        store_word f st_lost_count (tag - lost_first_owner + 1)
+        let _ := store_word f st_lost_count (tag - lost_first_owner + 1);
+        match lost_wide e ty with
+          | false -> 0
+          | true  -> lost_reserve f
       )
   )
+
+// The checker lets at most 14 words fail there.
+let lost_room := 64
+
+let lost_reserve : bytes -> u32 :=
+  | f -> match load_word f st_lost_place with
+    | 0 -> (
+      let room := round_up (load_word f fr_place_room_off) 16;
+      let _    := store_word f st_lost_place (room + 1);
+      store_word f fr_place_room_off (room + lost_room)
+    )
+    | _ -> 0
 
 let lost_past : bytes -> u32 :=
   | f -> lost_first_owner + load_word f st_lost_count
 
 let lost_owner : bytes -> u32 -> bool :=
   | e ty -> match type_kind e ty with
+    | 3  -> true
     | 29 -> true
-    | 6 when fields_of e ty = 0 -> match type_kind e (resolve e (type_second e ty)) with
-      | k when k = type_bool -> true
-      | k -> k = type_u32
+    | 6 when fields_of e ty = 0 ->
+      lost_scalars e (resolve e (type_second e ty)) (lost_room / 4)
     | _                         -> false
+
+// Whether a type is a bool, a u32 or a product of at most so many.
+let lost_scalars : bytes -> u32 -> u32 -> bool :=
+  | e ty left -> match type_kind e ty with
+    | _ when left = 0 -> false
+    | 1               -> true
+    | 2               -> true
+    | _ when lost_product e ty -> match type_kind e (resolve e (type_first e ty)) with
+      | k when 2 < k -> false
+      | _ -> match type_second e ty with
+        | 0    -> true
+        | rest -> lost_scalars e (resolve e rest) (left - 1)
+    | _                        -> false
+
+let lost_product : bytes -> u32 -> bool :=
+  | e ty -> type_kind e ty = type_product
+
+let lost_wide : bytes -> u32 -> bool :=
+  | e ty -> match type_kind e (resolve e ty) with
+    | 6 -> lost_product e (resolve e (type_second e (resolve e ty)))
+    | _ -> false
 
 let lost_check : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e f scope names -> match names with
@@ -153,13 +194,21 @@ let lost_release : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let hit  := emit_binary e f op_eq code (emit_const32 e f tag at) at;
     let _    := ir_end_test e f hit drop 0 0 next 0 0;
     let _    := ir_enter_block f drop;
-    let own  := emit_load32 e f (lost_word e f 4 at) at;
-    let _    := lost_begin e f at;
-    let (vs, vc) := ir_vlist_one e f own at;
+    let (vs, vc) := lost_value e f ty at;
+    let _ := lost_begin e f at;
     let _ := dr_drop_value e f ty vs vc at;
     let _ := ir_end_jump f next 0 0;
     ir_enter_block f next
   )
+
+// The value of the failure that waits. The first word is still set.
+let lost_value : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f ty at -> match lost_wide e ty with
+    | false -> ir_vlist_one e f (emit_load32 e f (lost_word e f 4 at) at) at
+    | true  -> heap_load_value e f ty (lost_place e f at) 0 at
+
+let lost_place : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> emit_const32 e f (fr_place_at f (load_word f st_lost_place)) at
 
 let lost_matches : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | e f slot depth ty -> match slot < depth with
@@ -183,28 +232,32 @@ let lost_keep : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when kind = 0 -> 0
       | _ when opposite (ir_goes_on e f) -> 0
       | _ -> (
-        let word := lost_word e f 0 at;
-        let look := ir_empty_block_at e f at;
-        let note := ir_empty_block_at e f at;
-        let next := ir_empty_block_at e f at;
-        let _    := ir_end_test e f (ir_vlist_at f vs) next 0 0 look 0 0;
-        let _    := ir_enter_block f look;
-        let skip := match kind < lost_first_owner with
+        // The result has the words of the failure last, as () has none.
+        let words := coda_flat_count e f ty at;
+        let own   := vs + vc - words;
+        let word  := lost_word e f 0 at;
+        let look  := ir_empty_block_at e f at;
+        let note  := ir_empty_block_at e f at;
+        let next  := ir_empty_block_at e f at;
+        let _     := ir_end_test e f (ir_vlist_at f vs) next 0 0 look 0 0;
+        let _     := ir_enter_block f look;
+        let skip  := match kind < lost_first_owner with
           | true  -> next
           | false -> ir_empty_block_at e f at;
         let _ := ir_end_test e f (emit_load32 e f word at) skip 0 0 note 0 0;
         let _ := match kind < lost_first_owner with
           | false -> (
             let _ := ir_enter_block f skip;
-            let _ := dr_drop_value e f ty (vs + vc - 1) 1 at;
+            let _ := dr_drop_value e f ty own words at;
             ir_end_jump f next 0 0
           )
           | true  -> 0;
-        let _   := ir_enter_block f note;
-        let _   := emit_store32 e f word (emit_const32 e f kind at) at;
-        let own := ir_vlist_at f (vs + vc - 1);
-        let _   := emit_store32 e f (lost_word e f 4 at) own at;
-        let _   := ir_end_jump f next 0 0;
+        let _ := ir_enter_block f note;
+        let _ := emit_store32 e f word (emit_const32 e f kind at) at;
+        let _ := match lost_wide e ty with
+          | true  -> heap_store_value e f ty (lost_place e f at) 0 own at
+          | false -> emit_store32 e f (lost_word e f 4 at) (ir_vlist_at f own) at;
+        let _ := ir_end_jump f next 0 0;
         ir_enter_block f next
       )
   )
@@ -246,8 +299,7 @@ let lost_block : bytes -> bytes -> u32 -> u32 :=
     | false -> 0
     | true  -> (
       let before := lost_before e f at;
-      let held   := emit_const32 e f (st_lost_tags * lost_local) at;
-      let _      := emit_store32 e f (lost_word e f 0 at) held at;
+      let _      := emit_store32 e f (lost_word e f 0 at) (lost_taken e f at) at;
       before
     )
 
@@ -333,13 +385,21 @@ let lost_scope : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
     let kind  := emit_binary e f op_and word (emit_const32 e f lost_mask  at) at;
     let code  := emit_binary e f op_add kind (emit_const32 e f lost_codes at) at;
     let value := emit_load32 e f (lost_word e f 4 at) at;
-    let _     := lost_begin e f at;
+    let _     := lost_occupy e f at;
     let _     := scope_put e f rec scope_failed code  at;
     let _     := scope_put e f rec scope_want   value at;
     let _     := dr_drop_value e f ty vs vc at;
     let _     := eff_raise_error e f (load_word f st_cancel_off) 0 0 at;
     ir_enter_block f next
   )
+
+let lost_occupy : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match load_word f st_lost_place with
+    | 0 -> lost_begin e f at
+    | _ -> emit_store32 e f (lost_word e f 0 at) (lost_taken e f at) at
+
+let lost_taken : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> emit_const32 e f (st_lost_tags * lost_local) at
 
 let lost_unpack : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f ty code value at -> match lost_kind e f ty with
@@ -351,7 +411,12 @@ let lost_unpack : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let hit  := emit_binary e f op_eq code tag at;
       let _    := ir_end_test e f hit own 0 0 next 0 0;
       let _    := ir_enter_block f own;
-      let (vs, vc) := ir_vlist_one e f value at;
+      let (vs, vc) := match lost_wide e ty with
+        | false -> ir_vlist_one e f value at
+        | true  -> heap_load_value e f ty (lost_place e f at) 0 at;
+      let _ := match load_word f st_lost_place with
+        | 0 -> 0
+        | _ -> lost_begin e f at;
       let _ := eff_raise_error e f ty vs vc at;
       ir_enter_block f next
     )
@@ -385,9 +450,8 @@ let lost_raise :
     let _    := ir_end_test e f hit gone 0 0 next 0 0;
     let _    := ir_enter_block f gone;
     let _    := dr_drop_value e f ty vs vc at;
-    let own  := emit_load32 e f (lost_word e f 4 at) at;
-    let _    := lost_begin e f at;
-    let (out, count) := ir_vlist_one e f own at;
+    let (out, count) := lost_value e f fail at;
+    let _ := lost_begin e f at;
     let _ := eff_raise_error e f fail out count at;
     ir_enter_block f next
   )
