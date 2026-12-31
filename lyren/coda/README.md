@@ -231,7 +231,7 @@ For 32/64-bit `simd.lane` of `simd.splat` (optionally through an unshared `simd.
 
 ### Features of the processor
 
-[`cpu.find avx2`](../elaborate/features.md) lowers to [`feature`](../../coda/graph/features.md) (evidence takes 0 words; `env.target.find` returns `none`). Functions taking `has avx2` (including via a type variable `t -> t` instantiated to `has avx2`) emit two functions: `fn_has_<name>` (`"needs":["x86_64.avx2"]`) for the body, and `<name>` which re-tests and tail-calls `fn_has_<name>` (trapping on `no`). Callers holding the feature call `fn_has_<name>` directly; `embed` + optimization hoist checks out of loops.
+[`cpu.find avx2`](../elaborate/features.md) lowers to [`feature`](../../coda/graph/features.md) (evidence takes 0 words; `env.target.find` returns `none`). `avx2` is the only feature, so a value of type `feature` takes 0 words too and is shown as `avx2`, and `cpu.find f` asks for AVX2 for any `f` ([feature_programs.txt](../../tests/compiler/coda/next/feature_programs.txt), `lane_named_feature`). Functions taking `has avx2` (including via a type variable `t -> t` instantiated to `has avx2`) emit two functions: `fn_has_<name>` (`"needs":["x86_64.avx2"]`) for the body, and `<name>` which re-tests and tail-calls `fn_has_<name>` (trapping on `no`). Callers holding the feature call `fn_has_<name>` directly; `embed` + optimization hoist checks out of loops.
 
 ### Flat memory
 
