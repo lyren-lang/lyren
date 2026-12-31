@@ -31,7 +31,7 @@ first, and what these designs leave out themselves. And a design is no proof tha
 | [14](../.x/spec/14-data.md) | Texts | Now in part, then [below](#texts). The checker asks for `alloc, fail oom` at a text with holes ([#3566](https://github.com/lyren-lang/lyren/issues/3566)). No program can catch that `oom` yet |
 | [15](../.x/spec/15-numeric.md) | Integers up to 64 bits | Now |
 | | Refined numbers and tuples | Now in a program as the [value below](bare_types.lyr). A library refuses them with `unsupported type`, since a host could give a value that breaks the condition |
-| | Floats, wide integers, `nat` and `int` | Now for `f32`, `f64` and the `f16` of the checker, integers up to 65,535 bits, and `nat` and `int` in a program. Design for `f128`, `fma` and the fast profile: [below](#numbers) |
+| | Floats, wide integers, `nat` and `int` | Now for `f32` and `f64`, also as `fast` ones, and the `f16` of the checker, integers up to 65,535 bits, and `nat` and `int` in a program. Design for `f128` and `fma`: [below](#numbers) |
 | | `rational`, `decimal`, rounding | Now for `rational` in a program and for [conversions of floats](float_casts.lyr) in the directions of `T.trunc`, `floor`, `ceil` and `nearest`. Open for [`decimal`](https://github.com/lyren-lang/lyren/issues/9354) and [other rounding modes](https://github.com/lyren-lang/lyren/issues/9353) |
 | [17](../.x/spec/17-library.md), [18](../.x/spec/18-interfaces.md) | Evidence, `dyn` | Now for implicit dictionaries, passed as records of functions. Design for direct calls: [below](#erasure-and-evidence). Open for `dyn`, which has no form for making or calling one: [#9318](https://github.com/lyren-lang/lyren/issues/9318) |
 | [19](../.x/spec/19-services.md) | Operations of the host | Now in a program for [output, input and files](host.md), and for [times](suspension.md#waits-for-a-time). On Linux also [connections](suspension.md#waits-for-a-connection) and [programs](suspension.md#waits-for-a-program). Design for the lookup of a name and for the other two on macOS: [below](#operations-of-the-host) |
@@ -141,7 +141,7 @@ Only [`nat.copy` and `int.copy`](exact_convert.lyr) do, from the provider in pla
 | `decimal p s` | An integer that holds p digits. The scale is in the type. A product is computed at double width and rounded once |
 | A rounding that the source names | Library code on the bits of the exact result. Coda rounds to the nearest only |
 | An operation that reports flags | The same code compares the exact and the rounded result. No register of the processor is read |
-| Contraction in the fast profile | None is done, which the profile permits, so the list of decisions is empty |
+| Contraction in the fast profile | Now: none is done, which the profile permits. A `fast` type has the words and the operations of the strict one, and the list of decisions is empty |
 
 ### Erasure and evidence
 
