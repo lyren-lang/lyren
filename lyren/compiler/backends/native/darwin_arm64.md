@@ -145,6 +145,29 @@ that holds it gets the code in place:
 | 76 | Call returning the result of put4 | Store four arguments with STP and reload the result after the write |
 | 77, 78 | Call reading a byte | Check offset + i or offset + i × factor and use LDRB |
 | 79 | Call writing two bytes | Use STP, AND and LSR and keep both checked byte writes |
+| 80, 82–84 | Call reading a word from a row | Scale the row index and check the last byte before LDR |
+
+Groups 80 and 82–84 share the frame and argument stores of the byte
+readers below. Match the exact C0 calls for the three stores, three
+loads, both moves, checked index and word read. Match each variable
+constant by its original opcode. Group 81 would collide with Const
+when taking the remainder modulo 40 in the leaf scan.
+
+| Group | Index expression | Spare operands | Records |
+| --- | --- | ---: | ---: |
+| 80 | offset + i × stride | 4 | 426 |
+| 82 | offset + stride × i | 5 | 426 |
+| 83 | offset + i × stride + field | 4 | 428 |
+| 84 | i × stride + offset + field | 3 | 428 |
+
+Combine offset and field modulo 2^32. Use shifted ADD or MADD for
+the product and sum. Preserve the last-byte adjustment on overflow,
+the index at 4 and the base at 12. Check the adjusted address before
+the possibly unaligned word load. Restore the frame after the load.
+Three inputs become one word and two return slots are required.
+Charge 44 records for moves, 180 for stores, 108 for loads, four or
+six for the expression, eight for the last byte, 53 for the checked
+index and adjustment, 27 for the word and two for Call and Return.
 
 Group 79 recognizes a 55-record wrapper. The first 18 records match
 the four-argument setup of group 76. Use AND for the remainder by
@@ -348,9 +371,9 @@ Store a zero from WZR. A direct store still writes the word at 12, leaves the ad
 plus four and cannot change the frame pointer. It requires an address
 of at least 16.
 
-Id 65 can store the whole word at addresses from 16 on. Below 16 it copies
-one byte at a time from 12 through 15 in order. A destination of 13, 14 or
-15 changes bytes that the helper has yet to read.
+Id 65 preserves the effect of copying bytes from 12 through 15 in order.
+For destinations 13 through 15 the shared BFI sequence described above
+reproduces the bytes overwritten before the helper reads them.
 
 The records of the routines also keep code of their own. So a branch into the
 middle of a routine works, and so does an image with other records there. A call

@@ -169,6 +169,13 @@ ABCD at 11 through 15 in separate runs. Check both returned addresses and
 the seven bytes at 12 through 18, respectively BCDDBCA, ABCDBCA, AAAAACA,
 ABABABA and ABCABCA.
 
+The four row readers use a stride of twelve. Two add a field of four
+to an offset of −4. Read the retreated frame, the checked last index,
+the saved length and an unaligned word ending at the saved base. Check
+all four bytes of the final result, the restored frame and both scratch
+words' low bytes. Reject a frame below 16 and a word whose last byte
+is exactly at the length, with and without a field.
+
 The byte readers add a wrapping offset of −1 to the first index and
 compute 2 + 12 × i for the second. With frame 16 the first read sees
 the checked index at 4 and the second sees the saved argument at 40.

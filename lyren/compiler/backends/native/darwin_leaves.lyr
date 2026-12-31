@@ -2,7 +2,7 @@
 // A Call to a frame helper needs a second free return slot. The segment
 // header also charges the callee, both outer control transfers and all
 // helper records.
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put, size)
 
@@ -128,7 +128,7 @@ let frame_test : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     load + cmp + check + spare
   )
 
-// A direct call of a C0 wrapper for a byte read or a two- or four-byte write.
+// A direct call of a C0 wrapper for a checked read or write.
 // Match before layout while codes still describes the original records.
 // A dot can stand for several opcodes. Every large Const in a writer has a
 // nonzero operand. Drop at record 34 needs its own opcode test.
@@ -163,7 +163,7 @@ let writer_match : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     | 30 -> writer_match image codes texts i 31
     | 34 -> writer_match image codes texts i 35
     | 39 -> 76
-    | _  -> match writer_value image codes texts (i + j) = writer_operand j with
+    | _  -> match helper_value image codes texts (i + j) = writer_operand j with
       | true  -> writer_match image codes texts i (j + 1)
       | false -> 1
 
@@ -186,12 +186,12 @@ let half_match : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
         | 53            -> 62
         | _ when j < 37 -> writer_operand (j - 21)
         | _             -> writer_operand (j - 23);
-      match writer_value image codes texts (i + j) = expected with
+      match helper_value image codes texts (i + j) = expected with
         | true  -> half_match image codes texts i (j + 1)
         | false -> 1
     )
 
-let writer_value : bytes -> bytes -> bytes -> u32 -> u32 :=
+let helper_value : bytes -> bytes -> bytes -> u32 -> u32 :=
   | image codes texts i -> (
     let arg := load_word image (5 * i + 5);
     match get (codes, i) with
@@ -280,61 +280,86 @@ let put_half : bytes -> u32 -> u32 :=
     end + frame_move t 20 (pos + end)
   )
 
-// Direct C0 byte reads at base + i or base + i * factor. Inspect the
-// original tokens even when a backward target has grouped slot calls.
-// At 12 and 15 the literal can have any value. Neither is followed by
-// Call, so the two Const opcodes are still available in the image.
+// Both element widths use the same frame and argument slots.
+// Check the six common pairs once, then the index load and frame move.
+// Id 81 is unavailable because leaf_body recognizes Const modulo 40.
 let reader_id : bytes -> bytes -> bytes -> u32 -> u32 :=
   | image codes texts i -> match spells codes ".C.C.C.C.C.C" i 0 12 with
+    | true  -> reader_fields image codes texts i 0
     | false -> 1
-    | true  -> match get (image, 5 * (i + 12) + 4) with
-      | 1 when spells codes ".C" (i + 13) 0 2 ->
-        match get (image, 5 * (i + 15) + 4) with
-          | 5 when spells codes "ACL.Cr" (i + 15) 0 6  ->
-            reader_fields image codes texts i 0 16
-          | 1 when spells codes "MACL.Cr" (i + 16) 0 7 ->
-            reader_fields image codes texts i 0 18
-          | _                                          -> 1
-      | _                                     -> 1
 
-// Check every slot and resolve the two moves, three stores, three
-// loads and checked index. The last move restores the initial frame.
-let reader_fields : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | image codes texts i j index -> (
-    let p := 5 * (i + j) + 5;
+let reader_fields : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | image codes texts i j -> (
     let (arg, op) := match j with
-      | 0  -> (4294967280, 62)
-      | 2  -> (40, 61)
-      | 4  -> (36, 61)
-      | 6  -> (32, 61)
-      | 8  -> (32, 60)
-      | 10 -> (36, 60)
-      | 13 -> (40, 60)
-      | _  -> (16, 62);
-    let target := load_word image (p + 5);
-    let valid  := match load_word image p = arg with
-      | true  -> primitive_helper image codes texts target = op
-      | false -> false;
-    match valid with
-      | true  -> match j with
-        | 10 -> reader_fields image codes texts i 13 index
-        | 13 -> reader_fields image codes texts i (index + 2) index
-        | _ when 13 < j -> (
-          let check := load_word image (p - 10);
-          match primitive_helper image codes texts check with
-            | 63 when index = 16 -> 77
-            | 63                 -> 78
-            | _                  -> 1
-        )
-        | _             -> reader_fields image codes texts i (j + 2) index
+      | 0 -> (4294967280, 62)
+      | 2 -> (40, 61)
+      | 4 -> (36, 61)
+      | 6 -> (32, 61)
+      | 8 -> (32, 60)
+      | _ -> (36, 60);
+    match reader_pair image codes texts (i + j) arg op with
       | false -> 1
+      | true  -> match j with
+        | 10 -> reader_form image codes texts (i + 12)
+        | _  -> reader_fields image codes texts i (j + 2)
+  )
+
+let reader_pair : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | image codes texts i arg op -> match load_word image (5 * i + 5) = arg with
+    | true  -> helper_value image codes texts (i + 1) = op
+    | false -> false
+
+// k matches only Const. No variable literal precedes a Call, so grouping
+// cannot have rewritten its opcode even for a backward target.
+let reader_form : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b c t i -> match true with
+    | _ when reader_text b c "k.CACL.Cr" i 0   -> reader_end b c t (i + 1) (i + 4) 77
+    | _ when reader_text b c "k.CkMACL.Cr" i 0 -> reader_end b c t (i + 1) (i + 6) 78
+    | _ when reader_text b c "k.CkMA" i 0      -> word_end b c t (i + 1) (i + 6) 80
+    | _ when reader_text b c "kk.CMA" i 0      -> word_end b c t (i + 2) (i + 6) 82
+    | _ when reader_text b c ".CkMkAkA" i 0    -> word_end b c t i (i + 8) 84
+    | _                                        -> 1
+
+let reader_text : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | image codes text i j -> match true with
+    | _ when j = size text  -> true
+    | _ when i = size codes -> false
+    | _ -> match get (text, j) with
+      | 107 when get (image, 5 * i + 4) = 1 ->
+        reader_text image codes text (i + 1) (j + 1)
+      | op when get (codes, i) = op -> reader_text image codes text (i + 1) (j + 1)
+      | _                           -> false
+
+// At i the eight-record check for the last byte begins. Verify the
+// adjustment and word helper. Id 83 also adds a field before the check.
+let word_end : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b c t slot i id -> match spells c "3AD3T3M-C.AC.Cr" i 0 15 with
+    | true  -> match helper_value b c t (i + 9) with
+      | 4294967293 when helper_value b c t (i + 11) = 64 ->
+        reader_end b c t slot (i + 8) id
+      | _                                                -> 1
+    | false -> match id with
+      | 80 when reader_text b c "kA" i 0 -> word_end b c t slot (i + 2) 83
+      | _                                -> 1
+
+let reader_end : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b c t slot index id -> (
+    let end := match id < 80 with
+      | true  -> index + 2
+      | false -> index + 4;
+    match helper_value b c t index with
+      | 63 when reader_pair b c t slot 40 60 -> match reader_pair b c t end 16 62 with
+        | true  -> id
+        | false -> 1
+      | _                                    -> 1
   )
 
 // Store all three arguments before overwriting the index register.
+// For a word check the final index and bounds before the unaligned load.
 // The load can observe the frame pointer, either scratch word or any
-// slot. Restore the frame only after the byte has been read. No
+// slot. Restore the frame only after the element has been read. No
 // intervening store can touch the pointer, so adding 16 cannot wrap.
-let read_byte : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+let read_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | t image at pos id -> (
     let p     := 5 * load_word image (at + 1) + 5;
     let enter := frame_move t 4294967280 pos;
@@ -346,16 +371,39 @@ let read_byte : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _     := push_entry t 1 0;
     let r     := get (t, 2562) % 9;
     let _     := push_entry t 1 0;
-    let base  := load_word image (p + 60);
-    let sum   := match id with
-      | 77 when base < 4096 -> with_immediate t 45 r base
-      | 77 -> gen_const t 9 base + with_register t 45 r 9
-      | _  -> gen_const t 9 base + scale_add t r (load_word image (p + 75));
+    let sum   := element_index t image p id r;
     let pre   := enter + args + high + low + left + sum;
-    let index := index_add t (pos + pre) 0;
-    let load  := cache_load t (pos + pre + index);
-    let end   := pre + index + load;
-    let _     := put (t, 2564, 1);
-    let back  := step t 285212672 184549376 16;
+    let end   := match id < 80 with
+      | true  -> (
+        let at := pre + index_add t (pos + pre) 0;
+        at + cache_load t (pos + at)
+      )
+      | false -> (
+        let last := pre + last_byte t;
+        let at   := last + index_add t (pos + last) 3;
+        at + word_load t (pos + at)
+      );
+    let _    := put (t, 2564, 1);
+    let back := step t 285212672 184549376 16;
     end + back + gen (t, 2030043757)
+  )
+
+// Combine the optional field offset with the base modulo 2^32.
+let element_index : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | t image p id r -> (
+    let a := load_word image (p + 60);
+    match id with
+      | 77 when a < 4096 -> with_immediate t 45 r a
+      | 77               -> gen_const t 9 a + with_register t 45 r 9
+      | _ -> (
+        let (base, factor) := match id with
+          | 82 -> (a, load_word image (p + 65))
+          | 83 -> (a + load_word image (p + 90), load_word image (p + 75))
+          | 84 -> (
+            let b := load_word image (p + 80);
+            (b + load_word image (p + 90), load_word image (p + 70))
+          )
+          | _  -> (a, load_word image (p + 75));
+        gen_const t 9 base + scale_add t r factor
+      )
   )
