@@ -104,8 +104,9 @@ path parts sanitize with `_` (`match.lyr` -> `env.match_`, `ï¼’.lyr` -> `env._ï¼
 or `env.s0` ([S0-only](../.x/spec/s0/modules.md#the-words-of-the-language)) modules give
 `N30`. Missing or S0-dialect imports give `N31`.
 
-Files may declare `let env.module := ...` at the end (must match import). Extra CLI files
-before the entry file take precedence over import lookup (e.g.
+Files may declare `let env.module := ...` at the end (must match import). A leading
+UTF-8 byte order mark does not affect whether a file needs an implicit header.
+Extra CLI files before the entry file take precedence over import lookup (e.g.
 `lyr run scale.lyr uses.lyr` -> `twice` / `value 42`; `lyr check scale.lyr misuse.lyr` ->
 `N30` in [tests/next](../../tests/next/)). The last file has no header; if it uses
 `env.package` or a [scope](../elaborate/modules.md#scopes) like `{super}`, the driver
