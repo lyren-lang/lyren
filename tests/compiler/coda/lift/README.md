@@ -71,6 +71,16 @@ literal leaves two extra stack values. This, a ninth site at eight frames,
 or a ninth frame at one site must each give `unsupported size` on the
 full table.
 
+For a [wrapper around a numbered call](../../../../coda/lift/README.md),
+leave room for one more function. The body at 73,937 computes
+`65537 * 65536 - 65515 + 21 - 21`, or 21 modulo 2^32. Five operands
+keep it in the table. Its caller at 73,951 computes `x * 3 - (7 * 9)`,
+giving zero. At one and eight sites the module must write `5` and
+spend 1,837 units as the B0 machine does. A division in either
+expression or a ninth site must leave the table too large. With two
+unused copies of the inner body, the second must still have zero sites
+when the lifter decides whether to share it.
+
 In the affine cases use the call at 251 to supply the initial count.
 The leaf at 73,955 saves its one argument to slot zero. First it returns
 `0 + x` with input zero. Then it returns `(0 - 12) + x * 3` with input

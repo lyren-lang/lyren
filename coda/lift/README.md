@@ -36,6 +36,16 @@ If definitions exceed 4,094, numbering retries once:
 - **Body sharing ([identical.lyr](identical.lyr)):** Deduplicate called bodies of <= 64 records with identical opcodes, operands, frames, and call targets (internal jumps after the two frame records hashed/compared as offsets from the head; exclude external jumps and import stubs). Calls to earlier heads compare final retained numbers so wrappers share transitively; forward/recursive calls stay as written, and hash misses or unused copies stay separate. B0 positions and charges are preserved; the high 12 bits of each head count omitted preceding records, capping sharing if that counter would overflow. Temporary tables reuse empty value and join rows.
 - **Leaf inlining:** On the same retry, a called leaf with one to four literals combined by add/sub/mul between matching frame moves expands at call sites. Reduce a right operand up to its first unconsumed operator, then combine it with the left value in B0 stack order using wrapping word arithmetic. The closing frame literal stops the walk. Require exactly one result there.
 - **Constant wrappers:** The first operand may call an earlier expanded body. Including the leaf, allow at most eight frames. For each wrapper, require at most sixteen direct call sites and at most 64 for its frame count times its direct site count. Thus a four-frame chain fits at sixteen sites and an eight-frame chain at eight. This retry keeps the macOS optimizer within the existing function table. The target-marking byte saturates at seventeen calls. Entry, imports, unused functions and jump targets stay numbered. [body.lyr](body.lyr) preserves frame moves and charges the original records in separate segments. See the [limit cases](../../tests/compiler/coda/lift/README.md#boundary-cases).
+- **Wrappers around numbered calls:** Prove a nullary expression returns
+  one word by checking up to five operands, including a possible first
+  call to an earlier proven head. Record the proof in the byte that held
+  the call count. A five-operand body stays numbered. At up to eight
+  ordinary sites a wrapper of up to four operands can keep that numbered
+  call and expand the rest. Each operation after the call combines its
+  running result with a constant on the right, so the suffix is affine.
+  Evaluate it at zero and one to get the intercept and the slope modulo
+  2^32. Even with zero slope the call, frame and segment boundaries
+  stay. Never nest this expansion in another one.
 - **Affine leaves:** At one through eight ordinary call sites, expand a
   single argument used as `base + x` or `base + x * stride` modulo 2^32.
   Match the complete 11 to 17 records, including the store and load of

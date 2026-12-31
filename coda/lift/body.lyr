@@ -598,48 +598,49 @@ let call : bytes -> u32 -> runtime.routine -> u32 :=
         values.define b |> values.push b
       )
       | runtime.function   -> match functions.expansion b to with
-        | tag when tag = identical.expanded -> (
-          let _ := constant b to |> values.literal b |> values.push b;
+        | tag when tag - identical.expanded < 3 -> (
+          let word := expand b to tag;
+          let _    := match tag = identical.expanded with
+            | true  -> values.literal b word |> values.push b
+            | false -> 0;
           segment b
         )
-        | tag when tag = identical.affine   -> linear b to
         | _ -> functions.starting_at b (values.here b) to |> enter_call b
   )
 
-// The caller paid for the call. Preserve the leaf's segment and frame,
-// then start a separate segment for the rest of the caller.
-let linear : bytes -> u32 -> u32 :=
-  | b to -> (
+// Preserve frames and segments. Constant chains return a literal.
+// The other expansions put their result directly on the stack.
+let expand : bytes -> u32 -> u32 -> u32 :=
+  | b to tag -> (
     let size := 0 - image.operand b to;
     let _    := segment b;
     let _    := pay_move b;
     let _    := out.frame b codes.enter size;
-    let _    := affine.emit b to |> run b;
-    let _    := pay_move b;
-    let _    := out.frame b codes.leave size;
-    segment b
-  )
-
-// identical admits at most seven nested calls ending in a literal leaf.
-// Preserve each frame. Pay for the first operand before the inner
-// frame and the rest of the wrapper only after that frame returns.
-let constant : bytes -> u32 -> u32 :=
-  | b to -> (
-    let size := 0 - image.operand b to;
-    let _    := segment b;
-    let _    := pay_move b;
-    let _    := out.frame b codes.enter size;
-    let _    := run b 1;
-    let arg  := image.operand b (to + 2);
-    let x    := match image.code_at b (to + 2) with
-      | 14 -> (
-        let word := constant b arg;
-        let _    := segment b;
-        word
-      )
-      | _  -> arg;
-    let (word, stop) := identical.finish b (to + 3) x;
-    let _ := run b (stop - to - 2);
+    let word := match tag with
+      | _ when tag = identical.affine -> affine.emit b to |> run b
+      | _ -> (
+        let _   := run b 1;
+        let arg := image.operand b (to + 2);
+        match tag = identical.derived with
+          | true  -> (
+            let n := functions.starting_at b (to + 2) arg;
+            let _ := out.call b (names.functions + n) 0;
+            let _ := segment b;
+            affine.suffix b to (values.define b) |> run b
+          )
+          | false -> (
+            let x := match image.code_at b (to + 2) with
+              | 14 -> (
+                let v := expand b arg identical.expanded;
+                let _ := segment b;
+                v
+              )
+              | _  -> arg;
+            let (result, stop) := identical.finish b (to + 3) x;
+            let _ := run b (stop - to - 2);
+            result
+          )
+      );
     let _ := pay_move b;
     let _ := out.frame b codes.leave size;
     word

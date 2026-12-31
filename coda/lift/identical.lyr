@@ -51,31 +51,39 @@ let {pub} release : bytes -> u32 -> u32 :=
     cells.clear b room.join_rows (room.join_rows + stop + stop % 2)
   )
 
-// Only ordinary calls may expand a constant in place. The frame
-// start and return have already been checked by the caller.
+// Three consecutive tags for ordinary calls expanded in place.
+// The frame start and return have already been checked by the caller.
 let {pub} expanded := room.loop_tag + 1
 
 let {pub} affine   := expanded + 1
 
-let constant : bytes -> u32 -> u32 -> bool :=
+let {pub} derived  := affine + 1
+
+// Mark a proven called expression in place of its nonzero site count,
+// including one kept in the function table. Leave zero for lookup.
+// Its only possible call is to an earlier marked head. Thus it takes
+// no arguments and returns one word, even for a long chain of calls.
+let known := required + 1
+
+let constant : bytes -> u32 -> u32 -> u32 :=
   | b i end -> match true with
-    | _ when end - i < 6       -> false
-    | _ when 12 < end - i      -> false
-    | _ when (end - i) % 2 = 1 -> false
+    | _ when end - i < 6       -> 0
+    | _ when 14 < end - i      -> 0
+    | _ when (end - i) % 2 = 1 -> 0
     | _ when runtime.moves_frame b (end - 2) -> match image.code_at b (end - 3) with
       | 1 when image.operand b (end - 3) + image.operand b i = 0 -> (
         let (_, stop) := finish b (i + 3) 0;
         match stop = end - 3 with
-          | true  -> candidate b i (get (b, room.join_rows + i))
-          | false -> false
+          | true  -> candidate b i (end - i) (get (b, room.join_rows + i))
+          | false -> 0
       )
-      | _                                                        -> false
-    | _                                      -> false
+      | _                                                        -> 0
+    | _                                      -> 0
 
 // Reduce the postfix expression above x. A literal starts the right
 // operand. Its first unconsumed operator combines the two values.
 // The checked frame literal and move stop the walk even if an operator
-// is missing. At most four operands fit before that pair.
+// is missing. Recognize up to five operands but expand at most four.
 let {pub} finish : bytes -> u32 -> u32 -> (u32, u32) :=
   | b p x -> match image.code_at b p with
     | 1 when image.code_at b (p + 1) = 14 -> (x, p)
@@ -95,17 +103,34 @@ let combine : u32 -> u32 -> u32 -> u32 :=
     | 6 -> x - y
     | _ -> x * y
 
-// Allow a call in place of the first literal. Saturated call counts
-// cannot prove that the wrapper has at most sixteen sites.
-let candidate : bytes -> u32 -> u32 -> bool :=
-  | b i calls -> match image.code_at b (i + 2) with
-    | _ when calls = 0        -> false
-    | _ when calls = required -> false
-    | 1 -> true
-    | 14 when calls < many -> match image.operand b (i + 2) with
-      | x when x < i -> shallow b x calls 2
-      | _            -> false
-    | _                    -> false
+let candidate : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i size calls -> match image.code_at b (i + 2) with
+    | _ when calls = 0 -> 0
+    | 1                -> mark b i size calls i
+    | 14 -> match image.operand b (i + 2) with
+      | x when x < i -> match get (b, room.join_rows + x) with
+        | n when n = known -> mark b i size calls x
+        | _                -> 0
+      | _            -> 0
+    | _  -> 0
+
+// At a numbered callee keep the real call and expand only its caller.
+// Never copy that expansion again. An unnumbered callee still needs
+// the full proof of depth and copies from shallow.
+let mark : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b i size calls x -> (
+    let _ := put (b, room.join_rows + i, known);
+    match calls with
+      | _ when calls = required    -> 0
+      | _ when 12 < size           -> 0
+      | _ when i = x               -> expanded
+      | _ when calls = many        -> 0
+      | _ when shallow b x calls 2 -> expanded
+      | _ when 8 < calls           -> 0
+      | _ -> match cells.load b (room.ways + 2 * x) - room.head_tag with
+        | n when n < room.most_functions -> derived
+        | _                              -> 0
+  )
 
 // Count caller and callee first.
 // Limit the number of copies of frames at direct sites to 64 per wrapper.
@@ -131,8 +156,8 @@ let {pub} earlier : bytes -> u32 -> u32 -> u32 :=
 
 let choose : bytes -> u32 -> u32 -> u32 :=
   | b first end -> match constant b first end with
-    | true  -> expanded
-    | false -> match linear b first end with
+    | tag when 0 < tag -> tag
+    | _ -> match linear b first end with
       | true  -> affine
       | false -> match bucket b first first end 1 with
         | 0    -> 0
