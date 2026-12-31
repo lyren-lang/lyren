@@ -17,6 +17,12 @@ lyr check --dependent --allow-axioms package --export out.txt file.lyr
 scratch under the active `--allow-axioms` policy without trusting `.work/proofs`.
 Nothing is written if checking or import validation rejects the unit.
 
+Numerals and level offsets are printed in full, most significant digit
+first. The exporter records the way back to lower limbs in the unused
+variable ID slots of limb records in its side buffer. Each numeral
+rewrites its own links before printing. This keeps stack use constant
+even when two large numbers share a long suffix of the limb list.
+
 ## Framing and DAG Order
 
 - Line 1 is `lyren export 1`.

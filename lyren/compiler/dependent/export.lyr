@@ -1,17 +1,12 @@
-// Minimal "terms and claims only" export (lyren export 1) for independent
-// checkers. Walks only kernel-verified declarations (31, 49, 50, 67) in
-// dependency order and writes dense 1-based DAG nodes with no arena
-// addresses, parser records or derivable proofs. Read-only on the arena.
+// Export verified declarations (31, 49, 50, 67) as a dense 1-based DAG
+// in dependency order. The checked arena stays read-only.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
 let env.s0.mem.(alloc, bytes, get, get4, put4)
 let env.package.dependent.arena
-let env.package.dependent.arena.(
-  at_pos, first, load32, print_num, second, tag_of, third
-)
+let env.package.dependent.arena.(at_pos, first, load32, second, tag_of, third)
 let env.package.dependent.facts.(print_slice, print_text)
-let env.package.dependent.syntax.(split_nat)
 
 // Single side buffer m keeps frames small so slack() stays unchanged:
 //   0..16    next_id, decl_count, base, cursor
@@ -323,7 +318,7 @@ let emit_more : bytes -> bytes -> u32 -> u32 -> u32 :=
 let emit_number : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b m op n -> (
     let id := emit_head m op;
-    let _  := print_nat b n;
+    let _  := print_nat b m n 0;
     end_line id
   )
 
@@ -334,7 +329,7 @@ let emit_level : bytes -> bytes -> u32 -> u32 :=
       let id := emit_head m "lvar";
       let _  := sp_num (require_mapped (map_get m key));
       let _  := write 32;
-      let _  := print_nat b (second b term);
+      let _  := print_nat b m (second b term) 0;
       end_line id
     )
 
@@ -585,25 +580,30 @@ let sp_two : u32 -> u32 -> u32 :=
 let sp_num : u32 -> u32 :=
   | n -> (
     let _ := write 32;
-    print_num n
+    arena.print_num n
   )
 
-let sp_name : bytes -> u32 -> u32 :=
-  | b id -> (
-    let _ := write 32;
-    print_name b id
-  )
+// A limb has no variable ID. Rebuild its link to the lower limb on
+// each walk, since another numeral can share the same upper limbs.
+let print_nat : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b m n pending -> match n < 1000000000 with
+    | true  -> (
+      let _ := arena.print_num n;
+      print_limbs b m pending
+    )
+    | false -> (
+      let limb := n - 1000000000;
+      let _    := vmap_set m limb pending;
+      print_nat b m (second b limb) limb
+    )
 
-let print_nat : bytes -> u32 -> u32 :=
-  | b n -> (
-    let (low, high) := split_nat b n;
-    match high with
-      | 0 -> print_num low
-      | _ -> (
-        let _ := print_nat b high;
-        print_padded low 100000000
-      )
-  )
+let print_limbs : bytes -> bytes -> u32 -> u32 :=
+  | b m limb -> match limb with
+    | 0 -> 0
+    | _ -> (
+      let _ := print_padded (first b limb) 100000000;
+      print_limbs b m (vmap_get m limb)
+    )
 
 let print_padded : u32 -> u32 -> u32 :=
   | n scale -> match scale with
@@ -613,8 +613,9 @@ let print_padded : u32 -> u32 -> u32 :=
       print_padded n (scale / 10)
     )
 
-let print_name : bytes -> u32 -> u32 :=
+let sp_name : bytes -> u32 -> u32 :=
   | b id -> (
+    let _   := write 32;
     let raw := name_node b id;
     match tag_of b raw with
       | 1 when 0 < first b raw -> print_slice b (64 + at_pos b raw) (first b raw)
