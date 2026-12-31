@@ -126,7 +126,8 @@ let held_name : u32 -> bytes :=
 // Hold up each step of the protocol once, in a program that says how it ends. A step is
 // an atomic operation, a wait, a wake, a start, a join or a call of the functions of
 // worker_starts.lyr. In front of it goes a call that sleeps for 20 ms, so the other
-// threads do all they can meanwhile. A sleep without an end stops with 8 after 5 s, and
+// threads do all they can meanwhile. A sleep without an end stops with 8 after 5 s, an
+// alarm ends a program that goes round without one after a minute, and
 // main stops with 9 unless each block is on its own lists, see
 // stress/held_workers.coda. The tasks of held_workers.txt only compute, and those of
 // held_stops.txt stop. Those of held_times.txt and main wait for a time, and those of
@@ -172,7 +173,7 @@ let hold_again :
   )
 
 // The text of the module with the functions of held_workers.coda, whose waits have a
-// limit, and which counts its blocks before it ends.
+// limit, and which counts its blocks before it ends. The first line there is an import.
 let held_text : bytes -> bytes -> bytes -> bytes :=
   | dir tool src -> (
     let pair := append_bytes dir "held.pair";
@@ -189,8 +190,12 @@ let held_text : bytes -> bytes -> bytes -> bytes :=
     let adds   := edited (edited own "CURSOR" (digits cursor)) "START" (digits from);
     let first  := place_of text "\n  @" 0 + 1;
     let path   := append_bytes dir "held.coda";
+    let front  := place_of text "\n  export " 0 + 1;
+    let alarm  := find adds 10 0 + 1;
+    let added  := slice adds alarm (size adds);
+    let cuts   := held_cuts (rings_channels text) text first false;
     let _      := write_changes path text (size text)
-      [(first, adds, first), ..held_cuts (rings_channels text) text first false];
+      [(front, slice adds 0 alarm, front), (first, added, first), ..cuts];
     load_within 262144 path
   )
 
@@ -199,7 +204,8 @@ let behind_open : bytes -> u32 -> u32 :=
     | 40 -> i
     | _  -> behind_open text (i - 1)
 
-// The changes of each line: a wait is a call, and main counts its blocks at the end.
+// The changes of each line: a wait is a call. Main sets its alarm and counts its blocks
+// at the end.
 let held_cuts : bool -> bytes -> u32 -> bool -> [(u32, bytes, u32)] :=
   | long text at in_main -> match size text - at with
     | 0 -> []
@@ -222,8 +228,11 @@ let held_cuts : bool -> bytes -> u32 -> bool -> [(u32, bytes, u32)] :=
         | _ when soon < stop -> [
           (soon, " 2000000000", soon + 8), ..held_cuts long text (stop + 1) in_main
         ]
-        | _ when stands_at text "  @" at 0   ->
-          held_cuts long text (stop + 1) (stands_at text "  @main(" at 0)
+        | _ when stands_at text "  @main(" at 0 -> (
+          let into := find text 10 (stop + 1) + 1;
+          [(into, "    @ends_late()\n", into), ..held_cuts long text into true]
+        )
+        | _ when stands_at text "  @" at 0   -> held_cuts long text (stop + 1) false
         | _ when leaves_main text at in_main ->
           [(at, "    @blocks()\n", at), ..held_cuts long text (stop + 1) false]
         | _                                  -> held_cuts long text (stop + 1) in_main
@@ -314,7 +323,12 @@ let runs_held : bytes -> bytes -> u32 -> bytes -> bool :=
     let exe    := append_bytes dir "one-bin";
     let _      := native_program dir exe module;
     let out    := append_bytes dir "one-stdout";
-    let code   := run_exe exe no_args out (append_bytes dir "one-stderr");
+    let err    := append_bytes dir "one-stderr";
+    let ended  := wait_process (spawn (arg (exe, no_args)) "/dev/null" out err false);
+    let code   := match ended with
+      | exited n   -> n
+      | signaled n -> 128 + n
+      | failed n   -> unexpected exe " errno " n;
     let buffer := alloc 256;
     let wrote  := checked (read_file out buffer) out;
     match code with
