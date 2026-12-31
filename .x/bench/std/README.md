@@ -89,10 +89,10 @@ folder has `go/sort.go`, `rust/sort.rs` and `moonbit/sort/main.mbt`, and the sam
 other names. Each has the numbers of the Lyren program, the seeds and the steps of the
 generator included, and uses what the table above names. A column stays empty without a
 folder, without the compiler or where the folder has no file for a name, since the library
-of that language has nothing to compare. The latest table comes from `go build` of go1.27.5,
+of that language has nothing to compare. The earlier table uses `go build` of go1.27.5,
 `rustc -O` 1.100.1 and `moon build --target native --release` of moon 0.1.20261218.
 
-[core.md](../../../lyren/std/core.md#speed) has that table.
+[core.md](../../../lyren/std/core.md#speed) has the Lyren results and the earlier comparison.
 The reports tell what changed it for
 [vecs](../containers.md#a-vec-in-place--2026-12-26), for
 [maps](../containers.md#a-map-in-place--2026-12-26) and

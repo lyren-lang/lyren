@@ -74,6 +74,55 @@ below.
 
 ## Speed
 
+### Lyren on 31 December 2026
+
+Both revisions ran the [library programs](../../.x/bench/std/README.md) on the
+[same VM](../../.x/bench/awfy/README.md#results-on-31-december-2026) as Are We Fast Yet.
+Each cell gives the minimum and (median) whole-process time in milliseconds
+for 15 runs after one warmup. To repeat the measurement, run each revision's
+report with `taskset -c 6`, a run count of 15 and no external programs.
+
+The 15 programs common to both revisions printed identical output. A dash
+marks a program absent from the earlier suite. Both the compiler and the
+programs changed between revisions.
+
+| Program | `feb1d410d4` (27 Dec) | `b272570bdf` (31 Dec) |
+| --- | ---: | ---: |
+| `sort` | 163.5 (163.8) | 32.2 (32.3) |
+| `stable` | 199.0 (199.3) | 74.0 (74.1) |
+| `search` | 209.5 (209.8) | 160.1 (160.4) |
+| `sweep` | 55.7 (56.5) | 23.0 (23.2) |
+| `tally` | 285.9 (287.9) | 167.3 (168.5) |
+| `names` | 532.6 (540.0) | 268.0 (268.9) |
+| `lines` | 120.1 (124.0) | 56.9 (57.5) |
+| `timers` | 188.1 (189.0) | 199.3 (199.6) |
+| `window` | 120.8 (121.3) | 53.0 (53.3) |
+| `sums` | 124.3 (124.6) | 48.0 (48.6) |
+| `letters` | 170.2 (172.0) | 58.1 (58.3) |
+| `rows` | 290.5 (292.5) | 98.9 (99.9) |
+| `documents` | 254.1 (257.9) | 99.8 (104.2) |
+| `digits` | 470.6 (474.8) | 138.1 (138.1) |
+| `powers` | 307.9 (309.2) | 34.0 (34.1) |
+| `samples` | — | 242.1 (242.8) |
+| `groups` | — | 172.1 (174.0) |
+| `roads` | — | 235.6 (243.2) |
+| `reads` | — | 238.0 (239.5) |
+| `spans` | — | 692.6 (693.7) |
+| `shelf` | — | 259.0 (259.1) |
+| `finds` | — | 99.5 (100.2) |
+| `nodes` | — | 207.1 (209.2) |
+| `fresh` | — | 56.1 (57.0) |
+| `reuse` | — | 22.4 (23.1) |
+
+Only `timers` took longer at the median. In a second run of 15 pairs with
+alternating execution order, the newer binary took longer in every pair
+(medians of 188 and 200 ms).
+
+### Earlier comparison with Go, Rust and MoonBit
+
+The external programs were unavailable for the 31 December run. The following
+table preserves the results from a different machine.
+
 The [programs](../../.x/bench/std/README.md) do the same work in each language and have to
 print the same line. The times are for a whole process on Linux x86-64, the lowest of 9 and
 in brackets the median, in milliseconds.

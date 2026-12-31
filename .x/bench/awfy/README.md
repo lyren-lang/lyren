@@ -91,35 +91,40 @@ the harness and its version. Without the ports checkout the four port
 columns stay empty. Check the column order and missing checkouts with
 `"$(cat .work/boot-path)" exec --dialect full .x/bench/core/check_programs.lyr`.
 
-A cell has the lowest time in milliseconds and in brackets the median. That of Lyren goes
-from the start of the process to its end. The others measure their benchmark alone, so the
-start of Node does not count. Each process runs the benchmark once, which gives a compiler
-that works while the program runs little time to warm up.
+The report prints the minimum and, in parentheses, the median in milliseconds.
+Lyren includes process startup. The other harnesses time only the benchmark.
+Each process runs the benchmark once, leaving little time for a JIT to warm up.
 
-These are the medians of five runs on 2026-12-27 under WSL2, with g++ 11.4 `-O3`, rustc 1.90
-`-C opt-level=3`, Go 1.27.5, Zig 0.17.1 `-O ReleaseFast`, moon 0.1.20261218 `--release` for
-native code and Node 26.12.1. C++ and Zig check no bounds this way, and the others do:
+## Results on 31 December 2026
+
+The table shows medians of 15 runs after one warmup. The report and its children
+ran on logical CPU 6 of a Compute Engine `c4-standard-8` VM (Intel Xeon Platinum
+8581C, Ubuntu 24.04.5, x86-64). To repeat the run, use `taskset -c 6` before
+the final report command above and change the run count from 5 to 15.
+
+The builds used Lyren `b272570bdf`, g++ 11.4 `-O3`, rustc 1.90 `-C opt-level=3`,
+Go 1.27.5, Zig 0.17.1 `-O ReleaseFast`, moon 0.1.20261218 `--release` for
+native code and Node 26.12.1. C++ and Zig omit bounds checks in these builds.
 
 | Benchmark | Lyren | C++ | Rust | Go | Zig | MoonBit | Node |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `json` | 436.5 | 123.0 | 20.8 | 25.7 | 23.3 | 15.9 | 57.0 |
-| `cd` | 1120.0 | 33.3 | 29.8 | 70.7 | 27.6 | 80.2 | 115.3 |
-| `havlak` | 212.6 | 102.8 | 49.4 | 141.8 | 33.8 | 168.3 | 228.6 |
-| `bounce` | 175.3 | 10.8 | 12.2 | 27.9 | 12.5 | 19.2 | 41.7 |
-| `list` | 85.4 | 18.5 | 22.8 | 19.1 | 20.6 | 95.7 | 46.5 |
-| `mandelbrot` | 869.6 | 34.0 | 34.2 | 34.3 | 34.2 | 34.7 | 40.7 |
-| `nbody` | 5615.9 | 27.2 | 10.5 | 18.4 | 9.7 | 16.5 | 28.1 |
-| `permute` | 54.8 | 21.5 | 23.5 | 25.7 | 21.3 | 25.7 | 51.2 |
-| `queens` | 49.9 | 11.9 | 10.5 | 14.5 | 5.1 | 13.1 | 35.8 |
-| `sieve` | 81.2 | 19.6 | 15.7 | 33.3 | 16.8 | 28.8 | 65.3 |
-| `storage` | 413.4 | 196.7 | 244.5 | 294.8 | 79.6 | 146.0 | 101.5 |
-| `towers` | 152.5 | 10.9 | 18.1 | 17.9 | 9.9 | 44.6 | 46.5 |
+| `json` | 8.4 | 98.1 | 15.8 | 27.8 | 23.1 | 13.1 | 61.9 |
+| `cd` | 24.5 | 26.1 | 27.4 | 67.0 | 26.0 | 64.7 | 139.3 |
+| `havlak` | 30.1 | 77.8 | 35.0 | 127.7 | 39.5 | 115.0 | 221.7 |
+| `bounce` | 18.6 | 12.4 | 10.8 | 24.8 | 10.8 | 15.8 | 41.9 |
+| `list` | 22.3 | 14.4 | 21.2 | 16.7 | 15.5 | 54.8 | 38.3 |
+| `mandelbrot` | 29.6 | 28.3 | 30.0 | 29.7 | 30.1 | 29.2 | 36.4 |
+| `nbody` | 15.4 | 22.0 | 8.0 | 16.1 | 8.4 | 11.3 | 21.2 |
+| `permute` | 14.7 | 16.0 | 23.1 | 20.5 | 19.4 | 34.3 | 39.5 |
+| `queens` | 6.5 | 9.6 | 9.6 | 13.2 | 5.4 | 11.6 | 33.3 |
+| `sieve` | 28.4 | 21.8 | 17.7 | 22.7 | 14.6 | 25.6 | 56.4 |
+| `storage` | 105.6 | 185.5 | 225.9 | 225.5 | 113.6 | 153.4 | 69.8 |
+| `towers` | 12.4 | 16.0 | 13.5 | 13.0 | 13.5 | 26.6 | 34.6 |
 
-`mandelbrot`, `nbody` and `cd` computed in software at the time of this table. They have
-[instructions of the machine](../../../coda/lift/README.md#floating-numbers) since
-[then](../native.md#floating-numbers-in-hardware--2026-12-27). The square root in
-`nbody` and `cd` is still
-[a function of the library](../../../lyren/std/next/math.md#cost).
+The [earlier run](../native.md#floating-numbers-in-hardware--2026-12-27)
+records the move to hardware floating-point arithmetic in `mandelbrot`,
+`nbody` and `cd`. Coda also lowers [square root](../../../lyren/std/next/math.md#cost)
+to a hardware instruction.
 
 ## Where they differ
 
