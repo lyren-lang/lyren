@@ -268,6 +268,12 @@ remove or reduce the constant. If the last product has coefficient
 one and the new constant is zero, the product itself ends the sum.
 Comparing one shared normal-form record with itself needs no term walk.
 
+When a running sum checks to a numeral and the next addend is a
+product, check both factors and add their product directly to the
+running sum. Keep the left value and type in their original order
+so a zero product preserves the same shared value in an export.
+A symbolic left addend or an order proof uses ordinary addition.
+
 When a literal is added on either side of a product of two sums,
 [check the factors and the literal](numbers.lyr) in source order.
 If either sum has zero constant, no pair contributes a constant.
