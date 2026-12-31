@@ -227,9 +227,11 @@ a dictionary. A function that captures, as `adds 2`, is
 - Any other has a place in flat memory, which its first use fills. So one that nobody
   comes to costs nothing, and one that needs another fills that first. Nothing drops them
   at the end, as in the [evaluator](../interpret/ownership.md).
-- Now a library does the same on one thread. If several threads of a host may call, the word
-  has to go from *empty* to *busy* by `atomic_cas` and then to *full*, as it does between the
-  workers of a program, and a second caller waits. That is a [step](#what-can-be-built-now).
+- Now a library does the same on one thread. Its calls [must not
+  overlap](hosts.md#exports), since they share their frames, so none meets a place that
+  another one still fills. Once several threads of a host may call, the word has to go from
+  *empty* to *busy* by `atomic_cas` and then to *full*, as it does between the workers of a
+  program, and a second caller waits. That is a [step](#what-can-be-built-now).
 
 ### Texts
 
@@ -252,10 +254,12 @@ function is a word that tells which of the two it is, and each turn loads and te
 A callee that [can fail](known_callees.lyr) is part of the key of an instance and has no
 such word, but it passes its environment alone, so other functions need that form first.
 
-The state of a stage has three times the type of the one before it. A type of 16,384 nodes
-or more is refused with `unsupported generic`. [`long_chain`](../../tests/compiler/coda/next/iterator_programs.txt)
-has five stages. With a sixth `map` of the same kind it compiled in a local run and gave
-the value of the source, and with a seventh it was refused.
+The state of a stage has three times the type of the one before it, but only a few more
+records. A walk over a type keeps [what it found out](type_facts.lyr) with each record, so
+a stage costs coda_lower a few milliseconds and about 500 bytes of code.
+[`long_chain`](../../tests/compiler/coda/next/iterator_programs.txt) has twelve stages. A
+type of 2^30 nodes or more is refused with `unsupported generic`, which a chain of numbers
+reached with its seventeenth `map` in a local run.
 
 An `iter a` is a state with a function that pulls. The design makes each known function
 part of the key, also where two share a type, and keeps the state as a product in the

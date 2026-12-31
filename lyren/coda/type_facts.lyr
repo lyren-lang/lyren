@@ -1,0 +1,154 @@
+// What a walk found out about a whole type. The stages of an iterator name the type of
+// the one before them three times, so a type is a graph of few records with many ways
+// through it, and a walk that took each way needed three times the work for each stage.
+// The facts are bits of the byte that new_type clears for each record, see
+// elaborate/arena.lyr. The checker uses the three low ones. A closed type keeps its
+// parts, so a fact stays true. The number of nodes has a word behind the marks.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// The type has no unknown and no letter.
+let fact_closed := 8
+
+// It lends nothing out, or no exclusive place.
+let fact_lends_none := 16
+
+let fact_lends_mut  := 32
+
+// No function in it has a letter for a row.
+let fact_no_rows := 64
+
+// Its nodes are counted.
+let fact_counted    := 128
+
+let type_nodes_base := marked_arena_size
+
+// A closed type that a comparison found equal to an earlier one leads to it, or zero.
+let type_equal_base := type_nodes_base + elaborate_type_limit * 4
+
+// The flat words of a closed type, see coda_flat_count.
+let type_words_base := type_equal_base + elaborate_type_limit * 4
+
+let coda_arena_size := type_words_base + elaborate_type_limit * 4
+
+// A fact about a type that may still change is not kept.
+let coda_note_closed : bytes -> u32 -> u32 -> u32 :=
+  | e t fact -> match coda_fact_known e t fact_closed with
+    | true  -> coda_note_fact e t fact
+    | false -> 0
+
+let coda_note_fact : bytes -> u32 -> u32 -> u32 :=
+  | e t fact -> match true with
+    | _ when elaborate_type_limit - 1 < coda_fact_index t -> 0
+    | _ when coda_fact_known e t fact -> 0
+    | _ -> (
+      let at := elaborate_plain_base + coda_fact_index t;
+      put (e, at, get (e, at) + fact)
+    )
+
+let coda_fact_known : bytes -> u32 -> u32 -> bool :=
+  | e t fact -> match coda_fact_index t < elaborate_type_limit with
+    | false -> false
+    | true  -> get (e, elaborate_plain_base + coda_fact_index t) / fact % 2 = 1
+
+// A smaller address wraps around to a large index.
+let coda_fact_index : u32 -> u32 :=
+  | t -> (t - elaborate_type_base) / 16
+
+let coda_type_most := 1073741824
+
+// Whether a type has too many nodes for a walk that takes each way through it.
+let coda_type_too_large : bytes -> u32 -> bool :=
+  | e ty -> coda_type_size e ty = coda_type_most
+
+// How many nodes a type has, or the most for a larger one. The count of a type with an
+// unknown stays, too: it only tells whether a type is far too large or grows.
+let coda_type_size : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when t = 0 -> 0
+      | _ when opposite (holds_part kind) -> 1
+      | _ when coda_fact_known e t fact_counted ->
+        load_word e (type_nodes_base + coda_fact_index t * 4)
+      | _ when opposite (descend_by e 4 0) -> coda_type_most
+      | _ -> (
+        let first  := coda_type_size e (type_first e t);
+        let second := match holds_second kind with
+          | true  -> coda_type_size e (type_second e t)
+          | false -> 0;
+        let count := match first + second < coda_type_most with
+          | true  -> first + second + 1
+          | false -> coda_type_most;
+        let _ := ascend_by e 4 0;
+        let _ := match coda_fact_index t < elaborate_type_limit with
+          | false -> 0
+          | true  -> (
+            let _ := store_word e (type_nodes_base + coda_fact_index t * 4) count;
+            coda_note_fact e t fact_counted
+          );
+        count
+      )
+  )
+
+let coda_note_equal : bytes -> u32 -> u32 -> u32 :=
+  | e t1 t2 -> match true with
+    | _ when opposite (coda_fact_known e t1 fact_closed) -> 0
+    | _ when opposite (coda_fact_known e t2 fact_closed) -> 0
+    | _ -> (
+      let first := coda_equal_first e t1;
+      let other := coda_equal_first e t2;
+      match true with
+        | _ when first = other -> 0
+        | _ when first < other ->
+          store_word e (type_equal_base + coda_fact_index other * 4) first
+        | _ -> store_word e (type_equal_base + coda_fact_index first * 4) other
+    )
+
+// The first type that this one was found equal to, or the type itself.
+let coda_equal_first : bytes -> u32 -> u32 :=
+  | e t -> match coda_fact_known e t fact_closed with
+    | false -> t
+    | true  -> match load_word e (type_equal_base + coda_fact_index t * 4) with
+      | 0     -> t
+      | other -> coda_equal_first e other
+
+// What coda_flat_count found for a closed type that it did not refuse, or zero. The
+// words of a function depend on the way of functions, so the low bits tell which it was.
+let coda_words_known : bytes -> bytes -> u32 -> u32 :=
+  | e f t -> match coda_fact_known e t fact_closed with
+    | false -> 0
+    | true  -> (
+      let known := load_word e (type_words_base + coda_fact_index t * 4);
+      match known % 4 = words_way f with
+        | true  -> known / 4
+        | false -> 0
+    )
+
+// A walk that looks behind handles counts a sum once, so its counts are not kept.
+let coda_note_words : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f t count -> match true with
+    | _ when elaborate_failed e                 -> count
+    | _ when 0 < load_word f coda_val_depth_off -> count
+    | _ when opposite (coda_fact_known e t fact_closed) -> count
+    | _ -> (
+      let at := type_words_base + coda_fact_index t * 4;
+      let _  := store_word e at ((count + 1) * 4 + words_way f);
+      count
+    )
+
+// The analysis still finds functions that are no references, so its counts are not kept.
+let coda_forget_words : bytes -> u32 :=
+  | e -> clear_words e type_words_base coda_arena_size
+
+// new_type walks what each new type contains if one may have a duty, see no_duty in
+// elaborate/arena.lyr. Substitution makes none, so the types of the checker tell.
+let coda_note_no_duty : bytes -> u32 -> u32 -> u32 :=
+  | e t last -> match t < last with
+    | false -> store_word e no_duty 1
+    | true  -> match type_kind e t with
+      | 58 -> 0
+      | 14 when has_note e t note_duty -> 0
+      | _                              -> coda_note_no_duty e (t + 16) last
