@@ -48,8 +48,8 @@ when they were not found.
 The Vim and Neovim packages contain `ftdetect/lyren.vim`,
 `ftplugin/lyren.vim` and `syntax/lyren.vim`. They give `.lyr` files the
 `lyren` filetype, `//` comments for commenting commands, two-space
-indentation and highlighting for reserved words, numerals, one-line
-strings, character literals and comments.
+indentation and highlighting for reserved words, numerals, ordinary and
+multiline strings, character literals and comments.
 
 The Neovim package adds `lsp/lyren.lua` and `plugin/lyren.lua`. Neovim 0.11
 and later start `lyr lsp` for every Lyren buffer, with the nearest
