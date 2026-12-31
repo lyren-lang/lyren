@@ -152,6 +152,8 @@ checks. The [staging test](tests/separate_declarations.lyr) records
 Each object has its own offset in the shared data area. Large `nat` and
 `int` literals use that offset for their digit blocks just as strings do
 for their bytes. The splitter counts long numerals when reserving space.
+An object also keeps the zeros at the end of its data, because the next one starts
+behind what it has. [Two arenas and a text of zeros](tests/separate_arenas.lyr) test that.
 
 A cut with `comptime` expressions uses the solution from `lsp_settle u`,
 which admits the generated foreign declarations. On a native build a

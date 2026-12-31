@@ -81,6 +81,13 @@ whose result or failure can hold a provider or a function, is refused as
 `unsupported memory` at the `arena`, in every mode and with or without a scope. That
 takes in a constant with a second `arena` and one that holds providers in an array.
 
+Such a constant has its counter in the request header of the program. In a
+[separate build](../build/next.md#modules-and-files) the object of its module holds the
+counter instead, in front of its texts, for at most 16 of them. No text is looked up
+there, since the program writes the counter. An object whose code reaches the arena of
+another module is refused as `unsupported memory`, and a 17th arena stops at
+`limit bindings`.
+
 What a function gives from an input or a constant is still there. Only the types are
 asked, though, so a function that makes a counter for itself and passes on a `cell`, a
 `ref`, a `mut`, a slice or a vec of providers is refused as well. A sum that names
