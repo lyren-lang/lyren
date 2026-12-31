@@ -71,6 +71,14 @@ A local function that uses up an owner runs once and stays where it is. Its lett
 the types of that use. An unknown that nothing tells stands for `()`, but in a program
 without letters such as `g` only, where each unknown is one that the checker left open.
 
+### Letters that stand for functions
+
+`ap : (a -> b) -> a -> b` gives a function where `b` is one, as in `ap pick x`. What the
+call of `f` makes would then lie in the frame of `ap`. So such a use means a copy that has
+the types of the use ([given_letters.lyr](given_letters.lyr)), and
+[full_inputs.lyr](full_inputs.lyr) gives it the later inputs too: `| f x y -> f x y`. An
+input that owns something still keeps the later ones away.
+
 ### Inputs that a pointer reads
 
 An input `ref u32` is the number itself and has no address. Where the body makes a pointer
