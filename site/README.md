@@ -17,8 +17,12 @@ site-boot .work/site-host
 Use `--wasm` for compiler tools and examples alone (`site-boot .work/play-host --wasm`),
 or `--prepare` to stop after preparing native tools and the site driver.
 
-[The build](tools/build.lyr) packages Playground tools, then [the generator](tools/ssg.lyr)
-renders both languages. Serve `site/public` at the HTTP origin root; keep
+[The driver](tools/build.lyr) boots the Full tools and packages Playground tools.
+For a site build it then joins [the generator](tools/ssg.lyr) with `--full` and
+executes it in the same workspace. This keeps the
+[chapter catalog](core/chapter_catalog.lyr) out of the raw bootstrap while sharing it
+with the renderers and frame tests.
+The generator renders both languages. Serve `site/public` at the HTTP origin root; keep
 `site/.generated` and `site/.work` outside it.
 
 The native build runs [resolver](tests/resolution.lyr), [macro](tests/macros.lyr),
@@ -171,8 +175,9 @@ answers, and citations; keep `guide/examples/` in sync (verified by the suite).
   and takes the first nonempty translation matching both module and name.
   Join all three programs with `--full` so the resolver checks and lowers
   their Full dependencies before the S0 entry points run.
-- [catalog.lyr](ui/catalog.lyr) maps 0–11 to [Worker chapters](guide/index.json) and the
-  rest to [static pages](guide/static.json). Both use the same
+- [chapter_catalog.lyr](core/chapter_catalog.lyr) maps 0–11 to
+  [Worker chapters](guide/index.json) and the rest to [static pages](guide/static.json).
+  Both use the same
   [Full labels](core/chapter_labels.lyr) for search and navigation. Bit 5 selects
   Japanese for 0–30. Commands 64/65 search. Later chapters
   use byte pairs from 128 (English first). Tag `tutorial` has matching source/input in
