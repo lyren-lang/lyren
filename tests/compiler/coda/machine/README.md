@@ -73,6 +73,11 @@ cut -d'|' -f3 $here/words.thumbv7m.txt | tr -s ' ' '\n' | grep . > "$work/table"
 
 ## A model of the processor
 
+For [population counts](../graph/modules/populations.coda), the model counts
+bits in each of eight bytes for `cnt.8b` and sums the bytes for `addv.8b`.
+The narrow-input mutation drops the high half of the word. Replacing the
+count with a second sum exposes the split shift used by the lifter.
+
 Because the suite runs on Linux x86-64, [processor.lyr](processor.lyr) models AArch64 independently of the encoder using [state.lyr](state.lyr), [memory.lyr](memory.lyr), and interpreter arithmetic (verified vs. Python in [suite 3](../graph/runs.md)). It stops on unknown words or out-of-bounds memory accesses, initializes registers/stack to odd values, and enforces callee-saved registers and zeroed upper `i32` halves.
 
 [scalars.lyr](scalars.lyr) models scalar floats (caller rounds toward zero, flushes subnormals, one NaN; stops if code computes floats before setting `fpcr`, returns/calls out without restoring it, or converts out-of-range floats; preserves NaN bits unless canonical mode is set) and 16-byte `v` registers for [wide copies](../../../../coda/arch/aarch64/README.md#wide-accesses-and-ranges): 33–64 bytes load both blocks before storing; direction mutations use 65 bytes; each loop iteration moves 2 blocks (96 exact, 97 needs an extra block, extra block at 65 risks OOB; 129 and 193 take 2 and 3 iterations including 1-byte gaps). The model also checks all 16 copies of the low byte made by `dup` for memory fills. [Vector lanes](../../../../coda/graph/vectors.md) run in [Linux suite](../linux/README.md) on AArch64. Single-threaded: fences are no-ops, [threads](../../../../coda/system/README.md#threads) run on [macOS](../../darwin/README.md#programs-with-threads), every other `stlxr` fails to test retries, and the max-memory line of [atomics.txt](../graph/atomics.txt) runs only on Linux.

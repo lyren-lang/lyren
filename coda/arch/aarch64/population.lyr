@@ -1,0 +1,207 @@
+// Recognize the population counts of num.u32 and num.u64 by their arithmetic.
+// No names survive in a lifted program. Work before scales folds the shift
+// by four into the sum. Only the final shift may have other readers.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.machine.constants
+
+let env.package.machine.tables
+
+// The twelve operations take at least 72 bytes, even with shared literals.
+let {pub} block : bytes -> u32 -> u32 -> u32 :=
+  | b start stop -> match stop - start < 72 with
+    | true  -> 0
+    | false -> scan b start start stop
+
+let scan : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := match code.operation b at with
+        | 4  -> finish b start at
+        | 12 -> finish b start at
+        | _  -> 0;
+      scan b start (code.after b at) stop
+    )
+
+// The top byte of a product by 0x01010101... sums the byte counts.
+// S0 can split the shift by 56 into a shift by 32, wrap and shift by 24.
+let finish : bytes -> u32 -> u32 -> u32 :=
+  | b start at -> (
+    let t := code.type b at;
+    match right b t at (24 + 32 * t) 16777216 with
+      | false -> 0
+      | true  -> match own b start at 2 1 with
+        | 0    -> 0
+        | from -> match code.operation b from with
+          | 3             -> replace b start at t from
+          | 18 when t = 0 -> split b start at from
+          | _             -> 0
+  )
+
+let split : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start at wrap -> (
+    let high := own b start wrap 2 1;
+    match right b 1 high 32 0 with
+      | false -> 0
+      | true  -> match replace b start at 1 (own b start high 2 1) with
+        | 0 -> 0
+        | _ -> (
+          // The dead wrap takes four bytes. Reuse the original input so
+          // its operand does not need a zero materialized for it.
+          let _ := cells.load b (at + 2) |> cells.store b (wrap + 2);
+          erase b high
+        )
+  )
+
+// Mark the final shr_u in its type byte. The low bit is the input width.
+// The literal still occupies the second operand and needs no register.
+let replace : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start at t product -> match masked b t product 3 16843009 with
+    | false -> 0
+    | true  -> match octets b start t product with
+      | 0     -> 0
+      | input -> (
+        let _ := cells.store b at (12 + 256 * (2 + t));
+        let _ := cells.load b input |> cells.store b (at + 2);
+        let _ := erase b product;
+        let _ := erase b (input - 2);
+        1
+      )
+
+// (fours + (fours >> 4)) & 0x0f0f0f0f...
+let octets : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start t product -> (
+    let mask := own b start product 2 1;
+    match masked b t mask 8 252645135 with
+      | false -> 0
+      | true  -> match binary b start t mask 2 1 1 with
+        | 0   -> 0
+        | sum -> match shift_of b start t sum sum 4 4 16 with
+          | 0     -> 0
+          | shift -> groups b start t sum |> clear_three b mask sum shift
+  )
+
+// pairs - 3 * ((pairs >> 2) & 0x33333333...) adds adjacent two-bit counts.
+let groups : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start t sum -> (
+    let sub    := binary b start t sum 2 2 2;
+    let triple := binary b start t sub 4 1 3;
+    match triple with
+      | 0 -> 0
+      | _ when literal b (triple + 2) 3 0 ->
+        upper_pairs b start t sub triple
+      | _                                 -> 0
+  )
+
+let upper_pairs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start t sub triple -> (
+    let mask := own b start triple 4 1;
+    match masked b t mask 8 858993459 with
+      | false -> 0
+      | true  -> match shift_of b start t sub mask 2 2 4 with
+        | 0     -> 0
+        | shift -> match pairs b start t sub with
+          | 0     -> 0
+          | input -> (
+            let _ := erase b mask;
+            clear_three b sub triple shift input
+          )
+  )
+
+// x - ((x >> 1) & 0x55555555...) counts the bits of each pair.
+// Return the place of x. Value number zero is a valid input.
+let pairs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b start t groups -> (
+    let sub  := binary b start t groups 2 2 2;
+    let mask := own b start sub 4 1;
+    match masked b t mask 8 1431655765 with
+      | false -> 0
+      | true  -> match shift_of b start t sub mask 2 1 2 with
+        | 0     -> 0
+        | shift -> (
+          let _ := erase b mask;
+          let _ := erase b shift;
+          sub + 2
+        )
+  )
+
+// Both uses must name the same value, including after dropping extend_u.
+let shift_of : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start t left parent offset count divisor -> (
+    let shift := own b start parent offset 1;
+    match right b t shift count divisor with
+      | false -> 0
+      | true  -> match cells.load b (shift + 2) with
+        | v when v = cells.load b (left + 2) -> shift
+        | _                                  -> 0
+  )
+
+let binary : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start t parent offset readers op -> match own b start parent offset readers with
+    | 0 -> 0
+    | at when cells.load b at = op + 256 * t -> at
+    | _                                      -> 0
+
+// Return a definition only if all its uses belong to the pattern and it
+// lies in this block. Zero propagates a failed match.
+let own : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start parent offset readers -> match parent with
+    | 0 -> 0
+    | _ -> (
+      let v    := cells.load b (parent + offset);
+      let from := constants.definition b v;
+      match from with
+        | _ when from < start -> 0
+        | _ when cells.load b (tables.wishes + 2 * v) = readers -> from
+        | _                                                     -> 0
+    )
+
+// S0 also spells x >> k as x /u (2^k) for i32.
+let right : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b t at count divisor -> match at with
+    | 0 -> false
+    | _ when cells.load b at = 12 + 256 * t -> literal b (at + 4) count 0
+    | _ when cells.load b at = 4 -> match t with
+      | 0 -> literal b (at + 4) divisor 0
+      | _ -> false
+    | _                          -> false
+
+let masked : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b t at op mask -> match at with
+    | 0 -> false
+    | _ when cells.load b at = op + 256 * t -> literal b (at + 4) mask (mask * t)
+    | _                                     -> false
+
+let literal : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b place low high -> (
+    let v := cells.load b place;
+    match constants.is_known b v with
+      | false -> false
+      | true  -> match constants.low b v with
+        | n when n = low -> constants.high b v = high
+        | _              -> false
+  )
+
+// Disconnect the intermediate reads before allocation. An unused i32 zero
+// takes exactly the six bytes of a binary operation and needs no register.
+let clear_three : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y z input -> match input with
+    | 0 -> 0
+    | _ -> (
+      let _ := erase b x;
+      let _ := erase b y;
+      let _ := erase b z;
+      input
+    )
+
+let erase : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := cells.store b at 0;
+    cells.store4 b (at + 2) 0
+  )
