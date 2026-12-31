@@ -86,7 +86,9 @@ The second lookup finds no byte, so you get `D-`. With index 0 in both places yo
 
 ## Keep the digit you recognized {#echo-digit}
 
-Return to one lookup. Replace `"D"` with `"${u8 b - 48}"`. The guard order guarantees a byte from 48 through 57, so subtracting the [ASCII offset](/learn/hello/#decimal-digits) gives a number from 0 through 9.
+Return to one lookup. Interpolating the digit in `classify` allocates a string and can run out of memory. In the `env.core` imports, replace `mem.(ref)` with `effect.(fail), failure.(oom), mem.(alloc, ref)`. In the type of `classify`, change `-> string :=` to `-> string / alloc, fail oom :=`.
+
+Replace `"D"` with `"${u8 b - 48}"`. The guard order guarantees a byte from 48 through 57, so subtracting the [ASCII offset](/learn/hello/#decimal-digits) gives a number from 0 through 9.
 
 For `"7"`, the byte is 55. The subtraction gives the number 7 and interpolation writes that number as the digit `7`. Try `"/"` and `":"` too. Neither reaches the subtraction.
 

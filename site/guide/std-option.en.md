@@ -159,7 +159,7 @@ lyr check forgotten.lyr
 ```
 
 ```text
-forgotten.lyr:17:13  error[N30] Some values match nothing here, such as err _. Add | err _ -> and its result
+forgotten.lyr:19:13  error[N30] Some values match nothing here, such as err _. Add | err _ -> and its result
   |   | time -> match with (attempt problem) (minutes time) with
   |             ^
 ```

@@ -53,7 +53,7 @@ test('the full dialect names the place and the reason of an error', async () => 
     assert.equal(ok, false)
     return [code, line, column, source.slice(start, end)]
   }
-  assert.deepEqual((await place(read('forgotten.lyr'))).slice(0, 3), ['N30', 17, 13])
+  assert.deepEqual((await place(read('forgotten.lyr'))).slice(0, 3), ['N30', 19, 13])
   const print = 'let env.core.io.(println)\n\n'
   const unknown = print + '// 𠮷\nlet main :=\n  | () -> println "𠮷${total}"\n'
   assert.deepEqual(await place(unknown), ['N30', 5, 24, 'total'])

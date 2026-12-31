@@ -57,7 +57,7 @@ module.exports = ({ test, example, full }) => {
       '5 is odd\na quarter is 2\n')
     for (const source of [
       months.replace('days[n & 7]', 'days[n]'),
-      program('failures').replace('quarter : u32 -> u32 / fail string', 'quarter : u32 -> u32'),
+      program('failures').replace('/ fail string, alloc, fail oom', '/ alloc, fail oom'),
       program('tune').replace('let tune := (', 'let tune := (\n  | twice tune')
     ]) {
       const reply = await full('check', source)

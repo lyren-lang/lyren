@@ -78,7 +78,11 @@ test('indexed lessons distinguish missing bytes from data', async () => {
     ['guards', '7', 'D\n', [
       ['', '-\n'], ['\n', '?\n'], ['/', '?\n'], ['0', 'D\n'], ['9', 'D\n'], [':', '?\n'],
       ['7A', 'D\n'], ['あ', '?\n'], ['7A', '?\n', ['slice.get 0', 'slice.get 1']],
-      ['9', '?\n', ['b < 58', 'b < 57']], ['7', '7\n', ['"D"', '"${u8 b - 48}"']]
+      ['9', '?\n', ['b < 58', 'b < 57']],
+      ['7', '7\n',
+        ['mem.(ref)', 'effect.(fail), failure.(oom), mem.(alloc, ref)'],
+        ['-> string :=', '-> string / alloc, fail oom :='],
+        ['"D"', '"${u8 b - 48}"']]
     ]],
     ['packets', 'AZ', 'Z\n', [
       ['', '?\n'], ['A', '?\n'], ['A\n', 'A\n'], ['ZA', 'Z\n'], ['ZZ', 'Z\n'],
@@ -195,9 +199,9 @@ async function checkLessons(lessons) {
     const source = example(name)
     const literal = JSON.stringify(sample)
     assert.ok(source.includes(literal), name)
-    for (const [input, output, edit] of [[sample, expected], ...edits]) {
+    for (const [input, output, ...changes] of [[sample, expected], ...edits]) {
       let code = source.replace(literal, () => JSON.stringify(input))
-      if (edit) {
+      for (const edit of changes) {
         assert.ok(code.includes(edit[0]), name)
         code = code.replace(...edit)
       }

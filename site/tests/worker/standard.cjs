@@ -68,7 +68,7 @@ module.exports = function standardPrograms({ test, example, read, full }) {
     const clock = program('clock')
     const missing = program('forgotten')
     assert.equal(missing, clock.replace(/^    \| err what .*\n/m, ''))
-    await refused(missing, [17, 13, 'match'])
+    await refused(missing, [19, 13, 'match'])
     await output(clock, '7:30 is minute 450 of the day\n7 is minute 420 of the day\n' +
       '7:3o has no digit at offset 1\n7:90 is too large\n')
 
