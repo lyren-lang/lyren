@@ -12,6 +12,7 @@ Neither the HTTP endpoints nor their batch protocol accept these entries.
 | --- | --- | --- |
 | `lyren-lift-v1` | lift identity, lift request, image, optimizer identity, passes | Complete optimized Coda module |
 | `lyren-optimize-v1` | optimizer identity, passes, input module | Complete optimized Coda module |
+| `lyren-cut-v1` | next_coda, coda_lower, coda_finish and optimizer identities, object passes, fields of request O | Optimized separate object |
 | `lyren-s0-test-v3` | target, B0 image, case filter, `suite_key`, `suite`, `interfaces`, `c0_wide`, runner identities | Successful suite stdout |
 
 For an [optimized profile](optimize.lyr) the hit skips lifting and optimization.
@@ -20,6 +21,22 @@ construction. A miss can still reuse the [per-function log](../../coda/graph/mem
 Both paths run the requested lowerer, including any stack limit. Only a complete
 `CODA` answer can be published. A refusal, a continuation and plain fallback
 code never fill a module slot.
+
+### Separate compilation
+
+[Separate compilation](next.md#modules-and-files) can reuse a provider after
+an edit to the entry point. Each object lookup follows checking, settlement
+and staging. Request `O` includes the host selector, module number, entry
+flag, data offset, text room, memory pages, marks and tree in that order.
+A [hit](../cli/separate.lyr) skips the three Coda filters and local passes
+for that object. Linking, whole-program optimization and host lowering
+still follow their usual paths. The trace records `module.hit` and
+`module.miss` for objects as well as the linked module.
+
+A writer pays for each new slot. Use a shared directory when repeated
+reads can cover that cost. Only save a [successful optimization](../cli/improved.lyr)
+whose DATA section has the same length as the raw object's. The next
+offset must be identical on a hit and a miss.
 
 ## When to save a test report
 
