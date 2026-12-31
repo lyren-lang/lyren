@@ -696,3 +696,267 @@ let main : () -> (u32, u32, u32) / alloc, fail oom :=
     let h := one (box 4);
     (f 5, g 4, h 5)
   )
+
+=== partial_writes_record
+// The partial application has the address of the cell.
+let pair := (a : cell u32, b : u32)
+
+let set : ref pair -> u32 -> () / state :=
+  | r n -> cell.set r.a n
+
+let {pub} main : () -> u32 / state :=
+  | () -> (
+    let r := pair (a := cell 1, b := 2);
+    let f := set r;
+    f 99;
+    cell.get r.a
+  )
+
+=== partial_reads_record
+let pair := (a : cell u32, b : u32)
+
+let get : ref pair -> u32 -> u32 / state :=
+  | r _ -> cell.get r.a
+
+let {pub} main : () -> u32 / state :=
+  | () -> (
+    let r := pair (a := cell 1, b := 2);
+    let f := get r;
+    cell.set r.a 99;
+    f 0
+  )
+
+=== partial_writes_option
+let set : ref (option (cell u32)) -> u32 -> () / state :=
+  | o n -> match o with
+    | some c -> cell.set c n
+    | none   -> ()
+
+let {pub} main : () -> u32 / state :=
+  | () -> (
+    let o := some (cell (u32 1));
+    let f := set o;
+    f 99;
+    match o with
+      | some c -> cell.get c
+      | none   -> 0
+  )
+
+=== partial_writes_result
+let make : u32 -> result (cell u32) u32 :=
+  | n -> ok (cell n)
+
+let set : ref (result (cell u32) u32) -> u32 -> () / state :=
+  | r n -> match r with
+    | ok c  -> cell.set c n
+    | err _ -> ()
+
+let {pub} main : () -> u32 / state :=
+  | () -> (
+    let r := make 1;
+    let f := set r;
+    f 99;
+    match r with
+      | ok c  -> cell.get c
+      | err n -> n
+  )
+
+=== partial_holds_inner_loan
+let pair := (a : cell u32, b : u32)
+
+let set : (ref pair, u32) -> u32 -> () / state :=
+  | (r, _) n -> cell.set r.a n
+
+let put : ref pair -> u32 / state :=
+  | r -> (
+    let f := set (r, 1);
+    f 99;
+    cell.get r.a
+  )
+
+let {pub} main : () -> u32 / state :=
+  | () -> (
+    let r := pair (a := cell 1, b := 2);
+    put r
+  )
+
+=== partial_lends_a_part
+// The array of the result lies in the frame of main.
+let row := (xs : array u32 2, b : u32)
+
+let part : ref row -> u32 -> ref (array u32 2) :=
+  | r _ -> r.xs
+
+let go : ref row -> ref (array u32 2) :=
+  | r -> (
+    let f := part r;
+    f 0
+  )
+
+let {pub} main : () -> u32 :=
+  | () -> (
+    let r := row (xs := [97, 2], b := 3);
+    let xs := go r;
+    xs[0] + xs[1]
+  )
+
+=== views_of_lent_records
+// An environment has the address of each cell, array and vec that a loan of a record
+// or an option leads to, and a copy of the other words.
+let whole := (
+  name : string,
+  c    : cell u32,
+  xs   : array u32 3,
+  far  : option (cell u32),
+  more : vec u32
+)
+
+let pair := (n : u32, one : whole, two : option whole)
+
+let bump : ref (cell u32) -> u32 -> u32 / state :=
+  | c n -> (
+    cell.set c (cell.get c + n);
+    cell.get c
+  )
+
+let far_of : ref (option (cell u32)) -> u32 -> u32 / state :=
+  | (some c) n -> bump c n
+  | none _     -> 4
+
+let touch : ref whole -> u32 -> u32 / state :=
+  | r n -> (
+    let a := bump r.c n;
+    let b := far_of r.far n;
+    a + b * 10 + r.xs[2] * 1000 + slice.len (vec.view r.more)
+  )
+
+let maybe : ref (option whole) -> u32 -> u32 / state :=
+  | (some r) n -> touch r n
+  | none _     -> 9
+
+// The environment owns x, and only lends r.
+let both : whole -> ref whole -> u32 -> u32 / state :=
+  | x r n -> touch x n + touch r 2
+
+let make : u32 -> whole / alloc, fail oom :=
+  | n -> (
+    let more : vec u32 := mut (vec.empty ());
+    let _ := vec.push n more;
+    whole (
+      name := "a",
+      c    := cell n,
+      xs   := [1, 2, n],
+      far  := some (cell (n + 1)),
+      more := more
+    )
+  )
+
+let burn : u32 -> u32 :=
+  | n -> (
+    let xs := [n, n, n, n, n, n, n, n];
+    xs[3]
+  )
+
+let on : ref pair -> (u32, u32, u32) / state :=
+  | p -> (
+    let f := touch p.one;
+    let g := maybe p.two;
+    let h := | (n : u32) -> touch p.one n + maybe p.two 1 + p.n;
+    let a := f 1;
+    let _ := burn a;
+    (a, g 2, h 3)
+  )
+
+let main :=
+  | () -> (
+    let p := pair (n := 5, one := make 3, two := some (make 4));
+    let r := make 6;
+    let f := both (make 7) r;
+    let a := f 1;
+    let _ := burn a;
+    cell.set r.c 40;
+    let g := touch r;
+    (on p, on p, a, g 1, touch p.one 0)
+  )
+
+=== views_of_lent_sums
+// As above, for a sum. An owner is lent.
+let disc := (c : cell u32, k : u16)
+
+let shape := (
+  | plain
+  | round disc
+)
+
+let whole := (
+  c    : cell u32,
+  form : shape,
+  held : box u32
+)
+
+let pair := (n : u32, one : whole, two : option whole)
+
+let bump : ref (cell u32) -> u32 -> u32 / state :=
+  | c n -> (
+    cell.set c (cell.get c + n);
+    cell.get c
+  )
+
+let form_of : ref shape -> u32 -> u32 / state :=
+  | plain _     -> 5
+  | (round d) n -> bump d.c n
+
+let held_of : ref (box u32) -> u32 :=
+  | box n -> n
+
+let touch : ref whole -> u32 -> u32 / state :=
+  | r n -> (
+    let a := bump r.c n;
+    let c := form_of r.form n;
+    a + c * 100 + held_of r.held
+  )
+
+let maybe : ref (option whole) -> u32 -> u32 / state :=
+  | (some r) n -> touch r n
+  | none _     -> 9
+
+// The environment owns x, and only lends r.
+let both : whole -> ref whole -> u32 -> u32 / state :=
+  | x r n -> touch x n + touch r 2
+
+let make : u32 -> whole / alloc, fail oom :=
+  | n -> (
+    whole (
+      c    := cell n,
+      form := round (disc (c := cell 2, k := 3)),
+      held := box n
+    )
+  )
+
+let burn : u32 -> u32 :=
+  | n -> (
+    let xs := [n, n, n, n, n, n, n, n];
+    xs[3]
+  )
+
+let on : ref pair -> (u32, u32, u32) / state :=
+  | p -> (
+    let f := touch p.one;
+    let g := maybe p.two;
+    let h := | (n : u32) -> touch p.one n + maybe p.two 1 + p.n;
+    let a := f 1;
+    let _ := burn a;
+    (a, g 2, h 3)
+  )
+
+let main :=
+  | () -> (
+    let p := pair (n := 5, one := make 3, two := some (make 4));
+    let r := make 6;
+    let f := both (make 7) r;
+    let a := f 1;
+    let _ := burn a;
+    cell.set r.c 40;
+    let g := touch r;
+    (on p, on p, a, g 1, touch p.one 0)
+  )

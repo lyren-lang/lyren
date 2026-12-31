@@ -86,7 +86,9 @@ let cl_add_cap :
       )
       | _ when 0 < view -> cc + cl_push_cap b e f node binder known view (cs + cc) 0
       | _ when opposite (cl_can_hold e f last ty at) ->
-        unsupported e missing_type_form (node_start b node)
+        match cap_lent e f binder ty at with
+          | 0    -> unsupported e missing_type_form (node_start b node)
+          | lent -> cc + cl_push_cap b e f node binder known lent (cs + cc) 0
       | _ when opposite (cap_lends e f ty at)    ->
         unsupported e missing_type_form (node_start b node)
       | _ when exact_leaves e f clause binder ty -> (
@@ -123,41 +125,15 @@ let cap_view : bytes -> u32 -> u32 -> u32 :=
   | e ty at -> match type_kind e (resolve e (coda_unloan e ty)) with
     | 15 -> 0
     | _ when coda_holds_place e (coda_unloan e ty) false true 0 ->
-      cap_view_part e (coda_unloan e ty) 0 at
+      coda_lent_view e (coda_unloan e ty) at
     | _                                                         -> 0
 
-let cap_view_part : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e ty depth at -> (
-    let t := resolve e ty;
-    match type_kind e t with
-      | _ when 12 < depth -> 0
-      | 15                -> new_type e type_ref t 0 0 at
-      | 44 -> (
-        let first := cap_view_part e (type_first e t) (depth + 1) at;
-        match type_second e t with
-          | _ when first = 0 -> 0
-          | 0                -> new_type e type_product first 0 0 at
-          | rest -> match cap_view_part e rest (depth + 1) at with
-            | 0    -> 0
-            | last -> new_type e type_product first last 0 at
-      )
-      | 8  ->
-        cap_view_part e (type_first e t) (depth + 1) at
-      | _ when coda_holds_place e t true true 0 -> match coda_fields_of e t with
-        | 0     -> 0
-        | field -> cap_view_fields e field (depth + 1) at
-      | _ when coda_is_words e t at -> t
-      | _                           -> 0
-  )
-
-let cap_view_fields : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e field depth at -> match cap_view_part e (field_type e field) depth at with
-    | 0     -> 0
-    | first -> match next_field e field with
-      | 0    -> new_type e type_product first 0 0 at
-      | next -> match cap_view_fields e next depth at with
-        | 0    -> 0
-        | rest -> new_type e type_product first rest 0 at
+// The same for any other value whose contents a closure may not copy. A place that
+// changes has other words, see lower_local_read.
+let cap_lent : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f binder ty at -> match writer_is_place f binder with
+    | true  -> 0
+    | false -> coda_lent_view e (coda_unloan e ty) at
 
 // What stands for a known callee in an environment is the word of its own one. That has
 // the type of the function if it may own something, so whoever takes it along drops it.
@@ -268,7 +244,8 @@ let cl_copies_place : bytes -> u32 -> u32 -> bool :=
     | 0 -> false
     | _ -> (
       let arrow := resolve e fn;
-      match coda_holds_place e (type_first e arrow) true false 0 with
+      let held  := coda_env_type e (type_first e arrow) 0;
+      match coda_holds_place e held true false 0 with
         | true  -> true
         | false -> cl_copies_place e (type_second e arrow) (n - 1)
     )
@@ -341,7 +318,8 @@ let cl_args_room : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
     | _ when k = 0              -> (off, align)
     | _ -> (
       let arrow := resolve e ty;
-      let (size, own) := cl_arg_layout e (type_first e arrow) at;
+      let (size, own) := cl_arg_layout e
+        (coda_env_type e (type_first e arrow) at) at;
       let (_, next)   := cl_place e (size, own) off at;
       cl_args_room e (type_second e arrow) (k - 1) next (larger align own) at
     )
@@ -352,8 +330,8 @@ let cl_store_arrows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -
     | _ when k = 0              -> off
     | _ -> (
       let arrow := resolve e ty;
-      let dom   := type_first e arrow;
-      let cnt   := coda_flat_count e f dom at;
+      let dom   := coda_env_type e (type_first e arrow) at;
+      let cnt   := coda_flat_count e f (type_first e arrow) at;
       let (start, next) := cl_place e (cl_arg_layout e dom at) off at;
       let _ := heap_store_value e f dom addr start vs at;
       cl_store_arrows e f (type_second e arrow) (k - 1) addr next (vs + cnt) at

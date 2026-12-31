@@ -1,0 +1,127 @@
+// How an environment holds a loan of a record, an option or a sum with a cell, an array
+// or a vec in it. A copy of their bytes would miss what someone writes into a cell, and
+// an address in a copy ends with it. So the environment has the address of each of them,
+// and the words of all other parts. As a type that is a view: `ref t` for each such part.
+// It has the same words as the value, so either type loads and stores them.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The type under which a partial application holds an input: a view of what a loan in it
+// lends, or `ty` itself.
+let coda_env_type : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> (
+    let t    := resolve e ty;
+    let slot := type_env_base + coda_fact_index t * 4;
+    match coda_fact_known e t fact_closed with
+      | false -> new_env_type e t at
+      | true  -> match load_word e slot with
+        | 0    -> (
+          let held := new_env_type e t at;
+          let _    := store_word e slot held;
+          held
+        )
+        | held -> held
+  )
+
+let new_env_type : bytes -> u32 -> u32 -> u32 :=
+  | e t at -> match true with
+    | _ when coda_type_too_large e t -> t
+    | _ when opposite (coda_holds_place e t true false 0) -> t
+    | _ -> match lent_part e t false 0 at with
+      | 0    -> t
+      | held -> held
+
+// The view of what a closure only lends, or zero.
+let coda_lent_view : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> lent_part e ty true 0 at
+
+// The view of a part, or zero if it has none. Behind a loan the parts are `lent`. All
+// others belong to who holds the view, so they stay as they are.
+let lent_part : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | e ty lent depth at -> (
+    let t    := resolve e ty;
+    let deep := depth + 1;
+    match true with
+      | _ when 12 < depth -> 0
+      | _ when type_kind e t = type_ref ->
+        match coda_holds_place e t true false depth with
+          | false -> t
+          | true  -> lent_part e (type_first e t) true deep at
+      | _ when lent_whole e t lent -> match lent with
+        | false -> t
+        | true  -> match coda_is_words e t at with
+          | true  -> t
+          | false -> new_type e type_ref t 0 0 at
+      | _ -> match type_kind e t with
+        | 7  -> lent_pair e type_option (lent_part e (type_first e t) lent deep at) 0 at
+        | 33 -> (
+          let good := lent_part e (type_first  e t) lent deep at;
+          let bad  := lent_part e (type_second e t) lent deep at;
+          match bad with
+            | 0 -> 0
+            | _ -> lent_pair e type_result good bad at
+        )
+        | 44 -> lent_joined e (lent_part e (type_first e t) lent deep at)
+          (type_second e t) (lent_rest e (type_second e t) lent deep at) at
+        | 43 when opposite (family_record e (type_second e t)) -> (
+          let first := first_constructor e (type_second e t);
+          lent_joined e (prim type_u32) first (lent_cases e t first lent deep at) at
+        )
+        | 6 when fields_of e t = 0 -> lent_part   e (type_second    e t) lent deep at
+        | 6  -> lent_fields e (coda_fields_of e t) lent deep at
+        | 27 -> lent_fields e (coda_fields_of e t) lent deep at
+        | 43 -> lent_fields e (coda_fields_of e t) lent deep at
+        | _  -> 0
+  )
+
+// Whether a part needs no look inside: a place with an address of its own, or one that
+// holds neither such a place nor, if it is not lent, a loan of one.
+let lent_whole : bytes -> u32 -> bool -> bool :=
+  | e t lent -> match lent with
+    | false -> opposite (coda_holds_place e t true false 0)
+    | true  -> match true with
+      | _ when coda_lends_address e t -> true
+      | _ when is_sized e t           -> true
+      | _                             -> opposite (coda_holds_place e t true true 0)
+
+let lent_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e kind first second at -> match first with
+    | 0 -> 0
+    | _ -> new_type e kind first second 0 at
+
+// A product is a list: one type for each part, the last with nothing behind it. `more`
+// is zero if there is no further part, and `rest` is the view of all of them.
+let lent_joined : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e first more rest at -> match true with
+    | _ when more = 0 -> lent_pair e type_product first 0 at
+    | _ when rest = 0 -> 0
+    | _               -> lent_pair e type_product first rest at
+
+let lent_rest : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | e rest lent depth at -> match rest with
+    | 0 -> 0
+    | _ -> lent_part e rest lent depth at
+
+let lent_fields : bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | e field lent depth at -> match field with
+    | 0 -> 0
+    | _ -> (
+      let next := next_field e field;
+      lent_joined e (lent_part e (field_type e field) lent depth at) next
+        (lent_fields e next lent depth at) at
+    )
+
+// The parts of all constructors, each with words of its own. Those that the value does
+// not use are zero.
+let lent_cases : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | e t ctor lent depth at -> match ctor with
+    | 0 -> 0
+    | _ -> (
+      let next    := later_constructor e (type_second e t) ctor;
+      let payload := coda_ctor_payload e ctor t at;
+      let first   := match payload with
+        | 0 -> prim type_unit
+        | _ -> lent_part e payload lent depth at;
+      lent_joined e first next (lent_cases e t next lent depth at) at
+    )

@@ -395,7 +395,7 @@ The second table has what is only not built. No chapter speaks against it.
 | A cleanup of a cancelled child that fails with an owner of more than 64 bytes, or with one that has other parts than `bool` and `u32` | None yet |
 | A `join` or a `race` with tasks that a function or a value gets. One that has a name or a `match` around it [runs](suspension.md#tasks-of-a-scope) if each use awaits it, or each one is a child of a group | None yet |
 | An owner with a destructor in an arm of a `match`, in a unit that also has a `nat` or an `int` of no known range, such as `1 < 2` | None yet |
-| A closure over a loan of a record or an option that holds a cell, a vec or an array | `TYP.ARRAY.337`, `TYP.ARRAY.376` to `384`, `EFF.HANDLE.255`, `MEM.OWN.053` |
+| A closure that outlives the block of the array or the provider that it reads, and one that composes functions with functions as inputs | `TYP.ARRAY.337`, `EFF.HANDLE.255`, `MEM.OWN.053` |
 | A function that gives a provider, alone or in a value | `MEM.ALLOC.072`, `MEM.ALLOC.084`, `RUN.STORE.047`, `kept_counter` |
 | A `with` whose block makes the provider | `MEM.PLACE.332` |
 | A `spawn` in a turn that may go on without its result. The scope needs [room for each turn](suspension.md#9-what-stays-open) ([#3582](https://github.com/lyren-lang/lyren/issues/3582)). In an arm without `next` it runs | `MEM.BORROW.427`, `scope_repeated_spawn`, [`scope_spawn_around_last_turn`, `scope_spawn_before_next`](../../tests/compiler/coda/next/program_refusals.txt) |
