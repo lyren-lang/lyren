@@ -151,7 +151,13 @@ end of the type, so it is not one more than `i` until a proof says that the sum 
   width fits if either operand is a literal zero or one. For a literal
   factor `d ≥ 2`, the greatest allowed `j` must be at most
   `floor((2^w - 1) / d)`. For example, `85 * 3` fits in `u8` and `86 * 3`
-  does not. For subtraction of `u32`, `j - 0` always fits. With a positive
+  does not.
+  For a free `u64`, the prover can use the same guard when it puts
+  `j` strictly below `2^32 - 1`. A numeral step holds one unsigned
+  word, so even the product of the two operands fits in 64 bits.
+  Without that bound a nonzero literal can still overflow, and the
+  ordinary search checks representability.
+  For subtraction of `u32`, `j - 0` always fits. With a positive
   literal `d`, a guard `n ≤ j` suffices for `j - d` when `d ≤ n`, and
   `n < j` suffices when `d - 1 ≤ n`.
   A left shift of a word by a literal count `d` from 1 to 31 fits when
