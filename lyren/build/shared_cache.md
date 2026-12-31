@@ -175,7 +175,7 @@ HTTP tests used macOS `httpd 2.4.67` (single-process), `curl 8.7.1`, and
 
 ### Incremental HTTP lookups
 
-Tracks [#3948](https://github.com/ubugeeei-prod/lyren/issues/3948): `04912ea95` vs.
+Tracks [#3948](https://github.com/lyren-lang/lyren/issues/3948): `04912ea95` vs.
 `delta_safe` (21 alternating pairs/row = 9 + 12, p95 = 20th value; 3-consumer overlay
 [packages](tests/packages/) + [writes](tests/writes/) from
 [workspace.md](../../.x/bench/workspace.md#rebuilds-after-library-edits) at `--jobs 1` for

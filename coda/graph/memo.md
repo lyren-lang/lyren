@@ -130,7 +130,7 @@ A boot would gain little from one. It takes a tool whose text is the same
 [from the install before](../../lyren/bootstrap/b0/native/README.md#reuse) and asks only for
 the others, and most of these are far larger than what a log can hold. With the logs of the
 boot before it, the 8 tools that
-[one fix of the checker](https://github.com/ubugeeei-prod/lyren/commit/530c9c714) changes took
+[one fix of the checker](https://github.com/lyren-lang/lyren/commit/530c9c714) changes took
 2.38 s of processor time in `optimize` instead of 2.78 s, on four processors about 0.1 s of
 a boot. The logs of all 58 tools have 250 MB, and a boot in which no tool had changed at all
 would still take 7.0 s in `optimize` instead of 9.3 s.

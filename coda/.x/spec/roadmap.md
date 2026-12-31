@@ -164,7 +164,7 @@ that only a JSON case covered got a case of Wire v2 before the JSON one went.
 [#3819](https://github.com/lyren-lang/lyren/issues/3819) has the list of each step.
 
 The gate of phase 2 names suites 75 and 84 on Apple silicon. Neither had run there when
-the phase landed. Both [passed](https://github.com/ubugeeei-prod/lyren/actions/runs/52401659025)
+the phase landed. Both [passed](https://github.com/lyren-lang/lyren/actions/runs/52401659025)
 on 2026-12-28 for the first time, after Wire v1 was gone. Suite 75 ran its native programs and
 those of Program mode as arm64 code of `aarch64_macos`, so the code of `x64_linux` runs on
 Linux alone. Suite 84 has no native programs. `coda_native` runs in every job on a Mac.

@@ -61,7 +61,7 @@ order explains: two threads that both miss the word of the other, a word that co
 the text behind it, two readers that see two words in different orders, and a token that
 comes back twice or never. All four counts have to be zero. On x86-64 they were in each of
 200 runs. The [suite of the Mac](../darwin/README.md) has the test too, since the processors
-there give up more orders. Its [first run](https://github.com/ubugeeei-prod/lyren/actions/runs/52713457034/job/163141135618)
+there give up more orders. Its [first run](https://github.com/lyren-lang/lyren/actions/runs/52713457034/job/163141135618)
 on Apple silicon passed.
 
 A count of zero says something only if the threads meet in a cell. With `seen` as its

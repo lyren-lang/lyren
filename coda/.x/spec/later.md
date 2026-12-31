@@ -152,7 +152,7 @@ Module digests hash `.cw` without `0x80 NAMES`, matching container section 4 ([A
 | Do upstream sessions return? | Unknown; nothing here requires them |
 | When is a section 2 feature dropped permanently? | No rule; suggested: once lowering is complete and measurements show no loss |
 
-[old]: https://github.com/ubugeeei-prod/lyren/tree/683260f6e/coda/.x/spec
+[old]: https://github.com/lyren-lang/lyren/tree/683260f6e/coda/.x/spec
 [l15]: ../../../lyren/.x/spec/15-numeric.md#floating-semantics
 [l21]: ../../../lyren/.x/spec/21-resources.md
 [l22]: ../../../lyren/.x/spec/22-memory.md#operations

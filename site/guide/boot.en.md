@@ -109,7 +109,7 @@ The [diagnostic](https://github.com/lyren-lang/lyren/blob/main/tests/next/transc
 
 ## Build time and storage on Blacksmith {#blacksmith}
 
-This [Blacksmith run](https://github.com/ubugeeei-prod/lyren/actions/runs/51966016779/job/160669837427) used Ubuntu 24.04 with 32 vCPUs on 27 December 2026 (JST). These are observations from one job. Runner load and cache state can change the results.
+This [Blacksmith run](https://github.com/lyren-lang/lyren/actions/runs/51966016779/job/160669837427) used Ubuntu 24.04 with 32 vCPUs on 27 December 2026 (JST). These are observations from one job. Runner load and cache state can change the results.
 
 After checkout, `./x boot` took about 5.14 seconds. The job ran `./x check` and then `./x build`. The build took about 64 ms and reported 86 Built and 2 Reused entries. Both times measure the interval between the start of a step and the next step in the job log.
 

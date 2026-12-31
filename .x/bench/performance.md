@@ -41,7 +41,7 @@ Contributing PRs on the same Mac (compare within each row only due to varying lo
 
 ## Blacksmith reports
 
-The [Linux x86-64 run](https://github.com/ubugeeei-prod/lyren/actions/runs/50754338030) ([native log](https://github.com/ubugeeei-prod/lyren/actions/runs/50754338030/job/156618261065)) recorded a 25,411-byte Lyren ELF and 880.966 ms median for the [recurrence](README.md) (7 verified runs after 1 warmup, incl. pipes/startup, excl. compile; Zig unavailable). The [resources workflow](../../.github/workflows/resources.yml) archives `index.md` and samples for 30 days in `lyren-resources-<run>-<attempt>` and `lyren-coverage-…`; [resource guards](../resources.lyr) check RSS, binary sizes and disk (4 profiles); [native.lyr](native.lyr) records native timings/RSS; scheduled/manual runs add Hyperfine miss/hit and [synthetic graphs](scale.md).
+The [Linux x86-64 run](https://github.com/lyren-lang/lyren/actions/runs/50754338030) ([native log](https://github.com/lyren-lang/lyren/actions/runs/50754338030/job/156618261065)) recorded a 25,411-byte Lyren ELF and 880.966 ms median for the [recurrence](README.md) (7 verified runs after 1 warmup, incl. pipes/startup, excl. compile; Zig unavailable). The [resources workflow](../../.github/workflows/resources.yml) archives `index.md` and samples for 30 days in `lyren-resources-<run>-<attempt>` and `lyren-coverage-…`; [resource guards](../resources.lyr) check RSS, binary sizes and disk (4 profiles); [native.lyr](native.lyr) records native timings/RSS; scheduled/manual runs add Hyperfine miss/hit and [synthetic graphs](scale.md).
 
 ## Proof checking
 
@@ -89,7 +89,7 @@ Since `15c7f4179` commands discover imported modules from the root. Fixing doubl
 
 Blacksmith Linux x86-64 (4 vCPUs), [Hyperfine workflow](../../.github/workflows/resources.yml), median wall ms (cumulative; load varies):
 
-| Workload | Runs | [af91b76](https://github.com/ubugeeei-prod/lyren/actions/runs/50754966909) | [445f8cd](https://github.com/ubugeeei-prod/lyren/actions/runs/50755806705) | [63037e4](https://github.com/ubugeeei-prod/lyren/actions/runs/50760417174) |
+| Workload | Runs | [af91b76](https://github.com/lyren-lang/lyren/actions/runs/50754966909) | [445f8cd](https://github.com/lyren-lang/lyren/actions/runs/50755806705) | [63037e4](https://github.com/lyren-lang/lyren/actions/runs/50760417174) |
 | --- | ---: | ---: | ---: | ---: |
 | `lyr build //bootstrap:compiler` miss / hit | 5 / 10 | 5269.08 / 2793.29 | 3280.78 / 273.95 | 1733.64 / 143.50 |
 | [Synthetic graph](scale.md): 1k / 10k / 100k nodes | 5 | 345.13 / 1121.19 / 8808.33 | 330.78 / 1154.00 / 9036.13 | 177.59 / 596.07 / 4834.10 |

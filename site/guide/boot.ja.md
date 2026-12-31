@@ -109,7 +109,7 @@ lyr=$(cat .work/boot-path)
 
 ## Blacksmith でのビルド時間と容量 {#blacksmith}
 
-2026 年 12 月 27 日（日本時間）に [Blacksmith のジョブ](https://github.com/ubugeeei-prod/lyren/actions/runs/51966016779/job/160669837427) で観測した 1 回分の値です．Ubuntu 24.04，32 vCPU を使いました．ベンチマークの中央値や性能保証ではありません．
+2026 年 12 月 27 日（日本時間）に [Blacksmith のジョブ](https://github.com/lyren-lang/lyren/actions/runs/51966016779/job/160669837427) で観測した 1 回分の値です．Ubuntu 24.04，32 vCPU を使いました．ベンチマークの中央値や性能保証ではありません．
 
 チェックアウト後の `./x boot` は約 5.14 秒で，その後に `./x check` を挟んでから実行した `./x build` は約 64 ミリ秒でした．この 2 つはジョブの各ステップの開始から次のステップ開始までをログの時刻から求めた概算です．後者には 86 件の Built と 2 件の Reused が記録されています．
 

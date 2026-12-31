@@ -23,4 +23,4 @@ Choose the format first. The tools read and write one of them, Wire v2.
 - Text that starts with `module @name`, and strings such as `coda.v1.core`, come from
   the [old chapters][old]. No tool reads them.
 
-[old]: https://github.com/ubugeeei-prod/lyren/tree/683260f6e/coda/.x/spec
+[old]: https://github.com/lyren-lang/lyren/tree/683260f6e/coda/.x/spec

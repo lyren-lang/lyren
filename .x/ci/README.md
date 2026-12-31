@@ -56,22 +56,22 @@ median was 43.5 seconds and that of `documents` was 36.5. The cache tests moved 
 them after the documents.
 
 In the next sample of 14 successful runs through
-[52465643812](https://github.com/ubugeeei-prod/lyren/actions/runs/52465643812),
+[52465643812](https://github.com/lyren-lang/lyren/actions/runs/52465643812),
 `commands` still finished last each time. Its median was 41 seconds, against
 37 for `boots` and 39 for each other group. Moving the whole
 [fuzz suite](../../tests/compiler/fuzz/runner.lyr) to `boots` overshot the gap.
-In the [trial](https://github.com/ubugeeei-prod/lyren/actions/runs/52468887757/job/162315508028)
+In the [trial](https://github.com/lyren-lang/lyren/actions/runs/52468887757/job/162315508028)
 those groups took 27 and 48 seconds respectively. Instead, start fuzz at
 the beginning of the command tests and check its result at the end. It
 uses its own copy of the tools because other suites replace the runner
 and test what happens when a tool changes.
 
 After that change, eight successful pull requests through
-[52501170505](https://github.com/ubugeeei-prod/lyren/actions/runs/52501170505)
+[52501170505](https://github.com/lyren-lang/lyren/actions/runs/52501170505)
 had median times of 41 seconds for `programs`, 40 for `documents` and 27 for
 `commands`. Moving the [Coda package builds](../../lyren/build/tests/coda.lyr)
 and the Mac units to `commands` took [49 seconds for that group and 24 for
-`programs`](https://github.com/ubugeeei-prod/lyren/actions/runs/52510717987/job/162455516528).
+`programs`](https://github.com/lyren-lang/lyren/actions/runs/52510717987/job/162455516528).
 Keep the package builds in `programs`. Run the smaller
 [division suite](../../lyren/build/tests/division.lyr) and the Mac units
 in `commands` after the fuzz runner exits. Each has its own work directory.
@@ -79,17 +79,17 @@ Without a group the driver runs both once, after the document and shared
 cache tests.
 
 After #6382, `documents` finished last in eight successful runs through
-[52560389841](https://github.com/ubugeeei-prod/lyren/actions/runs/52560389841).
+[52560389841](https://github.com/lyren-lang/lyren/actions/runs/52560389841).
 Its two children had to finish before the handoff and shared cache checks.
 Now the `reuse` group runs those checks together in its own checkout.
-The [first run](https://github.com/ubugeeei-prod/lyren/actions/runs/52563827657/job/162637744331)
+The [first run](https://github.com/lyren-lang/lyren/actions/runs/52563827657/job/162637744331)
 finished `documents` at 38 seconds and `reuse` at 28. Check the log for
 both `Build handoff passed` and `Shared cache passed` exactly once. Running
 all groups in one checkout still waits for both document children.
 
 In ten successful bootstrap jobs on main from
-[52576089002](https://github.com/ubugeeei-prod/lyren/actions/runs/52576089002)
-through [52577551524](https://github.com/ubugeeei-prod/lyren/actions/runs/52577551524),
+[52576089002](https://github.com/lyren-lang/lyren/actions/runs/52576089002)
+through [52577551524](https://github.com/lyren-lang/lyren/actions/runs/52577551524),
 `programs` finished last every time. Its median was 46.5 seconds, followed by
 `coda` at 45. The medians for `reuse` and `commands` were 29 and 35 seconds.
 The [large workspace](../../tests/compiler/workspace/large.lyr) now runs
@@ -119,16 +119,16 @@ The `check` job runs the full `ci` task without a shared B0 directory.
 It waits for both the task and the inline replay. If both fail, the job
 returns the exit status of the task.
 
-The [paired trial](https://github.com/ubugeeei-prod/lyren/blob/768a7b5a6938c174f22bae2a4236835b1c94527bd711fac2dce08f761fdbe087/.github/workflows/ci-paired.yml)
+The [paired trial](https://github.com/lyren-lang/lyren/blob/768a7b5a6938c174f22bae2a4236835b1c94527bd711fac2dce08f761fdbe087/.github/workflows/ci-paired.yml)
 used one 32-vCPU Linux runner per job. Each ran four fresh copies of
 `c42c23268f`. The old runs took the two drivers and workflow from its
 first parent, `267f37c775`. Times in seconds exclude checkout and setup.
 
 | Work | Old | New | New | Old |
 | --- | ---: | ---: | ---: | ---: |
-| [check including boot](https://github.com/ubugeeei-prod/lyren/actions/runs/52565771869/job/162644495094) | 39.962 | 35.280 | 36.030 | 40.726 |
+| [check including boot](https://github.com/lyren-lang/lyren/actions/runs/52565771869/job/162644495094) | 39.962 | 35.280 | 36.030 | 40.726 |
 | Of which `coda_tools` | 35.074 | 30.300 | 31.024 | 35.646 |
-| [bootstrap](https://github.com/ubugeeei-prod/lyren/actions/runs/52565771869/job/162644495824) | 54.177 | 43.362 | 43.752 | 55.247 |
+| [bootstrap](https://github.com/lyren-lang/lyren/actions/runs/52565771869/job/162644495824) | 54.177 | 43.362 | 43.752 | 55.247 |
 
 All four checks read the same private cache seeded on the runner. Each
 had 128 B0 hits, 16 module hits and 11 report misses. Paths and SHA-256
@@ -138,8 +138,8 @@ so their time savings do not add up.
 
 In `processors`, check the `Reused` lines as well as the time. Each suite
 now [hashes the same files it can read](../../tests/compiler/native/README.md#take-passes-from-earlier-runs)
-for its target. In the [draft trial](https://github.com/ubugeeei-prod/lyren/actions/runs/52569331369/job/162657134246)
-the first replay ran all seven suites. The [trial step](https://github.com/ubugeeei-prod/lyren/blob/3e3ef34109d20bad97e5852d2f2c1ddd0fcf3e2195b7db35b7a8c08781b10bcb/.github/workflows/check.yml#L285-L311)
+for its target. In the [draft trial](https://github.com/lyren-lang/lyren/actions/runs/52569331369/job/162657134246)
+the first replay ran all seven suites. The [trial step](https://github.com/lyren-lang/lyren/blob/3e3ef34109d20bad97e5852d2f2c1ddd0fcf3e2195b7db35b7a8c08781b10bcb/.github/workflows/check.yml#L285-L311)
 then appended a comment to an AArch64 source and added a fixture used only
 by machine tests. On the same 32-vCPU runner it timed three more replays
 with the edited inputs, each in a fresh directory.
@@ -155,7 +155,7 @@ and building the runner are outside the timer. This is one sample per case.
 Changes to a common input can still run all seven suites.
 
 In ten successful pull requests through
-[52510441848](https://github.com/ubugeeei-prod/lyren/actions/runs/52510441848),
+[52510441848](https://github.com/lyren-lang/lyren/actions/runs/52510441848),
 the median time for `components` was 48.5 seconds, including 14 for the
 [site build](../../site/build.sh) and 8 for the
 [poll tests](../../tests/compiler/wasm/poll/). The site builds its tools
@@ -210,25 +210,25 @@ times come from the first runs that printed them.
 
 After the new lanes in suites 41, 52, 82, 83 and 89, the second renewal on
 29 December 2026 took the 50 completed runs through
-[52451399318](https://github.com/ubugeeei-prod/lyren/actions/runs/52451399318).
+[52451399318](https://github.com/lyren-lang/lyren/actions/runs/52451399318).
 Their 150 jobs gave 7,409 observations in order of job ID. All came after the
-[previous renewal](https://github.com/ubugeeei-prod/lyren/actions/runs/52431613032).
+[previous renewal](https://github.com/lyren-lang/lyren/actions/runs/52431613032).
 Use a fresh log directory and leave out those runs when renewing again.
 
 After the changes to the Coda and library suites, the next renewal on
 29 December 2026 used 50 completed runs from
-[52503595907](https://github.com/ubugeeei-prod/lyren/actions/runs/52503595907)
-through [52506292035](https://github.com/ubugeeei-prod/lyren/actions/runs/52506292035).
+[52503595907](https://github.com/lyren-lang/lyren/actions/runs/52503595907)
+through [52506292035](https://github.com/lyren-lang/lyren/actions/runs/52506292035).
 The 147 jobs that passed or failed gave 7,514 observations in job ID order.
 The new rows for `std#gzip`, `std#pack` and `std#write` are steps of the
 [workspace](../../.config.lyr). Leave out these runs next time too.
 
 A later sample of 50 runs through
-[52568595519](https://github.com/ubugeeei-prod/lyren/actions/runs/52568595519)
+[52568595519](https://github.com/lyren-lang/lyren/actions/runs/52568595519)
 gave 5,837 observations from 142 jobs. After adding `room` and suites 92
 and 93, the renewal on 30 December used 50 completed runs from
-[52747260265](https://github.com/ubugeeei-prod/lyren/actions/runs/52747260265)
-through [52750179125](https://github.com/ubugeeei-prod/lyren/actions/runs/52750179125).
+[52747260265](https://github.com/lyren-lang/lyren/actions/runs/52747260265)
+through [52750179125](https://github.com/lyren-lang/lyren/actions/runs/52750179125).
 The 147 jobs gave 7,058 observations in job ID order. Leave these runs
 out of the next renewal.
 

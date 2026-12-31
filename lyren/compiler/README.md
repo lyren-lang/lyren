@@ -174,7 +174,7 @@ optimizer and lowering the two programs. To repeat it, run the
 One [Linux x86-64 run][baseline] on a shared worker at `3e516b549` gave
 these results. Folding keeps the B0 image length fixed.
 
-[baseline]: https://github.com/ubugeeei-prod/lyren/actions/runs/52246502861/job/161567676908
+[baseline]: https://github.com/lyren-lang/lyren/actions/runs/52246502861/job/161567676908
 
 | Input | Folds | Image bytes | Median before | Median after | Pass |
 | --- | ---: | ---: | ---: | ---: | ---: |
