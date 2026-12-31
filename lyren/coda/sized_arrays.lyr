@@ -49,12 +49,18 @@ let is_sized : bytes -> u32 -> bool :=
       | false -> false
       | true  -> type_second e t = count
 
-// Whether count * n + rest is to be a length that is known only at run time, though it
-// is not n itself. Then n has no number that an instance could take.
-let sized_only : u32 -> u32 -> u32 -> bool :=
-  | length count rest -> match length = sized_index with
-    | false -> false
-    | true  -> 1 < count + rest
+// The sum of two lengths. One that is known only at run time makes the sum such a one.
+let sized_added : bytes -> u32 -> u32 -> u32 :=
+  | e x y -> match true with
+    | _ when x = sized_index -> x
+    | _ when y = sized_index -> y
+    | _                      -> added_index e x y
+
+// What is left of a length count * n + rest that no number n gives.
+let sized_leaves : u32 -> u32 -> u32 -> u32 :=
+  | length rest count -> match length = sized_index with
+    | true  -> 0
+    | false -> (length - rest) % count
 
 // The type of the elements of an array, slice or vec, their place, their number and the
 // word behind those of the value. The word of a vec leads to its place and its number.
@@ -148,7 +154,7 @@ let sized_rewrite : bytes -> u32 -> u32 -> u32 :=
       sized_rewrite e (t + 16) last
     )
 
-// Whether the length of an array is a number of a pair by itself.
+// Whether the length of an array has a number of a pair in it, as size or size + 1.
 let sized_open : bytes -> u32 -> bool :=
   | e t -> match type_kind e t with
     | kind when opposite (sized_kind kind) -> false
@@ -157,14 +163,19 @@ let sized_open : bytes -> u32 -> bool :=
       match true with
         | _ when closed_index index -> false
         | _ when is_factor e index  -> false
-        | _ -> (
-          let (number, count, rest) := index_term e index;
-          match true with
-            | _ when 0 < rest             -> false
-            | _ when opposite (count = 1) -> false
-            | _ when opposite (type_effects e number = rigid_index) -> false
-            | _ -> type_second e number = sized_by_pair
-        )
+        | _                         -> sized_sum e index
+    )
+
+let sized_sum : bytes -> u32 -> bool :=
+  | e index -> match closed_index index with
+    | true  -> false
+    | false -> (
+      let (number, _, rest) := index_term e index;
+      match true with
+        | _ when is_factor e index -> false
+        | _ when opposite (type_effects e number = rigid_index) -> sized_sum e rest
+        | _ when type_second e number = sized_by_pair           -> true
+        | _                                                     -> sized_sum e rest
     )
 
 let sized_kind : u32 -> bool :=
@@ -297,9 +308,9 @@ let sized_longest_type : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
 
 // Lower a part of a pair. An array with a closed length moves into a place for the
-// longest one, behind which its length stands. Dropping it would need a loop over the
-// elements in use, so an element may own nothing. Behind a loan or inside another type
-// there is no such place, so only a value that already counts its elements fits there.
+// longest one, behind which its length stands. Its drop goes through the elements in use.
+// Behind a loan or inside another type there is no such place, so only a value that
+// already counts its elements fits there.
 let lower_sized_part :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f node part at -> (
@@ -349,8 +360,7 @@ let sized_placed :
       let count := index_of e given;
       let elem  := sized_element e (resolve e wanted);
       match true with
-        | _ when most < count             -> (unsupported e missing_memory at, 0)
-        | _ when dr_type_owns e f elem at -> (unsupported e missing_memory at, 0)
+        | _ when most < count -> (unsupported e missing_memory at, 0)
         | _ -> (
           let align := coda_layout_align e elem at;
           let total := fr_array_bytes e most (coda_layout_size e elem at) at;
@@ -478,8 +488,9 @@ let part_in_flight : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e node part value -> (
     let wanted := product_part b e node part;
     match true with
-      | _ when lower_part_lends e wanted              -> wanted
-      | _ when load_word e sized_count_off = 0        -> coda_node_type b e value
+      | _ when lower_part_lends e wanted       -> wanted
+      | _ when load_word e sized_count_off = 0 -> coda_node_type b e value
+      | _ when is_sized e wanted               -> wanted
       | _ when 0 < sized_boxed_array b e wanted value -> wanted
       | _                                             -> coda_node_type b e value
   )
