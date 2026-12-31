@@ -54,7 +54,7 @@ Steps 1 to 13 are on main. Steps 14, 15 and 16 have begun. The
 | --- | --- | --- |
 | 14, `net.url` | [`url` and `query`](net/README.md#urls): `parse`, `join`, `resolve`, the target and the host of a request, and the pairs of a query | [`parse`](next/url.md) lends the parts from the text in a record with an `option str` for each, evaluated and native. `join` writes them as one text again, `resolve` follows a link, and three functions tell the target, the host and the port of a request. The pairs of a query are to write |
 | 15, `compress.deflate` | [Unpacking](compress/README.md) a stream of RFC 1951 with a limit for its size | [`zlib`](compress/README.md#the-frame-of-zlib) reads the frame of RFC 1950 and [`gzip`](compress/README.md#the-members-of-gzip) the members of RFC 1952, and both check the sums. [`pack`](compress/README.md#packing) writes a stream of one block with the fixed codes, and `zlib.write` and `gzip.write` put the frames around it. Codes that fit the data are to write |
-| 16, `text.diff` | [`changes` and `unified`](text/diff.lyr), by the search of Myers | [`changes`](next/diff.md) gives a list of the lines that go and come and `unified` the format of `diff -u`, evaluated and native. The same on slices of lines, and whether `expect` of [testing](next/testing.md) shows it are to write |
+| 16, `text.diff` | [`changes` and `unified`](text/diff.lyr), by the search of Myers | [`changes`](next/diff.md) gives a list of the lines that go and come and `unified` the format of `diff -u`, evaluated and native. `line_changes` does the same on slices of lines. Whether `expect` of [testing](next/testing.md) shows it is to decide |
 
 Four repairs come next in Lyren itself, those that more programs would notice first:
 

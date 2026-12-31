@@ -49,6 +49,10 @@ their order.
 - Two texts can have several shortest ways from one to the other. This is one of them,
   not always the one that `diff` takes.
 
+`line_changes : slice str -> slice str -> list change / alloc, fail oom, diverge`
+does the same for lines that a program already holds apart. The spans count items of
+the slices. An item can hold any text, also breaks.
+
 ## The format of diff -u
 
 `unified : u32 -> (str, str) -> (str, str) -> string / alloc, fail oom, diverge` writes
