@@ -115,11 +115,15 @@ enum operation {
   scan_rows, sum_rows, float_rows, indexed_fold, tuned_rows, search_rows
 };
 
-// Either scan may distribute one or two rows across four groups.
+// Accept the previous two groups per row as well as the current four
+// for two-row scans. Three rows can use two groups each.
 // The first dispatch still supplies the logical row count.
 static int row_grid(const uint32_t *header, uint32_t rows, int sum) {
   if (header[2] != rows) return 0;
-  return header[1] == 64 || (!sum && rows <= 2 && header[1] == 256 / rows);
+  if (header[1] == 64) return 1;
+  if (sum) return 0;
+  return (header[1] == 256 && rows <= 2) ||
+         (header[1] == 128 && (rows == 2 || rows == 3));
 }
 
 // Each input starts in 0..7. Even after all 38 increments the sum

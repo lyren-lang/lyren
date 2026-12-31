@@ -36,7 +36,7 @@ export using 1..96 printable non-space ASCII characters excluding comma.
 | `sum n r 1 name` | addition | r × n | r | [64 × r, r × 1 or 4r × 1](#short-rows) |
 | `subgroup n r 1 name` | i32 addition | r × n | r | 64 × r |
 | `tune n r 1 name` | i32 addition | r × n | r | 64 × r |
-| `scan n r 1 name` | addition | r × n | r × n | [64 × r](#wide-integer-scans), [r × 1 or 4r × 1](#short-rows) or [256/r × r](#four-scan-groups) |
+| `scan n r 1 name` | addition | r × n | r × n | [64 × r](#wide-integer-scans), [r × 1 or 4r × 1](#short-rows) or [64g × r](#split-scan-groups) |
 | `matmul m k n name` | multiplication | m × k, k × n | m × n | [by schedule](#matrix-schedules) |
 | `vector n 1 1 name` | point expression | n per argument | n | ⌈n/4⌉ × 1 |
 | `auto n 1 1 name` | word loop | see below | n or 1 | ⌈n/4⌉ or 64 × 1 |
@@ -72,7 +72,7 @@ operation needs synchronization across workgroups.
   a partial group the peer may be absent even if the destination
   exists. Such a lane writes zero. The checked identity and disjoint
   bindings allow the load to bypass shared storage and barriers.
-- Except for [short rows](#short-rows) and [split scans](#four-scan-groups),
+- Except for [short rows](#short-rows) and [split scans](#split-scan-groups),
   one group owns a row. A sum accumulates
   every 64th element per lane and combines partials at decreasing XOR
   distances down to 1. Only lane zero writes the result. A scan combines
@@ -151,7 +151,7 @@ Only the first lane of each live row reads its three neighbors,
 adds the last n mod 4 words and stores the result. Integer addition
 wraps modulo 2³², so regrouping preserves the result.
 
-Other sums and scans keep 64 × r except for [split scans](#four-scan-groups).
+Other sums and scans keep 64 × r except for [split scans](#split-scan-groups).
 Standalone shaders, tuned bundles, subgroups and native floats keep
 their original grid. See the [short row replay](rows.md) for comparisons.
 
@@ -226,7 +226,7 @@ To [compare two compilers](../../tests/compiler/coda/spirv/rows.c), start
 with the [host setup](../../lyren/std/shader/teams.md#prepare-the-shaders).
 Set `before` to the trusted executable from before the scan change.
 Use the same Wire module for both compilers. Either scan can use
-[four groups](#four-scan-groups). To check the replay itself, use
+[multiple groups](#split-scan-groups). To check the replay itself, use
 the current compiler for both paths and compare `16384 1` and
 `16385 2` in separate runs. Each produces 32 pairs. Mixing the two
 shapes in a single pair must exit 2 before device selection.
@@ -266,10 +266,11 @@ for 349,525 × 3 went from 2,684 to 2,442 µs on M2 Max and 2,090.5 to
 then 3,719.5 µs while SwiftShader went from 5,037.5 to 3,525.5 µs.
 The tail change alone leaves rows divisible by 2,048 untouched.
 
-### Four scan groups
+### Split scan groups
 
-For `DP scan` with one or two rows of at least 16,384 words each,
-launch four groups in total. A row uses g = 4/r groups. Let C be
+For integer `DP scan` with at least 16,384 words per row, use g = 4
+groups per row for one or two rows and g = 2 for three rows. This
+launches four, eight or six groups in total. For each row let C be
 its length in 2,048-word chunks, rounded up. Group j within a row
 owns chunks from ⌊jC/g⌋ up to but excluding ⌊(j+1)C/g⌋. Clip the
 last chunk to the row. Rounding each range length up independently
@@ -283,11 +284,13 @@ and reaches a barrier before reusing the right one. Groups share only
 read-only input and write disjoint intervals. No group waits for another.
 
 This trades extra reads for shorter scan chains. Keep one group per row
-for three or more wide rows. In a pilot with four groups per row on
+for four or more wide rows. See [the comparison](scans.md)
+for two through four rows. In a pilot with four groups per row on
 SwiftShader, 131,073 × 7 took 1,253.5 µs against 962.5 µs with one.
 
-Use [the comparison above](#wide-integer-scans) with a compiler from
-before the split and include `16385 1`, `16384 2`, `524287 2` and
+To replay the original four-group split, use `d9a11cbb93` as the new
+compiler in [the comparison above](#wide-integer-scans). Start from a
+compiler before the split and include `16385 1`, `16384 2`, `524287 2` and
 `349525 3`. In 32 alternating pairs at 1,048,576 × 1 the M2 Max median
 went from 1,946.5 to 1,657 µs and SwiftShader from 3,432 to 2,064 µs.
 At 524,287 × 2 the M2 Max went from 2,388.5 to 2,019 µs. SwiftShader
