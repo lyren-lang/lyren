@@ -94,8 +94,9 @@ let sep_rec_u32 : u32 -> u32 -> u32 :=
       record_byte h (off + 3) * 16777216
 
 // Path, part to parse, closing header, batch handle, flags, original
-// file text, cut prefix and original tree. After packing the interfaces the fourth
-// words are free for objects. Some modules do not emit an object.
+// file text, cut prefix and parse tree. After packing the interfaces,
+// the fourth word holds the changed cut until its check, then is free
+// for objects. Object count never exceeds the number of checked rows.
 let sep_stride := 32
 
 let sep_origin := new (u32, u32)
@@ -227,13 +228,14 @@ let sep_check_one :
     let source := load_word mods (at + 4);
     let close  := load_word mods (at + 8);
     let (prefix, cut_src) := sep_cut mods mcnt pkg_hdr ifaces_blob m source close;
-    // The interface pass already parsed this immutable record with request I.
-    let lti := match cut_src = source with
-      | true  -> load_word mods (at + 28)
-      | false -> match ask next_parser "I" [cut_src] with
+    // Unchanged sources keep the original tree. A stopped group
+    // leaves the same zero handle as an unpaired changed source.
+    let lti := match load_word mods (at + 28) with
+      | 0   -> match ask next_parser "I" [cut_src] with
         | finished tree -> tree
         | stopped line  ->
-          sep_explain_file origin source (framed "f" line cut_src) prefix;
+          sep_explain_file origin source (framed "f" line cut_src) prefix
+      | img -> img;
     // Compare the binding and call in cut coordinates before shifting either.
     let tree_checks (types, marked, decided, ruling) := inspect_tree lti aim;
     let line  := sep_accept origin source lti prefix ruling;
@@ -288,19 +290,23 @@ let sep_stages : sep_origin -> u32 -> u32 -> accepted -> bool -> u32 :=
 // earlier type error still wins.
 let sep_cut : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | mods mcnt pkg_hdr ifaces_blob m source close -> (
-    let at := m * sep_stride + 24;
-    let _  := match load_word mods at with
+    let at := m * sep_stride;
+    let _  := match load_word mods (at + 24) with
       | 0 -> sep_prefixes mods mcnt pkg_hdr ifaces_blob m
       | _ -> 0;
-    match load_word mods at with
-      | 2147483648 -> sep_single mcnt pkg_hdr ifaces_blob m source close
+    match load_word mods (at + 24) with
+      | 2147483648 -> (
+        let _ := store_word mods (at + 28) 0;
+        sep_single mcnt pkg_hdr ifaces_blob m source close
+      )
       | prefix     -> match length_only prefix + length_only close with
         | 0 -> (0, source)
         | _ -> (
-          let end := match length_only close with
-            | 0 -> 0
-            | _ -> append (lf 0) close;
-          (length_only prefix, cat prefix source end)
+          let row := at + 12;
+          let _   := match load_word mods row with
+            | 0 -> sep_prefetch mods m (sep_cut_end mods m mcnt 0 0) 12
+            | _ -> 0;
+          (length_only prefix, load_word mods row)
         )
   )
 
@@ -378,6 +384,7 @@ let sep_frames : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let _ := io_ensure (h + 3 < end) "Missing cut prefix.";
           let n := length_only h;
           let _ := io_ensure (n < end - h - 3) "Incomplete cut prefix.";
+          let _ := store_word mods (at + 12) 0;
           let _ := store_word mods (at + 24) h;
           sep_frames mods (m + 1) stop (h + 4 + n) end
         )

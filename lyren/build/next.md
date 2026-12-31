@@ -205,7 +205,18 @@ need copying into a batch. After extraction the same handle slots
 hold the objects in link order.
 A separate handle per module keeps the tree from interface extraction.
 The driver reuses it when the batch adds neither a prefix nor a closing
-header. Otherwise the parser sees the complete cut before checking.
+header. Otherwise it groups up to six consecutive changed cuts from
+the same successful `B` reply for a second `P` or `Q` request. A group
+must fit in 256 KiB including prefixes, closing headers and the LF before
+each nonempty header. Larger cuts use `I` alone. An unchanged tree, a
+skipped module or a pending single cut ends the group.
+
+The driver stores the assembled source in the old interface slot and
+clears the old tree handle before requesting its replacement. A stopped
+group or a malformed reply leaves these handles empty. The driver retries
+`I` as it checks each cut in order, so a later parser stop cannot hide
+an earlier type error. Each native object can reuse a source slot only
+after that module's check.
 The [separate compilation test](tests/separate_compile.lyr) places
 large interface-only modules on either side of a mutually recursive pair.
 
