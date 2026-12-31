@@ -109,6 +109,7 @@ struct gpu_session {
   struct recording last, previous;
   // Number of leading host bindings retained by either survivor.
   uint32_t shared;
+  int shared_pipeline;
   // Only the single-dispatch experiment supplies a timeout. An outstanding
   // fence keeps the whole session alive until the host process exits.
   const uint32_t *timeout_ms;
@@ -197,10 +198,14 @@ static void discard(struct gpu_session *s, struct recording *p) {
     vkDestroyBuffer(device, p->buffers[i], NULL);
     vkFreeMemory(device, p->memory[i], NULL);
   }
-  vkDestroyPipeline(device, p->pipeline[1], NULL);
-  vkDestroyPipeline(device, p->pipeline[0], NULL);
-  vkDestroyPipelineLayout(device, p->pipeline_layout, NULL);
-  vkDestroyDescriptorSetLayout(device, p->layout, NULL);
+  if (s->shared_pipeline) {
+    s->shared_pipeline = 0;
+  } else {
+    vkDestroyPipeline(device, p->pipeline[1], NULL);
+    vkDestroyPipeline(device, p->pipeline[0], NULL);
+    vkDestroyPipelineLayout(device, p->pipeline_layout, NULL);
+    vkDestroyDescriptorSetLayout(device, p->layout, NULL);
+  }
   free(p->shader);
   *p = (struct recording){0};
 }
@@ -286,8 +291,24 @@ static uint32_t shared_prefix(const struct recording *a, const struct recording 
   return i;
 }
 
-static int record(struct gpu_session *s) {
-  struct recording *p = &s->last;
+// The descriptor count fixes the layout. Only a split sum specializes
+// the shader, once for the chunk and once for the partials per row.
+static int same_pipeline(const struct recording *a, const struct recording *b) {
+  return a->shader && a->count == b->count && a->chunk == b->chunk &&
+         (!a->chunk || a->words[2] / a->height == b->words[2] / b->height) &&
+         a->length == b->length && !memcmp(a->shader, b->shader, a->length);
+}
+
+static int prepare_pipeline(struct gpu_session *s, uint32_t passes) {
+  struct recording *p = &s->last, *other = &s->previous;
+  if (same_pipeline(other, p)) {
+    p->layout = other->layout;
+    p->pipeline_layout = other->pipeline_layout;
+    p->pipeline[0] = other->pipeline[0];
+    p->pipeline[1] = other->pipeline[1];
+    s->shared_pipeline = 1;
+    return 0;
+  }
   VkDevice device = s->device;
   uint32_t count = p->count;
   const VkDescriptorType storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -307,8 +328,16 @@ static int record(struct gpu_session *s) {
   };
   CREATE(p->pipeline_layout,
          vkCreatePipelineLayout(device, &pi, NULL, &p->pipeline_layout));
-  uint32_t passes = p->chunk ? 2 : 1;
-  int result = pipelines(device, p, passes);
+  return pipelines(device, p, passes);
+}
+
+static int record(struct gpu_session *s) {
+  struct recording *p = &s->last;
+  VkDevice device = s->device;
+  uint32_t count = p->count, passes = p->chunk ? 2 : 1;
+  const VkDescriptorType storage = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+  const VkShaderStageFlags compute = VK_SHADER_STAGE_COMPUTE_BIT;
+  int result = prepare_pipeline(s, passes);
   if (result) return result;
   VkDescriptorPoolCreateInfo pool_info = {
     .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,

@@ -449,8 +449,8 @@ of each binding, including zeroes for a write-only output. No data is
 implicitly carried to the next call. Two recordings share leading host
 bindings up to the first different or missing byte length, counting padding.
 The logical lengths still distinguish commands and tuning choices.
-Each recording keeps its own pipelines, commands and any partial sums.
-Either can be evicted first. The other retains the shared buffers.
+[Matching pipelines](batches.md) can survive a change of row count.
+Commands and partials stay private. Either recording can be evicted first.
 
 The two recordings together may hold up to 16 MiB of buffer payload
 (including padding and partial sums) and 4 MiB of shader copies, plus
@@ -498,7 +498,7 @@ The replay expects two module creations for 64 submissions. It checks
 output sentinels, eviction after changing one binding size, memory limits
 and cleanup. After reusing a sum recording with a larger output, it
 also checks that the three unwritten words are zero on the next call.
-Seven injected errors on stderr are expected. They exercise recovery,
+Eight injected errors on stderr are expected. They exercise recovery,
 persistent memory pressure and device errors, including failures after
 the second recording has bound the shared buffers.
 
