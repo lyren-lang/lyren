@@ -79,7 +79,7 @@ writer](../modules/README.md) lowers [formats.lyr](words/formats.lyr) and
 | `P`, `N` | [CLI reports for `lyr`](#reports-for-lyr) |
 | `T` | [`lyr test --coverage`](../test/coverage.md#the-full-dialect) header (`T`, LE u32 steps, LE u32 source length, per-byte clause-entry flags) before `P` output (not accepted by `observe`) |
 
-Checker `E` answers may follow the image: up to 256 `default` and
+Checker `E` answers may follow the image: up to 1,024 `default` and
 [dictionary](../elaborate/dictionaries.md) resolutions, [untyped numeral
 types](operators.md), [expected records](../elaborate/products.md#expected-records), and
 conversions (missing `E` makes `default` and untyped-numeral ops `unsupported 1`;
@@ -244,7 +244,7 @@ failed with "too large"`):
 | Values | 640,000 16-byte records (522,000 alongside max events; never freed; unit/bools/`none`/prelude/unit vals shared; wide numbers take +1 per 4 words, so `2^65535 - 1` = 513) |
 | Steps | 2,000,000 ([Steps](#steps)) |
 | Depth | 120 minus `ceil(max_value_levels / 2)` (64 value levels max; direct `cons (n, box (build (n - 1)))` fits 19 boxes, `let rest := ...` fits 31) |
-| Resolutions | 256 `default` / dictionary rows |
+| Resolutions | 1,024 rows shared by defaults, dictionaries, lifetime ends and field captures |
 
 Both filters use 15 MiB, including a 13,304,224-byte run arena and 2,052,608 bytes
 through the last syntax node. The evaluator reserves another 262,080 bytes for its

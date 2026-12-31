@@ -7,7 +7,7 @@ filters before it, and [stages.lyr](stages.lyr) holds the code.
 Every request that runs a unit first evaluates its `comptime` expressions,
 in the order of the tree, an inner one before the one around it, also in
 code that `main` never reaches. Each is evaluated once, and every use reads
-that value from the table of resolutions, which holds 256 records. Past
+that value from the table of resolutions, which holds 1,024 records. Past
 them a use evaluates its expression again, to the same value.
 
 Request `S` stops there and prints `accepted`, for a check that runs no
