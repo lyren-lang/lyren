@@ -163,11 +163,12 @@ Only [`nat.copy` and `int.copy`](exact_convert.lyr) do, from the provider in pla
 
 A constant is evaluated [once, before whoever uses it](../.x/spec/18-interfaces.md#loading-and-coherence).
 A constant is pure and ends, so a program cannot see when that happens, only what it costs.
-Today a loan of an array or of a joined text [keeps what it made](constants.lyr). So does
-the first use of a number, or of an option, result, tuple or record of numbers, whose value
-[takes a recursion](costly_constants.lyr), in a program and also between
-[threads](shared_places.lyr). Any other use evaluates the constant again: one of a record
-that has an array, on one thread, and each one in a library but the loan of an array.
+Now the first loan of a constant in memory [keeps what it made](constants.lyr), an array
+as well as a record or a tuple that has one, and so does that of a joined text in a program.
+The first use of a number, or of an option, result, tuple or record of numbers, whose value
+[takes a recursion](costly_constants.lyr) keeps it too. In a program this also holds between
+[threads](shared_places.lyr). Any other use evaluates the constant again, which takes no
+recursion.
 
 Only values without an identity can be constants: numbers, texts, arrays, functions, and records, tuples and options of those, such as
 a dictionary. A function that captures, as `adds 2`, is
@@ -178,8 +179,9 @@ a dictionary. A function that captures, as `adds 2`, is
 - Any other has a place in flat memory, which its first use fills. So one that nobody
   comes to costs nothing, and one that needs another fills that first. Nothing drops them
   at the end, as in the [evaluator](../interpret/ownership.md).
-- A library can do the same. If several threads of a host may call, the word goes from *empty* to *busy* by
-  `atomic_cas` and then to *full*, and a second caller waits. That needs atomic forms.
+- Now a library does the same on one thread. If several threads of a host may call, the word
+  has to go from *empty* to *busy* by `atomic_cas` and then to *full*, as it does between the
+  workers of a program, and a second caller waits. That is still a design.
 
 ### Texts
 
