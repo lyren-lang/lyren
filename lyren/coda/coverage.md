@@ -329,7 +329,7 @@ stay refused as long as the chapter reads as it does.
 | --- | --- |
 | A `main` with an input, or one that gives a function, a cell, a provider or evidence of a processor feature, also inside of another value (`cell_entry`, `name_passed`, `stored_shown`, `feature_default`), and a file whose `main` is a type or that has none. The host has nothing to give it and no way to show it | [30](../.x/spec/30-execution.md) |
 | A second use of a `nat` or an `int` without checked bounds. The first one took the digits ([#3597](https://github.com/lyren-lang/lyren/issues/3597)) | [15](../.x/spec/15-numeric.md#ownership-of-digits) |
-| A pointer to a place that has ended or has no name, and one to a register (`pointer_unnamed`, `ptr_child_moved`, `ptr_register`) | [23](../.x/spec/23-provenance.md), [36](../.x/spec/36-freestanding.md) |
+| A pointer to a place that has ended, and one to a register (`ptr_child_moved`, `ptr_register`) | [23](../.x/spec/23-provenance.md), [36](../.x/spec/36-freestanding.md) |
 | A write of a function through a pointer. What it captured may end before the place | [23](../.x/spec/23-provenance.md) |
 | A rest of `comptime` (`stages`, `built`, `width`). It belongs to the stage before this one | [52](../.x/spec/52-comptime.md) |
 | An owner that a handler wants back from a clause that is cancelled, but for one box. No chapter says yet what it has then ([#9674](https://github.com/lyren-lang/lyren/issues/9674)) | [28](../.x/spec/28-computation.md) |
@@ -349,8 +349,7 @@ The second table has what is only not built. No chapter speaks against it.
 | A `join` or a `race` of a task that gets a name and an `await` later. One whose `await` follows at once runs, and so does one without an `await` | `task_group_later` in [program_refusals.txt](../../tests/compiler/coda/next/program_refusals.txt) |
 | A vec whose elements have one value only but a word each. The evaluator does not run it either | `vec_sole` |
 | [Type descriptions](programs.md#types-without-an-instance-of-their-own) for a recursion whose types grow at each turn. No program that ends needs them | `ends_at_larger_type`, which `lyr check` rejects, and `lacking_end`, a sum whose constructor holds it at a larger type |
-| Pointers to boxes and sums that hold themselves, and to integers of an odd width. The evaluator does not run these either, so nothing says yet what they give | `ptr_box`, `lent_written`, `ptr_odd_width` |
-| A pointer to an input `ref t` of a partial application, whose loan can outlive the place ([#9970](https://github.com/lyren-lang/lyren/issues/9970)) | `ptr_kept_loan_first` |
+| Pointers to boxes and sums that hold themselves. The evaluator does not run these either, so nothing says yet what they give | `ptr_box`, `lent_written` |
 
 ## 4. How this list was made
 

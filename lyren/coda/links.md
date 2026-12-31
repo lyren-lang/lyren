@@ -87,8 +87,9 @@ An input `ref u32` is the number itself and has no address. Where the body makes
 to the input, or hands it on to a function that does, the input takes the place instead,
 as `mut u32` would ([place_inputs.lyr](place_inputs.lyr)). A local that a call lends
 there lies in the frame, and so does a record of scalars with such a part. A new value
-goes into the frame of the caller if the result of the call can hold no pointer to
-it. A function that is a value keeps its numbers, and its pointer is refused.
+goes into the frame of the caller, where it lasts as long as the body around the call
+([Chapter 26](../.x/spec/26-destruction.md)). So a partial application keeps a pointer to
+either. A function that is a value keeps its numbers, and its pointer is refused.
 
 ### A handler that a match chooses
 
