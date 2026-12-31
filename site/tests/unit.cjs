@@ -42,3 +42,16 @@ test('package imports keep the last library module in the joined unit', () => {
   assert.ok(unit.includes(last + '\nlet env.module := env.std.last'))
   assert.ok(unit.endsWith(source))
 })
+
+test('qualified words retain only the typed declarations used in each module', () => {
+  const file = (name, value) => 'lyren/std/next/' + name + '.lyr\n' +
+    'let {pub} left : u32 := ' + value + '\n' +
+    'let {pub} right : u32 := ' + (value + 1) + '\n\0'
+  const source = 'let env.std.a\nlet env.std.b\n\n' +
+    'let main := | () -> a.left + b.right\n'
+  const unit = join(file('a', 10) + file('b', 20), source)
+  assert.match(unit, /left : u32 := 10\n/)
+  assert.match(unit, /right : u32 := 21\n/)
+  assert.doesNotMatch(unit, /right : u32 := 11|left : u32 := 20/)
+  assert.ok(unit.endsWith(source))
+})
