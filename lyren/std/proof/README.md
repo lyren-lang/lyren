@@ -122,6 +122,10 @@ lyr check --dependent --export - tests/dependent/library/range.lyr
 | `cuts n k q r`, `cut`, `quotient_is`, `remainder_is`, `cut_twice`, `cut_scaled`, `cut_onto` | Bundled division certificates and product/scaling/sum-shift rules |
 | `back h`, `chained h k` | Symmetry and transitivity for `nat` equality |
 
+## Truth values and temporal logic
+
+[truth.lyr](truth.lyr) has `and`, `or` and `inverse` for `bool` with the rules to take a computed `true` apart: `first`, `second`, `together` and `absurd`. The modules in [tla](tla/README.md) define the temporal logic of TLA+, with rules for invariants, refinement and fairness.
+
 ## Laws of machine words
 
 [words.lyr](words.lyr) models unsigned `w`-bit wrapping arithmetic as `nat < two w` (no extra kernel rules). `means v m t` states `v = m - t`; `itself x` wraps a variable; `exact_*` laws propagate `means`.

@@ -1,0 +1,173 @@
+// What the type of a place says. In Lyren a refinement can have two conditions,
+//
+//   refine t (| x -> good x) (| old new -> next old new)
+//
+// and each write into a place of that type needs a proof of both. Here a program is any
+// function that decides at each time whether to write, and has these proofs when it does.
+// Then the values of the place are a behaviour of Init /\ [][Next]_x with good as Init, and
+// good always holds. So the rules for specifications are rules for places.
+//
+// This is about the conditions. That the checker of Lyren asks for them is not proved here.
+let env.core.(
+  bool.(bool, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+
+let env.std.proof.tla.temporal.(
+  action, always, behaviour, either, invariant, itself, left, now, right, spec, square
+)
+
+let {pub} holds :=
+  | {s : type 0} (good : s -> bool) (x : s) : type 0 -> good x = true
+
+let {pub} allowed :=
+  | {s : type 0} (good : s -> bool) (next : s -> s -> bool) : (action s) -> (
+    | (x y : s) -> (fits : good y = true, follows : next x y = true)
+  )
+
+// A write with its proofs. The other case is that nothing is written.
+let {pub} write :=
+  | {s : type 0} (good : s -> bool) (next : s -> s -> bool) (x : s) : type 0 -> (
+    new : s,
+    may : allowed good next x new,
+  )
+
+let {pub} idle : type 0 := (
+  | rests
+)
+
+// The program sees the time, the value and that the value fits. Other threads that write the
+// place are part of it.
+let {pub} program :=
+  | {s : type 0} (good : s -> bool) (next : s -> s -> bool) : type 0 ->
+    nat -> ∀ (x : s) -> good x = true -> either (write good next x) idle
+
+let {pub} value :=
+  | {s : type 0} (good : s -> bool) : type 0 -> (now : s, fits : good now = true)
+
+let {pub} turn :
+  ∀ {s : type 0} (good : s -> bool) (next : s -> s -> bool) (v : value good) ->
+    either (write good next v.now) idle -> value good :=
+  | {s : type 0} (good : s -> bool) (next : s -> s -> bool) (v : value good)
+    (w : either (write good next v.now) idle) ->
+      elim (| (w : either (write good next v.now) idle) -> value good) (
+        | (w : write good next v.now) -> (now := w.new, fits := w.may.fits)
+      ) (| (w : idle) -> v) w
+
+let {pub} values :
+  ∀ {s : type 0} (good : s -> bool) (next : s -> s -> bool) ->
+    program good next -> value good -> nat -> value good :=
+  | {s : type 0} (good : s -> bool) (next : s -> s -> bool)
+    (p : program good next) (first : value good) (n : nat) ->
+      elim (| (n : nat) -> value good) first (
+        | (n : nat) (v : value good) ->
+          turn good next v (p n v.now v.fits)
+      ) n
+
+let {pub} history :
+  ∀ {s : type 0} (good : s -> bool) (next : s -> s -> bool) ->
+    program good next -> value good -> behaviour s :=
+  | {s : type 0} (good : s -> bool) (next : s -> s -> bool)
+    (p : program good next) (first : value good) (n : nat) ->
+      (values good next p first n).now
+
+let turn_law :
+  ∀ {s : type 0} (good : s -> bool) (next : s -> s -> bool) (v : value good)
+      (w : either (write good next v.now) idle) ->
+    square (allowed good next) (itself {s := s}) v.now (turn good next v w).now :=
+  opaque
+    | {s : type 0} (good : s -> bool) (next : s -> s -> bool) (v : value good)
+      (w : either (write good next v.now) idle) ->
+        elim (
+          | (w : either (write good next v.now) idle) ->
+            square (allowed good next) (itself {s := s}) v.now (turn good next v w).now
+        ) (| (w : write good next v.now) -> left w.may) (| (w : idle) -> right refl) w
+
+// Whatever the program does, the place keeps to the specification. The type says nothing
+// about the first value but that it is good, so what else is known of it comes with init.
+let {pub} place_law :
+  ∀ {s : type 0} (good : s -> bool) (next : s -> s -> bool) (init : s -> type 0)
+      (p : program good next) (first : value good) ->
+    init first.now ->
+    spec {s := s} init (allowed good next) (itself {s := s}) (
+      history good next p first
+    ) :=
+  opaque
+    | {s : type 0} (good : s -> bool) (next : s -> s -> bool) (init : s -> type 0)
+      (p : program good next) (first : value good)
+      (h : init first.now) -> (
+        starts := h,
+        goes   :=
+          | (n : nat) ->
+            turn_law good next (values good next p first n) (
+              p n (values good next p first n).now (values good next p first n).fits
+            ),
+      )
+
+let {pub} always_good :
+  ∀ {s : type 0} (good : s -> bool) (next : s -> s -> bool)
+      (p : program good next) (first : value good) ->
+    always (now (holds good)) (history good next p first) :=
+  opaque
+    | {s : type 0} (good : s -> bool) (next : s -> s -> bool)
+      (p : program good next) (first : value good) (n : nat) ->
+        (values good next p first n).fits
+
+// More that always holds, though the type does not say it: what follows from the first
+// condition and is kept by each step.
+let {pub} place_invariant :
+  ∀ {s : type 0} (good : s -> bool) (next : s -> s -> bool) (more : s -> type 0) ->
+    (∀ (x : s) -> good x = true -> more x) ->
+    (
+      ∀ (x y : s) ->
+        more x ->
+        square (allowed good next) (itself {s := s}) x y ->
+        more y
+    ) ->
+    ∀ (p : program good next) (first : value good) ->
+    always (now more) (history good next p first) := opaque
+      | {s : type 0} (good : s -> bool) (next : s -> s -> bool) (more : s -> type 0)
+        (h : ∀ (x : s) -> good x = true -> more x) (
+          k :
+            ∀ (x y : s) ->
+              more x ->
+              square (allowed good next) (itself {s := s}) x y ->
+              more y
+        ) (p : program good next) (first : value good) ->
+          invariant (holds good) (
+            allowed good next
+          ) (itself {s := s}) more h k (history good next p first) (
+            place_law good next (holds good) p first first.fits
+          )
+
+// A type can promise too little. A program that never writes has every such type, so no type
+// of this form says that something happens.
+let {pub} may_rest :
+  ∀ {s : type 0} (good : s -> bool) (next : s -> s -> bool)
+      (first : value good) ->
+    (
+      p     : program good next,
+      stays : ∀ (n : nat) -> history good next p first n = first.now,
+    ) :=
+  opaque
+    | {s : type 0} (good : s -> bool) (next : s -> s -> bool)
+      (first : value good) -> (
+        p :=
+          | (n : nat) (x : s) (h : good x = true) -> right rests,
+        stays :=
+          | (n : nat) ->
+            elim (
+              | (n : nat) ->
+                history good next (
+                  | (n : nat) (x : s) (h : good x = true) -> right rests
+                ) first n = first.now
+            ) refl (
+              | (n : nat) (
+                r : history good next (
+                  | (n : nat) (x : s) (h : good x = true) -> right rests
+                ) first n = first.now
+              ) -> r
+            ) n,
+      )
