@@ -293,12 +293,21 @@ function or another array of an owner takes the whole of `p` along instead, as i
 where nothing else names `p`. If another field is used later or may be lent then, the
 move is unsupported.
 
+## Futures in results
+
+An inferred result of `with attempt` can carry a concrete future in
+`ok`. Its [shape](closures.lyr) identifies the code, so the result stores
+only the captured words. Dropping an unopened success drops the captures.
+Matching `ok` can move them to an await. An `err` has no such captures.
+See [RUN.UNIT.708–711](../.x/tests/evaluation/units/failures.lyr).
+
 ## Not yet
 
 A write after a move of a value that has an array or a function in it,
 one through a `mut` of a slot that a field of a sum or the result of a call lends,
 `ref a` for one made for the call, one made for a loan behind an owned argument, a
-function with owners in one of these, in a sum, an option or a result, one that `main`
+function with owners in one of these, in a sum, an option or a result
+outside the case above, one that `main`
 gives, and a value of more than 40 words are unsupported. An attempt that a sequence
 discards may give one.
 
