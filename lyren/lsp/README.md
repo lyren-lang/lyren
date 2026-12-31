@@ -196,10 +196,13 @@ Same-line edits scan 4 ASCII bytes at a time from nearer of line start or prior 
 to `2^31`, tested by `lyr test //editor:magnitude_spec`).
 
 - **Filters:** router [server.lyr](server.lyr) (`packet.lyr`, `message.lyr`,
-  `position.lyr`, `snapshots.lyr`, `next.lyr`, `docs.lyr`, `hints.lyr`; legacy
-  [json.lyr](json.lyr)); renderer [render.lyr](render.lyr) over [checker
-  sources](../compiler/dependent/README.md#checker-source-order); seven next-dialect
-  filters alongside `lsp_server`: `lsp_parse` ([parse.files](../elaborate/parse.files)),
+  `position.lyr`, `snapshots.lyr`, `next.lyr`, `docs.lyr`, `hints.lyr` and
+  [the standard JSON reader](../std/encoding/json/json.lyr)). The book and corpus
+  use [the arena reader](json.lyr). Both readers use the
+  [Full number scanner](../std/encoding/json_numbers/json_numbers.lyr).
+  The renderer [render.lyr](render.lyr) uses the [checker
+  sources](../compiler/dependent/README.md#checker-source-order). Seven next-dialect
+  filters run alongside `lsp_server`: `lsp_parse` ([parse.files](../elaborate/parse.files)),
   `lsp_syntax` ([syntax.files](syntax.files)), `lsp_hover` ([hover.files](hover.files)),
   `lsp_names` ([occurrences.files](occurrences.files)), `lsp_types`
   ([pattern_types.files](pattern_types.files), checker request `M`), `lsp_check` and
