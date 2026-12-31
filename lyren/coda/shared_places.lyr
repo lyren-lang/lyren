@@ -1,0 +1,216 @@
+// Constants that a loan fills, in a program with workers. The first thread that comes to one
+// fills its place, and any other one waits for it. See constants.lyr for the places, whose
+// word behind the bytes has the state here:
+//
+//   0   nobody came yet
+//   1   a thread fills the place
+//   2   the place is filled, and nobody changes it any more
+//   3   a thread fills it, and others may sleep until it is done
+//
+// The function of a constant never stops, and no constant needs itself. So a wait ends,
+// also if a fill waits for another one.
+//
+// On one thread, a constant that is no array is made again at each loan. Here a place gets
+// more room, where the first loan leaves the words that its function gave.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let place_fills   := 1
+
+let place_filled  := 2
+
+let place_awaited := 3
+
+// 1 once a thread may ask for a place.
+let place_used_off := fr_meta_base + 196
+
+// Give each place that needs the words another one at the end of all, and answer how much
+// more room the places take.
+let shared_plan : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f index had -> match index < declaration_count e with
+    | false -> round_up (load_word f fr_place_room_off) 64 - had
+    | true  -> (
+      let word := load_word f (fr_place_word index);
+      let ty   := resolve e (declaration_type e index);
+      let need := match true with
+        | _ when word = 0             -> 0
+        | _ when table_bit < word + 1 -> 0
+        | _ when fr_is_array e ty     -> 0
+        | _                           -> fr_place_bytes e index 0;
+      let _ := match need with
+        | 0 -> 0
+        | _ -> (
+          let room := load_word f fr_place_room_off;
+          let more := shared_words need + 16 * coda_flat_count e f ty 0;
+          let _    := store_word f (fr_place_word index) (room + 1);
+          store_word f fr_place_room_off (room + round_up more 16)
+        );
+      shared_plan e f (index + 1) had
+    )
+
+// Where the words of a place stand, behind its state. Each has 16 bytes.
+let shared_words : u32 -> u32 :=
+  | need -> round_up (fr_mark_from need + 4) 16
+
+// The address of the place with this word. The headers of the workers stand behind all.
+let fr_place_at : bytes -> u32 -> u32 :=
+  | f word -> (
+    let room := round_up (load_word f fr_place_room_off) 64;
+    fr_base_addr f - req_hdr_size - workers_room f - room + word - 1
+  )
+
+// The words of a loan of a place, which the first one fills.
+let lower_shared_place :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f index ty place at -> (
+    let need  := fr_place_bytes e index at;
+    let off   := shared_words need;
+    let state := emit_const32 e f (place + fr_mark_from need) at;
+    let addr  := emit_const32 e f place at;
+    let ready := shared_begin e f state at;
+    let (vs, rc) := lower_filled_place e f index ty place at;
+    let from  := load_word f ir_atype_count_off;
+    let _     := coda_flatten_type e f ty at;
+    let _     := shared_save e f addr off (vs, from) rc at;
+    let _     := shared_end e f state ready at;
+    let given := ir_vlist_start f;
+    let _     := shared_load e f addr off from rc at;
+    let _     := store_word f ir_atype_count_off from;
+    (given, rc)
+  )
+
+let shared_save : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | e f base off (vs, types) count at -> match count with
+    | 0 -> 0
+    | _ -> (
+      let addr  := heap_addr_at e f base off at;
+      let value := ir_vlist_at f vs;
+      let _     := match ir_atype_get f types with
+        | 0 -> emit_store32 e f addr value at
+        | 1 -> emit_store64 e f addr value at
+        | 2 -> emit_store32 e f addr (emit_unary e f op_bits value at) at
+        | 3 -> emit_store64 e f addr (emit_unary e f op_bits value at) at
+        | _ -> emit_store128 e f addr value at;
+      shared_save e f base (off + 16) (vs + 1, types + 1) (count - 1) at
+    )
+
+let shared_load : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f base off types count at -> match count with
+    | 0 -> 0
+    | _ -> (
+      let addr  := heap_addr_at e f base off at;
+      let value := match ir_atype_get f types with
+        | 0 -> emit_load32 e f addr at
+        | 1 -> emit_load64 e f addr at
+        | 2 -> emit_unary e f op_from_bits (emit_load32 e f addr at) at
+        | 3 -> emit_unary e f op_from_bits (emit_load64 e f addr at) at
+        | _ -> emit_load128 e f addr at;
+      let _ := ir_vlist_push e f value at;
+      shared_load e f base (off + 16) (types + 1) (count - 1) at
+    )
+
+// Go on in the block that fills a place, and answer the one behind it.
+let shared_begin : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f state at -> match has_workers f with
+    | true  -> shared_asks e f state at
+    | false -> (
+      let done  := emit_load32 e f state at;
+      let fill  := ir_new_block e f 0 0 at;
+      let ready := ir_new_block e f 0 0 at;
+      let first := ir_case_start f;
+      let _     := ir_push_case  e f    0     fill 0     0 at;
+      let _     := ir_end_switch f done first 1    ready 0 0;
+      let _     := ir_enter_block f fill;
+      ready
+    )
+
+let shared_asks : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f state at -> (
+    let asks  := ir_new_block e f 0 0 at;
+    let fill  := ir_new_block e f 0 0 at;
+    let ready := ir_new_block e f 0 0 at;
+    let done  := emit_const32 e f place_filled at;
+    let seen  := emit_binary e f op_eq (emit_acquire e f state at) done at;
+    let _     := host_when e f seen ready asks;
+    let _     := ir_enter_block f asks;
+    let _     := store_word f place_used_off 1;
+    let args  := ir_vlist_push e f state at;
+    let mine  := emit_call e f place_ask_id args 1 1 at;
+    let _     := host_when e f mine fill ready;
+    let _     := ir_enter_block f fill;
+    ready
+  )
+
+let shared_end : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f state ready at -> (
+    let _ := match has_workers f with
+      | false -> 0
+      | true  -> emit_call e f place_done_id (ir_vlist_push e f state at) 1 0 at;
+    let _ := ir_end_jump f ready 0 0;
+    ir_enter_block f ready
+  )
+
+let shared_emit : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> match load_word f place_used_off with
+    | 0 -> 0
+    | _ -> (
+      let _ := shared_emit_ask b e o f;
+      shared_emit_done b e o f
+    )
+
+// ask(state) -> 1 if the caller has to fill the place, or 0 once it is filled.
+let shared_emit_ask : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let state := ir_begin_words e f 1 1;
+    let loop  := ir_new_block e f 0 0 0;
+    let over  := ir_new_block e f 0 0 0;
+    let look  := ir_new_block e f 0 0 0;
+    let claim := ir_new_block e f 0 0 0;
+    let mine  := ir_new_block e f 0 0 0;
+    let taken := ir_new_block e f 0 0 0;
+    let sleep := ir_new_block e f 0 0 0;
+    let tells := ir_new_block e f 0 0 0;
+    let none  := emit_const32 e f 0 0;
+    let fills := emit_const32 e f place_fills   0;
+    let done  := emit_const32 e f place_filled  0;
+    let more  := emit_const32 e f place_awaited 0;
+    let _     := ir_end_jump f loop 0 0;
+    let _     := ir_enter_block f loop;
+    let had   := emit_acquire e f state 0;
+    let _     := host_when e f (emit_binary e f op_eq had done 0) over look;
+    let _     := ir_enter_block f over;
+    let _     := ir_end_return f (ir_vlist_push e f none 0) 1;
+    let _     := ir_enter_block f look;
+    let _     := host_when e f had taken claim;
+    let _     := ir_enter_block f claim;
+    let _     := lock_swap e f state none fills mine loop;
+    let _     := ir_enter_block f mine;
+    let _     := ir_end_return f (ir_vlist_push e f fills 0) 1;
+    let _     := ir_enter_block f taken;
+    let _     := host_when e f (emit_binary e f op_eq had more 0) sleep tells;
+    let _     := ir_enter_block f tells;
+    let _     := lock_swap e f state fills more sleep loop;
+    let _     := ir_enter_block f sleep;
+    let _     := emit_wait e f state more (work_ever e f) 0;
+    let _     := ir_end_jump f loop 0 0;
+    workers_add b e o f place_ask_id
+  )
+
+// done(state) -> (): what the caller wrote is there for all others.
+let shared_emit_done : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let state := ir_begin_words e f 1 0;
+    let wakes := ir_new_block e f 0 0 0;
+    let over  := ir_new_block e f 0 0 0;
+    let done  := emit_const32 e f place_filled  0;
+    let more  := emit_const32 e f place_awaited 0;
+    let old   := emit_atomic_rmw e f 0 2 order_release state done 0;
+    let _     := host_when e f (emit_binary e f op_eq old more 0) wakes over;
+    let _     := ir_enter_block f wakes;
+    let _     := emit_wake e f state workers_limit 0;
+    let _     := ir_end_jump f over 0 0;
+    let _     := ir_enter_block f over;
+    let _     := ir_end_return f (ir_vlist_start f) 0;
+    workers_add b e o f place_done_id
+  )

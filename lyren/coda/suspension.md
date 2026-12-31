@@ -603,7 +603,6 @@ every permitted order has in common.
 | Those that log or ask the host | A rule for the order of the lines, see [#9277](https://github.com/lyren-lang/lyren/issues/9277) |
 | Those under a handler or `with (alloc r)` of the scope | Links and counts of arenas that two threads can change |
 | Those that reach the provider of the program | A provider that is `sync`, and the same rule for its calls |
-| Constants that a loan fills | A flag that one thread sets while others wait |
 
 ### Locks
 

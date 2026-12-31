@@ -7,7 +7,8 @@
 // done. So a table costs a loop one test in each turn. What has other words than one
 // address is made again at each loan. Its function builds the value in its frame and
 // copies it over at its end, so a loan from an earlier use reads the same bytes while
-// a later one fills the place. A module has one thread; with more, two fills race.
+// a later one fills the place. With more threads each place is filled once, see
+// shared_places.lyr.
 //
 // A text that a constant puts together is made at its first loan as well. Its place is a word
 // with the address of the text, which nobody gives back.
@@ -141,19 +142,15 @@ let lower_kept_text :
   bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
   | e f index word tail at -> (
     let _     := inst_enqueue_mono e f index at;
-    let room  := round_up (load_word f fr_place_room_off) 64;
-    let place := fr_base_addr f - req_hdr_size - room + word - 1;
-    let kept  := emit_load32 e f (emit_const32 e f place at) at;
-    let fill  := ir_new_block e f 0 0 at;
-    let ready := ir_new_block e f 0 0 at;
-    let first := ir_case_start f;
-    let _     := ir_push_case  e f    0     fill 0     0 at;
-    let _     := ir_end_switch f kept first 1    ready 0 0;
-    let _     := ir_enter_block f fill;
+    let place := fr_place_at f word;
+    // On one thread the address says that the text is there.
+    let state := match has_workers f with
+      | true  -> emit_const32 e f (place + 4) at
+      | false -> emit_const32 e f place at;
+    let ready := shared_begin e f state at;
     let made  := emit_call e f index (ir_vlist_start f) 0 1 at;
     let _     := emit_store32 e f (emit_const32 e f place at) made at;
-    let _     := ir_end_jump f ready 0 0;
-    let _     := ir_enter_block f ready;
+    let _     := shared_end e f state ready at;
     let text  := emit_load32 e f (emit_const32 e f place at) at;
     finish_tail e f (ir_vlist_one e f text at) tail
   )
@@ -202,8 +199,7 @@ let lower_lent_constant :
             finish_tail e f (ir_vlist_one e f (emit_const32 e f addr at) at) tail
       )
       | _ -> (
-        let room  := round_up (load_word f fr_place_room_off) 64;
-        let place := fr_base_addr f - req_hdr_size - room + word - 1;
+        let place := fr_place_at f word;
         let once  := match fr_is_array e ty with
           | false -> false
           | true  -> match differ with
@@ -213,6 +209,8 @@ let lower_lent_constant :
           | _ when once   ->
             finish_tail e f (lower_filled_array e f index ty place at) tail
           | _ when differ -> (unsupported e missing_memory at, 0)
+          | _ when has_workers f ->
+            finish_tail e f (lower_shared_place e f index ty place at) tail
           | _ ->
             finish_tail e f (lower_filled_place e f index ty place at) tail
       )
@@ -239,17 +237,12 @@ let lower_filled_array : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32
     let need  := fr_place_bytes e index at;
     let addr  := emit_const32 e f place at;
     let mark  := emit_const32 e f (place + fr_mark_from need) at;
-    let done  := emit_load32 e f mark at;
-    let fill  := ir_new_block e f 0 0 at;
-    let ready := ir_new_block e f 0 0 at;
-    let first := ir_case_start f;
-    let _     := ir_push_case  e f    0     fill 0     0 at;
-    let _     := ir_end_switch f done first 1    ready 0 0;
-    let _     := ir_enter_block f fill;
+    let ready := shared_begin e f mark at;
     let _     := lower_filled_place e f index ty place at;
-    let _     := emit_store32 e f mark (emit_const32 e f 1 at) at;
-    let _     := ir_end_jump f ready 0 0;
-    let _     := ir_enter_block f ready;
+    let _     := match has_workers f with
+      | true  -> 0
+      | false -> emit_store32 e f mark (emit_const32 e f 1 at) at;
+    let _ := shared_end e f mark ready at;
     ir_vlist_one e f addr at
   )
 
