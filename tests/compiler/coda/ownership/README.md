@@ -104,9 +104,13 @@ NAME | MODULE | REQUEST | ANSWER
 - Every deterministic scalar-export run without `@ALLOCS` is differentially
   checked against `//coda/ownership:lower` -> `//coda/graph:evaluate` both
   before and after `//coda/graph:optimize`.
-- Verifies non-escaping scalar `slot` promotion omits `memory`, `ld*` and `st*`
-  completely (`f2_01_accept`, `f2_03_accept`, `eval_slot_loop`,
-  `lower_promote_slot`), while escaping/memory modules keep flat memory.
+- Verifies non-escaping scalar and disjoint-field aggregate `slot` promotion
+  (M1/M2 SROA) omits `memory`, `ld*` and `st*` completely (`f2_01_accept`,
+  `f2_03_accept`, `f2_05_accept`, `eval_slot_loop`, `lower_promote_slot`,
+  `lower_sroa_fields`), while escaping/overlapping modules (`lower_sroa_overlap`,
+  `lower_escape_slot`) keep flat memory, and disjoint in-memory `slot`s share
+  frame offsets (`lower_color_disjoint`: 64 B) while simultaneously live `slot`s
+  stay separate (`lower_color_live`: 128 B).
 - Compiles lowered F2 modules with `//coda/graph:compile` (WebAssembly
   reference engine) and `//coda/targets:x64_linux` (native Linux x86-64 binaries
   wrapped with `wrap.lyr`) and confirms exact execution agreement.

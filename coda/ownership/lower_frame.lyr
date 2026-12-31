@@ -1,0 +1,341 @@
+// Assign frame offsets to in-memory slots (M11 stack-slot coloring).
+// Each slot is born at `slot` (144) and ended at `free` (145); the F2 verifier
+// guarantees no access after `free` (F13/F15). Forward liveness from `slot`
+// to `free` finds every pair of slots that can be live simultaneously, and
+// greedy size-descending packing gives non-interfering slots overlapping frame
+// offsets while keeping alignment and total frame bounds intact.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.ownership.lower_space
+
+let in_memory  := 3
+
+let too_much   := 65536
+
+let max_rounds := 64
+
+let row : u32 -> u32 :=
+  | k -> lower_space.slots + 24 * k
+
+let slot_block : bytes -> u32 -> u32 :=
+  | b k -> cells.load b (row k + 2)
+
+let slot_size : bytes -> u32 -> u32 :=
+  | b k -> cells.load4 b (row k + 4)
+
+let slot_align : bytes -> u32 -> u32 :=
+  | b k -> cells.load4 b (row k + 8)
+
+let slot_status : bytes -> u32 -> u32 :=
+  | b k -> get (b, row k + 12)
+
+let slot_place : bytes -> u32 -> u32 :=
+  | b k -> cells.load4 b (row k + 16)
+
+let set_place : bytes -> u32 -> u32 -> u32 :=
+  | b k offset -> cells.store4 b (row k + 16) offset
+
+let mem_of : bytes -> u32 -> u32 :=
+  | b c -> cells.load b (lower_space.mem_slot + 2 * c)
+
+let live_row : u32 -> u32 :=
+  | n -> lower_space.live_in + lower_space.color_room * n
+
+let conflict_row : u32 -> u32 :=
+  | c -> lower_space.interfere + lower_space.color_room * c
+
+// Plan frame offsets for all in-memory slots of the current function.
+let {pub} plan : bytes -> u32 -> u32 -> u32 :=
+  | b count slots -> (
+    let _ := cells.clear b lower_space.slot_color (lower_space.slot_color + 2 * slots);
+    let (colors, found) := collect b 0 slots 0 0;
+    let _ := cells.store4 b lower_space.color_count colors;
+    match found with
+      | 0 -> (
+        let _ := cells.store4 b lower_space.frame_size  0;
+        let _ := cells.store4 b lower_space.frame_align 1;
+        cells.store4 b lower_space.has_frame 0
+      )
+      | _ -> match colors < 2 with
+        | true  -> plain_frame b 0 slots 0 1
+        | false -> (
+          let _ := cells.clear b lower_space.live_in
+            (lower_space.live_in + lower_space.color_room * count);
+          let _ := cells.clear b lower_space.interfere
+            (lower_space.interfere + lower_space.color_room * colors);
+          let _ := solve b (flow.order b 0) colors 0;
+          pack b colors slots
+        )
+  )
+
+let collect : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b k slots c found -> match k with
+    | _ when k = slots -> (c, found)
+    | _ when slot_status b k = in_memory ->
+      match c < lower_space.color_room with
+        | false -> collect b (k + 1) slots c 1
+        | true  -> match flow.order b (slot_block b k) with
+          | 0 -> collect b (k + 1) slots c 1
+          | _ -> (
+            let _ := cells.store b (lower_space.mem_slot + 2 * c) k;
+            let _ := cells.store b (lower_space.slot_color + 2 * k) (c + 1);
+            collect b (k + 1) slots (c + 1) 1
+          )
+    | _                                  -> collect b (k + 1) slots c found
+
+let plain_frame : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k slots end most -> match k with
+    | _ when k = slots -> (
+      let _ := cells.store4 b lower_space.frame_size  end;
+      let _ := cells.store4 b lower_space.frame_align most;
+      cells.store4 b lower_space.has_frame 1
+    )
+    | _ when slot_status b k = in_memory -> (
+      let align := slot_align b k;
+      let from  := align_up end align;
+      let _     := set_place b k from;
+      let next  := slot_size b k |> smaller too_much;
+      plain_frame b (k + 1) slots (from + next |> smaller too_much) (larger most align)
+    )
+    | _                                  -> plain_frame b (k + 1) slots end most
+
+// Fixed-point forward liveness over reachable blocks in reverse postorder.
+let solve : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached colors rounds -> match pass_blocks b reached colors 0 false with
+    | false -> 0
+    | true  -> match rounds < max_rounds with
+      | true  -> solve b reached colors (rounds + 1)
+      | false -> interfere_all b colors 0
+
+let pass_blocks : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b reached colors k changed -> match k with
+    | _ when k = reached -> changed
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let from := live_row n;
+      let _    := cells.copy b from (from + colors) lower_space.live_now;
+      let list := flow.start b n;
+      let v    := flow.first_value b n + cells.load b list;
+      let _    := scan_block b colors (code.after_list b list) (flow.ending b n) v;
+      let (edge, left) := flow.ending b n |> code.first_edge b;
+      let more := spread_edges b colors edge left changed;
+      pass_blocks b reached colors (k + 1) more
+    )
+
+let scan_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b colors at end v -> match at with
+    | _ when at = end -> 0
+    | _ -> (
+      let _ := match code.operation b at with
+        | 144 -> on_slot b colors v
+        | 145 -> cells.load b (at + 2) |> on_free b
+        | _   -> 0;
+      let (next, behind) := code.step b at v;
+      scan_block b colors next end behind
+    )
+
+let on_slot : bytes -> u32 -> u32 -> u32 :=
+  | b colors v -> match cells.load b (lower_space.slot_of + 2 * v) with
+    | 0  -> 0
+    | k1 -> match cells.load b (lower_space.slot_color + 2 * (k1 - 1)) with
+      | 0  -> 0
+      | c1 -> (
+        let c := c1 - 1;
+        let _ := mark_interfering b c colors 0;
+        put (b, lower_space.live_now + c, 1)
+      )
+
+let mark_interfering : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b c colors d -> match d with
+    | _ when d = colors -> 0
+    | _ -> (
+      let _ := match get (b, lower_space.live_now + d) with
+        | 0            -> 0
+        | _ when d = c -> 0
+        | _ -> (
+          let _ := put (b, conflict_row c + d, 1);
+          put (b, conflict_row d + c, 1)
+        );
+      mark_interfering b c colors (d + 1)
+    )
+
+let on_free : bytes -> u32 -> u32 :=
+  | b ptr -> match cells.load b (lower_space.slot_of + 2 * ptr) with
+    | 0  -> 0
+    | k1 -> match cells.load b (lower_space.slot_color + 2 * (k1 - 1)) with
+      | 0  -> 0
+      | c1 -> put (b, lower_space.live_now + (c1 - 1), 0)
+
+let spread_edges : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b colors edge left changed -> match left with
+    | 0 -> changed
+    | _ -> (
+      let target := cells.load b edge |> live_row;
+      let more   := union_into b target colors 0 changed;
+      let (next, behind) := code.next_edge b edge left;
+      spread_edges b colors next behind more
+    )
+
+let union_into : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b target colors i changed -> match i with
+    | _ when i = colors -> changed
+    | _ -> match get (b, lower_space.live_now + i) with
+      | 0 -> union_into b target colors (i + 1) changed
+      | _ -> match get (b, target + i) with
+        | 0 -> (
+          let _ := put (b, target + i, 1);
+          union_into b target colors (i + 1) true
+        )
+        | _ -> union_into b target colors (i + 1) changed
+
+// Conservative fallback if fixed-point exceeds max_rounds: mark all pairs interfering.
+let interfere_all : bytes -> u32 -> u32 -> u32 :=
+  | b colors c -> match c with
+    | _ when c = colors -> 0
+    | _ -> (
+      let _ := interfere_row b c colors 0;
+      interfere_all b colors (c + 1)
+    )
+
+let interfere_row : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b c colors d -> match d with
+    | _ when d = colors -> 0
+    | _ -> (
+      let _ := match c = d with
+        | true  -> 0
+        | false -> put (b, conflict_row c + d, 1);
+      interfere_row b c colors (d + 1)
+    )
+
+// Pack colored slots largest-first, then place any uncolored in-memory slots behind them.
+let pack : bytes -> u32 -> u32 -> u32 :=
+  | b colors slots -> (
+    let _ := cells.clear b lower_space.placed
+      (lower_space.placed + lower_space.color_room);
+    let (end, most) := place_colored b colors 0 0 1;
+    let (final_end, final_most) := place_rest b 0 slots end most;
+    let _ := cells.store4 b lower_space.frame_size  final_end;
+    let _ := cells.store4 b lower_space.frame_align final_most;
+    cells.store4 b lower_space.has_frame 1
+  )
+
+let place_colored : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b colors done end most -> match done with
+    | _ when done = colors -> (end, most)
+    | _ -> (
+      let best  := pick_largest b colors 0 colors 0 0;
+      let k     := mem_of b best;
+      let size  := slot_size b k |> smaller too_much;
+      let align := slot_align b k;
+      let from  := find_offset b colors best 0 size align;
+      let _     := set_place b k from;
+      let _     := put (b, lower_space.placed + best, 1);
+      let top   := from + size |> smaller too_much;
+      place_colored b colors (done + 1) (larger end top) (larger most align)
+    )
+
+let pick_largest : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b colors c best best_size best_align -> match c with
+    | _ when c = colors -> best
+    | _ -> match get (b, lower_space.placed + c) with
+      | 1 -> pick_largest b colors (c + 1) best best_size best_align
+      | _ -> (
+        let k  := mem_of b c;
+        let sz := slot_size b k |> smaller too_much;
+        let al := slot_align b k;
+        match is_better best colors best_size best_align sz al with
+          | true  -> pick_largest b colors (c + 1) c sz al
+          | false -> pick_largest b colors (c + 1) best best_size best_align
+      )
+
+let is_better : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | best colors best_size best_align sz al -> match best = colors with
+    | true  -> true
+    | false -> match best_size < sz with
+      | true  -> true
+      | false -> match sz = best_size with
+        | true  -> best_align < al
+        | false -> false
+
+let find_offset : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b colors c cand size align -> (
+    let aligned := align_up cand align;
+    match aligned < too_much with
+      | false -> too_much
+      | true  -> (
+        let (hit, next) := first_conflict b colors c aligned size 0;
+        match hit with
+          | false -> next
+          | true  -> find_offset b colors c next size align
+      )
+  )
+
+let first_conflict : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (bool, u32) :=
+  | b colors c aligned size d -> match d with
+    | _ when d = colors -> (false, aligned)
+    | _ -> match conflicts_with b c d with
+      | false -> first_conflict b colors c aligned size (d + 1)
+      | true  -> check_overlap b colors c aligned size d
+
+let conflicts_with : bytes -> u32 -> u32 -> bool :=
+  | b c d -> match get (b, lower_space.placed + d) with
+    | 0 -> false
+    | _ -> get (b, conflict_row c + d) = 1
+
+let check_overlap : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (bool, u32) :=
+  | b colors c aligned size d -> (
+    let dk     := mem_of b d;
+    let d_from := slot_place b dk;
+    let d_size := slot_size b dk |> smaller too_much;
+    match overlaps aligned size d_from d_size with
+      | true  -> (true, d_from + d_size |> smaller too_much)
+      | false -> first_conflict b colors c aligned size (d + 1)
+  )
+
+let place_rest : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b k slots end most -> match k with
+    | _ when k = slots -> (end, most)
+    | _ when slot_status b k = in_memory ->
+      match cells.load b (lower_space.slot_color + 2 * k) with
+        | 0 -> (
+          let align := slot_align b k;
+          let from  := align_up end align;
+          let _     := set_place b k from;
+          let next  := slot_size b k |> smaller too_much;
+          let top   := from + next |> smaller too_much;
+          place_rest b (k + 1) slots top (larger most align)
+        )
+        | _ -> place_rest b (k + 1) slots end most
+    | _                                  -> place_rest b (k + 1) slots end most
+
+let overlaps : u32 -> u32 -> u32 -> u32 -> bool :=
+  | a_from a_size b_from b_size -> match a_size with
+    | 0 -> false
+    | _ -> match b_size with
+      | 0 -> false
+      | _ -> match a_from < b_from + b_size with
+        | true  -> b_from < a_from + a_size
+        | false -> false
+
+let align_up : u32 -> u32 -> u32 :=
+  | at align -> match at with
+    | 0 -> 0
+    | _ when too_much < align -> too_much
+    | _                       -> (at + align - 1) / align * align |> smaller too_much
+
+let larger : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> y
+    | false -> x
+
+let smaller : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> x
+    | false -> y

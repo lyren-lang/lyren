@@ -25,8 +25,8 @@ M=tests/compiler/coda/ownership/modules
 | --- | --- |
 | A state or an owner, `split`, `merge`, `share`, `unshare` | Nothing |
 | A pointer | An i32 |
-| A `slot` that every access uses with one width, and whose pointer goes nowhere else | A value, which other blocks get along their edges |
-| Any other `slot` | Bytes in the frame that the function takes at its entry and gives back in front of `return`, `return_as` and `tail` |
+| A `slot` whose accesses use constant offsets with disjoint byte ranges and one width per field, and whose base and derived pointers go nowhere else | Scalar field values, carried along dominated edges (M1/M2 SROA) |
+| Any other `slot` | Bytes in the frame that the function takes at its entry and gives back in front of `return`, `return_as` and `tail`; slots with disjoint `slot`-to-`free` lifetimes share frame offsets (M11) |
 | `alloc` and `free` | Calls of a small allocator |
 | Several outcomes | The number of the outcome, then room for the values of any |
 | `invoke` | A `call` and a `switch` over that number |
@@ -81,7 +81,7 @@ quarter of the [work](../graph/owned.md#limits) of `verify`. More, or a record o
 | File | Role |
 | --- | --- |
 | [lower_module.lyr](lower_module.lyr), [lower_code.lyr](lower_code.lyr), [lower_ends.lyr](lower_ends.lyr) | The passes over a module that is lowered, its instructions and its endings |
-| [lower_plan.lyr](lower_plan.lyr), [lower_runtime.lyr](lower_runtime.lyr) | Which slots become values, and the functions for frames and the heap |
+| [lower_plan.lyr](lower_plan.lyr), [lower_frame.lyr](lower_frame.lyr), [lower_runtime.lyr](lower_runtime.lyr) | Which slots split into scalar field values (M1/M2), frame coloring for in-memory slots (M11), and the functions for frames and the heap |
 | [lower_out.lyr](lower_out.lyr), [lower_space.lyr](lower_space.lyr) | What the lowerer writes, and where its tables stand |
 | [lower_main.lyr](lower_main.lyr) | The entry point of `//coda/ownership:lower` |
 | [events.lyr](events.lyr) | The steps of a module as seen from outside, and their comparison |

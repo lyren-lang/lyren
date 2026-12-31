@@ -278,7 +278,9 @@ let on_objects : bytes -> u32 -> u32 -> u32 -> u32 :=
           | _ -> 0;
       set_value b v nothing
     )
-    | 146 -> amount b (at + 4) |> two b add (named b (at + 2)) |> set_value b v
+    | 146 -> match cells.load b (at + 2) |> kept_slot b with
+      | 0 -> amount b (at + 4) |> two b add (named b (at + 2)) |> set_value b v
+      | _ -> set_value b v nothing
     | 147 -> named b (at + 2) |> one b extend_u |> set_value b v
     | 148 -> load b at v
     | 149 -> store b at v
@@ -304,18 +306,29 @@ let nothing_from : bytes -> u32 -> u32 -> u32 :=
       nothing_from b (v + 1) end
     )
 
-// The bytes of a slot begin as zero if several blocks have them, since the first edge to
-// another block can come before the first write.
+// The bytes of a promoted slot's cross-block fields begin as zero, since the
+// first edge to another block can come before the first write.
 let slot : bytes -> u32 -> u32 -> u32 :=
   | b n v -> (
     let k := lower_plan.slot_of b v - 1;
     let _ := nothing_from b v (v + 3);
     match lower_plan.status b k with
-      | 2 -> literal b (lower_plan.width b k |> lower_plan.width_type) 0 0
-        |> lower_plan.set_current b k
+      | 2 -> lower_plan.head_field b k |> zero_fields b
       | 3 -> address b n k |> set_value b v
       | _ -> 0
   )
+
+let zero_fields : bytes -> u32 -> u32 :=
+  | b cur -> match cur with
+    | 0 -> 0
+    | _ -> (
+      let f := cur - 1;
+      let _ := match lower_plan.field_status b f with
+        | 2 -> literal b (lower_plan.field_width b f |> lower_plan.width_type) 0 0
+          |> lower_plan.set_field_current b f
+        | _ -> 0;
+      lower_plan.field_next b f |> zero_fields b
+    )
 
 // The entry of the function has the frame, and what it does not reach has none.
 let address : bytes -> u32 -> u32 -> u32 :=
@@ -346,9 +359,10 @@ let {pub} kept_slot : bytes -> u32 -> u32 :=
 let load : bytes -> u32 -> u32 -> u32 :=
   | b at v -> (
     let wanted := owned_code.width b at;
-    let new    := match cells.load b (at + 6) |> kept_slot b with
+    let ptr    := cells.load b (at + 6);
+    let new    := match kept_slot b ptr with
       | 0 -> named b (at + 6) |> loaded b wanted
-      | k -> lower_plan.current b (k - 1);
+      | _ -> lower_plan.field_of b ptr |> lower_plan.field_current b;
     let _ := set_value b v new;
     set_value b (v + 1) nothing
   )
@@ -364,11 +378,13 @@ let loaded : bytes -> u32 -> u32 -> u32 :=
 let store : bytes -> u32 -> u32 -> u32 :=
   | b at v -> (
     let wanted := owned_code.width b at;
+    let ptr    := cells.load b (at + 6);
     let value  := named b (at + 8);
-    let _      := match cells.load b (at + 6) |> kept_slot b with
+    let _      := match kept_slot b ptr with
       | 0 -> stored b wanted value
         |> lower_out.store b (store_width wanted) (named b (at + 6))
-      | k -> narrowed b wanted value |> lower_plan.set_current b (k - 1);
+      | _ -> narrowed b wanted value
+        |> lower_plan.set_field_current b (lower_plan.field_of b ptr);
     set_value b v nothing
   )
 
