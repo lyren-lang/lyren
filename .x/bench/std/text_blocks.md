@@ -444,3 +444,40 @@ All 25 pairs improved on each file. The Japanese text above took
 the high bits. The program stayed at 50,408 bytes and median peak
 footprint fell by one 16 KiB page. A Wasm export checking the first
 cluster length and sum of both view lengths grew by 104 bytes.
+
+## Unicode identifier prefixes on Apple M2 Max
+
+At `99e1b6133e`, read the same six files as for terminal columns.
+Walk the input with `unicode.identifier`. Sum the byte lengths of
+the returned names and continue on each borrowed remainder. If no
+identifier starts there, skip one scalar with `utf8.next`. Repeat
+300,000 divided by the file length in bytes, rounding down, and
+check the total and exit status on every run. On ASCII input also
+check the sum of non-overlapping `[A-Za-z][A-Za-z0-9_]*` lengths.
+This measures the library operation. The compiler lexer uses its
+own identifier rules.
+
+Use the same release setup, two warmup pairs and 25 alternating
+pairs as above. Times are process medians and changes are medians
+of paired ratios.
+
+| Input | Before ms | After ms | Paired time | Retired |
+| --- | ---: | ---: | ---: | ---: |
+| normal/forms.lyr | 21.99 | 7.16 | -67.7% | -89.0% |
+| syntax/lexer.lyr | 19.94 | 7.12 | -64.4% | -87.8% |
+| next/text.lyr | 18.91 | 7.03 | -63.1% | -87.5% |
+| std/README.md | 19.51 | 6.79 | -65.1% | -88.5% |
+| cli/separate.lyr | 19.54 | 6.95 | -64.5% | -87.9% |
+| normal/edges.lyr | 19.59 | 6.58 | -66.5% | -87.8% |
+
+The ASCII test folds bit 5 with `orr`, then subtracts 97 and
+compares unsigned against 26. A trial with eight-byte masks also
+helped long runs but retired more instructions on the lexer and
+text module than the single-character test. Keep the latter and
+avoid making a remainder view on a failed start.
+
+On 240 copies of `本数２=3、café=1; λ変数=π` with LF, time fell 35.6%.
+On ten copies of `利用者の氏名と住所を確認する`, time was within noise
+(-0.9%, 16 of 25 faster) and retired instructions rose 0.5%.
+The native program stayed at 50,408 bytes with unchanged median peak
+footprint. A Wasm export checking the prefix and XID flags grew 59 bytes.
