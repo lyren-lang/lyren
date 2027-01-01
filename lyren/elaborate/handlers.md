@@ -76,10 +76,20 @@ A request through a letter beside `¬async` needs an immediate answer
 operations separately for each declaration and passes them on at direct calls.
 The nearest matching `with` checks the inferred effects of the answering clause.
 Other clauses may wait. A request from that clause goes to an outer handler.
-See [EFF.ROW.846–858](../.x/tests/effects/rows/steady.lyr) and
+See [EFF.ROW.846–859](../.x/tests/effects/rows/steady.lyr) and
 [update_asks_waiter](../../tests/soundness/effects/update_asks_waiter.lyr).
-Host requests, unresolved handler values, escaping function results and recursive
-interfaces with outstanding requests remain unsupported.
+
+The clause made for a `with` body runs under its handler. A closure written
+there can run elsewhere or remain unused. A closure or future may settle its
+own requests with an inner `with`. If any remain, the checker reports
+`unsupported effects` at the value, including a closure passed directly to a
+handler. It also stops when a call could carry the request in its result
+or the operation is absent from the current effects. See the
+[judgment cases](../../tests/compiler/judgments/prompts/bodies.txt).
+An unhandled operation in `main` still gets the host error first. Any other
+outstanding request there has no caller to answer it. Host requests,
+unresolved handler values and recursive interfaces with outstanding
+requests remain unsupported.
 
 ## Entries with parameters
 
