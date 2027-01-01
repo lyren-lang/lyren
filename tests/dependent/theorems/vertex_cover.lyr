@@ -1,0 +1,307 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(otherwise, back, same_number, at_most, at_least)
+let env.cases.(or, void, absurd, same_or_not)
+let env.sets.(
+  flag, off, on, weight, is_on, equal, either, both, either_first, either_second,
+  either_cases, both_cases, count, common, count_le, changed, changed_at, below,
+  count_next, count_changed, nobody, count_nobody,
+)
+
+// A vertex cover has a member at one end of each edge (SimpleGraph.IsVertexCover). A
+// least one is hard to find, but one pass over the edges finds one at most twice as
+// large. It keeps an edge if neither end is in the cover yet, and then puts both ends
+// in. No two kept edges share an end, and each cover has an end of each, so no cover is
+// smaller than half of the greedy one. sets.lyr has the sets and their counts.
+//
+// Edge e below m goes from u e to v e, both below n.
+let {pub} ends : (nat -> nat) -> (nat -> nat) -> nat -> nat -> type 0 :=
+  | u v n m -> ∀ (e : nat) -> e < m -> (u e < n, v e < n)
+
+let {pub} covers : (nat -> nat) -> (nat -> nat) -> nat -> (nat -> flag) -> type 0 :=
+  | u v m s -> ∀ (e : nat) -> e < m -> is_on (either (s (u e)) (s (v e)))
+
+// The kept edges and the cover.
+let {pub} state : type 0 := (nat -> flag, nat -> flag)
+
+let {pub} with_ends :
+  (nat -> nat) -> (nat -> nat) -> nat -> (nat -> flag) -> nat -> flag :=
+  | u v e w -> changed (u e) on (changed (v e) on w)
+
+let {pub} seen : (nat -> nat) -> (nat -> nat) -> nat -> state -> flag :=
+  | u v e s -> either (s.1 (u e)) (s.1 (v e))
+
+let pick : (nat -> nat) -> (nat -> nat) -> nat -> state -> state :=
+  | u v e s -> (changed e on s.0, with_ends u v e s.1)
+
+let skip : nat -> state -> state :=
+  | e s -> (changed e off s.0, s.1)
+
+let choose : (nat -> nat) -> (nat -> nat) -> nat -> state -> flag -> state :=
+  | u v e s -> elim (| (b : flag) -> state) (pick u v e s) (skip e s)
+
+let {pub} step : (nat -> nat) -> (nat -> nat) -> nat -> state -> state :=
+  | u v e s -> choose u v e s (seen u v e s)
+
+let {pub} greedy : (nat -> nat) -> (nat -> nat) -> nat -> state :=
+  | u v ->
+    elim (| (k : nat) -> state) (nobody, nobody) (
+      | (k : nat) (s : state) -> step u v k s
+    )
+
+// A step keeps e if neither end was seen, and skips it otherwise.
+let step_cases :
+  ∀ (q : state -> type 0) (u v : nat -> nat) (e : nat) (s : state) ->
+    ((is_on (seen u v e s) -> void) -> q (pick u v e s)) ->
+    (is_on (seen u v e s) -> q (skip e s)) -> q (step u v e s) := opaque
+      | q u v e s ->
+        elim (
+          | (b : flag) ->
+            ((is_on b -> void) -> q (pick u v e s)) -> (is_on b -> q (skip e s)) ->
+              q (choose u v e s b)
+        ) (
+          | (f : (is_on off -> void) -> q (pick u v e s))
+            (g : is_on off -> q (skip e s)) -> f (| (x : is_on off) -> x)
+        ) (
+          | (f : (is_on on -> void) -> q (pick u v e s))
+            (g : is_on on -> q (skip e s)) -> g refl
+        ) (seen u v e s)
+
+let moved : ∀ (d : nat -> flag) (x i : nat) -> x = i -> is_on (d x) -> is_on (d i) :=
+  opaque
+    | d x i e h -> elim (| (z : nat) (q : x = z) -> is_on (d z)) h e
+
+let put_on :
+  ∀ (k : nat) (w : nat -> flag) (i : nat) -> k = i -> is_on (changed k on w i) := opaque
+    | k w i e ->
+      changed_at is_on k on w i (| f -> refl) (| g -> absurd (is_on (w i)) (g e))
+
+let kept_on :
+  ∀ (k : nat) (w : nat -> flag) (i : nat) -> is_on (w i) -> is_on (changed k on w i) :=
+  opaque
+    | k w i h -> changed_at is_on k on w i (| f -> refl) (| g -> h)
+
+let grown :
+  ∀ (u v : nat -> nat) (e : nat) (w : nat -> flag) (i : nat) ->
+    is_on (w i) -> is_on (with_ends u v e w i) := opaque
+      | u v e w i h -> kept_on (u e) (changed (v e) on w) i (kept_on (v e) w i h)
+
+let both_on : ∀ (b c : flag) -> is_on b -> is_on c -> is_on (both b c) := opaque
+  | b c ->
+    elim (
+      | (b : flag) -> is_on b -> is_on c -> is_on (both b c)
+    ) (| (x : is_on off) (y : is_on c) -> x) (| (x : is_on on) (y : is_on c) -> y) b
+
+let either_more :
+  ∀ (w t : nat -> flag) (x y : nat) ->
+    (∀ (i : nat) -> is_on (w i) -> is_on (t i)) -> is_on (either (w x) (w y)) ->
+    is_on (either (t x) (t y)) := opaque
+      | w t x y h ->
+        either_cases (is_on (either (t x) (t y))) (w x) (w y) (
+          | p -> h x p + either_first (t x) (t y)
+        ) (| p -> h y p + either_second (t x) (t y))
+
+// A set that has all of s below n and one more is larger.
+let {pub} count_gain :
+  ∀ (s t : nat -> flag) (n k : nat) ->
+    k < n -> (∀ (i : nat) -> i < n -> is_on (s i) -> is_on (t i)) ->
+    (is_on (s k) -> void) -> is_on (t k) -> count n s + 1 ≤ count n t := opaque
+      | s t n k l h o x ->
+        otherwise (weight (s k)) 0 o
+          + at_least (count_changed k on s n l)
+          + count_le (changed k on s) t n (
+            | i j y ->
+              changed_at (
+                | (b : flag) -> is_on b -> is_on (t i)
+              ) k on s i (| e z -> moved t k i e x) (| g z -> h i j z) y
+          )
+
+// If d has the end x, which w lacks and t has, then d shares more with t.
+let gained_at :
+  ∀ (n x : nat) (w t d : nat -> flag) ->
+    x < n -> (∀ (i : nat) -> is_on (w i) -> is_on (t i)) -> (is_on (w x) -> void) ->
+    is_on (t x) -> is_on (d x) -> count n (common d w) + 1 ≤ count n (common d t) :=
+  opaque
+    | n x w t d l h o y z ->
+      count_gain (common d w) (common d t) n x l (
+        | i j k ->
+          both_cases (is_on (both (d i) (t i))) (d i) (w i) (
+            | p q -> both_on (d i) (t i) p (h i q)
+          ) k
+      ) (| k -> both_cases void (d x) (w x) (| p q -> o q) k) (both_on (d x) (t x) z y)
+
+// Both ends of a kept edge are new, and each cover has one of them.
+let gained :
+  ∀ (u v : nat -> nat) (n e : nat) (w d : nat -> flag) ->
+    u e < n -> v e < n -> (is_on (either (w (u e)) (w (v e))) -> void) ->
+    is_on (either (d (u e)) (d (v e))) ->
+    count n (common d w) + 1 ≤ count n (common d (with_ends u v e w)) := opaque
+      | u v n e w d a b o c ->
+        either_cases (
+          count n (common d w) + 1 ≤ count n (common d (with_ends u v e w))
+        ) (d (u e)) (d (v e)) (
+          | z ->
+            gained_at n (u e) w (with_ends u v e w) d a (grown u v e w) (
+              | q -> o (q + either_first (w (u e)) (w (v e)))
+            ) (put_on (u e) (changed (v e) on w) (u e) refl) z
+        ) (
+          | z ->
+            gained_at n (v e) w (with_ends u v e w) d b (grown u v e w) (
+              | q -> o (q + either_second (w (u e)) (w (v e)))
+            ) (kept_on (u e) (changed (v e) on w) (v e) (put_on (v e) w (v e) refl)) z
+        ) c
+
+let at_most_two :
+  ∀ (u v : nat -> nat) (n e : nat) (w : nat -> flag) ->
+    u e < n -> v e < n -> count n (with_ends u v e w) ≤ count n w + 2 := opaque
+      | u v n e w a b ->
+        at_most (count_changed (u e) on (changed (v e) on w) n a)
+          + at_most (count_changed (v e) on w n b)
+
+// After k edges, the cover has at most two members for each kept edge, and a cover d
+// of the edges shares one with it for each.
+let kept :
+  (nat -> nat) -> (nat -> nat) -> nat -> (nat -> flag) -> nat -> state -> type 0 :=
+  | u v n d k s -> (count n s.1 ≤ 2 * count k s.0, count k s.0 ≤ count n (common d s.1))
+
+let kept_step :
+  ∀ (u v : nat -> nat) (n : nat) (d : nat -> flag) (k : nat) (s : state) ->
+    u k < n -> v k < n -> is_on (either (d (u k)) (d (v k))) -> kept u v n d k s ->
+    kept u v n d (k + 1) (step u v k s) := opaque
+      | u v n d k s a b c h ->
+        step_cases (kept u v n d (k + 1)) u v k s (
+          | o -> (
+            h.0 + at_most_two u v n k s.1 a b + 2 * at_least (count_next on s.0 k),
+            h.1 + gained u v n k s.1 d a b o c + at_most (count_next on s.0 k),
+          )
+        ) (
+          | x -> (
+            h.0 + 2 * at_least (count_next off s.0 k),
+            h.1 + at_most (count_next off s.0 k),
+          )
+        )
+
+let all_kept :
+  ∀ (u v : nat -> nat) (n m : nat) (d : nat -> flag) ->
+    ends u v n m -> covers u v m d ->
+    ∀ (k : nat) -> k ≤ m -> kept u v n d k (greedy u v k) := opaque
+      | u v n m d g c ->
+        elim (
+          | (k : nat) -> k ≤ m -> kept u v n d k (greedy u v k)
+        ) (| (l : 0 ≤ m) -> (count_nobody n, refl)) (
+          | (k : nat) (r : k ≤ m -> kept u v n d k (greedy u v k)) (l : k + 1 ≤ m) ->
+            kept_step u v n d k (greedy u v k) (g k l).0 (g k l).1 (c k l) (r l)
+        )
+
+let {pub} common_fewer :
+  ∀ (d w : nat -> flag) (n : nat) -> count n (common d w) ≤ count n d := opaque
+    | d w n ->
+      count_le (common d w) d n (
+        | i l x -> both_cases (is_on (d i)) (d i) (w i) (| p q -> p) x
+      )
+
+// The pass keeps at most as many edges as any cover has members.
+let {pub} kept_fewer :
+  ∀ (u v : nat -> nat) (n m : nat) (d : nat -> flag) ->
+    ends u v n m -> covers u v m d -> count m (greedy u v m).0 ≤ count n d := opaque
+      | u v n m d g c ->
+        (all_kept u v n m d g c m refl).1 + common_fewer d (greedy u v m).1 n
+
+let {pub} cover_twice :
+  ∀ (u v : nat -> nat) (n m : nat) ->
+    ends u v n m -> count n (greedy u v m).1 ≤ 2 * count m (greedy u v m).0 := opaque
+      | u v n m g -> (all_kept u v n m (| i -> on) g (| e l -> refl) m refl).0
+
+// Edge e is in the cover if it is below k or if p holds for it.
+let edge_next :
+  ∀ (p : nat -> type 0) (k e : nat) -> e < k + 1 -> (e < k -> p e) -> p k -> p e :=
+  opaque
+    | p k e l h z ->
+      elim (| (c : or (k = e) (k = e -> void)) -> p e) (
+        | (f : k = e) -> elim (| (y : nat) (q : k = y) -> p y) z f
+      ) (| (f : k = e -> void) -> h (below e k l (| j -> f (back j)))) (same_or_not k e)
+
+// A pick keeps the covered edges and covers the new one.
+let grown_either :
+  ∀ (u v : nat -> nat) (k : nat) (w : nat -> flag) (x y : nat) ->
+    is_on (either (w x) (w y)) ->
+    is_on (either (with_ends u v k w x) (with_ends u v k w y)) := opaque
+      | u v k w x y -> either_more w (with_ends u v k w) x y (grown u v k w)
+
+let ends_in :
+  ∀ (u v : nat -> nat) (k : nat) (w : nat -> flag) ->
+    is_on (either (with_ends u v k w (u k)) (with_ends u v k w (v k))) := opaque
+      | u v k w ->
+        put_on (u k) (changed (v k) on w) (u k) refl
+          + either_first (with_ends u v k w (u k)) (with_ends u v k w (v k))
+
+let cover_step :
+  ∀ (u v : nat -> nat) (k : nat) (s : state) ->
+    covers u v k s.1 -> covers u v (k + 1) (step u v k s).1 := opaque
+      | u v k s h ->
+        step_cases (| (t : state) -> covers u v (k + 1) t.1) u v k s (
+          | o e l ->
+            edge_next (
+              | (e : nat) ->
+                is_on (either (with_ends u v k s.1 (u e)) (with_ends u v k s.1 (v e)))
+            ) k e l (
+              | j -> grown_either u v k s.1 (u e) (v e) (h e j)
+            ) (ends_in u v k s.1)
+        ) (
+          | x e l ->
+            edge_next (
+              | (e : nat) -> is_on (either (s.1 (u e)) (s.1 (v e)))
+            ) k e l (h e) x
+        )
+
+// The pass ends with a cover.
+let {pub} greedy_covers :
+  ∀ (u v : nat -> nat) (m : nat) -> covers u v m (greedy u v m).1 := opaque
+    | u v ->
+      elim (| (m : nat) -> covers u v m (greedy u v m).1) (
+        | (e : nat) (l : e < 0) -> absurd (is_on off) l
+      ) (
+        | (m : nat) (r : covers u v m (greedy u v m).1) ->
+          cover_step u v m (greedy u v m) r
+      )
+
+// So it is at most twice as large as any cover.
+let {pub} two_approximation :
+  ∀ (u v : nat -> nat) (n m : nat) (d : nat -> flag) ->
+    ends u v n m -> covers u v m d -> count n (greedy u v m).1 ≤ 2 * count n d := opaque
+      | u v n m d g c -> cover_twice u v n m g + 2 * kept_fewer u v n m d g c
+
+// One edge from 0 to 1 needs the two. The pass takes both ends, but 0 alone covers it.
+let {pub} from_zero : nat -> nat :=
+  | e -> 0
+
+let {pub} to_one : nat -> nat :=
+  | e -> 1
+
+let {pub} tight :
+  (
+    ends from_zero to_one 2 1,
+    count 2 (greedy from_zero to_one 1).1 = 2,
+    covers from_zero to_one 1 (equal 0),
+    count 2 (equal 0) = 1,
+  ) :=
+  (
+    | e l -> (refl, refl),
+    same_number (count 2 (greedy from_zero to_one 1).1) 2 (
+      at_most (count_changed 0 on (changed 1 on nobody) 2 refl)
+        + at_most (count_next on nobody 1)
+    ) (
+      at_least (count_changed 0 on (changed 1 on nobody) 2 refl)
+        + at_least (count_next on nobody 1)
+        + at_most (
+          changed_at (| (b : flag) -> weight b = 0) 1 on nobody 0 (
+            | f -> absurd (weight on = 0) (at_most f)
+          ) (| g -> refl)
+        )
+    ),
+    | e l -> refl,
+    refl,
+  )

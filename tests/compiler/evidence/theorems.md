@@ -56,6 +56,7 @@ must fail in its last line:
 | `reject/konig` | E38 at a least cover with members on one side only |
 | `reject/menger` | E38 at a least set between a and b without a member of a |
 | `reject/dilworth` | E38 at one chain less than there are tasks without an order |
+| `reject/vertex_cover` | E38 at a greedy cover no larger than any other, although the pass puts both ends of one edge in |
 | `reject/sets` | E38 when the decision that x equals itself is used to prove x equals any y |
 | `reject/max_flow` | E38 at a flow that crosses each cut only once, so that nothing comes back over it |
 | `reject/schedule` | E38 at a plan for one worker with no more rounds than a longest chain has tasks |
