@@ -77,43 +77,35 @@ let one : bytes -> u32 -> u32 -> u32 -> u32 :=
     | foreign.process it -> adapters.serve b it at (imports.inputs b at) to
     | foreign.system     -> adapters.bridge b n at (takes_variadic b at) to
 
-// Whether an import is `int open(const char *, int, ...)` or
-// `int fcntl(int, int, ...)` with the variadic argument as the third input. Its
+// Whether an import is `int open(const char *, int, ...)`, `int fcntl(int, int, ...)` or
+// `int ioctl(int, unsigned long, ...)` with the variadic argument as the third input. Its
 // declaration says nothing about that, so the name and the types have to.
 let takes_variadic : bytes -> u32 -> bool :=
   | b at -> match foreign.result_of b at with
     | foreign.half -> match true with
-      | _ when symbols.is_named b at "open"  ->
-        are_for_variadic b at 0 (imports.inputs b at) 0 true
-      | _ when symbols.is_named b at "fcntl" ->
-        are_for_variadic b at 0 (imports.inputs b at) 0 false
+      | _ when symbols.is_named b at "open"  -> are_for_variadic b at 0 0 0
+      | _ when symbols.is_named b at "ioctl" -> are_for_variadic b at 0 0 2
+      | _ when symbols.is_named b at "fcntl" -> are_for_variadic b at 0 0 3
       | _                                    -> false
     | _            -> false
 
-// Whether the inputs from k on match those behind the first `seen` that C gets.
-// `first_range` is true for `open` (range, i32, i32) and false for `fcntl`
-// (i32, i32, i32).
-let are_for_variadic : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
-  | b at k count seen first_range -> match k with
-    | _ when k = count -> seen = 3
+// Whether the inputs from k on match those behind the first `seen` that C gets. The one
+// at the place `range` is a range. `fcntl` has none.
+let are_for_variadic : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at k seen range -> match k with
+    | _ when k = imports.inputs b at -> seen = 3
     | _ -> match foreign.form_of b at k with
-      | foreign.hidden -> are_for_variadic b at (k + 1) count seen first_range
-      | foreign.range  -> are_for_range b at k count seen first_range
-      | foreign.whole  -> match foreign.width_of b at k with
-        | 4 -> are_for_i32 b at k count seen first_range
-        | _ -> false
-      | _              -> false
+      | foreign.hidden -> are_for_variadic b at (k + 1) seen range
+      | _ -> match fits_variadic b at k seen range with
+        | true  -> are_for_variadic b at (k + 1) (seen + 1) range
+        | false -> false
 
-let are_for_range : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
-  | b at k count seen first_range -> match first_range with
-    | true  -> match seen with
-      | 0 -> are_for_variadic b at (k + 1) count 1 first_range
-      | _ -> false
-    | false -> false
-
-let are_for_i32 : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
-  | b at k count seen first_range -> match seen with
-    | 0 -> match first_range with
-      | false -> are_for_variadic b at (k + 1) count 1 first_range
-      | true  -> false
-    | _ -> are_for_variadic b at (k + 1) count (seen + 1) first_range
+// Every other input is an i32, but for the request of `ioctl`, which is an i64.
+let fits_variadic : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at k seen range -> match foreign.form_of b at k with
+    | foreign.range -> seen = range
+    | foreign.whole -> match seen with
+      | _ when seen = range -> false
+      | 1 when range = 2    -> foreign.width_of b at k = 8
+      | _                   -> foreign.width_of b at k = 4
+    | _             -> false

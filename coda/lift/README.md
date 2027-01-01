@@ -222,7 +222,7 @@ System-calling images start with an [import table](../../lyren/compiler/backends
 | `28`–`32` stat/lstat/readlink/getdents64/getcwd | `4`, `6`, `89`, `217`, `79` |
 | `33` `host_signal`, `34` `host_poll`, `35` `host_queue` | `14` (`rt_sigprocmask`) + `128` (`rt_sigtimedwait`) + `289` (`signalfd4`); `7` (`poll`, skipping trailing `(-1, 0, 0)`); `291`/`233`/`232` (`epoll`) |
 | `36` `host_ring` | `425`/`426` (`io_uring`) + `25` (`mremap`); 32-bit addrs verified (memory < 2 GiB, image <= 1 GiB) |
-| `37` `host_socket` | [12 socket syscalls](../../lyren/compiler/backends/native/socket_process.lyr) (`41`–`54`, `72`); others return `ENOSYS` |
+| `37` `host_socket` | [12 socket syscalls and `ioctl`](../../lyren/compiler/backends/native/socket_process.lyr) (`41`–`54`, `72`, `16`); others return `ENOSYS` |
 | `38`–`40` open/unlink/rmdir below fd | `257`, `263` (0 / `AT_REMOVEDIR`) |
 | `41`–`43` [worker](#workers) spawn/join/result, `44` `host_thread` | `2052`–`2054` (x86-64 lowerer only); `186` (`gettid`) |
 

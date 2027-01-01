@@ -25,6 +25,7 @@ reads it again 3,070. As [components](#a-component) of WASI 0.3 they take 1,239 
 | [native_lists.lyr](native_lists.lyr) | The facts of many entries at once on macOS |
 | [native_maps.lyr](native_maps.lyr) | The pages of a file as the bytes of a view on Linux and macOS |
 | [native_trees.lyr](native_trees.lyr) | Copying a file and removing a folder with all in it there |
+| [native_terminal.lyr](native_terminal.lyr) | The terminal behind a stream there, and the answer of WASI |
 
 What a program sees is that of the [generator](../generate/program.md), and
 [wasm.md](../build/wasm.md#files) has the rules. The [WASI checks](../../.x/command_tests.lyr)
@@ -56,6 +57,7 @@ imports these functions of the system, each only if something calls it:
 | Remove a file | `linux 87` | `c "unlink"` |
 | Rename, link, symbolic link | `linux 82`, `86`, `88` | `c "rename"`, `"link"`, `"symlink"` |
 | Set the mode | `linux 90` | `c "chmod"` |
+| The size of a terminal | `linux 16` | `c "ioctl"` |
 
 Coda has had both [kinds of import](../../coda/graph/imports.md) before, and the
 [lifted](../../coda/lift/README.md) programs of the generator use the same numbers. Behind an

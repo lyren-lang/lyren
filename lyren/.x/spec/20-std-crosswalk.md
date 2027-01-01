@@ -75,7 +75,7 @@ comparison. Lyren spells the byte order explicitly in each direction.
 | [`~intrinsics::fallback::DisjointBitOr`](https://doc.rust-lang.org/1.100.1/std/intrinsics/fallback/trait.DisjointBitOr.html) | `std.intrinsics.fallback.disjoint_bit_or` | `*~!disjoint_bitor` | absent |
 | [`~intrinsics::fallback::FunnelShift`](https://doc.rust-lang.org/1.100.1/std/intrinsics/fallback/trait.FunnelShift.html) | `std.intrinsics.fallback.funnel_shift` | `*~!unchecked_funnel_shl` `*~!unchecked_funnel_shr` | absent |
 | [`io::BufRead`](https://doc.rust-lang.org/1.100.1/std/io/trait.BufRead.html) | `std.io` | `*fill_buf` `*consume` `~has_data_left` `read_until` `skip_until` `read_line` `split` `lines` | provided |
-| [`io::IsTerminal`](https://doc.rust-lang.org/1.100.1/std/io/trait.IsTerminal.html) | `std.io.is_terminal` | `*is_terminal` | provided |
+| [`io::IsTerminal`](https://doc.rust-lang.org/1.100.1/std/io/trait.IsTerminal.html) | `std.terminal.is_terminal` | `*is_terminal` | provided |
 | [`io::Read`](https://doc.rust-lang.org/1.100.1/std/io/trait.Read.html) | `std.io` | `read` `read_vectored` `~is_read_vectored` `read_to_end` `read_to_string` `read_exact` `~read_buf` `~read_buf_exact` `by_ref` `bytes` `chain` `take` `~read_array` `~read_le` `~read_be` | provided |
 | [`io::Seek`](https://doc.rust-lang.org/1.100.1/std/io/trait.Seek.html) | `std.io` | `*seek` `rewind` `~stream_len` `stream_position` `seek_relative` | provided |
 | [`io::Write`](https://doc.rust-lang.org/1.100.1/std/io/trait.Write.html) | `std.io.writer` | `*write` `*flush` `write_vectored` `~is_write_vectored` `write_all` `~write_all_vectored` `write_fmt` `by_ref` | provided |

@@ -208,9 +208,10 @@ An import has as many inputs as it says, so no import can be a function with a v
 number of them, such as `printf`. The convention of macOS is another one for these. Write a
 function with fixed inputs in C that calls it.
 
-`open` and `fcntl` are the exceptions, on macOS. If an import of `open` gives an `i32`
-and C gets a range and two `i32` from it, or an import of `fcntl` gives an `i32` and C
-gets three `i32` from it, the last one is behind `...`. The
+`open`, `fcntl` and `ioctl` are the exceptions, on macOS. If an import of `open` gives an
+`i32` and C gets a range and two `i32` from it, an import of `fcntl` gives an `i32` and C
+gets three `i32` from it, or an import of `ioctl` gives an `i32` and C gets an `i32`, an
+`i64` and a range from it, the last one is behind `...`. The
 [bridge](macos/bridges.lyr) puts it on the stack, where a function declared with `...`
 finds it, and into its register as well, for a function of the user with three fixed
 inputs. Any other list of inputs is passed as it stands. On Linux the third input has

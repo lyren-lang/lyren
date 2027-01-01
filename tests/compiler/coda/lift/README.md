@@ -17,7 +17,8 @@ the pages of a request and with the imports of a process. Four programs of
 [streams.lyr](../../darwin/streams.lyr), [opened.lyr](../../darwin/opened.lyr),
 [looks.lyr](../../darwin/looks.lyr), [only.lyr](../../darwin/only.lyr) and the programs of
 [alone](../../darwin/alone) those for macOS. [streams.lyr](../linux/bound/streams.lyr) has
-those for Windows and for WASI, and one with other imports is refused for both. With the
+those for Windows and for WASI, and one with other imports is refused for both.
+[asks_socket.lyr](../linux/bound/asks_socket.lyr) is refused for Windows. With the
 last letter of either [table for files of
 WASI](../../../../coda/lift/wasi.md#files) that one is refused for
 Linux. The [WASI checks](../../../../.x/command_tests.lyr) run both tables. A refusal has to

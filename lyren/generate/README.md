@@ -54,7 +54,8 @@ Equality remains a proposition. A shift only takes its value type from the
 left operand, and division does not wrap.
 
 An optional `M` before the request letter selects the Apple silicon profile.
-The CLI sends `MP` for a generated Mac program. Tests can use `MV` and `Mv` to
+The CLI sends `MP` for a generated Mac program, and `NP` for one for Windows, whose
+questions about a terminal have the answer `none`. Tests can use `MV` and `Mv` to
 exercise the guaranteed SHA-256 feature, and `V` and `v` for the portable path.
 See [processor evidence](../elaborate/features.md). A `T` in front of both, as in `TMP`,
 makes a program that [tells which clauses ran](covered.lyr), for

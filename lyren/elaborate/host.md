@@ -27,6 +27,7 @@ at its colon, as [EFF.HOST.002](../.x/tests/effects/host/operations.lyr) shows.
 | `argument` | `u32 -> option string / io` | An argument of the program, counted from zero |
 | `give_bytes` | `u32 -> bytes -> result () u32 / io` | Writes the bytes to a stream: 1 is the output, 2 the error stream |
 | `give_text` | `u32 -> ref string -> result () u32 / io` | The same for a text |
+| `take_terminal` | `u32 -> option (u32, u32) / io` | The rows and the columns of the terminal behind a stream: 0 is the input, 1 the output, 2 the error stream. `none` says that no terminal is there or that the target cannot tell, and `some (0, 0)` is a terminal whose size nobody has set. Any other number has no meaning: a native program hands it to the system as a descriptor. A program should use [`env.std.terminal`](../std/next/terminal.md) instead |
 | `put_file` | `ref string -> bytes -> result () u32 / fs.write` | The bytes become the whole file, which is new or loses what it held |
 | `put_text` | `ref string -> ref string -> result () u32 / fs.write` | The same for a text |
 | `take_variable` | `ref string -> result string u32 / process` | The value under one name in the environment. Error 200 means the name is absent |
@@ -196,8 +197,9 @@ bindings do not enter the native operation table or recorded runs.
 A handler that removes `process` must answer `take_variable` as well as `run_program`
 and `run_command`. A recorded run gives the value without any extra line break.
 See [EFF.HOST.081 and EFF.HOST.082](../.x/tests/effects/host/waits.lyr).
-In the same way one that removes `fs.read` must also answer `map_open`, `map_bytes` and
-`drop_map`, see [EFF.HANDLE.217 to EFF.HANDLE.219](../.x/tests/effects/handlers/host.lyr).
+In the same way one that removes `io` must answer `take_terminal`, and one that removes
+`fs.read` also `map_open`, `map_bytes` and `drop_map`, see
+[EFF.HANDLE.216 to EFF.HANDLE.219](../.x/tests/effects/handlers/host.lyr).
 
 A clause for `run_command`, `pour_file`, `pour_input` or `take_text` answers it with and without
 `async`, as [EFF.HOST.052](../.x/tests/effects/host/waits.lyr) shows. A recorded run has

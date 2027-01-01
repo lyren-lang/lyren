@@ -81,6 +81,7 @@ function for each request, and `env.std.fs` the ones for an open file:
 | `open`, `read_from` of `env.std.fs` | A file that a function has on loan while it is open, and `ref handle -> u32 -> mut (vec u8) -> result u32 io_error / fs.read` for its next bytes, as `read_input_into` |
 | `write_output`, `write_error` | `bytes -> result () io_error / io` |
 | `print`, `print_error` | `string -> result () io_error / io` |
+| `is_terminal`, `size` of `env.std.terminal` | `stream -> bool / io` and `stream -> option extent / io`, see [below](#terminals-behind-the-streams) |
 
 - A write passes on all bytes or fails. It never drops the rest without a word.
 - The status of a program is the [result of `main`](30-execution.md#program-entry).
@@ -91,7 +92,8 @@ function for each request, and `env.std.fs` the ones for an open file:
   [rule 10](28-computation.md#handlers-by-clauses). A test gives a program its input
   this way.
 - A target that lacks a service refuses the program before code generation, at the
-  operation that asks for it.
+  operation that asks for it. Only a question about a [terminal](#terminals-behind-the-streams)
+  has an answer there.
 
 An error says what a program can act on. The system error number stays
 inside the library. A transfer counts bytes in the same
@@ -124,6 +126,22 @@ before its region was full, and `stopped` a transfer that failed for a cause. A 
 that moves nothing though bytes are left is `stopped` with `closed`. A provider that
 reports more bytes than it was offered is `stopped` with `failed`, and the count of
 that step is not trusted.
+
+### Terminals behind the streams
+
+`env.std.terminal` says whether `input`, `output` or `error` of the program is a terminal
+and how many rows and columns it shows.
+
+* Each stream has its own answer, and each call asks again. Both calls only ask and
+  change nothing.
+* `size` gives `none` for a stream that is no terminal, and for a terminal that reports
+  no rows or no columns. So `is_terminal` can be true where `size` is `none`.
+* A pipe, a file, a closed stream and an error of the system give `false` and `none`.
+  Neither function fails.
+* A target with these streams that cannot tell gives `false` and `none`, too. So a
+  program that only picks its colors by the answer runs there.
+
+See the [terminal cases](../tests/effects/host/terminal.lyr).
 
 ### Awaited signals
 

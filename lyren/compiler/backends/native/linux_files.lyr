@@ -23,7 +23,6 @@ let linux_file_routine : bytes -> u32 -> u32 :=
     | 13 -> linux_poll     b
     | 14 -> linux_queue    b
     | 15 -> linux_ring     b
-    | 16 -> linux_socket   b
     | 17 -> linux_below b 257 720896
     | 18 -> linux_below b 263 0
     | 19 -> linux_below b 263 512
@@ -283,6 +282,25 @@ let linux_name_place : u32 -> u32 :=
     fits + length + name + elf_immediate 184 102 + elf_one 195
   )
 
+// Load the third word and the number of a call. ioctl, which is 32, gets the full address
+// of the place instead, with room for eight octets. These bytes end the slot of
+// linux_signal_rest, since that of linux_socket has no room for the check.
+let linux_socket_words : bytes -> u32 :=
+  | b -> (
+    let words := linux_access b 139 83 244 + linux_access b 139 67 232;
+    // cmp eax, 32 / jne back
+    let kind := elf_three 131 248 32 + elf_two 117 11;
+    // cmp ecx, 8 / jae fits / trap / fits: mov rdx, rdi / back: ret
+    let fits := elf_three 131 249 8 + elf_guard 115;
+    words + kind + fits + elf_three 72 137 250 + elf_one 195
+  )
+
+// How many bytes these are. With workers both loads have the prefix of code_prefix.
+let linux_socket_words_size : bytes -> u32 :=
+  | b -> match get (b, code_threads) with
+    | 0 -> 23
+    | _ -> 25
+
 // The four calls from 2048 on work on the memory that all threads share and ask nothing of
 // the system. Without workers there is none, and the system refuses these numbers.
 let linux_shared : bytes -> u32 :=
@@ -320,11 +338,13 @@ let linux_shared : bytes -> u32 :=
 
 // The call of a socket with three words, or with one and a part of the place.
 // Its last 33 bytes in front of the answer are the call, which linux_shared passes over.
-let linux_socket : bytes -> u32 :=
-  | b -> (
-    let place  := elf_require 6 + linux_literal b;
-    let words  := linux_access b 139 115 240 + linux_access b 139 83 244;
-    let number := linux_access b 139 67 232 + linux_socket_name b;
+// The bytes of linux_socket_words end so far behind the start of this.
+let linux_socket : bytes -> u32 -> u32 :=
+  | b away -> (
+    let place := elf_require 6 + linux_literal b + linux_access b 139 115 240;
+    // call linux_socket_words
+    let back  := linux_socket_words_size b + place + 5;
+    let words := elf_immediate 232 (away - back) + linux_socket_name b;
     // test al, 1 / jz whole / lea r11, [rsi + rdx] / cmp rcx, r11 / add rsi, rdi
     let part := elf_two 168 1   + elf_two 116 15;
     let end  := elf_two 76  141 + elf_two 28  22;
@@ -339,9 +359,9 @@ let linux_socket : bytes -> u32 :=
     let sent := elf_one 65 + elf_immediate 186 16384 + elf_three 69 49 192;
     // call: mov edi, a / syscall / pop r10 / pop r8
     let call := linux_access b 139 123 236 + elf_two 15 5;
-    let back := elf_two 65 90 + elf_two 65 88;
-    let head := place + words + number + (part + end + fits) + ours;
-    head + (keep + option + kind) + (sent + call + back) + linux_result b 6
+    let ends := elf_two 65 90 + elf_two 65 88;
+    let head := place + words + (part + end + fits) + ours;
+    head + (keep + option + kind) + (sent + call + ends) + linux_result b 6
   )
 
 // openat or unlinkat with a name that ends in the slice. 720896 is O_DIRECTORY,

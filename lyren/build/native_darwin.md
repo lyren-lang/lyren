@@ -176,7 +176,8 @@ Tested in [Suite 71](../../tests/compiler/files/README.md).
   `host_ring` ([ring_process.lyr](../compiler/backends/native/ring_process.lyr)) return
   `ENOSYS` (`78`); `host_socket` ([socket_process.lyr](../compiler/backends/native/socket_process.lyr)
   via [darwin_sockets.lyr](../compiler/backends/native/darwin_sockets.lyr)) translates Linux
-  socket constants/addresses and queries connect error before retrying.
+  socket constants/addresses and queries connect error before retrying. Its call 32 is the
+  `ioctl` of [`env.std.terminal`](../std/next/terminal.md).
 - **`LRPD` (`tree_process.lyr`)**: [tree_process.lyr](../compiler/backends/native/tree_process.lyr)
   wraps `openat`/`unlinkat` (maps Linux `AT_FDCWD` `-100` to macOS `-2`; see
   [program_tree.lyr](../generate/program_tree.lyr)).
