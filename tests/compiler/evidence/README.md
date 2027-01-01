@@ -162,9 +162,11 @@ the inferred call with the same call given all three indices by name.
 Check the expected result after one or two applications, including an
 index that occurs only in the result. Project a later argument by
 position and label, including a nested field whose type mentions both
-earlier components. A missing label or a computed receiver supplies no
-type. No local of a function type can escape into
-an index. Stop at a named or implicit input. Check that a later argument
+earlier components. A missing label supplies no type. For a call, use
+[the selected type](../../../lyren/.x/tests/evidence/numbers/terms.lyr)
+only if it needs neither the applied inputs nor the value of the call.
+No local of a function type can escape into an index. Stop at a named
+or implicit input. Check that a later argument
 is still checked for its own type (E37) and used once if linear, and
 that using an erased variable there still fails (E49).
 

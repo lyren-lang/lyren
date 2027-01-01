@@ -93,17 +93,24 @@ fields, open each component type at the preceding projections.
 
 A call of such a name or projection can also supply its result type.
 For example, `f 0 1` supplies `p b` when `f : nat -> nat -> p b`.
-Each applied input must be positional and explicit. A bounded
-[scan](terms.lyr) must show that none of their binders occur in the
-result at this arity. For `g : ∀ (k : nat) -> p k -> p b`, the call
-`g a x` supplies `p b` but `g a` alone cannot supply `p a -> p b`.
+Each applied input must be positional and explicit. For
+`g : ∀ (k : nat) -> p k -> p b`, the call `g a x` supplies `p b`
+but `g a` alone cannot supply `p a -> p b`.
 
-Read the type without checking the argument or charging a use. A
-missing field or a computed receiver such as `(id w).data` occupies its
-slot without contributing a type. Do not cross a named argument or an
-intervening implicit input, or substitute an unchecked argument. All
-arguments still check at their own multipliers. If the current domain
-can be filled without an input, it can [wait for a later argument](#inputs-that-wait).
+When a call is followed by projections or more calls, inspect the
+final type. For `f : ∀ (k : nat) -> (u : p k, data : p b)`, both
+`(f a).1` and `(f a).data` supply `p b`. A bounded [scan](terms.lyr)
+must show that the selected type mentions neither an applied binder
+nor the [fresh receiver](indices.lyr) used to read the fields. For a result
+`(i : nat, data : p i)`, the type of `data` needs the receiver, so
+`(f a).data` supplies no type. A missing field also leaves the
+argument in its slot without contributing a type.
+
+Read the type without checking the argument or charging a use.
+Do not cross a named argument or an intervening implicit input, or
+substitute an unchecked argument. All arguments still check at their
+own multipliers. If the current domain can be filled without an input,
+it can [wait for a later argument](#inputs-that-wait).
 
 Each round must determine at least one new input. The caller still
 supplies every value in declaration order and checks its uses. Two
