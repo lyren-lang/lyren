@@ -84,13 +84,18 @@ is at most 48.
 That is the rule for a call in a loop. Any other one runs once for each time that its caller does,
 and saves little time. So there the function gains only 3 for the call and 2 for each input, one
 that calls others costs 8 more, and it needs a cost of at most 8 or a product of cost and copies
-of at most 48. A function with a float or a vector among its inputs and results counts as in a loop, for
+of at most 32. A function with a float or a vector among its inputs and results counts as in a loop, for
 its caller would have to write all others to memory.
 
 The module becomes WebAssembly and no lowerer sees it, so a function gets up to 128 blocks and not
 96. `move` puts whole chains of functions into one before that, and the search in the map of `cd`
 has 90 blocks then. With 96 there was no room for the 12 of the comparison of two keys, and that
 program took 6 to 9 % longer. 22 programs have 0.1 % more bytes with 128.
+
+A function that only makes a float of an integer, as the one for
+[the size of a block](../../lyren/coda/command.md#blocks), does not count as one
+with floats. It keeps nothing in those registers, and with the half cost it went into each place
+that gives a block back: 7 % more bytes for 25 programs and no time less.
 
 ## Small modules
 

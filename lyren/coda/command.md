@@ -72,6 +72,14 @@ its end. The frames of functions that call themselves and wait have about 1 MiB 
 end at the address 1,048,576 where they can, since an address below it is a number of three
 bytes in the module.
 
+## Blocks
+
+The blocks of a command have the sizes 8 * 2^k up to 128 MiB, and no table for runs of units.
+
+- **The size.** The number k is read from the exponent of the size as an `f64`, see
+  `req_class_bits` in [requests.lyr](requests.lyr). That takes 24 bytes and no loop. A
+  library and a processor keep the loop, which needs no registers for floats.
+
 ## Input
 
 `gather_input` and its kin read with `fd_read` of the host. The import has
