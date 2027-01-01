@@ -85,7 +85,8 @@ must fail at least one row. [paths.lyr](paths.lyr) independently validates
 [dominators.lyr](../../../../coda/graph/dominators.lyr) and `flow.lyr` quick search across
 300 random graphs (<= 31 blocks, multi-entry loops), single-block reset, postorder
 reordering, `two_entries` (3->2 seen before 0->3), `crowded` (61 children of 1, 30,814
-switch edges preserving the word past 32 KiB visits), finished-sibling edges, 4,096-block
+switch edges preserving the word past 32 KiB visits; 99 children need the general search),
+both searches on 200 random graphs of 32 to 271 blocks, finished-sibling edges, 4,096-block
 cycle + shortcut edge (idom 4,094 -> 0), and repeated-edge checks
 ([same_target_unseen](cases.txt) -> `G1`).
 

@@ -428,3 +428,36 @@ How this was checked: 10,755 sources gave the same programs, messages and status
 and 78 modules of the boot the same bytes, with and without `core`. The tool for the sources
 also ran the search when the targets were equal, and would have stopped if one number had been
 another. When `has_targets` says yes to other targets, suite 52 fails.
+
+## The quick search for more blocks · 2027-01-01
+
+[flow.lyr](../../coda/graph/flow.lyr) has a quick search for dominators and a general one. The
+quick one took functions with fewer than 64 blocks. The general one ran 155 times for the map
+of the tests and took 6.2 percent of the instructions with its calls. Most functions there have
+fewer than 256 blocks, and the quick search now takes these too: a byte still holds all that it
+counts. The room for edges is what it was. A graph with more of them goes to the general search,
+and so does a loop with more than one entry, as before.
+
+[credit.lyr](../../coda/graph/credit.lyr) keeps its limit of 64 blocks for what a request gets
+back, so each request runs the same passes as before.
+
+Instructions in millions, as [above](#the-same-edges-as-before--2027-01-01). Before is `c344f6ff`:
+
+| Module | Before | After | |
+| --- | ---: | ---: | ---: |
+| `tests/next/hello.lyr` | 53.5 | 53.1 | -0.8 % |
+| `tests/next/map/few.lyr` | 382.1 | 368.7 | -3.5 % |
+| `tests/next/channel/owner.lyr` | 598.4 | 590.7 | -1.3 % |
+| `tests/next/encoding/json/numbers.lyr` | 947.3 | 934.5 | -1.4 % |
+| `json_rows` | 241.4 | 237.5 | -1.6 % |
+| `next_coda` | 5,457.6 | 5,426.7 | -0.6 % |
+| `next_run` | 8,046.1 | 7,988.1 | -0.7 % |
+
+The median of 201 runs went from 36.9 to 36.0 ms for the map and from 70.0 to 69.2 ms for the
+channel. A whole `lyr build` took 67.6 and then 65.9 ms for the map, as medians of 21.
+
+How this was checked: 10,755 sources gave the same programs, messages and status, and 78
+modules of the boot the same bytes, with and without `core`. The tool for the sources also ran
+the general search behind each quick one, and would have stopped at a different number.
+[paths.lyr](../../tests/compiler/coda/graph/paths.lyr) compares both for 200 drawn graphs of 32
+to 271 blocks, and for one with more edges than fit.

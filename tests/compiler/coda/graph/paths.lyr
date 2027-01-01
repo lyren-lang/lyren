@@ -25,10 +25,11 @@ let main : u32 -> u32 :=
   | _ -> (
     let b      := alloc places.extent;
     let _      := measures.install b;
-    let extra  := two_entries b + crowded b;
+    let extra  := two_entries b + crowded b 62 8 + crowded b 100 1;
     let joins  := fork b 3 4 + fork b 4 3 + siblings b + alone b;
     let faults := joins + circle b 1 4094 4095 + circle b 4095 0 4094;
-    match graphs b 1 300 (faults + extra) with
+    let wrong  := graphs b 1 300 (faults + extra);
+    match larger b 1 200 wrong with
       | 0 -> 0
       | _ -> write 256
   )
@@ -60,33 +61,39 @@ let two_entries : bytes -> u32 :=
   )
 
 // Only 1 is reached directly from the entry. Its switch, like every
-// other one, goes to all 62 non-entry blocks eight times. A record per
-// edge would overrun visits and change the word just behind it.
-let crowded : bytes -> u32 :=
-  | b -> (
-    let _ := cell b 63 (places.code + 4) |> cell b 1 |> cell b 0
-      |> cell b 23 |> cell b 1 |> cell b 0 |> switches b 62;
+// other one, goes to all of the other blocks so many times. A record per
+// edge would overrun visits and change the word just behind it. With 62
+// blocks the quick search keeps one for each pair, and with 100 it gives up.
+// The general search that follows has its arrivals in that word.
+let crowded : bytes -> u32 -> u32 -> u32 :=
+  | b others times -> (
+    let _ := cell b (others + 1) (places.code + 4) |> cell b 1 |> cell b 0
+      |> cell b 23 |> cell b 1 |> cell b 0 |> switches b others others times;
     let _ := flow.survey b places.code;
     let _ := cells.store4 b places.own 123456;
-    match flow.analyse b 63 with
-      | 63 when cells.load4 b places.own = 123456 -> match flow.weight b 1 with
-        | 62 when flow.parent b 1 = 0 -> children b 62
+    match flow.analyse b (others + 1) with
+      | reached when reached = others + 1 -> match flow.weight b 1 with
+        | weight when weight = others -> match cells.load4 b places.own with
+          | 123456 when flow.parent b 1 = 0 -> children b others
+          | _ when 63 < others              -> children b others + flow.parent b 1
+          | _                               -> 1
         | _                           -> 1
-      | _                                         -> 1
+      | _                                 -> 1
   )
 
-let switches : bytes -> u32 -> u32 -> u32 :=
-  | b left at -> match left with
+let switches : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b left others times at -> match left with
     | 0 -> at
     | _ ->
-      cell b 0 at |> cell b 24 |> cell b 0 |> cell b 496
-        |> repeated b 0 |> switches b (left - 1)
+      cell b 0 at |> cell b 24 |> cell b 0 |> cell b (others * times)
+        |> repeated b 0 others times |> switches b (left - 1) others times
 
-let repeated : bytes -> u32 -> u32 -> u32 :=
-  | b k at -> match k with
-    | 496 -> cell b 1 at |> cell b 0
-    | _   ->
-      cell b k at |> cell b 0 |> cell b (k % 62 + 1) |> cell b 0 |> repeated b (k + 1)
+let repeated : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k others times at -> match k with
+    | _ when k = others * times -> cell b 1 at |> cell b 0
+    | _ ->
+      cell b k at |> cell b 0 |> cell b (k % others + 1) |> cell b 0
+        |> repeated b (k + 1) others times
 
 let children : bytes -> u32 -> u32 :=
   | b n -> match n with
@@ -186,6 +193,41 @@ let graph : bytes -> u32 -> u32 -> u32 :=
     let _ := cell b count (places.code + 4) |> blocks b 0 count;
     compare b count false
   )
+
+// The definition takes too long for more blocks. Both searches have to say
+// the same about them, on either side of the most that the quick one takes.
+let larger : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b seed stop wrong -> match seed with
+    | _ when stop < seed -> wrong
+    | _ -> (
+      let count := 32 + seed * 37 % 240;
+      let _     := cells.store4 b state seed;
+      let _     := cell b count (places.code + 4) |> blocks b 0 count;
+      let _     := flow.survey b places.code;
+      let first := flow.analyse b count;
+      let sum   := digest b 0 count first;
+      let _     := flow.survey b places.code;
+      let again := flow.thorough b count;
+      let more  := match digest b 0 count again with
+        | other when other = sum -> 0
+        | _ -> (
+          let _ := text.decimal seed;
+          let _ := write 10;
+          1
+        );
+      larger b (seed + 1) stop (wrong + more)
+    )
+
+let digest : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n count sum -> match n with
+    | _ when n = count -> sum
+    | _ -> (
+      let place := match flow.order b n with
+        | 0     -> 0
+        | order -> cells.load b (places.sequence + 2 * (order - 1)) + 1;
+      let more := (sum * 31 + flow.tree b n) * 31 + flow.weight b n;
+      digest b (n + 1) count (more * 31 + place)
+    )
 
 let compare : bytes -> u32 -> bool -> u32 :=
   | b count fixed -> (
