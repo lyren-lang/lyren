@@ -1,0 +1,181 @@
+// Values of a loop that each turn moves by a constant, and what they hold behind it.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail),
+  failure.(bounds),
+  mem.(ref),
+  num.(i32, u32),
+  option.(none, option, some),
+  text.(string),
+)
+let env.package.(
+  grad.graph,
+  grad.graph.(arm, choose, give, instruction, run, stop, store),
+  grad.order, grad.plan,
+  grad.plan.(keep, lost, moved, plan),
+  grad.shape,
+  grad.shape.(computed, entered),
+  grad.words.(added, compared, int64, taken),
+)
+
+// What the way into a loop brings for a place of its head, or with back the way back.
+let {pub} given :
+  u32 -> u32 -> bool -> ref plan -> ref store -> u32 / fail bounds, diverge :=
+  | l k back p s -> (
+    let ways := p.shape.into[p.shape.loops[l].head];
+    given_by 0 ways l k back p s
+  )
+
+let given_by :
+  u32 -> run -> u32 -> u32 -> bool -> ref plan -> ref store ->
+    u32 / fail bounds, diverge :=
+  | w ways l k back p s when w < ways.count -> (
+    let e := p.shape.edges[ways.start + w];
+    match (shape.is_in e.from l p.shape, back) with
+      | (true, true)   -> graph.item s.arms[e.arm].inputs k s
+      | (false, false) -> graph.item s.arms[e.arm].inputs k s
+      | _              -> given_by (w + 1) ways l k back p s
+  )
+  | _ _ _ _ _ _ _ -> graph.nothing
+
+// How a value of the head comes from the one that it has in the next turn, if each turn
+// moves it by a constant.
+let {pub} step_of :
+  u32 -> u32 -> ref plan -> ref store -> keep / fail bounds, diverge :=
+  | v l p s -> match (shape.origin_of v p.shape, p.shape.loops[l].head) with
+    | (entered (b, k), head) when b = head -> (
+      let next := given l k true p s;
+      match shape.origin_of next p.shape with
+        | computed n -> (
+          let c := s.code[n];
+          match (s.ops[c.op].deed, c.inputs.count) with
+            | (added, 2) ->
+              moved_by v (graph.item c.inputs 0 s) (graph.item c.inputs 1 s) false
+            | (taken, 2) -> match graph.item c.inputs 0 s with
+              | a when a = v -> moved_by v v (graph.item c.inputs 1 s) true
+              | _            -> lost
+            | _          -> lost
+        )
+        | _          -> lost
+    )
+    | _                                    -> lost
+
+let moved_by : u32 -> u32 -> u32 -> bool -> keep :=
+  | v a b up when a = v ∧ graph.literal_base ≤ b -> moved (up, b)
+  | v a b up when b = v ∧ graph.literal_base ≤ a -> moved (up, a)
+  | _ _ _ _ -> lost
+
+// What a counter holds behind its loop, or nothing if that is not plain. Only its head
+// may lead to code that goes on behind the loop.
+let {pub} end_of : u32 -> u32 -> ref plan -> ref store -> u32 / fail bounds, diverge :=
+  | v l p s -> (
+    let head := p.shape.loops[l].head;
+    match (s.blocks[head].ending, leaves_late 0 l head p s) with
+      | (choose (asked, arms), false) ->
+        match answer_at arms (is_flag asked p s) l p s with
+          | some x -> held_at v asked x l p s
+          | none   -> graph.nothing
+      | _                             -> graph.nothing
+  )
+
+// Whether a block of a loop other than its head has a way on behind it.
+let leaves_late :
+  u32 -> u32 -> u32 -> ref plan -> ref store -> bool / fail bounds, diverge :=
+  | k l head p s when k < vec.len p.shape.order.blocks -> (
+    let b    := p.shape.order.blocks[k];
+    let more := match (b, shape.is_in b l p.shape) with
+      | (_, false)           -> false
+      | (x, _) when x = head -> false
+      | _                    -> goes_on 0 (order.arms_of b s) l p s;
+    match more with
+      | true  -> true
+      | false -> leaves_late (k + 1) l head p s
+  )
+  | _ _ _ _ _ -> false
+
+// Whether an arm leads out of a loop to a block that does not end the function.
+let {pub} goes_on :
+  u32 -> run -> u32 -> ref plan -> ref store -> bool / fail bounds, diverge :=
+  | k arms l p s when k < arms.count -> (
+    let to := s.arms[arms.start + k].to;
+    match (shape.is_in to l p.shape, s.blocks[to].ending) with
+      | (true, _)   -> goes_on (k + 1) arms l p s
+      | (_, give _) -> goes_on (k + 1) arms l p s
+      | (_, stop)   -> goes_on (k + 1) arms l p s
+      | _           -> true
+  )
+  | _ _ _ _ _ -> false
+
+// Whether a value is 0 or 1 as the answer of a comparison.
+let is_flag : u32 -> ref plan -> ref store -> bool / fail bounds :=
+  | v p s -> match shape.origin_of v p.shape with
+    | computed n -> match s.ops[s.code[n].op].deed with
+      | compared -> true
+      | _        -> false
+    | _          -> false
+
+// Whether the question of the head is 0 behind the loop, which gives false. Nobody can
+// tell if it has more arms.
+let answer_at :
+  run -> bool -> u32 -> ref plan -> ref store -> option bool / fail bounds, diverge :=
+  | arms flag l p s when arms.count = 2 -> (
+    let x := s.arms[arms.start];
+    let y := s.arms[arms.start + 1];
+    match (shape.is_in x.to l p.shape, shape.is_in y.to l p.shape) with
+      | (false, true) -> answer x.case y.case flag
+      | (true, false) -> answer y.case x.case flag
+      | _             -> none
+  )
+  | _ _ _ _ _ -> none
+
+let answer : option i32 -> option i32 -> bool -> option bool :=
+  | (some 0) _ _       -> some false
+  | (some _) _ _       -> some true
+  | none (some 0) _    -> some true
+  | none (some 1) true -> some false
+  | none _ _           -> none
+
+let held_at :
+  u32 -> u32 -> bool -> u32 -> ref plan -> ref store -> u32 / fail bounds, diverge :=
+  | v asked false _ p s when v = asked -> match graph.kind_of v s with
+    | int64 -> p.zero64
+    | _     -> p.zero32
+  | v asked x l p s -> match shape.origin_of asked p.shape with
+    | computed n -> (
+      let c := s.code[n];
+      match (s.ops[c.op].deed, string.view s.ops[c.op].text, x) with
+        | (compared, "$ = $",  true)  -> other_side v c l p s
+        | (compared, "$ ≠ $",  false) -> other_side v c l p s
+        | (compared, "$ <u $", false) -> limit_of v c l p s
+        | _                           -> graph.nothing
+    )
+    | _          -> graph.nothing
+
+// v is equal to the other input of the comparison.
+let other_side :
+  u32 -> instruction -> u32 -> ref plan -> ref store -> u32 / fail bounds, diverge :=
+  | v c l p s -> match (graph.item c.inputs 0 s, graph.item c.inputs 1 s) with
+    | (a, b) when a = v -> fixed b l p
+    | (a, b) when b = v -> fixed a l p
+    | _                 -> graph.nothing
+
+// A counter that goes from 0 in steps of 1 stops at its limit.
+let limit_of :
+  u32 -> instruction -> u32 -> ref plan -> ref store -> u32 / fail bounds, diverge :=
+  | v c l p s ->
+    match (graph.item c.inputs 0 s, shape.origin_of v p.shape, step_of v l p s) with
+      | (a, entered (_, k), moved (false, by)) when a = v -> (
+        let start := given l k false p s;
+        match (graph.is_zero start s, graph.is_one by s) with
+          | (true, true) -> fixed (graph.item c.inputs 1 s) l p
+          | _            -> graph.nothing
+      )
+      | _                                                 -> graph.nothing
+
+// A value that stays the same in all turns of a loop, or nothing.
+let fixed : u32 -> u32 -> ref plan -> u32 / fail bounds, diverge :=
+  | v _ _ when graph.literal_base ≤ v -> v
+  | v l p -> match shape.is_in p.shape.homes[v] l p.shape with
+    | true  -> graph.nothing
+    | false -> v

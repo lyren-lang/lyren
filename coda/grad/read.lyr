@@ -1,0 +1,523 @@
+// Read the text that coda_dis prints. A function is read again for each copy of it,
+// so every copy has numbers of its own.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(i32, u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(
+  hash, hash_map,
+  hash_map.(hash_map),
+  num.i32, num.u32, text, text.builder,
+  text.builder.(builder),
+  vec,
+)
+let env.package.(
+  grad.graph, grad.words,
+  grad.graph.(
+    arm, choose, ending, function, give, hand, jump, refusal, run, stop, store,
+    unsupported
+  ),
+  grad.words.(kind),
+)
+
+// Where a function stands in the text of its module, without the line end.
+let {pub} part := (
+  name : string,
+  from : u32,
+  to   : u32,
+)
+
+// A module as text. The signatures of its functions follow each other from base on, in
+// the order of parts.
+let {pub} library := (
+  source : string,
+  parts  : vec part,
+  base   : u32,
+  start  : u32,
+)
+
+// What has a number so far in the function at hand, and the words of a line.
+let {pub} reader := (
+  names  : hash_map string u32,
+  words  : vec run,
+  inputs : vec u32,
+  arms   : vec arm,
+  line   : builder,
+)
+
+let {pub} empty_in : provider -> reader :=
+  | p ->
+    reader (
+      names  := hash_map.empty_in p,
+      words  := vec.empty_in p (),
+      inputs := vec.empty_in p (),
+      arms   := vec.empty_in p (),
+      line   := builder.empty_in p,
+    )
+
+// Find the functions of a module, and say what inputs and results each import and each
+// function has, so that a call can name a later one.
+let {pub} library_in :
+  provider -> str -> mut reader -> mut store ->
+    library / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | p source r s -> (
+    let found := mut (vec.empty_in p ());
+    let start := parts_from source 0 (str.len source) found;
+    declare_imports source 0 start r s;
+    let base := vec.len s.signatures;
+    declare_all 0 source found r s;
+    library (source := "${source}", parts := found, base := base, start := start)
+  )
+
+let parts_from :
+  str -> u32 -> u32 -> mut (vec part) -> u32 / alloc, fail oom, state, diverge :=
+  | source at first found -> match line_at source at with
+    | none -> first
+    | some line -> (
+      let next := at + str.len line + 1;
+      match text.drop_start "  @" line with
+        | none -> parts_from source next first found
+        | some rest -> (
+          let name := before "(" rest;
+          let end  := end_from source next;
+          let _ := graph.put (part (name := "@${name}", from := at, to := end)) found;
+          parts_from source (end + 1) (u32.least at first) found
+        )
+    )
+
+// The offset behind the line that ends a function.
+let end_from : str -> u32 -> u32 / diverge :=
+  | source at -> match line_at source at with
+    | none -> str.len source
+    | some line when line = "  }" -> at + 3
+    | some line -> end_from source (at + str.len line + 1)
+
+let line_at : str -> u32 -> option str :=
+  | source at when at < str.len source ->
+    match str.slice at (str.len source) source with
+      | ok rest -> some (before "\n" rest)
+      | err _   -> none
+  | _ _ -> none
+
+let before : str -> str -> str :=
+  | mark line -> match text.cut mark line with
+    | some (left, _) -> left
+    | none           -> line
+
+let declare_all :
+  u32 -> str -> ref (vec part) -> mut reader -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k source found r s when k < vec.len found -> match line_at source found[k].from with
+    | none -> ()
+    | some line -> (
+      let (inputs, results) := header line r s;
+      graph.declare (string.view found[k].name) inputs results s;
+      declare_all (k + 1) source found r s
+    )
+  | _ _ _ _ _ -> ()
+
+// What a pointer of an import may reach is no kind, so only its results are complete.
+let declare_imports :
+  str -> u32 -> u32 -> mut reader -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | source at end r s when at < end -> match line_at source at with
+    | none -> ()
+    | some line -> (
+      let _ := match text.drop_start "  imp " line with
+        | none -> ()
+        | some rest -> (
+          let (inputs, results) := header rest r s;
+          graph.declare (before " " rest) inputs results s
+        );
+      declare_imports source (at + str.len line + 1) end r s
+    )
+  | _ _ _ _ _ -> ()
+
+// The kinds in `  @f(%0: i32) → (i32, f64) {`.
+let header :
+  str -> mut reader -> mut store ->
+    (run, run) / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | line r s -> match text.cut " → " line with
+    | none -> fail (unsupported "the line ${line}")
+    | some (left, right) -> (
+      let inputs  := kinds left  r s;
+      let results := kinds right r s;
+      (inputs, results)
+    )
+
+let kinds :
+  str -> mut reader -> mut store ->
+    run / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | line r s -> (
+    split line r;
+    vec.truncate 0 r.inputs;
+    kinds_from 0 line r;
+    graph.list (vec.view r.inputs) s
+  )
+
+let kinds_from :
+  u32 -> str -> mut reader -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | k line r when k < vec.len r.words -> (
+    let _ := match words.kind_named (within line (word k r)) with
+      | some it -> graph.put (words.code_of it) r.inputs
+      | none    -> 0;
+    kinds_from (k + 1) line r
+  )
+  | _ _ _ -> ()
+
+// The lines of the function with a signature, and those in front of all functions.
+let {pub} text_of : u32 -> ref library -> string / alloc, fail oom, fail bounds :=
+  | n m -> (
+    let it := between m.parts[n - m.base].from m.parts[n - m.base].to (
+      string.view m.source
+    );
+    "${it}\n"
+  )
+
+let {pub} head_of : ref library -> string / alloc, fail oom :=
+  | m -> "${between 0 m.start (string.view m.source)}"
+
+let {pub} has : u32 -> ref library -> bool :=
+  | n m -> match decide_bool (m.base ≤ n) with
+    | true  -> decide_bool (n < m.base + vec.len m.parts)
+    | false -> false
+
+// Read the blocks of the function with a signature.
+let {pub} function_at :
+  u32 -> ref library -> mut reader -> mut store ->
+    function / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | n m r s -> (
+    let at := m.parts[n - m.base].from;
+    let to := m.parts[n - m.base].to;
+    blocks_at n at to (string.view m.source) r s
+  )
+
+let blocks_at :
+  u32 -> u32 -> u32 -> str -> mut reader -> mut store ->
+    function / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | n at to source r s -> match line_at source at with
+    | none -> fail (unsupported "an empty function")
+    | some line -> (
+      hash_map.clear r.names;
+      split line r;
+      let inputs := named_inputs line r s;
+      let entry  := graph.new_block inputs s;
+      let _      := hash_map.insert hash_of same "^0" entry r.names;
+      lines source (at + str.len line + 1) to entry r s;
+      function (signature := n, inputs := inputs, entry := entry)
+    )
+
+let lines :
+  str -> u32 -> u32 -> u32 -> mut reader -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | source at end b r s when at < end -> match line_at source at with
+    | none -> ()
+    | some line -> (
+      let now := take_line (text.trim line) b r s;
+      lines source (at + str.len line + 1) end now r s
+    )
+  | _ _ _ _ _ _ -> ()
+
+// Put what a line says into the block at hand, and give the block for the next line.
+let take_line :
+  str -> u32 -> mut reader -> mut store ->
+    u32 / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | "" b _ _  -> b
+  | "}" b _ _ -> b
+  | line b r s when text.starts "^" line -> (
+    split line r;
+    let n := block_named (within line (word 0 r)) r s;
+    match vec.len r.words with
+      | 1 -> n
+      | _ -> (
+        let inputs := named_inputs line r s;
+        s.blocks[n].inputs := inputs;
+        n
+      )
+  )
+  | line b r s -> (
+    let _ := match ending_of line r s with
+      | some it -> (
+        s.blocks[b].ending := it;
+      )
+      | none    -> instruction line b r s;
+    b
+  )
+
+let ending_of :
+  str -> mut reader -> mut store ->
+    option ending / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | "⊥" _ _ -> some stop
+  | line r s when text.starts "←" line   -> (
+    split line r;
+    some (give (inputs_from 0 line r s))
+  )
+  | line r s when text.starts "→" line   -> (
+    split line r;
+    vec.truncate 0 r.arms;
+    let _ := arm_at 0 none line r s;
+    some (jump (kept_arms r s))
+  )
+  | line r s when text.starts "?" line   -> (
+    split line r;
+    let question := operand (within line (word 0 r)) r s;
+    vec.truncate 0 r.arms;
+    arms_from 1 line r s;
+    some (choose (question, kept_arms r s))
+  )
+  | line r s when text.starts "⇒ @" line -> (
+    split line r;
+    let name := "@${within line (word 0 r)}";
+    let n    := graph.signature_of (string.view name) s;
+    some (hand (n, inputs_from 1 line r s))
+  )
+  | line _ _ when text.starts "⇒" line   -> fail (unsupported "the line ${line}")
+  | _ _ _ -> none
+
+let arms_from :
+  u32 -> str -> mut reader -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k line r s when k < vec.len r.words -> (
+    let case := match i32.parse (within line (word k r)) with
+      | ok n  -> some n
+      | err _ -> none;
+    let next := arm_at (k + 1) case line r s;
+    arms_from next line r s
+  )
+  | _ _ _ _ -> ()
+
+// Read `^b(x, ...)` and give the number of the word behind it.
+let arm_at :
+  u32 -> option i32 -> str -> mut reader -> mut store ->
+    u32 / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k case line r s -> (
+    let to := block_named (within line (word k r)) r s;
+    vec.truncate 0 r.inputs;
+    let next   := gather (k + 1) line r s;
+    let inputs := graph.list (vec.view r.inputs) s;
+    let _      := graph.put (arm (case := case, to := to, inputs := inputs)) r.arms;
+    next
+  )
+
+let kept_arms : ref reader -> mut store -> run / alloc, fail oom, state :=
+  | r s -> (
+    let start := vec.len s.arms;
+    match vec.append (vec.view r.arms) s.arms with
+      | ok _  -> run (start := start, count := vec.len r.arms)
+      | err _ -> fail (oom ())
+  )
+
+let inputs_from :
+  u32 -> str -> mut reader -> mut store ->
+    run / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k line r s -> (
+    vec.truncate 0 r.inputs;
+    let _ := gather k line r s;
+    graph.list (vec.view r.inputs) s
+  )
+
+// Put the operands from a word on behind the others, up to a word that is none.
+let gather :
+  u32 -> str -> mut reader -> mut store ->
+    u32 / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k line r s when k < vec.len r.words -> (
+    let it := within line (word k r);
+    match is_operand it with
+      | false -> k
+      | true  -> (
+        let v := operand it r s;
+        let _ := graph.put v r.inputs;
+        gather (k + 1) line r s
+      )
+  )
+  | k _ _ _ -> k
+
+let instruction :
+  str -> u32 -> mut reader -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | line b r s -> (
+    let (left, right) := match text.cut " := " line with
+      | some halves -> halves
+      | none        -> ("", line);
+    split right r;
+    builder.clear r.line;
+    vec.truncate 0 r.inputs;
+    let end := plain 0 0 right r s;
+    builder.add (between end (str.len right) right) r.line;
+    let inputs := graph.list  (vec.view     r.inputs) s;
+    let o      := graph.op_of (builder.view r.line)   s;
+    split left r;
+    vec.truncate 0 r.inputs;
+    results 0 o inputs left r s;
+    let outputs := graph.list (vec.view r.inputs) s;
+    graph.emit b o inputs outputs s
+  )
+
+// Write the text of an instruction with `$` for each operand.
+let plain :
+  u32 -> u32 -> str -> mut reader -> mut store ->
+    u32 / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k from line r s when k < vec.len r.words -> (
+    let at := r.words[k].start;
+    let n  := r.words[k].count;
+    let it := within line (word k r);
+    match is_operand it with
+      | false -> plain (k + 1) from line r s
+      | true  -> (
+        builder.add (between from at line) r.line;
+        builder.add "$" r.line;
+        let v := operand it r s;
+        let _ := graph.put v r.inputs;
+        plain (k + 1) (at + n) line r s
+      )
+  )
+  | _ from _ _ _ -> from
+
+let results :
+  u32 -> u32 -> run -> str -> mut reader -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k o inputs line r s when k < vec.len r.words -> (
+    let kind := graph.result_kind o k inputs s;
+    let v    := variable (within line (word k r)) kind r s;
+    let _    := graph.put v r.inputs;
+    results (k + 1) o inputs line r s
+  )
+  | _ _ _ _ _ _ -> ()
+
+// A name that the text sets again keeps its number, as code over variables has it.
+let variable :
+  str -> kind -> mut reader -> mut store -> u32 / alloc, fail oom, state, diverge :=
+  | name kind r s -> match hash_map.get hash_of same "${name}" r.names with
+    | some v -> u32 v
+    | none   -> (
+      let v := graph.value kind s;
+      let _ := hash_map.insert hash_of same "${name}" v r.names;
+      v
+    )
+
+// The inputs in `%0: i32, %1: f64`.
+let named_inputs :
+  str -> mut reader -> mut store ->
+    run / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | line r s -> (
+    vec.truncate 0 r.inputs;
+    named_from 0 line r s;
+    graph.list (vec.view r.inputs) s
+  )
+
+let named_from :
+  u32 -> str -> mut reader -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k line r s when k + 1 < vec.len r.words -> (
+    let it := within line (word k r);
+    match (text.starts "%" it, text.drop_end ":" it) with
+      | (true, some name) -> match words.kind_named (within line (word (k + 1) r)) with
+        | none -> fail (unsupported "the type ${within line (word (k + 1) r)}")
+        | some kind -> (
+          let v := variable name kind r s;
+          let _ := graph.put v r.inputs;
+          named_from (k + 2) line r s
+        )
+      | _                 -> named_from (k + 1) line r s
+  )
+  | _ _ _ _ -> ()
+
+let block_named :
+  str -> mut reader -> mut store -> u32 / alloc, fail oom, state, diverge :=
+  | word r s -> (
+    let name := "^${before ":" word}";
+    match hash_map.get hash_of same name r.names with
+      | some n -> u32 n
+      | none   -> (
+        let n := graph.new_block graph.none_of s;
+        let _ := hash_map.insert hash_of same name n r.names;
+        n
+      )
+  )
+
+let is_operand : str -> bool :=
+  | word when text.starts "%"    word -> true
+  | word when text.starts "f32#" word -> true
+  | word when text.starts "f64#" word -> true
+  | word when text.starts ":"    word -> false
+  | word -> text.has ":" word
+
+let operand :
+  str -> mut reader -> mut store ->
+    u32 / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | word r s when text.starts "%" word ->
+    match hash_map.get hash_of same "${word}" r.names with
+      | some n -> u32 n
+      | none   -> fail (unsupported "the value ${word}")
+  | word _ s -> (
+    let name := match (text.cut "#" word, text.cut ":" word) with
+      | (some (left, _), _)     -> left
+      | (none, some (_, right)) -> right
+      | (none, none)            -> word;
+    match words.kind_named name with
+      | some kind -> graph.constant word kind s
+      | none      -> fail (unsupported "the literal ${word}")
+  )
+
+let hash_of : ref string -> u64 :=
+  | word -> hash.text (string.view word) hash.start
+
+let same : ref string -> ref string -> bool :=
+  | x y -> decide_bool (string.view x = string.view y)
+
+// The words of a line: names, numbers and operands. Marks and spaces part them.
+let split : str -> mut reader -> () / alloc, fail oom, state, diverge :=
+  | line r -> (
+    vec.truncate 0 r.words;
+    split_from 0 0 line r
+  )
+
+let split_from :
+  u32 -> u32 -> str -> mut reader -> () / alloc, fail oom, state, diverge :=
+  | from at line r -> (
+    let more := match str.get at line with
+      | some c -> is_word c
+      | none   -> false;
+    match more with
+      | true  -> split_from from (at + 1) line r
+      | false -> (
+        let _ := match decide_bool (from < at) with
+          | true  -> graph.put (run (start := from, count := at - from)) r.words
+          | false -> 0;
+        match at < str.len line with
+          | true  -> split_from (at + 1) (at + 1) line r
+          | false -> ()
+      )
+  )
+
+// Letters, digits and `% # + - . : _`.
+let is_word : u8 -> bool :=
+  | c when 97 ≤ c ∧ c ≤ 122 -> true
+  | c when 48 ≤ c ∧ c ≤ 58  -> true
+  | c when 65 ≤ c ∧ c ≤ 90  -> true
+  | 35 -> true
+  | 37 -> true
+  | 43 -> true
+  | 45 -> true
+  | 46 -> true
+  | 95 -> true
+  | _  -> false
+
+let word : u32 -> ref reader -> run :=
+  | k r when k < vec.len r.words -> r.words[k]
+  | _ _ -> graph.none_of
+
+let within : str -> run -> str :=
+  | line it -> between it.start (it.start + it.count) line
+
+let between : u32 -> u32 -> str -> str :=
+  | from to line -> match str.slice from to line with
+    | ok part -> part
+    | err _   -> ""

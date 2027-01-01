@@ -1,0 +1,115 @@
+# Derivatives
+
+[Coda](../README.md) · [Coda graphs](../graph/README.md) · [Text of Wire v2](../graph/asm.md)
+
+Three filters give functions of a module their derivatives in reverse, before the passes
+run. A source says what it wants with a function that has a body of its own only until
+then, a stub:
+
+```lyren
+let power : f64 -> u32 -> f64 -> f64 :=
+  | _ 0 acc -> acc
+  | x n acc -> power x (n - 1) (acc * x)
+
+// The power, and its derivative by x.
+let grad_power : mut (slice u8) -> f64 -> u32 -> (f64, f64) :=
+  | _ x n -> (power x n 1, 0)
+```
+
+This is a prototype. No command of `lyr` starts it, and the source has no syntax for it.
+
+## Stubs
+
+A stub is a function whose name starts with `grad_`. It calls one function with its own
+inputs or literals, and nothing else. What it returns beside the result of that call only
+gives it its type.
+
+| Input or result of the stub | Meaning |
+| --- | --- |
+| A slice right behind one that it passes on | The shadow: the derivative by each number of that slice is added to it |
+| The first slice, if it does not pass it on | The [tape](#the-tape) |
+| The first results | Those of the function. A status comes first if the function can fail, or if only the stub has one |
+| One more number for each number that it passes on | The derivatives by these. A stub may leave out all of them |
+
+The function may have one number as result, or none if all of its results are in slices.
+Then the shadows of these hold what to derive, and the way back uses it up.
+
+If the function fails, no shadow changes.
+
+## The tape
+
+A loop overwrites values that its way back reads. Most come back without memory: a counter
+by its step, others from values that are still there. The rest goes on the tape, a slice
+of bytes from the caller. So the storage is visible in the signature, and two threads can
+each have one. `grad_derive` names the bytes of a turn when it refuses a stub without a
+tape. If the tape is too short, a stub with a status fails with that, and another one traps.
+
+## Rules
+
+`exp` works on the bits of a number, which have no derivative. A function `rule_NAME` says
+what the derivative of a call of `NAME` is, and its body is not looked at:
+
+```lyren
+// The input, the result and the derivative of the result.
+let rule_exp : f64 -> f64 -> f64 -> f64 :=
+  | _ y d -> d * y
+```
+
+It takes the inputs of the function, its results and the derivative of each number among
+these, and gives one for each number among the inputs. The front end drops functions that
+nobody calls, so the stub has to name its rules:
+
+```lyren
+let _ := rule_exp 0 0 0;
+```
+
+## What is refused
+
+A derivative that would be zero without a reason is an error, not a zero. The filter that
+finds it says `grad: unsupported` with the reason and ends with 1. This holds for
+
+- the bits of a number without a rule
+- a number that goes through memory without a shadow
+- a call of an import without a rule
+- a recursion that is no tail call
+- an array or a cell of its own in the function
+
+A comparison has no derivative, and neither has a rounded number. These give zero.
+
+## The stages
+
+```sh
+lyr=$(cat .work/boot-path)
+for stage in flatten derive settle; do
+  "$lyr" build coda/grad/${stage}_main.lyr --out "$PWD/.work/grad_$stage"
+done
+"$lyr" build //coda/graph:coda_asm
+T=.work/dev/coda+graph
+$T/coda_asm < tests/compiler/coda/grad/modules/pure.coda > .work/before.cw
+$T/coda_dis < .work/before.cw | .work/grad_flatten | .work/grad_settle |
+    .work/grad_derive | .work/grad_settle | $T/coda_asm > .work/after.cw
+```
+
+| Program | What it makes of a module |
+| --- | --- |
+| [grad_flatten](flatten_main.lyr) | Adds `@flat.NAME` for the function of each stub, with all helpers in one body. Coda that does the same |
+| [grad_settle](settle_main.lyr) | Lets each variable be set once, and drops inputs of blocks that only pass a value on |
+| [grad_derive](derive_main.lyr) | Gives each stub the function and the way back. This text sets variables again and again, and has `gather` and `scale` for sums and products of derivatives, where a zero may be dropped |
+| [grad_settle](settle_main.lyr) | Turns that into Coda |
+
+The programs are three because one would have more nodes than a
+[unit](../../lyren/build/next.md) can. `grad_derive` is close to the limits of the
+checker: a build by file passes, and one by label runs out of steps. So the package is not
+in [coda/.config.lyr](../.config.lyr).
+
+| Files | Subject |
+| --- | --- |
+| [words](words.lyr), [graph](graph.lyr), [order](order.lyr), [read](read.lyr), [write](write.lyr) | Functions as blocks over numbers, and their text |
+| [stub](stub.lyr), [filter](filter.lyr) | What a stub asks for, and what the programs share |
+| [flat](flat.lyr), [depth](depth.lyr) | One body, without the count of the stack |
+| [shape](shape.lyr), [canon](canon.lyr), [counters](counters.lyr) | Loops |
+| [plan](plan.lyr), [active](active.lyr), [needs](needs.lyr), [keeps](keeps.lyr), [frames](frames.lyr) | Which values have a derivative, and how the way back gets what it reads |
+| [state](state.lyr), [code](code.lyr), [ahead](ahead.lyr), [back](back.lyr), [undo](undo.lyr), [derive](derive.lyr) | The code of both ways |
+| [settle](settle.lyr), [tidy](tidy.lyr) | Variables that are set once |
+
+[Tests](../../tests/compiler/coda/grad/README.md)

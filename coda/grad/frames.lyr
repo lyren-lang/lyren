@@ -1,0 +1,173 @@
+// What the tape holds for each turn of a loop, and how the other values come back. This
+// includes what loops inside the turn left behind.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+)
+let env.std.(vec)
+let env.package.(
+  grad.counters, grad.graph,
+  grad.graph.(run, store),
+  grad.order, grad.plan,
+  grad.plan.(
+    act, again, computed_again, ended, frame, lost, moved, plan, slot, stepped, taped
+  ),
+  grad.shape,
+  grad.shape.(computed),
+  grad.words.(float32, int32),
+)
+
+let {pub} lay_out :
+  mut plan -> ref store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | p s -> (
+    vec.truncate 0 p.slots;
+    vec.truncate 0 p.acts;
+    vec.truncate 0 p.frames;
+    each_loop 0 p s
+  )
+
+let each_loop :
+  u32 -> mut plan -> ref store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | l p s when l < vec.len p.shape.loops -> (
+    let slots := vec.len p.slots;
+    let acts  := vec.len p.acts;
+    let half  := slots_of 0 l true  0    p s;
+    let all   := slots_of 0 l false half p s;
+    acts_of 0 l p s;
+    let _ := graph.put (
+      frame (
+        slots := run (start := slots, count := vec.len p.slots - slots),
+        size  := (all + 7) & 0xfffffff8,
+        acts  := run (start := acts, count := vec.len p.acts - acts),
+      )
+    ) p.frames;
+    each_loop (l + 1) p s
+  )
+  | _ _ _ -> ()
+
+// Values of eight bytes come first, so each has an address that fits.
+let slots_of :
+  u32 -> u32 -> bool -> u32 -> mut plan -> ref store ->
+    u32 / alloc, fail oom, fail bounds, state, diverge :=
+  | k l wide at p s when k < vec.len p.kept -> (
+    let (_, v) := p.kept[k];
+    let size := size_of v s;
+    match (restored v l p s, wide, size) with
+      | (from_tape, true, 8)  -> (
+        let _ := graph.put (slot (value := v, place := at)) p.slots;
+        slots_of (k + 1) l wide (at + 8) p s
+      )
+      | (from_tape, false, 4) -> (
+        let _ := graph.put (slot (value := v, place := at)) p.slots;
+        slots_of (k + 1) l wide (at + 4) p s
+      )
+      | _                     -> slots_of (k + 1) l wide at p s
+  )
+  | _ _ _ at _ _ -> at
+
+let size_of : u32 -> ref store -> u32 / fail bounds :=
+  | v s -> match graph.kind_of v s with
+    | int32   -> 4
+    | float32 -> 4
+    | _       -> 8
+
+let acts_of :
+  u32 -> u32 -> mut plan -> ref store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k l p s when k < vec.len p.kept -> (
+    let (_, v) := p.kept[k];
+    let _ := match restored v l p s with
+      | by_act a -> graph.put a p.acts
+      | _        -> 0;
+    acts_of (k + 1) l p s
+  )
+  | _ _ _ _ -> ()
+
+let restoring := (
+  | nowhere
+  | from_tape
+  | by_act act
+)
+
+// How a turn of the loop gets a value back. A value of a loop inside the turn gets the
+// one that it had behind that loop.
+let restored :
+  u32 -> u32 -> ref plan -> ref store -> restoring / fail bounds, diverge :=
+  | v l p s -> match shape.loop_of v p.shape with
+    | m when m = l -> match p.keeps[v] with
+      | taped         -> from_tape
+      | moved (up, x) -> by_act (stepped (v, up, x))
+      | again         -> by_act (computed_again v)
+      | _             -> nowhere
+    | m -> match shows v m l p s with
+      | false -> nowhere
+      | true  -> match p.keeps[v] with
+        | moved _ -> match counters.end_of v m p s with
+          | e when e = graph.nothing -> from_tape
+          | e -> match is_at_hand e l p s with
+            | true  -> by_act (ended (v, e))
+            | false -> from_tape
+        | again   -> match shape.origin_of v p.shape with
+          | computed n -> match all_at_hand 0 s.code[n].inputs l p s with
+            | true  -> by_act (computed_again v)
+            | false -> from_tape
+          | _          -> from_tape
+        | _       -> from_tape
+
+// Whether the way back sees what a value of loop m held behind it, when it comes to the
+// end of a turn of loop l around that.
+let shows : u32 -> u32 -> u32 -> ref plan -> ref store -> bool / fail bounds, diverge :=
+  | v m l p s -> match shape.is_in p.shape.loops[m].head l p.shape with
+    | false -> false
+    | true  -> match is_seen v m p s with
+      | false -> false
+      | true  -> match p.shape.loops[m].parent with
+        | k when k = l -> true
+        | k            -> shows v k l p s
+
+// Whether a value of a loop can be one of its last turn that did not reach the end: the
+// head has it, or a block behind it with another way out.
+let is_seen : u32 -> u32 -> ref plan -> ref store -> bool / fail bounds, diverge :=
+  | v m p s -> (
+    let head := p.shape.loops[m].head;
+    match p.shape.homes[v] with
+      | b when b = head -> true
+      | b               -> leaves_behind 0 b m p s
+  )
+
+let leaves_behind :
+  u32 -> u32 -> u32 -> ref plan -> ref store -> bool / fail bounds, diverge :=
+  | k home m p s when k < vec.len p.shape.order.blocks -> (
+    let b     := p.shape.order.blocks[k];
+    let head  := p.shape.loops[m].head;
+    let found := match (b, shape.is_in b m p.shape) with
+      | (_, false)           -> false
+      | (x, _) when x = head -> false
+      | _ -> match shape.dominates home b p.shape with
+        | true  -> counters.goes_on 0 (order.arms_of b s) m p s
+        | false -> false;
+    match found with
+      | true  -> true
+      | false -> leaves_behind (k + 1) home m p s
+  )
+  | _ _ _ _ _ -> false
+
+// Whether a value is right when a turn of loop l gets its values back.
+let is_at_hand : u32 -> u32 -> ref plan -> ref store -> bool / fail bounds, diverge :=
+  | v _ _ _ when graph.literal_base ≤ v -> true
+  | v l p s -> match (shape.loop_of v p.shape, p.keeps[v]) with
+    | (m, _) when m = graph.nothing -> true
+    | (_, lost) -> false
+    | (m, _)    -> match shape.is_in p.shape.loops[l].head m p.shape with
+      | true  -> true
+      | false -> shows v m l p s
+
+let all_at_hand :
+  u32 -> run -> u32 -> ref plan -> ref store -> bool / fail bounds, diverge :=
+  | k xs l p s when k < xs.count -> match is_at_hand (graph.item xs k s) l p s with
+    | true  -> all_at_hand (k + 1) xs l p s
+    | false -> false
+  | _ _ _ _ _ -> true

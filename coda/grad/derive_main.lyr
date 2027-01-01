@@ -1,0 +1,64 @@
+// grad_derive: read a module of grad_flatten, and give each stub a body that computes
+// derivatives. It sets variables again and again, so grad_settle has to follow.
+let env.core.(
+  bool.(false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(host, host.(failure, success), vec)
+let env.package.(
+  grad.filter, grad.graph,
+  grad.graph.(refusal, store, unsupported),
+  grad.read,
+  grad.read.(library),
+  grad.stub, grad.write,
+  grad.write.(writer),
+  grad.derive, grad.state,
+  grad.state.(deriver),
+)
+
+let desk := arena 400000000
+
+let main :=
+  | () -> (
+    let source := mut (vec.empty_in desk ());
+    match host.gather_input source with
+      | err _ -> failure 2
+      | ok _  -> match str.from_utf8 (vec.view source) with
+        | err _   -> failure 2
+        | ok text -> match with (attempt refusal) (transform text) with
+          | ok _ -> success
+          | err (unsupported message) -> filter.refuse (string.view message)
+  )
+
+let transform :
+  str -> () / alloc, fail oom, fail bounds, fail refusal, io, state, diverge :=
+  | source -> (
+    let s := mut (graph.empty_in desk);
+    let x := mut (state.empty_in desk);
+    let w := mut (write.empty_in desk);
+    let m := read.library_in desk source x.reader s;
+    each_function m.base m x s w;
+    filter.finish m w
+  )
+
+// The functions that stand there for the stubs go.
+let each_function :
+  u32 -> ref library -> mut deriver -> mut store -> mut writer ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | n m x s w -> match read.has n m with
+    | false -> ()
+    | true  -> (
+      let _ := match (stub.is_stub n s, stub.is_flat n s) with
+        | (true, _) -> (
+          let f := derive.body_of n m x s;
+          write.function_to f s w
+        )
+        | (_, true) -> ()
+        | _         -> filter.copy_part n m w;
+      each_function (n + 1) m x s w
+    )

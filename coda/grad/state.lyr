@@ -1,0 +1,196 @@
+// What the two directions of a derivative share while somebody writes them.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32),
+  option.(none, some),
+)
+let env.std.(vec)
+let env.package.(
+  grad.code, grad.graph,
+  grad.graph.(arm, choose, give, refusal, run, store),
+  grad.plan,
+  grad.plan.(plan),
+  grad.read,
+  grad.read.(reader),
+  grad.shape, grad.stub,
+  grad.stub.(stub),
+  grad.undo, grad.words,
+  grad.words.(int32, kind),
+)
+
+// ahead has the copy of each block, and back the one that undoes it. inputs are those of
+// the stub, and results the ones of the function on the way back. fails is the block
+// that answers with a failure, or nothing as long as nobody needs one.
+let {pub} deriver := (
+  reader  : reader,
+  plan    : plan,
+  stub    : stub,
+  inputs  : vec u32,
+  ahead   : vec u32,
+  back    : vec u32,
+  params  : vec u32,
+  results : vec u32,
+  ways    : vec u32,
+  tape    : u32,
+  limit   : u32,
+  fails   : u32,
+  writes  : bool,
+)
+
+let {pub} empty_in : provider -> deriver :=
+  | p ->
+    deriver (
+      reader  := read.empty_in p,
+      plan    := plan.empty_in p,
+      stub    := stub.empty_in p,
+      inputs  := vec.empty_in p (),
+      ahead   := vec.empty_in p (),
+      back    := vec.empty_in p (),
+      params  := vec.empty_in p (),
+      results := vec.empty_in p (),
+      ways    := vec.empty_in p (),
+      tape    := graph.nothing,
+      limit   := graph.nothing,
+      fails   := graph.nothing,
+      writes  := false,
+    )
+
+// Go on in a new block if a flag is 1. Without a status for a failure the program stops.
+let {pub} demand :
+  u32 -> u32 -> u32 -> mut deriver -> mut store ->
+    u32 / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | b ok n x s -> match has_status x s with
+    | false -> (
+      let o      := graph.op_of "chk $" s;
+      let inputs := code.list_1 ok s;
+      graph.emit b o inputs graph.none_of s;
+      b
+    )
+    | true  -> (
+      let fails := fails_at n x s;
+      let next  := code.new_block s;
+      let start := vec.len s.arms;
+      let _     := graph.put (
+        arm (case := some 0, to := fails, inputs := graph.none_of)
+      ) s.arms;
+      let _ := graph.put (
+        arm (case := none, to := next, inputs := graph.none_of)
+      ) s.arms;
+      s.blocks[b].ending := choose (ok, run (start := start, count := 2));
+      next
+    )
+
+let fails_at :
+  u32 -> mut deriver -> mut store ->
+    u32 / alloc, fail oom, fail bounds, state, diverge :=
+  | n x s -> match x.fails with
+    | b when b = graph.nothing -> (
+      let b     := code.new_block s;
+      let one   := code.number 1 s;
+      let start := graph.mark s;
+      graph.add one s;
+      zeros_from 1 s.signatures[n].results s;
+      let results := graph.since start s;
+      s.blocks[b].ending := give results;
+      x.fails := b;
+      b
+    )
+    | b -> b
+
+let zeros_from :
+  u32 -> run -> mut store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | k kinds s when k < kinds.count -> (
+    let zero := graph.zero_of (words.kind_at (graph.item kinds k s)) s;
+    graph.add zero s;
+    zeros_from (k + 1) kinds s
+  )
+  | _ _ _ -> ()
+
+// Whether the first result says that the function failed. A stub that adds one to the
+// results of a function shows that, and so does a function that gives 0 first or a
+// number with nothing but zeros.
+let has_status : ref deriver -> ref store -> bool / fail bounds, diverge :=
+  | x s -> match x.stub.shift with
+    | 1 -> true
+    | _ -> fails_somewhere 0 false x s
+
+let fails_somewhere :
+  u32 -> bool -> ref deriver -> ref store -> bool / fail bounds, diverge :=
+  | k found x s when k < vec.len x.plan.shape.order.blocks -> (
+    match s.blocks[x.plan.shape.order.blocks[k]].ending with
+      | give xs when 1 < xs.count -> (
+        let first := graph.item xs 0 s;
+        match (graph.is_literal first, graph.is_zero first s, all_zeros 1 xs s) with
+          | (true, true,  _)    -> fails_somewhere (k + 1) found x s
+          | (true, false, true) -> fails_somewhere (k + 1) true  x s
+          | _                   -> false
+      )
+      | give _ -> false
+      | _      -> fails_somewhere (k + 1) found x s
+  )
+  | _ found _ _ -> found
+
+let all_zeros : u32 -> run -> ref store -> bool / fail bounds, diverge :=
+  | k xs s when k < xs.count -> match graph.is_zero (graph.item xs k s) s with
+    | true  -> all_zeros (k + 1) xs s
+    | false -> false
+  | _ _ _ -> true
+
+let {pub} place_at :
+  u32 -> u32 -> ref deriver -> mut store ->
+    u32 / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | b place x s -> match place with
+    | 0 -> x.tape
+    | _ -> (
+      let by := code.number place s;
+      code.make_2 b int32 "$ + $" x.tape by s
+    )
+
+// Give the status, the results of the function, and the derivatives of its numbers, or
+// zeros for them.
+let {pub} answer :
+  u32 -> bool -> u32 -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | b derived n x s -> (
+    let zero  := code.number 0 s;
+    let start := vec.len x.ways;
+    let _     := match x.stub.shift with
+      | 1 -> graph.put zero x.ways
+      | _ -> 0;
+    add_results 0 x;
+    let _ := match x.stub.wants with
+      | true  -> add_derivatives 0 derived x s
+      | false -> ();
+    let all := graph.list (vec.view x.ways)[start..vec.len x.ways] s;
+    vec.truncate start x.ways;
+    s.blocks[b].ending := give all;
+  )
+
+let add_results :
+  u32 -> mut deriver -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | k x when k < vec.len x.results -> (
+    let _ := graph.put x.results[k] x.ways;
+    add_results (k + 1) x
+  )
+  | _ _ -> ()
+
+let add_derivatives :
+  u32 -> bool -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k derived x s when k < vec.len x.stub.givens -> (
+    let _ := match stub.is_number x.stub.givens[k] s with
+      | false -> 0
+      | true  -> (
+        let kind := graph.kind_of x.stub.givens[k] s;
+        let d    := match (derived, plan.is_active x.params[k] x.plan) with
+          | (true, true) -> undo.adjoint x.params[k] x.plan s
+          | _            -> graph.zero_of kind s;
+        graph.put d x.ways
+      );
+    add_derivatives (k + 1) derived x s
+  )
+  | _ _ _ _ -> ()

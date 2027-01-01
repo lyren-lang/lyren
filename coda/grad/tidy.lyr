@@ -1,0 +1,305 @@
+// Code in which each value is set once, before its last form: what a value stands for,
+// and what nobody reads. A join has one input for each way into its block.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32),
+  option.(none, some),
+)
+let env.std.(vec)
+let env.package.(
+  grad.graph,
+  grad.graph.(choose, give, hand, run, store),
+  grad.order,
+  grad.order.(order),
+  grad.words.(
+    added, asked, compared, copied, counted, deed, gathered, loaded, minus, narrowed,
+    of_bits, over, peeked, plus, root, rounded, scaled, taken, times, to_bits, widened
+  ),
+)
+
+// from is the block of the variables, and block the one that takes its place. An input
+// of from has its place there, and another variable has nothing.
+let {pub} join := (
+  from     : u32,
+  block    : u32,
+  value    : u32,
+  variable : u32,
+  place    : u32,
+  inputs   : run,
+)
+
+// same has the value that each one stands for, which is its own at first, or nothing
+// as long as nobody knows.
+let {pub} draft := (
+  joins : vec join,
+  same  : vec u32,
+  live  : vec bool,
+  todo  : vec u32,
+  reads : vec run,
+)
+
+let {pub} empty_in : provider -> draft :=
+  | p ->
+    draft (
+      joins := vec.empty_in p (),
+      same  := vec.empty_in p (),
+      live  := vec.empty_in p (),
+      todo  := vec.empty_in p (),
+      reads := vec.empty_in p (),
+    )
+
+// The value that stands for another one in the end, or nothing.
+let {pub} see : u32 -> ref draft -> u32 / fail bounds, diverge :=
+  | v _ when graph.literal_base ≤ v -> v
+  | v d -> match d.same[v] with
+    | to when to = v -> v
+    | to             -> see to d
+
+// Find what each value stands for, and then what anybody reads.
+let {pub} settle :
+  ref order -> ref store -> mut draft ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | o s d -> (
+    forget 0 d;
+    meet_all s d;
+    match shorten 0 false o s d with
+      | true  -> settle o s d
+      | false -> find_live o s d
+  )
+
+// A join that stands for itself may still stand for another value once the others are
+// known. Start by assuming so for all of them: joins that hand one value round and
+// round then hold that value.
+let forget : u32 -> mut draft -> () / fail bounds, state, diverge :=
+  | k d when k < vec.len d.joins -> (
+    let v := d.joins[k].value;
+    let _ := match d.same[v] with
+      | to when to = v -> (
+        d.same[v] := graph.nothing;
+      )
+      | _              -> ();
+    forget (k + 1) d
+  )
+  | _ _ -> ()
+
+let meet_all : ref store -> mut draft -> () / fail bounds, state, diverge :=
+  | s d -> match meet_from 0 false s d with
+    | true  -> meet_all s d
+    | false -> ()
+
+let meet_from :
+  u32 -> bool -> ref store -> mut draft -> bool / fail bounds, state, diverge :=
+  | k changed s d when k < vec.len d.joins -> (
+    let v   := d.joins[k].value;
+    let old := d.same[v];
+    match old with
+      | to when to = v -> meet_from (k + 1) changed s d
+      | _ -> match one_of 0 d.joins[k].inputs v graph.nothing s d with
+        | new when new = old -> meet_from (k + 1) changed s d
+        | new -> (
+          d.same[v] := new;
+          meet_from (k + 1) true s d
+        )
+  )
+  | _ changed _ _ -> changed
+
+// The one value that all inputs of a join stand for, apart from itself and those that
+// nobody knows yet. If there are several, it is the join.
+let one_of :
+  u32 -> run -> u32 -> u32 -> ref store -> ref draft -> u32 / fail bounds, diverge :=
+  | k xs v so_far s d when k < xs.count -> (
+    match see (graph.item xs k s) d with
+      | x when x = graph.nothing -> one_of (k + 1) xs v so_far s d
+      | x when x = v             -> one_of (k + 1) xs v so_far s d
+      | x when x = so_far        -> one_of (k + 1) xs v so_far s d
+      | x when so_far = graph.nothing -> one_of (k + 1) xs v x      s d
+      | _                             -> v
+  )
+  | _ _ _ so_far _ _ -> so_far
+
+// Look for sums and products that only repeat an input. True if there was one.
+let shorten :
+  u32 -> bool -> ref order -> ref store -> mut draft ->
+    bool / fail bounds, state, diverge :=
+  | k changed o s d when k < vec.len o.blocks -> (
+    let more := shorten_code s.blocks[o.blocks[k]].first changed s d;
+    shorten (k + 1) more o s d
+  )
+  | _ changed _ _ _ -> changed
+
+let shorten_code :
+  u32 -> bool -> ref store -> mut draft -> bool / fail bounds, state, diverge :=
+  | n changed s d when n < vec.len s.code -> (
+    let c    := s.code[n];
+    let more := match c.outputs.count with
+      | 1 -> (
+        let v := graph.item c.outputs 0 s;
+        match (d.same[v], shorter c.op c.inputs s d) with
+          | (to, x) when to = v ∧ x < graph.nothing -> (
+            d.same[v] := x;
+            true
+          )
+          | _                                       -> changed
+      )
+      | _ -> changed;
+    shorten_code c.next more s d
+  )
+  | _ changed _ _ -> changed
+
+// The input that an instruction repeats, or nothing. A derivative of zero adds nothing
+// and stays zero in a product. In the sums and products of the function itself both can
+// change a result.
+let shorter : u32 -> run -> ref store -> ref draft -> u32 / fail bounds, diverge :=
+  | o xs s d -> match s.ops[o].deed with
+    | added    -> sum xs s d
+    | gathered -> sum xs s d
+    | scaled   -> product xs s d
+    | taken    -> (
+      let b := see (graph.item xs 1 s) d;
+      match graph.is_zero b s with
+        | true  -> see (graph.item xs 0 s) d
+        | false -> graph.nothing
+    )
+    | _        -> graph.nothing
+
+let sum : run -> ref store -> ref draft -> u32 / fail bounds, diverge :=
+  | xs s d -> (
+    let a := see (graph.item xs 0 s) d;
+    let b := see (graph.item xs 1 s) d;
+    match (graph.is_zero a s, graph.is_zero b s) with
+      | (true, _) -> b
+      | (_, true) -> a
+      | _         -> graph.nothing
+  )
+
+let product : run -> ref store -> ref draft -> u32 / fail bounds, diverge :=
+  | xs s d -> (
+    let a := see (graph.item xs 0 s) d;
+    let b := see (graph.item xs 1 s) d;
+    match (
+      graph.is_zero a s,
+      graph.is_zero b s,
+      graph.is_one  a s,
+      graph.is_one  b s
+    ) with
+      | (true, _, _, _) -> a
+      | (_, true, _, _) -> b
+      | (_, _, true, _) -> b
+      | (_, _, _, true) -> a
+      | _               -> graph.nothing
+  )
+
+// Mark what an ending, an effect or a live value reads.
+let find_live :
+  ref order -> ref store -> mut draft ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | o s d -> (
+    let n := vec.len s.kinds;
+    vec.truncate 0 d.live;
+    vec.fill false n d.live;
+    vec.truncate 0 d.reads;
+    let _ := vec.grow n (| _ -> graph.none_of) d.reads;
+    vec.truncate 0 d.todo;
+    joined 0 d;
+    roots 0 o s d;
+    spread s d
+  )
+
+let joined : u32 -> mut draft -> () / fail bounds, state, diverge :=
+  | k d when k < vec.len d.joins -> (
+    d.reads[d.joins[k].value] := d.joins[k].inputs;
+    joined (k + 1) d
+  )
+  | _ _ -> ()
+
+let roots :
+  u32 -> ref order -> ref store -> mut draft ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k o s d when k < vec.len o.blocks -> (
+    let b := o.blocks[k];
+    roots_in s.blocks[b].first s d;
+    let _ := match s.blocks[b].ending with
+      | give xs       -> want_all 0 xs s d
+      | hand (_, xs)  -> want_all 0 xs s d
+      | choose (v, _) -> want v d
+      | _             -> ();
+    roots (k + 1) o s d
+  )
+  | _ _ _ _ -> ()
+
+let roots_in :
+  u32 -> ref store -> mut draft -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | n s d when n < vec.len s.code -> (
+    let c := s.code[n];
+    let _ := match is_quiet s.ops[c.op].deed with
+      | true  -> reads_of 0 c.outputs c.inputs s d
+      | false -> want_all 0 c.inputs s d;
+    roots_in c.next s d
+  )
+  | _ _ _ -> ()
+
+let reads_of :
+  u32 -> run -> run -> ref store -> mut draft -> () / fail bounds, state, diverge :=
+  | k outputs inputs s d when k < outputs.count -> (
+    d.reads[graph.item outputs k s] := inputs;
+    reads_of (k + 1) outputs inputs s d
+  )
+  | _ _ _ _ _ -> ()
+
+// Whether nobody misses an instruction whose results nobody reads.
+let {pub} is_quiet : deed -> bool :=
+  | copied   -> true
+  | plus     -> true
+  | minus    -> true
+  | times    -> true
+  | over     -> true
+  | root     -> true
+  | gathered -> true
+  | scaled   -> true
+  | widened  -> true
+  | narrowed -> true
+  | to_bits  -> true
+  | of_bits  -> true
+  | loaded   -> true
+  | added    -> true
+  | taken    -> true
+  | counted  -> true
+  | compared -> true
+  | rounded  -> true
+  | peeked   -> true
+  | asked    -> true
+  | _        -> false
+
+let want_all :
+  u32 -> run -> ref store -> mut draft ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs s d when k < xs.count -> (
+    want (graph.item xs k s) d;
+    want_all (k + 1) xs s d
+  )
+  | _ _ _ _ -> ()
+
+let want : u32 -> mut draft -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | v d -> match see v d with
+    | x when graph.literal_base ≤ x -> ()
+    | x -> match d.live[x] with
+      | true  -> ()
+      | false -> (
+        d.live[x] := true;
+        let _ := graph.put x d.todo;
+        ()
+      )
+
+let spread :
+  ref store -> mut draft -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | s d -> match vec.pop d.todo with
+    | none   -> ()
+    | some v -> (
+      let xs := d.reads[v];
+      want_all 0 xs s d;
+      spread s d
+    )

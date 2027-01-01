@@ -1,0 +1,279 @@
+// How the way back gets each value that it reads in a loop.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+)
+let env.std.(cmp, vec)
+let env.package.(
+  grad.counters, grad.graph,
+  grad.graph.(instruction, run, store),
+  grad.plan,
+  grad.plan.(again, anywhere, base, keep, lost, moved, plan, taped, turns),
+  grad.shape,
+  grad.shape.(computed, counted, entered),
+  grad.tidy, grad.words,
+  grad.words.(asked, loaded, peeked),
+)
+
+// A chain of operations this long goes on the tape.
+let most_steps : u32 := 12
+
+// Take the values in the order of the code. A value that another one is computed from
+// again comes after these.
+let {pub} choose_all :
+  mut plan -> ref store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | p s -> (
+    vec.truncate 0 p.kept;
+    line_up 0 p;
+    vec.sort in_order p.kept;
+    find_roots 0 p s;
+    choose_from 0 p s;
+    line_up_again p
+  )
+
+let in_order : ref (u32, u32) -> ref (u32, u32) -> cmp.ordering :=
+  | (a, v) (b, w) -> cmp.pairs cmp.words cmp.words (u32 a, u32 v) (u32 b, u32 w)
+
+// Now each value that comes back stands there once.
+let line_up_again : mut plan -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | p -> (
+    vec.truncate 0 p.kept;
+    line_up_kept 0 p;
+    vec.sort in_order p.kept
+  )
+
+let line_up_kept :
+  u32 -> mut plan -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | v p when v < vec.len p.keeps -> (
+    let _ := match p.keeps[v] with
+      | lost -> 0
+      | _    -> graph.put (p.shape.places[v], v) p.kept;
+    line_up_kept (v + 1) p
+  )
+  | _ _ -> ()
+
+// Put the needed values of loops behind each other.
+let line_up : u32 -> mut plan -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | v p when v < vec.len p.needed -> (
+    let _ := match (p.needed[v], shape.loop_of v p.shape) with
+      | (true, l) when l < graph.nothing -> graph.put (p.shape.places[v], v) p.kept
+      | _                                -> 0;
+    line_up (v + 1) p
+  )
+  | _ _ -> ()
+
+let find_roots :
+  u32 -> mut plan -> ref store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | k p s when k < vec.len p.kept -> (
+    let (_, v) := p.kept[k];
+    leaves_of v p s;
+    let _ := match is_leaf v p with
+      | true  -> (
+        p.roots[v] := true;
+      )
+      | false -> ();
+    find_roots (k + 1) p s
+  )
+  | _ _ _ -> ()
+
+let choose_from :
+  u32 -> mut plan -> ref store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | k p s when k < vec.len p.kept -> (
+    let (_, v) := p.kept[k];
+    let _ := match p.keeps[v] with
+      | lost -> (
+        let how := way_to v p s;
+        p.keeps[v] := how;
+        follow v how p s
+      )
+      | _    -> ();
+    choose_from (k + 1) p s
+  )
+  | _ _ _ -> ()
+
+let way_to :
+  u32 -> mut plan -> ref store -> keep / alloc, fail oom, fail bounds, state, diverge :=
+  | v p s ->
+    match (
+      shape.origin_of v p.shape,
+      counters.step_of v (shape.loop_of v p.shape) p s
+    ) with
+      | (counted _, _)     -> turns
+      | (_, moved (up, x)) -> moved (up, x)
+      | (from, _) -> (
+        leaves_of v p s;
+        match (from, is_short v p) with
+          | (computed _, true) -> (
+            root_all 0 p;
+            again
+          )
+          | _ -> (
+            p.roots[v] := true;
+            taped
+          )
+      )
+
+// Whether v is none of its own leaves, and has one at most or only those that the tape
+// holds anyway.
+let is_short : u32 -> ref plan -> bool / fail bounds, diverge :=
+  | v p -> match (is_leaf v p, vec.len p.leaves) with
+    | (true, _) -> false
+    | (_, 0)    -> true
+    | (_, 1)    -> true
+    | _         -> all_roots 0 p
+
+let is_leaf : u32 -> ref plan -> bool / diverge :=
+  | v p -> leaf_from 0 v p
+
+let leaf_from : u32 -> u32 -> ref plan -> bool / diverge :=
+  | k v p when k < vec.len p.leaves ∧ p.leaves[k] = v -> true
+  | k v p when k < vec.len p.leaves -> leaf_from (k + 1) v p
+  | _ _ _ -> false
+
+let all_roots : u32 -> ref plan -> bool / fail bounds, diverge :=
+  | k p when k < vec.len p.leaves -> match p.roots[p.leaves[k]] with
+    | true  -> all_roots (k + 1) p
+    | false -> false
+  | _ _ -> true
+
+let root_all : u32 -> mut plan -> () / fail bounds, state, diverge :=
+  | k p when k < vec.len p.leaves -> (
+    p.roots[p.leaves[k]] := true;
+    root_all (k + 1) p
+  )
+  | _ _ -> ()
+
+// What a value is computed from has to be there too, and so has the end of a counter.
+let follow :
+  u32 -> keep -> mut plan -> ref store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | v how p s -> match (how, shape.origin_of v p.shape) with
+    | (again, computed n) -> follow_all 0 s.code[n].inputs p s
+    | (moved _, _) -> match counters.end_of v (shape.loop_of v p.shape) p s with
+      | e when e = graph.nothing -> ()
+      | e -> follow_one e p
+    | _            -> ()
+
+let follow_all :
+  u32 -> run -> mut plan -> ref store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs p s when k < xs.count -> (
+    follow_one (graph.item xs k s) p;
+    follow_all (k + 1) xs p s
+  )
+  | _ _ _ _ -> ()
+
+let follow_one : u32 -> mut plan -> () / alloc, fail oom, fail bounds, state :=
+  | v _ when graph.literal_base ≤ v -> ()
+  | v p -> match shape.loop_of v p.shape with
+    | l when l = graph.nothing -> ()
+    | _ -> (
+      let _ := graph.put (p.shape.places[v], v) p.kept;
+      ()
+    )
+
+// Find what the tape has to hold so that the way back can compute a value again in its
+// turn, and leave it in leaves.
+let leaves_of :
+  u32 -> mut plan -> ref store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | v p s -> (
+    vec.truncate 0 p.leaves;
+    leaves_from v 0 (shape.loop_of v p.shape) p s
+  )
+
+let leaves_from :
+  u32 -> u32 -> u32 -> mut plan -> ref store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | v depth l p s -> (
+    let start := vec.len p.leaves;
+    match shape.origin_of v p.shape with
+      | entered _ -> match counters.step_of v l p s with
+        | moved _ -> ()
+        | _       -> add_leaf v p
+      | computed n when depth ≤ most_steps ->
+        match (is_steady s.code[n] l p s, near 0 s.code[n].inputs l p s) with
+          | (true, true) -> leaves_all 0 s.code[n].inputs (depth + 1) l p s
+          | _            -> add_leaf v p
+      | _                                  -> add_leaf v p
+  )
+
+let add_leaf : u32 -> mut plan -> () / alloc, fail oom, state, diverge :=
+  | v p -> match is_leaf v p with
+    | true  -> ()
+    | false -> (
+      let _ := graph.put v p.leaves;
+      ()
+    )
+
+let leaves_all :
+  u32 -> run -> u32 -> u32 -> mut plan -> ref store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs depth l p s when k < xs.count -> (
+    let v := graph.item xs k s;
+    let _ := match shape.loop_of v p.shape with
+      | m when m = l ∧ v < graph.literal_base -> leaves_from v depth l p s
+      | _                                     -> ();
+    leaves_all (k + 1) xs depth l p s
+  )
+  | _ _ _ _ _ _ -> ()
+
+// Whether each input keeps its value in a turn of the loop: it belongs to this loop, to
+// one around it or to none.
+let near : u32 -> run -> u32 -> ref plan -> ref store -> bool / fail bounds, diverge :=
+  | k xs l p s when k < xs.count -> match shape.loop_of (graph.item xs k s) p.shape with
+    | m when m = graph.nothing -> near (k + 1) xs l p s
+    | m -> match shape.is_in p.shape.loops[l].head m p.shape with
+      | true  -> near (k + 1) xs l p s
+      | false -> false
+  | _ _ _ _ _ -> true
+
+// Whether an instruction gives the same on the way back. A load does if nothing stores
+// there, and if it runs in every turn, since its address may be wrong in another.
+let is_steady :
+  instruction -> u32 -> ref plan -> ref store -> bool / fail bounds, diverge :=
+  | c l p s -> match s.ops[c.op].deed with
+    | asked  -> false
+    | loaded -> is_steady_load c l p s
+    | peeked -> is_steady_load c l p s
+    | d      -> tidy.is_quiet d
+
+let is_steady_load :
+  instruction -> u32 -> ref plan -> ref store -> bool / fail bounds, diverge :=
+  | c l p s -> (
+    let home := p.shape.homes[graph.item c.outputs 0 s];
+    let last := latch_of l p;
+    match (
+      plan.base_of (graph.item c.inputs 0 s) p,
+      shape.dominates home last p.shape
+    ) with
+      | (_, false)    -> false
+      | (anywhere, _) -> false
+      | (from, _)     -> match has_store 0 from p with
+        | true  -> false
+        | false -> true
+  )
+
+let has_store : u32 -> base -> ref plan -> bool / diverge :=
+  | k from p when k < vec.len p.stores -> match plan.same_base from p.stores[k] with
+    | true  -> true
+    | false -> has_store (k + 1) from p
+  | _ _ _ -> false
+
+// The block with the way back to the head.
+let latch_of : u32 -> ref plan -> u32 / fail bounds, diverge :=
+  | l p -> (
+    let ways := p.shape.into[p.shape.loops[l].head];
+    latch_from 0 ways l p
+  )
+
+let latch_from : u32 -> run -> u32 -> ref plan -> u32 / fail bounds, diverge :=
+  | w ways l p when w < ways.count -> (
+    let from := p.shape.edges[ways.start + w].from;
+    match shape.is_in from l p.shape with
+      | true  -> from
+      | false -> latch_from (w + 1) ways l p
+  )
+  | _ _ _ _ -> graph.nothing

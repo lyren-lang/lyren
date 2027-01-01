@@ -1,0 +1,312 @@
+// Print a function as coda_asm reads it. Blocks and values get their numbers here, in
+// the order in which the text has them.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(i64, u32, u64),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.(text, text.builder, text.builder.(builder), vec)
+let env.package.(
+  grad.graph, grad.order,
+  grad.order.(order),
+  grad.words,
+  grad.graph.(choose, function, give, hand, jump, open, run, stop, store),
+)
+
+// The number in the text for each value and each block of the store, or nothing.
+let {pub} writer := (
+  values : vec u32,
+  blocks : vec u32,
+  order  : order,
+  count  : u32,
+  early  : vec u32,
+  out    : builder,
+)
+
+let {pub} empty_in : provider -> writer :=
+  | p ->
+    writer (
+      values := vec.empty_in p (),
+      blocks := vec.empty_in p (),
+      order  := order.empty_in p,
+      count  := 0,
+      early  := vec.empty_in p (),
+      out    := builder.empty_in p,
+    )
+
+let {pub} function_to :
+  ref function -> ref store -> mut writer ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | f s w -> (
+    vec.truncate 0 w.values;
+    vec.truncate 0 w.blocks;
+    vec.fill graph.nothing (vec.len s.kinds)  w.values;
+    vec.fill graph.nothing (vec.len s.blocks) w.blocks;
+    w.count := 0;
+    vec.truncate 0 w.early;
+    order.from f.entry s w.order;
+    number_all 0 f.inputs false s w;
+    number_blocks 0 s w;
+    builder.add "  " w.out;
+    let it := f.signature;
+    builder.add (string.view s.signatures[it].name) w.out;
+    builder.add "(" w.out;
+    inputs_to 0 f.inputs s w;
+    builder.add ") → " w.out;
+    kinds_to s.signatures[it].results s w;
+    builder.add " {\n" w.out;
+    blocks_to 0 s w;
+    builder.add "  }\n" w.out
+  )
+
+let number_blocks :
+  u32 -> ref store -> mut writer -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | k s w when k < vec.len w.order.blocks -> (
+    let b := w.order.blocks[k];
+    w.blocks[b] := k;
+    number_all 0 s.blocks[b].inputs false s w;
+    number_code s.blocks[b].first s w;
+    let _ := match s.blocks[b].ending with
+      | give xs       -> number_all 0 xs true s w
+      | hand (_, xs)  -> number_all 0 xs true s w
+      | choose (v, _) -> number_one v true s w
+      | _             -> ();
+    number_arms 0 (order.arms_of b s) s w;
+    number_blocks (k + 1) s w
+  )
+  | _ _ _ -> ()
+
+let number_arms :
+  u32 -> run -> ref store -> mut writer ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k arms s w when k < arms.count -> (
+    number_all 0 s.arms[arms.start + k].inputs true s w;
+    number_arms (k + 1) arms s w
+  )
+  | _ _ _ _ -> ()
+
+let number_code :
+  u32 -> ref store -> mut writer -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | n s w when n < vec.len s.code -> (
+    number_all 0 s.code[n].inputs  true  s w;
+    number_all 0 s.code[n].outputs false s w;
+    number_code s.code[n].next s w
+  )
+  | _ _ _ -> ()
+
+let number_all :
+  u32 -> run -> bool -> ref store -> mut writer ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs is_read s w when k < xs.count -> (
+    number_one (graph.item xs k s) is_read s w;
+    number_all (k + 1) xs is_read s w
+  )
+  | _ _ _ _ _ -> ()
+
+// A variable that the text reads before it sets it is zero until then.
+let number_one :
+  u32 -> bool -> ref store -> mut writer -> () / alloc, fail oom, fail bounds, state :=
+  | v _ _ _ when graph.literal_base ≤ v -> ()
+  | v is_read _ w -> match (w.values[v], is_read) with
+    | (n, _) when n < graph.nothing -> ()
+    | (_, early) -> (
+      w.values[v] := w.count;
+      w.count := w.count + 1;
+      match early with
+        | true  -> (
+          let _ := graph.put v w.early;
+          ()
+        )
+        | false -> ()
+    )
+
+let inputs_to :
+  u32 -> run -> ref store -> mut writer ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs s w when k < xs.count -> (
+    comma k w;
+    let v := graph.item xs k s;
+    value_to v s w;
+    builder.add ": " w.out;
+    builder.add (words.name_of (graph.kind_of v s)) w.out;
+    inputs_to (k + 1) xs s w
+  )
+  | _ _ _ _ -> ()
+
+let comma : u32 -> mut writer -> () / alloc, fail oom, state :=
+  | 0 _ -> ()
+  | _ w -> builder.add ", " w.out
+
+let value_to :
+  u32 -> ref store -> mut writer -> () / alloc, fail oom, fail bounds, state :=
+  | v s w -> match graph.is_literal v with
+    | true  -> builder.add (string.view (graph.spelled v s)) w.out
+    | false -> (
+      builder.add "%" w.out;
+      builder.add_u64 (u64 w.values[v]) w.out
+    )
+
+let values_to :
+  u32 -> run -> ref store -> mut writer ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs s w when k < xs.count -> (
+    comma k w;
+    value_to (graph.item xs k s) s w;
+    values_to (k + 1) xs s w
+  )
+  | _ _ _ _ -> ()
+
+let kinds_to :
+  run -> ref store -> mut writer -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | xs s w -> match xs.count with
+    | 1 -> kind_to 0 xs s w
+    | _ -> (
+      builder.add "(" w.out;
+      kinds_from 0 xs s w;
+      builder.add ")" w.out
+    )
+
+let kinds_from :
+  u32 -> run -> ref store -> mut writer ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs s w when k < xs.count -> (
+    comma k w;
+    kind_to k xs s w;
+    kinds_from (k + 1) xs s w
+  )
+  | _ _ _ _ -> ()
+
+let kind_to :
+  u32 -> run -> ref store -> mut writer -> () / alloc, fail oom, fail bounds, state :=
+  | k xs s w -> builder.add (words.name_of (words.kind_at (graph.item xs k s))) w.out
+
+let blocks_to :
+  u32 -> ref store -> mut writer -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | k s w when k < vec.len w.order.blocks -> (
+    let b := w.order.blocks[k];
+    builder.add "  ^" w.out;
+    builder.add_u64 (u64 k) w.out;
+    let _ := match (k, s.blocks[b].inputs.count) with
+      | (0, _) -> ()
+      | (_, 0) -> ()
+      | _ -> (
+        builder.add "(" w.out;
+        inputs_to 0 s.blocks[b].inputs s w;
+        builder.add ")" w.out
+      );
+    builder.add ":\n" w.out;
+    let _ := match k with
+      | 0 -> zeros_to 0 s w
+      | _ -> ();
+    code_to s.blocks[b].first s w;
+    ending_to b s w;
+    blocks_to (k + 1) s w
+  )
+  | _ _ _ -> ()
+
+let zeros_to :
+  u32 -> ref store -> mut writer -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | k s w when k < vec.len w.early -> (
+    let v := w.early[k];
+    builder.add "    " w.out;
+    value_to v s w;
+    builder.add " := copy " w.out;
+    builder.add (graph.zero_text (graph.kind_of v s)) w.out;
+    builder.add "\n" w.out;
+    zeros_to (k + 1) s w
+  )
+  | _ _ _ -> ()
+
+let code_to :
+  u32 -> ref store -> mut writer -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | n s w when n < vec.len s.code -> (
+    builder.add "    " w.out;
+    let _ := match s.code[n].outputs.count with
+      | 0 -> ()
+      | _ -> (
+        values_to 0 s.code[n].outputs s w;
+        builder.add " := " w.out
+      );
+    filled 0 (string.view s.ops[s.code[n].op].text) s.code[n].inputs s w;
+    builder.add "\n" w.out;
+    code_to s.code[n].next s w
+  )
+  | _ _ _ -> ()
+
+// The text of an instruction with its operands in the place of each `$`.
+let filled :
+  u32 -> str -> run -> ref store -> mut writer ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k line xs s w -> match text.cut "$" line with
+    | none -> builder.add line w.out
+    | some (left, right) -> (
+      builder.add left w.out;
+      value_to (graph.item xs k s) s w;
+      filled (k + 1) right xs s w
+    )
+
+let ending_to :
+  u32 -> ref store -> mut writer -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | b s w -> (
+    builder.add "    " w.out;
+    let _ := match s.blocks[b].ending with
+      | open -> fail (bounds ())
+      | stop -> builder.add "⊥" w.out
+      | give xs when xs.count = 0 -> builder.add "←" w.out
+      | give xs   -> (
+        builder.add "← " w.out;
+        values_to 0 xs s w
+      )
+      | jump arms -> (
+        builder.add "→ " w.out;
+        edge_to arms.start s w
+      )
+      | choose (v, arms) -> (
+        builder.add "? " w.out;
+        value_to v s w;
+        builder.add " { " w.out;
+        arms_to 0 arms s w;
+        builder.add " }" w.out
+      )
+      | hand (n, xs)     -> (
+        builder.add "⇒ " w.out;
+        builder.add (string.view s.signatures[n].name) w.out;
+        builder.add "(" w.out;
+        values_to 0 xs s w;
+        builder.add ")" w.out
+      );
+    builder.add "\n" w.out
+  )
+
+let arms_to :
+  u32 -> run -> ref store -> mut writer ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k arms s w when k < arms.count -> (
+    comma k w;
+    let _ := match s.arms[arms.start + k].case with
+      | some n -> builder.add_i64 (i64 n) w.out
+      | none   -> builder.add "_" w.out;
+    builder.add " ↦ " w.out;
+    edge_to (arms.start + k) s w;
+    arms_to (k + 1) arms s w
+  )
+  | _ _ _ _ -> ()
+
+let edge_to :
+  u32 -> ref store -> mut writer -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | a s w -> (
+    builder.add "^" w.out;
+    builder.add_u64 (u64 w.blocks[s.arms[a].to]) w.out;
+    match s.arms[a].inputs.count with
+      | 0 -> ()
+      | _ -> (
+        builder.add "(" w.out;
+        values_to 0 s.arms[a].inputs s w;
+        builder.add ")" w.out
+      )
+  )

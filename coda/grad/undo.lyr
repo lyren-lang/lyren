@@ -1,0 +1,290 @@
+// The code of the way back for one instruction: it takes the derivative of what the
+// instruction gives and adds its share to those of the inputs.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  text.(string),
+)
+let env.std.(vec)
+let env.package.(
+  grad.code, grad.graph,
+  grad.graph.(instruction, refusal, run, store, unsupported),
+  grad.plan,
+  grad.plan.(plan),
+  grad.stub, grad.words,
+  grad.words.(
+    called, float32, float64, int32, kind, loaded, minus, narrowed, of_bits, over, plus,
+    root, stored, times, to_bits, widened
+  ),
+)
+
+// The variable with the derivative of a value. It is zero until somebody adds to it.
+let {pub} adjoint :
+  u32 -> mut plan -> mut store -> u32 / alloc, fail oom, fail bounds, state :=
+  | v p s -> match p.adjoints[v] with
+    | d when d = graph.nothing -> (
+      let d := graph.value (code.float_of (graph.kind_of v s)) s;
+      p.adjoints[v] := d;
+      d
+    )
+    | d -> d
+
+// Add to the derivative of a value, if it has one.
+let {pub} give_to :
+  u32 -> u32 -> u32 -> mut plan -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | b v x p s -> match plan.is_active v p with
+    | false -> ()
+    | true  -> (
+      let d := adjoint v p s;
+      code.set_2 b d "gather $, $" d x s
+    )
+
+let take_from :
+  u32 -> u32 -> u32 -> mut plan -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | b v x p s -> match plan.is_active v p with
+    | false -> ()
+    | true  -> (
+      let d := adjoint v p s;
+      code.set_2 b d "$ -. $" d x s
+    )
+
+// Take the derivative of a value, which begins again at zero.
+let {pub} taken_of :
+  u32 -> u32 -> mut plan -> mut store ->
+    u32 / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | b v p s -> (
+    let d := adjoint v p s;
+    let k := graph.kind_of d s;
+    let x := code.make_1 b k "copy $" d s;
+    let z := graph.zero_of k s;
+    code.copy b d z s;
+    x
+  )
+
+// The same place in the shadow of a slice.
+let shadow_of :
+  u32 -> u32 -> mut plan -> mut store ->
+    u32 / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | b a p s -> match plan.offset_of a p s with
+    | (start, _) when start = a -> p.shadows[a]
+    | (start, _) when start = graph.nothing -> (
+      let from := plan.shadowed a p;
+      let gap  := code.make_2 b int32 "$ - $" p.shadows[from] from s;
+      code.make_2 b int32 "$ + $" a gap s
+    )
+    | (start, by) -> (
+      let to := shadow_of b start p s;
+      code.make_2 b int32 "$ + $" to by s
+    )
+
+let {pub} undo :
+  u32 -> instruction -> mut plan -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | b c p s -> match s.ops[c.op].deed with
+    | stored   -> undo_store b c p s
+    | called f -> match gives_active 0 c.outputs p s with
+      | true  -> undo_call b f c p s
+      | false -> ()
+    | _ -> match c.outputs.count with
+      | 1 -> match plan.is_active (graph.item c.outputs 0 s) p with
+        | true  -> undo_number b c p s
+        | false -> ()
+      | _ -> ()
+
+let gives_active : u32 -> run -> ref plan -> ref store -> bool / fail bounds, diverge :=
+  | k xs p s when k < xs.count -> match plan.is_active (graph.item xs k s) p with
+    | true  -> true
+    | false -> gives_active (k + 1) xs p s
+  | _ _ _ _ -> false
+
+// What stood in the shadow belongs to the number that the store put there, and what was
+// there before has no share in the result.
+let undo_store :
+  u32 -> instruction -> mut plan -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | b c p s -> match plan.shadowed (graph.item c.inputs 0 s) p with
+    | a when a = graph.nothing -> ()
+    | _ -> (
+      let v    := graph.item c.inputs 1 s;
+      let k    := graph.kind_of v s;
+      let at   := shadow_of b (graph.item c.inputs 0 s) p s;
+      let bits := code.make_1 b (code.word_of k) (code.load_text k) at s;
+      let d    := code.make_1 b (code.float_of k) "fbits $" bits s;
+      let z    := graph.zero_of (code.word_of k) s;
+      code.put_at b (code.store_text k) at z s;
+      give_to b v d p s
+    )
+
+let undo_number :
+  u32 -> instruction -> mut plan -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | b c p s -> (
+    let v := graph.item c.outputs 0 s;
+    let k := code.float_of (graph.kind_of v s);
+    let x := graph.item c.inputs 0 s;
+    let d := taken_of b v p s;
+    match s.ops[c.op].deed with
+      | plus     -> (
+        give_to b x d p s;
+        give_to b (graph.item c.inputs 1 s) d p s
+      )
+      | minus    -> (
+        give_to b x d p s;
+        take_from b (graph.item c.inputs 1 s) d p s
+      )
+      | times    -> (
+        let y := graph.item c.inputs 1 s;
+        give_product b x d y k p s;
+        give_product b y d x k p s
+      )
+      | over     -> (
+        let y := graph.item c.inputs 1 s;
+        let q := code.make_2 b k "$ ÷. $" d y s;
+        give_to b x q p s;
+        match plan.is_active y p with
+          | false -> ()
+          | true  -> (
+            let share := code.make_2 b k "$ ×. $" q v s;
+            take_from b y share p s
+          )
+      )
+      | root     -> (
+        let twice := code.make_2 b k "$ +. $" v v     s;
+        let share := code.make_2 b k "$ ÷. $" d twice s;
+        give_to b x share p s
+      )
+      | to_bits  -> give_to b x d p s
+      | of_bits  -> give_to b x d p s
+      | widened  -> (
+        let share := code.make_1 b float32 "narrow $" d s;
+        give_to b x share p s
+      )
+      | narrowed -> (
+        let share := code.make_1 b float64 "widen $" d s;
+        give_to b x share p s
+      )
+      | loaded   -> (
+        let at   := shadow_of b x p s;
+        let w    := code.word_of k;
+        let bits := code.make_1 b w (code.load_text k) at s;
+        let old  := code.make_1 b k "fbits $" bits s;
+        let sum  := code.make_2 b k "$ +. $" old d s;
+        let new  := code.make_1 b w "bits $" sum s;
+        code.put_at b (code.store_text k) at new s
+      )
+      | _        -> fail (unsupported "a derivative of ${s.ops[c.op].text}")
+  )
+
+let give_product :
+  u32 -> u32 -> u32 -> u32 -> kind -> mut plan -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | b x d y k p s -> match plan.is_active x p with
+    | false -> ()
+    | true  -> (
+      let share := code.make_2 b k "scale $, $" d y s;
+      give_to b x share p s
+    )
+
+// A rule gets the inputs of its function, what that gave and the derivative of each
+// number in there. It gives one for each number among the inputs.
+let undo_call :
+  u32 -> u32 -> instruction -> mut plan -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | b f c p s -> (
+    let rule  := p.rules[f];
+    let first := vec.len p.todo;
+    take_each 0 b c.outputs p s;
+    let start := graph.mark s;
+    add_all 0 c.inputs  s;
+    add_all 0 c.outputs s;
+    add_todo first p s;
+    let inputs := graph.since start s;
+    vec.truncate first p.todo;
+    let from := graph.mark s;
+    new_shares 0 c.inputs s;
+    let outputs := graph.since from s;
+    let _       := match (
+      agree 0 inputs  s.signatures[rule].inputs  s,
+      agree 0 outputs s.signatures[rule].results s
+    ) with
+      | (true, true) -> ()
+      | _ ->
+        fail (
+          unsupported
+            "${s.signatures[rule].name}, which does not fit ${s.signatures[f].name}"
+        );
+    let text := graph.called_text s.signatures[rule].name inputs.count;
+    let o    := graph.op_of (string.view text) s;
+    graph.emit b o inputs outputs s;
+    give_each 0 0 b c.inputs outputs p s
+  )
+
+let take_each :
+  u32 -> u32 -> run -> mut plan -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k b xs p s when k < xs.count -> (
+    let v := graph.item xs k s;
+    let _ := match stub.is_float (graph.kind_of v s) with
+      | true  -> (
+        let d := taken_of b v p s;
+        graph.put d p.todo
+      )
+      | false -> 0;
+    take_each (k + 1) b xs p s
+  )
+  | _ _ _ _ _ -> ()
+
+let add_all :
+  u32 -> run -> mut store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs s when k < xs.count -> (
+    graph.add (graph.item xs k s) s;
+    add_all (k + 1) xs s
+  )
+  | _ _ _ -> ()
+
+let add_todo : u32 -> ref plan -> mut store -> () / alloc, fail oom, state, diverge :=
+  | k p s when k < vec.len p.todo -> (
+    graph.add p.todo[k] s;
+    add_todo (k + 1) p s
+  )
+  | _ _ _ -> ()
+
+let new_shares :
+  u32 -> run -> mut store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs s when k < xs.count -> (
+    let kind := graph.kind_of (graph.item xs k s) s;
+    let _    := match stub.is_float kind with
+      | true  -> graph.add (graph.value kind s) s
+      | false -> ();
+    new_shares (k + 1) xs s
+  )
+  | _ _ _ -> ()
+
+// Whether values have the kinds of a signature.
+let agree : u32 -> run -> run -> ref store -> bool / fail bounds, diverge :=
+  | k xs kinds s when k < xs.count ∧ k < kinds.count -> (
+    let kind := words.code_of (graph.kind_of (graph.item xs k s) s);
+    match graph.item kinds k s with
+      | x when x = kind -> agree (k + 1) xs kinds s
+      | _               -> false
+  )
+  | _ xs kinds _ -> decide_bool (xs.count = kinds.count)
+
+let give_each :
+  u32 -> u32 -> u32 -> run -> run -> mut plan -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k j b xs shares p s when k < xs.count -> (
+    let v := graph.item xs k s;
+    match stub.is_float (graph.kind_of v s) with
+      | true  -> (
+        give_to b v (graph.item shares j s) p s;
+        give_each (k + 1) (j + 1) b xs shares p s
+      )
+      | false -> give_each (k + 1) j b xs shares p s
+  )
+  | _ _ _ _ _ _ _ -> ()

@@ -1,0 +1,281 @@
+// What the way back reads of the way ahead, and how it gets that again in each turn of
+// a loop. Few values that give many others go on the tape in place of these.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.(text, vec)
+let env.package.(
+  grad.counters, grad.graph,
+  grad.graph.(arm, choose, instruction, run, store),
+  grad.keeps, grad.plan,
+  grad.plan.(lost, moved, number, plan),
+  grad.shape,
+  grad.shape.(chosen, counted),
+  grad.words.(called, int32, loaded, over, root, stored, times),
+)
+
+let {pub} find_needs :
+  mut plan -> mut store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | p s -> (
+    shape.refill graph.nothing (vec.len s.blocks) p.questions;
+    shape.refill graph.nothing (vec.len s.blocks) p.doors;
+    find_questions 0 p s;
+    vec.truncate 0 p.tests;
+    vec.truncate 0 p.starts;
+    find_tests 0 p s;
+    make_room (vec.len s.kinds) p;
+    vec.truncate 0 p.stores;
+    stores_from 0 p s;
+    need_all 0 p s;
+    need_questions 0 p;
+    need_tests     0 p;
+    keeps.choose_all p s
+  )
+
+// The new values of questions and tests carry no derivative.
+let make_room : u32 -> mut plan -> () / alloc, fail oom, state, diverge :=
+  | n p -> (
+    vec.resize false n p.varied;
+    vec.resize false n p.useful;
+    vec.resize graph.nothing n p.shadows;
+    let gap := n - vec.len p.bases;
+    let _   := vec.grow gap (| _ -> number) p.bases;
+    plan.clear n p.needed;
+    plan.clear n p.roots;
+    vec.truncate 0 p.keeps;
+    let _ := vec.grow n (| _ -> lost) p.keeps;
+    ()
+  )
+
+// The way back asks at each join which way led there.
+let find_questions :
+  u32 -> mut plan -> mut store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | k p s when k < vec.len p.shape.order.blocks -> (
+    let b := p.shape.order.blocks[k];
+    let _ := match (shape.loop_at b p.shape, p.shape.into[b].count) with
+      | (l, n) when l = graph.nothing ∧ 1 < n -> ask b p s
+      | _                                     -> ();
+    find_questions (k + 1) p s
+  )
+  | _ _ _ -> ()
+
+let ask :
+  u32 -> mut plan -> mut store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | b p s -> match door_of b p s with
+    | d when d = graph.nothing -> (
+      let v := graph.value int32 s;
+      shape.adopt v b (chosen b) p.shape;
+      p.questions[b] := v;
+    )
+    | d -> match s.blocks[d].ending with
+      | choose (v, _) -> (
+        p.questions[b] := v;
+        p.doors[b] := d;
+      )
+      | _             -> ()
+
+// If each way into a join begins at another arm of one choice, its question still tells
+// them apart. This gives the block of that choice, or nothing.
+let door_of : u32 -> ref plan -> ref store -> u32 / fail bounds, diverge :=
+  | b p s -> (
+    let d := p.shape.above[b];
+    match s.blocks[d].ending with
+      | choose _ -> match apart 0 p.shape.into[b] d p with
+        | true  -> d
+        | false -> graph.nothing
+      | _        -> graph.nothing
+  )
+
+let apart : u32 -> run -> u32 -> ref plan -> bool / fail bounds, diverge :=
+  | k ways d p when k < ways.count -> (
+    match arm_to (ways.start + k) d p with
+      | a when a = graph.nothing -> false
+      | a -> match is_met 0 k ways a d p with
+        | true  -> false
+        | false -> apart (k + 1) ways d p
+  )
+  | _ _ _ _ -> true
+
+let is_met :
+  u32 -> u32 -> run -> u32 -> u32 -> ref plan -> bool / fail bounds, diverge :=
+  | j k ways a d p when j < k -> match arm_to (ways.start + j) d p with
+    | x when x = a -> true
+    | _            -> is_met (j + 1) k ways a d p
+  | _ _ _ _ _ _ -> false
+
+// Go back from a way to the arm of d that it begins with.
+let {pub} arm_to : u32 -> u32 -> ref plan -> u32 / fail bounds, diverge :=
+  | e d p -> match p.shape.edges[e].from with
+    | b when b = d -> p.shape.edges[e].arm
+    | b -> match p.shape.into[b].count with
+      | 1 -> arm_to p.shape.into[b].start d p
+      | _ -> graph.nothing
+
+// The way back leaves a loop when a counter has its first value again. Steps of an odd
+// size reach that value only after all 2^32 turns. Another loop counts its turns.
+let find_tests :
+  u32 -> mut plan -> mut store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | l p s when l < vec.len p.shape.loops -> (
+    let head := p.shape.loops[l].head;
+    let (v, start) := match counter_of 0 s.blocks[head].inputs l p s with
+      | (v, _) when v = graph.nothing -> (
+        let v := graph.value int32 s;
+        shape.adopt v head (counted l) p.shape;
+        (v, graph.nothing)
+      )
+      | found -> found;
+    let _ := graph.put v     p.tests;
+    let _ := graph.put start p.starts;
+    find_tests (l + 1) p s
+  )
+  | _ _ _ -> ()
+
+let counter_of :
+  u32 -> run -> u32 -> ref plan -> ref store -> (u32, u32) / fail bounds, diverge :=
+  | k xs l p s when k < xs.count -> (
+    let v := graph.item xs k s;
+    match (graph.kind_of v s, counters.step_of v l p s) with
+      | (int32, moved (_, by)) -> match is_odd by s with
+        | true  -> (v, counters.given l k false p s)
+        | false -> counter_of (k + 1) xs l p s
+      | _                      -> counter_of (k + 1) xs l p s
+  )
+  | _ _ _ _ _ -> (graph.nothing, graph.nothing)
+
+let is_odd : u32 -> ref store -> bool / fail bounds :=
+  | v s when graph.literal_base ≤ v ∧ v < graph.nothing -> (
+    match text.cut ":" (string.view s.literals[v - graph.literal_base].text) with
+      | some (digits, _) -> ends_odd digits
+      | none             -> false
+  )
+  | _ _ -> false
+
+let ends_odd : str -> bool :=
+  | x when text.ends "1" x -> true
+  | x when text.ends "3" x -> true
+  | x when text.ends "5" x -> true
+  | x when text.ends "7" x -> true
+  | x -> text.ends "9" x
+
+// Put where the function stores into stores.
+let stores_from :
+  u32 -> mut plan -> ref store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | k p s when k < vec.len p.shape.order.blocks -> (
+    stores_in s.blocks[p.shape.order.blocks[k]].first p s;
+    stores_from (k + 1) p s
+  )
+  | _ _ _ -> ()
+
+let stores_in :
+  u32 -> mut plan -> ref store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | n p s when n < vec.len s.code -> (
+    let c := s.code[n];
+    let _ := match s.ops[c.op].deed with
+      | stored -> (
+        let to := plan.base_of (graph.item c.inputs 0 s) p;
+        graph.put to p.stores
+      )
+      | _      -> 0;
+    stores_in c.next p s
+  )
+  | _ _ _ -> ()
+
+let need : u32 -> mut plan -> () / fail bounds, state :=
+  | v _ when graph.literal_base ≤ v -> ()
+  | v p -> (
+    p.needed[v] := true;
+  )
+
+let need_all : u32 -> mut plan -> ref store -> () / fail bounds, state, diverge :=
+  | k p s when k < vec.len p.shape.order.blocks -> (
+    need_in s.blocks[p.shape.order.blocks[k]].first p s;
+    need_all (k + 1) p s
+  )
+  | _ _ _ -> ()
+
+let need_in : u32 -> mut plan -> ref store -> () / fail bounds, state, diverge :=
+  | n p s when n < vec.len s.code -> (
+    let c := s.code[n];
+    need_of c p s;
+    need_in c.next p s
+  )
+  | _ _ _ -> ()
+
+let need_of :
+  instruction -> mut plan -> ref store -> () / fail bounds, state, diverge :=
+  | c p s -> match (s.ops[c.op].deed, gives_active 0 c.outputs p s) with
+    | (stored, _)    -> match plan.shadowed (graph.item c.inputs 0 s) p with
+      | a when a = graph.nothing -> ()
+      | _                        -> need_place (graph.item c.inputs 0 s) p s
+    | (loaded, true) -> need_place (graph.item c.inputs 0 s) p s
+    | (times,  true) -> (
+      let (a, b) := (graph.item c.inputs 0 s, graph.item c.inputs 1 s);
+      let _ := match plan.is_active a p with
+        | true  -> need b p
+        | false -> ();
+      match plan.is_active b p with
+        | true  -> need a p
+        | false -> ()
+    )
+    | (over, true)   -> (
+      let b := graph.item c.inputs 1 s;
+      need b p;
+      match plan.is_active b p with
+        | true  -> need (graph.item c.outputs 0 s) p
+        | false -> ()
+    )
+    | (root, true)   -> need (graph.item c.outputs 0 s) p
+    | (called _, true) -> (
+      need_each 0 c.inputs  p s;
+      need_each 0 c.outputs p s
+    )
+    | _                -> ()
+
+let gives_active : u32 -> run -> ref plan -> ref store -> bool / fail bounds, diverge :=
+  | k xs p s when k < xs.count -> match plan.is_active (graph.item xs k s) p with
+    | true  -> true
+    | false -> gives_active (k + 1) xs p s
+  | _ _ _ _ -> false
+
+let need_each :
+  u32 -> run -> mut plan -> ref store -> () / fail bounds, state, diverge :=
+  | k xs p s when k < xs.count -> (
+    need (graph.item xs k s) p;
+    need_each (k + 1) xs p s
+  )
+  | _ _ _ _ -> ()
+
+// What the same place in the shadow is computed from.
+let need_place : u32 -> mut plan -> ref store -> () / fail bounds, state, diverge :=
+  | a p s -> match plan.offset_of a p s with
+    | (start, _) when start = a             -> ()
+    | (start, _) when start = graph.nothing -> need a p
+    | (start, by) -> (
+      need by p;
+      need_place start p s
+    )
+
+let need_questions : u32 -> mut plan -> () / fail bounds, state, diverge :=
+  | b p when b < vec.len p.questions -> (
+    need_if p.questions[b] p;
+    need_questions (b + 1) p
+  )
+  | _ _ -> ()
+
+let need_if : u32 -> mut plan -> () / fail bounds, state :=
+  | v _ when v = graph.nothing -> ()
+  | v p -> need v p
+
+let need_tests : u32 -> mut plan -> () / fail bounds, state, diverge :=
+  | l p when l < vec.len p.tests -> (
+    need_if p.tests[l]  p;
+    need_if p.starts[l] p;
+    need_tests (l + 1) p
+  )
+  | _ _ -> ()

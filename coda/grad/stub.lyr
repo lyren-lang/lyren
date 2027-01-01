@@ -1,0 +1,357 @@
+// A stub is a function whose name starts with `grad_`. It says by its one call which
+// function to derive, and its other inputs say where the derivatives go.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32),
+  option.(none, option, some),
+  text.(string),
+)
+let env.std.(text, vec)
+let env.package.(
+  grad.graph,
+  grad.graph.(function, hand, refusal, run, store, unsupported),
+  grad.order,
+  grad.order.(order),
+  grad.read,
+  grad.read.(library, reader),
+  grad.words,
+  grad.words.(called, float32, float64, int32, kind),
+)
+
+// What an input of the stub is: one of the function, the start or the length of the
+// shadow for the slice that begins at another input of the stub, or the tape.
+let {pub} role := (
+  | passed_on
+  | shadow_start  u32
+  | shadow_length u32
+  | tape_start
+  | tape_length
+)
+
+// givens has what the stub passes for each input of the function. The results of the
+// stub are a status if shift is 1, those of the function, and then the derivatives for
+// its numbers if wants is true. seed is the place of the result to derive.
+let {pub} stub := (
+  order  : order,
+  inputs : vec u32,
+  givens : vec u32,
+  roles  : vec role,
+  callee : u32,
+  shift  : u32,
+  wants  : bool,
+  seed   : u32,
+)
+
+let {pub} empty_in : provider -> stub :=
+  | p ->
+    stub (
+      order  := order.empty_in p,
+      inputs := vec.empty_in p (),
+      givens := vec.empty_in p (),
+      roles  := vec.empty_in p (),
+      callee := graph.nothing,
+      shift  := 0,
+      wants  := false,
+      seed   := graph.nothing,
+    )
+
+let {pub} is_stub : u32 -> ref store -> bool / fail bounds :=
+  | n s -> text.starts "@grad_" (string.view s.signatures[n].name)
+
+// The name of the function that stands for the one that a stub calls. No source can have
+// a name with a point.
+let {pub} flat_name : u32 -> ref store -> string / alloc, fail oom, fail bounds :=
+  | n s -> match text.drop_start "@" (string.view s.signatures[n].name) with
+    | some name -> "@flat.${name}"
+    | none      -> ""
+
+let {pub} is_flat : u32 -> ref store -> bool / fail bounds :=
+  | n s -> text.starts "@flat." (string.view s.signatures[n].name)
+
+// Read a stub and its call.
+let {pub} understand :
+  u32 -> ref library -> mut stub -> mut reader -> mut store ->
+    function / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | n m x r s -> (
+    let f := read.function_at n m r s;
+    vec.truncate 0 x.inputs;
+    vec.truncate 0 x.givens;
+    vec.truncate 0 x.roles;
+    x.callee := graph.nothing;
+    keep_all 0 f.inputs x.inputs s;
+    order.from f.entry s x.order;
+    find_call 0 n m x s;
+    let _ := match x.callee with
+      | c when c = graph.nothing ->
+        fail (
+          unsupported "${s.signatures[n].name}, which calls no function with its inputs"
+        )
+      | _                        -> ();
+    let count := vec.len x.inputs;
+    roles_from 0 count n x s;
+    compare_results n x s;
+    f
+  )
+
+let keep_all :
+  u32 -> run -> mut (vec u32) -> ref store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs to s when k < xs.count -> (
+    let _ := graph.put (graph.item xs k s) to;
+    keep_all (k + 1) xs to s
+  )
+  | _ _ _ _ -> ()
+
+let find_call :
+  u32 -> u32 -> ref library -> mut stub -> ref store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k n m x s when k < vec.len x.order.blocks -> (
+    let b := x.order.blocks[k];
+    call_in s.blocks[b].first n m x s;
+    let _ := match s.blocks[b].ending with
+      | hand (g, xs) -> take_call g xs n m x s
+      | _            -> ();
+    find_call (k + 1) n m x s
+  )
+  | _ _ _ _ _ -> ()
+
+let call_in :
+  u32 -> u32 -> ref library -> mut stub -> ref store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | i n m x s when i < vec.len s.code -> (
+    let c := s.code[i];
+    let _ := match s.ops[c.op].deed with
+      | called g -> take_call g c.inputs n m x s
+      | _        -> ();
+    call_in c.next n m x s
+  )
+  | _ _ _ _ _ -> ()
+
+// A call counts if it gets an input of the stub.
+// Let the stub call another function.
+let {pub} call_instead :
+  u32 -> ref stub -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | new x s -> instead_from 0 new x s
+
+let instead_from :
+  u32 -> u32 -> ref stub -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k new x s when k < vec.len x.order.blocks -> (
+    let b := x.order.blocks[k];
+    instead_in s.blocks[b].first new x s;
+    let _ := match s.blocks[b].ending with
+      | hand (g, xs) when g = x.callee -> (
+        s.blocks[b].ending := hand (new, xs);
+      )
+      | _                              -> ();
+    instead_from (k + 1) new x s
+  )
+  | _ _ _ _ -> ()
+
+let instead_in :
+  u32 -> u32 -> ref stub -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | i new x s when i < vec.len s.code -> (
+    let c := s.code[i];
+    let _ := match s.ops[c.op].deed with
+      | called g when g = x.callee -> (
+        let text := graph.called_text s.signatures[new].name c.inputs.count;
+        let o    := graph.op_of (string.view text) s;
+        s.code[i].op := o;
+      )
+      | _                          -> ();
+    instead_in c.next new x s
+  )
+  | _ _ _ _ -> ()
+
+let take_call :
+  u32 -> run -> u32 -> ref library -> mut stub -> ref store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | g xs n m x s -> match (read.has g m, known 0 0 xs x s) with
+    | (true, (true, some_input)) when 0 < some_input -> match x.callee with
+      | c when c = graph.nothing -> (
+        x.callee := g;
+        keep_all 0 xs x.givens s
+      )
+      | _ ->
+        fail (unsupported "${s.signatures[n].name}, which calls more than one function")
+    | _                                              -> ()
+
+// Whether all values are inputs of the stub or literals, and how many are inputs.
+let known :
+  u32 -> u32 -> run -> ref stub -> ref store -> (bool, u32) / fail bounds, diverge :=
+  | k found xs x s when k < xs.count -> (
+    let v := graph.item xs k s;
+    match (graph.is_literal v, place_of 0 v x.inputs) with
+      | (true, _) -> known (k + 1) found xs x s
+      | (_, p) when p = graph.nothing -> (false, found)
+      | _                             -> known (k + 1) (found + 1) xs x s
+  )
+  | _ found _ _ _ -> (true, found)
+
+let {pub} place_of : u32 -> u32 -> ref (vec u32) -> u32 / diverge :=
+  | k v xs when k < vec.len xs ∧ xs[k] = v -> k
+  | k v xs when k < vec.len xs             -> place_of (k + 1) v xs
+  | _ _ _ -> graph.nothing
+
+// A slice is a start and a length. One in front of all the others is the tape, and one
+// behind a slice for the function is its shadow.
+let roles_from :
+  u32 -> u32 -> u32 -> mut stub -> ref store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | i count n x s when i < count -> match place_of 0 x.inputs[i] x.givens with
+    | k when k < graph.nothing -> (
+      let _ := graph.put passed_on x.roles;
+      roles_from (i + 1) count n x s
+    )
+    | _ -> match (is_slice i x s, i) with
+      | (true, 0) -> (
+        let _ := graph.put tape_start  x.roles;
+        let _ := graph.put tape_length x.roles;
+        roles_from 2 count n x s
+      )
+      | (true, _) -> (
+        let k := slice_before i x s;
+        let _ := match k with
+          | j when j = graph.nothing -> refuse_input i n s
+          | _                        -> ();
+        let _ := graph.put (shadow_start  k) x.roles;
+        let _ := graph.put (shadow_length k) x.roles;
+        roles_from (i + 2) count n x s
+      )
+      | _         -> refuse_input i n s
+  | _ _ _ _ _ -> ()
+
+let refuse_input :
+  u32 -> u32 -> ref store -> () / alloc, fail oom, fail bounds, fail refusal :=
+  | i n s ->
+    fail (
+      unsupported
+        "input ${i + 1} of ${s.signatures[n].name}, which is no shadow and no tape"
+    )
+
+// Whether two words start here that the function does not get.
+let is_slice : u32 -> ref stub -> ref store -> bool / fail bounds, diverge :=
+  | i x s when i + 1 < vec.len x.inputs -> (
+    let (a, b) := (x.inputs[i], x.inputs[i + 1]);
+    match (graph.kind_of a s, graph.kind_of b s, place_of 0 b x.givens) with
+      | (int32, int32, k) when k = graph.nothing -> true
+      | _                                        -> false
+  )
+  | _ _ _ -> false
+
+// The start of the slice for the function that stands just before input i, or nothing.
+let slice_before : u32 -> ref stub -> ref store -> u32 / fail bounds, diverge :=
+  | i x s when 2 ≤ i -> (
+    let (a, b) := (x.inputs[i - 2], x.inputs[i - 1]);
+    match (
+      place_of 0 a x.givens,
+      place_of 0 b x.givens,
+      graph.kind_of a s,
+      graph.kind_of b s
+    ) with
+      | (k, j, int32, int32) when k < graph.nothing ∧ j = k + 1 -> i - 2
+      | _                                                       -> graph.nothing
+  )
+  | _ _ _ -> graph.nothing
+
+let compare_results :
+  u32 -> mut stub -> ref store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | n x s -> (
+    let mine   := s.signatures[n].results;
+    let theirs := s.signatures[x.callee].results;
+    x.seed := seed_of 0 graph.nothing theirs n s;
+    match (fits mine theirs 0 x s, fits mine theirs 1 x s) with
+      | (some wants, _) -> (
+        x.shift := 0;
+        x.wants := wants;
+      )
+      | (_, some wants) -> (
+        x.shift := 1;
+        x.wants := wants;
+      )
+      | _ ->
+        fail (
+          unsupported
+            "the results of ${s.signatures[n].name}, which do not fit the function that it calls"
+        )
+  )
+
+// The place of the one number among the results, or nothing if there is none.
+let seed_of :
+  u32 -> u32 -> run -> u32 -> ref store ->
+    u32 / alloc, fail oom, fail bounds, fail refusal, diverge :=
+  | k found xs n s when k < xs.count ->
+    match (is_float (words.kind_at (graph.item xs k s)), found) with
+      | (false, _) -> seed_of (k + 1) found xs n s
+      | (true, f) when f = graph.nothing -> seed_of (k + 1) k     xs n s
+      | _ ->
+        fail (
+          unsupported
+            "${s.signatures[n].name} of a function with several numbers as results"
+        )
+  | _ found _ _ _ -> found
+
+let {pub} is_float : kind -> bool :=
+  | float32 -> true
+  | float64 -> true
+  | _       -> false
+
+// Whether the results of the stub have derivatives, or none if they do not fit at all.
+let fits :
+  run -> run -> u32 -> ref stub -> ref store -> option bool / fail bounds, diverge :=
+  | mine theirs shift x s when theirs.count + shift ≤ mine.count -> (
+    match (
+      starts_well mine shift s,
+      same_from 0 mine theirs shift s,
+      mine.count - shift - theirs.count
+    ) with
+      | (true, true, 0) -> some false
+      | (true, true, _) -> match same_numbers (shift + theirs.count) 0 mine x s with
+        | true  -> some true
+        | false -> none
+      | _               -> none
+  )
+  | _ _ _ _ _ -> none
+
+let starts_well : run -> u32 -> ref store -> bool / fail bounds :=
+  | _ 0 _    -> true
+  | mine _ s -> match words.kind_at (graph.item mine 0 s) with
+    | int32 -> true
+    | _     -> false
+
+let same_from : u32 -> run -> run -> u32 -> ref store -> bool / fail bounds, diverge :=
+  | k mine theirs shift s when k < theirs.count -> (
+    match (graph.item mine (k + shift) s, graph.item theirs k s) with
+      | (a, b) when a = b -> same_from (k + 1) mine theirs shift s
+      | _                 -> false
+  )
+  | _ _ _ _ _ -> true
+
+// Whether the results from i on have the kinds of the numbers from input k on.
+let same_numbers :
+  u32 -> u32 -> run -> ref stub -> ref store -> bool / fail bounds, diverge :=
+  | i k mine x s when k < vec.len x.givens -> match is_number x.givens[k] s with
+    | false -> same_numbers i (k + 1) mine x s
+    | true  -> match has_kind i mine x.givens[k] s with
+      | true  -> same_numbers (i + 1) (k + 1) mine x s
+      | false -> false
+  | i _ mine _ _ -> decide_bool (i = mine.count)
+
+let {pub} is_number : u32 -> ref store -> bool / fail bounds :=
+  | v s -> match graph.is_literal v with
+    | true  -> false
+    | false -> is_float (graph.kind_of v s)
+
+let has_kind : u32 -> run -> u32 -> ref store -> bool / fail bounds :=
+  | i mine v s when i < mine.count -> (
+    let (a, b) := (graph.item mine i s, words.code_of (graph.kind_of v s));
+    decide_bool (a = b)
+  )
+  | _ _ _ _ -> false

@@ -1,0 +1,252 @@
+// The way back undoes the blocks of the function, the last one first, and adds up the
+// derivatives.
+let env.core.(
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, ref),
+  num.(i32, u32),
+  option.(none, some),
+)
+let env.std.(vec)
+let env.package.(
+  grad.code, grad.frames, grad.graph,
+  grad.graph.(arm, choose, refusal, run, store),
+  grad.needs, grad.plan,
+  grad.plan.(computed_again, ended, plan, stepped),
+  grad.order, grad.shape,
+  grad.shape.(computed, edge),
+  grad.stub,
+  grad.stub.(stub),
+  grad.undo,
+  grad.words.(int32, kind),
+  grad.state,
+  grad.state.(deriver),
+)
+
+let {pub} write_back :
+  u32 -> u32 -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k n x s when k < vec.len x.plan.shape.order.blocks -> (
+    let b := x.plan.shape.order.blocks[k];
+    undo_from s.blocks[b].first x.back[b] x s;
+    let _ := match k with
+      | 0 -> state.answer x.back[b] true n x s
+      | _ -> leave b x s;
+    write_back (k + 1) n x s
+  )
+  | _ _ _ _ -> ()
+
+// Undo the last instruction first.
+let undo_from :
+  u32 -> u32 -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | n b x s when n < vec.len s.code -> (
+    let c := s.code[n];
+    undo_from c.next b x s;
+    undo.undo b c x.plan s
+  )
+  | _ _ _ _ -> ()
+
+// Go back along the way that led into a block.
+let leave :
+  u32 -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | b x s -> (
+    let from := x.back[b];
+    let ways := x.plan.shape.into[b];
+    vec.truncate 0 x.ways;
+    ways_back 0 b ways x s;
+    match (ways.count, shape.loop_at b x.plan.shape) with
+      | (1, _) -> code.go_to from x.ways[0] s
+      | (_, l) when l = graph.nothing -> ask from b ways x s
+      | (_, l) -> leave_turn from l ways x s
+  )
+
+let ways_back :
+  u32 -> u32 -> run -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | w b ways x s when w < ways.count -> (
+    let to := way_back b x.plan.shape.edges[ways.start + w] x s;
+    let _  := graph.put to x.ways;
+    ways_back (w + 1) b ways x s
+  )
+  | _ _ _ _ _ -> ()
+
+// The derivatives of the inputs of a block belong to what this way brought. Take all of
+// them before the first one is given, since an input can also be brought.
+let way_back :
+  u32 -> edge -> mut deriver -> mut store ->
+    u32 / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | b e x s -> (
+    let to    := code.new_block s;
+    let first := vec.len x.plan.todo;
+    take_inputs 0 to s.blocks[b].inputs x s;
+    give_inputs 0 first to s.blocks[b].inputs s.arms[e.arm].inputs x s;
+    vec.truncate first x.plan.todo;
+    let _ := match shape.loop_at b x.plan.shape with
+      | l when l = graph.nothing -> ()
+      | l -> match shape.is_in e.from l x.plan.shape with
+        | true  -> enter_turn to l x s
+        | false -> ();
+    code.go_to to x.back[e.from] s;
+    to
+  )
+
+let take_inputs :
+  u32 -> u32 -> run -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k b xs x s when k < xs.count -> (
+    let v := graph.item xs k s;
+    let _ := match plan.is_active v x.plan with
+      | true  -> (
+        let d := undo.taken_of b v x.plan s;
+        graph.put d x.plan.todo
+      )
+      | false -> 0;
+    take_inputs (k + 1) b xs x s
+  )
+  | _ _ _ _ _ -> ()
+
+let give_inputs :
+  u32 -> u32 -> u32 -> run -> run -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k j b xs brought x s when k < xs.count -> (
+    match plan.is_active (graph.item xs k s) x.plan with
+      | true  -> (
+        undo.give_to b (graph.item brought k s) x.plan.todo[j] x.plan s;
+        give_inputs (k + 1) (j + 1) b xs brought x s
+      )
+      | false -> give_inputs (k + 1) j b xs brought x s
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// A head goes back into its loop, unless this was the first turn.
+let leave_turn :
+  u32 -> u32 -> run -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | b l ways x s -> (
+    let start := match x.plan.starts[l] with
+      | t when t = graph.nothing -> code.number 0 s
+      | t -> t;
+    let is_first := code.make_2 b int32 "$ = $" x.plan.tests[l] start s;
+    let inside   := shape.is_in x.plan.shape.edges[ways.start].from l x.plan.shape;
+    let (again, out) := match inside with
+      | true  -> (x.ways[0], x.ways[1])
+      | false -> (x.ways[1], x.ways[0]);
+    let arms := vec.len s.arms;
+    let _    := graph.put (
+      arm (case := some 0, to := again, inputs := graph.none_of)
+    ) s.arms;
+    let _ := graph.put (arm (case := none, to := out, inputs := graph.none_of)) s.arms;
+    s.blocks[b].ending := choose (is_first, run (start := arms, count := 2));
+  )
+
+// A join goes back along the way that its question names. The last arm stands for all
+// other answers.
+let ask :
+  u32 -> u32 -> run -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | from b ways x s -> (
+    let start := vec.len s.arms;
+    let _     := match x.plan.doors[b] with
+      | d when d = graph.nothing -> numbered 0 ways.count x s
+      | d -> by_door 0 (order.arms_of d s) d ways x s;
+    let last := vec.len s.arms - 1;
+    s.arms[last].case := none;
+    let asked := x.plan.questions[b];
+    let arms  := run (start := start, count := ways.count);
+    s.blocks[from].ending := choose (asked, arms);
+  )
+
+let numbered :
+  u32 -> u32 -> ref deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | w count x s when w < count ∧ w < 2147483648 -> (
+    let _ := graph.put (
+      arm (case := some (i32 w), to := x.ways[w], inputs := graph.none_of)
+    ) s.arms;
+    numbered (w + 1) count x s
+  )
+  | _ _ _ _ -> ()
+
+// The arms of the choice that led here, in its order.
+let by_door :
+  u32 -> run -> u32 -> run -> ref deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k arms d ways x s when k < arms.count -> (
+    let a := arms.start + k;
+    let _ := match through 0 a d ways x with
+      | w when w = graph.nothing -> 0
+      | w ->
+        graph.put (
+          arm (case := s.arms[a].case, to := x.ways[w], inputs := graph.none_of)
+        ) s.arms;
+    by_door (k + 1) arms d ways x s
+  )
+  | _ _ _ _ _ _ -> ()
+
+// The way into the join that begins with this arm, or nothing.
+let through : u32 -> u32 -> u32 -> run -> ref deriver -> u32 / fail bounds, diverge :=
+  | w a d ways x when w < ways.count ->
+    match needs.arm_to (ways.start + w) d x.plan with
+      | y when y = a -> w
+      | _            -> through (w + 1) a d ways x
+  | _ _ _ _ _ -> graph.nothing
+
+// Give the values what they had at the end of the turn before.
+let enter_turn :
+  u32 -> u32 -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | b l x s -> (
+    let f := x.plan.frames[l];
+    let _ := match f.size with
+      | 0    -> ()
+      | size -> (
+        let bytes := code.number size s;
+        code.set_2 b x.tape "$ - $" x.tape bytes s;
+        get_slots 0 b f.slots x s
+      );
+    let _ := match x.plan.starts[l] with
+      | t when t = graph.nothing -> (
+        let one := code.number 1 s;
+        code.set_2 b x.plan.tests[l] "$ - $" x.plan.tests[l] one s
+      )
+      | _                        -> ();
+    act_all 0 b f.acts x s
+  )
+
+let get_slots :
+  u32 -> u32 -> run -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k b slots x s when k < slots.count -> (
+    let it   := x.plan.slots[slots.start + k];
+    let kind := graph.kind_of it.value s;
+    let at   := state.place_at b it.place x s;
+    let _    := match stub.is_float kind with
+      | true  -> (
+        let bits := code.make_1 b (code.word_of kind) (code.load_text kind) at s;
+        code.set_1 b it.value "fbits $" bits s
+      )
+      | false -> code.set_1 b it.value (code.load_text kind) at s;
+    get_slots (k + 1) b slots x s
+  )
+  | _ _ _ _ _ -> ()
+
+let act_all :
+  u32 -> u32 -> run -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k b acts x s when k < acts.count -> (
+    let _ := match x.plan.acts[acts.start + k] with
+      | ended (v, e)           -> code.copy b v e s
+      | stepped (v, true,  by) -> code.set_2 b v "$ + $" v by s
+      | stepped (v, false, by) -> code.set_2 b v "$ - $" v by s
+      | computed_again v -> match shape.origin_of v x.plan.shape with
+        | computed n -> (
+          let c := s.code[n];
+          graph.emit b c.op c.inputs c.outputs s
+        )
+        | _          -> ();
+    act_all (k + 1) b acts x s
+  )
+  | _ _ _ _ _ -> ()
