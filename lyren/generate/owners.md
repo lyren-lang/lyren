@@ -289,7 +289,10 @@ has no such records, so the move is unsupported if a destructor may run for anot
 When an input needs records, its place takes over an unwind entry at that input's own
 binding position (reserving one first when the input had none). The
 [later inputs](../../tests/compiler/program/count_inputs.lyr) still end before it,
-whether the function returns or fails.
+whether the function returns or fails. Each input with nominal fields
+keeps its own mask. In [TYP.PROD.315](../.x/tests/types/products/spread_defaults.lyr)
+the second input closes its left field before the first closes its right
+field. Both other fields leave with the result.
 
 Where another field may be lent then, the checker says so, and `p` stays until the end of
 its scope. If only some arms move a field, `p` stays until the end of its scope, and a
