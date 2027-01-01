@@ -90,7 +90,14 @@ directly with all its arguments. This includes a pipeline such as
 answer the callback when the value is called. The checker therefore reports
 `unsupported effects` for a partial application, a stored function or one
 passed as an argument, even if its expected type has a pure row. It checks
-the name before that type can solve the row letter.
+the name after opening any local type parameters and before the expected
+type can solve the row letter.
+
+The checker follows curried arrows through the last argument. If the
+result contains a function with a constrained row letter, for example in
+a record field or tuple component, even a full call gives
+`unsupported effects`. The caller could take that function out of the
+result and pass it to a different handler.
 
 If two function types in the inputs share a letter constrained by `¬async`,
 one function may handle requests from the other before they reach the caller.
