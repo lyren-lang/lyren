@@ -98,6 +98,7 @@ must fail in its last line:
 | `reject/blind` | E38 at the signature of the blinded message for that of the message itself |
 | `reject/totient` | E38 at the power totient n of a, which is 1 modulo n only for an a without a common factor with n |
 | `reject/faults` | E38 at a split of n from a signature with both halves wrong, although modulo 6 with e = d = 1 the wrong signature 1 of 2 differs from 2 by a multiple of neither 2 nor 3 |
+| `reject/hastad` | E38 at the cube of a message below two moduli as if it were below their product, although the cube 74088 of 42 exceeds 55 * 391 = 21505 |
 | `reject/lucas` | E38 at a prime n + 1 with one power n that is 1, without the condition about n / q |
 | `reject/roots` | E38 at a primitive root for any number, which may be no prime |
 | `reject/certificates` | E38 at a certificate used to prove primality of the next number |
