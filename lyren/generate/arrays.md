@@ -351,10 +351,20 @@ upper words = 0 and `i < len`, raising `noted_failure m 771` (`bounds`). Without
 `{n : nat}` functions instantiate per length (`n` stored as `fin n` in the instance row;
 [indices.lyr](indices.lyr)). Checker `E` supplies each call's inferred length
 ([indices.md](../elaborate/indices.md)); without `E` or if overflowing `u32`,
-implicit-index calls are `unsupported instance`. Explicit `(n : nat)` passes `n` at
-runtime and extracts `n` from an `array t n` argument (including `[]` and partial calls;
-arrays inside tuples/options/boxes not yet supported; missing lengths report
-`unsupported input`). `xs[1]` or `xs[0..2]` may fail `bounds` in one instance and
+implicit-index calls are `unsupported instance`. Explicit `(n : nat)` still passes `n` at
+runtime. A checked array argument can tell the instance its value. This
+also works for `ref` and `mut` inputs, empty literals and partial calls.
+[The generator](array_lengths.lyr) reads the length of a place or the result
+type of a call before borrowing it. The ordinary call evaluates the argument once.
+
+If the length is `scale * n + rest`, the scale must be positive and the
+difference must divide exactly. The terms can use sums, products by a
+constant and indices already supplied by earlier arguments. A second unknown
+or a zero scale leaves the index open. An array inside a tuple, option or box
+does not supply a length. Missing lengths give `unsupported input`.
+See [TYP.INDEX.064–079](../.x/tests/types/indices/explicit.lyr).
+
+`xs[1]` or `xs[0..2]` may fail `bounds` in one instance and
 succeed in another; signature `n` shadows constants
 ([TYP.INDEX.056–058](../.x/tests/types/indices/explicit.lyr)).
 
