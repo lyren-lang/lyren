@@ -10,6 +10,7 @@ used that way.
 | --- | --- |
 | `let handle := new u32` | A nominal type. `handle 1` constructs one. |
 | `let retry_count := new u8 with \| () -> 3 \| (n : u8) -> n` | A nominal type built only by its constructor clauses. |
+| `let token := \| (n : nat) -> new u32` | A nominal type for each number `n`. `token 2 (u32 3)` constructs a `token 2`. |
 | `let alias := retry_count` | The same nominal type and constructors. |
 | `let word := u32`, `let maybe := option` | A transparent alias of a scalar type, so `word 3` is `u32 3`, or of a [constructor](declarations.md#higher-kinds), so `maybe u8` is `option u8`. |
 | `let quad := simd f32 4`, `let row := array u32 64` | A transparent alias of a [vector](lanes.md) or an array with all its inputs. The count is a numeral or a constant that is one. |
