@@ -1,0 +1,128 @@
+// A snapshot of line feeds and UTF-8 character starts, one bit of each per
+// byte. The text can be released as soon as construction finishes.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32, u64),
+  option.(none, option, some),
+  text.(bytes, str),
+)
+let env.std.(bit_set, bit_vector, bit_vector.(bit_vector), text.place, text.utf8)
+
+let {pub} line_index := (
+  feeds  : bit_vector,
+  starts : bit_vector,
+)
+
+// Leave room for a one-based line or column at the end of the text.
+let {pub} from_in :
+  provider -> str -> line_index / alloc, fail bounds, fail oom, state, diverge :=
+  | p text when str.len text < 4294967295 -> (
+    let n      := str.len text;
+    let feeds  := mut (bit_set.empty_in p n);
+    let starts := mut (bit_set.empty_in p n);
+    pack 0 0 0 0 (str.bytes text) feeds.words starts.words;
+    line_index (
+      feeds  := bit_vector.freeze_in p feeds,
+      starts := bit_vector.freeze_in p starts,
+    )
+  )
+  | _ _ -> fail (bounds ())
+
+// Process groups of eight bytes even across a character boundary.
+// In each word only the final group can be shorter than eight bytes.
+let pack :
+  u32 -> u32 -> u32 -> u32 -> bytes -> mut (vec u32) -> mut (vec u32) ->
+    () / state, diverge :=
+  | j shift lf head data fs ss when j < vec.len fs ∧ j < vec.len ss -> (
+    let (a, b, used) := group data;
+    let x := lf | (a << (shift & 31));
+    let y := head | (b << (shift & 31));
+    match true with
+      | _ when used ≤ slice.len data ∧ (shift = 24 ∨ used = slice.len data) -> (
+        fs[j] := x;
+        ss[j] := y;
+        pack (j + 1) 0 0 0 data[used..slice.len data] fs ss
+      )
+      | _ when used < slice.len data ->
+        pack j (shift + 8) x y data[used..slice.len data] fs ss
+      | _                            -> ()
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let group : bytes -> (u32, u32, u32) / diverge :=
+  | data when 8 ≤ slice.len data -> (
+    let tails := utf8.marks (utf8.byte_word data);
+    (gather (place.newlines data), 255 ^ gather tails, 8)
+  )
+  | data -> tail 0 0 0 data
+
+// The low bits of eight bytes become the eight bits of the top byte.
+let gather : u64 -> u32 :=
+  | marks -> u32 ((marks * 0x0102040810204080) >> 56)
+
+let tail : u32 -> u32 -> u32 -> bytes -> (u32, u32, u32) / diverge :=
+  | i lf head data when i < slice.len data -> (
+    let bit := u32 1 << (i & 31);
+    let a   := match data[i] with
+      | 10 -> (lf | bit)
+      | _  -> lf;
+    let b := match data[i] & 192 with
+      | 128 -> head
+      | _   -> (head | bit);
+    tail (i + 1) a b data
+  )
+  | i lf head _ -> (lf, head, i)
+
+let {pub} len : ref line_index -> u32 :=
+  | idx -> bit_vector.len idx.feeds
+
+let {pub} line_count : ref line_index -> u32 :=
+  | idx -> 1 + bit_vector.count_ones idx.feeds
+
+let {pub} line_start : u32 -> ref line_index -> option u32 / diverge :=
+  | 0 _ -> none
+  | 1 _ -> some 0
+  | line idx -> match bit_vector.select1 (line - 2) idx.feeds with
+    | none    -> none
+    | some lf -> some (lf + 1)
+
+// A continuation byte belongs to its character. A line feed belongs to
+// the preceding line. These are the same positions as text.place.at.
+let {pub} at : u32 -> ref line_index -> place.spot / diverge :=
+  | offset idx -> (
+    let pos := match true with
+      | _ when len idx ≤ offset -> len idx
+      | _ -> match bit_vector.prev1 offset idx.starts with
+        | some i -> i
+        | none   -> 0;
+    let start := match pos with
+      | 0 -> 0
+      | _ -> match bit_vector.prev1 (pos - 1) idx.feeds with
+        | some i -> i + 1
+        | none   -> 0;
+    let row := bit_vector.rank1 pos idx.feeds;
+    let col := bit_vector.rank1 pos idx.starts - bit_vector.rank1 start idx.starts;
+    place.spot (line := row + 1, column := col + 1)
+  )
+
+// Reverse a one-based location. Only the last line can point to EOF.
+let {pub} offset : u32 -> u32 -> ref line_index -> option u32 / diverge :=
+  | _ 0 _ -> none
+  | line col idx -> match line_start line idx with
+    | some start when col - 1 ≤ len idx - start -> (
+      let k := bit_vector.rank1 start idx.starts + (col - 1);
+      match bit_vector.select1 k idx.starts with
+        | some pos -> match bit_vector.rank1 pos idx.feeds with
+          | n when n + 1 = line -> some pos
+          | _                   -> none
+        | none when k = bit_vector.count_ones idx.starts ∧ line = line_count idx ->
+          some (len idx)
+        | none -> none
+    )
+    | _                                         -> none
+
+let env.module := env.std.text.line_index

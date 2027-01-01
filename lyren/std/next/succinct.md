@@ -26,8 +26,9 @@ The answer is `(1, some 32, some 33)`. Position 32 is outside the first
 32 bits. It is the second one, with occurrence number 1. The next zero is
 at 33.
 
-Positions, counts and items are `u32`. Positions and occurrences start at
-zero. Rank clips its exclusive end to the length. A search with no answer
+Positions and items are `u32`. Counts are `u32` except for Roaring cardinalities,
+which use `u64` to represent 2³². Positions and occurrences start at zero.
+Rank clips its exclusive end to the length. A search with no answer
 gives `none`. Like the [jsimd collection](https://github.com/mizchi/jsimd/tree/main/packages/jsimd/src),
 these modules distinguish a mutable bitmap from a rank index. The Lyren
 implementations use [word operations](bits.md) and explicit providers.
@@ -43,14 +44,25 @@ implementations use [word operations](bits.md) and explicit providers.
 | `word j s` | Word j, starting at bit 32j, lowest bit first and zero past the end |
 | `clear s` | Remove all members and keep the storage |
 | `union b a`, `intersect b a`, `difference b a`, `symmetric_difference b a` | Update a in place. Difference removes the members of b. Unequal lengths give false and leave a alone |
-| `intersection_size b a` | The number of shared members, or none for unequal lengths |
+| `intersection_size b a`, `union_size b a` | Number of members in the intersection or union |
+| `difference_size b a`, `hamming_distance b a` | Number of members of a outside b, or number of positions where the sets differ |
+| `intersects b a`, `is_disjoint b a`, `is_subset b a` | Whether a and b overlap, have no common members, or satisfy a ⊆ b |
+| `union_changed b a` | Merge b into a and return `some true` if any bit changed, `some false` otherwise |
+| `insert_range lo hi s`, `remove_range lo hi s`, `flip_range lo hi s` | Set, clear or invert [lo, hi). Return true even for an empty valid range, false without mutation if lo > hi or hi > length |
+| `each act s`, `fold step initial s` | Visit members in ascending order. The fold calls `step accumulator index` |
+
+The binary counts, predicates and `union_changed` return `none` for unequal
+lengths and leave both inputs untouched. Predicates stop at the first word
+that decides the answer. Use `union_changed` to detect a fixed point while
+propagating a set. A range update masks the first and last words.
 
 A set stores one word per 32 bits, rounding up. Membership and single edits
 touch one word. Set updates and clearing walk slices one word at a time.
 Coda can [vectorize these loops](../../../coda/graph/vectors.md#loops-in-lanes)
 to process four words in parallel, leaving a scalar tail.
-Both size queries count eight words at a time with four calls to
-`u64.count_ones`. Remaining words use `u32.count_ones`. The
+The size queries count eight words at a time with four calls to
+`u64.count_ones`. The binary counts combine pairs of words before counting,
+without a temporary set. The tail counts one word at a time. The
 [AArch64 backend](../../../coda/arch/aarch64/population.lyr) can lower
 both to byte counts and a horizontal sum. See the
 [native measurements](../../../.x/bench/succinct.md#hardware-population-counts).
@@ -88,6 +100,54 @@ to rank and select. Successors skip runs of empty blocks by searching for
 the last block with the same prefix count. Zero queries derive their counts
 from positions and one counts.
 The length excludes all padding, including when looking for the last zero.
+
+## Rows and reachability
+
+[bit_matrix](bit_matrix.lyr) stores a rectangular relation. Build it with
+`empty_in p rows columns`. Each row starts on a word boundary, so it costs
+⌈columns / 32⌉ words. A word count beyond the range of `u32` fails with
+`bounds`. The dimensions may be zero.
+
+- `rows m` and `columns m` give the shape. `get r c m` tests a cell.
+  `insert r c m` and `remove r c m` report a change. All three return false
+  outside the rectangle.
+- `row_size r m` counts a row. `intersection_size r s m` counts common
+  columns. `union_rows src dst m` merges the source into the destination and
+  reports a change. These three return `none` for any missing row.
+- `transitive_closure m` treats a square matrix as directed edges. For each
+  vertex k, it merges row k into rows that reach k. A vertex reaches itself
+  only through a nonempty path. A rectangular, nonsquare input gives false
+  without mutation. See the [cycle example](../../../tests/next/succinct/relations.lyr).
+
+## Sparse sets
+
+For immutable positions use [sparse_bit_vector](sparse_bit_vector.lyr).
+`from_in p length xs` accepts a strictly increasing slice of positions in
+[0, length). Duplicates, descending input and positions past the last bit
+fail with `bounds`. All the queries on `bit_vector` above apply unchanged.
+The index stores only the ones in an [Elias–Fano sequence](#integer-sequences).
+For `select0 k`, count the ones whose position minus their index is at most k
+by binary search. The answer is k plus this count. A longer zero suffix
+needs no extra storage. See the [sparse queries](../../../.x/bench/sparse-queries.md)
+and [dense comparison](../../../.x/bench/succinct-indexes.md).
+
+For changing subsets of the full `u32` range use [roaring_bitmap](roaring_bitmap.lyr).
+Start with `empty_in p` or `from_in p xs`. The latter accepts any order and
+ignores duplicates. Use the same provider in `insert_in p x m` for new buckets
+and promotions. Existing vectors grow in their original providers.
+
+- `insert_in p x m` and `remove x m` report a change. An allocation refusal
+  leaves the set unchanged. `contains x m` tests membership and `next x m`
+  finds the least member at or above x, including 4294967295.
+- `size m`, `intersection_size b a` and `union_size b a` return `u64` counts.
+  The latter two merge the sorted directory keys without building a set.
+
+A directory key is the high half of a member. A bucket holds sorted low
+halves until 4,096 entries. The next distinct member promotes it to an
+8 KiB bit set. Deletion keeps that representation until the bucket empties.
+Intersection merges two arrays, probes a bitmap for each array entry or
+uses the packed intersection count on two bitmaps. Directory and array
+lookups use binary search. Inserting out of order can shift later entries.
 
 ## Integer sequences
 
@@ -166,4 +226,5 @@ The third counts directly in every nonempty interval of 17 items. It also
 checks access, rank and select with 31, 32 and 33 items so the levels
 cross word boundaries at different offsets. It gives `(0, 0)`. The last checks
 all four set operations and their counts against multiples of three and five
-for every length from 0 to 1,025. It gives `0` discrepancies.
+for every length from 0 to 1,025, then tries every valid range in a 97-bit
+universe. It gives `0` discrepancies.

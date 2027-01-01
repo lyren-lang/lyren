@@ -1,0 +1,135 @@
+// A row starts on a word boundary. Its last word has zero padding, so
+// combining rows never has to mask the tail or touch a neighboring row.
+let env.core.(
+  arith.(checked),
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32),
+  option.(none, option, some),
+)
+let env.std.(num.u32, vec.fill.(fill))
+
+let {pub} bit_matrix := (
+  height : u32,
+  width  : u32,
+  stride : u32,
+  words  : vec u32,
+)
+
+let {pub} empty_in :
+  provider -> u32 -> u32 -> bit_matrix / alloc, fail bounds, fail oom, state :=
+  | p rows cols -> (
+    let stride := match cols with
+      | 0 -> 0
+      | _ -> ((cols - 1) >> 5) + 1;
+    let count := match checked.mul rows stride with
+      | none   -> fail (bounds ())
+      | some n -> n;
+    let words := mut (vec.empty_in p ());
+    fill (u32 0) count words;
+    bit_matrix (height := rows, width := cols, stride := stride, words := words)
+  )
+
+let {pub} rows : ref bit_matrix -> u32 :=
+  | m -> m.height
+
+let {pub} columns : ref bit_matrix -> u32 :=
+  | m -> m.width
+
+let {pub} get : u32 -> u32 -> ref bit_matrix -> bool :=
+  | r c m when r < m.height ∧ c < m.width -> (
+    let i := r * m.stride + (c >> 5);
+    match true with
+      | _ when i < vec.len m.words ∧ 0 < (m.words[i] & mask c) -> true
+      | _                                                      -> false
+  )
+  | _ _ _ -> false
+
+let mask : u32 -> u32 :=
+  | c -> u32 1 << (c & 31)
+
+let {pub} insert : u32 -> u32 -> mut bit_matrix -> bool / state :=
+  | r c m -> edit true r c m
+
+let {pub} remove : u32 -> u32 -> mut bit_matrix -> bool / state :=
+  | r c m -> edit false r c m
+
+let edit : bool -> u32 -> u32 -> mut bit_matrix -> bool / state :=
+  | set r c m when r < m.height ∧ c < m.width -> (
+    let i := r * m.stride + (c >> 5);
+    match true with
+      | _ when i < vec.len m.words -> (
+        let old  := m.words[i];
+        let next := match set with
+          | true  -> (old | mask c)
+          | false -> old & ~mask c;
+        m.words[i] := next;
+        match old ^ next with
+          | 0 -> false
+          | _ -> true
+      )
+      | _                          -> false
+  )
+  | _ _ _ _ -> false
+
+let {pub} row_size : u32 -> ref bit_matrix -> option u32 / diverge :=
+  | r m -> intersection_size r r m
+
+let {pub} intersection_size : u32 -> u32 -> ref bit_matrix -> option u32 / diverge :=
+  | r s m when r < m.height ∧ s < m.height ->
+    some (count (r * m.stride) (s * m.stride) m.stride 0 (vec.view m.words))
+  | _ _ _ -> none
+
+let count : u32 -> u32 -> u32 -> u32 -> slice u32 -> u32 / diverge :=
+  | i j left n ws when 0 < left ∧ i < slice.len ws ∧ j < slice.len ws ->
+    count (i + 1) (j + 1) (left - 1) (n + u32.count_ones (ws[i] & ws[j])) ws
+  | _ _ _ n _ -> n
+
+// Merge src into dst, reporting whether any new bit was set.
+let {pub} union_rows : u32 -> u32 -> mut bit_matrix -> option bool / state, diverge :=
+  | src dst m when src < m.height ∧ dst < m.height ->
+    some (merge (src * m.stride) (dst * m.stride) m.stride 0 m.words)
+  | _ _ _ -> none
+
+let merge : u32 -> u32 -> u32 -> u32 -> mut (vec u32) -> bool / state, diverge :=
+  | i j left changed ws when 0 < left ∧ i < vec.len ws ∧ j < vec.len ws -> (
+    let prior    := ws[j];
+    let combined := prior | ws[i];
+    ws[j] := combined;
+    merge (i + 1) (j + 1) (left - 1) (changed | (prior ^ combined)) ws
+  )
+  | _ _ _ 0 _ -> false
+  | _ _ _ _ _ -> true
+
+// Warshall's algorithm. After pivot k, rows include all paths whose
+// internal vertices are in [0, k]. A diagonal bit requires a nonempty path.
+let {pub} transitive_closure : mut bit_matrix -> bool / state, diverge :=
+  | m when m.width = m.height -> (
+    pivots 0 m;
+    true
+  )
+  | _                         -> false
+
+let pivots : u32 -> mut bit_matrix -> () / state, diverge :=
+  | k m when k < m.height -> (
+    spread k 0 m;
+    pivots (k + 1) m
+  )
+  | _ _ -> ()
+
+let spread : u32 -> u32 -> mut bit_matrix -> () / state, diverge :=
+  | k r m when r < m.height -> (
+    match get r k m with
+      | false -> ()
+      | true  -> (
+        let _ := union_rows k r m;
+        ()
+      );
+    spread k (r + 1) m
+  )
+  | _ _ _ -> ()
+
+let env.module := env.std.bit_matrix

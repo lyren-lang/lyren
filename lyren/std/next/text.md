@@ -176,6 +176,26 @@ Tests: [nfc.lyr](../../../tests/next/text/normal/nfc.lyr) (also covers [INF.TEXT
 
 Mid-character offsets snap to character start; past-end offsets map to end; LF maps to end of its line. Tested in [tests/next/text/place/](../../../tests/next/text/place/) ([edges.lyr](../../../tests/next/text/place/edges.lyr) covers `u32::MAX` and 31–1,602 blank marks; [transcript.txt](../../../tests/next/text/place/transcript.txt) matches Python).
 
+## Indexed places
+
+For repeated lookups, build `idx` with [`text.line_index.from_in p text`](text/line_index.lyr).
+It owns two indexed bit vectors, one marking line feeds and one marking UTF-8
+scalar starts. Construction gathers eight marks at a time and retains no
+loan of the text. A length of 4294967295 fails with `bounds` to leave room
+for one-based coordinates. Allocation can fail with `oom`.
+
+- `len idx` counts bytes. `line_count idx` is one plus the number of line
+  feeds, including an empty final line after a trailing LF.
+- `at byte idx` gives the same spot as `place.at byte text`. In CRLF the CR
+  counts as a scalar and the LF ends the line.
+- `line_start line idx` and `offset line column idx` return optional byte
+  offsets. Both coordinates start at one. The position after the final
+  scalar is valid. A missing line or a column beyond the line gives `none`.
+
+For `"日\n"`, byte 2 maps to (1, 1), (1, 2) points to byte 3 and (2, 1)
+points to byte 4. See the [round trips](../../../tests/next/succinct/lines.lyr)
+and [lookup measurements](../../../.x/bench/succinct-indexes.md).
+
 ## Units of UTF-16
 
 `env.std.text.utf16` converts between UTF-8 `str` byte offsets and UTF-16 code units (scalars `>= 65536` take 2 units; no UTF-16-to-`str` constructor since raw units may contain lone surrogates).

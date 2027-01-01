@@ -196,8 +196,33 @@ For `bit_set.empty_in p n`, the universe is [0, n) and initially no index belong
 the universe never belongs. `clear` removes all members. `size` counts members and
 `next i` finds the least member at least i, or none. For equal universes the four
 updates apply union, intersection, difference (destination minus source) and
-symmetric difference pointwise. Unequal lengths give false without an update and
-`intersection_size` gives none instead of the size of the intersection.
+symmetric difference pointwise. Unequal lengths give false without an update.
+For `intersection_size`, `union_size`, `difference_size` and `hamming_distance`,
+the answer is the size of the corresponding result without mutation. For
+operands b then a, `is_subset` tests a ⊆ b. `intersects` tests for a nonempty
+intersection and `is_disjoint` for an empty one. `union_changed b a` replaces a
+by its union with b and reports whether a changed. These counts, predicates
+and change report give none without mutation for unequal lengths.
+
+`insert_range`, `remove_range` and `flip_range` set, clear and complement exactly
+the bits in [lo, hi). They succeed iff lo ≤ hi ≤ n. Failure changes nothing.
+`each` visits every member once in increasing order. `fold` follows the same
+order, passing the running result before the index, starting with its seed.
+
+`bit_matrix.empty_in p r c` makes r empty rows of width c. If r times ⌈c / 32⌉
+exceeds the range of u32 it fails with `bounds`. Each row follows the set laws
+for membership, insertion and removal. An invalid row behaves like an invalid
+column for these operations. `row_size` and `intersection_size` count members
+of one row and common members of two rows. `union_rows src dst` applies
+`union_changed` to these rows. These three give none without mutation for any
+invalid row. `transitive_closure` succeeds iff r = c and then sets (i, j) iff
+the original relation has a nonempty path from i to j. Failure changes nothing.
+
+`roaring_bitmap` uses the same membership, edit and successor laws over all
+u32 values. `empty_in p` has no members. `from_in p xs` contains exactly the
+distinct items of xs, in any input order. If `insert_in p` fails with `oom`,
+membership is unchanged. The cardinality, union and intersection counts are
+exact u64 values.
 
 `bit_vector.freeze_in p s` consumes s. For the resulting v, bit i is one exactly
 when i belonged to s. Write B for either bit, and R for its rank.
@@ -211,6 +236,16 @@ prevB i v = selectB (R(i + 1) - 1) v if R(i + 1) > 0, otherwise none
 ```
 
 A missing occurrence gives none. Padding contributes to neither rank.
+`sparse_bit_vector.from_in p n xs` follows the same laws for length n and
+ones exactly at xs. It fails with `bounds` unless xs is strictly increasing
+within [0, n) and the Elias–Fano index fits.
+
+For `text.line_index.from_in p t`, byte length 4294967295 fails with `bounds`.
+Otherwise `len` is the byte length of t, `line_count` is one plus its LF count
+and `at i` equals `text.place.at i t`. For a one-based line and scalar column,
+`offset` gives the least byte position at or before the end with that spot, or
+none. `line_start` is `offset` at column one.
+
 `packed_vector.zeros_in p w n` has n zeros for 0 ≤ w ≤ 32. A successful
 `set i x` changes just item i to x. It gives false without change when i ≥ n
 or x ≥ 2^w. A larger width fails with `bounds`.
@@ -227,7 +262,11 @@ in [min, max), `quantile` takes item k in sorted order and `predecessor` finds
 the greatest value strictly below x. Reversed ranges, positions past the end
 of a range query and missing answers give none.
 
-The [prefixes](../../../tests/next/succinct/laws.lyr),
+The [relations](../../../tests/next/succinct/relations.lyr),
+[sparse positions](../../../tests/next/succinct/sparse.lyr),
+[bucket changes](../../../tests/next/succinct/roaring.lyr),
+[line positions](../../../tests/next/succinct/lines.lyr),
+[prefixes](../../../tests/next/succinct/laws.lyr),
 [packed fields](../../../tests/next/succinct/packed.lyr),
 [ordered sequences](../../../tests/next/succinct/ordered.lyr) and
 [ranges](../../../tests/next/succinct/ranges.lyr) have finite checks. Proofs are pending.

@@ -1,0 +1,197 @@
+// Each batch prints its name, elapsed nanoseconds and an observable result.
+// The paired rows use identical inputs. See succinct-indexes.md for checks.
+let env.core.(
+  array.(vec),
+  effect.(diverge, fail, log, state),
+  failure.(bounds, oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+
+let env.std.(
+  bit_matrix, bit_set, bit_vector,
+  host.(now),
+  io.(println),
+  roaring_bitmap,
+  roaring_bitmap.(roaring_bitmap),
+  sparse_bit_vector, text, text.line_index, text.place, vec,
+)
+
+let room := arena 30000000
+
+let main :=
+  | () -> (
+    sets ();
+    sparse ();
+    closure ();
+    locations ()
+  )
+
+let sets : () -> () / alloc, fail oom, state, diverge, clock, log :=
+  | () -> (
+    let a := mut (bit_set.empty_in room 1048576);
+    let b := mut (bit_set.empty_in room 1048576);
+    fill 0 3 a;
+    fill 0 5 b;
+    let start   := now ();
+    let counts  := fused 128 0 b a;
+    let counted := now ();
+    let updated := combined 128 0 b a;
+    let stop    := now ();
+    println "union_size ${counted - start} ${counts}";
+    println "union_then_size ${stop - counted} ${updated}"
+  )
+
+let fill : u32 -> u32 -> mut bit_set.bit_set -> () / state, diverge :=
+  | i step s when i < bit_set.len s -> (
+    let _ := bit_set.insert i s;
+    fill (i + step) step s
+  )
+  | _ _ _ -> ()
+
+let fused :
+  u32 -> u32 -> ref bit_set.bit_set -> ref bit_set.bit_set -> u32 / diverge :=
+  | 0 sum _ _ -> sum
+  | n sum b a -> match bit_set.union_size b a with
+    | none   -> 0
+    | some k -> fused (n - 1) (sum + k) b a
+
+let combined :
+  u32 -> u32 -> ref bit_set.bit_set -> mut bit_set.bit_set -> u32 / state, diverge :=
+  | 0 sum _ _ -> sum
+  | n sum b a -> (
+    let _ := bit_set.union b a;
+    combined (n - 1) (sum + bit_set.size a) b a
+  )
+
+let sparse : () -> () / alloc, fail bounds, fail oom, state, diverge, clock, log :=
+  | () -> (
+    let xs := mut (vec.empty_in room ());
+    positions 0 xs;
+    let a := mut (bit_set.empty_in room 16777216);
+    let b := mut (bit_set.empty_in room 16777216);
+    fill 0 4096 a;
+    fill 0 8192 b;
+    let ra := roaring_bitmap.from_in room (vec.view xs);
+    let rb := mut (roaring_bitmap.empty_in room);
+    every_other 0 rb;
+    let start   := now ();
+    let dense   := dense_common 32 0 a b;
+    let counted := now ();
+    let compact := compact_common 32 0 ra rb;
+    let stop    := now ();
+    println "dense_intersection ${counted - start} ${dense}";
+    println "roaring_intersection ${stop - counted} ${compact}";
+    let dv  := bit_vector.freeze_in room a;
+    let sv  := sparse_bit_vector.from_in room 16777216 (vec.view xs);
+    let t   := now ();
+    let dr  := ranks bit_vector.rank1 65536 0 dv;
+    let u   := now ();
+    let sr  := ranks sparse_bit_vector.rank1 65536 0 sv;
+    let v   := now ();
+    let ds  := selects bit_vector.select1 65536 0 dv;
+    let w   := now ();
+    let ss  := selects sparse_bit_vector.select1 65536 0 sv;
+    let end := now ();
+    println "dense_rank ${u - t} ${dr}";
+    println "sparse_rank ${v - u} ${sr}";
+    println "dense_select ${w - v} ${ds}";
+    println "sparse_select ${end - w} ${ss}"
+  )
+
+let positions : u32 -> mut (vec u32) -> () / alloc, fail oom, state, diverge :=
+  | i xs when i < 4096 -> (
+    match vec.push (i << 12) xs with
+      | ok _  -> positions (i + 1) xs
+      | err _ -> fail (oom ())
+  )
+  | _ _ -> ()
+
+let every_other :
+  u32 -> mut roaring_bitmap -> () / alloc, fail oom, state, diverge :=
+  | i b when i < 16777216 -> (
+    let _ := roaring_bitmap.insert_in room i b;
+    every_other (i + 8192) b
+  )
+  | _ _ -> ()
+
+let dense_common :
+  u32 -> u32 -> ref bit_set.bit_set -> ref bit_set.bit_set -> u32 / diverge :=
+  | 0 sum _ _ -> sum
+  | n sum a b -> match bit_set.intersection_size a b with
+    | none   -> 0
+    | some k -> dense_common (n - 1) (sum + k) a b
+
+let compact_common :
+  u32 -> u64 -> ref roaring_bitmap -> ref roaring_bitmap ->
+    u64 / diverge :=
+  | 0 sum _ _ -> sum
+  | n sum a b ->
+    compact_common (n - 1) (sum + roaring_bitmap.intersection_size a b) a b
+
+let ranks :
+  (u32 -> ref a -> u32 / diverge) -> u32 -> u32 -> ref a -> u32 / diverge :=
+  | _ 0 h _    -> h
+  | rank n h v ->
+    ranks rank (n - 1) (31 * h + rank ((n * 2654435761) >> 8) v) v
+
+let selects :
+  (u32 -> ref a -> option u32 / diverge) -> u32 -> u32 -> ref a -> u32 / diverge :=
+  | _ 0 h _ -> h
+  | select n h v -> match select ((n * 2654435761) >> 20) v with
+    | none   -> 0
+    | some x -> selects select (n - 1) (31 * h + x) v
+
+let closure : () -> () / alloc, fail bounds, fail oom, state, diverge, clock, log :=
+  | () -> (
+    let m := mut (bit_matrix.empty_in room 512 512);
+    chain 0 m;
+    let start := now ();
+    let _     := bit_matrix.transitive_closure m;
+    let end   := now ();
+    println "closure ${end - start} ${total 0 0 m}"
+  )
+
+let chain : u32 -> mut bit_matrix.bit_matrix -> () / state, diverge :=
+  | i m when i < 511 -> (
+    let _ := bit_matrix.insert i (i + 1) m;
+    chain (i + 1) m
+  )
+  | _ _ -> ()
+
+let total : u32 -> u32 -> ref bit_matrix.bit_matrix -> u32 / diverge :=
+  | i sum m -> match bit_matrix.row_size i m with
+    | none   -> sum
+    | some k -> total (i + 1) (sum + k) m
+
+let locations : () -> () / alloc, fail bounds, fail oom, state, diverge, clock, log :=
+  | () -> (
+    let source  := text.repeat 256 "abc日本🙂xy\n";
+    let start   := now ();
+    let idx     := line_index.from_in room (string.view source);
+    let built   := now ();
+    let indexed := lookups 16384 0 idx;
+    let found   := now ();
+    let scanned := scans 16384 0 (string.view source);
+    let stop    := now ();
+    println "lines_build ${built - start} ${line_index.line_count idx}";
+    println "lines_indexed ${found - built} ${indexed}";
+    println "lines_scan ${stop - found} ${scanned}"
+  )
+
+let lookups : u32 -> u32 -> ref line_index.line_index -> u32 / diverge :=
+  | 0 h _   -> h
+  | n h idx -> (
+    let p := line_index.at ((n * 2654435761) >> 20) idx;
+    lookups (n - 1) (31 * h + p.line * 10 + p.column) idx
+  )
+
+let scans : u32 -> u32 -> str -> u32 / diverge :=
+  | 0 h _   -> h
+  | n h src -> (
+    let p := place.at ((n * 2654435761) >> 20) src;
+    scans (n - 1) (31 * h + p.line * 10 + p.column) src
+  )

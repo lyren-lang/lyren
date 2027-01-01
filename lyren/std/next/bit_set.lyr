@@ -1,5 +1,5 @@
-// env.std.bit_set. Bit i lives in word i / 32, low bit first. Only insert
-// and remove can change a single bit, so padding in the last word stays zero.
+// env.std.bit_set. Bit i lives in word i / 32, low bit first. Range edits
+// mask both endpoints so padding in the last word stays zero.
 let env.core.(
   array.(slice, vec),
   bool.(bool, false, true),
@@ -110,21 +110,51 @@ let pair : u32 -> u32 -> u64 :=
   | hi lo -> (u64 hi << 32) + u64 lo
 
 let {pub} intersection_size : ref bit_set -> ref bit_set -> option u32 / diverge :=
-  | b a when a.length = b.length ->
-    some (common 0 (vec.view b.words) (vec.view a.words))
-  | _ _ -> none
+  | b a -> measure shared_pair b a
 
-let common : u32 -> slice u32 -> slice u32 -> u32 / diverge :=
-  | n b a when 8 ≤ slice.len a ∧ 8 ≤ slice.len b -> (
-    let c0 := u64.count_ones (pair a[1] a[0] & pair b[1] b[0]);
-    let c2 := u64.count_ones (pair a[3] a[2] & pair b[3] b[2]);
-    let c4 := u64.count_ones (pair a[5] a[4] & pair b[5] b[4]);
-    let c6 := u64.count_ones (pair a[7] a[6] & pair b[7] b[6]);
-    common (n + c0 + c2 + c4 + c6) b[8..slice.len b] a[8..slice.len a]
-  )
-  | n b a when 0 < slice.len a ∧ 0 < slice.len b ->
-    common (n + u32.count_ones (a[0] & b[0])) b[1..slice.len b] a[1..slice.len a]
-  | n _ _ -> n
+let shared_pair : u64 -> u64 -> u64 :=
+  | x y -> x & y
+
+let {pub} union_size : ref bit_set -> ref bit_set -> option u32 / diverge :=
+  | b a -> measure joined_pair b a
+
+let joined_pair : u64 -> u64 -> u64 :=
+  | x y -> (x | y)
+
+let {pub} difference_size : ref bit_set -> ref bit_set -> option u32 / diverge :=
+  | b a -> measure without_pair b a
+
+let without_pair : u64 -> u64 -> u64 :=
+  | x y -> x & ~y
+
+let {pub} hamming_distance : ref bit_set -> ref bit_set -> option u32 / diverge :=
+  | b a -> measure toggled_pair b a
+
+let toggled_pair : u64 -> u64 -> u64 :=
+  | x y -> x ^ y
+
+let measure :
+  (u64 -> u64 -> u64) -> ref bit_set -> ref bit_set -> option u32 / diverge :=
+  | op b a -> match true with
+    | _ when a.length = b.length ->
+      some (count_words op 0 (vec.view b.words) (vec.view a.words))
+    | _                          -> none
+
+let count_words :
+  (u64 -> u64 -> u64) -> u32 -> slice u32 -> slice u32 -> u32 / diverge :=
+  | op n b a -> match true with
+    | _ when 8 ≤ slice.len a ∧ 8 ≤ slice.len b -> (
+      let c0 := u64.count_ones (op (pair a[1] a[0]) (pair b[1] b[0]));
+      let c2 := u64.count_ones (op (pair a[3] a[2]) (pair b[3] b[2]));
+      let c4 := u64.count_ones (op (pair a[5] a[4]) (pair b[5] b[4]));
+      let c6 := u64.count_ones (op (pair a[7] a[6]) (pair b[7] b[6]));
+      count_words op (n + c0 + c2 + c4 + c6) b[8..slice.len b] a[8..slice.len a]
+    )
+    | _ when 0 < slice.len a ∧ 0 < slice.len b ->
+      count_words op (
+        n + u64.count_ones (op (u64 a[0]) (u64 b[0]))
+      ) b[1..slice.len b] a[1..slice.len a]
+    | _                                        -> n
 
 // Check the universe once before the first write. Keep a single clause
 // in each helper so Coda can follow the named operation into the loop.
@@ -172,5 +202,97 @@ let apply_words :
       apply_words op (i + 1) b a
     )
     | _                                        -> true
+
+// Stop on the first nonzero word. In a pipeline, a is the set being tested.
+let {pub} intersects : ref bit_set -> ref bit_set -> option bool / diverge :=
+  | b a when a.length = b.length ->
+    some (witness shared 0 (vec.view b.words) (vec.view a.words))
+  | _ _ -> none
+
+let {pub} is_disjoint : ref bit_set -> ref bit_set -> option bool / diverge :=
+  | b a -> opposite (intersects b a)
+
+let {pub} is_subset : ref bit_set -> ref bit_set -> option bool / diverge :=
+  | b a when a.length = b.length ->
+    opposite (some (witness without 0 (vec.view b.words) (vec.view a.words)))
+  | _ _ -> none
+
+let opposite : option bool -> option bool :=
+  | some true  -> some false
+  | some false -> some true
+  | none       -> none
+
+let witness : (u32 -> u32 -> u32) -> u32 -> slice u32 -> slice u32 -> bool / diverge :=
+  | op i b a -> match true with
+    | _ when i < slice.len a ∧ i < slice.len b -> match op a[i] b[i] with
+      | 0 -> witness op (i + 1) b a
+      | _ -> true
+    | _                                        -> false
+
+// Distinguish incompatible universes from a fixed point. Accumulate new
+// bits as we write so callers do not have to count or compare the sets.
+let {pub} union_changed : ref bit_set -> mut bit_set -> option bool / state, diverge :=
+  | b a when a.length = b.length -> some (merge_words (vec.view b.words) a.words)
+  | _ _ -> none
+
+let merge_words : slice u32 -> mut (vec u32) -> bool / state, diverge :=
+  | b a -> join_words 0 0 b (mut a[0..vec.len a])
+
+let join_words : u32 -> u32 -> slice u32 -> mut (slice u32) -> bool / state, diverge :=
+  | i change b a when i < slice.len a ∧ i < slice.len b -> (
+    let old  := a[i];
+    let next := old | b[i];
+    a[i] := next;
+    join_words (i + 1) (change | (old ^ next)) b a
+  )
+  | _ 0 _ _ -> false
+  | _ _ _ _ -> true
+
+// Range edits take [lo, hi). Invalid ranges leave every word alone.
+let {pub} insert_range : u32 -> u32 -> mut bit_set -> bool / state, diverge :=
+  | lo hi s -> range_edit joined lo hi s
+
+let {pub} remove_range : u32 -> u32 -> mut bit_set -> bool / state, diverge :=
+  | lo hi s -> range_edit without lo hi s
+
+let {pub} flip_range : u32 -> u32 -> mut bit_set -> bool / state, diverge :=
+  | lo hi s -> range_edit toggled lo hi s
+
+let range_edit :
+  (u32 -> u32 -> u32) -> u32 -> u32 -> mut bit_set -> bool / state, diverge :=
+  | op lo hi s -> match true with
+    | _ when hi < lo ∨ s.length < hi -> false
+    | _ when lo = hi                 -> true
+    | _ ->
+      range_words op (lo >> 5) ((hi - 1) >> 5) (0 - mask lo) (
+        ~(u32 0) >> ((0 - hi) & 31)
+      ) s.words
+
+let range_words :
+  (u32 -> u32 -> u32) -> u32 -> u32 -> u32 -> u32 -> mut (vec u32) ->
+    bool / state, diverge :=
+  | op i last first_mask last_mask ws -> match true with
+    | _ when i < last ∧ i < vec.len ws -> (
+      ws[i] := op ws[i] first_mask;
+      range_words op (i + 1) last (~(u32 0)) last_mask ws
+    )
+    | _ when i < vec.len ws -> (
+      ws[i] := op ws[i] (first_mask & last_mask);
+      true
+    )
+    | _                     -> false
+
+// Clear the lowest set bit of a local word after each visit.
+let {pub} fold : (a -> u32 -> a / e) -> a -> ref bit_set -> a / diverge, e :=
+  | step start s -> walk step start 0 (word 0 s) (vec.view s.words)
+
+let walk : (a -> u32 -> a / e) -> a -> u32 -> u32 -> slice u32 -> a / diverge, e :=
+  | step acc j 0 ws when j + 1 < slice.len ws -> walk step acc (j + 1) ws[j + 1] ws
+  | _ acc _ 0 _     -> acc
+  | step acc j w ws ->
+    walk step (step acc ((j << 5) + u32.trailing_zeros w)) j (w & (w - 1)) ws
+
+let {pub} each : (u32 -> () / e) -> ref bit_set -> () / diverge, e :=
+  | act s -> fold (| () i -> act i) () s
 
 let env.module := env.std.bit_set

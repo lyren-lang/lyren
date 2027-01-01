@@ -1,0 +1,107 @@
+// Compare both bits at every prefix, including the clipped endpoint.
+let env.core.(
+  array.(slice),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32),
+  option.(none, option, some),
+)
+let env.std.(
+  bit_set, bit_vector,
+  bit_vector.(bit_vector),
+  sparse_bit_vector,
+  sparse_bit_vector.(sparse_bit_vector),
+  vec,
+)
+
+let room := arena 100000
+
+let main :=
+  | () -> (
+    let xs := [u32 0, 1, 2, 30, 31, 32, 63, 255, 511, 512, 520];
+    // Items 15 and 16 share a bucket whose two ones straddle bits 31 and 32.
+    let split := [
+      u32 0,
+      2,
+      4,
+      6,
+      8,
+      10,
+      12,
+      14,
+      16,
+      18,
+      20,
+      22,
+      24,
+      26,
+      28,
+      32,
+      33,
+      64
+    ];
+    let big    := [u32 0, 4294967294];
+    let far    := sparse_bit_vector.from_in room 4294967295 big[0..2];
+    let groups := mut (vec.empty_in room ());
+    vec.grow 1024 (| (i : u32) -> ((i >> 8) << 9) + (i & 255)) groups;
+    let irregular := mut (vec.empty_in room ());
+    vec.grow 673 (| (i : u32) -> (i << 4) + ((i * 2654435761) >> 28)) irregular;
+    let errors := trial 0 xs[0..0]
+      + trial 100 xs[0..0]
+      + trial 3 xs[0..3]
+      + trial 521 xs[0..11]
+      + trial 65 split[0..18]
+      + trial 1792 (vec.view groups)
+      + trial 2048 (vec.view groups)
+      + trial 10768 (vec.view irregular);
+    (
+      errors,
+      sparse_bit_vector.len far,
+      sparse_bit_vector.count_ones far,
+      sparse_bit_vector.prev1   4294967295 far,
+      sparse_bit_vector.select0 4294967292 far,
+      sparse_bit_vector.next0   4294967294 far,
+      sparse_bit_vector.rank0   4294967295 far
+    )
+  )
+
+let trial : u32 -> slice u32 -> u32 / alloc, fail oom, fail bounds, state, diverge :=
+  | n xs -> (
+    let s := mut (bit_set.empty_in room n);
+    put 0 xs s;
+    let dense  := bit_vector.freeze_in room s;
+    let sparse := sparse_bit_vector.from_in room n xs;
+    check 0 0 dense sparse
+  )
+
+let put : u32 -> slice u32 -> mut bit_set.bit_set -> () / state, diverge :=
+  | i xs s when i < slice.len xs -> (
+    let _ := bit_set.insert xs[i] s;
+    put (i + 1) xs s
+  )
+  | _ _ _ -> ()
+
+let check : u32 -> u32 -> ref bit_vector -> ref sparse_bit_vector -> u32 / diverge :=
+  | i n d s when i ≤ bit_vector.len d + 1 -> (
+    let member := match (bit_vector.get i d, sparse_bit_vector.get i s) with
+      | (true, true)   -> 0
+      | (false, false) -> 0
+      | _              -> 1;
+    let ranks := (bit_vector.rank0 i d ^ sparse_bit_vector.rank0 i s)
+      + (bit_vector.rank1 i d ^ sparse_bit_vector.rank1 i s);
+    let picks := diff (bit_vector.select0 i d) (sparse_bit_vector.select0 i s)
+      + diff (bit_vector.select1 i d) (sparse_bit_vector.select1 i s);
+    let left := diff (bit_vector.prev0 i d) (sparse_bit_vector.prev0 i s)
+      + diff (bit_vector.prev1 i d) (sparse_bit_vector.prev1 i s);
+    let right := diff (bit_vector.next0 i d) (sparse_bit_vector.next0 i s)
+      + diff (bit_vector.next1 i d) (sparse_bit_vector.next1 i s);
+    check (i + 1) (n + member + ranks + picks + left + right) d s
+  )
+  | _ n _ _ -> n
+
+let diff : option u32 -> option u32 -> u32 :=
+  | none none -> 0
+  | (some a) (some b) when a = b -> 0
+  | _ _ -> 1
