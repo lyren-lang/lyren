@@ -413,8 +413,11 @@ the client got N31 at `s.buffer`. Keeping the stream whole logged
 For full-dialect targets, [select a constant](../build/packages.md#field-move-contracts)
 in the defining module. The driver appends `let env.contracts := stream_contract`
 before that module closes in the joined source. This is the header used by
-[the replay](../.x/tests/ownership/places/grants.lyr). Neither a matching name
-in another module nor a reference to an imported subject can grant a move.
+[the replay](../.x/tests/ownership/places/grants.lyr). A sibling target's
+unselected product has an internal `env.unselected_contract` header. The
+linker checks its constant form and removes it without setting field facts.
+Neither a matching name in another module nor a reference to an imported
+subject can grant a move.
 
 [Linking](move_grants.lyr) requires a private constant product with
 `subject` then `moves`, a public record and a local destructor covered by

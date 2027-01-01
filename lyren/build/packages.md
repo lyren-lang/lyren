@@ -334,9 +334,13 @@ let stream_contract := (subject := stream, moves := ["buffer"])
 ```
 
 Each `contract` row carries the library source and the constant name within
-its package. [The driver](dependencies.lyr) selects them on a target check
-or build. A loose file has no target configuration. Omitting the input
-publishes no moves. A selection is part of the joined source key and changes
+its package. [The driver](dependencies.lyr) follows dependency labels from
+the requested target. Two libraries can share that source. The constant
+stays metadata in both, but only the library that selects it publishes a
+grant. If the unit reaches both labels, the import path cannot distinguish
+them, so the joined checker permits no external field move on that basis.
+A loose file has no target configuration. Omitting the input publishes
+no moves. A selection is part of the joined source key and changes
 to the product also invalidate that key. The [linked record](../elaborate/images.md)
 carries the normalized set in field order. The source key can still change
 on a reorder or a private edit. A unit with contracts keeps the joined
