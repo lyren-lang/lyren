@@ -79,6 +79,8 @@ with `fail` and no payload has room for a text
 The walk looks names up where the text was made. If a pattern in between binds such a
 name again, the walk does not tell
 ([function](../../tests/soundness/ownership/text_with_hole_function_hidden.lyr)).
+The word `mut` counts only where nothing hides it
+([mut](../../tests/soundness/ownership/text_with_hole_mut_hidden.lyr)).
 A function that reads the text may do so if a `let` names it and each use calls it in the
 scope ([captured](../../tests/soundness/ownership/text_with_hole_captured_twin.lyr)).
 What a call gives takes the same way, but a call that may let a text go is only
