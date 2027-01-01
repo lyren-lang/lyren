@@ -123,6 +123,18 @@ derivatives the function gives. An implementation that does not write them must 
 program that reaches the function. It may not run the clauses as they are. The same holds
 for each other use of `grad.reverse`, such as one on the name of a function.
 
+A declaration whose whole value is `grad.rule` applied to the name of a function and to
+clauses says what the derivative of that function is. For example
+`let exp_slope : f64 -> f64 -> f64 -> f64 := grad.rule math.exp (| _ y d -> d * y)` is
+the rule for `math.exp`. It is a function like any other, as if the clauses stood there
+alone, and each implementation may run it. The name resolves as in an expression. It
+must be a declared function that is no rule itself, has no type parameters and no `mut`
+input, and cannot fail. A rule holds in the whole program, wherever it stands and
+whether or not it is public, so a program with two rules for one function is an error.
+An implementation that derives a function must use its rule in place of its body. The
+name of a function never makes it a rule, and each other use of `grad.rule` is refused
+like one of `grad.reverse`.
+
 ## Loading and coherence
 
 The pinned package target lists source roots and a single root module.

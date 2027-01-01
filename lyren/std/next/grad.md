@@ -103,21 +103,34 @@ function that can fail does so, and another one traps.
 
 ## Rules
 
-`exp` works on the bits of a number, which have no derivative. A function `rule_NAME` says
-what the derivative of a call of `NAME` is, and the body of `NAME` is not looked at:
+`math.exp` works on the bits of a number, which have no derivative. A declaration that
+gives a function and clauses to `grad.rule` says what the derivative of a call is, and the
+body of the function is not looked at:
 
 ```lyren
 let env.core.num.(f64)
+let env.std.(grad, math)
 
-// The input, the result and the derivative of the result.
-let rule_exp : f64 -> f64 -> f64 -> f64 :=
-  | _ y d -> d * y
+// The input, the result and the derivative by the result.
+let exp_slope : f64 -> f64 -> f64 -> f64 := grad.rule math.exp (| _ y d -> d * y)
+
+let bump : f64 -> f64 :=
+  | x -> 3 * math.exp (2 * x)
+
+let {pub} bump_grad : f64 -> (f64, f64) := grad.reverse (| x -> (bump x, 0))
 ```
 
-It takes the inputs of the function, its results and the derivative of each number among
-these, and gives one for each number among the inputs. The front end drops functions that
-nobody calls, so the clauses have to name the rule, for example with
-`let _ := rule_exp 0 0 0;` in front of the call.
+`bump_grad 0` is `(3, 6)`. A rule takes the inputs of the function, its result and the
+derivative by that result, and gives the derivative by each number among the inputs. If
+the result is a pair, so is the derivative by it. A rule is a function like any other, so a
+test can call `exp_slope` itself.
+
+Nobody has to call the rule or make it public. It holds in the whole program, also if it
+stands in another module than the function, so a second rule for the same function is an
+error. The function has a name, no type parameters and no `mut` input, and neither it nor
+the rule can fail. It is no rule itself, but one of `grad.reverse` is allowed, which is the
+way to a second derivative. A rule gives nothing for the numbers of a slice, so a call that
+passes a slice with a shadow is refused.
 
 ## What is refused
 
@@ -126,6 +139,7 @@ A derivative that would be zero without a reason is an error, not a zero:
 - the bits of a number without a rule
 - a number that goes through memory without a shadow
 - a call of an import without a rule
+- a call with a rule that does not fit the function, or that gets a slice with a shadow
 - a recursion that is no tail call
 - an array or a cell of its own in the function
 
@@ -160,7 +174,8 @@ train a network and race a way back that a person wrote.
 | `Const` | A slice without a shadow behind it, a literal or a constant. The other numbers have a derivative each, or none of them has |
 | `Active` for the result: one more input is its derivative | It is always 1 |
 | The signature shows no storage for the way back | The caller passes the tape |
-| `autodiff_forward`, and derivatives of derivatives | None |
+| `autodiff_forward` | None |
+| Derivatives of derivatives | Only with a [rule](#rules) for the first ones |
 | Needs a build with `lto="fat"` | Needs a program that is one unit |
 
 Enzyme derives code that LLVM has optimized. On the benchmarks of its paper that is 4.5
