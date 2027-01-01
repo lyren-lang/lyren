@@ -172,10 +172,7 @@ let env.core.(
   failure.(out_of_range),
   num.(decimal),
 )
-let env.std.num.(
-  decimal,
-  rounding.(half_to_even),
-)
+let env.std.num.(decimal, rounding.(half_to_even))
 
 let tax : decimal 9 2 -> decimal 5 4 -> decimal 9 2 / fail out_of_range :=
   | price rate -> decimal.mul_rounded half_to_even price rate

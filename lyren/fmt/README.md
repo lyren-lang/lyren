@@ -240,7 +240,8 @@ let env.core.(
 
 Import lists (and other selections like `player.(position, health)`) stay on one line
 while `<= 88` columns; otherwise names pack one level in with a closing `)` on its own
-line ([imports.in](../../tests/compiler/fmt/imports.in)). Each name fits if it fits with
+line ([imports.in](../../tests/compiler/fmt/imports.in)). On one line an import has no
+comma behind its last name, and a comma there breaks no line. Each name fits if it fits with
 its comma; renames (`left := right`) count as one name; nested lists (`num.(u32, u64)`)
 take their own line and break the same way; comments stay in place, end their line, and
 force breaking at any width. S0 only refills lists when an existing line exceeds 88
