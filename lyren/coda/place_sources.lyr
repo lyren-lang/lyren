@@ -17,6 +17,10 @@ let place_most  := 1024
 
 let place_table := place_rows + place_most * 16
 
+let place_elem  := 13
+
+let place_ret   := 14
+
 let place_held  := 15
 
 // The constructors of an option among the words of the prelude, see word_code.
@@ -30,6 +34,8 @@ let place_is_node  := 1
 let place_is_input := 2
 
 let place_is_end   := 3
+
+let place_is_field := 4
 
 // Whether the value of an expression can give the address of its place.
 let place_leads : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
@@ -47,31 +53,35 @@ let place_leads : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
         | true  -> match place_lent e (marked_type b e node) with
           | true  -> place_note_both s given node 0
           | false -> true
-      | _ when plain    -> true
-      | 9 when 0 < path -> match place_leads_part b e s first path with
-        | true  -> place_note_both s given node path
-        | false -> false
-      | 10 -> match place_leads b e s (last_sibling b first) path with
-        | true  -> place_note_both s given node path
-        | false -> false
-      | 17 -> match place_leads_arms b e s (first_arm b node) path with
-        | true  -> place_note_both s given node path
-        | false -> false
-      | 7 when place_holds b node path ->
-        match place_leads_part b e s (second_child b node) (path - place_held + 1) with
-        | true  -> place_note_both s given node path
-        | false -> false
-      | 1 when 0 < path -> match place_leads_row b e s node path with
-        | true  -> place_note_both s given node path
-        | false -> false
-      | _ when 0 < path -> false
-      | 1 -> match place_leads_name b e s node with
-        | true  -> place_note_both s given node path
-        | false -> false
-      | 7 -> match place_leads_call b e s node with
-        | true  -> place_note_both s given node path
-        | false -> false
-      | _ -> false
+      | _ when plain -> true
+      | kind -> (
+        let ok := match kind with
+          | 26              -> place_leads_field b e s node  path
+          | 9 when 0 < path -> place_leads_part  b e s first path
+          | 10              -> place_leads b e s (last_sibling b first) path
+          | 12 when path % 16 = place_ret -> place_leads_lambda b e s node path
+          | 17 -> place_leads_arms b e s (first_arm b node) path
+          | 29 when path % 16 = place_elem -> (
+            let inner := match node_kind b first = tree_tuple with
+              | true  -> first_child b first
+              | false -> first;
+            match inner with
+              | 0 -> false
+              | _ -> place_leads_elems b e s inner (path / 16)
+          )
+          | 30 when opposite (selects_range b node) -> match path < 65536 with
+            | true  -> place_leads b e s first (place_elem + 16 * path)
+            | false -> false
+          | 7 when place_holds b node path ->
+            place_leads_part b e s (second_child b node) (path - place_held + 1)
+          | 7               -> place_leads_call b e s node path
+          | 1 when 0 < path -> place_leads_row  b e s node path
+          | 1               -> place_leads_name b e s node
+          | _               -> false;
+        match ok with
+          | true  -> place_note_both s given node path
+          | false -> false
+      )
   )
 
 // Whether a field is no loan itself, so that the record around it leads to it. The
@@ -79,7 +89,8 @@ let place_leads : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
 let place_whole : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e node path -> match true with
     | _ when 0 < path -> false
-    | _ when opposite (place_lent e (marked_type b e node)) -> true
+    | _ when type_kind e (resolve e (marked_type b e node)) = type_mut -> false
+    | _ when opposite (place_lent e (marked_type b e node))            -> true
     | _ -> (
       let around := written_child b node;
       let given  := resolve e (marked_type b e around);
@@ -191,17 +202,54 @@ let place_leads_name : bytes -> bytes -> bytes -> u32 -> bool :=
     | means_nothing -> false
 
 // A name can stand for the whole tuple or option with the step. Its words change with the
-// type, so this has to be its only use. No option holds its place as none.
+// type, so this has to be its only use, unless every use calls it the same way.
 let place_leads_row : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
   | b e s name path -> match marked_meaning e name with
     | means_local binder -> match true with
       | _ when place_noted s place_is_node binder path 0 0         -> true
-      | _ when 1 < place_use_count b e binder syntax_node_base 0   -> false
+      | _ when opposite (place_leads_uses b e s binder path)       -> false
       | _ when opposite (place_note s place_is_node binder path 0) -> false
       | _ -> place_leads_binder b e s binder path syntax_node_base
     | means_declared _   -> false
     | means_prelude -> word_code b name = place_none
     | means_nothing -> word_code b name = place_none
+
+let place_leads_uses : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s binder path -> (
+    let total := place_use_count b e binder syntax_node_base 0;
+    match true with
+      | _ when total < 2 -> true
+      | _ when path % 16 = place_ret -> (
+        let (depth, rest) := place_ret_parts path 0;
+        place_note_calls b e s binder path depth rest syntax_node_base 0 = total
+      )
+      | _                            -> false
+  )
+
+let place_ret_parts : u32 -> u32 -> (u32, u32) :=
+  | path depth -> match path % 16 = place_ret with
+    | false -> (depth, path)
+    | true  -> place_ret_parts (path / 16) (depth + 1)
+
+let place_note_calls :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e s binder path depth rest node seen -> match node < load_word b 20 with
+    | false -> seen
+    | true  -> (
+      let next := node + 20;
+      match node_kind b node = tree_apply with
+        | false -> place_note_calls b e s binder path depth rest next seen
+        | true  -> (
+          let head := unwrapped b (first_child b node);
+          match true with
+            | _ when opposite (place_uses b e binder head) ->
+              place_note_calls b e s binder path depth rest next seen
+            | _ when opposite (coda_count_explicit b (second_child b node) = depth) -> 0
+            | _ when opposite (place_note_both s (first_child b node) head path)    -> 0
+            | _ when opposite (place_note s place_is_node node rest 0)              -> 0
+            | _ -> place_note_calls b e s binder path depth rest next (seen + 1)
+        )
+    )
 
 // Whether a node or a pattern is some e, and the path goes on in e.
 let place_holds : bytes -> u32 -> u32 -> bool :=
@@ -289,7 +337,7 @@ let place_path : bytes -> bytes -> u32 -> u32 -> u32 :=
 let place_path_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e part binder n -> match true with
     | _ when part = 0       -> 0
-    | _ when n = place_held -> 0
+    | _ when n = place_elem -> 0
     | _ -> match place_path b e part binder with
       | 0                -> place_path_in b e (next_sibling b part) binder (n + 1)
       | m when m < 65536 -> 1 + n + 16 * (m - 1)
@@ -401,29 +449,148 @@ let place_callers_lead :
     )
 
 // A call gives a place if its function does.
-let place_leads_call : bytes -> bytes -> bytes -> u32 -> bool :=
-  | b e s node -> match marked_meaning e (first_child b node) with
-    | means_declared index -> place_leads_end b e s node index
+let place_leads_call : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s node path -> match marked_meaning e (first_child b node) with
+    | means_declared index -> place_leads_end b e s node index path
     | means_local binder   -> match place_renamed b e binder with
-      | 0    -> false
-      | mark -> place_leads_end b e s node (mark - declared_mark - 1)
+      | 0    -> place_leads_apply b e s node path
+      | mark -> place_leads_end b e s node (mark - declared_mark - 1) path
     | means_prelude -> false
-    | means_nothing -> false
+    | means_nothing -> place_leads_apply b e s node path
 
-let place_leads_end : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e s node index -> match place_clause b e index with
+let place_leads_apply : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s node path -> (
+    let head  := first_child b node;
+    let count := coda_count_explicit b (second_child b node);
+    let (wrapped, fits) := place_wrap_ret count path;
+    match true with
+      | _ when count = 0     -> false
+      | _ when opposite fits -> false
+      | _                    -> place_leads b e s head wrapped
+  )
+
+let place_wrap_ret : u32 -> u32 -> (u32, bool) :=
+  | count path -> match count with
+    | 0 -> (path, true)
+    | _ -> (
+      let (rest, fits) := place_wrap_ret (count - 1) path;
+      match true with
+        | _ when opposite fits -> (0, false)
+        | _ when rest < 65536  -> (place_ret + 16 * rest, true)
+        | _                    -> (0, false)
+    )
+
+let place_leads_end : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e s node index path -> match place_clause b e index with
     | 0 -> false
     | clause -> (
       let count := coda_count_explicit b (first_child b (first_child b clause));
       let mark  := declared_mark + index + 1;
       let last  := load_word b 20;
       match true with
-        | _ when place_noted s place_is_end index 0 count 0 -> true
+        | _ when place_noted s place_is_end index path count 0 -> true
         | _ when opposite (coda_count_explicit b (second_child b node) = count) -> false
         | _ when opposite (place_calls b e mark count syntax_node_base last 0)  -> false
-        | _ when opposite (place_note s place_is_end index 0 count)             -> false
-        | _ -> place_leads b e s (clause_body b clause) 0
+        | _ when opposite (place_note s place_is_end index path count)          -> false
+        | _ -> place_leads b e s (clause_body b clause) path
     )
+
+let place_leads_lambda : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s node path -> match only_clause b node with
+    | 0 -> false
+    | clause -> (
+      let pats := coda_explicit_from b (first_child b (first_child b clause));
+      let (rest, ok) := place_lambda_params b e s pats path;
+      match ok with
+        | false -> false
+        | true  -> place_leads b e s (clause_body b clause) rest
+    )
+
+let place_lambda_params : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, bool) :=
+  | b e s pat path -> match pat with
+    | 0 -> (path, true)
+    | _ when opposite (path % 16 = place_ret) -> (0, false)
+    | _ -> (
+      let ok := match coda_param_binder b e pat with
+        | 0 -> match unit_group b (unwrapped b pat) with
+          | true  -> true
+          | false -> wildcard b (unwrapped b pat)
+        | binder -> match place_lent e (marked_type b e binder) with
+          | false -> true
+          | true  -> place_note s place_is_node binder 0 0;
+      match ok with
+        | false -> (0, false)
+        | true  -> place_lambda_params b e s (coda_next_explicit b pat) (path / 16)
+    )
+
+let place_leads_elems : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s item path -> match item with
+    | 0 -> true
+    | _ -> match place_leads b e s item path with
+      | true  -> place_leads_elems b e s (next_sibling b item) path
+      | false -> false
+
+// A field that is itself a loan gives a place if every maker of the record gives one.
+let place_leads_field : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e s node path -> (
+    let held   := coda_unloan e (marked_type b e (written_child b node));
+    let ty     := coda_labeled_type e held;
+    let fields := coda_fields_of    e ty;
+    let field  := place_find_field b e fields (next_sibling b (first_child b node));
+    match true with
+      | _ when fields = 0 -> false
+      | _ when field = 0  -> false
+      | _ when place_noted s place_is_field field path ty 0 -> true
+      | _ when place_part_loan e (field_type e field) path = field_type e field -> false
+      | _ when opposite (place_note s place_is_field field path ty)             -> false
+      | _ -> place_field_makers b e s fields field path syntax_node_base
+  )
+
+let place_find_field : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e field label -> match field with
+    | 0 -> 0
+    | _ -> match same_name b label (field_name b (field_element e field)) with
+      | true  -> field
+      | false -> place_find_field b e (next_field e field) label
+
+let place_field_makers :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e s fields field path node -> match node < load_word b 20 with
+    | false -> true
+    | true  -> (
+      let kind  := node_kind b node;
+      let first := first_child b node;
+      let fine  := match true with
+        | _ when opposite (coda_fields_of e
+          (coda_labeled_type e (marked_type b e node)) = fields) -> true
+        | _ when kind = 9 -> match node_kind b first = tree_assignment with
+          | true  -> place_field_given b e s field first path
+          | false -> true
+        | _ when kind = 7 -> match coda_opens_nominal b e first with
+          | false -> true
+          | true  -> (
+            let inner := unwrapped b (next_sibling b first);
+            let given := match node_kind b inner = tree_tuple with
+              | true  -> first_child b inner
+              | false -> inner;
+            match node_kind b given = tree_assignment with
+              | true  -> place_field_given b e s field given path
+              | false -> false
+          )
+        | _               -> true;
+      match fine with
+        | true  -> place_field_makers b e s fields field path (node + 20)
+        | false -> false
+    )
+
+let place_field_given : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e s field given path -> match given with
+    | 0 -> match field_initializer b (field_element e field) with
+      | 0    -> false
+      | init -> place_leads b e s init path
+    | _ when gives_field b e field given ->
+      place_leads b e s (next_sibling b (first_child b given)) path
+    | _ -> place_field_given b e s field (next_sibling b given) path
 
 // The name in `let name := …`, or zero for another pattern.
 let place_only_name : bytes -> u32 -> u32 :=

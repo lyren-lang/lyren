@@ -34,9 +34,10 @@ let place_change : bytes -> bytes -> bytes -> u32 -> bool :=
       let path  := load_word s (row + 8);
       let count := load_word s (row + 12);
       let here  := match true with
-        | _ when kind = place_is_input -> place_input b e what count path
-        | _ when kind = place_is_end   -> place_result b e what count
-        | _                            -> place_mark   b e what path;
+        | _ when kind = place_is_input -> place_input  b e what count path
+        | _ when kind = place_is_end   -> place_result b e what count path
+        | _ when kind = place_is_field -> place_field  b e what path  count
+        | _                            -> place_mark b e what path;
       match place_change b e s (k + 1) with
         | true  -> true
         | false -> here
@@ -61,29 +62,57 @@ let place_part_loan : bytes -> u32 -> u32 -> u32 :=
     | _ -> place_part_type e ty (resolve e ty) path
 
 let place_part_type : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e old ty path -> match true with
-    | _ when type_kind e ty = type_option -> (
-      let held := type_first e ty;
-      let part := match path % 16 = place_held with
-        | true  -> place_part_loan e held (path / 16)
-        | false -> held;
-      match part = held with
-        | true  -> old
-        | false -> new_type e type_option part 0 0 0
-    )
-    | _ when opposite (type_kind e ty = type_product) -> old
-    | _ when 0 < component_label e ty                 -> old
-    | _ -> (
-      let first := type_first  e ty;
-      let rest  := type_second e ty;
-      let (part, after) := match 1 < path % 16 with
-        | true  -> (first, place_part_type e rest rest (path - 1))
-        | false -> (place_part_loan e first (path / 16), rest);
-      match true with
-        | _ when opposite (part = first) -> new_type e type_product part after 0 0
-        | _ when opposite (after = rest) -> new_type e type_product part after 0 0
-        | _                              -> old
-    )
+  | e old ty path -> (
+    let kind := type_kind e ty;
+    let step := path % 16;
+    let tail := path / 16;
+    match true with
+      | _ when kind = type_option -> match step = place_held with
+        | false -> old
+        | true  -> (
+          let held := type_first e ty;
+          let part := place_part_loan e held tail;
+          match part = held with
+            | true  -> old
+            | false -> new_type e type_option part 0 0 0
+        )
+      | _ when kind = type_array  -> match step = place_elem with
+        | false -> old
+        | true  -> (
+          let elem := type_first e ty;
+          let part := place_part_loan e elem tail;
+          match part = elem with
+            | true  -> old
+            | false -> new_type e type_array part (type_second e ty) 0 0
+        )
+      | _ when kind = type_arrow  -> match step = place_ret with
+        | false -> old
+        | true  -> (
+          let first := type_first  e ty;
+          let after := type_second e ty;
+          let dom   := place_loan e first;
+          let cod   := place_part_loan e after tail;
+          match dom = first with
+            | false -> new_type e type_arrow dom cod (type_effects e ty) 0
+            | true  -> match cod = after with
+              | true  -> old
+              | false -> new_type e type_arrow dom cod (type_effects e ty) 0
+        )
+      | _ when opposite (kind = type_product) -> old
+      | _ when 0 < component_label e ty       -> old
+      | _ -> (
+        let first := type_first  e ty;
+        let rest  := type_second e ty;
+        let (part, after) := match 1 < step with
+          | true  -> (first, place_part_type e rest rest (path - 1))
+          | false -> (place_part_loan e first tail, rest);
+        match part = first with
+          | false -> new_type e type_product part after 0 0
+          | true  -> match after = rest with
+            | true  -> old
+            | false -> new_type e type_product part after 0 0
+      )
+  )
 
 // The loan of the place for a shared loan of a value, or the type itself.
 let place_loan : bytes -> u32 -> u32 :=
@@ -123,32 +152,32 @@ let place_clause : bytes -> bytes -> u32 -> u32 :=
     | _ -> 0
 
 // The result of a function whose calls all give its inputs.
-let place_result : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e index count -> (
+let place_result : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e index count path -> (
     let old := declaration_type e index;
-    let ty  := place_result_type e old count;
+    let ty  := place_result_type e old count path;
     match ty = old with
       | true  -> false
       | false -> (
         let _ := set_declaration e index (declaration_state e index)
           (declaration_kind e index) ty;
         let _ := mark_type e (declaration_value e index) ty;
-        let _ := place_results b e (declared_mark + index + 1) count syntax_node_base
-          (load_word b 20);
+        let _ := place_results b e (declared_mark + index + 1) count path
+          syntax_node_base;
         true
       )
   )
 
-let place_result_type : bytes -> u32 -> u32 -> u32 :=
-  | e ty count -> match count with
-    | 0 -> place_loan e ty
+let place_result_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e ty count path -> match count with
+    | 0 -> place_part_loan e ty path
     | _ -> (
       let arrow := resolve e ty;
       match type_kind e arrow = type_arrow with
         | false -> ty
         | true  -> (
           let after := type_second e arrow;
-          let rest  := place_result_type e after (count - 1);
+          let rest  := place_result_type e after (count - 1) path;
           match rest = after with
             | true  -> ty
             | false ->
@@ -157,14 +186,47 @@ let place_result_type : bytes -> u32 -> u32 -> u32 :=
     )
 
 let place_results : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e mark count node last -> match node < last with
+  | b e mark count path node -> match node < load_word b 20 with
     | false -> 0
     | true  -> (
       let _ := match true with
         | _ when place_names b e mark node -> mark_type e node
-          (place_result_type e (marked_type b e node) count)
+          (place_result_type e (marked_type b e node) count path)
         | _ when place_called b e mark count node ->
-          mark_type e node (place_loan e (marked_type b e node))
+          mark_type e node (place_part_loan e (marked_type b e node) path)
         | _                                       -> 0;
-      place_results b e mark count (node + 20) last
+      place_results b e mark count path (node + 20)
+    )
+
+// A record field whose makers all give a place, and every projection of it.
+let place_field : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e field path ty -> (
+    let old := field_type e field;
+    let new := place_part_loan e old path;
+    match new = old with
+      | true  -> false
+      | false -> (
+        let _ := store_word e (field + 8) new;
+        let _ := place_field_selects b e (coda_fields_of e ty)
+          (field_name b (field_element e field)) path syntax_node_base;
+        true
+      )
+  )
+
+let place_field_selects : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e fields label path node -> match node < load_word b 20 with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node = tree_select with
+        | false -> 0
+        | true  -> (
+          let held := coda_labeled_type e
+            (coda_unloan e (marked_type b e (written_child b node)));
+          match true with
+            | _ when opposite (coda_fields_of e held = fields) -> 0
+            | _ when same_name b (next_sibling b (first_child b node)) label ->
+              mark_type e node (place_part_loan e (marked_type b e node) path)
+            | _                                                              -> 0
+        );
+      place_field_selects b e fields label path (node + 20)
     )
