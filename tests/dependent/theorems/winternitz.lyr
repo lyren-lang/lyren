@@ -1,0 +1,428 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(
+  compared, compare, otherwise, back, same, at_most, at_least, chained, minus,
+  minus_law, quotient, remainder, parts, remainder_below, quotient_most
+)
+let env.cases.(or, left, right, void, absurd, same_or_not, by_cases)
+let env.powers.(pow)
+
+// The one-time signatures of Winternitz, which XMSS and SPHINCS+ build on. Each digit
+// of the message, at most t, has a chain of hashes. Its start is secret, the end after
+// t steps is public, and the signature is the value after as many steps as the digit,
+// from which the verifier hashes the rest of the way. Whoever hashes further from a
+// signature raises a digit. A checksum of the digits prevents this: raising a digit of
+// the message lowers the checksum, and so one of its digits. So a valid signature of
+// another message gives two inputs with one hash, or a value that leads in one step or
+// more to a value that the signature showed. XMSS and SPHINCS+ give each step a mask
+// or a tweak of its own, where here one h serves each step. No counterpart in Mathlib
+// was found.
+//
+// h applied d times to x.
+let {pub} chain : (nat -> nat) -> nat -> nat -> nat :=
+  | h x -> elim (| (d : nat) -> nat) x (| (d y : nat) -> h y)
+
+// Digit j of x in base b, from the lowest.
+let {pub} digit : nat -> nat -> nat -> nat :=
+  | b ->
+    elim (| (j : nat) -> nat -> nat) (| (x : nat) -> remainder x b) (
+      | (j : nat) (r : nat -> nat) (x : nat) -> r (quotient x b)
+    )
+
+let {pub} sum : nat -> (nat -> nat) -> nat :=
+  | n f -> elim (| (k : nat) -> nat) 0 (| (k r : nat) -> r + f k) n
+
+// The digits below n of m are at most t.
+let {pub} digits : nat -> nat -> (nat -> nat) -> type 0 :=
+  | t n m -> ∀ (i : nat) -> i < n -> m i ≤ t
+
+// How far the digits are below t altogether, and its digits in base t + 1.
+let {pub} checksum : nat -> nat -> (nat -> nat) -> nat :=
+  | t n m -> sum n (| (i : nat) -> minus t (m i))
+
+let {pub} check : nat -> nat -> (nat -> nat) -> nat -> nat :=
+  | t n m j -> digit (t + 1) j (checksum t n m)
+
+// The ends of the chains from the keys k, and the values after d i steps.
+let {pub} public : (nat -> nat) -> nat -> (nat -> nat) -> nat -> nat :=
+  | h t k i -> chain h (k i) t
+
+let {pub} signed : (nat -> nat) -> (nat -> nat) -> (nat -> nat) -> nat -> nat :=
+  | h k d i -> chain h (k i) (d i)
+
+// The values s lead to the ends p in the steps that the digits d leave.
+let {pub} opens :
+  (nat -> nat) -> nat -> nat -> (nat -> nat) -> (nat -> nat) -> (nat -> nat) ->
+    type 0 :=
+  | h t n p d s -> ∀ (i : nat) -> i < n -> chain h (s i) (minus t (d i)) = p i
+
+// s signs the digits of m and c those of its checksum.
+let {pub} valid :
+  (nat -> nat) -> nat -> nat -> nat -> (nat -> nat) -> (nat -> nat) -> (nat -> nat) ->
+    (nat -> nat) -> (nat -> nat) -> type 0 :=
+  | h t n l p q m s c -> (opens h t n p m s, opens h t l q (check t n m) c)
+
+let cong : ∀ (f : nat -> nat) {x y : nat} -> x = y -> f x = f y := opaque
+  | f h -> elim (| (z : nat) (q : x = z) -> f x = f z) refl h
+
+let moved : ∀ (f : nat -> type 0) (x y : nat) -> x = y -> f x -> f y := opaque
+  | f x y e h -> elim (| (z : nat) (q : x = z) -> f z) h e
+
+let both_ways : ∀ (x y : nat) -> x ≤ y -> y ≤ x -> x = y := opaque
+  | x y a b -> same a b
+
+let chain_add :
+  ∀ (h : nat -> nat) (x a b : nat) -> chain h (chain h x a) b = chain h x (a + b) :=
+  opaque
+    | h x a ->
+      elim (| (b : nat) -> chain h (chain h x a) b = chain h x (a + b)) refl (
+        | (b : nat) (r : chain h (chain h x a) b = chain h x (a + b)) -> cong h r
+      )
+
+// The value after d steps reaches the end in the t - d steps that are left.
+let {pub} opened :
+  ∀ (h : nat -> nat) (x t d : nat) ->
+    d ≤ t -> chain h (chain h x d) (minus t d) = chain h x t := opaque
+      | h x t d l ->
+        chained (chain_add h x d (minus t d)) (cong (chain h x) (minus_law t d l))
+
+let digit_below : ∀ (b : nat) -> 1 ≤ b -> ∀ (j x : nat) -> digit b j x < b := opaque
+  | b o ->
+    elim (
+      | (j : nat) -> ∀ (x : nat) -> digit b j x < b
+    ) (| x -> remainder_below x b o) (
+      | (j : nat) (r : ∀ (x : nat) -> digit b j x < b) (x : nat) -> r (quotient x b)
+    )
+
+let checked : ∀ (t n l : nat) (m : nat -> nat) -> digits t l (check t n m) := opaque
+  | t n l m j a -> digit_below (t + 1) refl j (checksum t n m)
+
+// A signature opens the public key.
+let {pub} signs :
+  ∀ (h : nat -> nat) (t n l : nat) (sk ck m : nat -> nat) ->
+    digits t n m ->
+    valid h t n l (public h t sk) (public h t ck) m (signed h sk m) (
+      signed h ck (check t n m)
+    ) :=
+  opaque
+    | h t n l sk ck m g -> (
+      | i a -> opened h (sk i) t (m i) (g i a),
+      | j a -> opened h (ck j) t (check t n m j) (checked t n l m j a)
+    )
+
+// Two inputs with one hash.
+let {pub} collision : (nat -> nat) -> type 0 :=
+  | h -> (x : nat, y : nat, x = y -> void, h x = h y)
+
+// y leads to x in one step or more.
+let {pub} reach : (nat -> nat) -> nat -> nat -> type 0 :=
+  | h y x -> (e : nat, chain h y (e + 1) = x)
+
+// Some value s i below n leads to r i.
+let {pub} leads : (nat -> nat) -> nat -> (nat -> nat) -> (nat -> nat) -> type 0 :=
+  | h n s r -> (i : nat, i < n, reach h (s i) (r i))
+
+// What the signatures s and c of another message give, where r and q were shown.
+let {pub} broken :
+  (nat -> nat) -> nat -> nat -> (nat -> nat) -> (nat -> nat) -> (nat -> nat) ->
+    (nat -> nat) -> type 0 :=
+  | h n l s c r q -> or (collision h) (or (leads h n s r) (leads h l c q))
+
+// Chains that agree after k steps agree at their start, or h has a collision between.
+let meet :
+  ∀ (h : nat -> nat) (u x k : nat) ->
+    chain h u k = chain h x k -> or (collision h) (u = x) := opaque
+      | h u x ->
+        elim (
+          | (k : nat) -> chain h u k = chain h x k -> or (collision h) (u = x)
+        ) (| e -> right e) (
+          | (k : nat) (r : chain h u k = chain h x k -> or (collision h) (u = x))
+            (e : h (chain h u k) = h (chain h x k)) ->
+              by_cases (or (collision h) (u = x)) (
+                same_or_not (chain h u k) (chain h x k)
+              ) r (| d -> left (chain h u k, chain h x k, d, e))
+        )
+
+let lowered_by :
+  ∀ (h : nat -> nat) (y x e k : nat) ->
+    chain h (chain h y (e + 1)) k = chain h x k -> or (collision h) (reach h y x) :=
+  opaque
+    | h y x e k w ->
+      by_cases (or (collision h) (reach h y x)) (
+        meet h (chain h y (e + 1)) x k w
+      ) (| c -> left c) (| q -> right (e, q))
+
+// A lower digit leaves more steps.
+let apart : ∀ (t a b : nat) -> a < b -> b ≤ t -> minus t b < minus t a := opaque
+  | t a b g l -> at_most (minus_law t b l) + at_least (minus_law t a (g + l)) + g
+
+// A forged value y for a digit a below the digit b of x leads to x.
+let lowered :
+  ∀ (h : nat -> nat) (t a b y x : nat) ->
+    a < b -> b ≤ t -> chain h y (minus t a) = chain h x (minus t b) ->
+    or (collision h) (reach h y x) := opaque
+      | h t a b y x g l w ->
+        lowered_by h y x (minus (minus t a) (minus t b + 1)) (minus t b) (
+          chained (chain_add h y (minus (minus t a) (minus t b + 1) + 1) (minus t b)) (
+            chained (
+              cong (chain h y) (minus_law (minus t a) (minus t b + 1) (apart t a b g l))
+            ) w
+          )
+        )
+
+// A forged digit below the signed one on a chain from the keys k.
+let forged :
+  ∀ (h : nat -> nat) (t n : nat) (k d e s : nat -> nat) ->
+    digits t n d -> opens h t n (public h t k) e s -> (i : nat, i < n, e i < d i) ->
+    or (collision h) (leads h n s (signed h k d)) := opaque
+      | h t n k d e s g v f ->
+        by_cases (or (collision h) (leads h n s (signed h k d))) (
+          lowered h t (e f.0) (d f.0) (s f.0) (signed h k d f.0) f.1.1 (g f.0 f.1.0) (
+            chained (v f.0 f.1.0) (back (opened h (k f.0) t (d f.0) (g f.0 f.1.0)))
+          )
+        ) (| x -> left x) (| z -> right (f.0, f.1.0, z))
+
+let up : ∀ (i n : nat) -> i < n -> i < n + 1 := opaque
+  | i n l -> l
+
+let extend :
+  ∀ (m w : nat -> nat) (n : nat) ->
+    (∀ (i : nat) -> i < n -> m i ≤ w i) -> m n ≤ w n ->
+    ∀ (i : nat) -> i < n + 1 -> m i ≤ w i := opaque
+      | m w n u k i l ->
+        elim (| (z : compared (i + 1) n) -> m i ≤ w i) (| (g : i + 1 ≤ n) -> u i g) (
+          | (g : n < i + 1) ->
+            moved (| (z : nat) -> m z ≤ w z) n i (both_ways n i g l) k
+        ) (compare (i + 1) n)
+
+// Either some digit of w below n is below that of m, or none is.
+let scan :
+  ∀ (m w : nat -> nat) (n : nat) ->
+    or (i : nat, i < n, w i < m i) (∀ (i : nat) -> i < n -> m i ≤ w i) := opaque
+      | m w ->
+        elim (
+          | (n : nat) ->
+            or (i : nat, i < n, w i < m i) (∀ (i : nat) -> i < n -> m i ≤ w i)
+        ) (right (| i l -> absurd (m i ≤ w i) l)) (
+          | (n : nat)
+            (r : or (i : nat, i < n, w i < m i) (∀ (i : nat) -> i < n -> m i ≤ w i)) ->
+              by_cases (
+                or (i : nat, i < n + 1, w i < m i) (
+                  ∀ (i : nat) -> i < n + 1 -> m i ≤ w i
+                )
+              ) r (| f -> left (f.0, up f.0 n f.1.0, f.1.1)) (
+                | u ->
+                  elim (
+                    | (z : compared (m n) (w n)) ->
+                      or (i : nat, i < n + 1, w i < m i) (
+                        ∀ (i : nat) -> i < n + 1 -> m i ≤ w i
+                      )
+                  ) (
+                    | (k : m n ≤ w n) -> right (extend m w n u k)
+                  ) (| (k : w n < m n) -> left (n, refl, k)) (compare (m n) (w n))
+              )
+        )
+
+let sharp : ∀ (x y : nat) -> x ≤ y -> (x = y -> void) -> x < y := opaque
+  | x y l d ->
+    elim (| (z : compared (x + 1) y) -> x < y) (| (g : x + 1 ≤ y) -> g) (
+      | (g : y < x + 1) -> absurd (x < y) (d (both_ways x y l g))
+    ) (compare (x + 1) y)
+
+let sum_le :
+  ∀ (f g : nat -> nat) (n : nat) ->
+    (∀ (i : nat) -> i < n -> g i ≤ f i) -> sum n g ≤ sum n f := opaque
+      | f g ->
+        elim (
+          | (n : nat) -> (∀ (i : nat) -> i < n -> g i ≤ f i) -> sum n g ≤ sum n f
+        ) (| u -> refl) (
+          | (n : nat) (r : (∀ (i : nat) -> i < n -> g i ≤ f i) -> sum n g ≤ sum n f)
+            (u : ∀ (i : nat) -> i < n + 1 -> g i ≤ f i) -> r (| i l -> u i l) + u n refl
+        )
+
+let sum_below :
+  ∀ (f g : nat -> nat) (k n : nat) ->
+    (∀ (i : nat) -> i < n -> g i ≤ f i) -> k < n -> g k < f k -> sum n g < sum n f :=
+  opaque
+    | f g k ->
+      elim (
+        | (n : nat) ->
+          (∀ (i : nat) -> i < n -> g i ≤ f i) -> k < n -> g k < f k -> sum n g < sum n f
+      ) (| u l s -> absurd (sum 0 g < sum 0 f) l) (
+        | (n : nat) (
+          r :
+            (∀ (i : nat) -> i < n -> g i ≤ f i) -> k < n -> g k < f k ->
+              sum n g < sum n f
+        ) (u : ∀ (i : nat) -> i < n + 1 -> g i ≤ f i) (l : k < n + 1) (s : g k < f k) ->
+          elim (
+            | (z : compared (k + 1) n) -> sum (n + 1) g < sum (n + 1) f
+          ) (| (a : k + 1 ≤ n) -> r (| i b -> u i b) a s + u n refl) (
+            | (a : n < k + 1) ->
+              sum_le f g n (| i b -> u i b)
+                + moved (| (z : nat) -> g z < f z) k n (both_ways k n l a) s
+          ) (compare (k + 1) n)
+      )
+
+let sum_most :
+  ∀ (f : nat -> nat) (t n : nat) ->
+    (∀ (i : nat) -> i < n -> f i ≤ t) -> sum n f ≤ n * t := opaque
+      | f t ->
+        elim (
+          | (n : nat) -> (∀ (i : nat) -> i < n -> f i ≤ t) -> sum n f ≤ n * t
+        ) (| u -> refl) (
+          | (n : nat) (r : (∀ (i : nat) -> i < n -> f i ≤ t) -> sum n f ≤ n * t)
+            (u : ∀ (i : nat) -> i < n + 1 -> f i ≤ t) -> r (| i l -> u i l) + u n refl
+        )
+
+let minus_le : ∀ (t a b : nat) -> a ≤ b -> b ≤ t -> minus t b ≤ minus t a := opaque
+  | t a b g l -> at_most (minus_law t b l) + at_least (minus_law t a (g + l)) + g
+
+// Digits that grow somewhere and fall nowhere make the checksum smaller.
+let smaller :
+  ∀ (t n : nat) (m w : nat -> nat) ->
+    digits t n w -> (∀ (i : nat) -> i < n -> m i ≤ w i) ->
+    (i : nat, i < n, m i < w i) -> checksum t n w < checksum t n m := opaque
+      | t n m w b u d ->
+        sum_below (| (i : nat) -> minus t (m i)) (| (i : nat) -> minus t (w i)) d.0 n (
+          | i l -> minus_le t (m i) (w i) (u i l) (b i l)
+        ) d.1.0 (apart t (m d.0) (w d.0) d.1.1 (b d.0 d.1.0))
+
+// With n * t below (t + 1) ^ l the checksum has l digits.
+let fits :
+  ∀ (t n l : nat) (m : nat -> nat) ->
+    n * t < pow (t + 1) l -> digits t n m -> checksum t n m < pow (t + 1) l := opaque
+      | t n l m o g ->
+        sum_most (| (i : nat) -> minus t (m i)) t n (
+          | i a -> at_most (minus_law t (m i) (g i a))
+        ) + o
+
+let fewer : ∀ (b l y : nat) -> 1 ≤ b -> y < b * pow b l -> quotient y b < pow b l :=
+  opaque
+    | b l y o a ->
+      otherwise (quotient y b + 1) (pow b l) (
+        | (g : pow b l < quotient y b + 1) -> b * g + quotient_most y b o + a
+      )
+
+// Each digit below l of y in base b is at most that of x.
+let under : nat -> nat -> nat -> nat -> type 0 :=
+  | b l x y -> ∀ (j : nat) -> j < l -> digit b j y ≤ digit b j x
+
+// Then y is at most x if y is below b ^ l.
+let ordered : nat -> nat -> type 0 :=
+  | b l -> ∀ (x y : nat) -> y < pow b l -> under b l x y -> y ≤ x
+
+let digits_order : ∀ (b : nat) -> 1 ≤ b -> ∀ (l : nat) -> ordered b l := opaque
+  | b o ->
+    elim (| (l : nat) -> ordered b l) (| x y a u -> a) (
+      | (l : nat) (r : ordered b l) (x y : nat) (a : y < b * pow b l)
+        (u : under b (l + 1) x y) ->
+          at_least (parts y b o)
+            + b * r (quotient x b) (quotient y b) (fewer b l y o a) (
+              | j k -> u (j + 1) k
+            )
+            + u 0 refl
+            + at_most (parts x b o)
+    )
+
+// No digit of the message fell, so one of the checksum did.
+let checksum_fell :
+  ∀ (h : nat -> nat) (t n l : nat) (sk ck m w s c : nat -> nat) ->
+    n * t < pow (t + 1) l -> digits t n m -> digits t n w ->
+    valid h t n l (public h t sk) (public h t ck) w s c ->
+    (i : nat, i < n, m i = w i -> void) -> (∀ (i : nat) -> i < n -> m i ≤ w i) ->
+    broken h n l s c (signed h sk m) (signed h ck (check t n m)) := opaque
+      | h t n l sk ck m w s c o a b v d u ->
+        by_cases (
+          broken h n l s c (signed h sk m) (signed h ck (check t n m))
+        ) (scan (check t n m) (check t n w) l) (
+          | f ->
+            by_cases (broken h n l s c (signed h sk m) (signed h ck (check t n m))) (
+              forged h t l ck (check t n m) (check t n w) c (checked t n l m) v.1 f
+            ) (| x -> left x) (| y -> right (right y))
+        ) (
+          | g ->
+            absurd (broken h n l s c (signed h sk m) (signed h ck (check t n m))) (
+              digits_order (t + 1) refl l (checksum t n w) (checksum t n m) (
+                fits t n l m o a
+              ) g + smaller t n m w b u (
+                d.0,
+                d.1.0,
+                sharp (m d.0) (w d.0) (u d.0 d.1.0) d.1.1
+              )
+            )
+        )
+
+// A valid signature of another message w gives a collision of h or a value that leads
+// to a value of the signature of m.
+let {pub} winternitz :
+  ∀ (h : nat -> nat) (t n l : nat) (sk ck m w s c : nat -> nat) ->
+    n * t < pow (t + 1) l -> digits t n m -> digits t n w ->
+    valid h t n l (public h t sk) (public h t ck) w s c ->
+    (i : nat, i < n, m i = w i -> void) ->
+    broken h n l s c (signed h sk m) (signed h ck (check t n m)) := opaque
+      | h t n l sk ck m w s c o a b v d ->
+        by_cases (
+          broken h n l s c (signed h sk m) (signed h ck (check t n m))
+        ) (scan m w n) (
+          | f ->
+            by_cases (
+              broken h n l s c (signed h sk m) (signed h ck (check t n m))
+            ) (forged h t n sk m w s a v.0 f) (| x -> left x) (| y -> right (left y))
+        ) (| u -> checksum_fell h t n l sk ck m w s c o a b v d u)
+
+// Without the checksum, whoever has a signature hashes each value once more and so
+// signs the digits one higher.
+let {pub} raised :
+  ∀ (h : nat -> nat) (t n : nat) (k m : nat -> nat) ->
+    (∀ (i : nat) -> i < n -> m i < t) ->
+    opens h t n (public h t k) (| (i : nat) -> m i + 1) (
+      | (i : nat) -> h (signed h k m i)
+    ) :=
+  opaque
+    | h t n k m g i a -> opened h (k i) t (m i + 1) (g i a)
+
+// With SHA-256 and digits below 16, SPHINCS+ signs 64 digits and 3 of the checksum.
+let {pub} sphincs : 64 * 15 < pow 16 3 := refl
+
+let {pub} two_short : pow 16 2 ≤ 64 * 15 := refl
+
+let nothing : ∀ (h : nat -> nat) (t : nat) (p d s : nat -> nat) -> opens h t 0 p d s :=
+  opaque
+    | h t p d s j a -> absurd (chain h (s j) (minus t (d j)) = p j) a
+
+// The statement of winternitz without the bound on n * t.
+let {pub} unbounded : type 0 :=
+  ∀ (h : nat -> nat) (t n l : nat) (sk ck m w s c : nat -> nat) ->
+    digits t n m -> digits t n w ->
+    valid h t n l (public h t sk) (public h t ck) w s c ->
+    (i : nat, i < n, m i = w i -> void) ->
+    broken h n l s c (signed h sk m) (signed h ck (check t n m))
+
+let next : nat -> nat :=
+  | x -> x + 1
+
+let zeros : nat -> nat :=
+  | i -> 0
+
+let ones : nat -> nat :=
+  | i -> 1
+
+// The bound is needed. With h x = x + 1, one digit at most 1 and no digits of the
+// checksum, the raised signature of 0 signs 1, but h has no collision and no value
+// leads back.
+let {pub} bound_needed : unbounded -> void := opaque
+  | f -> by_cases void (
+    f next 1 1 0 zeros zeros zeros ones ones zeros (| i a -> refl) (| i a -> refl) (
+      raised next 1 1 zeros zeros (| i a -> refl),
+      nothing next 1 (public next 1 zeros) (check 1 1 ones) zeros
+    ) (
+      0,
+      refl,
+      | e -> at_least e
+    )
+  ) (
+    | x -> x.1.1.0 (both_ways x.0 x.1.0 (at_most x.1.1.1) (at_least x.1.1.1))
+  ) (| z -> by_cases void z (| y -> at_most y.1.1.1) (| y -> y.1.0))

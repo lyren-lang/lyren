@@ -73,6 +73,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [reed_solomon.lyr](reed_solomon.lyr) | polynomials.lyr | If the values of a polynomial with k coefficients are sent for m points, then up to e errors leave only one message if `k + 2 * e ≤ m`. If `k + 2 * e` is more than m, then some word comes from two messages with up to e errors each (code of Reed and Solomon) |
 | [schnorr.lyr](schnorr.lyr) | orders.lyr, residues.lyr | Who answers two challenges to one first message knows the secret exponent, and the messages of a proof tell nothing about it (zero knowledge proof of Schnorr). Who opens a commitment to two messages knows such an exponent too, and the commitment fits each message equally well (Pedersen) |
 | [merkle.lyr](merkle.lyr) | cases.lyr | One hash stands for a whole tree (Merkle). A short proof for an entry that is not there, or a second tree with the same hash, gives two inputs with one hash. An accepted proof also gives the hash of the tree after a change of its entry. The last hash of a history or a long message is as safe (Merkle and Damgård) |
+| [winternitz.lyr](winternitz.lyr) | powers.lyr | Each digit of a message has a chain of hashes, and a signature shows the value after as many steps as the digit (Winternitz). With a checksum of the digits in digits of its own, a valid signature of another message gives two inputs with one hash, or a value that leads to a shown one. Without enough digits for the checksum, whoever hashes a signature once more signs higher digits. With hashes of 256 bits and digits below 16, as in XMSS and SPHINCS+, the checksum needs 3 digits |
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
 | [categories.lyr](categories.lyr) | propositions.lyr | What a category and a set are, and that functions to a set form one. The next files share this |
 | [yoneda.lyr](yoneda.lyr) | categories.lyr | The transformations of the arrows into x to a presheaf f are the elements of `f x` (Yoneda). So the arrows into an object determine it, and a value is the same as a program in continuation-passing style |
@@ -196,6 +197,13 @@ fails, the log shows the first line of the reply of the checker below its name.
   `confused` has two trees with one hash where they do not. With this byte the length of
   a proof need not be known. Entries and hashes are numbers of any size. No counterpart
   in Mathlib was found.
+- **One-time signatures.** winternitz.lyr has no probabilities either. A forgery gives
+  a collision, or a value from which h reaches a value of the signature, and so a value
+  that h takes to a shown one. That both are hard to find is an assumption. A key signs
+  one message: a second signature shows lower values on some chains, and other messages
+  can then be signed. XMSS and SPHINCS+ hash each step with a mask or a tweak of its
+  own, and their proofs ask other properties of the hash. Digits and hashes are numbers
+  of any size. No counterpart in Mathlib was found.
 - **Finite sets.** `fin n` is a number with a proof that it is below `n`. Two such proofs
   convert, and an assumed `i` of `fin n` converts to `(i.0, l)` for any proof `l` of
   `i.0 < n`. Lemmas of pigeonhole.lyr still take the two apart explicitly.
