@@ -230,7 +230,7 @@ cmp "$D/sum.cw" "$D/passed.cw"
 
 | Pass | Effect | [Plan](../optimizations/values.md) |
 | --- | --- | --- |
-| `fold` | Literal eval, identities (`x×1`, `x-x`), [offset cancellation](../../tests/compiler/coda/graph/modules/offsets.coda) `(x±y)∓y`, [rejoined halves](shorter.md#halves-of-a-word), `bits`/`fbits` cancellation, literal switch → jump, [shorter tests](shorter.md) | S1, S2 |
+| `fold` | Literal eval, identities (`x×1`, `x-x`), [offset cancellation](../../tests/compiler/coda/graph/modules/offsets.coda) `(x±y)∓y`, [rejoined halves](shorter.md#halves-of-a-word), `bits`/`fbits` cancellation, literal switch → jump, [shorter tests](shorter.md), [chains of bit operations](bounds.md#chains-of-bit-operations) | S1, S2, S12 |
 | `dead` | Drops unused non-trapping ops, [quiet calls](#quiet-calls), unused `room`, dead block params | S5, I6 |
 | `share` | Dominated CSE fitting [frame limit](tails.md#values-kept-by-sharing), [rem from div](reduction.md#quotient-and-remainder), [divisibility tests](reduction.md#divisibility), [reassociated inner sums](shorter.md#sums-of-an-inner-sum) (≤ 3 hash probes/value) | S4 |
 | `pure` | Dominated CSE of [quiet calls](#quiet-calls) that only compute (incl. across actions and multi-result), or that also load, in one state of the memory | S4, I6 |

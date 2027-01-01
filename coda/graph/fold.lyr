@@ -19,7 +19,7 @@ let env.package.graph.flow
 
 let env.package.graph.number
 
-let env.package.graph.expression_bits
+let env.package.graph.bit_chains
 
 let env.package.graph.stand
 
@@ -35,15 +35,14 @@ let env.package.graph.undone
 
 let env.package.graph.real_folds
 
-// The first half of stand.spare can hold one alignment answer per value.
-// Start the table only on the first query. The byte behind it is 0 for an
-// edge of thread, 1 for a fresh function, 2 while its answers are in use.
-let answers := stand.spare + places.value_room
+// 0 on an edge of thread, whose bindings hold for no other one, and 1 in a function.
+let whole := stand.spare
 
 // Return how many values and switches changed.
 let {pub} function : bytes -> u32 -> u32 :=
   | b count -> (
-    let _ := put (b, answers, 1);
+    let _ := put (b, whole, 1);
+    let _ := regroup.forget b;
     blocks b 0 count 0
   )
 
@@ -110,7 +109,7 @@ let instructions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // Its answers must not survive the temporary bindings.
 let {pub} instruction : bytes -> u32 -> u32 -> u32 :=
   | b at v -> (
-    let _ := put (b, answers, 0);
+    let _ := put (b, whole, 0);
     reduce b at v
   )
 
@@ -120,12 +119,22 @@ let reduce : bytes -> u32 -> u32 -> u32 :=
     let op := code.operation b at;
     match op with
       | _ when words.is_pair op   -> match pair b at v with
-        | 0 -> narrower b at
+        | 0 -> match chain b at v op with
+          | 0 -> narrower b at
+          | _ -> 1
         | _ -> 1
       | _ when words.is_single op -> single b at v
       | _ when is_view op -> view b at v
       | _                 -> 0
   )
+
+// Operations on single bits. Those of thread would leave a note for one edge only.
+let chain : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at v op -> match get (b, whole) with
+    | 0                 -> 0
+    | _ when op - 8 < 5 -> bit_chains.reduce b at v
+    | _ when op = 3     -> bit_chains.reduce b at v
+    | _                 -> 0
 
 // `bits` and `from_bits` keep every bit, those of a NaN too. So one behind the other gives
 // what went in, and a literal stays the same number under another type. The numbers of the
@@ -278,103 +287,47 @@ let undo : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _                                        -> 0
   )
 
-// Fold constant pairs that give an identity, an absorbing constant or the inner value.
+// Two literals of a sum, a difference or a product that together change nothing, or give 0.
+// bit_chains.lyr has those of other operations.
 let folded_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b op type v x y -> (
-    let ok := match op < 4 with
-      | true  -> 0 < op
-      | false -> op - 8 < 2;
-    let xk := match stand.meaning_of x with
-      | stand.known       -> true
-      | stand.other_value -> false;
-    let yk := match stand.meaning_of y with
-      | stand.known       -> true
-      | stand.other_value -> false;
-    let comm := number.misses (op = 2);
-    let (inner, c2) := match true with
-      | _ when number.misses ok -> (0, 0)
-      | _ when yk -> match xk with
-        | true  -> (0, 0)
-        | false -> (x, y)
-      | _ when xk -> match comm with
-        | true  -> (y, x)
+  | b op type v x y -> match op - 1 < 3 with
+    | false -> 0
+    | true  -> (
+      let (inner, k) := beside_literal b op x y;
+      let at := match k with
+        | 0 -> 0
+        | _ -> stand.definition b inner;
+      let (root, c) := match stand.is_operation b at (op + 256 * type) with
         | false -> (0, 0)
-      | _         -> (0, 0);
-    let at := match c2 with
-      | 0 -> 0
-      | _ -> (
-        let def := stand.definition b inner;
-        match def with
-          | 0 -> 0
-          | _ when cells.load b def = op + 256 * type -> def
-          | _                                         -> 0
-      );
-    let (rx, c1) := match at with
-      | 0 -> (0, 0)
-      | _ -> (
-        let il  := cells.load b (at + 2) |> stand.resolve b;
-        let ir  := cells.load b (at + 4) |> stand.resolve b;
-        let ilk := match stand.meaning_of il with
-          | stand.known       -> true
-          | stand.other_value -> false;
-        let irk := match stand.meaning_of ir with
-          | stand.known       -> true
-          | stand.other_value -> false;
-        match true with
-          | _ when irk -> match ilk with
-            | true  -> (0, 0)
-            | false -> (il, ir)
-          | _ when ilk -> match comm with
-            | true  -> (ir, il)
-            | false -> (0, 0)
-          | _          -> (0, 0)
-      );
-    match c1 with
-      | 0 -> 0
-      | _ -> (
-        let comb := match op with
-          | 2 -> 1
-          | _ -> op;
-        let c1_low  := stand.low  b c1;
-        let c1_high := stand.high b c1;
-        let (_, lo, hi) := number.pair comb type c1_low c1_high
-          (stand.low b c2) (stand.high b c2);
-        let is_zero := match lo with
-          | 0 -> hi = 0
-          | _ -> false;
-        let is_one := match lo with
-          | 1 -> hi = 0
-          | _ -> false;
-        let is_same := match lo = c1_low with
-          | true  -> hi = c1_high
-          | false -> false;
-        let is_ones := match lo = 4294967295 with
-          | false -> false
-          | true  -> match type with
-            | 0 -> true
-            | _ -> hi = 4294967295;
-        match true with
-          | _ when op = 1 -> match is_zero with
-            | true  -> use b v rx
-            | false -> 0
-          | _ when op = 2 -> match is_zero with
-            | true  -> use b v rx
-            | false -> 0
-          | _ when op = 3 -> match true with
-            | _ when is_zero -> stand.set_literal b v 0 0
-            | _ when is_one  -> use b v rx
-            | _              -> 0
-          | _ when op = 8 -> match true with
-            | _ when is_zero -> stand.set_literal b v 0 0
-            | _ when is_same -> use b v inner
-            | _              -> 0
-          | _ when op = 9 -> match true with
-            | _ when is_ones -> stand.set_literal b v lo hi
-            | _ when is_same -> use b v inner
-            | _              -> 0
-          | _             -> 0
-      )
-  )
+        | true  -> beside_literal b op (operand b (at + 2)) (operand b (at + 4));
+      match c with
+        | 0 -> 0
+        | _ -> (
+          let sum := match op with
+            | 2 -> addition
+            | _ -> op;
+          let (_, low, high) := number.pair sum type (stand.low b c) (stand.high b c)
+            (stand.low b k) (stand.high b k);
+          match low with
+            | _ when 0 < high -> 0
+            | 0 when op = 3   -> stand.set_literal b v 0 0
+            | 0               -> use b v root
+            | 1 when op = 3   -> use b v root
+            | _               -> 0
+        )
+    )
+
+// The operand beside a literal, and this one, or (0, 0). A difference has it on the right.
+let beside_literal : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b op x y -> match stand.is_constant b x with
+    | false -> match stand.is_constant b y with
+      | true  -> (x, y)
+      | false -> (0, 0)
+    | true  -> match stand.is_constant b y with
+      | true  -> (0, 0)
+      | false -> match op with
+        | 2 -> (0, 0)
+        | _ -> (y, x)
 
 let both : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b op type v x y -> (
@@ -485,65 +438,13 @@ let sum : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b type v k x -> match special_of b type k with
-    | zero -> stand.set_literal b v 0 0
-    | one  -> use b v x
-    | ones -> 0
-    | ordinary -> match type with
-      | 0 when stand.low b k = 4 -> word_address b v k (stand.definition b x)
-      | _                        -> 0
-
-// The operation cell includes the width, as in undo_at.
-let unsigned_division := 4
-
-// Converting a field address to a word index and back clears the low two
-// bits. Use the address itself only if those bits were already zero.
-let word_address : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v four at -> match at with
-    | 0 -> 0
-    | _ when cells.load b at = unsigned_division ->
-      match stand.same b (operand b (at + 4)) four with
-        | false -> 0
-        | true  -> (
-          let p := operand b (at + 2);
-          match aligned b p with
-            | true  -> use b v p
-            | false -> 0
-        )
-    | _                                          -> 0
+    | zero     -> stand.set_literal b v 0 0
+    | one      -> use b v x
+    | ones     -> 0
+    | ordinary -> 0
 
 let operand : bytes -> u32 -> u32 :=
   | b place -> cells.load b place |> stand.resolve b
-
-// A single division can feed many products. Ask once for the address, even
-// if the answer is no. A resolved literal has no value number in spare.
-let aligned : bytes -> u32 -> bool :=
-  | b p -> match stand.meaning_of p with
-    | stand.known -> stand.low b p % 4 = 0
-    | stand.other_value -> match get (b, answers) with
-      | 0 -> alignment b p
-      | 1 -> (
-        let count := cells.load b places.value_count;
-        let _     := cells.clear b stand.spare (stand.spare + count + count % 2);
-        let _     := put (b, answers, 2);
-        remember b p
-      )
-      | _ -> match get (b, stand.spare + p) with
-        | 0 -> remember b p
-        | 1 -> true
-        | _ -> false
-
-let remember : bytes -> u32 -> bool :=
-  | b p -> (
-    let yes := alignment b p;
-    let _   := put (b, stand.spare + p, 2 - number.truth yes);
-    yes
-  )
-
-let alignment : bytes -> u32 -> bool :=
-  | b p -> (
-    let (_, may) := expression_bits.of_definition b (stand.definition b p);
-    may % 4 = 0
-  )
 
 let common : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b type v k x -> match special_of b type k with

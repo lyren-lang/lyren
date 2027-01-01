@@ -78,7 +78,6 @@ number of the old one comes back behind it.
 | `÷u`, `remu` | The interval for a divisor that is not zero. A division stays where the divisor can be zero |
 | `÷s`, `rems`, `≫s` | The unsigned rule where no operand has the first bit |
 | `zext`, `sext`, `wrap` | The low half. `zext (wrap x)` is `x` if the upper half of `x` is zero |
-| `(x ≪ k) ≫u k`, `(x ≫u k) ≪ k` | `x` itself if the first shift loses no bit that `x` can have, see [shifts_back](../../tests/compiler/coda/graph/modules/shifts_back.coda). Otherwise both stay, since a mask of more than 32 bits is a literal of its own on x86-64 |
 
 A test learns something about the word that it reads and about what gave that word, but not
 about what else was made of it. So a test of a half word asks the word of 64 bits behind it
@@ -137,6 +136,41 @@ kinds of guards.
 - **Two variable factors:** For `x` in `(a, b)` and `y` in `(c, d)`, `x*y - a*c = (x-a)*y + a*(y-c)` is divisible by the common power of two of the lowest set bits of `(b-a)*d` and `b*(d-c)` (wrapping to 0 mod `2^32` vanishes; using only `must` would miss free-bit products).
 
 [ranges.lyr](ranges.lyr) tracks masks across [joins](#bits-at-a-join) and loop inputs, treating [repeated operands](../../tests/compiler/coda/graph/modules/repeated_bits.coda) `x + x` as a shift and `x * x` as a square (distinct values with equal masks do not). Wasm [address spans](spans.lyr) use intervals. [fold.lyr](fold.lyr) queries [expression_bits.lyr](expression_bits.lyr) (3 levels of `i32` arithmetic/masks/XOR/shifts, comparisons `0..1`, byte/half loads; equal operands share masks even at depth limit) at `(p /u 4) * 4` ([word parts](../../tests/compiler/coda/graph/forward.md#word-parts)); `may % 4 == 0` proves word alignment. [product_bits.coda](../../tests/compiler/coda/graph/modules/product_bits.coda) tests `round`, `partial` (mod 4 can be 2), and `lookup` (low byte ≤ 252 drops `< 253` but keeps `< 252`). Verify new rules in [suite 52](../../tests/compiler/coda/graph/README.md#passes) with positive/negative controls; branch facts apply only where dominated.
+
+## Chains of bit operations
+
+`fold` goes down from each `and`, `or`, `xor`, logical shift and product by a power of two
+through operations of the same kinds, sums, differences and changes of the width, at most six
+of them. [bit_chains.lyr](bit_chains.lyr) keeps three words on the way: which bits of the
+result come from the value at hand, which of those are the other way round, and which bits are
+1 whatever comes. So any value on the way with the same type and the bits in their places
+gives the result by one `and` and one `or` or `xor` at most. What
+[expression_bits.lyr](expression_bits.lyr) knows of its bits often saves one of them or both:
+
+| Code | Result |
+| --- | --- |
+| `((x & 511) \| t) ⊕ t`, where `t` is a bit above | `x & 511` |
+| `((a & 15) \| ((b & 0xfff) ≪ 4)) ≫u 4` | `b & 0xfff` |
+| `((x ≪ 2) + 64) & 63` | `(x ≪ 2) & 63` |
+| `((x & 0xff) \| 0x300) ⊕ 0x100` | `(x & 0xff) \| 0x200` |
+| `((x & 0xf0f) \| 0xf0) & 0xff0` | `(x & 0xff0) \| 0xf0` |
+
+An operation on two values is no obstacle if one of them is known in each bit that matters. A
+sum and a difference also need that they carry into none of these: the other word has no bit
+up to the highest one, or both never meet in a bit, or a difference takes away only what is
+always there. `(x + 0x10000) & 0xffff` passes, `(x + 0x10000) & 0x1ffff` does not.
+
+The deepest value with the fewest operations wins. One operation has to replace two or more,
+and two have to replace three that nobody else reads. Where somebody else reads a
+value between, that one stays. Below it only a result without any operation counts, since a
+new operation would save nothing, and `ranges` can know more of the nearer value on a path. A new literal of 64 bits has to fit 32
+bits with a sign, or else the one that it replaces does not either and goes. On x86-64 any
+other one needs an instruction and a register of its own, so `(x ≪ 3) ≫u 3` stays in 64 bits
+where nothing is known of `x`, and becomes `x & 0x1fffffff` in 32.
+
+[known_bits](../../tests/compiler/coda/graph/modules/known_bits.coda) has each of these and the
+nearest case that stays, and [shifts_back](../../tests/compiler/coda/graph/modules/shifts_back.coda)
+the shifts that only move a word and bring it back.
 
 ## Carries
 

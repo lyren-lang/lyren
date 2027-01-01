@@ -1,0 +1,407 @@
+// Operations on single bits, one behind the other. Go down from an instruction through
+// and, or, xor, logical shifts, changes of the width, and sums that carry into no bit that
+// matters. On the way each bit of the result is a bit of the value below, or its opposite,
+// or already 0 or 1. So any value on the way can give the result by one `and` and one `or`
+// or `xor` at most, and what is known of its bits often saves one of them or both.
+//
+// This is one rule for both widths, see bounds.md. A word is a pair of halves, the lower one
+// first, and an i32 has zeros in the upper one.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.number.(misses)
+
+let env.package.graph.bit_facts
+
+let env.package.graph.wide_bounds
+
+let env.package.graph.wide_bounds.(is_same, made)
+
+let env.package.graph.expression_bits
+
+let env.package.graph.stand
+
+let env.package.graph.packed
+
+let env.package.graph.regroup
+
+// How many operations a way can have.
+let most_steps := 6
+
+let nothing    := 65535
+
+// What is known on the way. Three words: the bits of the
+// result that come from the value at hand, in the places that they have there, which of
+// them are the other way round, and which bits of the result are 1 whatever comes, in the
+// places of the result. The others are 0.
+let use    := stand.spare + 4
+
+let turned := use + 8
+
+let ones   := use + 16
+
+// How far the places of the value are above those of the result, and its type.
+let above := use + 24
+
+let type  := use + 28
+
+// The best form so far: the value, the literal of its `and`, and that of the other one,
+// whose operation is 0 if there is no form yet.
+let source := use + 32
+
+let and_at := use + 36
+
+let or_at  := use + 44
+
+let behind := use + 52
+
+// Return 1 if something shorter stands for v or takes its place.
+let {pub} reduce : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> (
+    let wide := cells.load b at / 256;
+    let _    := all wide |> keep b use;
+    let _    := cells.clear b turned (behind + 4);
+    let _    := cells.store4 b type wide;
+    descend b at v at 1 2
+  )
+
+// Pass the instruction at `here`, the last one of so many. The new code may have `most`
+// operations. Two of them only pay if nobody else reads what the way passes.
+let descend : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at v here steps most -> match step b here with
+    | 65535 -> note b at
+    | x     -> match form b at x steps most with
+      | 5    -> (
+        let _ := stand.set b v x;
+        1
+      )
+      | 4    -> (
+        let (low, high) := word b or_at;
+        stand.set_literal b v low high
+      )
+      | cost -> (
+        let place := match stand.is_constant b x with
+          | true  -> 0
+          | false -> stand.definition b x;
+        match place with
+          | 0 -> note b at
+          | _ when steps = most_steps -> note b at
+          | _ -> limited b x cost |> descend b at v place (steps + 1)
+      )
+
+// How many operations the new code may have below x. If somebody else reads x it stays.
+// Then an operation in place of this one saves nothing, and ranges.lyr may know more of x
+// than of what is below.
+let limited : bytes -> u32 -> u32 -> u32 :=
+  | b x cost -> match regroup.read_count b x with
+    | 1 -> cost
+    | _ -> 0
+
+// Pass the instruction at a place. Return the value below, or `nothing`.
+let step : bytes -> u32 -> u32 :=
+  | b at -> (
+    let op   := cells.load b at % 256;
+    let wide := cells.load b at / 256;
+    let x    := cells.load b (at + 2) |> stand.resolve b;
+    let _    := cells.store4 b type wide;
+    match op with
+      | 18 -> x
+      | 19 -> (
+        let _ := gone b (4294967295, 0) false;
+        x
+      )
+      | _ when words.is_pair op -> (
+        let y := cells.load b (at + 4) |> stand.resolve b;
+        match op with
+          | 3 when stand.is_constant b x -> scaled b 11 wide y x
+          | 3 -> scaled b 11 wide x y
+          | 4 -> scaled b 12 wide x y
+          | _ when op - 11 < 2 -> match stand.is_constant b y with
+            | true  -> stand.low b y % (32 + 32 * wide) |> shift b op wide x
+            | false -> nothing
+          | _ when op < 3     -> either b op x y (2 * op)
+          | _ when op - 8 < 3 -> either b op x y 0
+          | _                 -> nothing
+      )
+      | _                       -> nothing
+  )
+
+// A product or a quotient by a power of two is a shift, too.
+let scaled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op wide x y -> match stand.is_constant b y with
+    | false -> nothing
+    | true  -> match stand.high b y with
+      | 0 -> stand.low b y |> packed.exponent_of 0 |> shift b op wide x
+      | _ -> nothing
+
+// Only the bits in `left` still come from below. The others are 1 here, or 0.
+let gone : bytes -> (u32, u32) -> bool -> u32 :=
+  | b left set -> (
+    let now   := word b use;
+    let flips := word b turned;
+    let fixed := without now left;
+    let high  := match set with
+      | true  -> without fixed flips
+      | false -> common fixed flips;
+    let by := cells.load4 b above;
+    // To the places of the result.
+    let back := match by < 64 with
+      | true  -> made 12 high (by, 0)
+      | false -> made 11 high (0 - by, 0);
+    let _ := word b ones |> beside back |> keep b ones;
+    common now left |> keep b use
+  )
+
+// By 0 if nobody knows how far.
+let shift : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op wide x n -> match n with
+    | 0 -> nothing
+    | _ -> (
+      let whole := all wide;
+      let _     := gone b (made op whole (n, 0) |> common whole) false;
+      let _     := made (23 - op) (word b use) (n, 0) |> common whole |> keep b use;
+      let _  := made (23 - op) (word b turned) (n, 0) |> common whole |> keep b turned;
+      let by := cells.load4 b above;
+      let to := match op with
+        | 12 -> by + n
+        | _  -> by - n;
+      let _ := cells.store4 b above to;
+      x
+    )
+
+// An operation on two words, where one of them is known in each bit that matters. Try both
+// orders, but for a difference. At the second turn `turn` is 4.
+let either : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op x y turn -> (
+    let now := word b use;
+    let (must, may) := facts b y;
+    let ok := match without may must |> common now |> is_zero with
+      | false -> false
+      | true  -> match op < 3 with
+        | true  -> carries_nothing op now may (facts b x)
+        | false -> true;
+    match ok with
+      | true  -> (
+        let fixed := common now must;
+        let _     := match op with
+          | 8 -> gone b fixed false
+          | 9 -> gone b (without now fixed) true
+          | _ -> (
+            let flips := word b turned;
+            without flips fixed |> beside (without fixed flips) |> keep b turned
+          );
+        x
+      )
+      | false -> match turn with
+        | 4 -> nothing
+        | _ -> either b op y x 4
+  )
+
+// Whether a sum or a difference is an exclusive or in the bits that matter: if the other
+// word has none up to the highest one of these, or if both words never meet in a bit, or
+// if what goes is always there.
+let carries_nothing :
+  u32 -> (u32, u32) -> (u32, u32) -> ((u32, u32), (u32, u32)) -> bool :=
+  | op now other below -> (
+    let (low, high)  := now;
+    let (must, may)  := below;
+    let reach := match high with
+      | 0 -> (upto low, 0)
+      | _ -> (4294967295, upto high);
+    match common other reach |> is_zero with
+      | true  -> true
+      | false -> match op with
+        | 1 -> common other may |> is_zero
+        | _ -> without other must |> is_zero
+  )
+
+let upto : u32 -> u32 :=
+  | n -> (
+    let (_, may) := bit_facts.between 0 n;
+    may
+  )
+
+// Which bits a value of the type at hand always has, and which it can have.
+let facts : bytes -> u32 -> ((u32, u32), (u32, u32)) :=
+  | b x -> (
+    let (must, may) := expression_bits.of_word b x;
+    (must, cells.load4 b type |> all |> common may)
+  )
+
+// Find what makes the result of x, and keep it if it is the best so far. Return 5 if that
+// is x itself, 4 if it is a literal, or else how many operations the best one has.
+let form : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at x steps most -> match cells.load4 b type - cells.load b at / 256 with
+    | 0 when cells.load4 b above = 0 -> (
+      let (must, may)   := facts b x;
+      let (least, top)  := must;
+      let (ever,  last) := may;
+      // Both halves take the operation of both.
+      let op := without may must |> common (word b use) |> common (word b turned)
+        |> count_of;
+      let (used, clear, low) := half b 0 op least ever;
+      let (more, drop, high) := half b 4 op top   last;
+      let lost  := (clear, drop);
+      let added := (low, high);
+      let cost  := count_of lost + count_of added;
+      match count_of (used, more) with
+        // Nothing of x is left, so any word that it can be gives the literal.
+        | 0 -> (
+          let _ := without must lost |> beside added |> keep b or_at;
+          4
+        )
+        | _ when cost = 0         -> 5
+        | _ when steps < cost + 1 -> most
+        | _ when most < cost      -> most
+        | _ -> (
+          let first := chosen b at may lost;
+          match is_short b at first added with
+            | false -> most
+            | true  -> (
+              let _ := cells.store4 b source x;
+              let _ := keep b and_at first;
+              let _ := keep b or_at  added;
+              let _ := cells.store4 b behind (9 + op);
+              cost
+            )
+        )
+      )
+    | _                              -> most
+
+// One half of it: the bits that come from x, those that an `and` has to take away, and
+// those that come behind it with an `or`, or with an `xor` if `flips` is 1.
+let half : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b k flips must may -> (
+    let now   := cells.load4 b (use    + k);
+    let other := cells.load4 b (turned + k);
+    let free  := may - must;
+    let used  := bit_facts.both now free;
+    // The bits of x that are known, as they come out, and then all that are 1 for sure.
+    let known := must + other - 2 * bit_facts.both must other
+      |> bit_facts.both (now - used);
+    let high   := known + cells.load4 b (ones + k);
+    let raised := high - bit_facts.both high must;
+    // What an `xor` raises has to be 0 in front of it.
+    let first := flips * bit_facts.both raised free;
+    let lost  := may - used - bit_facts.both high may;
+    (used, lost + first, raised + bit_facts.both used other)
+  )
+
+// The literal of an `and`. Bits that x never has can be 0 or 1 there, so take the one that
+// stands there already if it does.
+let chosen : bytes -> u32 -> (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | b at may lost -> match is_zero lost with
+    | true  -> cells.load b at / 256 |> all
+    | false -> (
+      let least := without may lost;
+      let own   := literal_of b at;
+      match cells.load b at % 256 with
+        | 8 when is_same (common own may) least -> own
+        | _                                     -> least
+    )
+
+// The literal on the right of an instruction, or 0.
+let literal_of : bytes -> u32 -> (u32, u32) :=
+  | b at -> (
+    let y := cells.load b (at + 4) |> stand.resolve b;
+    match stand.meaning_of y with
+      | stand.known       -> (stand.low b y, stand.high b y)
+      | stand.other_value -> (0, 0)
+  )
+
+// Whether each processor has the literal in few instructions. On x86-64 one of 64 bits has
+// to be the sign of its lower half, or stands in a register of its own.
+let is_cheap : u32 -> (u32, u32) -> bool :=
+  | type x -> (
+    let (low, high) := x;
+    match high with
+      | _ when type = 0 -> true
+      | 0               -> low < 2147483648
+      | 4294967295      -> 2147483647 < low
+      | _               -> false
+  )
+
+// New literals are no larger than the one that goes.
+let is_short : bytes -> u32 -> (u32, u32) -> (u32, u32) -> bool :=
+  | b at mask other -> (
+    let wide := cells.load b at / 256;
+    match literal_of b at |> is_cheap wide with
+      | false -> true
+      | true  -> match is_cheap wide mask with
+        | false -> is_same mask (4294967295, 0)
+        | true  -> is_cheap wide other
+  )
+
+let note : bytes -> u32 -> u32 :=
+  | b at -> match cells.load4 b behind with
+    | 0 -> 0
+    // The writer makes the literals. There has to be room for both.
+    | _ when stand.literal_room < stand.literals_of b + 2 -> 0
+    | op -> (
+      let first  := row_of b (word b and_at) (cells.load b at / 256 |> all);
+      let second := row_of b (word b or_at) (0, 0);
+      let place  := regroup.note_of b at;
+      let _      := cells.store4 b place (cells.load4 b source + 65536 * first);
+      let _      := cells.store4 b (place + 4) (second + 65536 * op);
+      let _      := regroup.move_to b at regroup.with_bits;
+      stand.shape b
+    )
+
+// The row of a new literal, or 0 if an operation with it would change nothing.
+let row_of : bytes -> (u32, u32) -> (u32, u32) -> u32 :=
+  | b k neutral -> match is_same k neutral with
+    | true  -> 0
+    | false -> (
+      let n := stand.literals_of b;
+      let _ := keep b (stand.literals + 8 * n) k;
+      let _ := stand.keep_literals b (n + 1);
+      stand.base + n
+    )
+
+let count_of : (u32, u32) -> u32 :=
+  | x -> match is_zero x with
+    | true  -> 0
+    | false -> 1
+
+// A word of the state.
+let word : bytes -> u32 -> (u32, u32) :=
+  | b place -> (cells.load4 b place, cells.load4 b (place + 4))
+
+let keep : bytes -> u32 -> (u32, u32) -> u32 :=
+  | b place x -> (
+    let (low, high) := x;
+    let _ := cells.store4 b place low;
+    cells.store4 b (place + 4) high
+  )
+
+let all : u32 -> (u32, u32) :=
+  | type -> (4294967295, 0 - type)
+
+let common : (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | x y -> (
+    let (a, b) := x;
+    let (c, d) := y;
+    (bit_facts.both a c, bit_facts.both b d)
+  )
+
+let without : (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | x y -> (
+    let (a, b) := x;
+    let (c, d) := y;
+    (a - bit_facts.both a c, b - bit_facts.both b d)
+  )
+
+// The sum of two words that share no bit, as the halves cannot carry.
+let beside : (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | x y -> (
+    let (a, b) := x;
+    let (c, d) := y;
+    (a + c, b + d)
+  )
+
+let is_zero : (u32, u32) -> bool :=
+  | x -> is_same x (0, 0)
