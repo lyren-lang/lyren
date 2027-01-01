@@ -270,10 +270,7 @@ Modules using `select_output` or spawning processes include `send` and leave `SI
 
 With no `mremap`, a 0-byte `memcpy` to address 0 returns the memory base. Argument lists use 5 pages behind memory (`host_exec` passes an empty env pointer; `host_command` copies `_NSGetEnviron` to address 16; tested by [`started.lyr`](../../tests/compiler/darwin/started.lyr)). Because macOS caps args+env at 1 MiB total, `arg_is` reserves 16 pages (also holding lists).
 
-Every C import declares `stack` 32 KiB ([`stack.lyr`](../system/stack.lyr), [verified at startup](../system/README.md#the-stack-of-c)). Unimplemented imports fail with `unsupported import N` only if actually called; workers, multi-fd/signal waits, and sockets fall back to the [process linker](../../lyren/generate/program.md#through-coda). Single-byte readers with process imports also get a retrying `take`. Tested by [`lifted.lyr`](../../tests/compiler/darwin/lifted.lyr). Only process images may exceed 15 MiB memory, encoding `log2(bytes)` in the last header byte (`24` = 16 MiB through `30` = 1 GiB).
-
-For a filter or process above 15 MiB, the last header byte is the base-two
-logarithm of its memory in bytes, from 24 for 16 MiB to 30 for 1 GiB.
+Every C import declares `stack` 32 KiB ([`stack.lyr`](../system/stack.lyr), [verified at startup](../system/README.md#the-stack-of-c)). Unimplemented imports fail with `unsupported import N` only if actually called; workers, multi-fd/signal waits, and sockets fall back to the [process linker](../../lyren/generate/program.md#through-coda). Single-byte readers with process imports also get a retrying `take`. Tested by [`lifted.lyr`](../../tests/compiler/darwin/lifted.lyr). The last header byte of a filter or a process is its memory in MiB up to 15, and `log2(bytes)` above that (`24` = 16 MiB through `30` = 1 GiB).
 
 ### On Windows
 
