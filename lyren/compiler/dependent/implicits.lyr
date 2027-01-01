@@ -11,13 +11,14 @@ let env.package.dependent.check
 let env.package.dependent.check.(applied, argument, contextual_at, fits, infer_at)
 let env.package.dependent.evidence
 let env.package.dependent.faces.(atom)
+let env.package.dependent.indices.(hint, hint_for, known_result, solution)
 let env.package.dependent.kernel_calls.(bind_argument)
 let env.package.dependent.kernel_sums.(head_of, last_codomain)
 let env.package.dependent.kernel_uses.(enter_binding, switch_scope)
 let env.package.dependent.nested
 let env.package.dependent.numbers
 let env.package.dependent.solutions.(
-  family_rank, impossible_index, level_base, solution, unshift, with_rank
+  family_rank, impossible_index, level_base, unshift, with_rank
 )
 let env.package.dependent.substitution
 let env.package.dependent.substitution.(apply, convertible, instance, point, project)
@@ -66,8 +67,8 @@ let named_rank : bytes -> u32 -> u32 -> u32 :=
 // A positional argument fills the first explicit input. The type wanted of
 // a constructor's call fixes its implicit inputs, so its payload checks
 // against a known domain.
-let {super} positional : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b env fn arg expected more -> (
+let {super} positional : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env fn arg expected next -> (
     let head   := head_of b (first b fn);
     let wanted := match tag_of b head with
       | 50 -> expected
@@ -79,15 +80,15 @@ let {super} positional : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
       | 0 -> 0
       | _ -> implicit_inputs b env fn arg 0 wanted;
     match filled with
-      | 0 -> inferred_call b env fn arg wanted more
+      | 0 -> inferred_call b env fn arg wanted expected next
       | _ -> applied b env filled (argument b env filled arg)
   )
 
 // Infer the argument once at the multiplier of its input, since inference
 // records each occurrence. Fill and check in one pass, so an input
 // that waits for a later argument does not restart earlier solutions.
-let inferred_call : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b env fn arg wanted more -> (
+let inferred_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env fn arg wanted result next -> (
     let explicit := terms.explicit_after b (second b fn);
     match explicit with
       | 0 -> reject_at b 36 arg
@@ -97,7 +98,8 @@ let inferred_call : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
           | 2 -> numeric_domain b (second b explicit)
           | _ -> 0;
         let entry := contextual_at b env arg m expected;
-        filled_call b env env fn arg entry wanted more
+        let clue  := hint_for b env wanted result next;
+        filled_call b env env fn arg entry clue (0 < next)
       )
   )
 
@@ -121,7 +123,7 @@ let implicit_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match true with
       | _ when arena.failed b -> 0
       | _ when terms.implicit_input b ty -> (
-        let (value, _) := implicit_value b env env ty arg actual wanted;
+        let (value, _) := implicit_value b env env ty arg actual (known_result wanted);
         let filled := match tag_of b value with
           | 0  -> 0
           | 14 -> 0
@@ -136,9 +138,9 @@ let implicit_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // from the call's scope, without the inputs that wait in env. Diagnostics
 // need the original candidate, including zero when matching found none.
 let implicit_value :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b env scope ty arg actual wanted -> (
-    let found := solution b env ty actual wanted;
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> hint -> (u32, u32) :=
+  | b env scope ty arg actual clue -> (
+    let found := solution b env ty actual clue;
     let value := match tag_of b ty with
       | 17               -> found
       | _ when 0 < found -> inhabits b env arg found (second b ty)
@@ -482,13 +484,13 @@ let given : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
 // that a later argument tells waits for it, so either nat is the function
 // | {v : level} -> either {u := 1} {v := v} nat. Any other one rejects the call (E36).
 let filled_call :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b env scope fn arg entry wanted more -> (
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> hint -> bool -> u32 :=
+  | b env scope fn arg entry clue more -> (
     let ty := second b fn;
     match terms.implicit_input b ty with
       | false -> given b env fn arg entry more
       | true  -> (
-        let (value, found) := implicit_value b env scope ty arg (second b entry) wanted;
+        let (value, found) := implicit_value b env scope ty arg (second b entry) clue;
         let missing := match tag_of b value with
           | 0  -> true
           | 14 -> true
@@ -496,11 +498,11 @@ let filled_call :
         match true with
           | _ when arena.failed b -> 0
           | _ when missing -> match told_later b ty with
-            | true  -> kept_open b env scope fn arg entry wanted
-            | false -> unfilled b env ty arg (second b entry) wanted value found
+            | true  -> kept_open b env scope fn arg entry clue
+            | false -> unfilled b env ty arg (second b entry) clue value found
           | _ -> (
             let next := calls.supplied b env fn value true;
-            filled_call b env scope next arg entry wanted more |> spent b env ty value
+            filled_call b env scope next arg entry clue more |> spent b env ty value
           )
       )
   )
@@ -508,8 +510,8 @@ let filled_call :
 // The call as a function of its first implicit input. The argument was checked before
 // this input came into scope, so none of its names can mean it. Finish
 // the call inside the new lambda before returning to the outer arguments.
-let kept_open : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env scope fn arg entry wanted -> (
+let kept_open : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> hint -> u32 :=
+  | b env scope fn arg entry clue -> (
     let ty     := second b fn;
     let old    := first b ty;
     let domain := second b ty;
@@ -520,7 +522,7 @@ let kept_open : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let inner  := node b 18 0 (third b old) local env;
     let _      := enter_binding b env (third b old) local inner;
     let next   := applied b inner fn value;
-    let body   := filled_call b inner scope next arg entry wanted false;
+    let body   := filled_call b inner scope next arg entry clue false;
     let _      := switch_scope b inner env;
     let term   := node b 12 0 key domain (first b body);
     typed b term (node b (tag_of b ty) 0 key domain (second b body))
@@ -582,9 +584,9 @@ let named_at : bytes -> u32 -> u32 -> bool :=
 // Say why an implicit input got no value. If the type of the next argument names it, show
 // this type and the one of the argument. They clash if no number makes them one, as n + 1
 // and 0 (E37). Else other choices may fit, or nothing determines the input (E36).
-let unfilled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env ty arg actual wanted detail found -> (
-    let (domain, named) := partly_filled b env ty actual wanted false found;
+let unfilled : bytes -> u32 -> u32 -> u32 -> u32 -> hint -> u32 -> u32 -> u32 :=
+  | b env ty arg actual clue detail found -> (
+    let (domain, named) := partly_filled b env ty actual clue false found;
     match true with
       | _ when arena.failed b -> 0
       // A later index may have erased the missing one, as in n * 0.
@@ -606,8 +608,8 @@ let unfilled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // candidate and solve only the remaining inputs. Remember whether the
 // explicit domain names an input that matching could not determine.
 let partly_filled :
-  bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, bool) :=
-  | b env ty actual wanted named value -> (
+  bytes -> u32 -> u32 -> u32 -> hint -> bool -> u32 -> (u32, bool) :=
+  | b env ty actual clue named value -> (
     let (next, seen) := match value with
       | 0 when names_implicit b ty -> (third b ty, true)
       | 0 -> (third b ty, named)
@@ -615,10 +617,10 @@ let partly_filled :
     match terms.implicit_input b next with
       | false -> (second b next, seen)
       | true  -> (
-        let found := solution b env next actual wanted;
+        let found := solution b env next actual clue;
         match arena.failed b with
           | true  -> (0, seen)
-          | false -> partly_filled b env next actual wanted seen found
+          | false -> partly_filled b env next actual clue seen found
       )
   )
 

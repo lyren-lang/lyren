@@ -63,7 +63,20 @@ When a natural is still unknown, try the other implicit naturals before
 the next explicit input. For instance, matching `p (n + m) m` against
 `p (a + b) b` determines `m = b`. Substitute it in the type and try
 `n` again. This gives `n = a` in either binder order. The same step can
-use an expected result type. It does not inspect later arguments.
+use an expected result type.
+
+[Combine constraints](indices.lyr) from adjacent arguments when a
+natural is still missing. Suppose `get` takes `x : p (n + m)` and
+`y : p m` after its implicit naturals. For `get x y` with `x : p (a + b)`
+and `y : p b`, the declared type of `y` gives `m = b` and then `n = a`.
+A final call with argument `x` and result `p m` can use an expected
+`p b` in the same way. A constructor still tries its result first.
+
+Only a bare name in the scope of the call can supply a later argument's
+type. Look it up without visiting its value or charging a use. Do not
+cross an intervening implicit input or substitute an unchecked argument.
+The later argument still checks at its own multiplier. An input absent
+from the current domain can [wait for a later argument](#inputs-that-wait).
 
 Each round must determine at least one new input. The caller still
 supplies every value in declaration order and checks its uses. Two
