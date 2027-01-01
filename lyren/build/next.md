@@ -150,7 +150,10 @@ A type does not tell that a function
 [spawns for its caller](../elaborate/recursion.md#tasks-for-the-scope-of-a-caller),
 so the extractor stops at a `spawn` outside of any `with scope` in its function.
 Only a module with callable exports or the entry point
-contributes an object to `coda_link` after excluding standard modules.
+contributes an object to `coda_link`. That holds for a module of the standard library as
+well, since [cuts have stubs](../coda/split/README.md#what-another-module-gets) for its
+functions. So the room that a program has does not depend on how large the library is that it
+imports. `lyr check` takes the modules of the library as they are.
 Only those cuts ask `lsp_check M` for type marks. The others use
 `lsp_check C`, keeping the same scope, type, settlement and staging
 checks. The [staging test](tests/separate_declarations.lyr) records
@@ -254,9 +257,9 @@ compare an exported constant with a function whose body stays out of
 the interface.
 
 Request `B` starts with the module count, the framed package header
-and the framed interfaces. Each non-standard target supplies its index,
-framed closing header and framed source. Interface flag 16 says that every import path
-is empty, including the core imports kept only for their text. No source
+and the framed interfaces. Each target supplies its index, framed closing
+header and framed source. Interface flag 16 says that every import path is
+empty, including the core imports kept only for their text. No source
 identifier can then select another module. The driver sends a zero-length
 source frame for this target in a batch. A single cut still takes the
 whole source because it returns the assembled unit. The module count

@@ -177,9 +177,8 @@ let ap_imported : bytes -> bytes -> u32 -> u32 -> bool :=
 // Whether a public function has one instance and a type that its stub can repeat. Only its
 // text or its stub tells the cycles that it takes part in, see cycle.lyr.
 let ap_has_one_form :
-  bytes -> bool -> bool -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b is_std is_pub name sig clause arity -> match true with
-    | _ when is_std          -> false
+  bytes -> bool -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b is_pub name sig clause arity -> match true with
     | _ when opposite is_pub -> false
     | _ when sig = 0         -> false
     | _ when clause = 0      -> false
@@ -188,6 +187,84 @@ let ap_has_one_form :
     | _ when ex_has_braced b (first_child b (first_child b clause)) -> false
     | _ when ex_sig_blocked b sig -> false
     | _ -> opposite (ap_is_operation b name (next_sibling b sig))
+
+// How many inputs the clause of a function has, or 0 if its module alone does not tell.
+// In `| integer n ->` the first name can be a constructor that the module imports. Then
+// both are one input, and only a type with a single arrow says so. If the type has fewer
+// arrows than that in any other case, a name hides some or `| box x ->` is one input.
+let ap_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b w sig clause -> match clause with
+    | 0 -> 0
+    | _ -> (
+      let header := first_child b (first_child b clause);
+      let heads  := match ap_heads b w header with
+        | true  -> true
+        | false -> ap_arm_heads b w (last_sibling b (first_child b clause));
+      let arrows := ap_arrows b (first_child b sig) 0;
+      let count  := ex_clause_arity b header 0;
+      match true with
+        | _ when heads -> match arrows with
+          | 1 -> 1
+          | _ -> 0
+        | _ when arrows < count -> 0
+        | _                     -> count
+    )
+
+// Whether a name from elsewhere stands in front of another pattern.
+let ap_heads : bytes -> bytes -> u32 -> bool :=
+  | b w atom -> match atom with
+    | 0 -> false
+    | _ -> match next_sibling b atom with
+      | 0    -> false
+      | next -> match node_kind b atom with
+        | 1 when ap_comes_in b w atom (load_word w ex_imp_count) -> true
+        | _                                                      -> ap_heads b w next
+
+let ap_comes_in : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b w name left -> match left with
+    | 0 -> false
+    | _ -> match ap_import_names b w name (left - 1) with
+      | true  -> true
+      | false -> ap_comes_in b w name (left - 1)
+
+let ap_import_names : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b w name i -> (
+    let (leaf, n, _, _, _, _) := ex_import_fields w i;
+    let at := syntax_source_base + node_start b name;
+    match node_end b name - node_start b name = n with
+      | false -> false
+      | true  -> sp_eq w (ex_text_buf + leaf) b at n
+  )
+
+// The parser joins the clauses of a function to one whose body matches all inputs. Each
+// arm has the patterns of its clause there.
+let ap_arm_heads : bytes -> bytes -> u32 -> bool :=
+  | b w body -> match node_with b body tree_match match_of_clauses with
+    | false -> false
+    | true  ->
+      ap_each_arm_heads b w (first_child b (last_sibling b (first_child b body)))
+
+let ap_each_arm_heads : bytes -> bytes -> u32 -> bool :=
+  | b w arm -> match arm with
+    | 0 -> false
+    | _ -> match ap_parts_head b w (first_child b (first_child b arm)) with
+      | true  -> true
+      | false -> ap_each_arm_heads b w (next_sibling b arm)
+
+let ap_parts_head : bytes -> bytes -> u32 -> bool :=
+  | b w pattern -> match node_kind b pattern with
+    | _ when pattern = 0 -> false
+    | 8 -> ap_parts_head b w (first_child b pattern)
+    | 9 -> ap_heads b w (first_child b pattern)
+    | _ -> ap_heads b w pattern
+
+let ap_arrows : bytes -> u32 -> u32 -> u32 :=
+  | b ty count -> match true with
+    | _ when node_with b ty tree_group 40       -> ap_arrows b (first_child b ty) count
+    | _ when node_with b ty tree_infix ap_slash -> ap_arrows b (first_child b ty) count
+    | _ when node_with b ty tree_infix ap_arrow ->
+      ap_arrows b (next_sibling b (first_child b ty)) (count + 1)
+    | _                                         -> count
 
 let ex_clause_arity : bytes -> u32 -> u32 -> u32 :=
   | b pat n -> match pat with

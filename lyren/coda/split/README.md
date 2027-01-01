@@ -7,17 +7,25 @@ together. Both ways [have to agree](../../.x/spec/32-toolchain.md#modules-built-
 
 ## What another module gets
 
-| A declaration outside of the standard library | In an interface |
+| A declaration | In an interface |
 | --- | --- |
 | A function with a written type that has one instance | A stub, which is a call of the object that has the function |
 | A function whose type holds a function or an operation of the program | Its text |
 | A function whose type holds an array with a length that only a value tells | Its text |
 | A function that gives a lambda | Its text |
+| A function whose module does not tell how many inputs its clauses have | Its text |
 | An operation, a type, a value, a generic function | Its text |
 
-[apart.lyr](apart.lyr) finds the kinds from the second to the fourth. A text is compiled
-again in each module that uses it, so the function runs as if it stood there. Each kind
-has a reason:
+The standard library is no exception. `env.std.sqlite.queries` and what it uses fill a tree,
+so a cut that had its bodies left a program room for about 50 small functions. A check
+takes the modules of the library as they are and looks only at the program. A build needs an
+object of each of them that has a stub, and checks it then. The cache keeps these objects.
+
+[apart.lyr](apart.lyr) finds the kinds from the second to the fourth. In the
+fifth, as in `| integer n ->`, the first name can be a constructor that the module imports,
+and then both are one input. Only a type with a single arrow tells. A text is compiled again
+in each module that uses it, so the function runs as if it stood there. Each kind has a
+reason:
 
 - Coda chooses for each object whether a function value is the address of its code and of
   what it captures, or a number of a closure in that object
@@ -54,7 +62,7 @@ splitter misses is refused and never read wrongly.
 ## Code that runs early
 
 `comptime` runs while a cut is built, and the evaluator can call no stub. So if a module
-outside of the standard library has such code, the driver asks for the interfaces once
+has such code, the driver asks for the interfaces once
 more with `F`. There each stub brings the text that it stands for. [early.lyr](early.lyr)
 follows the names from such code through all modules, and a cut takes the texts of what it
 meets. Everything else in the cut stays a stub, so a program without `comptime` has the
@@ -73,8 +81,7 @@ Each declaration in an interface starts with one byte:
 | 8 | Its value has code that runs early. Only `F` sets it |
 | 16 | Behind the stub and its names stands the whole text, with its length in front. Only `F` sets it |
 
-The byte of a module has 64 if the module has such code and is none of the standard
-library. This is a format between tools of one build, and no file keeps it.
+The byte of a module has 64 if the module has such code. This is a format between tools of one build, and no file keeps it.
 
 ## What is refused only here
 
