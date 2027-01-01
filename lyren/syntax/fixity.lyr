@@ -52,9 +52,10 @@ let fx_follow : bytes -> unit_grammar :=
     // Ordered spellings can borrow the layout stack, including this word.
     let seen := block_cut b syntax_node_base;
     let _    := forget_steps b;
-    let _    := store_word b fx_count  13;
-    let _    := store_word b fx_budget 1000000;
-    let _    := store_word b fx_normal 0;
+    let _    := store_word b fx_count   13;
+    let _    := store_word b fx_budget  1000000;
+    let _    := store_word b fx_normal  0;
+    let _    := store_word b fx_aliases 0;
     let _    := fx_collect b 0 0;
     let _    := fx_validate b 0 0 (fx_section b 0);
     let last := load_word b fx_count;
@@ -62,10 +63,12 @@ let fx_follow : bytes -> unit_grammar :=
     let _    := fx_bounds b 2  last;
     let _    := fx_finish b 13 last;
     let _    := fx_install b 0;
+    let _    := fx_hide    b 0;
     let _    := fx_imports b 0 (fx_section b 0);
     let _    := fx_usage   b 0 (fx_section b 0);
     match repairs b with
       | 0 -> (
+        let _ := fx_offsets b (load_word b fx_ops);
         let _ := fx_pack b 0 0;
         let _ := block_set_cut b syntax_node_base seen;
         grammar_extended
@@ -84,6 +87,8 @@ let fx_ops    : u32 := syntax_table_base + 4100
 let fx_budget : u32 := syntax_table_base + 4104
 
 let fx_rows   : u32 := syntax_table_base + 4128
+
+let fx_aliases : u32 := syntax_table_base + 4132
 
 // The token table does not change during this search. Do not read the
 // tail of a possible operator unless a let introduces a pattern.
@@ -135,11 +140,13 @@ let fx_collect : bytes -> u32 -> u32 -> u32 :=
         | _ when fx_claims b head         -> fx_break b (head + 2) broken_reserved
         | _ when token_kind b head = 40 -> match depth with
           | _ when opposite (fx_hole b (head + 1)) -> fx_collect b (i + 1) depth
-          | 0 -> fx_header b head
-          | _ when fx_glyph b (head + 2) -> fx_break   b (head + 2) broken_local
-          | _                            -> fx_collect b (i    + 1) depth
+          | 0 -> fx_header b head 0 0
+          | _ when opposite (fx_glyph b (head + 2)) -> fx_collect b (i + 1) depth
+          | _ when head = i + 1 -> fx_header b head depth (fx_end b head 1)
+          | _                   -> fx_break b (head + 2) broken_local
         | _ when 0 < depth -> fx_collect b (i + 1) depth
         | _ when fx_word b (head + 2) "precedence" -> fx_descriptor b i head
+        | _ when fx_plain_alias b head             -> fx_remember   b i head
         | _                                        -> fx_collect b (i + 1) depth
     )
     | _ -> fx_collect b (i + 1) (depth_after (token_kind b i) depth)
@@ -209,8 +216,15 @@ let fx_grammar : u32 -> bool :=
     | _ when kind < token_lost -> token_error < kind
     | _                        -> 32 < kind
 
-let fx_header : bytes -> u32 -> u32 :=
-  | b head -> (
+// The closing delimiter of the surrounding block, including a layout block.
+let fx_end : bytes -> u32 -> u32 -> u32 :=
+  | b i depth -> match true with
+    | _ when depth = 0         -> i - 1
+    | _ when i = token_count b -> 0
+    | _                        -> fx_end b (i + 1) (depth_after (token_kind b i) depth)
+
+let fx_header : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b head depth stop -> (
     let n   := load_word b fx_ops;
     let end := fx_tail b (head + 4) 0;
     match true with
@@ -219,23 +233,33 @@ let fx_header : bytes -> u32 -> u32 :=
       | _ when token_count b < end + 6          -> fx_bad b head
       | _ when opposite (fx_glyph b (head + 2)) -> fx_bad b head
       | _ when opposite (fx_hole b (head + 3))  -> fx_break b head broken_pattern
-      | _ when 0 < fx_lookup b (head + 2) 0 0   -> fx_break b (head + 2) broken_again
-      | _ when opposite (token_kind b (end + 1) = 9) -> fx_bad b end
-      | _ when opposite (fx_form b head end)         -> fx_bad b (end + 2)
-      | _ when opposite (token_kind b (end + 3) = 1) -> fx_bad b (end + 3)
-      | _ when opposite (token_kind b (end + 4) = 1) -> fx_bad b (end + 4)
-      | _ when fx_hole b (end + 4)                -> fx_bad b (end + 4)
+      | _ when 0 < depth -> match true with
+        | _ when stop = 0 -> fx_bad b head
+        | _ when opposite (token_kind b (end + 5) = 59) -> fx_bad b end
+        | _ -> fx_add b head end depth stop n
       | _ when opposite (fx_boundary b (end + 5)) -> fx_bad b (end + 5)
-      | _ -> (
-        let row := fx_op n;
-        let _   := store_word b row head;
-        let _   := store_word b (row + 4)  end;
-        let _   := store_word b (row + 16) 0;
-        let _   := store_word b fx_ops  (n + 1);
-        let _   := store_word b fx_rows (n + 1);
-        fx_collect b (end + 5) 0
-      )
+      | _                                         -> fx_add b head end depth stop n
   )
+
+let fx_add : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b head end depth stop n -> match true with
+    | _ when 0 < fx_lookup b (head + 2) 0 stop     -> fx_break b (head + 2) broken_again
+    | _ when opposite (token_kind b (end + 1) = 9) -> fx_bad b end
+    | _ when opposite (fx_form b head end)         -> fx_bad b (end + 2)
+    | _ when opposite (token_kind b (end + 3) = 1) -> fx_bad b (end + 3)
+    | _ when opposite (token_kind b (end + 4) = 1) -> fx_bad b (end + 4)
+    | _ when fx_hole b (end + 4) -> fx_bad b (end + 4)
+    | _ -> (
+      let row := fx_op n;
+      let _   := store_word b row head;
+      let _   := store_word b (row + 4)  end;
+      let _   := store_word b (row + 16) 0;
+      let _   := store_word b (row + 24) (token_start b (head + 2));
+      let _   := store_word b (row + 28) stop;
+      let _   := store_word b fx_ops  (n + 1);
+      let _   := store_word b fx_rows (n + 1);
+      fx_collect b (end + 5) depth
+    )
 
 let fx_tail : bytes -> u32 -> u32 -> u32 :=
   | b i more -> match true with
@@ -272,14 +296,53 @@ let fx_symbol : bytes -> u32 -> u32 -> bool :=
       | _ when lex_scalar b at end - 8704 < 256       -> true
       | _ -> lex_scalar b at end - 10752 < 256
 
-// The operator that a sign means in the module with a path.
+// A declaration competes only with others in the same block. Imports
+// and module declarations have no closing delimiter (stop zero).
 let fx_lookup : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b glyph path i -> match true with
-    | _ when i = load_word b fx_rows -> 0
-    | _ when opposite (load_word b (fx_op i + 16) = path) ->
-      fx_lookup b glyph path (i + 1)
-    | _ when fx_same b glyph (load_word b (fx_op i) + 2)  -> fx_op i
-    | _ -> fx_lookup b glyph path (i + 1)
+  | b glyph path stop -> fx_competing b glyph path stop (load_word b fx_rows)
+
+let fx_competing : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b glyph path stop n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let row := fx_op (n - 1);
+      match true with
+        | _ when opposite (load_word b (row + 28) = stop) ->
+          fx_competing b glyph path stop (n - 1)
+        | _ when opposite (load_word b (row + 16) = path) ->
+          fx_competing b glyph path stop (n - 1)
+        | _ when fx_same b glyph (load_word b row + 2)    -> row
+        | _ -> fx_competing b glyph path stop (n - 1)
+    )
+
+// A block never crosses a module boundary. Later enclosing declarations
+// shadow earlier ones, even when a module declaration follows the block.
+let fx_visible : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b glyph path n -> match n with
+    | 0 -> fx_lookup b glyph path 0
+    | _ -> (
+      let row  := fx_op (n - 1);
+      let sign := load_word b row + 2;
+      match true with
+        | _ when glyph < sign -> fx_visible b glyph path (n - 1)
+        | _ when opposite (glyph < load_word b (row + 28)) ->
+          fx_visible b glyph path (n - 1)
+        | _ when fx_same b glyph sign -> row
+        | _                           -> fx_visible b glyph path (n - 1)
+    )
+
+// Two implicit closing delimiters can share an offset. Keep their distinct
+// token indices through grouping, then save byte positions for the linker.
+let fx_offsets : bytes -> u32 -> u32 :=
+  | b n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let slot := fx_op (n - 1) + 28;
+      let _    := match load_word b slot with
+        | 0   -> 0
+        | end -> store_word b slot (token_start b end);
+      fx_offsets b (n - 1)
+    )
 
 // Tokens share the kind and span prefix of nodes. Their ends fit
 // below syntax_end_step, so the same byte comparison applies.
@@ -287,7 +350,7 @@ let fx_same : bytes -> u32 -> u32 -> bool :=
   | b i j -> spelled_one_way b (token_row i) (token_row j)
 
 // An operator holds where its pattern starts and ends, its group, its number of inputs
-// and the path of its module.
+// and the path of its module. The last two words delimit a local binding.
 let fx_op : u32 -> u32 :=
   | i -> syntax_table_base + 5024 + 32 * i
 
@@ -309,17 +372,31 @@ let fx_descriptor : bytes -> u32 -> u32 -> u32 :=
       | _ when g = 37                 -> fx_bad    b i
       | _ when token_count b < i + 17 -> fx_bad    b i
       | _ when 0 < fx_id b i 0        -> fx_second b i
-      | _ when opposite (fx_shape b i)           -> fx_bad    b i
-      | _ when opposite (fx_boundary b (i + 16)) -> fx_bad    b i
-      | _ when fx_assoc b (i + 14) = 0           -> fx_bad    b i
+      | _ -> fx_fields b start i g (fx_after_bound b (i + 6))
+  )
+
+let fx_after_bound : bytes -> u32 -> u32 :=
+  | b i -> match token_kind b i with
+    | 40 when token_kind b (i + 1) = 41 -> i + 2
+    | _                                 -> i + 1
+
+let fx_fields : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b start i g comma -> (
+    let upper := comma + 3;
+    let assoc := fx_after_bound b upper + 3;
+    match true with
+      | _ when token_count b < assoc + 3            -> fx_bad b i
+      | _ when opposite (fx_shape b i comma assoc)  -> fx_bad b i
+      | _ when opposite (fx_boundary b (assoc + 2)) -> fx_bad b i
       | _ -> (
         let _   := fx_forms b i;
         let row := fx_group g;
         let _   := store_word b row i;
-        let _   := store_word b (row + 4) start;
-        let _   := store_word b (row + 8) 0;
+        let _   := store_word b (row + 4)  start;
+        let _   := store_word b (row + 8)  0;
+        let _   := store_word b (row + 12) upper;
         let _   := store_word b fx_count (g + 1);
-        fx_collect b (i + 16) 0
+        fx_collect b (assoc + 2) 0
       )
   )
 
@@ -348,20 +425,20 @@ let fx_search : bytes -> u32 -> u32 -> u32 -> u32 :=
 let fx_group : u32 -> u32 :=
   | g -> syntax_table_base + 4128 + 16 * g
 
-let fx_shape : bytes -> u32 -> bool :=
-  | b i -> match true with
-    | _ when opposite (token_kind b i = 1)                 -> false
-    | _ when opposite (token_kind b (i + 1) = 9)           -> false
-    | _ when opposite (token_kind b (i + 3) = 40)          -> false
-    | _ when opposite (fx_word b (i + 4) "above")          -> false
-    | _ when opposite (token_kind b (i + 5) = 9)           -> false
-    | _ when opposite (token_kind b (i + 7) = 44)          -> false
-    | _ when opposite (fx_word b (i + 8) "below")          -> false
-    | _ when opposite (token_kind b (i + 9) = 9)           -> false
-    | _ when opposite (token_kind b (i + 11) = 44)         -> false
-    | _ when opposite (fx_word b (i + 12) "associativity") -> false
-    | _ when opposite (token_kind b (i + 13) = 9)          -> false
-    | _                                                    -> token_kind b (i + 15) = 41
+let fx_shape : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b i comma assoc -> match true with
+    | _ when opposite (token_kind b i = 1)            -> false
+    | _ when opposite (token_kind b (i + 1) = 9)      -> false
+    | _ when opposite (token_kind b (i + 3) = 40)     -> false
+    | _ when opposite (fx_word b (i + 4) "above")     -> false
+    | _ when opposite (token_kind b (i + 5) = 9)      -> false
+    | _ when opposite (token_kind b comma = 44)       -> false
+    | _ when opposite (fx_word b (comma + 1) "below") -> false
+    | _ when opposite (token_kind b (comma + 2) = 9)  -> false
+    | _ when opposite (token_kind b (assoc - 3) = 44) -> false
+    | _ when opposite (fx_word b (assoc - 2) "associativity") -> false
+    | _ when opposite (token_kind b (assoc - 1) = 9)          -> false
+    | _ -> token_kind b (assoc + 1) = 41
 
 let fx_assoc : bytes -> u32 -> u32 :=
   | b i -> match true with
@@ -369,97 +446,6 @@ let fx_assoc : bytes -> u32 -> u32 :=
     | _ when fx_word b i "right"    -> 3
     | _ when fx_word b i "nonassoc" -> 4
     | _                             -> 0
-
-// A name that the module of a descriptor binds itself, by a declaration or an import,
-// is no prelude descriptor there. Check both earlier and later declarations before
-// erasing a header.
-let fx_validate : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b i depth path -> match true with
-    | _ when 0 < repairs b         -> 0
-    | _ when token_count b < i + 4 -> 0
-    | _ when token_kind b i = 5 -> (
-      let head   := fx_head b i;
-      let closed := fx_header_path b i;
-      match true with
-        | _ when token_count b < head + 2 -> 0
-        | _ when 0 < depth                -> fx_validate b (i + 1) depth path
-        | _ when 0 < closed -> fx_validate b closed 0 (fx_section b closed)
-        | _ when opposite (fx_declares b path) -> fx_validate b (i + 1) 0 path
-        | _ when fx_word b head "env" ->
-          fx_behind b head (fx_import b head path) path
-        | _ when token_kind b (head + 1) = 46 -> fx_validate b (i + 1) 0 path
-        | _ when opposite (fx_binds b head)   -> fx_bad b head
-        | _ when fx_shadowed b head path      -> fx_break b head broken_name
-        | _                                   -> fx_validate b (i + 1) 0 path
-    )
-    | _ -> fx_validate b (i + 1) (depth_after (token_kind b i) depth) path
-
-// Whether a let binds one name or an operator. Any other pattern may bind the name of a
-// group or of a descriptor where this pass does not see it.
-let fx_binds : bytes -> u32 -> bool :=
-  | b head -> match token_kind b head with
-    | 1  -> true
-    | 40 -> fx_hole b (head + 1)
-    | _  -> false
-
-let fx_behind : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b head next path -> match next with
-    | 0 -> fx_bad b head
-    | _ -> fx_validate b next 0 path
-
-// The token behind an import that binds no name of a descriptor, as env.demo.text or
-// env.core.(num.(word := u32), text), or zero.
-let fx_import : bytes -> u32 -> u32 -> u32 :=
-  | b head path -> (
-    let end := fx_path_end b (head + 1);
-    match token_kind b end with
-      | 46 -> fx_imported b (end + 2) path
-      | 9  -> end + 1
-      | _ when fx_shadowed b (end - 1) path -> fx_taken b (end - 1)
-      | _                                   -> end
-  )
-
-let fx_imported : bytes -> u32 -> u32 -> u32 :=
-  | b i path -> match token_kind b i with
-    | 41 -> i + 1
-    | 44 -> fx_imported b (i + 1) path
-    | 40 -> match fx_tail b (i + 4) 0 with
-      | 0   -> 0
-      | end -> fx_imported b (end + 1) path
-    | 1 when token_kind b (i + 1) = 46 -> (
-      let end := fx_path_end b (i + 1);
-      match token_kind b end with
-        | 46 -> match fx_imported b (end + 2) path with
-          | 0    -> 0
-          | next -> fx_imported b next path
-        | _ when fx_shadowed b (end - 1) path -> fx_taken b (end - 1)
-        | _                                   -> fx_imported b end path
-    )
-    | 1 -> match fx_shadowed b i path with
-      | true  -> fx_taken b i
-      | false -> match token_kind b (i + 1) with
-        | 9 -> fx_imported b (i + 3) path
-        | _ -> fx_imported b (i + 1) path
-    | _ -> 0
-
-// An import that binds the name at i ends the pass, so no token follows it.
-let fx_taken : bytes -> u32 -> u32 :=
-  | b i -> (
-    let _ := fx_break b i broken_name;
-    0
-  )
-
-let fx_shadowed : bytes -> u32 -> u32 -> bool :=
-  | b head path -> match true with
-    | _ when fx_word b head "operator"   -> true
-    | _ when fx_word b head "mixfix"     -> true
-    | _ when fx_word b head "precedence" -> true
-    | _ when 0 < fx_assoc b head         -> true
-    | _ -> match fx_id b head path with
-      | 0  -> false
-      | 10 -> true
-      | 11 -> true
-      | g  -> opposite (head = load_word b (fx_group g))
 
 // Install the built-in chain, then user edges. Close only a complete graph.
 let fx_bounds : bytes -> u32 -> u32 -> u32 :=
@@ -471,19 +457,33 @@ let fx_bounds : bytes -> u32 -> u32 -> u32 :=
       fx_bounds b (g + 1) last
     )
     | _ -> (
-      let i     := load_word b (fx_group g);
-      let path  := load_word b (fx_group g + 8);
-      let lower := fx_id b (i + 6)  path;
-      let upper := fx_id b (i + 10) path;
+      let row   := fx_group g;
+      let path  := load_word b (row + 8);
+      let upper := load_word b (row + 12);
+      let at    := fx_after_bound b upper + 3;
+      let assoc := fx_meaning b at path;
       match true with
-        | _ when lower = 0 -> fx_break b (i + 6)  broken_group
-        | _ when upper = 0 -> fx_break b (i + 10) broken_group
-        | _ -> (
-          let _ := put (b, fixity_cell g     lower, 1);
-          let _ := put (b, fixity_cell upper g,     1);
+        | _ when assoc - 2 < 3 -> (
+          let _ := fx_edge b (load_word b row + 6) path g true;
+          let _ := fx_edge b upper path g false;
+          let _ := store_word b (row + 12) (at * 8 + assoc);
           fx_bounds b (g + 1) last
         )
+        | _ when fx_renamed b 1 "precedence" -> fx_bad b at
+        | _                                  -> fx_break b at broken_assoc
     )
+
+let fx_edge : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b i path g above -> match token_kind b i with
+    | 40 when token_kind b (i + 1) = 41 -> match above with
+      | true  -> put (b, fixity_cell g 1, 1)
+      | false -> 0
+    | 1 -> match fx_meaning b i path with
+      | bound when bound < 10 -> fx_break b i broken_group
+      | bound -> match above with
+        | true  -> put (b, fixity_cell g     bound, 1)
+        | false -> put (b, fixity_cell bound g,     1)
+    | _ -> fx_break b i broken_group
 
 // If i reaches k, copy the edges from k into row i. Test once per row.
 // The diagonal detects cycles before it holds associativity.
@@ -517,8 +517,9 @@ let fx_finish : bytes -> u32 -> u32 -> u32 :=
       let at := fixity_cell g g;
       match get (b, at) with
         | 0 -> (
-          let _ := put (b, at, fx_assoc b (i + 14));
-          let _ := fx_skip b (load_word b (fx_group g + 4)) (i + 16);
+          let field := load_word b (fx_group g + 12);
+          let _     := put (b, at, field % 8);
+          let _     := fx_skip b (load_word b (fx_group g + 4)) (field / 8 + 2);
           fx_finish b (g + 1) last
         )
         | _ -> match fx_renamed b 1 "precedence" with
@@ -553,7 +554,7 @@ let fx_install : bytes -> u32 -> u32 :=
       let row  := fx_op i;
       let head := load_word b row;
       let end  := load_word b (row + 4);
-      let g    := fx_id b (end + 3) (load_word b (row + 16));
+      let g    := fx_meaning b (end + 3) (load_word b (row + 16));
       match g with
         | _ when g < 13 -> fx_break b (end + 3) broken_group
         | _ -> (
@@ -579,7 +580,7 @@ let fx_usage : bytes -> u32 -> u32 -> u32 :=
     | _ when token_kind b i = 5 -> match fx_header_path b i with
       | 0      -> fx_usage b (i + 1) path
       | closed -> fx_usage b closed (fx_section b closed)
-    | _ when token_kind b i = 4 -> match fx_lookup b i path 0 with
+    | _ when token_kind b i = 4 -> match fx_visible b i path (load_word b fx_ops) with
       | 0   -> fx_unknown b i (fx_glyph b i)
       | row -> (
         let head := load_word b row;
