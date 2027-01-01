@@ -117,7 +117,9 @@ and other imports from `env.kit` leave the sign unknown.
 - **One sign, one meaning in a module.** A second import or declaration of the sign breaks
   a rule. Two modules may each have a `⊗` of their own.
 - **Scopes** hold as for any name. An operator without a scope stays in its module, and
-  `let {pub} env.kit.((_ ⊗ _))` gives it on, to modules further down the unit.
+  `let {pub} env.kit.((_ ⊗ _))` passes it on even to modules earlier in the unit.
+  The [import cases](../.x/tests/inference/operators/imports.lyr) cover two successive
+  re-exports and a cycle in which neither module declares the sign.
 - **A module that the unit lacks** leaves the import unsupported. Until the linker says so,
   the sign has the group of `+`.
 
