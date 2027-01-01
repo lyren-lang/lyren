@@ -15,6 +15,13 @@ scalar modules that touch only the first 214 pages. The 225-page
 `large` module touches none, so the interpreter completes it while the
 reference Wasm engine still reports its memory limit.
 
+[wide_runs.txt](wide_runs.txt) runs [wide_addresses](modules/wide_addresses.coda)
+in the interpreter and again after the passes in [suite 52](passes.lyr).
+Keep these runs separate from the flat tables. The WASI wrapper and
+the pass that splits 64-bit words accept only 32-bit memory addresses.
+Each line gives a name, module, request and answer. Each `i64` input
+has its low word first, so `first 8 2` reads at 8,589,934,600.
+
 - **Actions**: [actions.txt](actions.txt), [remaining_actions.txt](remaining_actions.txt), [access_actions.txt](access_actions.txt), [loop_actions.txt](loop_actions.txt), [slot_actions.txt](slot_actions.txt), and [field_actions.txt](field_actions.txt) run [action modules](../../../../coda/graph/README.md#actions) in the interpreter, Wasm engine (except custom-budget rows), and [suite 64](../machine/README.md#programs). Requests may end with `< TEXT` (stdin) and `> TEXT` (stdout); spent units follow `; `:
   `pay_exact | effects | 100/40 pay 3 > ABC | return 3; spent 40`
   A module with `chk` belongs here even when it uses no memory or streams.
