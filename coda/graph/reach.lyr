@@ -27,6 +27,8 @@ let env.package.graph.code
 
 let env.package.graph.flow
 
+let env.package.graph.shape
+
 let env.package.graph.bounds
 
 let env.package.graph.known
@@ -164,11 +166,59 @@ let blocks : bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let n := flow.nth b reached k;
       let _ := known.enter b n;
+      let _ := match k with
+        | 0 -> 0
+        | _ -> entered b n;
       let _ := flow.start b n
         |> code.after_list b
         |> instructions b (flow.ending b n);
       blocks b (k + 1) reached
     )
+
+// What the only way into a block says: the switch there found one number in a word. If that
+// word is a comparison, both of its operands are on one side.
+let entered : bytes -> u32 -> u32 :=
+  | b n -> match shape.is_join b n with
+    | true  -> 0
+    | false -> match shape.is_head b n with
+      | true  -> 0
+      | false -> (
+        let last := flow.parent b n |> flow.ending b;
+        match code.operation b last with
+          | 24 -> (
+            let at := cells.load b (last + 2) |> known.place b;
+            compared b at (answer b n last)
+          )
+          | _  -> 0
+      )
+
+// 0 or 1 if a comparison has to be that on the way to block n, else 2.
+let answer : bytes -> u32 -> u32 -> u32 :=
+  | b n last -> match cells.load b (last + 4) with
+    | 1 -> match cells.load4 b (last + 6) with
+      | case when case < 2 -> match cells.load b (last + 10) with
+        | _ when cells.load b (last + 10) = n -> case
+        | _                                   -> 1 - case
+      | _                  -> 2
+    | _ -> 2
+
+let compared : bytes -> u32 -> u32 -> u32 :=
+  | b at is -> match at with
+    | 0             -> 0
+    | _ when is = 2 -> 0
+    | _ -> match cells.load b at with
+      | _ when cells.load b at - 14 < 4 -> (
+        let op := code.operation b at;
+        let x  := cells.load b (at + 2);
+        let y  := cells.load b (at + 4);
+        let (xl, xh) := spans.span b x spans.most_looks;
+        let (yl, yh) := spans.span b y spans.most_looks;
+        let (_, xm)  := bounds.left  op is is yl yh;
+        let (_, ym)  := bounds.right op is is xl xh;
+        let _ := known.learn b x xm;
+        known.learn b y ym
+      )
+      | _                               -> 0
 
 let instructions : bytes -> u32 -> u32 -> u32 :=
   | b last at -> match at with

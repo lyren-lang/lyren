@@ -67,7 +67,7 @@ end
 
 | Coda pattern | WebAssembly |
 | --- | --- |
-| Load/store at `x + n` proven `< 2^32` by [reach.lyr](reach.lyr)/[spans.lyr](spans.lyr) | `x` with `offset=n` (avoids 33-bit Wasm offset mismatch) |
+| Load/store at `x + n` proven `< 2^32` by [reach.lyr](reach.lyr)/[spans.lyr](spans.lyr), also by the comparison that leads to the block | `x` with `offset=n` (avoids 33-bit Wasm offset mismatch) |
 | `from_bits(ld32/ld64)` / `st32/st64(bits)` | `f32.load`, `f64.load`, `f32.store`, `f64.store` |
 | `zext`/`sext` of load; store of `wrap` | Narrow `i64` load/store |
 | `wrap (x & 0xffffffff)` | `wrap x`, or a narrow store of `x` |
