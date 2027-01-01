@@ -222,7 +222,7 @@ attack now, and without them the checker accepts it:
 | `submit_call` in [submissions.lyr](../../lyren/elaborate/submissions.lyr) | `submission_under_arena`, `submission_that_recurs` |
 | `submit_again` in [submissions.lyr](../../lyren/elaborate/submissions.lyr) | `submission_recurs_with_arena` |
 | `unify_arrows` in [function_regions.lyr](../../lyren/elaborate/function_regions.lyr) | `letter_lends_dropped` and the others with `letter_lends` |
-| `check_served_text` in [scoped_texts.lyr](../../lyren/elaborate/scoped_texts.lyr) | `text_with_hole_named` and the others with `text_with_hole`, and those with `raised_unnamed`, `raised_in`, `of_record_name` or `mut_hidden` |
+| `check_served_text` in [scoped_texts.lyr](../../lyren/elaborate/scoped_texts.lyr) | `text_with_hole_named` and the others with `text_with_hole`, and those with `raised_unnamed`, `raised_in`, `of_record_name`, `mut_hidden` or `word_hidden` |
 | `raise_inputs` in [payloads.lyr](../../lyren/elaborate/payloads.lyr) | `letter_holds_dropped` and the others with `letter_holds` |
 | `runs_caught` in [caught_loans.lyr](../../lyren/elaborate/caught_loans.lyr) | `error_text_of_function`, `error_text_of_future`, `error_text_of_made_function` |
 | `raise_rows` in [payloads.lyr](../../lyren/elaborate/payloads.lyr), for one of several failures | `text_beside_number_escapes`, `text_beside_number_moved` |
