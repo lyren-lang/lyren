@@ -8,6 +8,12 @@ them give two answers in one pass:
 
 ```text
 $ cat season.lyr
+let env.core.(
+  mem.(alloc, ref),
+  num.(u32),
+  option.(option, some),
+  text.(str, string),
+)
 let env.std.(
   algebra.(gather, largest, monoid, pairs, sum),
   cmp.(by, ordering, reversed, texts, then, words),
@@ -43,7 +49,7 @@ let score : ref player -> u32 :=
 
 let name : ref player -> str :=
   | p -> string.view p.name
-$ lyr exec season.lyr
+$ lyr run --interpret season.lyr
 value (some 252, some (player (name "Ada", score 90)))
 ```
 
