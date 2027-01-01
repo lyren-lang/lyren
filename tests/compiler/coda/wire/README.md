@@ -88,6 +88,10 @@ numbers, then a bar and the expected hex bytes or `unsupported size`.
 Each width has a case that fits and one short by a byte. A byte in front
 of the write has to keep its value.
 
+In [mixed_needs](text/mixed_needs.coda) the graph prints the two x64 features
+first. In [the module](mixed_needs.txt) the string for `aarch64.sha2` comes
+first. Both the assembler and the writer must give the string numbers 0, 3, 4.
+
 In [moved_room](../graph/modules/moved_room.coda) the graph has 59 cells.
 The suite gives the optimizer room for 64 and resumes `move` after `prior`.
 Each tail call can turn into an addition and a return, costing two more
