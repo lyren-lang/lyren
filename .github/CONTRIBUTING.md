@@ -104,6 +104,9 @@ all commits since the last one that passed.
 The [Nix workflow](workflows/nix.yml) runs in a pull request only if it changes the Nix
 files, `x` or `x.sh`. Other changes to the compiler and the tools meet Nix on main.
 
+The jobs `check`, `native`, `processors` and `components` start after `bootstrap` ends.
+In a pull request they are skipped unless it passed. Other events run them either way.
+
 In a pull request, the first failure ends the jobs `check`, `native` and `processors`, and
 what is likely to fail [runs first](../.x/ci/README.md). The log names what did not run.
 Run the job again with debug logging to see all failures. The jobs `native` and
