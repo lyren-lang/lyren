@@ -485,6 +485,11 @@ The default name for Windows ends in `.exe`. Run the result on the target system
 
 `--train` makes a program that counts its branches, and `--trained COUNTS` [follows such
 counts](../../coda/machine/training.md). Each comes first among the options.
+
+`--grad` gives a program of the direct compiler
+[derivatives](../../coda/grad/README.md#from-a-source), a prototype whose filters no package
+has yet.
+
 `--origins` also writes [where each instruction comes from](../coda/origins.md#beside-a-program)
 to `PROGRAM.origins`. Default output is `.work/next/<last-file>` (`--out` refuses `.lyr` or unit sources).
 `.work/next/.cache` reuses builds when exact source (guarding
