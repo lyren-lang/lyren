@@ -45,7 +45,7 @@ let record_in_vec_ends_by_call := (
   execute := (
     status := pass,
     trace := ("close 3", "popped", "held", "close 2", "after", "close 1"),
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -92,7 +92,7 @@ let record_in_channel_ends_by_call := (
   execute := (
     status := pass,
     trace := ("held", "close 1", "after", "close 2"),
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -140,7 +140,7 @@ let popped_record_ends_by_fields := (
   execute := (
     status := pass,
     trace := ("close 1", "taken", "after"),
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -230,6 +230,360 @@ let whole_record_moves_in_a_turn := (
   execute := (
     status := pass,
     trace := ("take", "close 1", "after", "kept", "after", "close 2"),
+    native := pass,
+  ),
+)
+
+// Overwriting a vec slot drops the previous record once before keeping the replacement,
+// and truncating drops the removed tail in reverse order.
+let record_in_vec_overwrite_and_truncate := (
+  id := "RUN.PROG.870",
+  source := raw """
+    let file := (
+      at : box u32,
+      n  : u32
+    )
+
+    let close : u32 -> () / log :=
+      | 1 -> log "close 1"
+      | 2 -> log "close 2"
+      | _ -> log "close 3"
+
+    let drop : file -> () / log :=
+      | f -> close f.n
+
+    let open : u32 -> file / alloc, fail oom :=
+      | n -> file (at := box n, n := n)
+
+    let main : () -> () / log, alloc, state, fail oom, fail bounds :=
+      | () -> (
+        let xs : vec file := mut (vec.empty ());
+        let _ := vec.push (open 1) xs;
+        let _ := vec.push (open 2) xs;
+        let _ := vec.push (open 3) xs;
+        match vec.pop xs with
+          | some f -> (
+            xs[0] := f;
+            ()
+          )
+          | none   -> ();
+        log "overwrote";
+        vec.truncate 1 xs;
+        log "truncated"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("close 1", "overwrote", "close 2", "truncated", "close 3"),
+    native := pass,
+  ),
+)
+
+// A two-word record whose box lies in word 1 still keeps its destructor when stored in a
+// vec instead of collapsing to an inline boxed pair.
+let reversed_field_record_in_vec := (
+  id := "RUN.PROG.871",
+  source := raw """
+    let file := (
+      n  : u32,
+      at : box u32
+    )
+
+    let close : u32 -> () / log :=
+      | 1 -> log "close 1"
+      | 2 -> log "close 2"
+      | _ -> log "close 3"
+
+    let drop : file -> () / log :=
+      | f -> close f.n
+
+    let open : u32 -> file / alloc, fail oom :=
+      | n -> file (n := n, at := box n)
+
+    let take : file -> box u32 / log :=
+      | f -> f.at
+
+    let main : () -> () / log, alloc, state, fail oom :=
+      | () -> (
+        let xs : vec file := mut (vec.empty ());
+        let _ := vec.push (open 1) xs;
+        let _ := vec.push (open 2) xs;
+        let _ := vec.push (open 3) xs;
+        let _ := vec.pop xs;
+        log "popped";
+        match vec.pop xs with
+          | some f -> (
+            log "held";
+            let at := take f;
+            match at with
+              | box 2 -> log "val 2"
+              | box _ -> log "wrong"
+          )
+          | none   -> ();
+        log "after"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("close 3", "popped", "held", "close 2", "val 2", "after", "close 1"),
+    native := pass,
+  ),
+)
+
+// A full channel send discards the returned record once, try_recv yields the oldest item,
+// and channel teardown closes the remaining items in FIFO order.
+let record_in_channel_fifo_and_full_send := (
+  id := "RUN.PROG.872",
+  source := raw """
+    let file := (
+      at : box u32,
+      n  : u32
+    )
+
+    let close : u32 -> () / log :=
+      | 1 -> log "close 1"
+      | 2 -> log "close 2"
+      | 3 -> log "close 3"
+      | _ -> log "close 4"
+
+    let drop : file -> () / log :=
+      | f -> close f.n
+
+    let open : u32 -> file / alloc, fail oom :=
+      | n -> file (at := box n, n := n)
+
+    let main : () -> () / log, alloc, async, fail oom :=
+      | () -> (
+        let (tx, rx) := channel.new 3;
+        let tx := mut tx;
+        let rx := mut rx;
+        let _  := try_send (open 1) tx;
+        let _  := try_send (open 2) tx;
+        let _  := try_send (open 3) tx;
+        let _  := try_send (open 4) tx;
+        match channel.try_recv rx with
+          | ok f  -> log "got 1"
+          | err _ -> ();
+        log "after"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("close 4", "got 1", "close 1", "after", "close 2", "close 3"),
+    native := pass,
+  ),
+)
+
+// Early failure unwinds both a channel and a vec holding records with destructors in
+// reverse scope order without leaks.
+let record_containers_unwind_on_failure := (
+  id := "RUN.PROG.873",
+  source := raw """
+    let file := (
+      at : box u32,
+      n  : u32
+    )
+
+    let close : u32 -> () / log :=
+      | 1 -> log "close 1"
+      | 2 -> log "close 2"
+      | 3 -> log "close 3"
+      | _ -> log "close 4"
+
+    let drop : file -> () / log :=
+      | f -> close f.n
+
+    let open : u32 -> file / alloc, fail oom :=
+      | n -> file (at := box n, n := n)
+
+    let work : () -> u32 / log, alloc, state, async, fail oom, fail u32 :=
+      | () -> (
+        let xs : vec file := mut (vec.empty ());
+        let _ := vec.push (open 1) xs;
+        let _ := vec.push (open 2) xs;
+        let (tx, rx) := channel.new 2;
+        let tx := mut tx;
+        let _  := try_send (open 3) tx;
+        let _  := try_send (open 4) tx;
+        fail (u32 77)
+      )
+
+    let main : () -> () / log, alloc, state, async, fail oom :=
+      | () -> match with (attempt u32) (work ()) with
+        | ok _   -> log "ok"
+        | err 77 -> log "caught 77"
+        | err _  -> log "wrong"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("close 3", "close 4", "close 2", "close 1", "caught 77"),
+    native := pass,
+  ),
+)
+
+// Records with destructors nested in options in a channel and in nested vecs still run
+// their destructors once when their container ends.
+let option_and_nested_vec_records := (
+  id := "RUN.PROG.868",
+  source := raw """
+    let file := (
+      at : box u32,
+      n  : u32
+    )
+
+    let close : u32 -> () / log :=
+      | 1 -> log "close 1"
+      | 2 -> log "close 2"
+      | _ -> log "close 3"
+
+    let drop : file -> () / log :=
+      | f -> close f.n
+
+    let open : u32 -> file / alloc, fail oom :=
+      | n -> file (at := box n, n := n)
+
+    let nested : () -> () / log, alloc, state, fail oom :=
+      | () -> (
+        let inner : vec file := mut (vec.empty ());
+        let _ := vec.push (open 3) inner;
+        let outer : vec (vec file) := mut (vec.empty ());
+        let _ := vec.push inner outer;
+        log "nested"
+      )
+
+    let main : () -> () / log, alloc, state, async, fail oom :=
+      | () -> (
+        let src : vec file := mut (vec.empty ());
+        let _ := vec.push (open 1) src;
+        let _ := vec.push (open 2) src;
+        let (tx, rx) := channel.new 3;
+        let tx := mut tx;
+        let rx := mut rx;
+        match vec.pop src with
+          | some f -> (
+            let _ := try_send (some f) tx;
+            ()
+          )
+          | none   -> ();
+        let _ := try_send none tx;
+        match vec.pop src with
+          | some f -> (
+            let _ := try_send (some f) tx;
+            ()
+          )
+          | none   -> ();
+        match recv rx with
+          | some (some f) -> log "got 2"
+          | _             -> ();
+        nested ();
+        log "done"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("got 2", "close 2", "nested", "close 3", "done", "close 1"),
+    native := pass,
+  ),
+)
+
+// Records with destructors nested in tuples and wrapper records inside a vec still run
+// their destructors once when the vec ends.
+let tuple_and_wrapper_record_in_vec := (
+  id := "RUN.PROG.874",
+  source := raw """
+    let file := (
+      at : box u32,
+      n  : u32
+    )
+
+    let wrap := (
+      inner : file,
+      tag   : u32
+    )
+
+    let close : u32 -> () / log :=
+      | 1 -> log "close 1"
+      | 2 -> log "close 2"
+      | _ -> log "close 3"
+
+    let drop : file -> () / log :=
+      | f -> close f.n
+
+    let open : u32 -> file / alloc, fail oom :=
+      | n -> file (at := box n, n := n)
+
+    let main : () -> () / log, alloc, state, fail oom :=
+      | () -> (
+        let src : vec file := mut (vec.empty ());
+        let _ := vec.push (open 1) src;
+        let _ := vec.push (open 2) src;
+        let dst : vec (wrap, u32) := mut (vec.empty ());
+        match vec.pop src with
+          | some f -> (
+            let _ := vec.push (wrap (inner := f, tag := 10), 1) dst;
+            ()
+          )
+          | none   -> ();
+        match vec.pop src with
+          | some f -> (
+            let _ := vec.push (wrap (inner := f, tag := 20), 2) dst;
+            ()
+          )
+          | none   -> ();
+        log "done"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("done", "close 1", "close 2"),
+    native := pass,
+  ),
+)
+
+// A generic record with a destructor runs its instantiated destructor in both a vec and a
+// channel.
+let generic_record_in_vec_and_channel := (
+  id := "RUN.PROG.869",
+  source := raw """
+    let stream :=
+      | a -> (at : box a, n : u32)
+
+    let close : u32 -> () / log :=
+      | 1 -> log "close 1"
+      | 2 -> log "close 2"
+      | _ -> log "close 3"
+
+    let drop : stream a -> () / log :=
+      | s -> close s.n
+
+    let open : u32 -> stream u32 / alloc, fail oom :=
+      | n -> stream (at := box n, n := n)
+
+    let main : () -> () / log, alloc, state, async, fail oom :=
+      | () -> (
+        let xs : vec (stream u32) := mut (vec.empty ());
+        let _ := vec.push (open 1) xs;
+        let (tx, rx) := channel.new 2;
+        let tx := mut tx;
+        let rx := mut rx;
+        let _  := try_send (open 2) tx;
+        let _  := try_send (open 3) tx;
+        match recv rx with
+          | some s -> log "got 2"
+          | none   -> ();
+        log "after"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("got 2", "close 2", "after", "close 3", "close 1"),
     native := pass,
   ),
 )

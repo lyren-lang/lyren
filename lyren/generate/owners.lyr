@@ -22,9 +22,8 @@ let record_uses : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ when names_writers g b   -> body
     | _                          -> 0
 
-// Only the unwind entry uses this one-part product. For a record in a
-// place, wrap the contents so cleanup reads the current words. The
-// checked destructor sees its required fields and drops the live rest.
+// Guard a record binding with a checked destructor. The record type already
+// carries its destructor, so resolve any generic instance and verify storage.
 let guard_record : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b name ty -> (
     let at   := node_start b name;
@@ -38,24 +37,17 @@ let guard_record : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when local_entry g slot = 0              -> lacking g lacking_input at
       | _ when declared_owner g ty = 0             -> lacking g lacking_input at
       | _ -> (
-        let owner  := declared_name g (declared_owner g ty - 1);
         let held   := local_type g slot;
         let stored := held = place_of_type ty;
         let valid  := match stored with
-          | true  -> only_slots g ty
+          | true  -> slots_from g ty 0
           | false -> held = ty;
-        match destructor_for g b (find_nominal_drop g b owner 0) ty at with
+        match resolve_record_drop g b ty at with
           | 0 -> lacking g lacking_input at
           | _ when opposite valid -> lacking g lacking_input at
           | drop -> (
-            let _      := mark_callee g (drop - 1);
-            let _      := hold_part g ty lacking_input at;
-            let tag    := record_guard_base + drop - 1;
-            let row    := close_product g tag 1 lacking_input at;
-            let action := match stored with
-              | true  -> place_of_type row
-              | false -> row;
-            store_word g (unwind_record (local_entry g slot)) action
+            let _ := note_call g (drop - 1) at;
+            mark_callee g (drop - 1)
           )
       )
   )
@@ -83,16 +75,154 @@ let destructor_for : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         )
     )
 
-// Whether a record has a destructor. Its type does not tell that, so a vec, which ends its
-// elements by their type, would leave the call out. The direct lowering takes such a vec.
-let ends_by_call : bytes -> bytes -> u32 -> bool :=
-  | g b ty -> match is_product ty with
-    | false -> false
-    | true  -> match record_owner g ty with
-      | 0     -> false
-      | owner -> match declared_kind g (owner - 1) = kind_record with
-        | false -> false
-        | true  -> 0 < find_nominal_drop g b (declared_name g (owner - 1)) 0
+// Instantiate a generic record destructor once and record it on the instance.
+let resolve_record_drop : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b ty at -> (
+    let drop := nominal_drop_index g ty;
+    match drop with
+      | 0 -> 0
+      | _ -> match declared_kind g (drop - 1) = kind_template with
+        | false -> drop
+        | true  -> (
+          let inst := destructor_for g b drop ty at;
+          let _    := match 0 < inst with
+            | false -> 0
+            | true  -> (
+              let owner := record_owner g ty - 1;
+              declare_fields g owner inst (declared_field g owner 2)
+            );
+          inst
+        )
+  )
+
+let note_type_drops : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b ty at -> note_drops_in g b ty 0 at
+
+let note_drops_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty depth at -> match true with
+    | _ when ty = 0              -> 0
+    | _ when 16 < depth          -> 0
+    | _ when opposite (owned ty) -> 0
+    | _ -> (
+      let drop := resolve_record_drop g b ty at;
+      let _    := match drop with
+        | 0 -> 0
+        | _ -> (
+          let _ := note_call g (drop - 1) at;
+          mark_callee g (drop - 1)
+        );
+      let next := depth + 1;
+      match true with
+        | _ when lock_or_guard ty  -> 0
+        | _ when is_channel_end ty -> 0
+        | _ when is_option ty      -> note_drops_in g b (option_payload g ty) next at
+        | _ when is_outcome ty -> (
+          let _ := note_drops_in g b (part_type g ty 0) next at;
+          note_drops_in g b (part_type g ty 1) next at
+        )
+        | _ when is_box ty     -> note_drops_in g b (box_held        g ty) next at
+        | _ when is_vec ty     -> note_drops_in g b (vec_element     g ty) next at
+        | _ when is_cell ty    -> note_drops_in g b (cell_held       g ty) next at
+        | _ when is_counted ty -> note_drops_in g b (counted_payload g ty) next at
+        | _ when is_array ty   -> note_drops_in g b (array_element   g ty) next at
+        | _ when is_product ty -> note_parts_drops g b ty 0 next at
+        | _ when is_variant ty -> note_parts_drops g b ty 0 next at
+        | _                    -> 0
+    )
+
+let note_parts_drops : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b ty i depth at -> match i = part_count g ty with
+    | true  -> 0
+    | false -> (
+      let _ := note_drops_in g b (part_type g ty i) depth at;
+      note_parts_drops g b ty (i + 1) depth at
+    )
+
+let finish_record_binding : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b binding pattern ty -> (
+    let fact := node_fact  b binding;
+    let at   := node_start b pattern;
+    match true with
+      | _ when guarded_binding fact -> guard_record g b pattern ty
+      | _ when fact = cleanup_field -> match 0 < local_count g with
+        | false -> 0
+        | true  -> match local_name g (local_count g - 1) = pattern with
+          | true  -> disarm_record_local g b (local_count g - 1) at
+          | false -> 0
+      | _                           -> note_type_drops g b ty at
+  )
+
+// The plain product of a record's fields without its nominal destructor.
+let fields_only_type : bytes -> u32 -> u32 -> u32 :=
+  | g ty at -> (
+    let count := part_count g ty;
+    let _     := push_field_parts g ty 0 count at;
+    close_product g 0 count lacking_field at
+  )
+
+let push_field_parts : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g ty i count at -> match i = count with
+    | true  -> 0
+    | false -> (
+      let _ := wait_part g (part_type g ty i) at;
+      push_field_parts g ty (i + 1) count at
+    )
+
+let same_destructor : bytes -> u32 -> u32 -> bool :=
+  | g current drop -> match true with
+    | _ when drop = 0       -> false
+    | _ when current = drop -> true
+    | _ when current = 0    -> false
+    | _                     -> template_applied g (current - 1) = drop
+
+let disarm_record_local : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b slot at -> (
+    let entry := local_entry g slot;
+    match entry with
+      | 0 -> 0
+      | _ -> (
+        let action := unwind_action g entry;
+        let next   := fields_only_action g action at;
+        match next = action with
+          | true  -> 0
+          | false -> store_word g (unwind_record entry) next
+      )
+  )
+
+let fields_only_action : bytes -> u32 -> u32 -> u32 :=
+  | g action at -> match true with
+    | _ when assembling action -> (
+      let inner := action - unfinished_offset;
+      let held  := owned_in inner;
+      match 0 < nominal_drop_index g held with
+        | false -> action
+        | true  -> place_of_type (fields_only_type g held at) + unfinished_offset
+    )
+    | _ when is_storage action -> (
+      let held := owned_in action;
+      match 0 < nominal_drop_index g held with
+        | false -> action
+        | true  -> place_of_type (fields_only_type g held at)
+    )
+    | _ when 0 < nominal_drop_index g action -> (
+      let plain := fields_only_type g action at;
+      match owned plain with
+        | true  -> drop_action g plain
+        | false -> 0
+    )
+    | _                                      -> action
+
+let open_destructor_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b i stop -> match i < stop with
+    | false -> 0
+    | true  -> (
+      let ty   := owned_in (local_type g i);
+      let drop := nominal_drop_index g ty;
+      let _    := match same_destructor g (load_word g 92) drop with
+        | true  -> disarm_record_local g b i (node_start b (local_name g i))
+        | false -> 0;
+      open_destructor_inputs g b (i + 1) stop
+    )
 
 // The words of a product's owners from the variable word on, as inputs of its helper.
 let emit_owners : bytes -> u32 -> u32 -> u32 -> u32 :=
