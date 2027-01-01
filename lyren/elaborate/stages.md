@@ -76,14 +76,23 @@ it.
   of the program, and `comptime e` may name it. A `comptime` inside braces is
   `unsupported type`.
 - A [private cell](../.x/tests/effects/staging/local.lyr) may be read and
-  written during the build. A result containing a cell, even inside a product
-  or sum, is `rejected stage` at `comptime`. A closure may keep a copied value.
+  written during the build. A cell required by the result type, including
+  a field of a product or an element of a known non-empty array, gives
+  `rejected stage` at `comptime`. So does a cell in an explicit constructor
+  such as `some (cell 1)`. An empty array, `none` or a cell-free alternative
+  may persist. When a call hides the choice of constructor, the
+  [evaluator](../interpret/stages.md) checks the actual result. A cell
+  there or owned by a returned closure gives `comptime unsupported 1`.
+  A closure may keep a copied value. A loan that escapes still fails the
+  ownership check.
 - For a direct call with a coarse `/ state` row the checker uses the completed
   definition of a single clause taking one `ref {r} (cell t)`. Its accesses
   must be private or through `r`. A forwarding helper carries that evidence
-  to its own caller. An unfinished recursive call, a callback or a shared
-  cell cannot establish [confinement](../.x/spec/52-comptime.md#effects-and-private-storage).
-  Unconfined state gives `rejected effect`. Ordinary calls keep the written row.
+  to its own caller. A known access to a shared cell, including through a
+  checked helper, gives `rejected effect`. When a wide row lacks evidence
+  of [confinement](../.x/spec/52-comptime.md#effects-and-private-storage),
+  as for a callback, unfinished recursion or a helper without a cell loan,
+  the result is `unsupported effects`. Ordinary calls keep the written row.
 - A `comptime` that applies to nothing, as in `g comptime x`, is
   `unsupported type`, and so is then every other use in the unit.
 
