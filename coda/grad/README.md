@@ -20,10 +20,23 @@ beside=$(dirname "$(readlink "$lyr" || echo "$lyr")")
 for stage in flatten derive settle; do
   "$lyr" build coda/grad/${stage}_main.lyr --out "$beside/grad_$stage"
 done
-"$lyr" build //coda/graph:coda_dis
-"$lyr" build //coda/graph:coda_asm
-cp .work/dev/coda+graph/coda_dis .work/dev/coda+graph/coda_asm "$beside"
+"$lyr" build //coda/graph:coda_dis --profile release
+"$lyr" build //coda/graph:coda_asm --profile release
+cp .work/release/coda+graph/coda_dis .work/release/coda+graph/coda_asm "$beside"
 "$lyr" run --dialect full tests/compiler/coda/grad/programs/loss.lyr
+```
+
+The release profile makes programs for x86-64 Linux. On Apple silicon take these lines in
+place of the two builds and the copy:
+
+```sh
+for tool in coda_dis coda_asm; do
+  "$lyr" build //coda/graph:$tool
+  "$beside/darwin_arm64" < .work/dev/coda+graph/$tool.b0 > .work/$tool.o
+  /usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 -lSystem \
+      -syslibroot "$(xcrun --sdk macosx --show-sdk-path)" \
+      -o "$beside/$tool" .work/$tool.o
+done
 ```
 
 The last line prints `value ok (36, 36, 24)`. The next boot has a directory of its own, so

@@ -2,15 +2,16 @@
 
 [replay.lyr](replay.lyr) sends the modules of two tables through the stages of
 [coda/grad](../../../../coda/grad/README.md), and the programs of a third one through
-`lyr run`. Put the stages beside `lyr` first as that page says, and build `verify`
-and `evaluate` of `//coda/graph`. Then
+`lyr run`. Put the stages beside `lyr` first as that page says, and build all four of `coda_dis`,
+`coda_asm`, `verify` and `evaluate` of `//coda/graph` into one directory the same way,
+here the one of the release profile. Then
 
 ```sh
 mkdir -p .work/grad_replay
 lyr=$(cat .work/boot-path)
 beside=$(dirname "$(readlink "$lyr" || echo "$lyr")")
 "$lyr" exec --dialect full tests/compiler/coda/grad/replay.lyr -- \
-    "$beside" "$PWD/.work/dev/coda+graph" "$PWD/tests/compiler/coda/grad" \
+    "$beside" "$PWD/.work/release/coda+graph" "$PWD/tests/compiler/coda/grad" \
     "$PWD/.work/grad_replay" "$lyr"
 ```
 
