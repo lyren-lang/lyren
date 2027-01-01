@@ -83,6 +83,8 @@ let {pub} shown : token -> u32 :=
 Another module can hold a `token`, pass it on and give it back. `token 4` and the
 pattern `(token n)` are scope errors there, at the word, and so is the import of a
 constructor of a sum that is written this way. A level may be given, as in `: type 0`.
+Only `: type` and `: type u` hide constructors. A family signature such as
+`: type 0 -> type 0` leaves the constructors in the scope of the family.
 What the type is made of stays out of the interface, so a change of it is no change for
 clients, except for what it does to copying, `send`, `sync` and the
 [layout](24-layout.md), which the interface names. A binding without the signature

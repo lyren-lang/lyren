@@ -116,7 +116,9 @@ captured view, determined before any extractor in that literal runs.
 Group an application that fills one column as in `(half n)` above. A
 bare binder still binds. Reject one without a written type when no name in
 scope is spelled so but a constructor of the subject's sum is: as a binder it
-would take every value. Import the constructor or choose another name. Resolve an applied head in the [lexical
+would take every value. Import the constructor or choose another name.
+Hidden constructors of a sealed type do not reserve binder names in client modules.
+Resolve an applied head in the [lexical
 scope](17-library.md#discovery-and-scope) of the pattern. A constructor
 or record pattern keeps its meaning, including through an import alias.
 An error in its arguments cannot turn it into a call.
