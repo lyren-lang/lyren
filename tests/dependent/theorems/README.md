@@ -73,6 +73,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [powers.lyr](powers.lyr) | divisors.lyr | Laws of powers and of numbers with the same remainder, which the next files share |
 | [cycles.lyr](cycles.lyr) | pigeonhole.lyr, powers.lyr | A tortoise that walks by f through the numbers below n one step at a time and a hare that takes two steps meet within n steps (Floyd). Where they meet first after the tortoise starts again, the cycle starts. So the rho method of Pollard, with `y * y + c` modulo n, finds within p steps two values whose difference a factor p of n divides |
 | [lame.lyr](lame.lyr) | divisors.lyr, powers.lyr | If Euclid's algorithm on `a > b` takes `n + 1` steps, then b is at least the Fibonacci number `fib (n + 2)` and a at least `fib (n + 3)` (Lame). So it takes at most five steps for each decimal digit of b and two for each bit, at most 128 for two words of 64 bits. Consecutive Fibonacci numbers take the most steps and have no common divisor but 1, and 144 and 89 need the five steps for each digit. The algorithm stops and finds the greatest common divisor |
+| [bezout.lyr](bezout.lyr) | lame.lyr | Each step of Euclid's algorithm keeps two coefficients, so `a * x = b * y + gcd a b` for some x and y if a is positive (Bezout, the extended Euclidean algorithm). So a has an inverse modulo n exactly when `gcd a n = 1`, the gcd is the least positive `a * x - b * y`, and `a * x = b * y + c` has a solution exactly when the gcd divides c. Two numbers without a common divisor but 1 divide a number together when each does, and `gcd a b * lcm a b = a * b`, where the least common multiple divides each common multiple. 17 and 2753 are inverses modulo 3120, and 4 has no inverse modulo 6 |
 | [fermat.lyr](fermat.lyr) | powers.lyr | A prime p divides `a ^ p - a`, and `a ^ (p - 1) - 1` if it does not divide a (Fermat), by the binomial theorem for `(a + 1) ^ n` |
 | [wilson.lyr](wilson.lyr) | primes.lyr, pigeonhole.lyr, fermat.lyr | `n + 1` is a prime if and only if it divides `n! + 1`, for `n` from 1 on (Wilson) |
 | [rsa.lyr](rsa.lyr) | chinese.lyr, fermat.lyr | For two different primes p and q, each e without a common factor with `(p - 1) * (q - 1)` has a d so that the powers e and d modulo `p * q` undo each other (RSA), and both sides of a key exchange get one key (Diffie and Hellman) |
@@ -158,6 +159,9 @@ fails, the log shows the first line of the reply of the checker below its name.
   from a and b that stops at g. The remainder of numbers.lyr is opaque, so no conversion
   runs the algorithm, and the steps need a name to be counted. `halts` and `same_run`
   show that each a and b have exactly one run, and `gcd` is where it stops.
+- **Signs.** bezout.lyr has no negative numbers. It writes `gcd a b = a * x - b * y` as
+  `a * x = b * y + gcd a b`, which needs a positive a, and the steps of the algorithm
+  alternate between this form and `b * x = a * y + gcd a b`.
 - **Certificates.** lucas.lyr and roots.lyr take a number d with `q * d = n` in place of
   `n / q`. The first shows that a certificate is right, and the second that each prime has
   one. [certificates.lyr](certificates.lyr) pairs the two proofs over the same
