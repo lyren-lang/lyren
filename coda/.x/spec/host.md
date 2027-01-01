@@ -62,8 +62,9 @@ form, verifier and interpreter built. Native lowerers, `next_coda`, `--memory` a
 It is the only memory of the module. The width belongs to the module and not to an
 instruction, so `load`, `store`, `copy`, `fill`, `send`, owned `cpy_in`/`cpy_out`,
 `flat.r`/`flat.rw` import boundaries and the atomic forms keep their names and
-codes, and the verifier asks for an `i64` address in such a module (lengths `n` stay
-`i32` for `mcpy`, `mfill` and `send`). Start-data segments in `DATA` carry `(addr: u64,
+codes, and the verifier asks for an `i64` address in such a module (counts `n` of
+`mcpy` and `mfill` are also `i64` as distances in memory; `send` keeps its `i32`
+length). Start-data segments in `DATA` carry `(addr: u64,
 len: u32)` headers in a wide-address module so `0 <= address < 65536 * memory` holds
 throughout. A module with at most 65,536 pages has the form of section 1.1, so no number
 of pages has two spellings. An older reader refuses the new one (T5, D7).
