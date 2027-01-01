@@ -1,0 +1,56 @@
+// The instructions on a word in the memory that another thread can use as well. Its width
+// from 0 to 3 stands for 1, 2, 4 or 8 bytes.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.words
+
+let env.package.arch.encoder
+
+// The opcode for a byte is one less than the others.
+let on_width : bytes -> u32 -> u32 -> u32 -> encoder.place -> u32 -> u32 :=
+  | b op width r it to -> match width with
+    | 0 -> encoder.on_place b op encoder.byte_width r it to
+    | 3 -> encoder.on_place b (op + 1) 1 r it to
+    | _ -> encoder.on_place b (op + 1) 0 r it to
+
+let half_first : bytes -> u32 -> u32 -> u32 :=
+  | b width to -> match width with
+    | 1 -> encoder.byte b encoder.half_width to
+    | _ -> to
+
+// No other access comes between the two halves of an instruction behind this byte.
+let locked : bytes -> u32 -> u32 -> u32 -> encoder.place -> u32 -> u32 :=
+  | b op width r it to ->
+    half_first b width to |> encoder.byte b 240 |> on_width b op width r it
+
+// `xchg [place], x`. The processor locks this one without being asked.
+let {pub} exchange : bytes -> u32 -> u32 -> encoder.place -> u32 -> u32 :=
+  | b width x it to -> half_first b width to |> on_width b 134 width x it
+
+// `lock xadd [place], x` adds x and leaves the old word in it.
+let {pub} exchange_and_add : bytes -> u32 -> u32 -> encoder.place -> u32 -> u32 :=
+  | b width x it to -> locked b (encoder.long + 192) width x it to
+
+// `lock cmpxchg [place], x` writes x if the word is the one in rax. If not, that word comes
+// into rax. The flags say whether they were equal.
+let {pub} exchange_if_equal : bytes -> u32 -> u32 -> encoder.place -> u32 -> u32 :=
+  | b width x it to -> locked b (encoder.long + 176) width x it to
+
+// Compare rax with x and conditionally copy the old word from rax into x.
+let {pub} compare_old : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b width x to ->
+    half_first b width to |> on_width b 56 width x (encoder.register encoder.rax)
+
+let {pub} take_old_if : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type x condition to ->
+    encoder.on_place b (encoder.long + 64 + condition) type x
+      (encoder.register encoder.rax) to
+
+// `lock op [place], x`, but for a product.
+let {pub} change_place :
+  bytes -> words.arithmetic -> u32 -> u32 -> encoder.place -> u32 -> u32 :=
+  | b op width x it to -> locked b (8 * encoder.row_of op) width x it to
+
+// `mfence`. No access behind it comes before one in front of it.
+let {pub} full_fence : bytes -> u32 -> u32 :=
+  | b to -> encoder.byte b 15 to |> encoder.byte b 174 |> encoder.byte b 240
