@@ -261,25 +261,18 @@ let start_operand : bytes -> u32 -> u32 -> u32 :=
     visit_children b term true
   )
 
-// Check each operand in source order. Save the fresh variables of a
-// product in reverse order so that extending it does not copy its prefix.
+// Check operands in source order. Save factors in reverse order so
+// that extending a long product does not copy its prefix.
 let complete : bytes -> u32 -> u32 -> [u32] -> [u32] -> u32 :=
   | b env left factors pending -> match pending with
     | [] -> collected b left factors
-    | [term, ..rest] -> match tag_of b term with
-      | _ when arena.failed b -> 0
-      | 9 -> (
-        let entry := finish_addend b env term (collected b left factors);
-        completed b env term entry [] rest
-      )
-      | _ -> (
-        let right := operand b env (second b term);
-        match pair_of_variables b left right with
-          | true  -> completed b env term right [left, ..factors] rest
-          | false -> (
-            let entry := product b (collected b left factors) right;
-            completed b env term entry [] rest
-          )
+    | [term, ..rest] -> match arena.failed b with
+      | true  -> 0
+      | false -> (
+        let (entry, kept) := match tag_of b term with
+          | 9 -> (finish_addend b env term (collected b left factors), [])
+          | _ -> finish_factor b left (operand b env (second b term)) factors rest;
+        completed b env term entry kept rest
       )
 
 // A pending fused sum has two visits open. Its left addition checks
@@ -293,15 +286,52 @@ let finish_addend : bytes -> u32 -> u32 -> u32 -> u32 :=
       arena.leave b entry
     )
 
-let pair_of_variables : bytes -> u32 -> u32 -> bool :=
-  | b x y -> match tag_of b (second b x) with
-    | 34 when tag_of b (second b y) = 34 -> match tag_of b (first b x) with
-      | 1 -> tag_of b (first b y) = 1
-      | _ -> false
-    | _                                  -> false
+let finish_factor : bytes -> u32 -> u32 -> [u32] -> [u32] -> (u32, [u32]) :=
+  | b left right factors pending -> match true with
+    | _ when arena.failed b -> (0, [])
+    | _ when extending b left right factors pending -> (right, [left, ..factors])
+    | _ -> (product b (collected b left factors) right, [])
 
-// Rebuild from the last variable, keeping the left entry's type at
-// each step. Each multiplication has just one variable on the left.
+// Once a run has started, its last entry is a nonzero natural.
+// Appending one monomial to every term keeps them in order, even
+// when the initial operand is a sum. Leave a leading zero alone.
+let extending : bytes -> u32 -> u32 -> [u32] -> [u32] -> bool :=
+  | b x y factors pending -> match tag_of b (second b y) with
+    | 34 when monomial b (first b y) -> match factors with
+      | [left, ..rest] -> true
+      | [] -> match tag_of b (second b x) with
+        | 34 when zero b (first b x) -> false
+        | 34 -> more_products b pending 6
+        | _  -> false
+    | _                              -> false
+
+// With the current pair, six more multiplications give eight factors.
+// Keep short products on the direct path, including their record sharing.
+let more_products : bytes -> [u32] -> u32 -> bool :=
+  | b pending n -> match n with
+    | 0 -> true
+    | _ -> match pending with
+      | [] -> false
+      | [op, ..rest] -> match tag_of b op with
+        | 69 -> more_products b rest (n - 1)
+        | _  -> false
+
+// A weighted product (68) ends in a zero numeral when it has no
+// other term. A neutral such as a call or projection is one factor.
+let monomial : bytes -> u32 -> bool :=
+  | b factor -> match tag_of b factor with
+    | 0  -> false
+    | 2  -> 0 < first b factor
+    | 68 -> zero b (third b factor)
+    | _  -> true
+
+let zero : bytes -> u32 -> bool :=
+  | b term -> match tag_of b term with
+    | 2 -> first b term = 0
+    | _ -> false
+
+// Rebuild from the last factor, keeping the left entry's type at
+// each step. Each factor appears on the left at most once.
 let collected : bytes -> u32 -> [u32] -> u32 :=
   | b entry factors -> match factors with
     | []             -> entry
