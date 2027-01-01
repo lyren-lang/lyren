@@ -201,7 +201,44 @@ let counted_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // their referent. mode 0 walks indirect owners; mode 1 also charges
 // direct destructors.
 let counted_effect : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e ty at mode -> match true with
+  | b e ty at mode -> counted_part b e ty at mode 0
+
+// What a record with parameters or a sum holds by its declaration, whatever the arguments
+// are. The walk comes to each declaration once, also where one leads back to itself.
+let counted_declared : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e index at mode walk -> match true with
+    | _ when elaborate_failed e -> 0
+    | _ when seen e (declaration_type e index) walk -> 0
+    | _ when opposite (branch e at)                 -> 0
+    | _ -> (
+      let record := family_record e index;
+      let _      := match true with
+        | _ when mode = 0        -> 0
+        | _ when opposite record -> 0
+        | _                      -> check_counted_cleanup b e (index + 1) at false;
+      let _ := match record with
+        | true  -> counted_part b e (declared_first e index) at mode walk
+        | false ->
+          counted_payloads b e index (first_constructor e index) at mode walk;
+      ascend e 0
+    )
+
+let counted_payloads :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e index constructor at mode walk -> match constructor with
+    | 0 -> 0
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let ty := check_declaration b e constructor;
+      let _  := match type_kind e ty = type_arrow with
+        | true  -> counted_part b e (type_first e ty) at mode walk
+        | false -> 0;
+      counted_payloads b e index (later_constructor e index constructor) at mode walk
+    )
+
+// walk is zero for the type of a value, and a number within a declaration.
+let counted_part : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e ty at mode walk -> match true with
     | _ when load_word e first_cleanup = declaration_count e -> 0
     | _ when ty = 0             -> 0
     | _ when elaborate_failed e -> 0
@@ -213,13 +250,13 @@ let counted_effect : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | _ when kind - type_rc < 2 -> (
           let owner := destroyed_index e (resolve e first);
           let _     := check_counted_cleanup b e owner at false;
-          counted_effect b e first at 1
+          counted_part b e first at 1 walk
         )
         | 6  -> (
           let _ := match mode with
             | 1 -> check_counted_cleanup b e (first + 1) at false
             | _ -> 0;
-          counted_effect b e (type_second e t) at mode
+          counted_part b e (type_second e t) at mode walk
         )
         | 11 -> match mode with
           | 0 -> 0
@@ -228,28 +265,37 @@ let counted_effect : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
             store_word e generic_cleanups
               (new_type e 0 t (load_word e generic_cleanups) at at)
           )
+        // The argument that a letter of a declaration stands for is counted apart.
         | 42 -> match mode with
-          | 0 -> 0
-          | _ -> note_param_dropped e t 0
+          | 0               -> 0
+          | _ when 0 < walk -> 0
+          | _               -> note_param_dropped e t 0
+        | 43 -> (
+          let inner := match walk with
+            | 0 -> number_walk e
+            | _ -> walk;
+          let _ := counted_declared b e (type_second e t) at mode inner;
+          counted_part b e first at mode walk
+        )
         | 10 when mode = 1 -> charge_drop e (drops_log_flag e t 0)
         | 14 when mode = 1 -> charge_drop e (drops_log_flag e t 0)
         // An unpolled future owns only its captures. A task can complete
         // without an await and leave its result for the scope to drop.
-        | 51               -> counted_effect b e first at mode
+        | 51               -> counted_part b e first at mode walk
         | 17 -> (
           let _ := match branch e at with
             | false -> 0
-            | true  -> ascend e (counted_effect b e (field_type e t) at mode);
-          counted_effect b e (next_field e t) at mode
+            | true  -> ascend e (counted_part b e (field_type e t) at mode walk);
+          counted_part b e (next_field e t) at mode walk
         )
         | _ when (kind - 33) * (kind - 44) * (kind - 48) = 0 -> (
           let _ := match branch e at with
             | false -> 0
-            | true  -> ascend e (counted_effect b e first at mode);
-          counted_effect b e (type_second e t) at mode
+            | true  -> ascend e (counted_part b e first at mode walk);
+          counted_part b e (type_second e t) at mode walk
         )
-        | _ when kind = type_tail -> counted_effect b e (guarded_item e t) at mode
-        | _ when owns_first kind  -> counted_effect b e first at mode
+        | _ when kind = type_tail -> counted_part b e (guarded_item e t) at mode walk
+        | _ when owns_first kind  -> counted_part b e first at mode walk
         | _                       -> 0
     )
     | _                          -> 0
