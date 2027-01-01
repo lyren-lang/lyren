@@ -75,10 +75,15 @@ end
 | `x = 0` / `x = 1` (boolean) / `switch`/`chk` on nonzero | `eqz` / no-op (or `eqz` for `x = 0`) / word directly |
 | `× 2^k`, `÷u 2^k`, `remu 2^k` / `(x >> k) << k`, `(x / 2^k) * 2^k` | `shl`, `shr_u`, `and` / single `and` |
 | `x + 64`, `x - -64`, `x < 64` (7-bit signed LEB128 boundary) | `x - -64`, `x + -64`, `x <= 63` |
-| `wrap (bits (u2f.f64 x) ≫u 52) - 1025`, where `x` is an `i32` with a bit set by an `or` | `29 - clz x`: the exponent of a float says which bit is the highest, and Coda has no count of zeros |
+| `wrap (bits (u2f.f64 x) ≫u 52) - 1025`, where `x` is an `i32` that is not 0: `y \| n`, or `y × m ± n` with an even `m` and an odd `n` | `29 - clz x`: the exponent of a float says which bit is the highest, and Coda has no count of zeros |
+| `x mul_high_u y` | A call of one function of 61 bytes, see [below](#the-upper-half-of-a-product) |
 | The same, `≪ k`, plus a literal `n`, as the place in a table | `(n + (29 ≪ k)) - (clz x ≪ k)` |
 
 Signed division by any literal `≠ -1` skips overflow guards. [truths.lyr](truths.lyr) propagates `{0, 1}` boolean facts module-wide for up to 16 rounds (local-only on [long modules](#a-module-that-is-long) or non-convergence; tracks first 8 results as bitmasks, skipping cleared functions via their [address](#one-place-for-many-functions); self tail calls preserve bits; re-sweeps a function only when a backward edge changes an input, since [verified operands](sight.lyr) precede uses).
+
+## The upper half of a product
+
+WebAssembly has no upper half of a product of two `i64`. [upper_product.lyr](upper_product.lyr) writes a function that adds it up from four half-products, as the last one of the module's own functions. A module without `mul_high_u` does not get it. Written in place, each `mul_high_u` takes 78 bytes and six multiplications. The function with its type and entry takes 69 and four, and a call 2 or 3, so it is shorter from the first use on. On 2027-01-01 a loop that hashes with it took 28% less time than in place in Node 22 and 9% less in Wasmtime, and a program that only prints floats took 1 to 2% more in both.
 
 ## A last look at the code
 
@@ -155,7 +160,7 @@ store32 p "hell"; store32 (p+4) "o wo"; store16 (p+8) "rl"; store8 (p+10) "d"
 
 ## What a host needs in the memory
 
-[wasi_streams.lyr](wasi_streams.lyr) temporarily borrows 16 bytes at offset 0 (or adjacent to `send` payload) and restores them, avoiding an extra host page and per-access bounds checks. A write that would block does the same with the first 32 bytes for `poll_oneoff` and needs 106 bytes of code for that. A host page is added only for [start services](imports.md#services-of-the-process) (`next_coda` imports `args_get` directly, [host.md](../../lyren/coda/host.md#arguments)) or `adapter` (+15 stack pages), which re-enables bounds checks unless `reach.lyr` elides them. With `front`, bytes `0..47` belong to the host and nothing has to come back, see [sends.lyr](sends.lyr). Each `send` calls the function that waits (66 bytes), which calls `fd_write` and polls after `EAGAIN` (`-1` on another error). The only `send` of a module has that loop in its place, which saves 14 bytes in `hello`. An input of the loop says whether it can still wait, so the next answer after a failed wait counts, as in the function. Only `_start` and `memory` are exported.
+[wasi_streams.lyr](wasi_streams.lyr) temporarily borrows 16 bytes at offset 0 (or adjacent to `send` payload) and restores them, avoiding an extra host page and per-access bounds checks. A write that would block does the same with the first 32 bytes for `poll_oneoff` and needs 106 bytes of code for that. If the module itself has one of `fd_read`, `fd_write` and `poll_oneoff` as an [import](imports.md), both uses share one entry ([host_type.lyr](host_type.lyr)). A host page is added only for [start services](imports.md#services-of-the-process) (`next_coda` imports `args_get` directly, [host.md](../../lyren/coda/host.md#arguments)) or `adapter` (+15 stack pages), which re-enables bounds checks unless `reach.lyr` elides them. With `front`, bytes `0..47` belong to the host and nothing has to come back, see [sends.lyr](sends.lyr). Each `send` calls the function that waits (66 bytes), which calls `fd_write` and polls after `EAGAIN` (`-1` on another error). The only `send` of a module has that loop in its place, which saves 14 bytes in `hello`. An input of the loop says whether it can still wait, so the next answer after a failed wait counts, as in the function. Only `_start` and `memory` are exported.
 
 ## A module that is long
 

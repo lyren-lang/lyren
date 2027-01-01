@@ -1,8 +1,8 @@
 // The imports of a module in the type and the import section of WebAssembly. They stand
 // behind those that the compiler adds for `read` and `write`, in the order of the text.
-let env.core.bool.(bool)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, size)
 let env.package.graph.cells
 
 let env.package.graph.words
@@ -47,10 +47,45 @@ let number_from : bytes -> u32 -> u32 -> u32 :=
   | b at n -> match at with
     | _ when at = imports.stop b -> n
     | _ when cells.load b (imports.origin b at) = words.wasm -> (
-      let _ := names.set_values b (cells.load b at) n;
-      number_from b (imports.after b at) (n + 1)
+      let (own, next) := match shared b at with
+        | 0    -> (n, n + 1)
+        | both -> (both - 1, n);
+      let _ := names.set_values b (cells.load b at) own;
+      number_from b (imports.after b at) next
     )
     | _ -> number_from b (imports.after b at) n
+
+// compile_wasi imports `fd_read`, `fd_write` and `poll_oneoff` itself, in this order, as far
+// as `read`, `write` and `send` need them. A module that has one of these as well shares it.
+// Return its number plus one, or else 0.
+let shared : bytes -> u32 -> u32 :=
+  | b at -> (
+    let added := setting.added_streams b;
+    let name  := module_name b at |> code.after_list b;
+    match added with
+      | 0 -> 0
+      | _ when is_word b name "fd_read" 0 -> added % 2
+      | 1 -> 0
+      | _ when is_word b name "fd_write" 0 -> added % 2 + 1
+      | _ when added < 4 -> 0
+      | _ when is_word b name "poll_oneoff" 0 -> added % 2 + 2
+      | _                                     -> 0
+  )
+
+// Whether a list has the letters of the word at a place in a text. A word ends at a space.
+let {pub} is_word : bytes -> u32 -> bytes -> u32 -> bool :=
+  | b list known from -> has_letters b (list + 2) (code.after_list b list) known from
+
+let has_letters : bytes -> u32 -> u32 -> bytes -> u32 -> bool :=
+  | b at stop known i -> match at with
+    | _ when at = stop -> match size known - i with
+      | 0 -> true
+      | _ -> get (known, i) = 32
+    | _ when i = size known       -> false
+    | _ when cells.load b at = 32 -> false
+    | _ when cells.load b at = get (known, i) ->
+      has_letters b (at + 2) stop known (i + 1)
+    | _                                       -> false
 
 // How many of them a module has. This leaves their numbers as they are.
 let {pub} count : bytes -> u32 :=
@@ -111,14 +146,21 @@ let entries_from : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at type to -> match at with
     | _ when at = imports.stop b -> to
     | _ when cells.load b (imports.origin b at) = words.wasm -> (
-      let module := module_name b at;
-      spelled b module (setting.checked to)
-        |> spelled b (code.after_list b module)
-        |> binary.byte   b 0
-        |> binary.number b (wasm_types.of b type)
-        |> entries_from b (imports.after b at) (type + 1)
+      let end := match shared b at with
+        | 0 -> entry b at type to
+        | _ -> to;
+      entries_from b (imports.after b at) (type + 1) end
     )
     | _ -> entries_from b (imports.after b at) type to
+
+let entry : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at type to -> (
+    let module := module_name b at;
+    spelled b module (setting.checked to)
+      |> spelled b (code.after_list b module)
+      |> binary.byte   b 0
+      |> binary.number b (wasm_types.of b type)
+  )
 
 // The list with the letters of its module. That of its name stands behind it.
 let {pub} module_name : bytes -> u32 -> u32 :=
