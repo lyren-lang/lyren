@@ -517,7 +517,7 @@ let range_layout :
     let key  := range_key op id;
     let old  := load_word (scratch 0) (slot + 60);
     let head := range_head id;
-    match range_hit old key with
+    match key_matches old key with
       | true  -> (28, append head (slice old 9 (length old)))
       | false -> (
         let fd   := format_packet label 13 id snapshot laid;
@@ -622,19 +622,30 @@ let hover_source : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> u3
 
 let ordinary_hover : u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> bytes -> u32 :=
   | op data slot snapshot label types render -> match op with
-    | 13 -> checked_row data snapshot label render
+    | 13 -> checked_row (slot + 40) data snapshot label render
     | _  -> output_of (local_result (slot + 40) types label snapshot)
 
-// The renderer checks a dependent snapshot and writes the row of lyr types
-// under the cursor. A rejected snapshot or a cursor between occurrences
-// leaves no row.
-let checked_row : u32 -> u32 -> bytes -> bytes -> u32 :=
-  | data snapshot label render -> (
-    let fd := io_result (host_memfd label);
-    let _  := send_byte fd 13;
-    let _  := transfer (data_fd 0) (data + 4) fd 0 4;
-    let _  := packet fd snapshot;
-    output_of (invoke (render, label, fd))
+// rows_operation selects either S0 or dependent rows for any given source.
+// Keep only the last nonempty dependent result, without the request ID.
+let checked_row : u32 -> u32 -> u32 -> bytes -> bytes -> u32 :=
+  | at data snapshot label render -> (
+    let old := load_word (scratch 0) at;
+    let key := proof_row_key data;
+    match key_matches old key with
+      | true  -> slice old 4 (length_only old)
+      | false -> (
+        let fd := io_result (host_memfd label);
+        let _  := send_byte fd 13;
+        let _  := transfer (data_fd 0) (data + 4) fd 0 4;
+        let _  := packet fd snapshot;
+        match output_of (invoke (render, label, fd)) with
+          | rows when 0 < length_only rows -> (
+            let _ := drop_cached (scratch 0) at;
+            let _ := keep_cached at (append key rows);
+            rows
+          )
+          | _                              -> 0
+      )
   )
 
 // The router renders every hover from rows, as operation 12.

@@ -167,6 +167,16 @@ Operation 27 sends a byte count, that many bytes of decoded previous ID (0 for f
   do not populate this cache. See [proof edits](../../../tests/compiler/lsp/main.lyr)
   and [import edits](../../../tests/compiler/lsp/imports.lyr).
 - Lint on both dialects, ordinary S0 checks and S0 type rows depend only on the source. Cache successful filter results, including empty ones. The router still selects each occurrence and renders each response. [The edit trace](../../../tests/compiler/lsp/main.lyr) changes one byte, closes another document before undo and reopens the original URI with a different type.
+- On dependent sources the S0 type slot holds the last nonempty result of
+  [renderer operation 13](../render.lyr). At the same byte, hover and
+  definition share a binding. Highlights share references that include the
+  declaration. Uses alone have a separate key. Inlay hints read all facts
+  and the router applies the current range. Every reply uses the current ID.
+  To measure reuse, ask twice each for hover, definition, references with
+  the declaration and highlights at `outcome` in
+  [shared_cache.lyr](../../../tests/dependent/shared_cache.lyr). This takes
+  two checks for eight requests. See [query tests](../../../tests/compiler/lsp/main.lyr)
+  and [range tests](../../../tests/compiler/lsp/hints.lyr).
 - Full-dialect completion retains the last list per snapshot. Compare the exact cursor
   and step-limit fields from the router, then add the new encoded ID to the saved
   result. Only an object with the expected reply prefix is eligible. The host retries
