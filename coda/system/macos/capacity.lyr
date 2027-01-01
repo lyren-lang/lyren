@@ -15,6 +15,8 @@ let env.package.machine.tables
 
 let env.package.machine.allowance
 
+let env.package.machine.widths.(add64, is_wide, memory_size, sub64)
+
 let env.package.arch.encoder
 
 let env.package.arch.outside
@@ -66,6 +68,14 @@ let reserved : bytes -> u32 :=
 let length : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b d pages to -> encoder.literal b d (page * pages) (pages / 262144) to
 
+let used_wide : bytes -> (u32, u32) :=
+  | b -> add64 (below_memory b, 0) (memory_size b)
+
+let reserved_wide : bytes -> (u32, u32) :=
+  | b -> match outside.found_by b with
+    | outside.the_code   -> used_wide b
+    | outside.the_system -> add64 (used_wide b) (outside.beyond, 1)
+
 // Ask for a new mapping. x0 is 0 already, and x1 has its size.
 let {pub} map : bytes -> u32 -> u32 :=
   | b to -> map_with b read_and_write to
@@ -87,16 +97,32 @@ let {pub} protect : bytes -> u32 -> u32 :=
 
 // Ask for all of the mapping of a program, without access.
 let {pub} reserve : bytes -> u32 -> u32 :=
-  | b to ->
-    encoder.literal b 0 0 0 to |> length b 1 (reserved b) |> map_with b no_access
+  | b to -> match is_wide b with
+    | false ->
+      encoder.literal b 0 0 0 to |> length b 1 (reserved b) |> map_with b no_access
+    | true  -> (
+      let (lo, hi) := reserved_wide b;
+      encoder.literal b 0 0 0 to
+        |> encoder.literal b 1 lo hi
+        |> map_with b no_access
+    )
 
 // Give access to what the program uses, from the end of the guard page to the end of the
 // memory. The mapping starts at the address in x0.
 let {pub} open : bytes -> u32 -> u32 :=
-  | b to -> (
-    let closed := guard / page;
-    encoder.add_pages b 0 0 (4 * closed) to
-      |> length b 1 (used b - closed)
-      |> encoder.literal b 2 read_and_write 0
-      |> calls.enter b calls.mprotect
-  )
+  | b to -> match is_wide b with
+    | false -> (
+      let closed := guard / page;
+      encoder.add_pages b 0 0 (4 * closed) to
+        |> length b 1 (used b - closed)
+        |> encoder.literal b 2 read_and_write 0
+        |> calls.enter b calls.mprotect
+    )
+    | true  -> (
+      let closed := guard / page;
+      let (lo, hi) := sub64 (used_wide b) (guard, 0);
+      encoder.add_pages b 0 0 (4 * closed) to
+        |> encoder.literal b 1 lo hi
+        |> encoder.literal b 2 read_and_write 0
+        |> calls.enter b calls.mprotect
+    )

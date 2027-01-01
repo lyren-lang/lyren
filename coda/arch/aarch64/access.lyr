@@ -35,7 +35,7 @@ let env.package.machine.within
 
 let env.package.machine.widths.(beyond, eight, four, one, sixteen, two, width)
 
-let env.package.machine.widths.(end_for, is_inside)
+let env.package.machine.widths.(end_for, is_inside, is_inside_wide, is_wide)
 
 // Make all 64 bits of the offset of the access in front count, with `lsl #0` in
 // the place of `uxtw`.
@@ -287,22 +287,29 @@ let {pub} loop_word := 28 + 2 * 256
 // Find the address of the access at a place, and trap if one of its bytes is outside of
 // the memory. within.lyr knows the accesses that cannot be.
 let {pub} reach : bytes -> u32 -> u32 -> width -> u32 -> (place, u32) :=
-  | b at v many to -> match cells.load b at with
-    | cell when cell = loop_word     -> loop_load b v many to
-    | cell when elements.marked cell -> element_at b at v many to
-    | cell when 1 < cell / 256 -> match cell % 256 with
-      | 27 -> consecutive b v (cell / 256 - 2) to
-      | 28 -> consecutive b v (cell / 256 - 3) to
-      | 33 -> consecutive b v (cell / 256 - 2) to
-      | 34 when covers.rebuilt cell -> (
+  | b at v many to -> match is_wide b with
+    | true  -> match within.is_known b at with
+      | true  -> (
         let (x, next) := bring.value b v bank.spare to;
-        (register bank.spare, encoder.add_number b 0 bank.spare x (cell / 256) next)
+        (extended x, next)
       )
-      | 34 -> consecutive b v (cell / 256 - 2) to
-      | 41 -> wide b v (cell / 256) to
-      | 43 -> wide b v (cell / 256) to
-      | _  -> ordinary b at v many to
-    | _                        -> ordinary b at v many to
+      | false -> address b v many true to
+    | false -> match cells.load b at with
+      | cell when cell = loop_word     -> loop_load b v many to
+      | cell when elements.marked cell -> element_at b at v many to
+      | cell when 1 < cell / 256 -> match cell % 256 with
+        | 27 -> consecutive b v (cell / 256 - 2) to
+        | 28 -> consecutive b v (cell / 256 - 3) to
+        | 33 -> consecutive b v (cell / 256 - 2) to
+        | 34 when covers.rebuilt cell -> (
+          let (x, next) := bring.value b v bank.spare to;
+          (register bank.spare, encoder.add_number b 0 bank.spare x (cell / 256) next)
+        )
+        | 34 -> consecutive b v (cell / 256 - 2) to
+        | 41 -> wide b v (cell / 256) to
+        | 43 -> wide b v (cell / 256) to
+        | _  -> ordinary b at v many to
+      | _                        -> ordinary b at v many to
 
 // An element whose base and index are in registers, or else the load of its sum.
 let element_at : bytes -> u32 -> u32 -> width -> u32 -> (place, u32) :=
@@ -367,12 +374,32 @@ let {pub} checked : bytes -> u32 -> width -> u32 -> (place, u32) :=
   | b v many to -> address b v many false to
 
 let address : bytes -> u32 -> width -> bool -> u32 -> (place, u32) :=
-  | b v many scaled to -> match v with
-    | _ when constants.is_known b v -> location b (constants.low b v) many scaled to
-    | _ -> (
+  | b v many scaled to -> match is_wide b with
+    | true  -> address_wide b v many scaled to
+    | false -> match v with
+      | _ when constants.is_known b v -> location b (constants.low b v) many scaled to
+      | _ -> (
+        let (x, next) := bring.value b v bank.spare to;
+        (register x, inside b x many next)
+      )
+
+let address_wide : bytes -> u32 -> width -> bool -> u32 -> (place, u32) :=
+  | b v many scaled to -> match constants.is_known b v with
+    | true  -> location_wide b (constants.low b v) (constants.high b v) many scaled to
+    | false -> (
       let (x, next) := bring.value b v bank.spare to;
-      (register x, inside b x many next)
+      (extended x, compared_wide b x many next)
     )
+
+let location_wide : bytes -> u32 -> u32 -> width -> bool -> u32 -> (place, u32) :=
+  | b lo hi many scaled to -> (
+    let next := match is_inside_wide b lo hi many with
+      | true  -> to
+      | false -> debts.trap b branches.jump to;
+    match hi with
+      | 0 -> location_at b lo many scaled next
+      | _ -> (extended bank.spare, encoder.literal b bank.spare lo hi next)
+  )
 
 let fixed : bytes -> u32 -> width -> u32 -> (place, u32) :=
   | b n many to -> location b n many true to
@@ -382,6 +409,11 @@ let location : bytes -> u32 -> width -> bool -> u32 -> (place, u32) :=
     let next := match is_inside b n many with
       | true  -> to
       | false -> debts.trap b branches.jump to;
+    location_at b n many scaled next
+  )
+
+let location_at : bytes -> u32 -> width -> bool -> u32 -> (place, u32) :=
+  | b n many scaled next -> (
     let page  := pages.held b;
     let limit := match scaled with
       | false -> 4096
@@ -430,6 +462,14 @@ let compared : bytes -> u32 -> width -> u32 -> u32 :=
           |> encoder.compare b 1 x bank.other
       );
     debts.trap b (branches.jump_if encoder.not_below) next
+  )
+
+let compared_wide : bytes -> u32 -> width -> u32 -> u32 :=
+  | b x many to -> (
+    let (low, high) := end_for b many;
+    encoder.literal b bank.other low high to
+      |> encoder.compare b 1 x bank.other
+      |> debts.trap b (branches.jump_if encoder.not_below)
   )
 
 // The sum has 64 bits, so the last byte of a word is never at 0 again.
