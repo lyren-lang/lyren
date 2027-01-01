@@ -18,7 +18,9 @@ Integers have 64 bits. If a sum or a product does not fit, the answer is `unknow
 | Module | Holds |
 | --- | --- |
 | [source.lyr](source.lyr) | The text and its declarations |
-| [gates.lyr](gates.lyr), [terms.lyr](terms.lyr) | The clauses and comparisons that a formula stands for |
+| [commands.lyr](commands.lyr) | The commands, and the variables that the assertions fix to a number |
+| [terms.lyr](terms.lyr), [integers.lyr](integers.lyr), [gates.lyr](gates.lyr) | The gates and comparisons that a formula stands for |
+| [clauses.lyr](clauses.lyr) | The clauses for the gates |
 | [graph.lyr](graph.lyr) | Differences of two variables, as a graph without cycles below zero after [Cotton and Maler](https://doi.org/10.1007/11814948_19) |
 | [tableau.lyr](tableau.lyr) | Longer sums, by a simplex tableau of integers and a search for whole numbers |
 | [cells.lyr](cells.lyr) | Regions of words that the others share |

@@ -1,0 +1,244 @@
+// The commands of SMT-LIB with what they declare and assert, and the variables that the
+// assertions fix to a number.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(i64, u32),
+)
+
+let env.std.(
+  vec,
+  smt.(
+    cells.(at, big_push, less, plus, push, set, times),
+    source.(behind, fault, fault_in, kind, letter_at, name, problem),
+    gates.(gate)
+  ),
+)
+
+let {pub} commands :
+  u32 -> bool -> bool -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i logic checked w when i * 4 < vec.len w.nodes ∧ w.wrong < 1 -> (
+    let count := name i w;
+    let word  := name (i + 1) w;
+    match (checked, kind i w, kind (i + 1) w) with
+      | (true, _, _)             -> fault 11 w
+      | (_, 2, 0) when 0 < count -> command word i count logic w
+      | (_, 2, _)                -> fault 13 w
+      | _                        -> fault 12 w;
+    commands (behind i w) (logic ∨ decide_bool (word = 18)) (decide_bool (word = 23)) w
+  )
+  | _ _ _ _ -> ()
+
+// The first child of the list is at i + 1.
+let command :
+  u32 -> u32 -> u32 -> bool -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | word i count logic w -> match word with
+    | 18 -> (
+      let none_yet := vec.len w.declared + vec.len w.asserted < 1;
+      match (logic, none_yet, count) with
+        | (false, true, 2) -> logic_named (i + 2) w
+        | _                -> fault 14 w
+    )
+    | 19 -> option_set (i + 2) count w
+    | 20 -> (
+      match count with
+        | 3 -> declared_as (i + 2) (behind (i + 2) w) w
+        | _ -> fault 18 w
+    )
+    | 21 -> function_declared i count w
+    | 22 -> (
+      match count with
+        | 2 -> (
+          push (i + 2) w.asserted;
+          push (vec.len w.declared) w.asserted
+        )
+        | _ -> fault 24 w
+    )
+    | 23 -> (
+      match count with
+        | 1 -> ()
+        | _ -> fault 25 w
+    )
+    | _  -> fault_in 26 word w
+
+let logic_named : u32 -> mut problem -> () / state :=
+  | i w -> match (kind i w, name i w) with
+    | (2, _)  -> fault 15 w
+    | (_, 24) -> ()
+    | (_, 25) -> ()
+    | _       -> fault 16 w
+
+let option_set : u32 -> u32 -> mut problem -> () / state :=
+  | i count w -> match (count, kind i w, name i w) with
+    | (3, 2, _)  -> fault 15 w
+    | (3, _, 26) -> (
+      match (kind (i + 1) w, name (i + 1) w) with
+        | (0, 0) -> ()
+        | _      -> fault 17 w
+    )
+    | _          -> fault 17 w
+
+let function_declared :
+  u32 -> u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i count w -> (
+    let takes := behind (i + 2) w;
+    match (count, kind takes w, name takes w) with
+      | (4, 2, 0) -> declared_as (i + 2) (takes + 1) w
+      | (4, 0, _) -> fault 12 w
+      | (4, 1, _) -> fault 12 w
+      | _         -> fault 19 w
+  )
+
+let declared_as : u32 -> u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i sort w -> match (kind i w, is_reserved i w) with
+    | (2, _)    -> fault 15 w
+    | (_, true) -> fault 20 w
+    | _ -> (
+      let id    := name i w;
+      let place := vec.len w.declared;
+      let made  := match (kind sort w, name sort w) with
+        | (2, _)  -> (
+          fault 15 w;
+          0
+        )
+        | (_, 27) -> (
+          w.integers := w.integers + 1;
+          w.integers * 2 + 2
+        )
+        | (_, 28) -> (
+          w.booleans := w.booleans + 1;
+          gate 1 (w.booleans - 1) 0 w;
+          (vec.len w.gates >> 2) * 2 + 1
+        )
+        | _ -> (
+          fault 21 w;
+          0
+        );
+      match at (id * 8) w.info with
+        | 0 -> ()
+        | _ -> fault 22 w;
+      set (id * 8) made w.info;
+      set (id * 8 + 1) place w.info;
+      push id w.declared;
+      match 4095 < place with
+        | true  -> fault 23 w
+        | false -> ()
+    )
+
+// Constants. A variable that equals a number wherever the assertions hold is that number.
+
+let {pub} is_reserved : u32 -> mut problem -> bool / state :=
+  | i w -> (
+    let id    := name i w;
+    let flags := at (id * 4 + 2) w.names;
+    match kind i w with
+      | 0 -> id < 18 ∨ 0 < flags
+      | _ -> id < 18 ∨ decide_bool (flags = 4)
+  )
+
+let {pub} constants : u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i w when i < vec.len w.asserted -> (
+    let assertion := at i w.asserted;
+    w.visible := at (i + 1) w.asserted;
+    collect assertion w;
+    constants (i + 2) w
+  )
+  | _ _ -> ()
+
+let collect : u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i w -> match (kind i w, kind (i + 1) w, name (i + 1) w, name i w) with
+    | (2, 0, 3, count) -> collect_all (i + 2) (count - 1) w
+    | (2, 0, 9, 3)     -> (
+      let a := i + 2;
+      let b := behind a w;
+      equated a b w;
+      equated b a w
+    )
+    | _                -> ()
+
+let collect_all : u32 -> u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | _ 0 _     -> ()
+  | i count w -> (
+    collect i w;
+    collect_all (behind i w) (count - 1) w
+  )
+
+let equated : u32 -> u32 -> mut problem -> () / alloc, fail oom, state, diverge :=
+  | i value w -> (
+    let id       := name i w;
+    let variable := at (id * 8) w.info;
+    let place    := at (id * 8 + 1) w.info;
+    let known    := at (id * 8 + 3) w.info;
+    match (variable & 1, known, kind i w >> 1) with
+      | (0, 0, 0) when 0 < variable ∧ place < w.visible -> (
+        let (is_one, x) := constant value w;
+        match is_one with
+          | true  -> (
+            big_push x w.fixed;
+            set (id * 8 + 3) (vec.len w.fixed) w.info
+          )
+          | false -> ()
+      )
+      | _                                               -> ()
+  )
+
+// The number that a node stands for without any variable.
+let constant : u32 -> mut problem -> (bool, i64) / state, diverge :=
+  | i w -> (
+    let id := name i w;
+    match (kind i w, id, kind (i + 1) w) with
+      | (0, _, _) -> number id w
+      | (2, count, 0) when 1 < count -> (
+        let op := name (i + 1) w;
+        let (is_one, x) := match 10 < op ∧ op < 14 with
+          | true  -> constant (i + 2) w
+          | false -> (false, 0);
+        match (is_one, op, count) with
+          | (false, _, _) -> (false, 0)
+          | (_, 12, 2)    -> (true, less 0 x w.flag)
+          | (_, _,  2)    -> (false, 0)
+          | _             -> constant_rest op (behind (i + 2) w) (count - 2) x w
+      )
+      | _                            -> (false, 0)
+  )
+
+let constant_rest :
+  u32 -> u32 -> u32 -> i64 -> mut problem -> (bool, i64) / state, diverge :=
+  | _ _ 0 x _ -> (true, x)
+  | op i count x w -> (
+    let (is_one, y) := constant i w;
+    match is_one with
+      | true  -> (
+        let x := match op with
+          | 11 -> plus x y w.flag
+          | 12 -> less x y w.flag
+          | _  -> times x y w.flag;
+        constant_rest op (behind i w) (count - 1) x w
+      )
+      | false -> (false, 0)
+  )
+
+let {pub} number : u32 -> mut problem -> (bool, i64) / state, diverge :=
+  | id w -> (
+    let start := at (id * 4) w.names;
+    let count := at (id * 4 + 1) w.names;
+    let flags := at (id * 4 + 2) w.names;
+    // A number has no 0 in front.
+    match (flags & 1, letter_at start w.letters, count) with
+      | (1, 48, 1) -> (true,  0)
+      | (1, 48, _) -> (false, 0)
+      | (1, _,  _) -> (true, digits start (start + count) 0 w)
+      | _          -> (false, 0)
+  )
+
+let digits : u32 -> u32 -> i64 -> mut problem -> i64 / state, diverge :=
+  | i end x w when i < end -> (
+    let digit := i64 (letter_at i w.letters) - 48;
+    let tens  := times x 10 w.flag;
+    let x     := plus tens digit w.flag;
+    digits (i + 1) end x w
+  )
+  | _ _ x _ -> x
