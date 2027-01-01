@@ -1,0 +1,120 @@
+// Compare values and say which condition then means yes. Other instructions of the
+// processor can have set the flags for zero already, see forms.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.arch.bank
+
+let env.package.machine.constants
+
+let env.package.machine.remat
+
+let env.package.arch.forms
+
+let env.package.arch.encoder
+
+let env.package.arch.values
+
+let env.package.arch.floats
+
+// Compare, and say which condition then means yes. A switch or a check right behind
+// a comparison only needs that.
+let {pub} compare : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b at to -> match code.operation b at - words.first_comparison < 4 with
+      | true  -> compare_words b at to
+      | false -> floats.compare b at to
+
+// The condition of an integer comparison without writing any code.
+let {pub} condition : bytes -> u32 -> u32 :=
+  | b at -> (
+    let x   := cells.load b (at + 2);
+    let y   := cells.load b (at + 4);
+    let yes := match code.operation b at - words.first_comparison with
+      | 0 -> encoder.equal
+      | 1 -> encoder.different
+      | 2 -> encoder.below
+      | _ -> encoder.less;
+    match constants.is_known b y with
+      | true  -> yes
+      | false -> match constants.is_known b x with
+        | true  -> encoder.mirrored yes
+        | false -> yes
+  )
+
+let compare_words : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b at to -> (
+    let type := code.type b at % 2;
+    let x    := cells.load b (at + 2);
+    let y    := cells.load b (at + 4);
+    let yes  := match code.operation b at - words.first_comparison with
+      | 0 -> encoder.equal
+      | 1 -> encoder.different
+      | 2 -> encoder.below
+      | _ -> encoder.less;
+    match constants.is_known b y with
+      | true  -> (
+        let only := match yes with
+          | _ when yes = encoder.equal     -> true
+          | _ when yes = encoder.different -> true
+          | _                              -> false;
+        (yes, against b type x y only to)
+      )
+      | false -> match constants.is_known b x with
+        | true  -> (
+          let other := encoder.mirrored yes;
+          let only  := match other with
+            | _ when other = encoder.equal     -> true
+            | _ when other = encoder.different -> true
+            | _                                -> false;
+          (other, against b type y x only to)
+        )
+        | false -> (
+          let (r, then)    := values.in_register b x bank.spare to;
+          let (from, next) := values.anywhere b y (values.free_beside r) then;
+          (yes, encoder.operation_with b words.eq type r from next)
+        )
+  )
+
+// Compare a value with a literal. A comparison with zero that is used as equality or
+// inequality can share an earlier instruction's zero flag; other conditions need a test.
+let against : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b type x y only to -> match values.is_held b type y with
+    | true  -> match constants.low b y with
+      | _ when constants.is_known b x ->
+        values.bring b x bank.spare to |> values.operate b type words.eq bank.spare y
+      | 0 -> match only with
+        | true  -> if_zero b type x to
+        | false -> zero b type x to
+      | _ -> (
+        let (from, next) := values.anywhere b x bank.spare to;
+        encoder.change_number b words.eq type from (constants.low b y) next
+      )
+    | false -> (
+      let (r, next) := values.in_register b x bank.spare to;
+      values.operate b type words.eq r y next
+    )
+
+// Set ZF if a value that is no literal is zero, for a branch that reads no other flag.
+let {pub} if_zero : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b type v to -> match forms.has_zero b type (values.register b v) to with
+    | true  -> to
+    | false -> zero b type v to
+
+// Compare a value that is no literal with zero.
+let zero : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b type v to -> match values.register b v with
+    | 16 when remat.is_remat b v ->
+      values.bring b v bank.spare to |> encoder.compare_zero b type bank.spare
+    | 16 -> zero_slot b type v to
+    | _  -> encoder.compare_zero b type (values.register b v) to
+
+let zero_slot : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b type v to -> match values.kept_register b v to with
+    | r when r < 16 -> encoder.compare_zero b type r to
+    | _             -> encoder.change_number b words.eq type (values.place b v) 0 to

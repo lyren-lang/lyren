@@ -28,6 +28,7 @@ let env.package.arch.products
 let env.package.arch.floats
 let env.package.arch.vectors
 let env.package.arch.references
+let env.package.arch.conditions
 let env.package.arch.cpu
 
 let {pub} instruction : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -174,27 +175,8 @@ let nonzero : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when constants.is_nonzero b y -> to
     | _ when constants.is_known b y   -> debts.trap b branches.jump to
     | _ ->
-      if_zero b type y to
+      conditions.if_zero b type y to
         |> debts.trap b (branches.jump_if encoder.equal)
-
-// Set ZF if a value that is no literal is zero, for a branch that reads no other flag.
-let {pub} if_zero : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b type v to -> match forms.has_zero b type (values.register b v) to with
-    | true  -> to
-    | false -> zero b type v to
-
-// Compare a value that is no literal with zero.
-let {pub} zero : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b type v to -> match values.register b v with
-    | 16 when remat.is_remat b v ->
-      values.bring b v bank.spare to |> encoder.compare_zero b type bank.spare
-    | 16 -> zero_slot b type v to
-    | _  -> encoder.compare_zero b type (values.register b v) to
-
-let zero_slot : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b type v to -> match values.kept_register b v to with
-    | r when r < 16 -> encoder.compare_zero b type r to
-    | _             -> encoder.change_number b words.eq type (values.place b v) 0 to
 
 let is_known : bytes -> u32 -> bool :=
   | b v -> constants.is_known b v
@@ -202,27 +184,8 @@ let is_known : bytes -> u32 -> bool :=
 // Change a register with any value as the second operand.
 let apply : bytes -> u32 -> words.arithmetic -> u32 -> u32 -> u32 -> u32 :=
   | b type op d y to -> match op with
-    | words.eq -> operate b type op d y to
-    | _        -> operate b type op d y to |> forms.note_zero b type d
-
-let operate : bytes -> u32 -> words.arithmetic -> u32 -> u32 -> u32 -> u32 :=
-  | b type op d y to -> match is_short b type y with
-      | true  -> encoder.operation_number b op type d (constants.low b y) to
-      | false -> (
-        let (from, next) := values.anywhere b y (free_beside d) to;
-        encoder.operation_with b op type d from next
-      )
-
-let is_short : bytes -> u32 -> u32 -> bool :=
-  | b type v -> match is_known b v with
-    | true  -> values.is_short b type v
-    | false -> false
-
-// A register for a literal while another one is in use, or 16.
-let free_beside : u32 -> u32 :=
-  | x -> match x with
-    | _ when x = bank.spare -> 16
-    | _                     -> bank.spare
+    | words.eq -> values.operate b type op d y to
+    | _        -> values.operate b type op d y to |> forms.note_zero b type d
 
 // Group 2 of the processor uses extension 1 for ror.
 let rotate_right := 1
@@ -278,7 +241,7 @@ let set_carry : bytes -> u32 -> u32 -> u32 :=
           encoder.change_number b words.eq (code.type b at % 2) (values.place b v) 1 to
     )
     | _ -> (
-      let (_, next) := compare_words b at to;
+      let (_, next) := conditions.compare b at to;
       next
     )
 
@@ -287,7 +250,7 @@ let in_place : bytes -> u32 -> words.arithmetic -> u32 -> u32 -> u32 -> u32 -> u
   | b type op d x y to -> match moved_bits b type op y with
     | 0 -> match encoder.row_of op with
       | _ when values.register b y = d -> apply b type op d x to
-      | 0 when is_short b type y       -> constants.low b y |> offset b type d x to
+      | 0 when values.is_held b type y -> constants.low b y |> offset b type d x to
       | 0 when is_apart b d x y ->
         encoder.sum_scaled b type d (values.register b x) (values.register b y) 0 to
       | _                       -> values.bring b x d to |> apply b type op d y
@@ -320,7 +283,7 @@ let scaled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 16 -> (
       let then := values.bring b y d to
         |> encoder.shift_number b encoder.left type d k;
-      let (from, next) := values.anywhere b x (free_beside d) then;
+      let (from, next) := values.anywhere b x (values.free_beside d) then;
       encoder.operation_with b words.add type d from next
     )
     | _  -> (
@@ -359,7 +322,7 @@ let increase : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // The number 2^31 has no opposite among those that an instruction can hold.
 let subtract : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b type d x y to -> match y with
-    | _ when is_short b type y -> match constants.low b y with
+    | _ when values.is_held b type y -> match constants.low b y with
       | 2147483648 -> values.bring b x d to |> apply b type words.sub d y
       | _          -> offset b type d x to (0 - constants.low b y)
     | _ when is_known b y -> values.bring b x d to |> apply b type words.sub d y
@@ -384,7 +347,7 @@ let multiply : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | false -> product b type d x y to
 
 let product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b type d x y to -> match is_short b type y with
+  | b type d x y to -> match values.is_held b type y with
     | true  -> (
       let n := constants.low b y;
       let (r, next) := values.in_register b x d to;
@@ -402,7 +365,7 @@ let product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let times : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b type d x y to -> (
     let then := values.bring b x d to;
-    let (from, next) := values.anywhere b y (free_beside d) then;
+    let (from, next) := values.anywhere b y (values.free_beside d) then;
     encoder.operation_with b words.mul type d from next
   )
 
@@ -576,83 +539,6 @@ let ones : u32 -> u32 :=
 // A comparison gives 1 or 0.
 let decide : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at d to -> (
-    let (condition, next) := compare_words b at to;
+    let (condition, next) := conditions.compare b at to;
     encoder.set_if b d condition next
   )
-
-// Compare, and say which condition then means yes. A switch or a check right behind
-// a comparison only needs that.
-let {pub} compare : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b at to -> match code.operation b at - words.first_comparison < 4 with
-      | true  -> compare_words b at to
-      | false -> floats.compare b at to
-
-// The condition of an integer comparison without writing any code.
-let {pub} condition : bytes -> u32 -> u32 :=
-  | b at -> (
-    let x   := cells.load b (at + 2);
-    let y   := cells.load b (at + 4);
-    let yes := match code.operation b at - words.first_comparison with
-      | 0 -> encoder.equal
-      | 1 -> encoder.different
-      | 2 -> encoder.below
-      | _ -> encoder.less;
-    match is_known b y with
-      | true  -> yes
-      | false -> match is_known b x with
-        | true  -> encoder.mirrored yes
-        | false -> yes
-  )
-
-let compare_words : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b at to -> (
-    let type := code.type b at % 2;
-    let x    := cells.load b (at + 2);
-    let y    := cells.load b (at + 4);
-    let yes  := match code.operation b at - words.first_comparison with
-      | 0 -> encoder.equal
-      | 1 -> encoder.different
-      | 2 -> encoder.below
-      | _ -> encoder.less;
-    match is_known b y with
-      | true  -> (
-        let only := match yes with
-          | _ when yes = encoder.equal     -> true
-          | _ when yes = encoder.different -> true
-          | _                              -> false;
-        (yes, against b type x y only to)
-      )
-      | false -> match is_known b x with
-        | true  -> (
-          let other := encoder.mirrored yes;
-          let only  := match other with
-            | _ when other = encoder.equal     -> true
-            | _ when other = encoder.different -> true
-            | _                                -> false;
-          (other, against b type y x only to)
-        )
-        | false -> (
-          let (r, then)    := values.in_register b x bank.spare to;
-          let (from, next) := values.anywhere b y (free_beside r) then;
-          (yes, encoder.operation_with b words.eq type r from next)
-        )
-  )
-
-// Compare a value with a literal. A comparison with zero that is used as equality or
-// inequality can share an earlier instruction's zero flag; other conditions need a test.
-let against : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
-  | b type x y only to -> match is_short b type y with
-    | true  -> match constants.low b y with
-      | _ when is_known b x ->
-        values.bring b x bank.spare to |> apply b type words.eq bank.spare y
-      | 0 -> match only with
-        | true  -> if_zero b type x to
-        | false -> zero b type x to
-      | _ -> (
-        let (from, next) := values.anywhere b x bank.spare to;
-        encoder.change_number b words.eq type from (constants.low b y) next
-      )
-    | false -> (
-      let (r, next) := values.in_register b x bank.spare to;
-      apply b type words.eq r y next
-    )
