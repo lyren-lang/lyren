@@ -77,8 +77,9 @@ inherit that binding and may shadow it. Closing a block restores the previous
 group and function. Local operators cannot be imported.
 
 Each bound names one group, possibly declared later, or is `()` for no constraint
-on that side. A module can give a group or associativity another name with a
-plain alias, including `let {self} sum := top` or `let {self} nonassoc := left`.
+on that side. Every group lies above `|>`, so `1 ⊗ 2 |> next` passes on the whole
+left side. A module can give a group or associativity another name with a plain
+alias, including `let {self} sum := top` or `let {self} nonassoc := left`.
 The header pass follows aliases from the bounds, associativity and operator
 group before checking cycles and transitive order. It removes plain aliases that
 resolve to a descriptor or group, even when no header uses them. An ordinary
