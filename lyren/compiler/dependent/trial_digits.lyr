@@ -4,6 +4,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+let env.package.dependent.arena
 let env.package.dependent.arithmetic.(column)
 let env.package.dependent.syntax.(compare_nat, split_nat)
 
@@ -77,6 +78,44 @@ let compare_multiple : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let (digit, extra) := column a m carry;
       let next := compare_limb digit c order;
       compare_multiple b ds m xs extra next
+    )
+
+// Compute x - y*digit for x >= y*digit. Only x may change. Its cells
+// belong to this division or root trial and never overlap the divisor.
+// Only the link below the highest nonzero digit needs to change.
+// With no such link the whole result fits in one immediate limb.
+let {super} remainder : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x y digit -> match digit with
+    | 0 -> x
+    | _ -> (
+      let (link, top) := subtract b x y digit 0 0 0 0;
+      match link with
+        | 0 -> top
+        | _ -> (let _ := arena.store32 b link top; x)
+    )
+
+// prev points to the link to x, or is zero at the low end. Keep the last
+// nonzero digit and its incoming link across a run of zeros. If the whole
+// difference vanishes, both link and top stay zero.
+let subtract : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b x y digit borrow prev link top -> match true with
+    | _ when arena.failed b -> (0, 0)
+    | _ when x < 1000000000 -> match x - y * digit - borrow with
+      | 0 -> (link, top)
+      | n -> (prev, n)
+    | _ when y + borrow = 0 -> (prev, x)
+    | _ -> (
+      let cell := x - 1000000000;
+      let xs   := arena.load32 b (cell + 12);
+      let (c, ys) := split_nat b y;
+      let (unit, carry) := column c digit borrow;
+      let low  := 1000000000 + arena.load32 b (cell + 8) - unit;
+      let out  := low % 1000000000;
+      let next := carry + 1 - low / 1000000000;
+      let _    := arena.store32 b (cell + 8) out;
+      match out with
+        | 0 -> subtract b xs ys digit next (cell + 12) link top
+        | _ -> subtract b xs ys digit next (cell + 12) prev out
     )
 
 // Given square = r*r, require square < n < square + 2*r + 1.

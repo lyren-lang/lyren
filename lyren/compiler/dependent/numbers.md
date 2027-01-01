@@ -473,7 +473,7 @@ Check the candidate with the full square term. For a shorter 2*r,
 search the digit range using the full comparison. Both paths still
 check the completed root by multiplication in [inference](solutions.lyr).
 The [editor regression](../../../tests/compiler/evidence/corpus.lyr)
-uses a 256-limb divisor and compares an exact case with its predecessor.
+uses a 640-limb divisor and compares an exact case with its predecessor.
 
 For longer quotients, `high_first` makes a private copy of the dividend.
 Read each input digit once and replace it with its quotient digit.
@@ -492,11 +492,16 @@ A zero digit leaves x unchanged. For m = 1 the same walk subtracts
 ordinary index offsets.
 
 Long division and square root start with remainder zero and append
-fresh limbs to it. Each trial consumes this private value. Read its
-next link before putting the current cell on the pending list of
-result digits. An untouched high suffix belongs to the same private
-remainder. The single-digit division shortcut can receive the original
-dividend, so it builds fresh cells, as do index and level subtraction.
+fresh limbs to it. Each trial consumes this private value. Subtract
+from the low end in place, keeping the digits in order. Remember the
+last nonzero digit and the link to it. If all higher digits cancel,
+replace that link with the digit itself. For example, subtracting
+`B^4 + 1` from `B^4 + B^2 + 1` leaves two low zeros and an immediate
+one. With no link, the whole result fits in one limb, including zero.
+
+An untouched high suffix still belongs to the same private remainder.
+The single-digit division shortcut can receive the original dividend,
+so it builds fresh cells, as do index and level subtraction.
 
 At each step `x >= y*m + borrow`. For low limbs a and c of x and y,
 write `c*m + borrow = carry*B + unit`. Subtract unit from a, borrowing
