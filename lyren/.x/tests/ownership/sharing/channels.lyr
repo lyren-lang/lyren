@@ -26,7 +26,7 @@ let first_in := (
     status := pass,
     value :=
       "(3, some 1, some 2, some 4, none)",
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -44,7 +44,7 @@ let closed_item := (
       )
     """,
   check := (status := pass, checker := next, verdict := accept),
-  execute := (status := pass, value := "\"kept1\"", native := pending),
+  execute := (status := pass, value := "\"kept1\"", native := pass),
 )
 
 // Without room a send completes only with a receiver that waits.
@@ -63,7 +63,7 @@ let no_room := (
       )
     """,
   check := (status := pass, checker := next, verdict := accept),
-  execute := (status := pass, value := "5", native := pending),
+  execute := (status := pass, value := "5", native := pass),
 )
 
 // A receive that ends before an item is there takes none. The next one gets it.
@@ -107,7 +107,7 @@ let item_after_cancel := (
     status := pass,
     value :=
       "((\"quick1\", false, \"no0\", \"no0\"), (\"quick1\", true, \"late1\", \"no0\"))",
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -211,5 +211,175 @@ let copied_end := (
     rule := use_after_move,
     at := (line := 2, text := "tx)"),
     message := "A sender moves like any other owner.",
+  ),
+)
+
+// Dropping the receiver drains queued items in FIFO order; failed sends return items.
+let owned_fifo_and_closed := (
+  id := "MEM.SHARE.673",
+  source := raw """
+    let tag := new u32
+
+    let drop : tag -> () / log, alloc :=
+      | (tag n) -> match with attempt (log "drop ${n}") with
+        | _ -> ()
+
+    let main :=
+      | () -> (
+        let (tx, rx) := channel.new 2;
+        let tx := mut tx;
+        let _  := try_send (tag 1) tx;
+        let _  := try_send (tag 2) tx;
+        let a  := match try_send (tag 3) tx with
+          | err (x, full) -> (
+            log "full";
+            let _ := x;
+            u32 3
+          )
+          | _             -> 0;
+        let _ := rx;
+        let b := match try_send (tag 4) tx with
+          | err (x, closed) -> (
+            log "closed";
+            let _ := x;
+            u32 4
+          )
+          | _               -> 0;
+        (a, b)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("full", "drop 3", "drop 1", "drop 2", "closed", "drop 4"),
+    drops := ("drop", "drop", "drop", "drop"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A zero-capacity channel transfers owned strings between send and recv in join.
+let rendezvous_owned_send := (
+  id := "MEM.SHARE.674",
+  source := raw """
+    let send_two : sender string -> bool / async, state, alloc, fail oom :=
+      | tx -> (
+        let tx := mut tx;
+        let a  := match send "one${1}" tx with
+          | ok () -> true
+          | _     -> false;
+        let b := match send "two${2}" tx with
+          | ok () -> true
+          | _     -> false;
+        a ∧ b
+      )
+
+    let recv_all :
+      receiver string -> (string, string, bool) / async, state, alloc, fail oom :=
+      | rx -> (
+        let rx := mut rx;
+        let a  := match recv rx with
+          | some x -> x
+          | none   -> "none";
+        let b := match recv rx with
+          | some x -> x
+          | none   -> "none";
+        let c := match recv rx with
+          | some _ -> false
+          | none   -> true;
+        (a, b, c)
+      )
+
+    let main :=
+      | () -> (
+        let (tx, rx) := channel.new 0;
+        (join (future (send_two tx), future (recv_all rx))).await
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(true, (\"one1\", \"two2\", true))",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Cancelling a waiting send drops its unsent item and leaves queued items intact.
+let cancelled_waiting_send := (
+  id := "MEM.SHARE.675",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let tag := new u32
+
+    let drop : tag -> () / log, alloc :=
+      | (tag n) -> match with attempt (log "drop ${n}") with
+        | _ -> ()
+
+    let push_wait : mut (sender tag) -> u32 -> u32 / async, state, log, alloc :=
+      | tx n -> match send (tag n) tx with
+        | ok () -> 1
+        | _     -> 2
+
+    let fast : () -> u32 / async :=
+      | () -> (
+        give_turn ();
+        9
+      )
+
+    let main :=
+      | () -> (
+        let (tx, rx) := channel.new 1;
+        let tx := mut tx;
+        let rx := mut rx;
+        let _  := try_send (tag 1) tx;
+        let w  := (race (future (push_wait tx 2), future (fast ()))).await;
+        let _  := tx;
+        let _  := recv rx;
+        let _  := rx;
+        w
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("drop 2", "drop 1"),
+    drops := ("drop", "drop"),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Owned boxes round-trip through a channel or come back on full and closed errors.
+let boxed_payload_returns := (
+  id := "MEM.SHARE.676",
+  source := raw """
+    let main :=
+      | () -> (
+        let (tx, rx) := channel.new 1;
+        let tx := mut tx;
+        let rx := mut rx;
+        let _  := try_send (box (u32 10)) tx;
+        let a  := match try_send (box (u32 20)) tx with
+          | err (box n, full) -> n
+          | _                 -> 0;
+        let b := match recv rx with
+          | some (box n) -> n
+          | none         -> 0;
+        let _ := drop rx;
+        let c := match try_send (box (u32 30)) tx with
+          | err (box n, closed) -> n
+          | _                   -> 0;
+        (a, b, c)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(20, 10, 30)",
+    drops := ("main", "main", "main"),
+    native := pass,
+    heap := "3",
   ),
 )
