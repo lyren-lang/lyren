@@ -83,6 +83,86 @@ let coda_arms_mut_place : bytes -> bytes -> u32 -> bool :=
     | _ when coda_tail_mut_place b e (arm_value b arm) -> true
     | _ -> coda_arms_mut_place b e (next_sibling b arm)
 
+// Until each field of such a place is there, an exit ends the fields in the reverse of
+// the order in which they came. A drop here goes from the last field to the first. So
+// where a destructor can tell, the fields have to come in the order of the record, each by
+// a step of its own. Only the field that completes the record may come later than its
+// turn. Any other way to fill the place is refused.
+let check_filling : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f step pat made ty -> match coda_is_uninit b e made with
+    | false -> 0
+    | true  -> (
+      let fields := coda_fields_of e (resolve e ty);
+      match true with
+        | _ when opposite (des_shows f)          -> 0
+        | _ when telling_fields e f fields 0 < 2 -> 0
+        | _ when filled_in_order b e f fields pat step 0 0 -> 0
+        | _ -> unsupported e missing_memory (node_start b made)
+    )
+
+let telling_fields : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f field count -> match field with
+    | 0 -> count
+    | _ -> match des_reaches e f (field_type e field) 0 0 with
+      | true  -> telling_fields e f (next_field e field) (count + 1)
+      | false -> telling_fields e f (next_field e field) count
+
+// The steps behind step. Newest is one more than the number of the last field that came
+// and has a destructor, and filled has a bit for each field that is there.
+let filled_in_order :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f fields pat step newest filled -> (
+    let next := next_sibling b step;
+    let full := bits_of_fields e fields 1 0;
+    match true with
+      | _ when next = 0      -> true
+      | _ when filled = full -> true
+      | _ when opposite (dr_ast_mentions b e next pat 0) ->
+        filled_in_order b e f fields pat next newest filled
+      | _ -> match filled_by b e next pat with
+        | 0 -> false
+        | place when node_kind b place = tree_name -> true
+        | place -> (
+          let (field, i) := field_called b e (second_child b place) fields 0;
+          let tells := des_reaches e f (field_type e field) 0 0;
+          let now   := with_flag filled (coda_pow2 i);
+          match true with
+            | _ when field = 0      -> false
+            | _ when opposite tells -> filled_in_order b e f fields pat next newest now
+            | _ when i + 1 < newest -> now = full
+            | _                     -> filled_in_order b e f fields pat next (i + 1) now
+        )
+    )
+
+// A bit for each field from that one on, where bit is its own.
+let bits_of_fields : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e field bit bits -> match field with
+    | 0 -> bits
+    | _ -> bits_of_fields e (next_field e field) (bit * 2) (bits + bit)
+
+// What a step p := e; or p.x := e; writes, where e does not name p. Otherwise 0.
+let filled_by : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e step pat -> match node_kind b step = tree_assignment with
+    | false -> 0
+    | true  -> (
+      let target := unwrapped b (first_child b step);
+      let base   := match node_kind b target = tree_select with
+        | true  -> unwrapped b (first_child b target)
+        | false -> target;
+      match true with
+        | _ when opposite (node_kind b base = tree_name)         -> 0
+        | _ when dr_ast_mentions b e (second_child b step) pat 0 -> 0
+        | _                                                      -> target
+    )
+
+// The field of that name and its number from i on.
+let field_called : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e label field i -> match field with
+    | 0 -> (0, i)
+    | _ -> match same_name b label (field_name b (field_element e field)) with
+      | true  -> (field, i)
+      | false -> field_called b e label (next_field e field) (i + 1)
+
 // Give a binder a place with a value in it, which ends there.
 let lower_kept_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f pat ty vs at -> (

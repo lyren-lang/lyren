@@ -311,7 +311,11 @@ answers the operation, that is called instead.
 - `let slot : t := mut mem.uninit` is a place in the frame, and every field of it is in the
   state *moved out*. The first write makes an [entry](programs.md#who-owns) and drops
   nothing. Where two paths meet and only one wrote, a word says so. An exit drops the
-  fields that are live, and no destructor of the whole runs before all are there.
+  fields that are live, and no destructor of the whole runs before all are there. The
+  drops go from the last field to the first, while the place ends its fields in the
+  reverse of the order in which they came. So where more than one of them reaches a
+  destructor, they have to come in the order of the record, and only the field that
+  completes it may come later. Any other order is refused with `unsupported memory`.
 - A match, a block or an unsafe scope that lends a place gives its address: each end is
   lowered as a place, and the ends join in one word ([lent_ends.lyr](lent_ends.lyr)).
 - A pattern over an element or a field behind a loan that owns something leaves the part
