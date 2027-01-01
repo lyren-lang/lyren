@@ -87,7 +87,7 @@ value ("ticket 132", "no ticket was sold")
 `choice xs s` gives one item, each with the same chance, or `none` for an empty list,
 and the source behind its draws. It uses the list up, drops the other items and draws
 once for each item after the first one, since only the end of a list tells how many there
-are. A native program has lists of `u32` alone so far.
+are.
 
 ## Evidence
 
@@ -103,5 +103,4 @@ also shows the errors for a source and for a list that are used twice.
 
 ## Limits
 
-- **Shuffling.** It gives a list and a source, and a native program cannot give a pair with
-  a list in it yet. So there is no `shuffle`.
+- **Shuffling.** There is no `shuffle` yet.
