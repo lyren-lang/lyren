@@ -68,6 +68,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [abstraction.lyr](abstraction.lyr) | fixed_points.lyr | The laws of Galois connections. If an abstract step describes the concrete one, then an abstract element that it takes no higher stands for one above the least fixed point and above each round of the concrete step, and the best abstract step is below each such one (abstract interpretation). So a static analysis that stops covers each state that a program reaches |
 | [parity.lyr](parity.lyr) | abstraction.lyr, sets.lyr | The parity analysis of a counter that starts at 0 and adds 2 stops within two rounds, so the counter reaches only even numbers |
 | [rewriting.lyr](rewriting.lyr) | cases.lyr, path.lyr | If two steps from a term can be joined with at most one step after the first, so can any two runs of steps (Church and Rosser), and then terms that are equal by the steps in either direction reach a common term. If no run goes on forever, joined single steps are enough (Newman), but not without that. With either, the normal form of a term does not depend on the order of the steps, as for an evaluator or the rules of an optimizer |
+| [hoare.lyr](hoare.lyr) | sets.lyr | The rules of Hoare derive only valid triples `{p} c {q}` of a language with assignments, sequences, conditionals and while loops: if p holds before c and c ends, q holds after it. With Dijkstra's weakest precondition, which is its own loop invariant, they derive each valid triple (Cook's relative completeness). So a verifier that checks the side conditions of the rules proves what the programs do. Swapping through a third variable swaps, adding m to a sum n times computes n * m, and the rule for assignments holds backwards but not forwards |
 | [crdt.lyr](crdt.lyr) | cases.lyr, path.lyr, sequence.lyr | Replicas of a state-based CRDT merge the states they receive with a join. If the join is associative, commutative and idempotent, then two replicas that got the same states are in the same state, whatever the order in which the states came and however often each came (strong eventual consistency, Shapiro and others). A replica that got each state of another one is above it, and merging the state of another replica is merging each state that came to it. The G-Counter, with the larger count for each replica, is such a join. Addition counts a state that came twice twice, and a register that keeps the state that came last depends on the order |
 | [shatter.lyr](shatter.lyr) | sets.lyr, path.lyr | A family of sets shatters a set if each part of the set is what some set of the family has in common with it. Which sets a family of subsets of n points shatters has an answer, found point by point. The intervals of three points on a line shatter the two ends, which are no interval, but not all three points |
 | [sauer_shelah.lyr](sauer_shelah.lyr) | shatter.lyr | A family shatters at least as many sets as it has (Pajor), so a family that shatters no set of more than d of n points has at most C(n, 0) + ... + C(n, d) sets (Sauer and Shelah). So a class of concepts of VC dimension d labels n points in a number of ways that grows as a polynomial of degree d, not as 2 ^ n, which lets a sample whose size grows with d suffice to learn it. The seven intervals of three points meet the bound, and the bound for d fails for families that shatter sets of d + 1 points |
@@ -640,6 +641,17 @@ fails, the log shows the first line of the reply of the checker below its name.
   accessible along its steps (`acc`), and a measure that each step lowers shows that.
   Newman's lemma is proved by recursion on `acc`. It was not found in Mathlib.
   `needs_termination` shows with four terms that the lemma needs termination.
+- **Programs.** hoare.lyr has a state as a function from the variables, which are
+  numbers, to their values, and an expression or a test as a function of the state. So
+  an assertion is any property of states, and completeness is relative to what proves
+  the side conditions of `by_weaken`. `runs` is the big-step semantics by recursion on
+  the command, with the runs of a loop as the family `iterate`. A run that never ends
+  has no proof, so the triples say nothing about termination. `proves` is in `type 1`
+  because assertions are. `weaken`, `assignment`, `sequence`, `choose` and `repeat`
+  name the inputs of the rules, since the checker does not read `x` and `e` of
+  `assign (x, e)` from `assign a` for a pair `a`. `ran` runs `times 1 5` once around
+  the loop, so the semantics has runs. Mathlib has no Hoare logic. The rules follow
+  Winskel's book on the semantics of programming languages, whose language is IMP.
 - **Replicas.** crdt.lyr keeps the states that came to a replica in a list, the newest
   first, and a state is below another one if their join is the other one. A network that
   reorders and repeats its messages changes the list but not its members, and `covers`

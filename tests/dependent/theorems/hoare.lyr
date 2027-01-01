@@ -1,0 +1,418 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(extended)
+let env.cases.(or, left, right, void, absurd)
+let env.sets.(flag, off, on, is_on, equal, equal_sound)
+
+// Hoare logic for a small language with loops, as IMP of Winskel. A triple {p} c {q}
+// is valid if each run of c from a state where p holds ends where q holds. The rules
+// of Hoare derive only valid triples, and with the weakest precondition of Dijkstra
+// they derive each valid one (Cook). Assertions are predicates on states, so this
+// completeness is relative to the logic that proves the side conditions. Runs need not
+// end, so the triples are about partial correctness.
+
+// A state gives each variable its number.
+let {pub} state : type 0 := nat -> nat
+
+// s after x := e.
+let {pub} assigned : nat -> (state -> nat) -> state -> state :=
+  | x e s y -> elim (| (b : flag) -> nat) (s y) (e s) (equal x y)
+
+let {pub} command : type 0 := (
+  | skip
+  | assign (nat, state -> nat)
+  | seq    (command, command)
+  | cond   (state -> flag, command, command)
+  | loop   (state -> flag, command)
+)
+
+// The runs of a loop with the test b and the body whose runs are p.
+let {pub} iterate :=
+  | (b : state -> flag) (p : state -> state -> type 0) : (state -> state -> type 0) -> (
+    | done  {s : state} (is_on (b s) -> void) : iterate b p s s
+    | again {s t u : state} (is_on (b s), p s t, iterate b p t u) : iterate b p s u
+  )
+
+// Big-step semantics: c can run from s to t.
+let {pub} runs : command -> state -> state -> type 0 := elim (
+  | (c : command) -> state -> state -> type 0
+) (| s t -> s = t) (
+  | (a : (nat, state -> nat)) (s t : state) -> assigned a.0 a.1 s = t
+) (
+  | (a : (command, command)) (p q : state -> state -> type 0) (s t : state) -> (
+    u : state,
+    p s u,
+    q u t
+  )
+) (
+  | (a : (state -> flag, command, command)) (p q : state -> state -> type 0)
+    (s t : state) -> or (is_on (a.0 s), p s t) (is_on (a.0 s) -> void, q s t)
+) (| (a : (state -> flag, command)) (p : state -> state -> type 0) -> iterate a.0 p)
+
+let {pub} assertion : type 1 := state -> type 0
+
+// p holds and the test b passes, or p holds and b fails.
+let {pub} passing : assertion -> (state -> flag) -> assertion :=
+  | p b s -> (p s, is_on (b s))
+
+let {pub} failing : assertion -> (state -> flag) -> assertion :=
+  | p b s -> (
+    p s,
+    is_on (b s) -> void
+  )
+
+// {p} c {q}.
+let {pub} valid : assertion -> command -> assertion -> type 0 :=
+  | p c q -> ∀ (s t : state) -> p s -> runs c s t -> q t
+
+// The rules of Hoare.
+let {pub} proves : assertion -> command -> assertion -> type 1 := (
+  | by_skip   {p : assertion} : proves p skip p
+  | by_assign {
+    q : assertion
+  } {x : nat} {e : state -> nat} : proves (| s -> q (assigned x e s)) (assign (x, e)) q
+  | by_seq    {
+    p q r : assertion
+  } {c d : command} (proves p c q, proves q d r) : proves p (seq (c, d)) r
+  | by_cond   {
+    p q : assertion
+  } {
+    b : state -> flag
+  } {
+    c d : command
+  } (proves (passing p b) c q, proves (failing p b) d q) : proves p (cond (b, c, d)) q
+  | by_loop   {
+    i : assertion
+  } {
+    b : state -> flag
+  } {c : command} (proves (passing i b) c i) : proves i (loop (b, c)) (failing i b)
+  | by_weaken {
+    p a q z : assertion
+  } {
+    c : command
+  } (
+    ∀ (s : state) -> p s -> a s,
+    proves a c z,
+    ∀ (s : state) -> z s -> q s,
+  ) : proves p c q
+)
+
+// Hoare logic is sound: each triple that the rules derive is valid.
+let {pub} sound :
+  ∀ (p : assertion) (c : command) (q : assertion) -> proves p c q -> valid p c q :=
+  opaque
+    | p c q d ->
+      elim (
+        | (p : assertion) (c : command) (q : assertion) (d : proves p c q) ->
+          valid p c q
+      ) (
+        | {p : assertion} (s t : state) (h : p s) (r : s = t) ->
+          elim (| (z : state) (w : s = z) -> p z) h r
+      ) (
+        | {q : assertion} {x : nat} {e : state -> nat} (s t : state)
+          (h : q (assigned x e s)) (r : assigned x e s = t) ->
+            elim (| (z : state) (w : assigned x e s = z) -> q z) h r
+      ) (
+        | {p q r : assertion} {c d : command} (a : (proves p c q, proves q d r))
+          (f : valid p c q) (g : valid q d r) (s t : state) (h : p s)
+          (w : (u : state, runs c s u, runs d u t)) -> g w.0 t (f s w.0 h w.1.0) w.1.1
+      ) (
+        | {p q : assertion} {b : state -> flag} {c d : command}
+          (a : (proves (passing p b) c q, proves (failing p b) d q))
+          (f : valid (passing p b) c q) (g : valid (failing p b) d q) (s t : state)
+          (h : p s)
+          (w : or (is_on (b s), runs c s t) (is_on (b s) -> void, runs d s t)) ->
+            elim (
+              | (o : or (is_on (b s), runs c s t) (is_on (b s) -> void, runs d s t)) ->
+                q t
+            ) (| (y : (is_on (b s), runs c s t)) -> f s t (h, y.0) y.1) (
+              | (n : (is_on (b s) -> void, runs d s t)) -> g s t (h, n.0) n.1
+            ) w
+      ) (
+        | {i : assertion} {b : state -> flag} {c : command}
+          (a : proves (passing i b) c i) (f : valid (passing i b) c i) (s t : state)
+          (h : i s) (w : iterate b (runs c) s t) ->
+            elim (
+              | (s t : state) (w : iterate b (runs c) s t) -> i s -> failing i b t
+            ) (| {s : state} (n : is_on (b s) -> void) (h : i s) -> (h, n)) (
+              | {s t u : state} (y : (is_on (b s), runs c s t, iterate b (runs c) t u))
+                (k : i t -> failing i b u) (h : i s) -> k (f s t (h, y.0) y.1.0)
+            ) w h
+      ) (
+        | {p a q z : assertion} {c : command}
+          (y : (∀ (s : state) -> p s -> a s, proves a c z, ∀ (s : state) -> z s -> q s))
+          (f : valid a c z) (s t : state) (h : p s) (w : runs c s t) ->
+            y.1.1 t (f s t (y.0 s h) w)
+      ) d
+
+// The rule of consequence with its assertions named.
+let {pub} weaken :
+  ∀ (p a q z : assertion) (c : command) ->
+    (∀ (s : state) -> p s -> a s) -> proves a c z -> (∀ (s : state) -> z s -> q s) ->
+    proves p c q := opaque
+      | p a q z c f d g -> by_weaken (f, d, g)
+
+// The rule for assignments with its parts named.
+let {pub} assignment :
+  ∀ (q : assertion) (x : nat) (e : state -> nat) ->
+    proves (| s -> q (assigned x e s)) (assign (x, e)) q := opaque
+      | q x e -> by_assign
+
+// The rule for sequences with its parts named.
+let {pub} sequence :
+  ∀ (p q r : assertion) (c d : command) ->
+    proves p c q -> proves q d r -> proves p (seq (c, d)) r := opaque
+      | p q r c d f g -> by_seq (f, g)
+
+// The rule for conditionals with its parts named.
+let {pub} choose :
+  ∀ (p q : assertion) (b : state -> flag) (c d : command) ->
+    proves (passing p b) c q -> proves (failing p b) d q ->
+    proves p (cond (b, c, d)) q := opaque
+      | p q b c d f g -> by_cond (f, g)
+
+// The rule for loops with its parts named.
+let {pub} repeat :
+  ∀ (i : assertion) (b : state -> flag) (c : command) ->
+    proves (passing i b) c i -> proves i (loop (b, c)) (failing i b) := opaque
+      | i b c f -> by_loop f
+
+// Dijkstra's weakest precondition: q holds after each run of c from the state.
+let {pub} wp : command -> assertion -> assertion :=
+  | c q s -> ∀ (t : state) -> runs c s t -> q t
+
+// The rules derive the weakest precondition of each command. For a loop it is its
+// own invariant.
+let {pub} weakest : ∀ (c : command) (q : assertion) -> proves (wp c q) c q := opaque (
+  elim (| (c : command) -> ∀ (q : assertion) -> proves (wp c q) c q) (
+    | (q : assertion) ->
+      weaken (wp skip q) q q q skip (
+        | (s : state) (h : wp skip q s) -> h s refl
+      ) by_skip (| (s : state) (h : q s) -> h)
+  ) (
+    | (a : (nat, state -> nat)) (q : assertion) ->
+      weaken (wp (assign a) q) (| s -> q (assigned a.0 a.1 s)) q q (assign (a.0, a.1)) (
+        | (s : state) (h : wp (assign a) q s) -> h (assigned a.0 a.1 s) refl
+      ) by_assign (| (s : state) (h : q s) -> h)
+  ) (
+    | (a : (command, command)) (f : ∀ (q : assertion) -> proves (wp a.0 q) a.0 q)
+      (g : ∀ (q : assertion) -> proves (wp a.1 q) a.1 q) (q : assertion) ->
+        weaken (wp (seq a) q) (wp a.0 (wp a.1 q)) q q (seq a) (
+          | (s : state) (h : wp (seq a) q s) (u : state) (r : runs a.0 s u) (t : state)
+            (k : runs a.1 u t) -> h t (u, r, k)
+        ) (by_seq (f (wp a.1 q), g q)) (| (s : state) (h : q s) -> h)
+  ) (
+    | (a : (state -> flag, command, command))
+      (f : ∀ (q : assertion) -> proves (wp a.1.0 q) a.1.0 q)
+      (g : ∀ (q : assertion) -> proves (wp a.1.1 q) a.1.1 q) (q : assertion) ->
+        choose (wp (cond a) q) q a.0 a.1.0 a.1.1 (
+          weaken (passing (wp (cond a) q) a.0) (wp a.1.0 q) q q a.1.0 (
+            | (s : state) (h : passing (wp (cond a) q) a.0 s) (t : state)
+              (r : runs a.1.0 s t) -> h.0 t (left (h.1, r))
+          ) (f q) (| (s : state) (h : q s) -> h)
+        ) (
+          weaken (failing (wp (cond a) q) a.0) (wp a.1.1 q) q q a.1.1 (
+            | (s : state) (h : failing (wp (cond a) q) a.0 s) (t : state)
+              (r : runs a.1.1 s t) -> h.0 t (right (h.1, r))
+          ) (g q) (| (s : state) (h : q s) -> h)
+        )
+  ) (
+    | (a : (state -> flag, command)) (f : ∀ (q : assertion) -> proves (wp a.1 q) a.1 q)
+      (q : assertion) ->
+        weaken (wp (loop a) q) (wp (loop a) q) q (
+          failing (wp (loop a) q) a.0
+        ) (loop (a.0, a.1)) (| (s : state) (h : wp (loop a) q s) -> h) (
+          repeat (wp (loop a) q) a.0 a.1 (
+            weaken (
+              passing (wp (loop a) q) a.0
+            ) (wp a.1 (wp (loop a) q)) (wp (loop a) q) (wp (loop a) q) a.1 (
+              | (s : state) (h : passing (wp (loop a) q) a.0 s) (t : state)
+                (r : runs a.1 s t) (u : state) (w : iterate a.0 (runs a.1) t u) ->
+                  h.0 u (again (h.1, r, w))
+            ) (f (wp (loop a) q)) (| (s : state) (h : wp (loop a) q s) -> h)
+          )
+        ) (| (s : state) (h : failing (wp (loop a) q) a.0 s) -> h.0 s (done h.1))
+  )
+)
+
+// Hoare logic is complete relative to its assertions (Cook): it derives each valid
+// triple.
+let {pub} complete :
+  ∀ (p : assertion) (c : command) (q : assertion) -> valid p c q -> proves p c q :=
+  opaque
+    | p c q v ->
+      weaken p (wp c q) q q c (
+        | (s : state) (h : p s) (t : state) (r : runs c s t) -> v s t h r
+      ) (weakest c q) (| (s : state) (h : q s) -> h)
+
+// x := e and c; d, with their parts as inputs.
+let {pub} becomes : nat -> (state -> nat) -> command :=
+  | x e -> assign (x, e)
+
+let {pub} followed : command -> command -> command :=
+  | c d -> seq (c, d)
+
+// The rule for assignments goes backwards. Forwards, {q} x := e {q[e/x]} fails: from a
+// state where x is 1, x := 0 ends where 0 = 1 would hold.
+let {pub} backwards_only :
+  (
+    ∀ (q : assertion) (x : nat) (e : state -> nat) ->
+      valid q (assign (x, e)) (| s -> q (assigned x e s))
+  ) ->
+    void := opaque
+      | f ->
+        elim (| (z : nat) (w : 0 = z) -> z ≤ 0) refl (
+          f (| s -> s 0 = 1) 0 (| s -> 0) (| y -> 1) (
+            assigned 0 (| s -> 0) (| y -> 1)
+          ) refl refl
+        )
+
+// Swapping two variables through a third: {x = a, y = b} z := x; x := y; y := z
+// {x = b, y = a}.
+let {pub} swap : command := followed (becomes 2 (| s -> s 0)) (
+  followed (becomes 0 (| s -> s 1)) (becomes 1 (| s -> s 2))
+)
+
+let {pub} swapped :
+  ∀ (a b : nat) ->
+    proves (| s -> (s 0 = a, s 1 = b)) swap (| s -> (s 0 = b, s 1 = a)) := opaque
+      | a b ->
+        weaken (| s -> (s 0 = a, s 1 = b)) (| s -> (s 1 = b, s 0 = a)) (
+          | s -> (s 0 = b, s 1 = a)
+        ) (| s -> (s 0 = b, s 1 = a)) swap (
+          | (s : state) (h : (s 0 = a, s 1 = b)) -> (h.1, h.0)
+        ) (
+          sequence (| s -> (s 1 = b, s 0 = a)) (| s -> (s 1 = b, s 2 = a)) (
+            | s -> (s 0 = b, s 1 = a)
+          ) (becomes 2 (| s -> s 0)) (
+            followed (becomes 0 (| s -> s 1)) (becomes 1 (| s -> s 2))
+          ) (assignment (| s -> (s 1 = b, s 2 = a)) 2 (| s -> s 0)) (
+            sequence (| s -> (s 1 = b, s 2 = a)) (| s -> (s 0 = b, s 2 = a)) (
+              | s -> (s 0 = b, s 1 = a)
+            ) (becomes 0 (| s -> s 1)) (becomes 1 (| s -> s 2)) (
+              assignment (| s -> (s 0 = b, s 2 = a)) 0 (| s -> s 1)
+            ) (assignment (| s -> (s 0 = b, s 1 = a)) 1 (| s -> s 2))
+          )
+        ) (| (s : state) (h : (s 0 = b, s 1 = a)) -> h)
+
+// So each run of swap swaps.
+let {pub} swaps :
+  ∀ (a b : nat) (s t : state) ->
+    s 0 = a -> s 1 = b -> runs swap s t -> (t 0 = b, t 1 = a) := opaque
+      | a b s t h k r ->
+        sound (| s -> (s 0 = a, s 1 = b)) swap (
+          | s -> (s 0 = b, s 1 = a)
+        ) (swapped a b) s t (h, k) r
+
+let {pub} flip : flag -> flag := elim (| (b : flag) -> flag) on off
+
+let held : ∀ (b : flag) -> (is_on (flip b) -> void) -> is_on b := opaque (
+  elim (| (b : flag) -> (is_on (flip b) -> void) -> is_on b) (
+    | (h : is_on on -> void) -> absurd (is_on off) (h refl)
+  ) (| (h : is_on off -> void) -> refl)
+)
+
+// Multiplication by repeated addition, with a counter in 0 and the sum in 1:
+// i := 0; r := 0; while i != n do (r := r + m; i := i + 1).
+let {pub} unfinished : nat -> state -> flag :=
+  | n s -> flip (equal (s 0) n)
+
+let {pub} adding : nat -> command :=
+  | m -> followed (becomes 1 (| s -> s 1 + m)) (becomes 0 (| s -> s 0 + 1))
+
+let {pub} times : nat -> nat -> command :=
+  | n m ->
+    followed (becomes 0 (| s -> 0)) (
+      followed (becomes 1 (| s -> 0)) (loop (unfinished n, adding m))
+    )
+
+// The invariant r = i * m.
+let {pub} counted : nat -> assertion :=
+  | m s -> s 1 = s 0 * m
+
+// The body keeps it: r + m = (i + 1) * m.
+let kept :
+  ∀ (n m : nat) -> proves (passing (counted m) (unfinished n)) (adding m) (counted m) :=
+  opaque
+    | n m ->
+      weaken (
+        passing (counted m) (unfinished n)
+      ) (| s -> s 1 + m = (s 0 + 1) * m) (counted m) (counted m) (adding m) (
+        | (s : state) (h : passing (counted m) (unfinished n) s) -> extended h.0 m
+      ) (
+        sequence (
+          | s -> s 1 + m = (s 0 + 1) * m
+        ) (| s -> s 1 = (s 0 + 1) * m) (counted m) (becomes 1 (| s -> s 1 + m)) (
+          becomes 0 (| s -> s 0 + 1)
+        ) (
+          assignment (| s -> s 1 = (s 0 + 1) * m) 1 (| s -> s 1 + m)
+        ) (assignment (counted m) 0 (| s -> s 0 + 1))
+      ) (| (s : state) (h : counted m s) -> h)
+
+// {true} times n m {r = n * m}. At the end i = n, since the test fails.
+let {pub} product :
+  ∀ (n m : nat) -> proves (| s -> 0 = 0) (times n m) (| s -> s 1 = n * m) := opaque
+    | n m ->
+      weaken (| s -> 0 = 0) (| s -> 0 = 0 * m) (| s -> s 1 = n * m) (
+        | s -> s 1 = n * m
+      ) (times n m) (| (s : state) (h : 0 = 0) -> refl) (
+        sequence (| s -> 0 = 0 * m) (| s -> 0 = s 0 * m) (| s -> s 1 = n * m) (
+          becomes 0 (| s -> 0)
+        ) (
+          followed (becomes 1 (| s -> 0)) (loop (unfinished n, adding m))
+        ) (assignment (| s -> 0 = s 0 * m) 0 (| s -> 0)) (
+          sequence (| s -> 0 = s 0 * m) (counted m) (| s -> s 1 = n * m) (
+            becomes 1 (| s -> 0)
+          ) (loop (unfinished n, adding m)) (assignment (counted m) 1 (| s -> 0)) (
+            weaken (counted m) (counted m) (| s -> s 1 = n * m) (
+              failing (counted m) (unfinished n)
+            ) (loop (unfinished n, adding m)) (| (s : state) (h : counted m s) -> h) (
+              repeat (counted m) (unfinished n) (adding m) (kept n m)
+            ) (
+              | (s : state) (h : failing (counted m) (unfinished n) s) ->
+                elim (| (z : nat) (w : s 0 = z) -> s 1 = z * m) h.0 (
+                  equal_sound (s 0) n (held (equal (s 0) n) h.1)
+                )
+            )
+          )
+        )
+      ) (| (s : state) (h : s 1 = n * m) -> h)
+
+// So each run of times n m that ends has computed n * m.
+let {pub} multiplies :
+  ∀ (n m : nat) (s t : state) -> runs (times n m) s t -> t 1 = n * m := opaque
+    | n m s t r ->
+      sound (| s -> 0 = 0) (times n m) (| s -> s 1 = n * m) (product n m) s t refl r
+
+// One more time around a loop, with the states named.
+let {pub} around :
+  ∀ (b : state -> flag) (p : state -> state -> type 0) (s t u : state) ->
+    is_on (b s) -> p s t -> iterate b p t u -> iterate b p s u := opaque
+      | b p s t u h r w -> again (h, r, w)
+
+// The triples are not vacuous: times 1 5 runs from the zero state, once around the
+// loop, to a state with 5 in 1.
+let {pub} cleared : state := assigned 1 (| s -> 0) (assigned 0 (| s -> 0) (| y -> 0))
+
+let {pub} once : state := assigned 0 (| s -> s 0 + 1) (
+  assigned 1 (| s -> s 1 + 5) cleared
+)
+
+let {pub} ran : runs (times 1 5) (| y -> 0) once := (
+  assigned 0 (| s -> 0) (| y -> 0),
+  refl,
+  (
+    cleared,
+    refl,
+    around (unfinished 1) (runs (adding 5)) cleared once once refl (
+      assigned 1 (| s -> s 1 + 5) cleared,
+      refl,
+      refl
+    ) (done (| (h : 1 ≤ 0) -> h))
+  )
+)
+
+let {pub} five : once 1 = 5 := multiplies 1 5 (| y -> 0) once ran
