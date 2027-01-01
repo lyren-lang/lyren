@@ -151,7 +151,9 @@ for it. The function around the export polls its state as `main` is polled.
 
 - A component of Lyren answers one call after the other. The host holds a second one back
   until the first is over, so the memory belongs to one call. A stream that nobody reads to
-  its end keeps its call open as well.
+  its end keeps its call open as well. So a caller that opens two streams of one instance, and
+  reads none before both are there, waits forever
+  ([#10626](https://github.com/lyren-lang/lyren/issues/10626)). Two instances do not.
 - The Component Model tells such an export nothing of a caller that gives it up. It runs to
   its end, and the caller waits for that.
 - A function that waits and has no `async` in the world is refused, since only an `async func`
