@@ -124,6 +124,7 @@ must fail in its last line:
 | `reject/periods` | E38 at the period gcd p q of Fine and Wilf with one letter fewer, although aabaa has the periods 3 and 4 on 5 letters but not 1 |
 | `reject/borders` | E38 at the step of Knuth, Morris and Pratt without the chain of borders, although b follows the border aa of aabaa and differs from its last a, and aa is a border of aabaaa |
 | `reject/montgomery` | E38 at REDC below n without the last subtraction, although with r = 4, n = 3 and k = 1 it takes 11 to 5 |
+| `reject/common_modulus` | E38 at coefficients with `e * x = f * y + 1` for any two exponents, although 3 and 9 have none |
 | `reject/exponentiation` | E38 at a time of square and multiply that tells nothing of the digits, although for 5 it takes 5 products and for 7 it takes 6 |
 | `reject/merkle` | E38 at one tree for each root, although the hash of an entry may be the hash of a pair |
 | `reject/wilson` | E38 at the claim that each n + 1 divides n! + 1, also if it is no prime |
