@@ -1,26 +1,35 @@
 // An i32 has zeros above it in every spot, so extend_u gives what its operand already
-// is. The operations of a function take that operand instead. Then nobody reads the
-// result of most of these instructions, and they need no code.
+// is. A wrap of an i64 whose upper 32 bits are already zero (shr_u >= 32 or a mask with
+// high word 0) gives the same 64-bit bits too. Rewriting consumers to take the source
+// directly eliminates the conversion before spot selection, avoiding duplicate stack
+// slots and redundant copies.
 //
-// The type of an operation stays. Its i64 operand may now be an i32,
-// which spans.lyr recognises by the type of the value in homes.lyr.
+// `pair` runs during distances.lyr for extend_u only (preserving i32/i64 types for
+// uppers.lyr and spans.lyr). `function` runs after scales.lyr, before carried.lyr and
+// needs.lyr, to eliminate cleared wraps and remaining extend_u uses.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.cells
 
+let env.package.graph.words
+
 let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.machine.operands
 
 let env.package.machine.constants
 
-// Change the operands of an operation. Who goes through the function has defined all values
-// up to here, since a definition stands in an earlier one of its blocks or above its uses.
+// Change the operands of a binary operation during distances.lyr.
 let {pub} pair : bytes -> u32 -> u32 :=
   | b at -> (
-    let _ := operand b (at + 2);
-    operand b (at + 4)
+    let _ := extend_at b (at + 2);
+    extend_at b (at + 4)
   )
 
-let operand : bytes -> u32 -> u32 :=
+let extend_at : bytes -> u32 -> u32 :=
   | b at -> (
     let from := cells.load b at |> constants.definition b;
     match from with
@@ -28,4 +37,126 @@ let operand : bytes -> u32 -> u32 :=
       | _ -> match code.operation b from with
         | 19 -> cells.load b (from + 2) |> cells.store b at
         | _  -> 0
+  )
+
+// Rewrite cleared `wrap` and remaining `extend_u` operands across the function.
+let {pub} function : bytes -> u32 -> u32 :=
+  | b reached -> blocks b reached 0
+
+let blocks : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let list := flow.start  b n;
+      let last := flow.ending b n;
+      let _    := body b (code.after_list b list) last;
+      let _    := ending b last;
+      let (way, left) := code.first_edge b last;
+      let _ := edges b way left;
+      blocks b reached (k + 1)
     )
+
+let body : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let (from, end) := operands.of b at;
+      let _ := match code.form b at with
+        | words.pair        -> all b from end true
+        | words.single      -> all b from end true
+        | words.calling     -> all b from end false
+        | words.calling_ref -> all b from end false
+        | words.spawning    -> all b from end false
+        | words.joining     -> all b from end false
+        | words.acting      -> acting b at from end
+        | words.on_floats   -> all b from end false
+        | words.on_vectors  -> all b from end false
+        | words.atomic      -> all b from end false
+        | _                 -> 0;
+      body b end stop
+    )
+
+// Leave store64's value operand alone for extend_u so carried.lyr keeps float-bit rules.
+let acting : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at from end -> match code.operation b at with
+    | 43 -> (
+      let _ := one b from true;
+      one b (from + 2) false
+    )
+    | _  -> all b from end true
+
+let ending : bytes -> u32 -> u32 :=
+  | b at -> (
+    let (from, stop) := operands.at_end b at;
+    match code.finish b at with
+      | words.return   -> all b from stop true
+      | words.switch   -> all b from stop true
+      | words.tail     -> all b from stop true
+      | words.tail_ref -> all b from stop true
+      | _              -> 0
+  )
+
+let edges : bytes -> u32 -> u32 -> u32 :=
+  | b way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := all b (way + 4) (code.after_edge b way) false;
+      let (following, rest) := code.next_edge b way left;
+      edges b following rest
+    )
+
+let all : bytes -> u32 -> u32 -> bool -> u32 :=
+  | b at stop allow_extend -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := one b at allow_extend;
+      all b (at + 2) stop allow_extend
+    )
+
+let one : bytes -> u32 -> bool -> u32 :=
+  | b place allow_extend -> (
+    let v    := cells.load b place;
+    let from := constants.definition b v;
+    match from with
+      | 0 -> 0
+      | _ -> match code.operation b from with
+        | 18 -> (
+          let x := cells.load b (from + 2);
+          match is_cleared_word b x with
+            | true  -> cells.store b place x
+            | false -> 0
+        )
+        | 19 when allow_extend -> (
+          let x := cells.load b (from + 2);
+          match constants.is_known b x with
+            | true  -> 0
+            | false -> cells.store b place x
+        )
+        | _                    -> 0
+  )
+
+let is_cleared_word : bytes -> u32 -> bool :=
+  | b x -> match constants.definition b x with
+    | 0    -> false
+    | from -> match code.type b from with
+      | 1 -> match code.operation b from with
+        | 12 -> cells.load b (from + 4) |> is_half_width b from
+        | 8  -> low_mask b from
+        | _  -> false
+      | _ -> false
+
+let low_mask : bytes -> u32 -> bool :=
+  | b from -> (
+    let left  := cells.load b (from + 2);
+    let right := cells.load b (from + 4);
+    match true with
+      | _ when constants.is_known b right -> constants.high b right = 0
+      | _ when constants.is_known b left  -> constants.high b left  = 0
+      | _                                 -> false
+  )
+
+let is_half_width : bytes -> u32 -> u32 -> bool :=
+  | b from y -> match constants.is_known b y with
+    | true  -> 31 < constants.count b from y
+    | false -> false

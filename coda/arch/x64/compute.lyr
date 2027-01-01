@@ -18,6 +18,8 @@ let env.package.machine.tables
 
 let env.package.machine.constants
 
+let env.package.machine.remat
+
 let env.package.arch.forms
 
 let env.package.arch.encoder
@@ -81,11 +83,6 @@ let literal : bytes -> u32 -> u32 -> u32 :=
 let single : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b at v to -> match tables.spot b v with
     | 0 -> to
-    | _ when is_cleared b at v -> (
-      let from := cells.load b (at + 2);
-      let (x, next) := values.in_register b from (values.target b v) to;
-      values.hand_over b v x next
-    )
     | _ -> (
       let d := values.target b v;
       let (from, next) := values.anywhere b (cells.load b (at + 2)) bank.spare to;
@@ -95,41 +92,6 @@ let single : bytes -> u32 -> u32 -> u32 -> u32 :=
         | words.extend_s -> encoder.with_sign b d from next;
       values.keep b v d done
     )
-
-// A wide mask can leave a word that already fits. Only elide a
-// same-register wrap here, since a 32-bit move can be shorter otherwise.
-let is_cleared : bytes -> u32 -> u32 -> bool :=
-  | b at v -> match code.operation b at |> words.conversion_of with
-    | words.wrap     -> cells.load b (at + 2) |> is_cleared_word b v
-    | words.extend_u -> false
-    | words.extend_s -> false
-
-let is_cleared_word : bytes -> u32 -> u32 -> bool :=
-  | b v x -> match constants.definition b x with
-    | 0    -> false
-    | from -> match code.form b from with
-      | words.pair -> match operation b from with
-        | words.shr_u -> cells.load b (from + 4) |> is_half_width b from
-        | words.and   -> low_mask b from x v
-        | _           -> false
-      | _          -> false
-
-let low_mask : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b from x v -> match values.register b x = values.target b v with
-    | false -> false
-    | true  -> (
-      let left  := cells.load b (from + 2);
-      let right := cells.load b (from + 4);
-      match true with
-        | _ when is_known b right -> constants.high b right = 0
-        | _ when is_known b left  -> constants.high b left  = 0
-        | _                       -> false
-    )
-
-let is_half_width : bytes -> u32 -> u32 -> bool :=
-  | b from y -> match is_known b y with
-    | true  -> 31 < constants.count b from y
-    | false -> false
 
 let operation : bytes -> u32 -> words.arithmetic :=
   | b at -> code.operation b at |> words.arithmetic_of
@@ -230,8 +192,15 @@ let {pub} if_zero : bytes -> u32 -> u32 -> u32 -> u32 :=
 // Compare a value that is no literal with zero.
 let {pub} zero : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b type v to -> match values.register b v with
-    | 16 -> encoder.change_number b words.eq type (values.place b v) 0 to
+    | 16 when remat.is_remat b v ->
+      values.bring b v bank.spare to |> encoder.compare_zero b type bank.spare
+    | 16 -> zero_slot b type v to
     | _  -> encoder.compare_zero b type (values.register b v) to
+
+let zero_slot : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b type v to -> match values.kept_register b v to with
+    | r when r < 16 -> encoder.compare_zero b type r to
+    | _             -> encoder.change_number b words.eq type (values.place b v) 0 to
 
 let is_known : bytes -> u32 -> bool :=
   | b v -> constants.is_known b v
@@ -306,7 +275,13 @@ let set_carry : bytes -> u32 -> u32 -> u32 :=
       let v := match is_known b x with
         | true  -> cells.load b (at + 4)
         | false -> x;
-      encoder.change_number b words.eq (code.type b at % 2) (values.place b v) 1 to
+      match remat.is_remat b v with
+        | true  ->
+          values.bring b v bank.spare to
+            |> encoder.change_number b words.eq (code.type b at % 2)
+              (encoder.register bank.spare) 1
+        | false ->
+          encoder.change_number b words.eq (code.type b at % 2) (values.place b v) 1 to
     )
     | _ -> (
       let (_, next) := compare_words b at to;
@@ -348,10 +323,12 @@ let scaled : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 16 when values.register b y < 16 ->
       values.bring b x bank.spare to
         |> encoder.sum_scaled b type d bank.spare (values.register b y) k
-    | 16 ->
-      values.bring b y d to
-        |> encoder.shift_number b encoder.left type d k
-        |> encoder.operation_with b words.add type d (values.place b x)
+    | 16 -> (
+      let then := values.bring b y d to
+        |> encoder.shift_number b encoder.left type d k;
+      let (from, next) := values.anywhere b x (free_beside d) then;
+      encoder.operation_with b words.add type d from next
+    )
     | _  -> (
       let (r, next) := values.in_register b y bank.spare to;
       encoder.sum_scaled b type d (values.register b x) r k next
@@ -465,7 +442,9 @@ let is_clear_of_rcx : bytes -> u32 -> bool :=
     | true  -> false
     | false -> match is_known b x with
       | true  -> false
-      | false -> true
+      | false -> match remat.is_remat b x with
+        | true  -> false
+        | false -> true
 
 // The count comes into rcx, and whatever lives on there waits in r11. The value moves
 // into the register of the result. If the count stands in that register, it goes first.
@@ -659,8 +638,9 @@ let compare_words : bytes -> u32 -> u32 -> (u32, u32) :=
           (other, against b type y x only to)
         )
         | false -> (
-          let (r, next) := values.in_register b x bank.spare to;
-          (yes, encoder.operation_with b words.eq type r (values.place b y) next)
+          let (r, then)    := values.in_register b x bank.spare to;
+          let (from, next) := values.anywhere b y (free_beside r) then;
+          (yes, encoder.operation_with b words.eq type r from next)
         )
   )
 
@@ -674,9 +654,10 @@ let against : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
       | 0 -> match only with
         | true  -> if_zero b type x to
         | false -> zero b type x to
-      | _ ->
-        encoder.change_number b words.eq type (values.place b x)
-          (constants.low b y) to
+      | _ -> (
+        let (from, next) := values.anywhere b x bank.spare to;
+        encoder.change_number b words.eq type from (constants.low b y) next
+      )
     | false -> (
       let (r, next) := values.in_register b x bank.spare to;
       apply b type words.eq r y next

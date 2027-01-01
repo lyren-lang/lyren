@@ -12,41 +12,28 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes, get, get4, put)
 let env.package.graph.places
 let env.package.graph.cells
-
 let env.package.graph.text
-
 let env.package.graph.code
-
 let env.package.graph.words
-
 let env.package.graph.flow
-
 let env.package.graph.marks
-
 let env.package.arch.bank
-
 let env.package.machine.registers
-
 let env.package.machine.seats
-
 let env.package.machine.operands
-
 let env.package.machine.tables
-
 let env.package.machine.pairs
-
 let env.package.machine.needs
-
 let env.package.machine.lasts
-
 let env.package.machine.wishes
-
 let env.package.machine.weights
+let env.package.machine.remat
 
 let {pub} function : bytes -> u32 -> u32 -> u32 :=
   | b at reached -> (
     let _ := wishes.function b at reached;
     let _ := weights.begin b at;
+    let _ := remat.begin b at reached;
     blocks b reached 0
   )
 
@@ -412,12 +399,7 @@ let better : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | registers.register _ -> spot
     | registers.wide     _ -> spot
     | registers.slot     _ -> match seats.is_wide kind with
-      // Word slots fill from the front and stay used for the whole function.
-      // Once the last one that new_up can give has held a word, no register
-      // can change hands. Keep the free slot without searching for a victim.
-      | false -> match get (b, tables.used + last_new) with
-        | 1 -> spot
-        | _ -> from_thinnest b v i first (last_kept b) spot
+      | false -> better_word b v i first spot
       | true  -> match first with
         | 1 -> (
           let last := bank.first_wide + bank.wides - 1;
@@ -425,6 +407,13 @@ let better : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         )
         // A call leaves none of them alone.
         | _ -> spot
+
+let better_word : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v i first spot -> match remat.remake b v with
+    | true  -> 0
+    | false -> match get (b, tables.used + last_new) with
+      | 1 -> spot
+      | _ -> from_thinnest b v i first (last_kept b) spot
 
 // A value in a register that a product takes, and past a product, takes another free one,
 // or that of a thinner value, which moves to a slot. Only a taken register has a holder.
@@ -443,50 +432,32 @@ let plain_or_thinner : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let from_thinnest : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b v i first last spot -> (
-    let _ := weights.ensure b;
-    thinnest b v i first last 0 (density b v v i) |> handed b spot
+    let _    := weights.ensure b;
+    let kept := match first = bank.first_kept with
+      | true  -> bank.rematerializes
+      | false -> false;
+    thinnest b v i first last 0 (weights.density b kept v v i) kept |> handed b spot
   )
 
-// The register from a spot on whose value has the least weight for the time that it takes,
-// or 0 if each has as much as that. In a long loop many values from outside have more uses
-// than one that is made there and read twice, but they keep a register all the time.
-let thinnest : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b v i spot last found least -> match spot with
+let thinnest : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b v i spot last found least kept -> match spot with
     | _ when last < spot         -> found
-    | _ when is_contested b spot -> thinnest b v i (spot + 1) last found least
+    | _ when is_contested b spot -> thinnest b v i (spot + 1) last found least kept
     | _ -> match seats.is_home spot with
-      | false -> thinnest b v i (spot + 1) last found least
+      | false -> thinnest b v i (spot + 1) last found least kept
       | true  -> (
-        let mine := density b (holder b spot) v i;
-        match mine < least with
-          | true  -> thinnest b v i (spot + 1) last spot  mine
-          | false -> thinnest b v i (spot + 1) last found least
+        let w := holder b spot;
+        match remat.is_pinned b w with
+          | true  -> thinnest b v i (spot + 1) last found least kept
+          | false -> (
+            let mine := match remat.can_remat b w with
+              | true  -> 0
+              | false -> weights.density b kept w v i;
+            match mine < least with
+              | true  -> thinnest b v i (spot + 1) last spot  mine  kept
+              | false -> thinnest b v i (spot + 1) last found least kept
+          )
       )
-
-// The weight of w and its mate for the time that they take, where v is the value that
-// instruction i defines. Values have their numbers in order, so these tell how long ago w
-// was defined.
-let density : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b w v i -> (
-    let mate := pairs.mate b w;
-    let more := match mate with
-      | _ when mate = w -> 0
-      | _               -> weights.of b mate;
-    let left := later (lasts.of b w) (lasts.of b mate) |> beyond i;
-    (weights.of b w + more) * 4096 / (left + beyond w v + 1)
-  )
-
-let later : u32 -> u32 -> u32 :=
-  | x y -> match x < y with
-    | true  -> y
-    | false -> x
-
-// How much more y is than x, up to a limit.
-let beyond : u32 -> u32 -> u32 :=
-  | x y -> match y with
-    | _ when y < x        -> 0
-    | _ when y - x < 1024 -> y - x
-    | _                   -> 1024
 
 // Let the value in a register move to a new slot, and give the register. If there is no
 // such slot, it keeps that. A pair moves to two slots.
@@ -494,17 +465,25 @@ let handed : bytes -> u32 -> u32 -> u32 :=
   | b slot spot -> match spot with
     | 0 -> slot
     | _ -> (
-      let w     := holder b spot;
-      let other := pairs.mate b w;
-      let to    := match marks.kind b w |> seats.is_double with
-        | true  -> new_down b (pairs.extra b w) bank.last_slot
-        | false -> new_up b registers.first_slot;
-      match to with
-        | 0 -> slot
-        | _ -> (
-          let _ := settle_both b w other to;
+      let w := holder b spot;
+      match remat.remake b w with
+        | true  -> (
+          let _ := tables.set_spot b w 0;
           let _ := put (b, tables.taken + spot, 0);
           spot
+        )
+        | false -> (
+          let other := pairs.mate b w;
+          let to    := match marks.kind b w |> seats.is_double with
+            | true  -> new_down b (pairs.extra b w) bank.last_slot
+            | false -> new_up b registers.first_slot;
+          match to with
+            | 0 -> slot
+            | _ -> (
+              let _ := settle_both b w other to;
+              let _ := put (b, tables.taken + spot, 0);
+              spot
+            )
         )
     )
 
@@ -525,11 +504,13 @@ let new_down : bytes -> u32 -> u32 -> u32 :=
     | _ -> new_down b two (spot - 1)
 
 let settle : bytes -> u32 -> u32 -> u32 :=
-  | b v spot -> (
-    let _ := tables.set_spot b v spot;
-    let _ := put (b, tables.used + spot, width_of b v spot);
-    take b v spot
-  )
+  | b v spot -> match spot with
+    | 0 -> tables.set_spot b v 0
+    | _ -> (
+      let _ := tables.set_spot b v spot;
+      let _ := put (b, tables.used + spot, width_of b v spot);
+      take b v spot
+    )
 
 // How many words the spot of a value takes in the frame, or 1 for a register.
 let width_of : bytes -> u32 -> u32 -> u32 :=

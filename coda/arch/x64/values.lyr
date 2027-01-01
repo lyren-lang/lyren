@@ -3,6 +3,8 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
+let env.package.graph.cells
+
 let env.package.graph.text
 
 let env.package.graph.marks
@@ -14,6 +16,8 @@ let env.package.machine.seats
 let env.package.machine.tables
 
 let env.package.machine.constants
+
+let env.package.machine.remat
 
 let env.package.arch.encoder
 
@@ -50,6 +54,35 @@ let {pub} register_of : u32 -> u32 :=
 let {pub} register : bytes -> u32 -> u32 :=
   | b v -> tables.spot b v |> register_of
 
+// Clear the immediate slot-to-register cache across block boundaries, calls, or moves.
+let {pub} forget_stored : bytes -> u32 :=
+  | b -> cells.store4 b tables.stored 0
+
+// Register holding slot value v right at code position `to`, or 16.
+let {pub} kept_register : bytes -> u32 -> u32 -> u32 :=
+  | b v to -> match cells.load4 b tables.stored = to with
+    | false -> 16
+    | true  -> match tables.spot b v |> home with
+      | seats.slot n -> (
+        let saved := cells.load4 b (tables.stored + 4);
+        match saved / 32 = n with
+          | true  -> saved % 32
+          | false -> 16
+      )
+      | _            -> 16
+
+let remember : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b d slot next -> (
+    let _ := cells.store4 b tables.stored next;
+    let _ := cells.store4 b (tables.stored + 4) (slot * 32 + d);
+    next
+  )
+
+let remember_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v d next -> match tables.spot b v |> home with
+    | seats.slot n -> remember b d n next
+    | _            -> next
+
 // Whether an instruction can hold a literal as an operand with this type. It has
 // 32 bits, whose sign goes on in the upper half.
 let {pub} is_short : bytes -> u32 -> u32 -> bool :=
@@ -75,20 +108,45 @@ let {pub} load_width : bytes -> u32 -> u32 :=
     | true  -> 0
     | false -> 1
 
+// Recompute a zero-slot rematerialized `reg + imm` value directly into register d.
+let {pub} remake : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v d to -> (
+    let (x, n, width) := remat.parts b v;
+    encoder.sum_number b width d (register b x) n to
+  )
+
 // Bring a value into a register.
 let {pub} bring : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v d to -> match v with
     | _ when constants.is_known b v -> literal b v d to
+    | _ when remat.is_remat b v     -> remake b v d to
     | _ when register b v = d       -> to
-    | _                             -> encoder.load b (load_width b v) d (place b v) to
+    | _ -> match kept_register b v to with
+      | r when r = d  -> to
+      | r when r < 16 ->
+        encoder.load b (load_width b v) d (encoder.register r) to
+          |> remember_of b v d
+      | _ ->
+        encoder.load b (load_width b v) d (place b v) to
+          |> remember_of b v d
 
 // Find a value in a register. If it has none, bring it into the given one.
 let {pub} in_register : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b v given to -> match v with
     | _ when constants.is_known b v -> (given, literal b v given to)
+    | _ when remat.is_remat b v     -> (given, remake  b v given to)
     | _ -> match register b v with
-      | 16 -> (given, encoder.load b (load_width b v) given (place b v) to)
+      | 16 -> load_in_register b v given to
       | _  -> (register b v, to)
+
+let load_in_register : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v given to -> match kept_register b v to with
+    | r when r < 16 -> (r, to)
+    | _ -> (
+      given,
+      encoder.load b (load_width b v) given (place b v) to
+        |> remember_of b v given
+    )
 
 // Find a value in any place. A literal that no instruction holds stands behind the function.
 // Any other one goes to the given register, or into a fixed place if that is 16. No byte may
@@ -98,7 +156,32 @@ let {pub} anywhere : bytes -> u32 -> u32 -> u32 -> (encoder.place, u32) :=
     | true  -> match stored b v with
       | behind.there it -> (it, to)
       | behind.nowhere  -> written b v given to
-    | false -> (place b v, to)
+    | false -> match remat.is_remat b v with
+      | true  -> remade b v given to
+      | false -> kept_place b v given to
+
+let kept_place : bytes -> u32 -> u32 -> u32 -> (encoder.place, u32) :=
+  | b v given to -> match kept_register b v to with
+    | r when r < 16 -> reuse_place b v given r to
+    | _             -> (place b v, to)
+
+let reuse_place : bytes -> u32 -> u32 -> u32 -> u32 -> (encoder.place, u32) :=
+  | b v given r to -> match r = bank.spare with
+    | false -> (encoder.register r, to)
+    | true  -> match given = bank.spare with
+      | true  -> (encoder.register r, to)
+      | false -> (place b v, to)
+
+let remade : bytes -> u32 -> u32 -> u32 -> (encoder.place, u32) :=
+  | b v given to -> match given with
+    | 16 -> (
+      let next := encoder.store b 1 encoder.rax (encoder.fixed layout.aside) to
+        |> remake b v encoder.rax
+        |> encoder.store b 1 encoder.rax (encoder.fixed layout.other_aside)
+        |> encoder.load b 1 encoder.rax (encoder.fixed layout.aside);
+      (encoder.fixed layout.other_aside, next)
+    )
+    | _  -> (encoder.register given, remake b v given to)
 
 let stored : bytes -> u32 -> behind.found :=
   | b v -> match is_short b 1 v with
@@ -153,7 +236,7 @@ let settle : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b d to spot -> match home spot with
     | seats.nowhere    -> to
     | seats.register _ -> to
-    | seats.slot     n -> encoder.store b 1 d (frame.slot n) to
+    | seats.slot     n -> encoder.store b 1 d (frame.slot n) to |> remember b d n
 
 // A result that a register already has.
 let {pub} hand_over : bytes -> u32 -> u32 -> u32 -> u32 :=

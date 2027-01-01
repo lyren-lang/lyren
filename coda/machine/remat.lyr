@@ -1,0 +1,372 @@
+// Zero-slot rematerialization for `reg + imm` and `reg - imm` (G11).
+//
+// When a word `add`/`sub` by a short signed 32-bit immediate would spill to a stack
+// slot (or occupy a register needed by a non-rematerializable value), targets with
+// `bank.rematerializes` can assign it spot 0 and recompute it with one `lea` at each
+// use, provided its base operand stays in a word register at every use and live-in
+// point. `witness.lyr` independently verifies the base at every use and edge.
+//
+// High bits of `tables.traits + v` cache per-value state during spot selection:
+//   bit 2 (4): pinned base register (never evicted to a slot)
+//   bits 3..4: 0 = unchecked, 8 = ineligible, 16 = structurally eligible
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.marks
+
+let env.package.arch.bank
+
+let env.package.machine.operands
+
+let env.package.machine.tables
+
+let env.package.machine.constants
+
+let env.package.machine.needs
+
+let env.package.machine.lasts
+
+let env.package.machine.wishes
+
+// Cap total block scans per function so large functions keep bounded cost.
+let most_scans := 4096
+
+// Initialize per-function state before spot selection walks the blocks.
+let {pub} begin : bytes -> u32 -> u32 -> u32 :=
+  | b at reached -> (
+    let _ := cells.store4 b tables.remat_budget  most_scans;
+    let _ := cells.store  b tables.remat_reached reached;
+    code.blocks b at |> cells.load b |> cells.store b tables.remat_blocks
+  )
+
+// Whether value v is a rematerialized `add`/`sub` with spot 0.
+let {pub} is_remat : bytes -> u32 -> bool :=
+  | b v -> match bank.rematerializes with
+    | false -> false
+    | true  -> match tables.spot b v with
+      | 0 -> non_literal_expr b v
+      | _ -> false
+
+let non_literal_expr : bytes -> u32 -> bool :=
+  | b v -> match constants.is_known b v with
+    | true  -> false
+    | false -> is_expr b v
+
+// Base value, signed 32-bit addend, and width (0 = i32, 1 = i64) of a remat value.
+// For i32, fold one hop through an `add`/`sub` base (e.g., `(r + 10) - 1` -> `r + 9`).
+let {pub} parts : bytes -> u32 -> (u32, u32, u32) :=
+  | b v -> (
+    let (x, n, width) := step b v;
+    match width with
+      | 0 when is_step b x -> (
+        let (x2, n2, w2) := step b x;
+        match w2 with
+          | 0 -> (x2, n + n2, 0)
+          | _ -> (x, n, 0)
+      )
+      | _                  -> (x, n, width)
+  )
+
+let step : bytes -> u32 -> (u32, u32, u32) :=
+  | b v -> (
+    let at   := constants.definition b v;
+    let type := code.type b at;
+    let x    := cells.load b (at + 2);
+    let y    := cells.load b (at + 4);
+    match code.operation b at with
+      | 1 -> match constants.is_known b y with
+        | true  -> (x, constants.low b y, type)
+        | false -> (y, constants.low b x, type)
+      | _ -> (x, 0 - constants.low b y, type)
+  )
+
+let {pub} base : bytes -> u32 -> u32 :=
+  | b v -> (
+    let (x, _, _) := parts b v;
+    x
+  )
+
+// Whether value x is pinned in its register because a remat value reads it.
+let {pub} is_pinned : bytes -> u32 -> bool :=
+  | b x -> get (b, tables.traits + x) / 4 % 2 = 1
+
+let {pub} pin : bytes -> u32 -> u32 :=
+  | b x -> (
+    let old := get (b, tables.traits + x);
+    match old / 4 % 2 with
+      | 1 -> 0
+      | _ -> put (b, tables.traits + x, old + 4)
+  )
+
+// Pin the base and return true if v can be rematerialized without a slot.
+let {pub} remake : bytes -> u32 -> bool :=
+  | b v -> match can_remat b v with
+    | false -> false
+    | true  -> (
+      let _ := base b v |> pin b;
+      true
+    )
+
+// Whether value v can be rematerialized from its base operand right now.
+let {pub} can_remat : bytes -> u32 -> bool :=
+  | b v -> match bank.rematerializes with
+    | false -> false
+    | true  -> match marks.kind b v with
+      | 0 -> can_remat_word b v
+      | _ -> false
+
+let can_remat_word : bytes -> u32 -> bool :=
+  | b v -> match is_pinned b v with
+    | true  -> false
+    | false -> match is_expr b v with
+      | false -> false
+      | true  -> (
+        let x := base b v;
+        match base_ready b v x with
+          | false -> false
+          | true  -> covered b v x
+      )
+
+// Whether v is a plain `add`/`sub` of a non-literal word and a short 32-bit literal.
+let is_expr : bytes -> u32 -> bool :=
+  | b v -> is_step b v
+
+let is_step : bytes -> u32 -> bool :=
+  | b v -> match constants.definition b v with
+    | 0  -> false
+    | at -> match code.type b at < 2 with
+      | false -> false
+      | true  -> (
+        let t := code.type b at;
+        let x := cells.load b (at + 2);
+        let y := cells.load b (at + 4);
+        match code.operation b at with
+          | 1 -> add_pair b t x y
+          | 2 -> sub_pair b t x y
+          | _ -> false
+      )
+
+let add_pair : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b type x y -> match is_short_imm b type y with
+    | true  -> not_literal b x
+    | false -> match is_short_imm b type x with
+      | true  -> not_literal b y
+      | false -> false
+
+let sub_pair : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b type x y -> match is_short_imm b type y with
+    | false -> false
+    | true  -> match constants.low b y = 2147483648 with
+      | true  -> false
+      | false -> not_literal b x
+
+let not_literal : bytes -> u32 -> bool :=
+  | b v -> match constants.is_known b v with
+    | true  -> false
+    | false -> true
+
+let is_short_imm : bytes -> u32 -> u32 -> bool :=
+  | b type v -> match constants.is_known b v with
+    | false -> false
+    | true  -> match type with
+      | 0 -> true
+      | _ -> match constants.high b v with
+        | 0          -> constants.low b v < 2147483648
+        | 4294967295 -> 2147483647 < constants.low b v
+        | _          -> false
+
+// Base x must currently hold a word register (callee-saved if v crosses a call).
+let base_ready : bytes -> u32 -> u32 -> bool :=
+  | b v x -> (
+    let spot := tables.spot b x;
+    let last := bank.last_kept - bank.counting * get (b, places.spends);
+    match spot with
+      | 0 -> false
+      | _ when last < spot -> false
+      | _ -> match wishes.trait_of b v with
+        | wishes.crossing -> bank.first_kept < spot + 1
+        | _               -> true
+  )
+
+// Cached structural check: x outlives v everywhere and every use of v supports remat.
+let covered : bytes -> u32 -> u32 -> bool :=
+  | b v x -> (
+    let old   := get (b, tables.traits + v);
+    let state := old / 8 % 4;
+    match state with
+      | 1 -> false
+      | 2 -> true
+      | _ -> (
+        let ok := all_blocks b (cells.load b tables.remat_reached)
+          (cells.load b tables.remat_blocks) v x 0;
+        let tag := match ok with
+          | true  -> 16
+          | false -> 8;
+        let _ := put (b, tables.traits + v, old + tag);
+        ok
+      )
+  )
+
+let all_blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached total v x k -> match k with
+    | _ when k = reached -> true
+    | _ -> (
+      let n      := flow.nth b reached k;
+      let first  := flow.first_value b n;
+      let after  := flow.after_values b n total;
+      let is_def := match first < v + 1 with
+        | true  -> v < after
+        | false -> false;
+      let in_v := needs.head b n |> has_value b v;
+      match is_def with
+        | true  -> next_block b reached total v x k (block_ok b n v x)
+        | false -> match in_v with
+          | false -> all_blocks b reached total v x (k + 1)
+          | true  -> match needs.head b n |> has_value b x with
+            | false -> false
+            | true  -> next_block b reached total v x k (block_ok b n v x)
+    )
+
+let next_block : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b reached total v x k ok -> match ok with
+    | true  -> all_blocks b reached total v x (k + 1)
+    | false -> false
+
+let has_value : bytes -> u32 -> u32 -> bool :=
+  | b v entry -> match entry with
+    | 0 -> false
+    | _ when needs.value b entry = v -> true
+    | _                              -> needs.next b entry |> has_value b v
+
+let spend : bytes -> bool :=
+  | b -> match cells.load4 b tables.remat_budget with
+    | 0    -> false
+    | left -> (
+      let _ := cells.store4 b tables.remat_budget (left - 1);
+      true
+    )
+
+// Verify all uses of v in block n are remat-safe and last_use(v) <= last_use(x).
+let block_ok : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n v x -> match spend b with
+    | false -> false
+    | true  -> (
+      let list := flow.start  b n;
+      let last := flow.ending b n;
+      let (ok, end_i, lv, lx) := scan_body b (code.after_list b list) last v x 1 0 0;
+      match ok with
+        | false -> false
+        | true  -> scan_end b last v x end_i lv lx
+    )
+
+let scan_body :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (bool, u32, u32, u32) :=
+  | b at stop v x i lv lx -> match at with
+    | _ when at = stop -> (true, i, lv, lx)
+    | _ -> (
+      let (from, end) := operands.of b at;
+      let ref   := operands.reference b at from;
+      let has_v := range_has b from end v |> or_ref b ref v;
+      let has_x := range_has b from end x |> or_ref b ref x;
+      let ok    := match has_v with
+        | false -> true
+        | true  -> allowed_form b at;
+      match ok with
+        | false -> (false, i, lv, lx)
+        | true  -> (
+          let nlv := match has_v with
+            | true  -> i
+            | false -> lv;
+          let nlx := match has_x with
+            | true  -> i
+            | false -> lx;
+          scan_body b end stop v x (i + 1) nlv nlx
+        )
+    )
+
+let allowed_form : bytes -> u32 -> bool :=
+  | b at -> match code.form b at with
+    | words.pair   -> (
+      let op := code.operation b at;
+      match op < 4 with
+        | true  -> true
+        | false -> match 7 < op with
+          | true  -> op < 18
+          | false -> false
+    )
+    | words.single -> true
+    | words.acting -> true
+    | _            -> false
+
+let scan_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b last v x end_i lv lx -> (
+    let (from, stop) := operands.at_end b last;
+    let ref   := operands.reference b last from;
+    let has_v := range_has b from stop v |> or_ref b ref v;
+    let has_x := range_has b from stop x |> or_ref b ref x;
+    let ok    := match has_v with
+      | false -> true
+      | true  -> match code.finish b last with
+        | words.switch -> true
+        | _            -> false;
+    match ok with
+      | false -> false
+      | true  -> (
+        let nlv := match has_v with
+          | true  -> end_i
+          | false -> lv;
+        let nlx := match has_x with
+          | true  -> end_i
+          | false -> lx;
+        let (way, left) := code.first_edge b last;
+        scan_edges b way left v x end_i nlv nlx
+      )
+  )
+
+let scan_edges :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b way left v x end_i lv lx -> match left with
+    | 0 -> match lx < lv with
+      | true  -> false
+      | false -> true
+    | _ -> (
+      let after := code.after_edge b way;
+      match range_has b (way + 4) after v with
+        | true  -> false
+        | false -> (
+          let target := cells.load b way;
+          let head   := needs.head b target;
+          let nlv    := match has_value b v head with
+            | true  -> lasts.beyond
+            | false -> lv;
+          let nlx := match has_value b x head with
+            | true  -> lasts.beyond
+            | false -> match range_has b (way + 4) after x with
+              | true  -> end_i
+              | false -> lx;
+          let (following, rest) := code.next_edge b way left;
+          scan_edges b following rest v x end_i nlv nlx
+        )
+    )
+
+let range_has : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop target -> match at with
+    | _ when at = stop                -> false
+    | _ when cells.load b at = target -> true
+    | _                               -> range_has b (at + 2) stop target
+
+let or_ref : bytes -> u32 -> u32 -> bool -> bool :=
+  | b ref target so_far -> match so_far with
+    | true  -> true
+    | false -> match ref with
+      | 0 -> false
+      | _ -> cells.load b ref = target
