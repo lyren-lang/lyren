@@ -13,8 +13,25 @@ run. This page says what a [program](README.md) does then. The code is in
 | Frames, and an unbounded or unrecognized waiting cycle | `unsupported recursion@<offset>`. With an `R` behind the request it gets a module | `Not completed: the call stack is full`, status 3 |
 
 Only the graph of all calls shows whether a unit has frames and such a cycle, and then all
-functions are written. By default `lyr build` asks a second time, with the `R`. A unit that `P`
+functions are written. `lyr build` then asks a second time, with the `R`. A unit that `P`
 accepts never gets one, and its module stays as it was.
+
+## Guessing it
+
+All the work of the first request is lost then. So for a native program `lyr build` starts
+with `PEQ` or `PMQ`, and [frame_guess.lyr](frame_guess.lyr) decides:
+
+1. `next_coda` scans the tree as for `P`. If `main` reaches a declaration in a cycle that
+   waits in front of other work, and the unit has a text or an array, it goes on as for `R`.
+   Otherwise it goes on as for `P`.
+2. `coda_lower` searches the finished functions without their questions, as `P` does. If a
+   cycle is refused there, `coda_close` would refuse it as well, since the functions that it
+   adds only make a component larger. Then the guess was right, and the module is that of `R`.
+3. Otherwise the answer is `unsupported guess@0`, and the driver asks with `PE` or `PM`.
+
+So a guess never changes a module, only how often the filters run. A cycle through the value
+of a function is not guessed and still takes two requests. `--stack` and `--origins` start
+without a guess.
 
 ## WebAssembly
 

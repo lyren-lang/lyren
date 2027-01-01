@@ -1,0 +1,186 @@
+// Whether a program will need the questions of frame_asks.lyr. Only the graph of all
+// finished functions shows it, which is there once nearly all work is done. With a Q behind
+// the request the scan of the tree guesses it from a waiting cycle below main. The guess
+// then has to turn out right behind the last function of the source, or the answer is
+// 'unsupported guess@', and the driver asks without the Q. So a Q changes the work but
+// never the module. See recursion.md.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get)
+
+// What fr_deep_off holds while nobody knows yet whether the guess is right: at first, once
+// some function has a frame that the plain request gives it too, while the graph of the
+// plain request is searched, and once it has a cycle that this one refuses. All are smaller
+// than an explicit allowance. The module of a right guess has the 1 of an R.
+let fr_guess_made    := 2
+
+let fr_guess_framed  := 3
+
+let fr_guess_weighed := 4
+
+let fr_guess_right   := 5
+
+let fr_guesses : bytes -> bool :=
+  | f -> load_word f fr_deep_off - fr_guess_made < 4
+
+// Scan again with the calls of values if main reaches a declaration that waits for itself.
+// A unit without a text or an array hardly has a frame.
+// Otherwise go on as if there had been no Q.
+let fr_guess_deep : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f first n -> match true with
+    | _ when opposite (load_word o out_deep_off = fr_guess_made) -> 0
+    | _ when elaborate_failed e -> store_word o out_deep_off 0
+    | _ when load_word f fr_mod_frame_off + load_word f fr_mod_bump_off = 0 ->
+      store_word o out_deep_off 0
+    | _ -> (
+      let waits := fr_waits_below f (fr_push_main b e f first);
+      let _     := fr_zero_words f fr_dfs_base 0 (n * 4);
+      match waits with
+        | false -> store_word o out_deep_off 0
+        | true  -> (
+          let _ := store_word o out_deep_off      1;
+          let _ := store_word f fr_deep_off       fr_guess_made;
+          let _ := store_word f fr_edge_count_off 0;
+          let _ := fr_clear_decls f (fr_outside_row e + 1);
+          let _ := fr_prescan_decls b e f first;
+          let _ := fr_zero_words f fr_dfs_base 0 (n * 2);
+          fr_mark_ast_cycles e f n
+        )
+    )
+
+// The declarations to visit lie in the last words of the rows of the search.
+let fr_push_main : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let name := coda_bound_name b node;
+      let own  := name_module b name = load_word f fr_sep_own_off;
+      match true with
+        | _ when selects b name -> fr_push_main b e f (next_sibling b node)
+        | _ when opposite own   -> fr_push_main b e f (next_sibling b node)
+        | _ when coda_is_main b name -> match find_declaration b e name with
+          | 0     -> 0
+          | found -> fr_push_row f (found - 1) 0
+        | _                          -> fr_push_main b e f (next_sibling b node)
+    )
+
+let fr_push_row : bytes -> u32 -> u32 -> u32 :=
+  | f v sp -> match fr_dfs_get f v 0 with
+    | 0 -> (
+      let _ := fr_dfs_set f v  0  1;
+      let _ := fr_dfs_set f sp 12 v;
+      sp + 1
+    )
+    | _ -> sp
+
+let fr_waits_below : bytes -> u32 -> bool :=
+  | f sp -> match sp with
+    | 0 -> false
+    | _ -> (
+      let u := fr_dfs_get f (sp - 1) 12;
+      match get (f, fr_ast_cycle_base + u) with
+        | 2 -> true
+        | _ ->
+          fr_waits_below f (fr_push_callees f (load_word f (fr_fn_row u + 16)) (sp - 1))
+    )
+
+let fr_push_callees : bytes -> u32 -> u32 -> u32 :=
+  | f edge sp -> match edge with
+    | 0 -> sp
+    | _ -> (
+      let erow := fr_edge_row (edge - 1);
+      fr_push_callees f (load_word f erow) (fr_push_row f (load_word f (erow + 4)) sp)
+    )
+
+// The frame of a function for its row. One that is there only for a question, which the
+// plain request would leave out, gets an odd number until the guess is weighed.
+let fr_guess_frame : bytes -> u32 -> u32 -> u32 :=
+  | f own need -> match true with
+    | _ when opposite (fr_guesses f) -> need
+    | _ when 0 < own  -> (
+      let _ := store_word f fr_deep_off fr_guess_framed;
+      need
+    )
+    | _ when need = 0 -> 0
+    | _ when 0 < load_word f fd_cur_off -> need
+    | _                                 -> need + 1
+
+// Search the functions as the plain request does, without a question. What coda_close adds
+// only makes a component larger, so a cycle that is refused here is refused there too.
+let fr_settle_guess : bytes -> bytes -> u32 :=
+  | e f -> match true with
+    | _ when opposite (fr_guesses f) -> 0
+    | _ when elaborate_failed e      -> 0
+    | _ when load_word f fr_deep_off = fr_guess_made -> unsupported e missing_guess 0
+    | _ -> (
+      let n     := load_word f fr_fn_count_off;
+      let count := load_word f fr_edge_count_off;
+      let asks  := alloc (4 * n);
+      let ends  := alloc (4 * count + 4);
+      let _     := fr_hide_asks f asks 0 n;
+      let _     := fr_keep_ends f ends 0 count;
+      let _     := store_word f fr_deep_off fr_guess_weighed;
+      let _     := fr_resolve_edges f n count;
+      let _     := fr_components e f n (fr_wire_graph true);
+      let right := load_word f fr_deep_off = fr_guess_right;
+      let _     := store_word f fr_deep_off 1;
+      let _     := fr_zero_words f fr_dfs_base 0 (n * 4);
+      let _     := fr_show_asks f asks 0 n;
+      let _     := fr_give_ends f ends 0 count;
+      match right with
+        | true  -> 0
+        | false -> unsupported e missing_guess 0
+    )
+
+let fr_hide_asks : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | f asks i n -> match i < n with
+    | false -> 0
+    | true  -> (
+      let row   := fr_fn_row i;
+      let frame := load_word f (row + 4);
+      let _     := store_word asks (i * 4) (load_word f (row + 20) * 2 + frame % 2);
+      let _     := store_word f (row + 4) (frame * (1 - frame % 2));
+      let _     := store_word f (row + 20) 0;
+      fr_hide_asks f asks (i + 1) n
+    )
+
+// Back to what an R leaves, which has no measures.
+let fr_show_asks : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | f asks i n -> match i < n with
+    | false -> 0
+    | true  -> (
+      let row  := fr_fn_row i;
+      let kept := load_word asks (i * 4);
+      let _    := store_word f (row + 4) (load_word f (row + 4) + kept % 2 * 64);
+      let _    := store_word f (row + 20) (kept / 2);
+      let _    := store_word f (fd_table + i * 4) 0;
+      fr_show_asks f asks (i + 1) n
+    )
+
+let fr_keep_ends : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | f ends i count -> match i < count with
+    | false -> 0
+    | true  -> (
+      let _ := store_word ends (i * 4) (load_word f (fr_edge_row i + 4));
+      fr_keep_ends f ends (i + 1) count
+    )
+
+let fr_give_ends : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | f ends i count -> match i < count with
+    | false -> 0
+    | true  -> (
+      let erow := fr_edge_row i;
+      let _    := store_word f (erow + 4) (load_word ends (i * 4));
+      let _    := store_word f (erow + 8) (load_word f (erow + 8) % 2);
+      fr_give_ends f ends (i + 1) count
+    )
+
+// The questions take places in the tables, so without them the unit may still fit.
+let fr_drop_guess : bytes -> bytes -> u32 :=
+  | e f -> match true with
+    | _ when opposite (fr_guesses f)              -> 0
+    | _ when opposite (verdict e = verdict_limit) -> 0
+    | _ -> (
+      let _ := store_word e verdict_kind 0;
+      unsupported e missing_guess 0
+    )

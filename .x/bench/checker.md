@@ -439,9 +439,32 @@ The same command, median of 21 runs in milliseconds: 208.8 → 171.5, 89.4 → 7
 What is left in front of `optimize`, which takes 42 to 70 percent of a build of these
 programs but `hello`:
 
-- **A second round.** A program with frames and a recursion without a known bound goes
-  through the first three filters [twice](../../lyren/coda/recursion.md). Only `coda_close`
-  finds that out. This is 12 to 17 percent of the first three programs.
+- **A second round.** A program with frames and a recursion without a known bound went
+  through the first three filters [twice](../../lyren/coda/recursion.md), which took 12 to
+  17 percent of the first three programs. Most of them are
+  [guessed](#a-guess-in-place-of-a-second-round--2027-01-01) now.
 - **Blank tables.** Each of the three filters looks for words in about 18 MB of
   [arenas](../../lyren/elaborate/arena_runs.lyr), which is nearly all that they do for
   `hello`: 72 million instructions in each round.
+
+## A guess in place of a second round · 2027-01-01
+
+Only `coda_close` finds that a program needs a
+[checked recursion](../../lyren/coda/recursion.md#guessing-it), so all work in front of it
+was done twice. Now `next_coda` guesses it from the tree, and `coda_lower` confirms it.
+
+The same machine, `7b964bb2` without and with the guess, `lyr build` with an empty
+`.work/next`, median of 21 runs in milliseconds:
+
+| Program | Requests | Before | After |
+| --- | ---: | ---: | ---: |
+| [encoding/json/numbers](../../tests/next/encoding/json/numbers.lyr) | 2 → 1 | 173.8 | 151.1 |
+| [map/few](../../tests/next/map/few.lyr) | 2 → 1 | 69.1 | 57.6 |
+| [havlak](awfy/havlak.lyr) | 2 → 1 | 97.8 | 87.4 |
+| [channel/owner](../../tests/next/channel/owner.lyr) | 1 → 1 | 85.1 | 85.0 |
+| [hello](../../tests/next/hello.lyr) | 1 → 1 | 12.8 | 12.6 |
+| [queens](awfy/queens.lyr), a wrong guess | 1 → 2 | 17.1 | 21.7 |
+
+Of 3,160 sources with a `main`, 1,509 reach `next_coda`. 152 of these took two requests
+before. Now 114 of them take one, 37 still take two and one takes three. Ten that took one
+take two. Each source gave the same program, message and status as before.
