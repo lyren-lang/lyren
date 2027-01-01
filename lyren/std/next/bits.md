@@ -54,5 +54,19 @@ value (14, 1, 1, 14)
 Python's integers give the lines of their [programs](../../../tests/next/bits/). One
 more tries six laws on every `u16`.
 
+## The bits of a number with a sign
+
+`env.std.num.i8` to `i64` go to the word of the same width and back. Both functions
+answer for every input, and each undoes the other.
+
+| Function | Answer |
+| --- | --- |
+| `bits x` | The `u8` to `u64` with the bits of `x`, as `i8.bits (-1)` is 255 |
+| `of_bits n` | The number with the bits of `n`, as `i8.of_bits 128` is -128 |
+
+A conversion such as `u64 x` keeps the number instead, so it needs a proof that the number
+fits. [signed.lyr](../../../tests/next/bits/signed.lyr) tries the ends of each type and
+every `i8`.
+
 All these modules, `i8` to `i64` and `f64` also give the [bytes of a number](bytes.md)
 and [read one from a text](parse.md#the-numbers-of-a-type).
