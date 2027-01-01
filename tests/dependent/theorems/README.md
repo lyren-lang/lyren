@@ -47,6 +47,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [rabin.lyr](rabin.lyr) | chinese.lyr | Modulo a prime two numbers with one square are equal or opposite (`eq_or_eq_neg_of_sq_eq_sq` in `ZMod p`). Modulo the product n of two odd primes p and q a square has two more roots: the Chinese remainder theorem gives each x prime to n a partner with the remainder of x modulo p and of -x modulo q. A root that is neither r nor -r differs from r by a multiple of exactly one of p and q, so an oracle of square roots modulo n, which sees only the square, splits n with x or with its partner (Rabin). So decrypting Rabin's cryptosystem is as hard as factoring n. 2 and 5 have the square 4 modulo 21 = 3 * 7 |
 | [automata.lyr](automata.lyr) | pigeonhole.lyr, sequence.lyr | A finite automaton with n states that accepts a word of at least n characters passes one state twice within the first n of them. So the word splits into a, b and c, where b has a character and a and b have at most n of them together, and the automaton accepts a, any number of copies of b and then c (pumping lemma). The next file shares this |
 | [brackets.lyr](brackets.lyr) | automata.lyr | No finite automaton accepts each word of n opening brackets followed by n closing ones and only words with as many of both, so none accepts exactly the words of n of each. So regular expressions cannot check how brackets, tags or blocks nest, and a parser for them needs a stack |
+| [nerode.lyr](nerode.lyr) | pigeonhole.lyr, automata.lyr | An automaton leads two words to the same state only if each word after them takes both into its language or neither, so k words that are pairwise apart need k states. If each word is alike one of n words, the automaton on their classes accepts the language, and no automaton with fewer states does if the n words are pairwise apart (Myhill, Nerode, `Language.isRegular_iff_finite_range_leftQuotient`). Automata are minimized so. The words whose character before the last one is 1 need four states, one for each of 00, 01, 10 and 11, although the automaton of nfa.lyr for them guesses with three |
 | [shares.lyr](shares.lyr) | sets.lyr | A word as the sum of what each of n threads has of it, and what a thread knows of a word. The locks and counts share this |
 | [runs.lyr](runs.lyr) | cases.lyr | Runs of threads that take their steps in any order. What the start has and each step keeps holds in all states |
 | [lock_rules.lyr](lock_rules.lyr) | shares.lyr | The steps of a [mutex or an `rw_lock`](../../../lyren/generate/counts.md#shared-mutexes) that native workers share, and what holds in every state. The next two files share this |
@@ -405,6 +406,12 @@ fails, the log shows the first line of the reply of the checker below its name.
   `b ≠ []` and each number of copies for `{a} * {b}∗ * {c} ≤ M.accepts`. brackets.lyr
   defines no words with balanced brackets, but counts both kinds. No counterpart of it
   in Mathlib was found.
+- **Minimal automata.** nerode.lyr has languages as types of words. Mathlib states the
+  theorem with the finite range of `leftQuotient`. Here each class q comes with a word
+  `r q`, and `c` gives each word its class, so that the automaton on the classes can
+  take its step from `r q`. `sorted` makes such classes from an automaton whose states
+  each have a word that leads to them. The bound needs words that are pairwise apart,
+  and `needs_apart` refutes it for words that are only different.
 - **Threads.** The files from shares.lyr to counts.lyr are about the steps of the native
   runtime, with one step for each access to a shared word. They take for granted that a
   step is indivisible, that all threads see the steps in one order and that a worker

@@ -77,6 +77,7 @@ must fail in its last line:
 | `reject/regex` | E38 at the derivative that keeps the words of its expression, although it drops their first character |
 | `reject/automata` | E38 at a pumped word for each accepted one, although the empty word has no part with a character |
 | `reject/brackets` | E38 at no automaton that accepts each word of n of each bracket, although one that accepts each word does |
+| `reject/nerode` | E38 at a state for each of k different words, although the five words of up to four zeros are different and last_two accepts its words with four states |
 | `reject/locks` | E38 at a reader that has the lock alone, although only a writer does |
 | `reject/counts` | E38 at a value that lives for a worker without a handle |
 | `reject/chinese` | E38 at a number with two given remainders for divisors that may have a common factor |
