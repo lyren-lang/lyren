@@ -4,7 +4,7 @@
 // emit_rt_call_n adds these inputs to what a part gives.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, size)
 
 // The mark of a body in fr_native_off.
 let native_arm_mark := 3
@@ -58,77 +58,56 @@ let arm_origin : u32 -> host_origin :=
     | 174 -> host_system 216
     | _   -> host_origin_of id
 
-// The inputs of a call that arm_call changes. Any other one has those of x86-64, and an
-// empty text stands for them.
 let arm_types : u32 -> bytes :=
-  | id -> match id with
-    | 68  -> "i3ih"
-    | 69  -> "i4qlh"
-    | 72  -> "i3ih"
-    | 73  -> "i3ih"
-    | 74  -> "i3ih"
-    | 75  -> "i4i5hhi"
-    | 76  -> "i4i5hhi"
-    | 77  -> "3i4hh"
-    | 118 -> "i4iih"
-    | 122 -> "i5qhih"
-    | 123 -> "i5qhih"
-    | 165 -> "iiiii"
-    | 166 -> "iii"
-    | _   -> ""
-
-// AT_FDCWD: a path goes from the folder of the program.
-let arm_here := 4294967196
-
-// Call with the inputs that the system has here. Each part of a list is the number of an
-// input of x86-64, or a number behind arm_number.
-let arm_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f id args count results at -> match id with
-    | 68  -> arm_given e f id args results at [arm_path, 0, 1, 2]
-    | 69  -> arm_given e f id args results at [arm_path, 0, 1, 2, 3]
-    | 72  -> arm_given e f id args results at [arm_path, 0, 1, 2]
-    // unlinkat removes a folder only if it gets AT_REMOVEDIR.
-    | 73  -> arm_given e f id args results at [arm_path, 0, arm_number + 512, 1]
-    | 74  -> arm_given e f id args results at [arm_path, 0, arm_number, 1]
-    | 75  -> arm_pair e f id args results at
-    | 76  -> arm_pair e f id args results at
-    | 77  -> arm_given e f id args results at [0, arm_path, 1, 2, 3]
-    | 118 -> arm_given e f id args results at [arm_path, 0, 1, 2, 3]
-    | 122 -> arm_given e f id args results at [arm_path, 0, 1, 2, arm_number, 3]
-    // AT_SYMLINK_NOFOLLOW gives the facts of a link itself.
-    | 123 -> arm_given e f id args results at [arm_path, 0, 1, 2, arm_number + 256, 3]
-    // clone with nothing but SIGCHLD is a fork.
-    | 165 -> (
-      let zero := arm_number;
-      arm_given e f id args results at [arm_number + 17, zero, zero, zero, zero]
-    )
-    | 166 -> arm_given e f id args results at [0, 1, arm_number]
-    | _   -> plain_rt_call e f id args count results at
-
-let arm_pair : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f id args results at ->
-    arm_given e f id args results at [arm_path, 0, arm_path, 1, 2, 3, arm_number]
-
-let arm_path   := 15
-
-let arm_number := 16
-
-let arm_given : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> [u32] -> u32 :=
-  | e f id args results at parts -> (
-    let first := load_word f ir_vlist_count_off;
-    let count := arm_inputs e f args at parts 0;
-    plain_rt_call e f id first count results at
+  | id -> (
+    let (types, _, _) := arm_inputs_for id;
+    types
   )
 
-let arm_inputs : bytes -> bytes -> u32 -> u32 -> [u32] -> u32 -> u32 :=
-  | e f args at parts count -> match parts with
-    | [] -> count
-    | [part, ..rest] -> (
-      let value := match part < arm_path with
-        | true  -> ir_vlist_at f (args + part)
-        | false -> match part = arm_path with
-          | true  -> emit_const32 e f arm_here at
-          | false -> emit_const32 e f (part - arm_number) at;
+// The types, order and flags of each call whose inputs differ on aarch64.
+// A digit indexes the original inputs. d stands for AT_FDCWD, f for the
+// flags and z for zero. An empty order keeps the original call.
+let arm_inputs_for : u32 -> (bytes, bytes, u32) :=
+  | id -> match id with
+    | 68  -> ("i3ih",    "d012",    0)
+    | 69  -> ("i4qlh",   "d0123",   0)
+    | 72  -> ("i3ih",    "d012",    0)
+    | 73  -> ("i3ih",    "d0f1",    512) // AT_REMOVEDIR
+    | 74  -> ("i3ih",    "d0f1",    0)
+    | 75  -> ("i4i5hhi", "d0d123f", 0)
+    | 76  -> ("i4i5hhi", "d0d123f", 0)
+    | 77  -> ("3i4hh",   "0d123",   0)
+    | 118 -> ("i4iih",   "d0123",   0)
+    | 122 -> ("i5qhih",  "d012f3",  0)
+    | 123 -> ("i5qhih",  "d012f3",  256) // AT_SYMLINK_NOFOLLOW
+    | 165 -> ("iiiii", "fzzzz", 17) // clone with nothing but SIGCHLD is a fork.
+    | 166 -> ("iii", "01f", 0)
+    | _   -> ("",    "",    0)
+
+// AT_FDCWD starts a path at the working directory of the program.
+let arm_here := 4294967196
+
+let arm_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f id args count results at -> (
+    let (_, order, flags) := arm_inputs_for id;
+    match size order with
+      | 0 -> plain_rt_call e f id args count results at
+      | n -> (
+        let first := ir_vlist_start f;
+        let _     := arm_inputs e f args at order flags 0;
+        plain_rt_call e f id first n results at
+      )
+  )
+
+let arm_inputs : bytes -> bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | e f args at order flags i -> match i = size order with
+    | true  -> i
+    | false -> (
+      let value := match get (order, i) with
+        | 100 -> emit_const32 e f arm_here at // d
+        | 102 -> emit_const32 e f flags    at // f
+        | 122 -> emit_const32 e f 0        at // z
+        | c   -> ir_vlist_at f (args + c - 48);
       let _ := ir_vlist_push e f value at;
-      arm_inputs e f args at rest (count + 1)
+      arm_inputs e f args at order flags (i + 1)
     )
