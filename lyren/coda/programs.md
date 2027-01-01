@@ -258,6 +258,9 @@ Per-type drop functions run any destructor (taking live parts owned—never a ho
 - It takes the whole value. Arrays and integers above 1,024 bits in it move to the frame of the destructor, as for any other call. Inside of it, the type stands for what is under it, so its end gives those blocks back and never calls it again.
 - A pattern `file n` copies `n`. The whole ends with the scope of the arm. The checker lets no owner move out of there.
 - What a pattern does not name stays in the value until the names are gone.
+- The filter may plan a call on the [fields of an owner](../elaborate/owned_paths.md#moving-a-field)
+  in place of the whole. That call is its end. `des_end_fields` gives the entry of the
+  owner the layout under its type, so the scope drops what is left without a second call.
 - The filter plans a call in front of which a step can fail as a match on the outcome. Its
   second arm ends the owner and raises the error again, whichever of several it is. The
   calls that it plans for the elements of an array are left out, since the drop of the array
