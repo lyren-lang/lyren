@@ -24,14 +24,12 @@ scalars the last two bytes must each start with the bits `10`.
 A shorter tail goes through the byte reader.
 [The boundary test](../../tests/next/text/utf8/windows.lyr) checks a scalar cut
 at bytes 32 and 80, a scalar across two groups and errors in both groups.
-A program that names `f32` or `f64`
-says so in its first line and joins the files of [floats.files](floats.files), too:
-[runtime_floats.lyr](runtime_floats.lyr) and [runtime_fused.lyr](runtime_fused.lyr).
-The second one is `fma`: it adds `z` to the exact product, in two words or, at `f64`, in
-four, and rounds once.
-C0 leaves out the functions that a program does not reach, so the condition saves
-the others no instruction, but 19,400 of the bytes and 5,900 of the tokens that C0
-reads.
+A program that uses floats says so in its first line and joins
+[floats.files](floats.files). [runtime_floats.lyr](runtime_floats.lyr)
+implements single and double arithmetic. [runtime_fused.lyr](runtime_fused.lyr)
+adds fused operations and conversions. Both the literal reader and quadruple
+division round with [binary128.lyr](binary128.lyr). C0 leaves out functions
+that the program does not reach.
 
 The rest depends on who runs it. [runtime_events.lyr](runtime_events.lyr) supplies
 the bounded machine. Tests join [runtime_trace.lyr](runtime_trace.lyr) to show

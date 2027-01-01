@@ -1,21 +1,8 @@
-// f32 and f64. A value is its bits in IEEE 754, an f32 one word and an f64
-// two, the low and the high half, which pass and land as those of a u64 do,
-// see wide.lyr. S0 has no floating number, so runtime_floats.lyr computes on
-// the bits. The first line of a program that needs that file says so, see
-// emit_title.
-//
-// A numeral takes the type that it is checked against, as an integer does, and
-// the generator rounds its exact value once, with lyren/interpret/literals.lyr
-// as the evaluator does. The program spells it as the words of its bits.
+// A numeral takes its checked format. Round its exact value once, with the
+// same digit reader as the evaluator, then emit the words of its bits.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
-
-// The codes of the formats in the tree image, which literals.lyr takes.
-let format_word : u32 -> u32 :=
-  | ty -> match float_storage ty = type_f32 with
-    | true  -> 58
-    | false -> 59
 
 // Charge the work on long integers, a step for each eight bytes. Whether the
 // lowering may go on.
@@ -25,10 +12,8 @@ let long_work : bytes -> u32 -> u32 -> bool :=
     generation_step g at
   )
 
-// The words of a numeral's bits, low and high, at the type it was checked
-// against. An f32 has no high one. The registers keep the last numeral, whose
-// halves an f64 needs one after the other. An instance may read a numeral at
-// another type, so its type is a part of the key: nodes are 20 bytes apart.
+// Nodes are 20 bytes apart. The floating type codes span fewer than 20,
+// so a node and its checked type together identify a rounded literal.
 let float_numeral : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b numeral -> (
     let key    := numeral + numeral_type g b numeral;
@@ -52,10 +37,33 @@ let new_literal : bytes -> bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 :=
     let ty := numeral_type g b numeral;
     match float_type ty with
       | true  -> (
-        let (low, high) := literal_format b numeral (format_word ty) words exponent;
-        let _ := store_word g generate_float_numeral (numeral + ty);
-        let _ := store_word g (generate_float_numeral + 4) low;
-        store_word g (generate_float_numeral + 8) high
+        let base := generate_float_numeral;
+        let _    := store_word g base (numeral + ty);
+        match ty = type_f128 with
+          | true  -> (
+            let (top, high, low, last) := words;
+            let sign := match node_kind b numeral = tree_prefix with
+              | true  -> 2147483648
+              | false -> 0;
+            let field := match true with
+              | _ when exponent < one_exponent - 20000 -> 0
+              | _ when one_exponent + 20000 < exponent -> quad_one + 20000
+              | _ -> quad_one + exponent - one_exponent;
+            let (w, x, y, z) := pack_quad sign field (last, low, high, top);
+            let _ := store_word g (base + 4)  w;
+            let _ := store_word g (base + 8)  x;
+            let _ := store_word g (base + 12) y;
+            store_word g (base + 16) z
+          )
+          | false -> (
+            let word := match float_storage ty with
+              | 28 -> 256
+              | 14 -> 58
+              | _  -> 59;
+            let (low, high) := literal_format b numeral word words exponent;
+            let _ := store_word g (base + 4) low;
+            store_word g (base + 8) high
+          )
       )
       | false -> (
         let (high, second, third, last) := words;
@@ -73,13 +81,42 @@ let new_literal : bytes -> bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 :=
       )
   )
 
+let float_prefix : u32 -> bytes :=
+  | ty -> match float_storage ty with
+    | 28 -> "f16_"
+    | 14 -> "f32_"
+    | 15 -> "f64_"
+    | _  -> "f128_"
+
+let convert_float :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node source named operand at -> (
+    let allowed := match source with
+      | 28 -> true
+      | 14 -> named = type_f64
+      | 15 -> rounding_mode b node = round_to_float
+      | 29 -> rounding_mode b node = round_to_float
+      | _  -> false;
+    match true with
+      | _ when source = named   -> (source, operand)
+      | _ when opposite allowed -> not_lowered g at
+      | _ -> (
+        let result := begin_float g named at;
+        let _      := emit_text g (float_prefix source);
+        let _      := match named = type_f32 with
+          | true  -> emit_text g "to_f32"
+          | false -> emit_text g "to_f64";
+        let _ := emit_values g b operand (words_of source);
+        let _ := emit_byte g 59;
+        (noted_type g named, result)
+      )
+  )
+
 // A call of runtime_floats.lyr for the format, as f32_below or f64_below, with
 // the words of both operands.
 let emit_float_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b name ty first second -> (
-    let _ := match float_storage ty = type_f32 with
-      | true  -> emit_text g "f32_"
-      | false -> emit_text g "f64_";
+    let _     := emit_text g (float_prefix ty);
     let _     := emit_text g name;
     let words := words_of ty;
     let _     := emit_values g b first words;
@@ -92,6 +129,13 @@ let begin_float : bytes -> u32 -> u32 -> u32 :=
 // The value of two numbers of one format under an operator, rounded once.
 let float_operation : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b ty operator first second at -> (
+    let supported := match ty with
+      | 28 -> operator = 45
+      | 29 -> operator = 47
+      | _  -> true;
+    let _ := match supported with
+      | true  -> 0
+      | false -> lacking g lacking_expression at;
     let result := begin_float g ty at;
     let name   := match operator with
       | 43 -> "sum"
@@ -160,6 +204,7 @@ let fused_numbers :
     let at     := node_start b node;
     match true with
       | _ when generation_failed g      -> (0, 0)
+      | _ when short_or_quad ty         -> not_lowered g at
       | _ when opposite (float_type ty) -> not_lowered g (node_start b first)
       | _ when 0 < other - ty ->
         failed_pair (mismatched g b second other ty)
@@ -183,6 +228,9 @@ let operator_equal := 61
 // the other way round. Both are in variables by now.
 let float_compared : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b ty operator first second at -> (
+    let _ := match short_or_quad ty with
+      | true  -> lacking g lacking_expression at
+      | false -> 0;
     let result := begin_words g 1 at;
     let (name, x, y) := match operator with
       | 60 -> ("below", first,  second)
@@ -262,6 +310,7 @@ let lower_root : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | false -> lower_number g b operand;
     match true with
       | _ when generation_failed g      -> (0, 0)
+      | _ when short_or_quad ty         -> not_lowered g at
       | _ when opposite (float_type ty) -> not_lowered g at
       | _ -> (
         let result := begin_float g ty at;
@@ -426,9 +475,8 @@ let lower_dynamic_rounding :
               note_reason g reason_range
             );
           let (status, result) := begin_step g at;
-          let _ := match float_storage source = type_f32 with
-            | true  -> emit_text g "f32_whole m "
-            | false -> emit_text g "f64_whole m ";
+          let _ := emit_text g (float_prefix source);
+          let _ := emit_text g "whole m ";
           let _ := emit_decimal g (rounding_mode b head);
           let _ := emit_byte    g 32;
           let _ := emit_decimal g bits;

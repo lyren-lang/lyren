@@ -18,7 +18,7 @@ let widens := (
   execute := (
     status := pass,
     value := "(0x1.99999ap-4, (0x1.998p-4, 0x1.998p-4))",
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -59,7 +59,7 @@ let narrows_once := (
   execute := (
     status := pass,
     value := "(1065353216, 1065353217, 2139095040)",
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -127,7 +127,7 @@ let rounds_half := (
       | () -> whole 2.5
     """,
   check := (status := pass, checker := next, verdict := accept),
-  execute := (status := pass, value := "(2, -3)", native := pending),
+  execute := (status := pass, value := "(2, -3)", native := pass),
 )
 
 let rounds_truth := (
@@ -166,7 +166,7 @@ let rounds_quad := (
   execute := (
     status := pass,
     value := "(4845873199050653697, 1051372203, (-3, -4, -3, -4))",
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -192,7 +192,7 @@ let rounds_quad_at_end := (
   execute := (
     status := pass,
     value := "(err out_of_range, ok 18446744073709551615, err out_of_range)",
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -211,5 +211,164 @@ let narrows_quad_bare := (
     rule := type_mismatch,
     at := (line := 4, text := "wide"),
     message := "Only f64.round may lose digits of a float of 128 bits.",
+  ),
+)
+
+// The least half subnormal is 2^-24. A tie at half that distance from
+// zero keeps the sign, while the next tie rounds to the even neighbour.
+let half_edges := (
+  id := "TYP.ARITH.222",
+  source := raw """
+    let wide : float 16 -> u32 :=
+      | x -> bits.u32 (f32 x)
+
+    let main :=
+      | () -> (wide 0x1p-24, wide (-0x1p-25), wide 0x1.8p-24, wide (-65520.0))
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(864026624, 2147483648, 872415232, 4286578688)",
+    native := pass,
+  ),
+)
+
+let narrow_edges := (
+  id := "TYP.ARITH.223",
+  source := raw """
+    let narrow : f64 -> u32 :=
+      | x -> bits.u32 (f32.round x)
+
+    let main :=
+      | () -> (
+        narrow (-0.0),
+        narrow 0x1p-150,
+        narrow 0x1.0000000000001p-150,
+        narrow 0x1.8p-149,
+        narrow (-0x1.ffffffp127),
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(2147483648, 0, 1, 2, 4286578688)",
+    native := pass,
+  ),
+)
+
+// Reading the bits preserves the payload. Changing format produces the
+// positive quiet NaN of the destination, even for a negative signalling NaN.
+let nan_bits := (
+  id := "TYP.ARITH.224",
+  source := raw """
+    let main :=
+      | () -> (
+        let x := bits.f32 0xff800001;
+        let y := bits.f64 0xfff8000000000001;
+        (bits.u32 x, bits.u64 (f64 x), bits.u32 (f32.round y))
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(4286578689, 9221120237041090560, 2143289344)",
+    native := pass,
+  ),
+)
+
+// A set bit below a tie must survive even when it is the last of 113 bits.
+let quad_edges := (
+  id := "TYP.ARITH.225",
+  source := raw """
+    let narrow : float 128 -> u64 :=
+      | x -> bits.u64 (f64.round x)
+
+    let main :=
+      | () -> (
+        narrow 0x1p-1075,
+        narrow 0x1.0000000000000000000000000001p-1075,
+        narrow (-0.0),
+        narrow 0x1p1024,
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(0, 1, 9223372036854775808, 9218868437227405312)",
+    native := pass,
+  ),
+)
+
+let quad_limits := (
+  id := "TYP.ARITH.226",
+  source := raw """
+    let near : float 128 -> result i64 out_of_range :=
+      | x -> with attempt out_of_range
+        i64.nearest x
+
+    let main :=
+      | () -> (
+        near (-9223372036854775808.5),
+        near (-9223372036854775808.75),
+        near 9223372036854775807.5,
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(ok -9223372036854775808, err out_of_range, err out_of_range)",
+    native := pass,
+  ),
+)
+
+let shadowed_formats := (
+  id := "TYP.ARITH.227",
+  source := raw """
+    let f16 : u32 -> float 16 :=
+      | _ -> 2.5
+
+    let f128 : u32 -> float 128 :=
+      | _ -> 3.5
+
+    let apply : (u32 -> float 16) -> (u32 -> float 128) -> (u32, u64) :=
+      | f32 f64 -> (bits.u32 (float32 (f32 1)), bits.u64 (float64 (f64 1)))
+
+    let float32 : float 16 -> float 32 :=
+      | x -> f32 x
+
+    let float64 : float 128 -> float 64 :=
+      | x -> f64.round x
+
+    let main :=
+      | () -> apply f16 f128
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(1075838976, 4615063718147915776)",
+    native := pass,
+  ),
+)
+
+// Dividing the least subnormal by itself gives one. Halving it gives
+// zero, whereas a directed conversion of the original still sees it.
+let quad_subnormal := (
+  id := "TYP.ARITH.228",
+  source := raw """
+    let tiny : float 128 := 0x1p-16494
+
+    let main :=
+      | () -> (
+        bits.u32 (f32.round (tiny / tiny)),
+        i8.ceil tiny,
+        i8.ceil (tiny / 2),
+        bits.u32 (f32.round ((tiny / 2) / 0)),
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(1065353216, 1, 0, 2143289344)",
+    native := pass,
   ),
 )

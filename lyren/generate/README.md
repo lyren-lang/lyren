@@ -290,14 +290,15 @@ All declarations support [modules](../elaborate/modules.md) and visibility scope
 {pub} f := ...`).
 
 - **Types and sizes.** Inputs accept 1–128-bit integers, `nat`/`int`
-  ([exact.md](exact.md), 5 words), `f32`/`f64`/`float 32`/`float 64` and non-contracting
+  ([exact.md](exact.md), 5 words), strict [floats](lowering.md) and non-contracting
   [fast floats](../interpret/floats.md#fast-types), `bool`, `str`, `string`, `option t`
   (1 + payload words), `provider`, `cell t`, `atomic t`, `box t` (non-unit), `rc t`,
   `arc t`, `mutex t`, `guard t`, declared sums, `()` (0 words), `ref t`/`ref {r} t`, and
   `mut t` (except cells). `u64`/`i64`/`f64` take 2 words; integers take ceil(bits/32);
-  other single inputs take 1. Max 14 owners in function inputs (owning
-  option/result/inline sum or provider counts as 1); max 40 words per value (limit 16 for a tuple or record); [57 word
-  names](limits.md) per function (`box` takes 1 name until opened). See
+  `float 128` takes 4 and other single inputs take 1. Max 14 owners in function
+  inputs (owning option/result/inline sum or provider counts as 1), max 40 words per
+  value (limit 16 for a tuple or record), [57 word names](limits.md) per function
+  (`box` takes 1 name until opened). See
   [arrays.md](arrays.md), [results.md](results.md), [vecs.md](vecs.md).
 - **Tuples, records, loans.** Parts/fields accept numbers, `bool`, `()`, `str`,
   `string`, options, results, tuples, and records of these. `ref t` on copyable types
@@ -389,10 +390,10 @@ cannot recompute per use.
   inferred from call-made owner loans, `decide`, non-integer/bool equality or
   first-class equality, `==`/`!=` ([chapter
   10](../.x/spec/10-elaboration.md#binding-update-and-equality)), chained comparisons
-  (`a < b < c`), non-numeric orders, integer `/`, `float 16`/`float 128`, floats or
-  non-int/text types in string holes, unbounded `nat`/`int` sums, `box ()`, scaled
-  integers `> 2` words, `str`-checked matches not returning literals in all arms,
-  freeing built texts, and unprintable `V` result types.
+  (`a < b < c`), non-numeric orders, integer `/`, printing `float 16` or `float 128`,
+  floats or non-int/text types in string holes, unbounded `nat`/`int` sums, `box ()`,
+  scaled integers `> 2` words, `str`-checked matches not returning literals in all
+  arms, freeing built texts, and unprintable `V` result types.
 - **Cells, memory & staging:** `cell.get` of slotted values, returning cell loans,
   nested/field cells, cell writes expanding reachable providers, guards calling
   functions with local cells, pointers to owners, explicit region annotations,

@@ -79,7 +79,7 @@ other status is success.
   `box` holds `<= 2` words (`box u128` unsupported). `u128`/`i128` use 4 words with
   per-type emitted helpers (`sum_u128`, `row_4`, `below_4`, `divide_words`). See
   [exact.md](exact.md) for other widths, `nat`, and `int`.
-- **Floats.** IEEE 754 bits (`f32` = 1 word, `f64` = 2 words). Numerals round once
+- **Floats.** IEEE 754 bits, low word first. Numerals round once
   (nearest, ties to even) via [interpret/literals.lyr](../interpret/literals.lyr) (`f32
   0.1` = `1036831949`; 2,000 digits fit, 4,000 hit limit 4). `f32_order`/`f64_order`
   return `0` (`<`), `1` (`=`), `2` (`>`), `3` (`NaN`); `f64_at_most` preserves NaN
@@ -95,9 +95,14 @@ other status is success.
   mismatches/negatives into unsupported). Conversions rely on checker `E`
   [evidence](../elaborate/conversions.lyr): widening sign/zero-extends; checked
   narrowing emits `noted_failure m 773`. For `T.trunc`, `T.floor`, `T.ceil` and
-  `T.nearest`, [floats.lyr](floats.lyr) folds typed literals. For other `f32` and
-  `f64` inputs the [runtime](runtime_fused.lyr) rounds the significand before
-  testing the integer range. The checker marks the member when the conversion
+  `T.nearest`, [floats.lyr](floats.lyr) folds typed literals. For dynamic inputs of all
+  four strict formats the [runtime](runtime_fused.lyr) rounds before testing
+  the integer range. A `float 16` widens exactly to `f32` or `f64`, as does an
+  `f32` to `f64`. Narrowing with `f32.round` or `f64.round` keeps the rounding
+  and sticky bits even from a `float 128`. Arithmetic on the two additional
+  formats covers half subtraction and quadruple division for the
+  [conversion cases](../.x/tests/types/arithmetic/float_conversions.lyr).
+  The checker marks the member when the conversion
   can fail. A proved conversion stays pure even in a function used by another
   [guard](../.x/tests/types/arithmetic/rounding_guards.lyr).
 - **Bits, equality, overflow, division.** `~a` -> `4294967295 - a` (`255 - a` for `u8`),

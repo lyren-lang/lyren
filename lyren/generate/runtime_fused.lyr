@@ -281,7 +281,7 @@ let f32_whole : bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32, u32) :=
     | 0 -> (0, 0, 0)
     | magnitude -> (
       let (field, high) := f32_significand magnitude;
-      float_whole m mode bits signed (negative x) (field + 1023 - 127) 0 high
+      float_whole m mode bits signed (negative x) (field + 1023 - 127) (0, 0, 0, high)
     )
 
 let f64_whole : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> (u32, u32, u32) :=
@@ -289,23 +289,28 @@ let f64_whole : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> (u32, u32, u32) :=
     | 0 -> (0, 0, 0)
     | _ -> (
       let (field, bottom, top) := f64_significand low (float_magnitude high);
-      float_whole m mode bits signed (negative high) field bottom top
+      float_whole m mode bits signed (negative high) field (0, 0, bottom, top)
     )
 
-// Both significands have their leading one at bit 63 and use the bias of f64.
-// Nonfinite inputs lie above the last possible exponent. At that exponent
-// every input is already integral, so rounding cannot carry past bit 63.
+// Keep a rounding bit and a sticky bit below the integer. A carry out of
+// bit 63 is possible for binary128, even when the exponent is in range.
 let float_whole :
-  bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | m mode bits signed minus field low high -> match 4096 + 1023 + 63 < field with
+  bytes -> u32 -> u32 -> bool -> bool -> u32 -> (u32, u32, u32, u32) ->
+    (u32, u32, u32) :=
+  | m mode bits signed minus field words -> match 4096 + 1023 + 63 < field with
     | true  -> failed_with m 773
     | false -> (
       let places := 4096 + 1023 + 63 - field;
-      let (a, b) := whole_magnitude mode minus low high places;
+      let (x, y, z, _) := fused_lowered words (places + 62);
+      let low  := y % 4 * 1073741824 + x / 4;
+      let high := z * 1073741824 + y / 4;
+      let step := whole_step mode minus (x % 4) low;
+      let (a, b) := wide_sum low high step 0;
       let (end_low, end_high) := match bits with
         | 64 -> (0, 0)
         | _  -> f64_lowered 0 2147483648 (63 - bits);
       match true with
+        | _ when b < high       -> failed_with m 773
         | _ when jammed a b = 0 -> (0, 0, 0)
         | _ when minus          -> negative_whole m signed a b end_low end_high
         | _ when bits = 64      -> (0, a, b)
@@ -325,24 +330,210 @@ let negative_whole :
         (0, a, b)
       )
 
-// Two bits distinguish zero, less than half, exactly half and more than half.
-// The low eleven bits of either significand start clear.
-let whole_magnitude : u32 -> bool -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | mode minus low high places -> match places < 2 with
-    | true  -> f64_lowered low high places
-    | false -> (
-      let (bottom, top) := f64_lowered low high (places - 2);
-      let whole := top % 4 * 1073741824 + bottom / 4;
-      let step  := match bottom % 4 with
-        | 0 -> 0
-        | _ when mode = 2 -> match minus with
-          | true  -> 1
-          | false -> 0
-        | _ when mode = 3 -> match minus with
-          | true  -> 0
-          | false -> 1
-        | 2 when mode = 4 -> whole % 2
-        | 3 when mode = 4 -> 1
-        | _               -> 0;
-      wide_sum whole (top / 4) step 0
+let whole_step : u32 -> bool -> u32 -> u32 -> u32 :=
+  | mode minus rest whole -> match rest with
+    | 0 -> 0
+    | _ when mode = 2 -> match minus with
+      | true  -> 1
+      | false -> 0
+    | _ when mode = 3 -> match minus with
+      | true  -> 0
+      | false -> 1
+    | 2 when mode = 4 -> whole % 2
+    | 3 when mode = 4 -> 1
+    | _               -> 0
+
+let f32_to_f64 : u32 -> (u32, u32) :=
+  | x -> (
+    let sign := float_sign x;
+    let size := float_magnitude x;
+    match f32_rank size with
+      | 0 -> (0, sign)
+      | 1 -> (
+        let (field, high) := f32_significand size;
+        f64_rounded sign (field + 1023 - 127) 0 high
+      )
+      | 2 -> (0, sign + 2146435072)
+      | _ -> (0, 2146959360)
+  )
+
+let f64_to_f32 : u32 -> u32 -> u32 :=
+  | low high -> (
+    let sign := float_sign high;
+    let size := float_magnitude high;
+    match f64_rank low size with
+      | 0 -> sign
+      | 1 -> (
+        let (field, under, upper) := f64_significand low size;
+        f32_rounded sign (field + 127 - 1023) (jammed upper under)
+      )
+      | 2 -> sign + 2139095040
+      | _ -> 2143289344
+  )
+
+// Every finite half is exact in binary32, including the least subnormal.
+let f16_to_f32 : u32 -> u32 :=
+  | x -> (
+    let sign := x / 32768 * 2147483648;
+    let size := x % 32768;
+    match true with
+      | _ when size = 0     -> sign
+      | _ when size < 1024  -> f32_rounded sign (4097 + 127 - 15) (size * 2097152)
+      | _ when size < 31744 -> sign + (size + 112 * 1024) * 8192
+      | _ when size = 31744 -> sign + 2139095040
+      | _                   -> 2143289344
+  )
+
+let f16_to_f64 : u32 -> (u32, u32) :=
+  | x -> f32_to_f64 (f16_to_f32 x)
+
+let f16_whole : bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32, u32) :=
+  | m mode bits signed x -> f32_whole m mode bits signed (f16_to_f32 x)
+
+// Subtracting two halves is exact in binary32 whenever both terms can
+// affect rounding to binary16. The least step is already 2^-24.
+let f16_difference : u32 -> u32 -> u32 :=
+  | x y -> (
+    let result := f32_difference (f16_to_f32 x) (f16_to_f32 y);
+    let sign   := result / 2147483648 * 32768;
+    let size   := float_magnitude result;
+    match true with
+      | _ when f32_nan result -> 32256
+      | _ when size = 0       -> sign
+      | _ when size < 113 * 8388608 -> (
+        let (field, word) := f32_significand size;
+        sign + word / float_power (31 + 4096 + 103 - field)
+      )
+      | _ when 142 < size / 8388608 -> sign + 31744
+      | _ -> (
+        let whole := size / 8192 - 112 * 1024;
+        match 4096 < size % 8192 + whole % 2 with
+          | true  -> sign + whole + 1
+          | false -> sign + whole
+      )
+  )
+
+let f128_rank : (u32, u32, u32, u32) -> u32 :=
+  | words -> (
+    let (a, b, c, d) := words;
+    let size := float_magnitude d;
+    let rest := jammed (jammed a b) c;
+    match true with
+      | _ when jammed size rest = 0 -> rank_zero
+      | _ when size < 2147418112    -> rank_finite
+      | _ when 2147418112 < size    -> rank_nan
+      | _ when 0 < rest             -> rank_nan
+      | _                           -> rank_infinite
+  )
+
+// Open a nonzero finite number with its leading bit at bit 112.
+let f128_open : (u32, u32, u32, u32) -> (u32, (u32, u32, u32, u32)) :=
+  | words -> (
+    let (a, b, c, d) := words;
+    match float_magnitude d / 65536 with
+      | 0 -> f128_raise 65537 (a, b, c, d % 65536)
+      | n -> (65536 + n, (a, b, c, d % 65536 + 65536))
+  )
+
+let f128_raise : u32 -> (u32, u32, u32, u32) -> (u32, (u32, u32, u32, u32)) :=
+  | field words -> (
+    let (_, _, _, top) := words;
+    match top < 65536 with
+      | true  -> f128_raise (field - 1) (fused_sum words words)
+      | false -> (field, words)
+  )
+
+// A binary128 exponent can lie far below the offset used for binary64.
+// Below 2^-1075 every nonzero magnitude rounds like 2^-1076, including
+// in a directed integer conversion.
+let f128_parts : (u32, u32, u32, u32) -> (u32, (u32, u32, u32, u32)) :=
+  | words -> (
+    let (field, whole) := f128_open words;
+    let (a, b, c, d) := whole;
+    let exponent := match field < quad_one - 1076 with
+      | true  -> 4096 + 1023 - 1076
+      | false -> 4096 + 1023 + field - quad_one;
+    let top := d * 32768 + c / 131072;
+    (exponent, (a * 32768, b * 32768 + a / 131072, c * 32768 + b / 131072, top))
+  )
+
+let f128_to_f32 : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | a b c d -> (
+    let sign := float_sign d;
+    match f128_rank (a, b, c, d) with
+      | 0 -> sign
+      | 1 -> (
+        let (field, words) := f128_parts (a, b, c, d);
+        let (_, low, high) := raised_words field words;
+        f32_rounded sign (field + 127 - 1023) (jammed high low)
+      )
+      | 2 -> sign + 2139095040
+      | _ -> 2143289344
+  )
+
+let f128_to_f64 : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | a b c d -> (
+    let sign := float_sign d;
+    match f128_rank (a, b, c, d) with
+      | 0 -> (0, sign)
+      | 1 -> (
+        let (field, words) := f128_parts (a, b, c, d);
+        fused_rounded sign field words
+      )
+      | 2 -> (0, sign + 2146435072)
+      | _ -> (0, 2146959360)
+  )
+
+let f128_whole :
+  bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | m mode bits signed a b c d -> match f128_rank (a, b, c, d) with
+    | 0 -> (0, 0, 0)
+    | 1 -> (
+      let (field, words) := f128_parts (a, b, c, d);
+      float_whole m mode bits signed (negative d) field words
+    )
+    | _ -> failed_with m 773
+
+let f128_quotient :
+  u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) :=
+  | a b c d e f g h -> (
+    let sign  := float_sign d + float_sign h;
+    let left  := f128_rank (a, b, c, d);
+    let right := f128_rank (e, f, g, h);
+    match true with
+      | _ when left = rank_nan  -> (0, 0, 0, 2147450880)
+      | _ when right = rank_nan -> (0, 0, 0, 2147450880)
+      | _ when left < right     -> (0, 0, 0, sign)
+      | _ when right < left     -> (0, 0, 0, sign + 2147418112)
+      | _ when left = rank_finite -> (
+        let (first, x) := f128_open (a, b, c, d);
+        let (last, y)  := f128_open (e, f, g, h);
+        let (field, start) := match fused_below x y with
+          | true  -> (quad_one + first - last - 1, fused_sum x x)
+          | false -> (quad_one + first - last, x);
+        let words := f128_digits start y (0, 0, 0, 0) 115;
+        pack_quad sign field words
+      )
+      | _                         -> (0, 0, 0, 2147450880)
+  )
+
+// The remainder is below twice the divisor. After 115 digits the low
+// thirteen places hold only the sticky bit, below the two rounding bits.
+let f128_digits :
+  (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) -> u32 ->
+    (u32, u32, u32, u32) :=
+  | rest divisor digits count -> match count with
+    | 0 -> (
+      let (a, b, c, d) := digits;
+      let (x, y, z, w) := rest;
+      let lost := jammed (jammed x y) (jammed z w);
+      let low  := jammed (a * 8192) lost;
+      (low, b * 8192 + a / 524288, c * 8192 + b / 524288, d * 8192 + c / 524288)
+    )
+    | _ -> (
+      let twice := fused_sum digits digits;
+      let (next, found) := match fused_below rest divisor with
+        | true  -> (rest, twice)
+        | false -> (fused_difference rest divisor, fused_sum twice (1, 0, 0, 0));
+      f128_digits (fused_sum next next) divisor found (count - 1)
     )
