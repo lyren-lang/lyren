@@ -37,6 +37,14 @@ A marked call, sequence or match carries the cleanup. Its first projection
 identifies the owner, even inside a local initializer or a guard.
 The checker keeps the projections of all arms live until cleanup, including
 on cancellation. See [moving a field](owned_paths.md#moving-a-field).
+
+A [published projection](owned_paths.md#published-field-moves) sets
+`move_grant` on the defining tuple and each granted field ascription.
+The resolved path identifies a field even if a client renames the type.
+The linker removes the selected metadata. On a bad promise it keeps the
+selection with `invalid_grant` at the offending source span so the group
+check can reject the provider before any client uses it.
+
 The `cleanup_factory` fact on a function's clauses marks an owning
 result, including a [returned input](owned_paths.md#return-and-branch).
 The input's duty passes to the result only on a successful return.

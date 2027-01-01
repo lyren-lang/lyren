@@ -327,12 +327,31 @@ let fields_overlap : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
         | _                                                              -> false
     )
 
-let required_by_calls : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e node calls -> match calls with
-    | 0 -> 0
-    | _ -> match scan_requirements b e node (field_depth b node) calls 0 with
-      | found when found = node -> 0
-      | found -> found
+// A client can take only an explicitly named field. Consult the type
+// declaration, never the spelling of its import or the inlined helper.
+// A generated projection is a use by the provider itself.
+let granted_move : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e index node -> (
+    let owner := destroyed_index e (resolve e (binding_type e index));
+    let here  := load_word e elaborate_decl_now % raised_loan;
+    match true with
+      | _ when owner = 0 -> false
+      | _ when here = 0  -> false
+      | _ -> (
+        let name := declaration_name e (owner - 1);
+        let user := declaration_name e (here  - 1);
+        match name_module b name = name_module b user with
+          | true  -> true
+          | false -> (
+            let record := unwrapped b (declaration_value e (owner - 1));
+            match node_fact b record = move_grant with
+              | false -> false
+              | true  -> match grant_projection b record node false with
+                | 0     -> false
+                | field -> node_fact b field = move_grant
+        )
+      )
+  )
 
 // Visit the subject and every arm, even when a tag is known at this
 // site. The exact generated projection takes precedence over any other
@@ -407,13 +426,27 @@ let move_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when mask_has marks unwind_fields -> unwind_calls b e node index
       | _ when mask_has marks unwind_whole  -> unwind_calls b e node index
       | _                                   -> load_word e (required_fields index);
-    let label := required_by_calls b e (unwrapped b node) calls;
-    let _     := turn_owners e base place_unused;
-    let _     := end_value e base held_by_value false;
+    let path  := unwrapped b node;
+    let found := match calls with
+      | 0 -> 0
+      | _ -> scan_requirements b e path (field_depth b path) calls 0;
+    let label := match found = path with
+      | true  -> 0
+      | false -> found;
+    let whole    := ends_whole b e index calls at;
+    let may_take := match true with
+      | _ when calls = 0    -> match whole with
+        | false -> true
+        | true  -> granted_move b e index path
+      | _ when found = path -> true
+      | _                   -> granted_move b e index path;
+    let _ := turn_owners e base place_unused;
+    let _ := end_value e base held_by_value false;
     match true with
       | _ when elaborate_failed e -> 0
+      | _ when opposite may_take  -> reject_rule e rule_ownership at
       | _ when 0 < label -> reject_because e reason_required label rule_ownership at
-      | _ when ends_whole b e index calls at  -> unsupported e missing_destructor at
+      | _ when whole     -> unsupported e missing_destructor at
       | _ when holds_kind e ty type_meta      -> unsupported e missing_expression at
       | _ when holds_kind e ty type_parameter -> unsupported e missing_expression at
       | _ when holds_kind e ty type_applied   -> unsupported e missing_expression at

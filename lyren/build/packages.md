@@ -318,6 +318,31 @@ file's record offset plus the source limit. The offset identifies the file,
 and the added limit keeps these marks distinct from the record offsets left
 in the same table by earlier passes.
 
+### Field move contracts
+
+In a full-dialect library, select the names of constant products in its
+source through the [chapter 18 input](../.x/spec/18-interfaces.md#interface-contracts).
+For example, the [package](tests/grants/kit/.config.lyr) selects
+`stream_contract` from [files.lyr](tests/grants/kit/files.lyr).
+
+```lyren
+let files := lib (name := "files", contracts := ["stream_contract"])
+```
+
+```lyren
+let stream_contract := (subject := stream, moves := ["buffer"])
+```
+
+Each `contract` row carries the library source and the constant name within
+its package. [The driver](dependencies.lyr) selects them on a target check
+or build. A loose file has no target configuration. Omitting the input
+publishes no moves. A selection is part of the joined source key and changes
+to the product also invalidate that key. The [linked record](../elaborate/images.md)
+carries the normalized set in field order. The source key can still change
+on a reorder or a private edit. A unit with contracts keeps the joined
+limits until [split interfaces](../coda/split/README.md) can carry both
+permissions and cleanup. See [the supported forms](../elaborate/owned_paths.md#published-field-moves).
+
 ### Names that a file cannot use
 
 A use of a name that no scope or dependency makes visible stops the build with

@@ -380,11 +380,11 @@ all of `pair` also prevents a move of `pair.buffer`. See
 [RUN.PROG.985–999](../.x/tests/evaluation/programs/nested_fields.lyr)
 for reads, borrows and moves across normal and suspended exits.
 
-This plan covers inline records of boxes, `bool` and `u32` in the defining
-module, including records nested in such fields. Helper arguments must
+This plan covers inline records of boxes, `bool` and `u32`, including
+nested records. The defining module can infer the fields. Clients need
+[published field moves](#published-field-moves). Helper arguments must
 be field paths. A nested nominal type, a loan in the record, an opaque
-use of the receiver, a binding hiding it or an imported permission still
-requires the complete record.
+use of the receiver or a binding hiding it still requires the complete record.
 
 The plan starts at a local that a fresh value initializes and at an input. A
 name that a pattern gives, as the `f` of `some f` behind `vec.pop`, and a name
@@ -401,6 +401,37 @@ is left of the value without its destructor, also if no field moved and
 the plan follows from a loan alone. RUN.PROG.876–879 in
 [owned_elements.lyr](../.x/tests/evaluation/programs/owned_elements.lyr) count
 the calls for elements of a vec and a channel and for such plans.
+
+## Published field moves
+
+On `5f53e756a3`, the provider and client in
+[the package test](../build/tests/grants/) had no way to publish a promise.
+The `lib` constructor rejected `contracts` with E12. Without the metadata
+the client got N31 at `s.buffer`. Keeping the stream whole logged
+`after` then `closed` once in each engine.
+
+For full-dialect targets, [select a constant](../build/packages.md#field-move-contracts)
+in the defining module. The driver appends `let env.contracts := stream_contract`
+before that module closes in the joined source. This is the header used by
+[the replay](../.x/tests/ownership/places/grants.lyr). Neither a matching name
+in another module nor a reference to an imported subject can grant a move.
+
+[Linking](move_grants.lyr) requires a private constant product with
+`subject` then `moves`, a public record and a local destructor covered by
+the field plan. Resolve literal paths through the defining tuple. Compare
+names in NFC and reject a repeated grant. A required ancestor or descendant
+also conflicts, even in a different branch. Unknown uses cannot support
+a promise. Validation runs without a client.
+
+[The checker](field_moves.lyr) uses the module of the enclosing declaration
+and the original type declaration. Only the exact projection in a generated
+cleanup belongs to the provider. A client still needs its own grant before
+specialization or inlining. A grant on `pair.buffer` gives no right to
+`pair` or `pair.file`. A client rejection omits the private helper path.
+The example hides the file in an opaque handle. Field visibility still
+follows the enclosing record, and generic helpers can take a concrete
+box. Generic record heads and independently compiled signatures remain
+outside this plan.
 
 ## An owner that a call borrows
 
