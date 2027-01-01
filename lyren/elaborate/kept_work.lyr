@@ -48,17 +48,31 @@ let mark_cleanup_head : bytes -> bytes -> u32 -> u32 -> u32 :=
         | _  -> 0
   )
 
-// One list of helper calls per binding after parted_marks. The duty belongs
+// One cleanup tree per binding after parted_marks. The duty belongs
 // to this binding, even when the body shadows its name. Keep it
 // through the generated call so that its other fields outlive it.
 let required_fields : u32 -> u32 :=
   | index -> parted_marks + elaborate_binding_limit * 2 + index * 4
 
-// One helper is the body itself. A sequence keeps the helpers as siblings.
-let field_calls : bytes -> u32 -> u32 :=
-  | b body -> match node_kind b body = tree_sequence with
-    | true  -> first_child b body
-    | false -> body
+// A match tests the receiver directly or begins with a guard on it.
+// The first projection identifies the owner of the whole cleanup.
+let field_anchor : bytes -> u32 -> u32 :=
+  | b work -> (
+    let first := unwrapped b work;
+    match node_kind b first with
+      | 10 -> field_anchor b (first_child b first)
+      | 7 when node_fact b first = cleanup_field  -> second_child b first
+      | 17 when node_fact b first = cleanup_field -> (
+        let test := first_child b first;
+        match selects b test with
+          | true  -> test
+          | false -> (
+            let arm := first_child b (next_sibling b test);
+            first_child b (second_child b arm)
+          )
+      )
+      | _                                         -> 0
+  )
 
 // A fixed descriptor needs no synthetic result. The rest can leave by
 // any effect of the caller, including a failure hidden in a row variable.
@@ -114,21 +128,16 @@ let run_kept : bytes -> bytes -> u32 -> u32 -> u32 :=
         let _     := store_word e cancel_pending frame;
         let scope := second_child b work;
         let wgrp  := second_child b scope;
-        let body  := first_child b (first_child b wgrp);
-        let wcall := field_calls b (unwrapped b body);
-        let field := match node_kind b wcall with
-          | 7 when node_fact b wcall = cleanup_field -> (
-            let path := second_child b wcall;
-            let slot := find_local b e (first_child b path);
-            match slot with
-              | 0 -> unsupported e missing_destructor (node_start b path)
-              | _ -> (
-                let row := required_fields (slot - 1);
-                let _   := store_word e row wcall;
-                row
-              )
-          )
-          | _                                        -> 0;
+        let body  := unwrapped b (first_child b (first_child b wgrp));
+        let field := match field_anchor b body with
+          | 0    -> 0
+          | path -> match find_local b e (first_child b path) with
+            | 0    -> unsupported e missing_destructor (node_start b path)
+            | slot -> (
+              let row := required_fields (slot - 1);
+              let _   := store_word e row body;
+              row
+            );
         let rest   := bind_kept b e binding expected;
         let _      := store_word e cancel_pending outer;
         let paused := row_has rest effect_async;

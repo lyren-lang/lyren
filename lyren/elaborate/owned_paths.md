@@ -292,11 +292,11 @@ the order of the calls. The [declaration check](destructors.lyr) checks
 each copied helper against the original call at its source position.
 A local with the same name cannot take its place.
 
-[kept_work.lyr](kept_work.lyr) records the calls against the binding while
-checking the scope and its cleanup. A move by the source must leave all
-their arguments available. A helper can borrow a field that a later call
-consumes. A loan of `file` may end
-before cleanup. [Moving it](field_moves.lyr) gives an ownership error at
+[kept_work.lyr](kept_work.lyr) records the cleanup tree against the binding
+while checking the scope and its cleanup. A move by the source must leave
+every projection in the tree available. A helper can borrow a field that
+a later call consumes. A loan of `file` may end before cleanup.
+[Moving it](field_moves.lyr) gives an ownership error at
 the move, with the label after `required` in the [reason](README.md#reasons).
 A move of `buffer` leaves the other fields in place, even at the last
 written use. The second move row tells the [generator](../generate/field_moves.lyr)
@@ -310,10 +310,21 @@ explicit drop. [RUN.PROG.425–429](../.x/tests/evaluation/programs/required_pat
 check the second call's requirements and the order of cleanup on normal
 return, resumption, cancellation by a race and failure after a pause.
 
+For `match s.active with | true -> close s.file | false -> unlock s.key`,
+both `file` and `key` must stay live even if the constructor sets `active`
+to a constant. A move of `buffer` leaves the decision to cleanup. Only
+the selected call consumes a box, then the other box drops with the
+record. [RUN.PROG.962–972](../.x/tests/evaluation/programs/branch_fields.lyr)
+cover both arms, rejection at the move, a guard, an empty arm, resumption,
+failure and cancellation at the first or second pause.
+
 This plan covers records of boxes, `bool` and `u32` in the defining module.
-The destructor must have one unguarded clause that calls declared helpers
-on direct fields in sequence. Other bodies and imported permissions need a
-more general analysis. The fallback requires the complete receiver.
+The destructor has one unguarded clause. Its body can sequence calls on
+direct fields and nest matches on a field or on a boolean literal with a
+first guard. Patterns are boolean or numeric literals or `_`. A guard
+reads a direct field. No pattern introduces a name that could hide the
+owner or a helper. Other bodies and imported permissions still require
+the complete receiver.
 
 ## An owner that a call borrows
 

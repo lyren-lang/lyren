@@ -311,25 +311,30 @@ let required_by_calls : bytes -> bytes -> u32 -> u32 -> u32 :=
       let base := unwrapped b (first_child b node);
       match node_kind b base = tree_select with
         | true  -> required_by_calls b e base calls
-        | false -> scan_requirements b e node calls 0 0
+        | false -> match scan_requirements b e node calls 0 with
+          | found when found = node -> 0
+          | found -> found
     )
 
-// Keep looking after a match. An earlier helper can borrow the very
-// field a later one moves. Only the generated projection itself can
-// discharge that obligation, never a source use of the same label.
-let scan_requirements : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e node call path found -> match true with
-    | _ when call + path = 0 -> found
-    | _ when node = path     -> 0
+// Visit the subject and every arm, even when a tag is known at this
+// site. The exact generated projection takes precedence over any other
+// occurrence of the same label, including a loan by an earlier helper.
+let scan_requirements : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node part found -> match true with
+    | _ when part = 0     -> found
+    | _ when found = node -> node
+    | _ when part = node  -> node
     | _ when opposite (elaborate_step e (node_start b node)) -> 0
-    | _ when path = 0 ->
-      scan_requirements b e node (next_sibling b call) (second_child b call) found
     | _ -> (
-      let label := second_child b path;
-      let next  := match same_name b (second_child b node) label with
-        | true  -> label
-        | false -> found;
-      scan_requirements b e node call (next_sibling b path) next
+      let next := match node_kind b part = tree_select with
+        | true  -> (
+          let label := second_child b part;
+          match same_name b (second_child b node) label with
+            | true  -> label
+            | false -> found
+        )
+        | false -> scan_requirements b e node (written_child b part) found;
+      scan_requirements b e node (next_sibling b part) next
     )
 
 // An arm without a written drop can still reach the whole-record unwind
@@ -342,7 +347,10 @@ let unwind_label : bytes -> bytes -> u32 -> u32 -> u32 :=
       (load_word e first_cleanup);
     let arm   := first_child b clauses;
     let input := input_name b (first_child b (first_child b arm));
-    let calls := field_calls b (unwrapped b (clause_body b arm));
+    let body  := unwrapped b (clause_body b arm);
+    let calls := match node_kind b body = tree_sequence with
+      | true  -> first_child b body
+      | false -> body;
     match true with
       | _ when arm = 0                -> 0
       | _ when 0 < next_sibling b arm -> 0
