@@ -2,8 +2,8 @@
 
 An image holds a header, the source and 20-byte node records. The source
 and nodes load at their addresses in the parser's arena. [tree.lyr](tree.lyr)
-checks the header against the parser's first 35 kind codes through the hole.
-The one later kind it reads, a row of several effects, travels unchecked.
+checks the header against the parser's first 37 kind codes, including
+rows of several effects and character literals.
 The root must name a record and the end must fall on a record boundary.
 A wrong kind code, a misaligned offset or a short read of the source or
 records gives an unsupported tree.
@@ -139,8 +139,10 @@ for them either. A `let` that takes a value apart stays an element of its sequen
 [rule](rules.md#bindings-of-a-pattern).
 [integers.lyr](../syntax/integers.lyr) counts the bits, for the editor's
 hover too, and the checker compares them with the width of the type. An
-image starts with `LTI6`. Reject `LTI5` even though its records have the same
-layout. It grouped [equality](../.x/spec/02-language.md#equality-and-comparison-precedence)
+image starts with `LTI7`. Reject `LTI6` even though its records have the same
+layout, because its header carried 35 kind codes and placed the words two
+bytes earlier. `LTI5` grouped
+[equality](../.x/spec/02-language.md#equality-and-comparison-precedence)
 below pipelines and logical connectives. The [19-bit span end](names.md) lets a unit hold
 524,287 bytes without moving the node records or reducing the 16,383 available
 name numbers. Readers reject earlier images, including `LTI4`, where the low
