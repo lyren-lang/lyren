@@ -1,0 +1,160 @@
+// Whether the result of a call can hold the loan that one of its inputs takes of an owner.
+// Chapter 26 ends an owner without a name with the call if it cannot, and with the
+// expression around if it can. Only written types count here:
+//
+// - ref {r} t holds loans of the region r, so that of an input ref {r} u and of no other.
+//   Without a region it can hold the loan of any input.
+// - A type of the program can hold what its fields and payloads can. Its parameters hold
+//   nothing by themselves, since the arguments stand in the written type.
+// - A type parameter holds only what arrives as that parameter, never the loan of a ref t.
+//
+// The answer is a number with two bits, so that parts add up by taking the larger one of
+// each: unknown_loan for a type that this file cannot read, as a function, and holds_lent.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes)
+
+let unknown_loan := 1
+
+let holds_lent   := 2
+
+// In place of the region of an input, for the loans of all inputs together.
+let every_region := 1
+
+// How many declarations one answer can go through.
+let seen_types := 31
+
+// The answer for a call that supplies arg and what follows to a function of type ty.
+// region comes from input_region. kept is the type of the owner or zero, and with
+// every_region any other number tells that a type parameter is not known well enough.
+let call_loans : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit ty arg region kept -> match arg with
+    | 0 -> match node_kind b ty * 256 + node_detail b ty with
+      | 1583 -> match plain_row b (second_child b ty) 0 with // t / row
+        | true  -> type_loans b unit (first_child b ty) region kept
+        | false -> unknown_loan
+      | _    -> type_loans b unit ty region kept
+    | _ -> match explicit_arrow b ty with
+      | 0     -> unknown_loan
+      | arrow -> (
+        let given := next_sibling b (first_child b arrow);
+        call_loans b unit given (next_sibling b arg) region kept
+      )
+
+// The r of an input ref {r} t, or zero.
+let input_region : bytes -> u32 -> u32 :=
+  | b input -> written_region b (first_child b (input_place b input))
+
+let written_region : bytes -> u32 -> u32 :=
+  | b head -> match in_braces b (next_sibling b head) with
+    | true  -> first_child b (next_sibling b head)
+    | false -> 0
+
+let type_loans : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b unit ty region kept -> match node_kind b ty with
+    | 1 when plain_word (denoted_word b ty) -> 0
+    | _ -> part_loans b (alloc (4 * seen_types + 4)) unit ty region kept
+
+let part_loans : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b seen unit ty region kept -> match node_kind b ty with
+    | 1 -> name_loans b seen unit ty region kept
+    | 7 -> applied_loans b seen unit ty region kept
+    | 8 when node_detail b ty = 40 ->
+      parts_loans b seen unit (first_child b ty) region kept
+    | 9  -> parts_loans b seen unit (first_child b ty) region kept
+    | 11 -> part_loans b seen unit (second_child b ty) region kept // a field
+    | 12 -> part_loans b seen unit (last_sibling b (first_child b ty)) region kept
+    | 13 -> part_loans b seen unit (last_sibling b (first_child b ty)) region kept
+    | 23 ->
+      parts_loans b seen unit (next_sibling b (first_child b ty)) region kept
+    | 24 -> parts_loans b seen unit (first_child b ty) region kept
+    | _  -> unknown_loan
+
+let parts_loans : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b seen unit ty region kept -> match ty with
+    | 0 -> 0
+    | _ -> (
+      let first := part_loans b seen unit ty region kept;
+      parts_loans b seen unit (next_sibling b ty) region kept |> both_loans first
+    )
+
+let both_loans : u32 -> u32 -> u32 :=
+  | x y -> match x with
+    | 0 -> y
+    | _ -> match y with
+      | 0            -> x
+      | _ when x = y -> x
+      | _            -> unknown_loan + holds_lent
+
+let name_loans : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b seen unit ty region kept -> match true with
+    | _ when plain_word (denoted_word b ty) -> 0
+    | _ when parameter_letter b ty -> match kept * region with
+      | 0 -> 0
+      | _ when region = every_region -> unknown_loan
+      | _                            -> 0
+    | _ when kept = 0               -> declared_loans b seen unit ty region
+    | _ when same_meaning b ty kept -> 0
+    | _                             -> declared_loans b seen unit ty region
+
+let applied_loans : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b seen unit ty region kept -> (
+    let head  := first_child b ty;
+    let parts := next_sibling b head;
+    match denoted_word b head with
+      | 9  -> (
+        let inner := part_loans b seen unit (last_sibling b head) region kept;
+        reference_loans b (written_region b head) region |> both_loans inner
+      )
+      | 8  -> parts_loans b seen unit parts region kept // option
+      | 11 -> parts_loans b seen unit parts region kept // new
+      | 45 -> parts_loans b seen unit parts region kept // box
+      | 46 -> parts_loans b seen unit parts region kept // vec
+      | 68 -> parts_loans b seen unit parts region kept // result
+      | _ when opposite (node_kind b head = tree_name) -> unknown_loan
+      | _ -> (
+        let inner := parts_loans b seen unit parts region kept;
+        declared_loans b seen unit head region |> both_loans inner
+      )
+  )
+
+let reference_loans : bytes -> u32 -> u32 -> u32 :=
+  | b own region -> match true with
+    | _ when own = 0               -> holds_lent
+    | _ when region = every_region -> holds_lent
+    | _ when region = 0            -> 0
+    | _ when alike b own region    -> holds_lent
+    | _                            -> 0
+
+// What the declaration of a type of the program can hold. One that was seen before has
+// given its answer already, as in a type that holds itself.
+let declared_loans : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b seen unit name region -> match written_body b (first_child b unit) name with
+    | 0     -> unknown_loan
+    | value -> match note_type seen value 4 with
+      | 0 -> 0
+      | 1 -> part_loans b seen unit (input_place b value) region 0
+      | _ -> unknown_loan
+
+// What stands behind := in the declaration of the type, or zero.
+let written_body : bytes -> u32 -> u32 -> u32 :=
+  | b node name -> match node with
+    | 0 -> 0
+    | _ -> (
+      let bound := bound_pattern b node;
+      match same_meaning b bound name with
+        | true  -> next_sibling b bound
+        | false -> written_body b (next_sibling b node) name
+    )
+
+// Return 1 for a new declaration, 0 for a known one and 2 if there are too many.
+let note_type : bytes -> u32 -> u32 -> u32 :=
+  | seen value at -> match at < 4 * seen_types with
+    | false -> 2
+    | true  -> match load_word seen at with
+      | 0 -> (
+        let _ := store_word seen at value;
+        1
+      )
+      | known when known = value -> 0
+      | _                        -> note_type seen value (at + 4)

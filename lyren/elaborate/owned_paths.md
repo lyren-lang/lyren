@@ -445,11 +445,12 @@ gives it a name in front of the plan of the locals, as in `(let t := file 3; loo
 its drop runs behind the call, also when the call fails, and two owners of one call end in
 reverse order. All later stages see an ordinary local.
 
-This needs a function of the program with a written type, whose result can hold no loan.
+This needs a function of the program with a written type, whose result cannot hold this
+loan.
 The constructor or a function of the program makes the owner. Each can come from another
 module, by path or under the new name of an import. An input `ref a` borrows an owner of
-any type. A result of type `b` counts as one without a loan, since the checker finds the
-loan that `b` stands for. Only names and literals may stand in front of it, since they
+any type. A result of type `b` counts as one without this loan, since only what arrives as
+`b` can be in it. Only names and literals may stand in front of it, since they
 would run after it now. Behind a name the owner must write no place, as in
 `both n (set n)`, and what makes it no `async`, since another task could write there. A
 call that suspends keeps the owner in its frame, so a lost race ends it. Everything else
@@ -468,9 +469,26 @@ file 3; a + look (view t))`, and `both (view (file 3)) (view (file 4))` names bo
 owners and the first view. Such a call has a written type without type parameters in its
 result. Sums, differences and products with one get a name as well. Anything else than
 that, a name or a literal on the left is not supported yet, nor is a call that writes a
-place while a name in front of it may read it. The type of `view` must show the loan in
-its result, as `ref file` and `option (ref file)` do. For a named region or a type of
-the program the owner might have to end with the call, so that stays unsupported, too.
+place while a name in front of it may read it. A field of a result counts as well, as in
+`look (hold (file 3)).at`.
+
+[lent_types.lyr](lent_types.lyr) tells from the written types whether a result can hold
+the loan that an input takes of its owner:
+
+| Result | Holds the loan of an input |
+| --- | --- |
+| `ref t` without a region | of any type `ref u` |
+| `ref {r} t` | of type `ref {r} u` with the same name, and no other |
+| `option`, `result`, `box`, `vec`, a tuple | if one of its parts can |
+| a type of the program | if one of its arguments, fields or payloads can |
+| a type parameter | never that of a `ref t` |
+| a function, or a type from elsewhere | not known, so the call stays unsupported |
+
+So in `look (pick (file 3) (file 4))` with `pick : ref {r} file -> ref {q} file -> ref {r}
+file` the second owner ends with `pick` and the first one behind `look`. With the loan of
+the second one in the result, the first owner would have to end before one that is made
+later. No nested scopes say that, so it stays unsupported. See
+[RUN.PROG.801 to 813](../.x/tests/evaluation/programs/unnamed_kinds.lyr).
 
 The body of a `future` is such an expression, too. In `future (slow (view (file 3)))` the
 owner is made at the first poll and belongs to the state of the future. It ends with the

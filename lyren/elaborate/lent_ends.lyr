@@ -95,6 +95,8 @@ let lent_inside : bytes -> u32 -> u32 -> bool -> bool -> u32 :=
       | 6 when counts (word % 256) -> lent_operand b unit node named
       | 7 when word % 256 < 2      -> lent_called b unit node named ends
       | 17 when ends -> lent_inside b unit (first_child b node) named false
+      | 26 when ends -> 0
+      | 26           -> lent_inside b unit (first_child b node) named false // a field
       | _            -> 0
 
 let lent_operand : bytes -> u32 -> u32 -> bool -> u32 :=
@@ -113,6 +115,7 @@ let lent_operand : bytes -> u32 -> u32 -> bool -> u32 :=
   )
 
 // The same for a call. Its result leaves the whole expression, so it may hold no loan.
+// A name given before can stand in front of an owner now that ends with this call.
 let lent_called : bytes -> u32 -> u32 -> bool -> bool -> u32 :=
   | b unit node named ends -> (
     let head := first_child b node;
@@ -123,10 +126,11 @@ let lent_called : bytes -> u32 -> u32 -> bool -> bool -> u32 :=
       | 0 -> true
       | _ -> match ends with
         | false -> false
-        | true  -> opposite (plain_end b ty (next_sibling b head) 0);
-    match keeps with
-      | true  -> 0
-      | false -> (
+        | true  -> 0 < call_loans b unit ty (next_sibling b head) every_region 0;
+    match true with
+      | _ when keeps -> 0
+      | _ when 0 < lend_owners b unit node -> 0
+      | _ -> (
         let (first, link, runs) := first_input b node ty (head + 16);
         let before := match runs with
           | true  -> true
@@ -166,7 +170,7 @@ let lent_argument : bytes -> u32 -> u32 -> u32 -> bool -> bool -> u32 :=
         | _ -> match opened_by b unit input arg with
           | 0 -> lent_or_behind b unit later link named ends
           | value when may_write b unit value named -> 0
-          | _                                       -> given_link b later link ends
+          | _ -> given_link b unit later link ends (input_region b input)
   )
 
 // An owner in the argument at the link, or in one behind it.
@@ -228,17 +232,21 @@ let told_by_call : bytes -> u32 -> u32 -> bool -> bool :=
     let head := first_child b call;
     match written_type b (first_child b unit) head with
       | 0 -> false
-      | _ when may_write b unit call named                -> false
-      | ty when plain_end b ty (next_sibling b head) head -> true
-      | ty -> gives_on b ty (next_sibling b head)
+      | _ when may_write b unit call named -> false
+      | ty -> opposite
+        (call_loans b unit ty (next_sibling b head) every_region head = unknown_loan)
   )
 
-let given_link : bytes -> u32 -> u32 -> bool -> u32 :=
-  | b later link ends -> match ends with
+// After a result without the loan the owner ends with the call, see lent_owners.lyr.
+let given_link : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | b unit later link ends region -> match ends with
     | true  -> link
-    | false -> match gives_on b later (next_sibling b (load_word b link)) with
-      | true  -> link
-      | false -> 0
+    | false -> (
+      let behind := next_sibling b (load_word b link);
+      match call_loans b unit later behind region 0 < holds_lent with
+        | true  -> 0
+        | false -> link
+    )
 
 // The call that makes the owner for an input of type ref t, or zero.
 let opened_by : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -252,41 +260,3 @@ let opened_by : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when lends_type b unit value owner -> value
       | _                                    -> 0
   )
-
-// Whether the call has done its work on return, and its result has a loan that may be
-// the one of the owner. After any other result the owner ends with the call, and only a
-// result that lent_owners.lyr knows to hold no loan is one of these. Of a named region
-// nobody can say that here.
-let gives_on : bytes -> u32 -> u32 -> bool :=
-  | b ty arg -> match arg with
-    | 0 -> match node_kind b ty * 256 + node_detail b ty with
-      | 1583 -> match plain_row b (second_child b ty) 0 with // t / row
-        | true  -> has_loan b (first_child b ty)
-        | false -> false
-      | _    -> has_loan b ty
-    | _ -> match explicit_arrow b ty with
-      | 0     -> false
-      | arrow -> gives_on b (next_sibling b (first_child b arrow)) (next_sibling b arg)
-
-let has_loan : bytes -> u32 -> bool :=
-  | b ty -> match node_kind b ty with
-    | 7 -> (
-      let head := first_child b ty;
-      match denoted_word b head with
-        | 9  -> opposite (in_braces b (next_sibling b head)) // ref
-        | 8  -> has_loans b (next_sibling b head) // option
-        | 45 -> has_loans b (next_sibling b head) // box
-        | 46 -> has_loans b (next_sibling b head) // vec
-        | 68 -> has_loans b (next_sibling b head) // result
-        | _  -> false
-    )
-    | 8 when node_detail b ty = 40 -> has_loans b (first_child b ty)
-    | 9 -> has_loans b (first_child b ty)
-    | _ -> false
-
-let has_loans : bytes -> u32 -> bool :=
-  | b ty -> match ty with
-    | 0 -> false
-    | _ -> match has_loan b ty with
-      | true  -> true
-      | false -> has_loans b (next_sibling b ty)
