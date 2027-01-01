@@ -114,7 +114,7 @@ See the [decision and case index](../.x/spec/39-open.md#implementation-questions
 | Subject | Next step | Issue |
 | --- | --- | --- |
 | Device registers | Implement [mapped loads and stores](hosts.md#devices) and check the [transaction cases](../../coda/.x/tests/extensions.md) | [#3537](https://github.com/lyren-lang/lyren/issues/3537) |
-| Waiting for process signals | Supply a scoped [listener](../.x/spec/19-services.md#awaited-signals) and wake the waiting task | [#9830](https://github.com/lyren-lang/lyren/issues/9830) |
+| Memory above 4 GiB | Give the modules of Coda [wide addresses](#memory-above-4-gib) | [#10572](https://github.com/lyren-lang/lyren/issues/10572) |
 | Bounds that a source states, chapter 31 | Validate the declared resource bound | [#9355](https://github.com/lyren-lang/lyren/issues/9355) |
 | `cast h t`, `transport`, `ua` and `glue` in a program, `RUN.PROG.148` | Erase only checked integer reindexing. Keep computing maps explicit | [#10255](https://github.com/lyren-lang/lyren/issues/10255) |
 | Conversions to `float 16` and to `float 128` | Handle destination widths symmetrically | [#9352](https://github.com/lyren-lang/lyren/issues/9352) |
@@ -133,6 +133,29 @@ See the [decision and case index](../.x/spec/39-open.md#implementation-questions
 | Two libraries in one memory. Until then each has its own, and they meet at exports | Let `coda_link` join the exports of several roots of [one build](../.x/spec/32-toolchain.md#linking-several-roots) | [#10256](https://github.com/lyren-lang/lyren/issues/10256) |
 | A raw pointer that C gives | Read [`extent`](../.x/spec/35-abi.md#raw-pointer-results) and check each derivation by it | [#10270](https://github.com/lyren-lang/lyren/issues/10270) |
 | Live tasks through calls | Infer the two counts of [task slots](../.x/spec/29-concurrency.md#task-slots) and compare them at each call | [#10249](https://github.com/lyren-lang/lyren/issues/10249) |
+
+### Memory above 4 GiB
+
+A program has one flat memory, and the memory that its build states decides the width of
+an address. Up to 4 GiB (`--memory 4096`) a pointer has four bytes, as today. Above that
+it has eight, and the module gets [wide addresses](../../coda/.x/spec/host.md#11a-wide-addresses).
+There is no second option to choose, and no second kind of memory.
+
+- **The source is the same.** `vec`, `string`, `slice`, `box`, `ref`, `mut` and types of
+  a program work in both. An index and a length stay `u32`, and the distance in bytes is
+  computed in 64 bits. So one vec holds up to 4,294,967,295 elements of any size, and
+  the total has no such limit.
+- **The layout differs in pointers alone.** `layout` of a type with a pointer depends on
+  the build, like its alignment on a target, and a proof about its size has to name it.
+- **Small programs keep what they have.** Four-byte pointers and accesses without a check
+  stay the default. A build without wide addresses must not change by one byte.
+- **Refused:** a component, a WASI command and a target with 32 bits that state more than
+  4 GiB. The build says so before it compiles, with the limit in the message.
+
+Steps, each with its own tests: the text, wire form, verifier and interpreter of Coda, the
+lowerers for x86-64 and aarch64 with the check of the start, the width of a pointer in
+`next_coda`, `--memory` above 4,096, and then `memory64` in a core module. Measure `json`,
+`cd` and `havlak` in both widths, and a file of 6 GiB as the program that needs it.
 
 Room for text is decided and built: `oom` for a full text space on both paths
 ([#3566](https://github.com/lyren-lang/lyren/issues/3566)). A text from the host and the
@@ -153,7 +176,7 @@ These proposed lowerings have a cost that later work could reduce:
 | --- | --- | --- |
 | Memory of C | A system call or a copy for each access | `ptr` in owned memory (F2) |
 | An index that was proved | A comparison whose other edge is `trap` | Certificates (gap 4) |
-| A program with more than 4 GiB | A request that does not fit is `oom` | Owned memory |
+| A program with more than 4 GiB | A request that does not fit is `oom` | [Wide addresses](#memory-above-4-gib) |
 | A function out of many | A `switch` | References in memory (gap 2) |
 
 Owned memory (step P3) is therefore a matter of speed and of checks by the verifier, and

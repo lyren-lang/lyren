@@ -50,7 +50,33 @@ or object pages follow it (so total Wasm32 pages never exceed 65,536). An addres
 an `i32`. Memory does not grow during a run. A page that nobody touches costs nothing
 under Linux and in Wasm engines, so a program can ask for much. Another number of pages is
 T5 in a text and D7 in a module. A tool with less room answers `inconclusive room`.
-Addresses of 64 bits wait for a program that needs more.
+More than that takes [wide addresses](#11a-wide-addresses).
+
+### 1.1a Wide addresses
+
+Status: decided ([#10572](https://github.com/lyren-lang/lyren/issues/10572)), not built.
+
+`memory wide N` with `65536 < N <= 2^32` is one flat memory whose addresses are `i64`.
+It is the only memory of the module. The width belongs to the module and not to an
+instruction, so `load`, `store`, `copy`, `fill` and the atomic forms keep their names and
+codes, and the verifier asks for an `i64` address in such a module. A module with at most
+65,536 pages has the form of section 1.1, so no number of pages has two spellings. An
+older reader refuses the new one (T5, D7).
+
+**Meaning.** An access of `w` bytes at `p` traps unless `p + w` is at most the size of the
+memory, in integers without a wrap. A lowerer may leave a check out only if it knows that
+the access stays inside or faults. It never takes the word of a front end for that.
+
+**Cost.** Behind the memory lie 4 GiB and 16 MiB without access, as behind a small one.
+So one check of the start of an object is enough: once `base` is below the size, each
+access at `base + zext(i) + d` with a 32-bit `i` and a small `d` is inside or faults. The
+start is checked where it comes from, and the passes for
+[checks](../../graph/checks.md) carry that fact and lift it out of loops. Only a distance
+of 4 GiB or more within one object needs a check of its own.
+
+**Targets.** Linux, macOS and Windows on a processor with 64 bits, and a core module of
+WebAssembly with `memory64`, where the engine checks. A processor with 32 bits, WASI and
+components refuse the module, since their calls take 32-bit addresses.
 
 ### 1.2 `data`
 
