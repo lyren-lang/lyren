@@ -53,9 +53,10 @@ Generated stress modules:
   functions saves 32,512 cells. The middle call of `d256` rotates the inputs
   by one. Checking the last two destinations also lets four alternating
   calls in `e256` fit in 65,280 links. With four distinct destinations,
-  `f256` needs 130,560 links and exercises the 98,303-link fallback.
+  `f256` needs 130,560 links and exercises the 94,207-link fallback.
   The input table still
-  ends between `n256` and `n257`), `cN` (up to 128 charged instructions inlined),
+  ends between `n256` and `n257`), `gN` (references to 64
+  functions behind 17,920 links; each link has to stay as it is), `cN` (up to 128 charged instructions inlined),
   `lN` (7,900-number pass slots; `l7900` sum must not become 7,901), `bN` (`b60` -> 96
   blocks, `b61` keeps largest), `oN` (10,000-charge fns;
   [move](../../../../coda/graph/tails.md#what-a-move-costs) writes 30, 10 behind `share`,
