@@ -48,6 +48,9 @@ A source whose name starts with `heap_` is lowered with
 inputs change with each request, it can fail, and it stands inside of an `attempt`. Its rows
 in rounds.txt give the same address after one call and after twenty, so the end of a call
 gives back all that the call used.
+[heap_lists.lyr](sources/heap_lists.lyr) drops a list and makes another one, which are blocks
+with an owner. With `W` the suite wants a refusal of it, since the end of a call would clear
+what the lists of free blocks lead to.
 
 ## Streams
 

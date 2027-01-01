@@ -26,6 +26,10 @@ What [World mode](README.md#world-mode) of `next_coda` puts into a module for a 
   This is sound because a constant makes its value again at each use. Only a lent array
   stays in static memory. One that would keep the address of a block, as of a text that
   a call joins, is refused here, so no address outlives a call.
+- The same holds for a function that takes a block of its own or gives one back, as for a
+  `vec` that it makes or drops. Its lists of free blocks would lead into what the end of a
+  call clears. So a module that has such a function needs the
+  [memory of a program](#the-memory-of-a-program).
 
 ## Types
 
