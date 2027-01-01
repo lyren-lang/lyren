@@ -169,12 +169,15 @@ Operation 27 sends a byte count, that many bytes of decoded previous ID (0 for f
 - For a changed proof, a completed publication without errors in the same
   mode lets the host send the undo snapshot to the renderer. Lint warnings
   alone are fine. The renderer compares the text on both sides of one
-  plain declaration and rules out both its old and new name anywhere else.
-  It parses the whole unit, processes evidence first and starts the ordinary
-  dependency walk at the changed declaration. The kernel checks its closure.
-  A possible use, constructor, registration or uncertain boundary falls
-  back to checking the whole unit. No facts from a partial check are used
-  for cursor queries. Prelude checks and lint still use the current text.
+  plain declaration. For a rename, both spellings must be absent elsewhere.
+  The checker parses the whole unit and [indexes uses](../../compiler/dependent/groups.lyr)
+  in temporary arena space, counting signatures, bodies and constructor names.
+  Even a local with the same spelling can cause extra work. The checker visits
+  the edited declaration and its transitive users in source order, following
+  ordinary dependencies from each. The kernel checks the resulting closure.
+  A changed sum, registered evidence, uncertain boundary or lack of scratch
+  space brings back the full check. Cursor queries, prelude checks and lint
+  still use the whole current text.
 - Lint on both dialects, ordinary S0 checks and S0 type rows depend only on the source. Cache successful filter results, including empty ones. The router still selects each occurrence and renders each response. [The edit trace](../../../tests/compiler/lsp/main.lyr) changes one byte, closes another document before undo and reopens the original URI with a different type.
 - On dependent sources retain the last nonempty result of each kind from
   [renderer operation 13](../render.lyr). At the same byte, hover and
