@@ -185,7 +185,8 @@ A backslash in that text cannot escape the closing quote. The checks for
 bars and width resume at the following byte. In a multiline string,
 a run of the opening length followed by a word still belongs to the
 text. After any indentation the closing run must end at whitespace,
-expression-ending punctuation or the end of the file.
+expression-ending punctuation or the end of the file. A bare CR there is text,
+so no run behind it closes the string.
 
 A let that opens a sequence
 begins a fresh expression context, in parentheses or in a
