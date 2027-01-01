@@ -3,7 +3,7 @@
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(write)
-let env.s0.mem.(alloc, bytes, get, get4, put4)
+let env.s0.mem.(alloc, bytes, get, get4, put4, size)
 let env.package.dependent.arena
 let env.package.dependent.arena.(at_pos, first, load32, second, tag_of, third)
 let env.package.dependent.facts.(print_limb, print_slice, print_text)
@@ -195,9 +195,9 @@ let emit_key : bytes -> bytes -> u32 -> u32 :=
 let emit_term : bytes -> bytes -> u32 -> u32 :=
   | b m term -> walk_term b m 0 term
 
-// Binders and sums use the variable ID slot for the previous pending
-// record. Addresses are multiples of 20. The low two bits distinguish
-// a binder domain (0), its body (1) and the rest of a sum (2).
+// The spare variable slot links the pending terms. In a 20-byte record
+// address, use the low bits for a binder domain (0), its body (1), or
+// the right (2) or left (3) child of a binary node.
 let walk_term : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b m pending term -> match tag_of b term with
     | 1 -> finish_term b m pending (emit_var b m term)
@@ -206,6 +206,10 @@ let walk_term : bytes -> bytes -> u32 -> u32 -> u32 :=
       let slot := slot_of m term;
       match load32 m slot with
         | 0 when k = 68 -> emit_poly b m pending term
+        | 0 when 0 < size (binary_op k) -> (
+          let _ := arena.store32 m (slot + 4) pending;
+          walk_term b m (term + 3) (first b term)
+        )
         | 0 when is_binder k -> (
           let _ := arena.store32 m (slot + 4) pending;
           walk_term b m term (second b term)
@@ -218,20 +222,38 @@ let walk_term : bytes -> bytes -> u32 -> u32 -> u32 :=
         | known -> finish_term b m pending known
     )
 
+let binary_op : u32 -> bytes :=
+  | 10 -> "app"
+  | 16 -> "lmax"
+  | 68 -> "add"
+  | 69 -> "mul"
+  | 70 -> "le"
+  | 72 -> "bound"
+  | 73 -> "joint"
+  | 74 -> "scaled"
+  | 75 -> "refuted"
+  | _  -> ""
+
 let is_binder : u32 -> bool :=
-  | 11 -> true
-  | 12 -> true
   | 46 -> true
-  | _  -> false
+  | k  -> k - 11 < 2
 
 let finish_term : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b m pending id -> match pending with
     | 0 -> id
+    | _ when pending % 4 = 3 -> (
+      let term := pending - 3;
+      let _    := map_set m term id;
+      match second b term with
+        | 0 when tag_of b term = 72 -> finish_term b m (term + 2) 0
+        | y -> walk_term b m (term + 2) y
+    )
     | _ when pending % 4 = 2 -> (
       let term := pending - 2;
-      let node := emit_two m "add" (map_get m term) id;
-      let _    := map_set m term node;
-      finish_term b m (vmap_get m term) node
+      let slot := slot_of m term;
+      let node := emit_two m (binary_op (tag_of b term)) (get4 (m, slot)) id;
+      let _    := put4 (m, slot, node);
+      finish_term b m (get4 (m, slot + 4)) node
     )
     | _ when pending % 2 = 0 -> (
       let _ := emit_key b m (first b pending);
@@ -279,28 +301,15 @@ let emit_node : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 8  -> emit_atom m "false"
     | 34 -> emit_atom m "nat"
     | 35 -> emit_atom m "usage"
-    | 15 -> emit_level b m x y
-    | 16 -> emit_pair_op b m "lmax" x y
-    | 10 -> emit_pair_op b m "app"  x y
+    | 15 -> emit_level  b m x y
     | 17 -> emit_schema b m x z
     | 47 -> emit_triple b m "pair" x y z
     | 48 -> emit_two m "proj" (emit_term b m x) y
     | 94 -> emit_effrow b m x y
     | 51 -> emit_sum_el b m x y z
     | 79 -> emit_cases b m "elim_bool" x y z
-    | _  -> emit_more b m kind x y z
-
-let emit_more : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b m kind x y z -> match kind with
-    | 69 -> emit_pair_op b m "mul" x y
-    | 70 -> emit_pair_op b m "le"  x y
-    | 71 -> emit_cases b m "elim_nat" x y z
-    | 72 -> emit_two m "bound" (emit_term b m x)
-      (emit_opt b m y)
-    | 73 -> emit_pair_op b m "joint"   x y
-    | 74 -> emit_pair_op b m "scaled"  x y
-    | 75 -> emit_pair_op b m "refuted" x y
-    | 36 -> emit_path    b m x         y z
+    | 71 -> emit_cases b m "elim_nat"  x y z
+    | 36 -> emit_path b m x y z
     | 39 -> emit_triple b m "elim_path" x y z
     | 54 -> emit_face_at b m x y z
     | 55 -> emit_two m "face" (emit_opt b m x)
@@ -492,10 +501,6 @@ let emit_equiv_proofs :
     let _    := sp_three s_id c_id d_id;
     end_line id
   )
-
-let emit_pair_op : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b m op x y ->
-    emit_two m op (emit_term b m x) (emit_term b m y)
 
 let emit_triple : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b m op x y z ->
