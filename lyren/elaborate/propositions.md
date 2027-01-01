@@ -216,11 +216,29 @@ other, and a declaration of the unit hides all three words.
 [RUN.PROG.221](../.x/tests/evaluation/programs/proofs.lyr) and
 [460–473](../.x/tests/evaluation/programs/decisions.lyr) show each rule.
 
+## Proofs in a signature
+
+A signature may ask for the proof. Its only clause then names it with `{h := h}`:
+
+```lyren
+let env.core.num.(nat, u32)
+
+let same : {n m @ 0 : nat} -> {h @ 0 : n = m} -> u32 -> u32 :=
+  | {h := h} x -> x
+```
+
+[signature_proofs.lyr](signature_proofs.lyr) moves the proposition into the clause before
+the check, so a call owes this proof as it does any other. Both names have to be the same.
+An input in front of the proof keeps the name that the signature gives it, as in
+`(i : u32) -> {h @ 0 : i < 4} -> u32` with `| i {h := h} -> i`, or is `_`. Anything else
+is unsupported. By [chapter 4](../.x/spec/04-typed-clauses.md#usage-annotations) the
+`@ 0` in `{n m @ 0 : nat}` belongs to `m` alone.
+
 ## Not supported yet
 
-- Apart from the trailing equality on a template above, a proof as an input of a
-  function with several clauses or with a signature, of a clause value or of a
-  constant gives `binder` at the braces, or `type` in a signature.
+- Apart from the trailing equality on a template and the [signatures](#proofs-in-a-signature)
+  above, a proof as an input of a function with several clauses or with a signature, of a
+  clause value or of a constant gives `binder` at the braces, or `type` in a signature.
 - `{h @ 1 : p}`, `-` in a proposition, and other projections of part of an input, as
   `slice.len p.xs`, or of a capacity: `binder` at the place. So is `t = u` for open function types, and for two types of which
   none is written as a function type, as `u32 = u32`.
@@ -232,6 +250,4 @@ other, and a declaration of the unit hides all three words.
   proposition, or with an index in braces, `binder` there.
 - `cast h t`, which moves an owner along a proof, as in
   [RUN.PROG.148](../.x/tests/evaluation/programs/proofs.lyr). The [target rule](../.x/spec/27-transport.md#reindexing-a-value) is pending here
-  ([#10255](https://github.com/lyren-lang/lyren/issues/10255)). It also needs a type of
-  its own with an index, `| (n : nat) -> new u32`, a proof in a signature and before the
-  arguments, `{n m @ 0 : nat}`, and `refl` to tell an index that no argument tells.
+  ([#10255](https://github.com/lyren-lang/lyren/issues/10255)).

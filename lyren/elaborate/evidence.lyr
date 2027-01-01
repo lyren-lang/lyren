@@ -258,11 +258,13 @@ let read_proved_call : bytes -> bytes -> bytes -> u32 -> u32 :=
     let known := match place with
       | 0 -> 0
       | _ -> elaborate_type_base + (place - 1) * 16;
-    let value  := declared_value e (marked_meaning e head);
+    let index  := marked_meaning e head - declared_meaning - 1;
+    let value  := declaration_value e index;
     let inputs := first_child b (first_child b (first_child b value));
+    let signed := first_child b (declaration_signature b (declaration_name e index));
     let given  := read_owed b e p inputs (next_sibling b head) |> as_part;
     let _      := read_proofs b e p (given_evidence b node);
-    let owed   := state_claims b e p inputs given known node;
+    let owed   := state_signature b e p signed inputs given known node;
     let _      := steps.ask p steps.claimed owed 0 head;
     some_value b e p node
   )
@@ -424,13 +426,9 @@ let state_claims : bytes -> bytes -> bytes -> u32 -> steps.part -> u32 -> u32 ->
             others
           )
       )
-      | _ when in_braces b pattern -> (
-        let names := first_child b (first_child b pattern);
-        let first := match node_kind b names with
-          | 7 -> first_child b names
-          | _ -> proof_name b pattern;
-        state_indices b e p first pattern given record node
-      )
+      | _ when in_braces b pattern ->
+        state_indices b e p (grouped_names b pattern) pattern
+          (from_clause next) given record node
       | _ -> (
         let (value, others) := steps.components p given;
         let name   := written_name b pattern;
@@ -452,18 +450,58 @@ let swap_note : bytes -> u32 -> u32 -> u32 :=
       before
     )
 
-let state_indices :
+// A signature binds indexes for its clause too, see signature_proofs.lyr. They need the
+// values of the call as much as those that a clause binds.
+let state_signature :
   bytes -> bytes -> bytes -> u32 -> u32 -> steps.part -> u32 -> u32 -> u32 :=
-  | b e p name pattern given record node -> match name with
-    | 0 -> state_claims b e p (next_sibling b pattern) given record node
+  | b e p signed inputs given record node -> (
+    let domain := first_child b signed;
+    let rest   := next_sibling b domain;
+    match node_kind b signed with
+      | _ when slack () < reading_calls -> steps.add_unread p
+      | 6 when in_braces b domain ->
+        state_indices b e p (grouped_names b domain) domain
+          (from_signature (rest, inputs)) given record node
+      | 6 -> state_signature b e p rest inputs given record node
+      | _ -> state_claims b e p inputs given record node
+  )
+
+// What follows the names of one group: the inputs of the clause behind it, or the rest
+// of the signature and then all inputs.
+let behind_names := (
+  | from_clause    u32
+  | from_signature (u32, u32)
+)
+
+// The first name in braces. Several stand in one application.
+let grouped_names : bytes -> u32 -> u32 :=
+  | b pattern -> (
+    let names := first_child b (first_child b pattern);
+    match node_kind b names with
+      | 7 -> first_child b names
+      | _ -> names
+  )
+
+let state_indices :
+  bytes -> bytes -> bytes -> u32 -> u32 -> behind_names -> steps.part -> u32 -> u32 ->
+    u32 :=
+  | b e p noted pattern behind given record node -> match noted with
+    | 0 -> match behind with
+      | from_clause inputs -> state_claims b e p inputs given record node
+      | from_signature (signed, inputs) ->
+        state_signature b e p signed inputs given record node
     | _ when slack () < reading_calls -> steps.add_unread p
     | _ -> (
+      // In {n m @ 0 : nat} the usage belongs to m alone.
+      let name := match node_kind b noted with
+        | 21 -> first_child b noted
+        | _  -> noted;
       let grouped := node_kind b (first_child b (first_child b pattern)) = tree_apply;
       let next    := match grouped with
-        | true  -> next_sibling b name
+        | true  -> next_sibling b noted
         | false -> 0;
       let before := swap_note e name (index_step e p (index_for e record name));
-      let owed   := state_indices b e p next pattern given record node;
+      let owed   := state_indices b e p next pattern behind given record node;
       let _      := swap_note e name before;
       owed
     )
