@@ -121,8 +121,102 @@ let lower_slice : bytes -> bytes -> u32 -> (u32, u32) :=
       | lends_element   -> match arguments_left b argument with
         | 2 -> select_element g b node argument at
         | _ -> not_lowered g at
-      | copies_elements -> not_lowered g at
+      | copies_elements -> match arguments_left b argument with
+        | 2 -> copy_slice_elements g b node argument at
+        | _ -> not_lowered g at
       | no_slice_operation -> not_lowered g at
+  )
+
+// slice.copy from to copies min(len from, len to) elements into `to`.
+// Supports plain slices, bytes, flat array slices, and direct vec views/ranges of
+// array-containing elements (kept_row handles).
+let copy_slice_elements : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node from_arg at -> (
+    let to_arg := next_sibling b from_arg;
+    let piped  := 0 < piped_input b node;
+    let (to_early_ty, to_early_val, to_early_rows) := match piped with
+      | true  -> lower_copy_slice g b to_arg true
+      | false -> (0, 0, false);
+    let (from_ty, from_val, from_rows) := match generation_failed g with
+      | true  -> (0, 0, false)
+      | false -> lower_copy_slice g b from_arg false;
+    let (to_ty, to_val, to_rows) := match true with
+      | _ when generation_failed g -> (0, 0, false)
+      | _ when piped               -> (to_early_ty, to_early_val, to_early_rows)
+      | _                          -> lower_copy_slice g b to_arg true;
+    let from_shared := shared_type from_ty;
+    let from_el     := match generation_failed g with
+      | true  -> 0
+      | false -> elements_lent g from_shared;
+    let to_ok := match true with
+      | _ when generation_failed g           -> false
+      | _ when opposite (is_exclusive to_ty) -> false
+      | _                                    -> is_slice to_ty;
+    let to_el := match to_ok with
+      | true  -> slice_element g to_ty
+      | false -> 0;
+    let row_copy := match from_el with
+      | 0 -> false
+      | _ -> row_copyable g b from_el;
+    let plain := match true with
+      | _ when from_el = 0              -> false
+      | _ when opposite (owned from_el) -> true
+      | _ when opposite row_copy        -> false
+      | _ when from_rows                -> false
+      | _                               -> opposite to_rows;
+    match true with
+      | _ when generation_failed g  -> (0, 0)
+      | _ when from_ty = type_never -> (type_never, 0)
+      | _ when to_ty = type_never   -> (type_never, 0)
+      | _ when from_el = 0          -> not_lowered g (node_start b from_arg)
+      | _ when opposite to_ok ->
+        failed_pair (refuse g violated_type (node_start b to_arg))
+      | _ when opposite (from_el = to_el) ->
+        failed_pair (refuse g violated_type (node_start b to_arg))
+      | _ when plain    -> (
+        let extent := elements_size g from_el 1;
+        let _      := note_effect g;
+        let _      := reserve_wildcard g at;
+        let _      := emit_on_line g 0 "let _ := slice_copy m ";
+        let _      := emit_slice_source g b from_el from_shared from_val extent;
+        let _      := emit_byte g 32;
+        let _      := emit_operand g b to_val;
+        let _      := emit_byte g 32;
+        let _      := emit_operand g b (to_val + 1);
+        let _      := emit_byte g 32;
+        let _      := emit_operand g b (to_val + 2);
+        let _      := emit_byte    g 32;
+        let _      := emit_decimal g extent;
+        let _      := emit_byte    g 59;
+        (type_unit, 0)
+      )
+      | _ when row_copy -> (
+        let place := kept_row g from_el at;
+        let of    := row_helper_of g from_el place;
+        let _     := note_effect g;
+        let _     := reserve_wildcard g at;
+        let _     := emit_on_line g 0 "let _ := ";
+        let _     := match from_rows with
+          | true  -> match to_rows with
+            | true  -> call_helper g helper_copy_rows place
+            | false -> call_helper g helper_copy_rows_flat of
+          | false -> call_helper g helper_copy_flat_rows of;
+        let _ := emit_text g " m ";
+        let _ := emit_operand g b from_val;
+        let _ := emit_byte g 32;
+        let _ := emit_operand g b (from_val + 1);
+        let _ := emit_byte g 32;
+        let _ := emit_operand g b (from_val + 2);
+        let _ := emit_byte g 32;
+        let _ := emit_operand g b to_val;
+        let _ := emit_byte g 32;
+        let _ := emit_operand g b (to_val + 1);
+        let _ := emit_byte g 32;
+        let _ := emit_operand g b (to_val + 2);
+        let _ := emit_byte g 59;
+        (type_unit, 0)
+      )
+      | _               -> not_lowered g at
   )
 
 // The last word of a slice counts its elements.

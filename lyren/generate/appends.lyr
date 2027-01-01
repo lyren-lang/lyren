@@ -13,17 +13,27 @@ let append_elements : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :
   | g b node written target at -> (
     let unused := discarded_node g = node;
     let known  := named_element g b target;
-    let (ty, value) := match runs_in_order g b node written target with
-      | true  -> lower g b written
-      | false -> not_lowered g at;
+    let (ty, value, rows) := match runs_in_order g b node written target with
+      | true  -> lower_copy_slice g b written false
+      | false -> (
+        let (a, c) := not_lowered g at;
+        (a, c, false)
+      );
     let element := match generation_failed g with
       | true  -> 0
       | false -> elements_lent g (shared_type ty);
+    let row_copy := match element with
+      | 0 -> false
+      | _ -> row_copyable g b element;
     let fits := match true with
-      | _ when element = 0     -> false
-      | _ when known = element -> lies_as_stored g element
-      | _ when known = 0       -> lies_as_stored g element
-      | _                      -> false;
+      | _ when element = 0 -> false
+      | _ when 0 < known   -> match known = element with
+        | false -> false
+        | true  -> match row_copy with
+          | true  -> true
+          | false -> lies_as_stored g element
+      | _ when row_copy    -> true
+      | _                  -> lies_as_stored g element;
     match true with
       | _ when generation_failed g -> (0, 0)
       | _ when ty = type_never     -> (type_never, 0)
@@ -38,13 +48,133 @@ let append_elements : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :
             let _   := note_growth g vec at;
             let tag := fresh_variable g at;
             let _   := emit_binding g tag;
-            let _   := emit_append g b element vec (shared_type ty) value;
-            let _   := end_vec g found vec at;
+            let _   := match row_copy with
+              | true  -> emit_append_row g b element vec value rows at
+              | false -> emit_append g b element vec (shared_type ty) value;
+            let _ := end_vec g found vec at;
             match unused with
               | true  -> (type_unit, 0)
               | false ->
                 (outcome_type g type_unit type_oom lacking_expression at, tag)
           )
+      )
+  )
+
+// Whether a has_block vec element owns only arrays and can be deep-copied per slot.
+let row_copyable : bytes -> bytes -> u32 -> bool :=
+  | g b element -> match true with
+    | _ when opposite (has_block g element)           -> false
+    | _ when opposite (vec_contents g element)        -> false
+    | _ when opposite (arrays_own g b element 0 0 32) -> false
+    | _                                               -> words_copy g element 0 32
+
+let row_helper_of : bytes -> u32 -> u32 -> u32 :=
+  | _ element place -> match is_array element with
+    | true  -> place + 65536
+    | false -> place
+
+let emit_append_row :
+  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | g b element vec value rows at -> (
+    let place := kept_row g element at;
+    let _     := match rows with
+      | true  -> call_helper g helper_append_rows place
+      | false -> call_helper g helper_append_flat (row_helper_of g element place);
+    let _ := emit_text     g " m ";
+    let _ := emit_variable g vec;
+    let _ := emit_byte     g 32;
+    let _ := emit_operand g b value;
+    let _ := emit_byte g 32;
+    let _ := emit_operand g b (value + 1);
+    let _ := emit_byte g 32;
+    let _ := emit_operand g b (value + 2);
+    emit_byte g 59
+  )
+
+// Lower a slice argument for vec.append or slice.copy. A direct vec.view or range of
+// a vec with row_copyable elements keeps its kept_row buffer layout (returning true).
+let lower_copy_slice : bytes -> bytes -> u32 -> bool -> (u32, u32, bool) :=
+  | g b arg exclusive -> (
+    let plain := unwrapped b arg;
+    let inner := match lends_exclusively g b plain with
+      | true  -> unwrapped b (sibling_of b (first_child b plain))
+      | false -> plain;
+    let view := viewed_vec g b inner;
+    match true with
+      | _ when 0 < view -> match true with
+        | _ when exclusive -> (
+          let (ty, op) := lower g b arg;
+          (ty, op, false)
+        )
+        | _ when row_copyable g b (named_element g b view) -> (
+          let at := node_start b inner;
+          let (el, vec) := borrow_view g b view at true;
+          match generation_failed g with
+            | true  -> (0, 0, false)
+            | false -> (
+              let (ty, op) := emit_view g vec el at;
+              (ty, op, true)
+            )
+        )
+        | _ -> (
+          let (ty, op) := lower g b arg;
+          (ty, op, false)
+        )
+      | _ when selects_range b inner -> (
+        let operand := first_child b inner;
+        let el      := match names_vec g b operand with
+          | true  -> named_element g b operand
+          | false -> 0;
+        match row_copyable g b el with
+          | true  -> lower_vec_row_range g b inner operand exclusive (node_start b arg)
+          | false -> (
+            let (ty, op) := match exclusive with
+              | true  -> lower_exclusive g b inner
+              | false -> lower g b arg;
+            (ty, op, false)
+          )
+      )
+      | _ -> (
+        let (ty, op) := lower g b arg;
+        (ty, op, false)
+      )
+  )
+
+let lower_vec_row_range :
+  bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32, bool) :=
+  | g b node operand exclusive at -> (
+    let owner := named_owner g b operand;
+    let fixed := match owner with
+      | 0 -> false
+      | _ -> opposite (local_mutable g (owner - 1));
+    let ok := match exclusive with
+      | false -> true
+      | true  -> match access_of g b operand with
+        | shared_loan    -> (let _ := refuse g violated_type at; false)
+        | unstated_place -> (let _ := not_lowered g at; false)
+        | writable_place -> match fixed with
+          | true  -> (let _ := refuse g violated_ownership at; false)
+          | false -> true;
+    match ok with
+      | false -> (0, 0, false)
+      | true  -> finish_vec_row_range g b node operand exclusive at
+  )
+
+let finish_vec_row_range :
+  bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32, bool) :=
+  | g b node operand exclusive at -> (
+    let (el, vec) := borrow_view g b operand at true;
+    match generation_failed g with
+      | true  -> (0, 0, false)
+      | false -> (
+        let range := child_of b (next_sibling b operand);
+        let (slice, place) := emit_view g vec el at;
+        let (ty, op)       := lower_range g b node range slice place at;
+        match generation_failed g with
+          | true  -> (0, 0, false)
+          | false -> match exclusive with
+            | true  -> (exclusive_type ty, op, true)
+            | false -> (ty, op, true)
       )
   )
 
@@ -73,33 +203,37 @@ let emit_append : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let _ := emit_byte     g 32;
     let _ := emit_decimal  g extent;
     let _ := emit_byte     g 32;
-    let _ := match ty = type_bytes with
-      | true  -> (
-        let _ := emit_operand g b value;
-        let _ := emit_byte g 32;
-        emit_operand g b (value + 1)
-      )
-      | false -> (
-        let _ := match element = type_u8 with
-          | true  -> emit_text g "(octet_start m "
-          | false -> emit_text g "(part_start m ";
-        let _ := emit_operand g b value;
-        let _ := emit_text g " (";
-        let _ := emit_operand g b (value + 1);
-        let _ := emit_text    g " * ";
-        let _ := emit_decimal g extent;
-        let _ := emit_text    g ") (";
-        let _ := emit_operand g b (value + 2);
-        let _ := emit_text    g " * ";
-        let _ := emit_decimal g extent;
-        let _ := emit_text    g ")) ";
-        emit_operand g b (value + 2)
-      );
+    let _ := emit_slice_source g b element ty value extent;
     emit_byte g 59
   )
 
-// vec.repeat x n xs: n copies of an element of at most eight bytes that stands in the
-// buffer itself, see vec_repeat in runtime_repeats.lyr.
+// Emit `<addr> <len>` for a bytes or flat slice source.
+let emit_slice_source : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b element ty value extent -> match ty = type_bytes with
+    | true  -> (
+      let _ := emit_operand g b value;
+      let _ := emit_byte g 32;
+      emit_operand g b (value + 1)
+    )
+    | false -> (
+      let _ := match element = type_u8 with
+        | true  -> emit_text g "(octet_start m "
+        | false -> emit_text g "(part_start m ";
+      let _ := emit_operand g b value;
+      let _ := emit_text g " (";
+      let _ := emit_operand g b (value + 1);
+      let _ := emit_text    g " * ";
+      let _ := emit_decimal g extent;
+      let _ := emit_text    g ") (";
+      let _ := emit_operand g b (value + 2);
+      let _ := emit_text    g " * ";
+      let _ := emit_decimal g extent;
+      let _ := emit_text    g ")) ";
+      emit_operand g b (value + 2)
+    )
+
+// vec.repeat x n xs: n copies of an element of at most eight bytes in the buffer,
+// or n deep-copied kept_row blocks for an element that owns only arrays.
 let repeat_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b node written counted at -> (
     let target := lent_input g b (next_sibling b counted);
@@ -119,13 +253,25 @@ let repeat_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       | _ when known = 0           -> ty
       | _ when ty = type_never     -> ty
       | _                          -> checked_type g b written ty known;
+    let row_copy := match true with
+      | _ when generation_failed g -> false
+      | _ when element = 0         -> false
+      | _                          -> row_copyable g b element;
+    let owns := match row_copy with
+      | true  -> owned_count element
+      | false -> 0;
+    let _ := match owns with
+      | 0 -> 0
+      | _ -> push_unwind g (drop_action g element) value at;
     let (two, count) := lower_place g b counted;
+    let fits := match row_copy with
+      | true  -> true
+      | false -> repeats_words g element;
     match true with
       | _ when generation_failed g -> (0, 0)
       | _ when ty = type_never     -> (type_never, 0)
       | _ when two = type_never    -> (type_never, 0)
-      | _ when opposite (repeats_words g element) ->
-        not_lowered g (node_start b written)
+      | _ when opposite fits       -> not_lowered g (node_start b written)
       | _ -> (
         let _ := meet_vec g b target (vec_type g element at);
         let (found, vec) := lend_changing g b target element;
@@ -134,23 +280,11 @@ let repeat_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
           | false -> (
             let _   := note_effect g;
             let _   := note_growth g vec at;
-            let tag := fresh_variable g at;
-            let _   := emit_binding  g tag;
-            let _   := emit_text     g "vec_repeat m ";
-            let _   := emit_variable g vec;
-            let _   := emit_byte     g 32;
-            let _   := emit_decimal g (stored_bytes g element);
-            let _   := emit_byte g 32;
-            let _   := emit_operand g b count;
-            let _   := match stored_words g element with
-              | 1 -> (
-                let _ := emit_byte g 32;
-                let _ := emit_operand g b value;
-                emit_text g " 0"
-              )
-              | _ -> emit_halves g b value;
-            let _ := emit_byte g 59;
+            let tag := match row_copy with
+              | true  -> emit_repeat_row_call g b element vec value count at
+              | false -> emit_repeat_plain    g b element vec value count at;
             let _ := end_vec g found vec at;
+            let _ := pop_unwind g owns;
             match unused with
               | true  -> (type_unit, 0)
               | false -> (outcome_type g type_unit type_oom lacking_expression at, tag)
@@ -158,9 +292,49 @@ let repeat_element : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       )
   )
 
+let emit_repeat_row_call :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b element vec value count at -> (
+    let place := kept_row g element at;
+    let seed  := stage_row g b element value at;
+    let tag   := fresh_variable g at;
+    let _     := emit_binding g tag;
+    let _     := call_helper g helper_repeat_row place;
+    let _     := emit_text     g " m ";
+    let _     := emit_variable g vec;
+    let _     := emit_byte     g 32;
+    let _     := emit_operand g b count;
+    let _     := emit_byte     g 32;
+    let _     := emit_variable g seed;
+    let _     := emit_byte     g 59;
+    tag
+  )
+
+let emit_repeat_plain :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b element vec value count at -> (
+    let tag := fresh_variable g at;
+    let _   := emit_binding  g tag;
+    let _   := emit_text     g "vec_repeat m ";
+    let _   := emit_variable g vec;
+    let _   := emit_byte     g 32;
+    let _   := emit_decimal g (stored_bytes g element);
+    let _   := emit_byte g 32;
+    let _   := emit_operand g b count;
+    let _   := match stored_words g element with
+      | 0 -> emit_text g " 0 0"
+      | 1 -> (
+        let _ := emit_byte g 32;
+        let _ := emit_operand g b value;
+        emit_text g " 0"
+      )
+      | _ -> emit_halves g b value;
+    let _ := emit_byte g 59;
+    tag
+  )
+
 let repeats_words : bytes -> u32 -> bool :=
   | g element -> match true with
     | _ when opposite (plain_storage g element) -> false
-    | _ when stored_words g element = 1         -> true
-    | _ when stored_words g element = 2         -> is_whole g element
+    | _ when stored_words g element < 3         -> true
     | _                                         -> false
