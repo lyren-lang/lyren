@@ -26,9 +26,7 @@ workspace can look like this.
 ```lyren
 let env.std.build.(workspace, member)
 
-let {pub} root := workspace (
-  members := [member "lyren", member "coda", member "tono",],
-)
+let {pub} root := workspace (members := [member "lyren", member "coda", member "tono"],)
 ```
 
 A project owns its targets. Here is a minimal package with a local edge.
@@ -38,7 +36,7 @@ let env.std.build.(package, lib, binary)
 
 let core          := lib (source := "core.lyr",)
 
-let app           := binary (source := "main.lyr", deps := (core := core,),)
+let app           := binary (source := "main.lyr", deps := (core := core,))
 
 let {pub} project := package (targets := [core, app],)
 ```

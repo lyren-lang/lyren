@@ -71,7 +71,7 @@ Members select catalog entries and feature descriptors (`deps` + `sources`) toge
 let env.std.build.(lib)
 let env.workspace.catalog
 
-let tracing := feature (deps := (trace := catalog.trace,), sources := ["trace.lyr"],)
+let tracing := feature (deps := (trace := catalog.trace,), sources := ["trace.lyr"])
 
 let app     := lib (
   source   := "app.lyr",
@@ -154,7 +154,7 @@ let env.std.build.(lib, supplied, github, range)
 
 let ui        := supplied (github "acme/ui" (range "3.2.0" "4.0.0"))
 
-let inspector := lib (source := "inspector.lyr", deps := (ui := ui,),)
+let inspector := lib (source := "inspector.lyr", deps := (ui := ui,))
 ```
 
 ```lyren

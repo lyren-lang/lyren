@@ -1,0 +1,99 @@
+// The comma behind the last element of a list for lyr fmt in the full dialect. On one line
+// the closing sign follows the element, and on several the comma ends its line as it ends
+// all others: lyren/fmt/README.md gives the rule. The comma takes no width until a break in
+// front of the closing sign shows it again.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// Hide such commas in all declarations that parsed completely, before the layout reads the
+// rows.
+let fmt_unit_commas : bytes -> u32 -> u32 :=
+  | b root -> match node_detail b root with
+    | 1 -> fmt_declared_commas b (first_child b root)
+    | _ -> fmt_hide_commas b 0 (token_count b)
+
+let fmt_declared_commas : bytes -> u32 -> u32 :=
+  | b declaration -> match declaration with
+    | 0 -> 0
+    | _ -> (
+      let next := next_sibling b declaration;
+      let _    := match node_repaired b declaration with
+        | true  -> 0
+        | false -> (
+          let end := match next with
+            | 0 -> token_count b
+            | _ -> first_token b next;
+          fmt_hide_commas b (first_token b declaration) end
+        );
+      fmt_declared_commas b next
+    )
+
+let fmt_hide_commas : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i + 1 < end with
+    | false -> 0
+    | true  -> (
+      let _ := match token_kind b i with
+        | 44 when fmt_needless b i -> fmt_hide b i (token_start b i)
+        | _                        -> 0;
+      fmt_hide_commas b (i + 1) end
+    )
+
+// Whether the comma at token i says nothing: the list ends behind it, has another comma or
+// stands in brackets, and no comment is next to it. The comma of (a,) makes a product.
+let fmt_needless : bytes -> u32 -> bool :=
+  | b i -> match true with
+    | _ when opposite (fmt_ends_list (token_kind b (i + 1))) -> false
+    | _ when hidden b (i + 1)          -> false
+    | _ when after_comment b i         -> false
+    | _ when after_comment b (i + 1)   -> false
+    | _ when token_kind b (i + 1) = 93 -> true
+    | _                                -> fmt_parts_before b (i - 1) 0
+
+let fmt_ends_list : u32 -> bool :=
+  | kind -> match kind with
+    | 41  -> true
+    | 93  -> true
+    | 125 -> true
+    | _   -> false
+
+// Whether a comma of the same list stands at token i or before it.
+let fmt_parts_before : bytes -> u32 -> u32 -> bool :=
+  | b i depth -> match token_kind b i with
+    | _ when i = 0                 -> false
+    | 44 when depth = 0            -> true
+    | kind when fmt_ends_list kind -> fmt_parts_before b (i - 1) (depth + 1)
+    | kind when opposite (fmt_begins_list kind) -> fmt_parts_before b (i - 1) depth
+    | _ when depth = 0 -> false
+    | _                -> fmt_parts_before b (i - 1) (depth - 1)
+
+let fmt_begins_list : u32 -> bool :=
+  | kind -> match kind with
+    | 40  -> true
+    | 91  -> true
+    | 123 -> true
+    | _   -> false
+
+// The sign at close starts a line, so the comma in front of it ends the last one.
+let fmt_show_comma : bytes -> u32 -> u32 :=
+  | b close -> (
+    let i := close - 1;
+    match token_kind b i with
+      | 44 when hidden b i -> (
+        let place := token_start b i;
+        let _     := put (b, syntax_source_base + place, 44);
+        store_word b (token_row i + 8) (place + 1)
+      )
+      | _                  -> 0
+  )
+
+// The layout itself has broken some lists already, such as one with a match in it.
+let fmt_show_commas : bytes -> u32 -> u32 -> u32 :=
+  | b i count -> match i < count with
+    | false -> 0
+    | true  -> (
+      let _ := match starts_line (token_layout b i) with
+        | true  -> fmt_show_comma b i
+        | false -> 0;
+      fmt_show_commas b (i + 1) count
+    )

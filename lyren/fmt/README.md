@@ -247,6 +247,27 @@ take their own line and break the same way; comments stay in place, end their li
 force breaking at any width. S0 only refills lists when an existing line exceeds 88
 columns and has no nested lists.
 
+### Commas at the end of a list
+
+On one line no comma stands behind the last element of a product, a list in brackets or a
+selection ([commas.in](../../tests/compiler/fmt/commas.in)). So a tuple that the source
+spreads over several lines loses its last comma where it fits on one:
+
+```text
+let pair : type 0 := (
+  | both (nat, nat)
+)
+```
+
+- The comma takes no column when a line is measured. Where the list breaks, a comma of the
+  source stays at the end of the last line.
+- A product of one, such as `(1,)` or `(core := core,)`, keeps its comma, which makes it a
+  product.
+- A comma with a comment next to it stays.
+
+[commas.lyr](commas.lyr) gives such a comma no width before the layout reads the tokens, and
+shows it again where the closing sign starts a line.
+
 ### Handler scopes
 
 A `with` scope that is a step, binding value, clause body, or match arm formats as an
