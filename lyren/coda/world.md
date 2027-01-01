@@ -85,6 +85,11 @@ the world for nothing.
   gets a block, and all blocks of a call go back behind it. So does what the operation took as
   an owner, since the world has a copy.
 - A call needs the memory of a program, as each request to a host does.
+- An address among the words of a call is a number like any other. So
+  [world_reach.lyr](world_reach.lyr) states with each import what the host can touch: nothing
+  if all goes in words, the memory if an input or the result lies there, and everything if
+  the host asks for room with `cabi_realloc`. Without that the optimizer would take the
+  result of the first call for that of the second one.
 
 With `async` in its row the function is an `async func` of the world, which can take its time:
 

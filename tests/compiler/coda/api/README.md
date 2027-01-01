@@ -14,6 +14,7 @@ extensions.
 | [offers.txt](offers.txt) | Nothing | `next_coda` says that the source offers what [offers](offers/) has under its name |
 | [calls.txt](calls.txt) | A request and an answer | What the engine of the [Wasm suite](../../wasm/README.md) says to a call of the module inside of the component. The number of an export stands for its name |
 | [rounds.txt](rounds.txt) | A caller, a request and an answer | A function of [callers](callers/) joins the module and calls it as a host does: it asks for room, writes a text, calls, reads the result and calls the end |
+| [imports.txt](imports.txt) | The rest of a line in the text of the module | The module imports that from the world. The last word says what a call can touch |
 | [refused.txt](refused.txt) | An edit of the world, and a line | `compile_component` prints that line and no component |
 | [wrong.txt](wrong.txt) | A tool, a table, its line and an edit of the tool | With that mistake the line fails |
 
@@ -50,7 +51,9 @@ in rounds.txt give the same address after one call and after twenty, so the end 
 gives back all that the call used.
 [heap_lists.lyr](sources/heap_lists.lyr) drops a list and makes another one, which are blocks
 with an owner. With `W` the suite wants a refusal of it, since the end of a call would clear
-what the lists of free blocks lead to.
+what the lists of free blocks lead to. [heap_asks.lyr](sources/heap_asks.lyr) calls
+[functions of the world](../../../../lyren/coda/world.md#functions-of-the-world). imports.txt
+has what each of these can touch.
 
 ## Streams
 
