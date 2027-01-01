@@ -136,6 +136,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [streams.lyr](streams.lyr) | path.lyr | Streams are the final coalgebra of a value and what follows: a state machine that gives a value and its next state unfolds into exactly one stream that keeps both, and two streams that a bisimulation relates are equal (`Stream'.corec`, `Stream'.eq_of_bisim`). So equations of lazy streams hold if the two sides step alike, as `map f (iterate f x) = iterate f (f x)`. The Fibonacci numbers come from a machine that keeps two of them, and no bisimulation relates the numbers from 0 to those from 1 |
 | [lawful_monads.lyr](lawful_monads.lyr) | path.lyr, sequence.lyr | The three laws of pure and bind give the laws of map, seq and Kleisli composition (`LawfulMonad.mk'`, `KleisliCat`), and join flattens two layers with the laws of a monoid. Identity, state, failure, counted steps, continuations and lists are lawful monads, and reads and writes of a state have the laws of Gibbons and Hinze. A traversal with one step for each element takes as many steps as the list has elements |
 | [lenses.lyr](lenses.lyr) | path.lyr, lawful_monads.lyr | A lens with the three laws of Foster, Greenwald, Moore, Pierce and Schmitt is the same as a coalgebra of the store comonad (O'Connor), and the two translations undo each other by computation. Lenses compose to a category, the composite of two very well-behaved lenses is one, and zoom into the state monad keeps pure and bind. A lens that counts the writes that change the view satisfies two of the laws but not the third, so it is no coalgebra |
+| [transformers.lyr](transformers.lyr) | path.lyr, lawful_monads.lyr | StateT, OptionT and ReaderT over a lawful monad are lawful monads (`StateT.instLawfulMonad`, `OptionT.instLawfulMonad`, `ReaderT.instLawfulMonad`), and their lifts keep pure and bind (`LawfulMonadLift`). Over the identity StateT is the state monad, and its reads and writes have the laws of Gibbons and Hinze over each lawful monad. A failure skips what follows. StateT over Option forgets the writes before a failure, while OptionT over the state keeps them |
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
 | [bernstein.lyr](bernstein.lyr) | excluded_middle.lyr | With that input, two sets with a one-to-one function to each other have one that also reaches each element (Schröder and Bernstein) |
 | [small.lyr](small.lyr) | excluded_middle.lyr | With that input, each proposition of `type 1` has an equivalent one in `type 0` |
@@ -748,6 +749,14 @@ fails, the log shows the first line of the reply of the checker below its name.
   `zoom_compose` hold by computation, with eta for functions and pairs, and zoom needs
   the laws only for pure and bind. Mathlib has no lenses; the laws are those of Foster
   et al. (2007) and the coalgebras those of O'Connor (2011).
+- **Monad transformers.** transformers.lyr takes each transformer as a function of a
+  monad `m` and its laws. StateT and ReaderT prove each law at each state or
+  environment with funext from the same law of m. OptionT goes on with `next`, which
+  ends a missing result with `pure none`, so its laws need `under` and a case split on
+  the option. The lifts of StateT and OptionT keep bind by `bind_assoc` and `pure_bind`
+  of m, and that of ReaderT by computation. The laws of reads and writes follow from
+  `pure_bind`. Instances compare by pure and bind alone, since their laws are paths
+  that need not be `refl`.
 - **Parallel loops.** The third homomorphism theorem in lists.lyr takes one more input:
   a function that gives some list for each result, so that the loop has this result for
   the list again. Classical logic with choice always has one. The operation that joins
