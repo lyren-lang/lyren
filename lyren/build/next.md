@@ -114,7 +114,8 @@ prepends `let env.package := ...` without shifting diagnostic lines ([cli/unit.l
 A command may name at most 4,096 files. It refuses more before it reads any.
 
 Pruning and limits ([cli/joined.lyr](../cli/joined.lyr), [cli/named.lyr](../cli/named.lyr)):
-- Unused typed declarations, unused import items, and comment-only lines are pruned from
+- Unused typed declarations, records, dictionaries in braces (kept once something names
+  them or their type), unused import items, and comment-only lines are pruned from
   imported library modules (keeping blanks/LFs for positions, keeping triple-quote files
   intact, keeping last file and `--coverage`/`--mutate` libraries whole).
 - Parse limits ([syntax](../syntax/README.md#limits-and-cost)): `524,287` bytes (`N21`),

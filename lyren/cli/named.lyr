@@ -289,8 +289,10 @@ let wait_for : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // Read the declarations of a file of the library from i on. Write into each how far it is
 // to the next one, and add a row for what waits. Return how many rows there are. A
-// declaration without a type before := always stays, since it may be a type, whose
-// constructors have other names.
+// declaration without a type before := stays, since it may be a type, whose constructors
+// have other names. But a record gives no name besides its own. A dictionary in braces
+// waits for its own name and for that of its type, since a call that takes it without a
+// name has this type in its signature.
 let read_library : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b words rows whose i end n -> match i < end with
     | false -> n
@@ -301,8 +303,42 @@ let read_library : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let more := match true with
         | _ when 0 < spot * (waiting_rows - n) ->
           wait_for rows n (hash_from b spot next 0) whose i 0
-        | _ -> keep_declaration b words rows whose i next n;
+        | _ -> match record_name b i next with
+          | at when 0 < at * (waiting_rows - n) ->
+            wait_for rows n (hash_from b at next 0) whose i 0
+          | _ -> read_untyped b words rows whose i next n;
       read_library b words rows whose next end more
+    )
+
+let read_untyped : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b words rows whose i next n -> (
+    let (own, kind) := dictionary_words b i next;
+    let room := waiting_rows - (n + 1);
+    match 0 < kind * room with
+      | false -> keep_declaration b words rows whose i next n
+      | true  -> (
+        let (name, type_name) := (hash_from b own next 0, hash_from b kind next 0);
+        match takes_name rows n type_name whose with
+          | true  -> keep_declaration b words rows whose i next n
+          | false -> (
+            let more := wait_for rows n name whose i 0;
+            wait_for rows more type_name whose i 0
+          )
+      )
+  )
+
+// Whether an import of the file lists a name. The type of a dictionary can come from
+// another module. Then the names there tell who needs one, and the dictionary stays.
+let takes_name : bytes -> u32 -> u32 -> u32 -> bool :=
+  | rows n hash whose -> match n with
+    | 0 -> false
+    | _ -> (
+      let at := waiting_size * (n - 1);
+      match load_word rows (at + 8) with
+        | 0 when load_word rows at = hash -> match load_word rows (at + 4) = whose with
+          | true  -> true
+          | false -> takes_name rows (n - 1) hash whose
+        | _                               -> takes_name rows (n - 1) hash whose
     )
 
 // A declaration ends in front of the next line that starts with let.
@@ -328,7 +364,7 @@ let keep_declaration : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u3
     let _ := store_word b i (load_word b i + 1);
     match import_form b i end with
       | no_import     -> (
-        let _ := note_lines b words whose (i + 4) end with_code;
+        let _ := note_lines b words whose (behind_own_name b i end) end with_code;
         n
       )
       | other_import  -> (
@@ -383,6 +419,7 @@ let name_waiting : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           let place := load_word rows (at + 8);
           let _     := match place with
             | 0 -> note_word words (load_word rows (at + 12)) hash
+            | _ when stays_in_unit b place -> 0
             | _ -> keep_declaration b words rows whose place (next_of b place) 0;
           let _ := copy_run rows (waiting_size * (n - 1)) rows at waiting_size;
           name_waiting b words rows i (n - 1) (found + 1)
@@ -503,6 +540,80 @@ let typed_name : bytes -> u32 -> u32 -> u32 :=
   | b i end -> match i + 12 < end with
     | false -> 0
     | true  -> typed_from b (path_start b i end) end
+
+// Behind the name in a declaration without a type, which does not use itself. So a type
+// that nobody else names leaves its dictionaries out of the unit.
+let behind_own_name : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> (
+    let start := path_start b i end;
+    let sign  := solid_from b (name_stop b start end) end;
+    match true with
+      | _ when end < sign + 2         -> i + 4
+      | _ when get (b, sign) < 58     -> i + 4
+      | _ when 58 < get (b, sign)     -> i + 4
+      | _ when get (b, sign + 1) = 61 -> sign
+      | _                             -> i + 4
+  )
+
+// The place of the name if the declaration is a record, as let p := (x : u32) or as
+// let p := | t -> (x : t), or zero. Only plain names may stand in front of the arrow.
+let record_name : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> (
+    let start := path_start b i end;
+    let sign  := past_blanks b (name_stop b start end) end;
+    let value := past_blanks b (sign + 2) end;
+    let open  := match get (b, value) with
+      | 124 -> behind_names b (value + 1) end
+      | _   -> value;
+    let label := past_blanks b (open + 1) end;
+    let colon := past_blanks b (name_stop b label end) end;
+    match true with
+      | _ when end < colon + 2 -> 0
+      | _ when 0 < get (b, sign) - 58 + (get (b, sign + 1) - 61) -> 0
+      | _ when 0 < get (b, open) - 40 + (get (b, colon) - 58)    -> 0
+      | _ when colon = label           -> 0
+      | _ when get (b, colon + 1) = 61 -> 0
+      | _                              -> start
+  )
+
+// Behind the arrow that follows the names from i on, or the end.
+let behind_names : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> (
+    let start := past_blanks b i end;
+    let stop  := name_stop b start end;
+    match true with
+      | _ when start < stop    -> behind_names b stop end
+      | _ when end < start + 2 -> end
+      | _ when get (b, start) * 256 + get (b, start + 1) = 11582 ->
+        past_blanks b (start + 2) end
+      | _                                                        -> end
+  )
+
+// Where the name of a dictionary stands, as in {ord_u8 : ord u8}, and the first word of its
+// type, or zeros. A type that begins with a path or a parenthesis has none.
+let dictionary_words : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b i end -> (
+    let first := match get (b, i + 4) with
+      | 123 -> i + 4
+      | _   -> end;
+    let next := solid_from b (past_byte b 125 first end) end;
+    let open := match true with
+      | _ when end < next + 1      -> first
+      | _ when get (b, next) = 123 -> next
+      | _                          -> first;
+    let own  := solid_from b (open + 1) end;
+    let sign := solid_from b (name_stop b own end) end;
+    let kind := solid_from b (sign + 1) end;
+    let stop := name_stop b kind end;
+    match true with
+      | _ when end < stop + 2      -> (0, 0)
+      | _ when stop = kind         -> (0, 0)
+      | _ when get (b, sign) < 58  -> (0, 0)
+      | _ when 58 < get (b, sign)  -> (0, 0)
+      | _ when get (b, stop) = 32  -> (own, kind)
+      | _ when get (b, stop) = 125 -> (own, kind)
+      | _                          -> (0, 0)
+  )
 
 // The start of a word if a type follows it, or zero.
 let typed_from : bytes -> u32 -> u32 -> u32 :=
