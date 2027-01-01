@@ -102,6 +102,7 @@ must fail in its last line:
 | `reject/certificates` | E38 at a certificate used to prove primality of the next number |
 | `reject/squares` | E38 at the criterion of Euler for any odd modulus, although 8 has the power 4 equal to 1 modulo 9 and is no square |
 | `reject/miller_rabin` | E38 at the power d alone, although modulo 5 the power 1 of 2 is 2 and only its square is -1 |
+| `reject/korselt` | E38 at the test of Fermat for each base of a Carmichael number, although 3 shares the factor 3 with 561 and its power 560 is not 1 modulo 561 |
 | `reject/goldwasser_micali` | E38 at a ciphertext of 1 for the product of two ciphertexts of 1, although -1 * -1 is 1 |
 | `reject/blum` | E38 at one square root that is a square modulo a product of any two odd primes, although modulo 15 both 4 and 1 are squares with the square 1 |
 | `reject/reed_solomon` | E38 at one message for a word with one error more than the code corrects |

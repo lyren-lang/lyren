@@ -1,0 +1,585 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(
+  compared, compare, back, same_number, at_most, at_least, chained, extended, minus,
+  minus_law, remainder, only_remainder,
+)
+let env.cases.(or, left, right, void, absurd, by_cases)
+let env.divisors.(
+  dvd, prime, times, image, dvd_le, dvd_pos, dvd_trans, dvd_move, dvd_rest, dvd_mul,
+  prime_dvd_mul,
+)
+let env.primes.(least_divisor, least, least_is_prime)
+let env.chinese.(coprime, coprime_dvd)
+let env.powers.(pow, pow_add, exceeds, modulo, modulo_by, modulo_times)
+let env.fermat.(pow_prime, pow_split)
+let env.orders.(unity, unity_many, without_unity, shared, shares_all, no_part)
+let env.roots.(primitive_root)
+
+// Korselt's criterion (1899): n divides a ^ n - a for each a if and only if no square
+// p * p of a prime divides n and p - 1 divides n - 1 for each prime p that divides n.
+// A composite n of this kind is a Carmichael number. Each base a prime to it passes the
+// test of Fermat, a ^ (n - 1) = 1 modulo n, so the test cannot tell n from a prime, and
+// miller_rabin.lyr is needed. 561 = 3 * 11 * 17, 1105 = 5 * 13 * 17 and
+// 1729 = 7 * 13 * 19 are the least three. fermat.lyr gives the criterion for each prime
+// of n, chinese.lyr joins the primes, and a primitive root of roots.lyr gives the other
+// way.
+//
+// n divides a ^ n - a for each a.
+let {pub} all_bases : nat -> type 0 :=
+  | n -> ∀ (a : nat) -> exceeds n (pow a n) a
+
+let {pub} squarefree : nat -> type 0 :=
+  | n -> ∀ (p : nat) -> prime p -> dvd (p * p) n -> void
+
+let {pub} korselt : nat -> type 0 :=
+  | n -> (
+    squarefree n,
+    ∀ (p : nat) -> prime p -> dvd p n -> dvd (minus p 1) (minus n 1)
+  )
+
+// a ^ p is a modulo p by fermat.lyr, so a ^ (1 + (p - 1) * k) is too.
+let stretch : ∀ (p a k : nat) -> prime p -> exceeds p (pow a (1 + minus p 1 * k)) a :=
+  opaque
+    | p a k h ->
+      elim (| (k : nat) -> exceeds p (pow a (1 + minus p 1 * k)) a) (0, refl) (
+        | (k : nat) (r : exceeds p (pow a (1 + minus p 1 * k)) a) -> (
+          r.0 * pow a (minus p 1) + (pow_prime p h a).0,
+          chained (back (pow_add a (1 + minus p 1 * k) (minus p 1))) (
+            chained (times r.1 (pow a (minus p 1))) (
+              chained (extended (pow_split a p h.0) (p * r.0 * pow a (minus p 1))) (
+                extended (pow_prime p h a).1 (p * r.0 * pow a (minus p 1))
+              )
+            )
+          )
+        )
+      ) k
+
+let stretched :
+  ∀ (p n a : nat) ->
+    prime p -> 1 ≤ n -> dvd (minus p 1) (minus n 1) -> exceeds p (pow a n) a := opaque
+      | p n a h o v -> (
+        (stretch p a v.0 h).0,
+        chained (
+          image (pow a) (chained (back (minus_law n 1 o)) (extended (back v.1) 1))
+        ) (stretch p a v.0 h).1
+      )
+
+let moved : ∀ {d m : nat} -> d = m -> ∀ (x a : nat) -> exceeds d x a -> exceeds m x a :=
+  opaque
+    | e x a u -> (u.0, chained u.1 (extended (times e u.0) a))
+
+let narrowed : ∀ (d n x a : nat) -> dvd d n -> exceeds n x a -> exceeds d x a := opaque
+  | d n x a v u -> (v.0 * u.0, chained u.1 (extended (times (back v.1) u.0) a))
+
+let join_by :
+  ∀ (p m x a : nat) -> ∀ (u : exceeds p x a) -> dvd m u.0 -> exceeds (p * m) x a :=
+  opaque
+    | p m x a u s -> (s.0, chained u.1 (extended (times (back s.1) p) a))
+
+// Nat.Coprime.mul_dvd_of_dvd_of_dvd, for x - a
+let join :
+  ∀ (p m x a : nat) ->
+    1 ≤ m -> coprime p m -> exceeds p x a -> exceeds m x a -> exceeds (p * m) x a :=
+  opaque
+    | p m x a o c u w ->
+      join_by p m x a u (
+        coprime_dvd m p u.0 o c (
+          w.0,
+          same_number (m * w.0) (p * u.0) (at_least w.1 + at_most u.1) (
+            at_least u.1 + at_most w.1
+          )
+        )
+      )
+
+// A prime has no factor in common with a number that it does not divide.
+let apart : ∀ (p m : nat) -> prime p -> (dvd p m -> void) -> coprime p m := opaque
+  | p m h no d v w ->
+    by_cases (d = 1) (h.1 d v) (| e -> e) (
+      | e -> absurd (d = 1) (no (dvd_move p d m (back e) w))
+    )
+
+let pow_pos : ∀ (a k : nat) -> 1 ≤ a -> 1 ≤ pow a k := opaque
+  | a k h ->
+    elim (| (k : nat) -> 1 ≤ pow a k) refl (
+      | (k : nat) (r : 1 ≤ pow a k) -> a * r + h
+    ) k
+
+let grows : ∀ (a n : nat) -> 1 ≤ n -> a ≤ pow a n := opaque
+  | a n o ->
+    elim (| (c : compared 1 a) -> a ≤ pow a n) (
+      | (l : 1 ≤ a) -> a * pow_pos a (minus n 1) l + at_most (pow_split a n o)
+    ) (| (g : a < 1) -> g) (compare 1 a)
+
+// Each divisor m of n up to b divides a ^ n - a.
+let below : nat -> nat -> nat -> type 0 :=
+  | n a b -> ∀ (m : nat) -> m ≤ b -> dvd m n -> exceeds m (pow a n) a
+
+// For m = p * c and a prime p, p divides a ^ n - a by stretched, c by the step before,
+// and p does not divide c, as p * p does not divide n.
+let split :
+  ∀ (n a b m p c : nat) ->
+    1 ≤ n -> korselt n -> below n a b -> m ≤ b + 1 -> dvd m n -> 2 ≤ m -> prime p ->
+    p * c = m -> exceeds m (pow a n) a := opaque
+      | n a b m p c o k r l v t h e ->
+        moved e (pow a n) a (
+          join p c (pow a n) a (dvd_pos c m t (p, e)) (
+            apart p c h (
+              | (u : dvd p c) ->
+                k.0 p h (dvd_trans (p * p) m n (u.0, chained (times u.1 p) e) v)
+            )
+          ) (stretched p n a h o (k.1 p h (dvd_trans p m n (c, e) v))) (
+            r c (
+              c * h.0 + at_most e + l + dvd_pos c m t (p, e)
+            ) (dvd_trans c m n (p, e) v)
+          )
+        )
+
+let split_least :
+  ∀ (n a b m : nat) ->
+    1 ≤ n -> korselt n -> below n a b -> m ≤ b + 1 -> dvd m n -> 2 ≤ m ->
+    (p : nat, least_divisor m p) -> exceeds m (pow a n) a := opaque
+      | n a b m o k r l v t w ->
+        split n a b m w.0 w.1.1.0.0 o k r l v t (least_is_prime m w.0 w.1) w.1.1.0.1
+
+let below_next :
+  ∀ (n a b : nat) -> 1 ≤ n -> korselt n -> below n a b -> below n a (b + 1) := opaque
+    | n a b o k r m l v ->
+      elim (| (c : compared 2 m) -> exceeds m (pow a n) a) (
+        | (t : 2 ≤ m) -> split_least n a b m o k r l v t (least m t)
+      ) (
+        | (g : m < 2) ->
+          moved (same_number 1 m (dvd_pos m n o v) g) (pow a n) a (
+            minus (pow a n) a,
+            back (minus_law (pow a n) a (grows a n o))
+          )
+      ) (compare 2 m)
+
+// Korselt's criterion, one way: the primes of n divide a ^ n - a one by one.
+let {pub} korselt_sufficient : ∀ (n : nat) -> 1 ≤ n -> korselt n -> all_bases n :=
+  opaque
+    | n o k a ->
+      elim (below n a) (
+        | (m : nat) (l : m ≤ 0) (v : dvd m n) ->
+          absurd (exceeds m (pow a n) a) (l + dvd_pos m n o v)
+      ) (| (b : nat) (r : below n a b) -> below_next n a b o k r) n n refl (1, refl)
+
+// With a = p, p * p would divide both p ^ n and p ^ n - p.
+let no_square :
+  ∀ (n p : nat) -> 1 ≤ n -> all_bases n -> prime p -> dvd (p * p) n -> void := opaque
+    | n p o f h v ->
+      p * h.0
+        + h.0
+        + dvd_le (p * p) p h.0 (
+          dvd_rest (p * p) (n * (f p).0) p (pow p n) (p * h.0 + h.0) (back (f p).1) (
+            v.0 * (f p).0,
+            times v.1 (f p).0
+          ) (
+            pow p (minus n 2),
+            chained (pow_add p (minus n 2) 2) (
+              image (pow p) (minus_law n 2 (dvd_le (p * p) n o v + p * h.0 + h.0))
+            )
+          )
+        )
+
+// No power g * (c / p) of a is 1 for the least prime p of c.
+let part_of :
+  ∀ (b a m g c : nat) ->
+    1 ≤ b -> no_part b a m -> g * c = m -> unity b a g ->
+    (p : nat, least_divisor c p) -> void := opaque
+      | b a m g c o no e u w ->
+        no w.0 (g * w.1.1.0.0) (least_is_prime c w.0 w.1) (
+          chained (times w.1.1.0.1 g) e
+        ) (unity_many b a g w.1.1.0.0 o u)
+
+// If the power g is 1 and g * c = m, then c is 1, as m is the least such power.
+let whole_at :
+  ∀ (p a m g c : nat) ->
+    1 ≤ p -> 1 ≤ m -> no_part p a m -> g * c = m -> unity p a g -> m = g := opaque
+      | p a m g c o h no e u ->
+        elim (| (t : compared 2 c) -> m = g) (
+          | (l : 2 ≤ c) -> absurd (m = g) (part_of p a m g c o no e u (least c l))
+        ) (
+          | (s : c < 2) ->
+            same_number m g (at_least e + g * s) (g * dvd_pos c m h (g, e) + at_most e)
+        ) (compare 2 c)
+
+let whole_order :
+  ∀ (p a m k : nat) -> 1 ≤ p -> 1 ≤ m -> no_part p a m -> shared p a k m -> dvd m k :=
+  opaque
+    | p a m k o h no w ->
+      dvd_move m w.0 k (
+        whole_at p a m w.0 w.1.1.1.0.0 o h no w.1.1.1.0.1 w.1.1.1.1
+      ) w.1.1.0
+
+// orderOf_dvd_of_pow_eq_one
+let order_dvd :
+  ∀ (p a m k : nat) ->
+    1 ≤ p -> 1 ≤ m -> unity p a m -> no_part p a m -> unity p a k -> dvd m k := opaque
+      | p a m k o h u no v ->
+        elim (| (c : compared 1 k) -> dvd m k) (
+          | (l : 1 ≤ k) ->
+            whole_order p a m k o h no (shares_all p a o k k m refl l v u)
+        ) (| (s : k < 1) -> (0, same_number (m * 0) k refl s)) (compare 1 k)
+
+// a ^ n = a and a ^ m = 1 modulo m + 1 give a ^ (n - 1) = 1, as a ^ (n - 1) is
+// a ^ (n - 1 + m) = a ^ n * a ^ (m - 1).
+let fermat_at :
+  ∀ (n m a : nat) ->
+    1 ≤ n -> 1 ≤ m -> unity (m + 1) a m -> modulo (m + 1) (pow a n) a ->
+    unity (m + 1) a (minus n 1) := opaque
+      | n m a o h u f ->
+        chained (back (without_unity (m + 1) a m (minus n 1) refl u)) (
+          chained (
+            image (| (t : nat) -> remainder (pow a t) (m + 1)) (
+              same_number (m + minus n 1) (n + minus m 1) (
+                at_least (minus_law m 1 h) + at_most (minus_law n 1 o)
+              ) (at_most (minus_law m 1 h) + at_least (minus_law n 1 o))
+            )
+          ) (
+            chained (
+              image (
+                | (t : nat) -> remainder t (m + 1)
+              ) (back (pow_add a n (minus m 1)))
+            ) (
+              chained (modulo_times (m + 1) (pow a n) a (pow a (minus m 1)) refl f) (
+                chained (
+                  image (| (t : nat) -> remainder (pow a t) (m + 1)) (minus_law m 1 h)
+                ) u
+              )
+            )
+          )
+        )
+
+// Korselt's criterion, the other way, for p = m + 1: a primitive root g modulo p has
+// g ^ (n - 1) = 1, so its order m divides n - 1.
+let steps_by :
+  ∀ (n m : nat) ->
+    1 ≤ n -> 1 ≤ m -> all_bases n -> dvd (m + 1) n ->
+    (a : nat, unity (m + 1) a m, no_part (m + 1) a m) -> dvd m (minus n 1) := opaque
+      | n m o h f v g ->
+        order_dvd (m + 1) g.0 m (minus n 1) refl h g.1.0 g.1.1 (
+          fermat_at n m g.0 o h g.1.0 (
+            modulo_by (m + 1) (pow g.0 n) g.0 refl (
+              narrowed (m + 1) n (pow g.0 n) g.0 v (f g.0)
+            )
+          )
+        )
+
+let steps :
+  ∀ (n m : nat) ->
+    1 ≤ n -> all_bases n -> prime (m + 1) -> dvd (m + 1) n -> dvd m (minus n 1) :=
+  opaque
+    | n m o f h v -> steps_by n m o h.0 f v (primitive_root m h)
+
+let {pub} korselt_necessary : ∀ (n : nat) -> 1 ≤ n -> all_bases n -> korselt n := opaque
+  | n o f -> (
+    | p h v -> no_square n p o f h v,
+    | p h v ->
+      steps n (minus p 1) o f (
+        elim (| (z : nat) (e : p = z) -> prime z) h (back (minus_law p 1 h.0))
+      ) (dvd_move (minus p 1 + 1) p n (minus_law p 1 h.0) v)
+  )
+
+let {pub} korselt_criterion :
+  ∀ (n : nat) -> 1 ≤ n -> (all_bases n -> korselt n, korselt n -> all_bases n) := opaque
+    | n o -> (korselt_necessary n o, korselt_sufficient n o)
+
+// If n divides a * x - a and has no factor in common with a, then it divides x - 1.
+let cancelled_by : ∀ (n x : nat) -> 1 ≤ x -> dvd n (minus x 1) -> exceeds n x 1 :=
+  opaque
+    | n x l s -> (s.0, chained (back (minus_law x 1 l)) (extended (back s.1) 1))
+
+let cancelled :
+  ∀ (n a x : nat) ->
+    1 ≤ n -> 1 ≤ x -> coprime a n -> exceeds n (a * x) a -> exceeds n x 1 := opaque
+      | n a x o l c f ->
+        cancelled_by n x l (
+          coprime_dvd n a (minus x 1) o c (
+            f.0,
+            same_number (n * f.0) (a * minus x 1) (
+              at_least f.1 + at_least (times (minus_law x 1 l) a)
+            ) (at_most f.1 + at_most (times (minus_law x 1 l) a))
+          )
+        )
+
+// Each base a prime to n + 1 passes the test of Fermat: a ^ n is 1 modulo n + 1.
+let {pub} fooled :
+  ∀ (n : nat) ->
+    korselt (n + 1) ->
+    ∀ (a : nat) -> 1 ≤ a -> coprime a (n + 1) -> exceeds (n + 1) (pow a n) 1 := opaque
+      | n k a l c ->
+        cancelled (n + 1) a (pow a n) refl (pow_pos a n l) c (
+          korselt_sufficient (n + 1) refl k a
+        )
+
+// A number from 2 on is a prime if no d from 2 with d * d up to it divides it.
+let trial :
+  ∀ (p : nat) ->
+    2 ≤ p -> (∀ (d : nat) -> 2 ≤ d -> d * d ≤ p -> dvd d p -> void) -> prime p := opaque
+      | p h t -> (
+        h,
+        | d w ->
+          elim (| (c : compared 2 d) -> or (d = 1) (d = p)) (
+            | (l : 2 ≤ d) ->
+              elim (| (c : compared 2 w.0) -> or (d = 1) (d = p)) (
+                | (j : 2 ≤ w.0) ->
+                  elim (| (c : compared d w.0) -> or (d = 1) (d = p)) (
+                    | (g : d ≤ w.0) ->
+                      absurd (or (d = 1) (d = p)) (t d l (d * g + at_most w.1) w)
+                  ) (
+                    | (g : w.0 < d) ->
+                      absurd (or (d = 1) (d = p)) (
+                        t w.0 j (w.0 * g + at_most w.1) (d, w.1)
+                      )
+                  ) (compare d w.0)
+              ) (
+                | (j : w.0 < 2) ->
+                  right (same_number d p (dvd_le d p h w) (at_least w.1 + d * j))
+              ) (compare 2 w.0)
+          ) (| (g : d < 2) -> left (same_number d 1 g (dvd_pos d p h w))) (compare 2 d)
+      )
+
+// d is k or above it.
+let from : ∀ (d k : nat) -> k ≤ d -> or (d = k) (k + 1 ≤ d) := opaque
+  | d k l ->
+    elim (
+      | (c : compared (k + 1) d) -> or (d = k) (k + 1 ≤ d)
+    ) (| (g : k + 1 ≤ d) -> right g) (
+      | (g : d < k + 1) -> left (same_number d k g l)
+    ) (compare (k + 1) d)
+
+// k * q + r = p with 0 < r < k, so d = k does not divide p.
+let not_at :
+  ∀ (d k p q r : nat) -> k * q + r = p -> r < k -> 1 ≤ r -> d = k -> dvd d p -> void :=
+  opaque
+    | d k p q r e l o f w ->
+      o + at_least (
+        chained (
+          back (only_remainder p k w.0 0 (chained (times (back f) w.0) w.1) (l + o))
+        ) (only_remainder p k q r e l)
+      )
+
+let prime_3 : prime 3 := opaque trial 3 refl (| d l s w -> d * l + 2 * l + s)
+
+let prime_5 : prime 5 := opaque trial 5 refl (
+  | d l s w ->
+    by_cases void (from d 2 l) (
+      | e -> not_at d 2 5 2 1 refl refl refl e w
+    ) (| j -> d * j + 3 * j + s)
+)
+
+let prime_7 : prime 7 := opaque trial 7 refl (
+  | d l s w ->
+    by_cases void (from d 2 l) (
+      | e -> not_at d 2 7 3 1 refl refl refl e w
+    ) (| j -> d * j + 3 * j + s)
+)
+
+let prime_11 : prime 11 := opaque trial 11 refl (
+  | d l s w ->
+    by_cases void (from d 2 l) (| e -> not_at d 2 11 5 1 refl refl refl e w) (
+      | j ->
+        by_cases void (from d 3 j) (
+          | e -> not_at d 3 11 3 2 refl refl refl e w
+        ) (| i -> d * i + 4 * i + s)
+    )
+)
+
+let prime_13 : prime 13 := opaque trial 13 refl (
+  | d l s w ->
+    by_cases void (from d 2 l) (| e -> not_at d 2 13 6 1 refl refl refl e w) (
+      | j ->
+        by_cases void (from d 3 j) (
+          | e -> not_at d 3 13 4 1 refl refl refl e w
+        ) (| i -> d * i + 4 * i + s)
+    )
+)
+
+let prime_17 : prime 17 := opaque trial 17 refl (
+  | d l s w ->
+    by_cases void (from d 2 l) (| e -> not_at d 2 17 8 1 refl refl refl e w) (
+      | j ->
+        by_cases void (from d 3 j) (| e -> not_at d 3 17 5 2 refl refl refl e w) (
+          | i ->
+            by_cases void (from d 4 i) (
+              | e -> not_at d 4 17 4 1 refl refl refl e w
+            ) (| g -> d * g + 5 * g + s)
+        )
+    )
+)
+
+let prime_19 : prime 19 := opaque trial 19 refl (
+  | d l s w ->
+    by_cases void (from d 2 l) (| e -> not_at d 2 19 9 1 refl refl refl e w) (
+      | j ->
+        by_cases void (from d 3 j) (| e -> not_at d 3 19 6 1 refl refl refl e w) (
+          | i ->
+            by_cases void (from d 4 i) (
+              | e -> not_at d 4 19 4 3 refl refl refl e w
+            ) (| g -> d * g + 5 * g + s)
+        )
+    )
+)
+
+// A prime that divides a prime is that prime.
+let only_prime : ∀ (d p : nat) -> prime d -> prime p -> dvd d p -> d = p := opaque
+  | d p h k v ->
+    by_cases (d = p) (k.1 d v) (| e -> absurd (d = p) (at_most e + h.0)) (| e -> e)
+
+// The primes that divide p * q * r for primes p, q and r are p, q and r.
+let factors_three :
+  ∀ (d p q r : nat) ->
+    prime d -> prime p -> prime q -> prime r -> dvd d (p * q * r) ->
+    or (d = p) (or (d = q) (d = r)) := opaque
+      | d p q r h i j k v ->
+        by_cases (or (d = p) (or (d = q) (d = r))) (prime_dvd_mul d p (q * r) h v) (
+          | w -> left (only_prime d p h i w)
+        ) (
+          | w ->
+            right (
+              by_cases (or (d = q) (d = r)) (prime_dvd_mul d q r h w) (
+                | x -> left (only_prime d q h j x)
+              ) (| x -> right (only_prime d r h k x))
+            )
+        )
+
+// What the criterion asks of a prime p of n
+let fits : nat -> nat -> type 0 :=
+  | n p -> (dvd (p * p) n -> void, dvd (minus p 1) (minus n 1))
+
+let square_at : ∀ (d p n : nat) -> d = p -> dvd (d * d) n -> dvd (p * p) n := opaque
+  | d p n e v -> dvd_move (p * p) (d * d) n (image (| (t : nat) -> t * t) (back e)) v
+
+let less_at : ∀ (d p m : nat) -> d = p -> dvd (minus p 1) m -> dvd (minus d 1) m :=
+  opaque
+    | d p m e v ->
+      dvd_move (minus d 1) (minus p 1) m (image (| (t : nat) -> minus t 1) e) v
+
+let three_fit :
+  ∀ (p q r : nat) ->
+    prime p -> prime q -> prime r -> fits (p * q * r) p -> fits (p * q * r) q ->
+    fits (p * q * r) r -> korselt (p * q * r) := opaque
+      | p q r i j k x y z -> (
+        | d h v ->
+          by_cases void (
+            factors_three d p q r h i j k (d * v.0, v.1)
+          ) (| e -> x.0 (square_at d p (p * q * r) e v)) (
+            | w ->
+              by_cases void w (| e -> y.0 (square_at d q (p * q * r) e v)) (
+                | e -> z.0 (square_at d r (p * q * r) e v)
+              )
+          ),
+        | d h v ->
+          by_cases (
+            dvd (minus d 1) (minus (p * q * r) 1)
+          ) (factors_three d p q r h i j k v) (
+            | e -> less_at d p (minus (p * q * r) 1) e x.1
+          ) (
+            | w ->
+              by_cases (dvd (minus d 1) (minus (p * q * r) 1)) w (
+                | e -> less_at d q (minus (p * q * r) 1) e y.1
+              ) (| e -> less_at d r (minus (p * q * r) 1) e z.1)
+          )
+      )
+
+let less_one : ∀ (x : nat) -> minus (x + 1) 1 = x := opaque
+  | x ->
+    same_number (minus (x + 1) 1) x (at_most (minus_law (x + 1) 1 refl)) (
+      at_least (minus_law (x + 1) 1 refl)
+    )
+
+let one_less :
+  ∀ (d p n k : nat) -> d = p + 1 -> p * k = n -> dvd (minus d 1) (minus (n + 1) 1) :=
+  opaque
+    | d p n k e v -> (
+      k,
+      chained (
+        times (chained (image (| (t : nat) -> minus t 1) e) (less_one p)) k
+      ) (chained v (back (less_one n)))
+    )
+
+let composite : ∀ (d n k : nat) -> 2 ≤ d -> 2 ≤ k -> d * k = n -> prime n -> void :=
+  opaque
+    | d n k i j e h ->
+      by_cases void (h.1 d (k, e)) (| f -> at_most f + i) (
+        | f -> d * j + at_most e + at_least f + i
+      )
+
+let {pub} korselt_561 : korselt 561 :=
+  opaque three_fit 3 11 17 prime_3 prime_11 prime_17 (
+    not_at 9 9 561 62 3 refl refl refl refl,
+    one_less 3 2 560 280 refl refl
+  ) (not_at 121 121 561 4 77 refl refl refl refl, one_less 11 10 560 56 refl refl) (
+    not_at 289 289 561 1 272 refl refl refl refl,
+    one_less 17 16 560 35 refl refl
+  )
+
+let {pub} korselt_1105 : korselt 1105 :=
+  opaque three_fit 5 13 17 prime_5 prime_13 prime_17 (
+    not_at 25 25 1105 44 5 refl refl refl refl,
+    one_less 5 4 1104 276 refl refl
+  ) (not_at 169 169 1105 6 91 refl refl refl refl, one_less 13 12 1104 92 refl refl) (
+    not_at 289 289 1105 3 238 refl refl refl refl,
+    one_less 17 16 1104 69 refl refl
+  )
+
+let {pub} korselt_1729 : korselt 1729 :=
+  opaque three_fit 7 13 19 prime_7 prime_13 prime_19 (
+    not_at 49 49 1729 35 14 refl refl refl refl,
+    one_less 7 6 1728 288 refl refl
+  ) (
+    not_at 169 169 1729 10 39 refl refl refl refl,
+    one_less 13 12 1728 144 refl refl
+  ) (not_at 361 361 1729 4 285 refl refl refl refl, one_less 19 18 1728 96 refl refl)
+
+// A Carmichael number: no prime, but a ^ n is a modulo n for each a. The checker
+// cannot state this for 561 itself, since pow a 561 for a variable a goes past its
+// depth (#10589). So the examples below are the two parts that carmichael_of needs.
+let {pub} carmichael : nat -> type 0 :=
+  | n -> (prime n -> void, all_bases n)
+
+let {pub} carmichael_of :
+  ∀ (n : nat) -> 1 ≤ n -> (prime n -> void) -> korselt n -> carmichael n := opaque
+    | n o c k -> (c, korselt_sufficient n o k)
+
+let {pub} composite_561 : prime 561 -> void := composite 3 561 187 refl refl refl
+
+let {pub} composite_1105 : prime 1105 -> void := composite 5 1105 221 refl refl refl
+
+let {pub} composite_1729 : prime 1729 -> void := composite 7 1729 247 refl refl refl
+
+// The test of Fermat with each base prime to n + 1, as a proof that n + 1 is a prime
+let {pub} coprime_test : type 0 :=
+  ∀ (n : nat) ->
+    (∀ (a : nat) -> 1 ≤ a -> coprime a (n + 1) -> exceeds (n + 1) (pow a n) 1) ->
+    prime (n + 1)
+
+let refuted :
+  ∀ (n : nat) -> korselt (n + 1) -> (prime (n + 1) -> void) -> coprime_test -> void :=
+  opaque
+    | n k c t -> c (t n (fooled n k))
+
+let {pub} not_coprime_test : coprime_test -> void :=
+  refuted 560 korselt_561 composite_561
+
+// The test of Fermat as if it passed for each base of a Carmichael number
+let {pub} every_base : type 0 :=
+  ∀ (n : nat) -> korselt (n + 1) -> ∀ (a : nat) -> 1 ≤ a -> exceeds (n + 1) (pow a n) 1
+
+// A prime p of n has no power that is 1 modulo n.
+let shared_base :
+  ∀ (p n k : nat) -> 2 ≤ p -> dvd p n -> exceeds n (pow p (k + 1)) 1 -> void := opaque
+    | p n k h v u ->
+      dvd_le p 1 refl (
+        dvd_rest p (n * u.0) 1 (pow p (k + 1)) h (back u.1) (
+          dvd_mul p n u.0 v
+        ) (pow p k, refl)
+      ) + h
+
+// 3 divides 561, so 3 ^ 560 is not 1 modulo 561.
+let {pub} not_every_base : every_base -> void := opaque
+  | all -> shared_base 3 561 559 refl (187, refl) (all 560 korselt_561 3 refl)

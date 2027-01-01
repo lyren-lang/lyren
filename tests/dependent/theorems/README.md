@@ -89,6 +89,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [certificates.lyr](certificates.lyr) | lucas.lyr, roots.lyr | For positive n, `n + 1` is prime if and only if it has a Lucas certificate |
 | [squares.lyr](squares.lyr) | lucas.lyr, roots.lyr | A number without the factor p is a square modulo a prime `p = 2 * m + 1` if and only if its power m is 1 (Euler's criterion), and otherwise this power is -1 (Legendre symbol). So one power decides whether a number is a square, as the test of Solovay and Strassen and the decryption of Goldwasser and Micali need. For a prime `4 * k + 3` the power `k + 1` of a square is a root of it (Rabin), and -1 is a square if and only if m is even. Without a prime this fails: 8 has the power 4 equal to 1 modulo 9 and is no square |
 | [miller_rabin.lyr](miller_rabin.lyr) | squares.lyr | For a prime `n + 1` with `n = 2 ^ s * d`, the power d of a number without the factor `n + 1` is 1, or one of its squarings before the power n is -1 (Miller and Rabin). So a number for which neither holds shows that `n + 1` is no prime. Fermat's test with the base 2 accepts 561, but 2 is such a witness for it. Key generation for RSA runs this test |
+| [korselt.lyr](korselt.lyr) | roots.lyr, chinese.lyr | n divides `a ^ n - a` for each a if and only if no square of a prime divides n and `p - 1` divides `n - 1` for each prime p of n (Korselt's criterion). 561 = 3 * 11 * 17, 1105 = 5 * 13 * 17 and 1729 = 7 * 13 * 19 satisfy it and are no primes (Carmichael numbers). So each base without a common factor with 561 passes the test of Fermat, the test with all these bases proves no prime, and miller_rabin.lyr is needed. A base with a common factor fails it, as 3 does for 561 |
 | [goldwasser_micali.lyr](goldwasser_micali.lyr) | squares.lyr | Modulo a prime `p = 2 * m + 1`, the power m of a product is the product of the powers m, so the Legendre symbol is multiplicative: a product is a square if both or neither of two numbers without the factor p are squares. Goldwasser and Micali send 0 as `x * x` and 1 as `y * x * x` for a y that is no square. Euler's criterion reads the bit back, a number has one reading, and the product of two ciphertexts encrypts the exclusive or of their bits. With a square y the ciphertext of 1 reads as 0 |
 | [blum.lyr](blum.lyr) | goldwasser_micali.lyr, rabin.lyr | For primes `p = 4 * a + 3` and `q = 4 * b + 3`, -1 is no square modulo either (`ZMod.exists_sq_eq_neg_one_iff`), so of x and -x exactly one is a square modulo each. So of the four roots of the square of x modulo `n = p * q` exactly one is a square, and squaring takes the squares modulo n one to one to each other (Blum). The owner of p and q finds that root of c with the powers `a + 1` of c modulo p and `b + 1` modulo q, and so decrypts each x that is a square, as the generator of Blum, Blum and Shub and the cipher of Blum and Goldwasser need. Modulo 21 = 3 * 7 the square 4 has the roots 2, 5, 16 and 19, and only 16 is a square. With the prime 5 the squares 4 and 1 have the same square modulo 15 |
 | [residues.lyr](residues.lyr) | fermat.lyr | Numbers with the same remainder by their difference, and the inverse modulo a prime. The next files share this |
@@ -184,6 +185,16 @@ fails, the log shows the first line of the reply of the checker below its name.
   Mathlib was found. A Lean project of Hanwen Zhu proves the bound. The powers of 2
   modulo 561 stand in a type of their own, as in lucas.lyr, so that no conversion
   computes `2 ^ 560`.
+- **Carmichael numbers.** korselt.lyr takes each base, as Korselt did. `Nat.IsCarmichael`
+  of Mathlib takes the bases without a common factor with n, and a composite n above 2.
+  `Nat.isCarmichael_iff_korselt` is the criterion there. With each base, a primitive
+  root modulo p suffices for the other way, and none modulo `p * p` is needed. `fooled`
+  gives the test of Fermat for the bases without a common factor. Mathlib states
+  `Nat.isCarmichael_561` as one fact. The file cannot, since a type with `pow a 561` for
+  a variable a goes past the depth of the checker
+  ([#10589](https://github.com/lyren-lang/lyren/issues/10589)). So it has
+  `carmichael_of` and the two parts for each example. The primes up to 19 come from
+  trial division up to their square roots.
 - **Bits by residues.** goldwasser_micali.lyr reads a bit modulo the prime p, as
   the owner of the key does with one factor of the public modulus `p * q`. It proves no
   secrecy: that rests on the assumption that squares modulo `p * q` cannot be told
