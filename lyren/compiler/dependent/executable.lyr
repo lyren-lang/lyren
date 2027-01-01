@@ -1,19 +1,18 @@
 // Only this entry prints a rejection as a line of its own and an expanded
 // preview, so the editor and goal units that link display.lyr leave them out.
 
-// The arena of the checker needs eight MiB. An audit and an export keep every proof of
-// the unit in it and take up to three more behind it. One size for all requests lets the
-// optimizer settle each test of it.
+// The checker has a 32 MB arena. An audit and an export keep every proof of the
+// unit in it. One size for all checks lets the optimizer settle each test of it.
 //
 // The budget of a program grows with its memory, by five billion steps for each MiB. A check
 // takes one module, but an audit and an export take all modules of the unit again, and two
 // theorems with their imports can need 80 billion. So this asks for more than it touches.
 let env.memory := 64
 
-let env.core.bool.(false, true)
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(alloc, bytes)
+let env.s0.mem.(alloc, bytes, size)
 let env.package.dependent.arena
 let env.package.dependent.arena.(error_position, failed, load32, store32)
 let env.package.dependent.declarations
@@ -22,7 +21,7 @@ let env.package.dependent.display.(display_type, mismatch, type_symbols, write_f
 let env.package.dependent.export.(write_export)
 let env.package.dependent.arena.(at_pos, first, second, third)
 let env.package.dependent.facts.(capacity_detail, duplicate_detail, print_slice)
-let env.package.dependent.facts.(ingest, ingest_up_to, print_text)
+let env.package.dependent.facts.(ingest_up_to, print_text)
 let env.package.dependent.modules
 let env.package.dependent.specialize.(specialize)
 
@@ -34,9 +33,14 @@ let env.package.dependent.specialize.(specialize)
 // dependent, as one that imports modules is.
 let main : u32 -> u32 :=
   | _ -> (
-    let b     := alloc arena.roomy;
-    let mode  := request b (read 0);
-    let known := load32 b (arena.accepted b);
+    let key := read 0;
+    let b   := match automatic key with
+      | true  -> alloc (64 + preview_bytes + 4)
+      | false -> alloc arena.roomy;
+    let mode  := request b key;
+    let known := match key with
+      | 75 -> load32 b (arena.accepted b)
+      | _  -> 0;
     match mode with
       | 76 -> policy_request b mode known
       | 69 -> policy_request b mode known
@@ -54,22 +58,30 @@ let ordinary : bytes -> u32 -> u32 -> u32 :=
       )
   )
 
+// Inspect the same prefix as ingest in facts.lyr.
+let preview_bytes := 131072
+
 let read_unit : bytes -> u32 -> u32 :=
   | b known -> match known with
-    | 0 -> ingest b 0
-    | _ -> ingest_up_to b joined_bytes 0
+    | 0 -> ingest_up_to b preview_bytes 0
+    | _ -> ingest_up_to b joined_bytes  0
 
 let dispatch : bytes -> u32 -> u32 -> u32 :=
   | b n mode -> match mode with
     | 68  -> dependent_request b n mode
     | 80  -> dependent_request b n mode
     | 88  -> dependent_request b n mode
-    | 65  -> automatic_request b n mode
-    | 84  -> automatic_request b n mode
-    | 10  -> automatic_request b n mode
     | 116 -> dependent_request b n 84
-    | 71  -> automatic_request b n mode
-    | _   -> write 256
+    | _ when automatic mode -> automatic_request b n mode
+    | _                     -> write 256
+
+let automatic : u32 -> bool :=
+  | mode -> match mode with
+    | 65 -> true
+    | 84 -> true
+    | 10 -> true
+    | 71 -> true
+    | _  -> false
 
 // K and a line with a number stand in front of the letter if the first bytes of the unit,
 // as many as that, are modules that the kernel has accepted.
@@ -166,7 +178,19 @@ let automatic_request : bytes -> u32 -> u32 -> u32 :=
     | false -> write 83
     | true  -> match mode with
       | 71 -> write 68
-      | _  -> dependent_request b n mode
+      | _  -> dependent_request (for_check b n) n mode
+
+// Only K has a prefix to validate and already holds the checker arena.
+// Delay the allocation otherwise so delegation to C0 stays within the pages
+// stored by Coda's interpreter. Copy whole words including any final partial one.
+let for_check : bytes -> u32 -> bytes :=
+  | text n -> match size text = arena.roomy with
+    | true  -> text
+    | false -> (
+      let b := alloc arena.roomy;
+      let _ := declarations.copy text 64 b 64 ((n + 3) / 4 * 4);
+      b
+    )
 
 // L and E read a byte count, LF, the unit, a space and the policy.
 // The count excludes the space that becomes the source sentinel.
