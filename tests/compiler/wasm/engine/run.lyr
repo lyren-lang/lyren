@@ -63,7 +63,8 @@ let control : bytes -> u32 -> u32 -> u32 :=
     | 19 -> calls.tail_indirect vm at
     | _  -> calls.indirect vm at
 
-// Decoding admits the empty type of a block and that of one value. A body starts behind it.
+// Decoding admits the empty type of a block, that of one value, and for a loop the number of
+// a type with one input. A body starts behind it.
 let enter_block : bytes -> u32 -> u32 -> u32 :=
   | vm kind at -> (
     let _ := push_control vm kind (at + 1);
@@ -79,13 +80,17 @@ let push_control : bytes -> u32 -> u32 -> u32 :=
         let at := control_at count;
         let _  := put (vm, at, kind);
         let _  := set_word vm (at + 4) start;
-        let _  := set_half vm (at + 8) (half_at vm layout.values);
+        let _  := set_half vm (at + 8) (half_at vm layout.values - has_input vm start);
         set_half vm layout.controls (count + 1)
       )
   )
 
+// The number of a type is below 64.
+let has_input : bytes -> u32 -> u32 :=
+  | vm start -> flag (get (vm, start - 1) < 64)
+
 // A control entry is its kind, the start of its body and the value count
-// at entry. Kinds: 0 block, 1 loop, 2 if. While a body is decoded, the entry of a depth has
+// at entry, without an input. Kinds: 0 block, 1 loop, 2 if. While a body is decoded, the entry of a depth has
 // the opcode there, see open_part. The type of the block stands in front of its body.
 let control_at : u32 -> u32 :=
   | index -> layout.controls_at + index * 12
@@ -143,6 +148,7 @@ let {super} after_immediates : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when op < 5  -> match leb.byte_at vm at limit with
       | 64 -> at + 1
       | tag when tag - 124 < 4 -> at + 1
+      | tag when op = 3        -> calls.loop_type vm tag (at + 1)
       | _                      -> invalid vm
     | _ when op = 5  -> at
     | _ when op < 11 -> invalid vm
@@ -272,9 +278,7 @@ let close_control : bytes -> u32 -> u32 :=
   )
 
 let has_result : bytes -> u32 -> bool :=
-  | vm index -> match get (vm, word_at vm (control_at index + 4) - 1) with
-    | 64 -> false
-    | _  -> true
+  | vm index -> 64 < get (vm, word_at vm (control_at index + 4) - 1)
 
 let check_result : bytes -> u32 -> u32 -> u32 :=
   | vm index place -> (
@@ -324,8 +328,8 @@ let branch : bytes -> u32 -> u32 :=
       | _ -> jump_to_label vm (half_at vm layout.controls - (depth + 1))
   )
 
-// A branch drops the values above its label, but for the result of the block. A loop label
-// stays open and restarts its body. Other labels close and continue past their end.
+// A branch drops the values above its label, but for the result of a block or the input of a
+// loop. A loop label stays open and restarts its body. Other labels close and continue past their end.
 let jump_to_label : bytes -> u32 -> u32 :=
   | vm index -> (
     let at    := control_at index;
@@ -333,7 +337,9 @@ let jump_to_label : bytes -> u32 -> u32 :=
     let count := half_at vm (at + 8);
     match get (vm, at) with
       | 1 -> (
-        let _ := set_half vm layout.values count;
+        let _ := match has_input vm start with
+          | 0 -> set_half vm layout.values count
+          | _ -> keep_result vm count;
         let _ := set_half vm layout.controls (index + 1);
         start
       )

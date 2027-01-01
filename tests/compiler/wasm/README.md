@@ -161,7 +161,8 @@ Beyond the MVP the engine knows functions with several results, `return_call`, `
 on a memory that is not shared. Decoding checks every body before
 anything runs: each opcode is one the engine executes, immediates end
 inside the body, blocks nest, and indices of locals, globals, functions
-and types exist, and an `else` follows its `if`. `br_table`, blocks with a type, rotations,
+and types exist, and an `else` follows its `if`. A loop can have a type with one input and
+no result. `br_table`, other blocks with the number of a type, rotations,
 `ne`, `gt`, `ge`, `abs`, `neg`, `ceil`, `floor`, `trunc`, `nearest`, `min`, `max` and
 `copysign` of floats, and the other MVP opcodes are refused rather than guessed.
 

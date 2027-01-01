@@ -173,7 +173,7 @@ that writes a file and reads it again about 3,200, and the one above, which does
 `wasip2` it grew from 20,682 to 21,187 bytes. A component also says each type of the
 interface that it uses, and has the modules that join a file to a stream.
 
-A program that writes has about 105 bytes for a full output. A host such as Node gives a
+A program that writes in one place has about 90 bytes for a full output, and others about 105. A host such as Node gives a
 pipe that does not block, and `fd_write` answers `EAGAIN` (6) once the reader is slow. The
 program then waits in `poll_oneoff` until the pipe has room and goes on with the rest. If
 the wait fails, as for a closed pipe, the next answer of `fd_write` counts. A component has
@@ -267,9 +267,9 @@ settings that it chose for each compiler. The first three are those of
 
 | Program | `wasip1` | `wasip2` | `wasip3` | Wado | C | MoonBit | Zig | Rust |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [hello](../../tests/next/commands/hello.lyr), a line of text | 303 | 780 | 985 | 3,426 | 5,939 | 9,313 | 31,421 | 37,429 |
-| [pi](../../tests/next/commands/pi.lyr), a sum of 1,000,000 floats and its text | 4,646 | 5,166 | 5,389 | 7,587 | 18,861 | 23,593 | 36,087 | 56,811 |
-| [gunzip](../../tests/next/commands/gunzip.lyr), from the input to the output | 8,928 | 9,882 | 10,124 | 26,106 | 36,316 | | 47,393 | 91,141 |
+| [hello](../../tests/next/commands/hello.lyr), a line of text | 289 | 780 | 985 | 3,426 | 5,939 | 9,313 | 31,421 | 37,429 |
+| [pi](../../tests/next/commands/pi.lyr), a sum of 1,000,000 floats and its text | 4,586 | 5,125 | 5,348 | 7,587 | 18,861 | 23,593 | 36,087 | 56,811 |
+| [gunzip](../../tests/next/commands/gunzip.lyr), from the input to the output | 8,544 | 9,498 | 9,740 | 26,106 | 36,316 | | 47,393 | 91,141 |
 
 Its page says that Wado makes components of Preview 3, and that the C, Zig, Rust and MoonBit
 programs are modules for Preview 1. So `wasip3` stands beside the first and `wasip1` beside

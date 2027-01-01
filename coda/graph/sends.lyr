@@ -1,0 +1,67 @@
+// A `send` of a command that has the first 48 bytes of the memory for its host. Another
+// command has a function for it, see wasi_streams.lyr.
+//
+//   0   a list of one range: its address and its length
+//   8   how many bytes the host took
+//   12  how many events there were
+//   16  a subscription, and then the event
+//
+// The host answers with an error number, and the program gets -1 for each of them. EAGAIN,
+// which Preview 1 has as 6, comes from a pipe that does not block and is full. Then
+// `poll_oneoff`, the import behind `fd_write`, waits until the stream takes bytes. Each
+// `send` calls one function for that, but the only one of a module has the loop right there.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.binary
+
+let env.package.graph.slots
+
+let env.package.graph.setting
+
+// The number of the stream is on the stack, and the range stands in the memory.
+let {pub} called : bytes -> u32 -> u32 :=
+  | b at -> asked b at |> binary.text b "\x04\x7f\x41\x7f\x05\x41\x00\x28\x02\x08\x0b"
+
+let asked : bytes -> u32 -> u32 :=
+  | b at -> (
+    let next := binary.text b "\x41\x00\x41\x01\x41\x08\x10" at;
+    binary.number b (setting.sender b) next
+  )
+
+// The same with the loop. The stream is a literal or in a local, and so is the result V if
+// something reads it. After an error of the wait or of its event, one more call says what is
+// wrong, and its answer counts. So the loop has an input: whether it can wait.
+let {pub} alone : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b stream v at -> (
+    let is_read := slots.nowhere < slots.home b v;
+    let next    := binary.text b "\x41\x01\x03" at
+      |> binary.signed b (setting.turn_type b) 0
+      |> slots.fetch b stream
+      |> asked b;
+    let error := match is_read with
+      | true  -> slots.keep b v next |> slots.fetch b v
+      | false -> next;
+    let end := waited b stream error;
+    match is_read with
+      | true  ->
+        binary.text b "\x41\x7f\x41\x00\x28\x02\x08" end
+          |> slots.fetch b v
+          |> binary.byte b 27
+          |> slots.keep  b v
+      | false -> end
+  )
+
+// Go on behind the loop unless the error on the stack is EAGAIN. Else ask for an event of
+// the kind 2, that the stream takes bytes, and begin the loop again.
+let waited : bytes -> u32 -> u32 -> u32 :=
+  | b stream at ->
+    binary.text b "\x41\x06\x46\x71\x04\x40\x41\x00\x41\x02\x3a\x00\x18\x41\x00" at
+      |> slots.fetch b stream
+      |> binary.text b "\x36\x00\x20\x41\x10\x41\x10\x41\x01\x41\x0c\x10"
+      |> binary.number b (setting.sender b + 1)
+      |> binary.text   b "\x41\x00\x2f\x00\x18\x72\x45\x0c\x01\x0b\x0b"
+
+// The type of that loop, behind the others of the module. Without a loop nothing has it.
+let {pub} loop_type : bytes -> u32 -> u32 :=
+  | b at -> binary.text b "\x60\x01\x7f\x00" at
