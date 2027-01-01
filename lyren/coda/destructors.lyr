@@ -66,11 +66,17 @@ let des_owner : bytes -> u32 -> u32 :=
       | false -> 0
       | true  -> (
         let input := resolve e (type_first e arrow);
-        match type_kind e input = type_nominal with
-          | false -> 0
-          | true  -> type_first e input + 1
+        des_head e input
       )
   )
+
+// One more than the declaration of a type of its own or of a record with parameters,
+// which has one destructor for all arguments. Zero for any other type.
+let des_head : bytes -> u32 -> u32 :=
+  | e t -> match type_kind e t with
+    | 6 -> type_first  e t + 1
+    | 43 when family_record e (type_second e t) -> type_second e t + 1
+    | _                                         -> 0
 
 let des_add : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f owner decl at -> (
@@ -96,9 +102,12 @@ let des_enter : bytes -> bytes -> u32 -> u32 -> u32 :=
       match des_find_row_of f decl (load_word f des_count_off) with
         | false -> 0
         | true  -> (
-          let alone := match fn_id = decl with
-            | true  -> 0
-            | false -> 1;
+          // An instance for some arguments is the whole destructor.
+          let input := resolve e (type_first e (resolve e ty));
+          let alone := match true with
+            | _ when fn_id = decl -> 0
+            | _ when type_kind e input = type_nominal -> 1
+            | _                                       -> 0;
           let _ := store_word f des_leaves_off alone;
           store_word f des_now_off (des_owner e ty)
         )
@@ -125,7 +134,13 @@ let des_splits : bytes -> bytes -> u32 -> u32 -> bool :=
   | e f ty at -> match true with
     | _ when load_word f des_now_off = 0    -> false
     | _ when load_word f des_leaves_off = 1 -> false
-    | _ -> dr_type_has e f (type_first e (resolve e ty)) at true
+    | _ when dr_type_has e f (type_first e (resolve e ty)) at true -> (
+      let input := resolve e (type_first e (resolve e ty));
+      match type_kind e input = type_nominal with
+        | true  -> true
+        | false -> 0 < unsupported e missing_memory at
+    )
+    | _                                                            -> false
 
 // The function with only the body of the destructor of a type. It is an instance of
 // its own, without anything to put in.
@@ -191,7 +206,7 @@ let des_end_fields : bytes -> bytes -> bytes -> u32 -> u32 :=
       | slot -> (
         let row := dr_entry_row (slot - 1);
         let t   := resolve e (load_word f (row + 4));
-        match type_kind e t = type_nominal with
+        match 0 < des_head e t with
           | false -> 0
           | true  -> (
             let under := new_type e type_layout_of t (type_second e t) 0 nowhere;
@@ -203,12 +218,7 @@ let des_end_fields : bytes -> bytes -> bytes -> u32 -> u32 :=
 let des_is_now : bytes -> bytes -> u32 -> bool :=
   | e f ty -> match load_word f des_now_off with
     | 0     -> false
-    | owner -> (
-      let t := resolve e ty;
-      match type_kind e t = type_nominal with
-        | false -> false
-        | true  -> type_first e t + 1 = owner
-    )
+    | owner -> des_head e (resolve e ty) = owner
 
 // Whether the parts of a nominal type can go one by one.
 let des_opens : bytes -> bytes -> u32 -> bool :=
@@ -221,10 +231,9 @@ let des_find : bytes -> bytes -> u32 -> u32 :=
   | e f ty -> match load_word f des_count_off with
     | 0 -> 0
     | n -> (
-      let t := resolve e ty;
-      match type_kind e t = type_nominal with
-        | false -> 0
-        | true  -> des_find_row f (type_first e t + 1) n
+      match resolve e ty |> des_head e with
+        | 0     -> 0
+        | owner -> des_find_row f owner n
     )
 
 let des_find_row : bytes -> u32 -> u32 -> u32 :=
@@ -244,12 +253,57 @@ let des_make : bytes -> bytes -> u32 -> u32 -> u32 :=
     | 0    -> 0
     | decl -> match des_is_now e f ty with
       | true  -> unsupported e missing_memory at
-      | false -> (
-        let _ := match dr_type_has e f ty at true with
+      | false -> des_enqueue e f (decl - 1) ty at
+
+// A type that leads back to itself also needs the function with only the body. There is
+// none yet for a record with parameters.
+let des_enqueue : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f decl ty at -> (
+    let t      := resolve e ty;
+    let plain  := type_kind e t = type_nominal;
+    let cyclic := dr_type_has e f ty at true;
+    match true with
+      | _ when plain  -> (
+        let _ := match cyclic with
           | false -> 0
-          | true  -> des_body e f (type_first e (resolve e ty) + 1) at;
-        inst_enqueue_mono e f (decl - 1) at
+          | true  -> des_body e f (type_first e t + 1) at;
+        inst_enqueue_mono e f decl at
       )
+      | _ when cyclic -> unsupported e missing_memory at
+      | _ -> (
+        let (_, _) := des_instance e f decl ty at;
+        0
+      )
+  )
+
+// The function that the destructor of a record is for these arguments, and its arrow.
+let des_instance : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f decl ty at -> (
+    let arrow := resolve e (declaration_type e decl);
+    let sp    := load_word f inst_tmp_sp_off;
+    match sp < inst_tmp_depth_lim with
+      | false -> (unsupported e missing_generic at, 0)
+      | true  -> (
+        let fr   := inst_tmp_base + sp * inst_tmp_stride;
+        let _    := store_word f inst_tmp_sp_off (sp + 1);
+        let _    := store_word f fr 0;
+        let _    := store_word f (fr + 4)  0;
+        let _    := store_word f (fr + 8)  0;
+        let _    := store_word f (fr + 12) 0;
+        let _    := inst_collect_params e f fr arrow at;
+        let _    := inst_match_type e f fr (type_first e arrow) ty at;
+        let made := match inst_frame_complete e f fr at with
+          | false -> (unsupported e missing_generic at, 0)
+          | true  -> (
+            let _     := inst_load_tmp_into_e e f fr;
+            let given := coda_subst_type e arrow;
+            let _     := inst_restore_cur e f;
+            inst_intern e f decl fr given at
+          );
+        let _ := store_word f inst_tmp_sp_off sp;
+        made
+      )
+  )
 
 // Call the destructor of the value that a drop function got. If no function makes a value
 // of the type, a program has none to drop. A value from outside of another module has no
@@ -257,7 +311,10 @@ let des_make : bytes -> bytes -> u32 -> u32 -> u32 :=
 let des_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f ty vs at -> (
     let decl   := des_find e f ty - 1;
-    let queued := get (f, inst_base + inst_decl_q_pos + decl) % 2;
+    let plain  := type_kind e (resolve e ty) = type_nominal;
+    let queued := match plain with
+      | true  -> get (f, inst_base + inst_decl_q_pos + decl) % 2
+      | false -> 2;
     match queued with
       | 0 -> match links_asked f with
         | false -> unsupported e missing_memory (des_place f decl)
@@ -265,14 +322,20 @@ let des_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           let _ := ir_end_trap f;
           ir_empty_block_at e f at |> ir_enter_block f
         )
-      | _ -> des_give e f decl decl vs (coda_flat_count e f ty at) at
+      | 1 -> des_give e f decl (declaration_type e decl) vs
+        (coda_flat_count e f ty at) at
+      | _ -> (
+        let (id, arrow) := des_instance e f decl ty at;
+        match elaborate_failed e with
+          | true  -> 0
+          | false -> des_give e f id arrow vs (coda_flat_count e f ty at) at
+      )
   )
 
-// Call a function with the input of the destructor `decl`. What lies in memory moves to
+// Call a function with the input of a destructor of type `ty`. What lies in memory moves to
 // the frame of the function, as for any other call.
 let des_give : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f id decl vs vc at -> (
-    let ty := declaration_type e decl;
+  | e f id ty vs vc at -> (
     let (gs, gc) := fr_prepare_call_args e f ty 1 vs vc false at;
     let _ := emit_call e f id gs gc 0 at;
     0
@@ -282,13 +345,14 @@ let des_give : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // drop loop, which goes on with what is in there.
 let des_call_body : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f t here off at -> (
-    let row  := des_row_from f (type_first e t + 1) des_rows_base;
+    let row  := des_row_from f (des_head e t) des_rows_base;
     let body := load_word f (row + 12);
     match body with
       | 0 -> unsupported e missing_memory (load_word f (row + 8))
       | _ -> (
         let (vs, vc) := coda_layout_load e f t here off false at;
-        des_give e f body (load_word f (row + 4)) vs vc at
+        let ty := declaration_type e (load_word f (row + 4));
+        des_give e f body ty vs vc at
       )
   )
 
@@ -434,6 +498,7 @@ let des_reaches : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       | kind when is_end kind        -> true
       | 33 -> des_both_reach e f t next at
       | 43 -> match true with
+        | _ when 0 < des_find e f t              -> true
         | _ when coda_is_heap_sum e t            -> true
         | _ when own_cycle e f (type_second e t) -> true
         | _ when family_record e (type_second e t) ->

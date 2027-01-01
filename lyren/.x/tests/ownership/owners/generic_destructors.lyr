@@ -1,0 +1,382 @@
+// MEM.OWN - 26, Destruction. One destructor belongs to the head of a type, so stream a
+// has it for every a. Each use runs the instance for its argument.
+
+// One destructor serves every argument, in reverse order.
+let one_for_each_argument := (
+  id := "MEM.OWN.407",
+  source := raw """
+    let stream :=
+      | a -> (state : box u32, buffer : box a)
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | _       -> log "closed 2"
+
+    let drop : stream a -> () / log :=
+      | s -> close s.state
+
+    let main :=
+      | () -> (
+        let s := stream (state := box (u32 1), buffer := box (u32 7));
+        let t := stream (state := box (u32 2), buffer := box true);
+        log "made"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("made", "closed 2", "closed 1"),
+    native := pass,
+  ),
+)
+
+// The destructor needs only the state, so the buffer can leave before it runs.
+let moved_buffer := (
+  id := "MEM.OWN.408",
+  source := raw """
+    let stream :=
+      | a -> (state : box u32, buffer : box a)
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | _       -> log "closed 2"
+
+    let drop : stream a -> () / log :=
+      | s -> close s.state
+
+    let take : box u32 -> u32 :=
+      | (box n) -> n
+
+    let main :=
+      | () -> (
+        let s := stream (state := box (u32 1), buffer := box (u32 7));
+        let b := s.buffer;
+        log "made";
+        take b
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("made", "closed 1"),
+    native := pass,
+  ),
+)
+
+// The state has to stay for the destructor.
+let needed_field := (
+  id := "MEM.OWN.409",
+  source := raw """
+    let stream :=
+      | a -> (state : box u32, buffer : box a)
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | _       -> log "closed 2"
+
+    let drop : stream a -> () / log :=
+      | s -> close s.state
+
+    let take : box u32 -> u32 :=
+      | (box n) -> n
+
+    let main :=
+      | () -> (
+        let s := stream (state := box (u32 1), buffer := box (u32 7));
+        let b := s.state;
+        take b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 17, text := "s.state"),
+    message := "The destructor reads the state.",
+  ),
+)
+
+// A failure ahead of the written drop still runs it, in the unwinding of the run.
+let failure_before_drop := (
+  id := "MEM.OWN.410",
+  source := raw """
+    let stream :=
+      | a -> (state : box u32, buffer : box a)
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | _       -> log "closed 2"
+
+    let drop : stream a -> () / log :=
+      | s -> close s.state
+
+    let main :=
+      | () ->
+        let _ := with attempt u32
+          let s := stream (state := box (u32 1), buffer := box (u32 7))
+          fail (u32 4)
+          log "no"
+          drop s
+        log "caught"
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, trace := ("closed 1", "caught"), native := pass),
+)
+
+// An owner without a name ends with the call that borrows it.
+let lent_without_name := (
+  id := "MEM.OWN.411",
+  source := raw """
+    let stream :=
+      | a -> (state : box u32, buffer : box a)
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | _       -> log "closed 2"
+
+    let drop : stream a -> () / log :=
+      | s -> close s.state
+
+    let open : u32 -> stream u32 / alloc, fail oom :=
+      | n -> stream (state := box n, buffer := box (u32 7))
+
+    let peek : ref (stream u32) -> u32 :=
+      | s -> look s.buffer
+
+    let look : ref (box u32) -> u32 :=
+      | (box n) -> n + 0
+
+    let main :=
+      | () -> (
+        let n := peek (ref (open (u32 1)));
+        log "after";
+        n
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("closed 1", "after"),
+    native := pass,
+  ),
+)
+
+// The closure takes the buffer, and the caller still runs the destructor.
+let field_in_closure := (
+  id := "MEM.OWN.412",
+  source := raw """
+    let stream :=
+      | a -> (state : box u32, buffer : box a)
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | _       -> log "closed 2"
+
+    let drop : stream a -> () / log :=
+      | s -> close s.state
+
+    let open : u32 -> stream u32 / alloc, fail oom :=
+      | n -> stream (state := box n, buffer := box (u32 7))
+
+    let take : box u32 -> u32 :=
+      | (box n) -> n
+
+    let main :=
+      | () -> (
+        let s := open (u32 1);
+        let f :=
+          | () -> take s.buffer;
+        log "made";
+        f ()
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("made", "closed 1"),
+    native := pass,
+  ),
+)
+
+// A refilled field drops with the rest of the record.
+let refilled_buffer := (
+  id := "MEM.OWN.413",
+  source := raw """
+    let stream :=
+      | a -> (state : box u32, buffer : box a)
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | _       -> log "closed 2"
+
+    let drop : stream a -> () / log :=
+      | s -> close s.state
+
+    let take : box u32 -> u32 :=
+      | (box n) -> n
+
+    let look : ref (box u32) -> u32 :=
+      | (box n) -> n + 0
+
+    let main :=
+      | () -> (
+        let s := mut (stream (state := box (u32 1), buffer := box (u32 7)));
+        let b := s.buffer;
+        s.buffer := box (u32 9);
+        log "made";
+        take b + look s.buffer
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("made", "closed 1"),
+    native := pass,
+  ),
+)
+
+// A generic function drops its input with the destructor of the argument it got.
+let generic_client := (
+  id := "MEM.OWN.414",
+  source := raw """
+    let stream :=
+      | a -> (state : box u32, buffer : box a)
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | _       -> log "closed 2"
+
+    let drop : stream a -> () / log :=
+      | s -> close s.state
+
+    let end_it : stream a -> () / log :=
+      | _ -> log "ending"
+
+    let main :=
+      | () -> (
+        let s := stream (state := box (u32 1), buffer := box (u32 7));
+        end_it s;
+        let t := stream (state := box (u32 2), buffer := box true);
+        end_it t;
+        log "done"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("ending", "closed 1", "ending", "closed 2", "done"),
+    native := pass,
+  ),
+)
+
+// A destructor for a single argument would leave out the other ones.
+let one_argument_only := (
+  id := "MEM.OWN.415",
+  source := raw """
+    let stream :=
+      | a -> (state : box u32, buffer : box a)
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | _       -> log "closed 2"
+
+    let drop : stream u32 -> () / log :=
+      | s -> close s.state
+
+    let main :=
+      | () -> (log "no")
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := invalid_destructor,
+    at := (line := 8, text := "drop"),
+    message := "The destructor takes stream u32 alone.",
+  ),
+)
+
+// The same holds for a pair whose arguments have to be equal.
+let equal_arguments := (
+  id := "MEM.OWN.416",
+  source := raw """
+    let pair :=
+      | a b -> (left : box a, right : box b)
+
+    let drop : pair a a -> () / log :=
+      | _ -> log "gone"
+
+    let main :=
+      | () -> (log "no")
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := invalid_destructor,
+    at := (line := 4, text := "drop"),
+    message := "The destructor takes pairs with equal arguments alone.",
+  ),
+)
+
+// The destructor still uses the stream at the end, and with it the loan of x.
+let argument_with_loan := (
+  id := "MEM.OWN.417",
+  source := raw """
+    let stream :=
+      | a -> (state : box u32, buffer : box a)
+
+    let close : box u32 -> () / log :=
+      | (box 1) -> log "closed 1"
+      | _       -> log "closed 2"
+
+    let drop : stream a -> () / log :=
+      | s -> close s.state
+
+    let take : box u32 -> u32 :=
+      | (box n) -> n
+
+    let main :=
+      | () -> (
+        let x := box (u32 7);
+        let s := stream (state := box (u32 1), buffer := box (ref x));
+        let n := take x;
+        log "made";
+        n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := loan_conflict,
+    at := (line := 18, text := "x"),
+    message := "The buffer has a loan of x.",
+  ),
+)
+
+// A field that can hold no loan moves out of an input of any argument.
+let field_of_input := (
+  id := "MEM.OWN.418",
+  source := raw """
+    let stream :=
+      | a -> (state : box u32, buffer : box a)
+
+    let take : box u32 -> u32 :=
+      | (box n) -> n
+
+    let first : stream a -> u32 :=
+      | s -> take s.state
+
+    let main :=
+      | () -> (
+        (
+          first (stream (state := box (u32 3), buffer := box true)),
+          first (stream (state := box (u32 4), buffer := box (u32 7)))
+        )
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(3, 4)", native := pass),
+)

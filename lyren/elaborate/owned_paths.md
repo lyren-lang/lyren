@@ -244,6 +244,27 @@ plan the [remaining fields](#moving-a-field) for that path.
 check the two outcomes of a branch, iteration exits, both sides of a
 pause, and the errors for a moved input or a required field.
 
+## Destructors of types with parameters
+
+`let drop : stream a -> () / log := | s -> close s.state` is the destructor of `stream a`
+for every `a`. Each argument of `stream` has to be a parameter of its own, so `stream u32`
+and `pair a a` are refused, since other values of the type would have no destructor. The
+parse filter plans by the head: [owned_head](receivers.lyr) takes `stream` from the written
+type, and [declared_record](grant_paths.lyr) finds the fields behind the parameters. The
+planned `drop s` is then an ordinary call of a generic function.
+
+An engine that unwinds a value looks for the destructor itself and needs the same rule. The
+evaluator compares the head. The direct Coda path and the generator also make the instance
+for the arguments of the type, see `des_instance` in
+[destructors.lyr](../coda/destructors.lyr) and `destructor_for` in
+[owners.lyr](../generate/owners.lyr). With a destructor, a record like `node a` that holds an
+`option (box (node a))` reaches the depth limit of the checker, and a sum is unsupported. See
+[MEM.OWN.407–418](../.x/tests/ownership/owners/generic_destructors.lyr).
+
+A field moves out of a local whose type can hold a loan if the field itself cannot, as
+`s.state` out of any `stream a`. The loans stay with the other fields. Moving `s.buffer`
+where `a` is still a parameter is unsupported.
+
 ## Fields in futures and closures
 
 When a future consumes `p.left`, it takes that field at construction. A
@@ -456,9 +477,9 @@ specialization or inlining. A grant on `pair.buffer` gives no right to
 The example hides the file in an opaque handle. Field visibility still
 follows the enclosing record, and generic helpers can take a concrete
 box. [Split interfaces](../coda/split/README.md#ownership) carry these
-same permissions and the text that plans the cleanup. A record with type
-parameters cannot be a subject, since it has no destructor yet, see
-[#10767](https://github.com/lyren-lang/lyren/issues/10767).
+same permissions and the text that plans the cleanup. The subject can have type
+parameters, and one promise is for all arguments, see
+[MEM.PLACE.452 and 453](../.x/tests/ownership/places/grants.lyr).
 
 ## An owner that a call borrows
 
