@@ -73,27 +73,22 @@ let letter_waits : bytes -> u32 -> bool :=
         | _                                                      -> true
     )
 
-// Another input may handle the callback's requests before they reach the
-// caller. Compare the letters before the call solves them. An input may
-// mention its own letter several times, as a handler does.
+// A second function in the inputs could handle the first one's requests.
+// Compare their rows before a call or an expected type solves the letters.
+// The callee's own result row passes the requests on to its caller.
 let prompt_inputs : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e arrow prior at -> match true with
     | _ when load_word e beside_count = 0 -> 0
     | _ when has_verdict e                -> 0
     | _ when opposite (is_arrow e arrow)  -> 0
     | _ -> (
-      let rest := resolve e (type_second e arrow);
-      match prior with
-        | 0 when opposite (is_arrow e rest) -> 0
-        | _ -> (
-          let input := type_first e arrow;
-          let found := prompt_in_type e input prior prior (number_walk e) at;
-          prompt_inputs e rest found at
-        )
+      let input := type_first e arrow;
+      let found := prompt_in_type e input prior (number_walk e) at;
+      prompt_inputs e (resolve e (type_second e arrow)) found at
     )
 
-let prompt_in_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e ty prior found walk at -> (
+let prompt_in_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e ty found walk at -> (
     let t    := resolve e ty;
     let kind := type_kind e t;
     match true with
@@ -101,41 +96,42 @@ let prompt_in_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when seen e t walk              -> found
       | _ when opposite (branch e at)     -> found
       | _ -> (
-        let names := match is_arrow e t with
-          | true  -> names_of (type_effects e t)
-          | false -> 0;
-        let more := prompt_letters e names prior found at;
-        let left := prompt_in_type e (type_first e t) prior more walk at;
+        let more := match is_arrow e t with
+          | true  -> prompt_letters e (names_of (type_effects e t)) found at
+          | false -> found;
+        let left := prompt_in_type e (type_first e t) more walk at;
         let _    := ascend e 0;
         match holds_second kind with
           | false -> left
-          | true  -> prompt_in_type e (type_second e t) prior left walk at
+          | true  -> prompt_in_type e (type_second e t) left walk at
       )
   )
 
-let prompt_letters : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e names prior found at -> match names with
+let prompt_letters : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e names found at -> match names with
     | 0 -> found
     | _ -> (
       let name := first_name e names;
       let more := match true with
         | _ when opposite (is_row name) -> found
-        | _ when has_name e prior name  -> unsupported e missing_effect_set at
-        | _ when has_name e found name  -> found
+        | _ when has_name e found name  -> unsupported e missing_effect_set at
         | _ when stands_apart e (binder_of e name) effect_asks 0 ->
           put_name e name found
         | _                                                      -> found;
-      prompt_letters e (later_names e names) prior more at
+      prompt_letters e (later_names e names) more at
     )
 
-// Each declaration keeps the names of requests that still need an immediate
-// answer. Slot zero belongs to checks outside a declaration.
+// The first list follows requests to their handler. The second holds only
+// promises introduced by this call. An eager argument has already checked
+// its own call, even when it requests the same operation.
 let prompt_rows : u32 := submission_unit + 12
 
-let checker_size : u32 := prompt_rows + (elaborate_declaration_limit + 1) * 4
+// Count the submission scope, flag and two prompt lists together so Coda
+// can fold the arena size. The three submission words and slot zero add 20.
+let checker_size : u32 := submission_scopes + elaborate_declaration_limit * 13 + 20
 
 let prompt_row : bytes -> u32 :=
-  | e -> prompt_rows + (load_word e elaborate_decl_now % raised_loan) * 4
+  | e -> prompt_rows + (load_word e elaborate_decl_now % raised_loan) * 8
 
 let add_prompt : bytes -> u32 -> u32 :=
   | e names -> (
@@ -143,15 +139,23 @@ let add_prompt : bytes -> u32 -> u32 :=
     store_word e row (join_names e (load_word e row) names)
   )
 
-let require_prompt : bytes -> u32 -> u32 :=
-  | e entry -> match true with
+let call_prompt : bytes -> u32 -> u32 :=
+  | e names -> (
+    let pending := prompt_row e + 4;
+    let _       := store_word e pending (join_names e (load_word e pending) names);
+    add_prompt e names
+  )
+
+let require_prompt : bytes -> u32 -> bool -> u32 :=
+  | e entry pending -> match true with
     | _ when opposite (is_operation entry) -> unsupported e missing_effect_set nowhere
     | _ when load_word e elaborate_decl_now % raised_loan = 0 ->
       unsupported e missing_effect_set nowhere
-    | _                                                       -> add_prompt e entry
+    | _ when pending -> call_prompt e entry
+    | _              -> add_prompt e entry
 
 let declared_prompt : bytes -> u32 -> u32 :=
-  | e index -> load_word e (prompt_rows + (index + 1) * 4)
+  | e index -> load_word e (prompt_rows + (index + 1) * 8)
 
 let use_prompt : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e index at -> match declared_prompt e index with
@@ -159,37 +163,40 @@ let use_prompt : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ when elaborate_failed e -> 0
     | _ when opposite (called_with_all b e index at) ->
       unsupported e missing_effect_set at
-    | names -> add_prompt e names
+    | names -> call_prompt e names
 
 // A handler answers only requests made inside its body, even when the same
 // operation was requested before it.
-let swap_prompt : bytes -> u32 -> u32 :=
+let swap_prompt : bytes -> (u32, u32) -> (u32, u32) :=
   | e next -> (
-    let row   := prompt_row e;
-    let names := load_word e row;
-    let _     := store_word e row next;
-    names
+    let (all, own) := next;
+    let row     := prompt_row e;
+    let names   := load_word e row;
+    let pending := load_word e (row + 4);
+    let _       := store_word e row all;
+    let _       := store_word e (row + 4) own;
+    (names, pending)
   )
 
 // Only the clause made for a with body runs under that handler. A closure,
 // future or function returned by a call may run elsewhere or never run.
-let end_value_prompt : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e node before made -> match swap_prompt e before with
-    | 0 -> 0
-    | _ when has_verdict e -> 0
-    | names -> (
-      let within := match node_kind b node with
-        | 12 -> clause_body b (first_child b node) = load_word e elaborate_answered_body
-        | _ when keeps_functions e made -> false
-        | _ -> has_entries e (names_of (body_effects e)) names;
-      match within with
-        | true  -> add_prompt e names
-        | false -> unsupported e missing_effect_set (node_start b node)
-    )
+let end_value_prompt : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b e node before made -> (
+    let (names, pending) := swap_prompt e before;
+    let within := match node_kind b node with
+      | _ when names = 0     -> true
+      | _ when has_verdict e -> true
+      | 12 -> clause_body b (first_child b node) = load_word e elaborate_answered_body
+      | _ when keeps_functions e made -> false
+      | _ -> names_within e pending (names_of (load_word e region_ran));
+    match within with
+      | true  -> add_prompt e names
+      | false -> unsupported e missing_effect_set (node_start b node)
+  )
 
-let check_prompt : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let check_prompt : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
   | b e head before made at -> (
-    let names := swap_prompt e before;
+    let (names, _) := swap_prompt e before;
     match true with
       | _ when names = 0              -> 0
       | _ when elaborate_failed e     -> 0
@@ -250,7 +257,7 @@ let prompt_clauses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let later := next_sibling b name;
       let next  := next_sibling b set;
       match true with
-        | _ when opposite (has_name e names entry) ->
+        | _ when entry_of e names entry = 0 ->
           prompt_clauses b e later next names at
         | _ when noted_type e set = 0 -> unsupported e missing_effect_set at
         | _ -> (
@@ -269,9 +276,9 @@ let prompt_outward : bytes -> u32 -> u32 :=
   | e names -> match names with
     | 0 -> 0
     | _ -> (
-      let entry := plain_entry e (first_name e names);
+      let entry := first_name e names;
       let _     := match comes_back entry effect_asks with
         | false -> 0
-        | true  -> require_prompt e entry;
+        | true  -> require_prompt e entry false;
       prompt_outward e (later_names e names)
     )
