@@ -94,7 +94,7 @@ as `mut u32` would ([place_inputs.lyr](place_inputs.lyr)). A local that a call l
 there lies in the frame, and so does a record of scalars with such a part. A new value
 goes into the frame of the caller, where it lasts as long as the body around the call
 ([Chapter 26](../.x/spec/26-destruction.md)). So a partial application keeps a pointer to
-either.
+either, and a call that takes one is no tail call (`place_makes_one`).
 
 A pointer can also start at a loan with another name: that of a `let` or an arm, a part of
 a tuple, or what a call, a block or a `match` gives ([place_loans.lyr](place_loans.lyr)).
