@@ -79,6 +79,13 @@ number of the old one comes back behind it.
 | `÷s`, `rems`, `≫s` | The unsigned rule where no operand has the first bit |
 | `zext`, `sext`, `wrap` | The low half. `zext (wrap x)` is `x` if the upper half of `x` is zero |
 
+A test learns something about the word that it reads and about what gave that word, but not
+about what else was made of it. So a test of a half word asks the word of 64 bits behind it
+again, also through an `&`: behind `x <u n` the test `wrap (x & 0xffffffff) <u n` is decided.
+The low halves have the order of the words only while the upper half is fixed. For
+`x <u 0x1_0000_0003` the low half can be anything, as the
+[rows](../../tests/compiler/coda/graph/modules/wide_recall.coda) `two_tops` show.
+
 A comparison folds where its answer is the same for all words that both facts allow.
 Its edges narrow both operands and up to five operations behind them. `<s` is
 `<u` with the first bit of both words the other way round. It says nothing about the
