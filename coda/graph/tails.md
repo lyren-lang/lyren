@@ -233,10 +233,19 @@ values decides about speed only:
 - There are more words than registers for them. A float or a vector always goes, as a call
   leaves no register for one alone.
 
-A function that calls itself, also at its end, is looked at as a whole too. Its quiet way
-leads from its start to a return without a call, and there each word that an arm keeps
-over a call gets a name, however few they are. Then the way without a call has no value in
-a saved register or a slot, and [the frame](../machine/framing.lyr) opens behind it.
+Each function is looked at as a whole too. Its quiet way leads from its start to a return
+or a call in the last place, and no run comes to one of its blocks from behind another
+call. There each word that an arm keeps over a call gets a name, however few they are.
+Then the way without a call has no value in a saved register or a slot, and
+[the frame](../machine/framing.lyr) opens behind it.
+
+Where an arm with a call leads back to the other way, the frame is open behind it on both
+ways. So new names there would only move values, and `groups` of
+[the library](../../.x/bench/std/README.md) took 1.9% more instructions with them. In
+[cold_arms.coda](../../tests/compiler/coda/graph/modules/cold_arms.coda)
+([result](../../tests/compiler/coda/graph/modules/cold_arms_less.coda)) the arms of `sides`,
+`beside_loop` and `spoiled` get names. `through` leads back, a loop with a call stands in
+front of the return of `turning`, and `always` calls on each way.
 
 A function gets at most 16 such blocks and 1,023 new inputs, and the search may look at 32
 times as many blocks as the function has. In

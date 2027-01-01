@@ -1,4 +1,5 @@
-// Put the values of a loop aside around a call that only some turns make.
+// Put the values of a loop aside around a call that only some turns make, and those of a
+// function around a call that only some ways through it make.
 //
 //   loop (a b)                         loop (a b)
 //     ? rare { 0 -> next, _ -> slow }      ? rare { 0 -> next(a, b), _ -> slow(a, b) }
@@ -83,19 +84,14 @@ let several := 65534
 
 // `kept` is how many registers for words a call leaves alone. Return how many values got
 // other names.
-let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b f reached count values kept -> match find_calls b reached 0 0 with
+let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count values kept -> match find_calls b reached 0 0 with
     | 0 -> 0
     | _ -> (
-      let _       := splits.begin b count;
-      let _       := cells.store4 b patience (32 * reached);
-      let whole   := calls_itself b f reached 0;
-      let loops_n := rings.find b reached count;
-      let in_ways := match whole with
-        | true  -> ways b reached values
-        | false -> match loops_n with
-          | 0 -> ways b reached values
-          | _ -> 0;
+      let _        := splits.begin b count;
+      let _        := cells.store4 b patience (32 * reached);
+      let loops_n  := rings.find b reached count;
+      let in_ways  := ways b reached values;
       let in_loops := match loops_n with
         | 0 -> 0
         | _ -> loops b reached values kept reached 0;
@@ -107,51 +103,59 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         )
     )
 
-// Whether the function calls itself, also at its end.
-let calls_itself : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b f reached k -> match k with
-    | _ when k = reached -> false
-    | _ -> (
-      let n    := flow.nth b reached k;
-      let last := flow.ending b n;
-      match true with
-        | _ when ends_in b f last -> true
-        | _ when flow.start b n |> code.after_list b |> names b f last -> true
-        | _ -> calls_itself b f reached (k + 1)
-    )
-
-let ends_in : bytes -> u32 -> u32 -> bool :=
-  | b f last -> match code.finish b last with
-    | words.tail -> cells.load b (last + 2) = f
-    | _          -> false
-
-let names : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b f last at -> match at with
-    | _ when at = last -> false
-    | _ -> (
-      let here := match code.form b at with
-        | words.calling -> cells.load b (at + 2) = f
-        | _             -> false;
-      match here with
-        | true  -> true
-        | false -> code.after b at |> names b f last
-    )
-
-// The same for the whole of such a function. Its quiet way has the blocks from the start
-// to a return without a call, and it needs no frame if each value that an arm keeps over
-// a call has a name of its own there, see ../machine/framing.lyr.
+// The same for the function as a whole. Its quiet way leads from the start to a return or
+// a call in the last place, and no run comes to a block of it from behind another call.
+// It needs no frame if each value that an arm keeps over a call has a name of its own
+// there, see ../machine/framing.lyr. Where a call leads back, the frame is open anyway, so
+// new names would only move values.
 let ways : bytes -> u32 -> u32 -> u32 :=
   | b reached values -> (
-    let h := flow.nth b reached 0;
-    let _ := find_returns b reached reached;
+    let h     := flow.nth b reached 0;
+    let _     := cells.clear b later (later + places.block_room);
+    let known := find_behind b reached;
+    let _     := find_returns b reached reached;
     match get (b, tails + h) with
-      | 0 -> 0
-      | _ -> (
+      | 1 when known -> (
         let _ := cells.clear b quiet (quiet + places.block_room);
         let _ := put (b, quiet + h, 1);
         arms b reached values 0 (h, 0, reached) 0 0
       )
+      | _            -> 0
   )
+
+// Mark in `later` what a run can come to from behind a call. An edge back in a loop marks
+// a block that had its turn, so look again until nothing is new.
+let find_behind : bytes -> u32 -> bool :=
+  | b reached -> match spend b reached with
+    | false -> false
+    | true  -> match spread b reached 0 0 with
+      | 0 -> true
+      | _ -> find_behind b reached
+
+let spread : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k found -> match k with
+    | _ when k = reached -> found
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let more := match get (b, calls + n) + get (b, later + n) with
+        | 0 -> 0
+        | _ -> (
+          let (way, left) := flow.ending b n |> code.first_edge b;
+          mark_ways b way left 0
+        );
+      spread b reached (k + 1) (found + more)
+    )
+
+let mark_ways : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b way left found -> match left with
+    | 0 -> found
+    | _ -> (
+      let to   := later + cells.load b way;
+      let more := 1 - get (b, to);
+      let _    := put (b, to, 1);
+      let (following, rest) := code.next_edge b way left;
+      mark_ways b following rest (found + more)
+    )
 
 let find_returns : bytes -> u32 -> u32 -> u32 :=
   | b reached left -> match left with
@@ -160,10 +164,12 @@ let find_returns : bytes -> u32 -> u32 -> u32 :=
       let n    := flow.nth b reached (left - 1);
       let last := flow.ending b n;
       let (way, count) := code.first_edge b last;
-      let tail := match get (b, calls + n) with
+      let tail := match get (b, calls + n) + get (b, later + n) with
         | 0 -> match code.finish b last with
-          | words.return -> 1
-          | _            -> onward b tails (flow.nth b reached 0) n way count
+          | words.return   -> 1
+          | words.tail     -> 1
+          | words.tail_ref -> 1
+          | _              -> onward b tails (flow.nth b reached 0) n way count
         | _ -> 0;
       let _ := put (b, tails + n, tail);
       find_returns b reached (left - 1)
