@@ -462,8 +462,11 @@ and [loans and effect rows](../.x/tests/evaluation/units/owned_collections.lyr).
 `mut (vec.empty_in r ())`. It bounds the number of live elements by
 counting straight-line pushes of fresh owners of a direct `new u32` type.
 It accepts measurements and discarded pops, and refuses to plan if any
-other expression names the vec. The native generator needs this plan,
-since it ends no elements of its own.
+other expression names the vec. The [generator of a
+unit](../generate/vecs.md) ends an element by its type. That
+tells of a `new` type, but not of a record with a destructor, so it refuses to
+push such a record
+([lacking_destructor.lyr](../../tests/compiler/placement/values/lacking_destructor.lyr)).
 
 Any other insertion keeps the element in the vec: a pop that escapes, a
 truncation, a transfer to another binding, growth in a loop, and `write`

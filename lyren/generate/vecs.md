@@ -423,6 +423,8 @@ local provider is a fault while a vec that it serves lives, see
 - A range in the [pipeline of Coda](../coda/README.md) that starts from the solved unit.
 - An element that is a loan, a function, or an array of owners other than
   boxes, as `array string 2` or an array of records with arrays.
+- An element that is a record with a [destructor](../elaborate/declarations.md#destructors).
+  Its type does not tell of the call, so [ends_by_call](owners.lyr) refuses the push.
 - A write in an element of an element of an element, as `xs[i][j][k] := e;`, and a range
   of an inner vec, as `xs[i][1..2]`. The checker reads neither.
 - What a pattern names behind `xs[i]` cannot move, since the vec keeps the element.
