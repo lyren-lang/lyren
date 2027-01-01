@@ -16,13 +16,14 @@ it runs.
 | Address | What is there |
 | ---: | --- |
 | 0 | The range that a `send` gives to the host, and how much of it the host took |
-| 12 | 1 while a statement writes to the error output |
-| 16 | How many bytes wait |
-| 20 | The bytes that wait, 4,096 at most |
+| 16 | What `poll_oneoff` takes and answers when a `send` has to wait. A timer has that from 0 on |
+| 48 | 1 while a statement writes to the error output |
+| 52 | How many bytes wait |
+| 56 | The bytes that wait, 4,064 at most |
 | 4,160 | The texts of the source, and its [tables](tables.lyr) |
 | Behind these | The heads of the heap, the frames, and the heap up to the end of the memory |
 
-A [component](files.md#a-component) with files keeps 964 bytes waiting and has the texts and what
+A [component](files.md#a-component) with files keeps 904 bytes waiting and has the texts and what
 follows from 65,536 on, since the host answers in the first page.
 
 ## Output
