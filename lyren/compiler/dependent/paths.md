@@ -127,15 +127,17 @@ variables, counting repeats. A search stops at an unknown factor such as
 `f x` and makes no claim of absence. This calls no solver and builds no
 second normal form.
 
-If both previews run out and these lookups give no explanation, inspect
-at most four remaining terms per side. Look for a single call on each
-side, allowing variables and natural recursors alongside it. Compare
+If these lookups give no explanation, inspect at most four remaining
+terms per side. Look for a single call on each side, allowing variables
+and natural recursors alongside it. Compare
 the final arguments only when they are numerals and both calls share
 the same function record. For example, in
 `count n + row n 1 = row n 2 + count n`, the expansion of the recursors
 can hide both arguments. The printer adds “The last argument is 1 on
-the left and 2 on the right.” The [CLI tests](../../../tests/compiler/evidence/proofs.lyr)
-also cover hidden digits, distinct functions and ambiguous matches.
+the left and 2 on the right.” When the expression fits, the printer only
+reports a difference in hidden digits of the arguments. The
+[CLI tests](../../../tests/compiler/evidence/proofs.lyr) also cover
+visible digits, distinct functions and ambiguous matches.
 
 When a supplied equality uses two different endpoints, a long left
 side can hide the right side of both types. On an actual elision,
