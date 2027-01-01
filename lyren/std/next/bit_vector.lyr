@@ -11,7 +11,7 @@ let env.core.(
   option.(none, option, some),
   result.(err, ok),
 )
-let env.std.(bit_set, bit_set.(bit_set), num.u32)
+let env.std.(bit_set, bit_set.(bit_set), num.u32, num.u64)
 
 let {pub} bit_vector := (
   bits   : bit_set,
@@ -93,7 +93,7 @@ let {pub} select0 : u32 -> ref bit_vector -> option u32 / diverge :=
 let select : bool -> u32 -> ref bit_vector -> option u32 / diverge :=
   | one k v -> (
     let b := locate one k v;
-    scan one (k - before one b v) (b << 4) (vec.view v.bits.words)
+    scan (flip one) (k - before one b v) (b << 4) (vec.view v.bits.words)
   )
 
 // Approximate the position by density. On a miss, use the count at
@@ -156,24 +156,58 @@ let block : bool -> u32 -> u32 -> u32 -> ref bit_vector -> u32 / diverge :=
   )
   | _ _ lo _ _ -> lo
 
+// What turns the matches in a pair of words into ones.
+let flip : bool -> u64 :=
+  | true  -> 0
+  | false -> 0xffffffffffffffff
+
 // k counts only logical bits. Padding follows the last valid match.
-let scan : bool -> u32 -> u32 -> slice u32 -> option u32 / diverge :=
-  | one k i ws when i < slice.len ws -> (
-    let w := matching one ws[i];
-    let n := u32.count_ones w;
+let scan : u64 -> u32 -> u32 -> slice u32 -> option u32 / diverge :=
+  | mask k i ws when i < slice.len ws -> (
+    let w := pair_at i ws ^ mask;
+    let n := u64.count_ones w;
     match k < n with
-      | true  -> some ((i << 5) + offset k w)
-      | false -> scan one (k - n) (i + 1) ws
+      | true  -> some ((i << 5) + offset (u64 k) w)
+      | false -> scan mask (k - n) (i + 2) ws
   )
   | _ _ _ _ -> none
 
-let matching : bool -> u32 -> u32 :=
-  | true w  -> w
-  | false w -> ~w
+// Words i and i + 1, with zeros in the place of a word past the end.
+let pair_at : u32 -> slice u32 -> u64 :=
+  | i ws when i < slice.len ws ∧ 1 < slice.len ws - i ->
+    (u64 ws[i + 1] << 32) + u64 ws[i]
+  | i ws when i < slice.len ws -> u64 ws[i]
+  | _ _ -> 0
 
-let offset : u32 -> u32 -> u32 :=
-  | 0 w -> u32.trailing_zeros w
-  | k w -> offset (k - 1) (w & (w - 1))
+// Position of occurrence k, below the number of ones in w. Find its byte
+// and then its bit by counting prefixes in parallel. A loop over the ones
+// would end at a place that the processor cannot guess. Only the first
+// one, the usual case in a sparse set, has a shorter way. The sum of
+// masked halves leaves no step in common with count_ones, which Coda
+// would then no longer lower to one instruction.
+let offset : u64 -> u64 -> u32 :=
+  | 0 w -> u64.trailing_zeros w
+  | k w -> (
+    let pairs := (w & 0x5555555555555555) + ((w & 0xaaaaaaaaaaaaaaaa) >> 1);
+    let fours := (pairs & 0x3333333333333333) + ((pairs >> 2) & 0x3333333333333333);
+    let bytes := (fours + (fours >> 4)) & 0x0f0f0f0f0f0f0f0f;
+    let sums  := bytes * 0x0101010101010101;
+    let start := (passed k sums << 3) & 63;
+    let rest  := k - (((sums << 8) >> start) & 255);
+    let byte  := (w >> start) & 255;
+    // Byte j of apart holds only bit j. Adding 127 carries it to bit 7.
+    let apart := (byte * 0x0101010101010101) & 0x8040201008040201;
+    let ones  := ((apart + 0x7f7f7f7f7f7f7f7f) >> 7) & 0x0101010101010101;
+    u32 ((start + passed rest (ones * 0x0101010101010101)) & 63)
+  )
+
+// Number of bytes of sums that are at most k. Both are at most 64, so the
+// high bit of each byte stays set for these and no byte borrows.
+let passed : u64 -> u64 -> u64 :=
+  | k sums -> (
+    let high := ((k * 0x0101010101010101) | 0x8080808080808080) - sums;
+    (((high >> 7) & 0x0101010101010101) * 0x0101010101010101) >> 56
+  )
 
 // Test the remainder of this word first. Across an empty stretch the
 // directory still bounds the work. A complemented word can hit padding.
@@ -191,6 +225,10 @@ let forward : bool -> u32 -> ref bit_vector -> option u32 / diverge :=
       | rest -> found (i + u32.trailing_zeros rest) v
   )
   | _ _ _ -> none
+
+let matching : bool -> u32 -> u32 :=
+  | true w  -> w
+  | false w -> ~w
 
 // A run of empty blocks has a single prefix count. Skip to its end
 // and check at most the remainder of this block and one more block.

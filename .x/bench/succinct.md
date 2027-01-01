@@ -284,3 +284,33 @@ SIMD update build. Other architectures were not measured.
 | --- | ---: | ---: | ---: |
 | size | 1.031 [1.028, 1.060] | 1.414 [1.405, 1.490] | 0.599 [0.596, 0.690] |
 | intersection_size | 1.592 [1.551, 1.766] | 2.151 [2.094, 2.450] | 1.042 [1.042, 1.133] |
+
+## Select without a loop over ones
+
+Select used to count one word at a time and then clear its ones up to the
+occurrence. Where that loop ends depends on the query, so the processor
+often guessed wrong. Select now counts pairs of words and finds the byte
+and the bit within a pair by counting prefixes in parallel. Occurrence 0
+still takes the trailing zeros, which suits sparse sets.
+
+On 2027-01-01 we ran 40 rounds on an Apple M4 in random order, with a
+byte-identical copy of the old executable as the control. The machine was
+shared. All 17 checks agreed in every round. The columns give the median
+of the paired changes, and the rounds in which the new build was faster.
+
+| Batch | Change | Faster | Control |
+| --- | ---: | ---: | ---: |
+| select1 | −17.4% | 32 of 40 | +0.6% |
+| skew_select | −25.5% | 32 of 40 | +4.6% |
+| ef_rank | −16.1% | 32 of 40 | +0.5% |
+| ef_at | −25.5% | 32 of 40 | +0.5% |
+| wm_select | −21.1% | 35 of 40 | −0.0% |
+| cycles of the process | −9.2% | 39 of 40 | +0.5% |
+| instructions of the process | +0.4% | 0 of 40 | −0.0% |
+
+The other batches do not select. Their changes stayed within 3.5%.
+
+The steps for the byte and the bit depend on each other. A separate probe
+fed each answer into the next query. Where every 2nd, 3rd or 20th bit was
+set, this took 29%, 6% and 17% longer than before. Random sets stayed
+within 5%. The same sets with independent queries took 12% to 31% less time.

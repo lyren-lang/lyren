@@ -72,7 +72,9 @@ Rank reads up to eight words from the closer boundary of a complete block
 or up to 16 words from the start of a partial block. Select estimates the
 block from the overall density and checks the counts on either side. On a
 miss, it estimates again within the half containing the occurrence, then
-uses binary search if needed. It scans just one block.
+uses binary search if needed. It scans just one block, two words at a
+time, and [finds the bit](../../../.x/bench/succinct.md#select-without-a-loop-over-ones)
+within them without a loop.
 Neighbor queries check the current word first. Predecessors can fall back
 to rank and select. Successors skip runs of empty blocks by searching for
 the last block with the same prefix count. Zero queries derive their counts
