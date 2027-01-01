@@ -8,6 +8,7 @@
 //   option t, result t e                           option<t>, result<t, e>
 //   (a, b), (x : a, y : b) and records             tuple<a, b>, record { x: a, y: b }
 //   sums                                           enum { a, b }, variant { a, b(t) }
+//   receiver t, sender t                           stream<t>, see world_pipes.lyr
 //
 // A `()` has no type there. It is left out as what a function takes or gives, and as what a
 // case holds. The loans `str`, `slice t` and `ref t` can only go to the side that lends nothing
@@ -31,6 +32,8 @@ let world_shape := (
   | crosses_parts
   | crosses_cases
   | crosses_lent  u32
+  | crosses_pipe  u32
+  | crosses_sent  u32
 )
 
 // Any integer in an f64 has its form here, see integer_form.
@@ -46,9 +49,6 @@ let world_many_words := 17
 // The tag inside for a tag outside, and the other way round.
 let world_turns_tag : bytes -> u32 -> bool :=
   | e t -> type_kind e t = type_result
-
-let world_is_unit : bytes -> u32 -> bool :=
-  | e ty -> type_kind e (resolve e ty) = type_unit
 
 // How far what a case holds lies behind its tag.
 let world_case_offset : bytes -> u32 -> u32 :=
@@ -103,6 +103,8 @@ let world_room_of : bytes -> u32 -> (u32, u32) :=
       | crosses_vec _   -> (8, 4)
       | crosses_slice _ -> (8, 4)
       | crosses_lent held -> world_room_of e held
+      | crosses_pipe _    -> (4, 4)
+      | crosses_sent _    -> (0, 1)
       | crosses_parts     -> world_parts_room e t (world_first_part e t) 0 1
       | crosses_cases     -> (
         let (most, align) := world_cases_room e t (world_first_case e t) 0 1;
@@ -125,7 +127,9 @@ let world_shape_of : bytes -> u32 -> world_shape :=
     | k when k = type_vec      -> crosses_vec   (type_first e t)
     | 6 when 0 < fields_of e t -> crosses_parts
     | 7 -> crosses_cases
-    | k when k = type_result  -> match is_either e t with
+    | k when k = type_receiver -> crosses_pipe (type_first e t)
+    | k when k = type_sender   -> crosses_sent (type_first e t)
+    | k when k = type_result   -> match is_either e t with
       | true  -> crosses_not
       | false -> crosses_cases
     | k when k = type_sum     -> match true with
@@ -226,6 +230,8 @@ let world_flat_in : bytes -> u32 -> bytes -> u32 -> u32 :=
       | crosses_vec _     -> world_flat_pair to at
       | crosses_slice _   -> world_flat_pair to at
       | crosses_lent held -> world_flat e held to at
+      | crosses_pipe _    -> world_flat_word to at coda_i32
+      | crosses_sent _    -> at
       | crosses_parts     -> world_flat_parts e t (world_first_part e t) to at
       | crosses_cases -> (
         let from := world_flat_word to at coda_i32;
@@ -302,12 +308,14 @@ let world_crosses : bytes -> bytes -> u32 -> bool -> bool :=
           | crosses_exact _    -> true
           | crosses_text       -> true
           | crosses_str        -> lent
-          | crosses_vec   held -> world_crosses b e held lent
+          | crosses_pipe held  -> world_item_crosses b e held
+          | crosses_sent _     -> false
+          | crosses_vec   held -> world_held_crosses b e held lent
           | crosses_slice held -> match lent with
-            | true  -> world_crosses b e held lent
+            | true  -> world_held_crosses b e held lent
             | false -> false
           | crosses_lent held  -> match lent with
-            | true  -> world_crosses b e held lent
+            | true  -> world_held_crosses b e held lent
             | false -> false
           | crosses_parts -> world_parts_cross b e t (world_first_part e t)
             (world_part_name b e t (world_first_part e t)) lent
@@ -316,6 +324,23 @@ let world_crosses : bytes -> bytes -> u32 -> bool -> bool :=
         all
       )
   )
+
+// An item moves, so it has no loan.
+let world_item_crosses : bytes -> bytes -> u32 -> bool :=
+  | b e held -> match true with
+    | _ when world_is_unit e held -> true
+    // The Component Model has no stream of characters yet.
+    | _ when type_kind e (resolve e held) = type_char -> false
+    | _ -> world_held_crosses b e held false
+
+let world_is_unit : bytes -> u32 -> bool :=
+  | e ty -> type_kind e (resolve e ty) = type_unit
+
+// The same inside of a list, a loan or a case, where no end of a stream can be.
+let world_held_crosses : bytes -> bytes -> u32 -> bool -> bool :=
+  | b e held lent -> match world_has_pipe e held with
+    | true  -> false
+    | false -> world_crosses b e held lent
 
 // The name of a part, or 0 for one of a tuple.
 let world_part_name : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -368,7 +393,7 @@ let world_cases_cross : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
       let fits := match held with
         // An option of nothing has no form there.
         | 0            -> named
-        | _ when named -> world_crosses b e held lent
+        | _ when named -> world_held_crosses b e held lent
         | _            -> false;
       match fits with
         | false -> false
@@ -391,6 +416,8 @@ let world_stays : bytes -> u32 -> bool :=
       | crosses_lent _  -> false
       | crosses_vec _   -> false
       | crosses_slice _ -> false
+      | crosses_pipe _  -> false
+      | crosses_sent _  -> false
       | crosses_parts   -> world_keep_parts e t (world_first_part e t)
       | crosses_cases   -> match type_kind e t with
         | 7 -> world_stays e (type_first e t)
@@ -423,7 +450,9 @@ let world_lies_same : bytes -> u32 -> bool :=
       | crosses_text       -> false
       | crosses_str        -> true
       | crosses_vec _      -> false
-      | crosses_lent  held -> world_lies_same e held
+      | crosses_lent held  -> world_lies_same e held
+      | crosses_pipe _     -> false
+      | crosses_sent _     -> false
       | crosses_slice held -> world_lies_same e held
       | crosses_parts      -> world_same_parts e t (world_first_part e t)
       | crosses_cases -> match type_kind e t = type_sum with
@@ -454,6 +483,8 @@ let world_flat_count : bytes -> u32 -> u32 :=
       | crosses_vec _     -> 2
       | crosses_slice _   -> 2
       | crosses_lent held -> world_flat_count e held
+      | crosses_pipe _    -> 1
+      | crosses_sent _    -> 0
       | crosses_parts     -> world_count_parts e t (world_first_part e t) 0
       | crosses_cases -> 1 + world_count_most e t (world_first_case e t) 0
         |> fewer world_many_words
@@ -489,6 +520,8 @@ let world_wants_eight : bytes -> u32 -> bool :=
       | crosses_vec   held -> world_items_eight e held
       | crosses_slice held -> world_items_eight e held
       | crosses_lent  held -> world_wants_eight e held
+      | crosses_pipe  held -> world_wants_eight e held
+      | crosses_sent  held -> world_wants_eight e held
       | crosses_parts      -> world_part_eight e t (world_first_part e t)
       | crosses_cases      -> world_case_eight e t (world_first_case e t)
   )
@@ -530,6 +563,8 @@ let world_leads_on : bytes -> u32 -> bool :=
       | crosses_vec _   -> true
       | crosses_slice _ -> true
       | crosses_lent _  -> true
+      | crosses_pipe _  -> true
+      | crosses_sent _  -> true
       | crosses_parts   -> world_part_leads e t (world_first_part e t)
       | crosses_cases   -> world_case_leads e t (world_first_case e t)
   )

@@ -100,6 +100,47 @@ take as long as the slower one. The place of the result lies in the frame or in 
 the task meanwhile, and the inputs stay until the call is over. Whoever gives up a call, as
 `race` does, waits until the other side has ended it, and drops a result that came after all.
 
+## Streams and futures
+
+One side of a channel can be another component:
+
+| In the source | In the world |
+| --- | --- |
+| `let sum : receiver u32 -> u32 / async := ...` | `export sum: async func(items: stream<u32>) -> u32;` |
+| `let count : u32 -> sender u32 -> () / async, state := ...` | `export count: async func(n: u32) -> stream<u32>;` |
+| `let read : string -> (receiver u8, receiver (result () e)) / async, io` | `import read: async func(name: string) -> tuple<stream<u8>, future<result<_, e>>>;` |
+| `let store : receiver u8 -> u32 / async, io` | `import store: async func(bytes: stream<u8>) -> u32;` |
+
+Who reads has the `receiver` and who writes the `sender`, with the operations of
+[typed channels](channels.md). An export that gives a stream is the one who writes it, and a
+value that it returned could write nothing any more. So it takes the `sender` as an input. Its
+streams go out before its first line, and what it returns follows in a future behind them. So
+`a -> sender b -> c` is `func(a) -> tuple<stream<b>, future<c>>`, and with a failure that
+future has a `result`. Such an export is an `async func`.
+
+The world can have a `future` in place of each stream. It is one with a single item, behind
+which `recv` gives `none`. A stream without a type is that of `()`.
+
+- The host reads and writes in the ring of the channel, so an item that has the same bytes on
+  both sides is not copied here. Each other one goes through a second ring, where
+  [world_converts.lyr](world_converts.lyr) changes its form. What an item holds on its way out
+  stays where it is until the other component has read it.
+- A `send` waits while the ring is full, which has 4 KiB, or as many items as
+  [`channel.new`](channels.md) says if the source made the channel. With a room of 0 an item
+  only goes once the last one is with the host.
+- Who drops a `receiver` ends the stream, and the next `send` on the other side gives `closed`.
+  This also ends a read that still waits, for example in a `race` that is over.
+- A call is over once all its streams are: what was sent is read, or nobody reads it.
+- An end goes through the border as an input, as the result or as a part of a product there. A
+  list, a case of a sum and a stream hold none. The items of a stream are all that else crosses
+  and lends nothing, but for a `char`, whose stream the Component Model refuses so far.
+
+Without the memory of a program nobody could wait, so `next_coda` refuses `W` and `WP` there.
+In the world of the source each place with a `stream` has a number, in the order of that text.
+The module says by it which functions of the host it needs, see
+[pipes.wat](../../coda/component/glue/pipes.wat), and imports `[task-return]NAME` for the
+result of an export that goes on.
+
 ## Functions that wait
 
 An export whose row has `async` can use all that waits in a
@@ -109,7 +150,8 @@ beside each other: the memory of a program, with the host of a component and the
 for it. The function around the export polls its state as `main` is polled.
 
 - A component of Lyren answers one call after the other. The host holds a second one back
-  until the first is over, so the memory belongs to one call.
+  until the first is over, so the memory belongs to one call. A stream that nobody reads to
+  its end keeps its call open as well.
 - The Component Model tells such an export nothing of a caller that gives it up. It runs to
   its end, and the caller waits for that.
 - A function that waits and has no `async` in the world is refused, since only an `async func`

@@ -49,6 +49,13 @@ inputs change with each request, it can fail, and it stands inside of an `attemp
 in rounds.txt give the same address after one call and after twenty, so the end of a call
 gives back all that the call used.
 
+## Streams
+
+A source whose name starts with `waits_` is lowered with `WPJ`.
+[waits_streams.lyr](sources/waits_streams.lyr) has ends of channels in its types, and
+offers.txt says what [the world](offers/waits_streams.wit) of the source makes of them. The
+streams themselves run in the [WASI checks](../../../../.x/world_tests.lyr).
+
 ## Calls with strings
 
 A caller goes round as often as the request says, all with one instance. The answer has the

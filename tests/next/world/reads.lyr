@@ -1,0 +1,191 @@
+// A component that reads the streams of flows.lyr and writes others for it.
+let env.core.(
+  array.(vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok, result),
+  task.(async, future, join, race),
+  text.(string),
+)
+let env.std.vec
+
+let {pub} problem := (
+  | nothing
+  | wrong u32
+)
+
+let numbers : u32 -> (receiver u32, receiver (result () problem)) / async, io
+
+let ticks : u32 -> receiver u32 / async, io
+
+let others : u32 -> receiver u32 / async, io
+
+let sum : receiver u32 -> u32 / async, io
+
+let first : receiver u32 -> option u32 / async, io
+
+let framed : receiver string -> (receiver string, receiver u32) / async, io
+
+let same : receiver (
+  vec string,
+  option u32
+) -> receiver (vec string, option u32) / async, io
+
+let {pub} ends : u32 -> string / async, io, state, diverge, alloc, fail oom :=
+  | n -> (
+    let (rx, last) := numbers n;
+    let items := mut rx;
+    let all   := add 0 items;
+    let over  := mut last;
+    match recv over with
+      | none                 -> "nothing ${all}"
+      | some (ok  _)         -> "ok ${all}"
+      | some (err nothing)   -> "empty ${all}"
+      | some (err (wrong x)) -> "wrong ${x} ${all}"
+  )
+
+let add : u32 -> mut (receiver u32) -> u32 / async, state, diverge :=
+  | sum rx -> match recv rx with
+    | none   -> sum
+    | some x -> add (sum + x) rx
+
+// A stream can go on to another function.
+let {pub} through : u32 -> u32 / async, io :=
+  | n -> sum (ticks n)
+
+// The one who writes stops once nobody reads.
+let {pub} one : u32 -> option u32 / async, io :=
+  | n -> first (ticks n)
+
+// This writes while the other component reads. With a room of 0 each item waits for it.
+let {pub} written : u32 -> u32 -> u32 / async, io, state, diverge, alloc, fail oom :=
+  | room n -> (
+    let (tx, rx) := channel.new room;
+    let (_, all) := (join (future (fill n tx), future (sum rx))).await;
+    all
+  )
+
+let fill : u32 -> sender u32 -> () / async, state, diverge :=
+  | n tx -> (
+    let to := mut tx;
+    down n to
+  )
+
+let down : u32 -> mut (sender u32) -> () / async, state, diverge :=
+  | n tx -> match n with
+    | 0 -> ()
+    | _ -> match send n tx with
+      | ok _  -> down (n - 1) tx
+      | err _ -> ()
+
+let {pub} texts : u32 -> string / async, io, state, diverge, alloc, fail oom :=
+  | n -> (
+    let (tx, rx) := channel.new 3;
+    let (_, all) := (join (future (say n tx), future (hear rx))).await;
+    all
+  )
+
+let say : u32 -> sender string -> () / async, state, diverge, alloc, fail oom :=
+  | n tx -> (
+    let to := mut tx;
+    spell n to
+  )
+
+let spell : u32 -> mut (sender string) -> () / async, state, diverge, alloc, fail oom :=
+  | n tx -> match n with
+    | 0 -> ()
+    | _ -> match send "t${n}" tx with
+      | ok _  -> spell (n - 1) tx
+      | err _ -> ()
+
+let hear : receiver string -> string / async, io, state, diverge, alloc, fail oom :=
+  | rx -> (
+    let (back, last) := framed rx;
+    let from := mut back;
+    let text := glue "" from;
+    let over := mut last;
+    match recv over with
+      | none   -> text
+      | some n -> "${text} ${n}"
+  )
+
+let glue :
+  string -> mut (receiver string) -> string / async, state, diverge, alloc, fail oom :=
+  | all rx -> match recv rx with
+    | none      -> all
+    | some text -> glue "${all}${text}" rx
+
+let {pub} lists : u32 -> u32 / async, io, state, diverge, alloc, fail oom :=
+  | n -> (
+    let (tx, rx) := channel.new 2;
+    let (_, all) := (join (future (put n tx), future (count rx))).await;
+    all
+  )
+
+let put :
+  u32 -> sender (vec string, option u32) ->
+    () / async, state, diverge, alloc, fail oom :=
+  | n tx -> (
+    let to := mut tx;
+    put_each n to
+  )
+
+let put_each :
+  u32 -> mut (sender (vec string, option u32)) ->
+    () / async, state, diverge, alloc, fail oom :=
+  | n tx -> match n with
+    | 0 -> ()
+    | _ -> (
+      let words : vec string := mut (vec.empty ());
+      let _ := vec.push "a"    words;
+      let _ := vec.push "${n}" words;
+      match send (words, some n) tx with
+        | ok _  -> put_each (n - 1) tx
+        | err _ -> ()
+    )
+
+let count : receiver (vec string, option u32) -> u32 / async, io, state, diverge :=
+  | rx -> (
+    let from := mut (same rx);
+    count_each 0 from
+  )
+
+let count_each :
+  u32 -> mut (receiver (vec string, option u32)) -> u32 / async, state, diverge :=
+  | sum rx -> match recv rx with
+    | none                 -> sum
+    | some (words, none)   -> sum
+    | some (words, some n) -> count_each (sum + n * u32 (vec.len words)) rx
+
+// A race ends the read of a stream, and who writes it stops. `others` is `ticks` of another
+// instance, since one instance answers one call after the other.
+let {pub} sooner : u32 -> string / async, io, state, diverge, alloc, fail oom :=
+  | n -> (
+    let slow := ticks 1000;
+    let few  := others n;
+    (race (future (drained slow "slow"), future (drained few "few"))).await
+  )
+
+let drained : receiver u32 -> string -> string / async, state, diverge :=
+  | rx name -> (
+    let from := mut rx;
+    let _    := add 0 from;
+    name
+  )
+
+// An operation that never waits lets the host have a turn.
+let {pub} polled : u32 -> u32 / async, io, state, diverge :=
+  | n -> (
+    let from := mut (ticks n);
+    poll 0 from
+  )
+
+let poll : u32 -> mut (receiver u32) -> u32 / state, diverge :=
+  | sum rx -> match channel.try_recv rx with
+    | ok x       -> poll (sum + x) rx
+    | err empty  -> poll sum rx
+    | err closed -> sum

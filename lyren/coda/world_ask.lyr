@@ -16,6 +16,10 @@ let env.s0.mem.(bytes, get, put)
 // The function that an operation imports has the number of its declaration behind this.
 let world_import_base := 3930000
 
+// The function that gives the result of an export before it goes on has the number of the
+// export behind this.
+let world_return_base := 3940000
+
 let lower_world_ask :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b e f node head arg at -> (
@@ -44,6 +48,7 @@ let lower_world_ask :
             slot
           );
         let later := world_asks_later e fn;
+        let _     := world_begin_pipes f index;
         let (as, ac) := world_ask_inputs e f fn vs later at;
         let _    := store_word f st_chain_off 0;
         let call := (world_import_base + index, fn, vs, chain);
@@ -156,7 +161,9 @@ let world_call_later :
         let _    := turn_give_own e f look at;
         let came := world_task e f task 2 at;
         let _    := world_end_inputs e f call at;
+        let next := load_word f st_pipe_next;
         let _    := world_drop_late e f result place came at;
+        let _    := store_word f st_pipe_next next;
         net_canceled e f at
       );
     let _ := ir_enter_block f done;
@@ -234,10 +241,18 @@ let world_ask_crosses : bytes -> bytes -> u32 -> bool :=
         | false -> world_crosses b e t false
       | true  -> match world_is_unit e (type_first e t) with
         | true  -> world_ask_crosses b e (type_second e t)
-        | false -> match world_crosses b e (type_first e t) true with
+        | false -> match world_ask_gives b e (type_first e t) with
           | true  -> world_ask_crosses b e (type_second e t)
           | false -> false
   )
+
+// A stream goes away as an input of its own, since all else that an input owns ends here.
+let world_ask_gives : bytes -> bytes -> u32 -> bool :=
+  | b e ty -> match world_shape_of e (resolve e ty) with
+    | crosses_pipe _ -> true
+    | _ -> match world_has_pipe e ty with
+      | true  -> false
+      | false -> world_crosses b e ty true
 
 // Whether a list among the inputs has to get another form for the world.
 let world_ask_changes : bytes -> u32 -> bool :=
@@ -264,6 +279,8 @@ let world_has_list : bytes -> u32 -> bool :=
       | crosses_exact _    -> false
       | crosses_text       -> false
       | crosses_str        -> false
+      | crosses_pipe _     -> false
+      | crosses_sent _     -> false
   )
 
 let world_part_list : bytes -> u32 -> u32 -> bool :=
@@ -398,7 +415,9 @@ let world_drop_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | true  -> (
         let own   := type_first e t;
         let count := coda_flat_count e f own at;
-        let _     := dr_drop_value e f own vs count at;
+        let _     := match world_has_pipe e own with
+          | true  -> 0
+          | false -> dr_drop_value e f own vs count at;
         world_drop_inputs e f (type_second e t) (vs + count) at
       )
   )
@@ -526,6 +545,36 @@ let world_keep_imports : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       world_keep_imports b e o (next_sibling b node) own_mod
     )
 
+// The function that takes the streams of an export has its name there with a word in front. Its
+// row has the number behind the next multiple of the bases.
+let world_returned := world_return_base - world_import_base
+
+let world_keep_returns : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o from own_mod -> match world_next b e o from own_mod with
+    | 0    -> 0
+    | node -> (
+      let index := world_index b e node;
+      let gives := world_gives e o;
+      let count := load_word o world_import_count;
+      let row   := import_row count;
+      let _     := match true with
+        | _ when gives = 0            -> 0
+        | _ when count = import_limit -> exhausted e limit_bindings 0
+        | _ -> (
+          let _ := store_word o world_import_count (count + 1);
+          let _ := store_word o row (world_returned + index);
+          let _ := put (o, row + 8, 255);
+          let _ := store_word o (row + 4) gives;
+          world_handle_words o (row + 9) gives
+        );
+      world_keep_returns b e o (next_sibling b node) own_mod
+    )
+
+let world_handle_words : bytes -> u32 -> u32 -> u32 :=
+  | o at left -> match left with
+    | 0 -> 0
+    | _ -> world_handle_words o (world_flat_word o at coda_i32) (left - 1)
+
 let world_has_function : bytes -> u32 -> u32 -> u32 -> bool :=
   | o index k count -> match k < count with
     | false -> false
@@ -604,10 +653,16 @@ let world_name_symbols : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | 0            -> at
     | _ when i = n -> w2_name_text o (at + n) "$root" + 1
     | _ -> (
-      let name := declaration_name e (load_word o (import_row i));
-      let _    := w2_set_func o (at + i) 0 (out_text_base + load_word o out_used_off);
-      let _    := world_kebab b o (node_start b name) (node_end b name);
-      let _    := w2_set_func o (at + i) 1 (out_text_base + load_word o out_used_off);
+      let index := load_word o (import_row i);
+      let _     := w2_set_func o (at + i) 0 (out_text_base + load_word o out_used_off);
+      let name  := match index < world_returned with
+        | true  -> declaration_name e index
+        | false -> (
+          let _ := out_say o "[task-return]";
+          declaration_name e (index - world_returned)
+        );
+      let _ := world_kebab b o (node_start b name) (node_end b name);
+      let _ := w2_set_func o (at + i) 1 (out_text_base + load_word o out_used_off);
       world_name_symbols b e o at (i + 1) n
     )
 

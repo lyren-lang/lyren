@@ -41,24 +41,34 @@ let world_lift : bytes -> bytes -> bytes -> bytes -> u32 -> bool :=
     let spills := 0 < load_word o world_spills_off;
     let result := world_whole_result e o;
     let total  := world_flat_count   e result;
+    let gives  := world_gives        e o;
     let _      := ir_reset f;
     let _      := eff_reset f;
-    let _      := match spills with
+    let _      := world_begin_pipes f index;
+    let _      := load_word f st_pipe_next + world_reads e o 0
+      |> store_word f st_pipe_gives;
+    let _ := match spills with
       | true  -> ir_push_atype e f coda_i32 0
       | false -> world_push_inputs e o f 0;
     let words := load_word f ir_atype_count_off;
-    let _     := world_push_result e f result total;
-    let _     := ir_new_block e f 0 words 0 |> ir_enter_block f;
-    let _     := fr_begin_func e f id 0 0 false 0;
-    let list  := ir_vlist_start f;
-    let _     := ir_vlist_push_seq e f 0 words 0;
-    let from  := match spills with
+    let _     := match gives with
+      | 0 -> world_push_result e f result total
+      | _ -> world_push_result e f (prim type_u32) 1;
+    let _    := ir_new_block e f 0 words 0 |> ir_enter_block f;
+    let _    := fr_begin_func e f id 0 0 false 0;
+    let list := ir_vlist_start f;
+    let _    := ir_vlist_push_seq e f 0 words 0;
+    let from := match spills with
       | true  -> lies_at (0, 0)
       | false -> stands_in list;
+    let last := match gives with
+      | 0 -> 0
+      | _ -> world_return_pipes e o f index;
     let (vs, vc) := world_take_inputs e o f 0 from 0 0 0;
     let (rs, _)  := world_call_own b e o f index result vs vc;
     let _ := match total with
-      | 0 -> ir_end_return f 0 0
+      | _ when 0 < gives -> world_end_senders e f result last rs
+      | 0                -> ir_end_return f 0 0
       | 1 -> (
         let (gs, _) := world_give e f result rs;
         ir_end_return f gs 1
@@ -79,6 +89,21 @@ let world_lift : bytes -> bytes -> bytes -> bytes -> u32 -> bool :=
       | _ when spills    -> true
       | _ when 1 < total -> true
       | _                -> world_any_memory e o 0
+  )
+
+// What the function returned goes into its future, and the call ends once all is read. Nobody
+// asks for the end of such a call, so it gives back its memory itself.
+let world_end_senders : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f result last rs -> (
+    let _ := match last with
+      | 0 -> 0
+      | _ -> (
+        let _ := world_store e f result rs last channel_first;
+        emit_store32 e f last (emit_const32 e f (channel_item + sender_gone) 0) 0
+      );
+    let _ := world_end_pipes e f 0;
+    let _ := emit_call e f (rt_fn_base + rt_give_back) (ir_vlist_start f) 0 0 0;
+    ir_end_return f (ir_vlist_push e f (emit_const32 e f 0 0) 0) 1
   )
 
 // With the memory of a program this function can wait, which needs parts of its own.
@@ -135,7 +160,12 @@ let world_take_inputs :
     | true  -> (
       let type := world_input o k;
       let (start, next) := world_step e type from used;
-      let (ps, pc)      := world_behind from start |> world_take e f type;
+      let (ps, pc) := match world_sent e type with
+        | 0 -> world_behind from start |> world_take e f type
+        | _ -> (
+          let n := world_senders e o 0 - world_senders e o k;
+          ir_vlist_one e f (load_word o (world_sender_base + 8 * n)) 0
+        );
       let (qs, qc)      := match lent_record e f type 0 with
         | false -> (ps, pc)
         | true  -> (
@@ -172,12 +202,14 @@ let world_call_own :
       | 0 -> (
         let rc := coda_flat_count e f good at;
         let v0 := emit_call e f index as ac rc at;
+        let _  := world_end_reads e o f at;
         let vl := ir_vlist_start f;
         let _  := ir_vlist_push_seq e f v0 rc at;
         (vl, rc)
       )
       | _ -> (
         let v0    := st_call_main e f index as ac cs cn at;
+        let _     := world_end_reads e o f at;
         let types := load_word f ir_atype_count_off;
         let total := coda_flatten_type e f result at;
         let join  := ir_new_block e f types total at;
@@ -195,6 +227,13 @@ let world_call_own :
         coda_finish_join e f join total at
       )
   )
+
+// A caller gets its result once the streams that the function had are over. With a `sender`
+// that is later.
+let world_end_reads : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | e o f at -> match world_gives e o with
+    | 0 -> world_end_pipes e f at
+    | _ -> 0
 
 let world_with_room :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=

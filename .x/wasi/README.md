@@ -45,7 +45,7 @@ standard input, because Wasmtime 52 cannot read a pipe as a file. The shell writ
 into that pipe before the clock beside the read has gone on.
 
 [asks.wat](asks.wat) joins two components of Lyren, one of which calls the other, and in
-[waits.wat](waits.wat) one waits for two others.
+[waits.wat](waits.wat) one waits for two others. [reads.wat](reads.wat) has streams between three.
 [world_tests.lyr](../world_tests.lyr) builds worlds with `lyr build --world` and calls
 their functions. [handled.lyr](../../tests/next/world/handled.lyr) answers the requests of
 `wasmtime serve`. Its [client](../../tests/next/world/handled_client.lyr) compares 27 answers

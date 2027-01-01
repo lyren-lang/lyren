@@ -60,9 +60,15 @@ let world_failure_off := world_input_base + 64
 
 let world_fails_off   := world_failure_off + 4
 
-let world_said_off    := world_failure_off + 64
+// The value with the block of each `sender` of the function that world_lift writes, and the
+// one with the handle of its stream.
+let world_sender_base  := world_failure_off + 8
 
-let world_named_off   := world_said_off + 4
+let world_most_senders := 6
+
+let world_said_off     := world_failure_off + 64
+
+let world_named_off    := world_said_off + 4
 
 // Not zero if a value crosses the border in the memory. world_lift_all finds that out.
 let world_texts_off := world_named_off + 4
@@ -77,34 +83,35 @@ let world_memory : bytes -> u32 -> u32 :=
 let world_has_heap : bytes -> bool :=
   | o -> load_word o out_world_off = 2
 
-// A world that names no function of the source gets no module, since a module needs an
-// export. compile_component refuses such a world.
-let coda_run_world :
-  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> (bytes, u32) -> u32 :=
-  | b e o f first own_mod (text, stop) -> match elaborate_failed e with
-    | true  -> 0
-    | false -> (
+// Write what the source offers and read which of that the user wants. next_coda does this, and
+// coda_lower takes the answers from the tables. The text of the user's world stands behind
+// the tree in the request.
+let world_prepare : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f first own_mod -> match true with
+    | _ when elaborate_failed e       -> 0
+    | _ when opposite (world_asked o) -> 0
+    | _ -> (
       let _     := out_say o "world source {\n";
       let _     := world_say_imports b e o first own_mod;
       let _     := world_say_types   b e o first own_mod;
       let _     := out_say o "}\n";
+      let _     := world_number_pipes b e o f first own_mod;
       let _     := load_word o out_used_off |> store_word o world_said_off;
+      let text  := alloc world_text_limit;
+      let stop  := reach_read text 0;
       let named := world_named b e o text stop first own_mod 0;
       let _     := store_word o world_named_off named;
-      match named with
-        | 0 -> 0
-        | _ -> world_ask_roots b e o f first own_mod
+      world_settle_pipes b e o f 0
     )
 
-// The world of the user and its length. A module can be lowered twice, and the input has the
-// text once.
-let world_wanted : bytes -> (bytes, u32) :=
-  | o -> match world_asked o with
-    | false -> (alloc 1, 0)
-    | true  -> (
-      let text := alloc world_text_limit;
-      (text, reach_read text 0)
-    )
+// A world that names no function of the source gets no module, since a module needs an
+// export. compile_component refuses such a world.
+let coda_run_world : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f first own_mod -> match elaborate_failed e with
+    | true  -> 0
+    | false -> match load_word o world_named_off with
+      | 0 -> 0
+      | _ -> world_ask_roots b e o f first own_mod
 
 let world_asked : bytes -> bool :=
   | o -> 0 < load_word o out_world_off
@@ -123,7 +130,10 @@ let world_close_module : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :
         | found -> unsupported e missing_memory (found - 1);
     let _ := match elaborate_failed e with
       | true  -> 0
-      | false -> dr_emit_all_drop_fns b e o f;
+      | false -> (
+        let _ := convert_emit b e o f;
+        dr_emit_all_drop_fns b e o f
+      );
     let asks := world_asks_memory b e first own_mod;
     let _    := match world_lift_all b e o f first own_mod asks with
       | false -> 0
@@ -149,6 +159,7 @@ let world_finish : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | false -> 0
       | true  -> world_give_texts b e o f first own_mod;
     let _     := world_keep_imports b e o first own_mod;
+    let _     := world_keep_returns b e o first own_mod;
     let holds := 0 < load_word o out_mem_off;
     let _     := match holds with
       | false -> 0
@@ -259,11 +270,12 @@ let world_way : bytes -> bytes -> bytes -> u32 -> u32 :=
 
 // The type of a result that can cross, or 0. One of `()` is none there.
 let world_result : bytes -> bytes -> u32 -> u32 :=
-  | b e ty -> match world_is_unit e ty with
-    | true  -> resolve e ty
-    | false -> match world_crosses b e ty true with
-      | true  -> resolve e ty
-      | false -> 0
+  | b e ty -> match true with
+    | _ when world_is_unit e ty        -> resolve e ty
+    // An export writes its streams itself, see world_pipes.lyr.
+    | _ when world_has_pipe e ty       -> 0
+    | _ when world_crosses b e ty true -> resolve e ty
+    | _                                -> 0
 
 // Whether the function itself can be the one that the caller gets.
 let world_keeps_all : bytes -> bytes -> bool :=
@@ -356,14 +368,24 @@ let world_add : bytes -> bytes -> bytes -> u32 -> bool :=
   | b e o type -> (
     let n := load_word o world_count_off;
     match true with
-      | _ when world_is_unit e type -> true
-      | _ when n = world_most_words -> false
-      | _ when opposite (world_crosses b e type true) -> false
+      | _ when world_is_unit e type        -> true
+      | _ when n = world_most_words        -> false
+      | _ when world_crossing b e type = 0 -> false
       | _ -> (
         let _ := store_word o (world_input_base + 4 * n) type;
         let _ := store_word o world_count_off (n + 1);
         true
       )
+  )
+
+let world_crossing : bytes -> bytes -> u32 -> u32 :=
+  | b e type -> (
+    let good := match world_sent e type with
+      | 0    -> world_crosses b e type true
+      | item -> world_item_crosses b e item;
+    match good with
+      | true  -> 1
+      | false -> 0
   )
 
 let world_input : bytes -> u32 -> u32 :=
@@ -409,6 +431,10 @@ let world_say_types : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
         let _      := out_say o ": func(";
         let _      := world_say_inputs b e o 0;
         let _      := match true with
+          | _ when 0 < world_senders e o 0 -> (
+            let _ := out_say o ") -> ";
+            world_say_given b e o
+          )
           | _ when 0 < failed -> (
             let _ := out_say o ") -> ";
             world_say_outcome b e o result failed
@@ -428,11 +454,14 @@ let world_say_inputs : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o k -> match k < load_word o world_count_off with
     | false -> 0
     | true  -> (
-      let _ := match k with
-        | 0 -> 0
-        | _ -> out_say o ", ";
-      let _ := out_put o (97 + k);
-      let _ := out_say o ": ";
-      let _ := world_input o k |> world_say_type b e o;
+      let type := world_input o k;
+      let _    := match world_sent e type with
+        | 0 -> (
+          let _ := world_senders e o 0 - world_senders e o k < k |> world_comma o;
+          let _ := out_put o (97 + k);
+          let _ := out_say o ": ";
+          world_say_type b e o type
+        )
+        | _ -> 0;
       world_say_inputs b e o (k + 1)
     )

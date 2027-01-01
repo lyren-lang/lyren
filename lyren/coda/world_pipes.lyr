@@ -1,0 +1,510 @@
+// Streams and futures of a world. The source has one end of a channel, and the host plays the
+// other one:
+//
+//   let sum : receiver u32 -> u32 / async       sum: async func(a: stream<u32>) -> u32;
+//   let count : u32 -> sender u32 -> () / async
+//                                               count: async func(a: u32) -> stream<u32>;
+//   let read : string -> receiver u8 / io       import read: func(a: string) -> stream<u8>;
+//
+// What comes in is a `receiver`. An export that gives a stream goes on behind its result, as
+// it is the one who writes, so it takes the `sender` instead, and the result goes out before
+// its first line. What the function itself returns follows in a future. So
+// `a -> sender b -> c` is `func(a) -> tuple<stream<b>, future<c>>`. The world of the user can
+// have a future in place of each stream, which ends behind its only item.
+//
+// The host reads and writes the items in the ring of a channel, see glue/pipes.wat in
+// coda/component, and those with other bytes go through world_converts.lyr. Each place with a stream in the world of the source has a number, in
+// the order of that text. A function takes those that come in first, one after the other.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+// A channel that the host reads or writes has this many bytes of items.
+let pipe_room := 4096
+
+// Whether a type has an end of a stream that can cross.
+let world_has_pipe : bytes -> u32 -> bool :=
+  | e ty -> 0 < world_count_pipes e ty
+
+let world_count_pipes : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let t := resolve e ty;
+    match world_shape_of e t with
+      | crosses_not        -> 0
+      | crosses_plain      -> 0
+      | crosses_exact _    -> 0
+      | crosses_text       -> 0
+      | crosses_str        -> 0
+      | crosses_pipe _     -> 1
+      | crosses_sent _     -> 1
+      | crosses_vec   held -> world_count_pipes e held
+      | crosses_slice held -> world_count_pipes e held
+      | crosses_lent  held -> world_count_pipes e held
+      | crosses_parts      -> world_pipe_parts e t (world_first_part e t)
+      | crosses_cases      -> world_pipe_cases e t (world_first_case e t)
+  )
+
+let world_pipe_parts : bytes -> u32 -> u32 -> u32 :=
+  | e t part -> match part with
+    | 0 -> 0
+    | _ -> (
+      let own := world_part_type e t part |> world_count_pipes e;
+      own + world_pipe_parts e t (world_next_part e t part)
+    )
+
+let world_pipe_cases : bytes -> u32 -> u32 -> u32 :=
+  | e t case -> match case with
+    | 0 -> 0
+    | _ -> (
+      let own := match world_case_type e t case with
+        | 0    -> 0
+        | held -> world_count_pipes e held;
+      own + world_pipe_cases e t (world_next_case e t case)
+    )
+
+// Number the streams. This comes behind the text and goes through the same functions.
+let world_number_pipes : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f from own_mod -> (
+    let _ := store_word f st_pipe_count 0;
+    let _ := world_number_asked b e f from own_mod;
+    let _ := world_number_given b e o f from own_mod;
+    match world_pipes f with
+      | false -> 0
+      // Tasks that wait for them need the events of the component, but no clock.
+      | true  -> match load_word f st_clock_off / 2 % 2 with
+        | 0 -> store_word f st_clock_off (load_word f st_clock_off + 2)
+        | _ -> 0
+  )
+
+let world_number_asked : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f from own_mod -> match world_next_import b e from own_mod with
+    | 0    -> 0
+    | node -> (
+      let index := world_index b e node;
+      let _     := world_number_arrow e f index (declaration_type e index)
+        (node_start b node);
+      world_number_asked b e f (next_sibling b node) own_mod
+    )
+
+// What an import takes is written here, and what it gives is read.
+let world_number_arrow : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f index ty at -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> world_number_type e f index t 0 at
+      | true  -> (
+        let _ := world_number_type e f index (type_first e t) pipe_written at;
+        world_number_arrow e f index (type_second e t) at
+      )
+  )
+
+let world_number_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f index ty flags at -> (
+    let t := resolve e ty;
+    match world_shape_of e t with
+      | crosses_pipe held -> world_add_pipe e f index (resolve e held + flags) at
+      | crosses_parts     ->
+        world_number_parts e f index t (world_first_part e t) flags at
+      | _                 -> 0
+  )
+
+let world_add_pipe : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f index item at -> (
+    let k := load_word f st_pipe_count;
+    match k < st_pipe_limit with
+      | false -> exhausted e limit_bindings at
+      | true  -> (
+        let _ := store_word f (st_pipe_rows + 4 * k) (index + 1);
+        let _ := store_word f (world_pipe_row k) item;
+        store_word f st_pipe_count (k + 1)
+      )
+  )
+
+let world_number_parts :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f index t part flags at -> match part with
+    | 0 -> 0
+    | _ -> (
+      let _ := world_number_type e f index (world_part_type e t part) flags at;
+      world_number_parts e f index t (world_next_part e t part) flags at
+    )
+
+let world_number_given : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f from own_mod -> match world_next b e o from own_mod with
+    | 0    -> 0
+    | node -> (
+      let index := world_index b e node;
+      let at    := node_start b node;
+      let _     := world_number_inputs e o f index 0 false at;
+      let _     := world_number_inputs e o f index 0 true  at;
+      // What the function returns goes out as it is, see world_end_senders.
+      let _ := match world_gives e o - world_senders e o 0 with
+        | 0 -> 0
+        | _ -> world_add_pipe e f index pipe_written at;
+      world_number_given b e o f (next_sibling b node) own_mod
+    )
+
+// The streams that come in, or one for each `sender`.
+let world_number_inputs :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e o f index k sends at -> match k < load_word o world_count_off with
+    | false -> 0
+    | true  -> (
+      let type := world_input o k;
+      let _    := match world_sent e type with
+        | 0 when sends    -> 0
+        | 0               -> world_number_type e f index type 0 at
+        | item when sends -> world_add_pipe e f index (item + pipe_written) at
+        | _               -> 0;
+      world_number_inputs e o f index (k + 1) sends at
+    )
+
+// What goes through a `sender`, or 0 for another type.
+let world_sent : bytes -> u32 -> u32 :=
+  | e ty -> match world_shape_of e (resolve e ty) with
+    | crosses_sent held -> held
+    | _                 -> 0
+
+// How many streams that function gives: one for each `sender`, and one for what it returns.
+let world_gives : bytes -> bytes -> u32 :=
+  | e o -> match world_senders e o 0 with
+    | 0 -> 0
+    | n -> match world_whole_result e o |> world_is_unit e with
+      | true  -> n
+      | false -> n + 1
+
+let world_senders : bytes -> bytes -> u32 -> u32 :=
+  | e o k -> match k < load_word o world_count_off with
+    | false -> 0
+    | true  -> match world_input o k |> world_sent e with
+      | 0 -> world_senders e o (k + 1)
+      | _ -> 1 + world_senders e o (k + 1)
+
+// Whether the world of the source has streams at all.
+let world_pipes : bytes -> bool :=
+  | f -> 0 < load_word f st_pipe_count
+
+// Once the exports of the module are known, note their streams, and forget those of the others.
+// An import notes its own where a function calls it.
+let world_settle_pipes : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f k -> match k < load_word f st_pipe_count with
+    | false -> 0
+    | true  -> (
+      let owner := load_word f (st_pipe_rows + 4 * k) - 1;
+      let _     := match true with
+        | _ when world_imports b e owner            -> 0
+        | _ when get (o, out_root_base + owner) = 1 -> world_use_pipe f k
+        | _ -> store_word f (world_pipe_row k) 0;
+      world_settle_pipes b e o f (k + 1)
+    )
+
+// How many streams the function that world_way looked at last takes.
+let world_reads : bytes -> bytes -> u32 -> u32 :=
+  | e o k -> match k < load_word o world_count_off with
+    | false -> 0
+    | true  -> match world_input o k |> world_sent e with
+      | 0 -> (world_input o k |> world_count_pipes e) + world_reads e o (k + 1)
+      | _ -> world_reads e o (k + 1)
+
+// The result of such a function in the world of the source.
+let world_say_given : bytes -> bytes -> bytes -> u32 :=
+  | b e o -> (
+    let many := 1 < world_gives e o;
+    let _    := match many with
+      | true  -> out_say o "tuple<"
+      | false -> 0;
+    let _ := world_say_senders b e o 0 false;
+    let _ := match world_is_unit e (world_whole_result e o) with
+      | true  -> 0
+      | false -> (
+        let _ := out_say o ", stream<";
+        let _ := match load_word o world_failure_off with
+          | 0   -> load_word o world_result_off |> world_say_type b e o
+          | bad -> world_say_outcome b e o (load_word o world_result_off) bad;
+        out_put o 62
+      );
+    match many with
+      | true  -> out_put o 62
+      | false -> 0
+  )
+
+let world_say_senders : bytes -> bytes -> bytes -> u32 -> bool -> u32 :=
+  | b e o k more -> match k < load_word o world_count_off with
+    | false -> 0
+    | true  -> match world_input o k |> world_sent e with
+      | 0    -> world_say_senders b e o (k + 1) more
+      | held -> (
+        let _ := world_comma o more;
+        let _ := world_say_stream b e o held;
+        world_say_senders b e o (k + 1) true
+      )
+
+let world_say_stream : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o held -> match world_is_unit e held with
+    | true  -> out_say o "stream"
+    | false -> world_say_held b e o "stream" held
+
+// The streams of a function come next.
+let world_begin_pipes : bytes -> u32 -> u32 :=
+  | f index -> store_word f st_pipe_next (world_pipe_of f index 0)
+
+let world_pipe_of : bytes -> u32 -> u32 -> u32 :=
+  | f index k -> match k < load_word f st_pipe_count with
+    | false -> 0
+    | true  -> match load_word f (st_pipe_rows + 4 * k) = index + 1 with
+      | true  -> k
+      | false -> world_pipe_of f index (k + 1)
+
+// The channel for a stream that comes in, which the host fills from now on.
+let world_take_pipe : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f item handle -> (
+    let _ := world_pipe_stands e f 0;
+    match ir_goes_on e f with
+      | false -> 0
+      | true  -> (
+        let (_, stride) := channel_items e item 0;
+        let block := world_pipe_block e f item (world_pipe_slots stride);
+        let words := world_pipe_joined e f item st_pipe_next block;
+        let list  := ir_vlist_push e f handle 0;
+        let _     := ir_vlist_push_range e f words 4 0;
+        let _     := emit_rt_call_n e f pipe_take list 5 0 0;
+        block
+      )
+  )
+
+// Only the component around a program has the host's side of a channel.
+let world_pipe_stands : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match true with
+    | _ when opposite (in_component f) -> unsupported e missing_expression at
+    | _                                -> world_pipes_rounds e f at
+
+// Tasks beside each other need the rounds of command_waits.lyr to wait for a stream.
+let world_pipes_rounds : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match true with
+    | _ when opposite (world_pipes f) -> 0
+    | _ when opposite (st_stops f)    -> 0
+    | _ when has_rounds f             -> 0
+    | _ -> (
+      let _ := rounds_could f;
+      unsupported e missing_expression at
+    )
+
+// An open channel. The host gets no failure, so lack of room traps.
+let world_pipe_block : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f item slots -> (
+    let (first, stride) := channel_items e item 0;
+    world_new_block e f slots ((first + slots * stride + 7) / 8)
+  )
+
+let world_new_block : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f slots units -> (
+    let block := world_new_room e f units;
+    let zero  := emit_const32 e f 0 0;
+    let _     := emit_store32 e f block zero 0;
+    let _     := channel_put e f block 4 zero 0;
+    let _     := channel_put e f block 8 (emit_const32 e f slots 0) 0;
+    let _     := channel_put e f block 12 zero 0;
+    let _     := channel_put e f block 16 (emit_const32 e f 1 0) 0;
+    let _     := channel_put e f block 20 zero 0;
+    block
+  )
+
+let world_new_room : bytes -> bytes -> u32 -> u32 :=
+  | e f units -> (
+    let block := req_emit_alloc_dyn e f (emit_const32 e f units 0) 8 8 0;
+    let zero  := emit_const32 e f 0 0;
+    let _     := emit_check e f (emit_binary e f op_ne block zero 0) 0;
+    block
+  )
+
+let world_pipe_slots : u32 -> u32 :=
+  | stride -> match stride with
+    | 0 -> pipe_room
+    | _ -> larger 1 (pipe_room / stride)
+
+// The number of a stream, the channel of the host, the bytes of an item there, and the units
+// of its block.
+let world_pipe_joined : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f item word block -> (
+    let k := world_pipe_number f word;
+    let _ := world_use_pipe    f k;
+    match world_passes e item with
+      | false -> (
+        let (outer, units) := convert_open  e f item k block;
+        let (size, _)      := convert_shape e item;
+        world_pipe_words e f k outer size (emit_const32 e f units 0)
+      )
+      | true  -> (
+        let (first, stride) := channel_items e item 0;
+        let slots := channel_get e f block 8 0;
+        channel_units e f slots first stride 0 |> world_pipe_words e f k block stride
+      )
+  )
+
+// The number of the next stream in one of the two words.
+let world_pipe_number : bytes -> u32 -> u32 :=
+  | f word -> (
+    let k := load_word f word;
+    let _ := store_word f word (k + 1);
+    k
+  )
+
+let world_pipe_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f k block stride units -> (
+    let number := emit_const32 e f k 0;
+    let bytes  := emit_const32 e f stride 0;
+    let list   := ir_vlist_start f;
+    let _      := ir_vlist_push e f number 0;
+    let _      := ir_vlist_push e f block  0;
+    let _      := ir_vlist_push e f bytes  0;
+    let _      := ir_vlist_push e f units  0;
+    list
+  )
+
+// Go on until each stream has come to its end: what was sent is read, or nobody reads it.
+let world_end_pipes : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match world_pipes f with
+    | false -> 0
+    | true  -> (
+      let look := ir_empty_block_at e f at;
+      let wait := ir_empty_block_at e f at;
+      let done := ir_empty_block_at e f at;
+      let _    := ir_end_jump f look 0 0;
+      let _    := ir_enter_block f look;
+      let left := world_pipes_asked e f (emit_const32 e f 1 at) at;
+      let more := match world_converts e f with
+        | false -> left
+        | true  -> (
+          let first := emit_load32 e f (convert_first e f) at;
+          emit_binary e f op_or left first at
+        );
+      let _ := host_when e f more wait done;
+      let _ := ir_enter_block f wait;
+      let _ := socket_sleep e f (world_ever e f at) at;
+      let _ := ir_end_jump f look 0 0;
+      ir_enter_block f done
+    )
+
+let world_pipes_asked : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f which at -> emit_rt_call_n e f pipe_turn (ir_vlist_push e f which at) 1 1 at
+
+// The last time there is, for who waits only for events.
+let world_ever : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> emit_const64 e f 4294967295 2147483647 at
+
+// An operation that never waits would not see what the host has meanwhile, so it lets the host
+// have a turn.
+let world_pipes_look : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match world_pipes f with
+    | false -> 0
+    | true  -> (
+      let _ := world_pipes_turn e f at;
+      let _ := socket_event e f (emit_const64 e f 1 0 at) at;
+      world_pipes_turn e f at
+    )
+
+// Move what can go on, and give back the blocks that nobody has any more. Return a word that
+// is 0 if nothing moved.
+let world_pipes_turn : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> (
+    let moved := world_host_turn e f at;
+    match world_converts e f with
+      | false -> moved
+      | true  -> emit_binary e f op_or moved (convert_turn e f at) at
+  )
+
+let world_host_turn : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> (
+    let head  := ir_new_i32_block  e f 1;
+    let moves := ir_empty_block_at e f at;
+    let frees := ir_empty_block_at e f at;
+    let done  := ir_new_i32_block  e f 1;
+    let zero  := emit_const32 e f 0 at;
+    let one   := emit_const32 e f 1 at;
+    let _     := ir_end_jump f head (ir_vlist_push e f zero at) 1;
+    let _     := ir_enter_block     f head;
+    let moved := ir_blk_args_vstart f head;
+    let said  := world_pipes_asked e f zero at;
+    let _     := ir_end_test e f said moves 0 0 done (ir_vlist_push e f moved at) 1;
+    let _     := ir_enter_block f moves;
+    let only  := emit_binary e f op_eq said one at;
+    let _     := ir_end_test e f only done (ir_vlist_push e f one at) 1 frees 0 0;
+    let _     := ir_enter_block f frees;
+    let units := channel_get e f said 4 at;
+    let _     := req_emit_free_dyn e f said units 8 8 at;
+    let _     := ir_end_jump f head (ir_vlist_push e f one at) 1;
+    let _     := ir_enter_block f done;
+    ir_blk_args_vstart f done
+  )
+
+// Make the channels behind each `sender` of an export and give their streams away, and behind
+// them the one for what the function returns. Return the block of that, or 0. world_take_inputs
+// has the others in the order of the inputs.
+let world_return_pipes : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | e o f index -> (
+    let _     := world_open_senders e o f 0 0;
+    let whole := world_whole_result e o;
+    let last  := match world_is_unit e whole with
+      | true  -> 0
+      | false -> (
+        let (size, _) := world_room_of e whole;
+        world_new_block e f 1 ((channel_first + size + 7) / 8)
+      );
+    let handle := match last with
+      | 0 -> 0
+      | _ -> (
+        let (size, _) := world_room_of e whole;
+        world_give_last e f size last
+      );
+    let list := ir_vlist_start f;
+    let _    := world_push_senders e o f 0;
+    let _    := match last with
+      | 0 -> 0
+      | _ -> ir_vlist_push e f handle 0;
+    let _ := emit_call e f (world_return_base + index) list (world_gives e o) 0 0;
+    last
+  )
+
+// Each of these notes its block and its handle.
+let world_open_senders : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e o f k n -> match k < load_word o world_count_off with
+    | false -> 0
+    | true  -> match world_input o k |> world_sent e with
+      | 0 -> world_open_senders e o f (k + 1) n
+      | _ when n = world_most_senders -> exhausted e limit_bindings 0
+      | item -> (
+        let (_, stride) := channel_items e item 0;
+        let block  := world_pipe_block e f item (world_pipe_slots stride);
+        let handle := world_give_pipe e f item st_pipe_gives block;
+        let row    := world_sender_base + 8 * n;
+        let _      := store_word o row block;
+        let _      := store_word o (row + 4) handle;
+        world_open_senders e o f (k + 1) (n + 1)
+      )
+
+// The handle of a stream for what a channel gets. Its end to receive belongs to the host now.
+let world_give_pipe : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f item word block -> (
+    let _ := world_pipe_stands e f 0;
+    match ir_goes_on e f with
+      | false -> 0
+      | true  -> (
+        let words := world_pipe_joined e f item word block;
+        emit_rt_call_n e f pipe_give words 4 1 0
+      )
+  )
+
+let world_give_last : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f size block -> (
+    let k     := world_pipe_number f st_pipe_gives;
+    let units := emit_const32 e f ((channel_first + size + 7) / 8) 0;
+    emit_rt_call_n e f pipe_give (world_pipe_words e f k block size units) 4 1 0
+  )
+
+let world_push_senders : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | e o f n -> match n < world_senders e o 0 with
+    | false -> 0
+    | true  -> (
+      let _ := ir_vlist_push e f (load_word o (world_sender_base + 8 * n + 4)) 0;
+      world_push_senders e o f (n + 1)
+    )

@@ -3,8 +3,8 @@
 [channels.lyr](channels.lyr) lowers the [typed channels](../elaborate/channels.md) of a
 program. Both ends are the address of one block: its state, the place of the first item,
 the capacity, the place behind the last item, the live sender count, a sender
-serialization word (used when ends cross threads), and then the items in a ring. The
-state has 32 for each item and these flags:
+serialization word (used when ends cross threads), and then the items in a ring, without
+gaps as in an array. The state has 32 for each item and these flags:
 
 | Flag | Meaning |
 | --- | --- |
@@ -23,6 +23,12 @@ state has 32 for each item and these flags:
   and an end counts as an [owner](programs.md#counted-owners) for the cycles of a type.
 - `channel.new` below a chosen provider is `unsupported expression`. So is a `race` whose
   child takes a lent end along: move the end into the child. A block has 128 MiB at most.
+
+## With another component
+
+In a component the host can have one of the two ends, see
+[streams](world.md#streams-and-futures). It commits by the same changes of the state, at the
+start of a wait and behind it, so the operations above need nothing for that.
 
 ## Between threads
 

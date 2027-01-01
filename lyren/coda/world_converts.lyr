@@ -1,0 +1,470 @@
+// Streams whose items have other bytes in the world, or hold something, see world_pipes.lyr.
+// The host has a channel of its own for them, whose items have the form of the Canonical ABI,
+// and a function for each such stream moves them between that and the channel of the program.
+// Each turn of the streams calls all that are open. Such a pair has a record:
+//
+//   0   the record of the next pair         12  the channel of the program
+//   4   which stream it is, without those   16  how many of its items the host has on loan
+//       that need no function               20  blocks for lists of the item on loan
+//   8   the channel of the host
+//
+// An item that comes in moves into the other channel at once. One on its way out stays where it
+// is until the host has read it, and ends there, so what it holds is not copied.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let convert_units := 3
+
+// The function for stream k has the number k behind this, and the last one calls them all.
+let world_convert_base := 3945000
+
+let convert_all        := world_convert_base + st_pipe_limit
+
+// Behind the words of the rounds stands the first record.
+let convert_first_at := 20
+
+// A row has the type of the items, or 0, and in its lowest bits whether the program writes
+// them and whether a function of the module has the stream.
+let pipe_written := 1
+
+let pipe_used    := 2
+
+let world_use_pipe : bytes -> u32 -> u32 :=
+  | f k -> (
+    let row := load_word f (world_pipe_row k);
+    store_word f (world_pipe_row k) (row / 4 * 4 + row % 2 + pipe_used)
+  )
+
+let world_pipe_row : u32 -> u32 :=
+  | k -> st_pipe_items + 4 * k
+
+// Join a channel of the program to a new one for the host, and return that and its units.
+let convert_open : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f item k block -> (
+    let (size, slots) := convert_shape e item;
+    let units  := (channel_first + size * slots + 7) / 8;
+    let outer  := world_new_block e f slots units;
+    let record := world_new_room e f convert_units;
+    let first  := convert_first e f;
+    let zero   := emit_const32 e f 0 0;
+    let _      := emit_store32 e f record (emit_load32 e f first 0) 0;
+    let _      := channel_put e f record 4 (emit_const32 e f k 0) 0;
+    let _      := channel_put e f record 8  outer 0;
+    let _      := channel_put e f record 12 block 0;
+    let _      := channel_put e f record 16 zero  0;
+    let _      := channel_put e f record 20 zero  0;
+    let _      := emit_store32 e f first record 0;
+    (outer, units)
+  )
+
+// The bytes from one item to the next in the channel of the host, and how many it has. A list
+// that changes its form goes alone, as its blocks end with it.
+let convert_shape : bytes -> u32 -> (u32, u32) :=
+  | e item -> (
+    let (size, _) := world_room_of e item;
+    match true with
+      | _ when world_has_list e item -> (size, 1)
+      | _                            -> (size, larger 1 (pipe_room / larger 1 size))
+  )
+
+let convert_first : bytes -> bytes -> u32 :=
+  | e f -> clock_place e f (clock_wake_at + convert_first_at) 0
+
+// Call them all. Return a word that is 0 if nothing moved.
+let convert_turn : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> emit_call e f convert_all (ir_vlist_start f) 0 1 at
+
+// Write these functions. closing.lyr calls this.
+let convert_emit : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> match world_converts e f with
+    | false -> 0
+    | true  -> (
+      let _ := convert_each b e o f 0;
+      convert_calls b e o f
+    )
+
+// Whether any stream of the world needs such a function.
+let world_converts : bytes -> bytes -> bool :=
+  | e f -> world_converts_from e f 0
+
+let world_converts_from : bytes -> bytes -> u32 -> bool :=
+  | e f k -> match k < load_word f st_pipe_count with
+    | false -> false
+    | true  -> match world_pipe_item f k with
+      | 0 -> world_converts_from e f (k + 1)
+      | item when world_passes e item -> world_converts_from e f (k + 1)
+      | _                             -> true
+
+let world_pipe_item : bytes -> u32 -> u32 :=
+  | f k -> load_word f (world_pipe_row k) / 4 * 4
+
+// Whether the host can read and write the items where they are.
+let world_passes : bytes -> u32 -> bool :=
+  | e item -> match true with
+    | _ when world_is_unit e item  -> true
+    | _ when world_leads_on e item -> false
+    | _                            -> world_lies_same e item
+
+let convert_each : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f k -> match k < load_word f st_pipe_count with
+    | false -> 0
+    | true  -> (
+      let _ := match convert_needs e f k with
+        | false -> 0
+        | true  -> (
+          let record := convert_begin e f (world_convert_base + k) 1;
+          let item   := world_pipe_item f k;
+          let _      := match load_word f (world_pipe_row k) % 2 with
+            | 0 -> convert_in  e f item record
+            | _ -> convert_out e f item record;
+          convert_end b e o f (world_convert_base + k)
+        );
+      convert_each b e o f (k + 1)
+    )
+
+let convert_needs : bytes -> bytes -> u32 -> bool :=
+  | e f k -> match world_pipe_item f k with
+    | 0    -> false
+    | item -> match load_word f (world_pipe_row k) / 2 % 2 with
+      | 0 -> false
+      | _ -> opposite (world_passes e item)
+
+// A function of some words that gives one.
+let convert_begin : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f id takes -> (
+    let first := ir_begin_words e f takes 1;
+    let _     := eff_reset f;
+    let _     := fr_begin_func e f id 0 0 false 0;
+    first
+  )
+
+// What the host has read goes into the channel of the program as long as that has room. Once
+// nobody receives any more, what is left ends here.
+let convert_in : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f item record -> (
+    let pair := (channel_get e f record 8 0, channel_get e f record 12 0);
+    let (outer, block) := pair;
+    let (head, moved)  := convert_loop e f;
+    let told := emit_load32 e f block 0;
+    let has  := emit_load32 e f outer 0;
+    let some := channel_count e f has 0;
+    let open := convert_if e f (channel_flag e f told receiver_gone 0);
+    let none := convert_if e f some;
+    let (vs, vc) := convert_first_item e f item outer;
+    let _     := dr_drop_value e f item vs vc 0;
+    let _     := convert_step e f outer 4 op_sub;
+    let _     := convert_again e f head;
+    let _     := ir_enter_block f none;
+    let _     := convert_in_over e f item pair;
+    let _     := ir_enter_block f open;
+    let empty := convert_if e f some;
+    let _     := convert_bring e f item pair (head, moved) told;
+    let _     := ir_enter_block f empty;
+    let waits := convert_if e f (channel_flag e f has sender_gone 0);
+    let _     := convert_in_over e f item pair;
+    let _     := ir_enter_block f waits;
+    convert_return e f moved
+  )
+
+// Begin a loop that goes on with a word, and return that block and the word: 0 at first, and 1
+// once an item has moved.
+let convert_loop : bytes -> bytes -> (u32, u32) :=
+  | e f -> (
+    let head := ir_new_i32_block e f 1;
+    let _    := ir_end_jump f head (ir_vlist_push e f (emit_const32 e f 0 0) 0) 1;
+    let _    := ir_enter_block f head;
+    (head, ir_blk_args_vstart f head)
+  )
+
+// Go on in a new block if a word is not 0, and else in another one that this returns.
+let convert_if : bytes -> bytes -> u32 -> u32 :=
+  | e f word -> (
+    let yes := ir_empty_block e f;
+    let no  := ir_empty_block e f;
+    let _   := host_when e f word yes no;
+    let _   := ir_enter_block f yes;
+    no
+  )
+
+let convert_first_item : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f item outer -> (
+    let from := convert_place e f item outer (channel_get e f outer 4 0);
+    world_take e f item (lies_at (from, 0))
+  )
+
+// The place of an item in the channel of the host.
+let convert_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f item outer index -> (
+    let (size, _) := convert_shape e item;
+    coda_elem_addr e f (heap_addr_at e f outer channel_first 0) index size 0
+  )
+
+// The ring of the host goes on by one place, and its state by one item more or less.
+let convert_step : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f outer word op -> (
+    let next := emit_binary e f op_add (channel_get e f outer word 0)
+      (emit_const32 e f 1 0) 0;
+    let fits  := emit_binary e f op_lt_u next (channel_get e f outer 8 0) 0;
+    let _     := channel_put e f outer word (emit_binary e f op_mul next fits 0) 0;
+    let state := emit_load32 e f outer 0;
+    let after := emit_binary e f op state (emit_const32 e f channel_item 0) 0;
+    emit_store32 e f outer after 0
+  )
+
+let convert_again : bytes -> bytes -> u32 -> u32 :=
+  | e f head -> ir_end_jump f head (ir_vlist_push e f (emit_const32 e f 1 0) 0) 1
+
+let convert_in_over : bytes -> bytes -> u32 -> (u32, u32) -> u32 :=
+  | e f item (outer, block) -> (
+    let ends := new_type e type_sender item 0 0 0;
+    let _    := channel_leave e f ends block 0;
+    let _    := convert_leave e f item outer (receiver_gone + queue_gone) sender_gone;
+    convert_return e f (emit_const32 e f 3 0)
+  )
+
+// This module is through with the channel of the host. If the host is as well, the block goes
+// back.
+let convert_leave : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f item outer flags other -> (
+    let (size, slots) := convert_shape e item;
+    let units := emit_const32 e f ((channel_first + size * slots + 7) / 8) 0;
+    let told  := channel_marks e f outer flags 0;
+    let over  := convert_if e f (channel_flag e f told other 0);
+    let _     := req_emit_free_dyn e f outer units 8 8 0;
+    let _     := ir_end_jump f over 0 0;
+    ir_enter_block f over
+  )
+
+let convert_return : bytes -> bytes -> u32 -> u32 :=
+  | e f word -> ir_end_return f (ir_vlist_push e f word 0) 1
+
+let convert_bring :
+  bytes -> bytes -> u32 -> (u32, u32) -> (u32, u32) -> u32 -> u32 :=
+  | e f item (outer, block) (head, moved) told -> (
+    let most := channel_get e f block 8 0;
+    let room := emit_binary e f op_lt_u (channel_count e f told 0) most 0;
+    let full := convert_if e f room;
+    let (vs, _) := convert_first_item e f item outer;
+    let to   := channel_place e f block item 12 0;
+    let _    := coda_layout_store e f item to 0 vs 0;
+    let _    := channel_steps e f block item 12 0;
+    let more := emit_const32 e f channel_item 0;
+    let _    := emit_store32 e f block (emit_binary e f op_add told more 0) 0;
+    let _    := convert_step e f outer 4 op_sub;
+    let _    := convert_again e f head;
+    let _    := ir_enter_block f full;
+    convert_return e f moved
+  )
+
+// Lend the items to the host in their order. One that it has read ends.
+let convert_out : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f item record -> (
+    let pair := (channel_get e f record 8 0, channel_get e f record 12 0);
+    let (outer, block) := pair;
+    let (head, moved)  := convert_loop e f;
+    let told := emit_load32 e f block 0;
+    let has  := emit_load32 e f outer 0;
+    let lent := channel_get e f record 16 0;
+    let held := channel_count e f has 0;
+    let kept := convert_if e f (emit_binary e f op_lt_u held lent 0);
+    let _    := channel_drop_first e f block told item 0;
+    let _    := convert_free_chain e f item record;
+    let _    := convert_lent e f record lent op_sub;
+    let _    := convert_again e f head;
+    let _    := ir_enter_block f kept;
+    // Nobody reads any more.
+    let open  := convert_if e f (channel_flag e f has receiver_gone 0);
+    let _     := convert_free_chain e f item record;
+    let _     := convert_out_over   e f item pair;
+    let _     := ir_enter_block f open;
+    let count := channel_count e f told 0;
+    let all   := convert_if e f (emit_binary e f op_lt_u lent count 0);
+    let most  := channel_get e f outer 8 0;
+    let full  := convert_if e f (emit_binary e f op_lt_u lent most 0);
+    let _     := convert_lend e f item pair lent record;
+    let _     := convert_lent e f record lent op_add;
+    let _     := convert_again e f head;
+    let _     := ir_enter_block f full;
+    let _     := convert_return e f moved;
+    let _     := ir_enter_block f all;
+    convert_out_rest e f item pair (head, moved) (told, count)
+  )
+
+let convert_free_chain : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f item record -> match world_has_list e item with
+    | false -> 0
+    | true  -> (
+      let chain := heap_addr_at e f record 20 0;
+      let _     := world_free_chain e f chain 0;
+      emit_store32 e f chain (emit_const32 e f 0 0) 0
+    )
+
+let convert_lent : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f record lent op -> (
+    let next := emit_binary e f op lent (emit_const32 e f 1 0) 0;
+    channel_put e f record 16 next 0
+  )
+
+let convert_out_over : bytes -> bytes -> u32 -> (u32, u32) -> u32 :=
+  | e f item (outer, block) -> (
+    let ends := new_type e type_receiver item 0 0 0;
+    let _    := channel_leave e f ends block 0;
+    let _    := convert_leave e f item outer sender_gone queue_gone;
+    convert_return e f (emit_const32 e f 3 0)
+  )
+
+// Write the item behind so many others for the host.
+let convert_lend : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | e f item (outer, block) lent record -> (
+    let (first, stride) := channel_items e item 0;
+    let sum   := emit_binary e f op_add (channel_get e f block 4 0) lent 0;
+    let slots := channel_get e f block 8 0;
+    let over  := emit_binary e f op_lt_u sum slots 0;
+    let wraps := emit_binary e f op_xor over (emit_const32 e f 1 0) 0;
+    let index := emit_binary e f op_sub sum (emit_binary e f op_mul slots wraps 0) 0;
+    let base  := heap_addr_at e f block first 0;
+    let from  := coda_elem_addr e f base index stride 0;
+    let (vs, _) := coda_layout_load e f item from 0 false 0;
+    let to := convert_place e f item outer (channel_get e f outer 12 0);
+    let _  := match world_has_list e item with
+      | false -> 0
+      | true  -> (
+        let chain := heap_addr_at e f record 20 0;
+        store_word f st_chain_off (chain + 1)
+      );
+    let _ := world_store e f item vs to 0;
+    let _ := store_word f st_chain_off 0;
+    convert_step e f outer 12 op_add
+  )
+
+// The host has all that there is.
+let convert_out_rest :
+  bytes -> bytes -> u32 -> (u32, u32) -> (u32, u32) -> (u32, u32) -> u32 :=
+  | e f item pair (head, moved) (told, count) -> (
+    let (_, block) := pair;
+    let none  := emit_binary e f op_eq count (emit_const32 e f 0 0) 0;
+    let busy  := convert_if e f none;
+    let waits := convert_if e f (channel_flag e f told sender_gone 0);
+    let _     := convert_out_over e f item pair;
+    let _     := ir_enter_block f waits;
+    // Without room of its own the channel takes an item for a receive.
+    let both  := channel_flag e f told (channel_meets + channel_wanted) 0;
+    let meets := emit_const32 e f channel_meets 0;
+    let quiet := convert_if e f (emit_binary e f op_eq both meets 0);
+    let _     := channel_marks e f block channel_wanted 0;
+    let _     := convert_again e f head;
+    let _     := ir_enter_block f quiet;
+    let _     := convert_return e f moved;
+    let _     := ir_enter_block f busy;
+    convert_return e f moved
+  )
+
+let convert_end : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f id -> match elaborate_failed e with
+    | true  -> 0
+    | false -> (
+      let _ := fr_finalize_func e f id 0;
+      match elaborate_failed e with
+        | true  -> 0
+        | false -> ir_add_func b e o f id
+    )
+
+// Go through the records. One whose streams are over goes away.
+let convert_calls : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _     := convert_begin e f convert_all 0;
+    let head  := ir_new_i32_block e f 3;
+    let some  := ir_empty_block e f;
+    let done  := ir_empty_block e f;
+    let first := convert_first e f;
+    let _     := ir_end_jump f head (convert_three e f first
+      (emit_load32 e f first 0) (emit_const32 e f 0 0)) 3;
+    let _     := ir_enter_block     f head;
+    let given := ir_blk_args_vstart f head;
+    let _     := ir_end_test e f (given + 1) some 0 0 done 0 0;
+    let _     := ir_enter_block f some;
+    let word  := convert_call e f (given + 1);
+    let _     := convert_next e f head (given, given + 1, given + 2) word;
+    let _     := ir_enter_block f done;
+    let _     := convert_return e f (given + 2);
+    convert_end b e o f convert_all
+  )
+
+let convert_three : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f one two three -> (
+    let list := ir_vlist_start f;
+    let _    := ir_vlist_push e f one   0;
+    let _    := ir_vlist_push e f two   0;
+    let _    := ir_vlist_push e f three 0;
+    list
+  )
+
+// Call the function for a record, and return what it says.
+let convert_call : bytes -> bytes -> u32 -> u32 :=
+  | e f record -> (
+    let said  := ir_new_i32_block e f 1;
+    let none  := ir_empty_block e f;
+    let count := load_word f st_pipe_count;
+    let arms  := load_word f ir_blk_count_off;
+    let _     := convert_open_arms e f 0 count;
+    let kind  := channel_get e f record 4 0;
+    let cases := ir_case_start f;
+    let many  := convert_name_arms e f arms 0 0 count;
+    let _     := match many with
+      | 0 -> ir_end_jump f none 0 0
+      | _ -> ir_end_switch f kind cases many none 0 0;
+    let _ := convert_call_each e f arms 0 count record said;
+    let _ := ir_enter_block f none;
+    let _ := ir_end_trap f;
+    let _ := ir_enter_block f said;
+    ir_blk_args_vstart f said
+  )
+
+let convert_open_arms : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f k count -> match k < count with
+    | false -> 0
+    | true  -> (
+      let _ := match convert_needs e f k with
+        | false -> 0
+        | true  -> ir_empty_block e f;
+      convert_open_arms e f (k + 1) count
+    )
+
+let convert_name_arms : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f arms k n count -> match k < count with
+    | false -> n
+    | true  -> match convert_needs e f k with
+      | false -> convert_name_arms e f arms (k + 1) n count
+      | true  -> (
+        let _ := ir_push_case e f k (arms + n) 0 0 0;
+        convert_name_arms e f arms (k + 1) (n + 1) count
+      )
+
+let convert_call_each :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f arm k count record said -> match k < count with
+    | false -> 0
+    | true  -> match convert_needs e f k with
+      | false -> convert_call_each e f arm (k + 1) count record said
+      | true  -> (
+        let _    := ir_enter_block f arm;
+        let list := ir_vlist_push e f record 0;
+        let word := emit_call e f (world_convert_base + k) list 1 1 0;
+        let _    := ir_end_jump f said (ir_vlist_push e f word 0) 1;
+        convert_call_each e f (arm + 1) (k + 1) count record said
+      )
+
+let convert_next : bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
+  | e f head (from, record, moved) word -> (
+    let all   := emit_binary e f op_or moved word 0;
+    let over  := emit_binary e f op_and word (emit_const32 e f 2 0) 0;
+    let next  := emit_load32 e f record 0;
+    let stays := convert_if e f over;
+    let _     := emit_store32 e f from next 0;
+    let units := emit_const32 e f convert_units 0;
+    let _     := req_emit_free_dyn e f record units 8 8 0;
+    let _     := ir_end_jump f head (convert_three e f from next all) 3;
+    let _     := ir_enter_block f stays;
+    ir_end_jump f head (convert_three e f record next all) 3
+  )

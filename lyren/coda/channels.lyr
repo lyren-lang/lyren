@@ -36,6 +36,9 @@ let queue_gone   := 16
 
 let channel_item := 32
 
+// Where the items start.
+let channel_first := 24
+
 // More places than this could not be counted.
 let channel_most := 134217727
 
@@ -210,17 +213,20 @@ let channel_inc_senders : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// The place of the items, and the bytes of one. An item without bytes has no place.
+// The place of the items, and the bytes from one to the next, as in an array. An item without
+// bytes has no place.
 let channel_items : bytes -> u32 -> u32 -> (u32, u32) :=
   | e item at -> (
-    let align := larger 8 (coda_layout_align e item at);
-    (round_up 24 align, round_up (coda_layout_size e item at) align)
+    let align := larger 1 (coda_layout_align e item at);
+    let first := round_up channel_first (larger 8 align);
+    (first, round_up (coda_layout_size e item at) align)
   )
 
 let channel_units : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f slots first stride at -> (
-    let bytes := emit_binary e f op_mul slots (emit_const32 e f (stride / 8) at) at;
-    emit_binary e f op_add bytes (emit_const32 e f (first / 8) at) at
+    let bytes := emit_binary e f op_mul slots (emit_const32 e f stride at) at;
+    let whole := emit_binary e f op_add bytes (emit_const32 e f (first + 7) at) at;
+    emit_binary e f op_shr_u whole (emit_const32 e f 3 at) at
   )
 
 let channel_put : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -247,6 +253,9 @@ let lower_send :
         let kept := match slot with
           | 0 -> dr_push_inflight e f item vs vc at
           | _ -> slot;
+        let _ := match waits with
+          | true  -> 0
+          | false -> world_pipes_look e f at;
         lower_send_body e f block item vs vc kept waits at
       )
   )
@@ -407,8 +416,9 @@ let channel_steps : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // Where no other task can have the other end, this never ends.
 let channel_waits : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f look at -> match st_stops f with
-    | false -> ir_end_jump f look 0 0
+    | false -> channel_alone e f look at
     | true  -> (
+      let _ := world_pipes_rounds e f at;
       let _ := channel_rests e f at;
       let _ := turn_give_own e f look at;
       eff_raise_error e f (load_word f st_cancel_off) 0 0 at
@@ -428,6 +438,7 @@ let lower_try_receive : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let done  := ir_new_block e f types (2 + count) at;
         let some  := ir_empty_block_at e f at;
         let empty := ir_empty_block_at e f at;
+        let _     := world_pipes_look e f at;
         let told  := channel_state e f block at;
         let _     := host_when e f (channel_count e f told at) some empty;
         let _     := ir_enter_block f empty;
@@ -449,6 +460,15 @@ let lower_try_receive : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let _   := ir_end_jump f done ovs (2 + count);
         coda_finish_join e f done (2 + count) at
       )
+  )
+
+// Only another component can have the other end then.
+let channel_alone : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f look at -> (
+    let _ := match world_pipes f with
+      | false -> 0
+      | true  -> socket_sleep e f (world_ever e f at) at;
+    ir_end_jump f look 0 0
   )
 
 // The answer is option a.
@@ -531,8 +551,9 @@ let channel_takes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // its own already, so it goes with it.
 let channel_awaits : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f block item look at -> match st_stops f with
-    | false -> ir_end_jump f look 0 0
+    | false -> channel_alone e f look at
     | true  -> (
+      let _    := world_pipes_rounds e f at;
       let _    := channel_rests e f at;
       let _    := turn_give_own e f look at;
       let ends := ir_empty_block_at e f at;

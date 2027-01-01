@@ -29,9 +29,30 @@ let world_tests : u32 -> u32 :=
     let _ := shapes_tests dir;
     let _ := asks_tests dir;
     let _ := waits_tests dir;
+    let _ := reads_tests dir;
     let _ := played_tests dir;
     handler_tests dir
   )
+
+// Build a world of suite 84 from one of its sources.
+let world_component : u32 -> bytes -> bytes -> u32 :=
+  | dir source world -> (
+    let suite := literal "tests/compiler/coda/api/";
+    let text  := cat suite (literal "worlds/") (literal world);
+    let wit   := file (append text (literal ".wit"));
+    let _     := save (join dir (literal "api.wit")) wit;
+    let named := cat suite (literal "sources/") (literal source);
+    let whole := file (append named (literal ".lyr"));
+    let _     := save (join dir (literal "api.lyr")) whole;
+    let asks  := lyr "build\t--dialect\tfull\t--world\tapi.wit\tapi.lyr\t--out\t";
+    let leaf  := append (literal world) (literal ".wasm");
+    let _     := append asks leaf |> command dir;
+    let _     := append (literal "wasm-tools\tvalidate\t") leaf |> command dir;
+    file (join dir leaf)
+  )
+
+let shelf_gives : u32 -> bytes -> bytes -> u32 :=
+  | dir call answer -> invoked dir "shelf.wasm" call answer
 
 // The types of a world in both directions.
 let shapes_tests : u32 -> u32 :=
@@ -51,6 +72,18 @@ let shapes_tests : u32 -> u32 :=
       "[none, some(named(\"\xc3\xa9\")), some(tinted(dark-green))]\n"
   )
 
+// Build a world of tests/next/world.
+let next_world : u32 -> bytes -> u32 :=
+  | dir name -> (
+    let base := append (literal "tests/next/world/") (literal name);
+    let leaf := append (literal name) (literal ".wasm");
+    let asks := append (lyr "build\t--world\t") base;
+    let wit  := cat asks (literal ".wit\t") base;
+    let _    := cat wit (literal ".lyr\t--out\t") leaf |> command dir;
+    let _    := append (literal "wasm-tools\tvalidate\t") leaf |> command dir;
+    file (join dir leaf)
+  )
+
 let shapes_gives : u32 -> bytes -> bytes -> u32 :=
   | dir call answer -> invoked dir "shapes.wasm" call answer
 
@@ -67,28 +100,6 @@ let asks_tests : u32 -> u32 :=
     pair_gives dir "often([\"a text\", \"b\"], 1000000)"
       "ok([\"a text\", \"b\"])\n"
   )
-
-let pair_gives : u32 -> bytes -> bytes -> u32 :=
-  | dir call answer -> invoked dir "pair.wasm" call answer
-
-// A component that waits for two others, which answer beside each other. Whoever loses a
-// race ends before the answer goes out.
-let waits_tests : u32 -> u32 :=
-  | dir -> (
-    let _     := joined_worlds dir ".x/wasi/waits.wat" "sleeps" "waits" "three";
-    let waits := join dir (literal "waits.wasm") |> file |> buffer;
-    let _     := glued dir waits "calls";
-    let _     := glued dir waits "events";
-    let _     := waits_give dir "alone(\"x\")"       "\"x20\"\n";
-    let _     := waits_give dir "both(\"a\", \"b\")" "\"a400 b400\"\n";
-    let _     := waits_give dir "first(600, 30)"     "\"other30\"\n";
-    let _     := waits_give dir "first(30, 600)"     "\"slow30\"\n";
-    let _     := waits_give dir "limited(20)"        "\"slow20\"\n";
-    waits_give dir "limited(600)" "\"late 100\"\n"
-  )
-
-let waits_give : u32 -> bytes -> bytes -> u32 :=
-  | dir call answer -> invoked dir "three.wasm" call answer
 
 // Put two components into the text around them.
 let joined_worlds : u32 -> bytes -> bytes -> bytes -> bytes -> u32 :=
@@ -127,6 +138,53 @@ let matches_dots : bytes -> u32 -> bool :=
   | b at -> match get (b, at) * 65536 + get (b, at + 1) * 256 + get (b, at + 2) with
     | 3026478 -> true
     | _       -> false
+
+let pair_gives : u32 -> bytes -> bytes -> u32 :=
+  | dir call answer -> invoked dir "pair.wasm" call answer
+
+// A component that waits for two others, which answer beside each other. Whoever loses a
+// race ends before the answer goes out.
+let waits_tests : u32 -> u32 :=
+  | dir -> (
+    let _     := joined_worlds dir ".x/wasi/waits.wat" "sleeps" "waits" "three";
+    let waits := join dir (literal "waits.wasm") |> file |> buffer;
+    let _     := glued dir waits "calls";
+    let _     := glued dir waits "events";
+    let _     := waits_give dir "alone(\"x\")"       "\"x20\"\n";
+    let _     := waits_give dir "both(\"a\", \"b\")" "\"a400 b400\"\n";
+    let _     := waits_give dir "first(600, 30)"     "\"other30\"\n";
+    let _     := waits_give dir "first(30, 600)"     "\"slow30\"\n";
+    let _     := waits_give dir "limited(20)"        "\"slow20\"\n";
+    waits_give dir "limited(600)" "\"late 100\"\n"
+  )
+
+let waits_give : u32 -> bytes -> bytes -> u32 :=
+  | dir call answer -> invoked dir "three.wasm" call answer
+
+// Streams in both directions, with items that go as they are and others that change their form.
+// Whoever reads no more ends the other side as well.
+let reads_tests : u32 -> u32 :=
+  | dir -> (
+    let _     := joined_worlds dir ".x/wasi/reads.wat" "flows" "reads" "streams";
+    let reads := join dir (literal "reads.wasm") |> file |> buffer;
+    let _     := glued dir reads "pipes";
+    let _     := reads_give dir "ends(5)"        "\"ok 10\"\n";
+    let _     := reads_give dir "ends(0)"        "\"empty 0\"\n";
+    let _     := reads_give dir "ends(13)"       "\"wrong 13 78\"\n";
+    let _     := reads_give dir "ends(100000)"   "\"ok 704982704\"\n";
+    let _     := reads_give dir "through(4)"     "6\n";
+    let _     := reads_give dir "one(1000)"      "some(0)\n";
+    let _     := reads_give dir "one(0)"         "none\n";
+    let _     := reads_give dir "written(0, 10)" "55\n";
+    let _     := reads_give dir "written(3, 100000)" "705082704\n";
+    let _     := reads_give dir "texts(3)"     "\"<t3><t2><t1> 3\"\n";
+    let _     := reads_give dir "lists(20000)" "400020000\n";
+    let _     := reads_give dir "polled(4)"    "6\n";
+    reads_give dir "sooner(2)" "\"few\"\n"
+  )
+
+let reads_give : u32 -> bytes -> bytes -> u32 :=
+  | dir call answer -> invoked dir "streams.wasm" call answer
 
 // A program of env.std.http inside of a component has the memory of a program.
 let played_tests : u32 -> u32 :=
@@ -186,35 +244,3 @@ let same_bytes : bytes -> u32 -> bytes -> u32 -> u32 -> bool :=
     | 0 -> true
     | _ when get (one, i) = get (two, j) -> same_bytes one (i + 1) two (j + 1) (n - 1)
     | _                                  -> false
-
-// Build a world of tests/next/world.
-let next_world : u32 -> bytes -> u32 :=
-  | dir name -> (
-    let base := append (literal "tests/next/world/") (literal name);
-    let leaf := append (literal name) (literal ".wasm");
-    let asks := append (lyr "build\t--world\t") base;
-    let wit  := cat asks (literal ".wit\t") base;
-    let _    := cat wit (literal ".lyr\t--out\t") leaf |> command dir;
-    let _    := append (literal "wasm-tools\tvalidate\t") leaf |> command dir;
-    file (join dir leaf)
-  )
-
-let shelf_gives : u32 -> bytes -> bytes -> u32 :=
-  | dir call answer -> invoked dir "shelf.wasm" call answer
-
-// Build a world of suite 84 from one of its sources.
-let world_component : u32 -> bytes -> bytes -> u32 :=
-  | dir source world -> (
-    let suite := literal "tests/compiler/coda/api/";
-    let text  := cat suite (literal "worlds/") (literal world);
-    let wit   := file (append text (literal ".wit"));
-    let _     := save (join dir (literal "api.wit")) wit;
-    let named := cat suite (literal "sources/") (literal source);
-    let whole := file (append named (literal ".lyr"));
-    let _     := save (join dir (literal "api.lyr")) whole;
-    let asks  := lyr "build\t--dialect\tfull\t--world\tapi.wit\tapi.lyr\t--out\t";
-    let leaf  := append (literal world) (literal ".wasm");
-    let _     := append asks leaf |> command dir;
-    let _     := append (literal "wasm-tools\tvalidate\t") leaf |> command dir;
-    file (join dir leaf)
-  )

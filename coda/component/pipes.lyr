@@ -1,0 +1,451 @@
+// The streams and futures of a world. A program has a number for each place where its source
+// has a stream, in the order of the source's world, and glue/pipes.wat moves the items
+// between that stream and a channel of the program. The component makes what the host has for
+// each of them:
+//
+//   a program that reads     read, stop a read, drop the end
+//   a program that writes    write, make both ends, drop the end
+//
+// They stand in a table, four places for each number. The first two are for what moves
+// items: one for a stream and one for a future, whose function takes no count. A module of
+// its own fills the table, and the glue takes that. A read whose items hold something asks the
+// program for room. So its function can only be there once the program is, and another module
+// puts it into the table then.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.binary
+
+let env.package.component.room
+
+let env.package.component.part
+
+let env.package.component.wasi
+
+let env.package.component.net_glue
+
+let env.package.component.value_types
+
+let env.package.component.world
+
+// Note which streams the program writes into: those that an import takes and those that an
+// export gives.
+let {pub} note : bytes -> u32 :=
+  | b -> (
+    let _ := note_taken b 0;
+    note_given b 0
+  )
+
+let note_taken : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = world.count b world.wanted -> 0
+    | _ -> (
+      let _ := note_inputs b (world.entry world.wanted k) 0;
+      note_taken b (k + 1)
+    )
+
+let note_inputs : bytes -> u32 -> u32 -> u32 :=
+  | b row k -> match k with
+    | _ when k = world.inputs b row -> 0
+    | _ -> (
+      let _ := world.input_type b row k |> value_types.note_writes b;
+      note_inputs b row (k + 1)
+    )
+
+let note_given : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = world.count b world.offered -> 0
+    | _ -> (
+      let _ :=
+        world.entry world.offered k |> world.result b |> value_types.note_writes b;
+      note_given b (k + 1)
+    )
+
+// Start the module. It takes the two memories and the functions of events.wat, as all that
+// waits does. Return its instance.
+let {pub} connect : bytes -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | b memory notes (first, ends) -> (
+    let many := functions_of b 0;
+    let _    := binary.number b many part.open
+      |> host_functions b 0 memory
+      |> part.close b part.canon;
+    let host  := part.fresh b part.a_core_function many;
+    let table := with_table b many host;
+    let code  := net_glue.pipes b;
+    let _     := part.text b "\x02\x01\x06" part.open
+      |> given b "m" 2 notes
+      |> given b "n" 2 memory
+      |> given b "t" 1 table
+      |> given b "w" 0 (first + 1)
+      |> given b "S" 0 ends
+      |> given b "E" 0 (ends + 1)
+      |> wasi.instantiated b 1 code (part.made b part.a_core_instance)
+      |> part.close b part.core_instance;
+    let own := part.fresh b part.a_core_instance 2 + 1;
+    let _   := binary.byte b 1 part.open
+      |> wasi.core_export b 0 own "b"
+      |> part.close b part.alias;
+    let _ := part.fresh b part.a_core_function 1 |> cells.store4 b room.pipe_call;
+    own
+  )
+
+// How many functions the first module takes, and how many the second one.
+let functions_of : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = total b    -> 0
+    | _ when is_missing b k -> functions_of b (k + 1)
+    | _ when is_late b k    -> 2 + functions_of b (k + 1)
+    | _                     -> 3 + functions_of b (k + 1)
+
+let {pub} total : bytes -> u32 :=
+  | b -> cells.load4 b room.pipe_total
+
+// Whether the component has no function with a stream. Its types are there by now.
+let is_missing : bytes -> u32 -> bool :=
+  | b k -> match value_types.pipe_type b k with
+    | 0    -> true
+    | type -> value_types.index b (value_types.known b type) = 0
+
+// How many streams the component has.
+let known : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = total b    -> 0
+    | _ when is_missing b k -> known b (k + 1)
+    | _                     -> 1 + known b (k + 1)
+
+// Whether the items of a stream that the program reads need room there.
+let is_late : bytes -> u32 -> bool :=
+  | b k -> match is_missing b k with
+    | true  -> false
+    | false -> match value_types.pipe_writes b k with
+      | true  -> false
+      | false ->
+        value_types.pipe_type b k
+          |> value_types.known b
+          |> value_types.passes_held b
+
+let host_functions : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k memory at -> match k with
+    | _ when k = total b    -> at
+    | _ when is_missing b k -> host_functions b (k + 1) memory at
+    | _ -> (
+      let type := value_types.pipe_type b k |> value_types.known b;
+      let from := match value_types.kind b type = value_types.stream with
+        | true  -> 14
+        | false -> 21;
+      let own   := value_types.index b type - 1;
+      let after := match value_types.pipe_writes b k with
+        | true  ->
+          moving b (from + 2) own memory at
+            |> on_type b from       own
+            |> on_type b (from + 6) own
+        | false ->
+          early_read b k (from + 1) own memory at
+            |> on_type b (from + 3) own
+            // It has stopped when this returns.
+            |> binary.byte b 0
+            |> on_type b (from + 5) own;
+      host_functions b (k + 1) memory after
+    )
+
+let moving : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b which type memory at ->
+    on_type b which type at |> part.text b "\x02\x06\x03" |> binary.number b memory
+
+let on_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b which type at -> binary.byte b which at |> binary.number b type
+
+let early_read : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k which type memory at -> match is_late b k with
+    | true  -> at
+    | false -> moving b which type memory at
+
+// The table, which goes out as `t`.
+let table : bytes -> u32 -> u32 :=
+  | b at ->
+    part.text b "\x01\x70\x00" (at + 1 + length_room)
+      |> binary.number b (4 * total b)
+      |> section b 4 at
+      |> part.text b "\x07\x05\x01\x01t\x01\x00"
+
+// A section of a module, whose length is as long as each.
+let length_room : u32 := 5
+
+let section : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b id at stop -> (
+    let from := at + 1 + length_room;
+    let to   := binary.byte b id at |> binary.number b (stop - from);
+    cells.copy b from stop to
+  )
+
+// The module with the table. Return the number of that.
+let with_table : bytes -> u32 -> u32 -> u32 :=
+  | b many host -> (
+    let _ :=
+      part.text b "\x00asm\x01\x00\x00\x00\x01\x1b\x05" part.open
+        |> part.text b "\x60\x03\x7f\x7f\x7f\x01\x7f"
+        |> part.text b "\x60\x02\x7f\x7f\x01\x7f\x60\x01\x7f\x01\x7f"
+        |> part.text b "\x60\x00\x01\x7e\x60\x01\x7f\x00"
+        |> takes b many
+        |> table b
+        |> fills b
+        |> part.close b part.core_module;
+    let module := part.fresh b part.a_module 1;
+    let _      := part.text b "\x02\x01" part.open
+      |> binary.number b many
+      |> functions b 0 many host
+      |> binary.byte   b 0
+      |> binary.number b module
+      |> part.text     b "\x01\x00\x12"
+      |> binary.number b (part.made b part.a_core_instance)
+      |> part.close b part.core_instance;
+    let instance := part.fresh b part.a_core_instance 2 + 1;
+    let _        := binary.byte b 1 part.open
+      |> wasi.core_export b 1 instance "t"
+      |> part.close b part.alias;
+    let table := fresh_table b;
+    let _     := cells.store4 b room.pipe_table table;
+    table
+  )
+
+let takes : bytes -> u32 -> u32 -> u32 :=
+  | b many at ->
+    binary.number b many (at + 1 + length_room) |> take_from b 0 0 |> section b 2 at
+
+let take_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k n at -> match k with
+    | _ when k = total b    -> at
+    | _ when is_missing b k -> take_from b (k + 1) n at
+    | _ -> (
+      let second := match value_types.pipe_writes b k with
+        | true  -> 3
+        | false -> 2;
+      let (next, from) := match is_late b k with
+        | true  -> (n, at)
+        | false -> (n + 1, take b n (is_future b k) at);
+      take b next second from
+        |> take b (next + 1) 4
+        |> take_from b (k + 1) (next + 2)
+    )
+
+// Imports of this module have no module name.
+let take : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n type at ->
+    binary.byte b 0 at |> spelled b n |> binary.byte b 0 |> binary.byte b type
+
+// Two letters for a number below 192.
+let spelled : bytes -> u32 -> u32 -> u32 :=
+  | b k at ->
+    binary.byte b 2 at |> binary.byte b (65 + k / 16) |> binary.byte b (65 + k % 16)
+
+let is_future : bytes -> u32 -> u32 :=
+  | b k -> (
+    let type := value_types.pipe_type b k |> value_types.known b;
+    match value_types.kind b type = value_types.future with
+      | true  -> 1
+      | false -> 0
+  )
+
+let fills : bytes -> u32 -> u32 :=
+  | b at ->
+    binary.number b (2 * known b 0 - late_from b 0) (at + 1 + length_room)
+      |> fill_from b 0 0
+      |> section b 9 at
+
+let late_from : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = total b -> 0
+    | _ when is_late b k -> 1 + late_from b (k + 1)
+    | _                  -> late_from b (k + 1)
+
+let fill_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k n at -> match k with
+    | _ when k = total b    -> at
+    | _ when is_missing b k -> fill_from b (k + 1) n at
+    | _ -> (
+      let (next, from) := match is_late b k with
+        | true  -> (n, at)
+        | false -> (n + 1, fill_read b k n at);
+      place b (4 * k + 2) from
+        |> binary.byte   b 2
+        |> binary.number b next
+        |> binary.number b (next + 1)
+        |> fill_from b (k + 1) (next + 2)
+    )
+
+let fill_read : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k n at ->
+    place b (4 * k + is_future b k) at |> binary.byte b 1 |> binary.number b n
+
+let place : bytes -> u32 -> u32 -> u32 :=
+  | b n at ->
+    part.text b "\x00\x41" at |> binary.signed b n 0 |> binary.byte b 11
+
+let functions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k many host at -> match k with
+    | _ when k = many -> at
+    | _ ->
+      spelled b k at
+        |> binary.byte   b 0
+        |> binary.number b (host + k)
+        |> functions b (k + 1) many host
+
+// The number of the next core table of the component.
+let {pub} fresh_table : bytes -> u32 :=
+  | b -> (
+    let n := cells.load4 b room.core_tables;
+    let _ := cells.store4 b room.core_tables (n + 1);
+    n
+  )
+
+let given : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b name sort n at ->
+    part.name b name at |> binary.byte b sort |> binary.number b n
+
+// Put the reads that need room into the table, with the memory and `cabi_realloc` of the
+// program. Without one of them there is no such module.
+let {pub} finish : bytes -> u32 -> u32 -> u32 :=
+  | b memory realloc -> match late_from b 0 with
+    | 0    -> 0
+    | many -> (
+      let _ := binary.number b many part.open
+        |> late_reads b 0 memory realloc
+        |> part.close b part.canon;
+      let host := part.fresh b part.a_core_function many;
+      let _    :=
+        part.text b "\x00asm\x01\x00\x00\x00\x01\x0e\x02\x60\x03\x7f\x7f\x7f" part.open
+          |> part.text b "\x01\x7f\x60\x02\x7f\x7f\x01\x7f"
+          |> late_takes b many
+          |> late_fills b many
+          |> part.close b part.core_module;
+      let module := part.fresh b part.a_module 1;
+      let _      := part.text b "\x02\x01" part.open
+        |> binary.number b (many + 1)
+        |> given     b "t" 1 (cells.load4 b room.pipe_table)
+        |> functions b 0 many host
+        |> binary.byte   b 0
+        |> binary.number b module
+        |> part.text     b "\x01\x00\x12"
+        |> binary.number b (part.made b part.a_core_instance)
+        |> part.close b part.core_instance;
+      part.fresh b part.a_core_instance 2
+    )
+
+let late_reads : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k memory realloc at -> match k with
+    | _ when k = total b -> at
+    | _ when is_late b k -> (
+      let type := value_types.pipe_type b k |> value_types.known b;
+      on_type b (15 + 7 * is_future b k) (value_types.index b type - 1) at
+        |> part.text     b "\x03\x06\x03"
+        |> binary.number b memory
+        |> binary.byte   b 4
+        |> binary.number b realloc
+        |> late_reads b (k + 1) memory realloc
+    )
+    | _                  -> late_reads b (k + 1) memory realloc at
+
+let late_takes : bytes -> u32 -> u32 -> u32 :=
+  | b many at ->
+    binary.number b (many + 1) (at + 1 + length_room)
+      |> part.text b "\x00\x01t\x01\x70\x00"
+      |> binary.number b (4 * total b)
+      |> late_take_from b 0 0
+      |> section b 2 at
+
+let late_take_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k n at -> match k with
+    | _ when k = total b -> at
+    | _ when is_late b k ->
+      take b n (is_future b k) at |> late_take_from b (k + 1) (n + 1)
+    | _                  -> late_take_from b (k + 1) n at
+
+let late_fills : bytes -> u32 -> u32 -> u32 :=
+  | b many at ->
+    binary.number b many (at + 1 + length_room)
+      |> late_fill_from b 0 0
+      |> section b 9 at
+
+let late_fill_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k n at -> match k with
+    | _ when k = total b -> at
+    | _ when is_late b k -> fill_read b k n at |> late_fill_from b (k + 1) (n + 1)
+    | _                  -> late_fill_from b (k + 1) n at
+
+// The functions by which an export gives its streams while it goes on, see own_calls.lyr. The
+// result holds nothing but ends, so it needs no memory. Return the first.
+let {pub} returns : bytes -> u32 -> u32 :=
+  | b count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := binary.number b count part.open
+        |> return_from b 0
+        |> part.close b part.canon;
+      part.fresh b part.a_core_function count
+    )
+
+let return_from : bytes -> u32 -> u32 -> u32 :=
+  | b k at -> match k with
+    | _ when k = world.count b world.exported -> at
+    | _ -> (
+      let row := world.entry world.exported k;
+      match world.gives_pipe b row with
+        | false -> return_from b (k + 1) at
+        | true  -> (
+          let type := world.result b row |> value_types.known b;
+          part.text b "\x09\x00" at
+            |> binary.signed b (value_types.index b type - 1) 0
+            |> binary.byte   b 0
+            |> return_from b (k + 1)
+        )
+    )
+
+// The module has to have one for each such export.
+let {pub} must_return : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = world.count b world.exported -> 0
+    | _ -> (
+      let row   := world.entry world.exported k;
+      let given := match world.gives_pipe b row with
+        | true  -> world.is_needed b row
+        | false -> true;
+      let _ := match given with
+        | true  -> 0
+        | false -> (
+          let name := world.name b row;
+          let at   := part.text b "[task-return]" room.buffer;
+          let _    := cells.copy b name (world.after b name) at;
+          world.refuse_name b 7 room.buffer
+        );
+      must_return b (k + 1)
+    )
+
+// How many exports do that.
+let {pub} returning : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = world.count b world.exported -> 0
+    | _ when world.entry world.exported k |> world.gives_pipe b ->
+      1 + returning b (k + 1)
+    | _                                                         -> returning b (k + 1)
+
+// Name them for the module.
+let {pub} named : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k first at -> match k with
+    | _ when k = world.count b world.exported -> at
+    | _ -> (
+      let row := world.entry world.exported k;
+      match world.gives_pipe b row with
+        | false -> named b (k + 1) first at
+        | true  -> (
+          let name := world.name b row;
+          let size := world.after b name - 1 - name;
+          binary.number b (size + 13) at
+            |> part.text     b "[task-return]"
+            |> cells.copy    b name (name + size)
+            |> binary.byte   b 0
+            |> binary.number b first
+            |> named b (k + 1) (first + 1)
+        )
+    )

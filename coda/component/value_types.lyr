@@ -4,6 +4,7 @@
 //
 //   list<TYPE>  option<TYPE>  tuple<TYPE, ...>
 //   result  result<TYPE>  result<_, TYPE>  result<TYPE, TYPE>
+//   stream  stream<TYPE>  future  future<TYPE>
 //
 //   record NAME { NAME: TYPE, ... }
 //   variant NAME { NAME, NAME(TYPE), ... }
@@ -12,7 +13,8 @@
 //
 // The last four stand between the functions, before or behind those that name them. What the
 // source offers has no such names, since a product of Lyren is its labels and their types. So
-// its world has the brackets where the type is, as in `a: record { x: u32, y: u32 }`.
+// its world has the brackets where the type is, as in `a: record { x: u32, y: u32 }`. It only
+// has streams, and the world can have a future there, which is a stream of one item.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -41,6 +43,10 @@ let {pub} enum    := 109
 let {pub} option  := 107
 
 let {pub} result  := 106
+
+let {pub} stream  := 102
+
+let {pub} future  := 101
 
 let {pub} text    := 115
 
@@ -213,6 +219,8 @@ let built : bytes -> bool -> u32 -> u32 -> u32 :=
       members b type
     )
     | _ when names.spells b at "result" 0 -> made_at b at result |> outcomes b
+    | _ when names.spells b at "stream" 0 -> made_at b at stream |> passed   b
+    | _ when names.spells b at "future" 0 -> made_at b at future |> passed   b
     | _ -> match inline with
       | false -> named b at start
       | true  -> match true with
@@ -264,6 +272,38 @@ let holder : bytes -> u32 -> u32 -> u32 :=
     let _    := parse b (is_inline b) |> add b type 0;
     let _    := scan.take b 62;
     type
+  )
+
+// What goes through a stream, or nothing. Each stream of the source has a number, which its
+// program uses.
+let passed : bytes -> u32 -> u32 :=
+  | b type -> (
+    let _ := match is_inline b with
+      | false -> 0
+      | true  -> (
+        let k := cells.load4 b room.pipe_total;
+        let _ := match k = room.most_pipes with
+          | true  -> scan.refuse b 6
+          | false -> cells.store4 b room.pipe_total (k + 1);
+        cells.store4 b (row_of type + 20) k
+      );
+    match scan.peek b with
+      | 60 -> (
+        let _     := scan.step b;
+        let _     := scan.peek b;
+        let start := cells.load4 b places.position;
+        let held  := parse b (is_inline b);
+        // No component can have a stream of characters yet.
+        let _ := match held with
+          | 116 -> scan.refuse_at 3 start
+          | _   -> add b type 0 held;
+        let _ := scan.take b 62;
+        type
+      )
+      | _  -> (
+        let _ := add b type 0 0;
+        type
+      )
   )
 
 // Only the world of the source has types without a name.
@@ -469,9 +509,10 @@ let at_most : u32 -> u32 :=
 // The cases of a type share their words.
 let settle_parts : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b kind k count held -> match k with
-    | 0 -> match kind = list with
-      | true  -> (2, 1)
-      | false -> (count, held)
+    | 0 -> match true with
+      | _ when kind = list     -> (2, 1)
+      | _ when is_passing kind -> (1, 0)
+      | _                      -> (count, held)
     | _ -> (
       let type  := part_type b k;
       let _     := settle_one b type;
@@ -487,6 +528,9 @@ let settle_parts : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
       settle_parts b kind (next_part b k) after all
     )
 
+let is_passing : u32 -> bool :=
+  | kind -> kind - future < 2
+
 let shares : u32 -> bool :=
   | kind -> match kind with
     | 113 -> true
@@ -500,12 +544,83 @@ let {pub} are_same : bytes -> u32 -> u32 -> bool :=
 
 let are_known_same : bytes -> u32 -> u32 -> bool :=
   | b one other -> match true with
-    | _ when one = other    -> true
-    | _ when is_plain one   -> false
-    | _ when is_plain other -> false
+    | _ when one = other           -> true
+    | _ when is_plain one          -> false
+    | _ when is_plain other        -> false
+    | _ when kind b other = stream -> is_passed b one other
     | _ when kind b one = kind b other ->
       are_same_parts b (first_part b one) (first_part b other)
     | _                                -> false
+
+// Whether a type of the world is that of a stream of the source, which keeps it then.
+let is_passed : bytes -> u32 -> u32 -> bool :=
+  | b one other -> match is_passing (kind b one) with
+    | false -> false
+    | true  ->
+      match are_same_parts b (first_part b one) (first_part b other) with
+        | false -> false
+        | true  -> (
+          let row := pipe_row (cells.load4 b (row_of other + 20));
+          let _   := cells.store b row one;
+          true
+        )
+
+// The type that the world has for a stream of the source, or 0, and whether the program is
+// the one that writes.
+let {pub} pipe_type : bytes -> u32 -> u32 :=
+  | b k -> pipe_row k |> cells.load b
+
+let {pub} pipe_writes : bytes -> u32 -> bool :=
+  | b k -> get (b, pipe_row k + 2) = 1
+
+let pipe_row : u32 -> u32 :=
+  | k -> room.pipe_types + room.pipe_row * k
+
+// Note that the program writes into each stream of a type of the source.
+let {pub} note_writes : bytes -> u32 -> u32 :=
+  | b type -> match is_plain type with
+    | true  -> 0
+    | false -> match kind b type = stream with
+      | true  -> put (b, pipe_row (cells.load4 b (row_of type + 20)) + 2, 1)
+      | false -> note_parts b (first_part b type)
+
+let note_parts : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | 0 -> 0
+    | _ -> (
+      let _ := part_type b k |> note_writes b;
+      next_part b k |> note_parts b
+    )
+
+// Whether the items of a stream need room in the memory when they come in.
+let {pub} passes_held : bytes -> u32 -> bool :=
+  | b type -> match is_plain type with
+    | true  -> false
+    | false -> match is_passing (kind b type) with
+      | true  -> part_type b (first_part b type) |> holds b
+      | false -> passes_held_part b (first_part b type)
+
+let passes_held_part : bytes -> u32 -> bool :=
+  | b k -> match k with
+    | 0 -> false
+    | _ -> match part_type b k |> passes_held b with
+      | true  -> true
+      | false -> next_part b k |> passes_held_part b
+
+// Whether a type has an end of a stream or a future.
+let {pub} has_pipe : bytes -> u32 -> bool :=
+  | b type -> match is_plain type with
+    | true  -> false
+    | false -> match is_passing (kind b type) with
+      | true  -> true
+      | false -> has_pipe_part b (first_part b type)
+
+let has_pipe_part : bytes -> u32 -> bool :=
+  | b k -> match k with
+    | 0 -> false
+    | _ -> match part_type b k |> has_pipe b with
+      | true  -> true
+      | false -> next_part b k |> has_pipe_part b
 
 let are_same_parts : bytes -> u32 -> u32 -> bool :=
   | b one other -> match one * other with
@@ -529,6 +644,8 @@ let {pub} flatten : bytes -> u32 -> u32 -> u32 :=
     | true  -> flat_plain b type at
     | false -> match kind b type with
       | 112 -> flat_plain b text at
+      | 102 -> flat_plain b 121  at
+      | 101 -> flat_plain b 121  at
       | 1   -> flatten b (known b type) at
       | 114 -> flat_parts b (first_part b type) at
       | 111 -> flat_parts b (first_part b type) at

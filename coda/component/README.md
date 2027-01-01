@@ -35,6 +35,7 @@ world sums {
 | `import NAME: func(...)` | Module import `wasm "$root" "NAME"` (keeps `-`) |
 | `export NAME: async func(...)` | Same, permitted to [wait](#functions-that-wait) |
 | `import NAME: async func(...)` | Module import with the form of an [`async` call](#functions-that-wait) |
+| `stream<T>`, `future<T>`, `stream`, `future` | The handle of an end, see [streams](#streams-of-the-world) |
 | `import wasi:cli/stdin@0.2.N`, `stdout@0.2.N` | `read`, `write`, and `send` stream 1 |
 | `import wasi:cli/stderr@0.2.N` | `send` stream 2 |
 | `import wasi:cli/exit@0.2.N` | `stop` and `start exit` |
@@ -72,6 +73,20 @@ The host can only make a function with a memory once the program is there, and t
 With `front` and WASI 0.3, or no WASI at all, a world can have functions beside `run` and in its place, and they can use all that a command can: streams, files, connections, clocks. An `async func` is lifted without a callback, so the host keeps other calls back until it returns. [waits.lyr](waits.lyr) refuses one without `async` that reaches something the host can take its time with (`W11`).
 
 An imported `async func` takes its inputs as up to 4 words or as one address, then the address for a result, and gives the state of the call: 2 if it has returned, and else the number of a task above the lowest four bits. `call_wait` and `tcp_next` of [`wasi_sockets`](#connections-of-wasi-03) wait for that task, see [calls.wat](glue/calls.wat). Without another wait the world needs no clock.
+
+## Streams of the world
+
+With `front`, a function can take and give `stream` and `future`. The module has no function of the host for them. It lends the ring of a channel, a block with its state, its first item, its room and its end in four words, two words for senders and the items behind them, as [channels.lyr](../../lyren/coda/channels.lyr) has them:
+
+| `wasi_sockets` import | Type | Semantics |
+| --- | --- | --- |
+| `pipe_take` | `(HANDLE, KIND, BLOCK, STRIDE, UNITS) -> ()` | The host fills the ring from that stream |
+| `pipe_give` | `(KIND, BLOCK, STRIDE, UNITS) -> i32` | A new stream of what comes into the ring, and its handle for another component |
+| `pipe_turn` | `(WHICH) -> i32` | `0` moves what can go on: `0` if nothing did, `1` if something did, and else a block that nobody has any more, with UNITS in its second word. `1` asks whether any stream is left |
+
+`world source` only has streams, and KIND is the number of one in the order of that text. The world can have a future in its place, whose end comes behind its item. [pipes.lyr](pipes.lyr) makes the functions of the host for each kind and a table of them, and [pipes.wat](glue/pipes.wat) calls that. A read whose items hold texts or lists needs `cabi_realloc`, so it comes into the table once the program is there.
+
+An export with such a result goes on behind it. It is lifted `async` with a callback that nobody calls, gives its result through the import `[task-return]NAME` of `$root` and returns 0 at its end. Its streams need no clock.
 
 ## Strings
 
@@ -260,7 +275,7 @@ Prints one line and exits with status `1` (`N` = byte offset from start of world
 | `W4@N` | Duplicate name/interface, or export starting with `cabi-` |
 | `W5@N` | Unversioned package, unknown interface/version, mixed WASI 0.2/0.3 versions, or an export beside `wasi:http/handler` |
 | `W6@N` | Too many functions, inputs, types, or name bytes |
-| `W7@NAME` | Export missing from module or `world source` |
+| `W7@NAME` | Export missing from module or `world source`, or its result with streams from the imports of the module |
 | `W8@NAME` | Signature mismatch with the module or `world source`, or import takes range/hidden length |
 | `W9@NAME` | Module imports function absent from world (`read`/`write`/`send`/`stop`/`arguments`, or specific `wasi_*` name) |
 | `W10@NAME` | A function through the memory on a module without one |
@@ -274,7 +289,7 @@ Prints one line and exits with status `1` (`N` = byte offset from start of world
 | File(s) | Contents |
 | --- | --- |
 | [component_main.lyr](component_main.lyr), [room.lyr](room.lyr), [world.lyr](world.lyr), [scan.lyr](scan.lyr) | CLI entry, world storage, WIT lexer/parser |
-| [value_types.lyr](value_types.lyr), [core_types.lyr](core_types.lyr), [type_section.lyr](type_section.lyr), [shims.lyr](shims.lyr), [own_calls.lyr](own_calls.lyr) | Types of a world, their words, their section, imports with memory, and what a module imports of the world |
+| [value_types.lyr](value_types.lyr), [core_types.lyr](core_types.lyr), [type_section.lyr](type_section.lyr), [shims.lyr](shims.lyr), [own_calls.lyr](own_calls.lyr), [pipes.lyr](pipes.lyr) | Types of a world, their words, their section, imports with memory, what a module imports of the world, and its streams |
 | [live.lyr](live.lyr), [waits.lyr](waits.lyr) | Reachability/world checks and WASI 0.3 `async` validation |
 | [outer.lyr](outer.lyr), [part.lyr](part.lyr), [inner.lyr](inner.lyr) | Component wrapper sections, section writer, `front` shared-memory module |
 | [handler.lyr](handler.lyr), [handler_glue.lyr](handler_glue.lyr), [answers.lyr](answers.lyr) | Everything around a program for `wasi:http/handler` |
