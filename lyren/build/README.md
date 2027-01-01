@@ -61,7 +61,8 @@ processor count, as in [several tests](../test/README.md#several-targets)). `lyr
 all targets first and emits whole reports in graph order regardless of `N`. The first
 failing target in graph order exits `1`, stops new launches while waiting for in-flight
 ones, and appends `Stopped while building //PKG:ID` after traps (e.g.
-`lyr: Out of fuel after 75 billion steps`).
+`lyr: Out of fuel after 75 billion steps`). The reported limit may include four
+fractional digits, as in `76.5625 billion steps`, depending on the memory in pages.
 
 Syntax errors and `C12`–`C14` are standard compiler diagnostics; runtime checks locate
 `C5`/`C8` at the producing declaration (or exported root), `C1`/`C4`/`C6` at byte 0, and

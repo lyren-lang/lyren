@@ -215,12 +215,13 @@ same two programs. The name of that file is only a hash, so it counts for nothin
 Each invocation of the native checker shares one
 [fuel budget](../backends/native/README.md#exhausted-fuel) across its
 declarations. E39 reports that limit in B0 instructions, including the
-cost of records that native lowering fuses. Wall time alone cannot identify
-the limit. The last complete progress mark locates the last declaration
-reached. It may have consumed only part of the budget. Check independent
-groups in separate modules to give each check its own budget. Export and
-audit check the whole unit afresh and can reach a different limit, such as
-the space for proof records.
+cost of records that native lowering fuses. It keeps all four fractional digits
+when [Coda](../../../coda/machine/budget.lyr) prints a fraction of a billion
+steps. Wall time alone cannot identify the limit. The last complete progress
+mark locates the last declaration reached. It may have consumed only part
+of the budget. Check independent groups in separate modules to give each
+check its own budget. Export and audit check the whole unit afresh and can
+reach a different limit, such as the space for proof records.
 
 For both `check` and `types`, the [driver](../../cli/proofs.lyr) looks for missing
 core imports in each file when checking it. The full parser sees the current file
