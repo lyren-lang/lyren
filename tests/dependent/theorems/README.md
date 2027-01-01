@@ -64,6 +64,8 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [parity.lyr](parity.lyr) | abstraction.lyr, sets.lyr | The parity analysis of a counter that starts at 0 and adds 2 stops within two rounds, so the counter reaches only even numbers |
 | [rewriting.lyr](rewriting.lyr) | cases.lyr, path.lyr | If two steps from a term can be joined with at most one step after the first, so can any two runs of steps (Church and Rosser), and then terms that are equal by the steps in either direction reach a common term. If no run goes on forever, joined single steps are enough (Newman), but not without that. With either, the normal form of a term does not depend on the order of the steps, as for an evaluator or the rules of an optimizer |
 | [crdt.lyr](crdt.lyr) | cases.lyr, path.lyr, sequence.lyr | Replicas of a state-based CRDT merge the states they receive with a join. If the join is associative, commutative and idempotent, then two replicas that got the same states are in the same state, whatever the order in which the states came and however often each came (strong eventual consistency, Shapiro and others). A replica that got each state of another one is above it, and merging the state of another replica is merging each state that came to it. The G-Counter, with the larger count for each replica, is such a join. Addition counts a state that came twice twice, and a register that keeps the state that came last depends on the order |
+| [shatter.lyr](shatter.lyr) | sets.lyr, path.lyr | A family of sets shatters a set if each part of the set is what some set of the family has in common with it. Which sets a family of subsets of n points shatters has an answer, found point by point. The intervals of three points on a line shatter the two ends, which are no interval, but not all three points |
+| [sauer_shelah.lyr](sauer_shelah.lyr) | shatter.lyr | A family shatters at least as many sets as it has (Pajor), so a family that shatters no set of more than d of n points has at most C(n, 0) + ... + C(n, d) sets (Sauer and Shelah). So a class of concepts of VC dimension d labels n points in a number of ways that grows as a polynomial of degree d, not as 2 ^ n, which lets a sample whose size grows with d suffice to learn it. The seven intervals of three points meet the bound, and the bound for d fails for families that shatter sets of d + 1 points |
 | [ackermann.lyr](ackermann.lyr) | cases.lyr | Each primitive recursive function of k arguments, built from zero, successor, projections, composition and recursion, stays below a row of Ackermann's function at the sum of its arguments. So no primitive recursive function is ack, nor its diagonal. Each row of ack is primitive recursive, so loops whose rounds are known when they start compute each row but not ack, which recurses on two arguments at once. Row 2 stays below no row up to 2, so no single row bounds them all |
 | [irrational.lyr](irrational.lyr) | divisors.lyr | The square of a fraction is no prime, so √2 is irrational |
 | [chinese.lyr](chinese.lyr) | pigeonhole.lyr | A one-to-one function from a finite set to itself reaches each element, so there is one number below `m * n` for any two remainders of `m` and `n` without a common factor (Chinese remainder theorem) |
@@ -506,6 +508,14 @@ fails, the log shows the first line of the reply of the checker below its name.
   replicas need each state: getting only those of another replica leaves a replica above
   it. `max` is the maximum of two universe levels, so the larger of two numbers is
   `larger`.
+- **VC dimension.** shatter.lyr keeps a family of subsets of n points as a tree of
+  depth n with a flag at each leaf, its sets without the last point beside those with
+  it, where Mathlib has a `Finset (Finset α)`. A subset is its points one by one, after
+  `nothing`. So the sets of a family can be counted, and `shattered` splits a family
+  on its last point as the proof of Pajor's bound does. `shattered_sound` and
+  `shattered_complete` show that it holds the sets that the family shatters, as
+  `Finset.shatterer`. `Finset.vcDim` has no counterpart: `sauer_shelah` states the
+  bound for each d that no shattered set exceeds.
 - **Universes.** A statement about all sets of a type lives one universe above them. Take
   a family with an index where that is enough, or excluded middle as in small.lyr.
 - **Interchange.** eckmann_hilton.lyr keeps an operation, its unit and the two laws of

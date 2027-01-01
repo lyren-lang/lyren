@@ -44,6 +44,8 @@ must fail in its last line:
 | `reject/parity` | E38 at a counter that never reaches 4, although the analysis tells only that it reaches no odd number |
 | `reject/rewriting` | E38 at confluence from joined single steps alone, although a term may then have two normal forms |
 | `reject/crdt` | E38 at a replica above another one as if it were where the other one is, although a counter that got no state is below one that got a state |
+| `reject/shatter` | E38 at a set that a family shatters as if it were one of its sets, although the intervals of three points shatter their two ends |
+| `reject/sauer_shelah` | E38 at the bound for d as if it held for families that shatter sets of d + 1 points, although the intervals of three points are seven |
 | `reject/primes` | E38 at a prime below each number |
 | `reject/pigeonhole` | E38 at two numbers with one image under a function between sets that may have the same size |
 | `reject/irrational` | E38 at √2 without the condition that the denominator is at least 1 |
