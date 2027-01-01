@@ -562,7 +562,59 @@ let environment_words : bytes -> u32 -> u32 -> bytes :=
     words
   )
 
+// Linux shows the environment as a file, so a system without printenv has it too. A Mac
+// has no such file. The octets lie behind the built texts, and only the value stays.
 let read_environment : bytes -> u32 -> u32 -> (u32, u32) :=
+  | m start length -> (
+    let file := host_open (0, 0, "/proc/self/environ\x00");
+    match host_failed file with
+      | true  -> printed_environment m start length
+      | false -> (
+        let count := read_whole m file 0;
+        let _     := host_close file;
+        match host_failed count with
+          | true  -> (1, 0 - count)
+          | false -> (
+            let from := built_room m count;
+            named_value m start length from (from + count)
+          )
+      )
+  )
+
+// The value of the first entry NAME=VALUE with this name, each of which ends in a zero.
+let named_value : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | m start length at stop -> match at < stop with
+    | false -> (1, 200)
+    | true  -> (
+      let end := zero_behind m at stop;
+      match begins_entry m start length at end with
+        | false -> named_value m start length (end + 1) stop
+        | true  -> (
+          let from := at + length + 1;
+          let to   := built_room m (end - from);
+          let _    := copy_octets m from to (end - from);
+          text_answer m to (end - from)
+        )
+    )
+
+let zero_behind : bytes -> u32 -> u32 -> u32 :=
+  | m at stop -> match at < stop with
+    | false -> stop
+    | true  -> match get (m, at) with
+      | 0 -> at
+      | _ -> zero_behind m (at + 1) stop
+
+let begins_entry : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | m start left at end -> match at < end with
+    | false -> false
+    | true  -> match left with
+      | 0 -> get (m, at) = 61
+      | _ -> match get (m, start) = get (m, at) with
+        | true  -> begins_entry m (start + 1) (left - 1) (at + 1) end
+        | false -> false
+
+// printenv of a Mac writes the value.
+let printed_environment : bytes -> u32 -> u32 -> (u32, u32) :=
   | m start length -> (
     let (tag, status, output) := run_words m 3 (1, start, length + 22) (0, 0);
     match tag with
