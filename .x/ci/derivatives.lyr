@@ -1,0 +1,138 @@
+// Build the filters of coda/grad with the tools around them, and compare the tables of
+// tests/compiler/coda/grad. The filters stand beside a copy of lyr. Beside lyr itself they
+// would change what the tests of the command line expect at the same time.
+//
+//     lyr exec --native .x/ci/derivatives.lyr
+let env.core.(
+  bool.(bool, false, true),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok, result),
+  task.(async),
+  text.(str, string),
+)
+
+let env.std.(
+  fs,
+  host.(
+    command, exit, failure, io_error, print_error, program, reason, success, tool,
+    with_argument, with_environment
+  ),
+  process, text,
+)
+
+// lyr needs the first five beside itself, and the tables need the other two as well.
+let beside :
+  str :=
+  "grad/grad_flatten grad/grad_settle grad/grad_derive graph/coda_dis graph/coda_asm"
+
+let around : str := "graph/verify graph/evaluate"
+
+let main : () -> exit / async, fs.read, fs.write, io, process, alloc, fail oom :=
+  | () -> match fs.read_to_string ".work/boot-path" with
+    | err _  -> refused "Run ./x boot first"
+    | ok lyr -> match text.cut_last "/" (string.view lyr) with
+      | none -> refused "Run ./x boot first"
+      | some (work, _) -> (
+        let lyr    := "${work}/lyr";
+        let failed := text.words (build lyr) 0 beside;
+        match text.words (build lyr) failed around with
+          | 0 -> placed "${work}" (said (tool "mktemp" |> with_argument "-d"))
+          | n -> refused "${n} programs are missing"
+      )
+
+let refused : ref string -> exit / io, alloc, fail oom :=
+  | why -> (
+    let _ := print_error "derivatives: ${why}.\n";
+    failure 1
+  )
+
+// How many builds have failed, with this one.
+let build : ref string -> u32 -> str -> u32 / async, process, alloc, fail oom :=
+  | lyr failed path -> match text.cut "/" path with
+    | none -> failed + 1
+    | some (package, name) -> (
+      let made :=
+        started lyr
+          |> with_argument "build"
+          |> with_argument "//coda/${package}:${name}"
+          |> words "--profile native"
+          |> passed;
+      match made with
+        | true  -> failed
+        | false -> failed + 1
+    )
+
+let started : ref string -> command / process, alloc, fail oom :=
+  | path -> program path |> with_environment
+
+let words : str -> command -> command / alloc, fail oom :=
+  | given start -> text.words with_word start given
+
+let with_word : command -> str -> command / alloc, fail oom :=
+  | start word -> with_argument "${word}" start
+
+let passed : command -> bool / async, process, alloc, fail oom :=
+  | start -> match process.run start with
+    | ok 0 -> true
+    | _    -> false
+
+// The line that a program writes, or an empty one if it fails.
+let said : command -> string / async, process, alloc, fail oom :=
+  | start -> match process.output start with
+    | ok done when done.status = 0 -> "${text.trim (string.view done.text)}"
+    | _                            -> ""
+
+let placed :
+  ref string -> ref string ->
+    exit / async, fs.read, fs.write, io, process, alloc, fail oom :=
+  | _ ""     -> refused "There is no directory for the tools"
+  | work dir -> (
+    let ended := match passed (copy_of_tools work dir) with
+      | false -> refused "The tools cannot be copied"
+      | true  -> match passed (copy_of_filters dir) with
+        | false -> refused "The filters cannot be copied"
+        | true  -> replay "${work}/lyr" dir (said (tool "pwd"));
+    let _ := fs.remove_dir_all dir;
+    ended
+  )
+
+let copy_of_tools : ref string -> ref string -> command / alloc, fail oom :=
+  | work dir ->
+    tool "cp"
+      |> with_argument "-R"
+      |> with_argument "${work}/workspace-tools"
+      |> with_argument "${dir}/tools"
+
+let copy_of_filters : ref string -> command / alloc, fail oom :=
+  | dir -> text.words with_built (tool "cp") beside |> with_argument "${dir}/tools"
+
+let with_built : command -> str -> command / alloc, fail oom :=
+  | start path -> with_argument ".work/native/coda+${path}" start
+
+// The tables ask for whole paths, as they start programs in other directories.
+let replay :
+  ref string -> ref string -> ref string ->
+    exit / async, io, process, alloc, fail oom :=
+  | lyr dir root -> (
+    let start := started lyr
+      |> words "exec --native --dialect full tests/compiler/coda/grad/replay.lyr --";
+    let given :=
+      ".work/native/coda+grad .work/native/coda+graph tests/compiler/coda/grad";
+    text.words (with_path root) start given
+      |> with_argument dir
+      |> with_argument "${dir}/tools/lyr"
+      |> process.run
+      |> left
+  )
+
+let with_path : ref string -> command -> str -> command / alloc, fail oom :=
+  | root start path -> with_argument "${root}/${path}" start
+
+let left : result u8 io_error -> exit / io, alloc, fail oom :=
+  | ok 0      -> success
+  | ok status -> failure status
+  | err cause -> refused (reason cause)

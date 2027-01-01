@@ -250,7 +250,7 @@ the changed file, and reads only the configuration that changed.
 | --- | --- | --- |
 | `coda/graph` | Nothing | `verify`, `evaluate`, `compile`, `compile_wasi`, `optimize`, `narrow`, `coda_dis`, `coda_asm` |
 | `coda/lift` | `graph` | `lift` |
-| [`coda/grad`](grad/README.md), a prototype | Nothing | `grad_flatten`, `grad_derive`, `grad_settle`, built by file |
+| [`coda/grad`](grad/README.md), a prototype | Nothing | `grad_flatten`, `grad_derive`, `grad_settle`, with the profile `native` |
 | `coda/component` | `graph` | `compile_component` |
 | `coda/spirv` | `graph` | `compile_spirv` |
 | `coda/machine`, `coda/machine/flagless` | `graph` | |
