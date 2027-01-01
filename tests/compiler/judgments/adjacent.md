@@ -335,6 +335,9 @@ The programs beside the scenarios of the [replay](README.md).
 | [listed_group](cases/listed_group.lyr) | made_precedence | An inner list of an import binds the name of the group, so the unit declares no operator: unsupported as well. |
 | [imported_associativity](cases/imported_associativity.lyr) | scoped_associativity | The import may supply a descriptor from another module. The header spells its name with a combining mark. |
 | [wrapped_associativity](cases/wrapped_associativity.lyr) | scoped_associativity | Parentheses put the descriptor outside the plain alias grammar, even when the header spells its name another way. |
+| [grouped_direction](cases/grouped_direction.lyr) | wrapped_associativity | `let {self} left := (right)` may still name a descriptor, so the header does not reject `left`. |
+| [called_direction](cases/called_direction.lyr) | grouped_direction | So may the result of a call. |
+| [generic_constructor](cases/generic_constructor.lyr) | scoped_associativity | `home` names a constructor of a sum with a parameter. The pass keeps the alias, whose type is not checked yet. |
 | [captured_told](cases/captured_told.lyr) | sum_failed | An attempt around two options gives `(option bool \| option u16)`. The 2 shows which one it is, so the run gives `err (inr (some 2))`. |
 | [captured_alike](cases/captured_alike.lyr) | captured_told | `none` shows neither. The run is unsupported and does not take the first one. |
 | [target_name](cases/target_name.lyr) | kind_delayed | `env.target.name` has no value outside the [arms for targets](../../../lyren/elaborate/bindings.md#arms-for-targets): unsupported. |

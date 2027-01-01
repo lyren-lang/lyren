@@ -84,11 +84,16 @@ group before checking cycles and transitive order. It removes plain aliases that
 resolve to a descriptor or group, even when no header uses them. An ordinary
 alias such as `let home := left` keeps its value when `left` is a constructor,
 a local value or an import. See the [scope cases](../.x/tests/inference/operators/group_scopes.lyr).
+The sum of that constructor may have a type or parameters, as in
+`let side : type := (| left | right)` or `| a -> (| left | node a)`.
 An unresolved import, a computed associativity or an exhausted search budget
-gives `unsupported tree`. A cycle, an unbound name or a group in that field
+gives `unsupported tree`, also if the computed value is called `left`, as in
+`let {self} left := (right)`. A cycle, an unbound name or a group in that field
 gives `rejected operator`. So does `associativity := left` when a local
 `let left : u32 := 9` shadows the descriptor. Using `right` instead lets
-`home` keep the value 9.
+`home` keep the value 9. A numeral, text, function, sum, product or value of a
+numeric type is certainly no descriptor, whatever its name. See
+[fixity_values.lyr](../syntax/fixity_values.lyr).
 Two distinct groups between the same bounds have no relative order.
 Use parentheses when that order would change the tree. A group marked
 `nonassoc` also needs parentheses for repeated uses.
