@@ -82,6 +82,18 @@ let turn : u32 -> array u32 3 -> u32 / diverge :=
 
 Hand-written (`N = 32`, `room = 96`), `turn` ran 10M iterations on x86-64 Linux in `0.1 s` (ordinary call with `room = 65,536`: 1,000 succeeded, 10M exited `3`; all three preserved across `optimize`). A tail-position call demotes to ordinary if: (1) an argument holds a loan into this frame (including captures, cells, states, [links/providers](suspension.md#links), [lent function captures](#functions-as-values), or local [type descriptions](#types-without-an-instance-of-their-own)); (2) a live [section 5](#who-owns) entry cannot drop before the call (`defer`, destructor, program provider, or borrowed by an arg); or (3) failure rows/orders differ (requiring tag translation). Destructuring a box/node frees its block before the arm runs (e.g., list `len` stays in 1 frame), unless a program provider observes the release.
 
+The analysis takes a `let` name for a loan into this frame unless its value leads out
+of it on every path ([arm_names.lyr](arm_names.lyr)). These values do: a text literal,
+a text at the top level of a unit, a name of a loan, a slice or a text that does so
+itself, a call that lends nothing of this frame, if it names a declared function that
+gives a `ref` or a text, or an operation that gives a part of a text, and a `match`
+whose arms all do. So if `w` is an input, `let a := w; go (n - 1) a` does not wait
+because of `a`. The other conditions above still apply. The analysis does not look into
+any other call, as of a local function, a block, a constructor as in `some w`, a name
+for an array or a record of loans, or what a `mut` place holds. A call that gets a name
+for one of these waits, except in a frame without places and owners, where no argument
+is asked for its loans.
+
 ### Explicit numbers at a call
 
 In `sizes 2 1 [4, 5, 6]` the array length alone cannot give both `n` and
