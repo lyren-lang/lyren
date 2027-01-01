@@ -223,7 +223,27 @@ both searches skipped the hidden bindings. The
 
 [memory.lyr](memory.lyr) asks for 15 MiB, which bring 75 billion instructions. The
 tables need 10 of them. The rest is for the steps that calls of `load_word` take, see
-[below](#room-for-the-generator-itself).
+[below](#room-for-the-generator-itself). Only `next_generate` can lower a unit
+[many times](taken.lyr), and each run takes steps for all its functions. So it has
+[32 MiB of its own](runs_memory.lyr), which bring 160 billion. A boot with Coda lifts it
+with [4,096 pages](../../coda/lift/README.md), for which it has 1,280 billion.
+
+What a run allocates stays until the end. On 1 January 2027 these units over limit 6 took
+the most in the packaged tool. With 15 MiB each stopped with `Out of fuel`, and the second
+one met the end of its memory once it had more fuel:
+
+| Functions before `main` | Bindings in each | Instructions | Peak memory |
+| ---: | ---: | ---: | ---: |
+| 960 | 5 | 122 billion | 12.6 MB |
+| 960 | 8 | 161 billion | 17.2 MB |
+| 48 | 200 | 268 billion | 14.1 MB |
+| 19 | 500 | 450 billion | 13.9 MB |
+
+The last three fill 88 to 97 percent of the 65,520 nodes of a syntax tree, but this is no
+proof that 1,280 billion are enough for every unit. The [driver
+test](../build/tests/large_limit.lyr) builds the first one. It is the only one that also
+fits into the 160 billion of a boot without Coda.
+
 The syntax arena and the first part of the generation arena take about 2.1 MB
 each. The generator uses the 512 KiB after the unwind stack for
 [drafts](drafts.lyr). A function that finds no room for its draft is lowered
