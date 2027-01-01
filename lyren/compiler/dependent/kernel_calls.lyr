@@ -13,36 +13,37 @@ let env.package.dependent.substitution
 let env.package.dependent.substitution.(convertible, instance, project)
 let env.package.dependent.terms.(fresh, primitive_type, same_constant_universe)
 
-// Only consecutive calls in the same scope can reuse the head check and
-// its derived type. Each argument and result gets its own scratch space.
+// verify_chain starts a round and builds the scope for the first call.
+// Return the next call unconsumed when renewal is due. The caller drops
+// the scope and cached type before clearing keys and rebuilding the scope.
 let {super} verify_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env scope base prior prior_ty item -> match tag_of b item with
-    | _ when failed b -> 0
-    | 32 when third b (third b item) = env -> (
-      let _ := kernel.next_round b;
-      let (kept, ty) := cached_head b scope base prior prior_ty item;
+  | b env scope base prior prior_ty item -> match failed b with
+    | true  -> 0
+    | false -> (
+      let next := arena.at_pos b item;
+      let (kept, ty) := cached_head b scope base prior prior_ty (first b item) next;
       let end := load32 b 20;
       let _   := replay b scope ty item;
       let _   := arena.store32 b 20 end;
-      verify_inputs b env scope base kept ty (arena.at_pos b item)
+      match tag_of b next with
+        | 32 when arena.renew_due b -> next
+        | 32 when third b (third b next) = env -> (
+          let _ := kernel.next_round b;
+          verify_inputs b env scope base kept ty next
+        )
+        | _                                    -> next
     )
-    | _                                    -> item
 
-// Cache only an identical outer lambda in this scope. Check it ahead of
-// time if the next call can reuse it. A prefix always starts afresh.
-let cached_head : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b scope base prior prior_ty item -> (
-    let head := first b item;
-    match head = prior with
-      | true  -> (prior, prior_ty)
-      | false -> (
-        let _    := arena.store32 b 20 base;
-        let next := arena.at_pos b item;
-        match tag_of b head with
-          | 12 when first b next = head -> (head, kernel.verify_open b scope head)
-          | _                           -> (0, 0)
-      )
-  )
+// Cache an outer lambda only for an identical next head. Prefixes start afresh.
+let cached_head : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b scope base prior prior_ty head next -> match head = prior with
+    | true  -> (prior, prior_ty)
+    | false -> (
+      let _ := arena.store32 b 20 base;
+      match tag_of b head with
+        | 12 when first b next = head -> (head, kernel.verify_open b scope head)
+        | _                           -> (0, 0)
+    )
 
 // Check the saved result independently of the input derivation.
 let replay : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -121,10 +122,8 @@ let {super} same_field : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     same
   )
 
-// Only the verdict survives these checks. All inputs still needed
-// lie below start. Invalidate every scratch type and application
-// before reusing addresses. Outside replay, or with no fresh round
-// available, leave the cursor alone. Small checks keep their cache.
+// Only the verdict survives. All inputs still needed lie below start.
+// Keep small checks cached. Rewind only in replay with a fresh round.
 let {super} release_check : bytes -> u32 -> u32 :=
   | b start -> match load32 b 20 - start with
     | 0 -> 0

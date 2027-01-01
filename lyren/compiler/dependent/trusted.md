@@ -130,9 +130,9 @@ distinguish the round, the scope address and the term address. Cases
 246–249 borrow a pair type containing `x = x` under a binder that gives
 the same key a different domain, across rounds or within one round.
 
-Half of the rounds may pass before a declaration begins. Then `renew_rounds` in
-[memos.lyr](memos.lyr) goes back to the first round, which stands above every address. At
-that place no scope of the kernel is alive. It forgets all that can name a round: the keys
+Once half the rounds have passed, [`renew_rounds`](memos.lyr) returns to the first
+round at the next boundary with no live kernel scope. The first round stands
+above every address. Renewal forgets all that can name a round: the keys
 of applications (10) and of saved results (98), every record behind the cursor, and both
 tables. The reader does the same when it gives back its scratch.
 [Case 54](tests/cases.paths.lyr) goes round to the very same number and asks again with
@@ -176,6 +176,15 @@ calls share it only if they have the same head record and the same scope, and ea
 them still checks its own argument. Order cases
 [24–27](../../../tests/compiler/evidence/mutations.md) share a head between three calls
 and refuse a last call with another input type, scope or domain.
+
+The first call uses the fresh round that built its scope. Before reusing
+scratch for another call, [`verify_inputs`](kernel_calls.lyr) advances the
+round. If renewal is due, it returns the next call to [`verify_chain`](kernel.lyr)
+without consuming it. The kernel drops the scope and derived type, renews
+the rounds, rebuilds the scope and checks that call from the beginning.
+[Suite 35](../../../tests/compiler/evidence/usages.lyr) checks 4,096 calls
+under one binder. Order cases 28 and 29 check the first argument after
+renewal in a longer sum.
 
 [Conversion](substitution.lyr) checks arena failure before identity. Two
 absent usages share the zero handle. A written `@ 0` has its own nonzero
