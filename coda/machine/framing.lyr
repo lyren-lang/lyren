@@ -11,10 +11,10 @@
 // An edge moves the inputs of a block before the block starts. So where a block that
 // opens the frame has an input in such a place, each edge to it opens the frame first.
 //
-// Only a function that calls itself does so, also at its end. Then a light path ends
-// each chain of calls. Elsewhere it may be the rare one, and the opening block runs later
-// on the common one, which made a copy routine slower. ../graph/loop.lyr leaves a second
-// try at the end of a function for this.
+// Functions that call themselves (also at their end) and acyclic functions open the
+// frame late so a fast path without calls avoids saving and restoring registers.
+// Functions with loops keep their frame from entry so loop bodies do not open it
+// repeatedly. ../graph/loop.lyr leaves a second try at the end of a function for this.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -82,14 +82,42 @@ let {pub} on_edges : bytes -> u32 -> bool :=
 
 // Mark the reached blocks of the function at this place for a frame of so many bytes,
 // and return whether the frame opens late. Only then are the marks there.
-let {pub} plan : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b at reached room -> match room with
+let {pub} plan : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b at reached room allow_acyclic -> match room with
     | 0 -> false
     | _ -> match frame.opens_late with
       | false -> false
       | true  -> match calls_itself b (cells.load b at) reached 0 with
+        | true  -> code.blocks b at |> cells.load b |> within b reached false
+        | false -> match allow_acyclic with
+          | false -> false
+          | true  -> match acyclic b reached 0 with
+            | false -> false
+            | true  -> code.blocks b at |> cells.load b |> within b reached true
+
+let acyclic : bytes -> u32 -> u32 -> bool :=
+  | b reached k -> match k with
+    | _ when k = reached -> true
+    | _ -> (
+      let n := flow.nth b reached k;
+      let (way, left) := flow.ending b n |> code.first_edge b;
+      match forward_edges b n way left with
         | false -> false
-        | true  -> code.blocks b at |> cells.load b |> within b reached
+        | true  -> acyclic b reached (k + 1)
+    )
+
+let forward_edges : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n way left -> match left with
+    | 0 -> true
+    | _ -> (
+      let to := cells.load b way;
+      match flow.order b to < flow.order b n with
+        | false -> false
+        | true  -> (
+          let (following, rest) := code.next_edge b way left;
+          forward_edges b n following rest
+        )
+    )
 
 let calls_itself : bytes -> u32 -> u32 -> u32 -> bool :=
   | b f reached k -> match k with
@@ -120,21 +148,21 @@ let calls_to : bytes -> u32 -> u32 -> u32 -> bool :=
         | false -> code.after b at |> calls_to b f last
     )
 
-let within : bytes -> u32 -> u32 -> bool :=
-  | b reached count -> match count with
+let within : bytes -> u32 -> bool -> u32 -> bool :=
+  | b reached need_opening count -> match count with
     | _ when most < count -> false
-    | _                   -> decide b reached count
+    | _                   -> decide b reached need_opening count
 
 let most := 4096
 
-let decide : bytes -> u32 -> u32 -> bool :=
-  | b reached count -> (
+let decide : bytes -> u32 -> bool -> u32 -> bool :=
+  | b reached need_opening count -> (
     let _ := weigh b reached count 0;
     let _ := spread b reached 0 false;
     match flow.nth b reached 0 |> mark_of b with
       | 0 -> match lighten b reached 0 false with
         | false -> false
-        | true  -> opened b reached 0
+        | true  -> opened b reached 0 need_opening false
       | _ -> false
   )
 
@@ -261,31 +289,38 @@ let lighten : bytes -> u32 -> u32 -> bool -> bool :=
     )
 
 // The heavy targets of light blocks open the frame. Return whether no heavy block leads
-// to one of them as well.
-let opened : bytes -> u32 -> u32 -> bool :=
-  | b reached k -> match k with
-    | _ when k = reached -> alone b reached 0
+// to one of them as well, and whether at least one opens it when required.
+let opened : bytes -> u32 -> u32 -> bool -> bool -> bool :=
+  | b reached k need_opening any -> match k with
+    | _ when k = reached -> match need_opening with
+      | true  -> match any with
+        | false -> false
+        | true  -> alone b reached 0
+      | false -> alone b reached 0
     | _ -> (
-      let n := flow.nth b reached k;
-      let _ := match mark_of b n with
+      let n    := flow.nth b reached k;
+      let more := match mark_of b n with
         | 1 -> (
           let (way, left) := flow.ending b n |> code.first_edge b;
-          opens b way left
+          opens b way left any
         )
-        | _ -> 0;
-      opened b reached (k + 1)
+        | _ -> any;
+      opened b reached (k + 1) need_opening more
     )
 
-let opens : bytes -> u32 -> u32 -> u32 :=
-  | b way left -> match left with
-    | 0 -> 0
+let opens : bytes -> u32 -> u32 -> bool -> bool :=
+  | b way left any -> match left with
+    | 0 -> any
     | _ -> (
-      let n := cells.load b way;
-      let _ := match mark_of b n with
-        | 3 -> set b n opening
-        | _ -> 0;
+      let n    := cells.load b way;
+      let more := match mark_of b n with
+        | 3 -> (
+          let _ := set b n opening;
+          true
+        )
+        | _ -> any;
       let (following, rest) := code.next_edge b way left;
-      opens b following rest
+      opens b following rest more
     )
 
 let alone : bytes -> u32 -> u32 -> bool :=

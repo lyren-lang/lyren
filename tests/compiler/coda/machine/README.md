@@ -277,7 +277,7 @@ Compare the local multiplier in `digit` with the hoisted divisor in
   The first late-frame guard is in `enter_late`. The half-frame edit
   opens the frame there and saves the return address, leaving the exit
   unchanged. The caller then adds one twice and returns 10 instead of 9.
-- [framing.coda](../graph/modules/framing.coda): a self-calling function opens its frame only in blocks that [need it](../../../../coda/machine/framing.lyr) (`both` joins two light blocks, `into` passes a kept value, `hop` ends its light path with a tail call; `plain` and `back` keep the frame from the start; `kept_forgotten`, `call_forgotten`).
+- [framing.coda](../graph/modules/framing.coda): a self-calling or acyclic function opens its frame only in blocks that [need it](../../../../coda/machine/framing.lyr) (`both` joins two light blocks, `into` passes a kept value, `hop` ends its light path with a tail call, `plain` defers on its acyclic call path; `back` has a loop and keeps the frame from the start; `kept_forgotten`, `call_forgotten`).
 - [modes.txt](modes.txt) & [entries.txt](entries.txt): corrupt `fpcr` instructions ([floats-and-vectors](../../../../coda/arch/aarch64/README.md#floats-and-vectors)) and `x19`–`x28` save/restore pairs to verify only needed registers/modes are emitted.
 - [rare_arms.coda](../graph/modules/rare_arms.coda) checks both orders of a trap and a return. `rare_falls_through` incorrectly names the trap as the physical successor and returns 7.
 - [cold_returns.coda](../graph/modules/cold_returns.coda) tests which returns move behind
