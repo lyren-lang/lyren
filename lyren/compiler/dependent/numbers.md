@@ -251,6 +251,13 @@ there with one variable on the left each time. This keeps the order
 of factors and the type of the first entry without copying each prefix.
 A proof states its own intermediate order before the next operation.
 
+When [joining two products](products.lyr), save the factors of the left
+product up to its last factor. Attach that factor directly to the right
+product, then prepend the saved factors in reverse order. In particular,
+a single factor needs no list cell. The [product probe](tests/product_bench.lyr)
+repeats a four-term expansion 5,000 times in 4 MiB. It rewinds the record
+cursor after each expansion, but list cells live outside the record arena.
+
 [Kernel replay](arithmetic.lyr) descends only through a sum or product of
 proofs at a smaller offset and a left bound at a smaller offset again.
 All other links keep the usual depth check. Check the stated orders on
