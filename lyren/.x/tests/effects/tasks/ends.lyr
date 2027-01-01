@@ -327,3 +327,177 @@ let missing_recv_closed := (
     message := "A receive can also find the channel closed.",
   ),
 )
+
+// Multi-clause functions over recv_error and send_error match cases in either order,
+// support nested and pair patterns, and keep plain binders on other types.
+let channel_error_clauses := (
+  id := "EFF.TASK.857",
+  source := raw """
+    let env.std.channel
+
+    let tag_recv : recv_error -> u32 :=
+      | empty  -> 1
+      | closed -> 2
+
+    let tag_recv_swap : recv_error -> u32 :=
+      | closed -> 20
+      | empty  -> 10
+
+    let tag_recv_ref : ref recv_error -> u32 :=
+      | empty  -> 3
+      | closed -> 4
+
+    let tag_recv_pair : (recv_error, u32) -> u32 :=
+      | (empty,  n) -> n + 1
+      | (closed, n) -> n + 2
+
+    let tag_recv_res : result u32 recv_error -> u32 :=
+      | err empty  -> 1
+      | err closed -> 2
+      | ok x       -> x
+
+    let tag_send : send_error -> u32 :=
+      | full   -> 1
+      | closed -> 2
+
+    let tag_send_swap : send_error -> u32 :=
+      | closed -> 20
+      | full   -> 10
+
+    let tag_send_res : result () (u32, send_error) -> u32 :=
+      | err (x, full)   -> x + 1
+      | err (x, closed) -> x + 2
+      | ok ()           -> 0
+
+    let bind_empty : u32 -> u32 :=
+      | empty -> empty + 1
+
+    let bind_closed : u32 -> u32 :=
+      | closed -> closed + 2
+
+    let bind_full : u32 -> u32 :=
+      | full -> full + 3
+
+    let bind_empty_on_send : send_error -> u32 :=
+      | empty -> tag_send empty
+
+    let main :=
+      | () -> with attempt
+        let (tx, rx) := channel.new {a := u32} 1
+        let to   := mut tx
+        let from := mut rx
+        let r1   := channel.try_recv from
+        let _    := channel.try_send (u32 5) to
+        let s1   := channel.try_send (u32 6) to
+        let r2   := channel.try_recv from
+        drop to
+        let r3 := channel.try_recv from
+        let (tx2, rx2) := channel.new {a := u32} 1
+        let to2 := mut tx2
+        drop rx2
+        let s2 := channel.try_send (u32 9) to2
+        let a  := match r1 with
+          | err e -> (
+            tag_recv      e,
+            tag_recv_swap e,
+            tag_recv_ref  e,
+            tag_recv_pair (e, 5),
+          )
+          | ok _  -> (0, 0, 0, 0)
+        let b := match r3 with
+          | err e -> (
+            tag_recv      e,
+            tag_recv_swap e,
+            tag_recv_ref  e,
+            tag_recv_pair (e, 5),
+          )
+          | ok _  -> (0, 0, 0, 0)
+        let c := match s1 with
+          | err (_, e) -> (tag_send e, tag_send_swap e, bind_empty_on_send e)
+          | ok ()      -> (0, 0, 0)
+        let d := match s2 with
+          | err (_, e) -> (tag_send e, tag_send_swap e, bind_empty_on_send e)
+          | ok ()      -> (0, 0, 0)
+        let g := tag_recv_res r1 * 100 + tag_recv_res r2 * 10 + tag_recv_res r3
+        let h := tag_send_res s1 * 100 + tag_send_res s2
+        let k := bind_empty 10 * 10000 + bind_closed 10 * 100 + bind_full 10
+        (a, b, c, d, g, h, k)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value :=
+      "ok ((1, 10, 3, 6), (2, 20, 4, 7), (1, 10, 1), (2, 20, 2), 152, 711, 111213)",
+    native := pass,
+  ),
+)
+
+// A single closed clause on recv_error is non-exhaustive (missing empty), not a binder.
+let nonexhaustive_recv_clause := (
+  id := "EFF.TASK.858",
+  source := raw """
+    let f : recv_error -> u32 :=
+      | closed -> 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := missing_case,
+    at := (line := 2, text := "| closed -> 3"),
+    message := "A recv_error clause matching only closed misses empty.",
+  ),
+)
+
+// A single closed clause on send_error is non-exhaustive (missing full), not a binder.
+let nonexhaustive_send_clause := (
+  id := "EFF.TASK.859",
+  source := raw """
+    let f : send_error -> u32 :=
+      | closed -> 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := missing_case,
+    at := (line := 2, text := "| closed -> 3"),
+    message := "A send_error clause matching only closed misses full.",
+  ),
+)
+
+// User-defined bare recv, try_recv, send and try_send shadow the channel names even
+// when a module imports env.std.channel and uses qualified channel operations.
+let shadowed_channel_words := (
+  id := "EFF.TASK.910",
+  source := raw """
+    let env.std.channel
+
+    let recv : u32 -> option u32 :=
+      | n -> some (n + 70)
+
+    let try_recv : u32 -> option u32 :=
+      | n -> some (n + 80)
+
+    let send : u32 -> u32 -> u32 :=
+      | a b -> a + b + 100
+
+    let try_send : u32 -> u32 -> u32 :=
+      | a b -> a + b + 200
+
+    let main :=
+      | () -> with attempt
+        let (tx, rx) := channel.new {a := u32} 2
+        let to   := mut tx
+        let from := mut rx
+        let _    := channel.try_send (u32 5) to
+        let got  := channel.try_recv from
+        (recv 7, try_recv 8, send 1 2, try_send 3 4, got)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "ok (some 77, some 88, 103, 207, ok 5)",
+    native := pass,
+  ),
+)
