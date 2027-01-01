@@ -42,6 +42,8 @@ Errors are those of [`env.std.host`](host.md).
 - **A program ends with its task.** If a task is given up, as the loser of a `race` or
   since another task failed, its program is killed. What that program itself has started
   runs on, as `sleep` in `sh -c "sleep 9; echo"`.
+- **A program that closes the descriptors it inherited** and goes on, as `lsof` does, can
+  hold up the other tasks and its time limit until it ends.
 - **Ctrl-C ends this program at once**, without its cleanup. To clean up, wait for the
   signal with [`env.std.process.signal`](signal.md).
 - **A time limit stops what waits.** A `race` with `sleep` gives up a program, but no

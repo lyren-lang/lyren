@@ -140,7 +140,9 @@ directory of the output, is not there, that is `missing` and nothing runs. What 
 has an empty `text`. If two of them name an input or an output, the last one counts.
 [filed.lyr](../../../tests/next/host/filed.lyr) shows it.
 
-`process.output` waits until every process that holds the output has closed it. A text that is
+`process.output` waits until the last writer of the
+[completion pipe](../../generate/turns.md#programs-beside-the-tasks) has closed it and the
+program itself has ended. A text that is
 no UTF-8 is `no_text`, and what is taken counts for the memory of the program.
 [captured.lyr](../../../tests/next/host/captured.lyr) shows the answers.
 
