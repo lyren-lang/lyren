@@ -90,6 +90,9 @@ ran out of records. Opening the whole pair type did the same in `122` (`E39@91`)
   - `6`, `8–13`, `51`, `53` (`E38@0`): eta clause as ends (`6`), 3rd-end dim (`8`), link/younger-atom dim (`9–13`), free `y` under renaming (`51`, `53`).
   - `5`, `7`, `15`, `17–18`, `20`, `22`, `24`, `26`, `28`, `30`, `34`, `36–37`, `39`, `41`, `43`, `45` (`E38@4`) & `32` (`E38@262`): swapped ends (`5`), false const (`7`), unbound dim (`15`), mismatched ends (`17–18`), `type 0` line (`20`), `refl` over line (`22`), ind over line (`24`), bad diagonal end (`26`), local `3 = 3` (`28`), `(refl, refl)` ends (`30`, `37`), const on face `j = 1` (`32`), bad saved call (`34`, `36`), `(refl, refl)` usage/glue/ctor-param (`39`, `41`, `43`), unreduced tag-65 hiding `a @ 0` (`45`).
 - **Numbers (`cases.numbers.lyr`, [numbers](../../../lyren/.x/spec/12-kernel.md#numbers))**: `0`, `10`, `12`, `18`, `21–22` (`0, K`: `2m+n+3`, duplicate `m` in sum, `n ≤ n+2`, nat ind, `nat` motive, unreduced `3`); `9` (`E38@0`: limbless numeral); `1–8`, `11`, `13–17`, `19–20`, `23–27` (`E38@4`: wrong count/const `1–2`, bad product count/type/factors/rest `3–8`, `m+m+1 = m+1` `11`, flipped/ill-typed order or proof `13–17`, bad ind methods/claim/num/motive/record `19–20`, `23–27`).
+  - With two limbs, `28` gives `K` for low words 1000000007 and 7 with high
+    digit 2. Changing the low or high digit (`29–30`) gives `E38@4`. A
+    reference inside a record or to address zero (`31–32`) gives `E38@0`.
 - **Orders** ([cases.orders.lyr](../../../lyren/compiler/dependent/tests/cases.orders.lyr),
   [proofs of orders](../../../lyren/.x/spec/12-kernel.md#proofs-of-orders))
   - `0`, `9`, `12` give `K` for `w*p + q`, refuting `n+1 ≤ 0` and `1*refl`.
