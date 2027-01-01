@@ -402,9 +402,8 @@ let {super} primitive_type : u32 -> bool :=
     | true  -> true
     | false -> scalar_type kind
 
-// In elaboration an ordinary list of bindings can miss the whole binder.
-// Keep saved calls (32) on their own path: a returned lambda must stay
-// separate from the body whose reduction the kernel checks.
+// Only skip unrelated bindings during elaboration. For a saved call (32)
+// the kernel needs the returned lambda separate from the body it checks.
 let {super} unchanged_binder : bytes -> u32 -> u32 -> bool :=
   | b env term -> match tag_of b term with
     | 11 when primitive_fields b term -> true
@@ -414,8 +413,7 @@ let {super} unchanged_binder : bytes -> u32 -> u32 -> bool :=
     | _                               -> false
 
 // Siblings share the budget. Stop on a bound key or any key if env is zero.
-// In a -> a -> b, known is the domain just scanned under these bindings.
-// Still check each binder's usage and charge one visit per arrow.
+// A repeated domain costs one scan. Each binder still costs a visit.
 let scan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b env known term left -> match get (b, term) with
     | _ when left < 2 -> 0
@@ -429,15 +427,12 @@ let scan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | 2  -> left - 1
     | 3  -> scan b env 0 (first b term) (left - 1)
     | 10 -> scan_two b env (first b term) (second b term) (left - 1)
-    | k when k - 11 < 2 -> match second b term with
-      | _ when 0 < second b (first b term) -> 0
-      | x when x = known -> scan b env x (third b term) (left - 1)
-      | x -> match scan b env 0 x (left - 1) with
-        | 0 -> 0
-        | n -> scan b env x (third b term) n
+    | k when k - 11 < 2 -> match second b (first b term) with
+      | 0 -> scan_fields b env known term (left - 1)
+      | _ -> 0
     | 15                -> scan b env 0 (first b term) (left - 1)
     | 36                -> scan_three b env term (left - 1)
-    | 46                -> scan_two b env (second b term) (third b term) (left - 1)
+    | 46                -> scan_fields b env known term (left - 1)
     | 48                -> scan b env 0 (first b term) (left - 1)
     | k when k - 49 < 2 -> left - 1
     | 51                -> scan_three b env term (left - 1)
@@ -450,6 +445,13 @@ let scan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | kind when primitive_type kind -> left - 1
     | _                             -> 0
 
+let scan_fields : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env known term left -> match second b term with
+    | x when x = known -> scan b env x (third b term) left
+    | x -> match scan b env 0 x left with
+      | 0 -> 0
+      | n -> scan b env x (third b term) n
+
 let scan_two : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b env x y left -> match scan b env 0 x left with
     | 0 -> 0
@@ -460,8 +462,7 @@ let scan_three : bytes -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | n -> scan b env 0 (third b term) n
 
-// A function or pair of primitive types contains no variables in either
-// child. A written usage on the key can still mention an outer variable.
+// Over primitive types, only a written usage can mention an outer variable.
 // A final label also rules out this shortcut. The scan can still keep it.
 let primitive_fields : bytes -> u32 -> bool :=
   | b term -> match second b (first b term) with
