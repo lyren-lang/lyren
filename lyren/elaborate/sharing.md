@@ -204,7 +204,10 @@ way round, `lend (init f)` with the inputs of `init` swapped, `f` may take a fun
 over a cell of `lend`, so a task that runs `f` is `unsupported sync`. A callee may also
 take the prefix as a value of any type, as in `feed apply (init c)`, where `apply` calls
 its first argument with its second. So a type parameter in the declared type counts as
-such a function if what the call gives for it is one.
+such a function if what the call gives for it is one. It may also stand for the input of
+such a function, as in `lend : (a -> ()) -> (ptr u32 -> a) -> ()`. So whether `lend` may
+give `init f` something that stays is asked of the type at the call, not of the declared
+one.
 
 A callee may also hand its input to a task. Only the part of the argument that it hands
 over counts, so a pair may hold a function that stays beside the one that the task runs.
@@ -231,6 +234,7 @@ part of it, no other one takes such a value with a function that stays.
 | `feed (init c)`, where `feed` lends its input a place of its own, whether or not a task runs that | `unsupported sync` |
 | `feed (\| slot -> put slot (\| () -> u32 7))` | Accepted |
 | `feed apply (init c)`, where `feed : (b -> mut (() -> u32) -> ()) -> b -> u32` | `unsupported sync`. With a number for `c` it is accepted |
+| `lend (init f) (\| x -> x)`, where `lend : (a -> ()) -> (ptr u32 -> a) -> ()`, also with `g u32` for `a`; then a task runs `f` | `unsupported sync`. With a number for the pointer it is accepted |
 | `run (\| () -> (\| () -> look c))`, where `run` spawns what its input gives | `ownership` at `run`. Accepted if `run` only calls it |
 | `run (make c)`, where `make` hides `look c` in a type declared with `new` and `run` spawns a part of it | `unsupported sync` |
 
