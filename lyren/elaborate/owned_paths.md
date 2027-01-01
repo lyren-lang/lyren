@@ -386,7 +386,10 @@ For `let xs := [a, file 2]`, [the filter](owned_arrays.lyr) marks
 the fresh construction and recognizes the move of `a` into the literal.
 A sequence may do work before its last expression gives the element.
 The ordinary use checker consumes each input. Reading `xs[i]` still lends
-a noncopying value.
+a noncopying value. The checker still reports `unsupported destructor`
+when a local `drop` hides the destructor of the element type during
+construction. An unrelated array has no such restriction.
+See [the shadowing case](../../tests/soundness/ownership/destructor_array_shadow.lyr).
 
 During construction each completed element has its own cleanup. A failure
 or cancellation drops only that prefix, last to first. Once a prefix exists,
