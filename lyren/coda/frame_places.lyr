@@ -1,0 +1,297 @@
+// Find the places of the frame that frame_values.lyr can turn into values.
+//
+// fr_alloc_slot marks the address of each slot, and only a sum with a literal makes another
+// address in there. If nothing but loads and stores takes any of them, nobody else
+// reads or writes the slot. Then all bytes that one of them takes are a place of its own. So
+// the parts of a `mut` record and the words in front of a vec come apart.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// How many slots, addresses and places there are. The search stack of frame_graph.lyr is
+// free until all functions are there, but for the addresses of data.lyr in its first half.
+let fp_slot_count := fr_dfs_base + 32768
+
+let fp_addr_count := fp_slot_count + 4
+
+let fp_cell_count := fp_addr_count + 4
+
+let fp_most       := 64
+
+let fp_most_addrs := 512
+
+// No slot with more bytes goes.
+let fp_small := 64
+
+// How much of the frame was in use in front of each slot and behind it, and 1 as long as it
+// can go.
+let fp_slots := fp_cell_count + 4
+
+// The value that is the address, its slot and how far in it is.
+let fp_addrs := fp_slots + 12 * fp_most
+
+// The slot of each place, how far in it is and how many bytes it has.
+let fp_cells := fp_addrs + 12 * fp_most_addrs
+
+let fp_stop  := fp_cells + 12 * fp_most
+
+// The word of a value in ir_vnum_base counts who reads it. On top stand the instruction of
+// a literal, or the number of an address behind fp_addr_from.
+let fp_above     := 65536
+
+let fp_addr_from := 16384
+
+// Return how many places there are. Then the word of an address is the number of its place
+// plus one, and that of any other value 0. Not every function finds room for `most`.
+let fp_find : bytes -> u32 -> u32 -> u32 :=
+  | f count most -> (
+    let values := load_word f ir_vid_count_off;
+    let _      := fr_zero_words f fp_slot_count 0 3;
+    let _      := w2_no_readers f values;
+    let _      := match load_word f fr_first_off with
+      | 0    -> 0
+      | ends -> fp_learn_slot f (load_word f fr_fvid_off) 0 ends;
+    let _ := fp_learn f 0 count;
+    match load_word f fp_slot_count with
+      | 0     -> 0
+      | slots -> (
+        let _ := fp_count_readers f 0 count;
+        let _ := fp_judge f (load_word f fp_addr_count);
+        let _ := fp_split f most 0 count;
+        let _ := w2_no_readers f values;
+        match fp_name f (load_word f fp_addr_count) 0 with
+          | 0 -> 0
+          | _ -> load_word f fp_cell_count
+      )
+  )
+
+let fp_learn : bytes -> u32 -> u32 -> u32 :=
+  | f k count -> match k < count with
+    | false -> 0
+    | true  -> (
+      let _ := fp_learn_in f (fp_first f k);
+      fp_learn f (k + 1) count
+    )
+
+let fp_first : bytes -> u32 -> u32 :=
+  | f k -> load_word f ((load_word f (ir_emit_base + 4 * k) |> ir_blk_row) + 12)
+
+let fp_learn_in : bytes -> u32 -> u32 :=
+  | f idx -> match idx with
+    | 0 -> 0
+    | _ -> (
+      let row := ir_inst_row idx;
+      let _   := match load_word f (row + 4) with
+        | op when op = op_const32 -> fp_put f (load_word f (row + 20)) idx
+        | op when op = op_add     -> match load_word f (row + 16) with
+          | 0    -> fp_learn_sum f row
+          | mark -> (
+            let word := fp_number f (load_word f (row + 12));
+            fp_learn_slot f (load_word f (row + 20)) (mark - 1)
+              (load_word f (ir_inst_row word + 16))
+          )
+        | _                       -> 0;
+      fp_learn_in f (load_word f row)
+    )
+
+let fp_put : bytes -> u32 -> u32 -> u32 :=
+  | f vid number -> store_word f (ir_vnum_base + 4 * vid) (number * fp_above)
+
+let fp_learn_sum : bytes -> u32 -> u32 :=
+  | f row -> (
+    let base := fp_addr_of f (load_word f (row + 8));
+    let word := fp_number  f (load_word f (row + 12));
+    match true with
+      | _ when base = 0                -> 0
+      | _ when word = 0                -> 0
+      | _ when fp_addr_from - 1 < word -> 0
+      | _ -> (
+        let from := load_word f (base + 8) + load_word f (ir_inst_row word + 8);
+        fp_learn_addr f (load_word f (row + 20)) (load_word f (base + 4)) from
+      )
+  )
+
+let fp_number : bytes -> u32 -> u32 :=
+  | f vid -> load_word f (ir_vnum_base + 4 * vid) / fp_above
+
+// The row of an address, or 0 for any other value.
+let fp_addr_of : bytes -> u32 -> u32 :=
+  | f vid -> match fp_number f vid with
+    | number when number < fp_addr_from -> 0
+    | number -> fp_addrs + 12 * (number - fp_addr_from)
+
+let fp_learn_addr : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f vid slot from -> (
+    let n := load_word f fp_addr_count;
+    match n < fp_most_addrs with
+      | false -> 0
+      | true  -> (
+        let row := fp_addrs + 12 * n;
+        let _   := store_word f fp_addr_count (n + 1);
+        let _   := store_word f row vid;
+        let _   := store_word f (row + 4) slot;
+        let _   := store_word f (row + 8) from;
+        fp_put f vid (fp_addr_from + n)
+      )
+  )
+
+let fp_learn_slot : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f vid before ends -> (
+    let n := load_word f fp_slot_count;
+    match true with
+      | _ when n = fp_most              -> 0
+      | _ when before + fp_small < ends -> 0
+      | _ -> (
+        let slot := fp_slots + 12 * n;
+        let _    := store_word f fp_slot_count (n + 1);
+        let _    := store_word f slot before;
+        let _    := store_word f (slot + 4) ends;
+        let _    := store_word f (slot + 8) 1;
+        fp_learn_addr f vid slot 0
+      )
+  )
+
+// Count who reads each value, but for loads and stores of an address and the sums that make
+// one.
+let fp_count_readers : bytes -> u32 -> u32 -> u32 :=
+  | f k count -> match k < count with
+    | false -> 0
+    | true  -> (
+      let _ := fp_count_in f (fp_first f k);
+      let _ := load_word f (ir_emit_base + 4 * k) |> ir_blk_row |> w2_read_end f;
+      fp_count_readers f (k + 1) count
+    )
+
+let fp_count_in : bytes -> u32 -> u32 :=
+  | f idx -> match idx with
+    | 0 -> 0
+    | _ -> (
+      let row  := ir_inst_row idx;
+      let op   := load_word f (row + 4);
+      let _    := w2_read_inst f row op 1;
+      let fine := match true with
+        | _ when 0 < fp_width op            -> true
+        | _ when opposite (op = op_add)     -> false
+        | _ when 0 < load_word f (row + 16) -> true
+        | _ -> 0 < fp_addr_of f (load_word f (row + 20));
+      let _ := match fine with
+        | true  -> w2_read f (load_word f (row + 8)) 4294967295
+        | false -> 0;
+      fp_count_in f (load_word f row)
+    )
+
+// How many bytes a load or a store has, and 16 on top for a store. Nothing else has any.
+let fp_width : u32 -> u32 :=
+  | op -> match op with
+    | 26 -> 4
+    | 27 -> 1
+    | 28 -> 20
+    | 30 -> 17
+    | 31 -> 8
+    | 32 -> 24
+    | 61 -> 2
+    | 62 -> 18
+    | _  -> 0
+
+let fp_judge : bytes -> u32 -> u32 :=
+  | f n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let row     := fp_addrs + 12 * (n - 1);
+      let readers := load_word f (ir_vnum_base + 4 * load_word f row) % fp_above;
+      let _       := match readers with
+        | 0 -> 0
+        | _ -> store_word f (load_word f (row + 4) + 8) 0;
+      fp_judge f (n - 1)
+    )
+
+// Note the bytes that each load and store takes. A slot where two of them overlap stays.
+let fp_split : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f most k count -> match k < count with
+    | false -> 0
+    | true  -> (
+      let _ := fp_split_in f most (fp_first f k);
+      fp_split f most (k + 1) count
+    )
+
+let fp_split_in : bytes -> u32 -> u32 -> u32 :=
+  | f most idx -> match idx with
+    | 0 -> 0
+    | _ -> (
+      let row := ir_inst_row idx;
+      let _   := match fp_width (load_word f (row + 4)) with
+        | 0     -> 0
+        | width -> match fp_addr_of f (load_word f (row + 8)) with
+          | 0    -> 0
+          | addr -> fp_take f most (load_word f (addr + 4)) (load_word f (addr + 8))
+            (width % 16);
+      fp_split_in f most (load_word f row)
+    )
+
+let fp_take : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f most slot from bytes -> (
+    let n := load_word f fp_cell_count;
+    match fp_meets f slot from bytes 0 n with
+      | i when i < n -> (
+        let cell := fp_cells + 12 * i;
+        let same := match load_word f (cell + 4) = from with
+          | true  -> load_word f (cell + 8) = bytes
+          | false -> false;
+        match same with
+          | true  -> 0
+          | false -> store_word f (slot + 8) 0
+      )
+      | _ -> match n < most with
+        | false -> store_word f (slot + 8) 0
+        | true  -> (
+          let cell := fp_cells + 12 * n;
+          let _    := store_word f fp_cell_count (n + 1);
+          let _    := store_word f cell slot;
+          let _    := store_word f (cell + 4) from;
+          store_word f (cell + 8) bytes
+        )
+  )
+
+// The first place that has one of these bytes, or n.
+let fp_meets : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f slot from bytes i n -> match i < n with
+    | false -> n
+    | true  -> (
+      let cell  := fp_cells + 12 * i;
+      let start := load_word f (cell + 4);
+      match true with
+        | _ when opposite (load_word f cell = slot) ->
+          fp_meets f slot from bytes (i + 1) n
+        | _ when from + bytes - 1 < start -> fp_meets f slot from bytes (i + 1) n
+        | _ when start + load_word f (cell + 8) - 1 < from ->
+          fp_meets f slot from bytes (i + 1) n
+        | _                                                -> i
+    )
+
+// Give each address of a slot that can go the number of its place. Return how many got one.
+let fp_name : bytes -> u32 -> u32 -> u32 :=
+  | f n sum -> match n with
+    | 0 -> sum
+    | _ -> (
+      let row   := fp_addrs + 12 * (n - 1);
+      let slot  := load_word f (row + 4);
+      let cells := load_word f fp_cell_count;
+      let i     := match load_word f (slot + 8) with
+        | 0 -> cells
+        | _ -> fp_meets f slot (load_word f (row + 8)) 1 0 cells;
+      match i < cells with
+        | false -> fp_name f (n - 1) sum
+        | true  -> (
+          let _ := store_word f (ir_vnum_base + 4 * load_word f row) (i + 1);
+          fp_name f (n - 1) (sum + 1)
+        )
+    )
+
+// The number of the place that an instruction reads or writes plus one, or 0.
+let fp_place_of : bytes -> u32 -> u32 :=
+  | f row -> match fp_width (load_word f (row + 4)) with
+    | 0 -> 0
+    | _ -> load_word f (ir_vnum_base + 4 * load_word f (row + 8))
+
+let fp_bytes : bytes -> u32 -> u32 :=
+  | f i -> load_word f (fp_cells + 12 * i + 8)

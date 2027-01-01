@@ -114,10 +114,14 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
 11. [heap.lyr](heap.lyr) implements the flat-memory bump allocator, `cell`/`box` operations, and recursive-sum nodes.
    [layout.lyr](layout.lyr), [layout_load.lyr](layout_load.lyr) and
    [layout_store.lyr](layout_store.lyr) place values as chapter 24 says, and
-   [frames.lyr](frames.lyr), [frame_calls.lyr](frame_calls.lyr),
-   [frame_scan.lyr](frame_scan.lyr) and [frame_graph.lyr](frame_graph.lyr) give each
+   [frames.lyr](frames.lyr), [frame_slots.lyr](frame_slots.lyr),
+   [frame_calls.lyr](frame_calls.lyr), [frame_scan.lyr](frame_scan.lyr) and
+   [frame_graph.lyr](frame_graph.lyr) give each
    function its frame, move owned arrays and cells between frames, and find the `"room"` of
-   the whole graph of calls. When a library or world uses frames, the tree scan marks each
+   the whole graph of calls. Once a function is lowered,
+   [frame_places.lyr](frame_places.lyr) finds the small places that only loads and stores
+   use, and [frame_values.lyr](frame_values.lyr)
+   [turns them into values](frames.md). When a library or world uses frames, the tree scan marks each
    strongly connected component that contains a non-tail call between its members. Every
    member can reach that call and return along graph edges. No closed walk can leave the
    component. The scan borrows the heads, edges and search stack of the later Wire graph.
