@@ -300,9 +300,9 @@ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 - The stream is DEFLATE of RFC 1951, so `deflate.into` and each other reader unpack it.
   It has no frame and no sum.
 - The bytes and copies are cut into blocks of 8,192. A block has the fixed codes of the
-  format or codes that fit its data, whichever makes it shorter.
-  [fit.lyr](fit.lyr) makes those: the Huffman code of the counts, which it halves until
-  no code is longer than the format allows.
+  format, codes that fit its data, or its bytes without codes when no kind of codes is
+  shorter. [fit.lyr](fit.lyr) makes those: the Huffman code of the counts, which it halves
+  until no code is longer than the format allows.
 - Three bytes or more that stood up to 32,768 bytes before become a length and a
   distance. The writer remembers one earlier place for each of 4,096 groups of three
   bytes, the last one, and takes the first copy that it finds.
@@ -311,8 +311,8 @@ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   the one failure is `oom`.
 - The streams are larger than those of zlib, which looks for better copies. For 100,000
   bytes of words this writer needs 59,555 bytes and zlib at level 1 needs 53,551.
-  Bytes without any repeat grow a little: 100,000 random ones become 100,510, since the
-  format's blocks without codes are not written.
+  Bytes without any repeat grow only by the header of each block, about five bytes for
+  each 8,192 bytes, instead of by their codes.
 
 `zlib.write` and `gzip.write` put a frame around such a stream:
 
@@ -369,14 +369,14 @@ a rose is a rose is a rose
 ```
 
 Two members that `gzip.write` puts after each other are one file, and `gzip.into` reads
-both. Blocks without codes and the choice between two copies are not written yet.
+both. The choice between two copies is not written yet.
 
 ## How it works
 
-A stream is a row of blocks, and each has codes of its own, in which a frequent symbol
-takes few bits. [huffman.lyr](huffman.lyr) makes such a code from the lengths of the
-symbols alone. A table gives the meaning of the next nine bits at once, and only a longer
-code is followed bit by bit.
+A stream is a row of blocks. A block is its bytes without codes, or has codes of its
+own, in which a frequent symbol takes few bits. [huffman.lyr](huffman.lyr) makes such a
+code from the lengths of the symbols alone. A table gives the meaning of the next nine
+bits at once, and only a longer code is followed bit by bit.
 
 The reader has one number for its place, the index of a bit, and looks at eight bytes
 from there on. The unpacked bytes are the window for the copies, so nothing is held

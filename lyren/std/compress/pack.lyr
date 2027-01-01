@@ -1,8 +1,8 @@
 // env.std.compress.pack: bytes as a DEFLATE stream of RFC 1951, which deflate.lyr
 // unpacks. A run of three bytes or more that stood up to 32,768 bytes before becomes a
 // length and a distance. The bytes and copies are cut into blocks of 8,192, and each
-// block has the fixed codes of the format or codes that fit its data, whichever makes
-// it shorter. See README.md.
+// block has the fixed codes of the format, codes that fit its data, or no codes at all,
+// whichever makes it shorter. See README.md.
 //
 // The bits of a stream go into bytes from the lowest bit on. A code goes in with its
 // highest bit first, and the bits behind a code with their lowest first. The bits that
@@ -110,10 +110,10 @@ let blocks :
     work.literals[256] := 1;
     match next < slice.len data ∧ 0 < left with
       | true  -> (
-        write 0 count work tables head nodes held xs;
+        write 0 count at next data work tables head nodes held xs;
         blocks (left - 1) next data work tables head nodes held xs
       )
-      | false -> write 1 count work tables head nodes held xs
+      | false -> write 1 count at next data work tables head nodes held xs
   )
 
 let zero : u32 -> mut {a} (array u32 288) -> () / state a :=
@@ -153,13 +153,14 @@ let tally : u32 -> mut {a} (array u32 288) -> () / state a :=
   )
   | _ _ -> ()
 
-// Write a block with the codes that make it shorter. The first input is 1 for the last
-// block of the stream.
+// Write a block with whichever is shorter: the codes that fit its data, the fixed
+// codes, or no codes at all. The first input is 1 for the last block of the stream. The
+// two places say where the bytes of the block stand in the data.
 let write :
-  u32 -> u32 -> ref block -> mut {c} codes -> mut {d} header -> mut {t} tree ->
-    mut {w} (array u64 2) -> mut {r} (vec u8) ->
+  u32 -> u32 -> u32 -> u32 -> bytes -> ref block -> mut {c} codes -> mut {d} header ->
+    mut {t} tree -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
     () / alloc, fail oom, state c, state d, state r, state t, state w :=
-  | last count work tables head nodes held xs -> (
+  | last count from stop data work tables head nodes held xs -> (
     fit.lengths 15 286 work.literals  nodes tables.literal_lengths;
     fit.lengths 15 30  work.distances nodes tables.distance_lengths;
     let literals  := used 286 257 tables.literal_lengths;
@@ -174,26 +175,83 @@ let write :
       + header_cost 0 items head
       + cost 0 286 work.literals tables.literal_lengths
       + cost 0 30 work.distances tables.distance_lengths;
-    let plain := fixed_cost 0 work.literals + 5 * sum 0 work.distances;
-    match fitted < plain with
-      | true  -> (
-        put (last + 4) 3 held xs;
-        put (literals  - 257) 5 held xs;
-        put (distances - 1)   5 held xs;
-        put (kept      - 4)   4 held xs;
-        clen 0 kept head held xs;
-        words 19 head.lengths head.words;
-        items_out 0 items head held xs
-      )
+    let plain  := fixed_cost 0 work.literals + 5 * sum 0 work.distances;
+    let stored := stored_cost (pending_bits held[1]) (stop - from);
+    match (stored < plain) ∧ (stored < fitted) ∧ (stop - from ≤ 65535) with
+      | true  -> store last from stop data held xs
       | false -> (
-        put (last + 2) 3 held xs;
-        fixed 0 tables
-      );
-    words 288 tables.literal_lengths  tables.literal_words;
-    words 288 tables.distance_lengths tables.distance_words;
-    emit 0 count work tables held xs;
-    symbol_out 256 tables.literal_words held xs
+        match fitted < plain with
+          | true  -> (
+            let literal_count  := literals - 257;
+            let distance_count := distances - 1;
+            let kept_count     := kept - 4;
+            put (last + 4) 3 held xs;
+            put literal_count  5 held xs;
+            put distance_count 5 held xs;
+            put kept_count     4 held xs;
+            clen 0 kept head held xs;
+            words 19 head.lengths head.words;
+            items_out 0 items head held xs
+          )
+          | false -> (
+            let header := last + 2;
+            put header 3 held xs;
+            fixed 0 tables
+          );
+        words 288 tables.literal_lengths  tables.literal_words;
+        words 288 tables.distance_lengths tables.distance_words;
+        emit 0 count work tables held xs;
+        symbol_out 256 tables.literal_words held xs
+      )
   )
+
+// How many bits a block without codes takes: its header, the padding to the next
+// byte, the two lengths and the bytes themselves.
+let stored_cost : u32 -> u32 -> u32 :=
+  | pending raw -> (
+    let after := (pending + 3) & 7;
+    let pad   := (8 - after) & 7;
+    3 + pad + 32 + 8 * raw
+  )
+
+let pending_bits : u64 -> u32 :=
+  | pending -> match pending < 8 with
+    | true  -> u32 pending
+    | false -> 7
+
+let pad_after : u64 -> u32 :=
+  | pending -> (
+    let n := pending & 7;
+    match n < 8 with
+      | true  -> u32 ((8 - n) & 7)
+      | false -> 0
+  )
+
+// Write a block without codes: its length, the complement of the length and its bytes,
+// all after the header and the padding to the next byte.
+let store :
+  u32 -> u32 -> u32 -> bytes -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state w :=
+  | last from stop data held xs -> (
+    put last 3 held xs;
+    put 0 (pad_after held[1]) held xs;
+    let len := stop - from;
+    put (len & 255) 8 held xs;
+    put ((len >> 8) & 255) 8 held xs;
+    let inv := len ^ 65535;
+    put (inv & 255) 8 held xs;
+    put ((inv >> 8) & 255) 8 held xs;
+    store_bytes 0 len from data held xs
+  )
+
+let store_bytes :
+  u32 -> u32 -> u32 -> bytes -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state r, state w :=
+  | at len from data held xs when at < len ∧ from + at < slice.len data -> (
+    put (u32 data[from + at]) 8 held xs;
+    store_bytes (at + 1) len from data held xs
+  )
+  | _ _ _ _ _ _ -> ()
 
 // How many lengths the header gives: up to the last symbol with a code, and no fewer
 // than the format asks for.

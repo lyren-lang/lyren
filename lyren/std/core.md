@@ -29,7 +29,7 @@ Read on 2026-12-26: the standard library of go1.27.5, `core`, `alloc` and `std` 
 | 12 | [`vec`](next/vec.md): `insert`, `split_off`, `extend` for items that move | `slices.Insert` | `Vec` | `insert`, `drain` of `array` | The rest of step 1 | done |
 | 13 | [`regex`](regex/README.md) | `regexp` | none | `Regex` in `string` | A search that `find` and `matches` of a [text](next/text.md) cannot say | done |
 | 14 | [`net.url`](next/url.md) | `net/url` | none | `net/url` | Programs need the parts of a link to follow it | done |
-| 15 | `compress.deflate` | `compress/gzip` | none | `compress/gzip` | Files and answers of servers come packed, and the [checksums](checksum/README.md) of both formats are here | unpacking, the frames of zlib and gzip, and packing with fixed or fitted codes, also into both frames, done |
+| 15 | `compress.deflate` | `compress/gzip` | none | `compress/gzip` | Files and answers of servers come packed, and the [checksums](checksum/README.md) of both formats are here | unpacking, the frames of zlib and gzip, and packing with fixed or fitted codes or none, also into both frames, done |
 | 16 | `text.diff` | none for programs | none | `diff` | A test that misses could show the lines that differ | changes and unified done |
 
 Steps 9 to 16 came on 2026-12-27, when the first eight were done. A step stands before
@@ -53,7 +53,7 @@ Steps 1 to 14 are on main. Steps 15 and 16 have begun. The
 | Step | In S0 | To decide or to write |
 | --- | --- | --- |
 | 14, `net.url` | [`url` and `query`](net/README.md#urls): `parse`, `join`, `resolve`, the target and the host of a request, and the pairs of a query | [`parse`](next/url.md) lends the parts from the text in a record with an `option str` for each, evaluated and native. `join` writes them as one text again, `resolve` follows a link, and three functions tell the target, the host and the port of a request. [`query`](next/url.md#query-pairs) reads and writes the pairs of a query |
-| 15, `compress.deflate` | [Unpacking](compress/README.md) a stream of RFC 1951 with a limit for its size | [`zlib`](compress/README.md#the-frame-of-zlib) reads the frame of RFC 1950 and [`gzip`](compress/README.md#the-members-of-gzip) the members of RFC 1952, and both check the sums. [`pack`](compress/README.md#packing) writes a stream with the fixed codes or codes that fit the data, and `zlib.write` and `gzip.write` put the frames around it. Blocks without codes and a choice between copies are to write |
+| 15, `compress.deflate` | [Unpacking](compress/README.md) a stream of RFC 1951 with a limit for its size | [`zlib`](compress/README.md#the-frame-of-zlib) reads the frame of RFC 1950 and [`gzip`](compress/README.md#the-members-of-gzip) the members of RFC 1952, and both check the sums. [`pack`](compress/README.md#packing) writes a stream with the fixed codes, codes that fit the data, or blocks without codes, and `zlib.write` and `gzip.write` put the frames around it. A choice between copies is to write |
 | 16, `text.diff` | [`changes` and `unified`](text/diff.lyr), by the search of Myers | [`changes`](next/diff.md) gives a list of the lines that go and come and `unified` the format of `diff -u`, evaluated and native. `line_changes` does the same on slices of lines. Whether `expect` of [testing](next/testing.md) shows it is to decide |
 
 Four repairs come next in Lyren itself, those that more programs would notice first:
