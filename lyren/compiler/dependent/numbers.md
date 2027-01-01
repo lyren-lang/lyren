@@ -236,6 +236,28 @@ Conversion can allocate, so finish naming both sides before borrowing the table.
 Use insertion below 16 potential pairs, for a coefficient bound of at least B,
 or if space runs out. Insertion and long probe chains can take quadratic time.
 
+### Long chains of additions and multiplications
+
+The parser extends a sum or product on the left. Near the stack limit
+[groups.lyr](groups.lyr) collects the operands on the right, then visits
+them in source order. This keeps the same order of dependencies. Shallow
+branches of a balanced tree use the stack to save space in the small arena.
+
+[Operand checking](numbers.lyr) keeps the pending operations while it
+visits the first operand. Each step still checks its children in source
+order, including their uses and the position of each probe. A run of
+natural variables can wait until its last factor. Multiply back from
+there with one variable on the left each time. This keeps the order
+of factors and the type of the first entry without copying each prefix.
+A proof states its own intermediate order before the next operation.
+
+[Kernel replay](arithmetic.lyr) descends only through a sum or product of
+proofs at a smaller offset and a left bound at a smaller offset again.
+All other links keep the usual depth check. Check the stated orders on
+descent. On return, derive the right operand, reconstruct the operation
+and check that the next order follows. The [order mutations](../../../tests/compiler/evidence/mutations.md)
+exercise both a missing inner proof and a link back to the outer bound.
+
 ### Single multipliers and addition
 
 For two numerals, use the result of `times_nat` directly. The general
