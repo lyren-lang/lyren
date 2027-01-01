@@ -69,7 +69,17 @@ Multiple non-returning ops nest `err` results (`ok` for first). [Host ops](host.
 
 Operations are numbered from `first_operation` ([masks.lyr](masks.lyr)). `ANSWERS` checks `c ()`, removes handled entries, and adds clause effects; unhandled entries in `main` fail. **Leaving**: non-returning ops unwind like failures (no outstanding linear [duties](duties.lyr), ignored by `attempt` via `gather_effect_word` in [effects.lyr](effects.lyr); evaluator raises `value_left`). **Row exclusion**: `(ask, e)` and `(fail u8, e)` ([results.md](results.md#one-failure-of-several)) forbid `e` from holding or hiding the named entry ([EFF.HANDLE.030](../.x/tests/effects/handlers/promises.lyr), [handler_input_hides_request](../../tests/soundness/effects/handler_input_hides_request.lyr)). An annotation in a body may add an entry that the signature lacks. If a recursive call has used the function by then, that is unsupported ([entry_kept_out_late](../../tests/soundness/effects/entry_kept_out_late.lyr)).
 
-`(async, e)` forbids `async` in `e` the same way, and `(¬async, e)` does so where the input itself may not wait either ([excluded.lyr](excluded.lyr), [EFF.ROW.836–845](../.x/tests/effects/rows/excluded.lyr)). Each pair of a letter and an entry stands in a table of [requests.lyr](requests.lyr), under the variable that the binder of the letter made, so a use, an alias or a joined arm keeps it. A clause of a *plain* operation may wait ([turns of a clause](#turns-of-a-clause)), and the row of its caller does not tell. So a letter with `¬async` takes no operation that comes back, neither of the program nor of the host: `unsupported effects` ([update_asks_waiter](../../tests/soundness/effects/update_asks_waiter.lyr)). The [same order](../../tests/soundness/effects/async_kept_out_late.lyr) of an annotation and a recursive call is unsupported here.
+`(async, e)` forbids `async` in `e` the same way, and `(¬async, e)` does so where the input itself may not wait either ([excluded.lyr](excluded.lyr), [EFF.ROW.836–845](../.x/tests/effects/rows/excluded.lyr)). Each pair of a letter and an entry stands in a table of [requests.lyr](requests.lyr), under the variable that the binder of the letter made, so a use, an alias or a joined arm keeps it. The [same order](../../tests/soundness/effects/async_kept_out_late.lyr) of an annotation and a recursive call is unsupported here.
+
+A request through a letter beside `¬async` needs an immediate answer
+([chapter 28](../.x/spec/28-computation.md#rows)). The checker records these
+operations separately for each declaration and passes them on at direct calls.
+The nearest matching `with` checks the inferred effects of the answering clause.
+Other clauses may wait. A request from that clause goes to an outer handler.
+See [EFF.ROW.846–858](../.x/tests/effects/rows/steady.lyr) and
+[update_asks_waiter](../../tests/soundness/effects/update_asks_waiter.lyr).
+Host requests, unresolved handler values, escaping function results and recursive
+interfaces with outstanding requests remain unsupported.
 
 ## Entries with parameters
 
