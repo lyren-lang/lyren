@@ -54,9 +54,12 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
   owner. `ptr.from_ref` derives a pointer that reads and `ptr.from_mut` one that
   also writes. A copy of a pointer is the same origin.
   The loan of a number or a truth value is in that tree as well, whether a local, a tuple,
-  an option or an input has it, so a pointer from it names `x`. So is the result `r.w` of
-  a function that gives a `ref` and that got the whole record from a local of its caller
-  ([lent_results.lyr](lent_results.lyr)).
+  an option or an input has it, so a pointer from it names `x`. So is the result of a
+  function with the type `ref t`, also behind a block, an arm or another such call
+  ([lent_results.lyr](lent_results.lyr)). The record of a number belongs to one place
+  alone, so it tells the place of `r.w` and the run needs no note of how `r` got there.
+  A loan whose place the run cannot tell, as that of an element, reads alike, and a
+  pointer to it is unsupported.
 - **Conflicts.** A write through one origin ends every other one that is not
   above it in the tree, and a read ends the exclusive ones among them. Making an
   origin that writes counts as a write and making one that reads as a read. A
@@ -65,7 +68,8 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
   later use reaches breaks nothing.
 - **Addresses.** The address of a number or a truth value is where the run keeps its
   storage, also for a field of a record. Chapter 24 leaves the order of plain fields open,
-  so the distance between two of them says nothing. An element of an array has none here.
+  so the distance between two of them says nothing. The field keeps its address when a
+  write replaces it or the whole record. An element of an array has none here.
   An address is never zero, a place ends before the next one starts, and no later place
   gets the same one. It is no constant of the program. For a
   [binary floating format](words/formats.lyr), one element spans 2, 4,

@@ -6,9 +6,6 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-// The word of a field or an element that is the result of a function with the type ref t.
-let gives_lent := 5
-
 // Byte 9 of the row of an input that lends the whole of a record, a product or an array of
 // its caller. It holds the value that the place of the caller holds, so the steps to a
 // part are the same there. The caller stays the owner, see owns_place.
@@ -17,55 +14,123 @@ let shows_place := 4
 // A step to the only component of a product that this file makes, see lose_place.
 let lost_step := 2
 
-let mark_lent_results : bytes -> bytes -> u32 -> u32 :=
-  | b v i -> match true with
-    | _ when opposite (run_marked v mark_pointers) -> 0
-    | _ when i = run_declaration_count v           -> 0
-    | _ -> (
-      let value := run_declaration_value v i;
-      let _     := match node_kind b value = tree_clauses with
-        | true  -> mark_clauses b v i (first_child b value)
-        | false -> 0;
-      mark_lent_results b v (i + 1)
-    )
+// Whether a name or a part in a unit with pointers is what its body gives. Such a use
+// leaves the record of its place to finish_last, which knows the type of the result.
+let ends_body : bytes -> u32 -> bool :=
+  | v node -> match run_marked v mark_pointers with
+    | true  -> 0 < last_node v node
+    | false -> false
 
-let mark_clauses : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b v i clause -> match clause with
-    | 0 -> 0
-    | _ -> (
-      let _ := match result_lends b v i clause word_ref with
-        | true  -> mark_last b v (clause_body b clause)
-        | false -> 0;
-      mark_clauses b v i (next_sibling b clause)
-    )
-
-// The parts that an expression may have for its value.
-let mark_last : bytes -> bytes -> u32 -> u32 :=
-  | b v node -> (
-    let inner := inside_parentheses b node;
-    match node_kind b inner with
-      | 10 -> mark_last b v (last_sibling b (first_child b inner))
-      | 17 -> mark_arms b v (next_sibling b (first_child b inner))
-      | 26 -> mark_part v inner
-      | 30 -> mark_part v inner
-      | _  -> 0
+// What the node that a body ended with gives the caller: a loan where the result is
+// ref t, and else a copy, as for any other use in a unit that writes places. Blocks and
+// arms end with such a node too, so the type decides and not the shape of the body.
+let finish_last : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v last written value -> (
+    let kind := match true with
+      | _ when opposite (run_marked v mark_pointers) -> 0
+      | _ when last < syntax_node_base               -> 0
+      | _ when run_halted v             -> 0
+      | _ when 0 < load_word v run_next -> 0
+      | _ when paused v value           -> 0
+      | _                               -> node_kind b last;
+    let named := match kind with
+      | 1  -> true
+      | 26 -> true
+      | 30 -> true
+      | _  -> false;
+    let at := node_start b last;
+    match true with
+      | _ when opposite named         -> value
+      | _ when gives_shared b written -> lent_result v value at
+      | _ when opposite (run_marked v mark_writes) -> value
+      | _ when bears_resource v value              -> value
+      | _                                          -> copied_whole v value at
   )
 
-let mark_arms : bytes -> bytes -> u32 -> u32 :=
-  | b v arm -> match arm with
-    | 0 -> 0
+// Whether a written type is ref t.
+let gives_shared : bytes -> u32 -> bool :=
+  | b written -> match written with
+    | 0 -> false
     | _ -> (
-      let _ := mark_last b v (clause_body b arm);
-      mark_arms b v (next_sibling b arm)
+      let ty := inside_parentheses b written;
+      match node_kind b ty = tree_apply with
+        | true  -> word_code b (first_child b ty) = word_ref
+        | false -> false
     )
 
-let mark_part : bytes -> u32 -> u32 :=
-  | v node -> match load_word v (scalar_row node) with
-    | 0 -> store_word v (scalar_row node) gives_lent
-    | _ -> 0
+// A record or a product is only viewed. A loan of a field of it finds the place by the
+// record that the view shows.
+let lent_result : bytes -> u32 -> u32 -> u32 :=
+  | v value at -> match true with
+    | _ when reached_kind v value   -> lend_record v value at
+    | _ when chain_of v value = 0   -> value
+    | _ when bears_resource v value -> value
+    | _                             -> plain_value v value_loan value at
 
-let lends_result : bytes -> u32 -> bool :=
-  | v node -> load_word v (scalar_row node) = gives_lent
+// Whether a use by value of a name that only views this value gives the loan that the
+// name has, as in let s := r; for an input r of the type ref t. A copy would be another
+// place.
+let shows_record : bytes -> u32 -> u32 -> bool :=
+  | v value how -> match true with
+    | _ when opposite (how = take_consume)         -> false
+    | _ when opposite (run_marked v mark_pointers) -> false
+    | _                                            -> 0 < chain_of v value
+
+// The loan of the place that holds a number or a truth value.
+let lend_record : bytes -> u32 -> u32 -> u32 :=
+  | v value at -> match place_of_record v value (run_binding_count v) at with
+    | 0     -> lose_place v value at
+    | place -> lend_traced v place at
+
+// The place that holds exactly this record, or zero. Where pointers are followed, a
+// local has records of its own for its fields, see bind_traced, and a use by value is a
+// copy. So the record of a field tells the place. The rows of an array may be those of
+// a copy as well, and tell none.
+let place_of_record : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v value i at -> match i with
+    | 0 -> 0
+    | _ -> (
+      let index := i - 1;
+      let root  := run_binding_value v index;
+      let found := match owns_place v index with
+        | true  -> holds_record v root value
+        | false -> false;
+      match found with
+        | true  -> part_holding v root root value at
+        | false -> place_of_record v value index at
+    )
+
+let holds_record : bytes -> u32 -> u32 -> bool :=
+  | v held value -> (
+    let _ := take_steps v 1;
+    match held = value with
+      | true  -> true
+      | false -> chain_holds v (chain_of v held) value
+  )
+
+let chain_holds : bytes -> u32 -> u32 -> bool :=
+  | v link value -> match true with
+    | _ when link = 0     -> false
+    | _ when run_halted v -> false
+    | _ when holds_record v (value_first v link) value -> true
+    | _ -> chain_holds v (value_second v link) value
+
+let part_holding : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v place held value at -> match held = value with
+    | true  -> place
+    | false -> link_holding v place (chain_of v held) value 0 at
+
+let link_holding : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v outer link value step at -> match true with
+    | _ when run_halted v -> 0
+    | _ when link = 0     -> 0
+    | _ when holds_record v (value_first v link) value -> (
+      let place := new_value v value_part outer step field_step at;
+      match run_halted v with
+        | true  -> 0
+        | false -> part_holding v place (value_first v link) value at
+    )
+    | _ -> link_holding v outer (value_second v link) value (step + 1) at
 
 // The loan of a part whose place the run follows.
 let lend_traced : bytes -> u32 -> u32 -> u32 :=
@@ -100,11 +165,10 @@ let follow_written : bytes -> bytes -> u32 -> u32 -> u32 :=
       let place := next_sibling b (first_child b call) |> inside_parentheses b;
       let at    := node_start b written;
       match true with
-        | _ when owned_storage v value            -> lend_traced v value at
+        | _ when owned_storage v value           -> lend_traced v value at
         // A number that nobody else holds is the place of its own loan.
-        | _ when opposite (spells_place b place)  -> value
-        | _ when opposite (names_field b v place) -> lose_place v value at
-        | _ -> lend_traced v (traced_place b v place) at
+        | _ when opposite (spells_place b place) -> value
+        | _                                      -> lend_record v value at
     )
 
 let spells_place : bytes -> u32 -> bool :=
@@ -114,13 +178,29 @@ let spells_place : bytes -> u32 -> bool :=
     | 30 -> true
     | _  -> false
 
-// Whether the way to a place has fields alone, so that it may be found twice.
-let names_field : bytes -> bytes -> u32 -> bool :=
-  | b v place -> match node_kind b place = tree_select with
-    | false -> false
-    | true  -> match runs_index b place with
-      | true  -> false
-      | false -> traced_path b v place
+// The value of (same o).w for a ref input. Its receiver is a call, so the argument
+// counts as a temporary. Where the call lends o, the field lies in the place of o all
+// the same.
+let follow_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v pattern argument given -> (
+    let value  := follow_written b v argument given;
+    let at     := node_start b argument;
+    let lends  := input_permission b pattern = reads_only;
+    let field  := node_kind b (read_place b v argument) = tree_select;
+    let follow := match true with
+      | _ when opposite (run_marked v mark_pointers) -> false
+      | _ when run_halted v   -> false
+      | _ when paused v value -> false
+      | _ when opposite lends -> false
+      | _ when opposite field -> false
+      | _                     -> reached_kind v value;
+    let place := match follow with
+      | true  -> place_of_record v value (run_binding_count v) at
+      | false -> 0;
+    match place with
+      | 0 -> value
+      | _ -> lend_traced v place at
+  )
 
 // Mark the row of an input that lends such a place.
 let note_shown : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
