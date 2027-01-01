@@ -1,5 +1,5 @@
-// Strict UTF-16 byte streams. A caller with an explicit byte order
-// keeps every code unit. File input requires and consumes one signature.
+// A packet keeps its initial mark. File input requires and consumes
+// one signature. Both can replace unmatched surrogates on request.
 let env.core.(
   array.(slice, vec),
   bool.(false, true),
@@ -30,59 +30,78 @@ let {pub} explain : flaw -> str :=
   | high_alone -> "a high surrogate needs a low surrogate after it"
   | low_alone  -> "a low surrogate needs a high surrogate before it"
 
-// The byte index in an error includes the mark.
-let {pub} decode_file :
-  bytes -> (binary.order, string) / alloc, fail oom, fail problem :=
-  | data when 1 < slice.len data -> (
-    match (data[0], data[1]) with
-      | (254, 255) -> (binary.big,    read_from binary.big    2 data)
-      | (255, 254) -> (binary.little, read_from binary.little 2 data)
-      | _          -> wrong 0 no_mark
-  )
-  | _                            -> wrong 0 no_mark
+// Framing is strict in both modes. Only unpaired surrogates can be
+// replaced. An odd byte at the end still signals a truncated unit.
+let recovery := (
+  | strict
+  | replace
+)
 
 let {pub} decode : binary.order -> bytes -> string / alloc, fail oom, fail problem :=
-  | order data -> read_from order 0 data
+  | order data -> read_from order strict 0 data
+
+let {pub} decode_lossy :
+  binary.order -> bytes -> string / alloc, fail oom, fail problem :=
+  | order data -> read_from order replace 0 data
+
+let {pub} decode_file :
+  bytes -> (binary.order, string) / alloc, fail oom, fail problem :=
+  | data -> marked strict data
+
+let {pub} decode_file_lossy :
+  bytes -> (binary.order, string) / alloc, fail oom, fail problem :=
+  | data -> marked replace data
+
+// The byte index in an error includes the mark.
+let marked :
+  recovery -> bytes -> (binary.order, string) / alloc, fail oom, fail problem :=
+  | mode data when 1 < slice.len data -> (
+    match (data[0], data[1]) with
+      | (254, 255) -> (binary.big,    read_from binary.big    mode 2 data)
+      | (255, 254) -> (binary.little, read_from binary.little mode 2 data)
+      | _          -> wrong 0 no_mark
+  )
+  | _ _ -> wrong 0 no_mark
 
 let read_from :
-  binary.order -> u32 -> bytes -> string / alloc, fail oom, fail problem :=
-  | order start data -> (
+  binary.order -> recovery -> u32 -> bytes -> string / alloc, fail oom, fail problem :=
+  | order mode start data -> (
     let room := arena 4294967295;
     let out  := mut (vec.empty_in room ());
     let rem  := match start ≤ slice.len data with
       | true  -> slice.len data - start
       | false -> 0;
     let _ := match 32 ≤ rem with
-      | true  -> decode_long  order rem   start data out
-      | false -> decode_short rem   start order data out;
+      | true  -> decode_long  order mode  rem   start data out
+      | false -> decode_short rem   start order mode  data out;
     normal.text_of out
   )
 
 let decode_short :
-  u32 -> u32 -> binary.order -> bytes -> mut {r} (vec u8) ->
+  u32 -> u32 -> binary.order -> recovery -> bytes -> mut {r} (vec u8) ->
     () / alloc, fail oom, fail problem, state r :=
-  | left at order data out when 0 < left ∧ at < slice.len data -> (
-    let (scalar, next) := read order at data;
+  | left at order mode data out when 0 < left ∧ at < slice.len data -> (
+    let (scalar, next) := read_one order mode at data;
     normal.put_char scalar out;
-    decode_short (left - 1) next order data out
+    decode_short (left - 1) next order mode data out
   )
-  | _ _ _ _ _ -> ()
+  | _ _ _ _ _ _ -> ()
 
 let decode_long :
-  binary.order -> u32 -> u32 -> bytes -> mut {r} (vec u8) ->
+  binary.order -> recovery -> u32 -> u32 -> bytes -> mut {r} (vec u8) ->
     () / alloc, fail oom, fail problem, state r :=
-  | order rem start data out -> (
+  | order mode rem start data out -> (
     let buf := mut (stack.array u8 256);
-    decode_runs rem start order data (mut buf[0..256]) out
+    decode_runs rem start order mode data (mut buf[0..256]) out
   )
 
 // Batch UTF-16 -> UTF-8 into a 256-byte stack buffer while preserving geometric
 // capacity boundaries: scalar push while span < 8, then cap chunk writes to
 // min(256, span) so partial fills allocate 0 times and full fills double by 2 * cap.
 let decode_runs :
-  u32 -> u32 -> binary.order -> bytes -> mut {s} (slice u8) -> mut {r} (vec u8) ->
-    () / alloc, fail oom, fail problem, state r, state s :=
-  | left at order data buf out when 0 < left ∧ at < slice.len data -> (
+  u32 -> u32 -> binary.order -> recovery -> bytes -> mut {s} (slice u8) ->
+    mut {r} (vec u8) -> () / alloc, fail oom, fail problem, state r, state s :=
+  | left at order mode data buf out when 0 < left ∧ at < slice.len data -> (
     let have := vec.len out;
     let cap  := vec.capacity out;
     let span := match have < cap with
@@ -90,9 +109,9 @@ let decode_runs :
       | false -> have;
     match 8 ≤ span with
       | false -> (
-        let (scalar, next) := read order at data;
+        let (scalar, next) := read_one order mode at data;
         normal.put_char scalar out;
-        decode_runs (left - 1) next order data buf out
+        decode_runs (left - 1) next order mode data buf out
       )
       | true  -> (
         let limit := match 256 < span with
@@ -107,13 +126,16 @@ let decode_runs :
         match stop < slice.len data with
           | false -> ()
           | true when count < limit - 3 -> (
-            let _ := read order stop data;
-            ()
+            // The chunk stopped with room for a whole scalar. Handle
+            // the bad unit once, then resume the same packed loop.
+            let (code, next) := read_one order mode stop data;
+            normal.put_char code out;
+            decode_runs (left - 1) next order mode data buf out
           )
-          | true -> decode_runs (left - 1) stop order data buf out
+          | true -> decode_runs (left - 1) stop order mode data buf out
       )
   )
-  | _ _ _ _ _ _ -> ()
+  | _ _ _ _ _ _ _ -> ()
 
 // byte_word reads little endian. Mask every bit except the seven
 // character bits per unit. Shift big-endian characters down one byte.
@@ -136,7 +158,10 @@ let decode_chunk :
 // Read a scalar inside a larger packet. A complete unit proves that
 // adding two to its offset stays within the input, even at the u32 limit.
 let {pub} read : binary.order -> u32 -> bytes -> (u32, u32) / fail problem :=
-  | order at data when 2 ≤ slice.len data ∧ at ≤ slice.len data - 2 -> (
+  | order at data -> read_one order strict at data
+
+let read_one : binary.order -> recovery -> u32 -> bytes -> (u32, u32) / fail problem :=
+  | order mode at data when 2 ≤ slice.len data ∧ at ≤ slice.len data - 2 -> (
     let is_big := match order with
       | binary.big    -> true
       | binary.little -> false;
@@ -146,20 +171,26 @@ let {pub} read : binary.order -> u32 -> bytes -> (u32, u32) / fail problem :=
     match true with
       | _ when first - 55296 < 1024 -> (
         match 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 with
-          | false -> wrong at high_alone
+          | false -> unpaired mode at high_alone
           | true  -> (
             let second := match is_big with
               | true  -> ((u32 data[at + 2] << 8) | u32 data[at + 3])
               | false -> (u32 data[at + 2] | (u32 data[at + 3] << 8));
             match second - 56320 < 1024 with
-              | false -> wrong at high_alone
+              | false -> unpaired mode at high_alone
               | true  -> (65536 + ((first - 55296) << 10) + (second - 56320), at + 4)
           )
       )
-      | _ when first - 56320 < 1024 -> wrong at low_alone
+      | _ when first - 56320 < 1024 -> unpaired mode at low_alone
       | _                           -> (first, at + 2)
   )
-  | _ at _ -> wrong at short_unit
+  | _ _ at _ -> wrong at short_unit
+
+// A complete first unit guarantees at + 2 fits. Leave a non-low
+// successor for the next step, since it can start a pair of its own.
+let unpaired : recovery -> u32 -> flaw -> (u32, u32) / fail problem :=
+  | strict at what -> wrong at what
+  | replace at _   -> (65533, at + 2)
 
 let wrong : u32 -> flaw -> a / fail problem :=
   | at what -> fail (problem (at := at, what := what))
@@ -251,191 +282,71 @@ let encode_runs :
 
 let encode_chunk :
   binary.order -> u32 -> bytes -> mut {s} (slice u8) -> u32 -> u64 / state s :=
-  | binary.little at data buf limit -> (
-    let p0 := match at < slice.len data ∧ data[at] < 128 with
-      | true  -> fill_u16_ascii_le limit at data buf limit 0
-      | false -> ((u64 at << 32) | 0);
-    let s0 := u32 (p0 >> 32);
-    let c0 := u32 (p0 & 4294967295);
-    match 4 ≤ limit ∧ limit ≤ slice.len buf ∧ c0 ≤ limit - 4 ∧ s0 < slice.len data with
-      | true  -> fill_u16_le (limit - c0) s0 data buf limit c0
-      | false -> p0
+  | order at data buf limit when 4 ≤ limit ∧ limit ≤ slice.len buf -> (
+    let shift := match order with
+      | binary.little -> 0
+      | binary.big    -> 8;
+    let n    := ascii.expand limit at data (mut buf[0..limit]) 0 shift;
+    let next := at + (n >> 1);
+    match 0 with
+      | _ when n ≤ limit - 4 ∧ next < slice.len data ->
+        fill_u16 (limit - n) next data buf limit n shift
+      | _                                            -> ((u64 next << 32) | u64 n)
   )
-  | binary.big at data buf limit    -> (
-    let p0 := match at < slice.len data ∧ data[at] < 128 with
-      | true  -> fill_u16_ascii_be limit at data buf limit 0
-      | false -> ((u64 at << 32) | 0);
-    let s0 := u32 (p0 >> 32);
-    let c0 := u32 (p0 & 4294967295);
-    match 4 ≤ limit ∧ c0 ≤ limit - 4 ∧ s0 < slice.len data with
-      | true  -> fill_u16_be (limit - c0) s0 data buf limit c0
-      | false -> p0
-  )
+  | _ at _ _ _ -> u64 at << 32
 
-let fill_u16_ascii_le :
-  u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 -> u32 -> u64 / state s :=
-  | rem at data buf limit out
-    when 0 < rem
-      ∧ 4 ≤ slice.len data
-      ∧ at ≤ slice.len data - 4
-      ∧ limit ≤ slice.len buf
-      ∧ 8 ≤ limit
-      ∧ out ≤ limit - 8
-      ∧ ((data[at] | data[at + 1]) | (data[at + 2] | data[at + 3])) < 128 -> (
-        buf[out] := data[at];
-        buf[out + 1] := 0;
-        buf[out + 2] := data[at + 1];
-        buf[out + 3] := 0;
-        buf[out + 4] := data[at + 2];
-        buf[out + 5] := 0;
-        buf[out + 6] := data[at + 3];
-        buf[out + 7] := 0;
-        fill_u16_ascii_le (rem - 1) (at + 4) data buf limit (out + 8)
-      )
-  | _ at _ _ _ out -> ((u64 at << 32) | u64 out)
-
-let fill_u16_ascii_be :
-  u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 -> u32 -> u64 / state s :=
-  | rem at data buf limit out
-    when 0 < rem
-      ∧ 4 ≤ slice.len data
-      ∧ at ≤ slice.len data - 4
-      ∧ limit ≤ slice.len buf
-      ∧ 8 ≤ limit
-      ∧ out ≤ limit - 8
-      ∧ ((data[at] | data[at + 1]) | (data[at + 2] | data[at + 3])) < 128 -> (
-        buf[out] := 0;
-        buf[out + 1] := data[at];
-        buf[out + 2] := 0;
-        buf[out + 3] := data[at + 1];
-        buf[out + 4] := 0;
-        buf[out + 5] := data[at + 2];
-        buf[out + 6] := 0;
-        buf[out + 7] := data[at + 3];
-        fill_u16_ascii_be (rem - 1) (at + 4) data buf limit (out + 8)
-      )
-  | _ at _ _ _ out -> ((u64 at << 32) | u64 out)
-
-// The caller shows once that the buffer holds limit bytes and a pair of units. Each round
-// passes both proofs on.
-let fill_u16_le :=
+// The caller proves the scratch bound and room for one pair once.
+// Check space at the cursor once per scalar, then dispatch by lead byte.
+let fill_u16 :=
   | (rem : u32) (at : u32) (data : bytes) (buf : mut {s} (slice u8)) (limit : u32)
-    (out : u32) {room @ 0 : limit ≤ slice.len buf} {pair @ 0 : 4 ≤ limit}
-    : u64 / state s -> match rem with
-      | 0 -> ((u64 at << 32) | u64 out)
-      | _ when 0 < rem ∧ at < slice.len data ∧ out ≤ limit - 4 ∧ data[at] < 128 -> (
-        buf[out] := data[at];
-        buf[out + 1] := 0;
-        fill_u16_le (rem - 1) (at + 1) data buf limit (out + 2)
-      )
-      | _
-        when 0 < rem
-          ∧ 2 ≤ slice.len data
-          ∧ at ≤ slice.len data - 2
-          ∧ out ≤ limit - 4
-          ∧ data[at] < 224 -> (
-            let code := ((u32 data[at] & 31) << 6) | (u32 data[at + 1] & 63);
-            buf[out] := u8 (code & 255);
-            buf[out + 1] := u8 ((code >> 8) & 255);
-            fill_u16_le (rem - 1) (at + 2) data buf limit (out + 2)
-          )
-      | _
-        when 0 < rem
-          ∧ 3 ≤ slice.len data
-          ∧ at ≤ slice.len data - 3
-          ∧ out ≤ limit - 4
-          ∧ data[at] < 240 -> (
-            let code := (
-              (u32 data[at] & 15) << 12
-            ) | ((u32 data[at + 1] & 63) << 6) | (u32 data[at + 2] & 63);
-            buf[out] := u8 (code & 255);
-            buf[out + 1] := u8 ((code >> 8) & 255);
-            fill_u16_le (rem - 1) (at + 3) data buf limit (out + 2)
-          )
-      | _
-        when 0 < rem
-          ∧ 4 ≤ slice.len data
-          ∧ at ≤ slice.len data - 4
-          ∧ out ≤ limit - 4 -> (
-            let code := (
-              (u32 data[at] & 7) << 18
-            ) | (
-              (u32 data[at + 1] & 63) << 12
-            ) | ((u32 data[at + 2] & 63) << 6) | (u32 data[at + 3] & 63);
-            let above := code - 65536;
-            let hi    := 55296 + (above >> 10);
-            let lo    := 56320 + (above & 1023);
-            buf[out] := u8 (hi & 255);
-            buf[out + 1] := u8 ((hi >> 8) & 255);
-            buf[out + 2] := u8 (lo & 255);
-            buf[out + 3] := u8 ((lo >> 8) & 255);
-            fill_u16_le (rem - 1) (at + 4) data buf limit (out + 4)
-          )
+    (out : u32) (shift : u32) {room @ 0 : limit ≤ slice.len buf} {pair @ 0 : 4 ≤ limit}
+    : u64 / state s -> match 0 with
+      | _ when 0 < rem ∧ at < slice.len data ∧ out ≤ limit - 4 -> match data[at] with
+        | first when first < 128 -> (
+          buf[out] := octet shift (u32 first);
+          buf[out + 1] := octet (shift ^ 8) (u32 first);
+          let next := ascii.expand rem (at + 1) data (
+            mut buf[0..limit]
+          ) (out + 2) shift;
+          let stop := at + ((next - out) >> 1);
+          fill_u16 (rem - 1) stop data buf limit next shift
+        )
+        | first when first < 224 ∧ 2 ≤ slice.len data ∧ at ≤ slice.len data - 2 -> (
+          let code := ((u32 first & 31) << 6) | (u32 data[at + 1] & 63);
+          buf[out] := octet shift code;
+          buf[out + 1] := octet (shift ^ 8) code;
+          fill_u16 (rem - 1) (at + 2) data buf limit (out + 2) shift
+        )
+        | first when first < 240 ∧ 3 ≤ slice.len data ∧ at ≤ slice.len data - 3 -> (
+          let code := (
+            (u32 first & 15) << 12
+          ) | ((u32 data[at + 1] & 63) << 6) | (u32 data[at + 2] & 63);
+          buf[out] := octet shift code;
+          buf[out + 1] := octet (shift ^ 8) code;
+          fill_u16 (rem - 1) (at + 3) data buf limit (out + 2) shift
+        )
+        | first when 4 ≤ slice.len data ∧ at ≤ slice.len data - 4 -> (
+          let code := (
+            (u32 first & 7) << 18
+          ) | (
+            (u32 data[at + 1] & 63) << 12
+          ) | ((u32 data[at + 2] & 63) << 6) | (u32 data[at + 3] & 63);
+          let above := code - 65536;
+          let hi    := 55296 + (above >> 10);
+          let lo    := 56320 + (above & 1023);
+          buf[out] := octet shift hi;
+          buf[out + 1] := octet (shift ^ 8) hi;
+          buf[out + 2] := octet shift lo;
+          buf[out + 3] := octet (shift ^ 8) lo;
+          fill_u16 (rem - 1) (at + 4) data buf limit (out + 4) shift
+        )
+        | _ -> ((u64 at << 32) | u64 out)
       | _ -> ((u64 at << 32) | u64 out)
 
-let fill_u16_be :
-  u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 -> u32 -> u64 / state s :=
-  | rem at data buf limit out
-    when 0 < rem
-      ∧ at < slice.len data
-      ∧ limit ≤ slice.len buf
-      ∧ 4 ≤ limit
-      ∧ out ≤ limit - 4
-      ∧ data[at] < 128 -> (
-        buf[out] := 0;
-        buf[out + 1] := data[at];
-        fill_u16_be (rem - 1) (at + 1) data buf limit (out + 2)
-      )
-  | rem at data buf limit out
-    when 0 < rem
-      ∧ 2 ≤ slice.len data
-      ∧ at ≤ slice.len data - 2
-      ∧ limit ≤ slice.len buf
-      ∧ 4 ≤ limit
-      ∧ out ≤ limit - 4
-      ∧ data[at] < 224 -> (
-        let code := ((u32 data[at] & 31) << 6) | (u32 data[at + 1] & 63);
-        buf[out] := u8 ((code >> 8) & 255);
-        buf[out + 1] := u8 (code & 255);
-        fill_u16_be (rem - 1) (at + 2) data buf limit (out + 2)
-      )
-  | rem at data buf limit out
-    when 0 < rem
-      ∧ 3 ≤ slice.len data
-      ∧ at ≤ slice.len data - 3
-      ∧ limit ≤ slice.len buf
-      ∧ 4 ≤ limit
-      ∧ out ≤ limit - 4
-      ∧ data[at] < 240 -> (
-        let code := (
-          (u32 data[at] & 15) << 12
-        ) | ((u32 data[at + 1] & 63) << 6) | (u32 data[at + 2] & 63);
-        buf[out] := u8 ((code >> 8) & 255);
-        buf[out + 1] := u8 (code & 255);
-        fill_u16_be (rem - 1) (at + 3) data buf limit (out + 2)
-      )
-  | rem at data buf limit out
-    when 0 < rem
-      ∧ 4 ≤ slice.len data
-      ∧ at ≤ slice.len data - 4
-      ∧ limit ≤ slice.len buf
-      ∧ 4 ≤ limit
-      ∧ out ≤ limit - 4 -> (
-        let code := (
-          (u32 data[at] & 7) << 18
-        ) | (
-          (u32 data[at + 1] & 63) << 12
-        ) | ((u32 data[at + 2] & 63) << 6) | (u32 data[at + 3] & 63);
-        let above := code - 65536;
-        let hi    := 55296 + (above >> 10);
-        let lo    := 56320 + (above & 1023);
-        buf[out] := u8 ((hi >> 8) & 255);
-        buf[out + 1] := u8 (hi & 255);
-        buf[out + 2] := u8 ((lo >> 8) & 255);
-        buf[out + 3] := u8 (lo & 255);
-        fill_u16_be (rem - 1) (at + 4) data buf limit (out + 4)
-      )
-  | _ at _ _ _ out -> ((u64 at << 32) | u64 out)
+// The first octet of a unit uses shift 0 for LE and 8 for BE.
+// Flipping bit 3 gives the shift for the second octet.
+let octet : u32 -> u32 -> u8 :=
+  | shift unit -> u8 ((unit >> (shift & 31)) & 255)
 
 let push_one_u16 :
   u32 -> binary.order -> bytes -> mut {r} (vec u8) -> u32 / alloc, fail oom, state r :=

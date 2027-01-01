@@ -36,6 +36,9 @@ across four imports, including an edit behind previously checked modules.
 The [library probe](std/README.md) times programs that use `lyren/std`.
 The [succinct benchmarks](succinct.md) time packed sets, rank and select,
 packed fields, Elias–Fano and wavelet matrix queries.
+The [UTF benchmarks](utf-transcode.md) time UTF-8 and UTF-16 conversion in
+both byte orders. [Position queries](succinct-indexes.md#utf-16-positions)
+compare an index with scanning the same text.
 The [index benchmarks](succinct-indexes.md) compare dense and sparse queries,
 union counts and text positions, and measure transitive closure.
 The [sparse queries](sparse-queries.md) cover regular positions, uneven

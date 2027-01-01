@@ -1,0 +1,142 @@
+// Pull UTF-16 from short-lived chunks. Keep only the first byte of an
+// incomplete unit and a possible high surrogate, never a loan of a chunk.
+let env.core.(
+  array.(slice),
+  effect.(fail),
+  num.(u8, u16, u32, u64),
+  option.(none, option, some),
+  text.(bytes),
+)
+let env.std.(encoding.binary, encoding.utf16, text.utf16.(decode))
+
+let {pub} mode := (
+  | strict
+  | lossy
+)
+
+let {pub} problem := (
+  | bad (u64, utf16.flaw)
+  | too_long
+)
+
+let {pub} decoder := (
+  policy : mode,
+  order  : option binary.order,
+  offset : u64,
+  high   : option u16,
+  first  : option u8,
+)
+
+let {pub} decoding := (
+  | more     decoder
+  | scalar   (u32, u32, decoder)
+  | replaced (u32, decoder)
+)
+
+let {pub} start : mode -> binary.order -> decoder :=
+  | policy order -> ready policy order 0 none
+
+let {pub} file : mode -> decoder :=
+  | policy ->
+    decoder (policy := policy, order := none, offset := 0, high := none, first := none,)
+
+let ready : mode -> binary.order -> u64 -> option u16 -> decoder :=
+  | policy order offset high ->
+    decoder (
+      policy := policy,
+      order  := some order,
+      offset := offset,
+      high   := high,
+      first  := none,
+    )
+
+// Offset of the next scalar, excluding any bytes held as lookahead.
+let {pub} position : decoder -> u64 :=
+  | state -> (
+    let at := unit_start state;
+    match state.high with
+      | some _ -> at - 2
+      | none   -> at
+  )
+
+let unit_start : decoder -> u64 :=
+  | state -> match state.first with
+    | some _ -> state.offset - 1
+    | none   -> state.offset
+
+// The byte count in each result refers to this chunk alone. On a bad
+// pair, reconsider the second unit without losing its first byte.
+let {pub} pull : decoder -> bytes -> decoding / fail problem :=
+  | state data -> read 0 state data
+
+let read : u32 -> decoder -> bytes -> decoding / fail problem :=
+  | i state data when i < slice.len data -> (
+    match state.offset with
+      | 0xffffffffffffffff -> fail too_long
+      | _ -> match state.first with
+        | none   -> (
+          let next := decoder (
+            policy := state.policy,
+            order  := state.order,
+            offset := state.offset + 1,
+            high   := state.high,
+            first  := some data[i],
+          );
+          read (i + 1) next data
+        )
+        | some a -> match accept state a data[i] i with
+          | more next -> read (i + 1) next data
+          | answer    -> answer
+  )
+  | _ state _ -> more state
+
+let accept : decoder -> u8 -> u8 -> u32 -> decoding / fail problem :=
+  | state a b i -> match state.order with
+    | none -> match (a, b) with
+      | (254, 255) -> more (ready state.policy binary.big    2 none)
+      | (255, 254) -> more (ready state.policy binary.little 2 none)
+      | _          -> fail (bad (0, utf16.no_mark))
+    | some order -> (
+      let unit := match order with
+        | binary.big    -> ((u16 a << 8) | u16 b)
+        | binary.little -> ((u16 b << 8) | u16 a);
+      let next := ready state.policy order (state.offset + 1) none;
+      match state.high with
+        | some high -> match decode high unit with
+          | some code -> scalar (code, i + 1, next)
+          | none      -> unpaired_high state i
+        | none when u32 unit - 55296 < 1024 ->
+          more (ready state.policy order (state.offset + 1) (some unit))
+        | none when u32 unit - 56320 < 1024 -> match state.policy with
+          | strict -> fail (bad (position state, utf16.low_alone))
+          | lossy  -> replaced (i + 1, next)
+        | none -> scalar (u32 unit, i + 1, next)
+    )
+
+// Keep the first byte of the next unit but leave its second byte to
+// the caller. If that byte starts this chunk we consume zero bytes once.
+let unpaired_high : decoder -> u32 -> decoding / fail problem :=
+  | state i -> match state.policy with
+    | strict -> fail (bad (position state, utf16.high_alone))
+    | lossy  -> (
+      let retry := decoder (
+        policy := lossy,
+        order  := state.order,
+        offset := state.offset,
+        high   := none,
+        first  := state.first,
+      );
+      replaced (i, retry)
+    )
+
+// At EOF an unmatched high precedes a possible partial next unit.
+// Replacement can repair a whole surrogate, never an odd trailing byte.
+let {pub} close : decoder -> option u32 / fail problem :=
+  | state -> match (state.order, state.high, state.first, state.policy) with
+    | (none, _, _, _)        -> fail (bad (0, utf16.no_mark))
+    | (_, some _, _, strict) -> fail (bad (position   state, utf16.high_alone))
+    | (_, _, some _, _)      -> fail (bad (unit_start state, utf16.short_unit))
+    | (_, some _, _, lossy)  -> some 65533
+    | _                      -> none
+
+let env.module := env.std.encoding.utf16.stream

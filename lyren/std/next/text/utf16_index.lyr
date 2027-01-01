@@ -1,0 +1,106 @@
+// An immutable map between UTF-8 byte and UTF-16 unit offsets. The text
+// can be released after construction. ASCII needs only its length.
+let env.core.(
+  array.(slice, vec),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32),
+  option.(none, some),
+  text.(bytes, str),
+)
+let env.std.(bit_set, bit_vector, text.utf8, text.utf16)
+
+let {pub} utf16_index := (
+  | ascii  u32
+  | mapped (bit_vector.bit_vector, bit_set.bit_set)
+)
+
+let {pub} from_in : provider -> str -> utf16_index / alloc, fail oom, state, diverge :=
+  | p text -> (
+    let data := str.bytes text;
+    let n    := str.len   text;
+    match utf8.ascii_end n 0 data with
+      | end when end = n -> ascii n
+      | _ -> (
+        let marks := mut (bit_set.empty_in p n);
+        let lows  := mut (bit_set.empty_in p n);
+        pack 0 0 0 0 0 data marks.words lows.words;
+        mapped (bit_vector.freeze_in p marks, lows)
+      )
+  )
+
+// Mark each lead and the LAST byte of each four-byte scalar. Thus rank
+// before any continuation counts just the first unit of its scalar.
+// Lows tells which selected marks denote the second unit of a pair.
+let pack :
+  u32 -> u32 -> u32 -> u32 -> u32 -> bytes -> mut (vec u32) -> mut (vec u32) ->
+    () / state, diverge :=
+  | j shift starts four carry data ms ls when j < vec.len ms ∧ j < vec.len ls -> (
+    let (a, b, used) := group data;
+    let heads := starts | (a << (shift & 31));
+    let pairs := four | (b << (shift & 31));
+    match true with
+      | _ when used ≤ slice.len data ∧ (shift = 24 ∨ used = slice.len data) -> (
+        // A lead in the last three bytes contributes to the next word.
+        let lows := (pairs << 3) | carry;
+        ls[j] := lows;
+        ms[j] := heads | lows;
+        pack (j + 1) 0 0 0 (pairs >> 29) data[used..slice.len data] ms ls
+      )
+      | _ when used < slice.len data ->
+        pack j (shift + 8) heads pairs carry data[used..slice.len data] ms ls
+      | _                            -> ()
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let group : bytes -> (u32, u32, u32) / diverge :=
+  | data when 8 ≤ slice.len data -> (
+    let word := utf8.byte_word data;
+    let pair := word & (word << 1);
+    let four := ((pair & (pair << 2)) >> 7) & 0x0101010101010101;
+    (255 ^ utf8.gather (utf8.marks word), utf8.gather four, 8)
+  )
+  | data -> tail 0 0 0 data
+
+let tail : u32 -> u32 -> u32 -> bytes -> (u32, u32, u32) / diverge :=
+  | i heads pairs data when i < slice.len data -> (
+    let bit := u32 1 << (i & 31);
+    match data[i] with
+      | b when 240 ≤ b       -> tail (i + 1) (heads | bit) (pairs | bit) data
+      | b when b & 192 = 128 -> tail (i + 1) heads pairs data
+      | _                    -> tail (i + 1) (heads | bit) pairs data
+  )
+  | i heads pairs _ -> (heads, pairs, i)
+
+let {pub} len : ref utf16_index -> u32 :=
+  | ascii n           -> n
+  | mapped (marks, _) -> bit_vector.len marks
+
+let {pub} units : ref utf16_index -> u32 :=
+  | ascii n           -> n
+  | mapped (marks, _) -> bit_vector.count_ones marks
+
+let {pub} unit_at : u32 -> ref utf16_index -> utf16.place / diverge :=
+  | i idx when len idx < i -> utf16.past_end
+  | i idx when len idx = i -> utf16.at_offset (units idx)
+  | i (ascii _)            -> utf16.at_offset i
+  | i (mapped (marks, lows)) -> (
+    let rank := bit_vector.rank1 i marks;
+    match bit_vector.get i marks with
+      | true when bit_set.contains i lows -> utf16.inside (rank - 1)
+      | true  -> utf16.at_offset rank
+      | false -> utf16.inside (rank - 1)
+  )
+
+let {pub} byte_at : u32 -> ref utf16_index -> utf16.place / diverge :=
+  | k idx when units idx < k -> utf16.past_end
+  | k idx when units idx = k -> utf16.at_offset (len idx)
+  | k (ascii _)              -> utf16.at_offset k
+  | k (mapped (marks, lows)) -> match bit_vector.select1 k marks with
+    | some i when bit_set.contains i lows -> utf16.inside (i - 3)
+    | some i -> utf16.at_offset i
+    | none   -> utf16.past_end
+
+let env.module := env.std.text.utf16_index

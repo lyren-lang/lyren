@@ -1,0 +1,117 @@
+// Replay complete buffers, every two-chunk split and one-byte feeds.
+// Empty chunks have no effect. Only close decides a trailing high unit.
+let env.core.(
+  array.(slice),
+  bool.(false, true),
+  effect.(attempt, diverge, fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32, u64),
+  option.(none, some),
+  result.(err, ok),
+  text.(bytes, string),
+)
+let env.std.(
+  encoding.binary.(big, little),
+  encoding.utf16, encoding.utf16.stream,
+  testing.(expect, it, missed, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "keeps split marks, unit bytes and pairs across empty chunks"
+      splits (stream.file stream.strict) (
+        bytes "\xfe\xff\0A\xd8\x3d\xde\0\0B"
+      ) " 65 128512 66"
+      splits (stream.file stream.strict) (
+        bytes "\xff\xfe\xff\xfe\x3d\xd8\0\xde"
+      ) " 65279 128512"
+      splits (stream.start stream.strict little) (bytes "\xff\xfe\0\0") " 65279 0"
+      splits (stream.file stream.strict) (bytes "\xff\xfe") ""
+      splits (stream.start stream.strict big) (bytes "") ""
+    with it "reports the earliest malformed unit at its original byte offset"
+      splits (stream.file stream.strict) (bytes "\xff") "mark 0"
+      splits (stream.file stream.lossy)  (bytes "\0A")  "mark 0"
+      splits (stream.start stream.strict big) (bytes "\0A\xdc\0") "low 2"
+      splits (stream.file stream.strict) (bytes "\xff\xfe\0\xd8A\0")  "high 2"
+      splits (stream.file stream.strict) (bytes "\xfe\xff\xd8\0\xdc") "high 2"
+      splits (stream.file stream.lossy)  (bytes "\xfe\xff\xd8\0\xdc") "short 4"
+      splits (stream.start stream.strict little) (bytes "A\0B") "short 2"
+    with it "retries the following unit and distinguishes a literal U+FFFD"
+      let lossy := stream.start stream.lossy big
+      splits lossy (bytes "\xd8\0\0A\xdc\0\xff\xfd")  " ! 65 ! 65533"
+      splits lossy (bytes "\xd8\0\xd8\0\xdc\0\xd8\0") " ! 65536 !"
+      splits (stream.file stream.lossy) (bytes "\xff\xfe\0\xdc\0\xd8") " ! !"
+    with it "can stop before an invalid suffix"
+      match stream.pull (stream.start stream.strict big) (bytes "\0A\xdc\0") with
+        | stream.scalar (65, 2, _) -> ()
+        | _                        -> missed ("wrong result", "first scalar only")
+    with it "advances the position even when the next byte must be retried"
+      match stream.pull (stream.start stream.lossy big) (bytes "\xd8\0\0") with
+        | stream.more pending -> match stream.pull pending (bytes "A") with
+          | stream.replaced (0, next) ->
+            expect "${stream.position pending} ${stream.position next}" "0 2"
+          | _ -> missed ("wrong result", "replacement without consuming A")
+        | _                   -> missed ("wrong result", "pending high surrogate")
+    with it "keeps byte offsets past 4 GiB and refuses to wrap"
+      expect (report (resume 4294967298) 0 1 (bytes "\xdc\0")) "low 4294967298"
+      expect (report (resume 0xfffffffffffffffe) 0 1 (bytes "\0A")) "full"
+
+let resume : u64 -> stream.decoder :=
+  | at ->
+    stream.decoder (
+      policy := stream.strict,
+      order  := some big,
+      offset := at,
+      high   := none,
+      first  := none,
+    )
+
+let splits :
+  stream.decoder -> bytes -> string -> () / alloc, fail oom, missed, diverge :=
+  | initial data wanted -> (
+    expect (report initial 0 1 data) "${wanted}";
+    split_at 0 initial data wanted
+  )
+
+let split_at :
+  u32 -> stream.decoder -> bytes -> string -> () / alloc, fail oom, missed, diverge :=
+  | at initial data wanted when at ≤ slice.len data -> (
+    expect (report initial at (slice.len data) data) "${wanted}";
+    split_at (at + 1) initial data wanted
+  )
+  | _ _ _ _ -> ()
+
+let report :
+  stream.decoder -> u32 -> u32 -> bytes -> string / alloc, fail oom, diverge :=
+  | initial end step data ->
+    match with (attempt stream.problem) (walk 0 end step initial "" data) with
+      | ok text             -> text
+      | err stream.too_long -> "full"
+      | err (stream.bad (at, utf16.no_mark))    -> "mark ${at}"
+      | err (stream.bad (at, utf16.short_unit)) -> "short ${at}"
+      | err (stream.bad (at, utf16.low_alone))  -> "low ${at}"
+      | err (stream.bad (at, utf16.high_alone)) -> "high ${at}"
+
+let walk :
+  u32 -> u32 -> u32 -> stream.decoder -> string -> bytes ->
+    string / alloc, fail oom, fail stream.problem, diverge :=
+  | at end step state out data when at ≤ end ∧ end ≤ slice.len data -> (
+    match stream.pull state data[at..end] with
+      | stream.scalar (code, used, next) ->
+        walk (at + used) end step next "${out} ${code}" data
+      | stream.replaced (used, next) -> walk (at + used) end step next "${out} !" data
+      | stream.more next -> match stream.pull next (bytes "") with
+        | stream.more same when end < slice.len data -> (
+          let stop := match end + step with
+            | n when n < slice.len data -> n
+            | _                         -> slice.len data;
+          walk end stop step same out data
+        )
+        | stream.more same -> match stream.close same with
+          | none       -> out
+          | some 65533 -> "${out} !"
+          | _          -> "unexpected final scalar"
+        | _                -> "empty chunk produced output"
+  )
+  | _ _ _ _ _ _ -> "bad length"

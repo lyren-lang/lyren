@@ -1,0 +1,70 @@
+// Compare every byte with the UTF-16 length of the complete-scalar prefix
+// and every code unit with the existing linear walk.
+let env.core.(
+  bool.(false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, ref),
+  num.(u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(text, text.utf8, text.utf16, text.utf16_index)
+
+let room := arena 100000
+
+let main :=
+  | () -> (
+    let sample  := text.repeat 65 "🙂aé日\0";
+    let small   := arena 0;
+    let ascii   := utf16_index.from_in small "a\0b";
+    let refused := match with (attempt oom) (utf16_index.from_in small "🙂") with
+      | err _ -> true
+      | ok _  -> false;
+    (
+      check ""
+        + check "abc"
+        + check "aé日\r\n😀z"
+        + check "😀😀😀"
+        + check "12345😀"
+        + check "123456😀"
+        + check "1234567😀"
+        + check (string.view sample),
+      utf16_index.len   ascii,
+      utf16_index.units ascii,
+      refused
+    )
+  )
+
+let check : str -> u32 / alloc, fail oom, state, diverge :=
+  | source -> (
+    let idx   := utf16_index.from_in room source;
+    let sizes := match true with
+      | _
+        when utf16_index.units idx = utf16.units source
+          ∧ utf16_index.len idx = str.len source -> 0
+      | _ -> 1;
+    walk 0 sizes source idx
+      + differ (utf16_index.unit_at 4294967295 idx) utf16.past_end
+      + differ (utf16_index.byte_at 4294967295 idx) utf16.past_end
+  )
+
+let walk : u32 -> u32 -> str -> ref utf16_index.utf16_index -> u32 / diverge :=
+  | i misses source idx when i ≤ str.len source + 1 -> (
+    let (left, _) := utf8.within i source;
+    let units  := utf16.units left;
+    let wanted := match true with
+      | _ when str.len source < i -> utf16.past_end
+      | _ when str.len left = i   -> utf16.at_offset units
+      | _                         -> utf16.inside    units;
+    let a := differ wanted (utf16_index.unit_at i idx);
+    let b := differ (utf16.place_of i source) (utf16_index.byte_at i idx);
+    walk (i + 1) (misses + a + b) source idx
+  )
+  | _ misses _ _ -> misses
+
+let differ : utf16.place -> utf16.place -> u32 :=
+  | (utf16.at_offset i) (utf16.at_offset j) when i = j -> 0
+  | (utf16.inside    i) (utf16.inside    j) when i = j -> 0
+  | utf16.past_end utf16.past_end -> 0
+  | _ _ -> 1

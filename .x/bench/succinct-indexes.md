@@ -79,3 +79,28 @@ allocator overhead and the original positions.
 - Dense uses 524,288 words and 32,768 block counts, or 2,228,224 bytes.
 - Elias–Fano uses 11 low bits per item (1,408 words), a high vector of
   12,286 bits (384 words) and 24 block counts, or 7,264 bytes.
+
+## UTF-16 positions
+
+The last three rows use the same 4,096-byte source and 16,384 byte
+positions as the line benchmark. Each line has 10 UTF-16 units.
+For byte i, look up its unit offset and then the byte at unit ⌊10i / 16⌋.
+Include positions inside a multibyte scalar or surrogate pair. Each
+answer contributes twice its destination offset plus one for an
+interior position to the recurrence above. The reference uses
+`utf8.within` followed by `utf16.units`, and `utf16.place_of` in reverse.
+
+Measured separately on Apple M5, macOS 26.6.2, native arm64, development
+build based on `756ef3998d`. The same command above checks all rows.
+Times are medians [25th, 75th percentile] for 32 runs after three warm-ups.
+
+| Batch | Check | ms |
+| --- | ---: | ---: |
+| utf16_build | 2560 | 0.0020 [0.0010, 0.0020] |
+| utf16_indexed | 1935287270 | 0.2840 [0.2718, 0.3485] |
+| utf16_scan | 1935287270 | 6.5270 [5.6055, 7.6300] |
+
+Excluding construction, the median paired speedup was 20.51×
+[17.95, 24.65]. The two bitmaps and eight block counts occupy 1,056
+bytes of payload, excluding headers and spare capacity. Construction
+only took a few ticks. These results concern repeated queries.

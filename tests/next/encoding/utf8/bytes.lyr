@@ -1,0 +1,70 @@
+// Inputs from the recovery rules in chapter 49, including genuine U+FFFD.
+let env.core.(
+  array.(vec),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  result.(err, ok),
+  text.(bytes, string),
+)
+let env.std.(encoding.hex, encoding.utf8, testing.(expect, it, missed, suite))
+
+let main :=
+  | () -> with suite
+    with it "borrows valid text and counts bad offsets from the first byte"
+      expect (strict (bytes "")) ""
+      expect (strict (bytes "a\x00\xf0\x9f\x8d\xb5")) "a\0🍵"
+      expect (strict (bytes "A\xe2\x82B")) "bad 1"
+      expect (strict (bytes "\xef\xbb\xbfA\xed\xa0\x80")) "bad 4"
+      match utf8.decode (bytes "\xef\xbb\xbfX") with
+        | ok view -> expect "${view}" "\u{feff}X"
+        | err _   -> missed ("invalid", "valid mark")
+    with it "consumes at most one optional file signature"
+      expect (strict (bytes "\xef\xbb\xbf")) ""
+      expect (strict (bytes "\xef\xbb\xbf\xef\xbb\xbfA")) "\u{feff}A"
+      expect (strict (bytes "\xef\xbb")) "bad 0"
+      expect (utf8.decode_file_lossy (bytes "\xef\xbb\xbf\xef\xbb\xbf\xff")) "\u{feff}�"
+      expect (utf8.decode_file_lossy (bytes "\xef\xbb")) "�"
+      expect (utf8.decode_lossy (bytes "\xef\xbb\xbf")) "\u{feff}"
+      expect (utf8.decode_lossy (bytes "")) ""
+    with it "writes an owned packet or a marked file"
+      let plain := utf8.encode      "A\0🍵"
+      let file  := utf8.encode_file "\u{feff}日"
+      let empty := utf8.encode_file ""
+      expect (hex.encode hex.lower (vec.view plain)) "4100f09f8db5"
+      expect (hex.encode hex.lower (vec.view file))  "efbbbfefbbbfe697a5"
+      expect (hex.encode hex.lower (vec.view empty)) "efbbbf"
+      expect (strict (vec.view file)) "\u{feff}日"
+    with it "replaces one maximal subpart and reprocesses the next lead"
+      expect (utf8.decode_lossy (bytes "A\xe2\x82B"))       "A�B"
+      expect (utf8.decode_lossy (bytes "\xe0\x80\x80"))     "���"
+      expect (utf8.decode_lossy (bytes "\xf0\x9f\x8d"))     "�"
+      expect (utf8.decode_lossy (bytes "\xf0\x9f\x8d\xb5")) "🍵"
+      expect (utf8.decode_lossy (bytes "\xef\xbf\xbd\x80")) "��"
+      expect (utf8.decode_lossy (bytes "\xed\xa0\x80\xf4\x90\x80\x80")) "�������"
+      expect (utf8.decode_lossy (bytes "\xc0\xaf\xf0\x80\x80\x80"))     "������"
+      expect (utf8.decode_lossy (bytes "\xf1\x80\xc2\xa2\xff\x00"))     "�¢�\0"
+      expect (utf8.decode_lossy (bytes "\x80\xf4\x8f\xbf\xbf\xe2"))     "�\u{10ffff}�"
+      let mixed := bytes "0123456789abcde\xf0\x9f\x8d\xb5\xff\xe2\x82A\xc2\xa2\xf1"
+      expect (utf8.decode_lossy mixed) "0123456789abcde🍵��A¢�"
+    with it "distinguishes damaged spans from the actual replacement character"
+      let data := bytes "\xef\xbf\xbd\xe2\x82B\xff\xf1\x80"
+      expect (step 0 data) "65533 to 3"
+      expect (step 3 data) "bad to 5"
+      expect (step 5 data) "66 to 6"
+      expect (step 6 data) "bad to 7"
+      expect (step 7 data) "bad to 9"
+      expect (step 9 data) "end"
+      expect (step 4294967295 data) "end"
+
+let strict : bytes -> string / alloc, fail oom :=
+  | data -> match utf8.decode_file data with
+    | ok view -> "${view}"
+    | err at  -> "bad ${at}"
+
+let step : u32 -> bytes -> string / alloc, fail oom :=
+  | at data -> match utf8.read_lossy at data with
+    | utf8.scalar (code, next) -> "${code} to ${next}"
+    | utf8.replaced next       -> "bad to ${next}"
+    | utf8.done                -> "end"

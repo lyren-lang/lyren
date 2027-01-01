@@ -1,0 +1,107 @@
+// UTF-8 packets keep every scalar. Files may start with one signature.
+// Strict decoding borrows the source. Repair always returns owned text.
+let env.core.(
+  array.(slice, vec),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut),
+  num.(u8, u32),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(text.normal, text.utf8.prefix, vec)
+
+let {pub} decode : bytes -> result str u32 :=
+  | data -> str.from_utf8 data
+
+// Keep offsets relative to the original input even after dropping the mark.
+let {pub} decode_file : bytes -> result str u32 :=
+  | data -> (
+    let body := payload data;
+    match str.from_utf8 body with
+      | ok text -> ok text
+      | err at  -> err (slice.len data - slice.len body + at)
+  )
+
+let payload : bytes -> bytes :=
+  | data when 3 ≤ slice.len data -> match (data[0], data[1], data[2]) with
+    | (239, 187, 191) -> data[3..slice.len data]
+    | _               -> data
+  | data -> data
+
+// Each step gives the exclusive byte end. A literal U+FFFD is a scalar.
+let {pub} step := (
+  | scalar   (u32, u32)
+  | replaced u32
+  | done
+)
+
+let {pub} read_lossy : u32 -> bytes -> step :=
+  | at data when at < slice.len data -> advance at 0 data
+  | _ _ -> done
+
+// Consume the longest possible prefix of a scalar. If the very first
+// byte cannot start one, consume just that byte. Otherwise leave the
+// rejecting byte for the next call, even if it is itself a bad lead.
+let advance : u32 -> u32 -> bytes -> step :=
+  | at pending data when at < slice.len data -> (
+    match prefix.accept pending (u32 data[at]) with
+      | prefix.complete code            -> scalar (code, at + 1)
+      | prefix.partial  n               -> advance (at + 1) n data
+      | prefix.invalid when pending = 0 -> replaced (at + 1)
+      | prefix.invalid -> replaced at
+  )
+  | at _ _ -> replaced at
+
+let {pub} decode_file_lossy : bytes -> string / alloc, fail oom :=
+  | data -> decode_lossy (payload data)
+
+let {pub} decode_lossy : bytes -> string / alloc, fail oom :=
+  | data -> match str.from_utf8 data with
+    | ok text -> "${text}"
+    | err at  -> (
+      let out := mut (vec.empty_in page ());
+      repair (slice.len data) at data out;
+      normal.text_of out
+    )
+
+// The validator locates the next bad lead in a single pass over each
+// valid run. Only that lead and its prefix need the scalar decoder.
+let repair : u32 -> u32 -> bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | left at data out when 0 < left ∧ at < slice.len data -> (
+    append data[0..at] out;
+    match read_lossy at data with
+      | replaced next when next ≤ slice.len data -> (
+        append (bytes "\xef\xbf\xbd") out;
+        let tail := data[next..slice.len data];
+        match str.from_utf8 tail with
+          | ok _    -> append tail out
+          | err bad -> repair (left - 1) bad tail out
+      )
+      | _                                        -> ()
+  )
+  | _ _ _ _ -> ()
+
+let page := arena 4294967295
+
+let {pub} encode : str -> vec u8 / alloc, fail oom :=
+  | text -> (
+    let out := mut (vec.empty_in page ());
+    append (str.bytes text) out;
+    out
+  )
+
+let {pub} encode_file : str -> vec u8 / alloc, fail oom :=
+  | text -> (
+    let out := mut (vec.empty_in page ());
+    append (bytes "\xef\xbb\xbf") out;
+    append (str.bytes text) out;
+    out
+  )
+
+let append : bytes -> mut {r} (vec u8) -> () / alloc, fail oom, state r :=
+  | data out -> match vec.append data out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+let env.module := env.std.encoding.utf8

@@ -17,7 +17,8 @@ let env.std.(
   io.(println),
   roaring_bitmap,
   roaring_bitmap.(roaring_bitmap),
-  sparse_bit_vector, text, text.line_index, text.place, vec,
+  sparse_bit_vector, text, text.line_index, text.place, text.utf8, text.utf16,
+  text.utf16_index, vec,
 )
 
 let room := arena 30000000
@@ -179,7 +180,8 @@ let locations : () -> () / alloc, fail bounds, fail oom, state, diverge, clock, 
     let stop    := now ();
     println "lines_build ${built - start} ${line_index.line_count idx}";
     println "lines_indexed ${found - built} ${indexed}";
-    println "lines_scan ${stop - found} ${scanned}"
+    println "lines_scan ${stop - found} ${scanned}";
+    offsets (string.view source)
   )
 
 let lookups : u32 -> u32 -> ref line_index.line_index -> u32 / diverge :=
@@ -194,4 +196,46 @@ let scans : u32 -> u32 -> str -> u32 / diverge :=
   | n h src -> (
     let p := place.at ((n * 2654435761) >> 20) src;
     scans (n - 1) (31 * h + p.line * 10 + p.column) src
+  )
+
+// Each 16-byte line has ten UTF-16 units. Include interior offsets in
+// both directions and distinguish them from exact hits in the check.
+let offsets : str -> () / alloc, fail oom, state, diverge, clock, log :=
+  | src -> (
+    let start   := now ();
+    let idx     := utf16_index.from_in room src;
+    let built   := now ();
+    let indexed := indexed_offsets 16384 0 idx;
+    let found   := now ();
+    let scanned := scanned_offsets 16384 0 src;
+    let stop    := now ();
+    println "utf16_build ${built - start} ${utf16_index.units idx}";
+    println "utf16_indexed ${found - built} ${indexed}";
+    println "utf16_scan ${stop - found} ${scanned}"
+  )
+
+let indexed_offsets : u32 -> u32 -> ref utf16_index.utf16_index -> u32 / diverge :=
+  | 0 h _   -> h
+  | n h idx -> (
+    let i := (n * 2654435761) >> 20;
+    let a := value (utf16_index.unit_at i idx);
+    let b := value (utf16_index.byte_at ((i * 10) >> 4) idx);
+    indexed_offsets (n - 1) ((31 * h + a) * 31 + b) idx
+  )
+
+let value : utf16.place -> u32 :=
+  | utf16.at_offset i -> i * 2
+  | utf16.inside    i -> i * 2 + 1
+  | utf16.past_end    -> 4294967295
+
+let scanned_offsets : u32 -> u32 -> str -> u32 :=
+  | 0 h _   -> h
+  | n h src -> (
+    let i := (n * 2654435761) >> 20;
+    let (prefix, _) := utf8.within i src;
+    let a := match str.len prefix with
+      | end when end = i -> 2 * utf16.units prefix
+      | _                -> 2 * utf16.units prefix + 1;
+    let b := value (utf16.place_of ((i * 10) >> 4) src);
+    scanned_offsets (n - 1) ((31 * h + a) * 31 + b) src
   )

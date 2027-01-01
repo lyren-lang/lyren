@@ -185,6 +185,51 @@ two empty parts and keep every other character literally.
 `value_of : str -> ref (list (string, string)) -> option string / alloc, fail oom`
 gives the first exact match, including an empty value, or `none`.
 
+### UTF byte encodings
+
+In [`encoding.utf8`](../../std/next/encoding.md#utf-8-packets-and-files),
+`decode` is `str.from_utf8`. For a text t, `encode t` copies its UTF-8 bytes
+and `encode_file t` prepends exactly one `EF BB BF`. Both return a fresh
+`vec u8`. The file decoders skip that prefix once if present. Error offsets
+include the skipped bytes. Thus `decode_file` on the bytes of `encode_file t`
+borrows t's spelling, even if t begins with U+FEFF.
+
+`read_lossy i data` gives `done` when i is at or beyond the end. Otherwise
+it gives `scalar (c, j)` for a valid scalar c at i or `replaced j` for a
+[malformed maximal subpart](49-unicode.md#decoding-and-recovery), where
+[i, j) is the consumed byte range. `decode_lossy` reads these steps from
+zero, emitting c or U+FFFD respectively. `decode_file_lossy` starts after
+the optional signature.
+
+In [`encoding.utf16`](../../std/next/utf16.md#recovering-text),
+`decode_lossy order` and `decode_file_lossy` use the same byte order and
+framing rules as `decode order` and `decode_file`. Each unmatched surrogate
+consumes one unit and emits U+FFFD. A missing required mark or a partial
+unit remains an error. Lossy decoding produces owned text. Allocating
+operations may fail with `oom`.
+
+For [`encoding.utf16.stream`](../../std/next/utf16.md#streaming-utf-16),
+`start mode order` keeps the initial unit and `file mode` consumes one
+required mark. For any partition of the input, including empty chunks,
+repeated `pull` followed by `close` gives the same scalars on success
+or the same first flaw and byte offset as whole-input decoding in that
+mode. A replacement is distinct from a literal U+FFFD. A result reports
+only the bytes taken from the current chunk. `more` consumes the chunk,
+and each output advances `position` even if it consumes zero new bytes.
+Offsets include the mark. The decoder fails with `too_long` before the
+accepted byte count overflows `u64`. It keeps no input loan and allocates
+nothing.
+
+For [`text.utf16_index`](../../std/next/text.md#indexed-utf-16-positions),
+let v be a successful `from_in p t`. Then `len v = str.len t`,
+`units v = utf16.units t` and `byte_at k v = utf16.place_of k t`.
+For i at most `len v`, let s be the longest whole-scalar prefix of t
+ending at or before byte i. Then `unit_at i v` gives
+`at_offset (utf16.units s)` if `str.len s = i` and
+`inside (utf16.units s)` otherwise. Larger i give `past_end`.
+Construction may fail with `oom` and retains no loan of t. Queries
+allocate nothing.
+
 ## Blocks of a provider
 
 A program that builds its own collection asks a provider for bytes. The

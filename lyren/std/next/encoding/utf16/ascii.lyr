@@ -1,16 +1,19 @@
-// Decode only complete ASCII groups within the caller's chunk.
+// Convert the ASCII prefix within the caller's scratch space.
 let env.core.(
   array.(slice),
+  bool.(true, false),
   effect.(state),
   mem.(mut),
   num.(u8, u32, u64),
+  simd.(simd),
   text.(bytes),
 )
-let env.std.text.utf8
+let env.std.(num.u32, text.utf8)
 
 // Stop before the first group of four containing a non-ASCII unit.
 // The scalar decoder resumes there with the same chunk space and error
-// offsets. A rejected first word saves the other three loads.
+// offsets. Merging both halves before the mask checks all 16 units
+// for nonzero high bytes and low bytes with bit 7 set.
 let {package} run :
   u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 -> u32 -> u64 -> u32 ->
     u32 / state s :=
@@ -21,23 +24,28 @@ let {package} run :
       ∧ limit ≤ slice.len buf
       ∧ 16 ≤ limit
       ∧ out ≤ limit - 16 -> (
-        let w0 := utf8.byte_word data[at..at + 8];
-        match w0 & mask with
-          | 0 -> (
-            let w1 := utf8.byte_word data[at + 8..at  + 16];
-            let w2 := utf8.byte_word data[at + 16..at + 24];
-            let w3 := utf8.byte_word data[at + 24..at + 32];
-            match (w1 | w2 | w3) & mask with
-              | 0 -> (
-                write_four (shrink w0 shift) buf out;
-                write_four (shrink w1 shift) buf (out + 4);
-                write_four (shrink w2 shift) buf (out + 8);
-                write_four (shrink w3 shift) buf (out + 12);
-                run (rem - 1) (at + 32) data buf limit (out + 16) mask shift
-              )
-              | _ -> ascii_tail rem at data buf limit out mask shift
+        let a : simd u8 16 := simd.load data[at..at + 16];
+        let half := at + 16;
+        let b : simd u8 16 := simd.load data[half..half + 16];
+        let masked := (a | b) & simd.bytes_le (simd.splat 2 mask);
+        match simd.all (simd.eq masked (simd.splat 16 (u8 0))) with
+          | true  -> (
+            let block := match shift with
+              | 0 ->
+                simd.shuffle (
+                  0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30
+                ) a b
+              | _ ->
+                simd.shuffle (
+                  1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31
+                ) a b;
+            simd.store block buf[out..out + 16];
+            run (rem - 1) (at + 32) data buf limit (out + 16) mask shift
           )
-          | _ -> out
+          // Avoid the tail loop when the first four already fail.
+          | false -> match utf8.byte_word data[at..at + 8] & mask with
+            | 0 -> ascii_tail rem at data buf limit out mask shift
+            | _ -> out
       )
   | rem at data buf limit out mask shift ->
     ascii_tail rem at data buf limit out mask shift
@@ -80,5 +88,51 @@ let write_four : u32 -> mut {s} (slice u8) -> u32 -> () / state s :=
     ()
   )
   | _ _ _ -> ()
+
+// Interleave sixteen bytes with zeros. The caller lends private scratch
+// space. Only the ASCII prefix is committed, so the next scalar can
+// overwrite bytes from the rejected suffix before any output escapes.
+let {package} expand :
+  u32 -> u32 -> bytes -> mut {s} (slice u8) -> u32 -> u32 -> u32 / state s :=
+  | rem at data buf out shift
+    when 0 < rem
+      ∧ 16 ≤ slice.len data
+      ∧ at ≤ slice.len data - 16
+      ∧ data[at] < 128
+      ∧ 32 ≤ slice.len buf
+      ∧ out ≤ slice.len buf - 32 -> (
+        let a : simd u8 16 := simd.load data[at..at + 16];
+        let half := out + 16;
+        let z    := simd.splat 16 (u8 0);
+        match shift with
+          | 0 -> (
+            let x := simd.shuffle (
+              0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23
+            ) a z;
+            let y := simd.shuffle (
+              8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31
+            ) a z;
+            simd.store x buf[out..out   + 16];
+            simd.store y buf[half..half + 16]
+          )
+          | _ -> (
+            let x := simd.shuffle (
+              0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23
+            ) z a;
+            let y := simd.shuffle (
+              8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31
+            ) z a;
+            simd.store x buf[out..out   + 16];
+            simd.store y buf[half..half + 16]
+          );
+        let low := simd.bitmask (simd.lt a (simd.splat 16 (u8 128)));
+        match low with
+          | 65535 -> expand (rem - 1) (at + 16) data buf (out + 32) shift
+          | _     -> (
+            let n := u32.trailing_zeros (~low);
+            out + n * 2
+          )
+      )
+  | _ _ _ _ out _ -> out
 
 let env.module := env.std.encoding.utf16.ascii

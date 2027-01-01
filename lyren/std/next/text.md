@@ -99,7 +99,9 @@ Laws (matched against Python `string` on 0–127 and 16 texts in [tests/next/tex
 
 ## Characters
 
-`env.std.text.utf8` processes valid UTF-8 `str` values by Unicode scalar value (bytes slices are rejected at compile time; build from scalars with [builder.md](builder.md) `add_char`).
+`env.std.text.utf8` processes valid UTF-8 `str` values by Unicode scalar value.
+Use [`encoding.utf8`](encoding.md#utf-8-packets-and-files) to validate or repair
+raw bytes and [`builder.add_char`](builder.md) to build text from scalars.
 
 | Function | Behavior |
 | --- | --- |
@@ -199,16 +201,57 @@ and [lookup measurements](../../../.x/bench/succinct-indexes.md).
 
 ## Units of UTF-16
 
-`env.std.text.utf16` converts between UTF-8 `str` byte offsets and UTF-16 code units (scalars `>= 65536` take 2 units; no UTF-16-to-`str` constructor since raw units may contain lone surrogates).
+`env.std.text.utf16` converts between UTF-8 byte offsets and UTF-16 code units.
+Scalars from 65536 on take two units. For strict or lossy decoding of bytes,
+use [`encoding.utf16`](utf16.md).
 
 | Function | Behavior |
 | --- | --- |
 | `encode code` | `unit u` (`< 65536`), `pair (high, low)`, or `no_scalar` (surrogate or `>= 1114112`) |
 | `decode high low` | `option scalar` for a surrogate pair |
 | `units text` | Total UTF-16 unit count (reads only UTF-8 lead bytes) |
-| `place_of count text` | `at_offset n`, `inside n` (mid-surrogate-pair), or `past_end` (scans from start; slice lines first for repeated queries) |
+| `place_of count text` | Scans from the start and gives `at_offset n`, `inside n` (mid-surrogate-pair), or `past_end` |
 
 Laws (`decode high low = some code` when `encode code = pair (high, low)`; `place_of (units text) text = at_offset (str.len text)`) and Python `utf-16-be` vectors are tested in [utf16_laws.lyr](../../../tests/next/text/utf16/utf16_laws.lyr) (10 texts + 16 boundary codes via `utf8`), [every.lyr](../../../tests/next/text/utf16/every.lyr), [cases.lyr](../../../tests/next/text/utf16/cases.lyr), and [transcript.txt](../../../tests/next/text/utf16/transcript.txt).
+
+## Indexed UTF-16 positions
+
+Use [`env.std.text.utf16_index`](text/utf16_index.lyr) for repeated queries
+on the same text. Positions start at zero and are relative to the input.
+For editor columns, index a single line or subtract the position of its
+start in the destination encoding.
+
+```lyren
+let env.core.mem.(arena)
+let env.std.text.utf16_index
+
+let main :=
+  | () -> (
+    let room := arena 256;
+    let idx  := utf16_index.from_in room "A🙂日";
+    (utf16_index.unit_at 5 idx, utf16_index.byte_at 2 idx)
+  )
+```
+
+The result is `(at_offset 3, inside 1)`.
+
+| Query | Result |
+| --- | --- |
+| `len idx` | UTF-8 byte length, 8 here |
+| `units idx` | UTF-16 unit count, 4 here |
+| `unit_at i idx` | UTF-16 position at byte i. Bytes 2 through 4 give `inside 1` |
+| `byte_at k idx` | Byte position at unit k, as in `utf16.place_of` |
+
+An interior position names the start of the scalar in the destination.
+The end is an exact boundary. Anything beyond it gives `past_end`.
+
+Construction scans the input and retains no borrow of it. ASCII needs
+only the length. Other inputs use two bits per byte, rounded to words,
+and a cumulative count per complete 512-byte block. A provider can refuse
+this storage with `oom`. Queries allocate nothing. Rank counts the units
+before a byte and select finds the byte marked for a unit. See the
+[offset checks](../../../tests/next/text/utf16/index.lyr) and
+[measurements](../../../.x/bench/succinct-indexes.md#utf-16-positions).
 
 ## Texts for C
 
