@@ -1,0 +1,306 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(compared, compare, same, back, at_most)
+let env.cases.(void, absurd)
+let env.sets.(
+  flag, on, off, is_on, equal, equal_sound, either, both, either_first, either_second,
+  either_cases, both_cases, count, common, count_le, everybody, count_everybody,
+)
+let env.sequence.(list, nil, cons)
+
+// The subset construction. A nondeterministic automaton may move from a state on a
+// character to several states or to none. The deterministic automaton on its sets of
+// states moves from a set to the states that one move reaches from a member, and it
+// accepts a word if the set after it has an accepting state. If the automaton has n
+// states, both accept the same words (NFA.toDFA_correct of Mathlib). Lexers and
+// regular expression engines build their automata so. A set can grow with each
+// character, so the sets may have more members than the set at the start.
+
+// A set of states.
+let {pub} states : type 0 := nat -> flag
+
+// moves p c q is on if the automaton may move from p to q on the character c.
+let {pub} moves : type 0 := nat -> nat -> nat -> flag
+
+// Whether s has a member below n.
+let {pub} any : nat -> states -> flag :=
+  | n s -> elim (| (n : nat) -> flag) off (| (i : nat) (r : flag) -> either r (s i)) n
+
+let {pub} found : nat -> states -> type 0 :=
+  | n s -> (i : nat, i < n, is_on (s i))
+
+let shrink : ∀ (x y : nat) -> x < y + 1 -> x ≤ y := opaque
+  | x y l -> l
+
+let {pub} any_sound : ∀ (n : nat) (s : states) -> is_on (any n s) -> found n s := opaque
+  | n s ->
+    elim (| (n : nat) -> is_on (any n s) -> found n s) (| h -> absurd (found 0 s) h) (
+      | (n : nat) (r : is_on (any n s) -> found n s) ->
+        either_cases (found (n + 1) s) (any n s) (s n) (
+          | h -> ((r h).0, (r h).1.0, (r h).1.1)
+        ) (| h -> (n, refl, h))
+    ) n
+
+let {pub} any_complete :
+  ∀ (n : nat) (s : states) (i : nat) -> i < n -> is_on (s i) -> is_on (any n s) :=
+  opaque
+    | n s i ->
+      elim (
+        | (n : nat) -> i < n -> is_on (s i) -> is_on (any n s)
+      ) (| l h -> absurd (is_on (any 0 s)) l) (
+        | (n : nat) (r : i < n -> is_on (s i) -> is_on (any n s)) (l : i < n + 1)
+          (h : is_on (s i)) ->
+            elim (| (c : compared (i + 1) n) -> is_on (any (n + 1) s)) (
+              | (c : i + 1 ≤ n) -> r c h + either_first (any n s) (s n)
+            ) (
+              | (c : n < i + 1) ->
+                elim (
+                  | (w : nat) (e : i = w) -> is_on (either (any n s) (s w))
+                ) (h + either_second (any n s) (s i)) (
+                  same (shrink i n l) (shrink n i c)
+                )
+            ) (compare (i + 1) n)
+      ) n
+
+let both_on : ∀ (b c : flag) -> is_on b -> is_on c -> is_on (both b c) := opaque
+  | b c ->
+    elim (
+      | (b : flag) -> is_on b -> is_on c -> is_on (both b c)
+    ) (| h k -> absurd (is_on (both off c)) h) (| h k -> k) b
+
+// NFA.stepSet: the states that one move on c reaches from a member of s below n.
+let {pub} next : nat -> moves -> states -> nat -> states :=
+  | n d s c q -> any n (| (p : nat) -> both (s p) (d p c q))
+
+// NFA.evalFrom: the set of states after the word w from the set s.
+let {pub} run : nat -> moves -> list nat -> states -> states :=
+  | n d ->
+    elim (| (w : list nat) -> states -> states) (| (s : states) -> s) (
+      | (y : (nat, list nat)) (r : states -> states) (s : states) -> r (next n d s y.0)
+    )
+
+// The automaton may move from p to q on c.
+let {pub} may : moves -> nat -> nat -> nat -> type 0 :=
+  | d p c q -> is_on (d p c q)
+
+// The ways to r from p that read w, where m p c q has the moves from p to q on c.
+let {pub} way :=
+  | (m : nat -> nat -> nat -> type 0) (r : nat) : (nat -> list nat -> type 0) -> (
+    | stay : way m r r nil
+    | move {c p q : nat} {w : list nat} (way m r q w, m p c q) : way m r p (cons (c, w))
+  )
+
+let moved :
+  ∀ (m : nat -> nat -> nat -> type 0) (r c p q : nat) (w : list nat) ->
+    m p c q -> way m r q w -> way m r p (cons (c, w)) := opaque
+      | m r c p q w h t -> move (t, h)
+
+// A way from a member of s that reads w and ends at r.
+let {pub} reached : moves -> states -> list nat -> nat -> type 0 :=
+  | d s w r -> (p : nat, is_on (s p), way (may d) r p w)
+
+let from_found :
+  ∀ (n : nat) (d : moves) (s : states) (c : nat) (w : list nat) (q r : nat) ->
+    found n (| (p : nat) -> both (s p) (d p c q)) -> way (may d) r q w ->
+    reached d s (cons (c, w)) r := opaque
+      | n d s c w q r f t ->
+        both_cases (reached d s (cons (c, w)) r) (s f.0) (d f.0 c q) (
+          | a b -> (f.0, a, moved (may d) r c f.0 q w b t)
+        ) f.1.1
+
+let stepped :
+  ∀ (n : nat) (d : moves) (s : states) (c : nat) (w : list nat) (r : nat) ->
+    reached d (next n d s c) w r -> reached d s (cons (c, w)) r := opaque
+      | n d s c w r h ->
+        from_found n d s c w h.0 r (
+          any_sound n (| (p : nat) -> both (s p) (d p c h.0)) h.1.0
+        ) h.1.1
+
+// Each state in the set after w has a way there from a member of s.
+let traced : nat -> moves -> list nat -> type 0 :=
+  | n d w -> ∀ (s : states) (r : nat) -> is_on (run n d w s r) -> reached d s w r
+
+let {pub} run_sound :
+  ∀ (n : nat) (d : moves) (w : list nat) (s : states) (r : nat) ->
+    is_on (run n d w s r) -> reached d s w r := opaque
+      | n d w ->
+        elim (| (w : list nat) -> traced n d w) (| s r h -> (r, h, stay)) (
+          | (y : (nat, list nat)) (i : traced n d y.1) (s : states) (r : nat)
+            (h : is_on (run n d y.1 (next n d s y.0) r)) ->
+              stepped n d s y.0 y.1 r (i (next n d s y.0) r h)
+        ) w
+
+// Each move leads to a state below n.
+let {pub} bounded : nat -> moves -> type 0 :=
+  | n d -> ∀ (p c q : nat) -> is_on (d p c q) -> q < n
+
+// Each way from a state below n ends in the set after w, if moves stay below n.
+let {pub} run_complete :
+  ∀ (n : nat) (d : moves) (s : states) (p : nat) (w : list nat) (r : nat) ->
+    bounded n d -> p < n -> is_on (s p) -> way (may d) r p w -> is_on (run n d w s r) :=
+  opaque
+    | n d s p w r b l h t ->
+      elim (
+        | (p : nat) (w : list nat) (t : way (may d) r p w) ->
+          ∀ (s : states) -> p < n -> is_on (s p) -> is_on (run n d w s r)
+      ) (| (s : states) (l : r < n) (h : is_on (s r)) -> h) (
+        | {c p q : nat} {w : list nat} (t : (way (may d) r q w, may d p c q))
+          (i : ∀ (s : states) -> q < n -> is_on (s q) -> is_on (run n d w s r))
+          (s : states) (l : p < n) (h : is_on (s p)) ->
+            i (next n d s c) (b p c q t.1) (
+              any_complete n (
+                | (x : nat) -> both (s x) (d x c q)
+              ) p l (both_on (s p) (d p c q) h t.1)
+            )
+      ) t s l h
+
+let ends_below :
+  ∀ (n : nat) (d : moves) (p : nat) (w : list nat) (r : nat) ->
+    bounded n d -> p < n -> way (may d) r p w -> r < n := opaque
+      | n d p w r b l t ->
+        elim (
+          | (p : nat) (w : list nat) (t : way (may d) r p w) -> p < n -> r < n
+        ) (| (l : r < n) -> l) (
+          | {c p q : nat} {w : list nat} (t : (way (may d) r q w, may d p c q))
+            (i : q < n -> r < n) (l : p < n) -> i (b p c q t.1)
+        ) t l
+
+// NFA.accepts: a way from a start state that reads w and ends at an accepting state.
+let {pub} accepts : moves -> states -> states -> list nat -> type 0 :=
+  | d start final w -> (
+    p : nat,
+    r : nat,
+    is_on (start p),
+    is_on (final r),
+    way (may d) r p w
+  )
+
+// DFA.accepts of NFA.toDFA: the set after w has an accepting state below n.
+let {pub} subsets : nat -> moves -> states -> states -> list nat -> flag :=
+  | n d start final w -> any n (common (run n d w start) final)
+
+// An automaton with n states starts below n and moves only to states below n.
+let {pub} automaton : nat -> moves -> states -> type 0 :=
+  | n d start -> (∀ (p : nat) -> is_on (start p) -> p < n, bounded n d)
+
+let accepted :
+  ∀ (d : moves) (start final : states) (w : list nat) (r : nat) ->
+    reached d start w r -> is_on (final r) -> accepts d start final w := opaque
+      | d start final w r g b -> (g.0, r, g.1.0, b, g.1.1)
+
+let final_found :
+  ∀ (n : nat) (d : moves) (start final : states) (w : list nat) ->
+    found n (common (run n d w start) final) -> accepts d start final w := opaque
+      | n d start final w f ->
+        both_cases (accepts d start final w) (run n d w start f.0) (final f.0) (
+          | a b -> accepted d start final w f.0 (run_sound n d w start f.0 a) b
+        ) f.1.1
+
+// NFA.toDFA_correct, one way: each word that the sets accept the automaton accepts.
+let {pub} subsets_sound :
+  ∀ (n : nat) (d : moves) (start final : states) (w : list nat) ->
+    is_on (subsets n d start final w) -> accepts d start final w := opaque
+      | n d start final w h ->
+        final_found n d start final w (any_sound n (common (run n d w start) final) h)
+
+// The other way, for an automaton with n states.
+let {pub} subsets_complete :
+  ∀ (n : nat) (d : moves) (start final : states) (w : list nat) ->
+    automaton n d start -> accepts d start final w ->
+    is_on (subsets n d start final w) := opaque
+      | n d start final w m a ->
+        any_complete n (common (run n d w start) final) a.1.0 (
+          ends_below n d a.0 w a.1.0 m.1 (m.0 a.0 a.1.1.0) a.1.1.1.1
+        ) (
+          both_on (run n d w start a.1.0) (final a.1.0) (
+            run_complete n d start a.0 w a.1.0 m.1 (m.0 a.0 a.1.1.0) a.1.1.0 a.1.1.1.1
+          ) a.1.1.1.0
+        )
+
+// The set after w has at most n members below n.
+let {pub} run_size :
+  ∀ (n : nat) (d : moves) (w : list nat) (s : states) -> count n (run n d w s) ≤ n :=
+  opaque
+    | n d w s ->
+      count_le (run n d w s) everybody n (| i l h -> refl) + at_most (count_everybody n)
+
+// Whether the character before the last one is 1. State 0 reads each character and
+// may guess that the next one is that 1 and go to 1. State 1 reads one more to 2.
+let {pub} second_last : moves :=
+  | p c q ->
+    either (both (equal p 0) (equal q 0)) (
+      either (
+        both (equal p 0) (both (equal c 1) (equal q 1))
+      ) (both (equal p 1) (equal q 2))
+    )
+
+let {pub} one_zero : list nat := cons (1, cons (0, nil))
+
+let {pub} zero_one : list nat := cons (0, cons (1, nil))
+
+// The checker computes the sets after both words.
+let {pub} reads_one_zero :
+  subsets 3 second_last (equal 0) (equal 2) one_zero = on := refl
+
+let {pub} refuses_zero_one :
+  subsets 3 second_last (equal 0) (equal 2) zero_one = off := refl
+
+let {pub} way_one_zero : accepts second_last (equal 0) (equal 2) one_zero :=
+  subsets_sound 3 second_last (equal 0) (equal 2) one_zero refl
+
+let below_three : ∀ (q x : nat) -> x < 3 -> is_on (equal q x) -> q < 3 := opaque
+  | q x l h -> elim (| (w : nat) (e : x = w) -> w < 3) l (back (equal_sound q x h))
+
+// The moves lead to 0, 1 and 2.
+let second_last_bounded : bounded 3 second_last := opaque
+  | p c q h ->
+    either_cases (q < 3) (both (equal p 0) (equal q 0)) (
+      either (
+        both (equal p 0) (both (equal c 1) (equal q 1))
+      ) (both (equal p 1) (equal q 2))
+    ) (
+      | a ->
+        both_cases (q < 3) (equal p 0) (equal q 0) (| x y -> below_three q 0 refl y) a
+    ) (
+      | a ->
+        either_cases (q < 3) (
+          both (equal p 0) (both (equal c 1) (equal q 1))
+        ) (both (equal p 1) (equal q 2)) (
+          | k ->
+            both_cases (q < 3) (equal p 0) (both (equal c 1) (equal q 1)) (
+              | x y ->
+                both_cases (q < 3) (equal c 1) (equal q 1) (
+                  | u v -> below_three q 1 refl v
+                ) y
+            ) k
+        ) (
+          | k ->
+            both_cases (q < 3) (equal p 1) (equal q 2) (
+              | x y -> below_three q 2 refl y
+            ) k
+        ) a
+    ) h
+
+let {pub} second_last_automaton : automaton 3 second_last (equal 0) := (
+  | p h -> elim (| (w : nat) (e : 0 = w) -> w < 3) refl (equal_sound 0 p h),
+  second_last_bounded
+)
+
+// No way reads 0, 1 to the accepting state.
+let {pub} no_way_zero_one : accepts second_last (equal 0) (equal 2) zero_one -> void :=
+  | a ->
+    subsets_complete 3 second_last (equal 0) (equal 2) zero_one second_last_automaton a
+
+let {pub} keeps_size : type 0 :=
+  ∀ (n : nat) (d : moves) (w : list nat) (s : states) ->
+    count n (run n d w s) ≤ count n s
+
+// From 0 the automaton may move to any state, so the set {0} grows to {0, 1}.
+let {pub} spread : moves :=
+  | p c q -> equal p 0
+
+let {pub} grows : keeps_size -> void := opaque
+  | claim -> claim 2 spread (cons (0, nil)) (equal 0)

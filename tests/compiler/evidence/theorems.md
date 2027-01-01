@@ -61,6 +61,7 @@ must fail in its last line:
 | `reject/ackermann` | E38 at one row of ack above each primitive recursive function and the sum of its arguments, although row 2 of ack is primitive recursive and stays below no row up to 2 |
 | `reject/sorting` | E38 at one result of insertion sort and merge sort for each total and transitive comparison, although with a comparison that ties all numbers merge sort gives 0, 2, 1 for 0, 1, 2 and insertion sort keeps it |
 | `reject/union_find` | E38 at n vertices that need n edges if edges join them, although the three edges from i to i + 1 join the four vertices below 4 |
+| `reject/nfa` | E38 at sets of the subset construction that never have more members below n than the set at the start, although a move from 0 to each state takes {0} to {0, 1} |
 | `reject/shortest` | E38 at A* with any expectation, also one that a step can lower by more than it costs |
 | `reject/paxos` | E38 at one value for all if a proposal needs only half of the computers and a value the other half |
 | `reject/paxos_progress` | E38 at a new round that ends although one promise is missing |

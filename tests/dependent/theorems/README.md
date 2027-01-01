@@ -40,6 +40,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [regex.lyr](regex.lyr) | sets.lyr, sequence.lyr | The matcher of Brzozowski takes the derivatives of a regular expression by the characters of a word in turn, and says yes exactly for the words of the expression. It reads each character once and does not go back, as a lexer does. It accepts abab for (ab)* and refuses aba by computing alone |
 | [sorting.lyr](sorting.lyr) | sets.lyr, sequence.lyr | Insertion sort and merge sort give a list in order with the same members, each as often, for any comparison that orders each pair one way or the other. Two such lists are the same if the comparison is also transitive and orders no two different numbers both ways. So any two correct sorts of numbers agree, and a test can check a fast one against a simple one. A comparison of keys that ties numbers leaves their order open: merge sort gives 0, 2, 1 for 0, 1, 2 where all keys are the same, and insertion sort keeps 0, 1, 2 |
 | [union_find.lyr](union_find.lyr) | sets.lyr | Union-find with a label for each vertex, where an edge from a to b gives each vertex with the label of a the label of b. Two vertices have one label after the edges if and only if the edges join them, so an edge between two such vertices changes nothing and Kruskal's algorithm may skip it. Each edge takes at most one label away, so edges that join n vertices number at least n - 1 (`SimpleGraph.Connected.card_vert_le_card_edgeSet_add_one`). The path from 0 to 3 shows that n - 1 are enough |
+| [nfa.lyr](nfa.lyr) | sets.lyr, sequence.lyr | The subset construction: the deterministic automaton on sets of the states of a nondeterministic one accepts the same words, if the automaton has n states (`NFA.toDFA_correct`). Lexers and regular expression engines build their automata so. The checker runs an automaton of three states that asks whether the character before the last one is 1, and the sets show that no way reads 0, 1 to its accepting state. The sets can grow, so they may have more members than the set at the start |
 | [automata.lyr](automata.lyr) | pigeonhole.lyr, sequence.lyr | A finite automaton with n states that accepts a word of at least n characters passes one state twice within the first n of them. So the word splits into a, b and c, where b has a character and a and b have at most n of them together, and the automaton accepts a, any number of copies of b and then c (pumping lemma). The next file shares this |
 | [brackets.lyr](brackets.lyr) | automata.lyr | No finite automaton accepts each word of n opening brackets followed by n closing ones and only words with as many of both, so none accepts exactly the words of n of each. So regular expressions cannot check how brackets, tags or blocks nest, and a parser for them needs a stack |
 | [shares.lyr](shares.lyr) | sets.lyr | A word as the sum of what each of n threads has of it, and what a thread knows of a word. The locks and counts share this |
@@ -265,6 +266,13 @@ fails, the log shows the first line of the reply of the checker below its name.
   equivalence relation with the edges. A root is a vertex that is its own label, and
   the bound on edges counts roots: at first each vertex is one, an edge takes at most
   one away, and vertices that the edges join to 0 share one.
+- **Automata on sets.** nfa.lyr has a set of states as a flag for each number, and the
+  automaton on sets looks for members below n. So a way that leaves from a state of n
+  or more is not found, and the way back from sets to ways needs an automaton that
+  starts and moves only below n. `way` takes the moves as a relation of types, whose
+  field `m p c q` tells the checker the character c of a move. It does not read c from
+  the index `cons (c, w)` of the expected type
+  ([#10352](https://github.com/lyren-lang/lyren/issues/10352)).
 - **Walks.** menger.lyr has directed graphs on the numbers below `n`, and `a` and `b` are
   sets of vertices that may overlap. Then a common vertex is a walk of no steps, and the
   least set may have members of both. No counterpart in Mathlib was found.
