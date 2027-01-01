@@ -265,9 +265,30 @@ needs it as a number, which takes `setb` and `movzx` there, a register on the wa
 where one `cmp` takes the place of the `test`.
 
 Each reader of the answer has to be a switch, or the number is needed anyway. The second
-operand is a literal, and at each such switch somebody else still reads the first one, so no
-value lasts longer for it. In
+operand is a literal. Usually another reader still needs the first operand at the later
+switch, so the comparison does not extend its lifetime. In
 [asked_twice.coda](../../tests/compiler/coda/graph/modules/asked_twice.coda)
 ([result](../../tests/compiler/coda/graph/modules/asked_twice_less.coda)) `ended`, `read` and
-`between` each miss one of these. aarch64 makes the number in one instruction and tests it in
-another one, so it gains nothing and keeps the answer.
+`between` each miss one of these conditions.
+
+An i32 made just before the comparison can take the place of the answer if the first switch
+immediately follows the comparison. Only the literal on the right may come between the word
+and its comparison. In [fresh_words.coda](../../tests/compiler/coda/graph/modules/fresh_words.coda)
+([result](../../tests/compiler/coda/graph/modules/fresh_words_less.coda)) `clamp` keeps the
+sum and `loaded` keeps the original word across a store. Only the comparison runs again.
+`carried` passes the answer on an edge, `apart` spends fuel before the first switch and
+`wide` would keep an i64 in place of an i32. All three keep the answer.
+
+In `across`, [aside](aside.lyr) gives the answer a new name in the arm that calls. This
+counts as an edge use even before [splits](splits.lyr) writes the argument. Otherwise a
+comparison in one predecessor could supply the name on a path that never ran it.
+
+Each local copy gives the answer a new name. All later switches on that answer must have
+their own copies, since one switch may be on a different path from the next. The pass
+allows up to 64 copies per function. After accounting for new inputs around calls, it
+reserves two values per copy, one for the result and one for the literal on reading
+[Wire](wire.md) again. Each failed search costs one place in the resulting budget.
+If a group cannot fit, the pass leaves its answer alone.
+
+aarch64 makes the number in one instruction and tests it in another one, so it gains nothing
+and keeps the answer.
