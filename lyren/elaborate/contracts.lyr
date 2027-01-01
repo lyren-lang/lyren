@@ -1,0 +1,374 @@
+// Contracts of chapter 31, as in
+//
+//   let fill_contract := (
+//     subject := fill,
+//     cost    :=
+//       | _ n -> (requests := n,),
+//   )
+//
+// This is metadata of fill and no value, so nothing but this file reads it. cost names
+// the inputs of its subject, and a bound is a nat over them that no width wraps. Once
+// the unit is checked, request_counts.lyr finds how often the subject may ask, and the
+// bound has to be as large for all inputs.
+//
+// A bound that is too small for some run is rejected. A contract is unsupported if the
+// count is loose, if the count or the bound is outside of what is read here, and if it
+// names a quantity other than requests.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes)
+
+// The element of a labeled product with this label, or zero. The label has up to eight
+// bytes, four in each word.
+let labeled_element : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b element length first second -> match element with
+    | 0 -> 0
+    | _ -> (
+      let (label, _) := labeled_value b element;
+      let named := match label with
+        | 0 -> false
+        | _ -> text_is b label length first second;
+      match named with
+        | true  -> element
+        | false -> labeled_element b (next_sibling b element) length first second
+    )
+
+let element_value : bytes -> u32 -> u32 :=
+  | b element -> match element with
+    | 0 -> 0
+    | _ -> unwrapped b (component_value b element)
+
+let contract_subject : bytes -> u32 -> u32 :=
+  | b value -> labeled_element b (record_elements b value) 7
+    (packed 115 117 98 106) (packed 101 99 116 0)
+    |> element_value b
+
+// The clause that gives the product of bounds, or zero.
+let contract_cost : bytes -> u32 -> u32 :=
+  | b value -> (
+    let cost := labeled_element b (record_elements b value) 4
+      (packed 99 111 115 116) 0
+      |> element_value b;
+    match cost with
+      | 0 -> 0
+      | _ -> only_clause b cost
+  )
+
+// The first bound of a contract, or zero for a value that is none. A record may have
+// fields of these names, so the subject has to be a function of the unit and cost a
+// clause that names a quantity.
+let contract_bounds : bytes -> bytes -> u32 -> u32 :=
+  | b e value -> (
+    let subject := contract_subject b value;
+    let clause  := contract_cost    b value;
+    let found   := match subject with
+      | 0                 -> 0
+      | _ when clause = 0 -> 0
+      | _ when opposite (node_kind b subject = tree_name) -> 0
+      | _ -> find_declaration b e subject;
+    let defined := match found with
+      | 0 -> 0
+      | _ -> declaration_value e (found - 1);
+    let bounds := match defined with
+      | 0 -> 0
+      | _ when opposite (node_kind b defined = tree_clauses) -> 0
+      | _ -> record_elements b (clause_body b clause);
+    match names_quantity b bounds with
+      | true  -> bounds
+      | false -> 0
+  )
+
+let names_quantity : bytes -> u32 -> bool :=
+  | b element -> match element with
+    | 0 -> false
+    | _ -> (
+      let (label, _) := labeled_value b element;
+      match label with
+        | 0 -> names_quantity b (next_sibling b element)
+        | _ when is_quantity b label -> true
+        | _                          -> names_quantity b (next_sibling b element)
+    )
+
+let is_requests : bytes -> u32 -> bool :=
+  | b label -> text_is b label 8 (packed 114 101 113 117) (packed 101 115 116 115)
+
+// A quantity of chapter 31, or an exit with a product of its own.
+let is_quantity : bytes -> u32 -> bool :=
+  | b label -> match node_end b label - node_start b label with
+    | 4 when text_is b label 4 (packed 108 105 118 101) 0 -> true
+    | 4 -> text_is b label 4 (packed 119 111 114 107) 0
+    | 5 when text_is b label 5 (packed 102 114 97  109) 101 -> true
+    | 5 when text_is b label 5 (packed 115 116 97  99)  107 -> true
+    | 5 when text_is b label 5 (packed 115 116 111 112) 115 -> true
+    | 5 -> text_is b label 5 (packed 111 110 95 111) 107
+    | 6 -> text_is b label 6 (packed 111 110 95 101) (packed 114 114 0 0)
+    | 8 when is_requests b label -> true
+    | 8 when text_is b label 8 (packed 114 101 115 101) (packed 114 118 101 100) ->
+      true
+    | 8 -> text_is b label 8 (packed 114 101 116 97) (packed 105 110 101 100)
+    | 9 -> (
+      let start := syntax_source_base + node_start b label;
+      match text_at b start 8 (packed 111 110 95 99) (packed 97 110 99 101) with
+        | true  -> source_byte b (node_end b label - 1) = 108
+        | false -> false
+    )
+    | _ -> false
+
+let states_contract : bytes -> bytes -> u32 -> bool :=
+  | b e value -> 0 < contract_bounds b e value
+
+// Whether a declaration has no type of its own: a name from the standard library, or a
+// contract, which a written type would make a value of that type.
+let typeless : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e index written -> match imported b e index with
+    | true  -> true
+    | false -> match written with
+      | 0 -> states_contract b e (declaration_value e index)
+      | _ -> false
+
+let check_contracts : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> match index < declaration_count e with
+    | false -> 0
+    | true  -> (
+      let value := declaration_value e index;
+      let _     := match true with
+        | _ when elaborate_failed e -> 0
+        | _ when opposite (declaration_kind e index = kind_library) -> 0
+        | _ when states_contract b e value -> check_contract b e value
+        | _                                -> 0;
+      check_contracts b e (index + 1)
+    )
+
+let check_contract : bytes -> bytes -> u32 -> u32 :=
+  | b e value -> (
+    let bounds := contract_bounds b e value;
+    let clause := contract_cost b value;
+    let index  := find_declaration b e (contract_subject b value) - 1;
+    let fields := count_arguments b (record_elements b value) 0;
+    let inputs := first_child b (first_child b clause);
+    let count  := count_arguments b inputs 0;
+    let (label, written) := labeled_value b bounds;
+    let ty      := resolve e (declaration_type e index);
+    let guarded := node_kind b (next_sibling b (first_child b clause)) = tree_guard;
+    let at      := node_start b bounds;
+    let whole   := node_start b value;
+    match true with
+      | _ when opposite (fields = 2) -> unsupported e missing_type_form whole
+      | _ when opposite (plain_kind (declaration_kind e index)) ->
+        unsupported e missing_clause_set whole
+      | _ when label = 0 -> unsupported e missing_type_form at
+      | _ when opposite (is_requests b label) -> unsupported e missing_type_form at
+      | _ when 0 < next_sibling b bounds ->
+        unsupported e missing_type_form (node_start b (next_sibling b bounds))
+      | _ when guarded -> unsupported e missing_clause_set at
+      | _ when opposite (names_inputs b inputs)   ->
+        unsupported e missing_pattern (node_start b inputs)
+      | _ when opposite (takes_inputs e ty count) ->
+        unsupported e missing_clause_set (node_start b inputs)
+      | _ -> (
+        let r := alloc counts_size;
+        let _ := clear_words r 0 (form_rows + form_size);
+        let _ := store_word r count_end (form_rows + form_size);
+        let _ := store_word r count_at at;
+        let (bound, less) := read_bound b e r inputs ty (unwrapped b written);
+        let form := match true with
+          | _ when elaborate_failed e              -> form_zero
+          | _ when opposite (call_asks e ty count) -> form_zero
+          | _ -> match load_word e first_cleanup = declaration_count e with
+            | false -> not_counted_form e r
+            | true  -> function_form b e r index count;
+        match elaborate_failed e with
+          | true  -> 0
+          | false -> compare_bound e r ty form bound less at
+      )
+  )
+
+// Whether each input is one name without a type, and no name stands twice.
+let names_inputs : bytes -> u32 -> bool :=
+  | b pattern -> match pattern with
+    | 0 -> true
+    | _ when opposite (node_kind b pattern = tree_name) -> false
+    | _ when wildcard b pattern -> names_inputs b (next_sibling b pattern)
+    | _ when 0 < input_place_of b (next_sibling b pattern) pattern 1 -> false
+    | _ -> names_inputs b (next_sibling b pattern)
+
+// The place of the input with this name, counted on from the first one, or zero.
+let input_place_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b pattern name place -> match pattern with
+    | 0 -> 0
+    | _ when names_input_of b pattern name -> place
+    | _ -> input_place_of b (next_sibling b pattern) name (place + 1)
+
+let names_input_of : bytes -> u32 -> u32 -> bool :=
+  | b pattern name -> match wildcard b pattern with
+    | true  -> false
+    | false -> same_name b pattern name
+
+// Whether a function of this type takes exactly so many inputs.
+let takes_inputs : bytes -> u32 -> u32 -> bool :=
+  | e ty count -> match type_kind e ty = type_arrow with
+    | false -> count = 0
+    | true  -> match count with
+      | 0 -> false
+      | _ -> takes_inputs e (resolve e (type_second e ty)) (count - 1)
+
+// The type of an input in this place, counted from one.
+let nth_input_type : bytes -> u32 -> u32 -> u32 :=
+  | e ty place -> match place with
+    | 1 -> resolve e (type_first e ty)
+    | _ -> nth_input_type e (resolve e (type_second e ty)) (place - 1)
+
+// A bound as a form and a numeral that is taken from it, as in 2 * n + 3 - 1.
+let read_bound : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e r inputs ty node -> match node_with b node tree_infix 45 with
+    | false -> (read_form b e r inputs ty node, 0)
+    | true  -> (
+      let form := read_form b e r inputs ty (unwrapped b (first_child b node));
+      match small_numeral b (unwrapped b (second_child b node)) with
+        | 0      -> (not_counted_form e r, 0)
+        | number -> (form, number - 1)
+    )
+
+let read_form : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e r inputs ty node -> match branch e (load_word r count_at) with
+    | false -> form_zero
+    | true  -> (
+      let form := form_of b e r inputs ty node;
+      ascend e form
+    )
+
+let form_of : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e r inputs ty node -> match node_kind b node with
+    | 1 -> (
+      let place := input_place_of b inputs node 1;
+      let fits  := match place with
+        | 0 -> false
+        | _ when inputs_most < place -> false
+        | _                          -> counts_up e (nth_input_type e ty place);
+      match fits with
+        | true  -> single_form e r place 1
+        | false -> not_counted_form e r
+    )
+    | 2 -> match small_numeral b node with
+      | 0      -> not_counted_form e r
+      | number -> single_form e r 0 (number - 1)
+    | 6 -> (
+      let left  := read_form b e r inputs ty (unwrapped b (first_child  b node));
+      let right := read_form b e r inputs ty (unwrapped b (second_child b node));
+      match node_detail b node with
+        | _ when elaborate_failed e -> form_zero
+        | 43 -> add_forms e r left right
+        | 42 when constant_form r left  -> scale_form e r right (load_word r left)
+        | 42 when constant_form r right -> scale_form e r left  (load_word r right)
+        | _                             -> not_counted_form e r
+    )
+    | _ -> not_counted_form e r
+
+// The largest value of an input, or unbounded for one above that.
+let largest_input : bytes -> u32 -> u32 :=
+  | e ty -> match integer_form e ty < 20 with
+    | true  -> input_bit (integer_form e ty) - 1
+    | false -> unbounded
+
+let capped_plus : u32 -> u32 -> u32 :=
+  | x y -> match x + y < unbounded with
+    | true  -> x + y
+    | false -> unbounded
+
+let capped_times : u32 -> u32 -> u32 :=
+  | x y -> match true with
+    | _ when x = 0 -> 0
+    | _ when y = 0 -> 0
+    | _ when y - 1 < (unbounded - 1) / x -> x * y
+    | _                                  -> unbounded
+
+// The most by which the inputs bring the count above the bound, without the constants.
+// A count that grows faster than the bound in an input is furthest above it at the
+// largest one, and any other at zero.
+let highest_excess : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e r ty form bound place -> match true with
+    | _ when inputs_most < place -> 0
+    | _ when opposite (type_kind e ty = type_arrow) -> 0
+    | _ -> (
+      let asked_for := load_word r (form  + place * 4);
+      let allowed   := load_word r (bound + place * 4);
+      let rest      := resolve e (type_second e ty);
+      let more      := highest_excess e r rest form bound (place + 1);
+      match allowed < asked_for with
+        | false -> more
+        | true  -> (
+          let most := largest_input e (resolve e (type_first e ty));
+          capped_plus more (capped_times (asked_for - allowed) most)
+        )
+    )
+
+let compare_bound : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e r ty form bound less at -> (
+    let excess := highest_excess e r ty form bound 1;
+    let needed := capped_plus (capped_plus (load_word r form) less) excess;
+    let most   := shared_value e ty 8;
+    let proved := needed < load_word r bound + 1;
+    match true with
+      | _ when proved -> 0
+      | _ when load_word r count_loose = 1     -> not_counted e r
+      | _ when opposite (reached r form bound) -> not_counted e r
+      | _ when 0 < less -> match seen_above r form bound less 1 most with
+        | true  -> exceeded e r form at
+        | false -> not_counted e r
+      | _               -> exceeded e r form at
+  )
+
+let exceeded : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e r form at -> match load_word r form = unbounded with
+    | false -> reject_because e reason_requests 0 rule_evidence at
+    | true  ->
+      reject_because e reason_free_requests (load_word r count_culprit) rule_evidence at
+
+// Whether a run that asks for more than the bound is sure to exist. If only some inputs
+// ask for the count, one of them is known to be above the bound only where neither of
+// both depends on the inputs.
+let reached : bytes -> u32 -> u32 -> bool :=
+  | r form bound -> match load_word r count_partial with
+    | 0 -> true
+    | _ -> match constant_form r form with
+      | true  -> constant_form r bound
+      | false -> false
+
+// A difference has a value only where it is not below zero, so a run that asks for more
+// has to be one of those. This tries the numbers from value to most for all inputs at
+// once.
+let seen_above : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | r form bound less value most -> match most < value with
+    | true  -> false
+    | false -> (
+      let needed := form_at r form  value 4 (load_word r form);
+      let given  := form_at r bound value 4 (load_word r bound);
+      let above  := match given < less with
+        | true  -> false
+        | false -> given < capped_plus needed less;
+      match above with
+        | true  -> true
+        | false -> seen_above r form bound less (value + 1) most
+    )
+
+// The largest number up to most that each input with such numbers can be.
+let shared_value : bytes -> u32 -> u32 -> u32 :=
+  | e ty most -> match type_kind e ty = type_arrow with
+    | false -> most
+    | true  -> (
+      let input := resolve e (type_first  e ty);
+      let rest  := resolve e (type_second e ty);
+      match counts_up e input with
+        | false -> shared_value e rest most
+        | true  -> match largest_input e input < most with
+          | true  -> shared_value e rest (largest_input e input)
+          | false -> shared_value e rest most
+    )
+
+let form_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | r form value place sum -> match place = form_size with
+    | true  -> sum
+    | false -> (
+      let more := capped_times (load_word r (form + place)) value;
+      form_at r form value (place + 4) (capped_plus sum more)
+    )
