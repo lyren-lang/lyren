@@ -6,24 +6,26 @@ let env.s0.mem.(bytes)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, node, second, tag_of, third)
 let env.package.dependent.arithmetic.(
-  column, constant, counted, numeral, parts, same_number, times, times_nat
+  constant, counted, numeral, parts, same_number, same_product, times, times_nat
 )
 let env.package.dependent.check.(release_scratch)
 let env.package.dependent.kernel_calls.(bind_argument)
 let env.package.dependent.kernel_sums.(head_of, last_codomain)
 let env.package.dependent.factor_keys.(product_root, restored_root, square_terms)
-let env.package.dependent.monomials.(copy_sum, next_power, reversed, sum_end, total)
+let env.package.dependent.monomials.(
+  copy_sum, matched_terms, next_power, reversed, sum_end, total
+)
 let env.package.dependent.products.(coefficient, multiples, square_coefficient)
 let env.package.dependent.substitution.(convertible, instance, opened)
 let env.package.dependent.syntax.(
-  add_nat, compare_nat, finish_nat, limb, pending_limb, split_nat
+  add_nat, compare_nat, limb, pending_limb, split_nat
 )
 let env.package.dependent.terms
 let env.package.dependent.terms.(
   carrier_at, fresh, implicit_input, rank_in, typed, universe
 )
 let env.package.dependent.trial_digits.(
-  quotient_digit, remainder, root_digit, short_prefix, square_gap
+  difference, divide, remainder, root_digit, square_gap
 )
 let env.package.dependent.written_rows
 
@@ -157,22 +159,38 @@ let {super} level_base : bytes -> u32 -> u32 :=
     | 15 -> first b rank
     | _  -> 0
 
-// Match scale * p + k for p = key or key * key. Subtract the numeral
-// k from the constant part, then divide by the positive numeral scale.
+// Only a positive multiple of the input or its square can be isolated.
+// All other products have to cancel, including the last bare product.
 let matched_offset : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b key domain actual -> match tag_of b (third b domain) with
-    | 2 -> (
-      let p     := first b domain;
-      let scale := first b (second b domain);
-      let k     := first b (third  b domain);
-      match scale with
-        | 0              -> 0
-        | _ when p = key -> without_offset b actual k scale
-        | _ when repeated b p = key ->
-          without_offset b actual k scale |> matched_square b
-        | _                         -> 0
-    )
-    | _ -> 0
+  | b key domain actual -> (
+    let (term, count) := index_factor b key domain 0 0;
+    let (p, scale, _) := parts b term;
+    match scale with
+      | 0 -> 0
+      | _ -> (
+        let left := without_offset b actual domain count scale;
+        match p = key with
+          | true  -> left
+          | false -> matched_square b left
+      )
+  )
+
+let index_factor : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b key sum term count -> (
+    let (p, _, rest) := parts b sum;
+    match p with
+      | 0 -> (term, count)
+      | _ when is_input b p key -> match term with
+        | 0 -> index_factor b key rest sum count
+        // A sum containing both n and n*n is outside this inversion.
+        | _ -> (0, 0)
+      | _                       -> index_factor b key rest term (count + 1)
+  )
+
+let is_input : bytes -> u32 -> u32 -> bool :=
+  | b p key -> match p = key with
+    | true  -> true
+    | false -> repeated b p = key
 
 // A square has one root in the naturals. For an open product keep
 // one of each pair of factors, with the root of the coefficient.
@@ -297,45 +315,93 @@ let repeated : bytes -> u32 -> u32 :=
     | 69 when first b p = second b p -> first b p
     | _                              -> 0
 
-let without_offset : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b actual k scale -> (
+let without_offset : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b actual domain count scale -> (
     let (tail, length) := sum_end b actual 0;
-    match tag_of b tail with
-      | 2 when tag_of b (second b tail) = 34 -> (
-        let n := first b tail;
-        match compare_nat b n k 0 with
-          | 1 -> 0
-          | _ -> (
-            let delta := difference b n k 1 0 0;
-            match scale with
-              | 1 -> copy_sum b actual (numeral b delta) length
-              | _ -> divided_sum b scale actual delta
-          )
+    match offset_tail b tail count with
+      | false -> 0
+      | true  -> (
+        let n := constant b tail;
+        let k := constant b domain;
+        let (q, r) := partial_quotient b n k scale;
+        match r with
+          | 0 when count = 0 -> match scale with
+            | 1 -> copy_sum b actual (numeral b q) length
+            | _ -> divided_terms b scale 0 0 (reversed b actual 0) (numeral b q)
+          | 0 -> cancel_terms b scale domain count actual (numeral b q)
+          | _ -> 0
       )
-      | _                                    -> 0
   )
 
-// A nonunit divisor rules out a final bare product. The remaining
-// cells all carry a positive coefficient and end in a numeral.
-let divided_sum : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b scale actual delta -> (
-    let (q, r) := divide b delta scale;
-    match r with
-      | 0 -> divided_terms b scale (reversed b actual 0) (numeral b q)
-      | _ -> 0
-  )
+// A bare product has constant zero. It cannot cover a positive
+// numeral offset or divide by a nonunit scale on its own.
+let offset_tail : bytes -> u32 -> u32 -> bool :=
+  | b tail count -> match tag_of b tail with
+    | 0 -> false
+    | 2 -> tag_of b (second b tail) = 34
+    | _ -> 0 < count
 
-let divided_terms : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b scale links sum -> match links with
+// When the domain has enough products for an index, reuse the
+// links for addition. Skip its products, including the unknown. Each
+// remaining link holds an actual term and any domain term it consumed.
+let cancel_terms : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scale domain count actual sum -> match matched_terms b actual domain with
+    | 0     -> divided_terms b scale domain count (reversed b actual 0) sum
+    | links -> divided_terms b scale 0 count (drop_terms b links (count + 1)) sum
+
+let drop_terms : bytes -> u32 -> u32 -> u32 :=
+  | b links n -> match n with
+    | 0 -> links
+    | _ -> drop_terms b (third b links) (n - 1)
+
+// Walk the actual sum once. Its products occur at most once each.
+// The number of matches must account for every known product.
+let divided_terms : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b scale domain count links sum -> match links with
     | _ when arena.failed b -> 0
-    | 0 -> sum
+    | 0 when count = 0      -> sum
+    | 0 -> 0
     | _ -> (
-      let cell := first b links;
-      let (q, r) := divide b (first b (second b cell)) scale;
+      let (p, n, _) := parts b (first b links);
+      let k := match count with
+        | 0                 -> 0
+        | _ when domain = 0 -> (let (_, m, _) := parts b (second b links); m)
+        | _                 -> known_product b p domain;
+      let left := match k with
+        | 0 -> count
+        | _ -> count - 1;
+      let (q, r) := partial_quotient b n k scale;
       match r with
-        | 0 -> divided_terms b scale (third b links) (counted b (first b cell) q sum)
+        | 0 -> (
+          let tail := match q with
+            | 0 -> sum
+            | _ -> counted b p q sum;
+          divided_terms b scale domain left (third b links) tail
+        )
         | _ -> 0
     )
+
+// A negative difference, like a nonzero remainder, rules out an exact solution.
+let partial_quotient : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n k scale -> match k with
+    | 0 -> quotient b n scale
+    | _ when compare_nat b n k 0 = 1 -> (0, 1)
+    | _                              -> quotient b (difference b n k 1 0 0) scale
+
+let quotient : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b n scale -> match scale with
+    | 1 -> (n, 0)
+    | _ -> divide b n scale
+
+let known_product : bytes -> u32 -> u32 -> u32 :=
+  | b p domain -> (
+    let (q, k, rest) := parts b domain;
+    match q with
+      | 0 -> 0
+      | _ when arena.failed b     -> 0
+      | _ when same_product b p q -> k
+      | _                         -> known_product b p rest
+  )
 
 // A closed target must cover the offset, divide exactly and, for a
 // repeated factor, have a square quotient. A mixed product stays open.
@@ -356,9 +422,7 @@ let impossible_product : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     | 1 when repeated b p = 0 -> false
     | _ -> (
       let delta := difference b n k 1 0 0;
-      let (q, r) := match scale with
-        | 1 -> (delta, 0)
-        | _ -> divide b delta scale;
+      let (q, r) := quotient b delta scale;
       match r with
         | 0 -> between_squares b p q
         | _ -> true
@@ -441,55 +505,6 @@ let root_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         )
     )
 
-// For positive d, try one quotient limb before copying x for long division.
-let divide : bytes -> u32 -> u32 -> (u32, u32) :=
-  | b x d -> (
-    let (_, high) := split_nat b x;
-    match compare_nat b high d 0 with
-      | 1 -> divide_digit b x d false
-      | _ -> (
-        let limbs := high_first b x 0;
-        let start := arena.load32 b 20;
-        let (digits, r) := short_prefix b d limbs 0;
-        let rem := divide_limbs b d digits r start;
-        (trimmed b digits 0, rem)
-      )
-  )
-
-// Only the suffix after the short prefix needs quotient digits.
-let high_first : bytes -> u32 -> u32 -> u32 :=
-  | b x pending -> match x with
-    | _ when arena.failed b -> 0
-    | 0 -> pending
-    | _ -> (let (a, xs) := split_nat b x; high_first b xs (pending_limb b a pending))
-
-// r < d, so the next digit fits in one limb even when d does not.
-let divide_limbs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b d limbs r start -> match limbs with
-    | _ when arena.failed b -> 0
-    | 0 when r = 0          -> (let _ := release_scratch b start; 0)
-    | 0 -> r
-    | _ -> (
-      let next := limb b (first b limbs) r;
-      let (digit, rem) := divide_digit b next d true;
-      let _ := arena.store32 b (limbs + 8) digit;
-      divide_limbs b d (second b limbs) rem start
-    )
-
-let divide_digit : bytes -> u32 -> u32 -> bool -> (u32, u32) :=
-  | b x d reuse -> match true with
-    | _ when x = d -> (1, 0)
-    | _ when x < 1000000000 -> match x < d with
-      | true  -> (0, x)
-      | false -> (x / d, x % d)
-    | _ -> (
-      let (digit, exact) := quotient_digit b x d;
-      match true with
-        | _ when exact -> (digit, 0)
-        | _ when reuse -> (digit, remainder b x d digit)
-        | _            -> (digit, difference b x d digit 0 0)
-    )
-
 // Invert terms.shift for u + n. Every summand must admit the same
 // subtraction so the order of bases and comparisons of offsets survive.
 let {super} unshift : bytes -> u32 -> u32 -> u32 :=
@@ -511,30 +526,6 @@ let {super} unshift : bytes -> u32 -> u32 -> u32 :=
       arena.leave b result
     )
     | _  -> 0
-
-// x >= y * digit + borrow. Add the product carry to the next borrow.
-// A borrowed dividend may share its limbs with the divisor.
-let difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b x y digit borrow pending -> match digit with
-    | _ when arena.failed b -> 0
-    | 0 -> x
-    | _ when x < 1000000000 -> trimmed b pending (x - y * digit - borrow)
-    | _ when y + borrow = 0 -> trimmed b pending x
-    | _ -> (
-      let (a, xs) := split_nat b x;
-      let (c, ys) := split_nat b y;
-      let (unit, carry) := column c digit borrow;
-      let low  := 1000000000 + a - unit;
-      let next := pending_limb b (low % 1000000000) pending;
-      difference b xs ys digit (carry + 1 - low / 1000000000) next
-    )
-
-// Drop leading zeros and keep zero immediate.
-let trimmed : bytes -> u32 -> u32 -> u32 :=
-  | b pending high -> match pending with
-    | 0               -> high
-    | _ when high = 0 -> trimmed b (second b pending) (first b pending)
-    | _               -> finish_nat b pending high
 
 // A name has one record, but a component such as c.arrow can have several: the table of
 // shared records forgets one when another needs its slot. So compare what the two mean.

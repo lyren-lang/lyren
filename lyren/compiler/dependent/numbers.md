@@ -604,7 +604,14 @@ only runs after rejection. A proof of `x <= x` still proves `y <= y`.
 - **Facts.** A proof of `m = n` among the inputs does not make m and n one number. Use it
   with `elim`, or with a law such as `cong`.
 - **Inference.** [Implicit inputs](implicits.md) admit a positive numeral
-  multiplier and a constant offset on `n` or `n * n`. For a closed square
+  multiplier and a known offset on `n` or `n * n`. A short offset uses
+  product comparison. A longer one can reuse the [addition
+  index](monomials.lyr). Each product occurs once in a normalized sum,
+  so count the matches as the actual coefficients are reduced. Every
+  product of the offset must have a match. A zero coefficient disappears.
+  The kernel still checks the application with the proposed input.
+
+  For a closed square
   [solutions.lyr](solutions.lyr) takes two limbs at a time, most significant
   first. Each pair contributes one base-`10^9` digit to the candidate root
   `r`. Keep the leading digit directly. Each later digit replaces the high

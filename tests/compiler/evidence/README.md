@@ -139,6 +139,13 @@ coefficients. Also check the expansion of `1000000001 * (2*a + 3*b + 2*c + 5)`
 against independent coefficients. Increasing just the coefficient
 of `c` by one must give E38. A closed remainder reports E37. An indivisible term
 in an open sum or a missing input reports E36.
+
+The [theorem cases](proofs.lyr) also supply a symbolic `k`. Cancel a
+whole index, part of a coefficient across a limb boundary and all 1,365
+products in a fourth power. Reorder calls and projections, change one
+projection and leave both inputs unknown. Check inference from a result
+type against both endpoints of the path.
+
 For `p (d * n * n + k)`, check zero, a root across limbs, both neighbors
 of a square (E37), a wrong witness (E38), permuted pairs of factors
 and the square of `a*b+c`. In the square of `a*a+2`, `4*a*a` comes from

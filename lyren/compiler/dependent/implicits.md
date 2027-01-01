@@ -45,12 +45,18 @@ no level. The same rule applies to the sort of an inferred type or family.
 A domain `type (max u v)` alone still fixes neither unknown. See the
 [level constraints](../../.x/tests/types/levels/constraints.lyr).
 
-For `d * n + k` or `d * n * n + k` with one unknown natural `n` and
-numerals `d > 0` and `k`, subtract `k` from the constant term of the
-actual index and divide every remaining coefficient and the constant
-by `d` exactly. Thus `p (2 * n)` against `p (2 * a + 2)` gives `n = a + 1`.
+For `d * n + k` or `d * n * n + k` with one unknown natural `n`, the
+multiplier `d` must be a positive numeral. The offset `k` can also
+contain products of known terms. Subtract its constant and each of its
+coefficients from the actual index. For example, if `m` is already given,
+matching `p (n + m)` against `p (m + a)` gives `n = a`, and matching it
+against `p m` gives `n = 0`. If both `m` and `n` are unknown, neither is
+determined. A missing product or a negative difference gives no solution.
+
+Divide the remaining coefficients and constant by `d` exactly.
+Thus `p (2 * n)` against `p (2 * a + 2)` gives `n = a + 1`.
 For a repeated factor take the [exact natural root](numbers.md) of the
-quotient. Matching `p (2 * n * n + 3)` against `p 21` gives `n = 3`.
+quotient. Matching `p (2 * n * n + m)` against `p (m + 18)` gives `n = 3`.
 All three steps are unique by strict monotonicity on the naturals.
 
 A natural endpoint of a path can also supply the input. The filled
