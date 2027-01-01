@@ -1,0 +1,40 @@
+// A lost high surrogate consumes only its own unit. A final odd byte
+// remains a framing error even after a repaired surrogate.
+let env.core.(
+  effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc),
+  result.(err, ok),
+  text.(bytes, string),
+)
+let env.std.(encoding.binary.(big, little), encoding.utf16, testing.(expect, it, suite))
+
+let main :=
+  | () -> with suite
+    with it "replaces each unmatched unit and keeps the following pair"
+      expect (utf16.decode_lossy big (bytes "")) ""
+      expect (utf16.decode_lossy big (bytes "\xdc\x00\xd8\x00\x00A\xdf\xff")) "��A�"
+      expect (utf16.decode_lossy little (bytes "\x00\xd8\x3d\xd8\x00\xde")) "�😀"
+      expect (utf16.decode_lossy big (bytes "\xdb\xff\xdf\xff\xd8\x00")) "\u{10ffff}�"
+      expect (utf16.decode_lossy little (bytes "\xff\xfe\xfd\xff\x00\xdc")) "\u{feff}��"
+    with it "recognizes the file order and reports framing errors at original offsets"
+      expect (file (bytes "\xfe\xff\xfe\xff\xdc\x00")) "BE \u{feff}�"
+      expect (file (bytes "\xff\xfe\x00\xd8A\x00"))    "LE �A"
+      expect (file (bytes "\x00A")) "no mark 0"
+      expect (file (bytes "\xff\xfeA\x00x")) "short 4"
+      expect (file (bytes "\xfe\xff\xd8\x00\xdc")) "short 4"
+    with it "resumes the packed decoder after a bad unit in a long run"
+      let a :=
+        bytes "A\0B\0C\0D\0E\0F\0G\0H\0I\0J\0K\0L\0M\0N\0O\0P\0Q\0\0\xd8R\0\0\xdc"
+      expect (utf16.decode_lossy little a) "ABCDEFGHIJKLMNOPQ�R�"
+      let b := bytes "\0A\0B\0C\0D\0E\0F\0G\0H\0I\0J\0K\0L\0M\0N\0O\0P\0Q\xdc\0\0R"
+      expect (utf16.decode_lossy big b) "ABCDEFGHIJKLMNOPQ�R"
+
+let file : bytes -> string / alloc, fail oom :=
+  | data -> match with (attempt utf16.problem) (utf16.decode_file_lossy data) with
+    | ok (big,    text) -> "BE ${text}"
+    | ok (little, text) -> "LE ${text}"
+    | err why -> match why.what with
+      | utf16.no_mark    -> "no mark ${why.at}"
+      | utf16.short_unit -> "short ${why.at}"
+      | _                -> "unexpected surrogate error"

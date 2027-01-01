@@ -31,7 +31,7 @@ Modules in the [full dialect](../../build/next.md). Their S0 counterparts remain
 | [num.lyr](num.lyr) | `env.std.num` |
 | [num/u8.lyr](num/u8.lyr) and neighbors | `env.std.num.u8`–`u64` (also [bits](bits.md), [bytes](bytes.md)), `env.std.num.i8`–`i64` |
 | [num/arithmetic.lyr](num/arithmetic.lyr) | `env.std.num.arithmetic`, see [steps that fail](#steps-that-fail) |
-| [text.lyr](text.lyr) and [five below it](text/) | `env.std.text` (`ascii`, `place`, `utf8`, `utf16` in [text.md](text.md); `builder` in [builder.md](builder.md)) |
+| [text.lyr](text.lyr) and [text modules](text/) | `env.std.text` with [`ascii`, `place`, `utf8`, `utf16`](text.md), [`utf16_index`](text.md#indexed-utf-16-positions) and [`builder`](builder.md) |
 | [str.lyr](str.lyr), [text/grapheme.lyr](text/grapheme.lyr) | `env.std.str`, `env.std.text.grapheme`, see [pulling scalars and clusters](text.md#pulling-scalars-and-clusters) |
 | [text/diff.lyr](text/diff.lyr) | `env.std.text.diff`, see [what changes between two texts](diff.md) |
 | [text/pattern.lyr](text/pattern.lyr), [text/characters.lyr](text/characters.lyr) | `env.std.text.pattern`, `env.std.text.characters`, see [globs](text.md#globs) |
@@ -64,6 +64,7 @@ Modules in the [full dialect](../../build/next.md). Their S0 counterparts remain
 | [stats.lyr](stats.lyr), [stats/paired.lyr](stats/paired.lyr) | `env.std.stats` ([samples](stats.md) and [paired readings](stats.md#paired-readings)) |
 | [hash.lyr](hash.lyr), [derive.lyr](derive.lyr) | `env.std.hash` ([hashes](hash.md)), `env.std.derive` ([functions that fields tell](derive.md)) |
 | [encoding/base32.lyr](encoding/base32.lyr) | [Base32 and Base32hex](base32.md) |
+| [encoding/utf8.lyr](encoding/utf8.lyr), [encoding/utf16.lyr](encoding/utf16.lyr) | Strict and lossy decoding of [UTF-8](encoding.md#utf-8-packets-and-files) and [UTF-16](utf16.md), [streaming UTF-16](utf16.md#streaming-utf-16) |
 | [encoding/hex.lyr](encoding/hex.lyr), [encoding/base64.lyr](encoding/base64.lyr), [encoding/html.lyr](encoding/html.lyr) | `env.std.encoding.hex` ([hex](encoding.md#hexadecimal-digits)), `base64` ([Base64](encoding.md#base64)), `html` ([HTML](encoding.md#texts-inside-of-html)) |
 | [encoding/charset.lyr](encoding/charset.lyr), [encoding/mime/content.lyr](encoding/mime/content.lyr) | [Character encodings and MIME text](charset.md) |
 | [encoding/quote.lyr](encoding/quote.lyr), [encoding/pem.lyr](encoding/pem.lyr) | `env.std.encoding.quote` ([quoted bytes](encoding.md#quoted-bytes)), `pem` ([PEM](encoding.md#blocks-with-a-label)) |

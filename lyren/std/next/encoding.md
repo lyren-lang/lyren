@@ -4,6 +4,39 @@
 
 These modules encode arbitrary bytes into text-safe formats and decode them back. For XML documents (literal text, quoted attribute values, and references), see [reading and writing XML](xml.md).
 
+## UTF-8 packets and files
+
+Use [`env.std.encoding.utf8`](encoding/utf8.lyr) at a byte boundary. For
+counting or splitting an existing text, use [`text.utf8`](text.md#characters).
+
+| Operation | Result |
+| --- | --- |
+| `decode data` | `ok` with a borrowed `str`, or `err` with the first bad byte offset |
+| `decode_file data` | Same, dropping one optional leading `EF BB BF` |
+| `decode_lossy data` | An owned `string` with one U+FFFD per malformed maximal subpart |
+| `decode_file_lossy data` | Drops one optional signature before recovery |
+| `read_lossy at data` | One scalar or damaged span starting at byte `at`, or `done` |
+| `encode text` / `encode_file text` | A fresh `vec u8` without / with a prepended signature |
+
+Strict decoding and `read_lossy` require no allocation. The remaining operations
+can fail with `oom`. Use `str.bytes text` to borrow bytes without copying.
+Packet operations keep an initial U+FEFF. File operations preserve a second
+mark and count error offsets from the start of the original input. For example,
+`decode_file` on `EF BB BF 41 FF` gives `err 4`.
+
+For diagnostics, start at zero and advance to the exclusive byte end in
+`scalar (code, end)` or `replaced end`. A literal U+FFFD gives `scalar`.
+On `41 E2 82 42`, the steps are `scalar (65, 1)`, `replaced 3`,
+`scalar (66, 4)` and `done`. This reads complete buffers. For a scalar split
+between successive buffers, use [`text.stream`](text/stream.lyr).
+
+The [tests](../../../tests/next/encoding/utf8/transcript.txt) check
+[recovery and marks](../../../tests/next/encoding/utf8/bytes.lyr),
+[all two-byte inputs](../../../tests/next/encoding/utf8/pairs.lyr) and
+[the lifetime of a decoded view](../../../tests/next/encoding/utf8/expired.lyr).
+The [Unicode rules](../../.x/spec/49-unicode.md#decoding-and-recovery)
+define how many bytes a replacement consumes.
+
 ## Numbers in bytes
 
 `env.std.encoding.binary` reads and writes multi-byte integers with an explicit byte order (`big` or `little`).
