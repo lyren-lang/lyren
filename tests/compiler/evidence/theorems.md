@@ -112,6 +112,7 @@ must fail in its last line:
 | `reject/lame` | E38 at four steps of Euclid's algorithm for each decimal digit, although 144 and 89 take 10 steps and 89 has two digits |
 | `reject/bezout` | E38 at an inverse modulo n for each positive number, although 4 has none modulo 6 |
 | `reject/periods` | E38 at the period gcd p q of Fine and Wilf with one letter fewer, although aabaa has the periods 3 and 4 on 5 letters but not 1 |
+| `reject/borders` | E38 at the step of Knuth, Morris and Pratt without the chain of borders, although b follows the border aa of aabaa and differs from its last a, and aa is a border of aabaaa |
 | `reject/montgomery` | E38 at REDC below n without the last subtraction, although with r = 4, n = 3 and k = 1 it takes 11 to 5 |
 | `reject/merkle` | E38 at one tree for each root, although the hash of an entry may be the hash of a pair |
 | `reject/wilson` | E38 at the claim that each n + 1 divides n! + 1, also if it is no prime |
