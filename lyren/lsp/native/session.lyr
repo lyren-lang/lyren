@@ -138,7 +138,10 @@ let answer : wire -> u32 -> u32 -> u32 -> u32 -> service -> u32 :=
         | 30 -> refresh_imports host stream slot (save_key uri) index_start
         | _ when snapshot_operation op -> (
           let reply := perform op data uri slot doc host;
-          let _     := remember_import slot reply;
+          let _     := match op with
+            | 8  -> 0
+            | 29 -> 0
+            | _  -> remember_import slot reply;
           reply
         )
         | 27 when 0 < doc -> token_reply host data slot doc
@@ -200,8 +203,112 @@ let diagnostics : u32 -> u32 -> u32 -> u32 -> service -> u32 :=
   | op uri slot snapshot host -> (
     let service (server, render, label, tools) := host;
     let items := diagnostic_items op uri slot snapshot server label tools;
-    render_diagnostics render label uri snapshot items
+    // Dependent publications share the importer's comparison slot. Only
+    // local checks with all their inputs available may populate it. A
+    // failed prelude scan returns 0 even though the renderer can still run.
+    let (mode, error, _) := items;
+    let cache := match mode with
+      | 8 when error = 0  -> slot + 80
+      | 29 when 0 < error -> slot + 80
+      | _                 -> 0;
+    match proof_publication cache mode snapshot with
+      | 0 -> render_diagnostics render label uri snapshot items cache
+      | h -> h
   )
+
+// A watched importer stores JSON beginning with '{'. A proof stores the
+// renderer operation followed by the completed publication. Neither the
+// URI nor the source can change under this handle, even across undo.
+let proof_publication : u32 -> u32 -> u32 -> u32 :=
+  | cache mode snapshot -> match cache with
+    | 0 -> 0
+    | _ -> (
+      let b := scratch 0;
+      match load_word b cache with
+        | 0 -> 0
+        | saved when first_byte saved = mode -> (
+          let end := 16 + length saved;
+          let _   := read_store (saved + 5) b 17 (end - 17);
+          let i   := version_start b 17 end;
+          let j   := version_end   b i  end;
+          match j with
+            | _ when j = end -> 0
+            | _ -> (
+              let head := slice saved 1 (i - 16);
+              let tail := slice saved (j - 16) (end - 16);
+              cat head (snapshot_version b snapshot) tail
+            )
+        )
+        | _                                  -> 0
+    )
+
+// publish in lsp/render.lyr quotes the URI before the version. A quote
+// inside the URI is escaped, so it cannot follow a comma directly.
+let version_start : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match load_word b version_key with
+    | n when end < i + n -> end
+    | n when equal_chunk b i b (version_key + 4) n -> i + n
+    | _                                            -> version_start b (i + 1) end
+
+let version_end : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match i with
+    | _ when i = end         -> end
+    | _ when get (b, i) = 44 -> i
+    | _                      -> version_end b (i + 1) end
+
+let snapshot_version : bytes -> u32 -> u32 :=
+  | b snapshot -> (
+    let _     := read_store (snapshot + 4) b 16 4;
+    let start := match load_word b 16 with
+      | n when n < 2147483648 -> decimal_start b 27 n
+      | n -> (
+        let i := decimal_start b 27 (0 - n) - 1;
+        let _ := put (b, i, 45);
+        i
+      );
+    record_bytes b start 27
+  )
+
+let render_diagnostics :
+  bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
+  | render label uri snapshot (mode, error, warnings) cache -> (
+    let fd  := diagnostic_packet label mode uri snapshot error warnings;
+    let ran := invoke (render, label, fd);
+    // Only these packets run the dependent checker inside the renderer.
+    // It can stop after writing the JSON header. Discard that partial reply
+    // and ask mode 6 to format a diagnostic without checking again.
+    let checked := match mode with
+      | 8  -> error = 0
+      | 29 -> true
+      | _  -> false;
+    match ran with
+      | accepted reply -> keep_proof cache mode reply
+      | rejected _     -> match checked with
+        | false -> required ran
+        | true  -> (
+          let why   := literal "lyr lsp dependent check stopped early";
+          let input := diagnostic_packet label 6 uri snapshot why warnings;
+          required (invoke (render, label, input))
+        )
+  )
+
+// Bound both the copy and the search for the version to the transfer
+// window. A larger reply is still sent in full on every request.
+let keep_proof : u32 -> u32 -> u32 -> u32 :=
+  | cache mode reply -> match cache with
+    | 0 -> reply
+    | _ -> (
+      let b := scratch 0;
+      let _ := drop_cached b cache;
+      let _ := match length reply with
+        | n when n < 32768 -> (
+          let _ := put (b, 16, mode);
+          let _ := read_store (reply + 4) b 17 n;
+          keep_cached cache (record_bytes b 16 (17 + n))
+        )
+        | _                -> 0;
+      reply
+    )
 
 // An escaped separator or a non-ASCII spelling may change the first
 // byte of the basename. In that case do not rule out any document.

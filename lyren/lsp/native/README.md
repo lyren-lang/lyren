@@ -136,7 +136,7 @@ Operation 27 sends a byte count, that many bytes of decoded previous ID (0 for f
 
 **Framing and UTF-8.** The host reads through CRLF without reading into the next frame, reusing a 512 KiB body window with a 6-byte router prefix. A router child checks UTF-8 before exec; for larger bodies, the parent drains the frame and forks a validator per window, carrying partial scalars across boundaries. The validator skips 4 ASCII bytes at a time only within a window between complete scalars. Invalid UTF-8 takes precedence over router size errors. Failed phase-one edits discard the entire batch.
 
-**Record store and caching.** The [record store](../../build/native/records.lyr) uses an anonymous file with a dense index of 22 offsets (88 bytes) per open document: URI, snapshot, full-dialect tree image, `lyr lsp dialect` result, local diagnostic items or import verdict, type marks, full layout, S0 layout, lint output, S0 check, S0 type rows, joined source, joined tree, completion key, completion result, verified range reply, folding ranges, document symbols, full semantic tokens, a verified pattern edit, the last publication for an importer and its file index.
+**Record store and caching.** The [record store](../../build/native/records.lyr) uses an anonymous file with a dense index of 22 offsets (88 bytes) per open document: URI, snapshot, full-dialect tree image, `lyr lsp dialect` result, local diagnostic items or import verdict, type marks, full layout, S0 layout, lint output, S0 check, S0 type rows, joined source, joined tree, completion key, completion result, verified range reply, folding ranges, document symbols, full semantic tokens, a verified pattern edit, the last importer or local proof publication and the import file index.
 - A dependent snapshot with imports uses the S0 check slot for local prelude
   rows. The [router](../snapshots.lyr) chooses one of these checks from the
   source bytes. Operation 29 passes the rows in the diagnostic packet. The
@@ -154,10 +154,18 @@ Operation 27 sends a byte count, that many bytes of decoded previous ID (0 for f
   S0 or dependent edits. It restores local results only for the same open
   document after a byte-for-byte comparison and applies the new version.
   Dependent edits reuse lint and local prelude rows, even across removal
-  and restoration of the last import. The renderer checks the terms again.
+  and restoration of the last import.
   Diagnostics that read other files still reread them from disk (tested by
   [imports.lyr](../../../tests/compiler/lsp/imports.lyr)). Closing discards
   the saved snapshot. Moving a slot updates its owner.
+- For a local proof, the host can also reuse the complete diagnostic
+  publication, including type errors and lint findings. A one-byte tag
+  distinguishes renderer operations 8 and 29 from each other and from
+  importer JSON. The host replaces the signed version after the quoted
+  URI on every hit. The tag and reply must fit in the 32 KiB transfer
+  window. Failed prelude scans, interrupted checks and template verdicts
+  do not populate this cache. See [proof edits](../../../tests/compiler/lsp/main.lyr)
+  and [import edits](../../../tests/compiler/lsp/imports.lyr).
 - Lint on both dialects, ordinary S0 checks and S0 type rows depend only on the source. Cache successful filter results, including empty ones. The router still selects each occurrence and renders each response. [The edit trace](../../../tests/compiler/lsp/main.lyr) changes one byte, closes another document before undo and reopens the original URI with a different type.
 - Full-dialect completion retains the last list per snapshot. Compare the exact cursor
   and step-limit fields from the router, then add the new encoded ID to the saved
