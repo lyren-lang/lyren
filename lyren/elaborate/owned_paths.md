@@ -360,6 +360,12 @@ A function that takes the owner as its input can move the field, as
 [its twin](../../tests/soundness/ownership/destructor_popped_field_twin.lyr)
 does.
 
+A scheduled call on fields is the only end of its owner. The engines drop what
+is left of the value without its destructor, also if no field moved and
+the plan follows from a loan alone. RUN.PROG.876–879 in
+[owned_elements.lyr](../.x/tests/evaluation/programs/owned_elements.lyr) count
+the calls for elements of a vec and a channel and for such plans.
+
 ## An owner that a call borrows
 
 `look (file 3)` for a `look : ref file -> u32` leaves the owner with the caller, and the
