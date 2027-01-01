@@ -24,8 +24,10 @@ let env.std.(compress.fit, compress.fit.(room, tree))
 // The bytes and copies of one block, how often each symbol of its two alphabets stands,
 // and the code of each symbol: the bits in the order of the stream and, from the
 // seventeenth bit on, their number. A literal is its byte, and a copy is its length
-// with its distance from the ninth bit on.
+// with its distance from the ninth bit on. The heads say where three bytes last stood, so
+// they go on from block to block.
 let block := (
+  heads     : array u32 4096,
   tokens    : array u32 8192,
   literals  : array u32 288,
   distances : array u32 288,
@@ -51,23 +53,23 @@ let header := (
 // Put the stream of some bytes behind the bytes of a vec.
 let {pub} stream : mut {r} (vec u8) -> bytes -> () / alloc, fail oom, state r :=
   | xs data -> (
-    let heads  := mut (stack.array u32 4096);
     let held   := mut (stack.array u64 2);
     let work   := mut (block_room  ());
     let tables := mut (codes_room  ());
     let head   := mut (header_room ());
     let nodes  := mut (room        ());
-    blocks (slice.len data) 0 data heads work tables head nodes held xs;
+    blocks (slice.len data) 0 data work tables head nodes held xs;
     // Zeros up to a whole byte.
     put 0 7 held xs
   )
 
 let block_room : () -> block :=
   | () -> (
+    let heads  := stack.array u32 4096;
     let tokens := stack.array u32 8192;
     let lits   := stack.array u32 288;
     let fars   := stack.array u32 288;
-    (tokens := tokens, literals := lits, distances := fars)
+    (heads := heads, tokens := tokens, literals := lits, distances := fars)
   )
 
 let codes_room : () -> codes :=
@@ -97,19 +99,19 @@ let header_room : () -> header :=
 // Gather a block from a place on and write it, until the data ends. Each block takes a
 // byte at least, so the number of bytes bounds the blocks. Empty data makes one block.
 let blocks :
-  u32 -> u32 -> bytes -> mut {h} (array u32 4096) -> mut {b} block -> mut {c} codes ->
-    mut {d} header -> mut {t} tree -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
-    () / alloc, fail oom, state b, state c, state d, state h, state r, state t, state w :=
-  | left at data heads work tables head nodes held xs -> (
+  u32 -> u32 -> bytes -> mut {b} block -> mut {c} codes -> mut {d} header ->
+    mut {t} tree -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
+    () / alloc, fail oom, state b, state c, state d, state r, state t, state w :=
+  | left at data work tables head nodes held xs -> (
     zero 0 work.literals;
     zero 0 work.distances;
-    let (next, count) := gather 0 at data heads work;
+    let (next, count) := gather 0 at data work;
     // The end of the block is a symbol of its own.
     work.literals[256] := 1;
     match next < slice.len data ∧ 0 < left with
       | true  -> (
         write 0 count work tables head nodes held xs;
-        blocks (left - 1) next data heads work tables head nodes held xs
+        blocks (left - 1) next data work tables head nodes held xs
       )
       | false -> write 1 count work tables head nodes held xs
   )
@@ -123,17 +125,15 @@ let zero : u32 -> mut {a} (array u32 288) -> () / state a :=
 
 // From a place on: a copy if the three bytes there stood before, or else the byte. The
 // answer is the place behind the block and how many bytes and copies it has.
-let gather :
-  u32 -> u32 -> bytes -> mut {h} (array u32 4096) -> mut {b} block ->
-    (u32, u32) / state b, state h :=
-  | n at data heads work when n < 8192 ∧ at < slice.len data -> (
-    let count := found at data heads;
+let gather : u32 -> u32 -> bytes -> mut {b} block -> (u32, u32) / state b :=
+  | n at data work when n < 8192 ∧ at < slice.len data -> (
+    let count := found at data work.heads;
     match count with
       | 0 -> (
         let byte := u32 data[at];
         work.tokens[n] := byte;
         tally byte work.literals;
-        gather (n + 1) (at + 1) data heads work
+        gather (n + 1) (at + 1) data work
       )
       | _ -> (
         work.tokens[n] := count;
@@ -142,10 +142,10 @@ let gather :
         tally symbol work.literals;
         let far := (count >> 9) - 1;
         tally (distance_symbol far (distance_bits far)) work.distances;
-        gather (n + 1) (at + (count & 511)) data heads work
+        gather (n + 1) (at + (count & 511)) data work
       )
   )
-  | n at _ _ _ -> (at, n)
+  | n at _ _ -> (at, n)
 
 let tally : u32 -> mut {a} (array u32 288) -> () / state a :=
   | symbol counts when symbol < 288 -> (
@@ -269,6 +269,19 @@ let least : u32 -> u32 -> u32 :=
   | a b when a < b -> a
   | _ b            -> b
 
+let kept_lengths : u32 -> ref (array u8 288) -> u32 :=
+  | n lengths when 4 < n -> (
+    let symbol := listed (n - 1);
+    match symbol < 288 with
+      | true  -> (
+        match lengths[symbol] with
+          | 0 -> kept_lengths (n - 1) lengths
+          | _ -> n
+      )
+      | false -> n
+  )
+  | n _ -> n
+
 // The header lists the lengths of the code for lengths in this order, so that those
 // which rarely stand come last and can be left out.
 let listed : u32 -> u32 :=
@@ -292,19 +305,6 @@ let listed : u32 -> u32 :=
   | 17 -> 1
   | _  -> 15
 
-let kept_lengths : u32 -> ref (array u8 288) -> u32 :=
-  | n lengths when 4 < n -> (
-    let symbol := listed (n - 1);
-    match symbol < 288 with
-      | true  -> (
-        match lengths[symbol] with
-          | 0 -> kept_lengths (n - 1) lengths
-          | _ -> n
-      )
-      | false -> n
-  )
-  | n _ -> n
-
 let clen :
   u32 -> u32 -> ref header -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
     () / alloc, fail oom, state r, state w :=
@@ -317,13 +317,6 @@ let clen :
   )
   | _ _ _ _ _ -> ()
 
-// How many bits stand behind a symbol of the code for lengths.
-let behind : u32 -> u32 :=
-  | 16 -> 2
-  | 17 -> 3
-  | 18 -> 7
-  | _  -> 0
-
 let header_cost : u32 -> u32 -> ref header -> u32 :=
   | at items head when at < items ∧ at < 320 -> (
     let symbol := head.items[at] & 255;
@@ -333,6 +326,13 @@ let header_cost : u32 -> u32 -> ref header -> u32 :=
     own + behind symbol + header_cost (at + 1) items head
   )
   | _ _ _ -> 0
+
+// How many bits stand behind a symbol of the code for lengths.
+let behind : u32 -> u32 :=
+  | 16 -> 2
+  | 17 -> 3
+  | 18 -> 7
+  | _  -> 0
 
 let items_out :
   u32 -> u32 -> ref header -> mut {w} (array u64 2) -> mut {r} (vec u8) ->
