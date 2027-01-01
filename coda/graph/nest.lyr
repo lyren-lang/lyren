@@ -24,9 +24,23 @@ let env.package.graph.outgoing
 let env.package.graph.pressure
 
 // High bit distinguishes a loop. The next bit selects a prefix.
-// Then six bits of cost and eight of block count. All other guest
-// marks use only the low half.
+// Then six bits of cost and eight for the plan: four of block count,
+// one for an accessor and one if it goes to calls outside of loops
+// as well. All other guest marks use only the low half.
 let {pub} flag := 32768
+
+let {pub} blocks_in : u32 -> u32 :=
+  | mark -> mark % 16
+
+let accessor := 16
+
+let anywhere := 32
+
+let {pub} is_accessor : u32 -> bool :=
+  | mark -> mark / accessor % 2 = 1
+
+let {pub} goes_anywhere : u32 -> bool :=
+  | mark -> mark / anywhere % 2 = 1
 
 // A guarded retry copies at least four blocks. Three identifies an
 // entry, a shared return and the fallback call in graft.lyr.
@@ -70,7 +84,9 @@ let {pub} choose : bytes -> u32 -> u32 -> bool -> u32 :=
           | _                                -> false;
       let cost := scored b table at list count raw eligible;
       let _    := match cost with
-        | 0 -> guarded b at f list count (work - 16 * count)
+        | 0 -> match opens b at f list count with
+          | 0 -> guarded b at f list count (work - 16 * count)
+          | _ -> 0
         | _ -> (
           let _ := names.set_values b f work;
           names.set_mark b f (flag + 256 * cost + count)
@@ -186,6 +202,125 @@ let body : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
       | _ when op - 40 < 4 -> body b next (cost + 1) size
       | _                  -> (0, 0, 0)
   )
+
+// An accessor asks one question and has the answer on the next block,
+// as a read that first tests an index. Blocks zero and one are copied
+// and the call stays for all others. The entry may compute and read,
+// so it can run twice without threads. Block one is closed, so what it
+// does happens once. Both run in any case, and the price is only the
+// size of the code. In a loop each accessor may go. Elsewhere it has
+// to give a tag that is 0 here and another literal on a later return,
+// since the test of the tag goes with the call then.
+let most_accessor := 24
+
+let opens : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at f list count -> match true with
+    | _ when count < 4                 -> 0
+    | _ when 64 < count                -> 0
+    | _ when 4 < cells.load b (at + 2) -> 0
+    | _ -> (
+      let given := cells.load b (list + 2);
+      let entry := code.after_list b (list + 2);
+      let (last, v, cost) := opening b entry given direct_blocks;
+      match true with
+        | _ when last = 0 -> 0
+        | _ when misses (asks_last b last v) -> 0
+        | _ -> (
+          let way := code.after_ending b last;
+          let (stop, weight, _) := body b (code.after_list b way) cost v;
+          match stop with
+            | 0 -> 0
+            | _ when 0 < cells.load b way                -> 0
+            | _ when misses (code.operation b stop = 22) -> 0
+            | _ when most_accessor < weight              -> 0
+            | _ -> mark_accessor b at f list count stop weight
+        )
+    )
+
+let mark_accessor : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at f list count stop weight -> (
+    let behind := code.after_ending b stop;
+    let fails  := fails_behind b list behind (count - 2);
+    let plan   := match tag_of b list stop with
+      | 1 when fails -> accessor + direct_blocks + anywhere
+      | _            -> accessor + direct_blocks;
+    let _ := names.set_values b f ((behind - at) / 2 + extra_work);
+    let _ := names.set_mark b f (stand.guarded_prefix + 256 * weight + plan);
+    1
+  )
+
+// Computations and plain reads up to a switch. The number of the next value and the cost
+// stand beside its place, which is 0 for anything else.
+let opening : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at v cost -> (
+    let op := code.operation b at;
+    let (next, size) := code.step b at v;
+    match true with
+      | _ when most_accessor < cost -> (0, 0, 0)
+      | _ when op = 24              -> (at, v, cost)
+      | _ when next = at            -> (0, 0, 0)
+      | _ when op = 0               -> opening b next size cost
+      | _ when op < 21              -> opening b next size (cost + 1)
+      | _ when get (b, places.threads) = 0 -> match op with
+        | 27 -> opening b next size (cost + 1)
+        | 28 -> opening b next size (cost + 1)
+        | 40 -> opening b next size (cost + 1)
+        | 41 -> opening b next size (cost + 1)
+        | _  -> (0, 0, 0)
+      | _                                  -> (0, 0, 0)
+  )
+
+// Whether a switch tests the comparison in front of it, goes to block one if that holds and
+// to block two if not, with no arguments.
+let asks_last : bytes -> u32 -> u32 -> bool :=
+  | b last v -> match true with
+    | _ when misses (cells.load b (last + 2) = v - 1) -> false
+    | _ when misses (cells.load b (last + 4) = 1)     -> false
+    | _ when 0 < cells.load4 b (last + 6)             -> false
+    | _ when misses (cells.load4 b (last + 10) = 2)   -> false
+    | _ when misses (cells.load4 b (last + 14) = 1)   -> false
+    | _ -> code.operation b (last - 6) - 14 < 4
+
+// What the first of several results of a return is: 1 for the literal 0, 2 for another one
+// and 0 for anything else. A literal can stand in any block in front of it.
+let tag_of : bytes -> u32 -> u32 -> u32 :=
+  | b list last -> match cells.load b (last + 2) with
+    | n when n < 2 -> 0
+    | _ -> literal_in b (list + 2) (cells.load b list) 0 (cells.load b (last + 4))
+
+let literal_in : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at left v wanted -> match left with
+    | 0 -> 0
+    | _ -> (
+      let from := code.after_list b at;
+      let (place, last, next) := find_value b from (v + cells.load b at) wanted;
+      match place with
+        | 0 -> literal_in b (code.after_ending b last) (left - 1) next wanted
+        | _ when 0 < cells.load b place        -> 0
+        | _ when 0 < cells.load4 b (place + 2) -> 2
+        | _                                    -> 1
+    )
+
+// The instruction that gives a value or 0, and if it is not in the block the ending and the
+// number of the value behind that.
+let find_value : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at v wanted -> (
+    let (next, size) := code.step b at v;
+    match true with
+      | _ when next = at  -> (0,  at, v)
+      | _ when v = wanted -> (at, at, v)
+      | _                 -> find_value b next size wanted
+  )
+
+let fails_behind : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b list at left -> match left with
+    | 0 -> false
+    | _ -> (
+      let last := code.after_list b at |> code.ending b;
+      match code.operation b last with
+        | 22 when tag_of b list last = 2 -> true
+        | _ -> fails_behind b list (code.after_ending b last) (left - 1)
+    )
 
 // The entry only forwards arguments to block one. A single unsigned
 // comparison there takes the fast edge to block two or falls back to
@@ -354,12 +489,13 @@ let {pub} pays : bytes -> u32 -> u32 -> u32 -> bool :=
       | _ when stand.guarded_prefix - 1 < mark -> match true with
         | _ when 6 < count -> false
         | _ when cells.load b (at + 2) = stand.name b -> false
-        | _ when again b at           -> false
+        | _ when again b at -> false
+        | _ when is_accessor mark     -> match declined b at mark n with
+          | true  -> false
+          | false -> fits b room
         | _ when 5 + 3 * count < cost -> false
         | _ when loses b at mark n    -> false
-        | _ -> match room < cells.load b places.value_count + 48 with
-          | true  -> pressure.current b + 48 < room + 1
-          | false -> true
+        | _                           -> fits b room
       | _ when 5 < count -> false
       // For large callers, require the copy to pay without speculating
       // on specialization. Measure the peak once and leave the same
@@ -371,11 +507,36 @@ let {pub} pays : bytes -> u32 -> u32 -> u32 -> bool :=
       | _ -> cost < 6 + 3 * count + bonus b (at + 6) count
   )
 
+let fits : bytes -> u32 -> bool :=
+  | b room -> match room < cells.load b places.value_count + 48 with
+    | true  -> pressure.current b + 48 < room + 1
+    | false -> true
+
+// Whether the accessor has been asked already, and this is the call that stayed. Block n
+// stands on the zero edge of the same comparison then.
+let declined : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at mark n -> match n with
+    | 0 -> false
+    | _ -> (
+      let last := flow.parent b n |> flow.ending b;
+      let list := names.code b (cells.load b (at + 2)) |> code.blocks b;
+      let own  := code.after_list b (list + 2) |> code.ending b;
+      match true with
+        | _ when misses (code.operation b last = 24)    -> false
+        | _ when misses (cells.load b (last + 4) = 1)   -> false
+        | _ when 0 < cells.load4 b (last + 6)           -> false
+        | _ when misses (cells.load4 b (last + 10) = n) -> false
+        | _ -> (
+          let asked := stand.definition b (cells.load b (last + 2));
+          stand.is_operation b asked (cells.load b (own - 6))
+        )
+    )
+
 // After retest removes a known result the fallback may itself end
 // with a switch. Do not insert a second copy on the default edge of
 // an unsigned comparison, even when the original jump has gone.
 let loses : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b at mark n -> match mark % 256 with
+  | b at mark n -> match blocks_in mark with
     | k when k = direct_blocks -> match n with
       | 0 -> false
       | _ -> guarded_default b n

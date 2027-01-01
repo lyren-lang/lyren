@@ -36,22 +36,35 @@ let rows     := row_count + 4
 
 let row_room := 1000
 
-// The first place behind the rows, followed by an optional guarded join bypass.
-let bypass_flag   := rows + 40 * (row_room + 1)
+// Behind the rows stand the bypasses of joins, see take_bypass: their number and then
+// seven words for each.
+let bypass_count := rows + 40 * (row_room + 1)
 
-let bypass_way    := bypass_flag + 4
+let bypasses     := bypass_count + 4
 
-let bypass_chosen := bypass_flag + 8
+let bypass_bytes := 28
 
-let bypass_target := bypass_flag + 12
+let bypass_room  := 16
 
-let bypass_param  := bypass_flag + 16
+let {pub} stop   := bypasses + bypass_bytes * bypass_room
 
-let bypass_arg    := bypass_flag + 20
+// The words of a bypass: the edge that goes past the join, the edge of the switch in the
+// join to the same arm, this arm, the input of the join that goes along and what the first
+// edge gives for it. The writer keeps the number that the input has elsewhere, and one more
+// than the number that it has in the arm.
+let {pub} by_way    := 0
 
-let bypass_old    := bypass_flag + 24
+let {pub} by_chosen := 4
 
-let {pub} stop    := bypass_flag + 28
+let {pub} by_target := 8
+
+let {pub} param_of  := 12
+
+let {pub} arg_of    := 16
+
+let {pub} old_of    := 20
+
+let {pub} new_of    := 24
 
 let row : u32 -> u32 :=
   | r -> rows + 40 * r
@@ -59,64 +72,69 @@ let row : u32 -> u32 :=
 let {pub} begin : bytes -> u32 :=
   | b -> (
     let _ := stand.mark_detours b;
-    let _ := cells.store4 b bypass_flag 0;
+    let _ := cells.store4 b bypass_count 0;
     cells.store4 b row_count 0
   )
 
-// Record a zero-duplication bypass of a guarded join: redirect `way` to `target(arg)`,
-// add one parameter matching `param` to `target`, and pass `param` on `chosen`.
+// Let an edge go past a join to the arm of its switch, and give the arm one more input for
+// an input of the join. Several edges can go to one arm if they give the same input. Return
+// 0 if there is no room or the arm has another input already.
 let {pub} take_bypass : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b way chosen target param arg -> (
-    let _ := cells.store4 b bypass_way    way;
-    let _ := cells.store4 b bypass_chosen chosen;
-    let _ := cells.store4 b bypass_target target;
-    let _ := cells.store4 b bypass_param  param;
-    let _ := cells.store4 b bypass_arg    arg;
-    cells.store4 b bypass_flag 1
+    let count := cells.load4 b bypass_count;
+    let same  := find_bypass b by_target target;
+    let fits  := match same with
+      | 0 -> true
+      | r -> cells.load4 b (r + param_of) = param;
+    match true with
+      | _ when count = bypass_room -> 0
+      | _ when fits -> (
+        let r := bypasses + bypass_bytes * count;
+        let _ := cells.store4 b (r + by_way)    way;
+        let _ := cells.store4 b (r + by_chosen) chosen;
+        let _ := cells.store4 b (r + by_target) target;
+        let _ := cells.store4 b (r + param_of)  param;
+        let _ := cells.store4 b (r + arg_of)    arg;
+        let _ := cells.store4 b (r + new_of)    0;
+        let _ := cells.store4 b bypass_count (count + 1);
+        1
+      )
+      | _           -> 0
   )
 
-let {pub} has_bypass : bytes -> bool :=
-  | b -> match stand.has_detours b with
-    | false -> false
-    | true  -> cells.load b bypass_flag = 1
+// The first bypass with this place or number in one of its words, or 0.
+let {pub} find_bypass : bytes -> u32 -> u32 -> u32 :=
+  | b word wanted -> match stand.has_detours b with
+    | false -> 0
+    | true  -> seek_bypass b word wanted (cells.load4 b bypass_count) bypasses
 
-let {pub} is_bypass_way : bytes -> u32 -> bool :=
-  | b at -> match has_bypass b with
-    | false -> false
-    | true  -> cells.load4 b bypass_way = at
+let seek_bypass : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b word wanted left r -> match left with
+    | 0 -> 0
+    | _ when cells.load4 b (r + word) = wanted -> r
+    | _ -> seek_bypass b word wanted (left - 1) (r + bypass_bytes)
 
-let {pub} is_bypass_chosen : bytes -> u32 -> bool :=
-  | b at -> match has_bypass b with
-    | false -> false
-    | true  -> cells.load4 b bypass_chosen = at
+// One plus the number of the word in a block that the arm of a bypass dominates, or 0.
+let {pub} word_in : bytes -> u32 -> u32 -> u32 :=
+  | b r n -> match flow.dominates b (cells.load4 b (r + by_target)) n with
+    | true  -> cells.load4 b (r + new_of)
+    | false -> 0
 
-let {pub} is_bypass_target : bytes -> u32 -> bool :=
-  | b n -> match has_bypass b with
-    | false -> false
-    | true  -> cells.load4 b bypass_target = n
-
-let {pub} get_bypass_target : bytes -> u32 :=
-  | b -> cells.load4 b bypass_target
-
-let {pub} get_bypass_param : bytes -> u32 :=
-  | b -> cells.load4 b bypass_param
-
-let {pub} get_bypass_arg : bytes -> u32 :=
-  | b -> cells.load4 b bypass_arg
-
-let {pub} get_bypass_old : bytes -> u32 :=
-  | b -> cells.load4 b bypass_old
-
-let {pub} set_bypass_old : bytes -> u32 -> u32 :=
-  | b v -> cells.store4 b bypass_old v
-
-let {pub} bypass_is_active : bytes -> bool :=
-  | b -> match has_bypass b with
-    | false -> false
-    | true  -> cells.load b (bypass_flag + 2) = 1
-
-let {pub} set_bypass_active : bytes -> u32 -> u32 :=
-  | b flag -> cells.store b (bypass_flag + 2) flag
+// Go through the bypasses whose arm is written: the next one behind r, or the first one
+// behind 0.
+let {pub} next_bypass : bytes -> u32 -> u32 :=
+  | b r -> (
+    let next := match r with
+      | 0 -> bypasses
+      | _ -> r + bypass_bytes;
+    let count := match stand.has_detours b with
+      | false -> 0
+      | true  -> cells.load4 b bypass_count;
+    match true with
+      | _ when bypasses + bypass_bytes * count < next + 1 -> 0
+      | _ when cells.load4 b (next + new_of) = 0          -> next_bypass b next
+      | _                                                 -> next
+  )
 
 // A free row, or 0 if all are taken. It stays free until an edge gets it.
 let {pub} free_row : bytes -> u32 :=

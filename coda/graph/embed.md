@@ -334,6 +334,43 @@ saved cycles at seven placements and added 496 object bytes. Repeating
 the original executable changed cycles by −0.75%. The other eleven
 Full ports and the connected components program kept identical Wire.
 
+### Accessors
+
+A read often asks one question and has the answer in the next block, as one of a near table
+with a far one behind it, or an index that can be out of range:
+
+```text
+block 0  { ... a = i < length; switch a { 0 -> block 2; default -> block 1 } }
+block 1  { ... return 0, word }
+block 2  { the far table, or the error with the tag 1 }
+```
+
+[nest.lyr](nest.lyr) copies blocks 0 and 1, and a call stays for everything from block 2 on.
+Block 0 may hold computations and plain reads and no other action, for it runs again in the
+call. With threads it may not read, since another one could write in between. Its last
+comparison leads to block 1 if it holds and to block 2 if not, without arguments. Block 1
+makes no call and returns. So both run in any case, and the copy takes as many steps as the
+callee does, less the call. Its price is the size of the code alone: a weight of 24 at most,
+with three for the blocks.
+
+In a loop each such function goes. Elsewhere it needs a tag, two results or more whose first
+one is the literal 0 in block 1 and another literal in a later return. There the test of the
+tag goes as well, since [`retest`](thread.md#a-join-of-an-answer-and-a-word) leads the copied
+way past it. The call that stays stands on the zero edge of the same comparison, and a later
+`nest` knows it by that.
+
+The program of #10701 has a hundred functions with ten such reads each, a loop and two
+functions that call each other. It takes 2,130 instead of 2,570 million instructions on
+x86-64, counted in QEMU, and 2,412 instead of 2,803 on an Apple M2 Max, with the same answer.
+Its code grows from 66 to 113 KB. No program of [Are We Fast Yet](../../.x/bench/awfy/README.md)
+changes. Of the [library programs](../../.x/bench/std) six take up to 2.8 percent fewer
+instructions, `spans` 0.1 percent more.
+
+A leaf with two ways and no tag, as the lookup in two tables there, stays a call outside of
+loops if `absorb` has no room for it. With copies of it behind the accessors all 259 calls
+went, but the program took 2,372 instead of 2,366 million instructions on the M2 Max and as
+many cycles, and its file grew from 133 to 166 KB.
+
 ### Shared returns
 
 In [Documents](../../.x/bench/std/documents.lyr) many small writes fit

@@ -53,7 +53,7 @@ once, also one that many others need.
 ## A join of an answer and a word
 
 A `match` that gives a word and an answer, such as `(w, w < 512)` on one side and `(0, true)`
-on the other, becomes a join of two inputs that only switches on the answer:
+on the other, becomes a join that only switches on the answer:
 
 ```text
 block 1       { ... a = w < 512; jump block 2 (w, a) }
@@ -61,12 +61,21 @@ block 2 (p,q) { switch q { 0 -> block 4; default -> block 3 } }
 ```
 
 The edge with the literal answer cannot pass block 2 as above, since block 3 reads p. So it
-goes straight to block 3, and p goes along as an input of that block, which the other edge
-gives as well. Then block 2 has one way in and ends with block 1, so the comparison there
-stands at the switch and needs no register. This asks for exactly two edges into the join,
-an arm without inputs or other ways in, and that nobody reads p but in what this arm
-dominates, and nobody q at all. Each run of the pass does one such join for a function.
-[answered_join](../../tests/compiler/coda/graph/modules/answered_join.coda) has the cases.
+goes straight to block 3, and p goes along as an input of that block, which the other edges
+give as well. If one way into block 2 is left, it ends with block 1, so the comparison there
+stands at the switch and needs no register. This asks for an arm without inputs or other
+ways in, and that nobody reads p but in what this arm dominates, and nobody any other input
+of the join. It can have up to four, as the tag, the value and the error of a call that
+fails have three. A run of the pass leads up to 16 edges past joins in a function, and
+several of them can go to one arm. An arm can lie in another one, so
+[rewrite.lyr](rewrite.lyr) asks for each block which arms dominate it before it numbers p.
+Two arms can take the same word. Each then has its own number for it, and a block of one arm
+must not get that of the other, which the verifier would not always notice.
+[answered_join](../../tests/compiler/coda/graph/modules/answered_join.coda) and
+[both_arms](../../tests/compiler/coda/graph/modules/both_arms.coda) have the cases.
+
+`retest` does the same behind [`nest`](embed.md#accessors), where the copied way of a read
+ends with a literal tag.
 
 [detours.lyr](detours.lyr) keeps the way of each such edge until
 [rewrite.lyr](rewrite.lyr) writes the function. If a mistake in the search let an edge
