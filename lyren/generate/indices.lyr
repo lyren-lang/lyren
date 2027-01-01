@@ -12,6 +12,9 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
+// The current signature of an immutable tuple, see guarded_indices.lyr.
+let generate_initializer := 26020
+
 let written_length : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b index feature at -> match index with
     | 0 -> lacking g feature at
@@ -57,9 +60,84 @@ let index_declaration : bytes -> bytes -> u32 -> u32 :=
     | _ -> find_declared g b (meant_name g b name)
 
 let index_constant : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b name feature -> match index_declaration g b name with
-    | 0        -> input_number g b name feature
-    | declared -> index_number g b (declared_value g (declared - 1)) feature
+  | g b name feature -> match component_index g b name with
+    | 0 -> match index_declaration g b name with
+      | 0        -> input_number g b name feature
+      | declared -> index_number g b (declared_value g (declared - 1)) feature
+    | number -> index_numeral g b number feature
+
+// A bare second part makes the first name a binder alone, as in
+// (n : nat, array u8 n, fin n). Otherwise keep the written labels.
+let written_owner : bytes -> bytes -> u32 -> u32 :=
+  | g b first -> match sibling_of b first with
+    | 0 -> labels_owner g b first
+    | second when 0 < part_label b second  -> labels_owner g b first
+    | _ when 0 < initializer_for g b first -> 0
+    | _                                    -> labels_owner g b first
+
+let component_index : bytes -> bytes -> u32 -> u32 :=
+  | g b name -> match initializer_for g b name with
+    | 0 -> 0
+    | signature -> (
+      let part  := first_part b (first_child  b signature);
+      let value := first_part b (next_sibling b signature);
+      earlier_index g b name part value 0 0
+    )
+
+// A named type or constant can send the reader to another declaration.
+// An index there cannot name a component of this initializer.
+let initializer_for : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> match load_word g generate_initializer with
+    | 0 -> 0
+    | signature -> (
+      let root := first_child b signature;
+      let at   := node_start b node;
+      match true with
+        | _ when at < node_start b root -> 0
+        | _ when at < node_end b root   -> signature
+        | _                             -> 0
+    )
+
+// Follow the parts of the type and literal together down to the use.
+// Only a preceding part binds the name. Keep the closest binder, even
+// when it hides an outer component or its value is not a literal.
+let earlier_index :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b name part value binder given -> match true with
+    | _ when part = 0 -> component_literal g b binder given
+    | _ when opposite (generation_step g (node_start b name)) -> 0
+    | _ when node_start b name < node_end b part -> (
+      let inner := first_part b (part_written b part);
+      let item  := match value with
+        | 0 -> 0
+        | _ -> first_part b (part_value b value);
+      earlier_index g b name inner item binder given
+    )
+    | _ -> (
+      let label := part_label b part;
+      let (head, item) := match label with
+        | 0 -> (binder, given)
+        | _ when same_spelling b label name -> (part, value)
+        | _                                 -> (binder, given);
+      earlier_index g b name (next_sibling b part) (sibling_of b value) head item
+    )
+
+let component_literal : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b part value -> match part with
+    | 0                -> 0
+    | _ when value = 0 -> lacking g lacking_expression (node_start b part)
+    | _ -> (
+      let at   := node_start b part;
+      let ty   := unwrapped b (part_written b part);
+      let size := unwrapped b (part_value   b value);
+      match true with
+        | _ when opposite (node_kind b size = tree_number) ->
+          lacking g lacking_expression at
+        | _ when opposite (prelude_code b ty = word_nat)   ->
+          lacking g lacking_expression at
+        | _ when kept_written g b ty lacking_expression = type_nat -> size
+        | _ -> lacking g lacking_expression at
+    )
 
 let input_number : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b name feature -> (
