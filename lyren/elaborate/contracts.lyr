@@ -13,7 +13,8 @@
 //
 // A bound that is too small for some run is rejected. A contract is unsupported if the
 // count is loose, if the count or the bound is outside of what is read here, and if it
-// names a quantity other than requests.
+// names a quantity other than requests. So is a value that promises a quantity in any
+// other way, as from a let or a match in cost, since nothing would check the promise.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes)
@@ -133,11 +134,85 @@ let check_contracts : bytes -> bytes -> u32 -> u32 :=
       let value := declaration_value e index;
       let _     := match true with
         | _ when elaborate_failed e -> 0
+        | _ when promises_quantity b e index ->
+          unsupported e missing_clause_set (promise_start b value)
         | _ when opposite (declaration_kind e index = kind_library) -> 0
         | _ when states_contract b e value -> check_contract b e value
         | _                                -> 0;
       check_contracts b e (index + 1)
     )
+
+// Whether a value without a written type gives a function as its subject and a quantity
+// in its cost, by the types of both. Only a type tells what a let, a match, a name or a
+// call gives. A record with other fields in its cost is an ordinary one.
+let promises_quantity : bytes -> bytes -> u32 -> bool :=
+  | b e index -> match true with
+    | _ when opposite (declaration_kind e index = kind_value)           -> false
+    | _ when 0 < declaration_signature b (declaration_name e index)     -> false
+    | _ when opposite (type_kind e (value_type e index) = type_product) -> false
+    | _ -> (
+      let whole   := value_type e index;
+      let subject := labeled_type b e whole 7
+        (packed 115 117 98 106) (packed 101 99 116 0);
+      let cost := labeled_type b e whole 4 (packed 99 111 115 116) 0;
+      match true with
+        | _ when subject = 0 -> false
+        | _ when cost = 0    -> false
+        | _ when opposite (type_kind e subject = type_arrow) -> false
+        | _                                                  -> gives_quantity b e cost
+    )
+
+let value_type : bytes -> u32 -> u32 :=
+  | e index -> match declaration_type e index with
+    | 0  -> 0
+    | ty -> resolve e ty
+
+// The type of the component of a product with this label, or zero, see labeled_element.
+let labeled_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e component length first second -> match component with
+    | 0 -> 0
+    | _ -> (
+      let label := component_label e component;
+      let named := match label with
+        | 0 -> false
+        | _ -> text_is b label length first second;
+      match named with
+        | true  -> resolve e (type_first e component)
+        | false -> labeled_type b e (type_second e component) length first second
+    )
+
+// Whether a type is a product or a record with a quantity, or a function that gives one.
+let gives_quantity : bytes -> bytes -> u32 -> bool :=
+  | b e ty -> match type_kind e ty = type_arrow with
+    | true  -> gives_quantity b e (resolve e (type_second e ty))
+    | false -> match type_kind e ty = type_product with
+      | true  -> labels_quantity b e ty
+      | false -> fields_quantity b e (fields_of e ty)
+
+let labels_quantity : bytes -> bytes -> u32 -> bool :=
+  | b e component -> match component with
+    | 0 -> false
+    | _ -> match component_label e component with
+      | 0 -> labels_quantity b e (type_second e component)
+      | label when is_quantity b label -> true
+      | _                              -> labels_quantity b e (type_second e component)
+
+let fields_quantity : bytes -> bytes -> u32 -> bool :=
+  | b e field -> match field with
+    | 0 -> false
+    | _ when is_quantity b (field_name b (field_element e field)) -> true
+    | _ -> fields_quantity b e (next_field e field)
+
+// The cost of such a value, or the whole value if that is no product.
+let promise_start : bytes -> u32 -> u32 :=
+  | b value -> (
+    let cost := labeled_element b (record_elements b value) 4
+      (packed 99 111 115 116) 0
+      |> element_value b;
+    match cost with
+      | 0 -> node_start b value
+      | _ -> node_start b cost
+  )
 
 let check_contract : bytes -> bytes -> u32 -> u32 :=
   | b e value -> (
