@@ -1,0 +1,173 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(
+  back, same_number, at_most, at_least, chained, minus, minus_law, remainder,
+  remainder_below, only_remainder, small,
+)
+let env.cases.(void)
+let env.divisors.(dvd, prime, image)
+let env.powers.(pow, pow_mul, pow_one, mul_pow, exceeds, modulo, modulo_pow)
+let env.orders.(unity)
+let env.squares.(square, euler_criterion)
+let env.rsa.(crypt, modulo_again, crypt_twice, key_exchange, same_power)
+
+// Mental poker of Shamir, Rivest and Adleman (1979). Two players share a prime p, and
+// each one encrypts a card m below p with a power e of their own and decrypts with a
+// power d, where e * d is 1 more than a multiple of p - 1. The two ciphers commute, so
+// one player can encrypt and shuffle the deck, the other one picks and encrypts a
+// card, and each removes a layer in any order. Shamir's three-pass protocol sends a
+// message in the same way, without a shared key. Lipton (1981) saw that the cipher
+// keeps whether a card is a square modulo p, and Euler's criterion reads this from the
+// ciphertext with the power (p - 1) / 2. So the cards must be all squares or all not.
+//
+// A key for the prime p: e * d is 1 more than a multiple of p - 1.
+let {pub} key : nat -> nat -> nat -> type 0 :=
+  | p e d -> exceeds (minus p 1) (e * d) 1
+
+// d undoes e for each number, up to its remainder.
+let {pub} undone :
+  ∀ (p e d m : nat) ->
+    prime p -> key p e d -> crypt p d (crypt p e m) = remainder m p := opaque
+      | p e d m h v ->
+        chained (crypt_twice p e d m h.0) (
+          chained (image (| (t : nat) -> crypt p t m) v.1) (same_power p m v.0 h)
+        )
+
+// So d takes each card back.
+let {pub} decrypts :
+  ∀ (p e d m : nat) -> prime p -> key p e d -> m < p -> crypt p d (crypt p e m) = m :=
+  opaque
+    | p e d m h v l -> chained (undone p e d m h v) (small p m m refl l)
+
+// A ciphertext is a card again.
+let {pub} below : ∀ (p e m : nat) -> prime p -> crypt p e m < p := opaque
+  | p e m h -> remainder_below (pow m e) p h.0
+
+// The cipher keeps the cards of a deck apart, so the encrypted deck is a deck.
+let {pub} distinct :
+  ∀ (p e d m k : nat) ->
+    prime p -> key p e d -> m < p -> k < p -> crypt p e m = crypt p e k -> m = k :=
+  opaque
+    | p e d m k h v l j s ->
+      chained (back (decrypts p e d m h v l)) (
+        chained (image (| (t : nat) -> crypt p d t) s) (decrypts p e d k h v j)
+      )
+
+// The two players remove their layers in either order: Alice encrypts with a, Bob
+// with b, Alice removes a with c and Bob removes b with d. Shamir's three-pass
+// protocol and each card that Bob picks from the deck of Alice work this way.
+let {pub} three_pass :
+  ∀ (p a c b d m : nat) ->
+    prime p -> key p a c -> key p b d -> m < p ->
+    crypt p d (crypt p c (crypt p b (crypt p a m))) = m := opaque
+      | p a c b d m h u v l ->
+        chained (
+          image (| (t : nat) -> crypt p d (crypt p c t)) (key_exchange p m a b h.0)
+        ) (
+          chained (
+            image (| (t : nat) -> crypt p d t) (
+              decrypts p a c (crypt p b m) h u (below p b m h)
+            )
+          ) (decrypts p b d m h v l)
+        )
+
+// A square stays a square under each power.
+let {pub} kept : ∀ (p e m : nat) -> prime p -> square p m -> square p (crypt p e m) :=
+  opaque
+    | p e m h s -> (
+      pow s.0 e,
+      chained (image (| (t : nat) -> remainder t p) (back (mul_pow s.0 s.0 e))) (
+        chained (
+          modulo_pow p (s.0 * s.0) m e h.0 s.1
+        ) (back (modulo_again p (pow m e) h.0))
+      ),
+    )
+
+// And a card whose ciphertext is a square was one, since d undoes e.
+let {pub} revealed :
+  ∀ (p e d m : nat) -> prime p -> key p e d -> square p (crypt p e m) -> square p m :=
+  opaque
+    | p e d m h v s -> (
+      (kept p d (crypt p e m) h s).0,
+      chained (kept p d (crypt p e m) h s).1 (
+        chained (
+          image (| (t : nat) -> remainder t p) (undone p e d m h v)
+        ) (modulo_again p m h.0)
+      ),
+    )
+
+// A power of a number whose power k is 1 has the power k 1 as well.
+let raised : ∀ (p e x k : nat) -> 1 ≤ p -> unity p x k -> unity p (crypt p e x) k :=
+  opaque
+    | p e x k o w ->
+      chained (modulo_pow p (crypt p e x) (pow x e) k o (modulo_again p (pow x e) o)) (
+        chained (image (| (t : nat) -> remainder t p) (pow_mul x e k)) (
+          chained (image (| (t : nat) -> remainder t p) (back (pow_mul x k e))) (
+            chained (modulo_pow p (pow x k) 1 e o w) (
+              image (| (t : nat) -> remainder t p) (pow_one e)
+            )
+          )
+        )
+      )
+
+// Lipton's attack: modulo a prime n + 1 = 2 * h + 1, the power h of a ciphertext is 1
+// if and only if its card is a square. Anybody can compute this power without the key.
+let {pub} leak :
+  ∀ (n h e d m : nat) ->
+    prime (n + 1) -> 2 * h = n -> key (n + 1) e d -> (dvd (n + 1) m -> void) ->
+    (
+      square (n + 1) m -> unity (n + 1) (crypt (n + 1) e m) h,
+      unity (n + 1) (crypt (n + 1) e m) h -> square (n + 1) m,
+    ) :=
+  opaque
+    | n h e d m g t v no -> (
+      | (s : square (n + 1) m) ->
+        raised (n + 1) e m h g.0 ((euler_criterion n h m g t no).0 s),
+      | (w : unity (n + 1) (crypt (n + 1) e m) h) ->
+        (euler_criterion n h m g t no).1 (
+          chained (
+            back (
+              modulo_pow (n + 1) (crypt (n + 1) d (crypt (n + 1) e m)) m h g.0 (
+                chained (
+                  image (| (r : nat) -> remainder r (n + 1)) (undone (n + 1) e d m g v)
+                ) (modulo_again (n + 1) m g.0)
+              )
+            )
+          ) (raised (n + 1) d (crypt (n + 1) e m) h g.0 w)
+        ),
+    )
+
+// 3 * 7 is 1 more than twice 10.
+let ten : key 11 3 7 := (
+  2,
+  same_number (3 * 7) (1 + minus 11 1 * 2) (
+    2 * at_least (minus_law 11 1 refl)
+  ) (2 * at_most (minus_law 11 1 refl)),
+)
+
+// With p = 11 and the key 3 and 7, the squares 1, 3, 4, 5 and 9 go to 1, 5, 9, 4 and 3,
+// the squares again.
+let {pub} eleven :
+  (
+    key 11 3 7,
+    (
+      crypt 11 3 1 = 1,
+      crypt 11 3 3 = 5,
+      crypt 11 3 4 = 9,
+      crypt 11 3 5 = 4,
+      crypt 11 3 9 = 3,
+    ),
+  ) :=
+  (
+    ten,
+    (
+      only_remainder (pow 1 3) 11 0  1 refl refl,
+      only_remainder (pow 3 3) 11 2  5 refl refl,
+      only_remainder (pow 4 3) 11 5  9 refl refl,
+      only_remainder (pow 5 3) 11 11 4 refl refl,
+      only_remainder (pow 9 3) 11 66 3 refl refl,
+    ),
+  )

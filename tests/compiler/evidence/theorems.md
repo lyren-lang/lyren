@@ -115,6 +115,7 @@ must fail in its last line:
 | `reject/carmichael` | E38 at two primes p ≤ q that fail the criterion for p * q, although 1 divides 2 * 2 - 1 and only the square rules 2 * 2 out |
 | `reject/goldwasser_micali` | E38 at a ciphertext of 1 for the product of two ciphertexts of 1, although -1 * -1 is 1 |
 | `reject/blum` | E38 at one square root that is a square modulo a product of any two odd primes, although modulo 15 both 4 and 1 are squares with the square 1 |
+| `reject/poker` | E38 at the card for each number and not only each below p, although with p = 5 and the key 1 and 1 the number 7 comes back as 2 |
 | `reject/gauss` | E38 at a square for an odd count, although 2 leaves 2 modulo 3, which is above 1, and is no square modulo 3 |
 | `reject/two_square` | E38 at a square 2 modulo a prime that leaves 3 modulo 8, although 2 leaves 2 modulo 3, where 1 * 1 and 2 * 2 leave 1 |
 | `reject/eisenstein` | E38 at an even sum of the quotients alone, although for p = 3 and a = 5 it is 1 |
