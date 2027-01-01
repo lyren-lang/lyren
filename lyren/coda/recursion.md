@@ -100,11 +100,14 @@ With `R` or `F` a function that can wait for itself starts with a question:
   behind all output and ends the program, as the [generator](../generate/program.md) does.
 - **One question serves all calls below it that do not ask.** It asks for 65,536 bytes, or
   for 32,768 more than the function itself takes if that is larger. So a function with an
-  array of 100,000 bytes asks for 132,768. The calls below may take what is left of that,
-  or the unit is refused with `unsupported memory`. So they never find the room empty.
-  What a function takes is its frame and what it writes below the frame: the owned inputs
-  of a callee, which are there before the callee asks. The frame is known behind the body,
-  so the number of the question is set then.
+  array of 100,000 bytes asks for 132,768. What a function takes is its frame and what it
+  writes below the frame: the owned inputs of a callee, which are there before the callee
+  asks. The frame is known behind the body, so the number of the question is set then.
+- **The number follows the calls below.** They may take more than what is left of it, and
+  they come later in the module. So once all frames are known, `fr_widen_questions` puts
+  the sum in the place of each number that is too small. In
+  [`deep_wide_callee`][loans] `down` has no array and calls `fill`, which has one of
+  200,000 bytes, so `down` asks for both. No call below a question finds the room empty.
 - **The room** is what the calls outside of cycles take and 8 MiB more. A frame has 64 bytes at
   least, also that of a function that keeps nothing in memory, since the
   [bound of the stack](../../coda/machine/README.md#the-bound-of-the-stack) counts the charges.
@@ -143,7 +146,7 @@ entry if it has none yet. A command needs that question only if it still has
 a frame after the small places have become values. In [the tests][loans],
 `deep_loan_instance` first gives `turn` a boolean in a pair. The next call
 gives it a slice of a local array. In `deep_loan_apart` the slice goes to a
-different recursion. Asking there would leave too little room for `fill`.
+different recursion. Nobody asks there, so the module has no room of 8 MiB.
 In `deep_loan_box` the local array goes away and the command keeps its heap.
 
 [loans]: ../../tests/compiler/coda/next/deep_programs.txt
@@ -175,8 +178,8 @@ one loses its question too. The chain can end, reach a function that still asks 
 go on in the same room.
 
 In [`deep_forwarded_wide`][loans], `walk` can also call `last`, which does not ask.
-So `walk` keeps its question. The 40,000 bytes in `count` and the 40,000 in `last`
-would exceed the 72,768 bytes that `count` asks for on its own.
+So `walk` keeps its question, and `count` does not have to ask for the 40,000 bytes of
+`last` beside its own 40,000.
 A call of a value keeps the question too. In `given f x` of
 [`fail_rows_in_copies`](../../tests/compiler/coda/next/deep_programs.txt) the call goes to a
 value, and a function that the lowering puts in front of that value waits for it without a

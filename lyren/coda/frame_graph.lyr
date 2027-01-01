@@ -84,7 +84,8 @@ let fr_finalize_here : bytes -> bytes -> u32 -> u32 -> u32 :=
     let need  := match raw_t with
       | 0 -> match load_word f fr_force_off with
         | 0 -> 0
-        | _ -> 64
+        | mark when mark = fr_apart_force -> 0
+        | _                               -> 64
       | _ -> larger 64 (round_up raw_t 8 |> workers_round f);
     let _ := match true with
       | _ when 0 < need  -> (
@@ -193,7 +194,7 @@ let fr_record_func : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _   := store_word f (row + 8)  stage;
         let _   := store_word f (row + 12) at;
         let _   := store_word f (row + 16) 0;
-        let _   := store_word f (row + 20) (load_word f fr_asks_off);
+        let _   := store_word f (row + 20) (fr_asks_mark f);
         let _   := store_word f fr_fn_count_off (idx + 1);
         fr_scan_ir_blocks e f idx 0 (load_word f ir_emit_count_off)
       )
@@ -252,6 +253,8 @@ let fr_add_cg_edge : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 let fr_compute_room : bytes -> bytes -> bytes -> bool -> u32 :=
   | e o f prog -> (
     let _ := match load_word f fr_any_frame_off with
+      // The questions of an object can be in functions without a frame.
+      | 0 when sep_is_object f -> fr_compute_frame_room e o f prog
       | 0 -> 0
       | _ when fr_heap_missed o f -> unsupported e missing_memory
         (load_word o out_bump_off - 1)
@@ -296,7 +299,9 @@ let fr_compute_frame_room : bytes -> bytes -> bytes -> bool -> u32 :=
     match elaborate_failed e with
       | true  -> 0
       | false -> (
+        let _        := fr_widen_questions e o f 0 n;
         let raw_r    := fr_max_req_room f 0 n 0;
+        let _        := fr_check_apart e f raw_r;
         let with_rec := match is_command f with
           | true  -> fr_command_room f raw_r
           | false -> match prog with
@@ -316,13 +321,6 @@ let fr_heap_missed : bytes -> bytes -> bool :=
       let room := round_up (load_word f fr_place_room_off) 64;
       load_word f fr_base_addr_off - room = fr_prog_base f
     )
-
-// A cycle has about a MiB. The frames end at that address where they can, so that a number
-// with three bytes reaches each of them.
-let fr_command_room : bytes -> u32 -> u32 :=
-  | f raw_r -> match load_word f fr_asked_most_off with
-    | 0 -> raw_r
-    | _ -> larger (raw_r + 983040) (1048576 - load_word f fr_base_addr_off)
 
 let fr_with_rec_room : u32 -> bool -> u32 :=
   | raw_r has_nt -> match has_nt with
@@ -449,7 +447,7 @@ let fr_close_scc : bytes -> bytes -> u32 -> u32 -> bool -> fr_graph -> (bool, u3
           | _ when opposite refuse -> 0
           | _ when 0 < deep        -> 0
           | _ -> fr_refuse_cycle e f (load_word f (fr_fn_row root + 12));
-        fr_finish_scc e f base sp (larger alone deep)
+        fr_finish_scc f base sp (larger alone deep)
       );
     let nt_ok := match has_nt with
       | true  -> true
@@ -588,17 +586,15 @@ let fr_edge_room_need : bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-let fr_finish_scc : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e f i sp room -> match i < sp with
+let fr_finish_scc : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f i sp room -> match i < sp with
     | false -> 0
     | true  -> (
-      let w := fr_dfs_get f i 12;
-      let _ := fr_dfs_set f w 8 0;
-      let _ := match load_word f (fr_fn_row w + 20) with
-        | 0 -> 0
-        | _ -> fr_note_asked e f room (fr_fn_row w);
-      let _ := store_word f (fr_fn_row w + 20) room;
-      fr_finish_scc e f (i + 1) sp room
+      let w   := fr_dfs_get f i 12;
+      let row := fr_fn_row w;
+      let _   := fr_dfs_set f w 8 0;
+      let _   := fr_note_room f room row;
+      fr_finish_scc f (i + 1) sp room
     )
 
 let fr_max_req_room : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -609,7 +605,8 @@ let fr_max_req_room : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // Replace each target id once, after the last function and before Tarjan.
 // A target without a row gets fr_fn_limit and contributes no frame. So does one that asks
-// for room itself, whose row has 1 in place of its room until then.
+// for room itself, whose row has its question in place of its room until then. Whether one
+// with fr_apart_row asks is known only once its component is closed.
 // Borrow 2*n + 1 bucket heads and n links from the DFS table. The
 // reference row makes n positive, so 3*n + 1 fits in its 4*n words.
 // Count from one so that row zero can be a target too.
@@ -659,7 +656,8 @@ let fr_lookup_row : bytes -> u32 -> u32 -> u32 -> u32 :=
       match load_word f row = id with
         | true  -> match load_word f (row + 20) with
           | 0 -> i
-          | _ -> fr_fn_limit
+          | mark when mark = fr_apart_row -> i
+          | _                             -> fr_fn_limit
         | false -> fr_lookup_row f links id (load_word f (links + i * 4))
     )
 

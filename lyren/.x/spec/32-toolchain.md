@@ -173,7 +173,8 @@ interfaces of the others and link the objects. Cost decides which. Both ways mus
 - the value or the failure of the program,
 - what it writes and in which order, and its exit status.
 
-Code size, names of symbols and time may differ. A build apart may refuse a program that
+Code size, names of symbols and time may differ. So may the number of calls that wait
+before the stack is full. A build apart may refuse a program that
 the joined one accepts, if an interface cannot carry what the program needs. It then names
 the reason and leaves no executable. It never builds a program that does something else.
 
@@ -198,6 +199,7 @@ object has them all:
 | A program that asks for more than one feature of the processor | The linker joins one set |
 | A program that Coda refuses and the generator takes | An object has no generator |
 | A module that exceeds a [limit](../../build/next.md#modules) together with what it imports | Each module is a unit of its own |
+| Calls in one module whose frames take more than 8 MiB without a recursion | All objects [share that room](../../coda/split/README.md#the-room-for-frames) |
 
 Removing a row is an improvement. A new one needs an entry here and a program in
 [apart/](../../build/tests/apart/), which the
