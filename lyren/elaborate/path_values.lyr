@@ -1,0 +1,441 @@
+// Pure value endpoints of a path type, chapter 10 and chapter 46: closed values,
+// tuples, and calls of total pure declared functions (such as swap, same,
+// constant, map_first, map_second and bimap in env.std.function) reduce to
+// canonical path values so refl checks endpoint equality soundly.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Build a value_path type when both endpoints reduce to path values of the
+// same type, or return zero to let path_type fall back to index/scalar paths.
+let path_value_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e left right at -> (
+    let lhs := eval_path_value b e 0 left at;
+    let rhs := match lhs with
+      | 0 -> 0
+      | _ -> eval_path_value b e 0 right (node_start b right);
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when lhs = 0            -> 0
+      | _ when rhs = 0            -> 0
+      | _ when same_path_value_type e lhs rhs ->
+        new_type e type_path lhs rhs value_path at
+      | _ -> reject_rule e rule_type (node_start b right)
+  )
+
+// Whether two path values are equal by value and type.
+let same_path_value : bytes -> u32 -> u32 -> bool :=
+  | e left right -> (
+    let tag := pv_tag e left;
+    match true with
+      | _ when left = right -> true
+      | _ when opposite (tag = pv_tag e right) -> false
+      | _ when opposite (branch e nowhere)     -> false
+      | _ -> ascended e (same_pv_body e tag left right)
+  )
+
+let same_pv_body : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e tag left right -> match tag with
+    | 1 -> true
+    | 2 -> type_first e left = type_first e right
+    | 3 -> same_pv_int   e left right
+    | 4 -> same_pv_tuple e left right
+    | 5 -> type_first e left = type_first e right
+    | 6 -> type_first e left = type_first e right
+    | _ -> false
+
+let same_pv_int : bytes -> u32 -> u32 -> bool :=
+  | e left right -> match type_first e left = type_first e right with
+    | false -> false
+    | true  -> match type_second e left = type_second e right with
+      | false -> false
+      | true  -> type_effects e left = type_effects e right
+
+let same_pv_tuple : bytes -> u32 -> u32 -> bool :=
+  | e left right -> match true with
+    | _ when left = 0  -> right = 0
+    | _ when right = 0 -> false
+    | _ when same_path_value e (type_first e left) (type_first e right) ->
+      same_pv_tuple e (type_second e left) (type_second e right)
+    | _                                                                 -> false
+
+// Whether two path values have the same Lyren type.
+let same_path_value_type : bytes -> u32 -> u32 -> bool :=
+  | e left right -> (
+    let lt := pv_tag e left;
+    let rt := pv_tag e right;
+    match true with
+      | _ when lt = pv_local -> same_type e (type_second e left) (pv_to_type  e right)
+      | _ when rt = pv_local -> same_type e (pv_to_type  e left) (type_second e right)
+      | _ when opposite (lt = rt)          -> false
+      | _ when opposite (branch e nowhere) -> false
+      | _ -> ascended e (same_pv_type_body e lt left right)
+  )
+
+let same_pv_type_body : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e tag left right -> match tag with
+    | 1 -> true
+    | 2 -> true
+    | 3 -> type_first e left = type_first e right
+    | 4 -> same_pv_tuple_type e left right
+    | _ -> false
+
+let same_pv_tuple_type : bytes -> u32 -> u32 -> bool :=
+  | e left right -> match true with
+    | _ when left = 0  -> right = 0
+    | _ when right = 0 -> false
+    | _ when same_path_value_type e (type_first e left) (type_first e right) ->
+      same_pv_tuple_type e (type_second e left) (type_second e right)
+    | _                                                                      -> false
+
+// Convert a path value to its Lyren type record for signature unification.
+let pv_to_type : bytes -> u32 -> u32 :=
+  | e value -> match pv_tag e value with
+    | 1 -> prim type_unit
+    | 2 -> prim type_bool
+    | 3 -> pv_int_type e (type_first e value)
+    | 4 -> pv_tuple_type e value
+    | 5 -> used_type e (declaration_type e (type_first e value)) nowhere
+    | 6 -> type_second e value
+    | _ -> 0
+
+let pv_int_type : bytes -> u32 -> u32 :=
+  | e form -> match form with
+    | 8     -> prim type_u8
+    | 16    -> prim 22
+    | 32    -> prim type_u32
+    | 64    -> prim type_u64
+    | 128   -> prim type_u128
+    | 65544 -> prim type_i8
+    | 65552 -> prim 21
+    | 65568 -> prim 23
+    | 65600 -> prim 24
+    | 65664 -> prim 25
+    | _     -> new_scalar e type_integer form nowhere
+
+let pv_tuple_type : bytes -> u32 -> u32 :=
+  | e item -> match item with
+    | 0 -> 0
+    | _ -> (
+      let head := pv_to_type    e (type_first  e item);
+      let rest := pv_tuple_type e (type_second e item);
+      new_type e type_product head rest 0 nowhere
+    )
+
+let pv_make : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e tag first second third -> new_type e (tag * 256) first second third nowhere
+
+// Evaluate an endpoint expression in env (a linked list of (name, pv, next)).
+// Returns 0 without setting a verdict when outside the supported fragment.
+let eval_path_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e env written at -> (
+    let node := unwrapped b written;
+    match true with
+      | _ when node = 0               -> 0
+      | _ when elaborate_failed e     -> 0
+      | _ when opposite (branch e at) -> 0
+      | _                             -> ascend e (eval_pv_node b e env node at)
+  )
+
+let eval_pv_node : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e env node at -> match node_kind b node with
+    | 8 when first_child b node = 0 -> match node_detail b node = 40 with
+      | true  -> pv_make e pv_unit 0 0 0
+      | false -> 0
+    | 9  -> eval_pv_tuple b e env (first_child b node) at
+    | 1  -> eval_pv_name  b e env node at
+    | 7  -> eval_pv_apply b e env node at
+    | 17 -> eval_pv_match b e env node at
+    | _  -> 0
+
+let eval_pv_tuple : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e env item at -> match item with
+    | 0 -> 0
+    | _ when node_kind b item = tree_assignment -> 0
+    | _ when node_kind b item = tree_ascription -> 0
+    | _ -> (
+      let head := eval_path_value b e env item at;
+      let next := next_sibling b item;
+      match true with
+        | _ when head = 0 -> 0
+        | _ when next = 0 -> pv_make e pv_tuple head 0 0
+        | _ -> (
+          let rest := eval_pv_tuple b e env next at;
+          match rest with
+            | 0 -> 0
+            | _ -> pv_make e pv_tuple head rest 0
+        )
+    )
+
+let lookup_pv_env : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e env name -> match env with
+    | 0 -> 0
+    | _ when same_name b (type_first e env) name -> type_second e env
+    | _ -> lookup_pv_env b e (type_effects e env) name
+
+let eval_pv_name : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e env node at -> (
+    let bound := lookup_pv_env b e env node;
+    match true with
+      | _ when 0 < bound               -> bound
+      | _ when prelude_head b e node 3 -> pv_make e pv_bool 1 0 0
+      | _ when prelude_head b e node 4 -> pv_make e pv_bool 0 0 0
+      | _ when env = 0                 -> eval_pv_outer    b e node at
+      | _                              -> eval_pv_declared b e node at
+  )
+
+let eval_pv_outer : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node at -> (
+    let found := find_local b e node;
+    match true with
+      | _ when found = 0          -> eval_pv_declared b e node at
+      | _ when is_mutable e found -> 0
+      | _ -> (
+        let ty := resolve e (binding_type e (found - 1));
+        match type_kind e ty with
+          | 11 -> 0
+          | 50 -> 0
+          | _ when exact_type e ty -> 0
+          | _                      -> pv_make e pv_local found ty 0
+      )
+  )
+
+let eval_pv_declared : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node at -> (
+    let declared := find_declaration b e node;
+    match declared with
+      | 0 -> 0
+      | _ -> eval_pv_declaration b e (declared - 1) at
+  )
+
+let eval_pv_declaration : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e index at -> (
+    let _ := match declaration_state e index with
+      | 0 -> check_declaration b e index
+      | _ -> 0;
+    let value := unwrapped b (declaration_value e index);
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when opposite (declaration_state e index = 2) -> 0
+      | _ when node_kind b value = tree_clauses         -> pv_make e pv_fn index 0 0
+      | _ when declaration_kind e index = kind_value ->
+        eval_path_value b e 0 value at
+      | _                                            -> 0
+  )
+
+let eval_pv_apply : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e env node at -> (
+    let lit := eval_pv_int b e node;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when 0 < lit            -> lit
+      | _                         -> eval_pv_call b e env node at
+  )
+
+let eval_pv_int : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let head := first_child b node;
+    let arg  := next_sibling b head;
+    let n    := unwrapped b arg;
+    let num  := unsigned_number b n;
+    match true with
+      | _ when 0 < node_kind b head - tree_name -> 0
+      | _ when arg = 0                -> 0
+      | _ when 0 < next_sibling b arg -> 0
+      | _ when opposite (numeral_node b n)     -> 0
+      | _ when opposite (closed_numeral b num) -> 0
+      | _                                      -> eval_pv_int_typed b e head n num
+  )
+
+let eval_pv_int_typed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e head n num -> (
+    let ty := resolve e (named_type b e head);
+    match true with
+      | _ when opposite (integer_type e ty) -> 0
+      | _ when exact_type e ty              -> 0
+      | _ when opposite (numeral_fits b e n ty) ->
+        reject_rule e rule_type (node_start b n)
+      | _ -> (
+        let mag := word_value b num;
+        let neg := match node_kind b n = tree_number with
+          | true  -> 0
+          | false -> match mag with
+            | 0 -> 0
+            | _ -> 1;
+        pv_make e pv_int (integer_form e ty) mag neg
+      )
+  )
+
+let eval_pv_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e env node at -> (
+    let head  := first_child b node;
+    let fn_pv := eval_path_value b e env head at;
+    match true with
+      | _ when fn_pv = 0 -> 0
+      | _ when opposite (pv_tag e fn_pv = pv_fn) -> 0
+      | _ -> (
+        let args := eval_pv_args b e env (next_sibling b head) at;
+        match args with
+          | 0 -> 0
+          | _ -> apply_pv_fn b e (type_first e fn_pv) args at
+      )
+  )
+
+let eval_pv_args : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e env arg at -> match arg with
+    | 0 -> 0
+    | _ -> (
+      let val  := eval_path_value b e env arg at;
+      let next := next_sibling b arg;
+      match true with
+        | _ when val = 0  -> 0
+        | _ when next = 0 -> pv_make e pv_tuple val 0 0
+        | _ -> (
+          let rest := eval_pv_args b e env next at;
+          match rest with
+            | 0 -> 0
+            | _ -> pv_make e pv_tuple val rest 0
+        )
+    )
+
+// Verify argument types and purity against the declared function's signature,
+// then reduce the first matching unguarded clause.
+let apply_pv_fn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e index args at -> (
+    let inst    := used_type e (declaration_type e index) at;
+    let checked := check_pv_args e inst args at;
+    match true with
+      | _ when elaborate_failed e -> 0
+      | _ when opposite checked   -> 0
+      | _ when opposite (pv_arrows_pure e inst args) -> reject_rule e rule_type at
+      | _ -> (
+        let clauses := unwrapped b (declaration_value e index);
+        apply_pv_clauses b e (first_child b clauses) args at
+      )
+  )
+
+let check_pv_args : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e ty args at -> (
+    let arrow := resolve e ty;
+    match args with
+      | 0 -> opposite (type_kind e arrow = type_arrow)
+      | _ when opposite (type_kind e arrow = type_arrow) ->
+        0 < reject_rule e rule_type at
+      | _ -> (
+        let arg_ty := pv_to_type e (type_first e args);
+        match arg_ty with
+          | 0 -> false
+          | _ when unify e (type_first e arrow) arg_ty ->
+            check_pv_args e (type_second e arrow) (type_second e args) at
+          | _                                          -> 0 < reject_rule e rule_type at
+      )
+  )
+
+let pv_arrows_pure : bytes -> u32 -> u32 -> bool :=
+  | e ty args -> match args with
+    | 0 -> true
+    | _ -> (
+      let arrow := resolve e ty;
+      match pv_row_pure e (type_effects e arrow) with
+        | true  -> pv_arrows_pure e (type_second e arrow) (type_second e args)
+        | false -> false
+    )
+
+let pv_row_pure : bytes -> u32 -> bool :=
+  | e row -> match row with
+    | 0 -> true
+    | _ when 0 < effect_bits row -> false
+    | _                          -> pv_names_pure e (names_of row)
+
+let pv_names_pure : bytes -> u32 -> bool :=
+  | e names -> match names with
+    | 0 -> true
+    | _ -> (
+      let name := first_name e names;
+      match is_row name with
+        | true  -> pv_names_pure e (later_names e names)
+        | false -> false
+    )
+
+let apply_pv_clauses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e clause args at -> match clause with
+    | 0 -> 0
+    | _ when guarded_clause b clause -> 0
+    | _ -> (
+      let pats := first_child b (first_child b clause);
+      let (ok, bound) := match_pv_list b e pats args 0;
+      match ok with
+        | 1 -> eval_path_value b e bound (clause_body b clause) at
+        | 0 -> apply_pv_clauses b e (next_sibling b clause) args at
+        | _ -> 0
+    )
+
+let eval_pv_match : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e env node at -> (
+    let subj := eval_path_value b e env (match_input b node) at;
+    match subj with
+      | 0 -> 0
+      | _ -> apply_pv_arms b e env (first_arm b node) subj at
+  )
+
+let apply_pv_arms : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e env arm subj at -> match arm with
+    | 0 -> 0
+    | _ -> (
+      let pats := first_child b arm;
+      let pat  := first_child b pats;
+      match true with
+        | _ when node_kind b (next_sibling b pats) = tree_guard -> 0
+        | _ when 0 < next_sibling b pat -> 0
+        | _ -> (
+          let (ok, bound) := match_pv_pat b e pat subj env;
+          match ok with
+            | 1 -> eval_path_value b e bound (arm_value b arm) at
+            | 0 -> apply_pv_arms b e env (next_sibling b arm) subj at
+            | _ -> 0
+        )
+    )
+
+// Match status: 0 = miss, 1 = match, 2 = unsupported pattern.
+let match_pv_list : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e pat vals env -> match true with
+    | _ when pat = 0  -> match vals with
+      | 0 -> (1, env)
+      | _ -> (2, 0)
+    | _ when vals = 0 -> (2, 0)
+    | _ -> (
+      let (ok, next_env) := match_pv_pat b e pat (type_first e vals) env;
+      match ok with
+        | 1 -> match_pv_list b e (next_sibling b pat) (type_second e vals) next_env
+        | _ -> (ok, 0)
+    )
+
+let match_pv_pat : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e pat val env -> match node_kind b pat with
+    | 1 when wildcard b pat         -> (1, env)
+    | 1 when prelude_head b e pat 3 -> match_pv_bool e val 1 env
+    | 1 when prelude_head b e pat 4 -> match_pv_bool e val 0 env
+    | 1 -> (1, new_type e 0 pat val env nowhere)
+    | 8 -> match_pv_group b e pat val env
+    | 9 -> match pv_tag e val = pv_tuple with
+      | true  -> match_pv_list b e (first_child b pat) val env
+      | false -> (2, 0)
+    | _ -> (2, 0)
+
+let match_pv_bool : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e val wanted env -> match pv_tag e val = pv_bool with
+    | false -> (2, 0)
+    | true  -> match type_first e val = wanted with
+      | true  -> (1, env)
+      | false -> (0, 0)
+
+let match_pv_group : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e group val env -> (
+    let inner := first_child b group;
+    match true with
+      | _ when inner = 0 -> match pv_tag e val = pv_unit with
+        | true  -> (1, env)
+        | false -> (2, 0)
+      | _ when next_sibling b inner = 0 -> match_pv_pat b e inner val env
+      | _                               -> (2, 0)
+  )
