@@ -78,13 +78,18 @@ taking just `x` and `y` and returning `p k`, an expected `p c` can
 supply `k`. A partial application can have a function type as its
 expected result. A constructor still tries its result first.
 
-Only a bare name in the scope of the call can supply a later argument's
-type. Look it up without visiting its value or charging a use. An
-expression such as `id y` occupies its slot without contributing a
-type. Do not cross a named argument or an intervening implicit input,
-or substitute an unchecked argument. All arguments still check at
-their own multipliers. If the current domain can be filled without
-an input, it can [wait for a later argument](#inputs-that-wait).
+A later argument can supply its type if it is a local name or a
+[projection](pairs.lyr) from one. For `w : (i : nat, data : p i)`, both
+`w.1` and `w.data` have type `p w.0`. With `x : p (a + w.0)`, a call
+taking `p (n + m)` and `p m` can infer `m = w.0` and `n = a`. For nested
+fields, open each component type at the preceding projections.
+
+Read the type without visiting the argument or charging a use. A
+missing field or a computed receiver such as `(id w).data` occupies its
+slot without contributing a type. Do not cross a named argument or an
+intervening implicit input, or substitute an unchecked argument. All
+arguments still check at their own multipliers. If the current domain
+can be filled without an input, it can [wait for a later argument](#inputs-that-wait).
 
 Each round must determine at least one new input. The caller still
 supplies every value in declaration order and checks its uses. Two
