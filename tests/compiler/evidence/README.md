@@ -107,6 +107,14 @@ exchanges these summands. The two zero cases have different types and
 need no comparison. Changing only the argument on one side gives
 `E38` at the final `refl`, with `n = 0` as a counterexample.
 
+The [long arithmetic chains](theorems.lyr) check and export 1,024 copies
+of an order proof under addition and multiplication. The sum has 1,023
+`joint` records. Leaving out a summand gives `E38`. A product of 3,073
+variables checks, and a Boolean factor gives `E37` at its own position
+in either kind of product. Adding `y + 1` to `x` 512 times gives
+`x + 512 * y + 512`. Substituting 511 for the constant gives `E38` at `refl`.
+See [numbers.md](../../../lyren/compiler/dependent/numbers.md#long-chains-of-additions-and-multiplications).
+
 The library rows check
 [long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
 for hidden constants and coefficients, swaps, rotations and neutral applications.

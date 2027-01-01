@@ -9,6 +9,8 @@ let env.package.dependent.arena.(first, node, second, store32, tag_of, third)
 let env.package.dependent.arithmetic
 let env.package.dependent.arithmetic.(motive_type, nat, numeral, plus, step_type, times)
 let env.package.dependent.check.(checked, contextual, fits, literal_operand, mismatch)
+let env.package.dependent.check.(after_addend, probe)
+let env.package.dependent.kernel_uses.(verify_scope, visit_children)
 let env.package.dependent.substitution.(apply)
 let env.package.dependent.syntax.(
   advance, application, atom, compare_nat, limb, split_nat
@@ -77,18 +79,11 @@ let multiplied : bytes -> u32 -> u32 :=
     )
     | _  -> left
 
-// A product on either side can absorb a literal. Also recognize
-// (x + name) + digit without taking a product away from that path.
-let {super} summand : bytes -> u32 -> u32 -> u32 :=
-  | b left right -> match tag_of b right with
-    | 2 -> match tag_of b left with
-      | 69 -> left
-      | 9 when first b right - 1 < 999999999 -> match tag_of b (second b left) with
-        | 1 -> left
-        | _ -> 0
-      | _                                    -> 0
-    | 69 when tag_of b left = 2 -> right
-    | _                         -> 0
+let {super} finish_sum : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env term left sum -> match tag_of b (second b term) with
+    | 69 when tag_of b (first b left) = 2 ->
+      after_addend b env (second b term) left
+    | _                                   -> combine b env term left sum
 
 // + and * take two natural numbers, whose result is one too, or two proofs of orders. A
 // product of a number and a proof takes the number for a proof that it is not negative.
@@ -212,16 +207,115 @@ let shifted : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _                       -> plus b (times b x y) c
 
 let {super} operand : bytes -> u32 -> u32 -> u32 :=
-  | b env term -> (
+  | b env term -> operands b env term []
+
+let operands : bytes -> u32 -> u32 -> [u32] -> u32 :=
+  | b env term pending -> match tag_of b term with
+    | _ when arena.failed b -> 0
+    | 9  -> match summand b (first b term) (second b term) with
+      | 0 -> descend b env term pending
+      | part when tag_of b part = 9 -> (
+        let _ := start_operand b env term;
+        let _ := start_operand b env part;
+        operands b env (first b part) [term, ..pending]
+      )
+      | _                           -> single_operand b env term pending
+    | 69 -> descend b env term pending
+    | _  -> single_operand b env term pending
+
+let single_operand : bytes -> u32 -> u32 -> [u32] -> u32 :=
+  | b env term pending -> (
     let entry := match tag_of b term with
       | 2 -> literal_operand b env term
       | _ -> contextual b env term (nat b);
-    match tag_of b (second b entry) with
-      | 70 -> entry
-      | _  -> (
-        let _ := fits b term entry (nat b) 37;
-        entry
+    let _ := match tag_of b (second b entry) with
+      | 70 -> 0
+      | _  -> fits b term entry (nat b) 37;
+    complete b env entry [] pending
+  )
+
+// A product on either side can absorb a literal. Also recognize
+// (x + name) + digit without taking a product away from that path.
+let {super} summand : bytes -> u32 -> u32 -> u32 :=
+  | b left right -> match tag_of b right with
+    | 2 -> match tag_of b left with
+      | 69 -> left
+      | 9 when first b right - 1 < 999999999 -> match tag_of b (second b left) with
+        | 1 -> left
+        | _ -> 0
+      | _                                    -> 0
+    | 69 when tag_of b left = 2 -> right
+    | _                         -> 0
+
+let descend : bytes -> u32 -> u32 -> [u32] -> u32 :=
+  | b env term pending -> (
+    let _ := start_operand b env term;
+    operands b env (first b term) [term, ..pending]
+  )
+
+let start_operand : bytes -> u32 -> u32 -> u32 :=
+  | b env term -> (
+    let _ := probe b env term (nat b);
+    let _ := arena.enter b;
+    let _ := verify_scope b env;
+    visit_children b term true
+  )
+
+// Check each operand in source order. Save the fresh variables of a
+// product in reverse order so that extending it does not copy its prefix.
+let complete : bytes -> u32 -> u32 -> [u32] -> [u32] -> u32 :=
+  | b env left factors pending -> match pending with
+    | [] -> collected b left factors
+    | [term, ..rest] -> match tag_of b term with
+      | _ when arena.failed b -> 0
+      | 9 -> (
+        let entry := finish_addend b env term (collected b left factors);
+        completed b env term entry [] rest
       )
+      | _ -> (
+        let right := operand b env (second b term);
+        match pair_of_variables b left right with
+          | true  -> completed b env term right [left, ..factors] rest
+          | false -> (
+            let entry := product b (collected b left factors) right;
+            completed b env term entry [] rest
+          )
+      )
+
+// A pending fused sum has two visits open. Its left addition checks
+// the name and the trailing digit before returning the single result.
+let finish_addend : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env term left -> match summand b (first b term) (second b term) with
+    | 0    -> finish_sum b env term left 0
+    | part -> (
+      let entry := combine b env part left term;
+      let _     := visit_children b part false;
+      arena.leave b entry
+    )
+
+let pair_of_variables : bytes -> u32 -> u32 -> bool :=
+  | b x y -> match tag_of b (second b x) with
+    | 34 when tag_of b (second b y) = 34 -> match tag_of b (first b x) with
+      | 1 -> tag_of b (first b y) = 1
+      | _ -> false
+    | _                                  -> false
+
+// Rebuild from the last variable, keeping the left entry's type at
+// each step. Each multiplication has just one variable on the left.
+let collected : bytes -> u32 -> [u32] -> u32 :=
+  | b entry factors -> match factors with
+    | []             -> entry
+    | [left, ..rest] -> collected b (product b left entry) rest
+
+// A nested operand has no order to weaken to. Seal its own claim
+// without allocating a fresh expected type after checking its children.
+let completed : bytes -> u32 -> u32 -> u32 -> [u32] -> [u32] -> u32 :=
+  | b env term entry factors pending -> (
+    let _   := visit_children b term false;
+    let got := arena.leave b entry;
+    match tag_of b (second b got) with
+      | 70 -> complete b env (sealed b got 0) [] pending
+      | _  -> complete b env got factors pending
   )
 
 // Both literal operands and computed numerals can share an immutable

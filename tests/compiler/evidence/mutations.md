@@ -135,6 +135,10 @@ Case `135` repeats `129` with two lambdas. With 256 arrows over the same
     After 8,062 calls the kernel has used half the round numbers in this arena.
     Give the next call the function itself in place of `y` (`29`). The result
     still says `y`, but replay must check the input again and give `E38@30`.
+  - `30` gives `K` for `h * 1 * 2 + h` with `h : x ≤ y`. Drop the proof of the
+    first product (`31`) or add a number in place of the last proof (`32`)
+    and expect `E38@4`. Point the second product back at the outer bound
+    (`33`) and expect `E39@72` from the depth check.
   - `64–127` and `128–191` repeat cases `0` and `1` with 0 through 504 records
     in steps of eight. Expect `E39` until the case fits, then its usual result.
 - **Transports (`cases.transports.lyr`, [transport](../../../lyren/.x/spec/12-kernel.md#transport))**: `0`, `9`, `15`, `17–18`, `23` (`0, K`); `3`, `22` (`E38@0`: link as face); `1–2`, `4–8`, `10–14`, `16`, `19–21`, `24` (`E38@90`: false const/face/line/end/value/unbound dim).
