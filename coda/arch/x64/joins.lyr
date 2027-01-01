@@ -32,6 +32,8 @@ let env.package.machine.pairs
 
 let env.package.arch.shuffles
 
+let env.package.arch.distances
+
 let {pub} function : bytes -> u32 -> u32 :=
   | b reached -> (
     let count := cells.load b places.value_count;
@@ -101,22 +103,130 @@ let blocks : bytes -> u32 -> u32 -> u32 :=
       blocks b reached (k + 1)
     )
 
-// The values of the block begin with this one. The second operation of a pair can stand behind
-// literals, which each shift has for its count. Those are not left out of the numbers.
+// The values of the block begin with this one. The second operation of a pair can stand
+// behind literals, which each shift has for its count. Adjacent 16-byte stores can also
+// pair their two loads or fill both halves from one broadcast.
 let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at stop v start -> match at with
     | _ when at = stop -> 0
     | _ -> (
-      let (next, w)  := code.step b at v;
-      let (there, u) := pairs.past_literals b next w;
-      match next with
-        | _ when next = stop  -> 0
-        | _ when there = stop -> 0
-        | _ when is_same b at there -> match are_joined b at next there v u start with
-          | true  -> body b (code.after b there) stop (u + 1) start
-          | false -> body b next stop w start
-        | _                         -> body b next stop w start
+      let (next, w) := code.step b at v;
+      match code.operation b at with
+        | 99 -> store_pair b at next stop w start
+        | _  -> op_pair b at next stop v w start
     )
+
+let op_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at next stop v w start -> (
+    let (there, u) := pairs.past_literals b next w;
+    match next with
+      | _ when next = stop  -> 0
+      | _ when there = stop -> 0
+      | _ when is_same b at there -> match are_joined b at next there v u start with
+        | true  -> body b (code.after b there) stop (u + 1) start
+        | false -> body b next stop w start
+      | _                         -> body b next stop w start
+  )
+
+let store_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at next stop w start -> (
+    let (there, u) := past_words b next stop w 4;
+    match match_stores b at there stop start with
+      | true  -> body b (code.after b there) stop u start
+      | false -> body b next stop w start
+  )
+
+let match_stores : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at there stop start -> match there = stop with
+    | true  -> false
+    | false -> match code.operation b there = 99 with
+      | false -> false
+      | true  -> match are_adjacent b at there with
+        | false -> false
+        | true -> join_stores b (cells.load b (at + 4)) (cells.load b (there + 4)) start
+
+let join_stores : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b x y start -> match x = y with
+    | true  -> join_fill b x
+    | false -> match are_loads b x y start with
+      | false -> false
+      | true  -> join_load_pair b x y
+
+let join_fill : bytes -> u32 -> bool :=
+  | b x -> match pairs.part_of b x with
+    | pairs.filling -> true
+    | pairs.alone   -> match pairs.is_free b x with
+      | false -> false
+      | true  -> match can_fill b x with
+        | false -> false
+        | true  -> (
+          let _ := pairs.fill b x;
+          true
+        )
+    | _             -> false
+
+let join_load_pair : bytes -> u32 -> u32 -> bool :=
+  | b x y -> (
+    let a  := constants.definition b x;
+    let a2 := constants.definition b y;
+    let (there, _) := past_words b (code.after b a) a2 0 4;
+    match there = a2 with
+      | false -> false
+      | true  -> match are_adjacent b a a2 with
+        | false -> false
+        | true  -> (
+          let _ := pairs.join b x y;
+          true
+        )
+  )
+
+let past_words : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at stop w left -> match true with
+    | _ when at = stop -> (at, w)
+    | _ when left = 0  -> (at, w)
+    | _ -> match computes_word b at with
+      | false -> (at, w)
+      | true  -> past_words b (code.after b at) stop (w + 1) (left - 1)
+
+let computes_word : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at with
+    | op when op < 4     -> true
+    | op when op - 8 < 3 -> true
+    | 11                 -> cells.load b (at + 4) |> constants.is_known b
+    | _                  -> false
+
+let are_adjacent : bytes -> u32 -> u32 -> bool :=
+  | b at next -> (
+    let x := cells.load b (at   + 2);
+    let y := cells.load b (next + 2);
+    let d := distances.of b at;
+    match constants.is_known b x with
+      | true  -> false
+      | false -> match x = y with
+        | true  -> distances.of b next = d + 16
+        | false -> is_next_sum b x y d (distances.of b next)
+  )
+
+let is_next_sum : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b x y d d2 -> match constants.is_known b y with
+    | true  -> false
+    | false -> match d2 = d with
+      | false -> false
+      | true  -> is_sum b y x
+
+let is_sum : bytes -> u32 -> u32 -> bool :=
+  | b y x -> match constants.definition b y with
+    | 0 -> false
+    | _ when 65535 < cells.load4 b places.memory -> false
+    | from -> match cells.load b from with
+      | 1 when cells.load b (from + 2) = x -> is_sixteen b (cells.load b (from + 4))
+      | 1 when cells.load b (from + 4) = x -> is_sixteen b (cells.load b (from + 2))
+      | _                                  -> false
+
+let is_sixteen : bytes -> u32 -> bool :=
+  | b v -> match constants.is_known b v with
+    | true  -> constants.low b v = 16
+    | false -> false
 
 // Whether two instructions are the same operation, and one that can be done in both halves of
 // a register.
