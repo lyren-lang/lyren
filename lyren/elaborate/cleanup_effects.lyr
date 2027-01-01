@@ -87,9 +87,17 @@ let finish_closure_cleanup :
             | true  -> 0
             | false -> store_word e capture_cleanup_log own;
         match goal with
-          | goal_function ty -> match drops_log_flag e (resolve e ty) 0 with
-            | 0 -> unsupported e missing_destructor (node_start b node)
-            | _ -> result
+          | goal_function ty -> (
+            let t := resolve e ty;
+            match true with
+              | _ when drop_is_open e t -> (
+                let _ := drops_log_flag e t 1;
+                let _ := drops_log_flag e (resolve e result) 1;
+                result
+              )
+              | _ when 0 < drops_log_flag e t 0 -> result
+              | _ -> unsupported e missing_destructor (node_start b node)
+          )
           | _ -> (
             let _ := drops_log_flag e (resolve e result) 1;
             result
@@ -131,14 +139,20 @@ let note_cleanup_receiver : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // Bit 1 of a type's plain byte says that dropping its value logs. Bit 2 says that the
-// type is still open: nothing but the values given to one unknown relied on bit 1.
+// type is still open: nothing relied on bit 1 yet (for a widened future unknown or a
+// factory's returned arrow while its body is checked).
 let drop_byte : u32 -> u32 :=
   | t -> elaborate_plain_base + (t - elaborate_type_base) / 16
 
-let drop_is_open : bytes -> u32 -> bool :=
+let open_future : bytes -> u32 -> bool :=
   | e t -> match type_kind e t with
     | 14 -> get (e, drop_byte t) / 4 % 2 = 1
     | _  -> false
+
+let drop_is_open : bytes -> u32 -> bool :=
+  | e t -> match type_kind e t with
+    | 10 -> get (e, drop_byte t) / 4 % 2 = 1
+    | _  -> open_future e t
 
 // mode 0 reads bit 1 (0 or 1), mode 1 sets bit 1 on t, mode >= elaborate_type_base
 // copies bit 1 from t (or any product element of t into a future) onto mode. Whoever
@@ -271,7 +285,7 @@ let partial_cleanup_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 1 -> mark_arrow_log e m at
         | _ -> (
           let hit := match drops_log_flag e c 0 with
-            | 0 when drop_is_open e (first_type e c) -> 0
+            | 0 when open_future e (first_type e c) -> 0
             | 0 -> finish_fail_cleanup b e 0 0 (type_first e c) at
             | _ -> 1;
           match hit with
@@ -504,14 +518,18 @@ let mark_callbacks : bytes -> bytes -> u32 -> u32 -> u32 :=
   )
 
 // A declaration with log that takes no functions and returns a function with log may
-// return one whose captures or held owners log on drop. The flag stays on the returned
-// arrow so callers with log can drop or call it, while pure sinks still refuse it.
+// return one whose captures or held owners log on drop. Leave bit 2 open so the body
+// sets bit 1 only when it actually returns a logging-drop arrow; close_spine settles
+// unused open arrows back to a plain drop.
 let mark_returned_logging : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e arrow last given -> match true with
     | _ when 0 < type_kind e given - type_arrow -> 0
     | _ when opposite (row_has (type_effects e given) effect_log) -> 0
     | _ when inputs_hold_code e arrow last -> 0
-    | _                                    -> drops_log_flag e given 1
+    | _ -> (
+      let at := drop_byte given;
+      put (e, at, get (e, at) % 4 + 4)
+    )
 
 let inputs_hold_code : bytes -> u32 -> u32 -> bool :=
   | e arrow last -> match contains e (type_first e arrow) content_code with
