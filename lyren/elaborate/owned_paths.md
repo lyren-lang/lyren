@@ -219,6 +219,22 @@ also owns the replacement. See
 [MEM.PLACE.420–429](../.x/tests/ownership/places/iteration_fields.lyr)
 for zero turns, repeated writes, nested projections and both pauses.
 
+A written `drop h` in one arm may share a continuation with a move of
+`h.buffer` in another. The [guard](images.md) stays on the original
+binding. The whole move consumes it, while a field move leaves it armed.
+The [checker](field_moves.lyr) looks up the resolved destructor at the
+move. For a plain record in its defining module it can follow a helper
+call or a sequence of calls on receiver projections. Every argument
+must be a field path. An opaque use still needs the whole record.
+
+In [MEM.PLACE.430–440](../.x/tests/ownership/places/conditional_fields.lyr)
+the written drop closes the old file before the shared pause. On the
+other path the moved buffer ends with its arm local. The old file then
+closes after the newer one, even if the pause is cancelled or followed
+by failure. In 438 cancellation ends the arm local before both files.
+439 rejects taking the parent of a required field. In 440 neither path
+leaves a buffer to use after the pause.
+
 The [checker](destructors.lyr) remembers a field move separately from
 the joined whole-value state. A direct projection needed by the
 destructor cannot move. If one path would leave an incomplete record
