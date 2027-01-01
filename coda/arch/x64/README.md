@@ -201,6 +201,13 @@ A function that needs [`x64.sha`](../../graph/features.md#steps-of-sha-256) keep
 
 Functions requiring [`x86_64.avx2`](../../graph/features.md) emit AVX; others stay SSE2. Modules using `feature` probe once at [startup](cpu.lyr) (`cpuid` leaf 7 + `xgetbv` OS YMM support) and cache the flag (`linked` does too; C libraries return 0). The same start asks for `x64.sha` (leaf 7 bit 29 of `ebx`, and SSSE3 and SSE4.1 of leaf 1).
 
+- **Integer splats.** `vpbroadcastb`, `vpbroadcastw`, `vpbroadcastd` and
+  `vpbroadcastq` repeat one lane across an `xmm` or both halves of a
+  `ymm`. They can read a slot or a number [after the function](behind.lyr)
+  directly. A word in a general register first moves to an `xmm`.
+  The [lane fill test](../../../tests/compiler/coda/graph/modules/lane_fill.coda)
+  checks the first and last bytes for all four widths. It also checks
+  that floating-point splats still copy the lower half to the upper one.
 - **3-operand VEX ([vex.lyr](vex.lyr)):** Eliminates most operand copies and relaxes memory alignment.
 - **Byte masks:** [wide_folds.lyr](wide_folds.lyr) uses one `vpmovmskb`
   when two consecutive `vbits.i8` read the low and high halves of one
