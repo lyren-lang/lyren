@@ -14,10 +14,12 @@ let env.core.(
   option.(none, option, some),
   result.(err, ok, result),
   task.(async, future, join, race),
-  text.(string),
+  text.(str, string),
 )
 let env.std.(
-  host.(command, finished, io_error, named, request, request_parts, request_words),
+  host.(
+    command, failed, finished, io_error, named, request, request_parts, request_words,
+  ),
   list.(cons, list, nil),
   time.(duration),
 )
@@ -30,7 +32,8 @@ let {pub} run : command -> result u8 io_error / async, process, alloc, fail oom 
     | err cause -> err cause
 
 // The same, and take its output, which has to be UTF-8. It is empty if a file gets it. The
-// error stream is still that of this program.
+// error stream is still that of this program unless the command has with_error_taken, and
+// then the errors have to be UTF-8 too.
 let {pub} output :
   command -> result finished io_error / async, process, alloc, fail oom :=
   | start -> asked 34 start
@@ -42,11 +45,34 @@ let asked :
   | how start -> (
     let words := request_words start;
     match run_command (request how start) (request_parts start) words with
-      | err cause         -> err (named cause)
-      | ok (status, text) -> ok (finished (status := u8 (status & 255), text := text))
+      | err cause -> err (named cause)
+      | ok (status, text) -> match start.asks & 256 with
+        | 0 -> ok (finished (status := u8 (status & 255), text := text, error := ""))
+        | _ -> parted (u8 (status & 255)) (string.view text)
   )
 
 let run_command : u32 -> u32 -> ref string -> result (u32, string) u32 / async, process
+
+// With the errors the text is the length of the output, a NUL, the output and the errors.
+let parted : u8 -> str -> result finished io_error / alloc, fail oom :=
+  | status whole -> match counted whole 0 0 with
+    | none -> err failed
+    | some (from, stop) -> (
+      match (str.slice from stop whole, str.slice stop (str.len whole) whole) with
+        | (ok text, ok error) ->
+          ok (finished (status := status, text := "${text}", error := "${error}"))
+        | _                   -> err failed
+    )
+
+// Where the output starts and where it ends. The length has a digit, fits into an u32 and
+// is at most that of the rest.
+let counted : str -> u32 -> u32 -> option (u32, u32) :=
+  | whole i length when i < str.len whole -> match str.get i whole with
+    | some 0 when 0 < i ∧ length < str.len whole - i -> some (i + 1, i + 1 + length)
+    | some digit when 47 < digit ∧ digit < 58 ∧ length < 429496729 ->
+      counted whole (i + 1) (length * 10 + u32 digit - 48)
+    | _                                                            -> none
+  | _ _ _ -> none
 
 // Run programs at the same time, each of which reads what the one before it writes. The
 // status is that of the last program that did not end with 0, as with pipefail.
@@ -56,7 +82,8 @@ let {pub} pipe :
     | ok ended  -> ok ended.status
     | err cause -> err cause
 
-// The same, and take the output of the last program.
+// The same, and take the output of the last program, and its errors if it has
+// with_error_taken.
 let {pub} pipe_output :
   ref (list command) ->
     result finished io_error / async, process, diverge, alloc, fail oom :=
@@ -68,7 +95,7 @@ let linked :
   u32 -> u32 -> ref (list command) ->
     result finished io_error / async, process, diverge, alloc, fail oom :=
   | last before commands -> match commands with
-    | nil               -> ok (finished (status := 0, text := ""))
+    | nil               -> ok (finished (status := 0, text := "", error := ""))
     | cons (start, nil) -> asked (last + before) start
     | cons (start, later) -> (
       let first := future (asked (96 + before) start);
@@ -82,7 +109,8 @@ let joined :
   | (err cause) _          -> err cause
   | (ok _)     (err cause) -> err cause
   | (ok first) (ok  rest) -> match rest.status with
-    | 0 -> ok (finished (status := first.status, text := rest.text))
+    | 0 ->
+      ok (finished (status := first.status, text := rest.text, error := rest.error))
     | _ -> ok rest
 
 // Run a program and take its output, or kill it and give none once it took so long.

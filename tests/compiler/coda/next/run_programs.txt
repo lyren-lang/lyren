@@ -47,7 +47,7 @@ let main :=
     run 12 1 "1\u{0}a/bin/sh\u{0}",
     run 18 1 "/dev/null\u{0}/bin/sh\u{0}",
     run 4 1 "99\u{0}/bin/sh\u{0}",
-    run 256 1 "/bin/sh\u{0}",
+    run 512 1 "/bin/sh\u{0}",
     run 0 40000 "/bin/sh\u{0}",
     run 8 1 "/absent/file\u{0}/bin/sh\u{0}",
   )
@@ -207,3 +207,110 @@ let main :=
     piped "/bin/sh\u{0}-c\u{0}printf b\u{0}",
     piped "/bin/sh\u{0}-c\u{0}printf c\u{0}"
   )
+
+=== run_alone
+//? 0
+//> value (122, 122, 122, 122, 0)
+// Without async a program runs alone, so the bits for one beside the tasks are refused.
+let run_command : u32 -> u32 -> ref string -> result (u32, string) u32 / process
+
+let run : u32 -> u32 / process :=
+  | how -> match run_command how 3 "/bin/sh\u{0}-c\u{0}:\u{0}" with
+    | ok (code, _) -> code
+    | err why      -> 100 + why
+
+let main :=
+  | () -> (run 32, run 64, run 128, run 256, run 0)
+
+=== run_errors
+//? 0
+//> value ((3, "0000000004\0out\nno\n"), (0, "0000000000\0"), (184, ""), (184, ""), (0, "0000000000\0b"), (0, "0000000001\0ab"), (102, ""))
+// With 256 the errors come behind the output and its length. The two bytes of a letter on
+// two streams are no text. Without 2 only the errors come. A program that closes what it
+// inherits can still write.
+let run_command : u32 -> u32 -> ref string -> result (u32, string) u32 / async, process
+
+let run : u32 -> string -> (u32, string) / alloc, async, fail oom, process :=
+  | how text -> given how 3 "/bin/sh\u{0}-c\u{0}${text}\u{0}"
+
+let given : u32 -> u32 -> ref string -> (u32, string) / async, process :=
+  | how count words -> match run_command how count words with
+    | ok (code, output) -> (code, output)
+    | err why           -> (100 + why, "")
+
+let main :=
+  | () -> (
+    run 258 "echo out; echo no >&2; exit 3",
+    run 258 ":",
+    run 258 "printf '\\377' >&2",
+    run 258 "printf '\\303'; printf '\\251' >&2",
+    run 256 "printf b >&2",
+    run 258 "exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; sleep 0.1; printf a; sleep 0.1; printf b >&2",
+    given 258 1 "/bin/absent\u{0}"
+  )
+
+=== run_long_errors
+//? 0
+//> value (153011, 4, 0)
+// Each stream gets more than a pipe holds, and a program that is given up leaves nothing.
+let run_command : u32 -> u32 -> ref string -> result (u32, string) u32 / async, process
+
+let pass_time : u32 -> u32 -> () / async
+
+let run : u32 -> string -> (u32, u32) / alloc, async, fail oom, process :=
+  | how text -> match run_command how 3 "/bin/sh\u{0}-c\u{0}${text}\u{0}" with
+    | ok (code, output) -> (code, str.len (string.view output))
+    | err why           -> (100 + why, 0)
+
+let soon : () -> (u32, u32) / async :=
+  | () ->
+    pass_time 0 50000000
+    (4, 0)
+
+let main :=
+  | () -> (
+    let writes := "echo 1234567; echo 12345678 >&2; i=$((i+1))";
+    let (_, long) := run 259 "i=0; while [ $i -lt 9000 ]; do ${writes}; done";
+    let slow := future (run 291 "echo early >&2; exec sleep 60");
+    let (code, rest) := (race (slow, future (soon ()))).await;
+    (long, code, rest)
+  )
+
+=== run_closed
+//? 0
+//> value ("0 value (\"3 0000000004\\0out no\", \"\", \"\")\n", "0 value (\"3 0000000004\\0out no\", \"\", \"\")\n", "0 in time\n")
+// A program without an input or an error stream gives the numbers of those to what it
+// opens. It still gets all the errors, and a time limit holds. The test starts itself
+// through the shell.
+let run_command : u32 -> u32 -> ref string -> result (u32, string) u32 / async, process
+
+let take_variable : ref string -> result string u32 / process
+
+let sh : u32 -> string -> string / alloc, async, fail oom, process :=
+  | how text -> match run_command how 3 "/bin/sh\u{0}-c\u{0}${text}\u{0}" with
+    | ok (code, output) -> "${code} ${output}"
+    | err why           -> "error ${why}"
+
+let pass_time : u32 -> u32 -> () / async
+
+let soon : () -> string / alloc, async, fail oom :=
+  | () -> (
+    pass_time 0 200000000;
+    "in time"
+  )
+
+let limited : () -> string / alloc, async, fail oom, process :=
+  | () -> (
+    let told := (race (future (sh 291 "exec sleep 3"), future (soon ()))).await;
+    sh 0 "echo ${told} >&2"
+  )
+
+let main :=
+  | () -> match take_variable "INNER" with
+    | ok "late" -> (limited (), "", "")
+    | ok _  -> (sh 291 "printf 'out '; sleep 0.1; printf no >&2; exit 3", "", "")
+    | err _ -> (
+      sh 3 "INNER=1 /proc/$PPID/exe 0<&-",
+      sh 3 "INNER=1 /proc/$PPID/exe 0<&- 2>&-",
+      sh 3 "INNER=late /proc/$PPID/exe 0<&- 2>&1 1>&- | head -n 1",
+    )

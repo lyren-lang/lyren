@@ -115,6 +115,7 @@ More of these functions change a command before it runs:
 | `with_input text` | The text as its whole input, instead of the input of this program |
 | `with_input_from path` | A file as its input, as `<` of a shell gives it |
 | `with_output_to path` | A file for its output, which is new or loses what it held, as with `>` |
+| `with_error_taken` | Nothing new, but its errors come back in the field `error` of `finished` instead of going to the error stream of this program |
 
 ```lyren
 let env.core.(
@@ -134,6 +135,31 @@ let sorted : ref string -> result finished io_error / async, process, alloc, fai
       |> with_input text
       |> process.output
 ```
+
+With `with_error_taken` a program can say why another one failed:
+
+```lyren
+let env.core.(effect.(log), result.(err, ok))
+let env.std.(host.(program, reason, with_argument, with_error_taken), process)
+
+let main :=
+  | () -> (
+    let listing :=
+      program "/bin/ls"
+        |> with_argument "/absent"
+        |> with_error_taken;
+    match process.output listing with
+      | ok ended when ended.status = 0 -> log ended.text
+      | ok ended  -> log "ls failed: ${ended.error}"
+      | err cause -> log (reason cause)
+  )
+```
+
+Errors that are no UTF-8 give `no_text`, as the output does. Without `with_error_taken`
+nobody reads them, and `error` is empty. `process.output`, `process.within` and the last
+program of `process.pipe_output` give them. `process.run`, `process.pipe` and the earlier
+programs of a pipe have no place for them, so such a command is an error there and does
+not start. The other programs of that pipe do. [errors.lyr](../../../tests/next/process/errors.lyr) shows them all.
 
 A variable, a directory and `tool` go through `/usr/bin/env`. So a program that is not
 there is no `missing` then, but the status 127, and a directory that is not there gives

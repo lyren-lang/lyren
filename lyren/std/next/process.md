@@ -30,7 +30,7 @@ value (ok 0, ok 0)
 | Function | What it does | In a shell |
 | --- | --- | --- |
 | `run command` | Gives the status of the program once it has ended | `command` |
-| `output command` | Gives the status and what the program wrote to its output, as `finished` | `$(command)` |
+| `output command` | Gives the status and what the program wrote to its output, as `finished`, and its errors if the command has [`with_error_taken`](host.md) | `$(command)` |
 | `pipe commands` | Runs all programs of a `list` at the same time, each of which reads what the one before it writes. Gives one status | `a \| b \| c` |
 | `pipe_output commands` | The same, and also takes the output of the last one | `$(a \| b \| c)` |
 | `within time command` | As `output`, but kills the program once it took so long and gives `none` | `timeout` |
@@ -61,7 +61,8 @@ Errors are those of [`env.std.host`](host.md).
   program does not start, the others still run, with nothing to read, and the pipe gives
   the error.
 - **A pipe has one way in and one way out.** Only the first program may have an input of
-  its own, and only the last one a file for its output. Any other is an error.
+  its own, and only the last one a file for its output. Only the last one of `pipe_output`
+  may have [`with_error_taken`](host.md). Any other is an error.
 - **What a pipe carries** need not be a text and has any length. Only what `output`,
   `pipe_output` and `within` take is a text and counts for the memory of the program.
 - **The numbers of `spread`** go to an `act` that waits for its program with a function

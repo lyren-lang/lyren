@@ -359,13 +359,13 @@ let host_run : bytes -> u32 -> u32 -> (u32, u32) :=
 // one input and one output, so any other sum is EINVAL.
 let host_command_run : bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | m how count text -> match how < 32 with
-    | true  -> read_command m how count text 0
+    | true  -> read_command m how count text (0, 0)
     | false -> (1, 22, 0)
 
 // The words are counted before anything is opened, with the paths among them. So a path
-// or a word with a zero in it changes no file. The last input is a file that this
-// function does not close, or zero.
-let read_command : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+// or a word with a zero in it changes no file. The last input has the file of the input,
+// which this function does not close, and the request that waits, or zeros.
+let read_command : bytes -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32, u32) :=
   | m how count text given -> (
     let (start, octets) := text_span m text;
     let stop := start + octets;
@@ -405,8 +405,9 @@ let counted_input : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       | _                            -> (stop, 4294967295)
 
 // 577 creates the file for the output or empties an old one, as host_put_file does.
-let open_streams : bytes -> u32 -> (u32, u32) -> u32 -> u32 -> (u32, u32, u32) :=
-  | m how piece stop given -> (
+let open_streams :
+  bytes -> u32 -> (u32, u32) -> u32 -> (u32, u32) -> (u32, u32, u32) :=
+  | m how piece stop (given, request) -> (
     let (from, length)  := piece;
     let (input, behind) := match how / 4 % 4 with
       | 0 -> (given, from)
@@ -419,7 +420,7 @@ let open_streams : bytes -> u32 -> (u32, u32) -> u32 -> u32 -> (u32, u32, u32) :
     let answer := match true with
       | _ when host_failed input  -> (1, 0 - input,  0)
       | _ when host_failed target -> (1, 0 - target, 0)
-      | _ -> run_words m how (0, words, stop - words) (input, target);
+      | _ -> run_words m how (0, words, stop - words) (input, target, request);
     let _ := match how / 4 % 4 with
       | 0 -> 0
       | _ -> close_file input;
@@ -479,10 +480,10 @@ let close_file : u32 -> u32 :=
     | false -> close_pipe file 0
 
 let run_words :
-  bytes -> u32 -> (u32, u32, u32) -> (u32, u32) -> (u32, u32, u32) :=
+  bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32, u32) :=
   | m how words streams -> (
-    let (input, target) := streams;
-    let (_, _, count)   := words;
+    let (input, target, _) := streams;
+    let (_, _, count)      := words;
     match how / 2 % 2 with
       | _ when 32768 < count        -> (1, 7, 0)
       | _ when how / runs_later = 1 -> run_beside m how words streams
@@ -501,7 +502,7 @@ let run_child :
   bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32, u32) :=
   | m how arguments streams -> (
     let (input, source, target) := streams;
-    let (tag, child) := begin_child m how arguments (input, target, 0);
+    let (tag, child) := begin_child m how arguments (input, target, 0, 0);
     let _ := match source with
       | 0 -> 0
       | _ -> host_close target;
@@ -517,10 +518,10 @@ let run_child :
 
 // Start a program and return its number, or 1 and an error. The pipe closes when the
 // program starts, and has the error if it does not, so no status of the program can be
-// taken for an error. The streams are those for its input and its output and one that
-// it holds until it ends, or zeros.
+// taken for an error. The streams are those for its input, its output and its errors and
+// one that it holds until it ends, or zeros.
 let begin_child :
-  bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32) :=
+  bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32, u32) -> (u32, u32) :=
   | m how arguments streams -> (
     let (reader, writer) := host_pipe 0;
     match host_failed reader with
@@ -577,29 +578,38 @@ let ended_child : bytes -> u32 -> u32 -> (u32, u32, u32) :=
       | _ -> (1, text, 0)
   )
 
-// The rest of a child, which comes back only from a program that does not start.
-let start_child : bytes -> u32 -> u32 -> bytes -> (u32, u32, u32) -> u32 :=
+// The rest of a child, which comes back only from a program that does not start. If this
+// program lacks a stream, life can have its number, so it moves before them.
+let start_child : bytes -> u32 -> u32 -> bytes -> (u32, u32, u32, u32) -> u32 :=
   | m writer how arguments streams -> (
-    let (input, target, life) := streams;
+    let (input, target, errors, life) := streams;
     let _     := signal_child m;
+    let held  := move_stream life (free_place writer streams 9);
     let fed   := move_stream input  0;
     let moved := move_stream target 1;
-    let held  := move_stream life (free_place writer life 9);
+    let told  := move_stream errors 2;
     let cause := match true with
+      | _ when host_failed held  -> held
       | _ when host_failed fed   -> fed
       | _ when host_failed moved -> moved
-      | _ when host_failed held  -> held
+      | _ when host_failed told  -> told
       | _ when how % 2 = 1       -> host_command arguments
       | _                        -> host_exec    arguments;
     tell_failure writer (0 - cause)
   )
 
 // A copy stays open in the program that starts, so it needs another number.
-let free_place : u32 -> u32 -> u32 -> u32 :=
-  | writer life place -> match true with
-    | _ when place = writer -> free_place writer life (place - 1)
-    | _ when place = life   -> free_place writer life (place - 1)
-    | _                     -> place
+let free_place : u32 -> (u32, u32, u32, u32) -> u32 -> u32 :=
+  | writer streams place -> (
+    let (input, target, errors, life) := streams;
+    match true with
+      | _ when place = writer -> free_place writer streams (place - 1)
+      | _ when place = input  -> free_place writer streams (place - 1)
+      | _ when place = target -> free_place writer streams (place - 1)
+      | _ when place = errors -> free_place writer streams (place - 1)
+      | _ when place = life   -> free_place writer streams (place - 1)
+      | _                     -> place
+  )
 
 let move_stream : u32 -> u32 -> u32 :=
   | file stream -> match file with
