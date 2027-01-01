@@ -433,8 +433,9 @@ specialization or inlining. A grant on `pair.buffer` gives no right to
 `pair` or `pair.file`. A client rejection omits the private helper path.
 The example hides the file in an opaque handle. Field visibility still
 follows the enclosing record, and generic helpers can take a concrete
-box. Generic record heads and independently compiled signatures remain
-outside this plan.
+box. [Split interfaces](../coda/split/README.md#ownership) carry these
+same permissions and the text that plans the cleanup. Generic record
+heads remain outside this plan.
 
 ## An owner that a call borrows
 

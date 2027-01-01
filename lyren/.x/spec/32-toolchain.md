@@ -183,7 +183,7 @@ object has them all:
 
 | Program | Why |
 | --- | --- |
-| One that waits: futures, tasks, scopes, groups, workers, channels that wait, time, network and lines of input | A function that waits is changed for its callers, and one scheduler runs the whole program |
+| A wait in a program that still needs separate objects or an explicit stack budget | A function that waits is changed for its callers, and one scheduler runs the whole program. If the [root cut](../../coda/split/README.md#ownership) holds all the code, the ordinary compiler can do this with the default stack budget. |
 | One that takes the address of an input or of a value | The value gets a place where the function begins |
 | A letter that stands for a function, a local function with letters, and a local handler | Each use makes a function of its own |
 | `fail` without a type for what it fails with | The type comes from all uses |

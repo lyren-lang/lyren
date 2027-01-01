@@ -29,11 +29,11 @@ let ex_extract : bytes -> bytes -> u32 -> bool -> u32 :=
     let is_std := sp_starts_lit w start (end - start) "env.std.";
     let early  := ap_any_early b syntax_node_base (load_word b 20);
     let _      := store_word w ex_early (ex_number early);
-    let _      := ap_note_types b w (first_child b root);
-    let _      := ex_walk_decls b w mod_id (first_child b root);
-    let _      := ex_keep_linked b w (first_child b root) syntax_node_base
-      (load_word b 20);
-    let _ := match framed with
+    let first  := first_child b root;
+    let _      := ap_note_types b w first;
+    let _      := ex_walk_decls b w mod_id first first;
+    let _      := ex_keep_linked b w first syntax_node_base (load_word b 20);
+    let _      := match framed with
       | false -> 0
       | true  -> sp_write4 (ex_frame_length w (end - start));
     ex_emit_iface b w mod_id is_std tbound start end
@@ -143,8 +143,8 @@ let ex_names_spawn : bytes -> u32 -> u32 -> bool :=
       | true  -> true
       | false -> ex_names_spawn b (i + 1) end
 
-let ex_walk_decls : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b w mod_id decl -> match decl with
+let ex_walk_decls : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b w mod_id first decl -> match decl with
     | 0 -> 0
     | _ -> (
       let head := ex_decl_head b decl;
@@ -156,9 +156,9 @@ let ex_walk_decls : bytes -> bytes -> u32 -> u32 -> u32 :=
           ex_flatten_import b w head 0
         )
         | _ when node_kind b head = tree_name   ->
-          ex_process_decl b w mod_id decl head
+          ex_process_decl b w mod_id first decl head
         | _                                     -> store_word w ex_needs_source 1;
-      ex_walk_decls b w mod_id (next_sibling b decl)
+      ex_walk_decls b w mod_id first (next_sibling b decl)
     )
 
 // Linking drops the built-in elements of a list of imports, such as sized.(len) in
@@ -172,13 +172,15 @@ let ex_keep_linked : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       ex_keep_linked b w decls (node + 20) stop
     )
 
-// A linked declaration holds 1 as its detail.
+// A linked declaration holds 1 as its detail. A header with a right
+// hand side can select a field contract but never imports a name.
 let ex_keep_dropped : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b w decls node -> match true with
     | _ when opposite (node_kind b node = tree_declaration) -> 0
     | _ when opposite (node_detail b node = 1)              -> 0
     | _ when opposite (node_kind b (ex_decl_head b node) = tree_select) -> 0
-    | _ when opposite (ex_covered b decls (node_start b node))          -> 0
+    | _ when 0 < next_sibling b (ex_decl_head b node)          -> 0
+    | _ when opposite (ex_covered b decls (node_start b node)) -> 0
     | _ -> (
       let _ := ex_keep_scope b w node;
       ex_flatten_import b w (ex_decl_head b node) 0
@@ -355,8 +357,8 @@ let ex_push_imp : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 // Process one normal declaration `let [vis] name [: sig] := val`.
-let ex_process_decl : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b w mod_id decl name -> (
+let ex_process_decl : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b w mod_id first decl name -> (
     let ns := node_start b name;
     let nn := node_end b name - ns;
     let _  := match sp_eq_lit b (syntax_source_base + ns) nn "foreign" with
@@ -372,9 +374,10 @@ let ex_process_decl : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let clause  := only_clause b val;
     let arity   := ap_inputs b w sig clause;
     let typed   := ap_has_one_form b is_pub name sig clause arity;
-    let as_text := match typed with
-      | false -> true
-      | true  -> ap_needs_text b w sig arity clause;
+    let as_text := match true with
+      | _ when opposite typed         -> true
+      | _ when ex_needs_cleanup b val -> true
+      | _                             -> ap_needs_text b w sig arity clause;
     let can_stub := opposite as_text;
     let has_div  := match sig with
       | 0 -> false
@@ -384,15 +387,16 @@ let ex_process_decl : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | false -> 0;
     let bbase := load_word w ex_bname_used;
     let _     := ex_push_bname w ns nn;
+    let _     := ex_keep_cleanup b w first name val;
     let _     := match can_stub with
       | true  -> 0
       | false -> ex_collect_sum_ctors b w val;
-    let bcnt  := load_word w ex_bname_used - bbase;
-    let rbase := load_word w ex_ref_used;
-    let first := load_word w ex_origin + rbase;
-    let _     := match can_stub with
-      | true  -> ex_collect_refs b w sig  first
-      | false -> ex_collect_refs b w decl first;
+    let bcnt   := load_word w ex_bname_used - bbase;
+    let rbase  := load_word w ex_ref_used;
+    let origin := load_word w ex_origin + rbase;
+    let _      := match can_stub with
+      | true  -> ex_collect_refs b w sig  origin
+      | false -> ex_collect_refs b w decl origin;
     let rcnt  := load_word w ex_ref_used - rbase;
     let whole := 0 < load_word w ex_whole * ex_number can_stub;
     let brcnt := match true with
@@ -407,7 +411,7 @@ let ex_process_decl : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       );
     let (to, tn) := match can_stub with
       | true  -> ex_make_stub_text b w mod_id arity decl name sig
-      | false -> ex_make_raw_text b w decl;
+      | false -> ex_owner_text b w decl name val;
     let flags := ex_number is_pub +
       2 * ex_number typed + 4 * ex_number has_div +
       8 * ex_number (ex_early_text b w val) + 16 * ex_number whole;

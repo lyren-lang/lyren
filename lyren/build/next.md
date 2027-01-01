@@ -154,7 +154,10 @@ Only a module with callable exports or the entry point
 contributes an object to `coda_link`. That holds for a module of the standard library as
 well, since [cuts have stubs](../coda/split/README.md#what-another-module-gets) for its
 functions. So the room that a program has does not depend on how large the library is that it
-imports. `lyr check` takes the modules of the library as they are.
+imports. If every provider contributes only text, the root cut can
+[run the whole program](../coda/split/README.md#ownership) with the default
+stack budget. Workspace checks and file checks use the same split limits.
+`lyr check` takes the modules of the standard library as they are.
 Only those cuts ask `lsp_check M` for type marks. The others use
 `lsp_check C`, keeping the same scope, type, settlement and staging
 checks. The [staging test](tests/separate_declarations.lyr) records
