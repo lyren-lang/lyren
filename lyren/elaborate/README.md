@@ -65,7 +65,7 @@ Without a full boot, join the changed filter list (e.g. `bash .x/join.sh lyren/e
 
 ### Add a file
 
-Each filter's `*.files` list gives source paths in join order for [join.sh](../../.x/join.sh) (boot, suites, manual builds). A line may include another list (`shared.files`, [parser.files](../syntax/parser.files)), `--` opens the last module, and `//` comments. The line `--called` in [check.files](check.files) and [generate.files](../generate/generate.files) makes `load_word` and the readers of one word functions, which [called.awk](../../.x/called.awk) does at the join. C0 copies them otherwise, and the checker took 88,000 instructions more of the 555,000 that [C0 has for a unit](../coda/README.md#room-for-next_coda). Coda copies them anyway, so the packaged filter costs a few percent, and 35 % where only the direct lowerer makes it. CI's `check` job rejects unlisted sources in these directories.
+Each filter's `*.files` list gives source paths in join order for [join.sh](../../.x/join.sh) (boot, suites, manual builds). A line may include another list (`shared.files`, [parser.files](../syntax/parser.files)), `--` opens the last module, and `//` comments. The line `--called` in [check.files](check.files) and [generate.files](../generate/generate.files) makes `load_word` and the single lines that read or write one word functions, which [called.awk](../../.x/called.awk) does at the join. C0 copies them otherwise, and the checker took 88,000 instructions more of the 555,000 that [C0 has for a unit](../coda/README.md#room-for-next_coda). Coda copies them anyway, so the packaged filter costs a few percent, and 35 % where only the direct lowerer makes it. CI's `check` job rejects unlisted sources in these directories.
 
 | Lists | Filters |
 | --- | --- |
