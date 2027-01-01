@@ -191,6 +191,39 @@ let plain_type : bytes -> u32 -> u32 -> u32 -> u32 :=
     node b 46 0 key left right
   )
 
+// Read a later argument without recording a reference or spending a
+// use. Only local names and projections from them can supply a type.
+// A missing field leaves the diagnostic to the ordinary check.
+let {super} local_argument : bytes -> u32 -> u32 -> [u32] -> u32 :=
+  | b env term parts -> match tag_of b term with
+    | 1  -> local_parts b (terms.lookup b env 0 term) parts
+    | 48 -> local_argument b env (first b term) [term, ..parts]
+    | 80 -> local_argument b env (first b term) [term, ..parts]
+    | _  -> 0
+
+let local_parts : bytes -> u32 -> [u32] -> u32 :=
+  | b entry parts -> match parts with
+    | [] -> entry
+    | [part, ..rest] -> (
+      let pair := first b entry;
+      let ty   := second b entry;
+      match tag_of b entry with
+        | 19 when tag_of b ty = 46 -> (
+          let id   := second b part;
+          let next := match tag_of b part with
+            | 48 -> neutral_part b ty pair id
+            | _  -> component b id ty pair 0;
+          local_parts b next rest
+        )
+        | _                        -> 0
+    )
+
+let neutral_part : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b ty pair index -> (
+    let result := terms.component_type b ty pair index;
+    terms.typed b (project b pair index) result
+  )
+
 // As for a labeled component, only a concrete pair loses a component.
 // A neutral projection keeps the whole operand for the kernel to check.
 // A transparent call at each step of p.1.1 would also make the kernel
@@ -209,10 +242,7 @@ let {super} projected : bytes -> u32 -> u32 -> u32 :=
           let result := node b 11 0 key ty (terms.component_type b ty key index);
           applied b env (terms.typed b body result) pair
         )
-        | _  -> (
-          let result := terms.component_type b ty pair index;
-          terms.typed b (project b pair index) result
-        )
+        | _  -> neutral_part b ty pair index
       | _  -> reject_at b 37 term
   )
 
@@ -244,12 +274,12 @@ let labeled_component : bytes -> u32 -> u32 -> u32 -> u32 :=
     match tag_of b pair with
       | 47 -> (
         let key    := terms.fresh b;
-        let part   := component b id ty key 0;
+        let part   := required_component b id ty key;
         let body   := node b 12 0 key ty (first  b part);
         let result := node b 11 0 key ty (second b part);
         applied b env (terms.typed b body result) pair
       )
-      | _  -> component b id ty pair 0
+      | _  -> required_component b id ty pair
   )
 
 // The module that a name stands for, or zero. A local of this name hides it.
@@ -262,6 +292,11 @@ let module_of : bytes -> u32 -> u32 -> u32 :=
         | _  -> 0
     )
     | _                                    -> 0
+
+let required_component : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b id ty pair -> match component b id ty pair 0 with
+    | 0    -> reject_at b 37 id
+    | part -> part
 
 // Walk down the nest. env binds each label that was passed to its component, so the type
 // of the one that is found needs a single substitution.
@@ -278,9 +313,9 @@ let component : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         match last with
           | 0 -> component b id (third b ty) rest next
           | _ when syntax.same_name b last id -> found b rest next (third b ty)
-          | _                                 -> reject_at b 37 id
+          | _                                 -> 0
       )
-      | _  -> reject_at b 37 id
+      | _  -> 0
   )
 
 let labels : bytes -> u32 -> u32 -> bool :=
