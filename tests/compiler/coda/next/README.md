@@ -8,7 +8,10 @@ Run the [native replay](../../native/README.md#run-chosen-suites) with
 One process runs the request tables while a [second](../lanes.lyr) runs the
 entry and stress checks in a copy of the directory. The latter keeps the
 entry sources beside the frame and allocation tests that read them.
-The suite waits for both processes. [Suite 93](limits.lyr) runs the
+The suite waits for both processes. [Guarded records](guarded_programs.txt)
+run before and after optimization. A cancellation must call the destructor
+even if a nested field move took the last box.
+[Suite 93](limits.lyr) runs the
 independent entry, array, number, lane, text, provider, counter, payload and
 place programs in a child so their table buffers can be released before the
 stress checks. It also runs the host and command tables, GPU and wide module

@@ -283,6 +283,12 @@ Per-type drop functions run any destructor (taking live parts owned—never a ho
 [destructors.lyr](destructors.lyr) finds the `drop` of each nominal record or type that `new` makes. The parse filter plans the calls for a local or an input of such a type. An owner in an option, a result, a tuple, a box, a vec or a node has no name, so `rt_drop_<k>` of its type calls the destructor.
 
 - It takes the whole value. Arrays and integers above 1,024 bits in it move to the frame of the destructor, as for any other call. Inside of it, the type stands for what is under it, so its end gives those blocks back and never calls it again.
+- A [guarded record](../elaborate/owned_paths.md#return-and-branch) lives in
+  a frame place with one flag for the destructor. A move of the whole record
+  clears the flag. A [field move](parts.lyr) reads the checked projection
+  and clears only its storage. A [box drop](drop_emit.lyr) skips a zero
+  address. Even after the [last box](../../tests/compiler/coda/next/guarded_programs.txt)
+  moves, cancellation must still run the destructor on the live fields.
 - A pattern `file n` copies `n`. The whole ends with the scope of the arm. The checker lets no owner move out of there.
 - What a pattern does not name stays in the value until the names are gone.
 - The filter plans a call in front of which a step can fail as a match on the outcome. Its
