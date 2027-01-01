@@ -210,7 +210,8 @@ A callee may also hand its input to a task. Only the part of the argument that i
 over counts, so a pair may hold a function that stays beside the one that the task runs.
 A task may also run what an input gives, as `make ()`. Then no function that stays goes
 to `make`, nor to any other input that gives a function of the same type, since a call
-does not say which input its result came from.
+does not say which input its result came from. That means the inputs of the same
+declaration only, also if its check starts within that of another one that names it.
 A type declared with `new` has one note for all its uses. So once a function spawns a
 part of it, no other one takes such a value with a function that stays.
 
