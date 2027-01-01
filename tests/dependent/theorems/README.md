@@ -50,6 +50,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [abstraction.lyr](abstraction.lyr) | fixed_points.lyr | The laws of Galois connections. If an abstract step describes the concrete one, then an abstract element that it takes no higher stands for one above the least fixed point and above each round of the concrete step, and the best abstract step is below each such one (abstract interpretation). So a static analysis that stops covers each state that a program reaches |
 | [parity.lyr](parity.lyr) | abstraction.lyr, sets.lyr | The parity analysis of a counter that starts at 0 and adds 2 stops within two rounds, so the counter reaches only even numbers |
 | [rewriting.lyr](rewriting.lyr) | cases.lyr, path.lyr | If two steps from a term can be joined with at most one step after the first, so can any two runs of steps (Church and Rosser), and then terms that are equal by the steps in either direction reach a common term. If no run goes on forever, joined single steps are enough (Newman), but not without that. With either, the normal form of a term does not depend on the order of the steps, as for an evaluator or the rules of an optimizer |
+| [ackermann.lyr](ackermann.lyr) | cases.lyr | Each primitive recursive function of k arguments, built from zero, successor, projections, composition and recursion, stays below a row of Ackermann's function at the sum of its arguments. So no primitive recursive function is ack, nor its diagonal. Each row of ack is primitive recursive, so loops whose rounds are known when they start compute each row but not ack, which recurses on two arguments at once. Row 2 stays below no row up to 2, so no single row bounds them all |
 | [irrational.lyr](irrational.lyr) | divisors.lyr | The square of a fraction is no prime, so √2 is irrational |
 | [chinese.lyr](chinese.lyr) | pigeonhole.lyr | A one-to-one function from a finite set to itself reaches each element, so there is one number below `m * n` for any two remainders of `m` and `n` without a common factor (Chinese remainder theorem) |
 | [factors.lyr](factors.lyr) | primes.lyr | Each number above 0 is the product of a list of primes, and any two such lists are permutations of each other |
@@ -239,6 +240,13 @@ fails, the log shows the first line of the reply of the checker below its name.
   The statements say nothing about that. The flags are those of sets.lyr again, since
   sets.lyr would take the unit of the native test above 65,535 bytes. The archive of
   Mathlib has the theorem for an injective function to a linear order.
+- **Primitive recursion.** ackermann.lyr has the terms of primitive recursive functions
+  as an inductive family whose index is the number of arguments, and `eval` runs a term.
+  A term reads its arguments from a function on all numbers and uses the first k, and a
+  composition takes its m functions as a function from numbers to terms. The bound of a
+  term is a row of ack that its structure gives, above its value and the sum of its
+  arguments. Mathlib has `Nat.Primrec` for functions of one number, which pair their
+  arguments into one, and the bound at that number.
 - **Walks.** menger.lyr has directed graphs on the numbers below `n`, and `a` and `b` are
   sets of vertices that may overlap. Then a common vertex is a walk of no steps, and the
   least set may have members of both. No counterpart in Mathlib was found.
