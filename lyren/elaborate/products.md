@@ -262,6 +262,14 @@ corresponding product in the value. In `let (p, n) := (point (x := 3, y := 4), 8
 `..p` still has the labels of `point`. A binder hides an outer name even where
 its source gives no labels. See
 [TYP.PROD.228–232](../.x/tests/types/products/labeled_patterns.lyr).
+
+A field counts whether it has a default or not, as in `(floor : i8, moved : u64 := 0)`.
+What the spread supplies keeps its default from running, and a default fills a field
+that `p` lacks, see [TYP.PROD.300–314](../.x/tests/types/products/spread_defaults.lyr).
+A default without a type, as in `i := inner (y := 2,)`, names its field but not the
+labels of `i`, so `..o.i` stays unsupported there. In a function for all types `t` the
+spread of a `held t` is unsupported as well if it moves a field of type `t`, as
+`held (item := h.item, n := 6)` is.
 A record, `ref` and `mut` lead to the product, and so does a path as `p.from`.
 Everything else stays an unsupported expression: a value that is no name and no path,
 as in `(..f (), x := 1)`, a pattern without a visible product, a generic value and a

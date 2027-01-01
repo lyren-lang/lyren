@@ -200,12 +200,52 @@ let type_labels : bytes -> bytes -> u32 -> u32 -> u32 :=
         type_labels b s (last_sibling b inner) (depth - 1)
       | 7 -> declared_labels b s inner depth
       | 8 when opposite (in_braces b ty)           -> type_labels b s inner (depth - 1)
+      | 9 when states_fields b inner false         -> ty
       | 9 when node_kind b inner = tree_assignment -> 0
       | 9 when even_parts b inner -> ty
       | 12 when next_sibling b inner = 0 ->
         type_labels b s (last_sibling b (first_child b inner)) (depth - 1)
       | _                                -> 0
   )
+
+// Whether a product is the type of a record: each part has a name, and one at least has
+// its type. A part may have a default as well, or only that. Without any type this is a
+// value, as (x := 1, y := 2).
+let states_fields : bytes -> u32 -> bool -> bool :=
+  | b part stated -> match true with
+    | _ when part = 0                -> stated
+    | _ when labeled_name b part = 0 -> false
+    | _ when 0 < labeled_held b part -> states_fields b (next_sibling b part) true
+    | _                              -> states_fields b (next_sibling b part) stated
+
+// The name of a component x : t, x : t := e or x := e, or zero for any other one. An
+// update as in (x := e;) names no component.
+let labeled_name : bytes -> u32 -> u32 :=
+  | b part -> (
+    let place := labeled_place b part;
+    let name  := match node_kind b place = tree_ascription with
+      | true  -> first_child b place
+      | false -> place;
+    match true with
+      | _ when name = part -> 0
+      | _ when node_kind b name = tree_name -> name
+      | _                                   -> 0
+  )
+
+// The type that the component states, or zero.
+let labeled_held : bytes -> u32 -> u32 :=
+  | b part -> (
+    let place := labeled_place b part;
+    match node_kind b place = tree_ascription with
+      | true  -> next_sibling b (first_child b place)
+      | false -> 0
+  )
+
+// What stands in front of the := of a component, or the whole of one without it.
+let labeled_place : bytes -> u32 -> u32 :=
+  | b part -> match node_kind b part with
+    | 25 when node_detail b part = role_field -> first_child b part
+    | _                                       -> part
 
 let declared_labels : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b s name depth -> match node_kind b name with
@@ -223,16 +263,17 @@ let declared_labels : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ -> 0
 
 // The labels of the component with a label. Its value has names of the declaration in
-// which it stands, which may be another one, so only a product written there counts.
+// which it stands, which may be another one, so only a product written there counts. The
+// same holds for a default without a type.
 let field_labels : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b s part label depth -> match part with
     | 0 -> 0
-    | _ when opposite (labels_part b part) -> 0
-    | _ when alike b (first_child b part) label -> (
-      let held := next_sibling b (first_child b part);
-      match node_kind b part = tree_ascription with
-        | true  -> type_labels b s held depth
-        | false -> (
+    | _ when labeled_name b part = 0 -> 0
+    | _ when alike b (labeled_name b part) label -> (
+      match labeled_held b part with
+        | ty when 0 < ty -> type_labels b s ty depth
+        | _ -> (
+          let held  := next_sibling b (first_child b part);
           let owner := load_word s spread_owner;
           let _     := store_word s spread_owner 0;
           let found := value_labels b s held depth;
