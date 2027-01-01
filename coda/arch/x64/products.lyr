@@ -28,6 +28,8 @@ let env.package.arch.encoder
 
 let env.package.arch.layout
 
+let env.package.arch.scales
+
 let env.package.arch.values
 
 let {pub} start_block : bytes -> u32 -> u32 -> u32 :=
@@ -141,10 +143,18 @@ let {pub} load_live : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // A place of a value other than rax and rdx.
 let {pub} outside : bytes -> u32 -> u32 -> (encoder.place, u32) :=
   | b y to -> match values.register b y with
-    | _ when constants.is_known b y -> values.anywhere b y bank.spare to
+    | _ when constants.is_known b y ->
+      (encoder.register bank.spare, values.bring b y bank.spare to)
     | 0 -> (encoder.register bank.spare, values.move b bank.spare encoder.rax to)
     | 2 -> (encoder.register bank.spare, values.move b bank.spare encoder.rdx to)
     | _ -> (values.place b y, to)
+
+// The same for a factor, which `mul` alone reads. So a literal can stand behind the
+// function, unlike that of a division, which looks at its divisor twice.
+let factor : bytes -> u32 -> u32 -> (encoder.place, u32) :=
+  | b y to -> match constants.is_known b y with
+    | true  -> values.anywhere b y bank.spare to
+    | false -> outside b y to
 
 // Commute operands of unsigned 64x64 multiply to put a dynamic operand in rax and a
 // literal in the memory operand where it can stand.
@@ -158,10 +168,15 @@ let ordered_mul : bytes -> u32 -> u32 -> (u32, u32) :=
       | false -> (x, y)
 
 // The processor multiplies rax and leaves the upper half in rdx.
-let {pub} upper_product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+let {pub} upper_product : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v d x y to -> match cells.load b (scales.address v) = scales.in_rdx with
+    | true  -> values.move b d encoder.rdx to
+    | false -> whole_upper b d x y to
+
+let whole_upper : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b d x y to -> (
     let (a, c)       := ordered_mul b x y;
-    let (from, next) := outside b c to;
+    let (from, next) := factor b c to;
     let done := save_live b encoder.rax d 16 next
       |> save_live b encoder.rdx d 16
       |> values.bring b a encoder.rax
@@ -265,7 +280,7 @@ let {pub} both_products : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let (a, c)       := ordered_mul b (cells.load b (at + 2)) (cells.load b (at + 4));
     let r_lo := values.register b v_lo;
     let r_hi := values.register b v_hi;
-    let (from, next) := outside b c to;
+    let (from, next) := factor b c to;
     let (ax, saved) := preserve b at encoder.rax r_lo r_hi next;
     let (dx, ready) := preserve b at encoder.rdx r_lo r_hi saved;
     let mult := ready
@@ -286,6 +301,81 @@ let place_both : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         values.move b bank.spare encoder.rdx to
           |> values.move b encoder.rdx encoder.rax
           |> values.move b encoder.rax bank.spare
+
+// A product whose upper half comes later in the block writes both halves at once if rdx
+// has no other use until then. Return the value of that half, or 0.
+let {pub} upper_ahead : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v -> match forms.is_whole_low b at with
+    | false -> 0
+    | true  -> match is_free_for_upper b v with
+      | true  -> find_upper b at (code.after b at) stop (v + 1) 16
+      | false -> 0
+
+// The lower half is read, and rdx holds neither that nor a value that lives on.
+let is_free_for_upper : bytes -> u32 -> bool :=
+  | b v -> match tables.spot b v with
+    | 0 -> false
+    | _ -> match holds_rdx b v with
+      | true  -> false
+      | false -> match is_live b encoder.rdx with
+        | true  -> false
+        | false -> true
+
+let find_upper : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b low at stop v left -> match at with
+    | _ when at = stop -> 0
+    | _ when left = 0  -> 0
+    | _ when forms.same_product b low at -> match tables.spot b v with
+      | 0 -> 0
+      | _ -> v
+    | _ when leaves_rdx b at v ->
+      find_upper b low (code.after b at) stop (v + code.defined b at) (left - 1)
+    | _                        -> 0
+
+// Products and divisions take rdx for themselves. Anything else that only computes, and
+// each access to the memory, writes no register but that of its result.
+let leaves_rdx : bytes -> u32 -> u32 -> bool :=
+  | b at v -> match code.form b at with
+    | words.literal -> is_elsewhere b v
+    | words.single  -> is_elsewhere b v
+    | words.acting  -> match code.operation b at |> scales.is_access with
+      | true  -> match code.defined b at with
+        | 0 -> true
+        | _ -> is_elsewhere b v
+      | false -> false
+    | words.pair    -> match code.operation b at |> words.arithmetic_of with
+      | words.mul   -> false
+      | words.upper -> false
+      | words.div_u -> false
+      | words.div_s -> false
+      | words.rem_u -> false
+      | words.rem_s -> false
+      | _           -> is_elsewhere b v
+    | _             -> false
+
+let is_elsewhere : bytes -> u32 -> bool :=
+  | b v -> match holds_rdx b v with
+    | true  -> false
+    | false -> true
+
+// The spot of rdx is one more than its number. A result can also be a float here, whose
+// spot is no register of a word.
+let holds_rdx : bytes -> u32 -> bool :=
+  | b v -> tables.spot b v = encoder.rdx + 1
+
+// Write both halves. The upper one stays in rdx until the instruction that defines it.
+let {pub} both_ahead : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at v upper to -> (
+    let (a, c)       := ordered_mul b (cells.load b (at + 2)) (cells.load b (at + 4));
+    let (from, next) := factor b c to;
+    let d := values.register b v;
+    let (ax, ready)  := preserve b at encoder.rax d 16 next;
+    let _ := cells.store b (scales.address upper) scales.in_rdx;
+    values.bring b a encoder.rax ready
+      |> encoder.multiply_whole b from
+      |> values.hand_over b v encoder.rax
+      |> restore b encoder.rax d 16 ax
+  )
 
 // BSR gives the highest set bit. Complement its six index bits for
 // 63 - index. For zero, 127 xor 63 gives the required count of 64.

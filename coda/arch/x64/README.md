@@ -71,7 +71,7 @@ moves to a slot, before it takes one of them. See
 result that takes the register of a call, whose lowering in turns has to equal the whole one,
 [product_inherit](../../../tests/compiler/coda/graph/modules/product_inherit.coda).
 
-- **Fixed-reg tracking & products:** [products.lyr](products.lyr) tracks liveness in `rax`/`rcx`/`rdx` across blocks to avoid dead saves, fuses 64-bit `mul`/`mul_high_u` on equal operands or equal literals into one `mul` even when literal instructions stand between them, and restores a wrapping `i32` sum in `rax`/`rdx` via 32-bit `lea` if both inputs survive in other registers ([across_product](../../../tests/compiler/coda/graph/modules/bounded.coda), [folded_literal](../../../tests/compiler/coda/graph/modules/folded_literal.coda)).
+- **Fixed-reg tracking & products:** [products.lyr](products.lyr) tracks liveness in `rax`/`rcx`/`rdx` across blocks to avoid dead saves, fuses 64-bit `mul`/`mul_high_u` on equal operands or equal literals into one `mul` even when literal instructions stand between them, writes both halves at the lower one if `rdx` has no other use before the upper one, where only instructions stand that compute or access the memory, and restores a wrapping `i32` sum in `rax`/`rdx` via 32-bit `lea` if both inputs survive in other registers ([across_product](../../../tests/compiler/coda/graph/modules/bounded.coda), [folded_literal](../../../tests/compiler/coda/graph/modules/folded_literal.coda)).
 - **Leading zeros**. [The matcher](../../machine/bit_counts.lyr) follows
   the six shifts and ORs that fill a word below its highest set bit.
   Counting the ones in the complement takes one `bsr`, a zero selection
