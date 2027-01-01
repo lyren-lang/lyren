@@ -1,0 +1,479 @@
+// How often a function asks for storage, from the clauses, matches and calls that
+// request_counts.lyr reads, and the bound that a recursion on a number gives.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The arms of a match are a choice, so the most that one asks for is a bound. Some run
+// asks for that much only if the arm can be taken whatever happened before, as for what
+// a vec answers. The clauses of a function are such a choice too, but only for some
+// inputs. Anywhere else an arm may depend on an earlier choice. So arms that differ
+// there make the bound loose.
+let asked_by_match : bytes -> bytes -> bytes -> u32 -> bool -> (u32, u32) :=
+  | b e r node whole -> (
+    let subject := unwrapped b (first_child b node);
+    let first   := first_arm b node;
+    let inputs  := only_inputs b e r subject;
+    let clauses := match whole with
+      | true  -> inputs
+      | false -> false;
+    let free := match clauses with
+      | true  -> true
+      | false -> answers_freely b e subject;
+    let before := match inputs with
+      | true  -> asks_nothing
+      | false -> asked b e r subject;
+    let nonzero := load_word r count_nonzero;
+    let differ  := load_word r count_differ;
+    let _       := store_word r count_differ 0;
+    let found   := asked_by_arms b e r subject first free (0, 0);
+    let _       := store_word r count_nonzero nonzero;
+    let _       := match load_word r count_differ with
+      | 0              -> 0
+      | _ when clauses -> store_word r count_partial 1
+      | _              -> 0;
+    let _ := store_word r count_differ differ;
+    let _ := match clauses with
+      | true  -> note_steady b e r subject first
+      | false -> 0;
+    match elaborate_failed e with
+      | true  -> asks_nothing
+      | false -> then_asks e r before found
+  )
+
+// Behind an arm with a guard the others are no free choice any more.
+let asked_by_arms :
+  bytes -> bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32) -> (u32, u32) :=
+  | b e r subject arm free found -> match arm with
+    | 0 -> found
+    | _ when elaborate_failed e -> found
+    | _ -> (
+      let pattern := arm_pattern b arm;
+      let guarded := guards_arm b arm;
+      let _       := name_parts b e r subject pattern;
+      let (ends, turns) := asked b e r (arm_value b arm);
+      let (ends_before, turns_before) := found;
+      let same := match true with
+        | _ when ends_before + turns_before = 0 -> true
+        | _ when same_asks r ends ends_before   -> same_asks r turns turns_before
+        | _                                     -> false;
+      let sure := match guarded with
+        | true  -> false
+        | false -> free;
+      let _ := match same with
+        | true  -> 0
+        | false -> (
+          let _ := store_word r count_differ 1;
+          match sure with
+            | true  -> 0
+            | false -> loosen r
+        );
+      let _ := match guarded with
+        | true  -> 0
+        | false -> exclude_zero b e r subject pattern;
+      let _ := store_word r count_base (match turns_before with
+        | 0 -> ends_before
+        | _ -> 0);
+      let _         := store_word r count_step ends;
+      let most      := widest_form e r ends_before  ends;
+      let most_turn := widest_form e r turns_before turns;
+      asked_by_arms b e r subject (next_sibling b arm) sure (most, most_turn)
+    )
+
+let same_asks : bytes -> u32 -> u32 -> bool :=
+  | r left right -> match true with
+    | _ when left = right -> true
+    | _ when left = 0     -> false
+    | _ when right = 0    -> false
+    | _ -> match form_within r left right 0 with
+      | true  -> form_within r right left 0
+      | false -> false
+
+let guards_arm : bytes -> u32 -> bool :=
+  | b arm -> node_kind b (next_sibling b (first_child b arm)) = tree_guard
+
+// The one pattern of an arm.
+let arm_pattern : bytes -> u32 -> u32 :=
+  | b arm -> (
+    let first := first_child b arm;
+    match node_kind b first = tree_patterns with
+      | false -> unwrapped b first
+      | true  -> match second_child b first with
+        | 0 -> unwrapped b (first_child b first)
+        | _ -> first
+  )
+
+// What a vec answers to a member that asks for room or takes an element does not follow
+// from anything that the function knows.
+let answers_freely : bytes -> bytes -> u32 -> bool :=
+  | b e subject -> match node_kind b subject = tree_apply with
+    | false -> false
+    | true  -> (
+      let head := unwrapped b (first_child b subject);
+      match node_kind b head = tree_select with
+        | false -> false
+        | true  -> match member_of b (second_child b head) with
+          | pushes       -> meaning_mark e (first_child b head) = prelude_mark
+          | appends      -> meaning_mark e (first_child b head) = prelude_mark
+          | repeats_item -> meaning_mark e (first_child b head) = prelude_mark
+          | _            -> false
+    )
+
+// The components of a product, or the node alone.
+let first_part : bytes -> u32 -> u32 :=
+  | b node -> (
+    let inner := first_child b node;
+    match node_kind b node with
+      | 8 when node_kind b inner = tree_tuple -> first_child b inner
+      | 9 -> inner
+      | _ -> node
+  )
+
+let splits_parts : bytes -> u32 -> bool :=
+  | b node -> opposite (first_part b node = node)
+
+// Whether a subject is an input or a product of them, each one once.
+let only_inputs : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e r subject -> match splits_parts b subject with
+    | false -> 0 < named_input b e r subject
+    | true  -> inputs_once b e r (first_part b subject) 0
+
+let inputs_once : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e r part seen -> match part with
+    | 0 -> true
+    | _ -> match named_input b e r (unwrapped b part) with
+      | 0     -> false
+      | input -> (
+        let bit := input_bit (input - 1);
+        match mask_has seen bit with
+          | true  -> false
+          | false -> inputs_once b e r (next_sibling b part) (seen + bit)
+      )
+
+// Give each name in a pattern the input that it stands for.
+let name_parts : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e r subject pattern -> match splits_parts b subject with
+    | false -> name_part b e r subject pattern
+    | true  -> match splits_parts b pattern with
+      | false -> 0
+      | true  -> name_each b e r (first_part b subject) (first_part b pattern)
+
+let name_each : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e r part pattern -> match part with
+    | 0 -> 0
+    | _ when pattern = 0 -> 0
+    | _ -> (
+      let _ := name_part b e r (unwrapped b part) pattern;
+      name_each b e r (next_sibling b part) (next_sibling b pattern)
+    )
+
+let name_part : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e r part pattern -> (
+    let input := named_input b e r part;
+    let name  := pattern_binder b e pattern;
+    match name with
+      | 0                -> 0
+      | _ when input = 0 -> 0
+      | _                -> keep_input e r name input
+  )
+
+// The name that a pattern is and that takes any value, or zero. A word may be a
+// constructor, and so may a name of the unit.
+let pattern_binder : bytes -> bytes -> u32 -> u32 :=
+  | b e pattern -> (
+    let whole := unwrapped b pattern;
+    let node  := match node_kind b whole = tree_ascription with
+      | true  -> unwrapped b (first_child b whole)
+      | false -> whole;
+    match true with
+      | _ when opposite (node_kind b node = tree_name) -> 0
+      | _ when 0 < pattern_word b node 0               -> 0
+      | _ -> match find_declaration b e node with
+        | 0 -> node
+        | declared when declaration_kind e (declared - 1) = kind_constructor -> 0
+        | _                                                                  -> node
+  )
+
+// An arm that takes zero for an input, whatever the others are, leaves none of it to
+// the arms below. The input of that arm, counted from one, or zero.
+let zero_part : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e r subject pattern -> match splits_parts b subject with
+    | false -> match is_zero b pattern with
+      | true  -> named_input b e r subject
+      | false -> 0
+    | true  -> match splits_parts b pattern with
+      | false -> 0
+      | true  -> zero_among b e r (first_part b subject) (first_part b pattern) 0
+
+let zero_among : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e r part pattern found -> match part with
+    | 0 -> found
+    | _ when pattern = 0 -> 0
+    | _ when 0 < pattern_binder b e pattern ->
+      zero_among b e r (next_sibling b part) (next_sibling b pattern) found
+    | _ when 0 < found -> 0
+    | _ when opposite (is_zero b pattern) -> 0
+    | _ -> match named_input b e r (unwrapped b part) with
+      | 0     -> 0
+      | input -> zero_among b e r (next_sibling b part) (next_sibling b pattern) input
+
+let is_zero : bytes -> u32 -> bool :=
+  | b pattern -> small_numeral b (unwrapped b pattern) = 1
+
+let exclude_zero : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e r subject pattern -> match zero_part b e r subject pattern with
+    | 0     -> 0
+    | input -> (
+      let bit  := input_bit (input - 1);
+      let mask := load_word r count_nonzero;
+      match mask_has mask bit with
+        | true  -> 0
+        | false -> store_word r count_nonzero (mask + bit)
+    )
+
+// Two clauses, of which the first one ends at zero and the other one takes the rest,
+// reach each number down to zero.
+let note_steady : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e r subject first -> (
+    let second := next_sibling b first;
+    let plain  := match true with
+      | _ when second = 0                -> false
+      | _ when 0 < next_sibling b second -> false
+      | _ when guards_arm b first        -> false
+      | _ when guards_arm b second       -> false
+      | _                                -> takes_rest b e (arm_pattern b second);
+    match plain with
+      | false -> 0
+      | true  ->
+        store_word r count_steady (zero_part b e r subject (arm_pattern b first))
+  )
+
+let takes_rest : bytes -> bytes -> u32 -> bool :=
+  | b e pattern -> match splits_parts b pattern with
+    | false -> 0 < pattern_binder b e pattern
+    | true  -> all_bind b e (first_part b pattern)
+
+let all_bind : bytes -> bytes -> u32 -> bool :=
+  | b e pattern -> match pattern with
+    | 0 -> true
+    | _ when pattern_binder b e pattern = 0 -> false
+    | _                                     -> all_bind b e (next_sibling b pattern)
+
+// A call of a declared function asks for what its bound says of these arguments.
+let asked_by_function : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e r index first count -> (
+    let known := find_known r index (load_word r count_known);
+    match known with
+      | _ when known = form_open -> match load_word r count_function = index + 1 with
+        | false -> cannot_count e r
+        | true  -> (
+          let falls := falling_inputs b e r first 0;
+          let both  := shared_bits falls (load_word r count_falling) 1;
+          let _     := store_word r count_falling both;
+          (0, form_zero)
+        )
+      | _ -> (
+        let form := match known with
+          | 0 -> function_form b e r index count
+          | _ -> known;
+        match load_word r form = unbounded with
+          | true  -> cannot_count e r
+          | false -> (
+            let start := single_form e r 0 (load_word r form);
+            (give_arguments b e r form first 1 start, 0)
+          )
+      )
+  )
+
+let give_arguments :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e r form argument place made -> match true with
+    | _ when elaborate_failed e  -> form_zero
+    | _ when argument = 0        -> made
+    | _ when inputs_most < place -> made
+    | _ -> (
+      let factor := load_word r (form + place * 4);
+      let next   := match factor with
+        | 0 -> made
+        | _ -> (
+          let value := value_form b e r argument;
+          add_forms e r made (scale_form e r value factor)
+        );
+      give_arguments b e r form (next_sibling b argument) (place + 1) next
+    )
+
+let shared_bits : u32 -> u32 -> u32 -> u32 :=
+  | left right bit -> match bit < 256 with
+    | false -> 0
+    | true  -> (
+      let rest := shared_bits left right (bit * 2);
+      match mask_has left bit with
+        | false -> rest
+        | true  -> match mask_has right bit with
+          | true  -> rest + bit
+          | false -> rest
+    )
+
+// The inputs that a call of the function itself gives one less than they are. The
+// subtraction does not wrap, since the input is not zero there.
+let falling_inputs : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e r argument index -> match true with
+    | _ when argument = 0        -> 0
+    | _ when index = inputs_most -> 0
+    | _ -> (
+      let rest := falling_inputs b e r (next_sibling b argument) (index + 1);
+      match steps_down b e r (unwrapped b argument) index with
+        | true  -> rest + input_bit index
+        | false -> rest
+    )
+
+let steps_down : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e r node index -> match node_with b node tree_infix 45 with
+    | false -> false
+    | true  -> (
+      let left := unwrapped b (first_child b node);
+      match true with
+        | _ when opposite (named_input b e r left = index + 1) -> false
+        | _ when opposite (counts_up e (noted_type e left))    -> false
+        | _ when opposite (small_numeral b (unwrapped b (second_child b node)) = 2) ->
+          false
+        | _ -> mask_has (load_word r count_nonzero) (input_bit index)
+    )
+
+let known_row : u32 -> u32 :=
+  | index -> known_rows + index * 8
+
+let find_known : bytes -> u32 -> u32 -> u32 :=
+  | r index count -> match count with
+    | 0 -> 0
+    | _ -> match load_word r (known_row (count - 1)) = index + 1 with
+      | true  -> load_word r (known_row (count - 1) + 4)
+      | false -> find_known r index (count - 1)
+
+// The form of a declared function that may ask, which takes so many inputs. Each
+// function is walked once.
+let function_form : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e r index count -> (
+    let clause  := only_clause b (declaration_value e index);
+    let inputs  := first_child b (first_child b clause);
+    let guarded := node_kind b (next_sibling b (first_child b clause)) = tree_guard;
+    let known   := load_word r count_known;
+    match true with
+      | _ when clause = 0          -> not_counted_form e r
+      | _ when guarded             -> not_counted_form e r
+      | _ when inputs_most < count -> not_counted_form e r
+      | _ when opposite (count_arguments b inputs 0 = count) -> not_counted_form e r
+      | _ when known = known_most -> not_counted_form e r
+      | _ when opposite (plain_kind (declaration_kind e index)) -> not_counted_form e r
+      | _ -> (
+        let _       := store_word r (known_row known) (index + 1);
+        let _       := store_word r (known_row known + 4) form_open;
+        let _       := store_word r count_known (known + 1);
+        let around  := load_word r count_function;
+        let falling := load_word r count_falling;
+        let nonzero := load_word r count_nonzero;
+        let steady  := load_word r count_steady;
+        let partial := load_word r count_partial;
+        let _       := store_word r count_partial 0;
+        let _       := store_word r count_function (index + 1);
+        let _       := store_word r count_falling 255;
+        let _       := store_word r count_nonzero 0;
+        let _       := store_word r count_steady  0;
+        let _       := keep_inputs b e r inputs 1;
+        let body    := unwrapped b (clause_body b clause);
+        let found   := match node_kind b body = tree_match with
+          | true  -> asked_by_match b e r body true
+          | false -> asked b e r body;
+        let form := repeated e r found;
+        // Who calls it may give it inputs that ask for less.
+        let _ := match around with
+          | 0 -> 0
+          | _ -> (
+            let _ := match load_word r count_partial with
+              | 0 -> 0
+              | _ -> loosen r;
+            store_word r count_partial partial
+          );
+        let _ := store_word r count_function around;
+        let _ := store_word r count_falling  falling;
+        let _ := store_word r count_nonzero  nonzero;
+        let _ := store_word r count_steady   steady;
+        let _ := store_word r (known_row known + 4) form;
+        form
+      )
+  )
+
+let not_counted_form : bytes -> bytes -> u32 :=
+  | e r -> (
+    let _ := not_counted e r;
+    form_zero
+  )
+
+let plain_kind : u32 -> bool :=
+  | kind -> match kind = kind_function with
+    | true  -> true
+    | false -> kind = kind_generic
+
+let keep_inputs : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e r pattern input -> match pattern with
+    | 0 -> 0
+    | _ when braced b pattern -> not_counted e r
+    | _ -> (
+      let name := pattern_binder b e pattern;
+      let _    := match name with
+        | 0 -> 0
+        | _ -> keep_input e r name input;
+      keep_inputs b e r (next_sibling b pattern) (input + 1)
+    )
+
+// A function that calls itself once at most, with an input x that is one less each time
+// and that no call takes below zero, asks for s * x + c if one turn asks for s and the
+// last one for c. Without such an input there is no bound, unless no turn asks.
+let repeated : bytes -> bytes -> (u32, u32) -> u32 :=
+  | e r found -> (
+    let (ends, turns) := found;
+    let input := lowest_bit (load_word r count_falling) 1;
+    match true with
+      | _ when elaborate_failed e -> form_zero
+      | _ when turns = 0          -> ends
+      | _ when ends = 0           -> not_counted_form e r
+      | _ when opposite (constant_form r ends)  -> not_counted_form e r
+      | _ when opposite (constant_form r turns) -> not_counted_form e r
+      | _ when load_word r turns = 0            -> ends
+      | _ when load_word r turns = unbounded    -> turns
+      | _ when input = 0 -> not_counted_form e r
+      | _ -> (
+        let last := last_turn e r ends turns input;
+        add_forms e r last (single_form e r input (load_word r turns))
+      )
+  )
+
+// What the last turn asks for. If only zero ends the recursion, a run that takes every
+// turn ends in the first clause, and one that ends before asks for no more as long as
+// that is at most what a turn and the first clause ask for together. Then the bound is
+// what some run asks for with each value of the input.
+let last_turn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e r ends turns input -> (
+    let base := load_word r count_base;
+    let step := load_word r count_step;
+    let only := match load_word r count_steady = input with
+      | false -> false
+      | true  -> load_word r count_falling = input_bit (input - 1);
+    let sure := match true with
+      | _ when opposite only -> false
+      | _ when base = 0      -> false
+      | _ when step = 0      -> true
+      | _                    -> form_within r step (add_forms e r turns base) 0;
+    let _ := match sure with
+      | true  -> store_word r count_partial 0
+      | false -> loosen r;
+    match sure with
+      | true  -> base
+      | false -> ends
+  )
+
+let lowest_bit : u32 -> u32 -> u32 :=
+  | mask input -> match mask with
+    | 0 -> 0
+    | _ when mask % 2 = 1 -> input
+    | _                   -> lowest_bit (mask / 2) (input + 1)

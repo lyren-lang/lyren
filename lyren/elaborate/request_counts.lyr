@@ -1,0 +1,495 @@
+// How often a function may ask a provider for storage, as a bound over its inputs, for
+// the contracts of contracts.lyr. It runs once the whole unit is checked and reads the
+// types and the meanings of marks.lyr.
+//
+// A row without alloc and without a letter says that nothing asks: chapter 25 keeps
+// alloc in a row also for what an arena serves. Any other function is walked. A node
+// that this walk does not know is unsupported, so nothing that asks is left out.
+//
+// The tables stand in memory of their own, r:
+//
+//   0   the end of the forms
+//   4   one if the bound may be more than any run of the function asks for
+//   8   where the contract has the quantity, for a verdict
+//   12  the function that is being walked, counted from one
+//   16  the inputs that are one less in each call of itself, a bit for each
+//   20  how many names of inputs are known
+//   24  the inputs that are not zero here, a bit for each
+//   28  how many functions are known
+//   32  the input, counted from one, whose zero alone ends the recursion
+//   36  the head of the first call that asks for an unknown number, or zero
+//   40  one if some inputs of the function may ask for less than others
+//   44  one if the arms that are being walked differ in what they ask for
+//   48  what the arms before the last one ask for without a turn, or zero
+//   52  what the last one asks for without a turn, or zero
+//
+// Then come the names, each with its input counted from one, the functions, each
+// counted from one with its form, or form_open while it is walked, and the forms.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let count_end      := 0
+
+let count_loose    := 4
+
+let count_at       := 8
+
+let count_function := 12
+
+let count_falling  := 16
+
+let count_names    := 20
+
+let count_nonzero  := 24
+
+let count_known    := 28
+
+let count_steady   := 32
+
+let count_culprit  := 36
+
+let count_partial  := 40
+
+let count_differ   := 44
+
+let count_base     := 48
+
+let count_step     := 52
+
+let name_rows      := 56
+
+let name_most      := 256
+
+let known_rows     := 2104
+
+let known_most     := 64
+
+// A form is c + c1 * x1 + ... + c8 * x8 in nine words, where xi is the value of an
+// input. The first one is zero.
+let form_rows   := 2616
+
+let form_size   := 36
+
+let form_most   := 512
+
+let counts_size := 21048
+
+let form_open   := 1
+
+let form_zero   := form_rows
+
+let inputs_most := 8
+
+// A number from here on stands for one that nothing bounds.
+let unbounded := 1048576
+
+let not_counted : bytes -> bytes -> u32 :=
+  | e r -> unsupported e missing_expression (load_word r count_at)
+
+let loosen : bytes -> u32 :=
+  | r -> store_word r count_loose 1
+
+let new_form : bytes -> bytes -> u32 :=
+  | e r -> (
+    let form := load_word r count_end;
+    match form < counts_size with
+      | false -> (
+        let _ := not_counted e r;
+        form_zero
+      )
+      | true  -> (
+        let _ := clear_words r form (form + form_size);
+        let _ := store_word r count_end (form + form_size);
+        form
+      )
+  )
+
+// The form with this one number, its constant in place 0 or the factor of an input.
+let single_form : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e r place number -> (
+    let form := new_form e r;
+    let _    := match form = form_zero with
+      | true  -> 0
+      | false -> store_word r (form + place * 4) number;
+    form
+  )
+
+let most_of : u32 -> u32 -> u32 :=
+  | x y -> match x < y with
+    | true  -> y
+    | false -> x
+
+// Two numbers below unbounded have a sum and a product that a word holds if the product
+// is asked for only where one of them is small, see times.
+let plus : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e r x y -> match true with
+    | _ when x = unbounded     -> x
+    | _ when y = unbounded     -> y
+    | _ when x + y < unbounded -> x + y
+    | _                        -> not_counted e r
+
+let times : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e r x y -> match true with
+    | _ when x = 0         -> 0
+    | _ when y = 0         -> 0
+    | _ when x = unbounded -> x
+    | _ when y = unbounded -> y
+    | _ when y - 1 < (unbounded - 1) / x -> x * y
+    | _                                  -> not_counted e r
+
+let add_forms : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e r left right -> match true with
+    | _ when left = form_zero  -> right
+    | _ when right = form_zero -> left
+    | _                        -> add_places e r left right (new_form e r) 0
+
+let add_places : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e r left right made place -> match true with
+    | _ when place = form_size  -> made
+    | _ when elaborate_failed e -> form_zero
+    | _ -> (
+      let sum := plus e r (load_word r (left + place)) (load_word r (right + place));
+      let _   := store_word r (made + place) sum;
+      add_places e r left right made (place + 4)
+    )
+
+let scale_form : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e r form factor -> scale_places e r form factor (new_form e r) 0
+
+let scale_places : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e r form factor made place -> match true with
+    | _ when place = form_size  -> made
+    | _ when elaborate_failed e -> form_zero
+    | _ -> (
+      let _ := store_word r (made + place)
+        (times e r (load_word r (form + place)) factor);
+      scale_places e r form factor made (place + 4)
+    )
+
+// Whether no number of a form is above its counterpart.
+let form_within : bytes -> u32 -> u32 -> u32 -> bool :=
+  | r left right place -> match place = form_size with
+    | true  -> true
+    | false -> match load_word r (right + place) < load_word r (left + place) with
+      | true  -> false
+      | false -> form_within r left right (place + 4)
+
+let constant_form : bytes -> u32 -> bool :=
+  | r form -> no_factor r form 4
+
+let no_factor : bytes -> u32 -> u32 -> bool :=
+  | r form place -> match true with
+    | _ when place = form_size              -> true
+    | _ when 0 < load_word r (form + place) -> false
+    | _                                     -> no_factor r form (place + 4)
+
+// A bound of both. It is more than either where each has a larger number.
+let widest_form : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e r left right -> match true with
+    | _ when left = 0  -> right
+    | _ when right = 0 -> left
+    | _ when form_within r left right 0 -> right
+    | _ when form_within r right left 0 -> left
+    | _ -> (
+      let _ := loosen r;
+      widest_places e r left right (new_form e r) 0
+    )
+
+let widest_places : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e r left right made place -> match true with
+    | _ when place = form_size  -> made
+    | _ when elaborate_failed e -> form_zero
+    | _ -> (
+      let first  := load_word r (left  + place);
+      let second := load_word r (right + place);
+      let _      := store_word r (made + place) (most_of first second);
+      widest_places e r left right made (place + 4)
+    )
+
+// What an expression asks for is two forms: one for the paths that do not call the
+// function around it again and one for those that do so once. Zero stands for no such
+// path.
+let asks_nothing : (u32, u32) := (form_zero, 0)
+
+let then_asks : bytes -> bytes -> (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | e r first second -> (
+    let (ends, turns) := first;
+    let (ends_too, turns_too) := second;
+    let both := match ends * ends_too with
+      | 0 -> 0
+      | _ -> add_forms e r ends ends_too;
+    let early := match turns with
+      | 0 -> 0
+      | _ when ends_too = 0 -> not_counted e r
+      | _                   -> add_forms e r turns ends_too;
+    let late := match turns_too with
+      | 0               -> 0
+      | _ when ends = 0 -> not_counted e r
+      | _               -> add_forms e r ends turns_too;
+    match elaborate_failed e with
+      | true  -> asks_nothing
+      | false -> (both, widest_form e r early late)
+  )
+
+let input_bit : u32 -> u32 :=
+  | index -> match index with
+    | 0 -> 1
+    | _ -> 2 * input_bit (index - 1)
+
+// The input that a name of it denotes, counted from one, or zero.
+let named_input : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e r node -> match node_kind b node = tree_name with
+    | false -> 0
+    | true  -> (
+      let meaning := meaning_mark e node;
+      match meaning - 1 < declared_mark - 1 with
+        | false -> 0
+        | true  ->
+          find_input r (syntax_node_base + (meaning - 1) * 20) (load_word r count_names)
+    )
+
+let find_input : bytes -> u32 -> u32 -> u32 :=
+  | r binder count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let row := name_rows + (count - 1) * 8;
+      match load_word r row = binder with
+        | true  -> load_word r (row + 4)
+        | false -> find_input r binder (count - 1)
+    )
+
+let keep_input : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e r binder input -> (
+    let count := load_word r count_names;
+    let row   := name_rows + count * 8;
+    match count < name_most with
+      | false -> not_counted e r
+      | true  -> (
+        let _ := store_word r row binder;
+        let _ := store_word r (row + 4) input;
+        store_word r count_names (count + 1)
+      )
+  )
+
+// Whether a type holds only the numbers from zero on.
+let counts_up : bytes -> u32 -> bool :=
+  | e ty -> match ty with
+    | 0 -> false
+    | _ -> (
+      let form := integer_form e (resolve e ty);
+      match true with
+        | _ when form = 0             -> false
+        | _ when form = integer_exact -> true
+        | _                           -> form < integer_signed
+    )
+
+// Whether a type has numbers of a fixed width, whose arithmetic asks for no storage.
+let sized_number : bytes -> u32 -> bool :=
+  | e ty -> match ty with
+    | 0 -> false
+    | _ -> match integer_form e (resolve e ty) with
+      | 0    -> false
+      | form -> form < integer_exact
+
+// The value of an argument as a form, for an input that the count of a callee names.
+let value_form : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e r argument -> (
+    let node  := unwrapped b argument;
+    let input := named_input b e r node;
+    match node_kind b node with
+      | 1 when 0 < input -> match counts_up e (noted_type e node) with
+        | true  -> single_form e r input 1
+        | false -> not_counted e r
+      | 2 -> match small_numeral b node with
+        | 0      -> not_counted e r
+        | number -> single_form e r 0 (number - 1)
+      | _ -> not_counted e r
+  )
+
+// The value of a numeral below unbounded, one more, or zero.
+let small_numeral : bytes -> u32 -> u32 :=
+  | b node -> match true with
+    | _ when opposite (node_kind b node = tree_number) -> 0
+    | _ when is_char b node                 -> 0
+    | _ when opposite (word_numeral b node) -> 0
+    | _ when word_value b node < unbounded  -> word_value b node + 1
+    | _                                     -> 0
+
+// Whether a call of a function of this type with so many arguments may ask.
+let call_asks : bytes -> u32 -> u32 -> bool :=
+  | e ty count -> match count with
+    | 0 -> false
+    | _ -> (
+      let arrow := resolve e ty;
+      match true with
+        | _ when opposite (type_kind e arrow = type_arrow)      -> true
+        | _ when may_have e (type_effects e arrow) effect_alloc -> true
+        | _ -> call_asks e (type_second e arrow) (count - 1)
+    )
+
+// Whether such a call may end the work behind it or never end.
+let call_stops : bytes -> u32 -> u32 -> bool :=
+  | e ty count -> match count with
+    | 0 -> false
+    | _ -> (
+      let arrow := resolve e ty;
+      match true with
+        | _ when opposite (type_kind e arrow = type_arrow)        -> true
+        | _ when may_have e (type_effects e arrow) effect_fail    -> true
+        | _ when may_have e (type_effects e arrow) effect_diverge -> true
+        | _ -> call_stops e (type_second e arrow) (count - 1)
+    )
+
+let asked : bytes -> bytes -> bytes -> u32 -> (u32, u32) :=
+  | b e r written -> match branch e (load_word r count_at) with
+    | false -> asks_nothing
+    | true  -> (
+      let found := asked_by b e r (unwrapped b written);
+      let _     := ascend e 0;
+      found
+    )
+
+let asked_by : bytes -> bytes -> bytes -> u32 -> (u32, u32) :=
+  | b e r node -> match node_kind b node with
+    | 1 when 0 < meaning_mark e node -> match stands_plainly b e node with
+      | true  -> asks_nothing
+      | false -> cannot_count e r
+    | 2 when sized_number e (noted_type e node) -> asks_nothing
+    | 6 -> match counts_plainly b e node with
+      | true  -> asked_by_all b e r (first_child b node) asks_nothing
+      | false -> cannot_count e r
+    | 7 -> asked_by_call b e r node
+    | 8 when unit_group b node -> asks_nothing
+    | 9 when type_kind e (noted_type e node) = type_product ->
+      asked_by_all b e r (first_child b node) asks_nothing
+    | 10 -> asked_by_all b e r (first_child b node) asks_nothing
+    | 17 -> asked_by_match b e r node false
+    | 22 -> asked b e r (last_sibling b (first_child b node))
+    | _  -> cannot_count e r
+
+let cannot_count : bytes -> bytes -> (u32, u32) :=
+  | e r -> (
+    let _ := not_counted e r;
+    asks_nothing
+  )
+
+// A local, a word of the prelude or a constructor. Any other declaration may request an
+// operation where it is named.
+let stands_plainly : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
+    let meaning := meaning_mark e node;
+    match true with
+      | _ when meaning < declared_mark    -> true
+      | _ when prelude_mark - 1 < meaning -> meaning = prelude_mark
+      | _ -> declaration_kind e (meaning - declared_mark - 1) = kind_constructor
+  )
+
+let counts_plainly : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
+    let left  := unwrapped b (first_child  b node);
+    let right := unwrapped b (second_child b node);
+    let known := match operation_of (node_detail b node) with
+      | arithmetic -> true
+      | ordering   -> true
+      | _          -> false;
+    match true with
+      | _ when opposite known -> false
+      | _ when opposite (sized_number e (noted_type e left)) -> false
+      | _ -> sized_number e (noted_type e right)
+  )
+
+let asked_by_all :
+  bytes -> bytes -> bytes -> u32 -> (u32, u32) -> (u32, u32) :=
+  | b e r node before -> match node with
+    | 0 -> before
+    | _ when elaborate_failed e -> asks_nothing
+    | _ -> asked b e r node |> then_asks e r before
+      |> asked_by_all b e r (next_sibling b node)
+
+// The arguments run before the function that they go to.
+let asked_by_call : bytes -> bytes -> bytes -> u32 -> (u32, u32) :=
+  | b e r node -> (
+    let head  := unwrapped b (first_child b node);
+    let first := second_child b node;
+    let count := count_arguments b first 0;
+    let given := asked_by_all b e r first asks_nothing;
+    let own   := match node_kind b head with
+      | _ when elaborate_failed e -> asks_nothing
+      | _ when braced b first     -> cannot_count e r
+      | 1  -> asked_by_name b e r head first count
+      | 26 -> asked_by_member b e r head count
+      | _  -> cannot_count e r;
+    match elaborate_failed e with
+      | true  -> asks_nothing
+      | false -> then_asks e r given own
+  )
+
+let asks_once : bytes -> bytes -> (u32, u32) :=
+  | e r -> (single_form e r 0 1, 0)
+
+// A vec asks for room once at most when it takes an element, a slice or copies of one.
+let asked_by_member : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e r head count -> (
+    let family := first_child b head;
+    let named  := match node_kind b family = tree_name with
+      | false -> false
+      | true  -> match meaning_mark e family = prelude_mark with
+        | false -> false
+        | true  -> word_code b family = word_vec;
+    let found := match named with
+      | true  -> member_of b (second_child b head)
+      | false -> no_member;
+    let member := match member_inputs found = count with
+      | true  -> found
+      | false -> no_member;
+    match member with
+      | pushes         -> asks_once e r
+      | appends        -> asks_once e r
+      | repeats_item   -> asks_once e r
+      | makes_here     -> asks_nothing
+      | gives_length   -> asks_nothing
+      | gives_capacity -> asks_nothing
+      | copies_run     -> asks_nothing
+      | pops           -> asks_nothing
+      | cuts           -> asks_nothing
+      | frees_room     -> asks_nothing
+      | gives_view     -> asks_nothing
+      | _              -> cannot_count e r
+  )
+
+let asked_by_name : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e r head first count -> (
+    let meaning := meaning_mark e head;
+    let ty      := noted_type e head;
+    let asks    := call_asks e ty count;
+    let input   := named_input b e r head;
+    // What an input asks for is unknown already, whether or not it comes back.
+    let _ := match call_stops e ty count with
+      | false -> 0
+      | true  -> match input with
+        | 0 -> loosen r
+        | _ -> 0;
+    match true with
+      | _ when ty = 0 -> match wraps_value b e head with
+        | true  -> asks_nothing
+        | false -> cannot_count e r
+      | _ when opposite asks -> asks_nothing
+      | _ when 0 < input     -> (
+        let _ := match load_word r count_culprit with
+          | 0 -> store_word r count_culprit head
+          | _ -> 0;
+        (single_form e r 0 unbounded, 0)
+      )
+      | _ when meaning - declared_mark - 1 < declaration_count e ->
+        asked_by_function b e r (meaning - declared_mark - 1) first count
+      | _                                                        -> cannot_count e r
+  )
+
+// some, ok and err put a value into another one in place.
+let wraps_value : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match meaning_mark e head = prelude_mark with
+    | false -> false
+    | true  -> match word_code b head with
+      | 1    -> true
+      | code -> code - word_ok < 2
