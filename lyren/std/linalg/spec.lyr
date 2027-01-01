@@ -1,8 +1,8 @@
 // Products and commands worked out on paper.
 let env.core.(
-  arith.(bits, mod),
+  arith.(bits, div, mod),
   array.(array, slice, vec),
-  bool.(bool, false, true),
+  bool.(bool, decide_bool, false, true),
   effect.(attempt, diverge, fail, state),
   failure.(bounds, oom),
   mem.(alloc, arena, mut, ref),
@@ -11,7 +11,7 @@ let env.core.(
 )
 let env.std.(
   linalg.commands,
-  linalg.commands.(blank, command, grad, value),
+  linalg.commands.(blank, command, grad, place, value),
   linalg.host, linalg.packed, linalg.products, linalg.stream, num.f64,
   testing.(expect, it, missed, suite),
   vec,
@@ -113,6 +113,35 @@ let main :=
       same (vec.view values) want[0..11]
     with it "gives an item the same result in a span of sixteen and on its own"
       spans_agree 40
+    with it "finds operands before, behind, under and across its results"
+      let code : array (commands.opcode) 7 := [
+        commands.zip commands.plus,
+        commands.zip commands.minus,
+        commands.zip commands.times,
+        commands.zip commands.over,
+        commands.scale,
+        commands.gate,
+        commands.relu,
+      ]
+      let values := mut (vec.empty_in room ())
+      let grads  := mut (vec.empty_in room ())
+      let work   := mut (vec.empty_in room ())
+      every_place 1  (7 * 6 * 6 * 8) code[0..7] values grads work
+      every_place 16 (7 * 6 * 6 * 8) code[0..7] values grads work
+      every_place 37 (7 * 6 * 6 * 8) code[0..7] values grads work
+    with it "sums rows from the first to the last"
+      let values := mut (vec.empty_in room ())
+      let grads  := mut (vec.empty_in room ())
+      let work   := mut (vec.empty_in room ())
+      vec.grow (7 * 31) large_and_small values
+      vec.grow 31 (| _ -> f32 0) grads
+      let c := mut (blank commands.gather 7 31 (grad 0))
+      c.inner := 1
+      c.width := 31
+      c.real := 0.5
+      let list := [c]
+      host.run list[0..1] values grads work
+      summed 31 (vec.view grads)
     with it "divides every byte of an item like a quotient of f64"
       let data   := mut (vec.empty_in room ())
       let values := mut (vec.empty_in room ())
@@ -259,6 +288,110 @@ let spans_agree : u32 -> () / missed, diverge, state, alloc, fail oom, fail boun
     each_code n 1 (commands.zip commands.over) (| a b -> a / b);
     spans_agree (n - 1)
   )
+
+// Whether a small number survives depends on what was added before it.
+let large_and_small : u32 -> f32 :=
+  | i -> match mod (div i 31 + i) 5 with
+    | 0 -> 100000000
+    | 1 -> f64.to_f32 (f64.of_i64 (i64 i))
+    | 2 -> -100000000
+    | _ -> f64.to_f32 (f64.of_i64 (i64 i) / 7)
+
+let summed : u32 -> slice f32 -> () / missed, alloc, fail oom, fail bounds :=
+  | 0 _  -> ()
+  | n xs -> (
+    expect "${bits.u32 xs[n - 1]}" "${bits.u32 (sum_of 0 (n - 1) 0)}";
+    summed (n - 1) xs
+  )
+
+let sum_of : u32 -> u32 -> f32 -> f32 :=
+  | row col acc when row < 7 ->
+    sum_of (row + 1) col (acc + 0.5 * large_and_small (row * 31 + col))
+  | _ _ acc -> acc
+
+// Two rows of a command with its results at 80 in the values.
+let every_place :
+  u32 -> u32 -> slice commands.opcode -> mut (vec f32) -> mut (vec f32) ->
+    mut (vec f32) -> () / missed, diverge, state, alloc, fail oom, fail bounds :=
+  | _ 0 _ _ _ _ -> ()
+  | cols case codes values grads work -> (
+    let i    := case - 1;
+    let k    := mod i 7;
+    let rest := div i 7;
+    let c    := mut (blank codes[k] 2 cols (value 80));
+    c.x := place_of (mod rest 6);
+    c.y := place_of (mod (div rest 6) 6);
+    c.add := decide_bool (mod (div rest 36) 2 = 1);
+    c.single := decide_bool (mod (div rest 72) 2 = 1);
+    c.inner := match k with
+      | _ when k < 4 -> 1 + mod (div rest 144) 2
+      | _            -> 2;
+    c.width := cols;
+    c.real := -3;
+    vec.truncate 0 values;
+    vec.truncate 0 grads;
+    vec.grow 260 sample values;
+    vec.grow 260 (| n -> sample (n + 3)) grads;
+    let list := [c];
+    host.run list[0..1] values grads work;
+    let wrong := differing 260 k c (vec.view values) + changed 260 (vec.view grads);
+    expect "${cols} ${i} ${wrong}" "${cols} ${i} 0";
+    every_place cols i codes values grads work
+  )
+
+let place_of : u32 -> place :=
+  | 0 -> value 0
+  | 1 -> value 160
+  | 2 -> value 80
+  | 3 -> value 83
+  | 4 -> value 71
+  | _ -> grad 5
+
+// How many of n values are not what the samples give one by one.
+let differing : u32 -> u32 -> ref command -> slice f32 -> u32 / fail bounds :=
+  | 0 _ _ _  -> 0
+  | n k c xs -> (
+    let at   := n - 1;
+    let old  := sample at;
+    let want := match at with
+      | _ when at < 80 -> old
+      | _ when at < 80 + 2 * c.cols -> (
+        let i := at - 80;
+        let x := match c.single with
+          | true when k < 6 -> read c.x 0
+          | _               -> read c.x i;
+        let y := match c.inner with
+          | 1 when 0 < c.cols -> read c.y (mod i c.cols)
+          | _                 -> read c.y i;
+        match c.add with
+          | true  -> old + worked_out k x y
+          | false -> worked_out k x y
+      )
+      | _                           -> old;
+    match bits.equal xs[at] want with
+      | true  -> differing at k c xs
+      | false -> differing at k c xs + 1
+  )
+
+let read : ref place -> u32 -> f32 :=
+  | p i -> match p.grads with
+    | true  -> sample (p.at + i + 3)
+    | false -> sample (p.at + i)
+
+let worked_out : u32 -> f32 -> f32 -> f32 :=
+  | 0 x y -> x + y
+  | 1 x y -> x - y
+  | 2 x y -> x * y
+  | 3 x y -> x / y
+  | 4 x _ -> x * -3
+  | 5 x y -> x * positive y 1
+  | _ x _ -> positive x x
+
+let changed : u32 -> slice f32 -> u32 / fail bounds :=
+  | 0 _  -> 0
+  | n xs -> match bits.equal xs[n - 1] (sample (n + 2)) with
+    | true  -> changed (n - 1) xs
+    | false -> changed (n - 1) xs + 1
 
 let positive : f32 -> f32 -> f32 :=
   | x _ when x ≤ 0 -> 0

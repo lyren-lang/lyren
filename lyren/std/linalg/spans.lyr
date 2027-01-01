@@ -1,18 +1,34 @@
-// Loops over slices of equal length, sixteen items at a time. Every lane does
-// what the scalar step at the end does, so the bits do not depend on the
-// length. With single the first item of X stands for all of them.
+// Loops over items, sixteen at a time. Every lane does what the scalar step at
+// the end does, so the bits do not depend on the length.
 let env.core.(
   array.(slice),
-  bool.(bool, false, true),
   effect.(fail, state),
   failure.(bounds),
-  mem.(mut),
+  mem.(mut, ref),
   num.(f32, u32),
   simd.(select_lanes, simd),
 )
 let env.std.(linalg.commands, linalg.commands.(arithmetic))
 
 let wide := simd f32 16
+
+// Where the items of an operand are.
+let {pub} reach := (
+  // This number stands for all of them.
+  | every  f32
+  // From an index on in the buffer that takes the results, not behind the first of
+  // them unless it is behind the last.
+  | inside u32
+  // From an index on in a buffer of its own.
+  | apart  u32
+)
+
+// The same operand some items later.
+let {pub} behind : u32 -> ref reach -> reach :=
+  | n x -> match x with
+    | every v  -> every v
+    | inside i -> inside (i + n)
+    | apart i  -> apart (i + n)
 
 let {pub} fill : f32 -> mut (slice f32) -> () / state, fail bounds :=
   | v out -> fill_first (slice.len out) v out
@@ -59,108 +75,195 @@ let add_first : u32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :
     add_first (n - 1) x out
   )
 
+// The loops below write n results to all from an index on, the last one first. They
+// find X with a reach in all or in xs.
 let {pub} scale :
-  bool -> f32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
-  | single by x out -> scale_first (slice.len out) single by x out
-
-let scale_first :
-  u32 -> bool -> f32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
-  | n single by x out when 15 < n -> (
+  u32 -> f32 -> reach -> slice f32 -> u32 -> mut (slice f32) ->
+    () / state, fail bounds :=
+  | n by x xs to all when 15 < n -> (
     let at := n - 16;
-    simd.store (lanes single at x * simd.splat 16 by) out[at..at + 16];
-    scale_first at single by x out
+    let i  := to + at;
+    let a  := match x with
+      | every v    -> simd.splat 16 v
+      | inside low -> (
+        let j := low + at;
+        simd.load all[j..j + 16]
+      )
+      | apart low  -> (
+        let j := low + at;
+        simd.load xs[j..j + 16]
+      );
+    simd.store (a * simd.splat 16 by) all[i..i + 16];
+    scale at by x xs to all
   )
-  | 0 _ _ _ _ -> ()
-  | n single by x out -> (
-    out[n - 1] := item single (n - 1) x * by;
-    scale_first (n - 1) single by x out
+  | 0 _ _ _ _ _ -> ()
+  | n by x xs to all -> (
+    all[to + n - 1] := item x (n - 1) xs (view all) * by;
+    scale (n - 1) by x xs to all
   )
 
 let {pub} add_scaled :
-  bool -> f32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
-  | single by x out -> add_scaled_first (slice.len out) single by x out
-
-let add_scaled_first :
-  u32 -> bool -> f32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
-  | n single by x out when 15 < n -> (
-    let at   := n - 16;
-    let more := lanes single at x * simd.splat 16 by;
-    simd.store (simd.load out[at..at + 16] + more) out[at..at + 16];
-    add_scaled_first at single by x out
+  u32 -> f32 -> reach -> slice f32 -> u32 -> mut (slice f32) ->
+    () / state, fail bounds :=
+  | n by x xs to all when 15 < n -> (
+    let at := n - 16;
+    let i  := to + at;
+    let a  := match x with
+      | every v    -> simd.splat 16 v
+      | inside low -> (
+        let j := low + at;
+        simd.load all[j..j + 16]
+      )
+      | apart low  -> (
+        let j := low + at;
+        simd.load xs[j..j + 16]
+      );
+    let more := a * simd.splat 16 by;
+    simd.store (simd.load all[i..i + 16] + more) all[i..i + 16];
+    add_scaled at by x xs to all
   )
-  | 0 _ _ _ _ -> ()
-  | n single by x out -> (
-    out[n - 1] := out[n - 1] + item single (n - 1) x * by;
-    add_scaled_first (n - 1) single by x out
+  | 0 _ _ _ _ _ -> ()
+  | n by x xs to all -> (
+    let i := to + n - 1;
+    all[i] := all[i] + item x (n - 1) xs (view all) * by;
+    add_scaled (n - 1) by x xs to all
   )
 
-let {pub} relu : slice f32 -> mut (slice f32) -> () / state, fail bounds :=
-  | x out -> relu_first (slice.len out) x out
+// Add four rows of X, the first one from an index on, in this order.
+let {pub} add_rows :
+  u32 -> f32 -> u32 -> u32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
+  | n by from cols x out when 15 < n -> (
+    let at     := n - 16;
+    let a      := from + at;
+    let b      := a + cols;
+    let c      := b + cols;
+    let d      := c + cols;
+    let factor := simd.splat 16 by;
+    let one    := simd.load out[at..at + 16] + simd.load x[a..a + 16] * factor;
+    let two    := one + simd.load x[b..b + 16] * factor;
+    let three  := two + simd.load x[c..c + 16] * factor;
+    simd.store (three + simd.load x[d..d + 16] * factor) out[at..at + 16];
+    add_rows at by from cols x out
+  )
+  | 0 _ _ _ _ _ -> ()
+  | n by from cols x out -> (
+    let a := from + n - 1;
+    let b := a + cols;
+    let c := b + cols;
+    let d := c + cols;
+    out[n - 1] := out[n - 1] + x[a] * by + x[b] * by + x[c] * by + x[d] * by;
+    add_rows (n - 1) by from cols x out
+  )
 
-let relu_first : u32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
-  | n x out when 15 < n -> (
-    let at   := n - 16;
-    let v    := simd.load x[at..at + 16];
+let {pub} relu :
+  u32 -> reach -> slice f32 -> u32 -> mut (slice f32) -> () / state, fail bounds :=
+  | n x xs to all when 15 < n -> (
+    let at := n - 16;
+    let i  := to + at;
+    let v  := match x with
+      | every v    -> simd.splat 16 v
+      | inside low -> (
+        let j := low + at;
+        simd.load all[j..j + 16]
+      )
+      | apart low  -> (
+        let j := low + at;
+        simd.load xs[j..j + 16]
+      );
     let zero := simd.splat 16 (f32 0);
-    simd.store (select_lanes (simd.le v zero) zero v) out[at..at + 16];
-    relu_first at x out
+    simd.store (select_lanes (simd.le v zero) zero v) all[i..i + 16];
+    relu at x xs to all
   )
-  | 0 _ _   -> ()
-  | n x out -> (
-    out[n - 1] := match x[n - 1] with
+  | 0 _ _ _ _     -> ()
+  | n x xs to all -> (
+    all[to + n - 1] := match item x (n - 1) xs (view all) with
       | v when v ≤ 0 -> f32 0
       | v            -> v;
-    relu_first (n - 1) x out
+    relu (n - 1) x xs to all
   )
 
 // The slope of relu comes from its output Y.
 let {pub} gate :
-  bool -> slice f32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
-  | single x y out -> gate_first (slice.len out) single x y out
-
-let gate_first :
-  u32 -> bool -> slice f32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
-  | n single x y out when 15 < n -> (
-    let at    := n - 16;
-    let zero  := simd.splat 16 (f32 0);
-    let one   := simd.splat 16 (f32 1);
-    let slope := select_lanes (simd.le (simd.load y[at..at + 16]) zero) zero one;
-    simd.store (lanes single at x * slope) out[at..at + 16];
-    gate_first at single x y out
+  u32 -> reach -> slice f32 -> reach -> slice f32 -> u32 -> mut (slice f32) ->
+    () / state, fail bounds :=
+  | n x xs y ys to all when 15 < n -> (
+    let at   := n - 16;
+    let i    := to + at;
+    let zero := simd.splat 16 (f32 0);
+    let one  := simd.splat 16 (f32 1);
+    let b    := match y with
+      | every v    -> simd.splat 16 v
+      | inside low -> (
+        let j := low + at;
+        simd.load all[j..j + 16]
+      )
+      | apart low  -> (
+        let j := low + at;
+        simd.load ys[j..j + 16]
+      );
+    let slope := select_lanes (simd.le b zero) zero one;
+    let a     := match x with
+      | every v    -> simd.splat 16 v
+      | inside low -> (
+        let j := low + at;
+        simd.load all[j..j + 16]
+      )
+      | apart low  -> (
+        let j := low + at;
+        simd.load xs[j..j + 16]
+      );
+    simd.store (a * slope) all[i..i + 16];
+    gate at x xs y ys to all
   )
-  | 0 _ _ _ _ -> ()
-  | n single x y out -> (
-    let slope := match y[n - 1] with
+  | 0 _ _ _ _ _ _ -> ()
+  | n x xs y ys to all -> (
+    let slope := match item y (n - 1) ys (view all) with
       | v when v ≤ 0 -> f32 0
       | _            -> f32 1;
-    out[n - 1] := item single (n - 1) x * slope;
-    gate_first (n - 1) single x y out
+    all[to + n - 1] := item x (n - 1) xs (view all) * slope;
+    gate (n - 1) x xs y ys to all
   )
 
 let {pub} zip :
-  arithmetic -> bool -> slice f32 -> slice f32 -> mut (slice f32) ->
-    () / state, fail bounds :=
-  | op single x y out -> zip_first (slice.len out) op single x y out
-
-let zip_first :
-  u32 -> arithmetic -> bool -> slice f32 -> slice f32 -> mut (slice f32) ->
-    () / state, fail bounds :=
-  | n op single x y out when 15 < n -> (
+  u32 -> arithmetic -> reach -> slice f32 -> reach -> slice f32 -> u32 ->
+    mut (slice f32) -> () / state, fail bounds :=
+  | n op x xs y ys to all when 15 < n -> (
     let at := n - 16;
-    let a  := lanes single at x;
-    let b  := simd.load y[at..at + 16];
-    let c  := match op with
+    let i  := to + at;
+    let a  := match x with
+      | every v    -> simd.splat 16 v
+      | inside low -> (
+        let j := low + at;
+        simd.load all[j..j + 16]
+      )
+      | apart low  -> (
+        let j := low + at;
+        simd.load xs[j..j + 16]
+      );
+    let b := match y with
+      | every v    -> simd.splat 16 v
+      | inside low -> (
+        let j := low + at;
+        simd.load all[j..j + 16]
+      )
+      | apart low  -> (
+        let j := low + at;
+        simd.load ys[j..j + 16]
+      );
+    let c := match op with
       | commands.plus  -> a + b
       | commands.minus -> a - b
       | commands.times -> a * b
       | commands.over  -> a / b;
-    simd.store c out[at..at + 16];
-    zip_first at op single x y out
+    simd.store c all[i..i + 16];
+    zip at op x xs y ys to all
   )
-  | 0 _ _ _ _ _ -> ()
-  | n op single x y out -> (
-    out[n - 1] := pair op (item single (n - 1) x) y[n - 1];
-    zip_first (n - 1) op single x y out
+  | 0 _ _ _ _ _ _ _ -> ()
+  | n op x xs y ys to all -> (
+    all[to + n - 1] := pair op (item x (n - 1) xs (view all)) (
+      item y (n - 1) ys (view all)
+    );
+    zip (n - 1) op x xs y ys to all
   )
 
 let {pub} pair : arithmetic -> f32 -> f32 -> f32 :=
@@ -170,10 +273,11 @@ let {pub} pair : arithmetic -> f32 -> f32 -> f32 :=
     | commands.times -> a * b
     | commands.over  -> a / b
 
-let lanes : bool -> u32 -> slice f32 -> wide / fail bounds :=
-  | true _ x   -> simd.splat 16 x[0]
-  | false at x -> simd.load x[at..at + 16]
+let {pub} item : ref reach -> u32 -> slice f32 -> slice f32 -> f32 / fail bounds :=
+  | x i xs all -> match x with
+    | every v    -> v
+    | inside low -> all[low + i]
+    | apart low  -> xs[low + i]
 
-let {pub} item : bool -> u32 -> slice f32 -> f32 / fail bounds :=
-  | true _ x  -> x[0]
-  | false i x -> x[i]
+let view : mut (slice f32) -> slice f32 :=
+  | all -> all[0..slice.len all]

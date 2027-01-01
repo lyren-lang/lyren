@@ -1,0 +1,92 @@
+// Apple silicon only. Use the linker in lyren/std/linalg/darwin. Accelerate and
+// the portable kernel run the same product on equal buffers, with its operands
+// before, behind and across the results or in the other buffer. Small whole
+// numbers make every sum exact. The answer is 0, or the number of the first
+// product that differs.
+let env.core.(
+  arith.(bits, div, mod),
+  array.(slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, arena, mut, ref),
+  num.(f32, f64, i64, u32),
+  result.(err, ok, result),
+)
+let env.std.(
+  linalg.accelerate, linalg.commands,
+  linalg.commands.(blank, command, grad, place, value),
+  linalg.host, num.f64, vec,
+)
+
+let main :=
+  | () -> with attempt
+    let room := arena 1000000
+    let a    := mut (vec.empty_in room ())
+    let b    := mut (vec.empty_in room ())
+    let c    := mut (vec.empty_in room ())
+    let d    := mut (vec.empty_in room ())
+    let w    := mut (vec.empty_in room ())
+    (accelerate.available (), products (27 * 4 * 2 * 16) a b c d w)
+
+let products :
+  u32 -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) ->
+    mut (vec f32) -> u32 / alloc, diverge, fail oom, fail bounds, state :=
+  | 0 _ _ _ _ _ -> 0
+  | n a b c d w -> (
+    let list := [draw (n - 1)];
+    fill a b;
+    fill c d;
+    host.run list[0..1] a b w;
+    accelerate.run list[0..1] c d w;
+    match same 900 a c ∧ same 900 b d with
+      | true  -> products (n - 1) a b c d w
+      | false -> n
+  )
+
+let draw : u32 -> command :=
+  | i -> (
+    let c    := mut (blank commands.multiply (size i) (size (div i 3)) (value 300));
+    let rest := div i 27;
+    c.inner := size (div i 9);
+    c.flip_x := odd rest;
+    c.flip_y := odd (div rest 2);
+    c.add := odd (div rest 4);
+    c.x := place_of (div rest 8);
+    c.y := place_of (div rest 32);
+    c
+  )
+
+let size : u32 -> u32 :=
+  | i -> match mod i 3 with
+    | 0 -> 1
+    | 1 -> 3
+    | _ -> 16
+
+let odd : u32 -> bool :=
+  | i -> decide_bool (mod i 2 = 1)
+
+let place_of : u32 -> place :=
+  | i -> match mod i 4 with
+    | 0 -> value 10
+    | 1 -> value 600
+    | 2 -> value 290
+    | _ -> grad 7
+
+let fill : mut (vec f32) -> mut (vec f32) -> () / alloc, diverge, fail oom, state :=
+  | values grads -> (
+    vec.truncate 0 values;
+    vec.truncate 0 grads;
+    vec.grow 900 whole values;
+    vec.grow 900 (| i -> whole (i + 2)) grads
+  )
+
+let whole : u32 -> f32 :=
+  | i -> f64.to_f32 (f64.of_i64 (i64 (mod (i * 5) 11) - 5))
+
+// Adding zero takes the sign from a zero, which differs between the kernels.
+let same : u32 -> ref (vec f32) -> ref (vec f32) -> bool / fail bounds :=
+  | 0 _ _   -> true
+  | n xs ys -> match bits.equal (xs[n - 1] + 0) (ys[n - 1] + 0) with
+    | true  -> same (n - 1) xs ys
+    | false -> false

@@ -3,19 +3,22 @@
 let env.core.(
   arith.(bits),
   array.(slice, vec),
-  bool.(bool, false, true),
+  bool.(bool, decide_bool, false, true),
   effect.(fail, state),
   failure.(bounds, oom),
   mem.(alloc, mut, ref),
   num.(f32, f64, i64, u32),
   result.(err, ok),
+  universe.(type),
 )
 let env.std.(
   linalg.activation, linalg.commands,
   linalg.commands.(arithmetic, command, curve, place),
   linalg.loss, linalg.packed, linalg.products,
   linalg.products.(kernel, product),
-  linalg.spans, num.f64,
+  linalg.spans,
+  linalg.spans.(reach),
+  num.f64, vec,
 )
 
 let {pub} run :
@@ -26,32 +29,101 @@ let {pub} run :
 let {pub} run_with :
   kernel -> slice command -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) ->
     () / alloc, fail oom, fail bounds, state :=
-  | backend list values grads work -> from 0 backend list values grads work
+  | backend list values grads work -> run_between backend never list values grads work
+
+let never :
+  ref product -> reach -> reach -> u32 -> slice f32 -> mut (slice f32) -> bool :=
+  | _ _ _ _ _ _ -> false
+
+// A product of operands that lie where their reach says, in the slice or in the
+// buffer that receives the result from an index on. False leaves it to the kernel.
+let {pub} between : type :=
+  ref product -> reach -> reach -> u32 -> slice f32 -> mut (slice f32) -> bool / state
+
+let {pub} run_between :
+  kernel -> between -> slice command -> mut (vec f32) -> mut (vec f32) ->
+    mut (vec f32) -> () / alloc, fail oom, fail bounds, state :=
+  | backend within list values grads work ->
+    from 0 backend within list values grads work
 
 let from :
-  u32 -> kernel -> slice command -> mut (vec f32) -> mut (vec f32) -> mut (vec f32) ->
-    () / alloc, fail oom, fail bounds, state :=
-  | i backend list values grads work when i < slice.len list -> (
-    let c := list[i];
-    match (direct c, c.dst.grads) with
-      | (true, true)  -> straight backend c (vec.view values) grads  work
-      | (true, false) -> straight backend c (vec.view grads)  values work
-      | (false, _)    -> buffered backend c values grads work;
-    from (i + 1) backend list values grads work
+  u32 -> kernel -> between -> slice command -> mut (vec f32) -> mut (vec f32) ->
+    mut (vec f32) -> () / alloc, fail oom, fail bounds, state :=
+  | i backend within list values grads work when i < slice.len list -> (
+    let c    := list[i];
+    let done := match c.dst.grads with
+      | true  -> in_place backend within c (vec.view values) grads  work
+      | false -> in_place backend within c (vec.view grads)  values work;
+    match done with
+      | true  -> ()
+      | false -> buffered backend c values grads work;
+    from (i + 1) backend within list values grads work
   )
-  | _ _ _ _ _ _ -> ()
+  | _ _ _ _ _ _ _ -> ()
 
-// Products, scaling and bytes can write in place if that copies fewer items.
-let direct : ref command -> bool :=
-  | c -> (
-    let (left, right) := copied c;
+// Write the results where they belong, without the work buffer between. False if
+// that could replace items that are still needed, or costs more.
+let in_place :
+  kernel -> between -> ref command -> slice f32 -> mut (vec f32) -> mut (vec f32) ->
+    bool / alloc, fail oom, fail bounds, state :=
+  | backend within c other dst work -> (
+    let n := c.rows * c.cols;
+    let x := reach_of c.x c.dst;
+    let y := reach_of c.y c.dst;
     match c.code with
-      | commands.multiply when left + right < c.rows * c.cols -> true
-      | commands.scale    when left + right < c.rows * c.cols -> true
-      | commands.unpack when c.add -> false
-      | commands.unpack            -> true
-      | _                          -> false
+      | commands.multiply -> (
+        let (left, right) := copied c;
+        let all := mut dst[0..vec.len dst];
+        match within (product_of c c.add) x y c.dst.at other all with
+          | true -> true
+          | false when left + right < n -> (
+            from_copies backend c other dst work;
+            true
+          )
+          | false -> false
+      )
+      | commands.unpack when c.add = false -> (
+        from_copies backend c other dst work;
+        true
+      )
+      | _ when alone c = true -> (
+        sweep c c.add x other y other c.dst.at (mut dst[0..vec.len dst]);
+        true
+      )
+      | _                     -> false
   )
+
+// Loops over single items can read from the buffer that they write to, if no
+// operand lies where the results replace items that are still needed.
+let alone : ref command -> bool :=
+  | c -> (
+    let n := c.rows * c.cols;
+    let x := match single c with
+      | true  -> true
+      | false -> apart_from n c.dst c.x;
+    match c.code with
+      | _ when x = false -> false
+      | commands.scale   -> true
+      | _ when c.add     -> false
+      | commands.relu    -> true
+      | commands.gate    -> apart_from n c.dst c.y
+      | commands.zip _ when c.width = c.cols -> apart_from n c.dst c.y
+      | _                                    -> false
+  )
+
+// The loops go from the last item to the first. So results replace only items that
+// have been read, unless the operand starts behind them.
+let apart_from : u32 -> ref place -> ref place -> bool :=
+  | n dst p -> match beside p dst with
+    | false -> true
+    | true when p.at ≤ dst.at     -> true
+    | true when dst.at + n ≤ p.at -> true
+    | _                           -> false
+
+let single : ref command -> bool :=
+  | c -> match c.code with
+    | commands.relu -> false
+    | _             -> c.single
 
 // The items of X and Y that lie in the buffer with the result.
 let copied : ref command -> (u32, u32) :=
@@ -70,8 +142,7 @@ let sizes : ref command -> (u32, u32) :=
   | c -> match c.code with
     | commands.multiply -> (c.rows * c.inner, c.inner * c.cols)
     | commands.unpack   -> (packed.words (c.rows * c.cols), 0)
-    | _ when c.single   -> (1, 0)
-    | _                 -> (c.rows * c.cols, 0)
+    | _                 -> (0, 0)
 
 let beside : ref place -> ref place -> bool :=
   | p q -> match (p.grads, q.grads) with
@@ -79,7 +150,44 @@ let beside : ref place -> ref place -> bool :=
     | (false, false) -> true
     | _              -> false
 
-let straight :
+// Where a loop that writes to the buffer of q finds the items of p.
+let reach_of : ref place -> ref place -> reach :=
+  | p q -> match beside p q with
+    | true  -> spans.inside p.at
+    | false -> spans.apart  p.at
+
+// The commands that take their items one by one, whole rows for zip.
+let sweep :
+  ref command -> bool -> reach -> slice f32 -> reach -> slice f32 -> u32 ->
+    mut (slice f32) -> () / state, fail bounds :=
+  | c add x xs y ys to all -> (
+    let n := c.rows * c.cols;
+    let v := match single c with
+      | true  -> spans.every (spans.item x 0 xs all[0..slice.len all])
+      | false -> x;
+    match c.code with
+      | commands.scale when add -> spans.add_scaled n c.real v xs to all
+      | commands.scale          -> spans.scale n c.real v xs to all
+      | commands.gate           -> spans.gate n v xs y ys to all
+      | commands.relu           -> spans.relu n v xs to all
+      | commands.zip op when c.inner = 1 -> zip_rows c.rows c.cols op v xs y ys to all
+      | commands.zip op -> spans.zip n op v xs y ys to all
+      | _               -> ()
+  )
+
+// Each row of X with the only row of Y. The first one goes last, as apart_from wants.
+let zip_rows :
+  u32 -> u32 -> arithmetic -> reach -> slice f32 -> reach -> slice f32 -> u32 ->
+    mut (slice f32) -> () / state, fail bounds :=
+  | 0 _ _ _ _ _ _ _ _ -> ()
+  | left cols op x xs y ys to all -> (
+    let at  := (left - 1) * cols;
+    let row := spans.behind at x;
+    spans.zip cols op row xs y ys (to + at) all;
+    zip_rows (left - 1) cols op x xs y ys to all
+  )
+
+let from_copies :
   kernel -> ref command -> slice f32 -> mut (vec f32) -> mut (vec f32) ->
     () / alloc, fail oom, fail bounds, state :=
   | backend c other dst work -> (
@@ -100,9 +208,7 @@ let straight :
           | false -> other[c.y.at..c.y.at + right];
         backend (product_of c c.add) x y (mut dst[at..at + n])
       )
-      | commands.unpack   -> packed.unpack c.real x (mut dst[at..at + n])
-      | _ when c.add -> spans.add_scaled c.single c.real x (mut dst[at..at + n])
-      | _            -> spans.scale c.single c.real x (mut dst[at..at + n])
+      | _                 -> packed.unpack c.real x (mut dst[at..at + n])
   )
 
 let save : u32 -> u32 -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
@@ -170,6 +276,7 @@ let evaluate :
     let x     := from_place c.x values grads;
     let y     := from_place c.y values grads;
     let z     := from_place c.z values grads;
+    let front := spans.apart 0;
     match c.code with
       | commands.skip     -> ()
       | commands.fill     -> spans.fill c.real (mut out[0..n])
@@ -177,11 +284,11 @@ let evaluate :
         let p := product_of c false;
         backend p x[0..c.rows * c.inner] y[0..c.inner * c.cols] (mut out[0..n])
       )
-      | commands.zip op when c.width = c.cols ->
-        zip_rows c.rows op c x y (mut out[0..n])
+      | commands.zip _ when c.width = c.cols ->
+        sweep c false front x front y 0 (mut out[0..n])
       | commands.zip op -> zip n op c x y (mut out[0..n])
-      | commands.scale  -> spans.scale c.single c.real x (mut out[0..n])
-      | commands.gate   -> spans.gate c.single x y (mut out[0..n])
+      | commands.scale  -> sweep c false front x front y 0 (mut out[0..n])
+      | commands.gate   -> sweep c false front x front y 0 (mut out[0..n])
       | commands.gather -> (
         spans.fill 0 (mut out[0..small]);
         match c.width with
@@ -197,7 +304,7 @@ let evaluate :
         gather_over 0 n c x y z (mut out[0..small])
       )
       | commands.residual     -> residual n z[0] x y (mut out[0..n])
-      | commands.relu     -> spans.relu x (mut out[0..n])
+      | commands.relu     -> sweep c false front x front y 0 (mut out[0..n])
       | commands.exp      -> exp n x (mut out[0..n])
       | commands.bend how -> bend n n how x (mut out[0..2 * n])
       | commands.sum     -> (
@@ -220,41 +327,23 @@ let from_place : ref place -> slice f32 -> slice f32 -> slice f32 / fail bounds 
     | true  -> grads[p.at..slice.len grads]
     | false -> values[p.at..slice.len values]
 
-// Each row of X with the row of Y for it. Without repeats all rows are one span.
-let zip_rows :
-  u32 -> arithmetic -> ref command -> slice f32 -> slice f32 -> mut (slice f32) ->
-    () / state, fail bounds :=
-  | left op c x y out when c.inner = 1 -> (
-    match left with
-      | 0 -> ()
-      | _ -> (
-        let end := left * c.cols;
-        let at  := end - c.cols;
-        spans.zip op c.single (
-          row_of c.single at end x
-        ) y[0..c.cols] (mut out[at..end]);
-        zip_rows (left - 1) op c x y out
-      )
-  )
-  | _ op c x y out -> spans.zip op c.single x y out
-
-let row_of : bool -> u32 -> u32 -> slice f32 -> slice f32 / fail bounds :=
-  | true _ _ x       -> x[0..1]
-  | false from end x -> x[from..end]
-
 // Rows go in order, since the order of a sum decides its rounding.
 let gather_rows :
   u32 -> ref command -> slice f32 -> mut (slice f32) -> () / state, fail bounds :=
   | left c x out when c.inner = 1 -> (
+    let at := (c.rows - left) * c.cols;
     match left with
       | 0 -> ()
-      | _ -> (
-        let at := (c.rows - left) * c.cols;
-        spans.add_scaled false c.real x[at..at + c.cols] out;
-        gather_rows (left - 1) c x out
+      | rows when 3 < rows -> (
+        spans.add_rows c.cols c.real at c.cols x out;
+        gather_rows (rows - 4) c x out
+      )
+      | rows -> (
+        spans.add_scaled c.cols c.real (spans.apart at) x 0 out;
+        gather_rows (rows - 1) c x out
       )
   )
-  | _ c x out -> spans.add_scaled false c.real x out
+  | _ c x out -> spans.add_scaled (slice.len out) c.real (spans.apart 0) x 0 out
 
 let zip :
   u32 -> arithmetic -> ref command -> slice f32 -> slice f32 -> mut (slice f32) ->
@@ -263,7 +352,10 @@ let zip :
   | n op c x y out -> (
     let i := n - 1;
     let b := y[commands.repeated i c.cols c.inner c.width];
-    out[i] := spans.pair op (spans.item c.single i x) b;
+    let a := match c.single with
+      | true  -> x[0]
+      | false -> x[i];
+    out[i] := spans.pair op a b;
     zip (n - 1) op c x y out
   )
 
