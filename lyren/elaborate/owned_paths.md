@@ -261,8 +261,9 @@ An engine that unwinds a value looks for the destructor itself and needs the sam
 evaluator compares the head. The direct Coda path and the generator also make the instance
 for the arguments of the type, see `des_instance` in
 [destructors.lyr](../coda/destructors.lyr) and `destructor_for` in
-[owners.lyr](../generate/owners.lyr). With a destructor, a record like `node a` that holds an
-`option (box (node a))` reaches the depth limit of the checker, and a sum is unsupported. See
+[owners.lyr](../generate/owners.lyr). A record like `node a` that holds an
+`option (box (node a))` may have one too, which only the evaluator runs so far
+([MEM.OWN.422](../.x/tests/ownership/owners/generic_destructors.lyr)). A sum has none. See
 [MEM.OWN.407–418](../.x/tests/ownership/owners/generic_destructors.lyr).
 
 A field moves out of a local whose type can hold a loan if the field itself cannot, as

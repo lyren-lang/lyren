@@ -181,7 +181,7 @@ let ask_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let (how, left) := match passes with
           | 0 -> (true, 0)
           | _ -> (false, passes - 1);
-        let _ := ask_functions e (type_first e t) (type_first e u) how at;
+        let _ := ask_functions e (type_first e t) (type_first e u) how at 0;
         ask_inputs e (type_second e t) (type_second e u) 0 left at
       )
   )
@@ -195,15 +195,18 @@ let lent_callbacks : bytes -> u32 -> u32 -> u32 :=
       | _ when opposite (type_kind e t = type_arrow) -> 0
       | _ -> (
         let input := type_first e t;
-        let _     := ask_functions e input input true at;
+        let _     := ask_functions e input input true at 0;
         lent_callbacks e (type_second e t) at
       )
   )
 
 // The functions in a value of this type, also those in its parts. used is zero where the
 // use does not tell the part yet, as behind a constructor that is still unknown.
-let ask_functions : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
-  | e declared used how at -> (
+// A record that leads back to itself, as node a with an option (box (node a)), shows the
+// same two types again inside. The walk around them asks already. above has those that
+// the walk is in, each as a record of the types with the one around it.
+let ask_functions : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | e declared used how at above -> (
     let t    := resolve e declared;
     let kind := type_kind e t;
     let u    := part_like e used kind;
@@ -213,23 +216,40 @@ let ask_functions : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
     match true with
       | _ when elaborate_failed e             -> 0
       | _ when opposite (elaborate_step e at) -> 0
-      | _ when kind = type_arrow   -> ask_callback e t u (false, false) how at
+      | _ when kind = type_arrow   -> ask_callback e t u (false, false) how at above
       | _ when kind = type_applied ->
-        ask_functions e (type_first e t) (last_part e u) how at
+        ask_functions e (type_first e t) (last_part e u) how at above
       | _ when holds_second kind   -> (
-        let _ := ask_functions e (type_first e t) first how at;
-        ask_functions e (type_second e t) second how at
+        let _ := ask_functions e (type_first e t) first how at above;
+        ask_functions e (type_second e t) second how at above
       )
       | _ when kind = type_sum     -> (
-        let fields := match u with
-          | 0 -> 0
-          | _ -> fields_of e u;
-        let _ := ask_fields e (fields_of e t) fields how at;
-        ask_functions e (type_first e t) first how at
+        let _ := match asked_above e t u above with
+          | true  -> 0
+          | false -> ask_record e t u how at above;
+        ask_functions e (type_first e t) first how at above
       )
-      | _ when holds_part kind     -> ask_functions e (type_first e t) first how at
-      | _                          -> 0
+      | _ when holds_part kind -> ask_functions e (type_first e t) first how at above
+      | _                      -> 0
   )
+
+let asked_above : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e declared used above -> match above with
+    | 0 -> false
+    | _ when opposite (type_first e above = declared) ->
+      asked_above e declared used (type_second e above)
+    | _ when type_effects e above = used -> true
+    | _ -> asked_above e declared used (type_second e above)
+
+let ask_record : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | e t u how at above -> match fields_of e t with
+    | 0     -> 0
+    | first -> (
+      let fields := match u with
+        | 0 -> 0
+        | _ -> fields_of e u;
+      ask_fields e first fields how at (new_type e 0 t above u at)
+    )
 
 // The type of a part if it has this kind or is an applied parameter, and otherwise zero.
 let part_like : bytes -> u32 -> u32 -> u32 :=
@@ -246,22 +266,22 @@ let part_like : bytes -> u32 -> u32 -> u32 :=
 
 // A record with type parameters. The constructors of other sums are functions, whose
 // uses ask, but nothing does where the fields of a record get their values.
-let ask_fields : bytes -> u32 -> u32 -> bool -> u32 -> u32 :=
-  | e declared used how at -> match declared with
+let ask_fields : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | e declared used how at above -> match declared with
     | 0 -> 0
     | _ -> (
       let (given, next) := match used with
         | 0 -> (0, 0)
         | _ -> (field_type e used, next_field e used);
-      let _ := ask_functions e (field_type e declared) given how at;
-      ask_fields e (next_field e declared) next how at
+      let _ := ask_functions e (field_type e declared) given how at above;
+      ask_fields e (next_field e declared) next how at above
     )
 
 // declared is a function, and before tells what its earlier inputs bring: whether one is
 // a loan without a region, and whether one is a function or a future. Such a value may
 // hold a loan that its type does not show, so what the callback gives may not be one.
-let ask_callback : bytes -> u32 -> u32 -> (bool, bool) -> bool -> u32 -> u32 :=
-  | e declared used before how at -> (
+let ask_callback : bytes -> u32 -> u32 -> (bool, bool) -> bool -> u32 -> u32 -> u32 :=
+  | e declared used before how at above -> (
     let (lent, handed) := before;
     let gives := type_second e declared |> resolve e;
     let given := match used with
@@ -280,8 +300,9 @@ let ask_callback : bytes -> u32 -> u32 -> (bool, bool) -> bool -> u32 -> u32 :=
     match type_kind e gives = type_arrow with
       | true  ->
         ask_callback e gives (part_like e given type_arrow) (lends, hands) how at
+          above
       | false -> (
-        let _ := ask_functions e gives given how at;
+        let _ := ask_functions e gives given how at above;
         match true with
           | _ when nothing_lent            -> 0
           | _ when elaborate_failed e      -> 0
