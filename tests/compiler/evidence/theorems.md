@@ -117,6 +117,7 @@ must fail in its last line:
 | `reject/eisenstein` | E38 at an even sum of the quotients alone, although for p = 3 and a = 5 it is 1 |
 | `reject/reciprocity` | E38 at the law of p that leaves 1 over 4 for two primes that leave 3, although 7 is a square modulo 3 and 3 none modulo 7 |
 | `reject/reed_solomon` | E38 at one message for a word with one error more than the code corrects |
+| `reject/universal` | E38 at no key at all under which a forged message with one block passes, although `one_block` gives one |
 | `reject/shamir` | E38 at one polynomial for fewer shares than it has coefficients |
 | `reject/schnorr` | E38 at the exponent of the other base for who opens a commitment to two messages |
 | `reject/elgamal` | E38 at decryption for any g, although modulo 5 the power 1 of 2 is not 1 and the decryption of 1 is 2 |
