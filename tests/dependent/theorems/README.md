@@ -625,7 +625,7 @@ fails, the log shows the first line of the reply of the checker below its name.
 - **Adjunctions.** Checking the proofs of free_objects.lyr and adjunctions.lyr
   together used to exhaust the checker at the last declaration
   ([#8637](https://github.com/lyren-lang/lyren/issues/8637)).
-  [Suite 92](../../compiler/evidence/theorems.lyr) checks and exports them
+  [Suite 92](../../compiler/evidence/path_theorems.lyr) checks and exports them
   together through `free_at`, which computes the free object of the composite
   by applying the two left adjoints in turn.
 - **Limits.** limits.lyr has no diagrams and cones. It takes the three kinds of limit
@@ -635,8 +635,8 @@ fails, the log shows the first line of the reply of the checker below its name.
   an arrow for each proof that an arrow makes the two the same, and `through_along`
   shows that the proof does not matter. The laws of a kept product and equalizer are
   opaque, so that a use does not open their proofs.
-  [Suite 92](../../compiler/evidence/theorems.lyr) checks the file and its imports
-  in one request D, then repeats the check with twelve more uses of `product_kept`.
+  [Suite 92](../../compiler/evidence/path_theorems.lyr) checks the file and its
+  imports in one request D, then repeats the check with twelve more uses of `product_kept`.
   Giving the first projection twice gives E37 at the second one
   ([#8785](https://github.com/lyren-lang/lyren/issues/8785)).
 - **Algebras.** In algebras.lyr an initial algebra has exactly one arrow that keeps the

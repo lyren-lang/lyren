@@ -252,7 +252,7 @@ key equal to the bound.
 
 Before reuse, cases 240 and 241 gave `E39@94`. Returning every unchanged
 projection would keep the extra data in 245–247. The [theorem
-replay](theorems.lyr) also checks thirty extra uses of `product_kept`
+replay](path_theorems.lyr) also checks thirty extra uses of `product_kept`
 under one budget and rejects a copy with the wrong second projection.
 
 ## Looking up a variable

@@ -1,7 +1,9 @@
 # False claims behind the theorems
 
-[theorems.lyr](theorems.lyr) checks the [theorems](../../dependent/theorems/README.md),
-each in one unit with its dependencies. Both lists and trees import the same
+[theorems.lyr](theorems.lyr), [power_theorems.lyr](power_theorems.lyr) and
+[path_theorems.lyr](path_theorems.lyr) check the
+[theorems](../../dependent/theorems/README.md), each in one unit with its
+dependencies. Both lists and trees import the same
 [sequence](../../dependent/theorems/sequence.lyr) module.
 
 For ordinary checks above 65,535 bytes the suite first checks the shared modules.
