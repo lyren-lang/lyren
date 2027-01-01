@@ -1,0 +1,357 @@
+// The places of values without a name that a call lends, in a unit that observes
+// addresses. By chapter 26 such a value lives to the end of the body around the call. So
+// its records are those of the body: two of them never have one address, and what the
+// call gives may point to them.
+//
+// The type of the value is known only where the call is lowered, which is too late for
+// an entry below those of the arguments that wait. So the first run asks for the
+// records, see taken.lyr, and the next one makes them behind the inputs of the function.
+// Two rows of generate_demand_base hold a demand: the clauses of the function plus 2 with
+// the argument, and then the clauses plus 3 with the type of the place. The local of the
+// records has the argument as its name, which no name of the source spells.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Whether an expression makes a value that nobody else holds. A name or a field of one
+// stands for a place, and so may what a letter or a function value gives. But a name
+// that one of the steps in front of it binds gives its value as the block ends.
+let makes_value : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b node steps -> (
+    let inner := unwrapped b node;
+    let first := child_of b inner;
+    match node_kind b inner with
+      | 1  -> match binding_step b inner steps 0 with
+        | 0    -> false
+        | step -> (
+          let bound := next_sibling b (first_child b step);
+          match is_kind b bound tree_signature with
+            | true  -> is_owned_type g b (first_child b bound)
+            | false -> makes_value g b bound steps
+        )
+      | 10 -> match node_detail b inner with
+        | 0 -> makes_value g b (last_sibling b first) first
+        | _ -> false
+      | 17 -> arms_make_value g b (child_of b (sibling_of b first)) steps
+      | 26 -> makes_value g b first steps
+      | _  -> is_owned_expr g b inner
+  )
+
+let arms_make_value : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b arm steps -> match arm with
+    | 0 -> true
+    | _ -> match makes_value g b (arm_body b arm) steps with
+      | true  -> arms_make_value g b (sibling_of b arm) steps
+      | false -> false
+
+// Whether a declared function gives a number or a product of numbers, and no loan of
+// one. The name of a record makes one.
+let gives_owned_result : bytes -> bytes -> u32 -> bool :=
+  | g b head -> (
+    let row := find_declared g b head;
+    match is_kind b (declared_value g (row - 1)) tree_clauses with
+      | true  -> is_owned_type g b (result_written g b row 0)
+      | false -> is_owned_type g b head
+  )
+
+// The type that a declared function writes for what a call of it gives, or zero.
+let result_written : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b row written -> match written with
+    | 0 -> (
+      let after  := next_sibling b (declared_name g (row - 1));
+      let clause := first_child b (declared_value g (row - 1));
+      let result := sibling_of b (child_of b clause);
+      match true with
+        | _ when is_kind b after tree_signature ->
+          result_written g b row (first_child b after)
+        | _ when is_kind b result tree_result   ->
+          without_effect g b (child_of b result)
+        | _                                     -> 0
+    )
+    | _ -> match arrow_of b written with
+      | 0     -> without_effect g b written
+      | arrow -> result_written g b row (arrow_target b arrow)
+
+// Whether what a field belongs to is a loan that a call, a block or a match gives. The
+// steps around a name tell of one that a block binds.
+let hands_loan : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b node steps -> (
+    let inner := unwrapped b node;
+    let first := child_of b inner;
+    match node_kind b inner with
+      | 1  -> match binding_step b inner steps 0 with
+        | 0    -> (
+          let local := find_local g b inner;
+          match local with
+            | 0 -> false
+            | _ -> is_shared_place g (local - 1)
+        )
+        | step -> (
+          let bound := next_sibling b (first_child b step);
+          match is_kind b bound tree_signature with
+            | true  -> written_ref b (first_child b bound)
+            | false -> hands_loan g b bound steps
+        )
+      | 7  -> match called_row g b first with
+        | 0   -> false
+        | row -> decl_gives_ref g b row 0
+      | 10 -> hands_loan g b (last_sibling b first) first
+      | 17 -> arms_hand_loan g b (child_of b (sibling_of b first)) steps
+      | _  -> false
+  )
+
+let arms_hand_loan : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b arm steps -> match arm with
+    | 0 -> true
+    | _ -> match hands_loan g b (arm_body b arm) steps with
+      | true  -> arms_hand_loan g b (sibling_of b arm) steps
+      | false -> false
+
+// The last of the steps in front of a name that binds it and nothing else, or zero.
+let binding_step : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b name step found -> match true with
+    | _ when step = 0 -> found
+    | _ when opposite (node_start b step < node_start b name) -> found
+    | _ -> (
+      let pattern := match node_with b step tree_binding 0 with
+        | true  -> first_child b (first_child b step)
+        | false -> 0;
+      let binds := match true with
+        | _ when pattern = 0 -> false
+        | _ when not_kind b pattern tree_name -> false
+        | _                                   -> same_spelling b pattern name;
+      binding_step b name (next_sibling b step) (match binds with
+        | true  -> step
+        | false -> found
+      )
+    )
+
+// Whether an argument names a place, or has it as a part of a tuple or in some, at the
+// end of a block or in an arm.
+let lent_among : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b name argument -> match argument with
+    | 0 -> false
+    | _ -> match lent_in g b name argument with
+      | true  -> true
+      | false -> lent_among g b name (next_sibling b argument)
+
+let lent_in : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b name argument -> (
+    let inner := unwrapped b argument;
+    let first := first_child b inner;
+    match node_kind b inner with
+      | 7  -> match option_of g b inner with
+        | makes_some e -> lent_in g b name e
+        | makes_none   -> false
+        | makes_other  -> false
+      | 9  -> lent_among g b name first
+      | 10 -> lent_in g b name (last_sibling b first)
+      | 17 -> arms_lend g b name (child_of b (next_sibling b first))
+      | 25 -> lent_in g b name (next_sibling b first)
+      | _  -> same_spelling b (rooted b inner) name
+  )
+
+let arms_lend : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b name arm -> match arm with
+    | 0 -> false
+    | _ -> match lent_in g b name (arm_body b arm) with
+      | true  -> true
+      | false -> arms_lend g b name (next_sibling b arm)
+
+// Whether an expression is some e.
+let makes_option : bytes -> bytes -> u32 -> bool :=
+  | g b node -> match option_of g b node with
+    | makes_some _ -> true
+    | makes_none   -> false
+    | makes_other  -> false
+
+// Whether a written type is a loan, or a tuple or an option with one.
+let writes_loan : bytes -> bytes -> u32 -> bool :=
+  | g b written -> match written with
+    | 0 -> false
+    | _ -> (
+      let inner := unwrapped b written;
+      match true with
+        | _ when written_ref b inner    -> true
+        | _ when 0 < first_part b inner -> parts_write_loan g b (first_part b inner)
+        | _ when not_kind b inner tree_apply -> false
+        | _ -> match option_argument g b inner with
+          | held when held = inner -> false
+          | held -> writes_loan g b held
+    )
+
+let parts_write_loan : bytes -> bytes -> u32 -> bool :=
+  | g b part -> match part with
+    | 0 -> false
+    | _ -> match writes_loan g b (part_written b part) with
+      | true  -> true
+      | false -> parts_write_loan g b (next_sibling b part)
+
+// Whether an argument is a field of what is no place by itself, and lending it is more
+// than reading it.
+let lends_result : bytes -> bytes -> u32 -> bool :=
+  | g b argument -> (
+    let root := rooted b argument;
+    match true with
+      | _ when not_kind b (unwrapped b argument) tree_select -> false
+      | _ when opposite (gives_place b root)                 -> false
+      | _ when opposite (names_addresses g b)                -> false
+      | _ when hands_loan g b root 0 -> true
+      | _                            -> makes_value g b root 0
+  )
+
+// A field of a loan is at the same word offset as in a stored product. Lower what gives
+// it once. A field of a new value gets a place of its own.
+let lend_result : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32, bool) :=
+  | g b argument expected allow_temp -> (
+    let at   := node_start b argument;
+    let root := rooted b argument;
+    let (ty, first) := lower g b (receiver_node b argument);
+    let lent  := is_storage ty;
+    let whole := match lent with
+      | true  -> owned_in ty
+      | false -> ty;
+    let (part, offset) := match generation_failed g with
+      | true  -> (0, 0)
+      | false -> part_of_element g b argument whole;
+    match true with
+      | _ when generation_failed g                -> (0, 0, false)
+      | _ when opposite (has_shared_place g part) -> refused_place g at
+      | _ when lent -> (place_of_type part, first + offset, false)
+      | _ when makes_value g b root 0 ->
+        fill_body_place g b argument (place_of_type part) (first + offset)
+      | _ when opposite allow_temp    -> refused_place g at
+      | _ when opposite (place_of_type part = expected) -> refused_place g at
+      | _ -> (expected, temp_records g b (first + offset) part at, true)
+  )
+
+// What stands in front of the first field, with the parentheses of a block.
+let receiver_node : bytes -> u32 -> u32 :=
+  | b argument -> (
+    let held := first_child b (unwrapped b argument);
+    match is_kind b (unwrapped b held) tree_select with
+      | true  -> receiver_node b held
+      | false -> held
+  )
+
+let refused_place : bytes -> u32 -> (u32, u32, bool) :=
+  | g at -> (
+    let (ty, operand) := not_lowered g at;
+    (ty, operand, false)
+  )
+
+// Records that end with the call. Their callee has to be pure, see check_temp_lent.
+let temp_records : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b operand held at -> (
+    let _ := note_cells g;
+    let _ := note_cell_use g uses_read;
+    new_records g b operand (words_of held) at
+  )
+
+// Put a new value into the records that the body has for the argument. The third part
+// says whether they end with the call, which they never do.
+let fill_body_place : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, bool) :=
+  | g b argument place operand -> (
+    let at    := node_start b argument;
+    let local := body_place g argument place (local_count g);
+    match true with
+      | _ when 0 < local -> (
+        let record := local_operand g (local - 1);
+        let _      := note_cell_use g uses_place;
+        let _      := reserve_wildcard g at;
+        let _      := emit_on_line g 0 "let _ := ";
+        let _      := emit_writes g b record operand (words_of (owned_in place));
+        let _      := emit_byte g 59;
+        (place, record, false)
+      )
+      // Nobody reads what this run writes, but the steps behind this one go on.
+      | _ when ask_body_place g argument place ->
+        (place, temp_records g b operand (owned_in place) at, false)
+      | _                                      -> refused_place g at
+  )
+
+// The local of the records for an argument as its index plus one, or zero. A part of a
+// loop does not have them, since each turn is a body of its own.
+let body_place : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g argument place local -> match local_floor g < local with
+    | false -> 0
+    | true  -> match true with
+      | _ when opposite (local_name g (local - 1) = argument) ->
+        body_place g argument place (local - 1)
+      | _ when opposite (local_type g (local - 1) = place)    ->
+        body_place g argument place (local - 1)
+      | _ when local_left g (local - 1) -> 0
+      | _                               -> local
+
+// Whether the body has records for a value in an argument. They end with it, so the
+// call that takes them may not go on in its place.
+let holds_body_place : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b argument local -> match local_floor g < local with
+    | false -> false
+    | true  -> (
+      let name := local_name g (local - 1);
+      let held := match is_kind b name tree_name with
+        | true  -> false
+        | false -> lies_inside b name argument;
+      match held with
+        | true  -> true
+        | false -> holds_body_place g b argument (local - 1)
+    )
+
+// Ask the next run for the records. Tell whether this run is the one that asks.
+let ask_body_place : bytes -> u32 -> u32 -> bool :=
+  | g argument place -> (
+    let function := load_word g 92;
+    let count    := load_word g generate_demand_base;
+    let clauses  := match function with
+      | 0 -> 0
+      | _ -> declared_value g (function - 1);
+    let row := body_place_row g clauses argument place 0;
+    match true with
+      | _ when generation_failed g -> false
+      | _ when clauses = 0         -> false
+      | _ when row < count -> opposite (row < load_word g (generate_demand_base + 4))
+      | _ when generate_demand_limit < count + 2 -> false
+      | _ -> (
+        let _ := ends_draft g;
+        let _ := add_pair g generate_demand_base (clauses + 2) argument;
+        add_pair g generate_demand_base (clauses + 3) place
+      )
+  )
+
+// The first of the two rows of a demand, or how many rows there are.
+let body_place_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g clauses argument place row -> match row < load_word g generate_demand_base with
+    | false -> load_word g generate_demand_base
+    | true  -> (
+      let record := generate_demand_base + 12 + row * 8;
+      match true with
+        | _ when opposite (load_word g record = clauses + 2)    ->
+          body_place_row g clauses argument place (row + 1)
+        | _ when opposite (load_word g (record + 4) = argument) ->
+          body_place_row g clauses argument place (row + 1)
+        | _ when opposite (load_word g (record + 12) = place)   ->
+          body_place_row g clauses argument place (row + 1)
+        | _                                                     -> row
+    )
+
+// Make the records that earlier runs asked for in this function. They start as zero, and
+// the end of the body gives them back.
+let make_body_places : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b clauses row -> match true with
+    | _ when generation_failed g -> 0
+    | _ when opposite (row < load_word g (generate_demand_base + 4)) -> 0
+    | _ -> (
+      let record := generate_demand_base + 12 + row * 8;
+      let _      := match load_word g record = clauses + 2 with
+        | false -> 0
+        | true  -> (
+          let argument := load_word g (record + 4);
+          let place    := load_word g (record + 12);
+          let at       := node_start b argument;
+          let first    := temp_records g b (constant_operand 0) (owned_in place) at;
+          let entry    := push_unwind g (drop_action g place) first at;
+          push_local g b argument place first entry at
+        );
+      make_body_places g b clauses (row + 1)
+    )
