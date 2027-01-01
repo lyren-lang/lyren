@@ -352,16 +352,26 @@ upper words = 0 and `i < len`, raising `noted_failure m 771` (`bounds`). Without
 [indices.lyr](indices.lyr)). Checker `E` supplies each call's inferred length
 ([indices.md](../elaborate/indices.md)); without `E` or if overflowing `u32`,
 implicit-index calls are `unsupported instance`. Explicit `(n : nat)` still passes `n` at
-runtime. A checked array argument can tell the instance its value. This
-also works for `ref` and `mut` inputs, empty literals and partial calls.
-[The generator](array_lengths.lyr) reads the length of a place or the result
-type of a call before borrowing it. The ordinary call evaluates the argument once.
+runtime. In a checked call a numeral or an index from the caller can
+specialize the later inputs immediately. For example, `read 3 2 xs` can
+check the second argument against `fin 3` before it sees the array. This
+works for a function held in a local, a partial call, and a later input
+such as `(array u8 n, fin n)` or `array u8 (n * n)`.
 
-If the length is `scale * n + rest`, the scale must be positive and the
-difference must divide exactly. The terms can use sums, products by a
-constant and indices already supplied by earlier arguments. A second unknown
-or a zero scale leaves the index open. An array inside a tuple, option or box
-does not supply a length. Missing lengths give `unsupported input`.
+[The loader](usages.lyr) keeps the signature name of a dependent input
+with its pattern and local binder. A clause can rename or discard it.
+[The generator](array_lengths.lyr) takes a forwarded argument from the
+caller's instance and binds the number in the callee's instance.
+See [TYP.INDEX.080–099](../.x/tests/types/indices/arguments.lyr).
+
+An array can also give a missing length, including a `ref` or `mut` input
+or an empty literal. Read the type of the place or call result before
+borrowing it. The ordinary call evaluates the argument once. For
+`scale * n + rest`, the scale must be positive and the difference must
+divide exactly. The terms can use sums, products by a constant and indices
+already supplied by earlier arguments. A second unknown, a zero scale or
+an array inside a tuple, option or box cannot give a missing length.
+Missing lengths give `unsupported input`.
 See [TYP.INDEX.064–079](../.x/tests/types/indices/explicit.lyr).
 
 `xs[1]` or `xs[0..2]` may fail `bounds` in one instance and

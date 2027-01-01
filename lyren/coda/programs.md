@@ -82,6 +82,17 @@ let turn : u32 -> array u32 3 -> u32 / diverge :=
 
 Hand-written (`N = 32`, `room = 96`), `turn` ran 10M iterations on x86-64 Linux in `0.1 s` (ordinary call with `room = 65,536`: 1,000 succeeded, 10M exited `3`; all three preserved across `optimize`). A tail-position call demotes to ordinary if: (1) an argument holds a loan into this frame (including captures, cells, states, [links/providers](suspension.md#links), [lent function captures](#functions-as-values), or local [type descriptions](#types-without-an-instance-of-their-own)); (2) a live [section 5](#who-owns) entry cannot drop before the call (`defer`, destructor, program provider, or borrowed by an arg); or (3) failure rows/orders differ (requiring tag translation). Destructuring a box/node frees its block before the arm runs (e.g., list `len` stays in 1 frame), unless a program provider observes the release.
 
+### Explicit numbers at a call
+
+In `sizes 2 1 [4, 5, 6]` the array length alone cannot give both `n` and
+`m` in `array u8 (n + m)`. [Call matching](inst_match.lyr) takes the two
+numbers from the checked arguments. For an input passed on by a caller,
+look up its local binder and substitute the caller's index before closing
+the callee's instance. A renamed input still has its own number.
+See [the index cases](../.x/tests/types/indices/arguments.lyr) and
+`explicit_sum`, `explicit_square`, `explicit_bound` and `explicit_forward`
+in [the entry programs](../../tests/compiler/coda/next/entry_array_programs.txt).
+
 ### Places of a size that is an input
 
 No checked term makes an array for a length that it computes. Each array in a pair such as `(size : nat, array u8 size)` starts with a closed length, so the longest one in the source is known before the first function is lowered. [sized_arrays.lyr](sized_arrays.lyr) turns the type into an array of that length and a count of the elements in use. It has the two words of a slice, always fits its place, and needs neither the region below nor `fail stack_full`. A function that takes `{n : nat}` or `(n : nat)` has one more instance for it, whose `n` nobody knows. A length such as `size + 1` is one that nobody knows, too, and its array has a count of its own. Such an array has at most 4,096 elements. If they own something, the drop goes through those in use. A shared loan in a pair, as in `(size : nat, ref (array u8 size))`, is the address of the elements and gets its count where the pair takes it, or where a pattern opens a tuple such as `(size, xs)`. An array by value that only such a pattern opens moves into a place for the longest one there. Where a pair takes `box xs`, the block has room for the longest one and the count. A box that was made before has none, nor has another type, and the pair is `unsupported memory`. A tuple or an option of the pair is no such type.
