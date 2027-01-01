@@ -346,6 +346,13 @@ Each of these changes made the replay fail when its cases were added.
 - Not recording conflicting outer accesses per local join/race slot across flat
   and nested groups. Cases ptr_child_writes, ptr_child_read_write and
   ptr_child_nested then complete.
+- Asking only for writes of siblings that come before a write. Case
+  ptr_child_third_reads then completes.
+- Asking the innermost join alone. Case ptr_child_outer_first then completes.
+- Not marking the entry of a child that read a place once it writes there. Case
+  ptr_child_upgraded then completes.
+- Clearing the accesses of a join before each of its rounds. Case
+  ptr_child_across_turn then completes.
 - Dropping what a cancelled child holds as part of its parent. Case ptr_child_cleanup
   then completes.
 - Dropping the result of a child that is done as part of its parent. Cases ptr_child_held
