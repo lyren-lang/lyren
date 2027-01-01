@@ -16,6 +16,10 @@ let env.package.graph.code
 
 let env.package.graph.lanes
 
+let env.package.graph.marks
+
+let env.package.graph.words
+
 let env.package.machine.lasts
 
 let env.package.machine.pairs
@@ -32,7 +36,84 @@ let env.package.arch.encoder
 
 let env.package.arch.packed
 
+let env.package.arch.values
+
 let env.package.arch.wides
+
+// One vpmovmskb reads the sign bits in the same order as the two
+// vbits.i8 results with the second shifted left by sixteen.
+let {pub} byte_mask : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at stop v i to -> match code.after b at with
+    | next when next = stop   -> (at, 0, to)
+    | _ when marks.has_late b -> (at, 0, to)
+    | next -> match code.operation b next with
+      | 96 when code.shape b at = 0 -> joined_mask b at next stop v i to
+      | _                           -> (at, 0, to)
+
+let joined_mask :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at next stop v i to -> (
+    let x := cells.load b (at   + 2);
+    let y := cells.load b (next + 2);
+    let r := wides.above b x;
+    match true with
+      | _ when 0 < code.shape b next -> (at, 0, to)
+      | _ when opposite_lower b x    -> (at, 0, to)
+      | _ when 15 < r                -> (at, 0, to)
+      | _ when pairs.mate b x = y -> match mask_end b (code.after b next) stop v i with
+        | 0   -> (at, 0, to)
+        | end -> (
+          let d    := values.target b (v + 4);
+          let _    := wides.begin_pair b 0;
+          let done := packed.signs b packed.byte_signs d r to
+            |> wides.end_pair b
+            |> values.keep b (v + 4) d;
+          (end, 5, done)
+        )
+      | _                         -> (at, 0, to)
+  )
+
+// Each intermediate result has exactly one reader. In particular, neither
+// of the two half masks may be needed on a later edge.
+let mask_end : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v i -> match true with
+    | _ when at = stop               -> 0
+    | _ when 0 < code.operation b at -> 0
+    | _ when 0 < code.type b at      -> 0
+    | _ when cells.load4 b (at + 2) = 16 -> match code.after b at with
+      | shift when shift = stop -> 0
+      | shift -> shifted_mask b shift stop v i
+    | _                                  -> 0
+
+let shifted_mask : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v i -> match code.operation b at |> words.arithmetic_of with
+    | words.shl -> match true with
+      | _ when 0 < code.type b at              -> 0
+      | _ when opposite_last b (v + 1) (i + 4) -> 0
+      | _ when opposite_last b (v + 2) (i + 4) -> 0
+      | _ when opposite_last b v (i + 5)       -> 0
+      | _ when opposite_last b (v + 3) (i + 5) -> 0
+      | _ when reads_both b at (v + 1) (v + 2) ->
+        combined_mask b (code.after b at) stop v
+      | _                                      -> 0
+    | _         -> 0
+
+let combined_mask : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v -> match at with
+    | _ when at = stop -> 0
+    | _ -> match code.operation b at |> words.arithmetic_of with
+      | words.or -> match true with
+        | _ when 0 < code.type b at         -> 0
+        | _ when values.is_unread b (v + 4) -> 0
+        | _ when reads_both b at v (v + 3)  -> code.after b at
+        | _ when reads_both b at (v + 3) v  -> code.after b at
+        | _                                 -> 0
+      | _        -> 0
+
+let reads_both : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at x y -> match cells.load b (at + 2) = x with
+    | true  -> cells.load b (at + 4) = y
+    | false -> false
 
 // Both inputs of vlt_u stay live up to the selection. Only masks that
 // the selection reads for the last time can disappear. The comparison
