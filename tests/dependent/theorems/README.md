@@ -87,6 +87,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [shamir.lyr](shamir.lyr) | polynomials.lyr | Modulo a prime there is exactly one polynomial with k coefficients for any k values at different points (Lagrange interpolation). So k shares restore a secret, but if the polynomial has one coefficient more, then they fit each secret equally well (Shamir's secret sharing) |
 | [reed_solomon.lyr](reed_solomon.lyr) | polynomials.lyr | If the values of a polynomial with k coefficients are sent for m points, then up to e errors leave only one message if `k + 2 * e ≤ m`. If `k + 2 * e` is more than m, then some word comes from two messages with up to e errors each (code of Reed and Solomon) |
 | [schnorr.lyr](schnorr.lyr) | orders.lyr, residues.lyr | Who answers two challenges to one first message knows the secret exponent, and the messages of a proof tell nothing about it (zero knowledge proof of Schnorr). Who opens a commitment to two messages knows such an exponent too, and the commitment fits each message equally well (Pedersen) |
+| [elgamal.lyr](elgamal.lyr) | orders.lyr, residues.lyr | A message m with the random number k becomes `(g ^ k, m * h ^ k)` for the public key `h = g ^ x`, where `h ^ k` is the key that Diffie and Hellman share for h and `g ^ k`. The owner of x decrypts it if the power `n + 1` of g is 1 modulo p (ElGamal). The product of two ciphertexts encrypts the product of their messages, so anybody can double a message or give it another random number, and one random number for a known message and another one gives the other one away |
 | [merkle.lyr](merkle.lyr) | cases.lyr | One hash stands for a whole tree (Merkle). A short proof for an entry that is not there, or a second tree with the same hash, gives two inputs with one hash. An accepted proof also gives the hash of the tree after a change of its entry. The last hash of a history or a long message is as safe (Merkle and Damgård) |
 | [winternitz.lyr](winternitz.lyr) | powers.lyr | Each digit of a message has a chain of hashes, and a signature shows the value after as many steps as the digit (Winternitz). With a checksum of the digits in digits of its own, a valid signature of another message gives two inputs with one hash, or a value that leads to a shown one. Without enough digits for the checksum, whoever hashes a signature once more signs higher digits. With hashes of 256 bits and digits below 16, as in XMSS and SPHINCS+, the checksum needs 3 digits |
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
@@ -194,6 +195,13 @@ fails, the log shows the first line of the reply of the checker below its name.
   challenge does not depend on the first message. That exponents are hard to find is an
   assumption and no part of the statements. A verifier must also check that the power
   `n + 1` of y is 1.
+- **Encryption.** elgamal.lyr has no probabilities either. That x is hard to find from
+  `g ^ x`, and `g ^ (a * b)` from `g ^ a` and `g ^ b`, is an assumption and no part of
+  the statements. Decryption takes the power `x * n` of `g ^ k`, which undoes `h ^ k`
+  when the power `n + 1` of g is 1, and `needs_order` shows that 2 modulo 5 fails
+  without it. A random number used twice gives the other message away modulo a prime,
+  where the known ciphertext has an inverse. rsa.lyr has the key exchange modulo n. No
+  counterpart in Mathlib was found.
 - **Blind signatures.** blind.lyr has no probabilities either. The blinding factor r
   only needs an inverse modulo n. The proof takes its remainder first, so r may be above
   n. For each other message w with an inverse, `blind` builds a factor with d that gives

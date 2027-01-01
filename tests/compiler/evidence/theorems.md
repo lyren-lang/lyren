@@ -100,6 +100,7 @@ must fail in its last line:
 | `reject/reed_solomon` | E38 at one message for a word with one error more than the code corrects |
 | `reject/shamir` | E38 at one polynomial for fewer shares than it has coefficients |
 | `reject/schnorr` | E38 at the exponent of the other base for who opens a commitment to two messages |
+| `reject/elgamal` | E38 at decryption for any g, although modulo 5 the power 1 of 2 is not 1 and the decryption of 1 is 2 |
 | `reject/merkle` | E38 at one tree for each root, although the hash of an entry may be the hash of a pair |
 | `reject/wilson` | E38 at the claim that each n + 1 divides n! + 1, also if it is no prime |
 | `reject/propositions` | E38 at `refl` for any two paths with the same ends |

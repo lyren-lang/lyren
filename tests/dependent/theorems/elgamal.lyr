@@ -1,0 +1,162 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(back, chained, same_number, at_most, remainder, small)
+let env.cases.(void, absurd)
+let env.divisors.(dvd, prime, times, image)
+let env.powers.(pow, pow_add, pow_mul, modulo, modulo_times)
+let env.orders.(unity, unity_many)
+let env.residues.(near_times, near_modulo, inverse, inverse_law)
+
+// The encryption of ElGamal, over the numbers modulo p whose power n + 1 is 1, as in
+// schnorr.lyr. Alice and Bob agree on g ^ (a * b) from g ^ a and g ^ b (Diffie and
+// Hellman). The secret key is x and the public one h = g ^ x. A message m with the
+// random number k becomes g ^ k and m * h ^ k, and the owner of x takes away
+// h ^ k = (g ^ k) ^ x again, since its power n is its inverse. Without x, anybody can
+// multiply two ciphertexts to one of the product of their messages, double a message
+// or give a ciphertext another random number. A random number that encrypts a known
+// message and another one gives the other one away.
+
+let modulo_is : ∀ (p : nat) {x y : nat} -> x = y -> modulo p x y := opaque
+  | p e -> (| i -> remainder (e i) p)
+
+// Diffie and Hellman: both sides agree on the shared key.
+let {pub} shared : ∀ (g a b : nat) -> pow (pow g a) b = pow (pow g b) a := opaque
+  | g a b ->
+    chained (pow_mul g a b) (
+      chained (
+        image (pow g) (same_number (a * b) (b * a) refl refl)
+      ) (back (pow_mul g b a))
+    )
+
+// A ciphertext: g ^ k, and the message times h ^ k.
+let {pub} encrypt : nat -> nat -> nat -> nat -> (nat, nat) :=
+  | g h m k -> (pow g k, m * pow h k)
+
+// The second part times the power x * n of the first one.
+let {pub} decrypt : nat -> nat -> (nat, nat) -> nat :=
+  | n x c -> c.1 * pow c.0 (x * n)
+
+// The mask h ^ k and the power x * n of g ^ k give 1.
+let unmasked :
+  ∀ (p n g x k : nat) ->
+    1 ≤ p -> unity p g (n + 1) ->
+    modulo p (pow (pow g x) k * pow (pow g k) (x * n)) 1 := opaque
+      | p n g x k o u ->
+        chained (
+          modulo_is p (
+            chained (times (pow_mul g x k) (pow (pow g k) (x * n))) (
+              chained (image (| (t : nat) -> pow g (x * k) * t) (pow_mul g k (x * n))) (
+                chained (pow_add g (x * k) (k * (x * n))) (
+                  image (pow g) (
+                    same_number (x * k + k * (x * n)) ((n + 1) * (x * k)) refl refl
+                  )
+                )
+              )
+            )
+          )
+        ) (unity_many p g (n + 1) (x * k) o u)
+
+// The owner of the secret key gets the message back.
+let {pub} decrypted :
+  ∀ (p n g x m k : nat) ->
+    1 ≤ p -> unity p g (n + 1) -> modulo p (decrypt n x (encrypt g (pow g x) m k)) m :=
+  opaque
+    | p n g x m k o u ->
+      chained (
+        modulo_is p (
+          same_number (m * pow (pow g x) k * pow (pow g k) (x * n)) (
+            pow (pow g x) k * pow (pow g k) (x * n) * m
+          ) refl refl
+        )
+      ) (
+        chained (
+          modulo_times p (
+            pow (pow g x) k * pow (pow g k) (x * n)
+          ) 1 m o (unmasked p n g x k o u)
+        ) (modulo_is p (same_number (1 * m) m refl refl))
+      )
+
+// The product of two ciphertexts, part by part.
+let {pub} combine : (nat, nat) -> (nat, nat) -> (nat, nat) :=
+  | c d -> (c.0 * d.0, c.1 * d.1)
+
+// The product of two ciphertexts encrypts the product of the messages.
+let {pub} homomorphic :
+  ∀ (g h a b k l : nat) ->
+    combine (encrypt g h a k) (encrypt g h b l) = encrypt g h (a * b) (k + l) := opaque
+      | g h a b k l -> (
+        | i -> (
+          pow_add g k l i,
+          chained (
+            same_number (a * pow h k * (b * pow h l)) (
+              a * b * (pow h k * pow h l)
+            ) refl refl
+          ) (image (| (t : nat) -> a * b * t) (pow_add h k l)) i,
+        )
+      )
+
+// Anybody can give a ciphertext another random number.
+let {pub} refreshed :
+  ∀ (g h m k l : nat) ->
+    combine (encrypt g h m k) (encrypt g h 1 l) = encrypt g h m (k + l) := opaque
+      | g h m k l -> (
+        | i -> (
+          pow_add g k l i,
+          chained (
+            same_number (
+              m * pow h k * (1 * pow h l)
+            ) (m * (pow h k * pow h l)) refl refl
+          ) (image (| (t : nat) -> m * t) (pow_add h k l)) i,
+        )
+      )
+
+// Anybody can double the message of a ciphertext, so ElGamal is malleable.
+let {pub} doubled :
+  ∀ (g h m k : nat) -> combine (encrypt g h m k) (1, 2) = encrypt g h (2 * m) k :=
+  opaque
+    | g h m k -> (
+      | i -> (
+        same_number (pow g k * 1) (pow g k) refl refl i,
+        same_number (m * pow h k * 2) (2 * m * pow h k) refl refl i,
+      )
+    )
+
+// If k encrypts a known message a and then b, the two ciphertexts give b away.
+let {pub} reused :
+  ∀ (q g h a b k : nat) ->
+    prime (q + 1) -> (dvd (q + 1) (a * pow h k) -> void) ->
+    modulo (q + 1) ((encrypt g h b k).1 * a * inverse q (encrypt g h a k).1) b := opaque
+      | q g h a b k r no ->
+        chained (
+          modulo_is (q + 1) (
+            same_number (b * pow h k * a * inverse q (a * pow h k)) (
+              a * pow h k * inverse q (a * pow h k) * b
+            ) refl refl
+          )
+        ) (
+          chained (
+            near_modulo q (a * pow h k * inverse q (a * pow h k) * b) (1 * b) (
+              near_times q (
+                a * pow h k * inverse q (a * pow h k)
+              ) 1 b (inverse_law q (a * pow h k) r no)
+            )
+          ) (modulo_is (q + 1) (same_number (1 * b) b refl refl))
+        )
+
+// Decryption for any g.
+let {pub} any_order : type 0 :=
+  ∀ (p n g x m k : nat) -> 1 ≤ p -> modulo p (decrypt n x (encrypt g (pow g x) m k)) m
+
+// Modulo 5 the power 1 of 2 is not 1. With x = 1, m = 1 and k = 1 the decryption is 2.
+let {pub} needs_order : any_order -> void := opaque
+  | a ->
+    absurd void (
+      at_most (
+        chained (
+          back (small 5 (decrypt 0 1 (encrypt 2 (pow 2 1) 1 1)) 2 refl refl)
+        ) (chained (a 5 0 2 1 1 1 refl) (small 5 1 1 refl refl))
+      )
+    )
