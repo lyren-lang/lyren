@@ -27,14 +27,14 @@ let coda_layout_store_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> 
     | 8  -> coda_store_ref e f (type_first e t) base off vs at
     | 9  -> coda_store_mut e f (type_first e t) base off vs at
     | 15 -> coda_store_cell e f t base off (ir_vlist_at f vs) at
-    | 27 -> coda_store_explicit e f t base off vs at
-    | 18 -> coda_store_pair32 e f base off vs at
-    | _ when coda_is_multiword e t -> coda_store_words e f t base off vs at
-    | 28 -> coda_store_pair32 e f base off vs at
+    | 27 -> coda_store_explicit e f t    base off vs    at
+    | 18 -> coda_store_pair     e f base off  vs  false at
+    | _ when coda_is_multiword e t -> coda_store_words    e f t    base off vs    at
+    | 28 -> coda_store_pair     e f base off  vs  false at
     | 30 -> coda_store_vec e f base off (ir_vlist_at f vs) at
-    | 33 -> coda_store_result e f t base off vs at
-    | 34 -> coda_store_pair32 e f base off vs at
-    | 35 -> coda_store_pair32 e f base off vs at
+    | 33 -> coda_store_result e f t    base off vs   at
+    | 34 -> coda_store_pair   e f base off  vs  true at
+    | 35 -> coda_store_pair   e f base off  vs  true at
     | 36 -> coda_store_unsigned e f (code_bytes (index_of e t)) base off
       (ir_vlist_at f vs) at
     | 43 -> coda_store_sum e f t base off vs at
@@ -57,7 +57,7 @@ let coda_layout_store_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> 
       (emit_unary e f op_bits (ir_vlist_at f vs) at) at
     | _ when coda_is_int e t -> coda_store_int e f t base off (ir_vlist_at f vs) at
     | _ when coda_one_address e f t ->
-      emit_store32 e f (heap_addr_at e f base off at) (ir_vlist_at f vs) at
+      emit_store_ptr e f (heap_addr_at e f base off at) (ir_vlist_at f vs) at
     | _                             -> unsupported e missing_memory at
 
 // A loan of a cell, a vec or an array is its address. Any other loan is a copy of what
@@ -66,23 +66,27 @@ let coda_layout_store_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> 
 let coda_store_ref : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f inner base off vs at -> match true with
     | _ when coda_lends_address e inner   ->
-      emit_store32 e f (heap_addr_at e f base off at) (ir_vlist_at f vs) at
-    | _ when is_sized e (resolve e inner) -> coda_store_pair32 e f base off vs at
+      emit_store_ptr e f (heap_addr_at e f base off at) (ir_vlist_at f vs) at
+    | _ when is_sized e (resolve e inner) -> coda_store_pair e f base off vs false at
     | _ when coda_holds_place e inner false true 0 -> unsupported e missing_memory at
     | _ -> coda_layout_store e f inner base off vs at
 
 let coda_store_mut : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f inner base off vs at -> match type_kind e (resolve e inner) = type_slice with
-      | true  -> coda_store_pair32 e f base off vs at
-      | false -> emit_store32 e f (heap_addr_at e f base off at)
+      | true  -> coda_store_pair e f base off vs false at
+      | false -> emit_store_ptr e f (heap_addr_at e f base off at)
         (ir_vlist_at f vs) at
 
-let coda_store_pair32 : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f base off vs at -> (
-    let _ := emit_store32 e f (heap_addr_at e f base off at)
+let coda_store_pair :
+  bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | e f base off vs two_ptrs at -> (
+    let _ := emit_store_ptr e f (heap_addr_at e f base off at)
       (ir_vlist_at f vs) at;
-    emit_store32 e f (heap_addr_at e f base (off + 4) at)
-      (ir_vlist_at f (vs + 1)) at
+    let p1 := heap_addr_at e f base (off + ptr_bytes_f f) at;
+    let v1 := ir_vlist_at f (vs + 1);
+    match two_ptrs with
+      | true  -> emit_store_ptr e f p1 v1 at
+      | false -> emit_store32   e f p1 v1 at
   )
 
 let coda_store_int : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -105,10 +109,10 @@ let coda_store_unsigned : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u
     | 2 -> emit_store16 e f (heap_addr_at e f base off at) val at
     | 3 -> (
       let _  := emit_store16 e f (heap_addr_at e f base off at) val at;
-      let hi := emit_binary e f op_shr_u val (emit_const32 e f 16 at) at;
+      let hi := emit_bin_k e f op_shr_u val 16 at;
       emit_store8 e f (heap_addr_at e f base (off + 2) at) hi at
     )
-    | _ -> emit_store32 e f (heap_addr_at e f base off at) val at
+    | _ -> emit_put32 e f base off val at
 
 let coda_store_array : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f t base off src at -> (
@@ -130,7 +134,7 @@ let coda_store_cell : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :
 
 let coda_store_vec : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f base off src at ->
-    coda_copy_bytes e f (heap_addr_at e f base off at) src 16 false at
+    coda_copy_bytes e f (heap_addr_at e f base off at) src (vec_hdr_bytes f) false at
 
 let coda_store_nominal : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f t base off vs at -> match 0 < fields_of e t with
@@ -211,7 +215,7 @@ let coda_store_bitfield :
       let mask  := coda_bit_pow2 take - 1;
       let chunk := match take = 8 with
         | true  -> low32
-        | false -> emit_binary e f op_and low32 (emit_const32 e f mask at) at;
+        | false -> emit_bin_k e f op_and low32 mask at;
       let addr  := heap_addr_at e f base boff at;
       let whole := match true with
         | _ when take = 8 -> true
@@ -222,10 +226,10 @@ let coda_store_bitfield :
         | false -> (
           let old     := emit_load8 e f addr at;
           let keep    := 255 - mask * coda_bit_pow2 bit;
-          let cleared := emit_binary e f op_and old (emit_const32 e f keep at) at;
+          let cleared := emit_bin_k e f op_and old keep at;
           let placed  := match bit with
             | 0 -> chunk
-            | _ -> emit_binary e f op_shl chunk (emit_const32 e f bit at) at;
+            | _ -> emit_bin_k e f op_shl chunk bit at;
           let merged := emit_binary e f op_or cleared placed at;
           emit_store8 e f addr merged at
         );
@@ -260,32 +264,32 @@ let coda_store_option : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
       | false -> match codec_of iinhab ilay with
         | sole_none -> 0
         | spare_code code -> (
-          let none_blk := ir_new_block e f 0 0 at;
-          let some_blk := ir_new_block e f 0 0 at;
-          let done_blk := ir_new_block e f 0 0 at;
+          let none_blk := ir_empty_block_at e f at;
+          let some_blk := ir_empty_block_at e f at;
+          let done_blk := ir_empty_block_at e f at;
           let cs       := ir_case_start f;
           let _        := ir_push_case e f 0 none_blk 0 0 at;
           let _        := ir_end_switch f tag cs 1 some_blk 0 0;
           let _        := ir_enter_block f none_blk;
           let _        := coda_store_unsigned e f nwidth base (off + nat)
             (emit_const32 e f code at) at;
-          let _ := ir_end_jump f done_blk 0 0;
+          let _ := ir_jump f done_blk;
           let _ := ir_enter_block f some_blk;
           let _ := coda_layout_store e f inner base off (vs + 1) at;
-          let _ := ir_end_jump f done_blk 0 0;
+          let _ := ir_jump f done_blk;
           ir_enter_block f done_blk
         )
         | explicit_tag    -> (
           let poff     := round_up 1 ialign;
           let _        := emit_store8 e f (heap_addr_at e f base off at) tag at;
-          let some_blk := ir_new_block e f 0 0 at;
-          let done_blk := ir_new_block e f 0 0 at;
+          let some_blk := ir_empty_block_at e f at;
+          let done_blk := ir_empty_block_at e f at;
           let cs       := ir_case_start f;
           let _        := ir_push_case e f 0 done_blk 0 0 at;
           let _        := ir_end_switch f tag cs 1 some_blk 0 0;
           let _        := ir_enter_block f some_blk;
           let _        := coda_layout_store e f inner base (off + poff) (vs + 1) at;
-          let _        := ir_end_jump f done_blk 0 0;
+          let _        := ir_jump f done_blk;
           ir_enter_block f done_blk
         )
   )
@@ -308,9 +312,9 @@ let coda_store_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
         let tag      := ir_vlist_at f vs;
         let n1       := coda_flat_count e f t1 at;
         let _        := emit_store8 e f (heap_addr_at e f base off at) tag at;
-        let b0       := ir_new_block e f 0 0 at;
-        let b1       := ir_new_block e f 0 0 at;
-        let done_blk := ir_new_block e f 0 0 at;
+        let b0       := ir_empty_block_at e f at;
+        let b1       := ir_empty_block_at e f at;
+        let done_blk := ir_empty_block_at e f at;
         let cs       := ir_case_start f;
         let _        := ir_push_case  e f   0  b0 0  0 at;
         let _        := ir_end_switch f tag cs 1  b1 0 0;
@@ -318,12 +322,12 @@ let coda_store_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
         let _        := match is_either e t with
           | true  -> coda_layout_store e f t1 base (off + poff) (vs + 1) at
           | false -> coda_layout_store e f t2 base (off + poff) (vs + 1 + n1) at;
-        let _ := ir_end_jump f done_blk 0 0;
+        let _ := ir_jump f done_blk;
         let _ := ir_enter_block f b1;
         let _ := match is_either e t with
           | true  -> coda_layout_store e f t2 base (off + poff) (vs + 1 + n1) at
           | false -> coda_layout_store e f t1 base (off + poff) (vs + 1) at;
-        let _ := ir_end_jump f done_blk 0 0;
+        let _ := ir_jump f done_blk;
         ir_enter_block f done_blk
       )
   )
@@ -335,7 +339,7 @@ let coda_store_sum : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when family_record e index ->
         coda_store_fields e f (fields_of e t) base off false 0 (bare_layout 0 1) vs at
       | _ when sum_shape e index = sum_handle ->
-        emit_store32 e f (heap_addr_at e f base off at) (ir_vlist_at f vs) at
+        emit_store_ptr e f (heap_addr_at e f base off at) (ir_vlist_at f vs) at
       | _ -> coda_store_inline_sum e f t (first_constructor e index) base off vs at
   )
 
@@ -368,7 +372,7 @@ let coda_store_sum_switch :
   | e f t first cnt tbytes poff base off vs at -> (
     let tag      := ir_vlist_at f vs;
     let _        := coda_store_unsigned e f tbytes base off tag at;
-    let done_blk := ir_new_block e f 0 0 at;
+    let done_blk := ir_empty_block_at e f at;
     let sbase    := load_word f ir_scratch_top_off;
     let _        := store_word f ir_scratch_top_off (sbase + cnt);
     let cs       := ir_case_start f;
@@ -395,7 +399,7 @@ let coda_store_sum_arms :
             let _ := coda_layout_store e f pty base p_off vs at;
             coda_flat_count e f pty at
           );
-        let _   := ir_end_jump f done_blk 0 0;
+        let _   := ir_jump f done_blk;
         let nxt := later_constructor e (type_second e t) ctor;
         coda_store_sum_arms e f t nxt sbase (i + 1) done_blk base p_off (vs + cnt) at
       )
@@ -422,9 +426,9 @@ let coda_copy_overlap_few : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 ->
         emit_store64 e f (heap_addr_at e f dst off at) v at
       )
       | _ when 3 < rem -> (
-        let v := emit_load32 e f (heap_addr_at e f src off at) at;
+        let v := emit_field32 e f src off at;
         let _ := coda_copy_overlap_few e f dst src (off + 4) total at;
-        emit_store32 e f (heap_addr_at e f dst off at) v at
+        emit_put32 e f dst off v at
       )
       | _ when 1 < rem -> (
         let v := emit_load16 e f (heap_addr_at e f src off at) at;
@@ -448,8 +452,8 @@ let coda_copy_seq_few : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
         coda_copy_seq_few e f dst src (off + 8) total at
       )
       | _ when 3 < rem -> (
-        let v := emit_load32 e f (heap_addr_at e f src off at) at;
-        let _ := emit_store32 e f (heap_addr_at e f dst off at) v at;
+        let v := emit_field32 e f src off at;
+        let _ := emit_put32 e f dst off v at;
         coda_copy_seq_few e f dst src (off + 4) total at
       )
       | _ when 1 < rem -> (

@@ -1,0 +1,397 @@
+// Pointer-width helpers for wide-address builds (>4 GiB flat memory, >65,536 pages).
+// Narrow builds (<=65,536 pages) keep 4-byte i32 addresses and emit bit-identical IR.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, size)
+
+// Unused checker register in `e` header (copied across all four filters by state.lyr).
+let coda_wide_ptr_off := 124
+
+let is_wide_o : bytes -> bool :=
+  | o -> 65536 < load_word o out_pages_off
+
+let wide_req_o : bytes -> bool :=
+  | o -> 65536 < load_word o out_req_pages_off
+
+let ptr_const_op : bytes -> u32 :=
+  | f -> 1 + wide_bit_f f
+
+let ptr_layout : bytes -> layout :=
+  | e -> (
+    let w := ptr_bytes_e e;
+    bare_layout w w
+  )
+
+let slice_layout : bytes -> layout :=
+  | e -> (
+    let w := ptr_bytes_e e;
+    bare_layout (2 * w) w
+  )
+
+let vec_hdr_layout : bytes -> layout :=
+  | e -> (
+    let w := ptr_bytes_e e;
+    bare_layout (16 + 8 * wide_bit_e e) w
+  )
+
+let vec_hdr_bytes_e : bytes -> u32 :=
+  | e -> 16 + 8 * wide_bit_e e
+
+let vec_hdr_align_e : bytes -> u32 :=
+  | e -> ptr_bytes_e e
+
+let vec_hdr_bytes : bytes -> u32 :=
+  | f -> 16 + 8 * wide_bit_f f
+
+let vec_hdr_align : bytes -> u32 :=
+  | f -> ptr_bytes_f f
+
+let wide_hdr_bytes : bytes -> u32 :=
+  | f -> req_hdr_size + req_hdr_size * wide_bit_f f
+
+let wide_free_off : bytes -> u32 -> u32 :=
+  | f k -> ptr_bytes_f f * (1 + k)
+
+let wide_small_next : bytes -> u32 :=
+  | f -> small_next_off + 56 * wide_bit_f f
+
+let wide_small_limit : bytes -> u32 :=
+  | f -> small_limit_off + 60 * wide_bit_f f
+
+let wide_scope_off : bytes -> u32 :=
+  | f -> 104 + 104 * wide_bit_f f
+
+let wide_link_off : bytes -> u32 :=
+  | f -> 108 + 108 * wide_bit_f f
+
+let wide_lost_off : bytes -> u32 :=
+  | f -> 112 + 112 * wide_bit_f f
+
+let wide_holds_off : bytes -> u32 :=
+  | f -> 120 + 112 * wide_bit_f f
+
+let wide_cprov_base : bytes -> u32 :=
+  | f -> req_cprov_off + req_cprov_off * wide_bit_f f
+
+let wide_cprov_stride : bytes -> u32 :=
+  | f -> 8 + 8 * wide_bit_f f
+
+let wide_cprov_cnt_off : bytes -> u32 :=
+  | f -> ptr_bytes_f f
+
+let ir_push_slice : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> (
+    let n0 := ir_push_ptr e f at;
+    n0 + ir_push_atype e f coda_i32 at
+  )
+
+let emit_copy_wide : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f onto from count at -> (
+    let _ := ir_use_memory f;
+    ir_emit e f op_copy onto from count 0 at
+  )
+
+let emit_fill_wide : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr val count at -> (
+    let _ := ir_use_memory f;
+    ir_emit e f op_fill addr val count 0 at
+  )
+
+let emit_heap_span : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | e o f at -> emit_memory_minus e o f (load_word o out_hstart_off) at
+
+let emit_memory_minus : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e o f sub at -> match is_wide_f f with
+    | false -> emit_const32 e f (load_word o out_hend_off - sub) at
+    | true  -> (
+      let (lo, hi) := out_memory_end o;
+      let borrow := match lo < sub with
+        | true  -> 1
+        | false -> 0;
+      emit_const64 e f (lo - sub) (hi - borrow) at
+    )
+
+let emit_memory_end : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | e o f at -> (
+    let (lo, hi) := out_memory_end o;
+    emit_const_ptr64 e f lo hi at
+  )
+
+// 64-bit byte end (lo, hi) of a module's flat memory from out_pages_off.
+let out_memory_end : bytes -> (u32, u32) :=
+  | o -> (
+    let pages := load_word o out_pages_off;
+    (pages % 65536 * 65536, pages / 65536)
+  )
+
+let host_when_ptr : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr nz_b z_b -> emit_if_ptr e f addr nz_b 0 0 z_b 0 0 0
+
+// Branch to nonzero_b when addr != 0, else zero_b. Narrow emits the exact switch on addr.
+let emit_if_ptr :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr nz_b nz_vs nz_vc z_b z_vs z_vc at -> (
+    let cs := ir_case_start f;
+    let _  := ir_push_case e f 0 z_b z_vs z_vc at;
+    ir_end_switch f (emit_ptr_nz e f addr at) cs 1 nz_b nz_vs nz_vc
+  )
+
+let emit_ptr_nz : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f addr at -> match is_wide_f f with
+    | true  -> emit_binary e f op_ne addr (emit_const64 e f 0 0 at) at
+    | false -> addr
+
+let ptr_add_u32 : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr off at ->
+    emit_binary e f op_add addr (emit_ptr_from_u32 e f off at) at
+
+let ptr_sub_off : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr off at ->
+    emit_binary e f op_sub addr (emit_ptr_from_u32 e f off at) at
+
+let ptr_sub_u32 : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f a b at -> emit_u32_from_ptr e f (emit_binary e f op_sub a b at) at
+
+let ptr_plus : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f addr delta -> emit_binary e f op_add addr (emit_const_ptr e f delta 0) 0
+
+let ptr_minus : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f addr delta -> emit_binary e f op_sub addr (emit_const_ptr e f delta 0) 0
+
+let ptr_scaled : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f word shift ->
+    emit_binary e f op_shl (emit_ptr_from_u32 e f word 0)
+      (emit_const_ptr e f shift 0) 0
+
+let ptr_mul_u32 : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f a b at ->
+    emit_binary e f op_mul (emit_ptr_from_u32 e f a at)
+      (emit_ptr_from_u32 e f b at) at
+
+let ptr_neg_const : bytes -> bytes -> u32 -> u32 :=
+  | e f n -> emit_const_ptr64 e f (0 - n) 4294967295 0
+
+let file_below_zero_ptr : bytes -> bytes -> u32 -> u32 :=
+  | e f value -> emit_binary e f op_lt_s value (emit_const_ptr e f 0 0) 0
+
+let file_minus_ptr : bytes -> bytes -> u32 -> u32 :=
+  | e f value ->
+    emit_u32_from_ptr e f (emit_binary e f op_sub (emit_const_ptr e f 0 0) value 0) 0
+
+let file_ext_s_ptr : bytes -> bytes -> u32 -> u32 :=
+  | e f value -> match is_wide_f f with
+    | true  -> emit_unary e f op_extend_s value 0
+    | false -> value
+
+let file_signed_ptr : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | e f answer at -> (
+    let neg1 := emit_const_ptr64 e f 4294967295 4294967295 at;
+    let fine := emit_binary e f op_lt_s neg1 answer at;
+    let why  := emit_u32_from_ptr e f
+      (emit_binary e f op_sub (emit_const_ptr e f 0 at) answer at) at;
+    let out := ir_vlist_push e f fine   at;
+    let _   := ir_vlist_push e f answer at;
+    let _   := ir_vlist_push e f why    at;
+    (out, 3)
+  )
+
+// Clamp a pointer difference to at most 1 GiB as i32 for syscall read chunks in wide mode.
+let ptr_read_chunk : bytes -> bytes -> u32 -> u32 :=
+  | e f left -> match is_wide_f f with
+    | false -> left
+    | true  -> (
+      let cap  := emit_const64 e f 1073741824 0 0;
+      let fits := emit_binary e f op_lt_u left cap 0;
+      emit_unary e f op_wrap (host_either_ptr e f fits left cap) 0
+    )
+
+let host_either_ptr : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f test yes no -> (
+    let join := ir_new_ptr_block e f 1;
+    let _    := ir_end_test e f test join (ir_vlist_push e f yes 0) 1
+      join (ir_vlist_push e f no 0) 1;
+    let _ := ir_enter_block f join;
+    ir_blk_args_vstart f join
+  )
+
+let vec_load_len : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f vptr at -> emit_load32 e f (heap_addr_at e f vptr (vec_len_off f) at) at
+
+let vec_load_cap : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f vptr at -> emit_load32 e f (heap_addr_at e f vptr (vec_cap_off f) at) at
+
+let vec_load_prov : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f vptr at -> emit_load_ptr e f (heap_addr_at e f vptr (vec_prov_off f) at) at
+
+let vec_store_len : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f vptr val at ->
+    emit_store32 e f (heap_addr_at e f vptr (vec_len_off f) at) val at
+
+let vec_store_cap : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f vptr val at ->
+    emit_store32 e f (heap_addr_at e f vptr (vec_cap_off f) at) val at
+
+let vec_store_prov : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f vptr val at ->
+    emit_store_ptr e f (heap_addr_at e f vptr (vec_prov_off f) at) val at
+
+let vec_len_off : bytes -> u32 :=
+  | f -> ptr_bytes_f f
+
+let vec_cap_off : bytes -> u32 :=
+  | f -> 8 + 4 * wide_bit_f f
+
+let vec_prov_off : bytes -> u32 :=
+  | f -> 12 + 4 * wide_bit_f f
+
+let ir_begin_sig2 : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | e f params results -> (
+    let _   := ir_reset f;
+    let n   := size params;
+    let r   := size results;
+    let _   := ir_push_sig e f params  0;
+    let _   := ir_push_sig e f results 0;
+    let _   := store_word f ir_fres_start_off n;
+    let _   := store_word f ir_fres_count_off r;
+    let blk := ir_new_block e f 0 n 0;
+    let _   := ir_enter_block f blk;
+    ir_blk_args_vstart f blk
+  )
+
+// Begin a runtime helper whose parameter kinds are 'p' (ptr), 'i' (i32) or 'l' (i64),
+// and result is 0 (none), 1 (i32) or 2 (ptr).
+let ir_begin_sig : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | e f letters res -> (
+    let _ := ir_reset f;
+    let n := size letters;
+    let _ := ir_push_sig e f letters 0;
+    let _ := match res with
+      | 1 -> ir_push_atype e f coda_i32 0
+      | 2 -> ir_push_ptr e f 0
+      | _ -> 0;
+    let rc := match res with
+      | 0 -> 0
+      | _ -> 1;
+    let _   := store_word f ir_fres_start_off n;
+    let _   := store_word f ir_fres_count_off rc;
+    let blk := ir_new_block e f 0 n 0;
+    let _   := ir_enter_block f blk;
+    ir_blk_args_vstart f blk
+  )
+
+let ir_new_sig_block : bytes -> bytes -> bytes -> u32 :=
+  | e f letters -> (
+    let start := load_word f ir_atype_count_off;
+    let _     := ir_push_sig e f letters 0;
+    ir_new_block e f start (size letters) 0
+  )
+
+let ir_push_sig : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | e f letters i -> match i < size letters with
+    | false -> 0
+    | true  -> (
+      let kind := match get (letters, i) with
+        | 112 -> ptr_word_f f
+        | 108 -> coda_i64
+        | _   -> coda_i32;
+      let _ := ir_push_atype e f kind 0;
+      ir_push_sig e f letters (i + 1)
+    )
+
+let ir_new_ptr_block : bytes -> bytes -> u32 -> u32 :=
+  | e f count -> (
+    let atype := load_word f ir_atype_count_off;
+    let _     := ir_push_ptr_n e f count;
+    ir_new_block e f atype count 0
+  )
+
+let ir_push_ptr_n : bytes -> bytes -> u32 -> u32 :=
+  | e f count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_push_ptr e f 0;
+      ir_push_ptr_n e f (count - 1)
+    )
+
+let ir_push_ptr : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> ir_push_atype e f (ptr_word_f f) at
+
+// Compact IR builder shorthands to keep coda_lower within its instruction budget.
+let emit_bin_k : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f op a k at -> emit_binary e f op a (emit_const32 e f k at) at
+
+let emit_bin_pk : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f op a k at -> emit_binary e f op a (emit_const_ptr e f k at) at
+
+let emit_field32 : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f p off at -> emit_load32 e f (heap_addr_at e f p off at) at
+
+let emit_put32 : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f p off v at -> emit_store32 e f (heap_addr_at e f p off at) v at
+
+let emit_rt_one : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f fn v rc at -> emit_rt_call_n e f fn (ir_vlist_push e f v at) 1 rc at
+
+let ir_jump : bytes -> u32 -> u32 :=
+  | f target -> ir_end_jump f target 0 0
+
+let ir_jump_one : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f target v at -> ir_end_jump f target (ir_vlist_push e f v at) 1
+
+let emit_const_ptr : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f n at -> match is_wide_f f with
+    | true  -> emit_const64 e f n 0 at
+    | false -> emit_const32 e f n at
+
+let emit_const_ptr64 : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f lo hi at -> match is_wide_f f with
+    | true  -> emit_const64 e f lo hi at
+    | false -> emit_const32 e f lo at
+
+let emit_load_ptr : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f addr at -> match is_wide_f f with
+    | true  -> emit_load64 e f addr at
+    | false -> emit_load32 e f addr at
+
+let emit_store_ptr : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr val at -> match is_wide_f f with
+    | true  -> emit_store64 e f addr val at
+    | false -> emit_store32 e f addr val at
+
+let emit_ptr_from_u32 : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f v at -> match is_wide_f f with
+    | true  -> emit_unary e f op_extend_u v at
+    | false -> v
+
+let emit_u32_from_ptr : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f v at -> match is_wide_f f with
+    | true  -> emit_unary e f op_wrap v at
+    | false -> v
+
+let ptr_word_e : bytes -> u32 :=
+  | e -> wide_bit_e e
+
+let ptr_word_f : bytes -> u32 :=
+  | f -> wide_bit_f f
+
+let ptr_bytes_e : bytes -> u32 :=
+  | e -> 4 + 4 * wide_bit_e e
+
+let ptr_bytes_f : bytes -> u32 :=
+  | f -> 4 + 4 * wide_bit_f f
+
+let wide_bit_e : bytes -> u32 :=
+  | e -> match is_wide_e e with
+    | true  -> 1
+    | false -> 0
+
+let wide_bit_f : bytes -> u32 :=
+  | f -> match is_wide_f f with
+    | true  -> 1
+    | false -> 0
+
+let is_wide_e : bytes -> bool :=
+  | e -> 0 < load_word e coda_wide_ptr_off
+
+let is_wide_f : bytes -> bool :=
+  | f -> 0 < load_word f fr_wide_pages_off

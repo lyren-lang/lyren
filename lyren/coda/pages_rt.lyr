@@ -48,10 +48,10 @@ let pages_emit_runs : bytes -> bytes -> bytes -> bytes -> u32 :=
       | false -> 0
   )
 
-// rt_runs_take(count) -> i32: the address of so many units, or 0 if there is no such run.
+// rt_runs_take(count) -> ptr: the address of so many units, or 0 if there is no such run.
 let runs_emit_take : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let count  := ir_begin_words e f 1 1;
+    let count  := ir_begin_sig e f "i" 2;
     let scan   := ir_new_i32_block e f 1;
     let some   := ir_empty_block e f;
     let fresh  := ir_empty_block e f;
@@ -62,14 +62,14 @@ let runs_emit_take : bytes -> bytes -> bytes -> bytes -> u32 :=
     let fits   := ir_empty_block e f;
     let _      := runs_lock e o f;
     let from   := runs_call e f rt_runs_bin count;
-    let _      := ir_end_jump f scan (ir_vlist_push e f from 0) 1;
+    let _      := ir_jump_one e f scan from 0;
     let _      := ir_enter_block     f scan;
     let bin    := ir_blk_args_vstart f scan;
-    let bins   := exact_n e f runs_bins;
+    let bins   := exact_n e f (runs_bins_of f);
     let _      := host_when e f (exact_do e f op_lt_u bin bins) some fresh;
     let _      := ir_enter_block f some;
     let first  := emit_load32 e f (runs_list e o f bin) 0;
-    let _      := ir_end_jump f look (ir_vlist_push e f first 0) 1;
+    let _      := ir_jump_one e f look first 0;
     let _      := ir_enter_block     f look;
     let number := ir_blk_args_vstart f look;
     let _      := host_when e f number test over;
@@ -80,8 +80,8 @@ let runs_emit_take : bytes -> bytes -> bytes -> bytes -> u32 :=
     let length := emit_load32 e f row 0;
     let _      := host_when e f (exact_do e f op_lt_u length count) next fits;
     let _      := ir_enter_block f next;
-    let behind := emit_load32 e f (heap_addr_at e f row 4 0) 0;
-    let _      := ir_end_jump f look (ir_vlist_push e f behind 0) 1;
+    let behind := emit_field32 e f row 4 0;
+    let _      := ir_jump_one e f look behind 0;
     let _      := ir_enter_block f fits;
     let _      := runs_cut e f number;
     let _      := runs_split e o f number count row;
@@ -94,37 +94,37 @@ let runs_emit_take : bytes -> bytes -> bytes -> bytes -> u32 :=
   )
 
 let runs_cut : bytes -> bytes -> u32 -> u32 :=
-  | e f number -> emit_rt_call_n e f rt_runs_cut (ir_vlist_push e f number 0) 1 0 0
+  | e f number -> emit_rt_one e f rt_runs_cut number 0 0
 
 // The row of a unit, by its number.
 let runs_row : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | e o f number -> exact_do e f op_add (exact_n e f (runs_start o + runs_rows))
-    (runs_scaled e f number 4)
+  | e o f number -> exact_do e f op_add
+    (emit_const_ptr e f (runs_start o + runs_rows) 0) (ptr_scaled e f number 4)
 
 let runs_address : bytes -> bytes -> bytes -> u32 -> u32 :=
   | e o f number -> (
     let first := load_word o out_hstart_off - unit_bytes;
-    exact_do e f op_add (exact_n e f first) (runs_scaled e f number unit_shift)
+    exact_do e f op_add (emit_const_ptr e f first 0) (ptr_scaled e f number unit_shift)
   )
 
 // Where the first run of a list stands.
 let runs_list : bytes -> bytes -> bytes -> u32 -> u32 :=
   | e o f bin ->
-    exact_do e f op_add (exact_n e f (runs_start o)) (runs_scaled e f bin 2)
+    exact_do e f op_add (emit_const_ptr e f (runs_start o) 0) (ptr_scaled e f bin 2)
 
 // Put what is left of a run behind its first `count` units back on a list.
 let runs_split : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e o f number count row -> (
     let split := ir_empty_block e f;
     let whole := ir_empty_block e f;
-    let held  := emit_load32 e f (heap_addr_at e f row 4 0) 0;
+    let held  := emit_field32 e f row 4 0;
     let over  := exact_do e f op_sub held count;
     let _     := host_when e f over split whole;
     let _     := ir_enter_block f split;
-    let kept  := emit_load32 e f (heap_addr_at e f row 12 0) 0;
+    let kept  := emit_field32 e f row 12 0;
     let fewer := host_either e f (exact_do e f op_lt_u kept over) kept over;
     let _     := runs_link e f (exact_do e f op_add number count) over fewer;
-    let _     := ir_end_jump f whole 0 0;
+    let _     := ir_jump f whole;
     ir_enter_block f whole
   )
 
@@ -140,20 +140,20 @@ let runs_note_round : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | e o f count row -> match is_native f with
     | false -> 0
     | true  -> (
-      let gone := ir_empty_block e f;
-      let more := ir_empty_block e f;
-      let done := ir_empty_block e f;
-      let _ := host_when e f (emit_load32 e f (heap_addr_at e f row 12 0) 0) done gone;
-      let _ := ir_enter_block f gone;
+      let gone  := ir_empty_block e f;
+      let more  := ir_empty_block e f;
+      let done  := ir_empty_block e f;
+      let _     := host_when e f (emit_field32 e f row 12 0) done gone;
+      let _     := ir_enter_block f gone;
       let most  := exact_n e f kept_most;
       let twice := exact_do e f op_add count count;
       let wants := host_either e f (exact_do e f op_lt_u most twice) most twice;
-      let place := exact_n e f (runs_start o + runs_more_off);
+      let place := emit_const_ptr e f (runs_start o + runs_more_of f) 0;
       let now   := emit_load32 e f place 0;
       let _     := host_when e f (exact_do e f op_lt_u now wants) more done;
       let _     := ir_enter_block f more;
       let _     := emit_store32 e f place wants 0;
-      let _     := ir_end_jump f done 0 0;
+      let _     := ir_jump f done;
       ir_enter_block f done
     )
 
@@ -166,48 +166,51 @@ let runs_emit_fresh : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     let takes := ir_empty_block e f;
     let _     := ir_enter_block f fresh;
     let top_p := runs_top e f;
-    let had   := emit_load32 e f top_p 0;
-    let top   := host_either e f had had (exact_n e f (load_word o out_hstart_off));
-    let last  := runs_number e o f top;
-    let tail  := emit_load32 e f (runs_row e o f (file_plus e f last (0 - 1))) 0;
-    let end   := exact_n e f (load_word o out_hend_off);
-    let left  := exact_do e f op_shr_u (exact_do e f op_sub end top)
-      (exact_n e f unit_shift);
+    let had   := emit_load_ptr e f top_p 0;
+    let top   := host_either_ptr e f (emit_ptr_nz e f had 0) had
+      (emit_const_ptr e f (load_word o out_hstart_off) 0);
+    let last := runs_number e o f top;
+    let tail := emit_load32 e f (runs_row e o f (file_plus e f last (0 - 1))) 0;
+    let end  := emit_memory_end e o f 0;
+    let left := emit_u32_from_ptr e f
+      (exact_do e f op_shr_u (exact_do e f op_sub end top)
+        (emit_const_ptr e f unit_shift 0)) 0;
     let need  := exact_do e f op_sub count tail;
     let _     := host_when e f (exact_do e f op_lt_u left need) full room;
     let _     := ir_enter_block f room;
     let _     := host_when e f tail joins takes;
     let _     := ir_enter_block f joins;
     let _     := runs_cut e f (exact_do e f op_sub last tail);
-    let _     := ir_end_jump f takes 0 0;
+    let _     := ir_jump f takes;
     let _     := ir_enter_block f takes;
-    let then  := exact_do e f op_add top (runs_scaled e f need unit_shift);
-    let _     := emit_store32 e f top_p then 0;
+    let then  := exact_do e f op_add top (ptr_scaled e f need unit_shift);
+    let _     := emit_store_ptr e f top_p then 0;
     let _     := runs_unlock e o f;
-    let start := exact_do e f op_sub top (runs_scaled e f tail unit_shift);
+    let start := exact_do e f op_sub top (ptr_scaled e f tail unit_shift);
     let _     := runs_note_used e o f (runs_number e o f start) count;
     let _     := host_return e f start;
     let _     := ir_enter_block f full;
     let _     := runs_unlock e o f;
-    host_return e f (exact_n e f 0)
+    host_return e f (emit_const_ptr e f 0 0)
   )
 
 // The place up to which the heap has given memory away.
 let runs_top : bytes -> bytes -> u32 :=
-  | e f -> exact_n e f (fr_base_addr f - req_hdr_size)
+  | e f -> emit_const_ptr e f (fr_base_addr f - wide_hdr_bytes f) 0
 
 let runs_number : bytes -> bytes -> bytes -> u32 -> u32 :=
   | e o f address -> (
     let first := load_word o out_hstart_off - unit_bytes;
-    exact_do e f op_shr_u (exact_do e f op_sub address (exact_n e f first))
-      (exact_n e f unit_shift)
+    emit_u32_from_ptr e f
+      (exact_do e f op_shr_u (exact_do e f op_sub address (emit_const_ptr e f first 0))
+        (emit_const_ptr e f unit_shift 0)) 0
   )
 
 // rt_runs_grow(address, had, want) -> i32: 1 if a block has `want` units now, as those
 // behind it were free.
 let runs_emit_grow : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let address := ir_begin_words e f 3 1;
+    let address := ir_begin_sig e f "pii" 1;
     let had     := address + 1;
     let want    := address + 2;
     let fits    := ir_empty_block e f;
@@ -228,7 +231,7 @@ let runs_emit_grow : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _       := runs_unlock e o f;
     let _       := host_return e f (exact_n e f 1);
     let _       := ir_enter_block f ends;
-    let end     := exact_do e f op_add address (runs_scaled e f all unit_shift);
+    let end     := exact_do e f op_add address (ptr_scaled e f all unit_shift);
     let more    := exact_do e f op_sub want all;
     let _       := runs_emit_last e o f (behind, free) (address, want) end more no;
     let _       := ir_enter_block f no;
@@ -246,21 +249,22 @@ let runs_emit_last :
     let joins := ir_empty_block e f;
     let takes := ir_empty_block e f;
     let top_p := runs_top e f;
-    let top   := emit_load32 e f top_p 0;
+    let top   := emit_load_ptr e f top_p 0;
     let _     := host_when e f (exact_do e f op_eq end top) last no;
     let _     := ir_enter_block f last;
-    let heap  := exact_n e f (load_word o out_hend_off);
-    let left  := exact_do e f op_shr_u (exact_do e f op_sub heap top)
-      (exact_n e f unit_shift);
+    let heap  := emit_memory_end e o f 0;
+    let left  := emit_u32_from_ptr e f
+      (exact_do e f op_shr_u (exact_do e f op_sub heap top)
+        (emit_const_ptr e f unit_shift 0)) 0;
     let _    := host_when e f (exact_do e f op_lt_u left more) no room;
     let _    := ir_enter_block f room;
     let _    := host_when e f free joins takes;
     let _    := ir_enter_block f joins;
     let _    := runs_cut e f behind;
-    let _    := ir_end_jump f takes 0 0;
+    let _    := ir_jump f takes;
     let _    := ir_enter_block f takes;
-    let then := exact_do e f op_add top (runs_scaled e f more unit_shift);
-    let _    := emit_store32 e f top_p then 0;
+    let then := exact_do e f op_add top (ptr_scaled e f more unit_shift);
+    let _    := emit_store_ptr e f top_p then 0;
     let _    := runs_note_size e o f address want;
     let _    := runs_unlock e o f;
     runs_answer e f 1
@@ -273,7 +277,7 @@ let runs_answer : bytes -> bytes -> u32 -> u32 :=
 // system has not got. It joins the free runs beside it.
 let runs_emit_give : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let address := ir_begin_words e f 3 0;
+    let address := ir_begin_sig e f "pii" 0;
     let count   := address + 1;
     let kept    := address + 2;
     let before  := ir_empty_block e f;
@@ -301,7 +305,7 @@ let runs_emit_give : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _      := ir_end_test e f free after 0 0 joined as_is 2;
     let _      := ir_enter_block f after;
     let _      := runs_cut e f behind;
-    let most   := emit_load32 e f (heap_addr_at e f row 12 0) 0;
+    let most   := emit_field32 e f row 12 0;
     let all    := exact_do e f op_add (start + 1) free;
     let _      := ir_end_jump f joined
       (command_pair e f all (exact_do e f op_add (start + 2) most)) 2;
@@ -330,15 +334,15 @@ let runs_send_back : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       let back  := ir_empty_block e f;
       let done  := ir_new_i32_block e f 1;
       let base  := runs_start o;
-      let held  := emit_load32 e f (exact_n e f (base + runs_kept_off)) 0;
-      let more  := emit_load32 e f (exact_n e f (base + runs_more_off)) 0;
+      let held  := emit_load32 e f (emit_const_ptr e f (base + runs_kept_of f) 0) 0;
+      let more  := emit_load32 e f (emit_const_ptr e f (base + runs_more_of f) 0) 0;
       let all   := exact_do e f op_add held (length + 1);
       let most  := file_plus e f more kept_least;
       let stays := ir_vlist_push e f (length + 1) 0;
       let _    := ir_end_test e f (exact_do e f op_lt_u most all) back 0 0 done stays 1;
       let _    := ir_enter_block f back;
       let from := runs_address e o f start;
-      let bytes := runs_scaled e f length unit_shift;
+      let bytes := ptr_scaled e f length unit_shift;
       let _     := emit_rt_call_n e f rt_pages_back (command_pair e f from bytes) 2 0 0;
       let _     := ir_end_jump f done (ir_vlist_push e f (exact_n e f 0) 0) 1;
       let _     := ir_enter_block f done;
@@ -360,29 +364,29 @@ let runs_emit_cut : bytes -> bytes -> bytes -> bytes -> u32 :=
     let length := emit_load32 e f row 0;
     let next_p := heap_addr_at e f row 4 0;
     let next   := emit_load32 e f next_p 0;
-    let before := emit_load32 e f (heap_addr_at e f row 8  0) 0;
-    let kept   := emit_load32 e f (heap_addr_at e f row 12 0) 0;
-    let held_p := exact_n e f (runs_start o + runs_kept_off);
+    let before := emit_load32 e f (heap_addr_at e f row 8 0) 0;
+    let kept   := emit_field32 e f row 12 0;
+    let held_p := emit_const_ptr e f (runs_start o + runs_kept_of f) 0;
     let held   := exact_do e f op_sub (emit_load32 e f held_p 0) kept;
     let _      := emit_store32 e f held_p held 0;
     let last   := exact_do e f op_add row
-      (runs_scaled e f (file_plus e f length (0 - 1)) 4);
+      (ptr_scaled e f (file_plus e f length (0 - 1)) 4);
     let _   := emit_store32 e f last   zero   0;
     let _   := emit_store32 e f row    zero   0;
     let _   := emit_store32 e f next_p length 0;
     let _   := host_when e f next after linked;
     let _   := ir_enter_block f after;
     let _   := emit_store32 e f (heap_addr_at e f (runs_row e o f next) 8 0) before 0;
-    let _   := ir_end_jump f linked 0 0;
+    let _   := ir_jump f linked;
     let _   := ir_enter_block f linked;
     let _   := host_when e f before inner front;
     let _   := ir_enter_block f inner;
     let _   := emit_store32 e f (heap_addr_at e f (runs_row e o f before) 4 0) next 0;
-    let _   := ir_end_jump f done 0 0;
+    let _   := ir_jump f done;
     let _   := ir_enter_block f front;
     let bin := runs_call e f rt_runs_bin length;
     let _   := emit_store32 e f (runs_list e o f bin) next 0;
-    let _   := ir_end_jump f done 0 0;
+    let _   := ir_jump f done;
     let _   := ir_enter_block f done;
     let _   := ir_end_return f 0 0;
     exact_add b e o f rt_runs_cut
@@ -398,22 +402,22 @@ let runs_emit_link : bytes -> bytes -> bytes -> bytes -> u32 :=
     let done   := ir_empty_block e f;
     let row    := runs_row e o f number;
     let last   := exact_do e f op_add row
-      (runs_scaled e f (file_plus e f count (0 - 1)) 4);
+      (ptr_scaled e f (file_plus e f count (0 - 1)) 4);
     let _      := emit_store32 e f row  count 0;
     let _      := emit_store32 e f last count 0;
-    let held_p := exact_n e f (runs_start o + runs_kept_off);
+    let held_p := emit_const_ptr e f (runs_start o + runs_kept_of f) 0;
     let held   := exact_do e f op_add (emit_load32 e f held_p 0) kept;
     let _      := emit_store32 e f held_p held 0;
     let list   := runs_list e o f (runs_call e f rt_runs_bin count);
     let next   := emit_load32 e f list 0;
-    let _      := emit_store32 e f (heap_addr_at e f row 4 0) next 0;
+    let _      := emit_put32 e f row 4 next 0;
     let _      := emit_store32 e f (heap_addr_at e f row 8 0) (exact_n e f 0) 0;
-    let _      := emit_store32 e f (heap_addr_at e f row 12 0) kept 0;
+    let _      := emit_put32 e f row 12 kept 0;
     let _      := emit_store32 e f list number 0;
     let _      := host_when e f next after done;
     let _      := ir_enter_block f after;
     let _ := emit_store32 e f (heap_addr_at e f (runs_row e o f next) 8 0) number 0;
-    let _ := ir_end_jump f done 0 0;
+    let _ := ir_jump f done;
     let _ := ir_enter_block f done;
     let _ := ir_end_return f 0 0;
     exact_add b e o f rt_runs_link
@@ -445,20 +449,50 @@ let runs_emit_bin : bytes -> bytes -> bytes -> bytes -> u32 :=
 // their zeros here.
 let pages_emit_back : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let address := ir_begin_words e f 2 0;
+    let address := ir_begin_sig e f "pp" 0;
     let size    := address + 1;
-    let args    := ir_vlist_push e f address 0;
+    let _       := match is_wide_f f with
+      | false -> pages_back_chunk e f address size
+      | true  -> (
+        let loop  := ir_new_ptr_block e f 2;
+        let step  := ir_empty_block e f;
+        let done  := ir_empty_block e f;
+        let _     := ir_end_jump f loop (command_pair e f address size) 2;
+        let _     := ir_enter_block     f loop;
+        let cur   := ir_blk_args_vstart f loop;
+        let rem   := cur + 1;
+        let _     := host_when_ptr e f rem step done;
+        let _     := ir_enter_block f step;
+        let cap   := emit_const64 e f 1073741824 0 0;
+        let chunk := host_either_ptr e f (exact_do e f op_lt_u rem cap) rem cap;
+        let _     := pages_back_chunk e f cur chunk;
+        let nxt_p := exact_do e f op_add cur chunk;
+        let nxt_r := exact_do e f op_sub rem chunk;
+        let _     := ir_end_jump f loop (command_pair e f nxt_p nxt_r) 2;
+        ir_enter_block f done
+      );
+    let _ := ir_end_return f 0 0;
+    exact_add b e o f rt_pages_back
+  )
+
+let pages_back_chunk : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f address size -> (
+    let sz32 := emit_u32_from_ptr e f size 0;
+    let args := ir_vlist_push e f address 0;
     let (count, failed) := match native_on_mac f with
       | false -> (
-        let _    := ir_vlist_push e f size 0;
-        let _    := ir_vlist_push e f size 0;
+        let _    := ir_vlist_push e f sz32 0;
+        let _    := ir_vlist_push e f sz32 0;
         let _    := ir_vlist_push e f (exact_n e f linux_dont_need) 0;
         let said := emit_rt_call_n e f pages_call args 4 1 0;
         (4, emit_unary e f op_wrap said 0)
       )
       | true  -> (
-        let _    := ir_vlist_push e f (emit_unary e f op_extend_u size 0) 0;
-        let _    := ir_vlist_push e f size 0;
+        let sz64 := match is_wide_f f with
+          | true  -> size
+          | false -> emit_unary e f op_extend_u size 0;
+        let _    := ir_vlist_push e f sz64 0;
+        let _    := ir_vlist_push e f sz32 0;
         let _    := ir_vlist_push e f (exact_n e f mac_read_write)  0;
         let _    := ir_vlist_push e f (exact_n e f mac_fixed_zeros) 0;
         let _    := ir_vlist_push e f (exact_n e f 4294967295)      0;
@@ -471,11 +505,9 @@ let pages_emit_back : bytes -> bytes -> bytes -> bytes -> u32 :=
     let done  := ir_empty_block e f;
     let _     := host_when e f failed fills done;
     let _     := ir_enter_block f fills;
-    let _     := emit_fill e f address (exact_n e f 0) size 0;
-    let _     := ir_end_jump f done 0 0;
-    let _     := ir_enter_block f done;
-    let _     := ir_end_return f 0 0;
-    exact_add b e o f rt_pages_back
+    let _     := emit_fill_wide e f address (exact_n e f 0) size 0;
+    let _     := ir_jump f done;
+    ir_enter_block f done
   )
 
 // MADV_DONTNEED of Linux.
@@ -506,7 +538,7 @@ let runs_lock : bytes -> bytes -> bytes -> u32 :=
       let _   := host_when e f old sleep done;
       let _   := ir_enter_block f sleep;
       let _   := emit_wait e f lock two (work_ever e f) 0;
-      let _   := ir_end_jump f busy 0 0;
+      let _   := ir_jump f busy;
       ir_enter_block f done
     )
 
@@ -521,7 +553,7 @@ let runs_unlock : bytes -> bytes -> bytes -> u32 :=
       let _     := host_when e f (runs_below e f 1 old) wakes done;
       let _     := ir_enter_block f wakes;
       let _     := emit_wake e f lock 1 0;
-      let _     := ir_end_jump f done 0 0;
+      let _     := ir_jump f done;
       ir_enter_block f done
     )
 

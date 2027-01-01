@@ -92,35 +92,36 @@ let files_emit_body : bytes -> bytes -> bytes -> bytes -> u32 :=
 // a file of any size is read at once and needs no guess of how long it is.
 let files_emit_load : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let path := ir_begin_words e f 1 1;
-    let _    := files_load_rest e o f (file_opened e f path way_to_read true);
+    let path := ir_begin_sig e f "p" 2;
+    let _    := files_load_rest e o f (file_opened_ptr e f path way_to_read);
     file_print b e o f rt_load
   )
 
 // Read an open file to its end, close it and give its text.
 let files_load_rest : bytes -> bytes -> bytes -> u32 -> u32 :=
   | e o f file -> (
-    let from := file_plus e f (file_fresh e o f) 4;
+    let from := ptr_plus e f (file_fresh e o f) 4;
     let end  := file_heap_end e o f;
-    let loop := ir_new_i32_block e f 1;
+    let loop := ir_new_ptr_block e f 1;
     let read := ir_empty_block e f;
     let full := ir_empty_block e f;
     let last := ir_empty_block e f;
     let lost := ir_empty_block e f;
     let made := ir_empty_block e f;
-    let _    := ir_end_jump f loop (ir_vlist_push e f from 0) 1;
+    let _    := ir_jump_one e f loop from 0;
     let _    := ir_enter_block     f loop;
     let at   := ir_blk_args_vstart f loop;
     let left := emit_binary e f op_sub end at 0;
-    let _    := host_when e f left read full;
+    let _    := host_when_ptr e f left read full;
     let _    := ir_enter_block f full;
     let _    := file_end_full e f;
     let _    := ir_enter_block f read;
+    let take := ptr_read_chunk e f left;
     let vl   := ir_vlist_push e f file 0;
     let _    := ir_vlist_push e f at   0;
-    let _    := ir_vlist_push e f left 0;
+    let _    := ir_vlist_push e f take 0;
     let came := emit_rt_call_n e f rt_next vl 3 1 0;
-    let next := ir_vlist_push e f (emit_binary e f op_add at came 0) 0;
+    let next := ir_vlist_push e f (ptr_add_u32 e f at came 0) 0;
     let zero := emit_const32 e f 0 0;
     let _    := ir_end_test e f (emit_binary e f op_lt_s zero came 0) loop next 1
       last 0 0;
@@ -128,16 +129,14 @@ let files_load_rest : bytes -> bytes -> bytes -> u32 -> u32 :=
     let _ := file_close_now e f file;
     let _ := host_when e f came lost made;
     let _ := ir_enter_block f lost;
-    let _ := host_return e f came;
+    let _ := host_return e f (file_ext_s_ptr e f came);
     let _ := ir_enter_block f made;
     let _ := ir_end_tail f (rt_fn_base + rt_text_made) (command_pair e f from at) 2;
     host_needs_part f rt_text_made
   )
 
-// Open a file as `way` says and go on if that works. The function ends with 0 minus the
-// number of an error, or with the number itself.
-let file_opened : bytes -> bytes -> u32 -> file_way -> bool -> u32 :=
-  | e f path way negative -> (
+let file_opened_ptr : bytes -> bytes -> u32 -> file_way -> u32 :=
+  | e f path way -> (
     let vl   := ir_vlist_push e f path 0;
     let more := file_push_way e f way 0;
     let file := emit_rt_call_n e f rt_open vl (1 + more) 1 0;
@@ -145,18 +144,13 @@ let file_opened : bytes -> bytes -> u32 -> file_way -> bool -> u32 :=
     let good := ir_empty_block e f;
     let _    := host_when e f (file_below_zero e f file) lost good;
     let _    := ir_enter_block f lost;
-    let _    := match negative with
-      | true  -> host_return e f file
-      | false -> host_return e f (file_minus e f file);
-    let _ := ir_enter_block f good;
+    let _    := host_return e f (file_ext_s_ptr e f file);
+    let _    := ir_enter_block f good;
     file
   )
 
-let file_minus : bytes -> bytes -> u32 -> u32 :=
-  | e f value -> emit_binary e f op_sub (emit_const32 e f 0 0) value 0
-
 let file_below_zero : bytes -> bytes -> u32 -> u32 :=
-  | e f value -> emit_binary e f op_lt_s value (emit_const32 e f 0 0) 0
+  | e f value -> emit_bin_k e f op_lt_s value 0 0
 
 // Close a file that a part has opened. The value is the number of an error of the host.
 let file_close_now : bytes -> bytes -> u32 -> u32 :=
@@ -164,7 +158,7 @@ let file_close_now : bytes -> bytes -> u32 -> u32 :=
 
 let file_close_number : bytes -> bytes -> u32 -> u32 :=
   | e f number -> match in_component f with
-    | false -> emit_rt_call_n e f file_close (ir_vlist_push e f number 0) 1 1 0
+    | false -> emit_rt_one e f file_close number 1 0
     | true  -> (
       let _ := component_forget e f number;
       emit_const32 e f 0 0
@@ -176,9 +170,6 @@ let file_number : bytes -> bytes -> u32 -> u32 :=
     | true  -> emit_load32 e f file 0
     | false -> file
 
-let file_plus : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f value more -> emit_binary e f op_add value (emit_const32 e f more 0) 0
-
 // End the program as where a text finds no room.
 let file_end_full : bytes -> bytes -> u32 :=
   | e f -> (
@@ -188,16 +179,16 @@ let file_end_full : bytes -> bytes -> u32 :=
   )
 
 let file_heap_end : bytes -> bytes -> bytes -> u32 :=
-  | e o f -> emit_const32 e f (load_word o out_hend_off) 0
+  | e o f -> emit_memory_end e o f 0
 
 // Where the heap has never been, which is up to its end. What stands there is lost with the
 // next thing that takes room.
 let file_fresh : bytes -> bytes -> bytes -> u32 :=
   | e o f -> (
-    let place := emit_const32 e f (fr_base_addr f - req_hdr_size) 0;
-    let next  := emit_load32 e f place 0;
-    let first := emit_const32 e f (load_word o out_hstart_off) 0;
-    host_either e f next next first
+    let place := emit_const_ptr e f (fr_base_addr f - wide_hdr_bytes f) 0;
+    let next  := emit_load_ptr e f place 0;
+    let first := emit_const_ptr e f (load_word o out_hstart_off) 0;
+    host_either_ptr e f (emit_ptr_nz e f next 0) next first
   )
 
 // Add a part to the module, and what it calls to the masks, so callers come first here.
@@ -239,23 +230,41 @@ let files_emit_link : bytes -> bytes -> bytes -> bytes -> u32 :=
     file_print b e o f rt_link_text
   )
 
+let file_plus : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f value more -> emit_bin_k e f op_add value more 0
+
+let file_minus : bytes -> bytes -> u32 -> u32 :=
+  | e f value -> emit_binary e f op_sub (emit_const32 e f 0 0) value 0
+
 // rt_text_made(from, stop) -> i32: a text of these bytes, or 0 - 84 if they are none. That
 // is EILSEQ.
 let files_emit_text : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let from  := ir_begin_words e f 2 1;
+    let from  := ir_begin_sig e f "pp" 2;
     let stop  := from + 1;
     let good  := ir_empty_block e f;
     let wrong := ir_empty_block e f;
     let whole := emit_binary e f op_eq (text_call_end e f from stop 0) stop 0;
     let _     := host_when e f whole good wrong;
     let _     := ir_enter_block f good;
-    let count := emit_binary e f op_sub stop from 0;
-    let text  := emit_rt_call_n e f 10 (ir_vlist_push e f count 0) 1 1 0;
-    let _     := emit_copy e f (file_plus e f text 4) from count 0;
-    let _     := host_return e f text;
-    let _     := ir_enter_block f wrong;
-    let _     := host_return e f (file_minus e f (emit_const32 e f 84 0));
+    let diff  := emit_binary e f op_sub stop from 0;
+    let count := match is_wide_f f with
+      | false -> diff
+      | true  -> (
+        let fits := ir_empty_block e f;
+        let full := ir_empty_block e f;
+        let max  := emit_const64 e f (req_max_bytes - 3) 0 0;
+        let _    := host_when e f (emit_binary e f op_lt_u diff max 0) fits full;
+        let _    := ir_enter_block f full;
+        let _    := file_end_full e f;
+        let _    := ir_enter_block f fits;
+        emit_unary e f op_wrap diff 0
+      );
+    let text := emit_rt_one e f 10 count 1 0;
+    let _    := emit_copy e f (ptr_plus e f text 4) from count 0;
+    let _    := host_return e f text;
+    let _    := ir_enter_block f wrong;
+    let _    := host_return e f (ptr_neg_const e f 84);
     file_print b e o f rt_text_made
   )
 
@@ -265,10 +274,10 @@ let files_emit_text : bytes -> bytes -> bytes -> bytes -> u32 :=
 // needs. If something fails, the vec has as many bytes as before.
 let files_emit_pour : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let path  := ir_begin_words e f 2 1;
+    let path  := ir_begin_sig e f "pp" 1;
     let vec   := path + 1;
     let file  := file_opened e f path way_to_read true;
-    let len_p := file_plus e f vec 4;
+    let len_p := ptr_plus e f vec (vec_len_off f);
     let old   := emit_load32 e f len_p 0;
     let last  := ir_new_i32_block e f 1;
     let lost  := ir_empty_block e f;
@@ -289,12 +298,30 @@ let files_emit_pour : bytes -> bytes -> bytes -> bytes -> u32 :=
     file_print b e o f rt_pour
   )
 
+// Open a file as `way` says and go on if that works. The function ends with 0 minus the
+// number of an error, or with the number itself.
+let file_opened : bytes -> bytes -> u32 -> file_way -> bool -> u32 :=
+  | e f path way negative -> (
+    let vl   := ir_vlist_push e f path 0;
+    let more := file_push_way e f way 0;
+    let file := emit_rt_call_n e f rt_open vl (1 + more) 1 0;
+    let lost := ir_empty_block e f;
+    let good := ir_empty_block e f;
+    let _    := host_when e f (file_below_zero e f file) lost good;
+    let _    := ir_enter_block f lost;
+    let _    := match negative with
+      | true  -> host_return e f file
+      | false -> host_return e f (file_minus e f file);
+    let _ := ir_enter_block f good;
+    file
+  )
+
 // Reserve room for a regular file's `fstat` size before `file_pour_loop` reads it.
 // Errors, non-regular files, empty or out-of-range sizes, and allocation refusals
 // fall through to `done` so `file_pour_loop` handles the read unchanged.
 let native_pour_reserve : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f file vec old -> (
-    let buf := emit_const32 e f native_facts_at 0;
+    let buf := emit_const_ptr e f native_facts_at 0;
     let vl  := ir_vlist_push e f file 0;
     let _   := ir_vlist_push e f buf  0;
     let _   := ir_vlist_push e f (emit_const32 e f 144 0) 0;
@@ -307,12 +334,12 @@ let native_pour_reserve : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _    := host_when e f (file_below_zero e f ans) done stat;
     let _    := ir_enter_block f stat;
     let (mode, size_at) := match native_on_mac f with
-      | true  -> (emit_load16 e f (file_plus e f buf 4) 0, 96)
-      | false -> (emit_load32 e f (file_plus e f buf (linux_mode_of f)) 0, 48);
-    let kind   := emit_binary e f op_and mode (emit_const32 e f 61440 0) 0;
-    let is_reg := emit_binary e f op_eq  kind (emit_const32 e f 32768 0) 0;
-    let sz_lo  := emit_load32 e f (file_plus e f buf size_at) 0;
-    let sz_hi  := emit_load32 e f (file_plus e f buf (size_at + 4)) 0;
+      | true  -> (emit_load16 e f (ptr_plus e f buf 4) 0, 96)
+      | false -> (emit_load32 e f (ptr_plus e f buf (linux_mode_of f)) 0, 48);
+    let kind   := emit_bin_k e f op_and mode 61440 0;
+    let is_reg := emit_binary e f op_eq kind (emit_const32 e f 32768 0) 0;
+    let sz_lo  := emit_load32 e f (ptr_plus e f buf size_at) 0;
+    let sz_hi  := emit_load32 e f (ptr_plus e f buf (size_at + 4)) 0;
     let zero   := emit_const32 e f 0 0;
     let most1  := emit_const32 e f (buffer_most f + 1) 0;
     let ok_hi  := emit_binary e f op_eq   sz_hi  zero   0;
@@ -326,7 +353,7 @@ let native_pour_reserve : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let check  := ir_empty_block e f;
     let _      := host_when e f ok_all check done;
     let _      := ir_enter_block f check;
-    let cap    := emit_load32 e f (file_plus e f vec 8) 0;
+    let cap    := vec_load_cap e f vec 0;
     let need   := emit_binary e f op_add  old  sz_lo 0;
     let fits   := emit_binary e f op_lt_u need most1 0;
     let more   := emit_binary e f op_lt_u cap  need  0;
@@ -334,7 +361,7 @@ let native_pour_reserve : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _      := host_when e f (emit_binary e f op_and fits more 0) grow done;
     let _      := ir_enter_block f grow;
     let _      := native_vec_grow e f done vec old cap need 0;
-    let _      := ir_end_jump f done 0 0;
+    let _      := ir_jump f done;
     ir_enter_block f done
   )
 
@@ -360,14 +387,14 @@ let file_pour_loop : bytes -> bytes -> u32 -> u32 -> u32 -> file_pace -> u32 -> 
     let more  := ir_empty_block e f;
     let full  := ir_empty_block e f;
     let zero  := emit_const32 e f 0 0;
-    let _     := ir_end_jump f loop 0 0;
+    let _     := ir_jump f loop;
     let _     := ir_enter_block f loop;
     let len   := emit_load32 e f len_p 0;
-    let cap   := emit_load32 e f (file_plus e f vec 8) 0;
+    let cap   := vec_load_cap e f vec 0;
     let left  := emit_binary e f op_sub cap len 0;
     let _     := host_when e f left room tight;
     let _     := ir_enter_block f room;
-    let next  := emit_binary e f op_add (emit_load32 e f vec 0) len 0;
+    let next  := ptr_add_u32 e f (emit_load_ptr e f vec 0) len 0;
     let count := match pace with
       | all_at_once -> left
       | _ -> (
@@ -382,20 +409,20 @@ let file_pour_loop : bytes -> bytes -> u32 -> u32 -> u32 -> file_pace -> u32 -> 
     let _      := emit_store32 e f len_p sum 0;
     let _      := file_pour_on e f sum first pace loop last;
     let _      := ir_enter_block f tight;
-    let buffer := emit_const32 e f (waiting_at f + 4) 0;
+    let buffer := emit_const_ptr e f (waiting_at f + 4) 0;
     let few    := file_some e f pace file buffer (emit_const32 e f (file_few_most f) 0);
     let _      := ir_end_test e f (emit_binary e f op_lt_s zero few 0) more 0 0
       last (ir_vlist_push e f few 0) 1;
     let _    := ir_enter_block f more;
     let need := emit_binary e f op_add len few 0;
     let _    := native_vec_grow e f full vec len cap need 0;
-    let to   := emit_binary e f op_add (emit_load32 e f vec 0) len 0;
+    let to   := ptr_add_u32 e f (emit_load_ptr e f vec 0) len 0;
     let _    := emit_copy e f to buffer few 0;
     let _    := emit_store32 e f len_p need 0;
     let _    := file_pour_on e f need first pace loop last;
     let _    := ir_enter_block f full;
     let none := file_minus e f (emit_const32 e f 12 0);
-    ir_end_jump f last (ir_vlist_push e f none 0) 1
+    ir_jump_one e f last none 0
   )
 
 let file_some : bytes -> bytes -> file_pace -> u32 -> u32 -> u32 -> u32 :=
@@ -413,10 +440,10 @@ let file_few_most : bytes -> u32 :=
 
 let file_pour_on : bytes -> bytes -> u32 -> u32 -> file_pace -> u32 -> u32 -> u32 :=
   | e f sum first pace loop last -> match pace with
-    | all_at_once -> ir_end_jump f loop 0 0
+    | all_at_once -> ir_jump f loop
     | _ -> (
       let came := emit_binary e f op_sub sum first 0;
-      let less := emit_binary e f op_lt_u came (emit_const32 e f file_turn_most 0) 0;
+      let less := emit_bin_k e f op_lt_u came file_turn_most 0;
       let more := ir_vlist_push e f (emit_const32 e f 1 0) 0;
       ir_end_test e f less loop 0 0 last more 1
     )
@@ -435,11 +462,11 @@ let files_emit_save : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
     let path := ir_begin_words e f 4 1;
     let how  := path + 3;
-    let two  := emit_binary e f op_ne how (emit_const32 e f 2 0) 0;
-    let one  := emit_binary e f op_eq how (emit_const32 e f 1 0) 0;
+    let two  := emit_bin_k e f op_ne how 2 0;
+    let one  := emit_bin_k e f op_eq how 1 0;
     // What may be made and lost has four bits for each way: 9, 1 and 5.
     let ways := emit_const32 e f 1305 0;
-    let bits := emit_binary e f op_shl how (emit_const32 e f 2 0) 0;
+    let bits := emit_bin_k e f op_shl how 2 0;
     let made := emit_binary e f op_and (emit_binary e f op_shr_u ways bits 0)
       (emit_const32 e f 15 0) 0;
     let (rights, more) := match in_component f with
@@ -531,9 +558,9 @@ let files_emit_next : bytes -> bytes -> bytes -> bytes -> u32 :=
 // wants, that has a number of its own.
 let file_other_kind : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f error other -> (
-    let bad   := emit_binary e f op_eq error (emit_const32 e f 8  0) 0;
-    let shut  := emit_binary e f op_eq error (emit_const32 e f 76 0) 0;
-    let wrong := emit_binary e f op_or bad shut 0;
+    let bad   := emit_binary e f op_eq error (emit_const32 e f 8 0) 0;
+    let shut  := emit_bin_k  e f op_eq error 76   0;
+    let wrong := emit_binary e f op_or bad   shut 0;
     let known := file_reason_of e f error 0;
     host_either e f wrong other known
   )
@@ -573,7 +600,7 @@ let files_emit_reason : bytes -> bytes -> bytes -> bytes -> u32 :=
     let known := ir_empty_block e f;
     let look  := ir_empty_block e f;
     let other := ir_empty_block e f;
-    let bad   := emit_binary e f op_eq error (emit_const32 e f 8 0) 0;
+    let bad   := emit_bin_k e f op_eq error 8 0;
     let _     := host_when e f bad place known;
     let _     := ir_enter_block f place;
     let _     := host_return e f (emit_load32 e f (emit_const32 e f file_why_at 0) 0);

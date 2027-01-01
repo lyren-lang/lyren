@@ -35,7 +35,7 @@ let lower_array_lit : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let total  := fr_array_bytes e len stride at;
         let addr   := match true with
           | _ when elaborate_failed e -> 0
-          | _ when total = 0          -> emit_const32 e f 0 at
+          | _ when total = 0          -> emit_const_ptr e f 0 at
           | _                         -> cl_alloc_place e f ty total align at;
         let inner := first_child b node;
         let first := match node_kind b inner = tree_tuple with
@@ -118,10 +118,11 @@ let lower_slice_range : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 // has less than 2 GiB, so this leaves the address as it is, but says that it is small. Then
 // its sum with a small index does not wrap, and x86-64 adds the two in each access of a loop.
 let bounded_buffer : bytes -> bytes -> u32 -> indexed_extent -> u32 -> u32 :=
-  | e f base extent at -> match fr_is_prog f with
-    | false -> base
-    | true  -> match extent with
-      | vec_extent -> emit_binary e f op_and base (emit_const32 e f 2147483647 at) at
+  | e f base extent at -> match true with
+    | _ when opposite (fr_is_prog f) -> base
+    | _ when is_wide_f f             -> base
+    | _ -> match extent with
+      | vec_extent -> emit_bin_k e f op_and base 2147483647 at
       | _          -> base
 
 // Lower a place assignment `lhs := rhs;` (element, field, or `mut` place).
@@ -258,8 +259,8 @@ let lower_function_place : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :
       | false -> (unsupported e missing_expression at, 0)
       | true  -> (
         let word  := lower_scalar b e f node at;
-        let place := fr_alloc_slot e f 4 4 at;
-        let _     := emit_store32 e f place word at;
+        let place := fr_alloc_slot e f (ptr_bytes_f f) (ptr_bytes_f f) at;
+        let _     := emit_store_ptr e f place word at;
         (place, ty)
       )
   )
@@ -428,8 +429,8 @@ let lower_slice_get_ir :
     let _        := ir_push_atype e f coda_i32 at;
     let ec       := coda_flatten_type e f elem at;
     let join_blk := ir_new_block e f j_at (1 + ec) at;
-    let none_blk := ir_new_block e f 0 0 at;
-    let some_blk := ir_new_block e f 0 0 at;
+    let none_blk := ir_empty_block_at e f at;
+    let some_blk := ir_empty_block_at e f at;
     let in_b     := emit_binary e f op_lt_u idx_v len_v at;
     let cstart   := ir_case_start f;
     let _        := ir_push_case e f 0 none_blk 0 0 at;
@@ -567,8 +568,8 @@ let coda_resolve_indexed :
     | array_extent len -> (raw_p, emit_const32 e f len at)
     | slice_extent len -> (raw_p, len)
     | vec_extent -> (
-      let buf := emit_header_word e f raw_p at;
-      let len := emit_header_word e f (heap_addr_at e f raw_p 4 at) at;
+      let buf := emit_header_ptr e f raw_p at;
+      let len := emit_header_word e f (heap_addr_at e f raw_p (vec_len_off f) at) at;
       (buf, len)
     )
 
@@ -603,7 +604,7 @@ let coda_check_index : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32
         let ok    := match true with
           | _ when small -> below
           | _ when coda_int_signed e idx_ty -> (
-            let neg := emit_binary e f op_lt_s idx_v (emit_const32 e f 0 at) at;
+            let neg := emit_bin_k e f op_lt_s idx_v 0 at;
             emit_binary e f op_and (emit_bool_not e f neg at) below at
           )
           | _                               -> below;
@@ -627,7 +628,7 @@ let coda_check_bound : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let ok   := match coda_int_signed e ty with
           | false -> leq
           | true  -> (
-            let neg := emit_binary e f op_lt_s val (emit_const32 e f 0 at) at;
+            let neg := emit_bin_k e f op_lt_s val 0 at;
             emit_binary e f op_and (emit_bool_not e f neg at) leq at
           );
         let _ := eff_guard_failure e f ok (fixed_failure failure_bounds) at;
@@ -637,10 +638,18 @@ let coda_check_bound : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let coda_elem_addr : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f base idx stride at -> match stride with
     | 0 -> base
-    | _ -> (
-      let off := emit_binary e f op_mul idx (emit_const32 e f stride at) at;
-      emit_binary e f op_add base off at
-    )
+    | _ -> match is_wide_f f with
+      | false -> (
+        let off := emit_bin_k e f op_mul idx stride at;
+        emit_binary e f op_add base off at
+      )
+      | true  -> (
+        let wide := emit_unary e f op_extend_u idx at;
+        let off  := match stride with
+          | 1 -> wide
+          | _ -> emit_binary e f op_mul wide (emit_const64 e f stride 0 at) at;
+        emit_binary e f op_add base off at
+      )
 
 let coda_two_i32 : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | e f a b_val at -> (

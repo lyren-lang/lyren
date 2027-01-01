@@ -64,8 +64,8 @@ let coda_count_ptr : bytes -> bytes -> u32 -> u32 -> u32 :=
 let coda_flatten_ptr : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f t at -> (
     let _  := coda_validate_type e f (type_first e t) at;
-    let n0 := ir_push_atype e f coda_i32 at;
-    n0 + ir_push_atype e f coda_i32 at
+    let n0 := ir_push_ptr e f at;
+    n0 + ir_push_ptr e f at
   )
 
 // Whether a sequence step is `let _ := with unsafe;`.
@@ -244,9 +244,9 @@ let ptr_scalar_bytes : bytes -> u32 -> u32 :=
     match type_kind e t with
       | 1  -> 1
       // type_arrow = 10. A function is the address of what it captured.
-      | 10 -> 4
-      | 34 -> 8
-      | 35 -> 8
+      | 10 -> ptr_bytes_e e
+      | 34 -> ptr_bytes_e e * 2
+      | 35 -> ptr_bytes_e e * 2
       | 36 -> 0
       | 37 -> 2
       | 38 -> 4
@@ -374,8 +374,9 @@ let lower_ptr_address : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
             | _ when opposite (ir_goes_on e f) -> (0, 0)
             | _ when opposite (vc = 2) ->
               (unsupported e missing_type_form at, 0)
-            | _ -> ir_vlist_one e f
-              (emit_unary e f op_extend_u (ir_vlist_at f vs) at) at
+            | _ -> ir_vlist_one e f (match is_wide_f f with
+              | true  -> ir_vlist_at f vs
+              | false -> emit_unary e f op_extend_u (ir_vlist_at f vs) at) at
         )
     )
 
@@ -405,16 +406,20 @@ let lower_ptr_with_address :
 // without wraparound, raise `fail bounds` on refusal, and return `(wrap addr, base)`.
 let lower_ptr_check_addr : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
   | e f base addr64 stride at -> (
-    let base64 := emit_unary e f op_extend_u base at;
-    let diff   := emit_binary e f op_sub addr64 base64 at;
-    let limit  := emit_const64 e f stride 0 at;
-    let bad    := emit_binary e f op_lt_u limit diff at;
-    let ok     := emit_bool_not e f bad at;
-    let _      := eff_guard_failure e f ok (fixed_failure failure_bounds) at;
+    let base64 := match is_wide_f f with
+      | true  -> base
+      | false -> emit_unary e f op_extend_u base at;
+    let diff  := emit_binary e f op_sub addr64 base64 at;
+    let limit := emit_const64 e f stride 0 at;
+    let bad   := emit_binary e f op_lt_u limit diff at;
+    let ok    := emit_bool_not e f bad at;
+    let _     := eff_guard_failure e f ok (fixed_failure failure_bounds) at;
     match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> (
-        let next := emit_unary e f op_wrap addr64 at;
+        let next := match is_wide_f f with
+          | true  -> addr64
+          | false -> emit_unary e f op_wrap addr64 at;
         coda_two_i32 e f next base at
       )
   )
@@ -454,8 +459,8 @@ let lower_ptr_step : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, 
     let is_p1 := emit_binary e f op_eq count64 (emit_const64 e f 1 0 at) at;
     let is_m1 := emit_binary e f op_eq count64
       (emit_const64 e f 4294967295 4294967295 at) at;
-    let at_z   := emit_binary e f op_eq apart (emit_const32 e f 0 at) at;
-    let at_end := emit_binary e f op_eq apart (emit_const32 e f stride at) at;
+    let at_z   := emit_bin_pk e f op_eq  apart 0      at;
+    let at_end := emit_bin_pk e f op_eq  apart stride at;
     let ok_p1  := emit_binary e f op_and is_p1 at_z   at;
     let ok_m1  := emit_binary e f op_and is_m1 at_end at;
     let ok     := emit_binary e f op_or is_z (emit_binary e f op_or ok_p1 ok_m1 at) at;
@@ -463,8 +468,9 @@ let lower_ptr_step : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, 
     match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> (
-        let keep_a := emit_binary e f op_mul is_z apart at;
-        let step_a := emit_binary e f op_mul ok_p1 (emit_const32 e f stride at) at;
+        let keep_a := emit_binary e f op_mul (emit_ptr_from_u32 e f is_z at) apart at;
+        let step_a := emit_binary e f op_mul (emit_ptr_from_u32 e f ok_p1 at)
+          (emit_const_ptr e f stride at) at;
         let new_ap := emit_binary e f op_add keep_a step_a at;
         let next   := emit_binary e f op_add base   new_ap at;
         coda_two_i32 e f next base at
@@ -495,8 +501,10 @@ let lower_ptr_map_address :
           | true  -> (
             let cur    := ir_vlist_at f pvs;
             let base   := ir_vlist_at f (pvs + 1);
-            let addr64 := emit_unary e f op_extend_u cur at;
-            let fn_nd  := unwrapped b second;
+            let addr64 := match is_wide_f f with
+              | true  -> cur
+              | false -> emit_unary e f op_extend_u cur at;
+            let fn_nd := unwrapped b second;
             let (nvs, _) := match node_kind b fn_nd = tree_clauses with
               | true  -> lower_ptr_map_inline b e f fn_nd  addr64 at
               | false -> lower_ptr_map_call   b e f second addr64 at;

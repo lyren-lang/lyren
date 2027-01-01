@@ -103,25 +103,25 @@ let host_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
 // `__error` gives the address, and `memcpy` brings the four bytes there into the memory.
 let host_emit_rt_send : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let stream := ir_begin_words e f 3 1;
+    let stream := ir_begin_sig e f "ipi" 1;
     let count  := emit_unary e f op_extend_u (stream + 2) 0;
     let again  := ir_empty_block e f;
     let done   := ir_empty_block e f;
     let lost   := ir_empty_block e f;
     let tell   := ir_empty_block e f;
-    let _      := ir_end_jump f again 0 0;
+    let _      := ir_jump f again;
     let _      := ir_enter_block f again;
     let wl     := ir_vlist_push e f stream 0;
     let _      := ir_vlist_push e f (stream + 1) 0;
     let _      := ir_vlist_push e f count 0;
     let taken  := emit_unary e f op_wrap (emit_rt_call_n e f host_c_write wl 3 1 0) 0;
-    let failed := emit_binary e f op_eq taken (emit_const32 e f 4294967295 0) 0;
+    let failed := emit_bin_k e f op_eq taken 4294967295 0;
     let _      := host_when e f failed lost done;
     let _      := ir_enter_block f done;
     let _      := host_return e f taken;
     let _      := ir_enter_block f lost;
     let reason := host_c_reason e f;
-    let early  := emit_binary e f op_eq reason (emit_const32 e f host_interrupted 0) 0;
+    let early  := emit_bin_k e f op_eq reason host_interrupted 0;
     let _      := host_when e f early again tell;
     let _      := ir_enter_block f tell;
     let _ := host_return e f (emit_binary e f op_sub (emit_const32 e f 0 0) reason 0);
@@ -132,7 +132,7 @@ let host_emit_rt_send : bytes -> bytes -> bytes -> bytes -> u32 :=
 let host_c_reason : bytes -> bytes -> u32 :=
   | e f -> (
     let from := emit_rt_call_n e f host_c_error 0 0 1 0;
-    let to   := emit_const32 e f host_reason_at 0;
+    let to   := emit_const_ptr e f host_reason_at 0;
     let vl   := ir_vlist_push e f to   0;
     let _    := ir_vlist_push e f from 0;
     let _    := ir_vlist_push e f (emit_const64 e f 4 0 0) 0;
@@ -144,12 +144,12 @@ let host_c_reason : bytes -> bytes -> u32 :=
 // that waits. The answer is 0 or the reason, as that of give_rest in program_host.lyr.
 let host_emit_rt_give : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let stream := ir_begin_words e f 3 1;
+    let stream := ir_begin_sig e f "ipi" 1;
     let zero   := emit_const32 e f 0 0;
     let known  := emit_binary e f op_lt_u
-      (emit_binary e f op_sub stream (emit_const32 e f 1 0) 0) (emit_const32 e f 2 0) 0;
+      (emit_bin_k e f op_sub stream 1 0) (emit_const32 e f 2 0) 0;
     let other  := ir_empty_block e f;
-    let loop   := ir_new_i32_block e f 2;
+    let loop   := ir_new_sig_block e f "pi";
     let all    := ir_empty_block e f;
     let some   := ir_empty_block e f;
     let next   := ir_empty_block e f;
@@ -170,7 +170,7 @@ let host_emit_rt_give : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _      := host_when e f (emit_binary e f op_lt_s zero taken 0) next lost;
     let _      := ir_enter_block f next;
     let rest   := emit_binary e f op_sub left taken 0;
-    let behind := ir_vlist_push e f (emit_binary e f op_add addr taken 0) 0;
+    let behind := ir_vlist_push e f (ptr_add_u32 e f addr taken 0) 0;
     let _      := ir_vlist_push e f rest 0;
     let _      := ir_end_jump f loop behind 2;
     let _      := ir_enter_block f lost;
@@ -192,8 +192,8 @@ let host_text_pages := 128
 // no room, and like a literal nobody frees it.
 let host_emit_rt_argument : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let index  := ir_begin_words e f 1 1;
-    let number := emit_binary e f op_add index (emit_const32 e f 1 0) 0;
+    let index  := ir_begin_sig e f "i" 2;
+    let number := emit_bin_k e f op_add index 1 0;
     let count  := emit_rt_call_n e f host_arg_count 0 0 1 0;
     let given  := ir_empty_block e f;
     let known  := ir_empty_block e f;
@@ -207,13 +207,16 @@ let host_emit_rt_argument : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _     := ir_enter_block f given;
     let _     := host_when e f (emit_binary e f op_lt_u number count 0) known none;
     let _     := ir_enter_block f known;
-    let most  := emit_const32 e f (host_text_pages * 16384) 0;
+    let per_p := match is_wide_f f with
+      | true  -> 8192
+      | false -> 16384;
+    let most  := emit_const32 e f (host_text_pages * per_p) 0;
     let _     := host_when e f (emit_binary e f op_lt_u count most 0) fits full;
     let _     := ir_enter_block f fits;
-    let texts := emit_const32 e f (host_texts_at o) 0;
+    let texts := host_emit_texts_at e o f;
     let slot  := host_word_at e f texts number;
-    let old   := emit_load32 e f slot 0;
-    let _     := host_when e f old kept fresh;
+    let old   := emit_load_ptr e f slot 0;
+    let _     := host_when_ptr e f old kept fresh;
     let _     := ir_enter_block f kept;
     let _     := host_return e f old;
     let _     := ir_enter_block f fresh;
@@ -222,9 +225,17 @@ let host_emit_rt_argument : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _     := ir_enter_block f full;
     let _     := host_stop e f "Not completed: the text space is full" 3;
     let _     := ir_enter_block f none;
-    let _     := host_return e f (emit_const32 e f 0 0);
+    let _     := host_return e f (emit_const_ptr e f 0 0);
     host_print b e o f host_argument
   )
+
+let host_emit_texts_at : bytes -> bytes -> bytes -> u32 :=
+  | e o f -> match is_wide_f f with
+    | false -> emit_const32 e f (host_texts_at o) 0
+    | true  -> (
+      let pages := load_word o out_pages_off - host_text_pages;
+      emit_const64 e f (pages % 65536 * 65536) (pages / 65536) 0
+    )
 
 // The first word there is where the next text goes, or 0 before the first one. Behind it
 // comes a word for each argument but the name of the program, with the place of its text.
@@ -233,7 +244,10 @@ let host_texts_at : bytes -> u32 :=
 
 let host_word_at : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f base index -> (
-    let distance := emit_binary e f op_shl index (emit_const32 e f 2 0) 0;
+    let shift := match is_wide_f f with
+      | true  -> 3
+      | false -> 2;
+    let distance := ptr_scaled e f index shift;
     emit_binary e f op_add base distance 0
   )
 
@@ -242,38 +256,39 @@ let host_word_at : bytes -> bytes -> u32 -> u32 -> u32 :=
 let host_copy_argument :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e o f number texts slot start full -> (
-    let place  := ir_new_i32_block e f 1;
+    let place  := ir_new_ptr_block e f 1;
     let copied := ir_empty_block e f;
     let spelt  := ir_empty_block e f;
     let wrong  := ir_empty_block e f;
-    let next   := emit_load32 e f texts 0;
+    let next   := emit_load_ptr e f texts 0;
     let first  := ir_vlist_push e f start 0;
     let later  := ir_vlist_push e f next  0;
-    let _      := ir_end_test e f next place later 1 place first 1;
+    let _      := emit_if_ptr e f next place later 1 place first 1 0;
     let _      := ir_enter_block     f place;
     let text   := ir_blk_args_vstart f place;
-    let count  := emit_rt_call_n e f host_arg_size (ir_vlist_push e f number 0) 1 1 0;
-    let to     := emit_binary e f op_add text (emit_const32 e f 4 0) 0;
+    let count  := emit_rt_one e f host_arg_size number 1 0;
+    let to     := ptr_plus e f text 4;
     // The length and up to three bytes behind the text need room, too.
-    let room  := emit_binary e f op_add count (emit_const32 e f 7 0) 0;
-    let after := emit_binary e f op_add text room 0;
-    let stop  := emit_const32 e f (load_word o out_pages_off * 65536) 0;
+    let room  := emit_bin_k e f op_add count 7 0;
+    let after := ptr_add_u32 e f text room 0;
+    let stop  := emit_memory_end e o f 0;
     let _     := host_when e f (emit_binary e f op_lt_u after stop 0) copied full;
     let _     := ir_enter_block f copied;
     let taken := ir_vlist_push e f number 0;
     let _     := ir_vlist_push e f to     0;
     let _     := ir_vlist_push e f count  0;
     let _     := emit_rt_call_n e f host_arg_copy taken 3 0 0;
-    let whole := emit_binary e f op_add to count 0;
+    let whole := ptr_add_u32 e f to count 0;
     let same  := emit_binary e f op_eq (text_call_end e f to whole 0) whole 0;
     let _     := host_when e f same spelt wrong;
     let _     := ir_enter_block f spelt;
-    let _     := emit_store32 e f text count 0;
-    let _     := emit_store32 e f slot text  0;
-    let ends  := emit_binary e f op_and after (emit_const32 e f 4294967292 0) 0;
-    let _     := emit_store32 e f texts ends 0;
-    let _     := host_return e f text;
-    let _     := ir_enter_block f wrong;
+    let _     := emit_store32   e f text count 0;
+    let _     := emit_store_ptr e f slot text  0;
+    let ends  := emit_binary e f op_and after
+      (emit_const_ptr64 e f 4294967292 4294967295 0) 0;
+    let _ := emit_store_ptr e f texts ends 0;
+    let _ := host_return e f text;
+    let _ := ir_enter_block f wrong;
     host_stop e f "An argument is not text" 1
   )
 
@@ -311,8 +326,8 @@ let host_return : bytes -> bytes -> u32 -> u32 :=
 // Whether a byte is one of so many from this one on.
 let host_is_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f c from count -> (
-    let distance := emit_binary e f op_sub c (emit_const32 e f from 0) 0;
-    emit_binary e f op_lt_u distance (emit_const32 e f count 0) 0
+    let distance := emit_bin_k e f op_sub c from 0;
+    emit_bin_k e f op_lt_u distance count 0
   )
 
 // Go on in one of two blocks that take nothing.

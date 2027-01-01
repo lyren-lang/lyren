@@ -19,15 +19,15 @@ let trail_emit : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | true  -> (
         let ways  := load_word f trail_number_off;
         let taken := load_word f trail_way_off;
-        let live  := ir_new_block e f 0 0 at;
-        let done  := ir_new_block e f 0 0 at;
-        let turn  := ir_new_i32_block e f 3;
-        let above := ir_new_i32_block e f 1;
+        let live  := ir_empty_block_at e f at;
+        let done  := ir_empty_block_at e f at;
+        let turn  := ir_new_sig_block  e f "ppi";
+        let above := ir_new_ptr_block  e f 1;
         let _     := store_word f trail_turn_off  turn;
         let _     := store_word f trail_above_off above;
         let _     := trail_when_block e f t handle live done at;
         let _     := ir_enter_block f live;
-        let none  := emit_const32 e f 0 at;
+        let none  := emit_const_ptr e f 0 at;
         let _     := match placed with
           | false -> trail_enter e f 0 handle none at
           | true  -> trail_enter e f trail_place_step handle none at;
@@ -152,7 +152,7 @@ let trail_when_block : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 
       let left := count_down e f t handle at;
       host_when e f left done live
     )
-    | _ when opposite (trail_has_numbers e t) -> host_when e f handle live done
+    | _ when opposite (trail_has_numbers e t) -> host_when_ptr e f handle live done
     | _ -> host_when e f (node_is_block e f t handle at) live done
 
 let trail_has_numbers : bytes -> u32 -> bool :=
@@ -173,16 +173,17 @@ let trail_emit_above : bytes -> bytes -> bool -> u32 -> u32 -> u32 :=
         let _ := match placed with
           | true  -> 0
           | false -> (
-            let done := ir_new_block e f 0 0 at;
-            let more := ir_new_block e f 0 0 at;
-            let _    := host_when e f trail more done;
+            let done := ir_empty_block_at e f at;
+            let more := ir_empty_block_at e f at;
+            let _    := host_when_ptr e f trail more done;
             let _    := ir_enter_block f done;
             let _    := ir_end_return f 0 0;
             ir_enter_block f more
           );
-        let bits   := emit_const32 e f (load_word f trail_even_off - 1) at;
-        let number := emit_binary e f op_and trail bits at;
-        let which  := heap_addr_at e f number trail_way_step at;
+        let bits   := emit_const_ptr e f (load_word f trail_even_off - 1) at;
+        let number := emit_u32_from_ptr e f (emit_binary e f op_and trail bits at) at;
+        let which  := emit_binary e f op_add number
+          (emit_const32 e f trail_way_step at) at;
         trail_enter_by e f which trail trail at
       )
   )
@@ -248,10 +249,10 @@ let trail_drop_last : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | true  -> (
       let here   := load_word f trail_at_off;
       let trail  := load_word f trail_up_off;
-      let handle := emit_load32 e f (heap_addr_at e f here off at) at;
+      let handle := emit_load_ptr e f (heap_addr_at e f here off at) at;
       let _      := trail_free e f at;
-      let live   := ir_new_block e f 0 0 at;
-      let done   := ir_new_block e f 0 0 at;
+      let live   := ir_empty_block_at e f at;
+      let done   := ir_empty_block_at e f at;
       let _      := trail_when_block e f t handle live done at;
       let _      := ir_enter_block f done;
       let _      := trail_go_up e f trail at;
@@ -271,16 +272,16 @@ let trail_drop_way : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
         let here   := load_word f trail_at_off;
         let trail  := load_word f trail_up_off;
         let place  := heap_addr_at e f here off at;
-        let handle := emit_load32 e f place at;
-        let live   := ir_new_block e f 0 0 at;
-        let done   := ir_new_block e f 0 0 at;
-        let behind := ir_new_i32_block e f 2;
+        let handle := emit_load_ptr e f place at;
+        let live   := ir_empty_block_at e f at;
+        let done   := ir_empty_block_at e f at;
+        let behind := ir_new_ptr_block  e f 2;
         let _      := store_word f (trail_back_base + 4 * way) behind;
         let _      := trail_when_block e f t handle live done at;
         let _      := ir_enter_block f done;
         let _      := trail_go_on e f behind here trail at;
         let _      := ir_enter_block f live;
-        let _      := emit_store32 e f place trail at;
+        let _      := emit_store_ptr e f place trail at;
         let _      := trail_enter e f row handle (trail_made e f here number at) at;
         let _      := ir_enter_block f behind;
         trail_stand_in f behind
@@ -297,10 +298,9 @@ let trail_come_back : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f t off way at -> (
     let behind := load_word f (trail_back_base + 4 * way);
     let here   := load_word f trail_at_off;
-    let place  := match type_kind e t = type_vec with
-      | true  -> off + 4
-      | false -> off;
-    let word := emit_load32 e f (heap_addr_at e f here place at) at;
+    let word   := match type_kind e t = type_vec with
+      | true  -> emit_load32 e f (heap_addr_at e f here (off + vec_len_off f) at) at
+      | false -> emit_load_ptr e f (heap_addr_at e f here off at) at;
     trail_go_on e f behind here word at
   )
 
@@ -308,15 +308,15 @@ let trail_made : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f address number at -> match load_word f trail_shift_off with
     | 0  -> heap_addr_at e f address number at
     | by -> (
-      let moved := emit_binary e f op_shl address (emit_const32 e f by at) at;
+      let moved := emit_bin_pk e f op_shl address by at;
       heap_addr_at e f moved number at
     )
 
 // The other way round. The number of the trail is known.
 let trail_address : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f trail number at -> match load_word f trail_shift_off with
-    | 0  -> emit_binary e f op_sub   trail (emit_const32 e f number at) at
-    | by -> emit_binary e f op_shr_u trail (emit_const32 e f by     at) at
+    | 0  -> emit_binary e f op_sub   trail (emit_const_ptr e f number at) at
+    | by -> emit_binary e f op_shr_u trail (emit_const_ptr e f by     at) at
 
 let trail_go_on : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f block address trail at -> (
@@ -337,26 +337,30 @@ let trail_drop_vec : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
       let align  := coda_layout_align e elem at;
       let here   := load_word f trail_at_off;
       let trail  := load_word f trail_up_off;
-      let turn   := ir_new_i32_block e f 2;
-      let some   := ir_new_block e f 0 0 at;
-      let none   := ir_new_block e f 0 0 at;
+      let turn   := ir_new_sig_block  e f "pi";
+      let some   := ir_empty_block_at e f at;
+      let none   := ir_empty_block_at e f at;
       let _      := store_word f (trail_back_base + 4 * way) turn;
-      let _      := emit_store32 e f (heap_addr_at e f here (off + 12) at) trail at;
-      let count  := emit_load32 e f (heap_addr_at e f here (off + 4) at) at;
-      let _      := trail_go_on e f turn here count at;
-      let _      := ir_enter_block     f turn;
-      let now    := ir_blk_args_vstart f turn;
-      let _      := host_when e f (now + 1) some none;
-      let _      := ir_enter_block f some;
-      let index  := emit_binary e f op_sub (now + 1) (emit_const32 e f 1 at) at;
-      let _      := emit_store32 e f (heap_addr_at e f now (off + 4) at) index at;
-      let buffer := emit_load32 e f (heap_addr_at e f now off at) at;
+      let _      := emit_store_ptr e f
+        (heap_addr_at e f here (off + vec_prov_off f) at) trail at;
+      let count := emit_load32 e f
+        (heap_addr_at e f here (off + vec_len_off f) at) at;
+      let _     := trail_go_on e f turn here count at;
+      let _     := ir_enter_block     f turn;
+      let now   := ir_blk_args_vstart f turn;
+      let _     := host_when e f (now + 1) some none;
+      let _     := ir_enter_block f some;
+      let index := emit_binary e f op_sub (now + 1) (emit_const32 e f 1 at) at;
+      let _     := emit_store32 e f
+        (heap_addr_at e f now (off + vec_len_off f) at) index at;
+      let buffer := emit_load_ptr e f (heap_addr_at e f now off at) at;
       let next   := coda_elem_addr e f buffer index stride at;
       let _      := trail_enter e f row next (trail_made e f now number at) at;
       let _      := ir_enter_block f none;
-      let freed  := emit_load32 e f (heap_addr_at e f now off at) at;
-      let room   := emit_load32 e f (heap_addr_at e f now (off + 8)  at) at;
-      let kept   := emit_load32 e f (heap_addr_at e f now (off + 12) at) at;
-      let _      := req_emit_free_dyn e f freed room stride align at;
+      let freed  := emit_load_ptr e f (heap_addr_at e f now off at) at;
+      let room   := emit_load32 e f (heap_addr_at e f now (off + vec_cap_off f) at) at;
+      let kept   := emit_load_ptr e f
+        (heap_addr_at e f now (off + vec_prov_off f) at) at;
+      let _ := req_emit_free_dyn e f freed room stride align at;
       trail_stand f now kept
     )
