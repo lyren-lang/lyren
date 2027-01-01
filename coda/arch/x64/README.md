@@ -94,7 +94,9 @@ result that takes the register of a call, whose lowering in turns has to equal t
 - **Byte swaps.** [byte_swaps.lyr](../../machine/byte_swaps.lyr) follows an `or` back
   through masks, shifts and rotations and notes which byte of one word each byte of the
   result is. If they are all there in reverse, one `bswap` takes the place of the `or`, and
-  what only it needed is not computed. So every spelling for 32 and 64 bits counts, also
+  what only it needed is not computed. A later match treats the result of that `bswap`
+  as a new word. Its mark is outside the range of rotation counts.
+  This works for both 32 and 64 bits, including
   `(x & 0xff) << 24 | (x & 0xff00) << 8 | (x >> 8) & 0xff00 | x >> 24`
   ([#9927](https://github.com/lyren-lang/lyren/issues/9927)). See
   [byteswap](../../../tests/compiler/coda/graph/modules/byteswap.coda).
