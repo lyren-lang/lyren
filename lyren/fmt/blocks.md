@@ -48,6 +48,7 @@ These groups keep their parentheses too:
 | --- | --- |
 | Its last step is a match, and an arm of the match around it follows | Arms do not follow the columns, so the arm would belong to the inner match |
 | It holds only a match, as the body of a clause beside others or as the value of a field | C0 draws no parentheses around one step, and asks for them there. A clause with one name as its input counts, since the name can be a constructor |
+| It is a step alone with a bitwise OR outside inner parentheses | C0 draws no parentheses around one step, and reads the bar as the start of a clause |
 | It holds only a numeral, `true` or `false`, as the value of a declaration | C0 takes a literal alone for a constant and calls any other value where it is used |
 | It holds only another group of several lines | A second run would convert that one |
 | C0 would read other steps without its signs | An arm behind the group can stand as far right as its steps, for example |
