@@ -17,7 +17,7 @@ let plain_usages : bytes -> u32 -> u32 :=
         | 14 -> (
           let first := behind_binders b node (first_child b node) 1;
           let _     := store_word b (node + 12) first;
-          plain_patterns b first
+          plain_patterns b first (next_sibling b node)
         )
         | 19 -> store_word b (node + 12) (behind_binders b node (first_child b node) 1)
         | 6 when node_detail b node = 10 -> plain_domain b (first_child b node)
@@ -126,13 +126,18 @@ let bound_there : bytes -> u32 -> u32 -> bool :=
 // signature. In the private copies of both filters a type name's height
 // byte is free for the slot. The fact next to it distinguishes the name
 // from a prelude word or a free letter.
-let explicit_type := 250
+let explicit_type  := 250
+
+let parameter_mark := (
+  | type_slot     u32
+  | index_pattern u32
+)
 
 let mark_interface : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b owner name rest slot -> match node_kind b owner = tree_patterns with
     | true  -> mark_inputs b name owner slot
     | false -> (
-      let _     := mark_parameter b name rest slot;
+      let _     := mark_parameter b name rest (type_slot slot);
       let value := next_sibling b owner;
       match node_kind b value = tree_clauses with
         | true  -> mark_clauses b name (first_child b value) slot
@@ -149,21 +154,26 @@ let mark_clauses : bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let mark_inputs : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b name patterns slot -> (
-    let result := next_sibling b patterns;
-    let _      := mark_input_types b name (first_child b patterns) slot;
+    let first := first_child b patterns;
+    mark_annotations b name first (next_sibling b patterns) (type_slot slot)
+  )
+
+let mark_annotations : bytes -> u32 -> u32 -> u32 -> parameter_mark -> u32 :=
+  | b name first result mark -> (
+    let _ := mark_input_types b name first mark;
     match node_kind b result = tree_result with
-      | true  -> mark_parameter b name (first_child b result) slot
+      | true  -> mark_parameter b name (first_child b result) mark
       | false -> 0
   )
 
-let mark_input_types : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b name pattern slot -> match pattern with
+let mark_input_types : bytes -> u32 -> u32 -> parameter_mark -> u32 :=
+  | b name pattern mark -> match pattern with
     | 0 -> 0
     | _ -> (
       let _ := match node_kind b (input_place b pattern) = tree_ascription with
-        | true  -> mark_parameter b name (input_type b pattern) slot
+        | true  -> mark_parameter b name (input_type b pattern) mark
         | false -> 0;
-      mark_input_types b name (next_sibling b pattern) slot
+      mark_input_types b name (next_sibling b pattern) mark
     )
 
 // type -> type, where each side is type or type 0.
@@ -208,10 +218,30 @@ let each_letter : bytes -> u32 -> bool :=
     | _ when opposite (parameter_letter b name) -> false
     | _                                         -> each_letter b (next_sibling b name)
 
-let plain_patterns : bytes -> u32 -> u32 :=
-  | b pattern -> match pattern with
+// A bare pattern may already have the type supplied by its signature.
+let index_name : bytes -> u32 -> u32 -> u32 :=
+  | b pattern ty -> match true with
+    | _ when ty = 0 -> 0
+    | _ when prelude_code b (unwrapped b ty) = word_nat -> (
+      let name := match usage_node b pattern with
+        | 0     -> input_name b pattern
+        | noted -> first_child b noted;
+      match node_kind b name = tree_name with
+        | true  -> name
+        | false -> 0
+    )
+    | _                                                 -> 0
+
+// A value input binds in the annotations to its right. Its own type and
+// the expressions in the body follow the ordinary scope rules.
+let plain_patterns : bytes -> u32 -> u32 -> u32 :=
+  | b pattern result -> match pattern with
     | 0 -> 0
     | _ -> (
+      let next := next_sibling b pattern;
+      let _    := match index_name b pattern (input_type b pattern) with
+        | 0    -> 0
+        | name -> mark_annotations b name next result (index_pattern pattern);
       let noted := usage_node b pattern;
       let _     := match input_usage b pattern with
         | _ when noted = 0 -> 0
@@ -222,37 +252,34 @@ let plain_patterns : bytes -> u32 -> u32 :=
           let _    := store_word b (pattern + 8) (node_end   b name);
           erase_input b pattern
         )
-        | _  -> copy_name b noted (first_child b noted);
-      plain_patterns b (next_sibling b pattern)
+        | _  -> (
+          let _ := store_word b (index_slot noted) (index_binding b pattern);
+          copy_name b noted (first_child b noted)
+        );
+      plain_patterns b next result
     )
 
 // The domain (x : t) of a function type is t, and (x @ 0 : t) is that of its clause.
 let plain_domain : bytes -> u32 -> u32 :=
   | b domain -> match node_kind b (input_place b domain) with
     | 11 -> (
-      let ty   := input_type b domain;
-      let name := match usage_node b domain with
-        | 0     -> input_name b domain
-        | noted -> first_child b noted;
-      let _ := match prelude_code b (unwrapped b ty) = word_nat with
-        | true  -> (
-          let _ := mark_parameter b name (next_sibling b domain) 0;
-          store_word b (index_slot domain) (index_binding b name)
-        )
-        | false -> 0;
+      let ty := input_type b domain;
+      let _  := match index_name b domain ty with
+        | 0    -> 0
+        | name -> mark_parameter b name (next_sibling b domain) (index_pattern domain);
       match input_usage b domain = used_never with
         | true  -> erase_input b domain
         | false -> store_word b (domain + 12) ty
     )
     | _  -> 0
 
-// Slot zero marks a value index in the codomain before plain_domain drops
-// its binder. A clause may rename that input or discard it altogether.
+// Mark a use of a value index before dropping the binder or its usage.
 let explicit_index := 251
 
-// The last four bytes per node of the generator's syntax scratch space
-// keep the signature name of a dependent nat input. The domain loses
-// its name in plain_domain and the clause may choose a different one.
+// The last four bytes per node of syntax scratch link a use to its input
+// and that input to its name. With a signature, spread_inputs replaces the
+// second link with the signature name. A local keeps that same name for
+// forwarding. The use still finds it when the clause renames the input.
 let index_names := syntax_arena_size - syntax_node_limit * 4
 
 let index_slot : u32 -> u32 :=
@@ -286,27 +313,34 @@ let names_among : bytes -> u32 -> u32 -> u32 -> bool :=
     | _ when same_spelling b node name -> true
     | _                                -> names_among b (next_sibling b node) stop name
 
-let mark_parameter : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b name node slot -> match node with
+let mark_parameter : bytes -> u32 -> u32 -> parameter_mark -> u32 :=
+  | b name node mark -> match node with
     | 0 -> 0
     | _ when group_binds b node name -> 0
     | _ -> (
       let _ := match node_kind b node with
-        | 1 when slot = 0 -> match node_fact b node with
-          | 0 when same_spelling b node name -> (
-            let _ := store_word b (index_slot name) name;
-            put (b, node + 3, explicit_index)
-          )
-          | _                                -> 0
-        | 1 when word_settled < node_fact b node -> 0
-        | 1 when same_global b node name -> (
-          let _ := put (b, node + 2, slot);
-          put (b, node + 3, explicit_type)
-        )
-        | 1 -> 0
-        | _ -> mark_parameter b name (first_child b node) slot;
-      mark_parameter b name (next_sibling b node) slot
+        | 1 -> mark_name b name node mark
+        | _ -> mark_parameter b name (first_child b node) mark;
+      mark_parameter b name (next_sibling b node) mark
     )
+
+let mark_name : bytes -> u32 -> u32 -> parameter_mark -> u32 :=
+  | b name node mark -> match mark with
+    | index_pattern pattern -> match node_fact b node with
+      | 0 when same_spelling b node name -> (
+        let _ := store_word b (index_slot name)    name;
+        let _ := store_word b (index_slot pattern) name;
+        let _ := store_word b (index_slot node)    pattern;
+        put (b, node + 3, explicit_index)
+      )
+      | _                                -> 0
+    | type_slot i -> match true with
+      | _ when word_settled < node_fact b node -> 0
+      | _ when same_global b node name -> (
+        let _ := put (b, node + 2, i);
+        put (b, node + 3, explicit_type)
+      )
+      | _                              -> 0
 
 let erase_input : bytes -> u32 -> u32 :=
   | b pattern -> (
