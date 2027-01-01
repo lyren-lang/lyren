@@ -17,6 +17,7 @@ until the [measurements](optimizations/order.md#measurements) exist.
 | --- | --- |
 | [Facts](optimizations/facts.md) | Fifteen kinds of checked facts, with examples, and what each one allows |
 | [Loans](optimizations/loans.md) | Which raw accesses are valid, compared with Stacked and Tree Borrows, and the rule that each row on memory needs |
+| [Destinations as values](optimizations/destinations.md) | Whether a program may hold the address of a result, compared with destination calculi |
 | [Rule](optimizations/rule.md) | What Coda cannot express, what every instruction does, how a pass is validated |
 | [Order](optimizations/order.md) | Steps, measurements, open questions |
 | [Values](optimizations/values.md) | Values, control flow and checks |
