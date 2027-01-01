@@ -24,6 +24,10 @@ let env.package.arch.compute
 
 let env.package.arch.actions
 
+let env.package.arch.floats
+
+let env.package.arch.wides
+
 let env.package.arch.folds
 
 let env.package.arch.wide_folds
@@ -45,6 +49,48 @@ let loaded : bytes -> u32 -> u32 -> u32 -> u32 -> width -> u32 -> (u32, u32, u32
   | b at stop v i many to -> match folds.waits b at stop v with
     | true  -> (code.after b at, 1, to)
     | false -> reader b at stop v i many to
+
+let from_bits : bytes -> u32 -> bool :=
+  | b at -> match code.operation b at |> words.floating_of with
+    | words.from_bits -> true
+    | _               -> false
+
+// The load and fbits each have to disappear. Two uses in the same arithmetic
+// instruction have the same last use, so check both operands as well.
+let float_reader :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> width -> u32 -> (u32, u32, u32) :=
+  | b at use stop v i many to -> match true with
+    | _ when use = stop                 -> (at, 0, to)
+    | _ when i + 3 < lasts.of b (v + 1) -> (at, 0, to)
+    | _ -> (
+      let (op, commutes) := code.operation b use |> words.floating_of |> floats.binary;
+      let other := match op with
+        | 0 -> v + 1
+        | _ -> match commutes with
+          | true  -> either b use (v + 1)
+          | false -> on_right b use (v + 1);
+      match true with
+        | _ when other = v + 1              -> (at, 0, to)
+        | _ when values.is_unread b (v + 2) -> (at, 0, to)
+        | _ -> (
+          let type := code.result_type b use % 2;
+          let end  := float_load b at many op type other (v + 2) to;
+          (code.after b use, 3, end)
+        )
+    )
+
+let float_load : bytes -> u32 -> width -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at many op type other result to -> (
+    let d := wides.target b result;
+    let (s, ready) := match encoder.is_new b with
+      | true  -> wides.in_register b other wides.first to
+      | false -> (d, wides.bring b other d to);
+    let (from, start) := actions.reach_at b at many ready;
+    let end := match encoder.is_new b with
+      | true  -> encoder.three b (encoder.on_scalar type op) 0 d s from start
+      | false -> encoder.compute_float b op type d from start;
+    floats.finish b result type end
+  )
 
 // The upper half of a product can stand in front of `end`, the end of the block, but the
 // group itself ends at `stop`.
@@ -70,12 +116,16 @@ let reader : bytes -> u32 -> u32 -> u32 -> u32 -> width -> u32 -> (u32, u32, u32
     let last  := lasts.of b v;
     let count := last - i;
     let base  := cells.load b (at + 2);
+    let next  := code.after b at;
     match count with
-      | _ when count < 2 -> (at, 0, to)
-      | _ when 5 < count -> (at, 0, to)
+      | _ when count < 2   -> (at, 0, to)
+      | _ when 5 < count   -> (at, 0, to)
+      | _ when next = stop -> (at, 0, to)
+      | 2 when from_bits b next ->
+        float_reader b at (code.after b next) stop v i many to
       | _ when actions.takes_spare b base -> (at, 0, to)
       | _ when address_survives b base last count -> (
-        let use := find_reader b (code.after b at) stop v (count - 2);
+        let use := find_reader b next stop v (count - 2);
         match use with
           | _ when use = stop -> (at, 0, to)
           | _                 -> combine_load b at use stop v count many to
@@ -148,13 +198,16 @@ let combine_load :
 let beside : bytes -> u32 -> u32 -> words.arithmetic -> u32 :=
   | b at v op -> match op with
     | words.add -> either b at v
-    | words.sub -> match cells.load b (at + 4) with
-      | _ when cells.load b (at + 4) = v -> cells.load b (at + 2)
-      | _                                -> v
+    | words.sub -> on_right b at v
     | words.and -> either b at v
     | words.or  -> either b at v
     | words.xor -> either b at v
     | _         -> v
+
+let on_right : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> match cells.load b (at + 4) = v with
+    | true  -> cells.load b (at + 2)
+    | false -> v
 
 let either : bytes -> u32 -> u32 -> u32 :=
   | b at v -> (
