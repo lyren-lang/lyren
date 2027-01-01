@@ -29,6 +29,8 @@ let env.package.arch.bank
 
 let env.package.machine.tables
 
+let env.package.machine.constants
+
 let env.package.arch.encoder
 
 let env.package.arch.branches
@@ -61,8 +63,10 @@ let most    := 65534
 let unknown := 65535
 
 // Eight bytes for each block: what is taken and lost at its start, what is known to
-// be there at its end, and whether all ways from it lead to a call before they give
-// room back. The values have their spots by now, so nobody needs their wishes.
+// be there at its end, and bit 0 for whether all ways from it lead to a call before
+// they give room back. Upper bits hold incoming edge counts during planning, then a
+// room bound learned from a dominating `room < K` branch. The values have their spots
+// by now, so nobody needs their wishes.
 let row : u32 -> u32 :=
   | n -> tables.wishes + 8 * n
 
@@ -159,6 +163,7 @@ let follow : bytes -> u32 -> bool :=
     let _ := forget b reached;
     let _ := ask_again b;
     let _ := foresee b reached;
+    let _ := count_in b reached 0;
     let _ := ask_again b;
     let _ := start_with b 0 0 0;
     blocks b reached 0
@@ -188,6 +193,31 @@ let foresee_from : bytes -> u32 -> u32 -> u32 :=
         | true  -> cells.store b (row n + 6) 1
         | false -> 0;
       foresee_from b (k + 1) count
+    )
+
+// Count incoming edges into bits 1..2 of row+6 (capped at 2) so a single-predecessor
+// block can learn a room lower bound from a dominating `room < K` branch.
+let count_in : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      let (way, left) := flow.ending b n |> code.first_edge b;
+      let _ := count_edges b way left;
+      count_in b reached (k + 1)
+    )
+
+let count_edges : bytes -> u32 -> u32 -> u32 :=
+  | b way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let p := cells.load b way |> row;
+      let v := cells.load b (p + 6);
+      let _ := match v < 4 with
+        | true  -> cells.store b (p + 6) (v + 2)
+        | false -> 0;
+      count_edges b following rest
     )
 
 // The end of a block looks at those behind it. So an answer holds only as long as they
@@ -279,7 +309,7 @@ let ways_come : bytes -> u32 -> u32 -> bool :=
       )
 
 let flag_of : bytes -> u32 -> u32 :=
-  | b at -> cells.load b (at + 6)
+  | b at -> cells.load b (at + 6) % 2
 
 let start_with : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b n e p -> (
@@ -308,15 +338,28 @@ let blocks : bytes -> u32 -> u32 -> bool :=
 let {pub} start_block : bytes -> u32 -> u32 :=
   | b n -> (
     let e := cells.load b (row n);
-    let m := match n with
+    let p := match n with
       | 0 -> 0
       | _ -> cells.load b (row (flow.parent b n) + 4);
+    let l := learned_of b n;
+    let m := match p < l with
+      | true  -> l
+      | false -> p;
     let _ := cells.store4 b taken e;
     let _ := cells.load b (row n + 2) |> cells.store4 b lost;
     let _ := cells.store4 b here n;
     match m with
       | _ when m < e -> cells.store4 b there e
       | _            -> cells.store4 b there m
+  )
+
+// Room bound learned from a dominating `room < K` branch, or 0 if none.
+let learned_of : bytes -> u32 -> u32 :=
+  | b n -> (
+    let v := cells.load b (row n + 6) / 4 * 4;
+    match v < 8 with
+      | true  -> 0
+      | false -> v
   )
 
 let walk : bytes -> u32 -> u32 -> bool :=
@@ -421,7 +464,70 @@ let at_end : bytes -> u32 -> bool :=
     | words.tail_ref -> cells.load4 b taken = 0
     | words.endless  -> true
     | words.jump     -> all_agree b at
-    | words.switch   -> all_agree b at
+    | words.switch   -> (
+      let _ := learn b at;
+      all_agree b at
+    )
+
+// The "not less" edge of `room <u K` guarantees at least K bytes of entry room when it
+// is the sole incoming edge of a non-entry block.
+let learn : bytes -> u32 -> u32 :=
+  | b last -> (
+    let at := cells.load b (last + 2) |> constants.definition b;
+    match at with
+      | 0 -> 0
+      | _ when code.operation b at = 16 -> match code.type b at with
+        | 0 -> learn_from b last at
+        | _ -> 0
+      | _                               -> 0
+  )
+
+let learn_from : bytes -> u32 -> u32 -> u32 :=
+  | b last at -> (
+    let x := cells.load b (at + 2);
+    let y := cells.load b (at + 4);
+    match constants.is_known b y with
+      | false -> 0
+      | true  -> match is_room b x with
+        | false -> 0
+        | true  -> (
+          let count := cells.load b (last + 4);
+          let way   := chosen b (last + 6) count 0;
+          let t     := cells.load b way;
+          match t with
+            | 0 -> 0
+            | _ when way = chosen b (last + 6) count 1 -> 0
+            | _ -> record_learned b t (constants.low b y)
+        )
+  )
+
+let is_room : bytes -> u32 -> bool :=
+  | b v -> match constants.definition b v with
+    | 0  -> false
+    | at -> code.operation b at = room_left
+
+let chosen : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at left key -> match left with
+    | 0 -> at
+    | _ when cells.load4 b at = key -> at + 4
+    | _ -> chosen b (code.after_edge b (at + 4)) (left - 1) key
+
+let record_learned : bytes -> u32 -> u32 -> u32 :=
+  | b t least -> (
+    let p := row t + 6;
+    let v := cells.load b p;
+    match v / 2 with
+      | 1 -> (
+        let bound := match most < least with
+          | true  -> most
+          | false -> least;
+        let kept := bound / 4 * 4;
+        match kept < 8 with
+          | true  -> 0
+          | false -> cells.store b p (v % 2 + kept)
+      )
+      | _ -> 0
+  )
 
 let all_agree : bytes -> u32 -> bool :=
   | b at -> (
