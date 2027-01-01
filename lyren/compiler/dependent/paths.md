@@ -144,6 +144,8 @@ side can hide the right side of both types. On an actual elision,
 the printer compares the saved right endpoints through projections
 and applications, with one 32-node budget for the walk. When it
 finds a difference, each right endpoint gets its own bounded preview.
+A function `| q -> f q` against another form counts as `f`, and a pair against another
+form is no difference that this walk can name.
 For example, [the library test](../../../tests/compiler/evidence/library.lyr)
 shows “On the right, expected (g n).0, found (g 1).0.” The printer
 leaves an exact fit alone.
