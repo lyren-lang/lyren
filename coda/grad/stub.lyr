@@ -13,7 +13,7 @@ let env.core.(
 let env.std.(text, vec)
 let env.package.(
   grad.graph,
-  grad.graph.(function, hand, refusal, run, store, unsupported),
+  grad.graph.(choose, function, hand, refusal, run, store, unsupported),
   grad.order,
   grad.order.(order),
   grad.read,
@@ -32,6 +32,14 @@ let {pub} role := (
   | tape_length
 )
 
+// What the first result of the function is. The front end lets a caller ask for a status
+// before it does anything else with the results. A tail call hides that.
+let {pub} told := (
+  | hidden
+  | is_status
+  | is_value
+)
+
 // givens has what the stub passes for each input of the function. The results of the
 // stub are a status if shift is 1, those of the function, and then the derivatives for
 // its numbers if wants is true. seed is the place of the result to derive.
@@ -41,6 +49,7 @@ let {pub} stub := (
   givens : vec u32,
   roles  : vec role,
   callee : u32,
+  first  : told,
   shift  : u32,
   wants  : bool,
   seed   : u32,
@@ -54,6 +63,7 @@ let {pub} empty_in : provider -> stub :=
       givens := vec.empty_in p (),
       roles  := vec.empty_in p (),
       callee := graph.nothing,
+      first  := hidden,
       shift  := 0,
       wants  := false,
       seed   := graph.nothing,
@@ -62,15 +72,21 @@ let {pub} empty_in : provider -> stub :=
 let {pub} is_stub : u32 -> ref store -> bool / fail bounds :=
   | n s -> text.starts "@grad_" (string.view s.signatures[n].name)
 
-// The name of the function that stands for the one that a stub calls. No source can have
-// a name with a point.
-let {pub} flat_name : u32 -> ref store -> string / alloc, fail oom, fail bounds :=
-  | n s -> match text.drop_start "@" (string.view s.signatures[n].name) with
-    | some name -> "@flat.${name}"
-    | none      -> ""
+// The name of the function that stands for the one that a stub calls. Two stubs can call
+// the same one, so it has the name of the stub.
+let {pub} flat_name :
+  u32 -> ref store -> string / alloc, fail oom, fail bounds, fail refusal, diverge :=
+  | n s -> (
+    let name := match text.drop_start "@" (string.view s.signatures[n].name) with
+      | some name -> "@flat_${name}"
+      | none      -> "";
+    match graph.find_signature (string.view name) s with
+      | some _ -> fail (unsupported "a second function ${name}")
+      | none   -> name
+  )
 
 let {pub} is_flat : u32 -> ref store -> bool / fail bounds :=
-  | n s -> text.starts "@flat." (string.view s.signatures[n].name)
+  | n s -> text.starts "@flat_grad_" (string.view s.signatures[n].name)
 
 // Read a stub and its call.
 let {pub} understand :
@@ -82,6 +98,7 @@ let {pub} understand :
     vec.truncate 0 x.givens;
     vec.truncate 0 x.roles;
     x.callee := graph.nothing;
+    x.first := hidden;
     keep_all 0 f.inputs x.inputs s;
     order.from f.entry s x.order;
     find_call 0 n m x s;
@@ -113,7 +130,7 @@ let find_call :
     let b := x.order.blocks[k];
     call_in s.blocks[b].first n m x s;
     let _ := match s.blocks[b].ending with
-      | hand (g, xs) -> take_call g xs n m x s
+      | hand (g, xs) -> take_call g xs hidden n m x s
       | _            -> ();
     find_call (k + 1) n m x s
   )
@@ -125,13 +142,17 @@ let call_in :
   | i n m x s when i < vec.len s.code -> (
     let c := s.code[i];
     let _ := match s.ops[c.op].deed with
-      | called g -> take_call g c.inputs n m x s
+      | called g -> (
+        let first := match c.outputs.count with
+          | 0 -> is_value
+          | _ -> asked_from 0 (graph.item c.outputs 0 s) x s;
+        take_call g c.inputs first n m x s
+      )
       | _        -> ();
     call_in c.next n m x s
   )
   | _ _ _ _ _ -> ()
 
-// A call counts if it gets an input of the stub.
 // Let the stub call another function.
 let {pub} call_instead :
   u32 -> ref stub -> mut store ->
@@ -169,13 +190,23 @@ let instead_in :
   )
   | _ _ _ _ -> ()
 
+// Whether the stub chooses by a value.
+let asked_from : u32 -> u32 -> ref stub -> ref store -> told / fail bounds, diverge :=
+  | k v x s when k < vec.len x.order.blocks ->
+    match s.blocks[x.order.blocks[k]].ending with
+      | choose (w, _) when w = v -> is_status
+      | _                        -> asked_from (k + 1) v x s
+  | _ _ _ _ -> is_value
+
+// A call counts if it gets an input of the stub.
 let take_call :
-  u32 -> run -> u32 -> ref library -> mut stub -> ref store ->
+  u32 -> run -> told -> u32 -> ref library -> mut stub -> ref store ->
     () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
-  | g xs n m x s -> match (read.has g m, known 0 0 xs x s) with
+  | g xs first n m x s -> match (read.has g m, known 0 0 xs x s) with
     | (true, (true, some_input)) when 0 < some_input -> match x.callee with
       | c when c = graph.nothing -> (
         x.callee := g;
+        x.first := first;
         keep_all 0 xs x.givens s
       )
       | _ ->

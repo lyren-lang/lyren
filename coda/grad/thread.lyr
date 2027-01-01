@@ -1,0 +1,343 @@
+// Lead a way past a choice that it has decided already. Helpers give a status, and each
+// caller asks for it again, so a failure deep inside passes joins on its way out. The
+// way back would have to remember which way led into each of them, and would enter loops
+// in the middle.
+//
+// A new block sets the inputs of the old one and copies its code, so values are set more
+// than once from here on, and grad_settle has to follow. The head of a loop stays the
+// only way into it.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(i32, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(string),
+)
+let env.std.(num.i32, text, vec)
+let env.package.(
+  grad.code, grad.graph,
+  grad.graph.(arm, choose, function, give, instruction, jump, refusal, run, store),
+  grad.order,
+  grad.order.(order),
+  grad.words.(compared, int32),
+)
+
+// heads and ranks have the numbers of the blocks in the store. arms are those of the
+// store before this changes some. ways are the new blocks that wait for a look at where
+// they lead.
+let {pub} threader := (
+  order : order,
+  ranks : vec u32,
+  heads : vec bool,
+  arms  : vec arm,
+  ways  : vec u32,
+)
+
+// More code than this is not copied to save a question.
+let most_copied : u32 := 16
+
+let {pub} empty_in : provider -> threader :=
+  | p ->
+    threader (
+      order := order.empty_in p,
+      ranks := vec.empty_in p (),
+      heads := vec.empty_in p (),
+      arms  := vec.empty_in p (),
+      ways  := vec.empty_in p (),
+    )
+
+let {pub} thread_ways :
+  ref function -> mut threader -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | f x s -> (
+    order.from f.entry s x.order;
+    vec.truncate 0 x.ranks;
+    vec.fill (u32 0) (vec.len s.blocks) x.ranks;
+    vec.truncate 0 x.heads;
+    vec.fill false (vec.len s.blocks) x.heads;
+    vec.truncate 0 x.arms;
+    keep_arms 0 x s;
+    vec.truncate 0 x.ways;
+    rank_all 0 x;
+    each_block 0 finding x s;
+    each_block 0 leading x s;
+    follow x s
+  )
+
+let rank_all : u32 -> mut threader -> () / fail bounds, state, diverge :=
+  | k x when k < vec.len x.order.blocks -> (
+    x.ranks[x.order.blocks[k]] := k;
+    rank_all (k + 1) x
+  )
+  | _ _ -> ()
+
+let keep_arms :
+  u32 -> mut threader -> ref store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | a x s when a < vec.len s.arms -> (
+    let _ := graph.put s.arms[a] x.arms;
+    keep_arms (a + 1) x s
+  )
+  | _ _ _ -> ()
+
+let arm_at : u32 -> ref threader -> ref store -> arm / fail bounds :=
+  | a x _ when a < vec.len x.arms -> x.arms[a]
+  | a _ s -> s.arms[a]
+
+let pass := (
+  | finding
+  | leading
+)
+
+let each_block :
+  u32 -> pass -> mut threader -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k which x s when k < vec.len x.order.blocks -> (
+    let b := x.order.blocks[k];
+    each_arm 0 b (order.arms_of b s) which x s;
+    each_block (k + 1) which x s
+  )
+  | _ _ _ _ -> ()
+
+let each_arm :
+  u32 -> u32 -> run -> pass -> mut threader -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k b arms which x s when k < arms.count -> (
+    let a := arms.start + k;
+    let _ := match which with
+      | finding -> note_head b s.arms[a].to x
+      | leading -> lead a x s;
+    each_arm (k + 1) b arms which x s
+  )
+  | _ _ _ _ _ _ -> ()
+
+let note_head : u32 -> u32 -> mut threader -> () / fail bounds, state :=
+  | b to x -> match (x.ranks[to], x.ranks[b]) with
+    | (later, now) when later ≤ now -> (
+      x.heads[to] := true;
+    )
+    | _                             -> ()
+
+// A new block may lead to another one that it decides.
+let follow :
+  mut threader -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | x s -> match vec.pop x.ways with
+    | none   -> ()
+    | some b -> (
+      let way := u32 b;
+      each_arm 0 way (order.arms_of way s) leading x s;
+      follow x s
+    )
+
+// Send an arm to a copy of its block that has only the way to take.
+let lead :
+  u32 -> mut threader -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | a x s -> (
+    let it     := arm_at a x s;
+    let to     := it.to;
+    let inputs := it.inputs;
+    match (x.heads[to], s.blocks[to].ending) with
+      | (true, _) -> ()
+      | (_, jump arms) -> match s.blocks[to].first with
+        | n when n = graph.nothing -> go_past a to inputs arms.start x s
+        | _                        -> ()
+      | (_, choose (v, arms)) -> (
+        let way := match is_short 0 s.blocks[to].first s with
+          | true  -> taken 0 arms (held v to inputs s) s
+          | false -> graph.nothing;
+        match way with
+          | w when w = graph.nothing -> ()
+          | w -> go_past a to inputs w x s
+      )
+      | (_, give xs) -> match says_failed to xs inputs s with
+        | true  -> give_at_once a to inputs xs s
+        | false -> ()
+      | _            -> ()
+  )
+
+let is_short : u32 -> u32 -> ref store -> bool / fail bounds, diverge :=
+  | k n s when n < vec.len s.code ∧ k < most_copied -> is_short (k + 1) s.code[n].next s
+  | k _ _ when k < most_copied -> true
+  | _ _ _ -> false
+
+// What a value is in a block that gets these inputs: a literal as far as that is known.
+let held :
+  u32 -> u32 -> run -> mut store ->
+    u32 / alloc, fail oom, fail bounds, state, diverge :=
+  | v to inputs s -> match brought 0 v s.blocks[to].inputs inputs s with
+    | x when x = v -> compared_at s.blocks[to].first v to inputs s
+    | x            -> x
+
+// The input for a value that the block gets, if it is a literal, and else the value.
+let brought : u32 -> u32 -> run -> run -> ref store -> u32 / fail bounds, diverge :=
+  | k v params inputs s when k < params.count -> match graph.item params k s with
+    | p when p = v -> match graph.item inputs k s with
+      | x when graph.literal_base ≤ x -> x
+      | _                             -> v
+    | _            -> brought (k + 1) v params inputs s
+  | _ v _ _ _ -> v
+
+let compared_at :
+  u32 -> u32 -> u32 -> run -> mut store ->
+    u32 / alloc, fail oom, fail bounds, state, diverge :=
+  | n v to inputs s when n < vec.len s.code -> (
+    let c := s.code[n];
+    match (c.outputs.count, s.ops[c.op].deed) with
+      | (1, compared) -> match graph.item c.outputs 0 s with
+        | y when y = v -> compared_as c v to inputs s
+        | _            -> compared_at c.next v to inputs s
+      | _             -> compared_at c.next v to inputs s
+  )
+  | _ v _ _ _ -> v
+
+// Literals with the same text have the same number.
+let compared_as :
+  instruction -> u32 -> u32 -> run -> mut store ->
+    u32 / alloc, fail oom, fail bounds, state, diverge :=
+  | c v to inputs s -> (
+    let params := s.blocks[to].inputs;
+    let left   := brought 0 (graph.item c.inputs 0 s) params inputs s;
+    let right  := brought 0 (graph.item c.inputs 1 s) params inputs s;
+    let same   := decide_bool (left = right);
+    match (graph.is_literal left, graph.is_literal right) with
+      | (true, true) -> match (string.view s.ops[c.op].text, same) with
+        | ("$ = $", true)  -> code.number 1 s
+        | ("$ = $", false) -> code.number 0 s
+        | ("$ ≠ $", true)  -> code.number 0 s
+        | ("$ ≠ $", false) -> code.number 1 s
+        | _                -> v
+      | _            -> v
+  )
+
+// The arm for a literal, or nothing if the value is none.
+let taken : u32 -> run -> u32 -> ref store -> u32 / fail bounds, diverge :=
+  | k arms v s when k < arms.count ∧ graph.literal_base ≤ v -> (
+    match (s.arms[arms.start + k].case, number_of v s) with
+      | (_, none) -> graph.nothing
+      | (none, _) -> arms.start + k
+      | (some n, some m) when n = m -> arms.start + k
+      | _                           -> taken (k + 1) arms v s
+  )
+  | _ _ _ _ -> graph.nothing
+
+let number_of : u32 -> ref store -> option i32 / fail bounds :=
+  | v s when graph.literal_base ≤ v ∧ v < graph.nothing ->
+    match text.cut ":" (string.view (graph.spelled v s)) with
+      | some (digits, "i32") -> match i32.parse digits with
+        | ok n  -> some n
+        | err _ -> none
+      | _                    -> none
+  | _ _ -> none
+
+// Whether a block gives a status other than 0 and does nothing else.
+let says_failed : u32 -> run -> run -> ref store -> bool / fail bounds, diverge :=
+  | to xs inputs s when 1 < xs.count -> match s.blocks[to].first with
+    | n when n = graph.nothing -> (
+      let v := brought 0 (graph.item xs 0 s) s.blocks[to].inputs inputs s;
+      match number_of v s with
+        | some 0 -> false
+        | some _ -> true
+        | none   -> false
+    )
+    | _                        -> false
+  | _ _ _ _ -> false
+
+let go_past :
+  u32 -> u32 -> run -> u32 -> mut threader -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | a to inputs way x s -> (
+    let b      := code.new_block s;
+    let params := s.blocks[to].inputs;
+    set_inputs b params inputs s;
+    copy_code s.blocks[to].first b s;
+    let it     := arm_at way x s;
+    let brings := known_of it.inputs params inputs s;
+    code.go_with b it.to brings s;
+    turn a b s;
+    let _ := graph.put b x.ways;
+    ()
+  )
+
+let give_at_once :
+  u32 -> u32 -> run -> run -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | a to inputs xs s -> (
+    let b      := code.new_block s;
+    let params := s.blocks[to].inputs;
+    set_inputs b params inputs s;
+    let gives := known_of xs params inputs s;
+    s.blocks[b].ending := give gives;
+    turn a b s
+  )
+
+let turn : u32 -> u32 -> mut store -> () / fail bounds, state :=
+  | a b s -> (
+    s.arms[a].to := b;
+    s.arms[a].inputs := graph.none_of;
+  )
+
+// The inputs of a block take their values at once, and one can be brought for another.
+let set_inputs :
+  u32 -> run -> run -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | b params inputs s -> (
+    let first := vec.len s.kinds;
+    hold_all 0 b inputs s;
+    set_all 0 first b params s
+  )
+
+let hold_all :
+  u32 -> u32 -> run -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k b inputs s when k < inputs.count -> (
+    let v    := graph.item inputs k s;
+    let kind := graph.kind_of v s;
+    let _    := code.make_1 b kind "copy $" v s;
+    hold_all (k + 1) b inputs s
+  )
+  | _ _ _ _ -> ()
+
+let set_all :
+  u32 -> u32 -> u32 -> run -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k first b params s when k < params.count -> (
+    let v := graph.item params k s;
+    code.copy b v (first + k) s;
+    set_all (k + 1) first b params s
+  )
+  | _ _ _ _ _ -> ()
+
+let copy_code :
+  u32 -> u32 -> mut store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | n b s when n < vec.len s.code -> (
+    let c := s.code[n];
+    graph.emit b c.op c.inputs c.outputs s;
+    copy_code c.next b s
+  )
+  | _ _ _ -> ()
+
+// A list with the literals that the inputs of a block bring for its values.
+let known_of :
+  run -> run -> run -> mut store ->
+    run / alloc, fail oom, fail bounds, state, diverge :=
+  | xs params inputs s -> (
+    let start := graph.mark s;
+    add_known 0 xs params inputs s;
+    graph.since start s
+  )
+
+let add_known :
+  u32 -> run -> run -> run -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs params inputs s when k < xs.count -> (
+    let x := brought 0 (graph.item xs k s) params inputs s;
+    graph.add x s;
+    add_known (k + 1) xs params inputs s
+  )
+  | _ _ _ _ _ -> ()
