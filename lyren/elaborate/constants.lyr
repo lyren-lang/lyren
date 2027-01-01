@@ -1,14 +1,93 @@
 // comptime e has the type of e and none of its effects, since e has run
 // before the program does. e may fail, in which case it has no value and
 // the build stops, by chapter 16, but it logs nothing and draws no entropy.
-// Chapter 52 also admits confined storage. This stage has no general
-// check for it across calls. The group filter has checked that e uses
+// Chapter 52 also admits confined storage. The group filter has checked that e uses
 // no local of the program. The generator lowers a literal of the value.
 // A none or an err e does not tell all of its type, and neither does the
 // number of a fin or the text of a str, so it learns the type from here.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
+
+// Keep state evidence separate from the written row, which still binds every
+// ordinary caller. Zero means no state observed. A checked call on a local
+// cell gives private_access, a region names the only outside access, and
+// effect_state stands for unknown or multiple regions.
+let private_access := 1
+
+let start_access : bytes -> u32 :=
+  | e -> (
+    let saved := load_word e access_region;
+    let _     := store_word e access_region 0;
+    saved
+  )
+
+let note_access : bytes -> u32 -> u32 :=
+  | e word -> match row_has word effect_state with
+    | false -> 0
+    | true  -> (
+      let old   := load_word e access_region;
+      let names := names_of word;
+      let name  := first_name e names;
+      let next  := match true with
+        | _ when opposite (is_region name) -> effect_state
+        | _ when 0 < later_names e names   -> effect_state
+        | _ when old < effect_state        -> name
+        | _ when old = name                -> name
+        | _                                -> effect_state;
+      store_word e access_region next
+    )
+
+let cell_region : bytes -> u32 -> u32 :=
+  | e arrow -> (
+    let input := resolve e (type_first e arrow);
+    match type_kind e input with
+      | 8 when type_kind e (resolve e (type_first e input)) = type_cell ->
+        type_second e input
+      | _                                                               -> 0
+  )
+
+// Only a single clause taking one cell loan has this summary. A call back
+// into a group still being checked sees no evidence for its unfinished member.
+let keep_confinement : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e index sole ty -> match true with
+    | _ when sole = 0                 -> 0
+    | _ when elaborate_failed e       -> 0
+    | _ when opposite (is_arrow e ty) -> 0
+    | _ when is_arrow e (resolve e (type_second e ty)) -> 0
+    | _ -> (
+      let region := cell_region e ty;
+      let access := load_word e access_region;
+      match true with
+        | _ when opposite (is_region region) -> 0
+        | _ when access < effect_state       -> put (e, confined_calls + index, 1)
+        | _ when access = region             -> put (e, confined_calls + index, 1)
+        | _                                  -> 0
+    )
+
+// Use the fresh region of this call, after lending has solved it. Never
+// transfer a declaration's evidence to a callback or a shadowing local.
+let refine_access : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e head arrow before -> (
+    let name   := unwrapped b head;
+    let index  := meaning_mark e name - declared_mark - 1;
+    let region := cell_region e arrow;
+    match true with
+      | _ when opposite (node_kind b name = tree_name)  -> 0
+      | _ when opposite (noted_type e name = arrow)     -> 0
+      | _ when opposite (index < declaration_count e)   -> 0
+      | _ when opposite (declaration_state e index = 2) -> 0
+      | _ when get (e, confined_calls + index) = 0      -> 0
+      | _ when opposite (is_region region)              -> 0
+      | _ -> (
+        let actual := call_name e region;
+        let _      := store_word e access_region before;
+        match actual with
+          | 0 when before = 0 ->
+            store_word e access_region private_access
+          | _                 -> note_access e actual
+      )
+  )
 
 let value_at_build : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node expected -> (
@@ -19,10 +98,15 @@ let value_at_build : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when opposite (descend e at) -> 0
       | _ when expected = 0            -> ascend e (synth b e inner use_consume)
       | _                              -> ascend e (checked_as b e inner expected);
-    let found := body_effects e;
-    let _     := end_effects e saved;
-    let _     := tell_stage b e node ty;
+    let found := match load_word e access_region = private_access with
+      | true  -> row_without e (body_effects e) effect_state
+      | false -> body_effects e;
+    let _ := end_effects e saved;
+    let _ := tell_stage b e node ty;
     match true with
+      | _ when contains e ty content_cell ->
+        reject_rule e rule_stage (node_start b node)
+      | _ when row_has found effect_state -> reject_rule e rule_effect at
       | _ when word_fits e found (effect_fail + effect_alloc) -> ty
       | _ when row_has found effect_log  -> reject_rule e rule_effect at
       | _ when row_has found effect_asks -> reject_rule e rule_effect at
@@ -31,7 +115,7 @@ let value_at_build : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 // The code of a splice. A build computes it and the program runs what it holds, so the
 // code comes without an effect of its own. The effects of what it holds stand on its
-// arrow, and the use of the code brings them. Here the code is computed in its place, and
+// arrow. Using the code brings them. Here the code is computed in its place, and
 // without an effect nobody can tell the two apart. What a build does with a failure or
 // another effect is no chapter's rule yet, so those are unsupported.
 let code_to_splice : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -50,6 +134,40 @@ let code_to_splice : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when row_has found effect_asks -> reject_rule e rule_effect at
       | _                                -> unsupported e missing_effect_set at
   )
+
+// A shared cell is unsupported even if nothing uses it. In a staged unit
+// keep checking so an access from the build can be rejected at the demand.
+let check_shared_cell : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e ty at -> match true with
+    | _ when opposite (type_kind e (resolve e ty) = type_cell) ->
+      unsupported e missing_sync at
+    | _ when 0 < load_word e shared_cell -> ty
+    | _ when has_build b (load_word b 20 - 20) -> (
+      let _ := store_word e shared_cell (at + 1);
+      ty
+    )
+    | _                                        -> unsupported e missing_sync at
+
+let finish_shared_cell : bytes -> u32 :=
+  | e -> match load_word e shared_cell with
+    | 0 -> 0
+    | n -> unsupported e missing_sync (n - 1)
+
+let has_build : bytes -> u32 -> bool :=
+  | b node -> match true with
+    | _ when node < syntax_node_base         -> false
+    | _ when stage_mark b node = stage_value -> true
+    | _                                      -> has_build b (node - 20)
+
+let declared_state : bytes -> bytes -> u32 -> u32 :=
+  | b e place -> match true with
+    | _ when load_word e shared_cell = 0              -> 0
+    | _ when opposite (node_kind b place = tree_name) -> 0
+    | _ -> match find_declaration b e place with
+      | 0 -> 0
+      | n when type_kind e (resolve e (declaration_type e (n - 1))) = type_cell ->
+        effect_state
+      | _                                                                       -> 0
 
 // A row for the type of a comptime e under its node, as bind_unwritten makes for a let.
 let tell_stage : bytes -> bytes -> u32 -> u32 -> u32 :=
