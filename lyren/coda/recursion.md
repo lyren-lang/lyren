@@ -134,6 +134,19 @@ tail call as one that waits if the callee has a loan or a function among its inp
 value is called, or if the program has destructors. A function that asks without need still
 gives its frame back in front of such a call, so a loop stays in constant room.
 
+An input can have a letter where an instance takes a loan. The scan keeps the
+component of each declaration until the functions have been lowered. If a call
+at the end turns out to lend something in the caller's frame, and the two
+declarations belong to the same component, the caller gets a question at its
+entry if it has none yet. A command needs that question only if it still has
+a frame after the small places have become values. In [the tests][loans],
+`deep_loan_instance` first gives `turn` a boolean in a pair. The next call
+gives it a slice of a local array. In `deep_loan_apart` the slice goes to a
+different recursion. Asking there would leave too little room for `fill`.
+In `deep_loan_box` the local array goes away and the command keeps its heap.
+
+[loans]: ../../tests/compiler/coda/next/deep_programs.txt
+
 When the function is finished, its calls are known. If it calls nobody but itself, and only
 at its end, and keeps nothing in memory, it loses the question again, and the frame of 64
 bytes that came with it. `shorter` does in this walk:

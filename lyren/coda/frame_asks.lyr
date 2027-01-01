@@ -19,6 +19,10 @@ let fr_body_off := fr_meta_base + 132
 // The most room that a function that asks takes until the next one does, or 0 if none asks.
 let fr_asked_most_off := fr_meta_base + 136
 
+// In fr_force_off, behind the two marks of fr_decls_mark. A loan found in
+// an instance may still lose its place when the frame becomes values.
+let fr_lent_force := 3
+
 // A function that asks needs so much, or more for a large frame. It serves all calls below
 // that do not ask.
 let fr_ask_bytes := 65536
@@ -92,20 +96,87 @@ let fr_asks : bytes -> u32 -> u32 -> u32 :=
     | _ when fn_id < dr_fn_base      -> 0
     | _                              -> 1
 
+// A letter in the declaration can stand for a loan in this instance. Only now
+// do we know that a call at the end waits. It needs a question if it can come
+// back here. A question outside the cycle can refuse a wide frame below it.
+let fr_lent_cycle : bytes -> u32 -> u32 :=
+  | f index -> match true with
+    | _ when load_word f fr_deep_off = 0  -> 0
+    | _ when 0 < load_word f fr_force_off -> 0
+    | _ -> (
+      let own := inst_decl_of_fn f (load_word f fr_here_off);
+      let to  := inst_decl_of_fn f index;
+      match true with
+        | _ when opposite (own < elaborate_declaration_limit) -> 0
+        | _ when opposite (to < elaborate_declaration_limit)  -> 0
+        | _ when load_word f (fr_decl_group own) = 0          -> 0
+        | _ when load_word f (fr_decl_group own) = load_word f (fr_decl_group to) ->
+          store_word f fr_force_off fr_lent_force
+        | _                                                                       -> 0
+    )
+
+// A command uses the stack of the engine for calls that keep no linear memory,
+// just as in fr_scc_grows. A needless question could take all of its heap.
+let fr_ask_lent : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f own at -> match load_word f fr_force_off with
+    | mark when mark = fr_lent_force -> match true with
+      | _ when elaborate_failed e -> 0
+      | _ when 0 < own            -> fr_late_question e f at
+      | _ when is_command f       -> store_word f fr_force_off 0
+      | _                         -> fr_late_question e f at
+    | _                              -> 0
+
+// Move the parameters to a new entry, keeping their value numbers. Only the
+// order of the blocks changes, so all edges in the body keep their targets.
+let fr_late_question : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match ir_block_limit < load_word f ir_blk_count_off + 2 with
+    | true  -> exhausted e limit_steps at
+    | false -> (
+      let count  := load_word f ir_emit_count_off;
+      let resume := ir_cur_blk f;
+      let body   := load_word f fr_body_off;
+      let row    := ir_blk_row body;
+      let ask    := ir_new_block e f 0 0 at;
+      let full   := ir_new_block e f 0 0 at;
+      let _      := data_copy_bytes f f (ir_blk_row ask) row 12;
+      let _      := store_word f (row + 4) 0;
+      let _      := fr_shift_body f count;
+      let _      := store_word f ir_emit_count_off 0;
+      let _      := ir_enter_block f ask;
+      let _      := fr_check_room e f at full body;
+      let _      := store_word f ir_emit_count_off (count + 2);
+      let _      := store_word f ir_cur_blk_off resume;
+      store_word f fr_force_off 1
+    )
+
+let fr_shift_body : bytes -> u32 -> u32 :=
+  | f n -> match n with
+    | 0 -> 0
+    | _ -> (
+      let p := ir_emit_base + (n - 1) * 4;
+      let _ := store_word f (p + 8) (load_word f p);
+      fr_shift_body f (n - 1)
+    )
+
 // End the current block with the question, and go on in the one behind it.
 let fr_ask_room : bytes -> bytes -> u32 -> u32 :=
   | e f at -> (
     let full_b := ir_new_block e f 0 0 at;
     let body_b := ir_new_block e f 0 0 at;
-    let left   := emit_room e f at;
-    let asked  := emit_const32 e f fr_ask_bytes at;
-    let _      := store_word f fr_asks_off (load_word f ir_inst_count_off);
-    let few    := emit_binary e f op_lt_u left asked at;
-    let _      := ir_end_test e f few full_b 0 0 body_b 0 0;
-    let _      := ir_enter_block f full_b;
-    let _      := emit_call e f fr_full_id 0 0 0 at;
-    let _      := ir_end_trap f;
+    let _      := fr_check_room e f at full_b body_b;
     ir_enter_block f body_b
+  )
+
+let fr_check_room : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f at full_b body_b -> (
+    let left  := emit_room e f at;
+    let asked := emit_const32 e f fr_ask_bytes at;
+    let _     := store_word f fr_asks_off (load_word f ir_inst_count_off);
+    let few   := emit_binary e f op_lt_u left asked at;
+    let _     := ir_end_test e f few full_b 0 0 body_b 0 0;
+    let _     := ir_enter_block f full_b;
+    let _     := emit_call e f fr_full_id 0 0 0 at;
+    ir_end_trap f
   )
 
 // Take the question back from a function without a frame that calls nobody but itself, and
@@ -261,6 +332,9 @@ let fr_mark_components : bytes -> bytes -> u32 -> u32 :=
     let _ := fr_components e f n fr_decl_graph;
     0
   )
+
+let fr_decl_group : u32 -> u32 :=
+  | v -> fr_group_base + 4 * v
 
 // A cycle of calls that wait and do not ask. The first answer goes away with an R.
 let fr_refuse_cycle : bytes -> bytes -> u32 -> u32 :=
