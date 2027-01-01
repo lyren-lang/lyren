@@ -1,0 +1,187 @@
+// MEM.ADDR - 21, Borrowing, and 23, Provenance. Edge cases for loans returned through
+// options, mixed records, guarded clauses and closures.
+
+// An option loan preserves the address on `some` and takes the `none` branch cleanly.
+let option_loan_branches := (
+  id := "MEM.ADDR.256",
+  source := raw """
+    let outer := (
+      x : u32,
+      y : u32
+    )
+
+    let addr : ref u32 -> u64 / address_observation :=
+      | r -> ptr.address (ptr.from_ref r)
+
+    let maybe : ref outer -> option (ref u32) :=
+      | r -> match r.x with
+        | 0 -> none
+        | _ -> some r.x
+
+    let check : ref outer -> u64 / address_observation :=
+      | o -> match maybe o with
+        | some p -> addr p - addr o.x
+        | none   -> 99
+
+    let main :=
+      | () -> (
+        let a := outer (x := 0, y := 2);
+        let b := outer (x := 7, y := 2);
+        (check a, check b)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(99, 0)", native := pass),
+)
+
+// A record with mixed `ref` and value fields keeps each loan's address while copying
+// its value fields into distinct storage.
+let mixed_loan_record := (
+  id := "MEM.ADDR.257",
+  source := raw """
+    let big := (
+      k : u32,
+      w : u32
+    )
+
+    let outer := (
+      x : u32,
+      b : big
+    )
+
+    let view := (
+      tag  : u32,
+      r    : ref big,
+      n    : ref u32,
+      copy : big
+    )
+
+    let addr : ref u32 -> u64 / address_observation :=
+      | r -> ptr.address (ptr.from_ref r)
+
+    let of : ref outer -> view :=
+      | o -> view (tag := 3, r := o.b, n := o.x, copy := o.b)
+
+    let main :=
+      | () -> (
+        let o          := outer (x := 5, b := big (k := 7, w := 8));
+        let v          := of o;
+        let same_r     := addr v.r.w - addr o.b.w;
+        let same_n     := addr v.n - addr o.x;
+        let alias_copy := addr v.copy.w - addr o.b.w < 1;
+        (same_r, same_n, alias_copy, v.tag + v.n + v.r.w + v.copy.k)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(0, 0, false, 23)", native := pass),
+)
+
+// A guarded multi-clause function preserves the lent field address on both branches.
+let guarded_clause_branches := (
+  id := "MEM.ADDR.258",
+  source := raw """
+    let big := (
+      k : u32,
+      w : u32
+    )
+
+    let addr : ref u32 -> u64 / address_observation :=
+      | r -> ptr.address (ptr.from_ref r)
+
+    let chosen : ref big -> ref u32 :=
+      | r when r.w < r.k -> r.k
+      | r                -> r.w
+
+    let main :=
+      | () -> (
+        let a  := big (k := 9, w := 4);
+        let b  := big (k := 7, w := 8);
+        let d1 := addr (chosen a) - addr a.k;
+        let d2 := addr (chosen b) - addr b.w;
+        (d1, d2, chosen a + 0, chosen b + 0)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(0, 0, 9, 8)", native := pass),
+)
+
+// A closure returning a nested tuple of loans preserves every lent part's address.
+let closure_nested_tuple_loans := (
+  id := "MEM.ADDR.259",
+  source := raw """
+    let big := (
+      k : u32,
+      w : u32
+    )
+
+    let outer := (
+      x : u32,
+      b : big
+    )
+
+    let addr : ref u32 -> u64 / address_observation :=
+      | r -> ptr.address (ptr.from_ref r)
+
+    let run : ref outer -> (u64, u64, u32) / address_observation :=
+      | r -> (
+        let f : () -> (ref big, (ref u32, u32)) :=
+          | () -> (r.b, (r.x, r.b.k));
+        let (b, (x, k)) := f ();
+        (addr b.w - addr r.b.w, addr x - addr r.x, k)
+      )
+
+    let main :=
+      | () -> (
+        let o := outer (x := 1, b := big (k := 7, w := 8));
+        run o
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(0, 0, 7)", native := pass),
+)
+
+// Calling a loan-capturing closure more than once keeps the same lent place, while a
+// value-returning closure produces distinct copies.
+let closure_captured_twice := (
+  id := "MEM.ADDR.260",
+  source := raw """
+    let big := (
+      k : u32,
+      w : u32
+    )
+
+    let outer := (
+      x : u32,
+      b : big
+    )
+
+    let addr : ref u32 -> u64 / address_observation :=
+      | r -> ptr.address (ptr.from_ref r)
+
+    let lent_twice :=
+      | (r : ref big) : (u64, u64, u32) / address_observation -> (
+        let f :=
+          | () -> r;
+        let dw := addr (f ()).w - addr r.w;
+        let dk := addr (f ()).k - addr r.k;
+        (dw, dk, (f ()).w)
+      )
+
+    let copied_twice :=
+      | (r : ref outer) : (bool, bool) / address_observation -> (
+        let g :=
+          | () -> r.b;
+        let c1 := g ();
+        let c2 := g ();
+        (addr c1.w - addr r.b.w < 1, addr c1.w - addr c2.w < 1)
+      )
+
+    let main :=
+      | () -> (
+        let o := outer (x := 1, b := big (k := 7, w := 8));
+        (lent_twice o.b, copied_twice o)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "((0, 0, 8), (false, false))", native := pass),
+)
