@@ -126,9 +126,14 @@ For immutable positions use [sparse_bit_vector](sparse_bit_vector.lyr).
 [0, length). Duplicates, descending input and positions past the last bit
 fail with `bounds`. All the queries on `bit_vector` above apply unchanged.
 The index stores only the ones in an [Elias–Fano sequence](#integer-sequences).
-For `select0 k`, count the ones whose position minus their index is at most k
-by binary search. The answer is k plus this count. A longer zero suffix
-needs no extra storage. See the [sparse queries](../../../.x/bench/sparse-queries.md)
+With m ones, zero k lies in [k, k + m]. The ranks at both ends bound the
+number of preceding ones. Within those bounds, `select0 k` finds the first
+i with position[i] − i > k, taking m if there is none. The answer is k + i.
+The two ranks can agree, in which case there is no binary search.
+
+`next0` and `prev0` check the candidate bit while finding its rank. If it is
+one, only the positions on the requested side can affect the answer. A
+longer zero suffix needs no extra storage. See the [sparse queries](../../../.x/bench/sparse-queries.md)
 and [dense comparison](../../../.x/bench/succinct-indexes.md).
 
 For changing subsets of the full `u32` range use [roaring_bitmap](roaring_bitmap.lyr).
@@ -157,13 +162,16 @@ Choose by what needs to stay in order.
   `ceil(n * w / 32)` words. `zeros_in p w n` takes widths 0 through 32.
   Width zero stores only zeros. `set i x v` changes a field in one or two
   words. An invalid index or a value too wide gives false without a write.
-  `at i v` gives the value or none. `width v` and `len v` give w and n.
+  `at i v` gives the value or none. It shifts a pair of adjacent words,
+  reading a missing second word as zero. `width v` and `len v` give w and n.
 - [elias_fano](elias_fano.lyr) takes a nondecreasing slice with duplicates
   through `from_in p xs`. For n items with maximum M, the low width w is the
   largest integer with n × 2^w ≤ M, or zero when none exists or n is zero.
   The low w bits go into a packed vector. Item i sets bit i + (xs[i] >> w)
   in a bit vector. Select recovers the high bits. Two zero delimiters bound
-  the bucket to search in the low fields.
+  the bucket to search in the low fields. Rank recognizes an empty bucket
+  from its first bit. It can recognize a singleton from two bits in one
+  word. A one in the last bit of a word needs the full delimiter search.
 - [wavelet_matrix](wavelet_matrix.lyr) takes a slice in any order through
   `from_in p xs`. Each bit of the maximum's width contributes one level of
   n bits. The builder packs 32 bits per word and merges adjacent levels

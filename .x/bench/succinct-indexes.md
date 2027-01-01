@@ -45,6 +45,7 @@ done
 ## Apple M5
 
 Development build based on `8e4c6e4ebd`, macOS 26.6.2, native AArch64.
+These are the initial measurements before [optimizing sparse queries](sparse-queries.md).
 The table shows milliseconds per batch, median [25th, 75th percentile]
 over 32 runs after three warm-ups. Quartiles use linear interpolation.
 Rows run in source order in each process. The line index build takes only
