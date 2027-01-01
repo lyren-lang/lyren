@@ -120,10 +120,12 @@ let more_options : u32 -> native_room -> u32 -> (native_room, program_aim, u32) 
             more_options (at + 2) (native_room (memory, stack, asked)) target
           )
           | false -> (
-            let _ := counts_steps memory stack target limit;
-            match target with
-              | 0 -> (room, for_host, at)
-              | _ -> (room, aim_named target, at)
+            let _   := counts_steps memory stack target limit;
+            let aim := match target with
+              | 0 -> for_host
+              | _ -> aim_named_for memory target;
+            let _ := check_memory_aim memory aim;
+            (room, aim, at)
           )
         | _ -> (
           let _ := match memory with
@@ -164,10 +166,31 @@ let counts_steps : memory_choice -> u32 -> u32 -> step_choice -> u32 :=
     | asked_limit _ -> (
       let _ := match memory with
         | asked_frames _ -> fail "Choose either --steps or --frame-room."
+        | asked_memory n -> match 32 < n with
+          | true  -> fail
+            "--memory above 4096 MiB requires direct native compilation; omit --steps."
+          | false -> match 30 < n with
+            | true  -> fail "--steps supports --memory up to 1024 MiB. Omit --steps."
+            | false -> 0
         | _              -> 0;
       let _ := ensure (stack = 0) "Choose either --steps or --stack.";
       ensure (target = 0) "Choose either --steps or --target."
     )
+
+// Refuse --memory sizes past what a target or the generator can build, before compilation.
+let check_memory_aim : memory_choice -> program_aim -> u32 :=
+  | memory aim -> match memory with
+    | asked_memory n -> match 30 < n with
+      | false -> 0
+      | true  -> match way_to aim with
+        | 0 -> fail (memory_target_limit n)
+        | _ -> 0
+    | _              -> 0
+
+let memory_target_limit : u32 -> bytes :=
+  | power -> match 32 < power with
+    | true  -> "--memory above 4096 MiB exceeds the 4 GiB limit of this target."
+    | false -> "--memory above 1024 MiB requires direct native compilation."
 
 let memory_option : u32 -> (memory_choice, u32) :=
   | at -> match option at with
@@ -185,12 +208,29 @@ let memory_option : u32 -> (memory_choice, u32) :=
       (asked_memory power, at + 2)
     )
     | word when matches word "--generator"  -> (
-      let power := option (at + 1) |> memory_power;
+      let power := option (at + 1) |> generator_memory_power;
       (asked_generator power, at + 2)
     )
     | _                                     -> (usual_memory, at)
 
 let memory_power : u32 -> u32 :=
+  | mib -> match mib with
+    | _ when matches mib "16"    -> 24
+    | _ when matches mib "32"    -> 25
+    | _ when matches mib "64"    -> 26
+    | _ when matches mib "128"   -> 27
+    | _ when matches mib "256"   -> 28
+    | _ when matches mib "512"   -> 29
+    | _ when matches mib "1024"  -> 30
+    | _ when matches mib "2048"  -> 31
+    | _ when matches mib "4096"  -> 32
+    | _ when matches mib "8192"  -> 33
+    | _ when matches mib "16384" -> 34
+    | _ when matches mib "32768" -> 35
+    | _ when matches mib "65536" -> 36
+    | _ -> fail "Expected a power of two from 16 to 65536 for the MiB of --memory."
+
+let generator_memory_power : u32 -> u32 :=
   | mib -> match mib with
     | _ when matches mib "16"   -> 24
     | _ when matches mib "32"   -> 25
@@ -317,6 +357,18 @@ let fitted_program :
 let frame_refusal : bytes -> direct_reason -> u32 :=
   | files why -> (
     let lead := literal "--frame-room requires direct native compilation";
+    let note := direct_note files why;
+    match length note with
+      | 0 -> fatal 0 0 lead
+      | _ -> fatal 0 0 (cat lead (literal " but ") note)
+  )
+
+// Sizes above 1024 MiB cannot fall back to the 32-bit generator.
+let memory_refusal : bytes -> u32 -> direct_reason -> u32 :=
+  | files power why -> (
+    let lead := literal (match 32 < power with
+      | true  -> "--memory above 4096 MiB requires direct native compilation"
+      | false -> "--memory above 1024 MiB requires direct native compilation");
     let note := direct_note files why;
     match length note with
       | 0 -> fatal 0 0 lead

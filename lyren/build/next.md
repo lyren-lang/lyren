@@ -511,14 +511,17 @@ does not trigger this write.
 
 `lyr run FILE... [-- ARGS...]` executes natively with live args/stdin/files via
 [host module](../std/next/host.md) (e.g. `lyr run tests/next/host/cat.lyr -- tests/next/host/cat.txt`).
-`--memory MIB` says how much memory the program has: `16`, `32`, `64`, `128`, `256`, `512`
-or `1,024` MiB. Without it a program of the direct compiler has
+`--memory MIB` says how much memory the program has: a power of two from `16` to `65536`
+MiB. Sizes up to `4096` MiB keep 4-byte addresses; sizes above `4096` MiB (`8192` to
+`65536` MiB) use 8-byte pointers on 64-bit direct native targets without falling back to
+the generator, and are refused upfront on 32-bit, WASI, component, or `--steps` builds.
+Without it a program of the direct compiler has
 [2,000 MiB](../coda/programs.md#large-blocks), and one of the
 [generator](../generate/program.md) `256` MiB, or `15` MiB with
 [other workers](../generate/turns.md#tasks-on-other-workers). The frames and the texts of
 the program are a part of it. Pages that nobody uses cost nothing, but Linux does not start
-a program of the generator with more than the machine has. `--generator MIB` states the
-same and takes the generator alone.
+a program of the generator with more than the machine has. `--generator MIB` accepts `16`
+to `1024` MiB and takes the generator alone.
 
 ### What a program costs
 
