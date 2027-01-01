@@ -1,7 +1,8 @@
-// Typed channels, chapters 21 and 51. Both ends lead to one state of two records: the
+// Typed channels, chapters 21 and 51. Both ends lead to one state of three records: the
 // first item in the queue, how many are there and how many fit, then what each end did,
-// 1 while a receive waits, and the last item. An item has a record with its value and
-// the next one. An end holds zero in place of the state once it is dropped.
+// 1 while a receive waits, and the last item, then how many senders remain live. An item
+// has a record with its value and the next one. An end holds zero in place of the state
+// once it is dropped.
 //
 // A send or a receive that cannot complete becomes a request of loops.lyr without a
 // deadline. Each turn of its task tries again. Nothing changes before the operation
@@ -53,6 +54,8 @@ let evaluate_channel : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           | true  -> 0
           | false -> transfer b v state 0 waits_receive open at
       )
+      | _ when member = tries_receive -> try_receive_item b v argument at
+      | _ when member = clones_sender -> clone_sender b v argument at
       | _ -> send_item b v argument (member = sends_item) open at
   )
 
@@ -64,11 +67,50 @@ let new_channel : bytes -> u32 -> u32 -> u32 :=
       | true  -> (
         let state    := new_value v value_channel 0 0 (value_first v room) at;
         let _        := new_value v value_rest 0 0 0 at;
+        let _        := new_value v value_rest 1 0 0 at;
         let receiver := plain_value v value_receiver state at;
         let last     := new_value v value_product receiver 0 0 at;
         let sender   := plain_value v value_sender state at;
         new_value v value_product sender last 1 at
       )
+
+let clone_sender : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v argument at -> (
+    let lent  := evaluate b v argument take_loan;
+    let state := channel_state v value_sender lent at;
+    match run_halted v with
+      | true  -> 0
+      | false -> (
+        let count := value_first v (state + 32);
+        match count with
+          | 4294967295 -> raise v (shared_value shared_range) at
+          | _ -> (
+            let copy := plain_value v value_sender state at;
+            match copy with
+              | 0 -> 0
+              | _ -> (
+                let _ := store_word v (state + 36) (count + 1);
+                copy
+              )
+          )
+      )
+  )
+
+let try_receive_item : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v argument at -> (
+    let lent  := evaluate b v argument take_loan;
+    let state := channel_state v value_receiver lent at;
+    match true with
+      | _ when run_halted v -> 0
+      | _ when 0 < value_second v state -> (
+        let _ := store_word v (state + 24) 0;
+        made_result b v word_ok (take_item v state) at
+      )
+      | _ when channel_ended v state sender_gone ->
+        made_result b v word_err (made_result b v channel_recv_closed 0 at) at
+      | _ ->
+        made_result b v word_err (made_result b v channel_empty 0 at) at
+  )
 
 let channel_state : bytes -> u32 -> u32 -> u32 -> u32 :=
   | v kind target at -> (
@@ -109,13 +151,20 @@ let drop_item : bytes -> bytes -> u32 -> u32 -> u32 :=
 let channel_alternative : bytes -> bytes -> u32 -> u32 -> bool :=
   | b v head value -> match true with
     | _ when opposite (value_kind v value = value_sum) -> false
-    | _ when value_first v value - result_base - channel_full < 2 ->
+    | _ when value_first v value - result_base - channel_full < 2  ->
       0 < channel_case b head
-    | _                                                           -> false
+    | _ when value_first v value - result_base - channel_empty < 2 ->
+      0 < recv_case b head
+    | _                                                            -> false
+
+let channel_case_match : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v head value -> match value_first v value - result_base - channel_full < 2 with
+    | true  -> value_first v value - result_base = channel_case b head
+    | false -> value_first v value - result_base = recv_case    b head
 
 let unsent : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v item cause at -> (
-    let reason := made_result b v cause (shared_value shared_unit) at;
+    let reason := made_result b v cause 0 at;
     let last   := new_value v value_product reason 0 1 at;
     let height := greater (value_height v item) 1 + 1;
     made_result b v word_err (new_value v value_product item last height at) at
@@ -245,8 +294,8 @@ let withdraw : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ -> 0
   )
 
-// The end of a sender seals what is in the queue, and that of a receiver drops it, the
-// first item first.
+// The end of the last sender seals what is in the queue, and that of a receiver drops
+// it, the first item first.
 let drop_end : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v end gone at -> (
     let state := value_first v end;
@@ -255,11 +304,24 @@ let drop_end : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> (
         let _ := store_word v (end + 4) 0;
         let _ := count_drop v;
-        let _ := store_word v (state + 20) (value_first v (state + 16) + gone);
-        let _ := note_progress v 1;
-        match gone = receiver_gone with
-          | true  -> drop_queue b v state at
-          | false -> 0
+        match gone = sender_gone with
+          | true  -> (
+            let left := value_first v (state + 32) - 1;
+            let _    := store_word v (state + 36) left;
+            match left with
+              | 0 -> (
+                let _ := store_word v (state + 20)
+                  (value_first v (state + 16) + sender_gone);
+                note_progress v 1
+              )
+              | _ -> 0
+          )
+          | false -> (
+            let _ := store_word v (state + 20)
+              (value_first v (state + 16) + receiver_gone);
+            let _ := note_progress v 1;
+            drop_queue b v state at
+          )
       )
   )
 

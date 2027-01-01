@@ -18,11 +18,11 @@ let empty_or_closed := (
         drop to
         (a, b, c, channel.try_recv from)
     """,
-  check := (status := pending, verdict := accept),
+  check := (status := pass, checker := next, verdict := accept),
   execute := (
-    status := pending,
+    status := pass,
     value := "ok (err empty, ok (), ok 3, err closed)",
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -43,11 +43,11 @@ let second_sender := (
         drop other
         (a, channel.try_recv from, channel.try_recv from)
     """,
-  check := (status := pending, verdict := accept),
+  check := (status := pass, checker := next, verdict := accept),
   execute := (
-    status := pending,
+    status := pass,
     value := "ok (err empty, ok 4, err closed)",
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -64,10 +64,266 @@ let linear_item := (
       )
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := reject,
     rule := unused_linear,
     at := (line := 5, text := "channel.new"),
     message := "A receiver that closes cannot use the items up.",
+  ),
+)
+
+// Direct and nested recv_error patterns distinguish empty from closed and keep binders.
+let recv_error_matches := (
+  id := "EFF.TASK.851",
+  source := raw """
+    let env.std.channel
+
+    let wrap := (
+      | tag_e recv_error
+      | tag_n u32
+    )
+
+    let rec_e := (
+      e : recv_error,
+      n : u32
+    )
+
+    let check_opt : option recv_error -> u32 :=
+      | none        -> 0
+      | some empty  -> 1
+      | some closed -> 2
+
+    let keep_empty_binder : option u32 -> u32 :=
+      | some empty -> empty + 10
+      | none       -> 0
+
+    let keep_full_on_recv : recv_error -> u32 :=
+      | full -> match full with
+        | empty  -> 1
+        | closed -> 2
+
+    let check_wrap : wrap -> u32 :=
+      | w -> match w with
+        | tag_e empty  -> 10
+        | tag_e closed -> 20
+        | tag_n x      -> x
+
+    let check_rec : rec_e -> u32 :=
+      | r -> match r with
+        | rec_e (e := empty,  n := x) -> x + 100
+        | rec_e (e := closed, n := x) -> x + 200
+
+    let check_box : box recv_error -> u32 :=
+      | b -> match b with
+        | box empty  -> 31
+        | box closed -> 32
+
+    let main :=
+      | () -> with attempt
+        let (tx, rx) := channel.new {a := u32} 2
+        let to   := mut tx
+        let from := mut rx
+        let m1   := match channel.try_recv from with
+          | err closed -> u32 99
+          | _          -> 11
+        let e1 := match channel.try_recv from with
+          | err e -> some e
+          | ok _  -> none
+        let _  := channel.try_send (u32 7) to
+        let m2 := match channel.try_recv from with
+          | ok x       -> x
+          | err empty  -> 88
+          | err closed -> 99
+        drop to
+        let m3 := match channel.try_recv from with
+          | err empty -> u32 99
+          | _         -> 22
+        let e2 := match channel.try_recv from with
+          | err e -> some e
+          | ok _  -> none
+        let w1 := match e1 with
+          | some e -> (
+            check_wrap (tag_e e),
+            check_rec (rec_e (e := e, n := 5)),
+            check_box (box e),
+            keep_full_on_recv e,
+          )
+          | none   -> (0, 0, 0, 0)
+        let w2 := match e2 with
+          | some e -> (
+            check_wrap (tag_e e),
+            check_rec (rec_e (e := e, n := 5)),
+            check_box (box e),
+            keep_full_on_recv e,
+          )
+          | none   -> (0, 0, 0, 0)
+        (
+          m1,
+          m2,
+          m3,
+          check_opt none,
+          check_opt e1,
+          check_opt e2,
+          keep_empty_binder (some 4),
+          w1,
+          w2,
+        )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "ok (11, 7, 22, 0, 1, 2, 14, (10, 105, 31, 1), (20, 205, 32, 2))",
+    native := pass,
+  ),
+)
+
+// Three cloned senders keep the channel open until the last drops; buffered owned items
+// drain in FIFO order before closed, and dropping the receiver closes remaining senders.
+let three_cloned_senders := (
+  id := "EFF.TASK.852",
+  source := raw """
+    let env.std.channel
+
+    let main :=
+      | () -> with attempt
+        let (tx1, rx) := channel.new 4
+        let tx2 := channel.clone tx1
+        let tx3 := channel.clone tx2
+        let s1  := mut tx1
+        let s2  := mut tx2
+        let s3  := mut tx3
+        let r   := mut rx
+        let _   := channel.try_send (box (u32 10)) s1
+        drop s1
+        let a := match channel.try_recv r with
+          | ok (box n) -> n
+          | _          -> 0
+        let b := match channel.try_recv r with
+          | err empty  -> u32 1
+          | err closed -> 2
+          | ok _       -> 3
+        let _ := channel.try_send (box (u32 20)) s2
+        drop s2
+        let _ := channel.try_send (box (u32 30)) s3
+        drop s3
+        let c := match channel.try_recv r with
+          | ok (box n) -> n
+          | _          -> 0
+        let d := match channel.try_recv r with
+          | ok (box n) -> n
+          | _          -> 0
+        let e := match channel.try_recv r with
+          | err closed -> u32 9
+          | err empty  -> 8
+          | ok _       -> 7
+        let (p1, q) := channel.new 2
+        let p2  := channel.clone p1
+        let sp1 := mut p1
+        let sp2 := mut p2
+        let _   := channel.try_send (box (u32 50)) sp1
+        drop q
+        let f := match channel.try_send (box (u32 60)) sp1 with
+          | err (box n, closed) -> n
+          | _                   -> 0
+        drop sp1
+        let g := match channel.try_send (box (u32 70)) sp2 with
+          | err (box n, closed) -> n
+          | _                   -> 0
+        drop sp2
+        (a, b, c, d, e, f, g)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "ok (10, 1, 20, 30, 9, 60, 70)",
+    native := pass,
+  ),
+)
+
+// A composite pair carrying a linear component is also rejected at channel.new.
+let linear_pair_item := (
+  id := "EFF.TASK.853",
+  source := raw """
+    let env.std.channel
+
+    let main : () -> u32 / alloc, fail oom, state :=
+      | () -> (
+        let (tx, rx) := channel.new {a := (linear u32, u32)} 1;
+        1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := unused_linear,
+    at := (line := 5, text := "channel.new"),
+    message := "A pair with a linear item cannot be dropped by a closed receiver.",
+  ),
+)
+
+// A labeled product with a linear component is rejected at channel.new.
+let linear_record_item := (
+  id := "EFF.TASK.854",
+  source := raw """
+    let env.std.channel
+
+    let main : () -> u32 / alloc, fail oom, state :=
+      | () -> (
+        let (tx, rx) := channel.new {a := (x : linear u32, y : u32)} 1;
+        1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := unused_linear,
+    at := (line := 5, text := "channel.new"),
+    message := "A record with a linear field cannot be dropped by a closed receiver.",
+  ),
+)
+
+// An inferred linear item sent into an unannotated channel is also rejected.
+let linear_inferred_item := (
+  id := "EFF.TASK.855",
+  source := raw """
+    let env.std.channel
+
+    let main : () -> u32 / alloc, fail oom, state :=
+      | () -> (
+        let (tx, rx) := channel.new 1;
+        let to := mut tx;
+        let _  := channel.try_send (linear (u32 1)) to;
+        1
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := unused_linear,
+    at := (line := 7, text := "channel.try_send"),
+    message := "Sending a linear item infers a linear channel item.",
+  ),
+)
+
+// Matching try_recv must cover both empty and closed.
+let missing_recv_closed := (
+  id := "EFF.TASK.856",
+  source := raw """
+    let f : mut (receiver u32) -> u32 / state :=
+      | rx -> match try_recv rx with
+        | ok x      -> x
+        | err empty -> 0
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := missing_case,
+    at := (line := 2, text := "match"),
+    message := "A receive can also find the channel closed.",
   ),
 )

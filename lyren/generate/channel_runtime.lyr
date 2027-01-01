@@ -1,0 +1,361 @@
+// Runtime helpers, clone, try_recv, and lookahead for typed channels, chapters 21 and 51.
+// Header block (7 words):
+//   0  flags: 1 = sender_gone, 2 = receiver_gone, 4 = wants_receive
+//   1  count of queued items
+//   2  capacity (0 for rendezvous)
+//   3  head item node, or 0
+//   4  tail item node, or 0
+//   5  next offset in each item node (words + 1)
+//   6  live sender count (starts at 1)
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let lower_channel_clone : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | g b arg at -> (
+    let _ := note_effect g;
+    let _ := note_reason g reason_range;
+    let _ := note_channel_use g 1;
+    let (end_ty, ch) := lend_local g b arg;
+    let sender := unlent end_ty;
+    let made   := is_sender end_ty;
+    let _      := match true with
+      | _ when generation_failed g -> 0
+      | _ when made                -> push_unwind g unwind_sender ch at
+      | _                          -> 0;
+    let result := match true with
+      | _ when generation_failed g         -> (0, 0)
+      | _ when opposite (is_sender sender) -> mistyped g b arg
+      | _ -> (
+        let (status, value) := begin_operation g at;
+        let _ := emit_text g "channel_clone m ";
+        let _ := emit_operand g b ch;
+        let _ := end_step g status at;
+        let _ := set_region g value (region_of g ch);
+        (sender, value)
+      );
+    let _ := match made with
+      | false -> 0
+      | true  -> (
+        let _ := match generation_failed g with
+          | true  -> 0
+          | false -> emit_statement g unwind_sender ch at;
+        pop_unwind g 1
+      );
+    result
+  )
+
+let lower_channel_try_recv : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node arg at -> (
+    let _ := note_effect g;
+    let _ := note_channel_use g 1;
+    let (end_ty, ch) := lend_local g b arg;
+    let rx   := unlent end_ty;
+    let made := is_receiver end_ty;
+    let _    := match true with
+      | _ when generation_failed g -> 0
+      | _ when made                -> push_unwind g unwind_receiver ch at
+      | _                          -> 0;
+    let result := match true with
+      | _ when generation_failed g       -> (0, 0)
+      | _ when opposite (is_receiver rx) -> mistyped g b arg
+      | _                                -> finish_channel_try_recv g b node rx ch at;
+    let _ := match made with
+      | false -> 0
+      | true  -> (
+        let _ := match generation_failed g with
+          | true  -> 0
+          | false -> emit_statement g unwind_receiver ch at;
+        pop_unwind g 1
+      );
+    result
+  )
+
+let finish_channel_try_recv :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b node rx ch at -> (
+    let known := channel_item g rx;
+    let item  := match known with
+      | 0 -> (
+        let marked := marked_type g b (unwrapped b node);
+        let found  := match is_outcome marked with
+          | true  -> part_type g marked 0
+          | false -> peek_channel_item g b (channel_origin g rx) at;
+        match found with
+          | 0 -> lacking g lacking_expression at
+          | _ -> (
+            let _ := meet_channel g (channel_origin g rx) found at;
+            found
+          )
+      )
+      | _ -> known;
+    match generation_failed g with
+      | true  -> (0, 0)
+      | false -> (
+        let err_ty := recv_error_type g at;
+        let res_ty := outcome_type g item err_ty lacking_expression at;
+        let words  := words_of item;
+        let body   := larger_of words 1;
+        match generation_failed g with
+          | true  -> (0, 0)
+          | false -> (
+            let pair  := begin_words g 2 at;
+            let _     := emit_text g "channel_try_recv m ";
+            let _     := emit_operand g b ch;
+            let _     := emit_byte g 59;
+            let first := begin_words g (1 + body) at;
+            let _     := emit_text     g "match ";
+            let _     := emit_variable g pair;
+            let _     := emit_text     g " with | 0 -> (0";
+            let _     := match words with
+              | 0 -> emit_text g ", 0"
+              | _ -> emit_node_words g (pair + 1) 0 words;
+            let _ := emit_text g ") | _ -> (1, ";
+            let _ := emit_variable g (pair + 1);
+            let _ := match 1 < words with
+              | true  -> emit_channel_zeros g 0 (words - 1)
+              | false -> 0;
+            let _ := emit_text g ");";
+            let _ := reserve_wildcard g at;
+            let _ := emit_on_line g 0 "let _ := match ";
+            let _ := emit_variable g pair;
+            let _ := emit_text     g " with | 0 -> block_drop m ";
+            let _ := emit_variable g (pair + 1);
+            let _ := emit_text g " | _ -> 0;";
+            let _ := unbind g pair;
+            let _ := unbind g (pair + 1);
+            let _ := reach_words g first (1 + body) (region_of g ch);
+            (res_ty, first)
+          )
+      )
+  )
+
+// Scan forward in the current declaration for a send/try_send on any sender
+// created from origin so an early try_recv/recv learns the channel item type.
+let peek_channel_item : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b origin at -> match origin with
+    | 0 -> 0
+    | _ -> (
+      let decl := load_word g 92;
+      match decl with
+        | 0 -> 0
+        | _ -> (
+          let stop := node_end b (declared_value g (decl - 1));
+          scan_channel_sends g b (origin + 20) (load_word b 20) stop origin at
+        )
+    )
+
+let scan_channel_sends :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b cur last stop origin at -> match cur < last with
+    | false -> 0
+    | true  -> match stop < node_end b cur with
+      | true  -> 0
+      | false -> (
+        let found := scan_send_node g b cur origin at;
+        match found with
+          | 0 -> scan_channel_sends g b (cur + 20) last stop origin at
+          | _ -> found
+      )
+
+let scan_send_node : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b cur origin at -> match node_kind b cur = tree_apply with
+    | false -> 0
+    | true  -> scan_send_apply g b cur origin at
+
+let scan_send_apply : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b cur origin at -> (
+    let m := channel_member b (first_child b cur);
+    match true with
+      | _ when m = sends_item -> check_send_item g b cur origin at
+      | _ when m = tries_item -> check_send_item g b cur origin at
+      | _                     -> 0
+  )
+
+let check_send_item : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b call origin at -> (
+    let item_arg := next_sibling b (first_child b call);
+    let end_arg  := next_sibling b item_arg;
+    match end_arg with
+      | 0 -> 0
+      | _ -> match sender_has_origin g b end_arg origin with
+        | false -> 0
+        | true  -> peek_item_type g b item_arg at
+  )
+
+let sender_has_origin : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b end_arg origin -> (
+    let inner := unwrapped b end_arg;
+    let name  := match node_kind b inner = tree_apply with
+      | true  -> unwrapped b (next_sibling b (first_child b inner))
+      | false -> inner;
+    let local := named_local g b name;
+    match local with
+      | 0 -> false
+      | _ -> (
+        let ty := unplaced (local_type g (local - 1));
+        match is_sender ty with
+          | true  -> channel_origin g ty = origin
+          | false -> false
+      )
+  )
+
+let peek_item_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b expr at -> (
+    let inner := unwrapped b expr;
+    match node_kind b inner with
+      | 3 -> type_string
+      | 1 -> (
+        let local := find_local g b inner;
+        match local with
+          | 0 -> match prelude_code b inner with
+            | 3 -> type_bool
+            | 4 -> type_bool
+            | _ -> 0
+          | _ -> unplaced (local_type g (local - 1))
+      )
+      | 8 when unit_group b inner -> type_unit
+      | 7 -> (
+        let head := first_child b inner;
+        let arg  := next_sibling b head;
+        let num  := number_word b head;
+        match true with
+          | _ when 0 < num         -> num
+          | _ when box_word b head -> peek_wrapped_type g b arg true at
+          | _ when prelude_code b head = 1 ->
+            peek_wrapped_type g b arg false at
+          | _                              -> 0
+      )
+      | _ -> 0
+  )
+
+let peek_wrapped_type : bytes -> bytes -> u32 -> bool -> u32 -> u32 :=
+  | g b arg boxed at -> (
+    let inner := peek_item_type g b arg at;
+    match inner with
+      | 0 -> 0
+      | _ -> match boxed with
+        | true  -> box_type g inner at
+        | false -> option_type g inner lacking_expression at
+  )
+
+let emit_channel_helpers : bytes -> u32 :=
+  | g -> match load_word g generate_channels with
+    | 0     -> 0
+    | flags -> (
+      let _ := emit_channel_core g;
+      match mask_has flags 2 with
+        | false -> 0
+        | true  -> emit_channel_waits g
+    )
+
+let emit_channel_core : bytes -> u32 :=
+  | g -> (
+    let _ := emit_section g
+      "\nlet channel_new:=\n |(m:bytes)(room:u32):(u32,u32)->(\n"
+      " let ch:=block_zeros m 7;\n let _:=block_put m ch 2 room;\n"
+      " let _:=block_put m ch 6 1;\n (ch,ch))\n\n"
+      "let channel_clone:=\n |(m:bytes)(ch:u32):(u32,u32)->(\n";
+    let _ := emit_section g
+      " let n:=block_word m ch 6;\n match n with\n"
+      " |4294967295->(noted_failure m 773,0)\n"
+      " |_->(let _:=block_put m ch 6 (n+1);(0,ch)))\n\n"
+      "let channel_try_state:=\n |(m:bytes)(ch:u32):u32->(\n";
+    let _ := emit_section g
+      " let f:=block_word m ch 0;\n let c:=block_word m ch 1;\n"
+      " let cap:=block_word m ch 2;\n match f/2%2 with\n |1->2\n"
+      " |_ when cap=0->(match f/4%2 with\n  |1 when c=0->0\n  |_->1)\n"
+      " |_ when c<cap->0\n |_->1)\n\n";
+    let _ := emit_section g
+      "let channel_push:=\n |(m:bytes)(ch node off:u32):u32->(\n"
+      " let c:=block_word m ch 1;\n let _:=block_put m ch 5 off;\n"
+      " let _:=block_put m node off 0;\n let _:=match c with\n"
+      " |0->block_put m ch 3 node\n |_->block_put m (block_word m ch 4) off node;\n";
+    let _ := emit_section g
+      " let _:=block_put m ch 4 node;\n block_put m ch 1 (c+1))\n\n"
+      "let channel_pop:=\n |(m:bytes)(ch:u32):u32->(\n"
+      " let n:=block_word m ch 3;\n let c:=block_word m ch 1;\n"
+      " let nx:=block_word m n (block_word m ch 5);\n";
+    let _ := emit_section g
+      " let _:=block_put m ch 3 nx;\n let _:=match nx with\n"
+      " |0->block_put m ch 4 0\n |_->0;\n let _:=block_put m ch 1 (c-1);\n"
+      " let f:=block_word m ch 0;\n let _:=match f/4%2 with\n"
+      " |1->block_put m ch 0 (f-4)\n |_->0;\n n)\n\n";
+    let _ := emit_section g
+      "let channel_try_recv:=\n |(m:bytes)(ch:u32):(u32,u32)->"
+      "match block_word m ch 1 with\n |0->(1,block_word m ch 0%2)\n"
+      " |_->(0,channel_pop m ch)\n\n"
+      "let channel_drop_node:=\n |(m:bytes)(n:u32):u32->(\n";
+    let _ := emit_section g
+      " let tag:=block_word m n 0;\n match tag with\n"
+      " |0->block_drop m n\n |_->(\n"
+      "  let _:=block_put m n 0 (tag-1);\n  destroy_row m n))\n\n"
+      "let channel_drain:=\n |(m:bytes)(ch:u32):u32->match block_word m ch 1 with\n";
+    let _ := emit_section g
+      " |0->0\n |_->(\n"
+      "  let _:=channel_drop_node m (channel_pop m ch);\n  channel_drain m ch)\n\n"
+      "let channel_drop_tx:=\n |(m:bytes)(ch:u32):u32->(\n"
+      " let n:=block_word m ch 6-1;\n let _:=block_put m ch 6 n;\n";
+    let _ := emit_section g
+      " match n with\n |0->(\n  let f:=block_word m ch 0;\n"
+      "  let nx:=f+1-f%2;\n  let _:=block_put m ch 0 nx;\n"
+      "  match nx/2%2 with\n  |1->block_drop m ch\n  |_->0)\n |_->0)\n\n"
+      "let channel_drop_rx:=\n |(m:bytes)(ch:u32):u32->(\n";
+    emit_section g
+      " let f:=block_word m ch 0;\n let nx:=f+(1-f/2%2)*2;\n"
+      " let _:=block_put m ch 0 nx;\n let _:=channel_drain m ch;\n"
+      " match nx%2 with\n |1->block_drop m ch\n |_->0)\n"
+      ""
+  )
+
+let emit_channel_waits : bytes -> u32 :=
+  | g -> (
+    let _ := emit_section g
+      "\nlet channel_want:=\n |(m:bytes)(ch on:u32):u32->(\n"
+      " let f:=block_word m ch 0;\n match f/4%2=on with\n |true->0\n"
+      " |false->match on with\n  |1->block_put m ch 0 (f+4)\n"
+      "  |_->block_put m ch 0 (f-4))\n\n";
+    let _ := match waits_for_times g with
+      | true  -> emit_text g "let channel_note:=\n |(m:bytes):u32->loop_put m 4 1\n\n"
+      | false -> emit_text g "let channel_note:=\n |(_:bytes):u32->0\n\n";
+    let _ := emit_section g
+      "let channel_recv_start:=\n |(m:bytes)(ch:u32):(u32,u32,u32)->"
+      "match block_word m ch 1 with\n |0->match block_word m ch 0%2 with\n"
+      "  |1->(0,0,0)\n  |_->(\n   let _:=channel_want m ch 1;\n"
+      "   let f:=block_zeros m 5;\n   let _:=block_put m f 0 65542;\n";
+    let _ := emit_section g
+      "   let _:=block_put m f 2 ch;\n   (3,f,0))\n"
+      " |_->(0,channel_pop m ch,0)\n\n"
+      "let channel_send_start:=\n |(m:bytes)(ch node off:u32):(u32,u32,u32)->"
+      "match channel_try_state m ch with\n |0->(let _:=channel_push m ch node off;";
+    let _ := emit_section g
+      "let _:=channel_note m;(0,0,0))\n"
+      " |2->(0,1,node)\n |_->(\n  let f:=block_new m 5;\n"
+      "  let _:=block_put m f 0 65542;\n  let _:=block_put m f 1 1;\n"
+      "  let _:=block_put m f 2 ch;\n  let _:=block_put m f 3 node;\n";
+    let _ := emit_section g
+      "  let _:=block_put m f 4 off;\n  (3,f,0))\n\n"
+      "let channel_poll:=\n |(m:bytes)(f w:u32):(u32,u32,u32)->(\n"
+      " let ch:=block_word m f 2;\n match block_word m f 1 with\n"
+      " |0->match w with\n  |0->match block_word m ch 1 with\n";
+    let _ := emit_section g
+      "   |0->match block_word m ch 0%2 with\n"
+      "    |1->(let _:=channel_want m ch 0+channel_note m+block_drop m f;(0,0,0))\n"
+      "    |_->(let _:=channel_want m ch 1;(3,f,0))\n"
+      "   |_->(let n:=channel_pop m ch;let _:=channel_note m+block_drop m f;(0,n,0))\n";
+    let _ := emit_section g
+      "  |_->(\n   let _:=channel_want m ch 0+channel_note m;\n"
+      "   let _:=match block_word m ch 2 with\n"
+      "    |0 when 0<block_word m ch 1->channel_drop_node m (channel_pop m ch)\n"
+      "    |_->0;\n   let _:=block_drop m f;\n   (1,0,0))\n";
+    let _ := emit_section g
+      " |_->(\n  let n:=block_word m f 3;\n  match w with\n"
+      "   |0->match channel_try_state m ch with\n"
+      "    |0->(let _:=channel_push m ch n (block_word m f 4)+channel_note m+"
+      "block_drop m f;(0,0,0))\n";
+    emit_section g
+      "    |2->(let _:=channel_note m+block_drop m f;(0,1,n))\n"
+      "    |_->(3,f,0)\n"
+      "   |_->(let _:=channel_drop_node m n+channel_note m+block_drop m f;(1,0,0))))\n"
+      ""
+  )
