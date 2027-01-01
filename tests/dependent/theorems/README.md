@@ -131,6 +131,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [folds.lyr](folds.lyr) | algebras.lyr, list_sets.lyr | Lists are the initial algebra of one step, which is the end or an element and the rest. So foldr is the only function with its two equations (Hutton), a function that turns each step of one foldr into a step of another passes through it, and a map and then a fold are one loop (deforestation) |
 | [streams.lyr](streams.lyr) | path.lyr | Streams are the final coalgebra of a value and what follows: a state machine that gives a value and its next state unfolds into exactly one stream that keeps both, and two streams that a bisimulation relates are equal (`Stream'.corec`, `Stream'.eq_of_bisim`). So equations of lazy streams hold if the two sides step alike, as `map f (iterate f x) = iterate f (f x)`. The Fibonacci numbers come from a machine that keeps two of them, and no bisimulation relates the numbers from 0 to those from 1 |
 | [lawful_monads.lyr](lawful_monads.lyr) | path.lyr, sequence.lyr | The three laws of pure and bind give the laws of map, seq and Kleisli composition (`LawfulMonad.mk'`, `KleisliCat`), and join flattens two layers with the laws of a monoid. Identity, state, failure, counted steps, continuations and lists are lawful monads, and reads and writes of a state have the laws of Gibbons and Hinze. A traversal with one step for each element takes as many steps as the list has elements |
+| [lenses.lyr](lenses.lyr) | path.lyr, lawful_monads.lyr | A lens with the three laws of Foster, Greenwald, Moore, Pierce and Schmitt is the same as a coalgebra of the store comonad (O'Connor), and the two translations undo each other by computation. Lenses compose to a category, the composite of two very well-behaved lenses is one, and zoom into the state monad keeps pure and bind. A lens that counts the writes that change the view satisfies two of the laws but not the third, so it is no coalgebra |
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
 | [bernstein.lyr](bernstein.lyr) | excluded_middle.lyr | With that input, two sets with a one-to-one function to each other have one that also reaches each element (Schröder and Bernstein) |
 | [small.lyr](small.lyr) | excluded_middle.lyr | With that input, each proposition of `type 1` has an equivalent one in `type 0` |
@@ -698,6 +699,14 @@ fails, the log shows the first line of the reply of the checker below its name.
   with eta for pairs. The list monad needs `append_nil` for `pure_bind` and induction for
   the other two laws. The applicative laws are those of Haskell; with `pure_seq` the
   last one is `seq_assoc` of Lean.
+- **Lenses.** lenses.lyr takes a lens as its get and put, and a store with positions
+  in a and values in s as a function and a position, so extract reads the function at
+  the position. The laws of the comonad hold by `refl`. get_put is the counit law of a
+  coalgebra. `to_coalgebra` proves coassoc from put_get and put_put with funext, and
+  `to_lawful` reads both back out of coassoc with cong. The laws of the category and
+  `zoom_compose` hold by computation, with eta for functions and pairs, and zoom needs
+  the laws only for pure and bind. Mathlib has no lenses; the laws are those of Foster
+  et al. (2007) and the coalgebras those of O'Connor (2011).
 - **Parallel loops.** The third homomorphism theorem in lists.lyr takes one more input:
   a function that gives some list for each result, so that the loop has this result for
   the list again. Classical logic with choice always has one. The operation that joins
