@@ -434,7 +434,9 @@ The `relative` entries also exercise [byte loads](../graph/modules/byte_runs.cod
 word loads and word stores from a field at offset 24. The first sum can
 wrap to 0 or 1. Check the last encodable displacement of 253 or 252,
 a second input with the same literal offset, and stores on both sides
-of the memory limit. Packing the first two bytes with a shifted operand
+of the memory limit. The byte run reads both 252 and 253, whose marks
+are 254 and 255. Ignoring the opcode would mistake the former for a
+shifted index. Packing the first two bytes with a shifted operand
 makes the byte case enter the pass in [zeros.lyr](../../../../coda/arch/aarch64/zeros.lyr).
 
 In [load_swaps](../graph/modules/load_swaps.coda) a walk follows the
