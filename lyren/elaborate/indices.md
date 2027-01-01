@@ -174,6 +174,14 @@ for calls and pipelines with `nat` and `u8` inputs.
 [RUN.PROG.911–920](../.x/tests/evaluation/programs/hexadecimal.lyr) use the
 value of a literal as the index of an argument or the next part of a pair.
 
+A declaration of a natural numeral can supply that same value. After
+`let len : nat := 3`, the second argument of `pick len 2` has bound three
+for `pick : (n : nat) -> fin n -> fin n`. The [checker](runtime_indices.lyr)
+uses the declaration marked on the argument. A local named `len` keeps its
+own identity even if its initializer is also three. A call or an arithmetic
+expression in value position still gets a fresh index. See
+[TYP.INDEX.132–157](../.x/tests/types/indices/constants.lyr).
+
 A clause under a type with `(n : nat)` or `(f : nat -> nat)` gets a copy of that type
 with numbers of its own. When it ends, its type gets those of the other one back, and
 then the two are compared. So the number of a run is never the one that a type binds:

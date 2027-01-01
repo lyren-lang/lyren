@@ -352,9 +352,9 @@ upper words = 0 and `i < len`, raising `noted_failure m 771` (`bounds`). Without
 [indices.lyr](indices.lyr)). Checker `E` supplies each call's inferred length
 ([indices.md](../elaborate/indices.md)); without `E` or if overflowing `u32`,
 implicit-index calls are `unsupported instance`. Explicit `(n : nat)` still passes `n` at
-runtime. In a checked call a numeral or an index from the caller can
-specialize the later inputs immediately. For example, `read 3 2 xs` can
-check the second argument against `fin 3` before it sees the array. This
+runtime. In a checked call a numeral, a name for one or an index from the
+caller can specialize the later inputs immediately. For example, `read 3 2 xs`
+can check the second argument against `fin 3` before it sees the array. This
 works for a function held in a local, a partial call, and a later input
 such as `(array u8 n, fin n)` or `array u8 (n * n)`.
 
@@ -375,6 +375,12 @@ keeps the spelling of the binder for type lookup. A literal or a forwarded
 index can [fill the row](applications.lyr) without adding a runtime word.
 The checker still rejects a runtime read of an erased input.
 See [TYP.INDEX.100–131](../.x/tests/types/indices/locals.lyr).
+
+When the argument names a declared numeral, [the generator](known.lyr)
+checks for a local or an erased input that hides the declaration.
+A [tuple initializer](indices.lyr) can supply a length the same way.
+[Direct Coda](../coda/inst_match.lyr) follows the declaration in the
+checker's marks. See [TYP.INDEX.132–157](../.x/tests/types/indices/constants.lyr).
 
 An array can also give a missing length, including a `ref` or `mut` input
 or an empty literal. Read the type of the place or call result before

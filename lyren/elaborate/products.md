@@ -176,10 +176,12 @@ p.xs[p.i]
 
 Here `p.xs` has type `array u8 3` and `p.i` has type `fin 3`. A path can
 reach another tuple literal inside the first. Each length that the selected
-type uses must be a numeral the checker can read as a closed index. The
-[projection](parts.lyr) follows the binding and the labels, so a different
-`n` in scope at the read cannot supply the length. See
-[projections.lyr](../.x/tests/evaluation/programs/projections.lyr).
+type uses must be a closed numeral or a declared natural with that numeral as
+its value. The [projection](parts.lyr) follows the binding, the labels and
+the declaration marked in the initializer. A different `n` in scope at the
+read cannot supply the length. See
+[projections](../.x/tests/evaluation/programs/projections.lyr)
+and [declared numbers](../.x/tests/types/indices/constants.lyr).
 
 For an input, an alias or a mutable local, use a pattern to open the
 dependent components of an owned value. A projection with a length still
