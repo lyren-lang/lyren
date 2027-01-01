@@ -364,6 +364,17 @@ with its pattern and local binder. A clause can rename or discard it.
 caller's instance and binds the number in the callee's instance.
 See [TYP.INDEX.080–099](../.x/tests/types/indices/arguments.lyr).
 
+A clause can also write `| (n : nat) (i : fin n) -> i` without a
+signature. Mark the uses of `n` in later input types and the result
+before erasing usage annotations. A marked name points to its input
+pattern. The pattern supplies its own name until a signature [gives
+it another](named_products.lyr). This lets the first argument settle
+the bound before an array is available, even if an outer constant has
+the same spelling. To decide whether to wait for an argument, inspect
+only the current instance. An enclosing function may bind a different
+number under that name.
+See [TYP.INDEX.158–197](../.x/tests/types/indices/clauses.lyr).
+
 In a local type such as `let ys : array u8 k := xs`, [look up the
 binder](known.lyr) of `k` before asking the instance for its value. The
 names of two inputs can trade places. A reference in a signature still
