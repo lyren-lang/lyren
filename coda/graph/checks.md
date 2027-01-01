@@ -10,6 +10,15 @@ b = lt_u q 65533; check b; y = load32 q            y = load32 q
 
 ## What a load knows
 
+Address calculations in [affine.lyr](affine.lyr) use arithmetic modulo
+`2^32`. In a `memory wide` module the high word of an address or a byte
+count can decide whether an access traps. Keep loads, stores, copies
+and fills when a proof needs this arithmetic. The same limit applies
+to moving a loop's first read, dropping an unused load and combining
+checks across an access. Repeated checks of the same condition can
+still share an answer. See
+[wide_addresses.coda](../../tests/compiler/coda/graph/modules/wide_addresses.coda).
+
 Stores, `copy`, `fill`, opaque calls, and atomics increment memory state. A load reuses a dominating load/store of [equal address](../../tests/compiler/coda/graph/forward.md#equal-fields) and width ([all 5 widths](../../tests/compiler/coda/graph/forward.md#five-widths); [discarded bits](../../tests/compiler/coda/graph/forward.md#stored-bits) must be 0) if memory states match or every intervening mutation is provably disjoint. Disagreeing incoming edges start a fresh state. A [loop header](#memory-on-a-back-edge) does too unless every path back preserves the entry state.
 
 - Plain stores retain up to four recent [disjoint-field](../../tests/compiler/coda/graph/forward.md#disjoint-fields) facts.
