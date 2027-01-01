@@ -96,6 +96,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [blum.lyr](blum.lyr) | goldwasser_micali.lyr, rabin.lyr | For primes `p = 4 * a + 3` and `q = 4 * b + 3`, -1 is no square modulo either (`ZMod.exists_sq_eq_neg_one_iff`), so of x and -x exactly one is a square modulo each. So of the four roots of the square of x modulo `n = p * q` exactly one is a square, and squaring takes the squares modulo n one to one to each other (Blum). The owner of p and q finds that root of c with the powers `a + 1` of c modulo p and `b + 1` modulo q, and so decrypts each x that is a square, as the generator of Blum, Blum and Shub and the cipher of Blum and Goldwasser need. Modulo 21 = 3 * 7 the square 4 has the roots 2, 5, 16 and 19, and only 16 is a square. With the prime 5 the squares 4 and 1 have the same square modulo 15 |
 | [gauss.lyr](gauss.lyr) | squares.lyr, products.lyr | For a prime `p = 2 * m + 1` and a without the factor p, the power m of a is the power k of -1, where k counts the x from 1 to m for which `a * x` leaves more than m (Gauss's lemma). The remainders of the `a * x`, each above m replaced by p minus it, are the numbers from 1 to m again, since the inverse of a takes them back. With Euler's criterion a is a square if and only if k is even. So a count decides the rule for 2 in the Jacobi symbols of the test of Solovay and Strassen, and the lemma is a step to quadratic reciprocity. 2 leaves 2 modulo 3, which is above 1, so 2 is no square modulo 3 |
 | [two_square.lyr](two_square.lyr) | gauss.lyr | 2 is a square modulo an odd prime p if and only if p leaves 1 or 7 modulo 8 (`ZMod.exists_sq_eq_two_iff`). For `p = 2 * m + 1` each `2 * x` with x from 1 to m is below p, so Gauss's lemma counts the x above `m / 2`, and there are `m - m / 2` of them. The count is even for m = 4 * j and 4 * j + 3 only. The test of Solovay and Strassen takes each factor 2 out of a Jacobi symbol with this rule. 2 leaves 2 modulo 3, so it is no square there |
+| [eisenstein.lyr](eisenstein.lyr) | gauss.lyr | For an odd a without the factor of a prime `p = 2 * m + 1`, the count of Gauss's lemma and the sum of the quotients of the `a * x` by p, for x from 1 to m, have the same parity (Eisenstein). So a is a square modulo p if and only if that sum is even. For two primes the two sums count the points of a rectangle below and above its diagonal, which gives quadratic reciprocity and with it the Jacobi symbol of the test of Solovay and Strassen. For p = 3 and a = 5 the sum alone is 1 |
 | [residues.lyr](residues.lyr) | fermat.lyr | Numbers with the same remainder by their difference, and the inverse modulo a prime. The next files share this |
 | [polynomials.lyr](polynomials.lyr) | residues.lyr | Polynomials modulo a prime: the quotient by a root, and one with given values (Lagrange interpolation). The next two files share this |
 | [shamir.lyr](shamir.lyr) | polynomials.lyr | Modulo a prime there is exactly one polynomial with k coefficients for any k values at different points (Lagrange interpolation). So k shares restore a secret, but if the polynomial has one coefficient more, then they fit each secret equally well (Shamir's secret sharing) |
@@ -199,7 +200,15 @@ fails, the log shows the first line of the reply of the checker below its name.
   `a = 2`: with `m = 2 * k` or `2 * k + 1`, `2 * x` is above m exactly when x is above k,
   and `count_high` counts the numbers from `k + 1` to m. The four cases of m modulo 4
   give `two_one`, `two_three`, `two_five` and `two_seven`, and `two_square` states the
-  rule with the remainder of p by 8, as Mathlib does with `p % 8`.
+  rule with the remainder of p by 8, as Mathlib does with `p % 8`. eisenstein.lyr sums
+  with `total`, which adds where `product` multiplies. `total_paired` rearranges a sum
+  with `product_paired`: the product of the powers of 2 is the power of the sum, and a
+  power of 2 has one exponent. A remainder r of `a * x` above m has `r + 2 * y = y + p`
+  for its fold y. Summed over x, p times the count and the sum of the quotients makes
+  an even number, so the two have the same parity. An export checks gauss.lyr, its
+  imports and eisenstein.lyr in one arena, which holds every proof. `summed` therefore
+  adds with `total_weighed` and names the sums by variables in `rewritten`:
+  `same_number` on the sums themselves took four times the room and ended at E39.
 - **Strong tests.** miller_rabin.lyr says nothing about how many numbers are witnesses.
   Rabin showed that at least three quarters of the numbers below an odd composite number
   are, so that a few random tests find one with high probability. No counterpart in
