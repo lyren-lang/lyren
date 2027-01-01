@@ -93,7 +93,7 @@ In `next_coda` and `coda_lower`:
 | Step | Shown by |
 | --- | --- |
 | Constants of a library that several threads of a host call: the word goes to *busy* by `atomic_cas` | None yet |
-| A pointer from a loan in a tuple or an option that has a name or comes from a call, from what one of several functions gives, and from what a function gives that is a value for an input elsewhere | [`ptr_from_tuple_name`, `ptr_from_two_functions`, `ptr_from_kept_function`](../../tests/compiler/coda/next/program_refusals.txt) |
+| A pointer from a loan in a tuple or an option whose name has several uses or which comes from a call, from what one of several functions gives, and from what a function gives that is a value for an input elsewhere | [`ptr_from_tuple_name`, `ptr_from_two_functions`, `ptr_from_kept_function`](../../tests/compiler/coda/next/program_refusals.txt) |
 | Pointers that C gives, and accesses through them [by copies](hosts.md#3-pointers-of-the-program-and-of-c), since a pointer has an offset of flat memory so far. Pointers to an array of a foreign function, which the checker does not know yet, and calls that name [`!memory`](../../coda/graph/imports.md#what-a-module-promises) | [`pointer_of_c`](../../tests/compiler/coda/next/c_refusals.txt) |
 | [Addresses of 8 bytes](hosts.md#2-addresses-in-memory) in a unit that can see them | None yet |
 | Sockets, names and programs, and files with `async`, on macOS | `net_on_macos`, `reads_and_runs_macos` |
@@ -449,7 +449,7 @@ The second table has what is only not built. No chapter speaks against it.
 | An operation of the host that the program declares itself, and `oom` as the name of a declared function | `EFF.HOST.014` to `029`, `EFF.JOIN.058` |
 | The name of a scalar as an input, clauses that a pipe fills, a decimal constant without a type at `float 16` and `float 128` | `TYP.ARITH.066`, `TYP.CLAUSE.351`, `RUN.NUM.684` |
 | A pair whose array has a length `m * n` of two unknown numbers or needs a count inside a box made earlier | `sized_boxed_before` |
-| For `next_coda` without the word that lets a [recursion run](depth.md) unchecked, which the driver adds on a second try: a recursion whose measure goes both ways, stays in a frame or is another input, or whose frames take more than 1 MiB, and a record that lends a text of the frame to a last call | `depth_both_ways`, `depth_kept_measure`, `depth_other_number`, `depth_too_wide`, `record_lends_a_local` |
+| For `next_coda` without the word that lets a [recursion run](depth.md) unchecked, which the driver adds on a second try: a recursion whose measure goes both ways, stays in a frame or is another input, or whose frames take more than 1 MiB, and a record that lends a slice of a local array to a last call | `depth_both_ways`, `depth_kept_measure`, `depth_other_number`, `depth_too_wide`, `record_lends_a_local` |
 | A function that outlives a block whose values it lends, in a program with a destructor, a guard or a channel. Without one the values [last longer](programs.md#functions-that-outlive-a-block) | None yet |
 | A sum of decimals with a name that is used at another format | `ratio_named_sum` |
 | [Type descriptions](programs.md#types-without-an-instance-of-their-own) for a recursion whose types grow at each turn. No program that ends needs them | `ends_at_larger_type`, which `lyr check` rejects, and `lacking_end`, a sum whose constructor holds it at a larger type |
