@@ -62,6 +62,16 @@ floating numbers is a proposition here, and a guard on them says nothing to the 
 since `x ≤ y ∧ y ≤ x` holds for the two zeros, which differ.
 [same_nan.lyr](../../tests/next/rules/types/same_nan.lyr) shows it.
 
+A path between Booleans can use the result of a closed `ieee.equal` or
+`bits.equal` on strict `f32` or `f64`. For example,
+`let no : ieee.equal f64.nan f64.nan = false := refl` checks. Both operands
+must have one format. [The checker](float_relations.lyr) follows up to eight
+checked value declarations for a Boolean or an operand. It rounds numerals
+as [patterns](float_patterns.lyr) do and keeps the sign of zero for
+`bits.equal`. A parameter, a fast format or a computed payload leaves this
+reduction open. A proof that the two zeros compare equal gives no path
+between the floats. See [PRF.REL.004–007 and 040–049](../.x/tests/evidence/relations/laws.lyr).
+
 `t = u` between two function types says that they are one type, as
 [chapter 28](../.x/spec/28-computation.md#rows) compares them. The order of a row and a
 repeated entry say nothing, and a wider row makes another type:

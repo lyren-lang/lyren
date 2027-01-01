@@ -149,9 +149,11 @@ zeros are equal, and a NaN equals nothing, not even itself. `bits.equal x y`
 compares every bit, so the zeros differ and a NaN equals one with the same
 sign and payload.
 
-Arithmetic gives the one quiet NaN of
-[chapter 15](../.x/spec/15-numeric.md#floating-semantics), and no numeral
-spells a NaN. Any other one comes from its bits, as in
+The prelude names `f32.nan` and `f64.nan` give the positive quiet NaN of
+[chapter 15](../.x/spec/15-numeric.md#floating-semantics), with bits
+`0x7fc00000` and `0x7ff8000000000000` respectively. A local or a declaration
+can hide the name before the dot. [PRF.REL.040–045](../.x/tests/evidence/relations/laws.lyr)
+run these cases. Other payloads come from their bits, as in
 `bits.f64 9218868437227405313`, and `bits.equal` tells two payloads apart. The
 [float_equality](../../tests/compiler/execution/cases/float_equality.lyr) row
 and the [RUN.NUM relations](../.x/tests/evaluation/numbers/float_relations.lyr)
