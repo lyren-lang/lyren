@@ -112,15 +112,18 @@ let env.core.(
   failure.(oom),
   mem.(alloc, box),
   num.(u32),
+  universe.(type),
 )
 
-let step := box (dyn (u32 -> u32))
+let change : type := u32 -> u32
+
+let step := box (dyn change)
 
 let steps : u32 -> step / alloc, fail oom :=
-  | 0 -> dyn (u32 -> u32) (box (| x -> x))
+  | 0 -> dyn change (box (| x -> x))
   | n -> (
     let inner := steps (n - 1);
-    dyn (u32 -> u32) (box (| x -> inner (x + n)))
+    dyn change (box (| x -> inner (x + n)))
   )
 ```
 
