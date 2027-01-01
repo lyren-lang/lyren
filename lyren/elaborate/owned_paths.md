@@ -318,7 +318,7 @@ record. [RUN.PROG.962–972](../.x/tests/evaluation/programs/branch_fields.lyr)
 cover both arms, rejection at the move, a guard, an empty arm, resumption,
 failure and cancellation at the first or second pause.
 
-A guard can compare a direct field, a local name or a literal with
+A guard can compare a field, a local name or a literal with
 another such operand. In `let flag := s.active` the initializer runs once
 at cleanup. The rest of the sequence can match on `flag`. A pattern
 binding is visible in its guard and body. If either kind of binding has
@@ -328,16 +328,27 @@ the record. The checker verifies each helper against its declaration.
 
 The plan sees separate clauses before [arms.lyr](arms.lyr) joins them.
 In `| s when s.active -> close s.file | other -> unlock other.key`, each
-clause names its own receiver. Once all its uses are direct projections,
+clause names its own receiver. Once all its uses are field paths,
 the copied clauses can match on `()`. This tests the guards in order
 without reading the partially moved record. The requirements include
 both bodies and every guard. See
 [RUN.PROG.973–984](../.x/tests/evaluation/programs/bound_fields.lyr).
 
-This plan covers records of boxes, `bool` and `u32` in the defining module.
-Helper arguments must be direct fields. Nested projections, opaque
-operations on the receiver, bindings that hide the receiver and imported
-permissions still require the complete record.
+The plan keeps every step of a path such as `s.tag.active`. The checker
+finds the owner at its root. When comparing a move with a requirement,
+it drops trailing steps from the longer path until the depths agree.
+The two paths overlap if all the remaining labels agree. For example,
+`close s.pair.file` keeps both `pair` and `pair.file` from moving and
+still allows `pair.buffer` and `other.file` to move. A helper borrowing
+all of `pair` also prevents a move of `pair.buffer`. See
+[RUN.PROG.985–999](../.x/tests/evaluation/programs/nested_fields.lyr)
+for reads, borrows and moves across normal and suspended exits.
+
+This plan covers inline records of boxes, `bool` and `u32` in the defining
+module, including records nested in such fields. Helper arguments must
+be field paths. A nested nominal type, a loan in the record, an opaque
+use of the receiver, a binding hiding it or an imported permission still
+requires the complete record.
 
 ## An owner that a call borrows
 
