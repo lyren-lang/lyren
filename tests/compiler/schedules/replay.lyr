@@ -10,7 +10,7 @@ let main : u32 -> u32 :=
     let _       := initialize_driver 0;
     let tools   := arg 1;
     let work    := arg 2;
-    let wide    := "let env.memory := 15\n\nlet host_memory := 256\n\n";
+    let wide    := "let env.memory := 15\n\nlet host_memory := 512\n\n";
     let _       := build_own tools work "explore" wide;
     let _       := build_own tools work "hooks"   "let env.memory := 4\n\n";
     let place   := tried (tools, work, unmarked tools "next_runtime");
@@ -32,7 +32,11 @@ let build_own : u32 -> u32 -> bytes -> bytes -> u32 :=
     let own    := append (literal "tests/compiler/schedules/") (literal name);
     let source := unit_text_with tools (append own (literal ".lyr"));
     let bound  := append (literal header) source |> bind_unit tools name;
-    save_process work name (run_filter (under tools "link") bound)
+    // That of the process linker has too little fuel for crowd with traps.
+    let built := match has_lowerer tools with
+      | true  -> through_coda tools bound
+      | false -> run_filter (under tools "link") bound;
+    save_process work name built
   )
 
 // The tools pack a library with marks in front of its declarations.
@@ -47,15 +51,9 @@ let search_all : tried -> u32 -> u32 :=
     let (spent, patient) := start_long place workers;
     let fallen := start_linked place "fallen"
       (unhooked place workers (program_named "fallen"));
-    let pairs := start_traps place workers "pairs";
-    let _     := search_each place workers true [
-      "busy", "poisoned", "beside", "stopped", "left", "owners", "closed",
-    ];
-    let _ := search_each place workers false ["pairs"];
-    // With traps this one has more states than the search can hold.
-    let _ := search_each place workers false ["crowd"];
-    let _ := search_each place workers true [
-      "mutex_tasks", "mutex_busy", "mutex_poison", "mutex_repair", "rw_tasks",
+    let _ := search_each place workers [
+      "busy", "poisoned", "beside", "stopped", "left", "owners", "closed", "pairs",
+      "crowd", "mutex_tasks", "mutex_busy", "mutex_poison", "mutex_repair", "rw_tasks",
       "rw_repair", "shared_mutex", "shared_counts", "count_cleanup", "count_drop",
       "count_logs", "count_cancel", "count_submitted",
     ];
@@ -64,7 +62,6 @@ let search_all : tried -> u32 -> u32 :=
     let _     := end_long "spent"   spent;
     let _     := end_long "patient" patient;
     let _     := end_long "fallen"  fallen;
-    let _     := end_traps "pairs" pairs;
     out (append (digits count) (literal " broken runtimes were found.\n"))
   )
 
@@ -90,22 +87,6 @@ let start_linked : tried -> bytes -> u32 -> (u32, u32, u32) :=
     begun (under work name)
   )
 
-// With traps this program has more than a million states, so its search runs beside the
-// others.
-let start_traps : tried -> u32 -> bytes -> (u32, u32, u32) :=
-  | place workers name -> (
-    let tried (tools, work, _) := place;
-    let bound := hooked place workers (append (program_named name) (literal ".lyr"));
-    let _     := save_process work name (run_filter (under tools "link") bound);
-    begun (search_command work name "\ttrap")
-  )
-
-let end_traps : bytes -> (u32, u32, u32) -> u32 :=
-  | name child -> (
-    let want := file (append (program_named name) (literal ".out"));
-    agreed name want (without_traps (ended child) 0)
-  )
-
 let end_long : bytes -> (u32, u32, u32) -> u32 :=
   | name child -> (
     let (pid, _, _) := child;
@@ -122,8 +103,8 @@ let end_long : bytes -> (u32, u32, u32) -> u32 :=
 // makes of it. One more search lets the system refuse any of the threads, and one lets any
 // thread trap. The program also runs as it is, and what its real threads print has to be
 // one of these answers.
-let search_each : tried -> u32 -> bool -> [bytes] -> u32 :=
-  | place workers traps names -> match names with
+let search_each : tried -> u32 -> [bytes] -> u32 :=
+  | place workers names -> match names with
     | [] -> 0
     | [name, ..rest] -> (
       let tried (tools, work, _) := place;
@@ -134,11 +115,11 @@ let search_each : tried -> u32 -> bool -> [bytes] -> u32 :=
       let _      := save_subject place bound;
       let whole  := begun (search_command work "subject" "");
       let some   := begun (search_command work "subject" "\trefuse");
-      let fallen := match traps with
+      let lowers := has_lowerer tools;
+      let fallen := match lowers with
         | false -> (0, 0, 0)
         | true  -> begun (search_command work "subject" "\ttrap");
-      let lowers := has_lowerer tools;
-      let coda   := match lowers with
+      let coda := match lowers with
         | false -> (0, 0, 0)
         | true  -> (
           let _ := save_process work "subject_coda" (through_coda tools bound);
@@ -146,15 +127,15 @@ let search_each : tried -> u32 -> bool -> [bytes] -> u32 :=
         );
       let plain := agreed name want (ended whole);
       let _     := agreed name want (ended some);
-      let _     := match traps with
+      let _     := match lowers with
         | false -> 0
-        | true  -> agreed name want (without_traps (ended fallen) 0);
-      let _ := match lowers with
-        | false -> 0
-        | true  -> ensure (same plain (agreed name want (ended coda)))
-          "The program of Coda has other states.\n";
+        | true  -> (
+          let _ := agreed name want (without_traps (ended fallen) 0);
+          ensure (same plain (agreed name want (ended coda)))
+            "The program of Coda has other states.\n"
+        );
       let _ := out (cat (literal name) (literal ": ") plain);
-      search_each place workers traps rest
+      search_each place workers rest
     )
 
 let begun : u32 -> (u32, u32, u32) :=
