@@ -16,7 +16,36 @@ let grad_power : mut (slice u8) -> f64 -> u32 -> (f64, f64) :=
   | _ x n -> (power x n 1, 0)
 ```
 
-This is a prototype. No command of `lyr` starts it, and the source has no syntax for it.
+This is a prototype. `lyr build --grad` and `lyr run --grad` start it, and the source has
+no syntax for it. Without the option a stub is a function like any other.
+
+## From a source
+
+No boot builds the filters yet, so `lyr --help` does not list the option. `lyr` looks for
+them and for `coda_dis` and `coda_asm` beside itself:
+
+```sh
+lyr=$(cat .work/boot-path)
+beside=$(dirname "$(readlink "$lyr" || echo "$lyr")")
+for stage in flatten derive settle; do
+  "$lyr" build coda/grad/${stage}_main.lyr --out "$beside/grad_$stage"
+done
+"$lyr" build //coda/graph:coda_dis
+"$lyr" build //coda/graph:coda_asm
+cp .work/dev/coda+graph/coda_dis .work/dev/coda+graph/coda_asm "$beside"
+"$lyr" run --dialect full --grad tests/compiler/coda/grad/programs/loss.lyr
+```
+
+The last line prints `value ok (36, 36, 24)`. The next boot has a directory of its own, so
+they go there again. The key of a program has the digests of all five.
+
+The derivatives need the [direct compiler](../../lyren/coda/README.md). A unit that it
+refuses gets no program, and neither does one with `--steps`, `--generator`, `--origins` or
+a target of Wasm, nor a large unit of several files that is
+[compiled in parts](../../lyren/cli/separate.lyr).
+
+Stubs belong in the last file of the unit, the one with `main`. Coda has no names for the
+functions of the others, so `lyr` refuses a `grad_NAME` there, and a unit without any.
 
 ## Stubs
 
@@ -95,16 +124,13 @@ A comparison has no derivative, and neither has a rounded number. These give zer
 
 ## The stages
 
+With the programs of [above](#from-a-source), a module goes through them by hand so:
+
 ```sh
-lyr=$(cat .work/boot-path)
-for stage in flatten derive settle; do
-  "$lyr" build coda/grad/${stage}_main.lyr --out "$PWD/.work/grad_$stage"
-done
-"$lyr" build //coda/graph:coda_asm
-T=.work/dev/coda+graph
+T=$beside
 $T/coda_asm < tests/compiler/coda/grad/modules/pure.coda > .work/before.cw
-$T/coda_dis < .work/before.cw | .work/grad_flatten | .work/grad_settle |
-    .work/grad_derive | .work/grad_settle | $T/coda_asm > .work/after.cw
+$T/coda_dis < .work/before.cw | $T/grad_flatten | $T/grad_settle |
+    $T/grad_derive | $T/grad_settle | $T/coda_asm > .work/after.cw
 ```
 
 | Program | What it makes of a module |

@@ -1,0 +1,126 @@
+// lyr build --grad and lyr exec --native --grad write the derivatives of a unit, see
+// ../../coda/grad/README.md.
+//
+// The filters stand between coda_dis and coda_asm, since they read and write the text of
+// Coda. They are programs of the full dialect and no boot makes them yet. So they have no
+// identity of a package, and the key of a program has the digest of each file instead.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, size)
+
+let gradient_choice := (
+  | as_written
+  | with_gradients
+)
+
+let derived : gradient_choice -> direct_result -> direct_result :=
+  | grad module -> match grad with
+    | as_written     -> module
+    | with_gradients -> match module with
+      | direct_skipped _   -> module
+      | direct_object coda -> (
+        let src := scratch_file 0;
+        let _   := emit_data src coda;
+        derived_behind src [
+          "coda_dis", "grad_flatten", "grad_settle", "grad_derive", "grad_settle",
+          "coda_asm"
+        ]
+      )
+
+// Each filter takes over the output of the one in front of it. Those of coda/grad write
+// why they refuse a unit to stderr, and the other two to stdout.
+let derived_behind : u32 -> [bytes] -> direct_result :=
+  | src units -> match units with
+    | [] -> direct_object (read_fd src)
+    | [unit, ..rest] -> (
+      let err := scratch_file 0;
+      let tool_run (pid, dst) := start_tool_from unit src err;
+      let status := io_result (host_wait pid);
+      let reason := read_fd err;
+      match status with
+        | 0 -> derived_behind dst rest
+        | _ -> (
+          let line := match length reason with
+            | 0 -> read_fd dst |> verdict_line unit
+            | _ -> slice reason 0 (line_end (buffer reason) 0);
+          direct_object (fatal 0 0 (append (literal "No derivative. ") line))
+        )
+    )
+
+// A program without the derivatives that it asked for would be wrong, so there is none.
+let gradient_refusal : bytes -> direct_reason -> u32 :=
+  | files why -> (
+    let lead := literal "--grad needs direct native compilation";
+    let note := direct_note files why;
+    match length note with
+      | 0 -> fatal 0 0 lead
+      | _ -> fatal 0 0 (cat lead (literal " but ") note)
+  )
+
+let gradient_key : gradient_choice -> [u32] -> [u32] :=
+  | grad input -> match grad with
+    | as_written     -> input
+    | with_gradients -> [
+      literal "gradients",
+      ..file_digests
+        ["coda_dis", "grad_flatten", "grad_settle", "grad_derive", "coda_asm"] input
+    ]
+
+let file_digests : [bytes] -> [u32] -> [u32] :=
+  | units input -> match units with
+    | [] -> input
+    | [unit, ..rest] -> (
+      let path := sibling_path (literal unit);
+      let data := match optional path with
+        | 0 -> missing_filter path
+        | h -> h;
+      [shared_digest data, ..file_digests rest input]
+    )
+
+let missing_filter : u32 -> u32 :=
+  | path -> (
+    let hint := literal ", which --grad needs. See coda/grad/README.md.";
+    fatal 0 0 (cat (literal "Missing ") path hint)
+  )
+
+// Only functions of the last file keep their names in Coda. A stub in another file would
+// run as it is and give zeros, and so would one with a mistake in its name.
+let stubs_in_place : gradient_choice -> bytes -> u32 :=
+  | grad files -> match grad with
+    | as_written     -> 0
+    | with_gradients -> stubs_from files 0
+
+let stubs_from : bytes -> u32 -> u32 :=
+  | files row -> (
+    let path  := load_word files row;
+    let found := has_stub (load_word files (row + 4) |> buffer) 0;
+    match load_word files (row + 12) with
+      | 0 -> match found with
+        | true  -> 0
+        | false -> append path (literal " has no function grad_NAME for --grad.")
+          |> fatal 0 0
+      | _ -> match found with
+        | true  -> append path (literal
+          " has a function grad_NAME. --grad needs it in the last file.")
+          |> fatal 0 0
+        | false -> stubs_from files (row + 12)
+  )
+
+let has_stub : bytes -> u32 -> bool :=
+  | b i -> match i < size b with
+    | false -> false
+    | true  -> match true with
+      | _ when stands_at b i "let grad_"       -> true
+      | _ when stands_at b i "let {pub} grad_" -> true
+      | _                                      -> has_stub b (line_end b i + 1)
+
+let stands_at : bytes -> u32 -> bytes -> bool :=
+  | b i word -> match size b - i < size word with
+    | true  -> false
+    | false -> equal_chunk b i word 0 (size word)
+
+// For what is no native program.
+let native_gradients : gradient_choice -> u32 :=
+  | grad -> match grad with
+    | as_written     -> 0
+    | with_gradients -> fail "--grad is for native programs alone. Omit --grad."

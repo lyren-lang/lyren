@@ -25,17 +25,18 @@ let memory_choice := (
 )
 
 // What a program may take: its memory, the KiB of its stack or 0 if nobody asked, and its
-// steps, see ../build/optimize.lyr.
-let native_room := new (memory_choice, u32, step_choice)
+// steps, see ../build/optimize.lyr. Then whether it gets derivatives, see gradient.lyr.
+let native_room := new (memory_choice, u32, step_choice, gradient_choice)
 
-let free_room : native_room := native_room (usual_memory, 0, without_limit)
+let free_room : native_room := native_room (usual_memory, 0, without_limit, as_written)
 
-let rule_room : native_room := native_room (usual_memory, 0, usual_limit)
+let rule_room : native_room := native_room (usual_memory, 0, usual_limit, as_written)
 
 // next_coda lacks parts that the generator has, so two units may take different ways, and
 // then their programs say nothing of the sources. A unit that asks for its memory always
 // takes the generator, and here it asks for the usual size.
-let one_way : native_room := native_room (asked_generator 28, 0, without_limit)
+let one_way : native_room :=
+  native_room (asked_generator 28, 0, without_limit, as_written)
 
 let cost_command : u32 -> u32 :=
   | path -> (
@@ -87,7 +88,7 @@ let room_options : u32 -> (native_room, program_aim, u32) :=
 
 let more_options : u32 -> native_room -> u32 -> (native_room, program_aim, u32) :=
   | at room target -> (
-    let native_room (memory, stack, limit) := room;
+    let native_room (memory, stack, limit, grad) := room;
     let word     := option at;
     let separate := "Choose either --frame-room or --memory.";
     match word with
@@ -106,7 +107,14 @@ let more_options : u32 -> native_room -> u32 -> (native_room, program_aim, u32) 
           | 0 -> 0
           | _ -> unexpected word;
         let (size, next) := stack_option at;
-        more_options next (native_room (memory, size, limit)) target
+        more_options next (native_room (memory, size, limit, grad)) target
+      )
+      | _ when matches word "--grad"   -> (
+        let _ := match grad with
+          | as_written     -> 0
+          | with_gradients -> unexpected word;
+        let asked := native_room (memory, stack, limit, with_gradients);
+        more_options (at + 1) asked target
       )
       | _ -> (
         let (wanted, next) := memory_option at;
@@ -117,7 +125,7 @@ let more_options : u32 -> native_room -> u32 -> (native_room, program_aim, u32) 
               | asked_limit _ -> unexpected word
               | _             -> 0;
             let asked := option (at + 1) |> step_limit;
-            more_options (at + 2) (native_room (memory, stack, asked)) target
+            more_options (at + 2) (native_room (memory, stack, asked, grad)) target
           )
           | false -> (
             let _ := counts_steps memory stack target limit;
@@ -134,7 +142,7 @@ let more_options : u32 -> native_room -> u32 -> (native_room, program_aim, u32) 
             | _ -> match wanted with
               | asked_frames _ -> fail separate
               | _              -> unexpected word;
-          more_options next (native_room (wanted, stack, limit)) target
+          more_options next (native_room (wanted, stack, limit, grad)) target
         )
       )
   )
@@ -237,10 +245,11 @@ let with_pages : u32 -> [u32] -> [u32] :=
 // ../coda/recursion.md. With --stack alone PE, PM and PA try the ordinary path first. An
 // explicit frame budget requests the checked path from the start, even without --stack.
 let coda_program :
-  u32 -> accepted -> u32 -> u32 -> memory_choice -> u32 -> direct_result :=
-  | way unit image log memory stack -> (
+  u32 -> accepted -> u32 -> u32 -> memory_choice -> u32 -> gradient_choice ->
+    direct_result :=
+  | way unit image log memory stack grad -> (
     let accepted (_, _, _, marks) := unit;
-    let limits := (memory, stack, log);
+    let limits := (memory, stack, log, grad);
     match way with
       | 69 -> coda_target linux_tool "PE" "PEQ" "PEF" (marks, image) limits
       | 77 -> coda_target macos_tool "PM" "PMQ" "PMF" (marks, image) limits
@@ -249,9 +258,9 @@ let coda_program :
   )
 
 let coda_target :
-  bytes -> bytes -> bytes -> bytes -> (u32, u32) -> (memory_choice, u32, u32) ->
-    direct_result :=
-  | target plain guessed framed (marks, image) (memory, stack, log) ->
+  bytes -> bytes -> bytes -> bytes -> (u32, u32) ->
+    (memory_choice, u32, u32, gradient_choice) -> direct_result :=
+  | target plain guessed framed (marks, image) (memory, stack, log, grad) ->
     match coda_answer "lsp_check" (end_of marks) with
       | direct_skipped why   -> direct_skipped why
       | direct_object marked -> (
@@ -261,11 +270,14 @@ let coda_target :
         let input := with_pages (asked_pages memory) [marked, image];
         match stack with
           | _ when 0 < kib -> (
-            let module := direct_program framed [sep_u32 kib, ..input];
+            let module := direct_program framed [sep_u32 kib, ..input] |> derived grad;
             direct_lowered target module stack log
           )
-          | 0 -> direct_lowered target (direct_program guessed input) 0 log
-          | _ -> stacked_program target plain framed input (stack, log)
+          | 0 -> (
+            let module := direct_program guessed input |> derived grad;
+            direct_lowered target module 0 log
+          )
+          | _ -> stacked_program target plain framed input (stack, log, grad)
       )
 
 let direct_lowered : bytes -> direct_result -> u32 -> u32 -> direct_result :=
@@ -276,13 +288,13 @@ let direct_lowered : bytes -> direct_result -> u32 -> u32 -> direct_result :=
 // With --stack alone a recursion beside frames gets a second request. A plain module may
 // omit the charges of its frames, so it goes to the generator.
 let stacked_program :
-  bytes -> bytes -> bytes -> [u32] -> (u32, u32) -> direct_result :=
-  | target plain framed input (stack, log) ->
+  bytes -> bytes -> bytes -> [u32] -> (u32, u32, gradient_choice) -> direct_result :=
+  | target plain framed input (stack, log, grad) ->
     match direct_steps plain input with
       | direct_object _    -> direct_skipped direct_stack
       | direct_skipped why -> match why with
         | direct_refused (_, reply) -> match asks_for_depth plain reply with
-          | true  -> fitted_program target framed input stack log (stack - 64)
+          | true  -> fitted_program target framed input (stack, log, grad) (stack - 64)
           | false -> direct_skipped why
         | _                         -> direct_skipped why
 
@@ -292,9 +304,9 @@ let stacked_program :
 // and only the lowerer knows how much. So a room that does not fit is halved, down to an
 // eighth of the stack.
 let fitted_program :
-  bytes -> bytes -> [u32] -> u32 -> u32 -> u32 -> direct_result :=
-  | target framed input stack log room -> (
-    let module := direct_program framed [sep_u32 room, ..input];
+  bytes -> bytes -> [u32] -> (u32, u32, gradient_choice) -> u32 -> direct_result :=
+  | target framed input (stack, log, grad) room -> (
+    let module := direct_program framed [sep_u32 room, ..input] |> derived grad;
     let result := direct_lowered target module stack log;
     match result with
       | direct_object _    -> result
@@ -303,7 +315,7 @@ let fitted_program :
           | _ when room < 128       -> result
           | _ when room * 4 < stack -> result
           | _ when starts reply "unsupported size of the stack" ->
-            fitted_program target framed input stack log (room / 2)
+            fitted_program target framed input (stack, log, grad) (room / 2)
           | _                                                   -> result
         | _                         -> result
   )
