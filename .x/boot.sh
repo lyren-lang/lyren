@@ -49,9 +49,7 @@ darwin_units() {
     # Apply dense once per complete linker. Both the shared prefix and
     # the process modules count against the plain C0 source limit.
     {
-        cat "$n"/{darwin_macho,darwin_helpers,darwin_segment,darwin_leaves}.lyr
-        sed '/^let main :/,$d' "$n/darwin_arm64.lyr"
-        cat "$n/darwin_host.lyr"
+        cat "$n"/darwin_{macho,helpers,segment,leaves,arm64,host}.lyr
     } > "$1/arm64.lyr"
     binder layout | dense > "$1/plain_bind.lyr" & joins+=($!)
     join "${linker[@]}" | dense > "$1/plain_link.lyr" & joins+=($!)

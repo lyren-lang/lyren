@@ -1,9 +1,10 @@
 # Darwin ARM64 object generation
 
-Build `//compiler:darwin_arm64` from the [memory header](memory.lyr), the
+Build `//compiler:darwin_object` from the [memory header](memory.lyr), the
 [Mach-O writer](darwin_macho.lyr), the [routines of C0](darwin_helpers.lyr), the
-[segment planner](darwin_segment.lyr), the [leaf calls](darwin_leaves.lyr) and the
-[instruction emitter](darwin_arm64.lyr). The program reads
+[segment planner](darwin_segment.lyr), the [leaf calls](darwin_leaves.lyr), the
+[instruction emitter](darwin_arm64.lyr), the [reader](arm64_input.lyr) and the
+[entry](darwin_object.lyr). The program reads
 one raw [B0 image](../../../bootstrap/b0/) from stdin and writes a
 little-endian arm64 Mach-O relocatable object defining `_main`. Check the
 exit status before linking. Malformed input traps before the first output
@@ -23,7 +24,7 @@ Set `tools` to their absolute directory. Proceed only after each command succeed
 work=$(mktemp -d /private/tmp/lyren-arm64.XXXXXXXX)
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 cat memory.lyr darwin_macho.lyr darwin_helpers.lyr darwin_segment.lyr \
-  darwin_leaves.lyr darwin_arm64.lyr > "$work/lower.lyr"
+  darwin_leaves.lyr darwin_arm64.lyr arm64_input.lyr darwin_object.lyr > "$work/lower.lyr"
 "$tools/compiler" < "$work/lower.lyr" > "$work/lower.b0"
 "$tools/lower" < "$work/lower.b0" > "$work/lower.o"
 /usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 \

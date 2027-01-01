@@ -2,6 +2,9 @@
 
 For the handoff from the seed to native tools, see the
 [standalone build](../../standalone/). For Apple silicon, see [Darwin ARM64 object generation](darwin_arm64.md).
+For Linux on aarch64, [linux_arm64.lyr](linux_arm64.lyr) puts an ELF header and routines with
+system calls in front of the code of that lowerer. It buffers both streams, as
+[filter_entry.lyr](filter_entry.lyr) does on x86-64, and `lyr` evaluates a `.config.lyr` with it.
 For records that cross a C boundary, see [C boundary records](abi/README.md).
 
 ## Linux x86-64 lowering

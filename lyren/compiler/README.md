@@ -22,7 +22,7 @@ to ELF, use `lyr build //compiler:example --profile release`.
 | `//compiler:fold` | [Fold constant expressions](opt/fold.lyr) in B0 |
 | `//compiler:lower` | [Lower B0][lower] to static Linux x86-64 ELF |
 | `//compiler:native` | [Compile source][native] to the same ELF format |
-| `//compiler:darwin_arm64` | [Lower B0][darwin] to Mach-O for the macOS linker |
+| `//compiler:darwin_object` | [Lower B0][darwin] to Mach-O for the macOS linker |
 | `//compiler:wasm1` | [Lower B0](backends/wasm/) to a core module |
 | `//compiler:wasi` | [Lower B0](backends/wasm/) to a WASI Preview 1 command |
 

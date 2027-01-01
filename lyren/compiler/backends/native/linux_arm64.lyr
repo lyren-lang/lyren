@@ -1,0 +1,209 @@
+// Lower an image to a static ELF program for Linux on aarch64. The code of the records is
+// that of darwin_arm64.lyr. Here stand the headers and the routines in front of it, which
+// call the kernel. Like the programs of filter_entry.lyr, this one has a buffer of 4,096
+// bytes for each stream, and every end of the program writes what still waits.
+//
+// The registers are those of darwin_macho.lyr. Here x27 points at the next byte of the
+// input, w28 counts those that wait, and x29 is the end of what waits for the output.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(write)
+let env.s0.mem.(alloc, get, put, size)
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let (image, end, billions) := read_limited 0;
+    let n       := count image end;
+    let t       := counting_table billions;
+    let offsets := alloc (4 * (2 * n + 48));
+    let codes   := alloc n;
+    let _       := prepare_image image t offsets codes;
+    // The system calls below keep x14 and x15.
+    let _      := put (t, 3239, 1);
+    let length := plan_image image t offsets codes body_at;
+    let _      := elf_headers length;
+    let _      := elf_runtime (memory_mib (get (image, 3))) billions (get (t, 2566));
+    lower image t offsets 0 n (body_start t body_at)
+  )
+
+// The records start here, or 16 bytes later if they keep the offset of their frame in
+// registers. All positions count from the first instruction.
+let body_at := 532
+
+// One segment is the whole file at 0x400000. The program starts behind both headers.
+let elf_headers : u32 -> u32 :=
+  | length -> (
+    let _ := raw "\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    let _ := word 11993090;
+    let _ := word 1;
+    let _ := quad 4194424;
+    let _ := quad 64;
+    let _ := quad 0;
+    let _ := word 0;
+    let _ := word 3670080;
+    let _ := word 1;
+    let _ := word 0;
+    let _ := word 1;
+    let _ := word 5;
+    let _ := quad 0;
+    let _ := quad 4194304;
+    let _ := quad 4194304;
+    let _ := quad (120 + length);
+    let _ := quad (120 + length);
+    quad 65536
+  )
+
+// The code of the records jumps to the trap at 108, Halt at 116, Read at 156 and Write at
+// 208, as it does on Darwin.
+let elf_runtime : u32 -> u32 -> u32 -> u32 :=
+  | mib billions frames -> (
+    // b start
+    let _ := word 335544399;
+    let _ := zeros 104;
+    let _ := words first_part;
+    let _ := word (size_in 23 mib);
+    let _ := words second_part;
+    let _ := load_fuel billions;
+    let _ := words third_part;
+    // mov x5, #(length of the line behind the name)
+    let _ := word (3531603973 + 32 * (35 + digits billions));
+    let _ := words last_part;
+    let _ := raw ": Out of fuel after ";
+    let n := decimal billions;
+    let _ := raw " billion steps\n";
+    let _ := zeros (5 - n);
+    match frames with
+      // mov w13, #0 / add x10, x19, x13 / two times nop
+      | 2 -> words [1384120333, 2332885610, 3573751839, 3573751839]
+      | _ -> 0
+  )
+
+let digits : u32 -> u32 :=
+  | n -> match n < 10 with
+    | true  -> 1
+    | false -> digits (n / 10) + 1
+
+let words : [u32] -> u32 :=
+  | list -> match list with
+    | [] -> 0
+    | [first, ..rest] -> (
+      let _ := word first;
+      words rest
+    )
+
+let first_part : [u32] := [
+  // trap, at 108
+  1384120372, // mov w20, #1
+  335544322,  // b 120
+  // halt, at 116
+  1384120340, // mov w20, #0
+  2483027978, // bl 160
+  872415316,  // cbz w20, 132
+  3086485782, // tbnz x22, #63, 416
+  // exit, at 132
+  705954784,  // mov w0, w20
+  3531606952, // mov x8, #93
+  3556769793, // svc #0
+  0,          // udf #0
+  0,          // udf #0
+  0,          // udf #0
+  // read, at 156
+  335544342,  // b 244
+  // flush, at 160
+  2436892449, // add x1, x25, #1, lsl #12
+  3405841314, // sub x2, x29, x1
+  3019899362, // cbz x2, 228
+  3531604000, // mov x0, #1
+  3531606024, // mov x8, #64
+  3556769793, // svc #0
+  4043309087, // cmp x0, #0
+  1409286285, // b.le 204
+  2332033057, // add x1, x1, x0
+  3405774914, // sub x2, x2, x0
+  402653176,  // b 168
+  335544328,  // b 236
+  // write, at 208
+  939530153,  // strb w9, [x29], #1
+  3407414176, // sub x0, x29, x25
+  4047505439, // cmp x0, #2, lsl #12
+  1426062880, // b.eq 160
+  3596551104, // ret
+  2436892477, // add x29, x25, #1, lsl #12
+  3596551104, // ret
+  // fail, at 236
+  1384120372, // mov w20, #1
+  402653157,  // b 132
+  872415420,  // cbz w28, 264
+  // byte, at 248
+  1358956444, // sub w28, w28, #1
+  943724393,  // ldrb w9, [x27], #1
+  3087025801, // str w9, [x20], #4
+  3596551104, // ret
+  // refill, at 264
+  3531603968, // mov x0, #0
+  2853766113, // mov x1, x25
+  3531735042, // mov x2, #4096
+  3531605992, // mov x8, #63
+  3556769793, // svc #0
+  4043309087, // cmp x0, #0
+  1426061931, // b.lt 108
+  704644092,  // mov w28, w0
+  2853766139, // mov x27, x25
+  1426062956, // b.gt 248
+  310378505,  // mov w9, #4294967295
+  3087025801, // str w9, [x20], #4
+  3596551104, // ret
+  // start, at 316
+  3531603968, // mov x0, #0
+]
+
+// mmap gives the memory of the program, both stacks and both buffers.
+let second_part : [u32] := [
+  2436905697, // add x1, x23, #14, lsl #12
+  3531604066, // mov x2, #3
+  3532129347, // mov x3, #16418
+  2457862148, // mov x4, #-1
+  3531603973, // mov x5, #0
+  3531611080, // mov x8, #222
+  3556769793, // svc #0
+  3087006816, // tbnz x0, #63, 236
+  2852127731, // mov x19, x0
+  285210682,  // adr x26, 108
+  2333540983, // add x23, x19, x23
+  2436895480, // add x24, x23, #4, lsl #12
+  2436899609, // add x25, x24, #8, lsl #12
+  2853635060, // mov x20, x23
+  2853700597, // mov x21, x24
+  1384120348, // mov w28, #0
+  2436892477, // add x29, x25, #1, lsl #12
+]
+
+// Only a failed charge leaves x22 negative. Then the last part of argv[0] and the line
+// go to descriptor 2 in one call.
+let third_part : [u32] := [
+  3506451214, // sub x14, x24, #12
+  3506459407, // sub x15, x24, #20
+  335544350,  // b 532
+  // report, at 416
+  4181723105, // ldr x1, [sp, #8]
+  3036673793, // cbz x1, 132
+  2852193250, // mov x2, x1
+  943723556,  // ldrb w4, [x1], #1
+  1895873695, // cmp w4, #47
+  2592210978, // csel x2, x1, x2, eq
+  905969572,  // cbnz w4, 428
+  3405905955, // sub x3, x1, x2
+  3506439267, // sub x3, x3, #1
+  268435780,  // adr x4, 492
+]
+
+let last_part : [u32] := [
+  2847872996, // stp x4, x5, [sp, #-16]!
+  2847870946, // stp x2, x3, [sp, #-16]!
+  3531604032, // mov x0, #2
+  2432697313, // mov x1, sp
+  3531604034, // mov x2, #2
+  3531606088, // mov x8, #66
+  3556769793, // svc #0
+  402653095,  // b 132
+]
