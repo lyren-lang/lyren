@@ -107,7 +107,7 @@ After name resolution, the [group filter](recursion.md) checks [binding scopes](
 
 ### Binding scopes
 
-Module bindings default to `self` ([binding visibility](../.x/spec/18-interfaces.md#binding-visibility)), controlling which [modules](modules.md#scopes) may import them. Within a module visibility does not change lookup, but a binding's interface must only reference names visible to its entire audience (e.g. no private name in `{pub}`, no `{super}` in `{package}`; constructors inherit their sum's visibility; bodies may call private helpers). Violating names are rejected `scope` (including [exported overloads](../.x/spec/42-inference.md#interface-and-editing) with private input heads).
+Module bindings default to `self` ([binding visibility](../.x/spec/18-interfaces.md#binding-visibility)), controlling which [modules](modules.md#scopes) may import them. Within a module visibility does not change lookup, but a binding's interface must only reference names visible to its entire audience (e.g. no private name in `{pub}`, no `{super}` in `{package}`; [constructors](modules.md#types-without-their-constructors) inherit their sum's visibility unless sealed; bodies may call private helpers). Violating names are rejected `scope` (including [exported overloads](../.x/spec/42-inference.md#interface-and-editing) with private input heads).
 
 | Public binding | Checked interface |
 | --- | --- |

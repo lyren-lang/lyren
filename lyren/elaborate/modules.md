@@ -79,8 +79,18 @@ let main :=
   the [features of the processor](features.md) in the same way.
   [library.lyr](library.lyr) has the names of these modules.
 
-A sum that can be imported gives its constructors, each under its own name. The last module has no header, and
-`main` is looked up there. A unit without headers is one module.
+The last module has no header, and `main` is looked up there. A unit without headers
+is one module.
+
+### Types without their constructors
+
+With [`: type` or `: type 0`](../.x/spec/18-interfaces.md#types-without-their-constructors),
+a module gives the type alone. The linker keeps the alternatives of a sum out of the
+exports. A record or a `new` type uses the same name as its constructor, so the checker
+compares the module of the original type with that of the enclosing declaration.
+Only the defining module can construct or open the value, including by a numeral,
+a record literal or a field selection. Without the signature the constructors have
+the scope of the type. See [the cases](../.x/tests/library/modules/sealed.lyr).
 
 ### Scopes
 
