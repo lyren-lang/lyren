@@ -62,6 +62,7 @@ Suite 37 builds the [goal reporter](../../../lyren/compiler/dependent/goals.md) 
 
 | Rows | Pinned behavior |
 | --- | --- |
+| `shared_arrows`, `arrow_usage`, `arrow_implicit`, `arrow_result`, `arrow_domain` | Sixteen binary type expansions reach the following declaration. Changes to the inner usage, braces, result or domain give E38. |
 | `argument`, `head`, `binder`, `group_binder`, `group_domain` | Instantiated domain vs. body goal; binders see earlier only; shared domain sees none of group. |
 | `declaration`, `keyword`, `between`, `commented_keyword` | Empty scope from `let` (even with comment); spacing before `let` keeps prior decl. |
 | `declared`, `signed_binder`, `introduced`, `group_body`, `usage`, `shadowed`, `second_arm` | Written signature goal, grouped lines, usage, shadowing, fresh clause scope. |
