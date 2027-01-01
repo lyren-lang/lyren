@@ -120,13 +120,17 @@ each row while the row keeps its count. Placing a counted array in a
 tuple can widen them again. A previously made box still gives `unsupported memory`
 when the index widths disagree.
 
-Projecting a boxed counted array can close its length if the element type
-stays the same. The elements start at the same address and the count follows
-them. If a `fin n` narrows or a row loses its count, the elements would need
-repacking. A field projection cannot request a new box or fail with `oom`,
-so the lowerer reports `unsupported memory` at the projection. See the
+Projecting `p.b` from `(n : nat, b : box (array T n))` to a closed length
+gives `unsupported memory`. Unlike a loan, a box must return its block to
+the exact power-of-two [size class](requests.lyr) used to allocate it.
+The block holds `(array T most, u32)`. Dropping it as `array T n` can select
+a smaller class even when the elements stay in place. The lowerer refuses
+the projection even when the classes coincide, since another pair in the
+module can raise `most`. Matching `let (n := _, b := box xs) := p;` keeps
+the counted layout for the release. A box whose type stays the same can
+still be projected. See the
 `sized_boxed_` cases in [program_refusals.txt](../../tests/compiler/coda/next/program_refusals.txt)
-and `sized_boxed_projection`, `indices_in_a_pair`, `sized_fixed_indices`,
+and `sized_boxed_match`, `sized_fixed_boxes`, `indices_in_a_pair`, `sized_fixed_indices`,
 `sized_index_rows`, `sized_parts`, `sized_boxed`, `sized_matched`,
 `sized_lent`, `sized_matrix`, `sized_after_row` and `sized_partial_rows` in
 [entry_array_programs.txt](../../tests/compiler/coda/next/entry_array_programs.txt).
