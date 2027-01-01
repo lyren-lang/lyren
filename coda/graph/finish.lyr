@@ -1,0 +1,556 @@
+// The last look at the code of a function, when all of it is there. wasm.lyr writes one
+// instruction after the other, so it gives a local what nobody reads, or takes from a local
+// what it just put there. Here it is known what comes behind each place:
+//
+//   local.tee a                 nothing, if nobody reads `a` before it is set again
+//   x ; local.set a             nothing, if x has no effect, and else `drop`
+//   local.set a ; local.get a   local.tee a
+//   T.const 0 ; local.set a     nothing, if nothing was in `a` before
+//
+// The code is read from its end. What is live at the head of a loop only follows from the
+// loop itself, so it is read again until no head has more.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.slots
+
+// All tables of slots.lyr and trees.lyr have done their work. Four numbers: the bytes of a
+// set, how many loops there are, how many the reader has met, and whether a head got more.
+let wide_at  := slots.extent
+
+let loops_at := wide_at + 4
+
+let met_at   := wide_at + 8
+
+let more_at  := wide_at + 12
+
+// One byte for each byte of the code: 0 inside of an instruction, and for its first byte
+// what it is and what becomes of it.
+let marks      := wide_at + 16
+
+let most_bytes := 262144
+
+let stays      := 1
+
+let ends_loop  := 2
+
+let has_else   := 3
+
+let goes       := 4
+
+let drops      := 5
+
+let last_use   := 6
+
+// A set has one byte for each local. The first one is what is live at the place of the
+// reader. Then there is one for the head of each loop, and two for each open part: what is
+// live where its label leads, and what is live at its `else` or the number of its loop.
+let sets      := marks + most_bytes
+
+let set_bytes := places.other_data - sets
+
+// Shorten a function with so many inputs that stands at a place, its other locals first.
+// Return the new end.
+let {pub} body : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b inputs at end -> (
+    let (from, locals) := number b at |> declared b (past b at) inputs;
+    match end - from < most_bytes with
+      | true  -> code b inputs locals from end
+      | false -> end
+  )
+
+// The place behind the locals, and how many there are with the inputs.
+let declared : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b at sum groups -> match groups with
+    | 0 -> (at, sum)
+    | _ -> declared b (past b at + 1) (sum + number b at) (groups - 1)
+
+let code : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b inputs locals from end -> (
+    let _ := cells.store4 b wide_at (locals / 4 * 4 + 4);
+    let (loops, parts) := learn b from from end 0 0 0;
+    let _ := cells.store4 b loops_at loops;
+    match parts with
+      | 0 -> end
+      | _ when set_bytes / wide b < 2 * parts + loops + 2 -> end
+      | _ -> (
+        let _ := clear b 0 (loops + 1);
+        let _ := settle b from end;
+        let _ := clear b 0 1;
+        let _ := inputs_are_set b 0 inputs;
+        put_out b from from end from 0 0
+      )
+  )
+
+let clear : bytes -> u32 -> u32 -> u32 :=
+  | b n stop -> cells.clear b (set b n) (set b stop)
+
+let set : bytes -> u32 -> u32 :=
+  | b n -> sets + wide b * n
+
+let wide : bytes -> u32 :=
+  | b -> cells.load4 b wide_at
+
+// Mark where each instruction begins. Return how many loops there are and how many parts
+// are open at once, or no parts if an instruction is unknown.
+let learn : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b from at end open most loops -> match at < end with
+    | false -> (loops, most + 1)
+    | true  -> (
+      let next := behind b at;
+      let _    := marks + (at - from) |> mark_all b (next - at) stays;
+      match get (b, at) with
+        | _ when next = 0    -> (0, 0)
+        | op when op - 2 < 3 -> (
+          let _ := cells.store4 b (sets + 4 * open) at;
+          learn b from next end (open + 1) (larger most (open + 1)) loops
+        )
+        | 5 -> (
+          let first := cells.load4 b (sets + 4 * open - 4);
+          let _     := put (b, marks + (first - from), has_else);
+          learn b from next end open most loops
+        )
+        | 11 when 0 < open -> match get (b, cells.load4 b (sets + 4 * open - 4)) with
+          | 3 -> (
+            let _ := put (b, marks + (at - from), ends_loop);
+            learn b from next end (open - 1) most (loops + 1)
+          )
+          | _ -> learn b from next end (open - 1) most loops
+        | _                -> learn b from next end open most loops
+    )
+
+let larger : u32 -> u32 -> u32 :=
+  | a b -> match a < b with
+    | true  -> b
+    | false -> a
+
+let mark_all : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b count kind cell -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (b, cell, kind);
+      mark_all b (count - 1) 0 (cell + 1)
+    )
+
+// The place behind an instruction, or 0 for one that is none of these.
+let behind : bytes -> u32 -> u32 :=
+  | b at -> (
+    let first := at + 1;
+    match get (b, at) with
+      | op when op < 2 -> first
+      | op when op < 5 -> past b first
+      | 5              -> first
+      | 11             -> first
+      | 12             -> past b first
+      | 13             -> past b first
+      | 14             -> number b first + 1 |> past_all b (past b first)
+      | 15             -> first
+      | 16             -> past b first
+      | 17             -> past b first |> past b
+      | 18             -> past b first
+      | 19             -> past b first |> past b
+      | 20             -> past b first
+      | 21             -> past b first
+      | op when op - 26 < 2        -> first
+      | 28 when get (b, first) = 1 -> first + 2
+      | op when op - 32 < 7        -> past b first
+      | op when op - 40 < 23       -> address b first
+      | op when op - 63 < 4        -> past b first
+      | 67 -> first + 4
+      | 68 -> first + 8
+      | op when op - 69 < 128 -> first
+      | 208 -> past b first
+      | 209 -> first
+      | 210 -> past b first
+      | 252 -> number b first |> bulk   b (past b first)
+      | 253 -> number b first |> vector b (past b first)
+      | 254 -> match get (b, first) with
+        | 3 -> first + 2
+        | _ -> address b (first + 1)
+      | _   -> 0
+  )
+
+let past : bytes -> u32 -> u32 :=
+  | b at -> match get (b, at) < 128 with
+    | true  -> at + 1
+    | false -> past b (at + 1)
+
+let past_all : bytes -> u32 -> u32 -> u32 :=
+  | b at count -> match count with
+    | 0 -> at
+    | _ -> past_all b (past b at) (count - 1)
+
+let number : bytes -> u32 -> u32 :=
+  | b at -> match get (b, at) with
+    | n when n < 128 -> n
+    | n              -> n - 128 + 128 * number b (at + 1)
+
+// Behind the alignment and the offset. One of a second memory has a number more.
+let address : bytes -> u32 -> u32 :=
+  | b at -> match get (b, at) < 64 with
+    | true  -> past b (at + 1)
+    | false -> 0
+
+let bulk : bytes -> u32 -> u32 -> u32 :=
+  | b at op -> match op with
+    | _ when op < 8  -> at
+    | 8              -> past b at |> past b
+    | 10             -> past b at |> past b
+    | 12             -> past b at |> past b
+    | 14             -> past b at |> past b
+    | _ when op < 18 -> past b at
+    | _              -> 0
+
+let vector : bytes -> u32 -> u32 -> u32 :=
+  | b at op -> match op with
+    | _ when op < 12      -> address b at
+    | _ when op < 14      -> at + 16
+    | _ when op - 21 < 14 -> at + 1
+    | _ when op - 84 < 8 -> match address b at with
+      | 0    -> 0
+      | next -> next + 1
+    | _ when op - 92 < 2 -> address b at
+    | _                  -> at
+
+// Read the code until the heads of the loops have all that is live there.
+let settle : bytes -> u32 -> u32 -> u32 :=
+  | b from end -> (
+    let _ := cells.store4 b met_at  0;
+    let _ := cells.store4 b more_at 0;
+    let _ := clear b 0 1;
+    let _ := look b from end 0;
+    match cells.load4 b more_at with
+      | 0 -> 0
+      | _ -> settle b from end
+  )
+
+// Read the instructions in front of END, the last one first, with so many open parts.
+let look : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from end open -> match from < end with
+    | false -> 0
+    | true  -> (
+      let at := begin_of b from end;
+      match get (b, at) with
+        | 32 -> (
+          let n    := number b (at + 1);
+          let kind := match is_live b n with
+            | true  -> stays
+            | false -> last_use;
+          let _ := mark b from at kind;
+          let _ := set_live b n 1;
+          look b from at open
+        )
+        | 33 -> look b from (stored b from at) open
+        | 34 -> (
+          let _ := match is_live b (number b (at + 1)) with
+            | true  -> mark b from at stays
+            | false -> mark b from at goes;
+          let _ := set_live b (number b (at + 1)) 0;
+          look b from at open
+        )
+        | 11 -> (
+          let _ := close b from at open;
+          look b from at (open + 1)
+        )
+        | op when op - 2 < 3 -> (
+          let _ := begin b from at op (open - 1);
+          look b from at (open - 1)
+        )
+        | op -> (
+          let _ := other b from at op open;
+          look b from at open
+        )
+    )
+
+let begin_of : bytes -> u32 -> u32 -> u32 :=
+  | b from end -> match get (b, marks + (end - 1 - from)) with
+    | 0 -> begin_of b from (end - 1)
+    | _ -> end - 1
+
+let mark : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from at kind -> put (b, marks + (at - from), kind)
+
+let is_live : bytes -> u32 -> bool :=
+  | b n -> get (b, sets + n) = 1
+
+let set_live : bytes -> u32 -> u32 -> u32 :=
+  | b n live -> put (b, sets + n, live)
+
+// A `local.set`. Return where the reader goes on.
+let stored : bytes -> u32 -> u32 -> u32 :=
+  | b from at -> (
+    let n := number b (at + 1);
+    match is_live b n with
+      | true  -> (
+        let _ := mark b from at stays;
+        let _ := set_live b n 0;
+        at
+      )
+      | false -> (
+        let first := plain_before b from at;
+        let _     := match first < at with
+          | true  -> (
+            let _ := mark b from first goes;
+            mark b from at goes
+          )
+          | false -> mark b from at drops;
+        first
+      )
+  )
+
+// The place of the instruction in front of this one if it has no effect, or this one.
+let plain_before : bytes -> u32 -> u32 -> u32 :=
+  | b from at -> match from < at with
+    | false -> at
+    | true  -> (
+      let first := begin_of b from at;
+      match is_plain b first with
+        | true  -> first
+        | false -> at
+    )
+
+// Whether an instruction only puts a value on the stack.
+let is_plain : bytes -> u32 -> bool :=
+  | b at -> match get (b, at) with
+    | 32  -> true
+    | 35  -> true
+    | 253 -> get (b, at + 1) = 12
+    | op  -> op - 65 < 4
+
+// The label of a loop leads to its head, any other one to this `end`.
+let close : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from at open -> (
+    let to := label b open;
+    match get (b, marks + (at - from)) = ends_loop with
+      | true  -> (
+        let k := cells.load4 b met_at;
+        let _ := cells.store4 b met_at (k + 1);
+        let _ := cells.store4 b (to + wide b) k;
+        copy b (set b (k + 1)) to
+      )
+      | false -> copy b sets to
+  )
+
+// The two sets of an open part.
+let label : bytes -> u32 -> u32 :=
+  | b part -> 1 + cells.load4 b loops_at + 2 * part |> set b
+
+let copy : bytes -> u32 -> u32 -> u32 :=
+  | b from to -> cells.copy b from (from + wide b) to
+
+let begin : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from at op part -> (
+    let to := label b part;
+    match op with
+      | 2 -> 0
+      | 3 -> (
+        let head := cells.load4 b (to + wide b) + 1 |> set b;
+        match add b sets head 0 (wide b) 0 with
+          | 0 -> 0
+          | _ -> cells.store4 b more_at 1
+      )
+      | _ -> match get (b, marks + (at - from)) = has_else with
+        | true  -> add b (to + wide b) sets 0 (wide b) 0
+        | false -> add b to sets 0 (wide b) 0
+  )
+
+// Add all that is in one set to another one. Return 0 if that had it.
+let add : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from to i stop news -> match i < stop with
+    | false -> news
+    | true  -> match cells.load4 b (from + i) with
+      | 0 -> add b from to (i + 4) stop news
+      | four when four = cells.load4 b (to + i) -> add b from to (i + 4) stop news
+      | _ -> (
+        let some := add_one b (from + i) (to + i) 4 0;
+        add b from to (i + 4) stop (news + some)
+      )
+
+let add_one : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from to left news -> match left with
+    | 0 -> news
+    | _ -> match get (b, from) - get (b, to) with
+      | 1 -> (
+        let _ := put (b, to, 1);
+        add_one b (from + 1) (to + 1) (left - 1) 1
+      )
+      | _ -> add_one b (from + 1) (to + 1) (left - 1) news
+
+// What is live in front of an instruction that ends a path or takes another one.
+let other : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from at op open -> match op with
+    | 0  -> clear b 0 1
+    | 5  -> (
+      let to := label b (open - 1);
+      let _  := copy b sets (to + wide b);
+      copy b to sets
+    )
+    | 12 -> copy b (led_to b (at + 1) open) sets
+    | 13 -> add b (led_to b (at + 1) open) sets 0 (wide b) 0
+    | 14 -> (
+      let _ := clear b 0 1;
+      number b (at + 1) + 1 |> add_all b (past b (at + 1)) open
+    )
+    | 15 -> clear b 0 1
+    | 18 -> clear b 0 1
+    | 19 -> clear b 0 1
+    | 21 -> clear b 0 1
+    | _  -> match is_plain b at with
+      | true  -> mark b from at stays
+      | false -> 0
+
+let led_to : bytes -> u32 -> u32 -> u32 :=
+  | b at open -> open - 1 - number b at |> label b
+
+let add_all : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at open count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := add b (led_to b at open) sets 0 (wide b) 0;
+      add_all b (past b at) open (count - 1)
+    )
+
+// From here on the first set says which locals something was given to.
+let inputs_are_set : bytes -> u32 -> u32 -> u32 :=
+  | b n count -> match n < count with
+    | false -> 0
+    | true  -> (
+      let _ := set_live b n 1;
+      inputs_are_set b (n + 1) count
+    )
+
+// Write what stays. RUN is where the last instructions there begin that are all zeros or
+// all `local.set`, or 0. Inside of a loop a local can have something from the turn before.
+let put_out : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from at end to loops run -> match at < end with
+    | false -> to
+    | true  -> (
+      let next := end_of b from (at + 1) end;
+      match get (b, marks + (at - from)) with
+        | 4 -> put_out b from next end to loops run
+        | 5 -> (
+          let _ := put (b, to, 26);
+          put_out b from next end (to + 1) loops 0
+        )
+        | 2 -> (
+          let _ := put (b, to, 11);
+          put_out b from next end (to + 1) (loops - 1) 0
+        )
+        | _ -> match get (b, at) with
+          | 3  -> put_out b from next end (cells.copy b at next to) (loops + 1) 0
+          | 32 -> fetch b from at next end to loops run
+          | 33 -> give b from at next end to loops run
+          | 34 -> give b from at next end to loops run
+          | _  -> (
+            let first := first_zero b run to at next;
+            put_out b from next end (cells.copy b at next to) loops first
+          )
+    )
+
+let end_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from at end -> match at < end with
+    | false -> end
+    | true  -> match get (b, marks + (at - from)) with
+      | 0 -> end_of b from (at + 1) end
+      | _ -> at
+
+// Where the run of zeros begins with this instruction in it, or 0 if it is none.
+let first_zero : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b run to at next -> match is_zero b at next with
+    | false -> 0
+    | true  -> match run with
+      | 0 -> to
+      | _ -> match get (b, run) with
+        | 33 -> to
+        | _  -> run
+
+let is_zero : bytes -> u32 -> u32 -> bool :=
+  | b at next -> match get (b, at) with
+    | 32  -> false
+    | 35  -> false
+    | 253 -> match is_plain b at with
+      | true  -> are_zeros b (at + 2) next
+      | false -> false
+    | _   -> match is_plain b at with
+      | true  -> are_zeros b (at + 1) next
+      | false -> false
+
+let are_zeros : bytes -> u32 -> u32 -> bool :=
+  | b at stop -> match at < stop with
+    | false -> true
+    | true  -> match get (b, at) with
+      | 0 -> are_zeros b (at + 1) stop
+      | _ -> false
+
+// A `local.get`. If the last instruction sets the same local, the value stays on the stack.
+let fetch :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from at next end to loops run -> (
+    let last := match run with
+      | 0 -> 0
+      | _ -> last_set b (last_of b run to) (number b (at + 1));
+    match last with
+      | 0 -> put_out b from next end (cells.copy b at next to) loops 0
+      | _ -> match get (b, marks + (at - from)) = last_use with
+        | true  -> less run last |> put_out b from next end last loops
+        | false -> (
+          let _ := put (b, last, 34);
+          put_out b from next end to loops 0
+        )
+  )
+
+// What is left of a run without its last instruction.
+let less : u32 -> u32 -> u32 :=
+  | run last -> match last with
+    | _ when last = run -> 0
+    | _                 -> run
+
+// The last instruction of a run.
+let last_of : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> match behind b at with
+    | next when next = to -> at
+    | next                -> last_of b next to
+
+let last_set : bytes -> u32 -> u32 -> u32 :=
+  | b last n -> match get (b, last) with
+    | 33 when number b (last + 1) = n -> last
+    | _                               -> 0
+
+// A `local.set` or a `local.tee`. A local that nothing was given to is zero.
+let give :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b from at next end to loops run -> (
+    let n    := number b (at + 1);
+    let last := match get (b, sets + n) + loops with
+      | 0 -> last_zero b run to
+      | _ -> 0;
+    match last with
+      | 0 -> (
+        let first := match get (b, at) with
+          | 33 -> first_set b run to
+          | _  -> 0;
+        let _ := set_live b n 1;
+        put_out b from next end (cells.copy b at next to) loops first
+      )
+      | _ -> match get (b, at) with
+        | 33 -> less run last |> put_out b from next end last loops
+        | _  -> put_out b from next end to loops run
+  )
+
+let last_zero : bytes -> u32 -> u32 -> u32 :=
+  | b run to -> match run with
+    | 0 -> 0
+    | _ -> match get (b, run) with
+      | 33 -> 0
+      | _  -> last_of b run to
+
+let first_set : bytes -> u32 -> u32 -> u32 :=
+  | b run to -> match run with
+    | 0 -> to
+    | _ -> match get (b, run) with
+      | 33 -> run
+      | _  -> to
