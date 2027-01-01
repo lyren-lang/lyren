@@ -269,7 +269,11 @@ The [relations](../../../tests/next/succinct/relations.lyr),
 [prefixes](../../../tests/next/succinct/laws.lyr),
 [packed fields](../../../tests/next/succinct/packed.lyr),
 [ordered sequences](../../../tests/next/succinct/ordered.lyr) and
-[ranges](../../../tests/next/succinct/ranges.lyr) have finite checks. Proofs are pending.
+[ranges](../../../tests/next/succinct/ranges.lyr) have finite checks.
+The [checked models](../../std/next/succinct.md#checked-models) cover set counts,
+transitive closure, sparse zero selection, bucket promotion, word addressing
+and line coordinates. Proving that the mutable implementations realize these
+models, the remaining laws and the resource bounds is still open.
 
 ## Lines of what comes in pieces
 

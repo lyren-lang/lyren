@@ -193,7 +193,8 @@ for one-based coordinates. Allocation can fail with `oom`.
   scalar is valid. A missing line or a column beyond the line gives `none`.
 
 For `"日\n"`, byte 2 maps to (1, 1), (1, 2) points to byte 3 and (2, 1)
-points to byte 4. See the [round trips](../../../tests/next/succinct/lines.lyr)
+points to byte 4. See the [round trips](../../../tests/next/succinct/lines.lyr),
+[proof of the coordinate arithmetic](succinct.md#checked-models)
 and [lookup measurements](../../../.x/bench/succinct-indexes.md).
 
 ## Units of UTF-16

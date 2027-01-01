@@ -204,6 +204,68 @@ Reversed ranges and endpoints beyond the row give none. Empty ranges have
 frequency zero and no quantile or predecessor. See the [ordered](../../../tests/next/succinct/sequence.lyr)
 and [unsorted](../../../tests/next/succinct/matrix.lyr) examples.
 
+## Checked models
+
+The dependent checker verifies the following laws over natural numbers and
+Boolean functions. Each proof states its hypotheses. The link between these
+models and the mutable code still relies on tests. The proofs do not verify
+allocation, effects, instruction selection or running time.
+
+- [Set counts](../../../tests/next/succinct/proof_counts.lyr) satisfy
+  `|A ∪ B| + |A ∩ B| = |A| + |B|`, `|A ∖ B| + |A ∩ B| = |A|` and
+  `hamming_distance(A, B) + |A ∩ B| = |A ∪ B|` for every prefix.
+  The change mask marks exactly the new members.
+- [Transitive closure](../../../tests/next/succinct/proof_closure.lyr) starts
+  with the edges. After n pivots, Warshall's recurrence gives the least
+  relation containing those edges and closed under joins through vertices
+  below n. Each step preserves its pivot row and column.
+- [Sparse zero selection](../../../tests/next/succinct/proof_rank.lyr) assumes
+  m strictly increasing one positions, a valid zero index k and exact one
+  ranks at k and k + m. Each binary search step preserves the partition and
+  shrinks the undecided interval. The result is a zero in bounds with
+  exactly k preceding zeros.
+- [Bucket promotion](../../../tests/next/succinct/proof_promotion.lyr) fixes
+  any low half and models insertion as setting its bit on a match. Folding
+  over the array from an empty bitmap sets the bit exactly when some entry
+  matches, for any array length.
+- [Word addressing](../../../tests/next/succinct/proof_layout.lyr) bounds
+  matrix addresses when the allocation size in words fits in a u32. It also
+  verifies the packed field quotient for widths up to 32, preservation of
+  the shift under u32 wraparound, and splitting, joining and ordering keys
+  by their 16-bit halves.
+- [Line coordinates](../../../tests/next/succinct/proof_lines.lyr) assume
+  correct LF and scalar marks, a known line start and a position snapped
+  to a scalar boundary or EOF. The preceding LF determines the line number.
+  Reversing the column calculation recovers the scalar rank, which uniquely
+  identifies the position among those boundaries.
+
+The checker rejects a [self-loop](../../../tests/next/succinct/reject_closure.lyr)
+at an isolated vertex and a [midpoint](../../../tests/next/succinct/reject_rank.lyr)
+in an empty interval.
+After `./x boot`, run these commands to check each proof and its imports
+for [axiom dependencies](../../compiler/dependent/modules.md#assumption-audits).
+
+```bash
+set -e
+lyr=$(cat .work/boot-path)
+work=$(mktemp -d .work/succinct-proofs.XXXXXXXX)
+for f in tests/next/succinct/proof_*.lyr; do
+  ledger="$work/$(basename "$f").tsv"
+  "$lyr" types --dependent "$f" > "$ledger"
+  awk -F '\t' 'NF != 4 || $3 != "-" || $4 != "-" { exit 1 }
+             END { if (!NR) exit 1 }' "$ledger"
+  "$lyr" check --dependent --verify-ledger "$ledger" "$f"
+done
+"$lyr" exec --native tests/next/succinct/models.lyr
+```
+
+The [native comparison](../../../tests/next/succinct/models.lyr) gives
+`(0, 0, 0, 0)`. The first three counts report membership discrepancies
+over all 65,536 low halves before promotion, after insertion triggers
+promotion and after removing that entry. The last compares closure with
+nonempty walks of up to three edges on all 512 directed graphs of three
+vertices, including graphs with loops.
+
 ## Storage and checks
 
 Construction uses the supplied provider and can fail with `oom`. Invalid
