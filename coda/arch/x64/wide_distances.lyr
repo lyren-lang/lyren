@@ -1,0 +1,298 @@
+// Fold constant displacements and mark guarded indexed addresses in wide mode,
+// after within.wide_guard has set `at + 1 = 1` on guard-safe accesses.
+// Seat 1 stays 0 (guarded with d = 0) and seats 2..255 hold non-zero d.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.words
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.machine.tables
+
+let env.package.machine.constants
+
+let env.package.machine.widths.(is_wide)
+
+let env.package.arch.layout
+
+let env.package.arch.zeros
+
+let env.package.arch.scales
+
+let seat : u32 -> u32 :=
+  | n -> tables.order + 4 * n
+
+let reads : u32 -> u32 :=
+  | v -> places.visits + 2 * v
+
+let held       := 65535
+
+let most_looks := 8
+
+let {pub} fold : bytes -> u32 -> u32 -> u32 :=
+  | b at reached -> match is_wide b with
+    | false -> 0
+    | true  -> (
+      let count := cells.load b places.value_count;
+      let _     := cells.clear b (reads 0) (reads count);
+      let _     := clear_spots b 0 count;
+      let _     := look b reached 0;
+      blocks b reached 0
+    )
+
+let clear_spots : bytes -> u32 -> u32 -> u32 :=
+  | b v stop -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := tables.set_spot b v 0;
+      clear_spots b (v + 1) stop
+    )
+
+let look : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let list := flow.start b n;
+      let v    := flow.first_value b n + cells.load b list;
+      let last := flow.ending b n;
+      let _    := body b (code.after_list b list) last v;
+      let (one, from, stop) := code.last_operands b last;
+      let _ := hold_all b one from stop;
+      let (way, left) := code.first_edge b last;
+      let _ := edges b way left;
+      look b reached (k + 1)
+    )
+
+let body : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v -> match at with
+    | _ when at = stop -> 0
+    | _ -> match code.form b at with
+      | words.literal  -> (
+        let _ := constants.define b v at;
+        body b (code.after b at) stop (v + 1)
+      )
+      | words.pair     -> (
+        let _ := constants.define b v at;
+        let _ := zeros.pair b at;
+        let _ := pair b at;
+        body b (at + 6) stop (v + 1)
+      )
+      | words.single   -> (
+        let _ := constants.define b v at;
+        let _ := cells.load b (at + 2) |> hold b;
+        body b (at + 4) stop (v + 1)
+      )
+      | words.acting   -> match code.operation b at |> scales.is_access with
+        | true  -> body_access b at stop v
+        | false -> other b at stop v
+      | words.charging -> body b (code.after b at) stop (v + code.defined b at)
+      | words.referring -> body b (code.after b at) stop (v + code.defined b at)
+      | words.testing   -> body b (code.after b at) stop (v + code.defined b at)
+      | words.formless  -> 0
+      | _               -> other b at stop v
+
+let body_access : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v -> (
+    let _ := match code.operation b at |> words.given with
+      | 0 -> 0
+      | _ -> constants.define b v at;
+    let addr := cells.load b (at + 2);
+    let _    := match code.type b at with
+      | 0 -> hold b addr
+      | _ -> count_read b addr;
+    let _ := hold_from b (at + 4) (code.after b at);
+    body b (code.after b at) stop (v + code.defined b at)
+  )
+
+let other : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v -> (
+    let (one, from, end) := code.operands b at;
+    let _ := hold_all b one from end;
+    body b (code.after b at) stop (v + code.defined b at)
+  )
+
+let count_read : bytes -> u32 -> u32 :=
+  | b v -> match cells.load b (reads v) with
+    | 65535 -> 0
+    | count -> cells.store b (reads v) (count + 1)
+
+let pair : bytes -> u32 -> u32 :=
+  | b at -> match term b at with
+    | 0     -> (
+      let _ := cells.load b (at + 2) |> hold b;
+      cells.load b (at + 4) |> hold b
+    )
+    | place -> cells.load b place |> count_read b
+
+// Operand slot of `base` in `add i64 base, d` with 0 < d <= 16777200 and
+// layout.memory + d <= 2^31 - 1, or 0 otherwise.
+let term : bytes -> u32 -> u32 :=
+  | b at -> match code.operation b at + 256 * code.type b at with
+    | 257 -> match small_lit b (at + 4) with
+      | true  -> open b (at + 2)
+      | false -> match small_lit b (at + 2) with
+        | true  -> open b (at + 4)
+        | false -> 0
+    | _   -> 0
+
+let open : bytes -> u32 -> u32 :=
+  | b place -> match cells.load b place |> constants.is_known b with
+    | true  -> 0
+    | false -> place
+
+let small_lit : bytes -> u32 -> bool :=
+  | b place -> (
+    let v := cells.load b place;
+    match constants.is_known b v with
+      | false -> false
+      | true  -> match constants.high b v with
+        | 0 -> (
+          let d := constants.low b v;
+          match d with
+            | 0 -> false
+            | _ when 16777200 < d -> false
+            | _ when 2147483647 - layout.memory < d -> false
+            | _                                     -> true
+        )
+        | _ -> false
+  )
+
+let hold_all : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b one at stop -> (
+    let _ := match one with
+      | 0 -> 0
+      | _ -> cells.load b one |> hold b;
+    hold_from b at stop
+  )
+
+let hold_from : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := cells.load b at |> hold b;
+      hold_from b (at + 2) stop
+    )
+
+let hold : bytes -> u32 -> u32 :=
+  | b v -> match cells.load b (reads v) with
+    | 65535 -> 0
+    | _     -> (
+      let _   := cells.store b (reads v) held;
+      let def := constants.definition b v;
+      match def with
+        | 0 -> 0
+        | _ -> match term b def with
+          | 0     -> 0
+          | place -> cells.load b place |> hold b
+    )
+
+let edges : bytes -> u32 -> u32 -> u32 :=
+  | b way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := code.after_edge b way |> hold_from b (way + 4);
+      let (following, rest) := code.next_edge b way left;
+      edges b following rest
+    )
+
+let blocks : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let list := flow.start  b n;
+      let last := flow.ending b n;
+      let _    := fold_body b (code.after_list b list) last;
+      blocks b reached (k + 1)
+    )
+
+let fold_body : bytes -> u32 -> u32 -> u32 :=
+  | b at stop -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let _ := match code.operation b at |> scales.is_access with
+        | true  -> match code.type b at with
+          | 0 -> 0
+          | _ -> fold_access b at
+        | false -> 0;
+      fold_body b (code.after b at) stop
+    )
+
+let fold_access : bytes -> u32 -> u32 :=
+  | b at -> (
+    let v := cells.load b (at + 2);
+    let _ := match cells.load b (reads v) = held with
+      | true  -> 0
+      | false -> take_disp b at v;
+    let v2 := cells.load b (at + 2);
+    match cells.load b (reads v2) = held with
+      | true  -> 0
+      | false -> mark_indexed b v2
+  )
+
+let take_disp : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> match constants.definition b v with
+    | 0   -> 0
+    | def -> match term b def with
+      | 0     -> 0
+      | place -> (
+        let base := cells.load b place;
+        let d    := (2 * def + 6 - place) |> cells.load b |> constants.low b;
+        let num  := find_seat b d (d / 4 % 254) most_looks;
+        match num with
+          | 0 -> 0
+          | _ -> (
+            let _ := put (b, at + 1, num);
+            let _ := cells.store b (at + 2) base;
+            drop b v def place
+          )
+      )
+
+let find_seat : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b d i left -> match left with
+    | 0 -> 0
+    | _ -> match seat (i + 2) |> cells.load4 b with
+      | 0 -> (
+        let _ := cells.store4 b (seat (i + 2)) d;
+        i + 2
+      )
+      | _ when cells.load4 b (seat (i + 2)) = d -> i + 2
+      | _ -> find_seat b d ((i + 1) % 254) (left - 1)
+
+let drop : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v def place -> match cells.load b (reads v) with
+    | 65535 -> 0
+    | 1     -> (
+      let _ := cells.store b (reads v) 0;
+      (2 * def + 6 - place) |> cells.load b |> cells.store b place
+    )
+    | count -> cells.store b (reads v) (count - 1)
+
+let mark_indexed : bytes -> u32 -> u32 :=
+  | b v -> match constants.definition b v with
+    | 0    -> 0
+    | from -> match code.operation b from + 256 * code.type b from with
+      | 257 -> mark_non_lit_add b v from
+      | 259 -> mark_scaled      b v from
+      | 267 -> mark_scaled      b v from
+      | _   -> 0
+
+let mark_non_lit_add : bytes -> u32 -> u32 -> u32 :=
+  | b v from -> match cells.load b (from + 2) |> constants.is_known b with
+    | true  -> 0
+    | false -> match cells.load b (from + 4) |> constants.is_known b with
+      | true  -> 0
+      | false -> tables.set_spot b v 1
+
+let mark_scaled : bytes -> u32 -> u32 -> u32 :=
+  | b v from -> match scales.factor b from with
+    | 0 -> 0
+    | _ -> tables.set_spot b v 1
