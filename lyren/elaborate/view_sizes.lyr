@@ -1,0 +1,111 @@
+// The sizes of what a text pattern captures, by chapter 14: the pieces and the captures
+// of a match are the whole subject. So a capture is shorter than the subject if a piece is
+// not empty, and a loop that goes on with it ends, by chapter 08.
+//
+// extractors.lyr has written such a pattern out before this. Its arm takes the names from
+//
+//   match split piece x with | some (left, right) -> ... some (names) | _ -> none
+//
+// with one match in the other for each piece. The views of a piece get their sizes here,
+// and the names of the arm those of what stands at their place behind the last piece. The
+// words of these matches have no source, so no written match is read in this way.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Bind what some holds in an arm if the subject comes from a text pattern. The arm has
+// some and its payload side by side or as one application.
+let binds_views : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e g first rest subject -> match node_kind b first with
+    | 1 when 0 < rest -> binds_held b e g first rest subject
+    | 7 when rest = 0 -> (
+      let head := first_child b first;
+      binds_held b e g head (next_sibling b head) subject
+    )
+    | _               -> false
+
+let binds_held : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e g head held subject -> (
+    let node := alone b subject;
+    match node_kind b node with
+      | _ when opposite (made_word b head pattern_some) -> false
+      | 7 when splits_text b node   -> (let _ := bind_views  b e g held node; true)
+      | 17 when opened_match b node -> (let _ := bind_opened b e g held node; true)
+      | _                           -> false
+  )
+
+let made_word : bytes -> u32 -> u32 -> bool :=
+  | b node code -> match word_code b node = code with
+    | true  -> node_start b node = node_end b node
+    | false -> false
+
+let splits_text : bytes -> u32 -> bool :=
+  | b call -> (
+    let head := first_child b call;
+    match node_kind b head = tree_select with
+      | true  -> made_word b (first_child b head) word_str
+      | false -> false
+  )
+
+// Whether a match gives what its first arm gives, or none.
+let opened_match : bytes -> u32 -> bool :=
+  | b node -> (
+    let arm    := first_child b (next_sibling b (first_child b node));
+    let behind := next_sibling b arm;
+    let body   := next_sibling b (first_child b behind);
+    match true with
+      | _ when behind = 0                -> false
+      | _ when 0 < next_sibling b behind -> false
+      | _ when next_sibling b (first_child b arm) |> is_guard b -> false
+      | _ -> made_word b body pattern_none
+  )
+
+let pattern_some := 1
+
+let pattern_none := 2
+
+let is_guard : bytes -> u32 -> bool :=
+  | b node -> node_kind b node = tree_guard
+
+// An empty piece at an end of the pattern leaves the whole text on its other side.
+let bind_views : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g held call -> (
+    let head  := first_child b call;
+    let piece := next_sibling b head;
+    let sized := next_sibling b piece |> size_at b e g;
+    let left  := product_parts b held;
+    let (before, after) := match node_end b piece - node_start b piece with
+      | 2 -> match word_code b (next_sibling b (first_child b head)) with
+        | 1 -> (0, sized)
+        | 2 -> (sized, 0)
+        | _ -> (0,     0)
+      | _ -> (strictly_smaller sized, strictly_smaller sized);
+    let _ := bind_payload b e g left before;
+    bind_payload b e g (next_sibling b left) after
+  )
+
+// Go through the matches of the pieces and extractors to what the last one gives.
+let bind_opened : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g held node -> (
+    let subject  := first_child b node;
+    let patterns := first_child b (first_child b (next_sibling b subject));
+    let _        := bind_arm b e g (first_child b patterns) subject;
+    let given    := alone b (next_sibling b patterns);
+    let first    := first_child b given;
+    match node_kind b given with
+      | _ when opposite (elaborate_step e (node_start b node)) -> 0
+      | 17 when opened_match b given -> bind_opened b e g held given
+      | 7 when made_word b first pattern_some ->
+        bind_given b e g held (next_sibling b first)
+      | _                                     -> bind_payloads b e g held 0
+  )
+
+let bind_given : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e g held value -> (
+    let parts   := product_parts b held;
+    let against := product_parts b value;
+    match parts with
+      | 0 -> bind_payloads b e g held (size_at b e g value)
+      | _ when against = 0 -> bind_payloads b e g held  0
+      | _                  -> bind_parts    b e g parts against
+  )

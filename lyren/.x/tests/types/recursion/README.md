@@ -28,6 +28,7 @@ cases that share a rule.
 | [numbers.lyr](numbers.lyr) | A number that comes closer to a bound, such as the length of a slice, shrinks, where the path to the call proves the condition. |
 | [typed_numbers.lyr](typed_numbers.lyr) | A numeral under the name of an integer type counts as the numeral. |
 | [lengths.lyr](lengths.lyr) | The length of a vec that each call lends on is a bound, and behind `mut` it is one until something may change it. |
+| [texts.lyr](texts.lyr) | What a text pattern captures beside a piece that is not empty is shorter than the subject. |
 | [requests.lyr](requests.lyr) | Only a total request or a value forbids diverge, and an escape is never certified. |
 | [effects.lyr](effects.lyr) | The name of an effect or a region is no use of a declaration, and a type that an effect carries is one. |
 | [guards.lyr](guards.lyr) | A corecursive call waits under a lazy field until the next observation. |

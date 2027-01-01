@@ -147,7 +147,11 @@ r            : (∀ (t : tree a) -> p t, ∀ (xs : list (tree a)) -> q xs)
 ## Inductive computation
 
 Track strict subterms introduced by positive constructor decomposition.
-Aliases preserve that relation. Rebuilding a same-sized value, following
+Aliases preserve that relation. So does a capture of a
+[text pattern](14-data.md#evidence-and-cost): it is strictly smaller than its
+subject if any fixed piece of the pattern is nonempty, and equal to it if the
+pattern is one hole. The result of an extractor in a hole has no relation.
+Rebuilding a same-sized value, following
 an arbitrary pointer or applying an unproved view does not establish it.
 Compose argument relations across mutual calls. For the structural
 fragment use size-change termination. Every idempotent self-call relation
