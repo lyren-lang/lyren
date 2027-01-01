@@ -33,8 +33,8 @@ runs everywhere.
 
 ## What the clauses say
 
-They call one function with their own inputs or literals, and nothing else. What they give
-beside the result of that call only gives it its type.
+They call one function with their own inputs, literals or constants of the module, and
+nothing else. What they give beside the result of that call only gives it its type.
 
 | Input or result | Meaning |
 | --- | --- |
@@ -44,7 +44,9 @@ beside the result of that call only gives it its type.
 | One more number for each number that goes to the function | The derivatives by these. The clauses may leave out all of them |
 
 The function may have one number as result, or none if all of its results are in slices.
-Then the shadows of these hold what to derive, and the way back uses it up.
+Then the shadows of these hold what to derive, and the way back uses it up. With a number
+as result, the shadow of a slice that the function writes has to start with zeros, or its
+numbers are derived too. Derivatives add up over calls, so clear a shadow between steps.
 
 ```lyren
 let dot : slice f64 -> slice f64 -> u32 -> f64 -> f64 / fail bounds :=
