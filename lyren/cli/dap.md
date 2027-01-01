@@ -33,7 +33,7 @@ protocol to `lyr dap` directly.
 | --- | --- |
 | `initialize` | The capabilities. Lines and columns count from 1 unless the client says otherwise. `pathFormat` must be `path`. |
 | `launch` | Checks the program and sends `initialized`. A finding goes to the client as output, and its first line is the message of the refusal. |
-| `setBreakpoints` | For each line whether it has a step, and in which column. Before `launch` there is no such line. |
+| `setBreakpoints` | For each line whether it has a step, and in which column. Before `launch` there is no such line. A `hitCondition` takes [a number](#hit-counts). |
 | `configurationDone` | Starts the program. |
 | `continue`, `next`, `stepIn`, `stepOut` | Goes on, and a `stopped` event says where it ends unless the program does. |
 | `threads`, `stackTrace`, `scopes`, `variables` | One thread, its calls from the innermost out, and one scope of locals for each call. |
@@ -64,6 +64,14 @@ A step is the body of a clause or an arm, an element of a sequence or the body o
 A name that a later one hides is not among the locals. A function, a future, a task or
 a pointer shows as unavailable with that reason, and so does a place that gave its value
 away. A value longer than 4,096 bytes ends in `...`.
+
+## Hit counts
+
+A `hitCondition` of `3` passes the first two hits of a breakpoint and stops at the third
+and every later one. Anything but a number from 1 on leaves the breakpoint unverified.
+Each step of a line counts its own hits, and `setBreakpoints` starts the counts of its
+file over. A step that ends on a breakpoint counts as a hit as well. Each passed hit
+runs the program again from its start, so a high count makes `continue` slow.
 
 ## How a stop works
 
@@ -101,7 +109,7 @@ the path `/a~1b/0`.
 
 ## Not yet
 
-- Conditions, hit counts and log points on breakpoints.
+- Conditions and log points on breakpoints.
 - `evaluate` of anything but the name of a local.
 - `stepBack`. The runs already repeat exactly, so it needs an earlier step to stop at.
 - Fields and elements as variables of their own.
