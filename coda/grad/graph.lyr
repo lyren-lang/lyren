@@ -1,0 +1,317 @@
+// Functions of a module as blocks over numbered values. One store holds the
+// source of a derivative, its draft and the result, so a number means the same
+// value in all of them. A draft may set a value again. See README.md.
+let env.core.(
+  array.(array, slice, vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(i32, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(hash, hash_map, hash_map.(hash_map), text, vec)
+let env.package.(
+  grad.words,
+  grad.words.(
+    acting, called, deed, float32, float64, int32, int64, kind, of_bits, to_bits
+  ),
+)
+
+// A text with a `$` for each input. gives is the kind of a result that does not
+// follow from the first input.
+let {pub} op := (
+  text  : string,
+  deed  : deed,
+  gives : option kind,
+)
+
+// A part of the list of numbers in the store.
+let {pub} run := (
+  start : u32,
+  count : u32,
+)
+
+let {pub} instruction := (
+  op      : u32,
+  inputs  : run,
+  outputs : run,
+  next    : u32,
+)
+
+// The way to another block. The last arm of a switch has no case.
+let {pub} arm := (
+  case   : option i32,
+  to     : u32,
+  inputs : run,
+)
+
+let {pub} ending := (
+  | open
+  | give   run
+  | jump   run
+  | choose (u32, run)
+  | hand   (u32, run)
+  | stop
+)
+
+let {pub} block := (
+  inputs : run,
+  first  : u32,
+  last   : u32,
+  ending : ending,
+)
+
+// The kinds stand in the list of numbers, see code_of.
+let {pub} signature := (
+  name    : string,
+  inputs  : run,
+  results : run,
+)
+
+let {pub} function := (
+  signature : u32,
+  inputs    : run,
+  entry     : u32,
+)
+
+let {pub} refusal := (
+  | unsupported string
+)
+
+let {pub} literal := (
+  text : string,
+  kind : kind,
+)
+
+let {pub} store := (
+  kinds      : vec kind,
+  literals   : vec literal,
+  numbers    : vec u32,
+  ops        : vec op,
+  code       : vec instruction,
+  arms       : vec arm,
+  blocks     : vec block,
+  signatures : vec signature,
+  texts      : hash_map string u32,
+)
+
+// The number of no instruction.
+let {pub} nothing : u32 := 0xffffffff
+
+// Literals have the numbers from here on.
+let {pub} literal_base : u32 := 0x80000000
+
+let {pub} none_of : run := run (start := 0, count := 0)
+
+let {pub} empty_in : provider -> store :=
+  | p ->
+    store (
+      kinds      := vec.empty_in p (),
+      literals   := vec.empty_in p (),
+      numbers    := vec.empty_in p (),
+      ops        := vec.empty_in p (),
+      code       := vec.empty_in p (),
+      arms       := vec.empty_in p (),
+      blocks     := vec.empty_in p (),
+      signatures := vec.empty_in p (),
+      texts      := hash_map.empty_in p,
+    )
+
+// Put an item behind the others and give its number.
+let {pub} put : a -> mut (vec a) -> u32 / alloc, fail oom, state :=
+  | x xs -> (
+    let n := vec.len xs;
+    match vec.push x xs with
+      | ok _  -> n
+      | err _ -> fail (oom ())
+  )
+
+let {pub} list : slice u32 -> mut store -> run / alloc, fail oom, state :=
+  | xs s -> (
+    let start := vec.len s.numbers;
+    match vec.append xs s.numbers with
+      | ok _  -> run (start := start, count := slice.len xs)
+      | err _ -> fail (oom ())
+  )
+
+// A list can also grow in place, from a mark on, if no other list grows meanwhile.
+let {pub} mark : ref store -> u32 :=
+  | s -> vec.len s.numbers
+
+let {pub} add : u32 -> mut store -> () / alloc, fail oom, state :=
+  | x s -> (
+    let _ := put x s.numbers;
+    ()
+  )
+
+let {pub} since : u32 -> ref store -> run :=
+  | start s -> run (start := start, count := vec.len s.numbers - start)
+
+let {pub} item : run -> u32 -> ref store -> u32 / fail bounds :=
+  | xs k s when k < xs.count -> s.numbers[xs.start + k]
+  | _ _ _ -> fail (bounds ())
+
+let {pub} is_literal : u32 -> bool :=
+  | v -> decide_bool (literal_base ≤ v)
+
+let {pub} kind_of : u32 -> ref store -> kind / fail bounds :=
+  | v s when literal_base ≤ v -> s.literals[v - literal_base].kind
+  | v s -> s.kinds[v]
+
+let {pub} value : kind -> mut store -> u32 / alloc, fail oom, state :=
+  | k s -> put k s.kinds
+
+// The same text always gives the same number, so two literals are equal if their
+// numbers are.
+let {pub} constant :
+  str -> kind -> mut store -> u32 / alloc, fail oom, state, diverge :=
+  | text k s -> match hash_map.get hash_of same "${text}" s.texts with
+    | some n -> u32 n
+    | none   -> (
+      let n := literal_base + put (literal (text := "${text}", kind := k)) s.literals;
+      let _ := hash_map.insert hash_of same "${text}" n s.texts;
+      n
+    )
+
+let {pub} zero_of : kind -> mut store -> u32 / alloc, fail oom, state, diverge :=
+  | k s -> constant (zero_text k) k s
+
+let {pub} zero_text : kind -> str :=
+  | int32   -> "0:i32"
+  | int64   -> "0:i64"
+  | float32 -> "0.0:f32"
+  | float64 -> "0.0:f64"
+
+let {pub} one_of : kind -> mut store -> u32 / alloc, fail oom, state, diverge :=
+  | k s -> match k with
+    | int32   -> constant "1:i32"   k s
+    | int64   -> constant "1:i64"   k s
+    | float32 -> constant "1.0:f32" k s
+    | float64 -> constant "1.0:f64" k s
+
+let {pub} spelled : u32 -> ref {r} store -> ref {r} string / fail bounds :=
+  | v s when literal_base ≤ v -> s.literals[v - literal_base].text
+  | _ _ -> fail (bounds ())
+
+let {pub} is_zero : u32 -> ref store -> bool / fail bounds :=
+  | v s -> is_number ["0", "0.0"] v s
+
+let {pub} is_one : u32 -> ref store -> bool / fail bounds :=
+  | v s -> is_number ["1", "1.0"] v s
+
+let is_number : array str 2 -> u32 -> ref store -> bool / fail bounds :=
+  | names v s when literal_base ≤ v ∧ v < nothing -> (
+    match text.cut ":" (string.view s.literals[v - literal_base].text) with
+      | some (left, _) when left = names[0] -> true
+      | some (left, _) when left = names[1] -> true
+      | _                                   -> false
+  )
+  | _ _ _ -> false
+
+let hash_of : ref string -> u64 :=
+  | word -> hash.text (string.view word) hash.start
+
+let same : ref string -> ref string -> bool :=
+  | x y -> decide_bool (string.view x = string.view y)
+
+// The only way out of a block, as the list for its ending.
+let {pub} lone_arm : u32 -> run -> mut store -> run / alloc, fail oom, state :=
+  | to inputs s -> (
+    let n := put (arm (case := none, to := to, inputs := inputs)) s.arms;
+    run (start := n, count := 1)
+  )
+
+let {pub} new_block : run -> mut store -> u32 / alloc, fail oom, state :=
+  | inputs s ->
+    put (
+      block (inputs := inputs, first := nothing, last := nothing, ending := open)
+    ) s.blocks
+
+// Put an instruction at the end of a block.
+let {pub} emit :
+  u32 -> u32 -> run -> run -> mut store -> () / alloc, fail oom, fail bounds, state :=
+  | b o inputs outputs s -> (
+    let n := put (
+      instruction (op := o, inputs := inputs, outputs := outputs, next := nothing)
+    ) s.code;
+    let last := s.blocks[b].last;
+    s.blocks[b].last := n;
+    match last with
+      | l when l = nothing -> (
+        s.blocks[b].first := n;
+      )
+      | l -> (
+        s.code[l].next := n;
+      )
+  )
+
+// The number of the instruction with this text.
+let {pub} op_of :
+  str -> mut store ->
+    u32 / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | text s -> match hash_map.get hash_of same "${text}" s.texts with
+    | some n -> u32 n
+    | none   -> (
+      let (deed, gives) := deed_of text s;
+      let n := put (op (text := "${text}", deed := deed, gives := gives)) s.ops;
+      let _ := hash_map.insert hash_of same "${text}" n s.texts;
+      n
+    )
+
+let deed_of :
+  str -> ref store -> (deed, option kind) / alloc, fail oom, fail refusal, diverge :=
+  | line s -> match text.cut "(" line with
+    | some (name, _) when text.starts "@" name -> (called (signature_of name s), none)
+    | _                                        -> words.meaning line
+
+// Functions stand under their names with the `@` in front.
+let {pub} signature_of :
+  str -> ref store -> u32 / alloc, fail oom, fail refusal, diverge :=
+  | name s -> match find_signature name s with
+    | some n -> n
+    | none   -> fail (unsupported "a call of ${name}")
+
+let {pub} find_signature : str -> ref store -> option u32 / alloc, fail oom, diverge :=
+  | name s -> match hash_map.get hash_of same "${name}" s.texts with
+    | some n -> some (u32 n)
+    | none   -> none
+
+let {pub} declare :
+  str -> run -> run -> mut store -> () / alloc, fail oom, state, diverge :=
+  | name inputs results s -> (
+    let n := put (
+      signature (name := "${name}", inputs := inputs, results := results)
+    ) s.signatures;
+    let _ := hash_map.insert hash_of same "${name}" n s.texts;
+    ()
+  )
+
+// The kind of the result k of an instruction.
+let {pub} result_kind :
+  u32 -> u32 -> run -> ref store -> kind / alloc, fail oom, fail bounds, fail refusal :=
+  | o k inputs s -> match (s.ops[o].deed, s.ops[o].gives) with
+    | (called n, _)   -> words.kind_at (item s.signatures[n].results k s)
+    | (_, some it)    -> it
+    | (acting,  none) -> fail (unsupported "the result of ${s.ops[o].text}")
+    | (to_bits, none) -> words.with_bits_of (kind_of (item inputs 0 s) s)
+    | (of_bits, none) -> words.with_bits_of (kind_of (item inputs 0 s) s)
+    | _               -> kind_of (item inputs 0 s) s
+
+// The number of the function that has the rule for the one with this signature.
+let {pub} rule_for :
+  u32 -> ref store -> option u32 / alloc, fail oom, fail bounds, diverge :=
+  | n s -> match text.drop_start "@" (string.view s.signatures[n].name) with
+    | none -> none
+    | some name -> (
+      let rule := "@rule_${name}";
+      find_signature (string.view rule) s
+    )
+
+// The text of a call, `@f($, $)`.
+let {pub} called_text : ref string -> u32 -> string / alloc, fail oom :=
+  | name count -> match count with
+    | 0 -> "${name}()"
+    | _ -> "${name}(${text.repeat (count - 1) "$, "}$)"

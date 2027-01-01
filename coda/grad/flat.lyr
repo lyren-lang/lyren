@@ -1,0 +1,251 @@
+// Put the functions that a function calls in the place of the calls, so that all its
+// helpers and loops are blocks of one body. A tail call becomes a jump, and one that
+// leads back to a function on the same way a loop. An import stays a call, and so does
+// a function that has a rule.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32),
+  option.(none, option, some),
+  text.(string),
+)
+let env.std.(vec)
+let env.package.(
+  grad.graph,
+  grad.graph.(
+    function, give, hand, instruction, jump, refusal, run, store, unsupported
+  ),
+  grad.order,
+  grad.order.(order),
+  grad.read,
+  grad.read.(library, reader),
+  grad.words,
+  grad.words.(called),
+)
+
+// A block to go through. What its function gives goes to rest. Functions in one
+// context follow each other by tail calls.
+let {pub} task := (
+  block   : u32,
+  rest    : u32,
+  context : u32,
+  depth   : u32,
+)
+
+let {pub} member := (
+  context   : u32,
+  signature : u32,
+  entry     : u32,
+)
+
+let {pub} flattener := (
+  reader   : reader,
+  tasks    : vec task,
+  members  : vec member,
+  order    : order,
+  inputs   : vec u32,
+  contexts : u32,
+)
+
+// No program that a person writes nests so many calls without a recursion.
+let most_depth : u32 := 200
+
+let most_blocks : u32 := 20000
+
+let {pub} empty_in : provider -> flattener :=
+  | p ->
+    flattener (
+      reader   := read.empty_in p,
+      tasks    := vec.empty_in p (),
+      members  := vec.empty_in p (),
+      order    := order.empty_in p,
+      inputs   := vec.empty_in p (),
+      contexts := 0,
+    )
+
+let {pub} function_of :
+  u32 -> ref library -> mut flattener -> mut store ->
+    function / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | n m x s -> (
+    vec.truncate 0 x.tasks;
+    vec.truncate 0 x.members;
+    let limit := vec.len s.blocks + most_blocks;
+    let f     := read.function_at n m x.reader s;
+    vec.truncate 0 x.inputs;
+    twins 0 f.inputs x s;
+    let inputs := graph.list (vec.view x.inputs) s;
+    let entry  := graph.new_block inputs s;
+    go_to entry f.entry inputs s;
+    x.contexts := 1;
+    enter n f.entry graph.nothing 0 0 x s;
+    run_all limit m x s;
+    function (signature := n, inputs := inputs, entry := entry)
+  )
+
+// A new value of the same kind for each of them.
+let twins :
+  u32 -> run -> mut flattener -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs x s when k < xs.count -> (
+    let kind := graph.kind_of (graph.item xs k s) s;
+    let v    := graph.value kind s;
+    let _    := graph.put v x.inputs;
+    twins (k + 1) xs x s
+  )
+  | _ _ _ _ -> ()
+
+let go_to :
+  u32 -> u32 -> run -> mut store -> () / alloc, fail oom, fail bounds, state :=
+  | b to inputs s -> (
+    let arms := graph.lone_arm to inputs s;
+    s.blocks[b].ending := jump arms;
+  )
+
+// Take a copy of a function into a context and all its blocks into the tasks.
+let enter :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut flattener -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | n entry rest context depth x s -> (
+    let _ := graph.put (
+      member (context := context, signature := n, entry := entry)
+    ) x.members;
+    order.from entry s x.order;
+    add_tasks 0 rest context depth x
+  )
+
+let add_tasks :
+  u32 -> u32 -> u32 -> u32 -> mut flattener ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k rest context depth x when k < vec.len x.order.blocks -> (
+    let b := x.order.blocks[k];
+    let _ := graph.put (
+      task (block := b, rest := rest, context := context, depth := depth)
+    ) x.tasks;
+    add_tasks (k + 1) rest context depth x
+  )
+  | _ _ _ _ _ -> ()
+
+let run_all :
+  u32 -> ref library -> mut flattener -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | limit m x s -> match vec.pop x.tasks with
+    | none    -> ()
+    | some it -> (
+      let _ := match vec.len s.blocks < limit ∧ it.depth < most_depth with
+        | true  -> ()
+        | false -> fail (unsupported "a recursion that is no tail call");
+      let first := s.blocks[it.block].first;
+      walk first graph.nothing it m x s;
+      run_all limit m x s
+    )
+
+// Look for the first call, with the instruction in front of it at hand.
+let walk :
+  u32 -> u32 -> task -> ref library -> mut flattener -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | n before it m x s when n < vec.len s.code -> (
+    let c := s.code[n];
+    match s.ops[c.op].deed with
+      | called f -> match is_open f m s with
+        | true  -> put_in f c before it m x s
+        | false -> walk c.next n it m x s
+      | _        -> walk c.next n it m x s
+  )
+  | _ _ it m x s -> finish it m x s
+
+// Whether the blocks of a function go in the place of its call.
+let is_open :
+  u32 -> ref library -> ref store -> bool / alloc, fail oom, fail bounds, diverge :=
+  | f m s -> match (read.has f m, graph.rule_for f s) with
+    | (true, none) -> true
+    | _            -> false
+
+// Cut the block behind a call. What the function gives are the inputs of the rest.
+let put_in :
+  u32 -> instruction -> u32 -> task -> ref library -> mut flattener -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | f c before it m x s -> (
+    let b    := it.block;
+    let old  := s.blocks[b];
+    let rest := graph.new_block c.outputs s;
+    s.blocks[rest].ending := old.ending;
+    let _ := match c.next with
+      | next when next = graph.nothing -> ()
+      | next -> (
+        s.blocks[rest].first := next;
+        s.blocks[rest].last := old.last;
+      );
+    let _ := match before with
+      | p when p = graph.nothing -> (
+        s.blocks[b].first := graph.nothing;
+      )
+      | p -> (
+        s.code[p].next := graph.nothing;
+      );
+    s.blocks[b].last := before;
+    let g := read.function_at f m x.reader s;
+    go_to b g.entry c.inputs s;
+    let _ := graph.put (
+      task (block := rest, rest := it.rest, context := it.context, depth := it.depth)
+    ) x.tasks;
+    let context := x.contexts;
+    x.contexts := context + 1;
+    enter f g.entry rest context (it.depth + 1) x s
+  )
+
+let finish :
+  task -> ref library -> mut flattener -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | it m x s -> match s.blocks[it.block].ending with
+    | give xs -> leave it xs s
+    | hand (f, xs) -> match is_open f m s with
+      | true  -> follow f xs it m x s
+      | false -> (
+        vec.truncate 0 x.inputs;
+        results 0 s.signatures[f].results x s;
+        let out  := graph.list (vec.view x.inputs) s;
+        let call := graph.called_text s.signatures[f].name xs.count;
+        let o    := graph.op_of (string.view call) s;
+        graph.emit it.block o xs out s;
+        s.blocks[it.block].ending := give out;
+        leave it out s
+      )
+    | _            -> ()
+
+let leave : task -> run -> mut store -> () / alloc, fail oom, fail bounds, state :=
+  | it xs s -> match it.rest with
+    | rest when rest = graph.nothing -> ()
+    | rest -> go_to it.block rest xs s
+
+// A tail call goes to the blocks of the function in this context, if it has them.
+let follow :
+  u32 -> run -> task -> ref library -> mut flattener -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | f xs it m x s -> match member_at 0 f it.context x with
+    | some entry -> go_to it.block entry xs s
+    | none -> (
+      let g := read.function_at f m x.reader s;
+      go_to it.block g.entry xs s;
+      enter f g.entry it.rest it.context it.depth x s
+    )
+
+let member_at : u32 -> u32 -> u32 -> ref flattener -> option u32 / diverge :=
+  | k f context x when k < vec.len x.members -> (
+    match x.members[k] with
+      | it when it.context = context ∧ it.signature = f -> some it.entry
+      | _                                               -> member_at (k + 1) f context x
+  )
+  | _ _ _ _ -> none
+
+let results :
+  u32 -> run -> mut flattener -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs x s when k < xs.count -> (
+    let v := graph.value (words.kind_at (graph.item xs k s)) s;
+    let _ := graph.put v x.inputs;
+    results (k + 1) xs x s
+  )
+  | _ _ _ _ -> ()

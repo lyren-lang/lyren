@@ -1,0 +1,341 @@
+// What carries a derivative in a function: where each address points, which values vary
+// with an input, and which of them a result or a shadow shows.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32),
+  option.(none, some),
+  text.(string),
+)
+let env.std.(vec)
+let env.package.(
+  grad.graph,
+  grad.graph.(function, instruction, run, store),
+  grad.shape,
+  grad.shape.(shape),
+  grad.words.(
+    acting, added, called, copied, counted, deed, float32, float64, int32, int64,
+    loaded, peeked, taken
+  ),
+)
+
+// Where an address points. number is an offset or the address of a constant, and
+// anywhere one that the function found in memory or made of two pointers.
+let {pub} base := (
+  | unseen
+  | number
+  | within u32
+  | anywhere
+)
+
+// How the way back gets a value of a turn: from the next turn by a step, which adds to
+// it if true and else takes away, from other values, from the tape, or by counting
+// turns. lost is one that it does not read.
+let {pub} keep := (
+  | lost
+  | moved (bool, u32)
+  | again
+  | taped
+  | turns
+)
+
+// A value to restore in a turn. ended has the value that a counter reaches.
+let {pub} act := (
+  | ended          (u32, u32)
+  | stepped        (u32, bool, u32)
+  | computed_again u32
+)
+
+let {pub} slot := (
+  value : u32,
+  place : u32,
+)
+
+// What the tape holds for each turn of a loop, and what follows from that.
+let {pub} frame := (
+  slots : run,
+  size  : u32,
+  acts  : run,
+)
+
+// The lists for values have the numbers of the store, as questions and doors have those
+// of the blocks. tests, starts and frames belong to the loops. zero32 and zero64
+// are the literals of the two kinds of words. varied and useful go along what
+// has a derivative here, ahead and behind also along arithmetic on bits.
+let {pub} plan := (
+  shape     : shape,
+  zero32    : u32,
+  zero64    : u32,
+  rules     : vec u32,
+  shadows   : vec u32,
+  seeds     : vec bool,
+  bases     : vec base,
+  varied    : vec bool,
+  useful    : vec bool,
+  ahead     : vec bool,
+  behind    : vec bool,
+  stores    : vec base,
+  needed    : vec bool,
+  roots     : vec bool,
+  keeps     : vec keep,
+  kept      : vec (u32, u32),
+  leaves    : vec u32,
+  questions : vec u32,
+  doors     : vec u32,
+  tests     : vec u32,
+  starts    : vec u32,
+  slots     : vec slot,
+  acts      : vec act,
+  frames    : vec frame,
+  adjoints  : vec u32,
+  todo      : vec u32,
+)
+
+let {pub} empty_in : provider -> plan :=
+  | p ->
+    plan (
+      shape     := shape.empty_in p,
+      zero32    := graph.nothing,
+      zero64    := graph.nothing,
+      rules     := vec.empty_in p (),
+      shadows   := vec.empty_in p (),
+      seeds     := vec.empty_in p (),
+      bases     := vec.empty_in p (),
+      varied    := vec.empty_in p (),
+      useful    := vec.empty_in p (),
+      ahead     := vec.empty_in p (),
+      behind    := vec.empty_in p (),
+      stores    := vec.empty_in p (),
+      needed    := vec.empty_in p (),
+      roots     := vec.empty_in p (),
+      keeps     := vec.empty_in p (),
+      kept      := vec.empty_in p (),
+      leaves    := vec.empty_in p (),
+      questions := vec.empty_in p (),
+      doors     := vec.empty_in p (),
+      tests     := vec.empty_in p (),
+      starts    := vec.empty_in p (),
+      slots     := vec.empty_in p (),
+      acts      := vec.empty_in p (),
+      frames    := vec.empty_in p (),
+      adjoints  := vec.empty_in p (),
+      todo      := vec.empty_in p (),
+    )
+
+// Find for each signature the one of its rule. Values of a module stay the same while
+// its functions go through here one by one.
+let {pub} find_rules :
+  ref store -> mut plan -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | s p when vec.len p.rules < vec.len s.signatures -> (
+    let r := match graph.rule_for (vec.len p.rules) s with
+      | some n -> n
+      | none   -> graph.nothing;
+    let _ := graph.put r p.rules;
+    find_rules s p
+  )
+  | _ _ -> ()
+
+// Forget the last function. shadows and seeds wait for what the stub says.
+let {pub} start : mut store -> mut plan -> () / alloc, fail oom, state, diverge :=
+  | s p -> (
+    p.zero32 := graph.zero_of int32 s;
+    p.zero64 := graph.zero_of int64 s;
+    let n := vec.len s.kinds;
+    shape.refill graph.nothing n p.shadows;
+    clear n p.seeds
+  )
+
+let {pub} clear : u32 -> mut (vec bool) -> () / alloc, fail oom, state :=
+  | n xs -> (
+    vec.truncate 0 xs;
+    vec.fill false n xs
+  )
+
+// Whether a value has a derivative that somebody asks for.
+let {pub} is_active : u32 -> ref plan -> bool / fail bounds :=
+  | v _ when graph.literal_base ≤ v -> false
+  | v p -> match (p.varied[v], p.useful[v]) with
+    | (true, true) -> true
+    | _            -> false
+
+let {pub} base_of : u32 -> ref plan -> base / fail bounds :=
+  | v _ when graph.literal_base ≤ v -> number
+  | v p -> p.bases[v]
+
+// The start of the slice with a shadow that an address lies in, or nothing.
+let {pub} shadowed : u32 -> ref plan -> u32 / fail bounds :=
+  | v p -> match base_of v p with
+    | within a -> match p.shadows[a] with
+      | x when x = graph.nothing -> graph.nothing
+      | _                        -> a
+    | _        -> graph.nothing
+
+// Find where the addresses of a function point.
+let {pub} find_bases :
+  ref function -> mut plan -> ref store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | f p s -> (
+    let n := vec.len s.kinds;
+    vec.truncate 0 p.bases;
+    let _ := vec.grow n (| _ -> unseen) p.bases;
+    inputs_at 0 f.inputs p s;
+    settle_bases p s
+  )
+
+let inputs_at :
+  u32 -> run -> mut plan -> ref store -> () / fail bounds, state, diverge :=
+  | k xs p s when k < xs.count -> (
+    let v := graph.item xs k s;
+    p.bases[v] := match graph.kind_of v s with
+      | int32 -> within v
+      | _     -> number;
+    inputs_at (k + 1) xs p s
+  )
+  | _ _ _ _ -> ()
+
+let settle_bases : mut plan -> ref store -> () / fail bounds, state, diverge :=
+  | p s -> match bases_from 0 false p s with
+    | true  -> settle_bases p s
+    | false -> ()
+
+let bases_from :
+  u32 -> bool -> mut plan -> ref store -> bool / fail bounds, state, diverge :=
+  | k changed p s when k < vec.len p.shape.order.blocks -> (
+    let b    := p.shape.order.blocks[k];
+    let more := match k with
+      | 0 -> changed
+      | _ -> joined_bases 0 s.blocks[b].inputs b changed p s;
+    let next := code_bases s.blocks[b].first more p s;
+    bases_from (k + 1) next p s
+  )
+  | _ changed _ _ -> changed
+
+let joined_bases :
+  u32 -> run -> u32 -> bool -> mut plan -> ref store ->
+    bool / fail bounds, state, diverge :=
+  | k xs b changed p s when k < xs.count -> (
+    let x    := met 0 k p.shape.into[b] unseen p s;
+    let more := note_base (graph.item xs k s) x changed p;
+    joined_bases (k + 1) xs b more p s
+  )
+  | _ _ _ changed _ _ -> changed
+
+let met :
+  u32 -> u32 -> run -> base -> ref plan -> ref store -> base / fail bounds, diverge :=
+  | w k ways so_far p s when w < ways.count -> (
+    let a := p.shape.edges[ways.start + w].arm;
+    let x := base_of (graph.item s.arms[a].inputs k s) p;
+    met (w + 1) k ways (either so_far x) p s
+  )
+  | _ _ _ so_far _ _ -> so_far
+
+let either : base -> base -> base :=
+  | unseen x      -> x
+  | x unseen      -> x
+  | number number -> number
+  | (within a) (within b) when a = b -> within a
+  | _ _ -> anywhere
+
+let note_base : u32 -> base -> bool -> mut plan -> bool / fail bounds, state :=
+  | v x changed p -> match same_base p.bases[v] x with
+    | true  -> changed
+    | false -> (
+      p.bases[v] := x;
+      true
+    )
+
+let {pub} same_base : base -> base -> bool :=
+  | unseen unseen     -> true
+  | number number     -> true
+  | anywhere anywhere -> true
+  | (within a) (within b) when a = b -> true
+  | _ _ -> false
+
+let code_bases :
+  u32 -> bool -> mut plan -> ref store -> bool / fail bounds, state, diverge :=
+  | n changed p s when n < vec.len s.code -> (
+    let c    := s.code[n];
+    let more := match c.outputs.count with
+      | 0 -> changed
+      | _ -> note_all 0 c.outputs (result_base c p s) changed p s;
+    code_bases c.next more p s
+  )
+  | _ changed _ _ -> changed
+
+let note_all :
+  u32 -> run -> base -> bool -> mut plan -> ref store ->
+    bool / fail bounds, state, diverge :=
+  | k xs x changed p s when k < xs.count -> (
+    let v    := graph.item xs k s;
+    let mine := match graph.kind_of v s with
+      | float32 -> number
+      | float64 -> number
+      | _       -> x;
+    note_all (k + 1) xs x (note_base v mine changed p) p s
+  )
+  | _ _ _ changed _ _ -> changed
+
+let result_base : instruction -> ref plan -> ref store -> base / fail bounds, diverge :=
+  | c p s -> match s.ops[c.op].deed with
+    | copied   -> base_at 0 c p s
+    | added    -> beside (base_at 0 c p s) (base_at 1 c p s)
+    | taken    -> apart (base_at 0 c p s) (base_at 1 c p s)
+    | loaded   -> anywhere
+    | peeked   -> anywhere
+    | called _ -> anywhere
+    | acting   -> anywhere
+    | counted  -> match string.view s.ops[c.op].text with
+      | "$ × $" -> number
+      | "$ ≪ $" -> number
+      | _       -> all_numbers 0 c.inputs unseen p s
+    | _        -> number
+
+let base_at : u32 -> instruction -> ref plan -> ref store -> base / fail bounds :=
+  | k c p s -> base_of (graph.item c.inputs k s) p
+
+let beside : base -> base -> base :=
+  | unseen _ -> unseen
+  | _ unseen -> unseen
+  | number x -> x
+  | x number -> x
+  | _ _      -> anywhere
+
+let apart : base -> base -> base :=
+  | unseen _ -> unseen
+  | _ unseen -> unseen
+  | x number -> x
+  | (within a) (within b) when a = b -> number
+  | _ _ -> anywhere
+
+// Bits of numbers are a number. Bits of an address still point somewhere.
+let all_numbers :
+  u32 -> run -> base -> ref plan -> ref store -> base / fail bounds, diverge :=
+  | k xs so_far p s when k < xs.count -> (
+    match (base_of (graph.item xs k s) p, xs.count) with
+      | (unseen, _) -> unseen
+      | (number, _) -> all_numbers (k + 1) xs number p s
+      | (x, 1)      -> x
+      | _           -> anywhere
+  )
+  | _ _ so_far _ _ -> so_far
+
+// A sum over the start of a slice with a shadow: the part with that start, and what is
+// added to it. The start alone is its own part, and another form gives nothing.
+let {pub} offset_of : u32 -> ref plan -> ref store -> (u32, u32) / fail bounds :=
+  | a p s -> match (shadowed a p, shape.origin_of a p.shape) with
+    | (start, _) when start = a -> (a, a)
+    | (_, shape.computed n)     -> (
+      let c := s.code[n];
+      match s.ops[c.op].deed with
+        | added -> (
+          let (x, y) := (graph.item c.inputs 0 s, graph.item c.inputs 1 s);
+          match shadowed x p with
+            | z when z = graph.nothing -> (y, x)
+            | _                        -> (x, y)
+        )
+        | _     -> (graph.nothing, graph.nothing)
+    )
+    | _                         -> (graph.nothing, graph.nothing)

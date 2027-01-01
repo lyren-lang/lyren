@@ -1,0 +1,94 @@
+// grad_flatten: read a module, and add for each stub the function that it calls with all
+// helpers in one body. The stub calls that one then, so the module does what it did.
+let env.core.(
+  bool.(false, true),
+  effect.(attempt, diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(host, host.(failure, success), vec)
+let env.package.(
+  grad.filter, grad.graph,
+  grad.graph.(function, refusal, store, unsupported),
+  grad.read,
+  grad.read.(library),
+  grad.stub, grad.write,
+  grad.write.(writer),
+  grad.depth,
+  grad.depth.(counter),
+  grad.flat,
+  grad.flat.(flattener),
+  grad.stub.(stub),
+)
+
+let machine := (
+  flat    : flattener,
+  stub    : stub,
+  counter : counter,
+)
+
+let desk := arena 400000000
+
+let main :=
+  | () -> (
+    let source := mut (vec.empty_in desk ());
+    match host.gather_input source with
+      | err _ -> failure 2
+      | ok _  -> match str.from_utf8 (vec.view source) with
+        | err _   -> failure 2
+        | ok text -> match with (attempt refusal) (transform text) with
+          | ok _ -> success
+          | err (unsupported message) -> filter.refuse (string.view message)
+  )
+
+let transform :
+  str -> () / alloc, fail oom, fail bounds, fail refusal, io, state, diverge :=
+  | source -> (
+    let s := mut (graph.empty_in desk);
+    let x := mut (
+      machine (
+        flat    := flat.empty_in desk,
+        stub    := stub.empty_in desk,
+        counter := depth.empty_in desk,
+      )
+    );
+    let w := mut (write.empty_in desk);
+    let m := read.library_in desk source x.flat.reader s;
+    each_function m.base m x s w;
+    filter.finish m w
+  )
+
+let each_function :
+  u32 -> ref library -> mut machine -> mut store -> mut writer ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | n m x s w -> match read.has n m with
+    | false -> ()
+    | true  -> (
+      let _ := match stub.is_stub n s with
+        | true  -> flatten n m x s w
+        | false -> filter.copy_part n m w;
+      each_function (n + 1) m x s w
+    )
+
+let flatten :
+  u32 -> ref library -> mut machine -> mut store -> mut writer ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | n m x s w -> (
+    let f    := stub.understand n m x.stub x.flat.reader s;
+    let old  := x.stub.callee;
+    let name := stub.flat_name n s;
+    let new  := vec.len s.signatures;
+    graph.declare (
+      string.view name
+    ) s.signatures[old].inputs s.signatures[old].results s;
+    let g := flat.function_of old m x.flat s;
+    depth.forget_depth g x.counter s;
+    write.function_to (
+      function (signature := new, inputs := g.inputs, entry := g.entry)
+    ) s w;
+    stub.call_instead new x.stub s;
+    write.function_to f s w
+  )

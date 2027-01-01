@@ -1,0 +1,426 @@
+// The shape of a function: the order of its blocks, the ways into each, which ones
+// every way passes, its loops, and where each value comes from.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32),
+  option.(none, some),
+)
+let env.std.(cmp, cmp.(ordering), vec)
+let env.package.(
+  grad.graph,
+  grad.graph.(arm, refusal, run, store, unsupported),
+  grad.order,
+  grad.order.(order),
+)
+
+// A way into a block: the block that it leaves, and its arm there, counted from 0.
+let {pub} edge := (
+  from : u32,
+  way  : u32,
+  arm  : u32,
+)
+
+// counted and chosen are values that a derivative adds: the turns that a loop has
+// made, and the way that led into a block.
+let {pub} origin := (
+  | unknown
+  | entered  (u32, u32)
+  | computed u32
+  | counted  u32
+  | chosen   u32
+)
+
+let {pub} loop := (
+  head   : u32,
+  parent : u32,
+  size   : u32,
+)
+
+// The lists for blocks, and those for values from homes on, have the numbers of the
+// store. places counts the values in the order of the text.
+let {pub} shape := (
+  order   : order,
+  ranks   : vec u32,
+  edges   : vec edge,
+  into    : vec run,
+  above   : vec u32,
+  loops   : vec loop,
+  inner   : vec u32,
+  homes   : vec u32,
+  origins : vec origin,
+  places  : vec u32,
+  todo    : vec u32,
+  members : vec u32,
+  marks   : vec u32,
+)
+
+let {pub} empty_in : provider -> shape :=
+  | p ->
+    shape (
+      order   := order.empty_in p,
+      ranks   := vec.empty_in p (),
+      edges   := vec.empty_in p (),
+      into    := vec.empty_in p (),
+      above   := vec.empty_in p (),
+      loops   := vec.empty_in p (),
+      inner   := vec.empty_in p (),
+      homes   := vec.empty_in p (),
+      origins := vec.empty_in p (),
+      places  := vec.empty_in p (),
+      todo    := vec.empty_in p (),
+      members := vec.empty_in p (),
+      marks   := vec.empty_in p (),
+    )
+
+let {pub} survey :
+  u32 -> ref store -> mut shape ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | entry s h -> (
+    ways entry s h;
+    refill graph.nothing (vec.len s.blocks) h.above;
+    refill graph.nothing (vec.len s.blocks) h.inner;
+    settle_above entry h;
+    find_values s h;
+    find_loops  s h
+  )
+
+// Find the order of the blocks and the ways into each, and nothing else.
+let {pub} ways :
+  u32 -> ref store -> mut shape -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | entry s h -> (
+    order.from entry s h.order;
+    refill graph.nothing (vec.len s.blocks) h.ranks;
+    rank_all 0 h;
+    ways_into s h
+  )
+
+let {pub} refill : u32 -> u32 -> mut (vec u32) -> () / alloc, fail oom, state :=
+  | x n xs -> (
+    vec.truncate 0 xs;
+    vec.fill x n xs
+  )
+
+let rank_all : u32 -> mut shape -> () / fail bounds, state, diverge :=
+  | k h when k < vec.len h.order.blocks -> (
+    h.ranks[h.order.blocks[k]] := k;
+    rank_all (k + 1) h
+  )
+  | _ _ -> ()
+
+// The ways into one block stand together, in the order of the blocks that they leave.
+let ways_into :
+  ref store -> mut shape -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | s h -> (
+    vec.truncate 0 h.into;
+    let _ := vec.grow (vec.len s.blocks) (| _ -> graph.none_of) h.into;
+    each_way 0 counting s h;
+    let total := starts_of 0 0 h;
+    vec.truncate 0 h.edges;
+    let _ := vec.grow total (| _ -> edge (from := 0, way := 0, arm := 0)) h.edges;
+    each_way 0 placing s h
+  )
+
+let step := (
+  | counting
+  | placing
+)
+
+let each_way :
+  u32 -> step -> ref store -> mut shape -> () / fail bounds, state, diverge :=
+  | k act s h when k < vec.len h.order.blocks -> (
+    let b := h.order.blocks[k];
+    each_arm 0 (order.arms_of b s) b act s h;
+    each_way (k + 1) act s h
+  )
+  | _ _ _ _ -> ()
+
+let each_arm :
+  u32 -> run -> u32 -> step -> ref store -> mut shape ->
+    () / fail bounds, state, diverge :=
+  | k arms b act s h when k < arms.count -> (
+    let a := arms.start + k;
+    take_way act (edge (from := b, way := k, arm := a)) s.arms[a].to h;
+    each_arm (k + 1) arms b act s h
+  )
+  | _ _ _ _ _ _ -> ()
+
+let take_way : step -> edge -> u32 -> mut shape -> () / fail bounds, state :=
+  | act e to h -> (
+    let at := h.into[to];
+    h.into[to].count := at.count + 1;
+    match act with
+      | counting -> ()
+      | placing  -> (
+        h.edges[at.start + at.count] := e;
+      )
+  )
+
+// Count again from 0 to put each way behind the others.
+let starts_of : u32 -> u32 -> mut shape -> u32 / fail bounds, state, diverge :=
+  | k start h when k < vec.len h.order.blocks -> (
+    let b := h.order.blocks[k];
+    let n := h.into[b].count;
+    h.into[b] := run (start := start, count := 0);
+    starts_of (k + 1) (start + n) h
+  )
+  | _ start _ -> start
+
+// The block above another one is the last one that every way into that passes.
+let settle_above : u32 -> mut shape -> () / fail bounds, state, diverge :=
+  | entry h -> (
+    h.above[entry] := entry;
+    match settle_from 1 false h with
+      | true  -> settle_above entry h
+      | false -> ()
+  )
+
+let settle_from : u32 -> bool -> mut shape -> bool / fail bounds, state, diverge :=
+  | k changed h when k < vec.len h.order.blocks -> (
+    let b   := h.order.blocks[k];
+    let old := h.above[b];
+    match shared_above 0 h.into[b] graph.nothing h with
+      | new when new = old -> settle_from (k + 1) changed h
+      | new -> (
+        h.above[b] := new;
+        settle_from (k + 1) true h
+      )
+  )
+  | _ changed _ -> changed
+
+let shared_above : u32 -> run -> u32 -> ref shape -> u32 / fail bounds, diverge :=
+  | k ways so_far h when k < ways.count -> (
+    let from := h.edges[ways.start + k].from;
+    match (h.above[from], so_far) with
+      | (above, _) when above = graph.nothing -> shared_above (k + 1) ways so_far h
+      | (_,     b) when b     = graph.nothing -> shared_above (k + 1) ways from   h
+      | (_, b) -> shared_above (k + 1) ways (meet from b h) h
+  )
+  | _ _ so_far _ -> so_far
+
+let meet : u32 -> u32 -> ref shape -> u32 / fail bounds, diverge :=
+  | a b h -> match (h.ranks[a], h.ranks[b]) with
+    | (i, j) when i = j -> a
+    | (i, j) when j < i -> meet h.above[a] b h
+    | _                 -> meet a h.above[b] h
+
+// Whether every way to b passes a.
+let {pub} dominates : u32 -> u32 -> ref shape -> bool / fail bounds, diverge :=
+  | a b h -> match (h.ranks[a], h.ranks[b]) with
+    | (i, j) when i = j -> true
+    | (i, j) when j < i -> false
+    | _                 -> dominates a h.above[b] h
+
+let find_values :
+  ref store -> mut shape -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | s h -> (
+    let n := vec.len s.kinds;
+    refill graph.nothing n h.homes;
+    refill graph.nothing n h.places;
+    vec.truncate 0 h.origins;
+    let _ := vec.grow n (| _ -> unknown) h.origins;
+    values_from 0 0 s h
+  )
+
+let values_from :
+  u32 -> u32 -> ref store -> mut shape -> () / fail bounds, state, diverge :=
+  | k place s h when k < vec.len h.order.blocks -> (
+    let b    := h.order.blocks[k];
+    let more := entered_from 0 s.blocks[b].inputs b place s h;
+    let next := computed_from s.blocks[b].first b more s h;
+    values_from (k + 1) next s h
+  )
+  | _ _ _ _ -> ()
+
+let entered_from :
+  u32 -> run -> u32 -> u32 -> ref store -> mut shape ->
+    u32 / fail bounds, state, diverge :=
+  | k xs b place s h when k < xs.count -> (
+    note (graph.item xs k s) b (entered (b, k)) place h;
+    entered_from (k + 1) xs b (place + 1) s h
+  )
+  | _ _ _ place _ _ -> place
+
+let computed_from :
+  u32 -> u32 -> u32 -> ref store -> mut shape -> u32 / fail bounds, state, diverge :=
+  | n b place s h when n < vec.len s.code -> (
+    let next := results_from 0 s.code[n].outputs n b place s h;
+    computed_from s.code[n].next b next s h
+  )
+  | _ _ place _ _ -> place
+
+let results_from :
+  u32 -> run -> u32 -> u32 -> u32 -> ref store -> mut shape ->
+    u32 / fail bounds, state, diverge :=
+  | k xs n b place s h when k < xs.count -> (
+    note (graph.item xs k s) b (computed n) place h;
+    results_from (k + 1) xs n b (place + 1) s h
+  )
+  | _ _ _ _ place _ _ -> place
+
+let note : u32 -> u32 -> origin -> u32 -> mut shape -> () / fail bounds, state :=
+  | v b from place h -> (
+    h.homes[v] := b;
+    h.origins[v] := from;
+    h.places[v] := place;
+  )
+
+// Say where a value comes from that a derivative adds to a block.
+let {pub} adopt :
+  u32 -> u32 -> origin -> mut shape -> () / alloc, fail oom, state, diverge :=
+  | v b from h -> (
+    vec.resize graph.nothing (v + 1) h.homes;
+    vec.resize (u32 0) (v + 1) h.places;
+    let gap := v + 1 - vec.len h.origins;
+    let _   := vec.grow gap (| _ -> unknown) h.origins;
+    note_last v b from h
+  )
+
+let note_last : u32 -> u32 -> origin -> mut shape -> () / state :=
+  | v b from h when v < vec.len h.homes ∧ v < vec.len h.origins -> (
+    h.homes[v] := b;
+    h.origins[v] := from;
+  )
+  | _ _ _ _ -> ()
+
+// The source of a value, or unknown for a literal.
+let {pub} origin_of : u32 -> ref shape -> origin :=
+  | v h when v < vec.len h.origins -> h.origins[v]
+  | _ _ -> unknown
+
+// A way back to a block above is a loop. Take the widest loops first, so the last
+// one that a block gets is the innermost.
+let find_loops :
+  ref store -> mut shape ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | s h -> (
+    vec.truncate 0 h.loops;
+    refill graph.nothing (vec.len s.blocks) h.marks;
+    heads_from 0 h;
+    vec.sort wider h.loops;
+    nest_from 0 h
+  )
+
+let wider : ref loop -> ref loop -> ordering :=
+  | a b -> cmp.words b.size a.size
+
+let heads_from :
+  u32 -> mut shape -> () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k h when k < vec.len h.order.blocks -> (
+    let b := h.order.blocks[k];
+    let _ := match back_ways 0 h.into[b] b h with
+      | 0 -> ()
+      | _ -> (
+        body_of b h;
+        let it := loop (head := b, parent := graph.nothing, size := vec.len h.members);
+        let _  := graph.put it h.loops;
+        ()
+      );
+    heads_from (k + 1) h
+  )
+  | _ _ -> ()
+
+// How many ways lead back to a block. Another way from a later block enters a loop
+// beside its head.
+let back_ways :
+  u32 -> run -> u32 -> ref shape ->
+    u32 / alloc, fail oom, fail bounds, fail refusal, diverge :=
+  | k ways b h when k < ways.count -> (
+    let from := h.edges[ways.start + k].from;
+    let rest := back_ways (k + 1) ways b h;
+    let here := h.ranks[b];
+    match h.ranks[from] with
+      | rank when rank < here -> rest
+      | _ -> match dominates b from h with
+        | true  -> rest + 1
+        | false -> fail (unsupported "a loop with two ways in")
+  )
+  | _ _ _ _ -> 0
+
+// Put the blocks of the loop with this head into members, and mark them with it.
+let body_of : u32 -> mut shape -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | head h -> (
+    vec.truncate 0 h.members;
+    vec.truncate 0 h.todo;
+    let _ := graph.put head h.members;
+    sources_of 0 h.into[head] h.ranks[head] h;
+    h.marks[head] := head;
+    gather head h
+  )
+
+let gather : u32 -> mut shape -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | head h -> match vec.pop h.todo with
+    | none   -> ()
+    | some b -> match h.marks[b] with
+      | mark when mark = head -> gather head h
+      | _ -> (
+        h.marks[b] := head;
+        let _ := graph.put b h.members;
+        sources_of 0 h.into[b] 0 h;
+        gather head h
+      )
+
+// Put the blocks that these ways leave into the list, without those in front of a rank.
+let sources_of :
+  u32 -> run -> u32 -> mut shape -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | k ways least h when k < ways.count -> (
+    let from := h.edges[ways.start + k].from;
+    let _    := match h.ranks[from] with
+      | rank when rank < least -> 0
+      | _                      -> graph.put from h.todo;
+    sources_of (k + 1) ways least h
+  )
+  | _ _ _ _ -> ()
+
+let nest_from : u32 -> mut shape -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | k h when k < vec.len h.loops -> (
+    let head := h.loops[k].head;
+    h.loops[k].parent := h.inner[head];
+    h.marks[head] := graph.nothing;
+    unmark 0 h;
+    body_of head h;
+    take_in 0 k h;
+    nest_from (k + 1) h
+  )
+  | _ _ -> ()
+
+let unmark : u32 -> mut shape -> () / state, diverge :=
+  | k h when k < vec.len h.marks -> (
+    h.marks[k] := graph.nothing;
+    unmark (k + 1) h
+  )
+  | _ _ -> ()
+
+let take_in : u32 -> u32 -> mut shape -> () / fail bounds, state, diverge :=
+  | i k h when i < vec.len h.members -> (
+    h.inner[h.members[i]] := k;
+    take_in (i + 1) k h
+  )
+  | _ _ _ -> ()
+
+// Whether a block lies in a loop or in one inside that.
+let {pub} is_in : u32 -> u32 -> ref shape -> bool / fail bounds, diverge :=
+  | b k h -> reaches h.inner[b] k h
+
+let reaches : u32 -> u32 -> ref shape -> bool / fail bounds, diverge :=
+  | l _ _ when l = graph.nothing -> false
+  | l k _ when l = k             -> true
+  | l k h -> reaches h.loops[l].parent k h
+
+// The innermost loop around a value, or nothing.
+let {pub} loop_of : u32 -> ref shape -> u32 / fail bounds :=
+  | v h when v < vec.len h.homes -> match h.homes[v] with
+    | b when b = graph.nothing -> graph.nothing
+    | b -> h.inner[b]
+  | _ _ -> graph.nothing
+
+// The number of the loop with this head, or nothing.
+let {pub} loop_at : u32 -> ref shape -> u32 / fail bounds :=
+  | b h -> match h.inner[b] with
+    | l when l = graph.nothing -> graph.nothing
+    | l -> match h.loops[l].head with
+      | head when head = b -> l
+      | _                  -> graph.nothing

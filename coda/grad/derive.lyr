@@ -1,0 +1,211 @@
+// Write the body of a stub: the function that it calls, and then the blocks of that
+// backwards. Both are code over variables, which settle.lyr turns into values. A loop
+// leaves on the tape what the way back needs and cannot compute again.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+)
+let env.std.(vec)
+let env.package.(
+  grad.active, grad.canon, grad.code, grad.frames, grad.graph,
+  grad.graph.(function, refusal, run, store, unsupported),
+  grad.needs, grad.plan,
+  grad.plan.(plan),
+  grad.read,
+  grad.read.(library),
+  grad.shape, grad.stub,
+  grad.stub.(shadow_length, shadow_start, stub, tape_start),
+  grad.words,
+  grad.words.(int32),
+  grad.ahead, grad.back, grad.state,
+  grad.state.(deriver),
+)
+
+// The new body of the stub with signature n.
+let {pub} body_of :
+  u32 -> ref library -> mut deriver -> mut store ->
+    function / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | n m x s -> (
+    let _ := stub.understand n m x.stub x.reader s;
+    let f := read.function_at x.stub.callee m x.reader s;
+    canon.join_ways f.entry x.plan.shape s;
+    plan.find_rules s x.plan;
+    plan.start s x.plan;
+    take_inputs n x s;
+    vec.truncate 0 x.params;
+    assign_all 0 f.inputs x s;
+    active.find_active f x.stub.seed x.plan s;
+    needs.find_needs x.plan s;
+    frames.lay_out x.plan s;
+    let entry  := write_all n f x s;
+    let inputs := graph.list (vec.view x.inputs) s;
+    function (signature := n, inputs := inputs, entry := entry)
+  )
+
+let take_inputs :
+  u32 -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | n x s -> (
+    vec.truncate 0 x.inputs;
+    let kinds := s.signatures[n].inputs;
+    inputs_from 0 kinds x s
+  )
+
+let inputs_from :
+  u32 -> run -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k kinds x s when k < kinds.count -> (
+    let v := graph.value (words.kind_at (graph.item kinds k s)) s;
+    let _ := graph.put v x.inputs;
+    inputs_from (k + 1) kinds x s
+  )
+  | _ _ _ _ -> ()
+
+// Tell the plan which slices have a shadow and which numbers need a derivative.
+let assign_all :
+  u32 -> run -> mut deriver -> ref store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs x s when k < xs.count -> (
+    let v      := graph.item xs k s;
+    let given  := x.stub.givens[k];
+    let shadow := shadow_at 0 (stub.place_of 0 given x.stub.inputs) x;
+    x.plan.shadows[v] := shadow;
+    x.plan.seeds[v] := match x.stub.wants with
+      | true  -> stub.is_number given s
+      | false -> false;
+    let _ := graph.put v x.params;
+    assign_all (k + 1) xs x s
+  )
+  | _ _ _ _ -> ()
+
+// The start of the shadow for the slice at input i of the stub.
+let shadow_at : u32 -> u32 -> ref deriver -> u32 / fail bounds, diverge :=
+  | j i x when j < vec.len x.stub.roles -> match x.stub.roles[j] with
+    | shadow_start k when k = i -> x.inputs[j]
+    | _                         -> shadow_at (j + 1) i x
+  | _ _ _ -> graph.nothing
+
+let write_all :
+  u32 -> ref function -> mut deriver -> mut store ->
+    u32 / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | n f x s -> (
+    shape.refill graph.nothing (vec.len s.kinds) x.plan.adjoints;
+    let blocks := vec.len s.blocks;
+    shape.refill graph.nothing blocks x.ahead;
+    shape.refill graph.nothing blocks x.back;
+    new_blocks 0 x s;
+    x.fails := graph.nothing;
+    x.writes := stores_any 0 x s;
+    vec.truncate 0 x.results;
+    let results := s.signatures[x.stub.callee].results;
+    results_from 0 results x s;
+    let entry := enter n f x s;
+    ahead.write_ahead 0 n x s;
+    back.write_back 0 n x s;
+    entry
+  )
+
+let new_blocks :
+  u32 -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k x s when k < vec.len x.plan.shape.order.blocks -> (
+    let b  := x.plan.shape.order.blocks[k];
+    let to := match k with
+      | 0 -> code.new_block s
+      | _ -> graph.new_block s.blocks[b].inputs s;
+    let from := code.new_block s;
+    x.ahead[b] := to;
+    x.back[b] := from;
+    new_blocks (k + 1) x s
+  )
+  | _ _ _ -> ()
+
+let results_from :
+  u32 -> run -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k kinds x s when k < kinds.count -> (
+    let v := graph.value (words.kind_at (graph.item kinds k s)) s;
+    let _ := graph.put v x.results;
+    results_from (k + 1) kinds x s
+  )
+  | _ _ _ _ -> ()
+
+// Whether the function stores into a slice with a shadow.
+let stores_any : u32 -> ref deriver -> ref store -> bool / fail bounds, diverge :=
+  | k x s when k < vec.len x.plan.stores -> match x.plan.stores[k] with
+    | plan.within a -> match x.plan.shadows[a] with
+      | d when d = graph.nothing -> stores_any (k + 1) x s
+      | _                        -> true
+    | _             -> stores_any (k + 1) x s
+  | _ _ _ -> false
+
+// Pass the inputs on, compare the lengths of the shadows, and find the tape.
+let enter :
+  u32 -> ref function -> mut deriver -> mut store ->
+    u32 / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | n f x s -> (
+    let start := graph.list (vec.view x.inputs) s;
+    let b     := graph.new_block start s;
+    pass_all 0 b f.inputs x s;
+    find_tape n b x s;
+    let to := same_lengths 0 b n x s;
+    code.go_to to x.ahead[f.entry] s;
+    b
+  )
+
+let pass_all :
+  u32 -> u32 -> run -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k b xs x s when k < xs.count -> (
+    let given := x.stub.givens[k];
+    let from  := match stub.place_of 0 given x.stub.inputs with
+      | i when i = graph.nothing -> given
+      | i -> x.inputs[i];
+    code.copy b (graph.item xs k s) from s;
+    pass_all (k + 1) b xs x s
+  )
+  | _ _ _ _ _ -> ()
+
+let find_tape :
+  u32 -> u32 -> mut deriver -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | n b x s -> match (most_kept 0 0 x, 0 < vec.len x.stub.roles) with
+    | (0, _) -> ()
+    | (size, true) -> match x.stub.roles[0] with
+      | tape_start -> (
+        x.tape := code.make_1 b int32 "copy $" x.inputs[0] s;
+        x.limit := code.make_2 b int32 "$ + $" x.inputs[0] x.inputs[1] s;
+      )
+      | _          -> refuse_tape size n s
+    | (size, _)    -> refuse_tape size n s
+
+let refuse_tape :
+  u32 -> u32 -> ref store -> () / alloc, fail oom, fail bounds, fail refusal :=
+  | size n s ->
+    fail (
+      unsupported
+        "${s.signatures[n].name} without a tape. A loop keeps ${size} bytes a turn in a slice of bytes"
+    )
+
+let most_kept : u32 -> u32 -> ref deriver -> u32 / fail bounds, diverge :=
+  | l most x when l < vec.len x.plan.frames -> match x.plan.frames[l].size with
+    | size when most < size -> most_kept (l + 1) size x
+    | _                     -> most_kept (l + 1) most x
+  | _ most _ -> most
+
+// A shadow has to be as long as its slice. Otherwise this ends like an index behind the
+// end of a slice.
+let same_lengths :
+  u32 -> u32 -> u32 -> mut deriver -> mut store ->
+    u32 / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | j b n x s when j < vec.len x.stub.roles -> match x.stub.roles[j] with
+    | shadow_length k -> (
+      let ok   := code.make_2 b int32 "$ = $" x.inputs[k + 1] x.inputs[j] s;
+      let next := state.demand b ok n x s;
+      same_lengths (j + 1) next n x s
+    )
+    | _               -> same_lengths (j + 1) b n x s
+  | _ b _ _ _ -> b

@@ -1,0 +1,413 @@
+// Find which values of a function have a derivative that somebody asks for, and refuse
+// what would lose one without a word.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, ref),
+  num.(u32),
+  text.(string),
+)
+let env.std.(vec)
+let env.package.(
+  grad.graph,
+  grad.graph.(function, give, instruction, refusal, run, store, unsupported),
+  grad.plan,
+  grad.plan.(anywhere, base, number, plan, within),
+  grad.words.(
+    acting, added, asked, called, counted, deed, divided, loaded, minus, narrowed,
+    of_bits, over, peeked, plus, root, stored, taken, times, to_bits, widened
+  ),
+)
+
+// The loops have one way in and one way back. seed is the place of the result to
+// derive.
+let {pub} find_active :
+  ref function -> u32 -> mut plan -> ref store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | f seed p s -> (
+    let n := vec.len s.kinds;
+    vec.resize graph.nothing n p.shadows;
+    vec.resize false n p.seeds;
+    plan.find_bases f p s;
+    plan.clear n p.varied;
+    plan.clear n p.useful;
+    plan.clear n p.ahead;
+    plan.clear n p.behind;
+    begin_all 0 seed p s;
+    vary false p s;
+    use false p s;
+    widen 0 p;
+    vary true p s;
+    use true p s;
+    vec.truncate 0 p.stores;
+    note_stores 0 p s;
+    refuse_all 0 p s
+  )
+
+// Mark what the two searches start from.
+let begin_all :
+  u32 -> u32 -> mut plan -> ref store -> () / fail bounds, state, diverge :=
+  | k seed p s when k < vec.len p.shape.order.blocks -> (
+    let b := p.shape.order.blocks[k];
+    let _ := match s.blocks[b].ending with
+      | give xs when seed < xs.count -> mark_useful (graph.item xs seed s) p
+      | _                            -> ();
+    begin_code s.blocks[b].first p s;
+    begin_all (k + 1) seed p s
+  )
+  | _ _ p _ -> begin_seeds 0 p
+
+let begin_seeds : u32 -> mut plan -> () / fail bounds, state, diverge :=
+  | v p when v < vec.len p.seeds -> (
+    let _ := match p.seeds[v] with
+      | true  -> (
+        p.varied[v] := true;
+      )
+      | false -> ();
+    begin_seeds (v + 1) p
+  )
+  | _ _ -> ()
+
+let mark_useful : u32 -> mut plan -> () / fail bounds, state :=
+  | v _ when graph.literal_base ≤ v -> ()
+  | v p -> (
+    p.useful[v] := true;
+  )
+
+let begin_code : u32 -> mut plan -> ref store -> () / fail bounds, state, diverge :=
+  | n p s when n < vec.len s.code -> (
+    let c := s.code[n];
+    let _ := match s.ops[c.op].deed with
+      | loaded -> match plan.shadowed (graph.item c.inputs 0 s) p with
+        | a when a = graph.nothing -> ()
+        | _ -> (
+          p.varied[graph.item c.outputs 0 s] := true;
+        )
+      | stored -> match plan.shadowed (graph.item c.inputs 0 s) p with
+        | a when a = graph.nothing -> ()
+        | _                        -> mark_useful (graph.item c.inputs 1 s) p
+      | _      -> ();
+    begin_code c.next p s
+  )
+  | _ _ _ -> ()
+
+let widen : u32 -> mut plan -> () / fail bounds, state, diverge :=
+  | v p when v < vec.len p.ahead -> (
+    p.ahead[v] := p.varied[v];
+    p.behind[v] := p.useful[v];
+    widen (v + 1) p
+  )
+  | _ _ -> ()
+
+// Whether what an instruction gives depends on its inputs as a number with a derivative,
+// or at least as bits.
+let passes_on : deed -> bool -> ref plan -> bool / fail bounds :=
+  | d bits p -> match (derives d p, bits, d) with
+    | (true, _, _)       -> true
+    | (_, true, counted) -> true
+    | (_, true, added)   -> true
+    | (_, true, taken)   -> true
+    | (_, true, divided) -> true
+    | _                  -> false
+
+let derives : deed -> ref plan -> bool / fail bounds :=
+  | d p -> match d with
+    | plus     -> true
+    | minus    -> true
+    | times    -> true
+    | over     -> true
+    | root     -> true
+    | widened  -> true
+    | narrowed -> true
+    | to_bits  -> true
+    | of_bits  -> true
+    | called f -> match p.rules[f] with
+      | r when r = graph.nothing -> false
+      | _                        -> true
+    | _        -> false
+
+let vary : bool -> mut plan -> ref store -> () / fail bounds, state, diverge :=
+  | bits p s -> match vary_from 0 false bits p s with
+    | true  -> vary bits p s
+    | false -> ()
+
+let vary_from :
+  u32 -> bool -> bool -> mut plan -> ref store -> bool / fail bounds, state, diverge :=
+  | k changed bits p s when k < vec.len p.shape.order.blocks -> (
+    let b    := p.shape.order.blocks[k];
+    let more := match k with
+      | 0 -> changed
+      | _ -> vary_inputs 0 s.blocks[b].inputs b changed bits p s;
+    let next := vary_code s.blocks[b].first more bits p s;
+    vary_from (k + 1) next bits p s
+  )
+  | _ changed _ _ _ -> changed
+
+let vary_inputs :
+  u32 -> run -> u32 -> bool -> bool -> mut plan -> ref store ->
+    bool / fail bounds, state, diverge :=
+  | k xs b changed bits p s when k < xs.count -> (
+    let more := match brings_any 0 k p.shape.into[b] bits p s with
+      | true  -> set_ahead (graph.item xs k s) changed bits p
+      | false -> changed;
+    vary_inputs (k + 1) xs b more bits p s
+  )
+  | _ _ _ changed _ _ _ -> changed
+
+let brings_any :
+  u32 -> u32 -> run -> bool -> ref plan -> ref store -> bool / fail bounds, diverge :=
+  | w k ways bits p s when w < ways.count -> (
+    let a := p.shape.edges[ways.start + w].arm;
+    match is_ahead (graph.item s.arms[a].inputs k s) bits p with
+      | true  -> true
+      | false -> brings_any (w + 1) k ways bits p s
+  )
+  | _ _ _ _ _ _ -> false
+
+let is_ahead : u32 -> bool -> ref plan -> bool / fail bounds :=
+  | v _ _ when graph.literal_base ≤ v -> false
+  | v false p -> p.varied[v]
+  | v true  p -> p.ahead[v]
+
+// True if the mark is new or something changed before.
+let set_ahead : u32 -> bool -> bool -> mut plan -> bool / fail bounds, state :=
+  | v changed bits p -> match (is_ahead v bits p, bits) with
+    | (true, _)  -> changed
+    | (_, false) -> (
+      p.varied[v] := true;
+      true
+    )
+    | (_, true)  -> (
+      p.ahead[v] := true;
+      true
+    )
+
+let vary_code :
+  u32 -> bool -> bool -> mut plan -> ref store -> bool / fail bounds, state, diverge :=
+  | n changed bits p s when n < vec.len s.code -> (
+    let c    := s.code[n];
+    let more := match (
+      passes_on s.ops[c.op].deed bits p,
+      any_ahead 0 c.inputs bits p s
+    ) with
+      | (true, true) -> set_all_ahead 0 c.outputs changed bits p s
+      | _            -> changed;
+    vary_code c.next more bits p s
+  )
+  | _ changed _ _ _ -> changed
+
+let any_ahead :
+  u32 -> run -> bool -> ref plan -> ref store -> bool / fail bounds, diverge :=
+  | k xs bits p s when k < xs.count -> match is_ahead (graph.item xs k s) bits p with
+    | true  -> true
+    | false -> any_ahead (k + 1) xs bits p s
+  | _ _ _ _ _ -> false
+
+let set_all_ahead :
+  u32 -> run -> bool -> bool -> mut plan -> ref store ->
+    bool / fail bounds, state, diverge :=
+  | k xs changed bits p s when k < xs.count -> (
+    let more := set_ahead (graph.item xs k s) changed bits p;
+    set_all_ahead (k + 1) xs more bits p s
+  )
+  | _ _ changed _ _ _ -> changed
+
+// The same against the order of the code.
+let use : bool -> mut plan -> ref store -> () / fail bounds, state, diverge :=
+  | bits p s -> match use_from (vec.len p.shape.order.blocks) false bits p s with
+    | true  -> use bits p s
+    | false -> ()
+
+let use_from :
+  u32 -> bool -> bool -> mut plan -> ref store -> bool / fail bounds, state, diverge :=
+  | 0 changed _ _ _    -> changed
+  | n changed bits p s -> (
+    let k    := n - 1;
+    let b    := p.shape.order.blocks[k];
+    let more := use_code s.blocks[b].first changed bits p s;
+    let next := match k with
+      | 0 -> more
+      | _ -> use_inputs 0 s.blocks[b].inputs b more bits p s;
+    use_from k next bits p s
+  )
+
+let use_inputs :
+  u32 -> run -> u32 -> bool -> bool -> mut plan -> ref store ->
+    bool / fail bounds, state, diverge :=
+  | k xs b changed bits p s when k < xs.count -> (
+    let more := match is_behind (graph.item xs k s) bits p with
+      | true  -> set_brought 0 k p.shape.into[b] changed bits p s
+      | false -> changed;
+    use_inputs (k + 1) xs b more bits p s
+  )
+  | _ _ _ changed _ _ _ -> changed
+
+let set_brought :
+  u32 -> u32 -> run -> bool -> bool -> mut plan -> ref store ->
+    bool / fail bounds, state, diverge :=
+  | w k ways changed bits p s when w < ways.count -> (
+    let a    := p.shape.edges[ways.start + w].arm;
+    let more := set_behind (graph.item s.arms[a].inputs k s) changed bits p;
+    set_brought (w + 1) k ways more bits p s
+  )
+  | _ _ _ changed _ _ _ -> changed
+
+let is_behind : u32 -> bool -> ref plan -> bool / fail bounds :=
+  | v _ _ when graph.literal_base ≤ v -> false
+  | v false p -> p.useful[v]
+  | v true  p -> p.behind[v]
+
+let set_behind : u32 -> bool -> bool -> mut plan -> bool / fail bounds, state :=
+  | v changed _ _ when graph.literal_base ≤ v -> changed
+  | v changed bits p -> match (is_behind v bits p, bits) with
+    | (true, _)  -> changed
+    | (_, false) -> (
+      p.useful[v] := true;
+      true
+    )
+    | (_, true)  -> (
+      p.behind[v] := true;
+      true
+    )
+
+let use_code :
+  u32 -> bool -> bool -> mut plan -> ref store -> bool / fail bounds, state, diverge :=
+  | n changed bits p s when n < vec.len s.code -> (
+    let c    := s.code[n];
+    let rest := use_code c.next changed bits p s;
+    match (passes_on s.ops[c.op].deed bits p, any_behind 0 c.outputs bits p s) with
+      | (true, true) -> set_all_behind 0 c.inputs rest bits p s
+      | _            -> rest
+  )
+  | _ changed _ _ _ -> changed
+
+let any_behind :
+  u32 -> run -> bool -> ref plan -> ref store -> bool / fail bounds, diverge :=
+  | k xs bits p s when k < xs.count -> match is_behind (graph.item xs k s) bits p with
+    | true  -> true
+    | false -> any_behind (k + 1) xs bits p s
+  | _ _ _ _ _ -> false
+
+let set_all_behind :
+  u32 -> run -> bool -> bool -> mut plan -> ref store ->
+    bool / fail bounds, state, diverge :=
+  | k xs changed bits p s when k < xs.count -> (
+    let more := set_behind (graph.item xs k s) changed bits p;
+    set_all_behind (k + 1) xs more bits p s
+  )
+  | _ _ changed _ _ _ -> changed
+
+// Put where a store leaves a value that varies into stores, if it has no shadow.
+let note_stores :
+  u32 -> mut plan -> ref store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | k p s when k < vec.len p.shape.order.blocks -> (
+    note_in s.blocks[p.shape.order.blocks[k]].first p s;
+    note_stores (k + 1) p s
+  )
+  | _ _ _ -> ()
+
+let note_in :
+  u32 -> mut plan -> ref store -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | n p s when n < vec.len s.code -> (
+    let c := s.code[n];
+    let _ := match s.ops[c.op].deed with
+      | stored ->
+        match (
+          plan.shadowed (graph.item c.inputs 0 s) p,
+          is_ahead (graph.item c.inputs 1 s) true p
+        ) with
+          | (a, true) when a = graph.nothing -> (
+            let to := plan.base_of (graph.item c.inputs 0 s) p;
+            let _  := graph.put to p.stores;
+            ()
+          )
+          | _                                -> ()
+      | _      -> ();
+    note_in c.next p s
+  )
+  | _ _ _ -> ()
+
+let refuse_all :
+  u32 -> ref plan -> ref store ->
+    () / alloc, fail oom, fail bounds, fail refusal, diverge :=
+  | k p s when k < vec.len p.shape.order.blocks -> (
+    refuse_in s.blocks[p.shape.order.blocks[k]].first p s;
+    refuse_all (k + 1) p s
+  )
+  | _ _ _ -> ()
+
+let refuse_in :
+  u32 -> ref plan -> ref store ->
+    () / alloc, fail oom, fail bounds, fail refusal, diverge :=
+  | n p s when n < vec.len s.code -> (
+    let c := s.code[n];
+    refuse c p s;
+    refuse_in c.next p s
+  )
+  | _ _ _ -> ()
+
+// A derivative of zero would be wrong in each of these cases.
+let refuse :
+  instruction -> ref plan -> ref store ->
+    () / alloc, fail oom, fail bounds, fail refusal, diverge :=
+  | c p s -> (
+    let d := s.ops[c.op].deed;
+    match d with
+      | loaded   -> refuse_load c p s
+      | peeked   -> refuse_load c p s
+      | stored   -> match plan.base_of (graph.item c.inputs 0 s) p with
+        | within _ -> ()
+        | _ ->
+          fail (unsupported "a store through an address that is no slice of the inputs")
+      | acting   -> match string.view s.ops[c.op].text with
+        | "chk $" -> ()
+        | text    ->
+          fail (unsupported "the instruction ${text} in a function with a derivative")
+      | asked    ->
+        fail (unsupported "a function with a derivative that asks for its room")
+      | called f -> match p.rules[f] with
+        | r when r = graph.nothing ->
+          fail (unsupported "a call of ${s.signatures[f].name}, which has no rule")
+        | _                        -> ()
+      | _ ->
+        match (
+          derives d p,
+          passes_on d true p,
+          any_behind 0 c.outputs true p s,
+          any_ahead  0 c.inputs  true p s
+        ) with
+          | (false, true, true, true) ->
+            fail (
+              unsupported
+                "a derivative through the bits of a number (${s.ops[c.op].text})"
+            )
+          | _                         -> ()
+  )
+
+let refuse_load :
+  instruction -> ref plan -> ref store ->
+    () / alloc, fail oom, fail bounds, fail refusal, diverge :=
+  | c p s -> (
+    let from := plan.base_of (graph.item c.inputs 0 s) p;
+    match (
+      any_behind 0 c.outputs true p s,
+      s.ops[c.op].deed,
+      plan.shadowed (graph.item c.inputs 0 s) p
+    ) with
+      | (false, _, _) -> ()
+      | (_, loaded, a) when a < graph.nothing -> ()
+      | (_, _, a) when a < graph.nothing ->
+        fail (unsupported "a derivative through parts of a number")
+      | _ -> match (from, has_store 0 from p) with
+        | (anywhere, _) ->
+          fail (unsupported "a load through an address that is no slice of the inputs")
+        | (_, true) -> fail (unsupported "a derivative through memory without a shadow")
+        | _         -> ()
+  )
+
+let has_store : u32 -> base -> ref plan -> bool / diverge :=
+  | k from p when k < vec.len p.stores -> match plan.same_base from p.stores[k] with
+    | true  -> true
+    | false -> has_store (k + 1) from p
+  | _ _ _ -> false

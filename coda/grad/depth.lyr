@@ -1,0 +1,154 @@
+// A function that calls itself counts its stack: it compares `room` with what it needs,
+// takes some with `enter` and gives that back with `leave`. In one body without such
+// calls nothing is left to count. This takes the count away if no data stands there.
+let env.core.(
+  array.(vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32),
+  option.(some),
+  text.(string),
+)
+let env.std.(text, vec)
+let env.package.(
+  grad.graph,
+  grad.graph.(choose, function, instruction, jump, refusal, run, store, unsupported),
+  grad.order,
+  grad.order.(order),
+  grad.words.(acting, asked, compared),
+)
+
+// Whether a value is what is left of the stack, or says that this is too little.
+let {pub} mark := (
+  | plain
+  | left
+  | short
+)
+
+let {pub} counter := (
+  order : order,
+  marks : vec mark,
+)
+
+let {pub} empty_in : provider -> counter :=
+  | p -> counter (order := order.empty_in p, marks := vec.empty_in p ())
+
+let {pub} forget_depth :
+  ref function -> mut counter -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | f x s -> (
+    vec.truncate 0 x.marks;
+    let _ := vec.grow (vec.len s.kinds) (| _ -> plain) x.marks;
+    order.from f.entry s x.order;
+    each_block 0 mark_code x s;
+    each_block 0 drop_code x s
+  )
+
+let pass := (
+  | mark_code
+  | drop_code
+)
+
+let each_block :
+  u32 -> pass -> mut counter -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k which x s when k < vec.len x.order.blocks -> (
+    let b := x.order.blocks[k];
+    let _ := match which with
+      | mark_code -> note_all s.blocks[b].first x s
+      | drop_code -> keep_from s.blocks[b].first graph.nothing b x s;
+    let _ := match (which, s.blocks[b].ending) with
+      | (drop_code, choose (v, arms)) -> match mark_of v x with
+        | short -> (
+          let way := enough 0 arms s;
+          s.blocks[b].ending := jump way;
+        )
+        | _     -> ()
+      | _                             -> ();
+    each_block (k + 1) which x s
+  )
+  | _ _ _ _ -> ()
+
+let mark_of : u32 -> ref counter -> mark :=
+  | v x when v < vec.len x.marks -> x.marks[v]
+  | _ _ -> plain
+
+// The arm for 0, which is the last one if no other has that.
+let enough : u32 -> run -> ref store -> run / fail bounds, diverge :=
+  | k arms s when k + 1 < arms.count -> match s.arms[arms.start + k].case with
+    | some 0 -> run (start := arms.start + k, count := 1)
+    | _      -> enough (k + 1) arms s
+  | k arms _ -> run (start := arms.start + k, count := 1)
+
+let note_all :
+  u32 -> mut counter -> ref store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | n x s when n < vec.len s.code -> (
+    note s.code[n] x s;
+    note_all s.code[n].next x s
+  )
+  | _ _ _ -> ()
+
+let note :
+  instruction -> mut counter -> ref store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | c x s -> match s.ops[c.op].deed with
+    | asked    -> (
+      x.marks[graph.item c.outputs 0 s] := left;
+    )
+    | compared ->
+      match (
+        mark_of (graph.item c.inputs 0 s) x,
+        string.view s.ops[c.op].text,
+        graph.is_literal (graph.item c.inputs 1 s)
+      ) with
+        | (left, "$ <u $", true) -> (
+          x.marks[graph.item c.outputs 0 s] := short;
+        )
+        | _                      -> refuse_any 0 c.inputs x s
+    | _        -> refuse_any 0 c.inputs x s
+
+let refuse_any :
+  u32 -> run -> ref counter -> ref store ->
+    () / alloc, fail oom, fail bounds, fail refusal, diverge :=
+  | k xs x s when k < xs.count -> match mark_of (graph.item xs k s) x with
+    | plain -> refuse_any (k + 1) xs x s
+    | _     -> fail (unsupported "an array of its own in a function with a derivative")
+  | _ _ _ _ -> ()
+
+// Take the instructions that count out of a block. before is the last one that stays.
+let keep_from :
+  u32 -> u32 -> u32 -> ref counter -> mut store -> () / fail bounds, state, diverge :=
+  | n before b x s when n < vec.len s.code -> (
+    let next := s.code[n].next;
+    match is_count n x s with
+      | false -> keep_from next n b x s
+      | true  -> (
+        let _ := match before with
+          | p when p = graph.nothing -> (
+            s.blocks[b].first := next;
+          )
+          | p -> (
+            s.code[p].next := next;
+          );
+        keep_from next before b x s
+      )
+  )
+  | _ before b _ s -> (
+    s.blocks[b].last := before;
+  )
+
+let is_count : u32 -> ref counter -> ref store -> bool / fail bounds :=
+  | n x s -> (
+    let c := s.code[n];
+    match (s.ops[c.op].deed, string.view s.ops[c.op].text) with
+      | (asked, _) -> true
+      | (acting, name) when text.starts "enter " name -> true
+      | (acting, name) when text.starts "leave " name -> true
+      | (compared, _) -> match mark_of (graph.item c.outputs 0 s) x with
+        | short -> true
+        | _     -> false
+      | _             -> false
+  )

@@ -1,0 +1,419 @@
+// Turn blocks that set their values again and again into blocks that set each one once.
+// A value that several ways bring into a block becomes an input of it.
+let env.core.(
+  array.(vec),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u32, u64),
+  option.(none, option, some),
+)
+let env.std.(hash, hash_map, hash_map.(hash_map), vec)
+let env.package.(
+  grad.graph,
+  grad.graph.(arm, choose, ending, function, give, hand, jump, refusal, run, store),
+  grad.order, grad.read,
+  grad.read.(reader),
+  grad.shape,
+  grad.shape.(edge, shape),
+  grad.tidy,
+  grad.tidy.(draft, join),
+  grad.words.(copied, gathered, kind, scaled),
+)
+
+// now has the value of a variable at the end of a block as far as that is known. The
+// key is the block and the variable.
+let {pub} settler := (
+  reader : reader,
+  shape  : shape,
+  draft  : draft,
+  now    : hash_map u64 u32,
+  blocks : vec u32,
+  inputs : vec u32,
+  arms   : vec arm,
+)
+
+let {pub} empty_in : provider -> settler :=
+  | p ->
+    settler (
+      reader := read.empty_in p,
+      shape  := shape.empty_in p,
+      draft  := tidy.empty_in p,
+      now    := hash_map.empty_in p,
+      blocks := vec.empty_in p (),
+      inputs := vec.empty_in p (),
+      arms   := vec.empty_in p (),
+    )
+
+let {pub} once :
+  ref function -> mut settler -> mut store ->
+    function / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | f t s -> (
+    shape.ways f.entry s t.shape;
+    hash_map.clear t.now;
+    vec.truncate 0 t.draft.joins;
+    vec.truncate 0 t.draft.same;
+    know_up_to (vec.len s.kinds) t;
+    vec.truncate 0 t.blocks;
+    vec.fill graph.nothing (vec.len s.blocks) t.blocks;
+    new_blocks 0 f t s;
+    copy_blocks 0 f t s;
+    join_all 0 t s;
+    let entry := t.blocks[f.entry];
+    shape.ways entry s t.shape;
+    tidy.settle t.shape.order s t.draft;
+    finish 0 t s;
+    function (signature := f.signature, inputs := f.inputs, entry := entry)
+  )
+
+// Each new value stands for itself.
+let know_up_to : u32 -> mut settler -> () / alloc, fail oom, state, diverge :=
+  | n t when vec.len t.draft.same < n -> (
+    let _ := graph.put (vec.len t.draft.same) t.draft.same;
+    know_up_to n t
+  )
+  | _ _ -> ()
+
+let fresh :
+  kind -> mut settler -> mut store ->
+    u32 / alloc, fail oom, fail bounds, state, diverge :=
+  | k t s -> (
+    let v := graph.value k s;
+    know_up_to (v + 1) t;
+    v
+  )
+
+let new_blocks :
+  u32 -> ref function -> mut settler -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k f t s when k < vec.len t.shape.order.blocks -> (
+    let b  := t.shape.order.blocks[k];
+    let to := match k with
+      | 0 -> graph.new_block f.inputs s
+      | _ -> graph.new_block graph.none_of s;
+    t.blocks[b] := to;
+    new_blocks (k + 1) f t s
+  )
+  | _ _ _ _ -> ()
+
+let copy_blocks :
+  u32 -> ref function -> mut settler -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k f t s when k < vec.len t.shape.order.blocks -> (
+    let b  := t.shape.order.blocks[k];
+    let to := t.blocks[b];
+    let _  := match k with
+      | 0 -> set_all 0 f.inputs b t s
+      | _ -> take_all 0 s.blocks[b].inputs b t s;
+    copy_code s.blocks[b].first b to t s;
+    let end := match s.blocks[b].ending with
+      | give xs      -> give (now_all xs b t s)
+      | hand (n, xs) -> hand (n, now_all xs b t s)
+      | jump arms    -> jump (arms_to arms t s)
+      | choose (v, arms) -> (
+        let question := now v b t s;
+        choose (question, arms_to arms t s)
+      )
+      | other -> other;
+    s.blocks[to].ending := end;
+    copy_blocks (k + 1) f t s
+  )
+  | _ _ _ _ -> ()
+
+let set_all :
+  u32 -> run -> u32 -> mut settler -> ref store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs b t s when k < xs.count -> (
+    let v := graph.item xs k s;
+    set b v v t;
+    set_all (k + 1) xs b t s
+  )
+  | _ _ _ _ _ -> ()
+
+// An input of a block is what the one way brings, or a join.
+let take_all :
+  u32 -> run -> u32 -> mut settler -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs b t s when k < xs.count -> (
+    let v    := graph.item xs k s;
+    let ways := t.shape.into[b];
+    let x    := match ways.count with
+      | 1 -> brought k t.shape.edges[ways.start] t s
+      | _ -> joined b v k t s;
+    set b v x t;
+    take_all (k + 1) xs b t s
+  )
+  | _ _ _ _ _ -> ()
+
+let brought :
+  u32 -> edge -> mut settler -> mut store ->
+    u32 / alloc, fail oom, fail bounds, state, diverge :=
+  | k way t s -> now (graph.item s.arms[way.arm].inputs k s) way.from t s
+
+let joined :
+  u32 -> u32 -> u32 -> mut settler -> mut store ->
+    u32 / alloc, fail oom, fail bounds, state, diverge :=
+  | b v place t s -> (
+    let it := fresh (graph.kind_of v s) t s;
+    let _  := graph.put (
+      join (
+        from     := b,
+        block    := t.blocks[b],
+        value    := it,
+        variable := v,
+        place    := place,
+        inputs   := graph.none_of,
+      )
+    ) t.draft.joins;
+    it
+  )
+
+let set : u32 -> u32 -> u32 -> mut settler -> () / alloc, fail oom, state, diverge :=
+  | b v x t -> (
+    let _ := hash_map.insert hash_of same (key b v) x t.now;
+    ()
+  )
+
+let key : u32 -> u32 -> u64 :=
+  | b v -> ((u64 b << 32) | u64 v)
+
+let hash_of : ref u64 -> u64 :=
+  | k -> hash.mix (u64 k)
+
+let same : ref u64 -> ref u64 -> bool :=
+  | a b -> decide_bool (u64 a = u64 b)
+
+let copy_code :
+  u32 -> u32 -> u32 -> mut settler -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | n b to t s when n < vec.len s.code -> (
+    let c  := s.code[n];
+    let xs := now_all c.inputs b t s;
+    let _  := match s.ops[c.op].deed with
+      | copied -> set b (graph.item c.outputs 0 s) (graph.item xs 0 s) t
+      | _ -> (
+        vec.truncate 0 t.inputs;
+        outputs_of 0 c.outputs b t s;
+        let out := graph.list (vec.view t.inputs) s;
+        graph.emit to c.op xs out s
+      );
+    copy_code c.next b to t s
+  )
+  | _ _ _ _ _ -> ()
+
+let outputs_of :
+  u32 -> run -> u32 -> mut settler -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs b t s when k < xs.count -> (
+    let v := graph.item xs k s;
+    let x := fresh (graph.kind_of v s) t s;
+    let _ := graph.put x t.inputs;
+    set b v x t;
+    outputs_of (k + 1) xs b t s
+  )
+  | _ _ _ _ _ -> ()
+
+let now_all :
+  run -> u32 -> mut settler -> mut store ->
+    run / alloc, fail oom, fail bounds, state, diverge :=
+  | xs b t s -> (
+    vec.truncate 0 t.inputs;
+    now_from 0 xs b t s;
+    graph.list (vec.view t.inputs) s
+  )
+
+let now_from :
+  u32 -> run -> u32 -> mut settler -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs b t s when k < xs.count -> (
+    let x := now (graph.item xs k s) b t s;
+    let _ := graph.put x t.inputs;
+    now_from (k + 1) xs b t s
+  )
+  | _ _ _ _ _ -> ()
+
+// The value of a variable at this point of a block, or at its end if it is done. What
+// nobody has set yet is zero.
+let now :
+  u32 -> u32 -> mut settler -> mut store ->
+    u32 / alloc, fail oom, fail bounds, state, diverge :=
+  | v _ _ _ when graph.literal_base ≤ v -> v
+  | v b t s -> match found b v t with
+    | some x -> x
+    | none   -> (
+      let ways := t.shape.into[b];
+      let x    := match ways.count with
+        | 0 -> graph.zero_of (graph.kind_of v s) s
+        | 1 -> now v t.shape.edges[ways.start].from t s
+        | _ -> joined b v graph.nothing t s;
+      set b v x t;
+      x
+    )
+
+let found : u32 -> u32 -> ref settler -> option u32 / diverge :=
+  | b v t -> match hash_map.get hash_of same (key b v) t.now with
+    | some x -> some (u32 x)
+    | none   -> none
+
+// Now every block is done. The search for an input can add another join.
+let join_all :
+  u32 -> mut settler -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k t s when k < vec.len t.draft.joins -> (
+    let it := t.draft.joins[k];
+    vec.truncate 0 t.inputs;
+    bring 0 t.shape.into[it.from] it.variable it.place t s;
+    let inputs := graph.list (vec.view t.inputs) s;
+    t.draft.joins[k].inputs := inputs;
+    join_all (k + 1) t s
+  )
+  | _ _ _ -> ()
+
+let bring :
+  u32 -> run -> u32 -> u32 -> mut settler -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k ways v place t s when k < ways.count -> (
+    let way := t.shape.edges[ways.start + k];
+    let x   := match place with
+      | p when p = graph.nothing -> now v way.from t s
+      | _                        -> brought place way t s;
+    let _ := graph.put x t.inputs;
+    bring (k + 1) ways v place t s
+  )
+  | _ _ _ _ _ _ -> ()
+
+let arms_to :
+  run -> mut settler -> mut store ->
+    run / alloc, fail oom, fail bounds, state, diverge :=
+  | arms t s -> (
+    let start := vec.len s.arms;
+    arms_from 0 arms t s;
+    run (start := start, count := arms.count)
+  )
+
+let arms_from :
+  u32 -> run -> ref settler -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k arms t s when k < arms.count -> (
+    let it := s.arms[arms.start + k];
+    let _  := graph.put (
+      arm (case := it.case, to := t.blocks[it.to], inputs := graph.none_of)
+    ) s.arms;
+    arms_from (k + 1) arms t s
+  )
+  | _ _ _ _ -> ()
+
+// Keep what is live, and give each block its inputs.
+let finish :
+  u32 -> mut settler -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | k t s when k < vec.len t.shape.order.blocks -> (
+    let b := t.shape.order.blocks[k];
+    let n := s.blocks[b].first;
+    s.blocks[b].first := graph.nothing;
+    s.blocks[b].last := graph.nothing;
+    keep_code n b t s;
+    let end := match s.blocks[b].ending with
+      | give xs          -> give (seen_all xs t s)
+      | hand (f, xs)     -> hand (f, seen_all xs t s)
+      | choose (v, arms) -> choose (tidy.see v t.draft, arms)
+      | other            -> other;
+    s.blocks[b].ending := end;
+    let _ := match k with
+      | 0 -> ()
+      | _ -> enter b t s;
+    finish (k + 1) t s
+  )
+  | _ _ _ -> ()
+
+let keep_code :
+  u32 -> u32 -> mut settler -> mut store ->
+    () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
+  | n b t s when n < vec.len s.code -> (
+    let c      := s.code[n];
+    let wanted := match (tidy.is_quiet s.ops[c.op].deed, c.outputs.count) with
+      | (true, 0) -> true
+      | (true, _) -> is_kept (graph.item c.outputs 0 s) t.draft
+      | _         -> true;
+    let _ := match wanted with
+      | true  -> (
+        let xs := seen_all c.inputs t s;
+        let o  := match s.ops[c.op].deed with
+          | gathered -> graph.op_of "$ +. $" s
+          | scaled   -> graph.op_of "$ ×. $" s
+          | _        -> c.op;
+        graph.emit b o xs c.outputs s
+      )
+      | false -> ();
+    keep_code c.next b t s
+  )
+  | _ _ _ _ -> ()
+
+let is_kept : u32 -> ref draft -> bool / fail bounds :=
+  | v d -> match (d.live[v], d.same[v]) with
+    | (true, to) when to = v -> true
+    | _                      -> false
+
+let seen_all :
+  run -> mut settler -> mut store ->
+    run / alloc, fail oom, fail bounds, state, diverge :=
+  | xs t s -> (
+    vec.truncate 0 t.inputs;
+    seen_from 0 xs t s;
+    graph.list (vec.view t.inputs) s
+  )
+
+let seen_from :
+  u32 -> run -> mut settler -> ref store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k xs t s when k < xs.count -> (
+    let x := tidy.see (graph.item xs k s) t.draft;
+    let _ := graph.put x t.inputs;
+    seen_from (k + 1) xs t s
+  )
+  | _ _ _ _ -> ()
+
+// The joins of a block that are live become its inputs, and each way brings one value
+// for each of them.
+let enter :
+  u32 -> mut settler -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | b t s -> (
+    vec.truncate 0 t.inputs;
+    joins_of 0 b graph.nothing t s;
+    let inputs := graph.list (vec.view t.inputs) s;
+    s.blocks[b].inputs := inputs;
+    ways_of 0 t.shape.into[b] b t s
+  )
+
+let ways_of :
+  u32 -> run -> u32 -> mut settler -> mut store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | w ways b t s when w < ways.count -> (
+    let a := t.shape.edges[ways.start + w].arm;
+    vec.truncate 0 t.inputs;
+    joins_of 0 b w t s;
+    let inputs := graph.list (vec.view t.inputs) s;
+    s.arms[a].inputs := inputs;
+    ways_of (w + 1) ways b t s
+  )
+  | _ _ _ _ _ -> ()
+
+// The values of the joins of a block themselves, or what a way brings for them.
+let joins_of :
+  u32 -> u32 -> u32 -> mut settler -> ref store ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | k b way t s when k < vec.len t.draft.joins -> (
+    let it := t.draft.joins[k];
+    let _  := match (it.block, is_kept it.value t.draft) with
+      | (at, true) when at = b -> (
+        let x := match way with
+          | w when w = graph.nothing -> it.value
+          | w -> tidy.see (graph.item it.inputs w s) t.draft;
+        graph.put x t.inputs
+      )
+      | _                      -> 0;
+    joins_of (k + 1) b way t s
+  )
+  | _ _ _ _ _ -> ()
