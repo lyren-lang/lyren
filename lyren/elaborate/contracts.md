@@ -36,6 +36,14 @@ quantity or an exit of chapter 31. Any other product with these labels is an ord
 [record or value](products.md). A contract is no value, so a use of its name is
 unsupported `generic`.
 
+Nothing would check a bound that such a value gives in another way. So the types of its
+parts are read once the unit is checked. If `subject` is a function and `cost` is or
+gives a product with a quantity, the value is unsupported `clauses`. That holds for a
+bound behind a `let`, a `match`, parentheses, a call or the name of a function, and for
+a subject that is a second name. A record such as
+`(subject := f, cost := | (n : u32) -> (price := n,))` names no quantity and stays one,
+and so does a value with a written type.
+
 The check runs after that of the whole unit. It reads the types and meanings that the
 [marks](marks.lyr) keep for each node.
 
@@ -69,7 +77,7 @@ takes `alloc` out of a row. Any other one is [walked](request_counts.lyr):
 | `vec.push`, `vec.append`, `vec.repeat` | 1 each, the most that one call asks for |
 | The other members of `vec` but `empty_in`, `turn` and `pour` | 0 |
 | A call whose row has neither `alloc` nor a letter | That of its arguments |
-| A call of another function of the unit | Its count with these arguments. An argument that the count depends on is an input or a numeral |
+| A call of another function of the unit | Its count with these arguments, as many as its clause takes. An argument that the count depends on is an input or a numeral |
 | A call of an input | Not bounded |
 | A sequence, `let`, a product, arithmetic and comparisons of numbers of a fixed width | The sum of the parts |
 | `match` | The most of its arms |
@@ -80,7 +88,9 @@ unsupported too, if it may ask at all.
 
 [Recursion](request_bounds.lyr) has a count if each path calls the function itself once
 at most and one input `x` is `x - 1` in all of these calls, below an arm that takes 0 for
-it. Then `s` requests in a turn and `c` in the last one make `s * x + c`. Any other
+it. Then `s` requests in a turn and `c` in the last one make `s * x + c`. Two calls on
+one path, as in the two steps of a sequence, the parts of a product, the arguments of a
+call or a `match` and its subject, double the turns with each step. Any such and any other
 recursion that asks for something is unsupported, also if the group filter shows that it
 ends. So are functions that call one another.
 
@@ -90,6 +100,9 @@ choice. A call may also fail or never end. In these cases the count is a bound a
 can prove a contract, but it never rejects one.
 
 [Cases](../.x/tests/ownership/resources/contracts.lyr) show each verdict, and
-[contract_climbs](../../tests/soundness/effects/contract_climbs.lyr) and
+[contract_climbs](../../tests/soundness/effects/contract_climbs.lyr),
+[contract_doubles](../../tests/soundness/effects/contract_doubles.lyr),
+[contract_hides_answer](../../tests/soundness/effects/contract_hides_answer.lyr),
+[contract_behind_let](../../tests/soundness/effects/contract_behind_let.lyr) and
 [contract_typed_inputs](../../tests/soundness/effects/contract_typed_inputs.lyr) attack
 the rule.
