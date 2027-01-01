@@ -103,8 +103,8 @@ let header : bytes -> u32 :=
 let profiles_from : bytes -> u32 -> u32 -> u32 :=
   | b k sum -> (
     let bit := match k with
-      | 0 -> cells.load4 b places.memory |> one_if_any
-      | 1 -> cells.load4 b places.room   |> one_if_any
+      | 0 -> cells.load4 b places.memory + get (b, places.memory_high) |> one_if_any
+      | 1 -> cells.load4 b places.room |> one_if_any
       | 2 -> segments.total b |> one_if_any
       | 3 -> imports.count b |> one_if_any
       | _ -> get (b, wire_space.profiles + k);
@@ -121,18 +121,28 @@ let one_if_any : u32 -> u32 :=
 let config : bytes -> u32 :=
   | b -> (
     let pages := cells.load4 b places.memory;
+    let top   := get (b, places.memory_high);
     let room  := cells.load4 b places.room;
-    let flags := one_if_any pages + 2 * one_if_any room;
+    let flags := one_if_any (pages + top) + 2 * one_if_any room;
     let at    := wire_sink.position b;
     match flags with
       | 0 -> 0
       | _ -> (
         let _ := wire_sink.byte b flags;
-        let _ := number_if_any b pages;
+        let _ := memory_if_any b pages top;
         let _ := number_if_any b room;
         wire_sink.section b 1 at
       )
   )
+
+// Write memory_pages as uvarint64: 1..2^32-1 use uvarint32, and 2^32 is 5 bytes.
+let memory_if_any : bytes -> u32 -> u32 -> u32 :=
+  | b pages top -> match top with
+    | 0 -> number_if_any b pages
+    | _ -> (
+      let _ := wire_sink.byte b 16;
+      wire_sink.fixed4 b 536870912
+    )
 
 let number_if_any : bytes -> u32 -> u32 :=
   | b n -> match n with
@@ -228,9 +238,12 @@ let data : bytes -> u32 :=
     | 0 -> 0
     | _ -> (
       let count := segments_from b (segments.first b) 0;
-      let _     := wire_sink.open b 8 (4 + 8 * count + segments.total b);
-      let _     := wire_sink.out4 b count;
-      let _     := headers_from b (segments.first b);
+      let width := match get (b, places.wide_memory) with
+        | 0 -> 8
+        | _ -> 12;
+      let _ := wire_sink.open b 8 (4 + width * count + segments.total b);
+      let _ := wire_sink.out4 b count;
+      let _ := headers_from b (segments.first b);
       contents_from b (segments.first b)
     )
 
@@ -245,7 +258,10 @@ let headers_from : bytes -> u32 -> u32 :=
     | _ -> (
       let next := segments.after b at;
       let _    := segments.address b at |> wire_sink.out4 b;
-      let _    := wire_sink.out4 b (next - segments.content at);
+      let _    := match get (b, places.wide_memory) with
+        | 0 -> 0
+        | _ -> segments.address_high b at |> wire_sink.out4 b;
+      let _ := wire_sink.out4 b (next - segments.content b at);
       headers_from b next
     )
 
@@ -254,7 +270,7 @@ let contents_from : bytes -> u32 -> u32 :=
     | _ when at = segments.end b -> 0
     | _ -> (
       let next := segments.after b at;
-      let _    := wire_sink.pour b (segments.content at) next;
+      let _    := wire_sink.pour b (segments.content b at) next;
       contents_from b next
     )
 

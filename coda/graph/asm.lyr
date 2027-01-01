@@ -60,7 +60,7 @@ let {pub} module : bytes -> u32 :=
     let _     := asm_text.open  b;
     let _     := asm_text.blank b;
     let _     := head b;
-    let count := declarations b 0 0 0;
+    let count := declarations b 0 0 0 0;
     let _     := asm_text.take b 125;
     let _     := asm_text.line b;
     let _     := asm_text.must b (asm_text.here b = asm_text.last) asm_text.unexpected
@@ -95,10 +95,10 @@ let head : bytes -> u32 :=
   )
 
 // The declarations stand in the order of their groups: memory, room, shapes, types, data,
-// imports, exports and functions. `group` is the first one that can come. `next` is the
-// address behind the segments. Return how many functions there are.
-let declarations : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b group next count -> match asm_text.here b with
+// imports, exports and functions. `group` is the first one that can come. `(next_lo, next_hi)`
+// is the address behind the segments. Return how many functions there are.
+let declarations : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b group next_lo next_hi count -> match asm_text.here b with
     | 125 -> (
       let _ := asm_text.position b |> asm_text.must b (0 < count) asm_text.bad_order;
       count
@@ -107,17 +107,17 @@ let declarations : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := has_exports b;
       let _ := asm_blocks.function b count;
       let _ := asm_cost.rest b;
-      declarations b functions next (count + 1)
+      declarations b functions next_lo next_hi (count + 1)
     )
     | _   -> (
-      let at  := asm_text.position b;
-      let _   := asm_text.word     b;
-      let n   := group_of b at;
-      let _   := asm_text.must b (group < n + 1) asm_text.bad_order at;
-      let _   := asm_text.spaces b;
-      let end := declaration b n next;
-      let _   := asm_text.line b;
-      declarations b (behind n) end count
+      let at := asm_text.position b;
+      let _  := asm_text.word     b;
+      let n  := group_of b at;
+      let _  := asm_text.must b (group < n + 1) asm_text.bad_order at;
+      let _  := asm_text.spaces b;
+      let (end_lo, end_hi) := declaration b n next_lo next_hi;
+      let _ := asm_text.line b;
+      declarations b (behind n) end_lo end_hi count
     )
 
 // The functions come last.
@@ -149,15 +149,33 @@ let refuse_word : bytes -> u32 -> u32 :=
     | false -> asm_text.refuse b asm_text.bad_word at
 
 // Read what stands behind the word of a declaration.
-let declaration : bytes -> u32 -> u32 -> u32 :=
-  | b n next -> match n with
-    | 0 -> positive b 65536 places.memory
-    | 1 -> positive b 2147483647 places.room
-    | 2 -> asm_roots.line b
-    | 3 -> asm_types.line b
-    | 4 -> asm_strings.segment b next
-    | 5 -> asm_imports.line b
-    | _ -> export b
+let declaration : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b n next_lo next_hi -> match n with
+    | 0 -> (memory b, 0)
+    | 1 -> (positive b 2147483647 places.room, 0)
+    | 2 -> (asm_roots.line b, 0)
+    | 3 -> (asm_types.line b, 0)
+    | 4 -> asm_strings.segment b next_lo next_hi
+    | 5 -> (asm_imports.line b, 0)
+    | _ -> (export b, 0)
+
+let memory : bytes -> u32 :=
+  | b -> match asm_text.here b with
+    | 119 -> (
+      let _  := asm_words.one_of b notation.wide_word 1;
+      let _  := asm_text.spaces   b;
+      let at := asm_text.position b;
+      let (low, high) := asm_numbers.wide_word b;
+      let ok := match high with
+        | 0 -> 65536 < low
+        | 1 -> low = 0
+        | _ -> false;
+      let _ := asm_text.must b ok asm_text.bad_number at;
+      let _ := cells.store4 b places.memory low;
+      let _ := put (b, places.memory_high, high);
+      put (b, places.wide_memory, 1)
+    )
+    | _   -> positive b 65536 places.memory
 
 let positive : bytes -> u32 -> u32 -> u32 :=
   | b most place -> (

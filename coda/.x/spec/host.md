@@ -54,14 +54,19 @@ More than that takes [wide addresses](#11a-wide-addresses).
 
 ### 1.1a Wide addresses
 
-Status: decided ([#10572](https://github.com/lyren-lang/lyren/issues/10572)), not built.
+Status: decided ([#10572](https://github.com/lyren-lang/lyren/issues/10572)); text, wire
+form, verifier and interpreter built. Native lowerers, `next_coda`, `--memory` and
+`memory64` remain.
 
 `memory wide N` with `65536 < N <= 2^32` is one flat memory whose addresses are `i64`.
 It is the only memory of the module. The width belongs to the module and not to an
-instruction, so `load`, `store`, `copy`, `fill` and the atomic forms keep their names and
-codes, and the verifier asks for an `i64` address in such a module. A module with at most
-65,536 pages has the form of section 1.1, so no number of pages has two spellings. An
-older reader refuses the new one (T5, D7).
+instruction, so `load`, `store`, `copy`, `fill`, `send`, owned `cpy_in`/`cpy_out`,
+`flat.r`/`flat.rw` import boundaries and the atomic forms keep their names and
+codes, and the verifier asks for an `i64` address in such a module (lengths `n` stay
+`i32` for `mcpy`, `mfill` and `send`). Start-data segments in `DATA` carry `(addr: u64,
+len: u32)` headers in a wide-address module so `0 <= address < 65536 * memory` holds
+throughout. A module with at most 65,536 pages has the form of section 1.1, so no number
+of pages has two spellings. An older reader refuses the new one (T5, D7).
 
 **Meaning.** An access of `w` bytes at `p` traps unless `p + w` is at most the size of the
 memory, in integers without a wrap. A lowerer may leave a check out only if it knows that

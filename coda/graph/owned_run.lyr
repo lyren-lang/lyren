@@ -3,7 +3,7 @@
 // define one, and an atomic access is a plain one: no state can go to another thread.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -214,19 +214,25 @@ let fill : bytes -> u32 -> u32 -> (outcome, u32) :=
 
 let copy_in : bytes -> u32 -> u32 -> (outcome, u32) :=
   | b frame at -> match part b frame (at + 4) (at + 6) with
-    | outside -> (trapped, 0)
-    | reached from -> (
-      let extent := word b frame (at + 6);
-      let to     := word b frame (at + 2);
-      match state.holds b to extent with
+    | outside      -> (trapped, 0)
+    | reached from -> move_in b frame at from
+
+let move_in : bytes -> u32 -> u32 -> u32 -> (outcome, u32) :=
+  | b frame at from -> (
+    let extent := word b frame (at + 6);
+    let to     := word b frame (at + 2);
+    let to_h   := flat_high b frame (at + 2);
+    match state.holds_wide b to to_h extent with
+      | false -> (trapped, 0)
+      | true  -> match owned_heap.are_written b from extent with
         | false -> (trapped, 0)
-        | true  -> match owned_heap.are_written b from extent with
-          | false -> (trapped, 0)
+        | true  -> match is_backed b to to_h extent with
+          | false -> (out_of_room, 0)
           | true  -> (
             let _ := state.move b (state.memory + to) from extent;
             (returned, walked extent)
           )
-    )
+  )
 
 let copy_out : bytes -> u32 -> u32 -> (outcome, u32) :=
   | b frame at -> match part b frame (at + 2) (at + 6) with
@@ -234,10 +240,23 @@ let copy_out : bytes -> u32 -> u32 -> (outcome, u32) :=
     | reached to -> (
       let extent := word b frame (at + 6);
       let from   := word b frame (at + 4);
-      match state.holds b from extent with
+      let from_h := flat_high b frame (at + 4);
+      match state.holds_wide b from from_h extent with
         | false -> (trapped, 0)
-        | true  -> written b to (state.memory + from) extent
+        | true  -> match is_backed b from from_h extent with
+          | false -> (out_of_room, 0)
+          | true  -> written b to (state.memory + from) extent
     )
+
+let flat_high : bytes -> u32 -> u32 -> u32 :=
+  | b frame at -> match get (b, places.wide_memory) with
+    | 0 -> 0
+    | _ -> upper b frame at
+
+let is_backed : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b low high n -> match state.partial b with
+    | false -> true
+    | true  -> state.resident_wide b low high n
 
 let atomic : bytes -> u32 -> u32 -> u32 -> u32 -> (outcome, u32) :=
   | b frame op at to -> (

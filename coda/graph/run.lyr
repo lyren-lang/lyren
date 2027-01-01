@@ -64,8 +64,8 @@ let env.package.graph.roots
 // grants.
 let {pub} link : bytes -> u32 -> places.space :=
   | b grants -> match true with
-    | _ when state.code_overflows b -> places.overflows
-    | _ when state.page_room b < cells.load4 b places.memory -> places.overflows
+    | _ when state.code_overflows b   -> places.overflows
+    | _ when state.memory_overflows b -> places.overflows
     | _ when state.types_reach_data b -> places.overflows
     | _ -> (
       let at := match state.has_objects b with
@@ -358,14 +358,15 @@ let act : bytes -> u32 -> u32 -> u32 -> u32 -> outcome :=
     let op    := code.operation b at;
     let count := words.taken op;
     let x     := operand b frame at 0 count;
+    let xh    := high_operand b frame at op 0;
     let y     := operand b frame at 1 count;
-    let high  := high_operand b frame at op;
+    let high  := high_operand b frame at op 1;
     let z     := operand b frame at 2 count;
-    match races.action b op x y z with
+    match races.action b op x xh y high z with
       | races.raced address -> raced address
       | races.full          -> out_of_room
       | races.apart -> (
-        let (end, low, top) := state.act b op x y high z;
+        let (end, low, top) := state.act b op x xh y high z;
         match end with
           | state.trapped -> trapped
           | state.stopped -> stopped low
@@ -406,23 +407,30 @@ let missing_atomic : bytes -> u32 -> u32 -> bool :=
   | b frame at -> match code.operation b at with
     | 69 -> false
     | op -> (
-      let n := orders.extent (code.terms b at);
-      let x := operand b frame (at + 2) 0 (words.atomic_taken op);
+      let n  := orders.extent (code.terms b at);
+      let k  := words.atomic_taken op;
+      let x  := operand b frame (at + 2) 0 k;
+      let xh := match get (b, places.wide_memory) with
+        | 0 -> 0
+        | _ -> high_half b frame (at + 2) 0 k;
       match x % n with
-        | 0 when state.holds b x n -> match state.resident b x n with
+        | 0 when state.holds_wide b x xh n -> match state.resident_wide b x xh n with
           | true  -> false
           | false -> true
-        | _                        -> false
+        | _                                -> false
     )
 
 let atomic_at : bytes -> u32 -> u32 -> u32 -> u32 -> outcome :=
   | b fuel frame next at -> (
-    let op    := code.operation b at;
-    let count := words.atomic_taken op;
-    let terms := code.terms b at;
-    let list  := at + 2;
-    let place := operand b frame list 0 count;
-    let (end, low, high, wrote) := atomics.act b op terms place
+    let op      := code.operation b at;
+    let count   := words.atomic_taken op;
+    let terms   := code.terms b at;
+    let list    := at + 2;
+    let place   := operand b frame list 0 count;
+    let place_h := match get (b, places.wide_memory) with
+      | 0 -> 0
+      | _ -> high_half b frame list 0 count;
+    let (end, low, high, wrote) := atomics.act b op terms place place_h
       (operand b frame list 1 count) (high_half b frame list 1 count)
       (operand b frame list 2 count) (high_half b frame list 2 count);
     let race := match end with
@@ -557,12 +565,12 @@ let high_half : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     )
     | _                -> 0
 
-// The high half of the second operand if the action takes an i64 there, or 0.
-let high_operand : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b frame at op -> match words.taken_type op 1 with
+// The high half of operand k if the action takes a 64-bit or vector value there, or 0.
+let high_operand : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b frame at op k -> match words.taken_type_in (get (b, places.wide_memory)) op k with
     | 0 -> 0
     | _ -> (
-      let place := cells.load b (at + 4) |> value frame;
+      let place := cells.load b (at + 2 + 2 * k) |> value frame;
       cells.load4 b (place + 4)
     )
 

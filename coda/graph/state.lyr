@@ -107,7 +107,8 @@ let {pub} has_threads : bytes -> bool :=
 // Only the first pages have storage here, see stored_pages. Keep the declared
 // bound for traps. Check the actual ranges before applying start data,
 // before plain actions in races.lyr and before atomic accesses in run.lyr.
-// Threads and owned objects still need the complete memory.
+// Wide-address modules without threads use the same resident prefix.
+// Threads and narrow owned objects still need the complete memory.
 let {pub} page_room : bytes -> u32 :=
   | b -> match has_threads b with
     | true  -> threaded_pages
@@ -115,19 +116,34 @@ let {pub} page_room : bytes -> u32 :=
       | true  -> stored_pages b
       | false -> 240
 
+let {pub} memory_overflows : bytes -> bool :=
+  | b -> match get (b, places.wide_memory) with
+    | 0 -> page_room b < cells.load4 b places.memory
+    | _ -> has_threads b
+
 // How many pages have storage. The upper halves of vectors take some of them.
 let stored_pages : bytes -> u32 :=
   | b -> most_pages - last_pages b
 
-// After link every admitted page count fits in the low byte.
 let {pub} partial : bytes -> bool :=
-  | b -> stored_pages b < get (b, places.memory)
+  | b -> match get (b, places.wide_memory) with
+    | 0 -> stored_pages b < cells.load4 b places.memory
+    | _ -> true
 
-// Only called for a range inside a memory of at most 240 pages.
 let {pub} resident : bytes -> u32 -> u32 -> bool :=
-  | b at n -> match n with
+  | b at n -> resident_wide b at 0 n
+
+let {pub} resident_wide : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b low high n -> match n with
     | 0 -> true
-    | _ -> at + n < stored_pages b * 65536 + 1
+    | _ -> match high with
+      | 0 -> (
+        let cap := stored_pages b * 65536;
+        match cap < n with
+          | true  -> false
+          | false -> low < cap - n + 1
+      )
+      | _ -> false
 
 // With threads the room for frames has a part of this size for each, the one of the export
 // first.
@@ -149,8 +165,10 @@ let {pub} clean : bytes -> u32 :=
 let clean_flat : bytes -> u32 :=
   | b -> match has_threads b with
     | true  -> cells.clear b places.homes places.extent
-    | false -> match size_of b with
-      | _ when memory + size_of b < places.homes + 1 -> 0
+    | false -> match get (b, places.wide_memory) with
+      | 0 -> match size_of b with
+        | _ when memory + size_of b < places.homes + 1 -> 0
+        | _ -> cells.clear b places.homes places.extent
       | _ -> cells.clear b places.homes places.extent
 
 // The start data waits where the frames go later, behind the inputs of the first one, of
@@ -176,7 +194,8 @@ let data_fits : bytes -> u32 -> bool :=
     | true  -> true
     | false -> (
       let next := segments.after b at;
-      match resident b (segments.address b at) (next - segments.content at) with
+      match resident_wide b (segments.address b at) (segments.address_high b at)
+        (next - segments.content b at) with
         | false -> false
         | true  -> data_fits b next
     )
@@ -190,13 +209,14 @@ let apply_from : bytes -> u32 -> u32 :=
     | _ when at = segments.end b -> 0
     | _ -> (
       let next := segments.after b at;
-      let _ := cells.copy b (segments.content at) next (memory + segments.address b at);
+      let to   := memory + segments.address b at;
+      let _    := cells.copy b (segments.content b at) next to;
       apply_from b next
     )
 
 // Whether the program has written something, and then four bytes each for the
 // units spent, the most that it may spend and the bytes that enter has taken.
-let written := 142
+let written := 4074
 
 let spent   := 148
 
@@ -235,39 +255,45 @@ let {pub} result := (
 )
 
 // Two words come with it: the halves of what the action defines, or the status in the
-// first one. They are 0 where nothing is there. The inputs are x, y and z, and high is
-// the upper half of y.
-let {pub} act : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (result, u32, u32) :=
-  | b op x y high z -> match words.action_of op with
-      | words.load8     -> match x with
-        | _ when x < size_of b -> (done, get (b, memory + x), 0)
-        | _                    -> (trapped, 0, 0)
-      | words.load32    -> match x with
-        | _ when x < size_of b - 3 -> (done, cells.load4 b (memory + x), 0)
-        | _                        -> (trapped, 0, 0)
-      | words.store8    -> match x with
-        | _ when x < size_of b -> put (b, memory + x, y % 256) |> nothing
-        | _                    -> (trapped, 0, 0)
-      | words.store32   -> match x with
-        | _ when x < size_of b - 3 -> cells.store4 b (memory + x) y |> nothing
-        | _                        -> (trapped, 0, 0)
-      | words.load16    -> match x with
-        | _ when x < size_of b - 1 -> (done, half b (memory + x), 0)
-        | _                        -> (trapped, 0, 0)
-      | words.load64    -> load_wide b x 7
-      | words.load128   -> load_wide b x 15
-      | words.store16   -> match x with
-        | _ when x < size_of b - 1 ->
-          cells.store b (memory + x) (y % 65536) |> nothing
-        | _                        -> (trapped, 0, 0)
-      | words.store64   -> store_wide b x 7  y high
-      | words.store128  -> store_wide b x 15 y high
-      | words.copying   -> match holds b x z with
+// first one. They are 0 where nothing is there. The inputs are x, y and z, with xh and
+// high as the upper halves of x and y when those are 64-bit.
+let {pub} act : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (result, u32, u32) :=
+  | b op x xh y high z -> (
+    let ax := match get (b, places.wide_memory) with
+      | 0 -> 0
+      | _ -> xh;
+    let ay := match get (b, places.wide_memory) with
+      | 0 -> 0
+      | _ -> high;
+    match words.action_of op with
+      | words.load8     -> match holds_wide b x ax 1 with
+        | true  -> (done, get (b, memory + x), 0)
         | false -> (trapped, 0, 0)
-        | true  -> match holds b y z with
+      | words.load32    -> match holds_wide b x ax 4 with
+        | true  -> (done, cells.load4 b (memory + x), 0)
+        | false -> (trapped, 0, 0)
+      | words.store8    -> match holds_wide b x ax 1 with
+        | true  -> put (b, memory + x, y % 256) |> nothing
+        | false -> (trapped, 0, 0)
+      | words.store32   -> match holds_wide b x ax 4 with
+        | true  -> cells.store4 b (memory + x) y |> nothing
+        | false -> (trapped, 0, 0)
+      | words.load16    -> match holds_wide b x ax 2 with
+        | true  -> (done, half b (memory + x), 0)
+        | false -> (trapped, 0, 0)
+      | words.load64    -> load_wide b x ax 8
+      | words.load128   -> load_wide b x ax 16
+      | words.store16   -> match holds_wide b x ax 2 with
+        | true  -> cells.store b (memory + x) (y % 65536) |> nothing
+        | false -> (trapped, 0, 0)
+      | words.store64   -> store_wide b x ax 8  y high
+      | words.store128  -> store_wide b x ax 16 y high
+      | words.copying   -> match holds_wide b x ax z with
+        | false -> (trapped, 0, 0)
+        | true  -> match holds_wide b y ay z with
           | false -> (trapped, 0, 0)
           | true  -> move b (memory + x) (memory + y) z |> nothing
-      | words.filling   -> match holds b x z with
+      | words.filling   -> match holds_wide b x ax z with
         | false -> (trapped, 0, 0)
         | true  -> fill b (memory + x) (memory + x + z) (y % 256 * 16843009) |> nothing
       | words.input     -> (done, read 0, 0)
@@ -279,20 +305,21 @@ let {pub} act : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (result, u32, u32) :
       | words.check     -> match x with
         | 0 -> (trapped, 0, 0)
         | _ -> (done,    0, 0)
-      | words.sending   -> match holds b y z with
+      | words.sending   -> match holds_wide b y ay z with
         | false -> (trapped, 0, 0)
         | true  -> send b x y z
       | words.stopping  -> (stopped, x % 256, 0)
+  )
 
-// The first eight bytes of an access that has so many more behind its first one. The rest
-// of a vector goes over in run.lyr.
-let load_wide : bytes -> u32 -> u32 -> (result, u32, u32) :=
-  | b x more -> match x < size_of b - more with
+// The first eight bytes of an access of `width` bytes. The rest of a vector goes over
+// in run.lyr.
+let load_wide : bytes -> u32 -> u32 -> u32 -> (result, u32, u32) :=
+  | b x xh width -> match holds_wide b x xh width with
     | true  -> (done, cells.load4 b (memory + x), cells.load4 b (memory + x + 4))
     | false -> (trapped, 0, 0)
 
-let store_wide : bytes -> u32 -> u32 -> u32 -> u32 -> (result, u32, u32) :=
-  | b x more low high -> match x < size_of b - more with
+let store_wide : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (result, u32, u32) :=
+  | b x xh width low high -> match holds_wide b x xh width with
       | true  -> (
         let _ := cells.store4 b (memory + x) low;
         cells.store4 b (memory + x + 4) high |> nothing
@@ -307,9 +334,42 @@ let {pub} half : bytes -> u32 -> u32 :=
 // Whether n bytes from an address on lie in the memory. With none of them the address
 // can be the first one behind it. No sum is taken, so none can wrap.
 let {pub} holds : bytes -> u32 -> u32 -> bool :=
-  | b at n -> match size_of b < n with
+  | b at n -> holds_wide b at 0 n
+
+let {pub} holds_wide : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b low high n -> match get (b, places.wide_memory) with
+    | 0 -> match high with
+      | 0 -> holds_narrow b low n
+      | _ -> false
+    | _ -> (
+      let pages := cells.load4 b places.memory;
+      let top   := get (b, places.memory_high);
+      holds_wide_size low high n (pages % 65536 * 65536) (pages / 65536 + top * 65536)
+    )
+
+let holds_narrow : bytes -> u32 -> u32 -> bool :=
+  | b low n -> match size_of b < n with
     | true  -> false
-    | false -> at < size_of b - n + 1
+    | false -> low < size_of b - n + 1
+
+let holds_wide_size : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | low high n size_lo size_hi -> match size_hi with
+    | 0 when size_lo < n -> false
+    | _ -> (
+      let borrow := match size_lo < n with
+        | true  -> 1
+        | false -> 0;
+      at_most_wide low high (size_lo - n) (size_hi - borrow)
+    )
+
+let at_most_wide : u32 -> u32 -> u32 -> u32 -> bool :=
+  | low high lim_lo lim_hi -> match high < lim_hi with
+    | true  -> true
+    | false -> match lim_hi < high with
+      | true  -> false
+      | false -> match lim_lo < low with
+        | true  -> false
+        | false -> true
 
 // Copy n bytes as if all were read before the first is written. If they go to a higher
 // place, the last ones go first, so none is overwritten before it was read. Many at once
