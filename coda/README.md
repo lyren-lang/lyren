@@ -86,7 +86,7 @@ CODA
 | --- | --- |
 | [Words, calls and memory](graph/README.md#instructions) | The interpreter, WebAssembly and all targets. A board has no `i64` |
 | [Floats](graph/floats.md), [references to functions](graph/references.md), [atomic forms](graph/atomics.md) | The interpreter, WebAssembly and all targets but the board |
-| [Start data](graph/data.md) | The interpreter, WebAssembly and programs for Linux, macOS and Windows |
+| [Start data](graph/data.md) | The interpreter, WebAssembly and all programs, also those for a board |
 | [Imports](graph/imports.md), such as [functions of C](system/README.md#functions-of-c) | WebAssembly, Linux, macOS and Windows, each with its own kinds |
 | [Threads](graph/threads.md) | The interpreter, which also finds races, and programs for macOS and for Linux on x86-64 |
 
