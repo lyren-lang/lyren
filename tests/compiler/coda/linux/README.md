@@ -289,6 +289,9 @@ module [workers](../graph/modules/workers.coda) or
 - `ends` starts one worker, joins it and writes its status, the length of its result and five
   bytes of that. With 18 the result has been through a copy of each kind of length. `leaves`
   joins nobody, and the worker writes later than the program ends.
+- `indexed` stores to a computed address in a worker. The word of the same address in the
+  program keeps its value, so a worker does not take the
+  [segment](../../../../coda/arch/x64/segments.lyr) of the program.
 - `many` starts workers until there is no number for one, twice. `counts` starts one after the
   other. `refuses` asks for what the first thread cannot have, and `forks` for a second process.
 - `copies` says how many bytes of the memory are in use, and both threads change one of them.

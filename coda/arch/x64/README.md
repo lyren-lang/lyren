@@ -264,13 +264,23 @@ the time of the [engine for the plane](../../../lyren/examples/realworld/physics
 For an address that only accesses read, [distances.lyr](distances.lyr) checks that
 neither scaling the index nor adding the base can wrap an i32. A limit on
 the result alone would allow a large index that wrapped back into memory.
-After allocation, [actions.lyr](actions.lyr) looks ahead in the block up to the last
+After allocation, [deferred.lyr](deferred.lyr) looks ahead in the block up to the last
 access. If the inputs stay in their registers that long, each access takes
 the base, index and scale directly
 ([shared_scale](../../../tests/compiler/coda/graph/modules/shared_scale.coda)). A fixed table needs only the scaled
 index and displacement. The access keeps its original fault and fuel point.
 The [bounded cases](../../../tests/compiler/coda/graph/modules/bounded.coda)
 exercise both forms, wrapping arithmetic and the last bytes of memory.
+
+Mostly there is no such proof. The base of an array comes out of the memory, and nothing in a
+module says where the array ends. Then the access has `gs:[base + index * 4]` with the prefixes
+`65 67` on Linux, see [segments.lyr](segments.lyr). The processor adds 32 bits as the module
+does, and GS has the place of the memory. So the address is the one of the sum for each
+input, and outside of the memory the access traps as before. Two accesses can do without the
+`lea`, and three keep it, since the longer form costs two bytes each. Windows, workers,
+wide modules and programs with functions of C compute the sum. The
+[segments cases](../../../tests/compiler/coda/graph/modules/segments.coda) have sums that
+begin again at 0, and others that leave the memory.
 
 In the same pass, [rotations.lyr](../../machine/rotations.lyr) folds single-use same-block/same-width `or (shl x a) (shr_u x b)` where `(a + b) mod width == 0` into `ror` (by `b`; count 1 drops immediate byte).
 
@@ -482,10 +492,10 @@ Variant lists: [x64_linux.files](../../targets/x64_linux.files), [x64_windows.fi
 | [encoder.lyr](encoder.lyr), [locked.lyr](locked.lyr), [branches.lyr](branches.lyr), [lower.lyr](lower.lyr) | Instruction/branch encoding, function/block/edge lowering |
 | [handover.lyr](handover.lyr), [shorts.lyr](shorts.lyr), [loops.lyr](loops.lyr), [dispatch.lyr](dispatch.lyr), [selects.lyr](selects.lyr), [switches.lyr](switches.lyr) | Arguments and results, [short forward branches](#short-branches), [places of loops](#loops), conditional moves, switch dispatch |
 | [forms.lyr](forms.lyr), [compute.lyr](compute.lyr), [conditions.lyr](conditions.lyr), [quotients.lyr](quotients.lyr), [products.lyr](products.lyr), [zeros.lyr](zeros.lyr) | Power-of-two rewrites, ALU/cmp, magic division, `rax`/`rcx`/`rdx` + `mul` fusion, `extend_u` elision |
-| [distances.lyr](distances.lyr), [scales.lyr](scales.lyr), [chains.lyr](chains.lyr), [covers.lyr](covers.lyr), [fused.lyr](fused.lyr), [wide_folds.lyr](wide_folds.lyr) | [Addressing distances](#distances), [scaled sums](#scaled-sums)/rotations, [sums with a carry](#sums-of-long-numbers), [access-covered checks](#checks-that-an-access-makes), load fusion |
+| [distances.lyr](distances.lyr), [scales.lyr](scales.lyr), [segments.lyr](segments.lyr), [chains.lyr](chains.lyr), [covers.lyr](covers.lyr), [fused.lyr](fused.lyr), [wide_folds.lyr](wide_folds.lyr) | [Addressing distances](#distances), [scaled sums](#scaled-sums)/rotations, [sums with a carry](#sums-of-long-numbers), [access-covered checks](#checks-that-an-access-makes), load fusion |
 | [behind.lyr](behind.lyr), [literals.lyr](literals.lyr), [early.lyr](early.lyr) | [Large literals](#large-literals)/NaN repairs/jump tables behind functions; vector literals; loop float literal hoisting (`flt`/`fle`) |
 | [cpu.lyr](cpu.lyr), [joins.lyr](joins.lyr), [vex.lyr](vex.lyr), [wides.lyr](wides.lyr), [packed.lyr](packed.lyr), [floats.lyr](floats.lyr), [vectors.lyr](vectors.lyr), [shuffles.lyr](shuffles.lyr), [hashing.lyr](hashing.lyr) | [AVX2](#avx2) detection, `ymm` pairing, VEX, SSE2/float/vector/shuffle lowering |
-| [references.lyr](references.lyr), [atomics.lyr](atomics.lyr), [actions.lyr](actions.lyr), [ranges.lyr](ranges.lyr) | Indirect calls, [atomics](#atomic-forms), memory/I/O/check/charge actions, `copy`/`fill` |
+| [references.lyr](references.lyr), [atomics.lyr](atomics.lyr), [actions.lyr](actions.lyr), [deferred.lyr](deferred.lyr), [ranges.lyr](ranges.lyr) | Indirect calls, [atomics](#atomic-forms), memory/I/O/check/charge actions, `copy`/`fill` |
 | [trail.lyr](trail.lyr), [trail.kept.lyr](trail.kept.lyr) | [Which bytes an instruction became](../../targets/origins.md), for a lowerer that says so |
 | [debts.lyr](debts.lyr), [rooms.lyr](rooms.lyr), [streaks.lyr](streaks.lyr), [bursts.lyr](bursts.lyr), [streams.lyr](streams.lyr) | Deferred units/room, byte streaks, I/O buffers and `send`/`stop` |
 | [linux.lyr](linux.lyr), [copies.lyr](copies.lyr), [workers.lyr](workers.lyr), [linked.lyr](linked.lyr) | Linux header/faults, [workers](#workers), C-linked startup/calls |

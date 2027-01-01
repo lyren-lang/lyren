@@ -183,12 +183,20 @@ let blocks : bytes -> u32 -> u32 -> u32 :=
 // 1 means that only accesses read the value, with a proof, and 2 that emission deferred
 // their address. 3 marks a wrap whose operand is already below 2^32 on every path here.
 // 4 means that only an `add` of a literal reads the sum, and 5 that emission left the
-// whole sum to it.
+// whole sum to it. chains.lyr has 8 and 9 for its carries. 10 is like 1 without a proof,
+// and 11 like 2, see segments.lyr.
 let {pub} address : u32 -> u32 :=
   | v -> places.homes + 1024 + 2 * v
 
 let {pub} is_cleared : bytes -> u32 -> bool :=
   | b v -> cells.load b (address v) = 3
+
+// Whether emission left the sum to the accesses.
+let {pub} is_left : bytes -> u32 -> bool :=
+  | b v -> match cells.load b (address v) with
+    | 2  -> true
+    | 11 -> true
+    | _  -> false
 
 // Until the sums are looked at, this stands there if anything but an access reads it.
 let other_reader := 7
@@ -197,16 +205,17 @@ let other_reader := 7
 let {pub} in_rdx := 6
 
 // A second emission must defer the same addresses as the first. Keep
-// the proof and undo just the decisions made by actions.defer.
+// the proof and undo just the decisions made by deferred.defer.
 let {pub} retry : bytes -> u32 -> u32 -> u32 :=
   | b v stop -> match v with
     | _ when v = stop -> 0
     | _ -> (
       let _ := match cells.load b (address v) with
-        | 2 -> cells.store b (address v) 1
-        | 5 -> cells.store b (address v) 4
-        | 6 -> cells.store b (address v) 0
-        | _ -> 0;
+        | 2  -> cells.store b (address v) 1
+        | 5  -> cells.store b (address v) 4
+        | 6  -> cells.store b (address v) 0
+        | 11 -> cells.store b (address v) 10
+        | _  -> 0;
       retry b (v + 1) stop
     )
 
@@ -223,8 +232,9 @@ let sums : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
           // A check can still need the product. Keeping its input as well
           // costs a copy or a spill unless the access can absorb the sum.
           let shared := match cells.load b (address v) with
-            | 1 -> since
-            | _ -> at;
+            | 1  -> since
+            | 10 -> since
+            | _  -> at;
           let _ := sum b start shared at;
           take_over b at
         )
@@ -342,9 +352,11 @@ let proof_of : bytes -> u32 -> u32 :=
   | b v -> match cells.load b (reads v) with
     | 0 -> 0
     | 1 -> tables.spot b v
-    | _ -> match cells.load b (address v) with
-      | 0 -> tables.spot b v
-      | _ -> 0
+    | n -> match cells.load b (address v) with
+      // The spot has 1 or 10. Three reads can all take the sum with a proof, and without one
+      // only two: the sum is shorter than the longer form three times.
+      | 0 when n * tables.spot b v < 21 -> tables.spot b v
+      | _                               -> 0
 
 let sum : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b start since at -> (

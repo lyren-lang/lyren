@@ -34,8 +34,6 @@ let env.package.machine.widths.(
   wide_shift, width
 )
 
-let env.package.machine.lasts
-
 let env.package.arch.encoder
 
 let env.package.arch.packed
@@ -51,6 +49,10 @@ let env.package.arch.copies
 let env.package.arch.distances
 
 let env.package.arch.scales
+
+let env.package.arch.segments
+
+let env.package.arch.deferred
 
 let env.package.arch.debts
 
@@ -463,9 +465,9 @@ let store_brought : bytes -> u32 -> u32 -> width -> u32 -> bool -> u32 -> u32 :=
 // Whether the address needs the register of the lowerer.
 let {pub} takes_spare : bytes -> u32 -> bool :=
   | b v -> match v with
-    | _ when constants.is_known b v              -> is_far_const b v
-    | _ when cells.load b (scales.address v) = 2 -> false
-    | _                                          -> values.register b v = 16
+    | _ when constants.is_known b v -> is_far_const b v
+    | _ when scales.is_left b v     -> false
+    | _                             -> values.register b v = 16
 
 let is_far_const : bytes -> u32 -> bool :=
   | b v -> match is_wide b with
@@ -473,101 +475,6 @@ let is_far_const : bytes -> u32 -> bool :=
       | 0 -> constants.low b v |> is_far
       | _ -> true
     | false -> constants.low b v |> is_far
-
-// Allocation may reuse either input as soon as the sum is made. Delay it
-// only across instructions that leave both registers intact, up to the last access.
-let {pub} defer : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b at stop v i -> match code.form b at with
-    | words.pair -> match cells.load b (scales.address v) with
-      | 1 -> defer_pair b at stop v i
-      | 4 -> leave_sum b at v
-      | _ -> false
-    | _          -> false
-
-let defer_pair : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b at stop v i -> (
-    let (x, y, _) := parts b at;
-    match y with
-      | 16 -> false
-      | _  -> match reaches b (code.after b at) stop v (v + 1) (x, y) (i + 2) with
-        | false -> false
-        | true  -> (let _ := cells.store b (scales.address v) 2; true)
-  )
-
-let parts : bytes -> u32 -> (u32, u32, u32) :=
-  | b at -> (
-    let x := values.register b (cells.load b (at + 2));
-    match code.operation b at with
-      | _ when x = 16 -> (16, 16, 0)
-      | 1 -> (x, values.register b (cells.load b (at + 4)), code.type b at / 2)
-      | _ -> (16, x, scales.factor b at)
-  )
-
-// A fused reader may copy its other operand before it reads memory.
-let {pub} uses_register : bytes -> u32 -> u32 -> bool :=
-  | b v d -> match cells.load b (scales.address v) with
-    | 2 -> (
-      let (x, y, _) := parts b (constants.definition b v);
-      match d with
-        | _ when d = x -> true
-        | _            -> d = y
-    )
-    | _ -> values.register b v = d
-
-// Leave a sum to the `add` of a literal behind it. Only literals stand between the two.
-let leave_sum : bytes -> u32 -> u32 -> bool :=
-  | b at v -> (
-    let (x, y, _) := parts b at;
-    match y with
-      | 16 -> false
-      | _  -> match literals_pass b (code.after b at) (v + 1) (x, y) with
-        | false -> false
-        | true  -> (let _ := cells.store b (scales.address v) 5; true)
-  )
-
-// Without a spot for its result the `add` writes nothing, and whoever reads that makes
-// it again from the sum, see remat.lyr of the machine. Then the sum has to be there.
-let literals_pass : bytes -> u32 -> u32 -> (u32, u32) -> bool :=
-  | b at v held -> match code.operation b at with
-    | 0 -> match leaves_alone b v held with
-      | true  -> literals_pass b (code.after b at) (v + 1) held
-      | false -> false
-    | _ -> 0 < tables.spot b v
-
-// The instructions of a block count from 1, see lasts.lyr.
-let reaches : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> bool :=
-  | b at stop v next held i -> match at with
-    | _ when at = stop        -> false
-    | _ when i = lasts.of b v -> distances.is_access b at
-    | _ when passes b at next held ->
-      reaches b (code.after b at) stop v (next + code.defined b at) held (i + 1)
-    | _                            -> false
-
-let passes : bytes -> u32 -> u32 -> (u32, u32) -> bool :=
-  | b at v held -> match can_pass b at with
-    | false -> false
-    | true  -> match code.defined b at with
-      | 0 -> true
-      | _ -> leaves_alone b v held
-
-let leaves_alone : bytes -> u32 -> (u32, u32) -> bool :=
-  | b v held -> (
-    let (x, y) := held;
-    match tables.spot b v with
-      | 0 -> true
-      | spot when spot < bank.first_wide -> match bank.register_of spot with
-        | r when r = x -> false
-        | r when r = y -> false
-        | _            -> true
-      | _                                -> true
-  )
-
-let can_pass : bytes -> u32 -> bool :=
-  | b at -> match code.operation b at with
-      | 0 -> true
-      | 1 -> true
-      | _ when distances.is_access b at -> true
-      | _                               -> false
 
 // Find the address of an access. The system stops one that is outside of the memory
 // and calls the handler in linux.lyr. A literal could lead somewhere else, so it traps
@@ -579,10 +486,11 @@ let reach_in : bytes -> u32 -> width -> u32 -> bool -> u32 -> (encoder.place, u3
   | b v many more guarded to -> match is_wide b with
       | true  -> reach_wide b v many more guarded to
       | false -> match v with
-        | _ when constants.is_known b v -> fixed b (constants.low b v) many to
-        | _ when cells.load b (scales.address v) = 2 -> (
-          let (x, y, k) := parts b (constants.definition b v);
-          (encoder.indexed (x, y, k, layout.memory + more), debts.mark b to)
+        | _ when constants.is_known b v -> fixed_at b (constants.low b v) 0
+          (is_inside b (constants.low b v) many) to
+        | _ when scales.is_left b v     -> (
+          let (x, y, k) := deferred.parts b (constants.definition b v);
+          (segments.place b v (x, y, k) more, debts.mark b to)
         )
         | _ -> (
           let (x, next) := debts.mark b to |> values.in_register b v bank.spare;
@@ -596,7 +504,7 @@ let reach_wide : bytes -> u32 -> width -> u32 -> bool -> u32 -> (encoder.place, 
       | false -> match guarded with
         | true  -> match cells.load b (scales.address v) = 2 with
           | true  -> (
-            let (x, y, k) := parts b (constants.definition b v);
+            let (x, y, k) := deferred.parts b (constants.definition b v);
             (encoder.indexed (x, y, k, layout.memory + more), debts.mark b to)
           )
           | false -> (
@@ -634,9 +542,6 @@ let check_wide_pow2 : bytes -> u32 -> u32 -> u32 -> u32 :=
         |> encoder.shift_number b encoder.right 1 encoder.rax k
         |> encoder.pop b encoder.rax |> debts.trap b nz
   )
-
-let fixed : bytes -> u32 -> width -> u32 -> (encoder.place, u32) :=
-  | b n many to -> fixed_at b n 0 (is_inside b n many) to
 
 let fixed_at : bytes -> u32 -> u32 -> bool -> u32 -> (encoder.place, u32) :=
   | b lo hi ok to -> match ok with

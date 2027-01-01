@@ -1,0 +1,80 @@
+// An access whose address is a sum that nobody has computed.
+//
+//   mov rax, gs:[esi + ebp*8]     65 67 48 8b 04 ee
+//
+// A sum of 32 bits begins again at 0 behind 2^32, and an address of the processor has 64
+// bits. distances.lyr gives an access the sum itself if it can prove that this makes no
+// difference. It mostly cannot for an element of an array: its base comes out of the memory,
+// and nothing in a module says where the array ends.
+//
+// This form needs no proof. The byte 67 asks for an address of 32 bits, so the processor
+// adds the two registers as the module does, with the same start at 0. Then it adds the base
+// of a segment. GS has the place of the memory there, and the result is the address that
+// `memory + sum` was. An access outside of the memory leads where it led before, too.
+//
+// The form has two bytes more than one with a proof, which stays as it is. On Linux GS
+// belongs to the program, and a thread starts with the one of its parent. Windows keeps its
+// own data there. A library of C could take GS, so a program with one computes the
+// sum. A worker has its memory elsewhere, and FS says where, so it computes the
+// sum, too. An address of a wide module has 64 bits anyway.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.machine.tables
+
+let env.package.machine.widths.(is_wide)
+
+let env.package.machine.jumps
+
+let env.package.arch.branches
+
+let env.package.arch.encoder
+
+let env.package.arch.layout
+
+let env.package.arch.scales
+
+let env.package.system.addresses
+
+let {pub} are_free : bytes -> bool :=
+  | b -> match true with
+    | _ when addresses.keeps_segment -> false
+    | _ when is_wide b               -> false
+    | _ when cells.load4 b tables.linked = 1 -> false
+    | _ when get (b, tables.workers) = 1     -> false
+    | _ when cells.load4 b places.memory = 0 -> false
+    | _                                      -> true
+
+// How the emission may leave a sum to its accesses, as scales.address has it then, or 0.
+let {pub} way : bytes -> u32 -> u32 :=
+  | b v -> match cells.load b (scales.address v) with
+    | 1  -> 2
+    | 10 -> 11
+    | _  -> 0
+
+// The place of an access to x + y * 2^k, whose sum the emission left to it. The start of the
+// program asks whether one has the form from here.
+let {pub} place : bytes -> u32 -> (u32, u32, u32) -> u32 -> encoder.place :=
+  | b v (x, y, k) more -> match cells.load b (scales.address v) with
+    | 11 -> (
+      let _ := put (b, tables.segment, 1);
+      encoder.wrapped (x, y, k, more)
+    )
+    | _  -> encoder.indexed (x, y, k, layout.memory + more)
+
+// arch_prctl(ARCH_SET_GS, memory). It changes rax, rcx, rsi, rdi and r11. Without the
+// segment an address could lead into the program itself, so none starts without it.
+let {pub} begin : bytes -> u32 -> u32 :=
+  | b to -> match get (b, tables.segment) with
+    | 0 -> to
+    | _ ->
+      encoder.literal b encoder.rdi 4097 0 to
+        |> encoder.literal b encoder.rsi layout.memory 0
+        |> encoder.literal b encoder.rax 158 0
+        |> encoder.system_call b
+        |> encoder.compare_zero b 1 encoder.rax
+        |> jumps.to_known b (branches.jump_if encoder.different) tables.trap
