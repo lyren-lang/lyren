@@ -1,0 +1,269 @@
+// An array literal where a slice is expected, as in count [1, 2]. Nothing holds the array,
+// so the unit is read again as if a let did, in front of the expression around the call:
+//
+//   (let t := [1, 2]; count t)
+//
+// The name then lends its array as any other one does, see view_array. The first reading
+// checks the elements alone and puts the literal into a list. Once it has found no
+// verdict, all literals of the list get their names and the unit is read again. A row
+// (literal, expression + 2) tells each name to the later stages, as that of a field
+// does, see field_captures.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+let slices_literal : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node target -> match type_kind e target = type_slice with
+    | false -> false
+    | true  -> (
+      let literal := unwrapped b node;
+      match node_kind b literal = tree_array with
+        | false -> false
+        | true  -> typed_alone b e (first_element b literal) (type_first e target)
+    )
+
+let first_element : bytes -> u32 -> u32 :=
+  | b literal -> (
+    let inner := first_child b literal;
+    match node_kind b inner = tree_tuple with
+      | true  -> first_child b inner
+      | false -> inner
+  )
+
+// Whether each part from a node on has its type without what stands around it, since a
+// let gives the literal no type. A text is a str then, and a record has no name.
+let typed_alone : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node element -> match node with
+    | 0 -> true
+    | _ when typed_one b e node element -> typed_alone b e (next_sibling b node) element
+    | _                                 -> false
+
+let typed_one : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node element -> (
+    let ty := resolve e element;
+    match node_kind b node with
+      | 1  -> true
+      | 2  -> takes_numeral e ty
+      | 3  -> match type_kind e ty = type_str with
+        | true  -> true
+        | false -> type_kind e ty = type_meta
+      | 6  -> true
+      | 7  -> true
+      | 8  -> typed_one    b e (first_child b node) ty
+      | 9  -> typed_fields b e (first_child b node) ty
+      | 26 -> true
+      | 27 -> takes_numeral e ty
+      | 29 when type_kind e ty = type_array ->
+        typed_alone b e (first_element b node) (type_first e ty)
+      | 30 -> true
+      | 37 -> true
+      | _  -> false
+  )
+
+let takes_numeral : bytes -> u32 -> bool :=
+  | e ty -> match numeral_type e ty with
+    | true  -> true
+    | false -> type_kind e ty = type_meta
+
+let typed_fields : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e part product -> match part with
+    | 0 -> true
+    | _ when opposite (type_kind e product = type_product) -> false
+    | _ when typed_one b e part (type_first e product)     ->
+      typed_fields b e (next_sibling b part) (resolve e (type_second e product))
+    | _                                                    -> false
+
+// Check the elements, whose type the slice gives, and remember the literal.
+let check_lent_literal : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node target -> (
+    let literal := unwrapped b node;
+    let count   := count_nodes b (first_element b literal) 0;
+    let at      := node_start b literal;
+    let array   := new_type e type_array (type_first e target) count 0 at;
+    match check_array b e literal array with
+      | false -> false
+      | true  -> match list_literal e literal with
+        | true  -> true
+        | false -> 0 < refuse_unnamed e at
+  )
+
+// The array that a call gives has no place either, as in count (squares 4).
+let list_call : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
+    let call := unwrapped b node;
+    match node_kind b call = tree_apply with
+      | false -> false
+      | true  -> list_literal e call
+  )
+
+let count_nodes : bytes -> u32 -> u32 -> u32 :=
+  | b node count -> match node with
+    | 0 -> count
+    | _ -> count_nodes b (next_sibling b node) (count + 1)
+
+// The array has no name, and the checker cannot give it one.
+let refuse_unnamed : bytes -> u32 -> u32 :=
+  | e at -> (
+    let _ := note_reason e reason_unnamed_array 0 0;
+    unsupported e missing_expression at
+  )
+
+let list_literal : bytes -> u32 -> bool :=
+  | e literal -> (
+    let count := load_word e listed_literals;
+    match true with
+      | _ when is_listed e literal count -> true
+      | _ when count = captured_most     -> false
+      | _ -> (
+        let _ := store_word e (listed_literals + 4 + count * 4) literal;
+        let _ := store_word e listed_literals (count + 1);
+        true
+      )
+  )
+
+let is_listed : bytes -> u32 -> u32 -> bool :=
+  | e literal left -> match left with
+    | 0 -> false
+    | _ when load_word e (listed_literals + left * 4) = literal -> true
+    | _ -> is_listed e literal (left - 1)
+
+// Name the listed literals, and return whether the unit has to be read again. One that
+// cannot have a name gives a verdict.
+let name_literals : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e root i -> match true with
+    | _ when has_verdict e -> false
+    | _ when opposite (i < load_word e listed_literals) -> 0 < i
+    | _ -> (
+      let literal := load_word e (listed_literals + 4 + i * 4);
+      let _       := name_literal b e root literal;
+      name_literals b e root (i + 1)
+    )
+
+let name_literal : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e root literal -> (
+    let plain := plain_literal b literal;
+    let end   := literal_end b e root (first_child b root) (literal, 0) plain;
+    let count := load_word e captured_field_count;
+    let at    := node_start b literal;
+    match true with
+      | _ when end < 2       -> refuse_unnamed e at
+      | _ when end = literal -> reject_because e reason_brief 0 rule_ownership at
+      | _ when count = captured_most            -> refuse_unnamed e at
+      | _ when opposite (has_levels b root end) -> refuse_unnamed e at
+      | _ when opposite (bind_capture_field b literal end) ->
+        refuse_unnamed e at
+      | _ -> (
+        let _   := raise_heights b root end;
+        let row := captured_field_rows + count * 8;
+        let _   := store_word e row literal;
+        let _   := store_word e (row + 4) (end + 2);
+        let _   := store_word e captured_field_count (count + 1);
+        store_word e named_literals (load_word e named_literals + 1)
+      )
+  )
+
+// Whether a literal holds only numbers, characters and texts without a hole, in any
+// tuples and arrays. It is the same wherever it stands.
+let plain_literal : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node with
+    | 2  -> true
+    | 3  -> first_child b node = 0
+    | 27 -> numeral_node b node
+    | 8  -> each_plain b (first_child b node)
+    | 9  -> each_plain b (first_child b node)
+    | 29 -> each_plain b (first_child b node)
+    | 37 -> true
+    | _  -> false
+
+let each_plain : bytes -> u32 -> bool :=
+  | b node -> match node with
+    | 0 -> true
+    | _ when plain_literal b node -> each_plain b (next_sibling b node)
+    | _                           -> false
+
+// The expression in front of which a literal can have its name, as owner_among finds it
+// in lasting_ends.lyr, 0 if none holds the literal or 1 if none does. What runs before a
+// literal must be as good behind it, unless the literal is plain.
+let literal_end : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> bool -> u32 :=
+  | b e node child sought plain -> match true with
+    | _ when child = 0 -> 0
+    | _ when opposite (elaborate_step e 0) -> ends_nowhere
+    | _ -> (
+      let (literal, end) := sought;
+      let next  := ends_with b e node child end;
+      let found := match true with
+        | _ when child = literal -> match next with
+          | 0 -> ends_nowhere
+          | _ -> next
+        | _ when holds_start b child literal ->
+          literal_end b e child (first_child b child)
+            (literal, nearest_end b e child next) plain
+        | _                                  -> 0;
+      match true with
+        | _ when found = 0 -> literal_end b e node (next_sibling b child) sought plain
+        | _ when found = ends_nowhere -> ends_nowhere
+        | _ when next = child         -> found
+        | _ when 0 < found - next     -> found
+        | _ when plain                -> found
+        | _ when all_stay b e node (first_child b node) child end -> found
+        | _                                                       -> ends_nowhere
+    )
+
+// A call that gives no loan is done with the array once it ends. So the name can stand
+// right in front of it, where less runs before the literal.
+let nearest_end : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node next -> match node_kind b node = tree_apply with
+    | false -> next
+    | true  -> match noted_type e node with
+      | 0  -> next
+      | ty -> match loan_free e ty with
+        | true  -> node
+        | false -> next
+
+// Whether each child of a node from first on that runs before stop stays behind it.
+let all_stay : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e node child stop end -> match child with
+    | 0 -> true
+    | _ when opposite (node_start b child < node_start b stop) ->
+      all_stay b e node (next_sibling b child) stop end
+    | _ when child = stop -> all_stay b e node (next_sibling b child) stop end
+    | _ when operand_order b e node child end = order_stays ->
+      all_stay b e node (next_sibling b child) stop end
+    | _                                                     -> false
+
+// The binding puts two levels above the expression. Whether the tree has room for them,
+// and the heights of what stands around the expression then.
+let has_levels : bytes -> u32 -> u32 -> bool :=
+  | b root end -> levels_to b root end + node_height b end + 2 < syntax_height_limit
+
+let levels_to : bytes -> u32 -> u32 -> u32 :=
+  | b node end -> match node = end with
+    | true  -> 0
+    | false -> match part_above b (first_child b node) end with
+      | 0     -> syntax_height_limit
+      | child -> levels_to b child end + 1
+
+let part_above : bytes -> u32 -> u32 -> u32 :=
+  | b child end -> match child with
+    | 0 -> 0
+    | _ when child = end            -> child
+    | _ when holds_node b child end -> child
+    | _                             -> part_above b (next_sibling b child) end
+
+let holds_node : bytes -> u32 -> u32 -> bool :=
+  | b node end -> match holds_start b node end with
+    | false -> false
+    | true  -> 0 < part_above b (first_child b node) end
+
+let raise_heights : bytes -> u32 -> u32 -> u32 :=
+  | b node group -> (
+    let height := match node = group with
+      | true -> node_height b (last_sibling b (first_child b (first_child b group))) + 2
+      | false -> match part_above b (first_child b node) group with
+        | 0     -> 0
+        | child -> raise_heights b child group + 1;
+    let _ := match node_height b node < height with
+      | true  -> put (b, node + 2, height)
+      | false -> 0;
+    node_height b node
+  )

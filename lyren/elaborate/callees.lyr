@@ -26,15 +26,22 @@ let captured_field_count := field_proposal + 8
 
 let captured_field_rows  := captured_field_count + 4
 
+// As many as the resolutions of the image, which hold these rows too.
+let captured_most := elaborate_resolution_limit
+
 // A check that runs out of binding rows while its caller still holds some
 // can try again after the caller has left. This word follows those rows.
-let hidden_bindings := captured_field_rows + 256 * 8
+let hidden_bindings := captured_field_rows + captured_most * 8
 
-let captured_most   := 256
+// How many literals have a name by now, then the count of those that a reading found and
+// their nodes, see lent_literals.lyr.
+let named_literals  := hidden_bindings + 4
+
+let listed_literals := named_literals + 4
 
 // Each reading resets the count at byte 68. It writes all three words
 // of each new resolution before any reader can use the row.
-let elaborate_resolution_base := hidden_bindings + 4
+let elaborate_resolution_base := listed_literals + 4 + captured_most * 4
 
 let reserve_reading : bytes -> u32 -> u32 -> bool :=
   | e bytes_needed at -> (
@@ -58,6 +65,7 @@ let check_rows : bytes -> bytes -> u32 -> bytes -> u32 -> u32 :=
     let _     := store_word e changed_row     0;
     let _     := store_word e field_proposal  0;
     let _     := store_word e hidden_bindings 0;
+    let _     := store_word e listed_literals 0;
     let found := elaborate_unit b e root walk;
     match load_word e changed_row with
       | _ when try_field_capture b e root   -> (
@@ -65,7 +73,14 @@ let check_rows : bytes -> bytes -> u32 -> bytes -> u32 -> u32 :=
         let _ := clear_reading b e;
         check_rows b e root walk 0
       )
-      | 0 when load_word e deferred_row = 0 -> found
+      | 0 when name_literals b e root 0     -> (
+        let _ := clear_words e traced_size recursive_size;
+        let _ := clear_reading b e;
+        check_rows b e root walk 0
+      )
+      | 0 when load_word e deferred_row = 0 -> match found with
+        | 0 -> verdict e
+        | _ -> found
       | 0 -> (
         let _ := clear_reading b e;
         let _ := store_word e strict_row 1;
@@ -90,14 +105,16 @@ let try_field_capture : bytes -> bytes -> u32 -> bool :=
     let field := load_word e field_proposal;
     let call  := load_word e (field_proposal + 4);
     let count := load_word e captured_field_count;
+    let named := load_word e named_literals;
     match true with
       | _ when field = 0 -> false
       | _ when opposite (verdict e = verdict_unsupported)       -> false
       | _ when opposite (verdict_detail e = missing_expression) -> false
       | _ when opposite (verdict_offset e = node_start b field) -> false
       | _ when count = captured_most -> false
-      | _ when fields_taken e count 0 = elaborate_nesting_limit           -> false
-      | _ when syntax_height_limit < node_height b root + (count + 1) * 4 -> false
+      | _ when fields_taken e count 0 - named = elaborate_nesting_limit -> false
+      | _ when syntax_height_limit < node_height b root + (count - named + 1) * 4 ->
+        false
       | _ when bind_capture_field b field call -> (
         let row := captured_field_rows + count * 8;
         let _   := store_word e row field;

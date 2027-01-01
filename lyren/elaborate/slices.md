@@ -22,6 +22,15 @@ input `mut (slice t)` takes `xs[a..b]` exclusively without the word, as any
 `mut` input does, but no slice that a name holds for reading. `bytes` is another
 name for `slice u8`.
 
+A slice input also takes an array that no place holds, as `count [1, 2]` and
+`count (pair 7)`. [lent_literals.lyr](lent_literals.lyr) gives it a name in front of the
+call, or in front of the whole expression if the call may give the loan on, and the unit
+is read again. What runs before the array has to be as good behind it: names, numbers,
+texts and functions are, and a literal of numbers and texts alone may stand behind
+anything. Elsewhere, as in [count (twice 1) \[twice 2, 3\]](../../tests/next/slices/unnamed_order.lyr),
+the array is unsupported and needs a `let`. So is one whose elements take their type from
+the slice, such as texts for a `slice string`.
+
 A vec, growable or [fixed](vecs.md#fixed-storage-and-tail-guards), has to be a local or
 an input, as for [`vec.view`](vecs.md), and no field. While something uses the range, the
 vec cannot grow, shrink, move or end, and `mut xs[a..b]` leaves no other use of it. The

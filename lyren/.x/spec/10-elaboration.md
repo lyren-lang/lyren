@@ -183,8 +183,12 @@ let four : ref (array u32 4) -> u32 :=
 - The callee is chosen before. The view never picks an overload, tells a missing type or
   adds a case to a type. It is part of the checked program, so the evaluator, a compiled
   program and the editor see the same range.
-- It stands for one place. A call that gives an array has no place to lend, and a vec is
-  lent with `vec.view xs`, as its length is known only at run time.
+- It stands for one place. An array that no place holds, a literal or what a call gives,
+  gets one first, as if `let t := e;` stood in front of the call that borrows it or, where
+  that call may give the loan on, in front of the whole expression. So `count [1, 2]` and
+  `count (pair 7)` are valid, and a loan that would outlive the expression is an error.
+  The array is evaluated where it stands: what runs before it still does.
+- A vec is lent with `vec.view xs`, as its length is known only at run time.
 
 Nothing else is inserted. A function that gives a view of a value is called by its name,
 as in `read (project msg)`. Its type says all that a caller relies on: what it borrows,
