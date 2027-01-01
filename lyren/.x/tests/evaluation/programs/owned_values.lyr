@@ -237,8 +237,7 @@ let wide_numeral_owner := (
   ),
 )
 
-// Numerals in an array are such values too. No call is planned for them, so native code
-// would drop none.
+// Numerals in an array are such values too, and both runtimes drop them in reverse order.
 let numeral_owner_array := (
   id := "RUN.PROG.827",
   law := "R007",
@@ -263,7 +262,7 @@ let numeral_owner_array := (
   execute := (
     status := pass,
     trace := ("b", "closed 7", "closed 6"),
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -299,6 +298,282 @@ let numeral_owner_place := (
   execute := (
     status := pass,
     trace := ("closed 6", "b", "closed 7", "closed 8"),
+    native := pass,
+  ),
+)
+
+// Arrays of mixed ok/err results, optional numeral owners and empty owned arrays drop
+// only live owners in reverse order.
+let holder_array_mixed_and_empty := (
+  id := "RUN.PROG.844",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log, alloc :=
+      | (file n) -> match with attempt (log "closed ${n}") with
+        | _ -> ()
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let main :=
+      | () -> (
+        let e1 : array file 0              := [];
+        let e2 : array (result file u32) 0 := [];
+        let a := [open 1, open 0];
+        let b := [open 0, open 2];
+        let c : array (option file) 3 := [some 3, none, some 4];
+        log "b"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("b", "closed 4", "closed 3", "closed 2", "closed 1"),
+    native := pass,
+  ),
+)
+
+// Moving, returning and passing owned arrays transfers ownership without double-drops.
+let owned_array_moved_and_returned := (
+  id := "RUN.PROG.845",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log, alloc :=
+      | (file n) -> match with attempt (log "closed ${n}") with
+        | _ -> ()
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let make : () -> array (result file u32) 2 :=
+      | () -> [open 1, open 2]
+
+    let eat : array (result file u32) 2 -> u32 / log, alloc :=
+      | _ -> (
+        log "ate";
+        u32 9
+      )
+
+    let main :=
+      | () -> (
+        let a := make ();
+        let b := a;
+        let c : array file 2 := [6, 7];
+        let d := c;
+        let n := eat b;
+        log "end ${n}"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("ate", "closed 2", "closed 1", "end 9", "closed 7", "closed 6"),
+    native := pass,
+  ),
+)
+
+// Failing while building an array of wrapped owners drops only completed earlier elements.
+let owned_array_partial_failure := (
+  id := "RUN.PROG.846",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log, alloc :=
+      | (file n) -> match with attempt (log "closed ${n}") with
+        | _ -> ()
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let boom : () -> result file u32 / fail u32 :=
+      | () -> (
+        fail (u32 9);
+        open 2
+      )
+
+    let make : () -> u32 / log, alloc, fail u32 :=
+      | () -> (
+        let xs := [open 1, boom ()];
+        log "never";
+        u32 1
+      )
+
+    let main :=
+      | () -> (
+        let r := with attempt u32
+          make ();
+        match r with
+          | ok _  -> log "ok"
+          | err c -> log "err ${c}"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("closed 1", "err 9"),
+    native := pass,
+  ),
+)
+
+// Nested arrays, records and tuples carrying nominal owners drop all live elements in
+// reverse order.
+let owned_array_nested_and_records := (
+  id := "RUN.PROG.847",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log, alloc :=
+      | (file n) -> match with attempt (log "closed ${n}") with
+        | _ -> ()
+
+    let open : u32 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let pair := (
+      x : file,
+      y : u32
+    )
+
+    let main :=
+      | () -> (
+        let g  := [[open 1, open 2], [open 0, open 4]];
+        let ps := [pair (x := 5, y := 10), pair (x := 6, y := 20)];
+        let ts : array (file, file) 2 := [(7, 8), (9, 10)];
+        log "sum ${ps[0].y + ps[1].y}"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := (
+      "sum 30",
+      "closed 10",
+      "closed 9",
+      "closed 8",
+      "closed 7",
+      "closed 6",
+      "closed 5",
+      "closed 4",
+      "closed 2",
+      "closed 1",
+    ),
+    native := pass,
+  ),
+)
+
+// A mutable owned array preserves zero-valued owners across element writes, swaps,
+// whole moves and reassignments.
+let owned_array_mut_zero_move_reassign := (
+  id := "RUN.PROG.848",
+  law := "R007",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log, alloc :=
+      | (file n) -> match with attempt (log "closed ${n}") with
+        | _ -> ()
+
+    let main :=
+      | () -> (
+        let a : array file 2 := mut [0, 1];
+        a[0] := 10;
+        mem.swap a[0] a[1];
+        let moved := a;
+        log "moved";
+        a := [20, 30];
+        log "end"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := (
+      "closed 0",
+      "moved",
+      "end",
+      "closed 10",
+      "closed 1",
+      "closed 30",
+      "closed 20",
+    ),
+    native := pass,
+  ),
+)
+
+// Wide numeral owners, borrowed element reads and larger arrays of wrapped owners drop
+// each live owner once in reverse order.
+let owned_array_wide_and_borrowed := (
+  id := "RUN.PROG.849",
+  law := "R007",
+  source := raw """
+    let file := new u64
+
+    let drop : file -> () / log, alloc :=
+      | (file n) -> match with attempt (log "closed ${n}") with
+        | _ -> ()
+
+    let open : u64 -> result file u32 :=
+      | 0 -> err 7
+      | n -> ok (file n)
+
+    let peek : ref (result file u32) -> u64 :=
+      | ok (file n) -> n
+      | err _       -> 0
+
+    let main :=
+      | () -> (
+        let a : array file 2 := [5000000000, 6000000000];
+        let xs := [open 1, open 2, open 0, open 4, open 5];
+        let n  := peek xs[0] + peek xs[4];
+        log "n ${n}"
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := (
+      "n 6",
+      "closed 5",
+      "closed 4",
+      "closed 2",
+      "closed 1",
+      "closed 6000000000",
+      "closed 5000000000",
+    ),
     native := pass,
   ),
 )
