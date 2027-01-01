@@ -5,7 +5,7 @@
 // handler answers its operation, and calls the clause:
 //
 //   +0   the address of the link around this one, or 0
-//   +4   the number of the handler
+//   +4   the number of the handler, see link_first
 //   +8   the provider in place around the handler, see providers.lyr
 //   +12  a word for each operation, the environment of its clause or 0
 //   then the inputs that the handler keeps, each at its own alignment
@@ -116,6 +116,7 @@ let link_effects_of : bytes -> u32 -> u32 :=
 // Whether some handler answers each request with this effect, since main has it not.
 let link_settles : bytes -> bytes -> u32 -> bool :=
   | e f name -> match links_asked f with
+    // An object without main cannot tell.
     | false -> false
     | true  -> match is_request name with
       | false -> false
@@ -152,7 +153,12 @@ let link_prepare : bytes -> bytes -> bytes -> u32 -> u32 :=
       | _ when jspi_asked f  -> future_prepare b e f
       | _                    -> 0;
     match links_asked f with
-      | false -> 0
+      | false -> match sep_is_object f with
+        | false -> 0
+        | true  -> (
+          let _ := link_name_lost b e f;
+          chosen_handlers b e syntax_node_base (load_word b 20)
+        )
       | true  -> (
         let _ := link_name_lost b e f;
         let _ := chosen_handlers b e syntax_node_base (load_word b 20);
@@ -226,12 +232,21 @@ let link_joins : bytes -> u32 -> bool :=
 // Whether a request with this name in a row is a call of link_emit_asked, which changes
 // no list of results.
 let links_answer : bytes -> u32 -> bool :=
-  | f name -> match links_asked f with
+  | f name -> match fr_is_prog f with
     | false -> false
     | true  -> match is_operation name with
       | false -> false
       | true  -> opposite (is_lost name)
 
+// Whether a list of names has an operation of the program.
+let link_asks_own : bytes -> u32 -> bool :=
+  | e names -> match names with
+    | 0 -> false
+    | _ when is_operation (first_name e names) -> true
+    | _                                        -> link_asks_own e (later_names e names)
+
+// Whether the whole program is here, so its declarations can change for the handlers. An
+// object keeps them as they are, since another one calls them by their types.
 let links_asked : bytes -> bool :=
   | f -> match fr_is_prog f with
     | false -> false
@@ -248,12 +263,12 @@ let lower_link_word :
   | b e f node code tail at -> (
     let name := first_child b (first_child b node);
     match true with
-      | _ when opposite (links_asked f) -> (unsupported e missing_expression at, 0)
-      | _ when code = word_answers      -> lower_answers b e f node tail at
-      | _ when code = word_request      -> lower_request b e f node name tail at
-      | _ when code = word_lost         -> lower_lost    b e f node tail at
-      | _ when code = word_later        -> lower_later   b e f node tail at
-      | _                               -> lower_settled b e f node tail at
+      | _ when opposite (fr_is_prog f) -> (unsupported e missing_expression at, 0)
+      | _ when code = word_answers     -> lower_answers b e f node tail at
+      | _ when code = word_request     -> lower_request b e f node name tail at
+      | _ when code = word_lost        -> lower_lost    b e f node tail at
+      | _ when code = word_later       -> lower_later   b e f node tail at
+      | _                              -> lower_settled b e f node tail at
   )
 
 // Run the inputs, make the functions, and run the computation under them. The result
@@ -305,7 +320,7 @@ let lower_under_link :
     let count  := load_word f (row + 12);
     let around := emit_load32 e f (link_word e f at) at;
     let _      := emit_store32 e f link around at;
-    let number := emit_const32 e f ((row - link_rows) / 16) at;
+    let number := emit_const32 e f (link_first f + (row - link_rows) / 16) at;
     let _      := emit_store32 e f (heap_addr_at e f link 4 at) number at;
     let _      := match fr_has_scopes f with
       | false -> 0
@@ -336,6 +351,12 @@ let lower_under_link :
       | false -> (0, 0)
       | true  -> finish_tail e f (vs, vc) tail
   )
+
+// The number of the first handler. Each object counts its own, and a request goes past the
+// links of the others, whose numbers lie elsewhere. link_limit is that of no handler, see
+// link_work.lyr.
+let link_first : bytes -> u32 :=
+  | f -> load_word f fr_sep_off * 2 * link_limit
 
 // Behind the computation the word goes back, and the inputs come out of the link.
 let link_leave : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -399,6 +420,7 @@ let link_make_clauses : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when node_fact b name = word_lost ->
       link_make_clauses b e f (next_sibling b name) set at
     | _ when set = 0 -> unsupported e missing_clause_set at
+    | _ when link_hides_host b f name -> unsupported e missing_effect_set at
     | _ -> (
       let k   := load_word f link_clauses_off;
       let tag := cl_register_lambda_ex b e f set true at;
@@ -420,6 +442,13 @@ let link_make_clauses : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
           link_make_clauses b e f (next_sibling b name) (next_sibling b set) at
         )
     )
+
+// Whether a clause in an object answers for the host. Another object may ask the host for
+// the same and would not look for a handler.
+let link_hides_host : bytes -> bytes -> u32 -> bool :=
+  | b f name -> match sep_is_object f with
+    | false -> false
+    | true  -> 0 < link_host_code b name
 
 // The row of a clause is that of the handler, which the computation shares. But the
 // checker lets no clause fail that comes back, so its function has the plain results.

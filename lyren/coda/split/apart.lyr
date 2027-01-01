@@ -1,0 +1,298 @@
+// Which public functions have no stub that could stand for them, although their types are
+// written. The module that calls one gets its text instead, as for a generic function:
+//
+//   - One that takes or gives a function. Coda chooses for each object whether a function
+//     value is an address or a number, which only that object can read, see ref_plan.lyr.
+//     A body that makes a function is lowered at each call too, since an environment ends
+//     with the frame that makes it, see inlined.lyr.
+//   - One whose type names an operation of the program. The handler is that of a caller,
+//     and the numbers of handlers hold for one object.
+//   - An operation itself, which has no body at all.
+//
+// A type of this module can hide each of them behind its name, so those are looked up.
+// That of another module cannot be, since an interface is made from one tree. A lambda
+// that the body gives still tells. For the rest Coda refuses the stub, see separate.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// A name can stand in front of what it means, so go on until nothing is new.
+let ap_note_types : bytes -> bytes -> u32 -> u32 :=
+  | b w first -> match ap_note_pass b w first false with
+    | false -> 0
+    | true  -> ap_note_types b w first
+
+let ap_note_pass : bytes -> bytes -> u32 -> bool -> bool :=
+  | b w decl changed -> match decl with
+    | 0 -> changed
+    | _ -> (
+      let name := ex_decl_head b decl;
+      let more := match node_kind b name = tree_name with
+        | false -> changed
+        | true  -> match ap_noted b w name (load_word w ex_held_count) with
+          | true  -> changed
+          | false -> match ap_hides b w name with
+            | false -> changed
+            | true  -> ap_note b w name;
+      ap_note_pass b w (next_sibling b decl) more
+    )
+
+// Whether the name of a declaration hides a function type or an operation. Only a type or
+// a set of effects can stand in the type of a function.
+let ap_hides : bytes -> bytes -> u32 -> bool :=
+  | b w name -> (
+    let (sig, val) := ex_declared b name;
+    match true with
+      | _ when ap_is_operation b name val -> true
+      | _ when val = 0 -> false
+      | _ when sig = 0 -> ap_holds b w val
+      | _ when ex_subtree_has_word b sig "effect" -> ap_row   b w val
+      | _ when ex_subtree_has_word b sig "type"   -> ap_holds b w val
+      | _                                         -> false
+  )
+
+// The parser gives an operation a clause whose body is the request. All of it has the
+// span of the declaration from its name on.
+let ap_is_operation : bytes -> u32 -> u32 -> bool :=
+  | b name val -> match node_kind b val = tree_clauses with
+    | false -> false
+    | true  -> node_start b val = node_start b name
+
+let ap_note : bytes -> bytes -> u32 -> bool :=
+  | b w name -> (
+    let used := load_word w ex_held_count;
+    let _    := match used < ex_decl_limit with
+      | false -> sp_fail "next_split: too many declarations"
+      | true  -> (
+        let row := ex_held_rows + used * 8;
+        let _   := store_word w row (node_start b name);
+        let _   := store_word w (row + 4) (node_end b name - node_start b name);
+        store_word w ex_held_count (used + 1)
+      );
+    true
+  )
+
+let ap_noted : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b w name left -> match left with
+    | 0 -> false
+    | _ -> (
+      let row := ex_held_rows + (left - 1) * 8;
+      let n   := node_end b name - node_start b name;
+      let hit := match load_word w (row + 4) = n with
+        | false -> false
+        | true  -> same_source b (node_start b name) (load_word w row) n 0;
+      match hit with
+        | true  -> true
+        | false -> ap_noted b w name (left - 1)
+    )
+
+// Whether a type holds a function or a row with an operation.
+let ap_holds : bytes -> bytes -> u32 -> bool :=
+  | b w node -> match node_kind b node with
+    | _ when node = 0 -> false
+    | 1               -> ap_noted b w node (load_word w ex_held_count)
+    | 6 when node_detail b node = ap_arrow -> true
+    | 6 when node_detail b node = ap_slash -> (
+      let first := first_child b node;
+      match ap_holds b w first with
+        | true  -> true
+        | false -> ap_row b w (next_sibling b first)
+    )
+    | _                                    -> ap_some_holds b w (first_child b node)
+
+let ap_arrow := 10
+
+let ap_slash := 47
+
+let ap_some_holds : bytes -> bytes -> u32 -> bool :=
+  | b w node -> match node with
+    | 0 -> false
+    | _ when ap_holds b w node -> true
+    | _                        -> ap_some_holds b w (next_sibling b node)
+
+// A row is one effect or several in parentheses. The head of an effect, as get of get u32,
+// is its name. Those of the core are no operations of a program.
+let ap_row : bytes -> bytes -> u32 -> bool :=
+  | b w node -> match node_kind b node with
+    | _ when node = 0 -> false
+    | 1  -> match ap_noted b w node (load_word w ex_held_count) with
+      | true  -> true
+      | false -> ap_imported b w node (load_word w ex_imp_count)
+    | 7  -> (
+      let head := first_child b node;
+      match ap_row b w head with
+        | true  -> true
+        | false -> ap_some_holds b w (next_sibling b head)
+    )
+    | 26 -> ap_row b w (first_child b node)
+    | _  -> ap_some_row b w (first_child b node)
+
+let ap_some_row : bytes -> bytes -> u32 -> bool :=
+  | b w node -> match node with
+    | 0 -> false
+    | _ when ap_row b w node -> true
+    | _                      -> ap_some_row b w (next_sibling b node)
+
+// Whether an import that is not of the core gives this name.
+let ap_imported : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b w name left -> match left with
+    | 0 -> false
+    | _ -> (
+      let (leaf, n, path, len, _, _) := ex_import_fields w (left - 1);
+      let at  := syntax_source_base + node_start b name;
+      let hit := match node_end b name - node_start b name = n with
+        | false -> false
+        | true  -> sp_eq w (ex_text_buf + leaf) b at n;
+      match hit with
+        | true  -> opposite (sp_starts_lit w (ex_text_buf + path) len "env.core.")
+        | false -> ap_imported b w name (left - 1)
+    )
+
+// Whether a public function has one instance and a type that its stub can repeat. Only its
+// text or its stub tells the cycles that it takes part in, see cycle.lyr.
+let ap_has_one_form :
+  bytes -> bool -> bool -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b is_std is_pub name sig clause arity -> match true with
+    | _ when is_std          -> false
+    | _ when opposite is_pub -> false
+    | _ when sig = 0         -> false
+    | _ when clause = 0      -> false
+    | _ when arity = 0       -> false
+    | _ when 0 < ex_clause_guard b clause -> false
+    | _ when ex_has_braced b (first_child b (first_child b clause)) -> false
+    | _ when ex_sig_blocked b sig -> false
+    | _ -> opposite (ap_is_operation b name (next_sibling b sig))
+
+let ex_clause_arity : bytes -> u32 -> u32 -> u32 :=
+  | b pat n -> match pat with
+    | 0 -> n
+    | _ -> match node_with b pat tree_group 123 with
+      | true  -> ex_clause_arity b (next_sibling b pat) n
+      | false -> ex_clause_arity b (next_sibling b pat) (n + 1)
+
+let ex_has_braced : bytes -> u32 -> bool :=
+  | b pat -> match pat with
+    | 0 -> false
+    | _ when node_with b pat tree_group 123 -> true
+    | _                                     -> ex_has_braced b (next_sibling b pat)
+
+let ex_clause_guard : bytes -> u32 -> u32 :=
+  | b clause -> (
+    let slot  := next_sibling b (first_child b clause);
+    let after := match node_kind b slot = tree_result with
+      | true  -> next_sibling b slot
+      | false -> slot;
+    match node_kind b after = tree_guard with
+      | true  -> after
+      | false -> 0
+  )
+
+// Refuse stubbing if the signature has braced generics `{t}`, `type`, `comptime`, `effect`
+// or a letter such as `a`, which stands for any type. Only its body can make an instance, so
+// that goes to the module that calls it.
+let ex_sig_blocked : bytes -> u32 -> bool :=
+  | b node -> match node with
+    | 0 -> false
+    | _ when node_with b node tree_group 123 -> true
+    | _ when node_kind b node = tree_name    -> (
+      let s := syntax_source_base + node_start b node;
+      let n := node_end b node - node_start b node;
+      match true with
+        | _ when ex_is_letter b s n         -> true
+        | _ when sp_eq_lit b s n "type"     -> true
+        | _ when sp_eq_lit b s n "comptime" -> true
+        | _ when sp_eq_lit b s n "effect"   -> true
+        | _                                 -> false
+    )
+    | _ -> ex_sig_blocked_kids b (first_child b node)
+
+// A to z, or alpha to omega, whose UTF-8 is CE B1 to CF 89.
+let ex_is_letter : bytes -> u32 -> u32 -> bool :=
+  | b s n -> match n with
+    | 1 -> get (b, s) - 97 < 26
+    | 2 -> (
+      let code := get (b, s) * 256 + get (b, s + 1);
+      match get (b, s) with
+        | 206 -> code - 52913 < 15
+        | 207 -> code - 53120 < 10
+        | _   -> false
+    )
+    | _ -> false
+
+let ex_sig_blocked_kids : bytes -> u32 -> bool :=
+  | b kid -> match kid with
+    | 0 -> false
+    | _ when ex_sig_blocked b kid -> true
+    | _                           -> ex_sig_blocked_kids b (next_sibling b kid)
+
+// Whether the callers of a function with this signature and clause need its text.
+let ap_needs_text : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b w sig arity clause -> match ap_spine b w (first_child b sig) arity with
+    | true  -> true
+    | false -> ap_makes b (last_sibling b (first_child b clause))
+
+// The arrows of the function itself are no functions that it takes or gives. A name that
+// stands for some of them counts, since nothing tells how many.
+let ap_spine : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b w ty count -> match true with
+    | _ when count = 0 -> ap_holds b w ty
+    | _ when node_with b ty tree_group 40 -> ap_spine b w (first_child b ty) count
+    | _ when node_with b ty tree_infix ap_slash -> (
+      let first := first_child b ty;
+      match ap_spine b w first count with
+        | true  -> true
+        | false -> ap_row b w (next_sibling b first)
+    )
+    | _ when node_with b ty tree_infix ap_arrow -> (
+      let first := first_child b ty;
+      match ap_holds b w first with
+        | true  -> true
+        | false -> ap_spine b w (next_sibling b first) (count - 1)
+    )
+    | _                                         -> ap_holds b w ty
+
+// Whether what a body gives is or holds a lambda that stands there.
+let ap_makes : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node with
+    | _ when node = 0 -> false
+    | 8               -> ap_makes b (first_child b node)
+    | 9               -> ap_makes_each b (first_child b node)
+    | 10              -> ap_makes b (last_sibling b (first_child b node))
+    | 12              -> true
+    | 17 -> ap_arm_makes b (first_child b (last_sibling b (first_child b node)))
+    | 25 -> ap_makes b (last_sibling b (first_child b node))
+    | _  -> false
+
+let ap_makes_each : bytes -> u32 -> bool :=
+  | b node -> match node with
+    | 0 -> false
+    | _ when ap_makes b node -> true
+    | _                      -> ap_makes_each b (next_sibling b node)
+
+let ap_arm_makes : bytes -> u32 -> bool :=
+  | b arm -> match arm with
+    | 0 -> false
+    | _ when ap_makes b (last_sibling b (first_child b arm)) -> true
+    | _ -> ap_arm_makes b (next_sibling b arm)
+
+// Whether code below a node runs when the program is built, as comptime (f 3) does. The
+// evaluator can call no stub, so the cut needs the text of all that it can reach there.
+let ap_runs_early : bytes -> u32 -> bool :=
+  | b node -> match node with
+    | 0 -> false
+    | _ when stage_mark b node = stage_value -> true
+    | _ -> ap_runs_early_each b (first_child b node)
+
+let ap_runs_early_each : bytes -> u32 -> bool :=
+  | b node -> match node with
+    | 0 -> false
+    | _ when ap_runs_early b node -> true
+    | _                           -> ap_runs_early_each b (next_sibling b node)
+
+// The same for the whole module, whose nodes lie one behind the other.
+let ap_any_early : bytes -> u32 -> u32 -> bool :=
+  | b node stop -> match node < stop with
+    | false -> false
+    | true  -> match stage_mark b node = stage_value with
+      | true  -> true
+      | false -> ap_any_early b (node + 20) stop
