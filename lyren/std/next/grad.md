@@ -118,3 +118,27 @@ checks the rest.
 
 [The examples](../../examples/gradients/README.md) fit a curve, steer around a pillar,
 train a network and race a way back that a person wrote.
+
+## References
+
+- Rust, [`std::autodiff`](https://doc.rust-lang.org/nightly/std/autodiff/index.html),
+  only in nightly. An attribute
+  [`#[autodiff_reverse(NAME, …)]`](https://doc.rust-lang.org/nightly/std/autodiff/attr.autodiff_reverse.html)
+  on a function makes a second one, with one activity for each input and for the result.
+- Moses and Churavy, [Instead of Rewriting Foreign Code for Machine Learning,
+  Automatically Synthesize Fast Gradients](https://arxiv.org/abs/2010.01709). This is
+  Enzyme, which derives LLVM IR, and which `std::autodiff`
+  [runs](https://doc.rust-lang.org/nightly/unstable-book/compiler-flags/autodiff.html).
+
+| `autodiff_reverse` | `grad.reverse` |
+| --- | --- |
+| `Active` for a number: its derivative is one more result | The same for each number that goes to the function |
+| `Duplicated` for a reference: its shadow is the next input, and derivatives are added to it | The same for a slice |
+| `Const` | A slice without a shadow behind it, a literal or a constant. The other numbers have a derivative each, or none of them has |
+| `Active` for the result: one more input is its derivative | It is always 1 |
+| The signature shows no storage for the way back | The caller passes the tape |
+| `autodiff_forward`, and derivatives of derivatives | None |
+| Needs a build with `lto="fat"` | Needs a program that is one unit |
+
+Enzyme derives code that LLVM has optimized. On the benchmarks of its paper that is 4.5
+times as fast as deriving the code before. The filters here run in front of the passes.
