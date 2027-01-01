@@ -395,11 +395,15 @@ let equal : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         |> on_second b packed.and d
     | _ -> wides.pair b (packed.equal + shape) true x y d to
 
+// x < y exactly when max(x, y) differs from x, or min(x, y) differs from y.
 let below : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b shape x y d to -> match shape with
     | 3 -> each_long b lower x y d to
-    // The highest bit turned makes words without a sign to those with one.
-    | 2 when encoder.is_new b -> not_most b x y d to
+    | _ when encoder.is_new b       -> not_most b shape x y d to
+    // SSE2 overwrites d, so compare with y if the minimum takes the place of x.
+    | 0 when wides.register b x = d -> changed_bytes b packed.least_byte x y d to
+    | 0 -> changed_bytes b packed.most_byte  y x d to
+    // Flipping the sign bit puts unsigned words in signed order.
     | 2 -> (
       let made := encoder.fixed layout.made_lanes;
       literals.ones b second to
@@ -413,21 +417,32 @@ let below : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     )
     // y less x is zero where x is not less than y, since it does not go below zero.
     | _ ->
-      wides.pair b (packed.sub_most + shape) false y x d to
+      wides.pair b packed.sub_most_half false y x d to
         |> encoder.clear_float b second
-        |> on_second b (packed.equal + shape) d
-        |> literals.ones b second
-        |> on_second b packed.xor d
+        |> on_second b (packed.equal + 1) d
+        |> invert b d
 
-// x is less than y where it is not the larger one of both.
-let not_most : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b x y d to -> (
+let changed_bytes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op a other d to -> (
+    let (r, next) := wides.bring b a d to |> wides.in_register b other second;
+    encoder.packed b op d (encoder.register r) next
+      |> encoder.packed b packed.equal d (encoder.register r)
+      |> invert b d
+  )
+
+let invert : bytes -> u32 -> u32 -> u32 :=
+  | b d to -> literals.ones b second to |> on_second b packed.xor d
+
+let not_most : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b shape x y d to -> (
     let (r, then)  := wides.in_register b x first to;
     let (it, next) := wides.operand b y second then;
-    encoder.three_of b 2 packed.most_word second r it next
-      |> encoder.three b (packed.equal + 2) 0 d second (encoder.register r)
-      |> literals.ones b second
-      |> on_second b packed.xor d
+    let most := match shape with
+      | 0 -> encoder.three b packed.most_byte 0 second r it next
+      | 1 -> encoder.three_of b 2 packed.most_half second r it next
+      | _ -> encoder.three_of b 2 packed.most_word second r it next;
+    encoder.three b (packed.equal + shape) 0 d second (encoder.register r) most
+      |> invert b d
   )
 
 // By how much all lanes are shifted: a number, or what stands in the memory.
