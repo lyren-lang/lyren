@@ -109,6 +109,7 @@ must fail in its last line:
 | `reject/gauss` | E38 at a square for an odd count, although 2 leaves 2 modulo 3, which is above 1, and is no square modulo 3 |
 | `reject/two_square` | E38 at a square 2 modulo a prime that leaves 3 modulo 8, although 2 leaves 2 modulo 3, where 1 * 1 and 2 * 2 leave 1 |
 | `reject/eisenstein` | E38 at an even sum of the quotients alone, although for p = 3 and a = 5 it is 1 |
+| `reject/reciprocity` | E38 at the law of p that leaves 1 over 4 for two primes that leave 3, although 7 is a square modulo 3 and 3 none modulo 7 |
 | `reject/reed_solomon` | E38 at one message for a word with one error more than the code corrects |
 | `reject/shamir` | E38 at one polynomial for fewer shares than it has coefficients |
 | `reject/schnorr` | E38 at the exponent of the other base for who opens a commitment to two messages |
