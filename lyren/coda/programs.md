@@ -84,7 +84,30 @@ Hand-written (`N = 32`, `room = 96`), `turn` ran 10M iterations on x86-64 Linux 
 
 ### Places of a size that is an input
 
-No checked term makes an array for a length that it computes. Each array in a pair such as `(size : nat, array u8 size)` starts with a closed length, so the longest one in the source is known before the first function is lowered. [sized_arrays.lyr](sized_arrays.lyr) turns the type into an array of that length and a count of the elements in use. It has the two words of a slice, always fits its place, and needs neither the region below nor `fail stack_full`. A function that takes `{n : nat}` or `(n : nat)` has one more instance for it, whose `n` nobody knows. A length such as `size + 1` is one that nobody knows, too, and its array has a count of its own. Such an array has at most 4,096 elements. If they own something, the drop goes through those in use. A shared loan in a pair, as in `(size : nat, ref (array u8 size))`, is the address of the elements and gets its count where the pair takes it, or where a pattern opens a tuple such as `(size, xs)`. An array by value that only such a pattern opens moves into a place for the longest one there. Where a pair takes `box xs`, the block has room for the longest one and the count. A box that was made before has none, nor has another type, and the pair is `unsupported memory`. A tuple or an option of the pair is no such type. An index with that number, as in `(n : nat, fin n)`, is a word. In memory it would take the bytes that its own bound needs, so an array or a box of such indices in a pair is `unsupported memory` too. See `sized_parts`, `sized_boxed`, `sized_matched` and `sized_lent` in [entry_array_programs.txt](../../tests/compiler/coda/next/entry_array_programs.txt).
+No checked term makes an array for a length that it computes. Each array in a pair such as `(size : nat, array u8 size)` starts with a closed length, so the longest one in the source is known before the first function is lowered. [sized_arrays.lyr](sized_arrays.lyr) turns the type into an array of that length and a count of the elements in use. It has the two words of a slice, always fits its place, and needs neither the region below nor `fail stack_full`. A function that takes `{n : nat}` or `(n : nat)` has one more instance for it, whose `n` nobody knows. A length such as `size + 1` is one that nobody knows, too, and its array has a count of its own. Such an array has at most 4,096 elements. If they own something, the drop goes through those in use. A shared loan in a pair, as in `(size : nat, ref (array u8 size))`, is the address of the elements and gets its count where the pair takes it, or where a pattern opens a tuple such as `(size, xs)`. An array by value that only such a pattern opens moves into a place for the longest one there. Where a pair takes `box xs`, the block has room for the longest one and the count. A box that was made before has none, nor has another type, and the pair is `unsupported memory`. A tuple or an option of the pair is no such type.
+
+A projection of an immutable tuple literal can close the length again.
+The projected array then needs just its address, including for a length
+of zero. If the selected value is a product, [the
+lowerer](sized_rows.lyr) gathers its components in order, so the hidden
+count of an earlier array cannot become a later field.
+
+In `(h : nat, w : nat, rows : array (array u8 w) h)`, both dimensions
+contribute to the required capacity. The outer array can have a fixed
+length too. A row in a pair holds its elements and their count. The closed
+row contains only its elements. Where the layouts differ, a loop moves
+the live rows with the stride of each side. A loan needs the same element
+layout on both sides. Projecting a loan to a known length keeps the
+address and drops the count. If the height belongs to an inner tuple and
+the width to an outer one, selecting the inner tuple closes just the width.
+The loop then uses the stored height and leaves that count in place.
+
+A `fin n` is a word in a tuple. An array that gains or loses a count can
+store each index with the width of its destination. A fixed array of those
+indices or a previously made box still gives `unsupported memory` when the
+index widths disagree. See `sized_parts`, `sized_boxed`, `sized_matched`,
+`sized_lent`, `sized_matrix`, `sized_after_row` and `sized_partial_rows` in
+[entry_array_programs.txt](../../tests/compiler/coda/next/entry_array_programs.txt).
 
 The rest of this section is the design for an array of a computed length, a [step](coverage.md#what-can-be-built-now) that begins in the checker. Runtime-sized values (e.g. `array u8 n` per [ch. 10](../.x/spec/10-elaboration.md#runtime-indices), or sums/pairs/closures containing them) use a dedicated double-ended region behind frames tracked by two [worker](suspension.md#6-workers) words (lower/upper cursors):
 

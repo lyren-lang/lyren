@@ -222,27 +222,38 @@ let sized_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let (wanted, value) := match held with
         | 0 -> (stated, written)
         | _ -> (resolve e (type_first e stated), held);
-      let found := match sized_open e wanted with
+      let found := match type_kind e wanted = type_array with
         | false -> (
           let inner := unwrapped b value;
           match node_kind b inner = tree_tuple with
             | true  -> sized_parts b e (first_child b inner) wanted last 0
             | false -> 0
         )
-        | true  -> (
-          let given := marked_type b e value;
-          match true with
-            | _ when given = 0 -> 0
-            | _ when opposite (type_kind e given = type_array) -> 0
-            | _ when closed_index (index_of e given)           -> index_of e given
-            | _ when sized_open e given -> 0
-            | _ -> sized_longest_type e elaborate_type_base last 0
-        );
+        | true  -> sized_dimensions e wanted (marked_type b e value) last 0;
       let now := match sized_limit < found with
         | true  -> most
         | false -> sized_greater most found;
       let rest := resolve e (type_second e product);
       sized_parts b e (next_sibling b part) rest last now
+    )
+
+// A row can be longer than the array whose elements it holds.
+// Count only dimensions that have to carry their length in this pair.
+let sized_dimensions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e wanted given last most -> match true with
+    | _ when given = 0 -> most
+    | _ when opposite (type_kind e given = type_array)  -> most
+    | _ when opposite (type_kind e wanted = type_array) -> most
+    | _ when opposite (elaborate_step e 0)              -> most
+    | _ -> (
+      let length := index_of e given;
+      let next   := match true with
+        | _ when opposite (sized_open e wanted) -> most
+        | _ when closed_index length            -> sized_greater most length
+        | _ when sized_open e given             -> most
+        | _ -> sized_longest_type e elaborate_type_base last most;
+      sized_dimensions e (resolve e (type_first e wanted))
+        (resolve e (type_first e given)) last next
     )
 
 // An arm can open a pair whose value is of no such type, see bind_counted_name.
@@ -334,7 +345,9 @@ let lower_sized_part :
           | true  -> (0, 0)
           | false -> lower_box_of e f ws wc wanted at
       )
-      | _ when opposite (is_sized e wanted) -> match true with
+      | _ when sized_row_change e wanted given ->
+        sized_repack e f wanted (resolve e (type_first e given)) vs at
+      | _ when opposite (is_sized e wanted)    -> match true with
         | _ when sized_fits e f wanted given -> (vs, vc)
         | _                                  -> (unsupported e missing_memory at, 0)
       | _ when is_sized e given -> (vs, vc)
@@ -367,8 +380,14 @@ let sized_placed :
           let addr  := match total with
             | 0 -> emit_const32 e f 0 at
             | _ -> fr_alloc_slot e f total align at;
-          let _ := heap_store_value e f given addr 0 vs at;
-          coda_two_i32 e f addr (emit_const32 e f count at) at
+          let source := resolve e (type_first e given);
+          let len    := emit_const32 e f count at;
+          let _      := match true with
+            | _ when count = 0 -> 0
+            | _ when coda_same_type e elem source ->
+              heap_store_value e f given addr 0 vs at
+            | _ -> sized_rows e f elem source addr (ir_vlist_at f vs) len at;
+          coda_two_i32 e f addr len at
         )
     )
 
@@ -381,6 +400,8 @@ let sized_lent : bytes -> u32 -> u32 -> u32 :=
       | _ when opposite (type_kind e (resolve e wanted) = type_ref) -> 0
       | _ when opposite (is_sized e (coda_unloan e wanted))         -> 0
       | _ when opposite (type_kind e array = type_array)            -> 0
+      | _ when opposite (coda_same_type e (type_first e array)
+          (sized_element e (coda_unloan e wanted))) -> 0
       | _ when closed_index (index_of e array) -> index_of e array + 1
       | _                                      -> 0
   )

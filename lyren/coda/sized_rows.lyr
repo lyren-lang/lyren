@@ -1,0 +1,164 @@
+// Layouts of arrays whose lengths belong to a product. A row may gain
+// or lose a count independently of the array that holds it. See
+// sized_arrays.lyr for the capacity and the extra component of its type.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// A counted array has two words. A projection can close its length,
+// in which case the array needs just the first. An enclosing product
+// has to close each such component before the next label can use it.
+let sized_projection :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f wanted given vs vc at -> match true with
+    | _ when load_word e sized_count_off = 0 -> (vs, vc)
+    | _ when elaborate_failed e              -> (0, 0)
+    | _ when 0 < sized_lent e given wanted   -> (vs, 1)
+    | _ when is_sized e given -> match true with
+      | _ when is_sized e wanted               -> sized_counted e f wanted given vs at
+      | _ when type_kind e wanted = type_array -> sized_closed  e f wanted given vs at
+      | _                                      -> (vs, vc)
+    | _ when sized_row_change e wanted given ->
+      sized_repack e f wanted (resolve e (type_first e given)) vs at
+    | _ when opposite (type_kind e wanted = type_product) -> (vs, vc)
+    | _ when opposite (type_kind e given = type_product)  -> (vs, vc)
+    | _ when coda_same_type e wanted given                -> (vs, vc)
+    | _ when opposite (fr_walk_type e f given fr_walk_sized) -> (vs, vc)
+    | _ when opposite (descend_by e 4 at) -> (0, 0)
+    | _ -> (
+      let made := sized_project_parts e f wanted given vs 0 0 at;
+      let _    := ascend_by e 4 0;
+      made
+    )
+
+let sized_project_parts :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f wanted given vs acc count at -> match true with
+    | _ when elaborate_failed e -> (0, 0)
+    | _ when wanted = 0 -> match given with
+      | 0 -> ir_finish_parts e f acc count
+      | _ -> (unsupported e missing_memory at, 0)
+    | _ when given = 0  -> (unsupported e missing_memory at, 0)
+    | _ -> (
+      let source := resolve e (type_first e given);
+      let target := resolve e (type_first e wanted);
+      let width  := coda_flat_count e f source at;
+      let (start, n) := sized_projection e f target source vs width at;
+      let next := ir_collect_part e f acc count start n at;
+      sized_project_parts e f (type_second e wanted) (type_second e given)
+        (vs + width) next (count + n) at
+    )
+
+let sized_closed :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f wanted given vs at -> match type_kind e wanted = type_array with
+    | true  -> sized_repack e f wanted (sized_element e given) vs at
+    | false -> (unsupported e missing_memory at, 0)
+
+// A fixed outer length can still contain a counted row.
+let sized_row_change : bytes -> u32 -> u32 -> bool :=
+  | e wanted given -> match true with
+    | _ when opposite (type_kind e wanted = type_array) -> false
+    | _ when opposite (type_kind e given = type_array)  -> false
+    | _ when opposite (same_extent e wanted given)      -> false
+    | _ -> (
+      let w := resolve e (type_first e wanted);
+      let g := resolve e (type_first e given);
+      match is_sized e w with
+        | true  -> type_kind e g = type_array
+        | false -> match true with
+          | _ when is_sized e g -> true
+          | _ when type_kind e g = type_fin ->
+            match true with
+              | _ when opposite (type_kind e w = type_fin) -> false
+              | _ when index_of e w = sized_index          -> false
+              | _                                          -> index_of e g = sized_index
+          | _ when opposite (elaborate_step e 0) -> false
+          | _                                    -> sized_row_change e w g
+    )
+
+// A projection can close the inner length but leave the outer
+// one open. Keep that count and move just those rows.
+let sized_counted :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f wanted given vs at -> (
+    let target := sized_element e wanted;
+    let source := sized_element e given;
+    match coda_same_type e target source with
+      | true  -> (vs, 2)
+      | false -> (
+        let len := ir_vlist_at f (vs + 1);
+        let dst := sized_storage e f (type_first e wanted) target at;
+        let _   := sized_rows e f target source dst (ir_vlist_at f vs) len at;
+        coda_two_i32 e f dst len at
+      )
+  )
+
+let sized_storage : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f array elem at -> (
+    let total := coda_layout_size  e array at;
+    let align := coda_layout_align e elem  at;
+    fr_alloc_slot e f total align at
+  )
+
+let sized_repack :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f wanted source vs at -> (
+    let target := resolve e (type_first e wanted);
+    let count  := index_of e wanted;
+    match true with
+      | _ when opposite (closed_index count) -> (unsupported e missing_memory at, 0)
+      | _ when count = 0 -> (vs, 1)
+      | _ when coda_same_type e target source -> (vs, 1)
+      | _ -> (
+        let addr := sized_storage e f wanted target at;
+        let len  := emit_const32 e f count at;
+        let _    := sized_rows e f target source addr (ir_vlist_at f vs) len at;
+        ir_vlist_one e f addr at
+      )
+  )
+
+// Walk the live elements. Both strides come from their own
+// layouts. The destination is fresh and only the live elements move.
+let sized_rows :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f target source dst src len at -> match descend_by e 4 at with
+    | false -> 0
+    | true  -> (
+      let hdr    := ir_new_i32_block  e f 1;
+      let body   := ir_empty_block_at e f at;
+      let exit   := ir_empty_block_at e f at;
+      let _      := ir_end_jump f hdr (ir_vlist_push e f len at) 1;
+      let _      := ir_enter_block     f hdr;
+      let rem    := ir_blk_args_vstart f hdr;
+      let cs     := ir_case_start f;
+      let _      := ir_push_case  e f   0  exit 0    0 at;
+      let _      := ir_end_switch f rem cs 1    body 0 0;
+      let _      := ir_enter_block f body;
+      let idx    := emit_binary e f op_sub rem (emit_const32 e f 1 at) at;
+      let before := coda_elem_addr e f src idx (coda_layout_size e source at) at;
+      let after  := coda_elem_addr e f dst idx (coda_layout_size e target at) at;
+      let (vs, _) := coda_layout_load e f source before 0 false at;
+      let (ws, _) := sized_row e f target source vs at;
+      let _ := heap_store_value e f target after 0 ws at;
+      let _ := ir_end_jump f hdr (ir_vlist_push e f idx at) 1;
+      let _ := ir_enter_block f exit;
+      ascend_by e 4 0
+    )
+
+// Each iteration loads one element in the source layout. The same
+// word of a fin is then stored with the width of its destination.
+let sized_row :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f target source vs at -> match true with
+    | _ when is_sized e target -> match is_sized e source with
+      | true  -> sized_counted e f target source vs at
+      | false -> sized_placed  e f target source vs at
+    | _ when is_sized e source -> sized_closed e f target source vs at
+    | _ when sized_row_change e target source ->
+      sized_repack e f target (resolve e (type_first e source)) vs at
+    | _ when type_kind e target = type_fin    ->
+      match type_kind e source = type_fin with
+        | true  -> (vs, 1)
+        | false -> (unsupported e missing_memory at, 0)
+    | _                                       -> (unsupported e missing_memory at, 0)
