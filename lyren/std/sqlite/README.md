@@ -225,10 +225,11 @@ everywhere and adds:
   100 inside each other. Each runs once, before the SELECT around it, and sees only the
   tables of its own `FROM`. A value is the first row, or NULL without one.
 
-It has no derived tables, `UNION`, `USING`, windows or collations. A real cannot become a
-text, since that takes the 15 digits of SQLite. Such statements fail with `unsupported SQL`,
-and so does a column outside of the groups, unless one `min` or `max` selects its row. A
-subquery that names a column of the SELECT around it fails with `no such column`.
+It has no derived tables, `UNION`, `USING`, windows or collations, and no numbers such as
+`0x1F` or `1_000`. A real cannot become a text, since that takes the 15 digits of SQLite.
+Such statements fail with `unsupported SQL`, and so does a column outside of the groups,
+unless one `min` or `max` selects its row. A subquery that names a column of the SELECT
+around it fails with `no such column`.
 
 Each statement reads the rows of its tables from the first one. The engine has indexes and
 prepared listings, so it is faster at what it supports. Both modules give `open`, `prepare`
