@@ -15,34 +15,60 @@ let env.s0.mem.(bytes)
 
 // Whether an expression makes a value that nobody else holds. A name or a field of one
 // stands for a place, and so may what a letter or a function value gives. But a name
-// that one of the steps in front of it binds gives its value as the block ends.
+// that a step of a block binds gives its value as the block ends. The scope is the whole
+// expression that the question is about. No local is there yet for what it binds.
 let makes_value : bytes -> bytes -> u32 -> u32 -> bool :=
-  | g b node steps -> (
+  | g b node scope -> (
     let inner := unwrapped b node;
     let first := child_of b inner;
     match node_kind b inner with
-      | 1  -> match binding_step b inner steps 0 with
-        | 0    -> false
-        | step -> (
+      | 1 -> match bound_within b inner scope with
+        | bound_around  -> false
+        | bound_apart   -> false
+        | bound_to step -> (
           let bound := next_sibling b (first_child b step);
           match is_kind b bound tree_signature with
             | true  -> is_owned_type g b (first_child b bound)
-            | false -> makes_value g b bound steps
+            | false -> makes_value g b bound scope
         )
+      | 7 when hides_head b first scope -> false
+      | 9  -> parts_make_value g b first scope
       | 10 -> match node_detail b inner with
-        | 0 -> makes_value g b (last_sibling b first) first
+        | 0 -> makes_value g b (last_sibling b first) scope
         | _ -> false
-      | 17 -> arms_make_value g b (child_of b (sibling_of b first)) steps
-      | 26 -> makes_value g b first steps
+      | 17 -> arms_make_value g b (child_of b (sibling_of b first)) scope
+      | 26 -> makes_value g b first scope
       | _  -> is_owned_expr g b inner
   )
 
 let arms_make_value : bytes -> bytes -> u32 -> u32 -> bool :=
-  | g b arm steps -> match arm with
+  | g b arm scope -> match arm with
     | 0 -> true
-    | _ -> match makes_value g b (arm_body b arm) steps with
-      | true  -> arms_make_value g b (sibling_of b arm) steps
+    | _ -> match makes_value g b (arm_body b arm) scope with
+      | true  -> arms_make_value g b (sibling_of b arm) scope
       | false -> false
+
+// A tuple copies the number that a name around it holds.
+let parts_make_value : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b part scope -> match part with
+    | 0 -> true
+    | _ -> (
+      let value := match is_kind b part tree_assignment with
+        | true  -> unwrapped b (next_sibling b (first_child b part))
+        | false -> unwrapped b part;
+      let around := match is_kind b value tree_name with
+        | false -> false
+        | true  -> match bound_within b value scope with
+          | bound_around -> true
+          | bound_to _   -> false
+          | bound_apart  -> false;
+      let made := match around with
+        | true  -> is_owned_expr g b value
+        | false -> makes_value g b value scope;
+      match made with
+        | true  -> parts_make_value g b (next_sibling b part) scope
+        | false -> false
+    )
 
 // Whether a declared function gives a number or a product of numbers, and no loan of
 // one. The name of a record makes one.
@@ -73,58 +99,119 @@ let result_written : bytes -> bytes -> u32 -> u32 -> u32 :=
       | arrow -> result_written g b row (arrow_target b arrow)
 
 // Whether what a field belongs to is a loan that a call, a block or a match gives. The
-// steps around a name tell of one that a block binds.
+// scope is the same as for makes_value.
 let hands_loan : bytes -> bytes -> u32 -> u32 -> bool :=
-  | g b node steps -> (
+  | g b node scope -> (
     let inner := unwrapped b node;
     let first := child_of b inner;
     match node_kind b inner with
-      | 1  -> match binding_step b inner steps 0 with
-        | 0    -> (
-          let local := find_local g b inner;
-          match local with
-            | 0 -> false
-            | _ -> is_shared_place g (local - 1)
-        )
-        | step -> (
+      | 1 -> match bound_within b inner scope with
+        | bound_around  -> match find_local g b inner with
+          | 0     -> false
+          | local -> is_shared_place g (local - 1)
+        | bound_apart   -> false
+        | bound_to step -> (
           let bound := next_sibling b (first_child b step);
           match is_kind b bound tree_signature with
             | true  -> written_ref b (first_child b bound)
-            | false -> hands_loan g b bound steps
+            | false -> hands_loan g b bound scope
         )
+      | 7 when hides_head b first scope -> hidden_gives_ref g b first scope
       | 7  -> match called_row g b first with
         | 0   -> false
         | row -> decl_gives_ref g b row 0
-      | 10 -> hands_loan g b (last_sibling b first) first
-      | 17 -> arms_hand_loan g b (child_of b (sibling_of b first)) steps
+      | 10 -> hands_loan g b (last_sibling b first) scope
+      | 17 -> arms_hand_loan g b (child_of b (sibling_of b first)) scope
       | _  -> false
   )
 
 let arms_hand_loan : bytes -> bytes -> u32 -> u32 -> bool :=
-  | g b arm steps -> match arm with
+  | g b arm scope -> match arm with
     | 0 -> true
-    | _ -> match hands_loan g b (arm_body b arm) steps with
-      | true  -> arms_hand_loan g b (sibling_of b arm) steps
+    | _ -> match hands_loan g b (arm_body b arm) scope with
+      | true  -> arms_hand_loan g b (sibling_of b arm) scope
       | false -> false
 
-// The last of the steps in front of a name that binds it and nothing else, or zero.
-let binding_step : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b name step found -> match true with
-    | _ when step = 0 -> found
-    | _ when opposite (node_start b step < node_start b name) -> found
-    | _ -> (
-      let pattern := match node_with b step tree_binding 0 with
-        | true  -> first_child b (first_child b step)
-        | false -> 0;
-      let binds := match true with
-        | _ when pattern = 0 -> false
-        | _ when not_kind b pattern tree_name -> false
-        | _                                   -> same_spelling b pattern name;
-      binding_step b name (next_sibling b step) (match binds with
-        | true  -> step
-        | false -> found
+// What a name in an expression stands for: something around it, the value of a step that
+// binds this name and nothing else, or a part that some other pattern takes out.
+let name_binding := (
+  | bound_around
+  | bound_to u32
+  | bound_apart
+)
+
+let bound_within : bytes -> u32 -> u32 -> name_binding :=
+  | b name scope -> (
+    let binder := last_binder b scope name 0;
+    let held   := match true with
+      | _ when binder = 0 -> 0
+      | _ when node_with b binder tree_binding 0 -> first_child b (first_child b binder)
+      | _                                        -> 0;
+    match true with
+      | _ when binder = 0 -> bound_around
+      | _ when held = 0   -> bound_apart
+      | _ when not_kind b held tree_name -> bound_apart
+      | _ when 0 < next_sibling b held   -> bound_apart
+      | _                                -> bound_to binder
+  )
+
+// Whether the expression binds the function that a call in it names.
+let hides_head : bytes -> u32 -> u32 -> bool :=
+  | b head scope -> (
+    let name := rooted b head;
+    match is_kind b name tree_name with
+      | false -> false
+      | true  -> match bound_within b name scope with
+        | bound_around -> false
+        | bound_to _   -> true
+        | bound_apart  -> true
+  )
+
+// Whether the type that a step writes for such a function gives a loan.
+let hidden_gives_ref : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b head scope -> match is_kind b head tree_name with
+    | false -> false
+    | true  -> match bound_within b head scope with
+      | bound_around  -> false
+      | bound_apart   -> false
+      | bound_to step -> (
+        let written := next_sibling b (first_child b step);
+        match is_kind b written tree_signature with
+          | true  -> decl_gives_ref g b 0 (first_child b written)
+          | false -> false
       )
+
+// The innermost step or clause between an expression and a name in it that binds the
+// name, or zero. A step binds it for those behind it and not in its own value. If the
+// expression does not hold the name, the answer is the name, which is neither.
+let last_binder : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node name found -> match true with
+    | _ when node = 0    -> name
+    | _ when node = name -> found
+    | _ when lies_inside b name node -> (
+      let below := binder_at b node tree_clause name found;
+      last_binder b (written_child b node) name below
     )
+    | _ -> (
+      let after := binder_at b node tree_binding name found;
+      last_binder b (next_sibling b node) name after
+    )
+
+// The node if it is of this kind and its patterns bind the name.
+let binder_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b node kind name found -> match true with
+    | _ when not_kind b node kind -> found
+    | _ when spells_among b (first_child b (first_child b node)) name -> node
+    | _                                                               -> found
+
+// Whether a name stands anywhere in these patterns. That of a field or a constructor
+// counts too, which at worst refuses a program.
+let spells_among : bytes -> u32 -> u32 -> bool :=
+  | b node name -> match true with
+    | _ when node = 0 -> false
+    | _ when refers_to_name b name node               -> true
+    | _ when spells_among b (first_child b node) name -> true
+    | _ -> spells_among b (next_sibling b node) name
 
 // Whether an argument names a place, or has it as a part of a tuple or in some, at the
 // end of a block or in an arm.
@@ -196,8 +283,8 @@ let lends_result : bytes -> bytes -> u32 -> bool :=
       | _ when not_kind b (unwrapped b argument) tree_select -> false
       | _ when opposite (gives_place b root)                 -> false
       | _ when opposite (names_addresses g b)                -> false
-      | _ when hands_loan g b root 0 -> true
-      | _                            -> makes_value g b root 0
+      | _ when hands_loan g b root root -> true
+      | _                               -> makes_value g b root root
   )
 
 // A field of a loan is at the same word offset as in a stored product. Lower what gives
@@ -218,9 +305,9 @@ let lend_result : bytes -> bytes -> u32 -> u32 -> bool -> (u32, u32, bool) :=
       | _ when generation_failed g                -> (0, 0, false)
       | _ when opposite (has_shared_place g part) -> refused_place g at
       | _ when lent -> (place_of_type part, first + offset, false)
-      | _ when makes_value g b root 0 ->
+      | _ when makes_value g b root root ->
         fill_body_place g b argument (place_of_type part) (first + offset)
-      | _ when opposite allow_temp    -> refused_place g at
+      | _ when opposite allow_temp -> refused_place g at
       | _ when opposite (place_of_type part = expected) -> refused_place g at
       | _ -> (expected, temp_records g b (first + offset) part at, true)
   )
