@@ -347,6 +347,16 @@ look`. It runs before the other inputs of its call, so it ends behind their owne
 has to stand on its left. A stage that is a function of the unit becomes the call before the
 plan of the locals, and any other one later in [parse.lyr](parse.lyr).
 
+When a fresh nominal owner (from its constructor or a planned factory) is lent directly to a
+partial application of a declared function, as in `let f := add (file 40);`,
+`held_by_partial` in [destructors.lyr](destructors.lyr) accepts the construction and
+`supply_call`/`partial_cleanup` in [cleanup_effects.lyr](cleanup_effects.lyr) propagate the
+destructor's `/ log` flag onto the returned arrow (refusing non-quiet destructors such as
+`/ state`). Dropping `f` uncalled or completing `f` charges the cleanup effect, and
+`mark_returned_logging` allows a `/ log` non-higher-order factory to return a `/ log` arrow
+carrying that flag while keeping pure sinks rejected. See
+[MEM.BORROW.749–750 and 798–802](../.x/tests/ownership/borrows/unnamed_kept.lyr).
+
 ## Array elements
 
 For `let xs := [file 1, file 2]` with `file := new u32`,

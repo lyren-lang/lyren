@@ -16,6 +16,10 @@ let capture_cleanup_log := 99268
 // that a value logs, so whoever charges one takes this. Lies in [99272, 99276).
 let cleanup_row := 99272
 
+// Cleanup effect kind of any unnamed temporary owner lent to a ref/mut input of the
+// current call: 0 none, 1 quiet (log / log+alloc), 2 non-quiet. Lies in [99276, 99280).
+let lent_cleanup_flag := 99276
+
 // One bit per declaration records a whole move of a destructor receiver.
 // The 4096 bits take 512 bytes of the 1024 before unwind_marks. Starting a
 // binding clears its unwind mark and must leave every receiver bit intact.
@@ -198,8 +202,55 @@ let drops_agree : bytes -> u32 -> u32 -> bool :=
       | _                          -> 0 < drops_log_flag e left 0
   )
 
+// Update calls_kept for one argument and note if an unnamed lent temporary has cleanup.
+let supply_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e callee argument taken -> (
+    let _ := supply e callee taken;
+    match true with
+      | _ when load_word e first_cleanup = declaration_count e -> 0
+      | _ when taken / 256 = 0 -> 0
+      | _ -> (
+        let domain := resolve e (type_first e callee);
+        match type_kind e domain - 8 < 2 with
+          | false -> 0
+          | true  -> (
+            let hit := probe_cleanup b e (type_first e domain) (node_start b argument);
+            store_word e lent_cleanup_flag
+              (newer (load_word e lent_cleanup_flag) hit)
+          )
+      )
+  )
+
+let probe_cleanup : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e ty at -> (
+    let prev  := body_effects e;
+    let mark  := arena_mark e;
+    let _     := restore_effects e mark;
+    let _     := counted_effect b e ty at 1;
+    let added := body_effects e - mark;
+    let _     := restore_effects e prev;
+    match true with
+      | _ when added = 0           -> 0
+      | _ when quiet_cleanup added -> note_cleanup_row e added * 0 + 1
+      | _                          -> 2
+  )
+
 let partial_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e cur at made -> (
+    let out := partial_cleanup_from b e cur at made (load_word e lent_cleanup_flag);
+    let _   := match true with
+      | _ when load_word e first_cleanup = declaration_count e -> 0
+      | _ when elaborate_failed e -> 0
+      | _ when 0 < drops_log_flag e (resolve e cur) 0 ->
+        match drops_log_flag e (resolve e out) 0 with
+          | 0 -> add_effect_word e (logging_row e)
+          | _ -> 0
+      | _                                             -> 0;
+    out
+  )
+
+let partial_cleanup_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e cur at made lent -> (
     let m  := resolve e made;
     let c  := resolve e cur;
     let ok := match true with
@@ -212,20 +263,28 @@ let partial_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                  -> false;
     match ok with
       | false -> made
-      | true  -> (
-        let hit := match drops_log_flag e c 0 with
-          | 0 when drop_is_open e (first_type e c) -> 0
-          | 0 -> finish_fail_cleanup b e 0 0 (type_first e c) at
-          | _ -> 1;
-        match hit with
-          | 0 -> partial_cleanup b e (type_second e c) at made
-          | _ -> (
-            let copy :=
-              renoted e m (noted_word e m) (type_first e m) (type_second e m) at;
-            let _ := drops_log_flag e copy 1;
-            copy
-          )
-      )
+      | true  -> match lent with
+        | 2 -> (
+          let _ := unsupported e missing_effect_set at;
+          made
+        )
+        | 1 -> mark_arrow_log e m at
+        | _ -> (
+          let hit := match drops_log_flag e c 0 with
+            | 0 when drop_is_open e (first_type e c) -> 0
+            | 0 -> finish_fail_cleanup b e 0 0 (type_first e c) at
+            | _ -> 1;
+          match hit with
+            | 0 -> partial_cleanup_from b e (type_second e c) at made 0
+            | _ -> mark_arrow_log e m at
+        )
+  )
+
+let mark_arrow_log : bytes -> u32 -> u32 -> u32 :=
+  | e m at -> (
+    let copy := renoted e m (noted_word e m) (type_first e m) (type_second e m) at;
+    let _    := drops_log_flag e copy 1;
+    copy
   )
 
 // When link is 0, mark type parameter t as dropped and follow copy_links if
@@ -359,8 +418,16 @@ let finish_fail_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let added := body_effects e - (marker - 2);
       let _     := restore_effects e (merge_words e saved added);
       match row_has added effect_fail with
-        | true  -> counted_effect b e ty at 1
         | false -> 0
+        | true  -> (
+          let _ := counted_effect b e ty at 1;
+          let t := resolve e ty;
+          match true with
+            | _ when load_word e lent_cleanup_flag = 0 -> 0
+            | _ when type_kind e t - 8 < 2 ->
+              counted_effect b e (type_first e t) at 1
+            | _                            -> 0
+        )
     )
 
 // Mark every unknown and parameter that a value of the type ty owns as dropped.
@@ -424,16 +491,36 @@ let mark_callbacks : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _                  -> saturated_arrow b e (first_declared b e index) written;
     let given := match last with
       | 0 -> 0
-      | _ -> type_second e last;
+      | _ -> resolve e (type_second e last);
     let _ := match true with
       | _ when given = 0 -> 0
       | _ when opposite (row_has (type_effects e last) effect_log) -> 0
-      | _ when contains e given content_code     -> 0
       | _ when holds_kind e given type_future    -> 0
       | _ when holds_kind e given type_parameter -> 0
+      | _ when contains e given content_code     ->
+        mark_returned_logging e (resolve e written) last given
       | _ -> mark_inputs_logging e (resolve e written) last;
     written
   )
+
+// A declaration with log that takes no functions and returns a function with log may
+// return one whose captures or held owners log on drop. The flag stays on the returned
+// arrow so callers with log can drop or call it, while pure sinks still refuse it.
+let mark_returned_logging : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e arrow last given -> match true with
+    | _ when 0 < type_kind e given - type_arrow -> 0
+    | _ when opposite (row_has (type_effects e given) effect_log) -> 0
+    | _ when inputs_hold_code e arrow last -> 0
+    | _                                    -> drops_log_flag e given 1
+
+let inputs_hold_code : bytes -> u32 -> u32 -> bool :=
+  | e arrow last -> match contains e (type_first e arrow) content_code with
+    | true  -> true
+    | false -> match true with
+      | _ when arrow = last -> false
+      | _ when elaborate_step e 0 ->
+        inputs_hold_code e (resolve e (type_second e arrow)) last
+      | _                         -> true
 
 let mark_inputs_logging : bytes -> u32 -> u32 -> u32 :=
   | e arrow last -> (

@@ -68,7 +68,7 @@ let find_cleanup : bytes -> bytes -> u32 -> u32 :=
   | b e i -> (
     let _ := match i with
       | 0 -> store_word e generic_cleanups 0 + store_word e capture_cleanup_log 0
-        + store_word e cleanup_row 0
+        + store_word e cleanup_row 0 + store_word e lent_cleanup_flag 0
         + clear_words e cleanup_moved cleanup_moved_end
       | _ -> 0;
     match i = declaration_count e with
@@ -287,7 +287,7 @@ let check_owner_sites : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             | false -> false;
           match made with
             | false -> true
-            | true  -> opposite (find_opening b e index node syntax_node_base)
+            | true  -> opposite (planned_owner_use b e index node)
         )
         | 7 when fact = cleanup_transfer   -> opposite (makes_owner b e head 0)
         | 7 when fact - cleanup_holder < 2 -> (
@@ -326,6 +326,75 @@ let check_owner_sites : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> check_owner_sites b e index owner (node + 20) at
     )
     | _                            -> 0
+
+// An unplanned nominal construction may still be opened by a linear pattern or
+// moved directly into a partial application that borrows it.
+let planned_owner_use : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e index node -> match find_opening b e index node syntax_node_base with
+    | true  -> true
+    | false -> held_by_partial b e index node syntax_node_base
+
+// A fresh nominal owner lent directly to a partial application moves into the
+// function value and is dropped by the caller behind the completed call or when
+// the uncalled function leaves scope.
+let held_by_partial : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e index node scan -> (
+    let dty   := resolve e (declaration_type e index);
+    let input := resolve e (type_first e dty);
+    match true with
+      | _ when 0 < type_kind e input - type_nominal             -> false
+      | _ when opposite (harmless_cleanup (type_effects e dty)) -> false
+      | _ -> find_partial_holder b e node scan
+  )
+
+let find_partial_holder : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node scan -> match scan = load_word b 20 with
+    | true  -> false
+    | false -> match elaborate_step e (node_start b node) with
+      | false -> false
+      | true  -> match partial_holds_arg b e scan node with
+        | true  -> true
+        | false -> find_partial_holder b e node (scan + 20)
+
+let partial_holds_arg : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e call node -> match node_kind b call = tree_apply with
+    | false -> false
+    | true  -> (
+      let cty    := resolve e (noted_type e call);
+      let chead  := first_child b call;
+      let target := match node_kind b chead = tree_name with
+        | true  -> meaning_mark e chead
+        | false -> 0;
+      let decl := target - declared_mark - 1;
+      match true with
+        | _ when 0 < type_kind e cty - type_arrow      -> false
+        | _ when opposite (decl < declaration_count e) -> false
+        | _ when 0 < node_kind b (declaration_value e decl) - tree_clauses -> false
+        | _ -> (
+          let first := first_child b (declaration_value e decl);
+          let args  := first_argument b chead;
+          match first with
+            | 0 -> false
+            | _ when opposite (all_clauses_remain b first args) -> false
+            | _ -> partial_arg_lent b e args (resolve e (noted_type e chead)) node
+        )
+    )
+
+let all_clauses_remain : bytes -> u32 -> u32 -> bool :=
+  | b clause args -> match clause with
+    | 0 -> true
+    | _ -> match inputs_remain b (first_child b (first_child b clause)) args with
+      | true  -> all_clauses_remain b (next_sibling b clause) args
+      | false -> false
+
+let partial_arg_lent : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e arg fn_ty node -> match true with
+    | _ when arg = 0 -> false
+    | _ when 0 < type_kind e fn_ty - type_arrow -> false
+    | _ when unwrapped b arg = node ->
+      type_kind e (resolve e (type_first e fn_ty)) - 8 < 2
+    | _ -> partial_arg_lent b e (explicit_from b (next_sibling b arg))
+      (resolve e (type_second e fn_ty)) node
 
 // Check every input, including fields borrowed or copied by the helper.
 let wrong_field_inputs : bytes -> bytes -> u32 -> u32 -> bool :=

@@ -397,11 +397,15 @@ let held_until_call := (
         n
       )
     """,
-  check := (status := pending, verdict := accept),
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
   execute := (
-    status := pending,
+    status := pass,
     trace := ("ready", "in", "closed", "done"),
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -432,6 +436,215 @@ let held_without_call := (
         log "done"
       )
     """,
-  check := (status := pending, verdict := accept),
-  execute := (status := pending, trace := ("done", "closed"), native := pending),
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (status := pass, trace := ("done", "closed"), native := pass),
+)
+
+// Dropping an uncalled partial application holding a custom-drop owner requires log.
+let held_drop_requires_effect := (
+  id := "MEM.BORROW.798",
+  law := "R148",
+  source := raw """
+    let env.core.(
+      effect.(log),
+      mem.(ref),
+      num.(u32),
+    )
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | _ -> log "closed"
+
+    let add : ref file -> u32 -> u32 / log :=
+      | (file a) n -> (
+        log "in";
+        a + n
+      )
+
+    let bad : () -> () :=
+      | () -> (
+        let f := add (file 40);
+        ()
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 18, text := ":"),
+    message := "Dropping an uncalled partial application holding a file requires log.",
+  ),
+)
+
+// Completing a pure-callee partial application with a custom-drop owner needs log.
+let held_call_requires_effect := (
+  id := "MEM.BORROW.809",
+  law := "R148",
+  source := raw """
+    let env.core.(
+      effect.(log),
+      mem.(ref),
+      num.(u32),
+    )
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | _ -> log "closed"
+
+    let add : ref file -> u32 -> u32 :=
+      | (file a) n -> a + n
+
+    let bad : () -> u32 :=
+      | () -> (
+        let f := add (file 40);
+        f 2
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 15, text := ":"),
+    message := "Calling a partial application that drops a held file requires log.",
+  ),
+)
+
+// A partial application holding a custom-drop owner runs at most once.
+let held_runs_once := (
+  id := "MEM.BORROW.810",
+  law := "R148",
+  source := raw """
+    let env.core.(
+      effect.(log),
+      mem.(ref),
+      num.(u32),
+    )
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | _ -> log "closed"
+
+    let add : ref file -> u32 -> u32 / log :=
+      | (file a) n -> (
+        log "in";
+        a + n
+      )
+
+    let main :=
+      | () -> (
+        let f := add (file 40);
+        f 2 + f 3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 21, text := "f 3"),
+    message := "The first call of f ends the file that f owns.",
+  ),
+)
+
+// Returning a loan of a custom-drop owner held by a partial application is rejected.
+let held_ref_escapes := (
+  id := "MEM.BORROW.811",
+  law := "R148",
+  source := raw """
+    let env.core.(
+      effect.(log),
+      mem.(ref),
+      num.(u32),
+    )
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | _ -> log "closed"
+
+    let peek : ref {r} file -> u32 -> ref {r} file :=
+      | f _ -> f
+
+    let read : ref file -> u32 :=
+      | (file n) -> n
+
+    let main :=
+      | () -> (
+        let f := peek (file 40);
+        let r := f 2;
+        read r
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 20, text := "file 40"),
+    message := "The file held by peek cannot outlive the call through r.",
+  ),
+)
+
+// Held custom-drop owners leave a block and drop in reverse order on multi-arg calls.
+let held_leaves_block_and_multi := (
+  id := "MEM.BORROW.812",
+  law := "R148",
+  source := raw """
+    let env.core.(
+      effect.(log),
+      mem.(ref),
+      num.(u32),
+    )
+
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file 1) -> log "close1"
+      | (file 2) -> log "close2"
+      | (file _) -> log "close3"
+
+    let tri : ref file -> ref file -> u32 -> u32 / log :=
+      | (file a) (file b) c -> (
+        log "in";
+        a + b + c
+      )
+
+    let add : ref file -> u32 -> u32 :=
+      | (file a) n -> a + n
+
+    let main :=
+      | () -> (
+        let f := (
+          let k := u32 1;
+          tri (file k) (file 2)
+        );
+        let _u := (
+          let k := u32 3;
+          add (file k)
+        );
+        log "ready";
+        let n := f 10;
+        log "done";
+        n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("ready", "in", "close2", "close1", "done", "close3"),
+    native := pass,
+  ),
 )
