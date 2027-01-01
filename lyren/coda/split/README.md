@@ -80,6 +80,20 @@ so a name from another module tells nothing. `sep_stays_apart` in
 object can call a private name, and it refuses a stub with such a type. So what the
 splitter misses is refused and never read wrongly.
 
+## The room for frames
+
+All objects share one room of 8 MiB, and none sees what a function of another one takes.
+So a caller counts 4,096 bytes for each call of a stub. A public function that takes more
+with the calls below it, or that can come back to itself, starts with the
+[question](../recursion.md#the-question) for what it needs. A full stack ends the program as
+in a joined one then, as [`wide`](../../build/tests/apart/wide.lyr) shows. A function that
+takes less has no question, and the small ones cost nothing.
+
+- An object that takes more than 8 MiB without a recursion is refused, see
+  [`large`](../../build/tests/apart/large.lyr).
+- A joined program has 8 MiB for its recursions and what all other calls take besides. So a
+  recursion that ends close to the limit there can be too deep apart.
+
 ## Code that runs early
 
 `comptime` runs while a cut is built, and the evaluator can call no stub. So if a module
