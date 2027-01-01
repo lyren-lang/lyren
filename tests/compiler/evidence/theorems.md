@@ -110,6 +110,7 @@ must fail in its last line:
 | `reject/elgamal` | E38 at decryption for any g, although modulo 5 the power 1 of 2 is not 1 and the decryption of 1 is 2 |
 | `reject/lame` | E38 at four steps of Euclid's algorithm for each decimal digit, although 144 and 89 take 10 steps and 89 has two digits |
 | `reject/bezout` | E38 at an inverse modulo n for each positive number, although 4 has none modulo 6 |
+| `reject/periods` | E38 at the period gcd p q of Fine and Wilf with one letter fewer, although aabaa has the periods 3 and 4 on 5 letters but not 1 |
 | `reject/merkle` | E38 at one tree for each root, although the hash of an entry may be the hash of a pair |
 | `reject/wilson` | E38 at the claim that each n + 1 divides n! + 1, also if it is no prime |
 | `reject/propositions` | E38 at `refl` for any two paths with the same ends |
