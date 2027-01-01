@@ -36,6 +36,11 @@ says so with a byte 253 and the number of columns in front of the source.
   binders of a quantifier break in the same way. The last line keeps the arrow,
   and the opening delimiter of a body that is a group. The lines inside
   the body move one level in, below the line that now introduces them.
+- A [constructor](../../tests/compiler/fmt/constructors.in) with implicit
+  inputs and a result keeps its inputs and payload on the line of the
+  name through the colon if they fit. Otherwise they fill lines as in a
+  clause header. If the result does not fit on the last line, it starts
+  one level past the bar on the next line.
 - A clause whose arrow's line still passes the limit moves its body to
   the next line, one level past that line, and the lines inside the body
   move one level in with it. A body that is a group stays on the arrow's
