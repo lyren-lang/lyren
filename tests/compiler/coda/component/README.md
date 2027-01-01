@@ -78,6 +78,10 @@ The world `talks` has the interface for
 [connections](../../../../coda/component/README.md#connections-of-wasi-03). The WASI checks run
 [talk.coda](../graph/modules/talk.coda), which opens a port and calls it itself.
 
+The worlds `flowing` and `flowing_2` have the interfaces for
+[files beside other waits](../../../../coda/component/README.md#files-beside-other-waits),
+which [flowing.coda](../graph/modules/flowing.coda) uses.
+
 The worlds `command_3`, `streams_3`, `front_3`, `waits` and `some_waits` have the interfaces of
 WASI 0.3. The WASI checks run them too and hold their exact status. The engine here does not know how a component waits, so calls.txt has the module of
 one alone, with `read` and `write` from outside.

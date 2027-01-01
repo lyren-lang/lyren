@@ -204,10 +204,10 @@ won
   holds up all tasks.
 - **A file comes in pieces.** A task that reads one with `async` takes 262,144 bytes or a few
   more in a turn, and the others have theirs in between, see
-  [pieces.lyr](../../tests/next/commands/pieces.lyr). The program does not wait for the
-  streams of a file in WASI 0.2 and 0.3 yet, and Preview 1 has no such wait. So the host reads
-  each piece while nobody else runs, and a slow file holds up all tasks. A program
-  for a processor also lets the others go on while a pipe is empty.
+  [pieces.lyr](../../tests/next/commands/pieces.lyr). With `wasip2` and `wasip3` they also go
+  on while the host has nothing of a slow file yet, as
+  [slow.lyr](../../tests/next/commands/slow.lyr) shows. Preview 1 has no such wait. There the
+  host reads each piece while nobody else runs, and a slow file holds up all tasks.
 - With no other task to run, [`next_coda`](../coda/command.md#timers) waits in the host
   directly. A [single sleep](../../tests/next/commands/rest.lyr) takes 381 bytes for
   `wasip1`, 1,229 for `wasip2` and 1,145 for `wasip3`.
@@ -255,7 +255,7 @@ $ wasmtime run -S inherit-network --dir . .work/wasip3/app/sends.wasm app/pi.lyr
   `localhost` and names below it as `127.0.0.1`. For other names `connect` asks the host
   for the addresses and tries them in order. Grant `allow-ip-name-lookup` as well for
   these calls. A listener still needs a local address.
-- Nothing runs while all tasks wait. `sends` has 17 KB as a component of WASI 0.3,
+- Nothing runs while all tasks wait. `sends` has 18 KB as a component of WASI 0.3,
   and a server of `env.std.http` that counts votes 55 KB.
 
 #### Sizes

@@ -166,6 +166,9 @@ With `front`, the program leaves bytes `0..11` to the host (`next_coda` manages 
 | `tcp_next` | `(i64) -> i32` | Wait for next event or [clock](#time-and-random-bits) deadline (`0` = poll only) |
 | `input_receive` | `(PLACE, COUNT) -> i32` | [Bytes of the standard input](#the-input-beside-other-waits) that have come (`0` = end); never waits |
 | `input_wait` | `(WHICH) -> i32` | `0` registers as `tcp_wait`, `1` forgets, `2` waits for the input alone |
+| `file_flow` | `(FILE) -> N` | [A read of an open file](#files-beside-other-waits) from its start |
+| `file_receive` | `(N, PLACE, COUNT) -> i32` | Bytes of it that have come (`0` = end, `-11` = none yet, `-256 - code` = an `error-code` of 0.3); never waits |
+| `file_wait` / `file_end` | `(N) -> i32` / `()` | Register as `tcp_wait` (`0` = retry now) / end the read, also while it is pending |
 
 With `ip-name-lookup`, `resolve(N, OP) -> i32` runs a state machine: `resolve(0, 0)` allocates `N`; `OP` feeds ≤ 254 name bytes; `256` starts lookup (returns `tcp_next` event or `0` if done); `257` returns count or negative error; `260+` reads 18 bytes/address (tag `0`=IPv4/`1`=IPv6, octets or LE pairs from byte 2); `258` cancels; `259` finishes ([lookup.wat](glue/lookup.wat), [resolve.coda](../../tests/compiler/coda/graph/modules/resolve.coda)).
 
@@ -180,6 +183,15 @@ With `ip-name-lookup`, `resolve(N, OP) -> i32` runs a state machine: `resolve(0,
 - **WASI 0.2**: [sync_hear.wat](glue/sync_hear.wat) subscribes to `get-stdin` in the list of `sync_poll.wat` and reads without waiting, through `sync_bytes.wat` beside connections and else through [sync_take.wat](glue/sync_take.wat).
 
 [hears.coda](../../tests/compiler/coda/graph/modules/hears.coda) waits for two bytes that way: 2,067 bytes as a component of WASI 0.3 and 2,580 of WASI 0.2.
+
+## Files beside other waits
+
+`file_flow`, `file_receive`, `file_wait` and `file_end` read a file for a program whose tasks go on meanwhile, in `tcp_next` with all other waits. Each read has a stream of its own, so two tasks can read one file. The world needs `wasi:filesystem/types` and the clock. `file_end` comes before the descriptor is closed.
+
+- **WASI 0.3**: [flow.wat](glue/flow.wat) keeps one stream of `read-via-stream` open. Its pending read joins the set of `events.wat` and fills a page of 65,536 bytes in a second memory ([lookup_room.wat](glue/lookup_room.wat)). The program may free its own memory at any time, so the host never writes there. Behind the last byte the future of the stream is read, also without a wait in place, and only its answer makes an end or an error. `file_end` cancels what is pending and only then gives the page back. At most 1,023 reads can be open at once.
+- **WASI 0.2**: [sync_flow.wat](glue/sync_flow.wat) subscribes to the `input-stream` of the file in the list of `sync_poll.wat` and then reads without waiting, directly into the program. A stream that fails on the way gives `io`, whatever the reason was.
+
+[flowing.coda](../../tests/compiler/coda/graph/modules/flowing.coda) opens a folder that way, whose error has to come: 3,404 bytes as a component of WASI 0.3 and 3,800 of WASI 0.2. Wasmtime 52 opens a pipe as a file and then cannot read it (`invalid-seek`), so a slow file needs another host: [slow_files_3.wat](../../.x/wasi/slow_files_3.wat) and [slow_files_2.wat](../../.x/wasi/slow_files_2.wat) stand in front of a command and make each file out of the standard input.
 
 ## A handler of `wasi:http`
 

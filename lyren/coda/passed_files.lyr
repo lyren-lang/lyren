@@ -4,8 +4,9 @@
 //
 // A program for a processor opens the file without a wait and puts its descriptor into the
 // table of net_waits.lyr. A regular file is always ready there, and a pipe once somebody has
-// written to it or has gone. A command of WASI does not wait so for a file yet. Its host
-// reads each piece at once, and only the turns between them belong to the others.
+// written to it or has gone. A component waits for the stream of the file, see
+// flowing_files.lyr. Preview 1 has no such wait. Its host reads each piece at once, and only
+// the turns between them belong to the others.
 //
 // A task that is given up closes the file. What had come goes back, and the vec of
 // `pour_file` has as many bytes as before, as behind a failure.
@@ -154,11 +155,14 @@ let file_passing := (
 let file_passed :
   bytes -> bytes -> u32 -> u32 -> u32 -> file_passing -> u32 -> u32 :=
   | e f path vec old what at -> (
-    let vl    := ir_vlist_push e f path at;
-    let more  := file_push_way e f way_by_turns at;
-    let file  := emit_rt_call_n e f rt_open vl (1 + more) 1 at;
-    let good  := ir_empty_block_at e f at;
-    let turn  := ir_empty_block_at e f at;
+    let vl   := ir_vlist_push e f path at;
+    let more := file_push_way e f way_by_turns at;
+    let file := emit_rt_call_n e f rt_open vl (1 + more) 1 at;
+    let good := ir_empty_block_at e f at;
+    let mac  := native_on_mac f;
+    let turn := match mac with
+      | true  -> ir_new_i32_block  e f 1
+      | false -> ir_empty_block_at e f at;
     let piece := ir_empty_block_at e f at;
     let over  := ir_empty_block_at e f at;
     let lost  := ir_empty_block_at e f at;
@@ -170,34 +174,51 @@ let file_passed :
     let _ := match is_native f with
       | true  -> native_pour_reserve e f file vec old
       | false -> 0;
-    let _ := ir_end_jump f turn 0 0;
+    let (flow, pace) := match in_component f with
+      | true  -> (flow_opened e f file at, by_events)
+      | false -> (file, by_turns);
+    let _ := match mac with
+      | true  -> ir_end_jump f turn (ir_vlist_push e f (emit_const32 e f 0 at) at) 1
+      | false -> ir_end_jump f turn 0 0;
     let _ := ir_enter_block f turn;
-    let _ := match is_native f with
-      | true  -> net_waits e f file net_reads piece at
-      | false -> (
+    let _ := match true with
+      | _ when mac -> net_waits_file e f file (ir_blk_args_vstart f turn) piece at
+      | _ when is_native f    -> net_waits e f file net_reads piece at
+      | _ when in_component f -> flow_waits e f flow piece at
+      | _ -> (
         let _ := clock_moved e f at;
         turn_give_own e f piece at
       );
     // This goes on here only if the task is given up.
-    let _     := file_close_now e f file;
+    let _     := file_shut e f file flow at;
     let _     := file_unpassed e f vec old what at;
     let _     := net_canceled e f at;
     let _     := ir_enter_block f piece;
-    let _     := file_pour_loop e f file vec (heap_addr_at e f vec 4 at) by_turns last;
+    let _     := file_pour_loop e f flow vec (heap_addr_at e f vec 4 at) pace last;
     let _     := ir_enter_block     f last;
     let why   := ir_blk_args_vstart f last;
     let most  := emit_binary e f op_eq why (emit_const32 e f 1 at) at;
     let yet   := emit_binary e f op_eq why (emit_const32 e f (file_not_yet f) at) at;
     let again := emit_binary e f op_or most yet at;
-    let _     := host_when e f again turn over;
-    let _     := ir_enter_block f over;
-    let _     := file_close_now e f file;
-    let _     := ir_end_test e f why lost 0 0 done (ir_vlist_push e f why at) 1;
-    let _     := ir_enter_block f lost;
-    let _     := file_unpassed e f vec old what at;
-    let _     := ir_end_jump f done (ir_vlist_push e f why at) 1;
-    let _     := ir_enter_block f done;
+    let _     := match mac with
+      | true  -> ir_end_test e f again turn (ir_vlist_push e f again at) 1 over 0 0
+      | false -> host_when e f again turn over;
+    let _ := ir_enter_block f over;
+    let _ := file_shut e f file flow at;
+    let _ := ir_end_test e f why lost 0 0 done (ir_vlist_push e f why at) 1;
+    let _ := ir_enter_block f lost;
+    let _ := file_unpassed e f vec old what at;
+    let _ := ir_end_jump f done (ir_vlist_push e f why at) 1;
+    let _ := ir_enter_block f done;
     ir_blk_args_vstart f done
+  )
+
+let file_shut : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f file flow at -> (
+    let _ := match in_component f with
+      | true  -> flow_ended e f flow at
+      | false -> 0;
+    file_close_now e f file
   )
 
 // EAGAIN, which Linux and macOS number differently.

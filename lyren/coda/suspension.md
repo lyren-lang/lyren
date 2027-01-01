@@ -499,7 +499,8 @@ The reach `!memory` allows it since [#3599](https://github.com/lyren-lang/lyren/
 
 - A read with `async` opens its path without a wait (`O_NONBLOCK`) and waits in the same
   `ppoll` or `poll` as the connections before [each piece](files.md#beside-other-tasks). So a
-  pipe, which can wait for a peer in the same worker, never blocks the others.
+  pipe, which can wait for a peer in the same worker, never blocks the others. A component
+  of WASI waits so for the stream of any file, and Preview 1 only takes turns.
 - A regular file is always ready there. One piece of it is read at once, and the other tasks
   wait meanwhile, which [rule 5](../.x/spec/29-concurrency.md#host-requests) allows where a
   target can only block. In a program with workers it still comes as a whole.

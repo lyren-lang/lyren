@@ -153,10 +153,15 @@ before each piece. Each read has a file of its own, so two tasks can read at the
 | | Before a piece |
 | --- | --- |
 | Linux, macOS | The file is open with `O_NONBLOCK`, and its descriptor waits with the [connections](../std/next/tcp.md). A regular file is ready at once, and a pipe when somebody has written or gone |
-| WASI | The others have their turn. A piece itself is read without a wait beside the others, so a slow host holds up all |
+| WASI 0.2, WASI 0.3 | The file is a stream of the host, which waits [with the connections](../../coda/component/README.md#files-beside-other-waits). The others go on until something has come |
+| Preview 1 | The others have their turn. It has no wait for a file, so a slow host holds up all with each piece |
 | A program with workers | One turn in front of the whole file. The tables of descriptors belong to the first worker |
 
-A read that is given up or fails closes the file. The vec of `pour_file` has as many bytes as
+`poll` of macOS does not say that the writer of a named pipe has gone. So behind the first
+bytes the program also looks every 10 ms. A writer that comes and goes without a byte is not
+seen there.
+
+A read that is given up or fails closes the file and its stream. The vec of `pour_file` has as many bytes as
 before then, and what `take_text` had goes back to the heap. The bytes of a text wait in a vec.
 A program for a processor copies them into the text. A command has too little memory for two
 of them, so its vec has four bytes in front and the length that the file has at first, and the

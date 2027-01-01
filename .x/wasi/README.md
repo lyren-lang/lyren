@@ -38,6 +38,12 @@ The replay also bounds the sizes that
 streams does there what [bound.txt](../../tests/compiler/coda/linux/bound.txt) says for Linux
 and Windows, apart from the status of a component of WASI 0.2 and one number of an error.
 
+[waiting_tests.lyr](../waiting_tests.lyr) composes
+[slow.lyr](../../tests/next/commands/slow.lyr) with [slow_files_2.wat](slow_files_2.wat) and
+[slow_files_3.wat](slow_files_3.wat). Each is a host of `wasi:filesystem` whose files are the
+standard input, because Wasmtime 52 cannot read a pipe as a file. The shell writes nothing
+into that pipe before the clock beside the read has gone on.
+
 [world_tests.lyr](../world_tests.lyr) builds worlds with `lyr build --world` and calls
 their functions. [handled.lyr](../../tests/next/world/handled.lyr) answers the requests of
 `wasmtime serve`. Its [client](../../tests/next/world/handled_client.lyr) compares 27 answers

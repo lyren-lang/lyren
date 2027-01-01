@@ -178,7 +178,8 @@ as in a program for a processor, and `main` is polled [in rounds](suspension.md#
 
 So any nesting of `join`, `race` and scopes works, with timers, connections and files
 beside each other. A file comes [in pieces](files.md#beside-other-tasks), one in each turn of
-its task.
+its task. In a component its [stream](flowing_files.lyr) registers with `file_wait`, so the
+rounds of a program with such a read end in `tcp_next`.
 [twice.lyr](../../tests/next/commands/twice.lyr) waits twice in each child.
 [sends.lyr](../../tests/next/commands/sends.lyr) and
 [talks.lyr](../../tests/next/commands/talks.lyr) serve and call in one program:
@@ -186,9 +187,9 @@ its task.
 | Program | WASI | Generator | Rounds |
 | --- | --- | ---: | ---: |
 | `beside` | 0.1 | 26,451 | 6,323 |
-| `beside` | 0.3 | 26,043 | 9,283 |
-| `sends` | 0.2 | 47,378 | 19,090 |
-| `sends` | 0.3 | 44,833 | 17,210 |
+| `beside` | 0.3 | 26,043 | 10,818 |
+| `sends` | 0.2 | 47,378 | 19,800 |
+| `sends` | 0.3 | 44,833 | 18,123 |
 | `talks` | 0.2 | 60,412 | 30,638 |
 | `talks` | 0.3 | 58,445 | 28,966 |
 | `finds` | 0.2 | 35,734 | 17,606 |

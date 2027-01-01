@@ -18,11 +18,16 @@
 //   input_receive P COUNT      how many bytes of the standard input came to P. 0 is the end
 //   input_wait WHICH           with 0 as tcp_wait for the input. 1 is as tcp_forget, and 2
 //                              waits for the input alone
+//   file_flow D                a read N of the open file D from its start
+//   file_receive N P COUNT     how many bytes of it came to P. 0 is the end, and one below
+//                              -255 is 0 - 256 - the number of an error-code
+//   file_wait N                as tcp_wait for that read
+//   file_end N                 nothing, but the host forgets the read
 //
 // Only `tcp_next` and `input_wait 2` wait. A result below 0 is the number of Linux for the
 // reason of a failure, and -11 says that there is nothing yet. WASI 0.3 uses
-// glue/events.wat for the waits, glue/talk.wat for connections and glue/hear.wat for the
-// input, and WASI 0.2 the modules of sync_net.lyr. A component has only those that it calls.
+// glue/events.wat for the waits, glue/talk.wat for connections, glue/hear.wat for the input
+// and glue/flow.wat for files, and WASI 0.2 the modules of sync_net.lyr. A component has only those that it calls.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put, size)
@@ -48,17 +53,23 @@ let env.package.component.flows
 
 let env.package.component.interface_types
 
+let env.package.component.file_calls
+
+let env.package.component.files
+
 let env.package.component.sync_net
 
 let env.package.component.lookup
 
-let {pub} count    := 15
+let {pub} count    := 19
 
 let {pub} resolver := 12
 
 let next           := 9
 
 let hearer         := 13
+
+let opener         := 15
 
 let name : u32 -> bytes :=
   | k -> match k with
@@ -76,7 +87,11 @@ let name : u32 -> bytes :=
     | 11 -> "tcp_ipv6"
     | 12 -> "resolve"
     | 13 -> "input_receive"
-    | _  -> "input_wait"
+    | 14 -> "input_wait"
+    | 15 -> "file_flow"
+    | 16 -> "file_receive"
+    | 17 -> "file_wait"
+    | _  -> "file_end"
 
 // The inputs as preview1.lyr has them, a 4 for an i32 and an 8 for an i64.
 let inputs : u32 -> bytes :=
@@ -91,16 +106,19 @@ let inputs : u32 -> bytes :=
     | 11 -> "444444"
     | 12 -> "44"
     | 13 -> "44"
+    | 16 -> "444"
     | _  -> "4"
 
 let gives : u32 -> bool :=
   | k -> match k with
     | 8  -> false
     | 10 -> false
+    | 18 -> false
     | _  -> true
 
 let {pub} available : bytes -> u32 -> bool :=
   | b k -> match true with
+    | _ when opener - 1 < k -> world.has b world.files
     | _ when hearer - 1 < k -> world.has b world.stdin
     | _ when k = next       -> waits_for_something b
     | _ when world.is_async b -> match world.has b world.sockets with
@@ -116,13 +134,12 @@ let {pub} available : bytes -> u32 -> bool :=
 
 // Each of these gives `tcp_next` something to wait for, and a world for commands has all.
 let waits_for_something : bytes -> bool :=
-  | b -> match world.has b world.stdin with
-    | true  -> true
-    | false -> match world.is_async b with
-      | true  -> world.has b world.sockets
-      | false -> match world.has b world.lookup with
-        | true  -> true
-        | false -> sync_available b 0
+  | b -> match true with
+    | _ when world.has b world.stdin  -> true
+    | _ when world.has b world.files  -> true
+    | _ when world.is_async b         -> world.has b world.sockets
+    | _ when world.has b world.lookup -> true
+    | _                               -> sync_available b 0
 
 let sync_available : bytes -> u32 -> bool :=
   | b k -> match k with
@@ -166,16 +183,25 @@ let called : bytes -> u32 -> u32 :=
 let {pub} hears : bytes -> u32 :=
   | b -> called b hearer + called b (hearer + 1) |> wasi.least_one
 
-// 1 for a module with connections and else 0. A lookup or the input can wait without them.
+// 1 for a module with connections and else 0. A lookup, the input or a file can wait
+// without them.
 let {pub} connects : bytes -> u32 :=
   | b -> (
     let waits := called b resolver + called b next;
-    taken b - waits - called b hearer - called b (hearer + 1) |> wasi.least_one
+    taken b - waits - called_from b hearer |> wasi.least_one
   )
 
+let called_from : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = count -> 0
+    | _                -> called b k + called_from b (k + 1)
+
 // The module of inner.lyr knows a function by one letter, and so does its glue.
+// Behind `@` the capitals belong to file_calls.lyr, so the last ones go on with `[`.
 let {pub} letter : u32 -> u32 :=
-  | k -> 48 + k
+  | k -> match k < 17 with
+    | true  -> 48 + k
+    | false -> 74 + k
 
 // What talk asks the host for, in this order. Only the call of a port may take long.
 let method : u32 -> bytes :=
@@ -229,27 +255,30 @@ let waiters : bytes := "vwxyzABC"
 
 // Put core functions behind the imports of the module and return the first. The command has
 // its memory, in WASI 0.2 the instance of that, what wasi.lyr and flows.lyr give first for
-// the streams, and the instance with the standard input. The clock is an instance too.
-let {pub} connect : bytes -> (u32, u32, u32, u32) -> (u32, u32, u32) -> u32 :=
-  | b program timing -> match taken b with
+// the streams, and the instance with the standard input. The clock is an instance too, and
+// the last two are that with the files and the type of its errors.
+let {pub} connect :
+  bytes -> (u32, u32, u32, u32) -> (u32, u32, u32) -> (u32, u32) -> u32 :=
+  | b program timing files -> match taken b with
     | 0 -> 0
     | _ -> (
-      let parts := (connects b, called b resolver, hears b);
+      let parts := (connects b, called b resolver, hears b, file_calls.flows b);
       let given := match world.is_async b with
-        | true  -> asynchronous b program timing parts
-        | false -> sync_net.connect b timing program parts;
+        | true  -> asynchronous b program timing files parts
+        | false -> sync_net.connect b timing program files parts;
       let _ := binary.number b (taken b) part.open
         |> given_from b given 0
         |> part.close b part.alias;
       part.fresh b part.a_core_function (taken b)
     )
 
-// The instances for connections, for names, for the next event and for the input, or 0 for
-// each that the module does not ask for.
+// The instances for connections, for names, for the next event, for the input and for files,
+// or 0 for each that the module does not ask for.
 let asynchronous :
-  bytes -> (u32, u32, u32, u32) -> (u32, u32, u32) -> (u32, u32, u32) ->
-    (u32, u32, u32, u32) :=
-  | b (memory, _, reason, stdin) (clock, _, _) (tcp, resolves, reads) -> (
+  bytes -> (u32, u32, u32, u32) -> (u32, u32, u32) -> (u32, u32) ->
+    (u32, u32, u32, u32) -> (u32, u32, u32, u32, u32) :=
+  | b (memory, _, reason, stdin) (clock, _, _) files parts -> (
+    let (tcp, resolves, reads, flowing) := parts;
     let _     := with_notes b (glue.notes b) clock;
     let notes := part.fresh b part.a_core_memory   1;
     let place := part.fresh b part.a_core_function 1;
@@ -264,7 +293,10 @@ let asynchronous :
     let hearing := match reads with
       | 0 -> 0
       | _ -> with_input b memory notes (first, ends) (reason, stdin);
-    (calls, names, events, hearing)
+    let opened := match flowing with
+      | 0 -> 0
+      | _ -> with_files b memory (notes, place) (first, ends) files;
+    (calls, names, events, hearing, opened)
   )
 
 // The module in which all wait. Return the first of the functions that the host has for it,
@@ -367,6 +399,47 @@ let with_input : bytes -> u32 -> u32 -> (u32, u32) -> (u32, u32) -> u32 :=
       |> with_letters b "irltu" first 0
       |> with_waits   b waits
       |> flows.behind b 1 code (own + 1) own
+      |> part.close b part.core_instance;
+    part.fresh b part.a_core_instance 2 + 1
+  )
+
+// The same for files. The host reads into pages of a memory for that alone.
+let with_files :
+  bytes -> u32 -> (u32, u32) -> (u32, u32) -> (u32, u32) -> u32 :=
+  | b memory rooms (first, ends) (host, reason) -> (
+    let (notes, _) := rooms;
+    let types := flows.own_types b reason;
+    let shelf := glue.lookup_room b;
+    let code  := glue.flow b;
+    let _     := part.text b "\x01\x00" part.open
+      |> binary.number b shelf
+      |> binary.byte   b 0
+      |> part.close b part.core_instance;
+    let pages := part.fresh b part.a_core_instance 1;
+    let _     := binary.byte b 2 part.open
+      |> wasi.core_export b 2 pages "m"
+      |> wasi.function_from b host (files.name files.read_stream)
+      |> part.close b part.alias;
+    let page := part.fresh b part.a_core_memory 1;
+    let open := part.fresh b part.a_function    1;
+    let _    := binary.byte b 7 part.open
+      |> part.text     b "\x01\x00"
+      |> binary.number b open
+      |> part.text     b "\x01\x03"
+      |> binary.number b notes
+      |> hearing  b types page
+      |> ending   b (types + 2) rooms
+      |> stopping b 24 (types + 2)
+      |> part.close b part.canon;
+    let own := part.fresh b part.a_core_function 7;
+    let _   := with_memory b notes 11
+      |> part.name     b "n"
+      |> binary.byte   b 2
+      |> binary.number b memory
+      |> with_letters  b "orkltuc" own 0
+      |> with_letters  b "w"  (first + 1) 0
+      |> with_letters  b "SE" ends        0
+      |> flows.behind  b 1 code (pages + 1) pages
       |> part.close b part.core_instance;
     part.fresh b part.a_core_instance 2 + 1
   )
@@ -478,11 +551,11 @@ let named : bytes -> u32 -> u32 -> u32 -> u32 :=
       |> binary.number b n
 
 // Only what the module imports has a number.
-let given_from : bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
+let given_from : bytes -> (u32, u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
   | b modules k at -> match k with
     | _ when k = count -> at
     | _ -> (
-      let (instance, names, events, input) := modules;
+      let (instance, names, events, input, opened) := modules;
       let after := match called b k with
         | 0 -> at
         | _ ->
@@ -490,6 +563,7 @@ let given_from : bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
             |> binary.number b (match k with
               | _ when k = next       -> events
               | _ when k = resolver   -> names
+              | _ when opener - 1 < k -> opened
               | _ when hearer - 1 < k -> input
               | _                     -> instance)
             |> binary.byte   b 1

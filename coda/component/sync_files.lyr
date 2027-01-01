@@ -18,6 +18,10 @@ let env.package.component.interface_types
 
 let env.package.component.sync_glue
 
+let {pub} type_name   := "[method]descriptor.get-type"
+
+let {pub} stream_name := "[method]descriptor.read-via-stream"
+
 let reading : bytes -> u32 :=
   | b -> file_calls.calls b file_calls.reading
 
@@ -31,7 +35,7 @@ let name : u32 -> bytes :=
   | k -> match k with
     | 10 -> "[method]descriptor.read"
     | 13 -> "[method]directory-entry-stream.read-directory-entry"
-    | 14 -> "[method]descriptor.get-type"
+    | 14 -> type_name
     | _  -> files.name k
 
 let inputs : u32 -> bytes :=
@@ -68,10 +72,21 @@ let count_from : bytes -> u32 -> u32 :=
 let methods : bytes -> u32 -> u32 -> u32 :=
   | b k at -> match k with
     | 17 -> at
-    | _ when needs b k = 0 -> methods b (k + 1) at
+    | _ when needs b k + asked_by_flows b k = 0 -> methods b (k + 1) at
     | _ ->
       interface_types.function b (name k) 64 (inputs k) (result k) at
         |> methods b (k + 1)
+
+// A file whose tasks wait for it needs its kind too, see glue/sync_flow.wat.
+let asked_by_flows : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | 14 -> file_calls.flows b
+    | _  -> 0
+
+let opens_stream : bytes -> u32 -> u32 :=
+  | b at -> match file_calls.flows b with
+    | 0 -> at
+    | _ -> interface_types.function b stream_name 64 "self=B,offset=N" "<" at
 
 // The same five places as files.interfaces, the last two here for the
 // output stream and the directory iterator.
@@ -82,10 +97,15 @@ let {pub} interfaces : bytes -> u32 -> (u32, u32, u32, u32, u32) :=
       let output := match writing b with
         | 0 -> 0
         | _ -> wasi.type_from b streams "output-stream";
+      let input := match file_calls.flows b with
+        | 0 -> 0
+        | _ -> wasi.type_from b streams "input-stream";
       let types := interface_types.begin b interface_types.sync_files
         |> interface_types.with_output b (writing b) output
+        |> interface_types.with_input b (file_calls.flows b) input
         |> interface_types.wanted b "C" 0
         |> methods b 0
+        |> opens_stream b
         |> interface_types.finish b
         |> wasi.asked b "wasi:filesystem/types@0.";
       let descriptor := wasi.type_from b types "descriptor";

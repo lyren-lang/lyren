@@ -34,11 +34,91 @@ let waiting_commands : u32 -> u32 -> u32 :=
     let _      := opened_module "two" "beside" |> reads_beside home;
     let _      := command home (command_line "beside" "three");
     let _      := opened_module "three" "beside" |> reads_beside home;
-    reads_in_pieces home
+    let _      := reads_in_pieces home;
+    let _      := reads_lengths   home;
+    slow_files dir home
+  )
+
+// Empty files, whole pieces and more reads than a component has pages for.
+let reads_lengths : u32 -> u32 :=
+  | home -> (
+    let whole := literal "0 0\n1 1\n65535 65535\n65536 65536\n262144 262144\n";
+    let text  := append whole (literal "524288 524288\n14 14\n15400\nvalue ()\n");
+    let _     := command home (command_line "whole" "host");
+    let host  := append (literal "./") (command_path "host" "whole" "\tlengths");
+    let _     := ends_with_texts home host 0 0 text "";
+    let _     := lengths_read home "one" text;
+    let _     := lengths_read home "two" text;
+    lengths_read home "three" text
+  )
+
+let lengths_read : u32 -> bytes -> u32 -> u32 :=
+  | home profile text -> (
+    let _    := command home (command_line "whole" profile);
+    let line := append (opened_module profile "whole") (literal "\tlengths");
+    ends_with_texts home line 0 0 text ""
+  )
+
+// Wasmtime opens a pipe as a file and cannot read it. So the files of slow_files_2.wat and
+// slow_files_3.wat in .x/wasi are the standard input. Nothing comes before the clock beside
+// the read has gone on, or ten seconds later with its lines at another place. The bytes come
+// in two parts, and the first letter of a path says what happens behind them.
+let slow_files : u32 -> u32 -> u32 :=
+  | dir home -> (
+    let clock := literal "given up\ntick 3\ntick 2\ntick 1\n";
+    let _     := slow_host dir home "two" "2" "sync_flow";
+    let none  := append clock (literal "error 2\n11 hello world\nend\nvalue ()\n");
+    let _     := read_slowly home "two" "slow" none;
+    // A folder as the input lets the stream fail, which is at its end then.
+    let begun  := literal "sh\t-c\twasmtime run -C cache=n slow_two.wasm slow < .";
+    let ticks  := literal "error 5\n0 \ntick 3\ntick 2\ntick 1\n";
+    let failed := append ticks (literal "error 2\nend\nvalue ()\n");
+    let _      := ends_with_texts home begun 0 0 failed "";
+    let _      := slow_host dir home "three" "3" "flow";
+    let text   := append clock (literal "text \n11 hello world\nend\nvalue ()\n");
+    let _      := read_slowly home "three" "slow" text;
+    let error  := append clock (literal "text \nerror 5 0\nend\nvalue ()\n");
+    let _      := read_slowly home "three" "bad" error;
+    // The bytes are all there, and only the word that this was the end is not.
+    let late := append clock (literal "0 \ntext \nend\nvalue ()\n");
+    let run  := literal "sh\t-c\twasmtime run -C cache=n slow_three.wasm ";
+    let line := append run (literal "late < /dev/null");
+    ends_with_texts home line 0 0 late ""
+  )
+
+// Put the host of slow files before the program.
+let slow_host : u32 -> u32 -> bytes -> bytes -> bytes -> u32 :=
+  | dir home profile number glue -> (
+    let _     := command home (command_line "slow" profile);
+    let path  := command_path profile "slow" ".wasm";
+    let code  := buffer (file (join home path));
+    let _     := glued dir code glue;
+    let from  := cat (literal ".x/wasi/slow_files_") (literal number) (literal ".wat");
+    let parse := append (literal "wasm-tools\tparse\t-o\tcommands/files.wasm\t") from;
+    let _     := command dir parse;
+    let named := cat (literal "\t-o\tslow_") (literal profile) (literal ".wasm");
+    let both  := literal "wasm-tools\tcompose\t-d\tfiles.wasm\t";
+    let _     := command home (cat both path named);
+    let whole := cat (literal "slow_") (literal profile) (literal ".wasm");
+    valid_within home whole 32768
+  )
+
+let read_slowly : u32 -> bytes -> bytes -> u32 -> u32 :=
+  | home profile path text -> (
+    let fresh := literal "sh\t-c\trm -f told; (i=0; until grep -q 'tick 1' told ";
+    let limit := literal "2> /dev/null || [ $i = 200 ]; ";
+    let wait  := append limit (literal "do i=$((i+1)); sleep 0.05; done; ");
+    let bytes := literal "printf hello; sleep 0.1; printf ' world') | ";
+    let run   := literal "wasmtime run -C cache=n slow_";
+    let what  := cat (literal profile) (literal ".wasm ") (literal path);
+    let line  := cat fresh wait bytes;
+    let end   := literal " > told; status=$?; cat told; exit $status";
+    ends_with_texts home (append (cat line run what) end) 0 0 text ""
   )
 
 // A long file lets the others go on, and one that is given up half-way gives all back. On
-// the host a pipe is also no reason to stop. Its writer comes long after the clock.
+// the host a pipe is also no reason to stop. Its writer comes long after the clock, and goes
+// a while after its last byte.
 let reads_in_pieces : u32 -> u32 :=
   | home -> (
     let host := append (literal "./") (command_path "host" "pieces" "");
@@ -48,7 +128,7 @@ let reads_in_pieces : u32 -> u32 :=
     let _    := opened_module "three" "pieces" |> pieces_read home "three";
     let _    := command home (command_line "late" "host");
     let pipe := literal "sh\t-c\trm -f pipe; mkfifo pipe; ";
-    let late := literal "(sleep 2; echo came > pipe) & ";
+    let late := literal "(sleep 2; (echo came; sleep 0.2) > pipe) & ";
     let line := cat pipe late (command_path "host" "late" " pipe; wait");
     let text := literal "tick 3\ntick 2\ntick 1\ncame\n\nend\nvalue ()\n";
     ends_with_texts home line 0 0 text ""
