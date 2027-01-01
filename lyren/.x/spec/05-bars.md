@@ -99,6 +99,7 @@ those of the clause with its bar.
    `let step := u32 -> u32` is an error, which shows the alias with its `: type`.
 
 A clause without its bar opens a [block](03-syntax.md#layout-of-sequences) as any other one.
+S0 and the explicit dependent dialect need the bar of every clause.
 
 ## Editor contract
 
