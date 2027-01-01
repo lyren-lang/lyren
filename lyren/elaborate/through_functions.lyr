@@ -1,0 +1,309 @@
+// The ways of a loan through the functions that a callee takes, told by the types alone.
+// A callee hands such a function what came in with other inputs. The function may give
+// it back in its result, put it into storage that it is handed beside it or raise it,
+// and the callee goes on with that. A function cannot look into a value of a type
+// parameter, so what the callee hands over and what it gets back tell which loans these
+// are.
+//
+// The marks are those of loan_types.lyr. A walk over the inputs adds to them until
+// nothing is new. to_result asks what may be in a value with these marks: each input of
+// a function whose result, storage or failure shares one. to_holder asks how else the
+// callee may hold a storage with these marks: by all of these of a function that was
+// handed one. to_storage asks what may come into a storage with the marks of seek: each
+// input of a function that is handed one. to_keeper asks where a function may put what
+// it retains. The last two words of a way are how many declared types the walk may still
+// enter and the one around, which a recursive one names again.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let to_result  := 0
+
+let to_holder  := 1
+
+let to_storage := 2
+
+let to_keeper  := 3
+
+// Every mark that reaches the result through the functions of the inputs.
+let reaching : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e callee given made marks -> (
+    let more := through_inputs e (to_result, 0, 3, 0) callee given made marks;
+    match more = marks with
+      | true  -> marks
+      | false -> reaching e callee given made more
+  )
+
+// What the storage of input n may take on, where room is what its type shows. A callee
+// without a function among its inputs can store nothing in a value of a type parameter.
+let stored_through : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e callee made n room -> (
+    let input := marks_of e (nth_input e callee n) mark_loan % mark_loan;
+    let seek  := holders_of e callee made input;
+    let taken := through_inputs e (to_storage, seek, 3, 0) callee 0 made room;
+    reaching e callee 0 made taken
+  )
+
+// Where the functions in an input may put a loan that they retain.
+let kept_through : bytes -> u32 -> u32 -> u32 :=
+  | e input made -> through_input e (to_keeper, 0, 3, 0) input made 0
+
+let holders_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e callee made marks -> (
+    let more := through_inputs e (to_holder, 0, 3, 0) callee 0 made marks;
+    match more = marks with
+      | true  -> marks
+      | false -> holders_of e callee made more
+  )
+
+// The callee was given the first inputs before, whose types in this use are
+// not known any more, and made is its type since.
+let through_inputs : bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e way callee given made marks -> (
+    let t := resolve e callee;
+    let m := resolve e made;
+    let (input, rest, after) := match given with
+      | 0 -> (type_first e m, type_second e m, 0)
+      | _ -> (0, made, given - 1);
+    match type_kind e t = type_arrow with
+      | false -> marks
+      | true  -> through_inputs e way (type_second e t) after rest
+        (through_input e way (type_first e t) input marks)
+  )
+
+// made is the input type at the use, or zero.
+let through_input : bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | e way input made marks -> (
+    let t := resolve e input;
+    let m := resolve e made;
+    let (first, second) := match m with
+      | 0 -> (0, 0)
+      | _ -> (type_first e m, type_second e m);
+    match type_kind e t with
+      | _ when t = 0 -> marks
+      | _ when opposite (elaborate_step e 0) -> marks
+      | 10 -> through_function e way t m marks
+      | 48 -> through_input e way (type_first e t) (last_part e m) marks
+      | _ when holds_second (type_kind e t) ->
+        through_input e way (type_second e t) second
+          (through_input e way (type_first e t) first marks)
+      | 6  -> through_fields e way (fields_of e t) 0 marks
+      | 43 -> through_declared e way t m
+        (through_input e way (type_first e t) first marks)
+      | _ when holds_part (type_kind e t) ->
+        through_input e way (type_first e t) first marks
+      | _                                 -> marks
+  )
+
+// The functions that a declared type holds itself, beside those in its arguments. Any
+// loan may go through one that lies too deep.
+let through_declared : bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | e way t made marks -> (
+    let (asks, seek, depth, outer) := way;
+    let index := type_second e t;
+    let m     := match type_kind e made = type_sum with
+      | false -> 0
+      | true  -> match type_second e made = index with
+        | true  -> made
+        | false -> 0;
+    let within := (asks, seek, depth - 1, t);
+    match true with
+      | _ when 0 < free_declared e index a_function free_levels free_types -> marks
+      | _ when depth = 0 -> marks_all
+      | _ when 0 < outer -> match same_type e t outer with
+        | true  -> marks
+        | false -> through_parts e within t m marks
+      | _                -> through_parts e within t m marks
+  )
+
+let through_parts : bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | e way t m marks -> (
+    let index := type_second e t;
+    let first := match m with
+      | 0 -> 0
+      | _ -> fields_of e m;
+    match family_record e index with
+      | true  -> through_fields e way (fields_of e t) first marks
+      | false -> through_payloads e way t m (first_constructor e index) marks
+  )
+
+let through_fields : bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | e way field made marks -> match field with
+    | 0 -> marks
+    | _ -> (
+      let (used, later) := match made with
+        | 0 -> (0, 0)
+        | _ -> (field_type e made, next_field e made);
+      through_fields e way (next_field e field) later
+        (through_input e way (field_type e field) used marks)
+    )
+
+let through_payloads :
+  bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e way t m constructor marks -> (
+    let used := match m with
+      | 0 -> 0
+      | _ -> payload_type e constructor m nowhere;
+    let more := through_input e way (payload_type e constructor t nowhere) used marks;
+    match later_constructor e (type_second e t) constructor with
+      | 0    -> more
+      | next -> through_payloads e way t m next more
+  )
+
+// What a function can do that a callee takes. Its result may be a function in turn, or
+// hold one.
+let through_function : bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | e way t m marks -> (
+    let (asks, seek, _, _) := way;
+    let second := match m with
+      | 0 -> 0
+      | _ -> type_second e m;
+    let inner := through_input e way (type_second e t) second marks;
+    let (into, stored, named, _) := handed_over e t m (0, 0, true, 0);
+    match true with
+      | _ when asks = to_result -> (
+        let given := through_result e t second inner;
+        match shares_mark stored given 1 with
+          | false -> given
+          | true  -> moved_on given into named
+      )
+      | _ when asks = to_keeper -> unite inner stored 1
+      | _ when asks = to_holder -> match shares_mark into inner 1 with
+        | false -> inner
+        | true  -> unite (unite inner stored 1) (passed_back e t m) 1
+      | _ when shares_mark stored seek 1 -> moved_on inner into named
+      | _                                -> inner
+  )
+
+// A function may give the result, whose marks these are, what it was given, so its
+// inputs add their marks. A loan of a region of its own ends with its call, so a type
+// parameter may not stand for a type that holds one. A type parameter of the function
+// around cannot name that region either. The result keeps no such loan then, and
+// whoever says what the parameter stands for is asked in turn. Only a call passes on
+// the loan. The callee cannot make a value of a type parameter. Its body checks other
+// results.
+let through_result : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e t second marks -> (
+    let gives := type_second e t;
+    let out   := marks_of e gives mark_loan;
+    let into  := marks_of e (type_first e t) mark_loan;
+    let (free, closed) := match second with
+      | 0 -> (false, false)
+      | _ ->
+        (loan_free e second, free_of e (made_in_end e gives second) an_outsider);
+    match true with
+      | _ when free -> marks
+      | _ when opposite (shares_mark out marks 1) -> marks
+      | _ when out % mark_region = 0              -> unite marks into 1
+      | _                                         -> moved_on marks into closed
+  )
+
+// The marks with those of what a function was handed. named says that a loan of a
+// region of its own stays behind.
+let moved_on : u32 -> u32 -> bool -> u32 :=
+  | marks into named -> match mask_has into mark_loan with
+    | false -> unite marks into 1
+    | true  -> match named with
+      | true  -> unite marks (into - mark_loan) 1
+      | false -> unite (unite marks into 1) mark_escape 1
+
+// What a use gives after the inputs that the declared function takes in turn.
+let made_in_end : bytes -> u32 -> u32 -> u32 :=
+  | e declared made -> (
+    let t := resolve e declared;
+    let m := resolve e made;
+    match true with
+      | _ when opposite (type_kind e t = type_arrow) -> m
+      | _ when opposite (type_kind e m = type_arrow) -> m
+      | _ -> made_in_end e (type_second e t) (type_second e m)
+  )
+
+// The marks of all that a function is handed, those of the storage among it and of what
+// it raises, and whether a loan of a region of its own stays out of these. The loan that
+// lends it the only storage does, and is left out.
+let handed_over :
+  bytes -> u32 -> u32 -> (u32, u32, bool, u32) -> (u32, u32, bool, u32) :=
+  | e function made found -> (
+    let t := resolve e function;
+    let m := resolve e made;
+    let (into, stored, named, left) := found;
+    let (first, second) := match m with
+      | 0 -> (0, 0)
+      | _ -> (type_first e m, type_second e m);
+    match type_kind e t = type_arrow with
+      | false -> found
+      | true  -> (
+        let shown := marks_of e (type_first e t) mark_loan;
+        let (room, own)    := handed_storage e (type_first e t) first;
+        let (raised, ours) := handed_failure e t m;
+        let (here, waits)  := match true with
+          | _ when room + raised = 0 -> (shown, left)
+          | _ when 0 < raised        -> (unite shown left 1, 0)
+          | _ when 0 < stored        -> (unite shown left 1, 0)
+          | _ -> (shown % mark_loan, shown / mark_loan % 2 * mark_loan);
+        let more  := unite (unite stored room 1) raised 1;
+        let still := match true with
+          | _ when opposite own -> false
+          | _ when ours         -> named
+          | _                   -> false;
+        handed_over e (type_second e t) second (unite into here 1, more, still, waits)
+      )
+  )
+
+// The marks of what an input lets a function change. made is its type at the use.
+let handed_storage : bytes -> u32 -> u32 -> (u32, bool) :=
+  | e input made -> (
+    let t    := resolve e input;
+    let room := match made with
+      | 0 -> match loan_free e t with
+        | true  -> 0
+        | false -> t
+      | _ -> storage_in e made;
+    let part := match type_kind e t - type_ref < 2 with
+      | true  -> type_first e t
+      | false -> t;
+    match room with
+      | 0 -> (0, true)
+      | _ -> (
+        let marks := marks_of e part mark_loan % mark_loan;
+        match marks % mark_region with
+          | 0 -> (marks, true)
+          | _ -> (marks, free_of e room an_outsider)
+      )
+  )
+
+// The marks of the values that one arrow raises by name.
+let handed_failure : bytes -> u32 -> u32 -> (u32, bool) :=
+  | e t m -> (
+    let raised := failure_marks e (raised_values e t) 0;
+    let uses   := match m with
+      | 0 -> 0
+      | _ -> raised_values e m;
+    match true with
+      | _ when raised = 0           -> (0, true)
+      | _ when uses = 0             -> (raised, false)
+      | _ when payloads_free e uses -> (0, true)
+      | _                           -> (raised, raised % mark_region = 0)
+  )
+
+let raised_values : bytes -> u32 -> u32 :=
+  | e arrow -> payloads_of e (call_effects e (type_effects e arrow))
+
+let failure_marks : bytes -> u32 -> u32 -> u32 :=
+  | e payloads marks -> match payloads with
+    | 0 -> marks
+    | _ -> (
+      let more := marks_of e (payload_at e payloads) mark_loan % mark_loan;
+      failure_marks e (more_payloads e payloads) (unite marks more 1)
+    )
+
+// The marks of what a function gives once it has every argument.
+let passed_back : bytes -> u32 -> u32 -> u32 :=
+  | e t m -> (
+    let end := final_result e t;
+    match m with
+      | 0 -> marks_of e end mark_loan % mark_loan
+      | _ -> match loan_free e (made_in_end e t m) with
+        | true  -> 0
+        | false -> marks_of e end mark_loan % mark_loan
+  )

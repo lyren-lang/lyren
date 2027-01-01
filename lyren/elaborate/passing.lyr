@@ -137,7 +137,8 @@ let pass_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 
     let last := loan_count e;
     let _    := pass_raised e base stop whole before callee left fixed;
     let _    :=
-      pass_loans e base stop last (after_inputs e whole before) fixed kept hides;
+      pass_loans e base stop last (after_inputs e whole before, callee) fixed kept
+        hides;
     let step := match partial with
       | true  -> 1
       | false -> 0;
@@ -192,20 +193,31 @@ let numbered_input : bytes -> u32 -> u32 -> u32 :=
         | false -> 0
     )
 
+// The type of an input as the callee declares it and as this use has it.
+let numbered_types : bytes -> (u32, u32) -> u32 -> (u32, u32) :=
+  | e callees number -> (
+    let (declared, callee) := callees;
+    (numbered_input e declared number, numbered_input e callee number)
+  )
+
 // The marks of a loan that came in with an argument, by the type that the
 // callee gives this input, and the path to it below a type parameter. The loan
 // of the place that the argument lends is one of the input's own region.
-let given_marks : bytes -> u32 -> u32 -> (u32, u32) :=
-  | e input flags -> (
+let given_marks : bytes -> (u32, u32) -> u32 -> (u32, u32) :=
+  | e types flags -> (
+    let (input, made) := types;
     let retained := mask_has flags loan_retained;
     let lends    := type_kind e input - type_ref < 2;
     let taken    := match lends with
       | true  -> mask_has flags loan_taken
       | false -> false;
-    let whole := match true with
-      | _ when opposite lends             -> input
-      | _ when mask_has flags loan_inside -> type_first e input
-      | _                                 -> input;
+    let inside := match lends with
+      | true  -> mask_has flags loan_inside
+      | false -> false;
+    let (whole, used) := match true with
+      | _ when opposite inside -> (input, made)
+      | _ when made = 0        -> (type_first e input, 0)
+      | _                      -> (type_first e input, type_first e made);
     let (t, rest) := type_at e whole (loan_path flags) retained;
     let keeps := match retained with
       | false -> false
@@ -216,7 +228,16 @@ let given_marks : bytes -> u32 -> u32 -> (u32, u32) :=
     match true with
       | _ when input = 0 -> (mark_hidden - 1, 0)
       | _ when taken     -> (region_mark e input mark_loan, 0)
-      | _ when keeps     -> (0, 0)
+      | _ when retained  -> (
+        // The function may put it into what the callee hands it.
+        let (m, _) := match used with
+          | 0 -> (0, 0)
+          | _ -> type_at e used (loan_path flags) true;
+        let kept := kept_through e t m;
+        match keeps with
+          | true  -> (kept, 0)
+          | false -> (unite kept (marks_of e t mark_loan) 1, rest)
+      )
       | _                -> (marks_of e t mark_loan, rest)
   )
 
@@ -284,8 +305,9 @@ let room_escapes : bytes -> u32 -> u32 -> bool :=
 // of the rooms start, which end at last. What the callee gives knows its part
 // of the result already; a loan of an argument goes into each room for it, and
 // its row stays only with a function or future that retains it.
-let pass_loans : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | e i stop last declared fixed kept hides -> match i < stop with
+let pass_loans :
+  bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> u32 -> bool -> u32 :=
+  | e i stop last callees fixed kept hides -> match i < stop with
       | false -> 0
       | true  -> (
         let flags := loan_flags e i;
@@ -295,8 +317,9 @@ let pass_loans : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 
           | _ when arg = 0 -> store_word e (loan_row i + 4) (plain_loan flags)
           | _ -> (
             let plain := flags % loan_argument;
-            let input := numbered_input e declared arg;
-            let (given, rest) := given_marks e input flags;
+            let types := numbered_types e callees arg;
+            let (input, _)    := types;
+            let (given, rest) := given_marks e types flags;
             let more := match shares_mark given marks_region 1 with
               | true  -> fixed
               | false -> 0;
@@ -314,7 +337,7 @@ let pass_loans : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 
               | 0 -> store_half e (loan_row i) place_unused
               | _ -> store_word e (loan_row i + 4) (unite plain kept 1)
           );
-        pass_loans e (i + 1) stop last declared fixed kept hides
+        pass_loans e (i + 1) stop last callees fixed kept hides
       )
 
 // A loan whose marks the room has all may be there, by the types. If only some
