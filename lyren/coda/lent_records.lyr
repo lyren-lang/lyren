@@ -366,17 +366,126 @@ let lent_given : bytes -> bytes -> u32 -> u32 -> bool :=
   )
 
 let lent_from_input : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e caller binder -> (
-    let clause := place_clause b e caller;
-    let kind   := type_kind e (resolve e (coda_node_type b e binder));
+  | b e caller binder -> lent_from_input_at b e caller binder 0
+
+let lent_from_input_at : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e caller binder depth -> (
+    let first := lent_first_clause b e caller;
+    let kind  := type_kind e (resolve e (coda_node_type b e binder));
     match true with
-      | _ when clause = 0          -> false
+      | _ when first = 0           -> false
+      | _ when 16 < depth          -> false
       | _ when 1 < kind - type_ref -> false
-      | _ -> (
-        let (at, path) := place_input_path b e
-          (first_child b (first_child b clause)) binder 0;
-        match path with
-          | 0 -> 0 < at
-          | _ -> false
-      )
+      | _                          -> lent_in_clauses b e caller first binder depth
   )
+
+let lent_first_clause : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> match declaration_kind e index with
+    | 2 -> lent_clauses_head b (declaration_value e index)
+    | 5 -> lent_clauses_head b (declaration_value e index)
+    | _ -> 0
+
+let lent_clauses_head : bytes -> u32 -> u32 :=
+  | b value -> match node_kind b value = tree_clauses with
+    | true  -> first_child b value
+    | false -> 0
+
+let lent_in_clauses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e caller clause binder depth -> match clause with
+    | 0 -> false
+    | _ -> (
+      let (at, path) := place_input_path b e
+        (first_child b (first_child b clause)) binder 0;
+      match lent_top_input at path with
+        | true  -> true
+        | false -> match lent_match_source b e (clause_body b clause) binder 0 with
+          | 0     -> lent_in_clauses b e caller (next_sibling b clause) binder depth
+          | outer -> lent_from_input_at b e caller outer (depth + 1)
+    )
+
+let lent_top_input : u32 -> u32 -> bool :=
+  | at path -> match path with
+    | 0 -> 0 < at
+    | _ -> false
+
+// A multi-clause function is lowered to one clause with a match, whose arms rebind
+// input loans from the subject. Find the local subject name that directly binds
+// `binder`, matching coda_pass_loans in arm_names.lyr.
+let lent_match_source : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node binder depth -> match true with
+    | _ when node = 0   -> 0
+    | _ when 64 < depth -> 0
+    | _ -> match node_kind b node with
+      | 1  -> 0
+      | 12 -> 0
+      | 17 -> lent_in_match b e node binder depth
+      | _  -> lent_children_source b e (first_child b node) binder (depth + 1)
+
+let lent_in_match : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node binder depth -> (
+    let subj := first_child b node;
+    let arms := first_child b (next_sibling b subj);
+    match lent_arms_source b e subj arms binder with
+      | 0     -> match lent_match_source b e subj binder (depth + 1) with
+        | 0     -> lent_arms_bodies b e arms binder (depth + 1)
+        | outer -> outer
+      | outer -> outer
+  )
+
+let lent_arms_source : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e subj arm binder -> match arm with
+    | 0 -> 0
+    | _ -> match lent_pat_source b e subj (first_child b arm) binder with
+      | 0     -> lent_arms_source b e subj (next_sibling b arm) binder
+      | outer -> outer
+
+let lent_pat_source : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e subj pat binder -> (
+    let (head, held) := pattern_parts b pat;
+    let given := unwrapped b subj;
+    match held with
+      | 0 when head = binder -> lent_local_name b e given
+      | 0 -> lent_tuple_source b e given head binder
+      | _ -> 0
+  )
+
+let lent_local_name : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match node_kind b node = tree_name with
+    | false -> 0
+    | true  -> match marked_meaning e node with
+      | means_local outer -> outer
+      | means_declared _  -> 0
+      | means_prelude     -> 0
+      | means_nothing     -> 0
+
+let lent_tuple_source : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e given head binder -> match node_kind b given = tree_tuple with
+    | false -> 0
+    | true  -> match node_kind b head = tree_tuple with
+      | false -> 0
+      | true  -> lent_parts_source b e (first_child b given)
+        (first_child b head) binder
+
+let lent_parts_source : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e part pat binder -> match part with
+    | 0 -> 0
+    | _ -> match pat with
+      | 0 -> 0
+      | _ -> match lent_pat_source b e part pat binder with
+        | 0     -> lent_parts_source b e (next_sibling b part)
+          (next_sibling b pat) binder
+        | outer -> outer
+
+let lent_arms_bodies : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e arm binder depth -> match arm with
+    | 0 -> 0
+    | _ -> match lent_match_source b e (clause_body b arm) binder depth with
+      | 0     -> lent_arms_bodies b e (next_sibling b arm) binder depth
+      | outer -> outer
+
+let lent_children_source : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e child binder depth -> match child with
+    | 0 -> 0
+    | _ -> match lent_match_source b e child binder depth with
+      | 0     -> lent_children_source b e (next_sibling b child) binder depth
+      | outer -> outer
