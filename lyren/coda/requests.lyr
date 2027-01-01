@@ -92,18 +92,29 @@ let req_alloc_class : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | true  -> req_align_nonnull e f raw al at
   )
 
-// The same for an address that is known to be nonzero. The free list push is
-// written here, since the shared helper has to skip a zero free.
+// Free a block whose address is not zero. The shared helper has to test for that first.
 let req_emit_free_live : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f addr k al at -> match 8 < al with
-    | true  -> req_free_aligned e f addr (emit_const32 e f k at) at
-    | false -> (
-      let _    := ask_hold_test e f addr;
-      let slot := emit_const32 e f (fr_base_addr f - req_hdr_size + 4 + 4 * k) at;
-      let head := emit_load32 e f slot at;
-      let _    := emit_store32 e f addr head at;
-      emit_store32 e f slot addr at
-    )
+  | e f addr k al at -> match true with
+    | _ when 8 < al -> req_emit_free e f addr k al at
+    | _ when opposite (req_pushes_here f) -> req_emit_free e f addr k al at
+    | _ -> emit_header e f (4 + 4 * k) at |> req_push e f addr at
+
+// Whether a block can go to its free list without the shared helper. With workers the
+// list depends on the thread, and a handler whose clauses give turns can hold a box that
+// must not go back yet, see ask_holds.lyr. A command is small rather than fast.
+let req_pushes_here : bytes -> bool :=
+  | f -> match true with
+    | _ when has_workers f                 -> false
+    | _ when 0 < load_word f ask_turns_off -> false
+    | _                                    -> opposite (is_command f)
+
+// Put a block in front of the free list whose first address is at `slot`.
+let req_push : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr at slot -> (
+    let head := emit_load32 e f slot at;
+    let _    := emit_store32 e f addr head at;
+    emit_store32 e f slot addr at
+  )
 
 // Emit a free of address `addr` for fixed class `k` and alignment `al`.
 let req_emit_free : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -189,67 +200,55 @@ let req_emit_free_dyn : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
     let tot_b  := match extra with
       | 0 -> base_b
       | _ -> emit_binary e f op_add base_b (emit_const32 e f extra at) at;
-    let _ := match 8 < al with
-      | false -> (match is_command f with
-        | false -> (
-          let slot := req_emit_slot_fast e f tot_b at;
-          let head := emit_load32 e f slot at;
-          let _    := emit_store32 e f buf  head at;
-          let _    := emit_store32 e f slot buf  at;
-          ir_end_jump f done_b 0 0
-        )
-        | true  -> (
-          let cls := emit_rt_call_n e f req_rt_class
-            (ir_vlist_push e f tot_b at) 1 1 at;
-          let vl := ir_vlist_start f;
-          let _  := ir_vlist_push e f buf at;
-          let _  := ir_vlist_push e f cls at;
-          let _  := emit_rt_call_n e f req_rt_free vl 2 0 at;
-          ir_end_jump f done_b 0 0
-        )
-      )
-      | true  -> (
-        let cls := emit_rt_call_n e f req_rt_class
-          (ir_vlist_push e f tot_b at) 1 1 at;
+    let _ := match true with
+      | _ when 8 < al -> (
         let raw := emit_load32 e f (emit_binary e f op_sub buf
           (emit_const32 e f 4 at) at) at;
-        let vl := ir_vlist_start f;
-        let _  := ir_vlist_push e f raw at;
-        let _  := ir_vlist_push e f cls at;
-        let _  := emit_rt_call_n e f req_rt_free vl 2 0 at;
-        ir_end_jump f done_b 0 0
-      );
+        req_free_by_size e f raw tot_b at
+      )
+      | _ when req_pushes_here f ->
+        req_slot_of e f tot_b at |> req_push e f buf at
+      | _                        -> req_free_by_size e f buf tot_b at;
+    let _ := ir_end_jump f done_b 0 0;
     ir_enter_block f done_b
   )
 
-// The free list slot of a byte count for the four smallest classes, without a call.
-// Anything larger asks the shared helper for its class.
-let req_emit_slot_fast : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f n at -> (
+let req_free_by_size : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f raw total at -> (
+    let class := emit_rt_call_n e f req_rt_class
+      (ir_vlist_push e f total at) 1 1 at;
+    let vl := ir_vlist_start f;
+    let _  := ir_vlist_push e f raw   at;
+    let _  := ir_vlist_push e f class at;
+    emit_rt_call_n e f req_rt_free vl 2 0 at
+  )
+
+// Where the free list for so many bytes starts. Ask for the four smallest classes here
+// and leave the others to the shared helper.
+let req_slot_of : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f total at -> (
     let join := ir_new_i32_block e f 1;
-    let _    := req_emit_slot_classes e f n join 0 8
-      (fr_base_addr f - req_hdr_size + 4) at;
-    let _ := ir_enter_block f join;
+    let _    := req_slot_classes e f total join 0 8 at;
+    let _    := ir_enter_block f join;
     ir_blk_args_vstart f join
   )
 
-let req_emit_slot_classes :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f n join k cap base at -> match k with
+let req_slot_classes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f total join k most at -> match k with
     | 4 -> (
-      let cls := emit_rt_call_n e f req_rt_class
-        (ir_vlist_push e f n at) 1 1 at;
-      let slot := emit_binary e f op_add (emit_const32 e f base at)
-        (emit_binary e f op_shl cls (emit_const32 e f 2 at) at) at;
+      let class := emit_rt_call_n e f req_rt_class
+        (ir_vlist_push e f total at) 1 1 at;
+      let off  := emit_binary e f op_shl class (emit_const32 e f 2 at) at;
+      let slot := emit_binary e f op_add (emit_header e f 4 at) off at;
       ir_end_jump f join (ir_vlist_push e f slot at) 1
     )
     | _ -> (
-      let less := emit_binary e f op_lt_u n (emit_const32 e f (cap + 1) at) at;
+      let fits := emit_binary e f op_lt_u total (emit_const32 e f (most + 1) at) at;
       let next := ir_empty_block_at e f at;
-      let _    := ir_end_test e f less join
-        (ir_vlist_push e f (emit_const32 e f (base + 4 * k) at) at) 1 next 0 0;
-      let _ := ir_enter_block f next;
-      req_emit_slot_classes e f n join (k + 1) (cap * 2) base at
+      let slot := emit_header e f (4 + 4 * k) at;
+      let _    := ir_end_test e f fits join (ir_vlist_push e f slot at) 1 next 0 0;
+      let _    := ir_enter_block f next;
+      req_slot_classes e f total join (k + 1) (2 * most) at
     )
 
 let req_align_nonnull : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
