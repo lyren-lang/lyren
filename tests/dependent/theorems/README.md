@@ -15,6 +15,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [pigeonhole.lyr](pigeonhole.lyr) | divisors.lyr | A function from the numbers below n to those below m takes two of them to the same one if `m < n` (pigeonhole principle), so these sets are equal only if `m = n` |
 | [sets.lyr](sets.lyr) | cases.lyr | Equality of numbers and sets as functions to `off` and `on`, with the counts of a union and of what two sets have in common, and walks from number to number. The next files share this |
 | [hall.lyr](hall.lyr) | sets.lyr | Each of m workers can get one of n jobs of their own that they accept, if and only if each set of workers accepts together at least as many jobs as it has members (Hall's marriage theorem) |
+| [regular.lyr](regular.lyr) | hall.lyr | If each of n workers accepts k of n jobs and each job is accepted by k workers, with k at least 1, then each worker gets a job of their own, and the edges split into k such assignments (Kőnig's line colouring theorem). So a timetable needs only k periods, a switch moves k cells from each input in k rounds, and there is a Latin square of each order n |
 | [konig.lyr](konig.lyr) | sets.lyr | A greatest matching has as many pairs as a least cover has members, where a cover has the worker or the job of each edge (Kőnig's theorem). So a cover shows that no assignment is larger |
 | [followers.lyr](followers.lyr) | konig.lyr | Where a matching of numbers with each other leads from each of them, and that this ends if no number comes twice. The next two files share this |
 | [menger.lyr](menger.lyr) | followers.lyr | The greatest number of walks from a to b that share no vertex is the size of a least set of vertices that meets each walk from a to b (Menger's theorem). So such a set shows that a network has no more independent routes, and the walks show that no fewer failures cut it |
@@ -333,6 +334,12 @@ fails, the log shows the first line of the reply of the checker below its name.
 - **Matchings.** sets.lyr describes who accepts what by a function to `off` and `on`, so
   each question has an answer and the proof needs no excluded middle. A set is such a
   function too, and `count n s` says how many numbers below `n` are in it.
+- **Regular graphs.** regular.lyr takes hall.lyr as it is, so hall.lyr makes its
+  statement public. `split r n k` gives for each `q < k` a function of the workers to
+  the jobs, with no two of them at the same worker on the same job, and finds each edge
+  in one of them. Mathlib has Hall's theorem, but no such split was found there. `latin`
+  splits the complete graph into n rounds, a Latin square with the job of worker i in
+  round q.
 - **Colourings.** colouring.lyr colours with numbers, so `Colorable (d + 1)` is a colouring
   by numbers up to d, and a colouring is a function on all numbers. The graph files of
   Mathlib have the bound by a clique, but no bound by the degree and no greedy
