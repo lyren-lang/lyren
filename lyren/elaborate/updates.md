@@ -414,7 +414,9 @@ let pick : ref {q} handle -> ref {q} handle -> ref {q} handle :=
 - `mut e` at the tail of a block, match arm or non-`attempt` scope that initializes a
   `let` binding also creates a mutable place, and rejects any loan of an owner that ends
   with that block or arm
-  ([MEM.BORROW.782](../.x/tests/ownership/borrows/fixed_loans.lyr)).
+  ([MEM.BORROW.782](../.x/tests/ownership/borrows/fixed_loans.lyr)). A block that also
+  owns a value with a custom destructor still reports `unsupported type` (for example,
+  `(let g := file 6; mut (file 1))`).
 - A write of the whole of `p` in the sequence of steps that makes `p` ends the earlier
   loans. One in an arm, a loop or a clause keeps them, as does a write of a field. A copy
   that was read before has the loan itself.
