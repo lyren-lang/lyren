@@ -104,7 +104,9 @@ The loop then uses the stored height and leaves that count in place.
 
 A `fin n` is a word in a tuple. When an array moves into or out of the
 tuple, each index takes the width of its destination, even when the array
-length stays fixed. A previously made box still gives `unsupported memory`
+length stays fixed. Projecting a nested tuple can narrow the indices in
+each row while the row keeps its count. Placing a counted array in a
+tuple can widen them again. A previously made box still gives `unsupported memory`
 when the index widths disagree. See `indices_in_a_pair`, `sized_fixed_indices`,
 `sized_index_rows`, `sized_parts`, `sized_boxed`, `sized_matched`,
 `sized_lent`, `sized_matrix`, `sized_after_row` and `sized_partial_rows` in
