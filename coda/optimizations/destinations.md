@@ -28,12 +28,12 @@ holds an empty value:
 
 ```lyren
 let fill : (u32 -> u32) -> list -> mut {r} list -> () / alloc, fail oom, state r :=
-  | f nil out            -> ()
+  | f nil out -> ()
   | f (cons (x, xs)) out -> (
     out := cons (f x, nil);
     match mut out with
       | cons (_, (rest : mut list)) -> fill f xs rest
-      | nil                         -> ()
+      | nil -> ()
   )
 
 let map : (u32 -> u32) -> list -> list / alloc, fail oom :=
