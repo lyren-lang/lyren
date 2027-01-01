@@ -8,8 +8,9 @@ This note asks whether Lyren should do that, for
 [#8277](https://github.com/ubugeeei-prod/lyren/issues/8277).
 
 The answer is no, for now. A program can already ask for the invariant as a proof input,
-and the prover shows both the entry and the step. What is missing is a statement about
-the length of a slice, [#10340](https://github.com/ubugeeei-prod/lyren/issues/10340).
+and the prover shows both the entry and the step. The statement may name
+[the length of a slice](../elaborate/propositions.md#what-a-proposition-says), since
+[#10340](https://github.com/ubugeeei-prod/lyren/issues/10340).
 
 ## What Flux does
 
@@ -63,9 +64,11 @@ a wrong entry or step, and the checker refuses all five.
 | [Write pairs of bytes](../../tests/soundness/numbers/loop_units_twin.lyr) | `2 ≤ limit`, `limit ≤ 8` |
 
 No lemma is missing: every entry, every step and every index is proved, the
-midpoint and the wrap of `i + 1` among them. Only the statements have a gap. `n` and `m`
-are the lengths of arrays. For a slice, `{h @ 0 : i < slice.len xs}` is
-`unsupported binder`, so the last loop writes to an array of 8 bytes.
+midpoint and the wrap of `i + 1` among them. `n` and `m` are the lengths of arrays, and
+the last loop writes to an array of 8 bytes, since a statement could not name the length
+of a slice when they were written. Now it can: `fill_u16_le` in
+[utf16.lyr](../std/next/encoding/utf16.lyr) asks for `limit ≤ slice.len buf` once, and no
+round tests it.
 
 ## What a search would cost
 
@@ -95,5 +98,5 @@ no obstacle.
 - **In the optimizer, if at all.** There it only removes guards and changes no verdict.
   For 69 comparisons that pays too little. [#10110](https://github.com/ubugeeei-prod/lyren/issues/10110)
   plans to carry proofs into Coda, and a search can come behind it.
-- **First the statement.** With lengths in proof inputs, 44 more guards can move to the
-  signature by hand.
+- **By hand first.** Proof inputs can name lengths, so the 44 guards that name one can
+  move to the signature, as those of `fill_u16_le` did.
