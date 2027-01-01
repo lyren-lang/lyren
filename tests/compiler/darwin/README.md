@@ -30,8 +30,8 @@ suite shows all its messages and the runner goes on with the others. Names behin
 the two directories select suites, such as `tables loaded`. The second directory
 must be new. The unit, the table and the object of each program stay there.
 `coda_next`, `coda_limits`, `coda_workers`, `coda_api`, `evidence`, `binders`,
-`theorems` and `proofs` run only if you
-name them, or with the word `every`, which stands for all suites.
+`theorems`, `proofs` and `judgments` run only if you name them or use `every`
+to run all suites.
 
 To check the space taken by child streams, run `tables` in a directory with a
 128-byte absolute path. The paths of the programs and the buffers for both
@@ -60,6 +60,7 @@ mkdir "$base/$name"
 | `coda_workers` | [sampled.lyr](../coda/next/sampled.lyr) | Suite 95, whose modules a Mac only verifies |
 | `coda_next`, `coda_api` | [replay.lyr](../coda/next/replay.lyr), [replay.lyr](../coda/api/replay.lyr) | Suites 75 and 84, see [sources through Coda](#sources-through-coda) |
 | `evidence`, `binders`, `theorems`, `proofs` | [replay.lyr](../evidence/replay.lyr), [rows.lyr](../evidence/rows.lyr), [theorem_rows.lyr](../evidence/theorem_rows.lyr), [proofs.lyr](../evidence/proofs.lyr) | Suites 20, 35, 92 and 96, see [the dependent checker](#the-dependent-checker) |
+| `judgments` | [replay.lyr](../judgments/replay.lyr) | [Suite 45](../judgments/README.md), with the sources in [judgments.files](judgments.files) |
 
 The last suites were written for Linux, where a linker and a lowerer write a
 program. Here both write an object. So [linked.lyr](linked.lyr) stands in their

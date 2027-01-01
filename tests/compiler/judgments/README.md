@@ -10,6 +10,12 @@ judgments_select accepted entries 0 body - drops - logs right value 2
 
 Comparator output must match [rows.txt](rows.txt). It never dispatches by id, pins rejection offsets by source token (`rejected type at true`), and preserves whole runs.
 
+[listed.lyr](listed.lyr) reads the adjacent programs from [cases.jsonl](cases.jsonl)
+in file order. Each row begins with `{"id": "name"`, where the name contains
+lowercase letters, digits and underscores. The same list drives both execution
+and the sources sent to the comparator. Adding a case needs no change to the
+runner. The expected output stays in [rows.txt](rows.txt).
+
 ## Readings
 
 [readings.jsonl](readings.jsonl) maps each scenario's prose expectation (`scenario` and `says`, cited verbatim so upstream edits fail replay) to a checker-fragment verdict. Missing readings stay `pending`; orphan programs fail.
@@ -99,4 +105,10 @@ printf E | cat - checked image | "$t/lsp_settle" > solved
 printf L | cat - image solved | "$t/next_run" | "$t/next_observe"
 ```
 
-On `darwin-01`, a Mach-O harness replica ran the suite in ~15 s wall / 4.6 s user (4 builds, 46 fixtures, 432 numeral matrix programs, 5 cyclic images, 3 text, 2 field, 2 sequence, and 3 payload cases).
+## Run the suite on a Mac
+
+Build the [Darwin replay](../darwin/README.md#run-it), then select `judgments`.
+
+```bash
+"$run/replay" "$work" "$(mktemp -d)" judgments
+```
