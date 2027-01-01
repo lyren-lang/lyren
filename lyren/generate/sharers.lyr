@@ -103,12 +103,15 @@ let input_leads : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
     let name := match pattern with
       | 0 -> 0
       | _ -> input_bound b pattern;
+    let body := match clause with
+      | 0 -> 0
+      | _ -> last_sibling b (first_child b clause);
     match true with
       | _ when pattern = 0 -> true
       // The type of a function input can have such a loan inside, and so can a tuple.
       | _ when lent = 0    -> match writes_loan g b written with
         | true  -> true
-        | false -> decl_gives_ref g b 0 written
+        | false -> decl_gives_loan g b 0 written
       | _ when 0 < number_word b lent    -> true
       | _ when bool_word b lent          -> true
       | _ when 0 < next_sibling b clause -> true
@@ -116,7 +119,14 @@ let input_leads : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
       | _ when not_kind b name tree_name -> false
       | _ when wildcard_name b name      -> false
       | _ when opposite (4 < depth)      -> false
-      | _ -> opposite (uses_stay_local g b name row (arm_body b clause) 0 0 (depth - 2))
+      | _ when node_with b body tree_match 1 ->
+        match arms_reach_sharer g b
+          (child_of b (sibling_of b (first_child b body))) row
+          (depth - 2) with
+          | true  -> true
+          | false ->
+            opposite (uses_stay_local g b name row body 0 0 (depth - 2))
+      | _ -> opposite (uses_stay_local g b name row body 0 0 (depth - 2))
   )
 
 let written_input_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -207,9 +217,28 @@ let mark_sharer : bytes -> u32 -> u32 -> u32 :=
     | _ -> (
       let _ := put (g, generate_sharer_base + 4 + row, state);
       match state with
-        | 2 -> store_word g generate_sharer_base (load_word g generate_sharer_base + 1)
+        | 2 -> (
+          let _ := match declared_kind g (row - 1) = kind_record with
+            | true  -> drop_record_entry g (row - 1) 0
+            | false -> 0;
+          store_word g generate_sharer_base (load_word g generate_sharer_base + 1)
+        )
         | _ -> 0
     )
+
+// Invalidate a record entry collected before sharers were known so next_generate
+// re-reads its ref fields as shared places.
+let drop_record_entry : bytes -> u32 -> u32 -> u32 :=
+  | g index place -> (
+    let next := place + 2 + load_word g (product_word place);
+    match true with
+      | _ when place = load_word g generate_product_base -> 0
+      | _ when load_word g (product_word (place + 1)) = index + 1 -> (
+        let _ := store_word g (product_word (place + 1)) 0;
+        declare_state g index 0
+      )
+      | _ -> drop_record_entry g index next
+  )
 
 let scan_sharers : bytes -> bytes -> u32 -> u32 -> u32 :=
   | g b node seen -> match true with
@@ -271,18 +300,27 @@ let spread_sharer_nodes : bytes -> bytes -> u32 -> u32 -> u32 :=
         | 7 -> (
           let callee := called_row g b (first_child b node);
           let cs     := get (g, generate_sharer_base + 4 + callee);
-          let give   := match cs = 1 with
-            | true  -> decl_gives_ref g b callee 0
+          let rec    := match callee with
+            | 0 -> false
+            | _ -> record_holds_ref g b callee;
+          let give := match cs = 1 with
+            | true  -> decl_gives_loan g b callee 0
             | false -> false;
           let take := match cs = 2 with
-            | true  -> owner_state = 1
+            | true  -> owner_state < 2
             | false -> false;
           let _ := match true with
+            | _ when rec -> match cs = 1 with
+              | true  -> match owner_state = 2 with
+                | true  -> mark_sharer g callee 2
+                | false -> 0
+              | false -> 0
             | _ when opposite give -> 0
             | _ when ref_reaches_sharer g b node owner 16 -> mark_sharer g callee 2
             | _                                           -> 0;
           match true with
-            | _ when opposite take                 -> 0
+            | _ when opposite take -> 0
+            | _ when rec           -> mark_sharer g owner 2
             | _ when decl_takes_ref g b callee 0 0 -> mark_sharer g owner 2
             | _                                    -> 0
         )
@@ -311,14 +349,29 @@ let spread_sharer_nodes : bytes -> bytes -> u32 -> u32 -> u32 :=
           match true with
             | _ when opposite (rs = 1) -> 0
             | _ when ts = 2            -> mark_sharer g row 2
-            | _ when opposite (owner_state = 2)   -> 0
-            | _ when decl_takes_ref g b owner 0 0 -> mark_sharer g row 2
-            | _ when decl_gives_ref g b owner 0   -> mark_sharer g row 2
-            | _                                   -> 0
+            | _ when opposite (owner_state = 2)              -> 0
+            | _ when declared_kind g (row - 1) = kind_record -> mark_sharer g row 2
+            | _ when decl_takes_ref g b owner 0 0            -> mark_sharer g row 2
+            | _ when decl_gives_loan g b owner 0             -> mark_sharer g row 2
+            | _                                              -> 0
         )
         | _ -> 0;
       spread_sharer_nodes g b (node - 20) declaration
     )
+
+// Whether a declared record directly holds a `ref` field (not behind an arrow).
+let record_holds_ref : bytes -> bytes -> u32 -> bool :=
+  | g b row -> match declared_kind g (row - 1) = kind_record with
+    | false -> false
+    | true  -> fields_hold_ref g b
+      (first_part b (fields_written b (declared_value g (row - 1))))
+
+let fields_hold_ref : bytes -> bytes -> u32 -> bool :=
+  | g b part -> match part with
+    | 0 -> false
+    | _ -> match written_ref b (part_written b (written_field b part)) with
+      | true  -> true
+      | false -> fields_hold_ref g b (next_sibling b part)
 
 // Whether a `ref`-returning expression `expr` in `owner` flows into a sharer's `ref`
 // input, `ptr.from_ref`, or the return value of a `ref`-returning sharer `owner`.
@@ -332,7 +385,8 @@ let ref_reaches_sharer : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       | _ -> node_kind b parent;
     let from_clauses := is_kind b expr 12;
     let next         := match kind with
-      | 7 when makes_option g b parent -> parent
+      | 7 when makes_option g b parent      -> parent
+      | 7 when first_child b parent = child -> parent
       | 7 when opposite (first_child b parent = child) -> (
         let head     := first_child b parent;
         let select   := is_kind b head tree_select;
@@ -359,7 +413,9 @@ let ref_reaches_sharer : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
           | _ when from_ref     -> 1
           | _ when prelude_code b head = word_ref -> parent
           | _ when takes     -> 1
-          | _ when 0 < taker -> 0
+          | _ when 0 < taker -> match declared_kind g (taker - 1) = kind_record with
+            | true  -> parent
+            | false -> 0
           | _ when 0 < prelude_code b (called_name b head) -> 0
           | _ when select            -> 0
           | _ when is_sharer g owner -> 1
@@ -370,33 +426,38 @@ let ref_reaches_sharer : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       | 9 -> parent
       | 10 when next_sibling b child = 0     -> parent
       | 11 when first_child b parent = child -> parent
-      | 12 when declared_value g (owner - 1) = parent ->
+      | 12 when owns_clauses g b owner parent ->
         match is_sharer g owner with
           | false -> 0
-          | true  -> match decl_gives_ref g b owner 0 with
+          | true  -> match decl_gives_loan g b owner 0 with
             | true  -> 1
             | false -> 0
       | 12 -> parent
       | 13 when last_sibling b (first_child b parent) = child -> parent
-      | 17 when opposite (first_child b parent = child)       -> parent
-      | 22 when node_detail b parent = 0     -> (
+      | 17 when first_child b parent = child -> match 1 < depth with
+        | false -> 0
+        | true  -> match arms_reach_sharer g b (child_of b (sibling_of b child)) owner
+          depth with
+          | true  -> 1
+          | false -> 0
+      | 17 when opposite (first_child b parent = child) -> parent
+      | 22 when node_detail b parent = 0 -> (
         let pats := first_child b parent;
         let pat  := first_child b pats;
         let rest := next_sibling b parent;
         match true with
-          | _ when from_clauses         -> 0
           | _ when opposite (1 < depth) -> 0
           | _ when opposite (last_sibling b pats = child) -> 0
-          | _ when not_kind b pat tree_name               -> 0
           | _ when 0 < next_sibling b pat                 -> 0
-          | _ when wildcard_name b pat -> 0
-          | _ when rest = 0            -> 0
-          | _ when opposite (
-            uses_stay_local g b pat owner rest 0 0 (depth + 1)
-          ) -> 1
-          | _ -> 0
+          | _ when rest = 0 -> 0
+          | _ when pattern_reaches_sharer g b pat owner rest depth -> 1
+          | _                                                      -> 0
       )
-      | 26 when first_child b parent = child -> parent
+      | 25 when opposite (node_detail b parent = role_update) ->
+        match first_child b parent = child with
+          | true  -> 0
+          | false -> parent
+      | 26 when first_child b parent = child            -> parent
       | 28 when opposite (first_child b parent = child) -> parent
       | _                                               -> 0;
     match next with
@@ -404,6 +465,74 @@ let ref_reaches_sharer : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       | 1 -> true
       | _ -> ref_reaches_sharer g b next owner (depth - 1)
   )
+
+let owns_clauses : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b owner node -> (
+    let top := declared_value g (owner - 1);
+    match top = node with
+      | true  -> true
+      | false -> match is_kind b top tree_clauses with
+        | false -> false
+        | true  -> (
+          let body := last_sibling b (first_child b (first_child b top));
+          match node_with b body tree_match 1 with
+            | false -> false
+            | true  -> sibling_of b (first_child b body) = node
+        )
+  )
+
+let arms_reach_sharer : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b arm owner depth -> match arm with
+    | 0 -> false
+    | _ -> match pattern_reaches_sharer g b (child_of b arm) owner (arm_body b arm)
+      depth with
+      | true  -> true
+      | false -> arms_reach_sharer g b (sibling_of b arm) owner depth
+
+let pattern_reaches_sharer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | g b pat owner scope depth -> match pat with
+    | 0 -> false
+    | _ -> (
+      let inner := bare_pattern b pat;
+      match node_kind b inner with
+        | 1  -> match true with
+          | _ when wildcard_name b inner -> false
+          | _ when names_value g b pat   -> false
+          | _ -> opposite (uses_stay_local g b inner owner scope 0 0 (depth + 1))
+        | 7  -> parts_reach_sharer g b (next_sibling b (first_child b inner)) owner
+          scope depth
+        | 14 -> parts_reach_sharer g b (first_child b inner) owner scope depth
+        | 25 -> pattern_reaches_sharer g b (next_sibling b (first_child b inner)) owner
+          scope depth
+        | _  -> parts_reach_sharer g b (first_part b inner) owner scope depth
+    )
+
+let parts_reach_sharer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | g b part owner scope depth -> match part with
+    | 0 -> false
+    | _ -> match pattern_reaches_sharer g b part owner scope depth with
+      | true  -> true
+      | false -> parts_reach_sharer g b (next_sibling b part) owner scope depth
+
+// When `written = 0`, whether declaration `row` returns a type containing a loan.
+let decl_gives_loan : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b row written -> match written with
+    | 0 -> (
+      let after := next_sibling b (declared_name g (row - 1));
+      let value := declared_value g (row - 1);
+      let res   := match is_kind b value tree_clauses with
+        | true  -> next_sibling b (first_child b (first_child b value))
+        | false -> 0;
+      match true with
+        | _ when is_kind b after tree_signature ->
+          decl_gives_loan g b 0 (first_child b after)
+        | _ when is_kind b res tree_result ->
+          writes_loan g b (without_effect g b (child_of b res))
+        | _                                -> false
+    )
+    | _ -> match arrow_of b written with
+      | 0 -> writes_loan g b (without_effect g b written)
+      | _ -> decl_gives_loan g b 0 (arrow_target b (arrow_of b written))
 
 // When `written = 0`, whether declaration `row` returns `ref ...`; otherwise walks
 // arrow targets of `written`.
@@ -478,8 +607,13 @@ let point_to_value : bytes -> bytes -> u32 -> (u32, u32) :=
 // Lower the call once. A result with no place cannot give an address.
 let shared_pointer_place : bytes -> bytes -> u32 -> (u32, u32) :=
   | g b argument -> match true with
-    | _ when opposite (names_addresses g b)       -> named_place g b argument
-    | _ when opposite (lent_by_call g b argument) -> named_place g b argument
+    | _ when opposite (names_addresses g b) -> named_place g b argument
+    | _ when opposite (lent_by_call g b argument) -> (
+      let (found, place) := named_place g b argument;
+      match found with
+        | 0 -> read_field_place g b argument
+        | _ -> (found, place)
+    )
     | _ -> (
       let (ty, first) := lower g b (rooted b argument);
       match true with
