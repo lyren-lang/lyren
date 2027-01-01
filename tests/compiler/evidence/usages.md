@@ -161,7 +161,10 @@ Test-build faults:
 The [scope probes](../../../lyren/compiler/dependent/tests/assigned.lyr)
 substitute a new domain and inspect the body under the fresh key.
 Each must give `K`. Cases 221–224 leave room for only two records, the key
-and its binder. With a local binding they give `E39@94`.
+and its binder. Then open the original binder at a fresh argument with
+no room left. A redundant binding in either operation gives `E39@94`.
+Cases 225–228 also check that opening replaces the input in the proper
+field, including when its projection comes first.
 
 | Byte | What must happen to the body |
 | --- | --- |

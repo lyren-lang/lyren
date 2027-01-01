@@ -357,6 +357,9 @@ use it. The same holds for a projection with an older base, a universe with
 an older level and a neutral call with both an older head and an older
 argument. The cache fields of the call do not count as children. Only the
 local binding is redundant. Apply the outer substitution to the body.
+When [opening one binder](substitution.lyr) with no outer substitution,
+return the body directly in these cases. Checking the argument and
+recording the call still happen at the call site.
 If byte 25 marks a forward reference, [keep the local binding](kernel_calls.lyr).
 [Scope cases 221–228](../../../tests/compiler/evidence/usages.md#renewing-an-input)
 check both paths.
