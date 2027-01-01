@@ -50,8 +50,11 @@ Generated stress modules:
   3-call chain -> 7; [given.lyr](../../../../coda/graph/given.lyr) stores one
   link for three identical destinations. At `n256`, 255 steps need 32,640
   links. Replacing inputs and call arguments with literals in all 256
-  functions saves 32,512 cells. Rotating the middle call in `d256` needs 97,920
-  links and exercises the 65,535-link fallback. The input table still
+  functions saves 32,512 cells. The middle call of `d256` rotates the inputs
+  by one. Checking the last two destinations also lets four alternating
+  calls in `e256` fit in 65,280 links. With four distinct destinations,
+  `f256` needs 130,560 links and exercises the 98,303-link fallback.
+  The input table still
   ends between `n256` and `n257`), `cN` (up to 128 charged instructions inlined),
   `lN` (7,900-number pass slots; `l7900` sum must not become 7,901), `bN` (`b60` -> 96
   blocks, `b61` keeps largest), `oN` (10,000-charge fns;
