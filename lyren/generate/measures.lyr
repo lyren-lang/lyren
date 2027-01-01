@@ -58,7 +58,14 @@ let given_words : bytes -> bytes -> u32 -> u32 -> u32 :=
     let first := first_child b node;
     match node_kind b node with
       | _ when steps = 0 -> 1
-      | 1                -> larger 1 (bound_words g b node (node - 20) (steps - 1))
+      | 1 -> (
+        let local := bound_words g b node (node - 20) (steps - 1);
+        match local with
+          | 0 -> match declared_value_type g b node (steps - 1) with
+            | 0  -> 1
+            | ty -> larger 1 (written_words g b ty (steps - 1))
+          | _ -> larger 1 local
+      )
       | 3 when first = 0 -> words_of type_str
       | 6                -> given_words g b first steps
       | 7                -> applied_words g b first steps
@@ -133,38 +140,115 @@ let pattern_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 let value_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b node pattern after steps -> (
     let inner := unwrapped b pattern;
-    let value := unwrapped b after;
-    let parts := node_kind b inner = tree_tuple;
-    let left  := first_child b inner;
     match true with
-      | _ when parts -> match node_kind b value = tree_tuple with
-        | true  -> beside_words g b node left (first_child b value) steps
-        | false -> (
-          let ty := match node_kind b value with
-            | 1  -> value_named_type g b value steps
-            | 19 -> first_child b value
-            | 7  -> applied_product g b value
-            | _  -> 0;
-          match typed_inside g b inner ty node steps with
-            | 0    -> 1
-            | part -> written_words g b part steps
-        )
+      | _ when node_kind b inner = tree_tuple     ->
+        tuple_value_words g b node pattern inner after steps
       | _ when node_kind b after = tree_signature ->
         written_words g b (first_child b after) steps
       | _                                         -> given_words g b after steps
   )
 
-let value_named_type : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | g b value steps -> match named_type g b value (value - 20) (steps - 1) with
-    | 0  -> match find_declared g b value with
+let tuple_value_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b node pattern inner after steps -> (
+    let value := unwrapped b after;
+    let left  := first_child b inner;
+    match node_kind b value = tree_tuple with
+      | true  -> beside_words g b node left (first_child b value) steps
+      | false -> (
+        let before := before_pattern b (node_start b pattern) (pattern - 20);
+        let ty     := expression_type g b after before steps;
+        match typed_inside g b inner ty node steps with
+          | 0    -> named_tuple_words g b node left value before steps
+          | part -> written_words g b part steps
+      )
+  )
+
+let named_tuple_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b node left value before steps -> match named_tuple g b value before steps with
+    | 0     -> 1
+    | tuple -> beside_words g b node left (first_child b tuple) (steps - 1)
+
+let expression_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b expr before steps -> (
+    let value := unwrapped b expr;
+    match true with
+      | _ when steps = 0 -> 0
+      | _ -> match node_kind b value with
+        | 1  -> value_named_type g b value before steps
+        | 7  -> applied_product g b value
+        | 11 -> last_child b (first_child b value)
+        | 19 -> first_child b value
+        | _  -> 0
+  )
+
+let value_named_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b value before steps -> match steps with
+    | 0 -> 0
+    | _ -> named_type g b value before (steps - 1)
+
+let declared_value_type : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b value steps -> match find_declared g b value with
+    | 0     -> 0
+    | found -> (
+      let declared := unwrapped b (declared_value g (found - 1));
+      let after    := next_sibling b (declared_name g (found - 1));
+      match true with
+        | _ when node_kind b declared = tree_clauses -> 0
+        | _ when node_kind b after = tree_signature  -> first_child b after
+        | _ -> expression_type g b after 0 steps
+    )
+
+let named_tuple : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b name node steps -> match true with
+    | _ when steps = 0 -> 0
+    | _ when opposite (node_kind b name = tree_name) -> 0
+    | _                                              -> local_tuple g b name node steps
+
+let local_tuple : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b name node steps -> match true with
+    | _ when node < syntax_node_base             -> declared_tuple g b name (steps - 1)
+    | _ when node_kind b node = tree_declaration -> declared_tuple g b name (steps - 1)
+    | _ when opposite (same_name_node b name node) ->
+      local_tuple g b name (node - 20) steps
+    | _ -> match pattern_around b node (node + 20) with
+      | 0        -> local_tuple g b name (node - 20) steps
+      | patterns -> binding_tuple g b node patterns steps
+
+let binding_tuple : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b node patterns steps -> match true with
+    | _ when opposite (binds_value b patterns (patterns + 20))      -> 0
+    | _ when opposite (unwrapped b (first_child b patterns) = node) -> 0
+    | _ -> (
+      let after := next_sibling b patterns;
+      let rhs   := match node_kind b after = tree_signature with
+        | true  -> next_sibling b after
+        | false -> after;
+      let value := unwrapped b rhs;
+      match node_kind b value with
+        | 9 -> value
+        | 1 -> named_tuple g b value
+          (before_pattern b (node_start b patterns) (patterns - 20)) (steps - 1)
+        | _ -> 0
+    )
+
+let declared_tuple : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b name steps -> match true with
+    | _ when steps = 0 -> 0
+    | _ -> match find_declared g b name with
       | 0     -> 0
       | found -> (
-        let after := next_sibling b (declared_name g (found - 1));
-        match node_kind b after = tree_signature with
-          | true  -> first_child b after
-          | false -> 0
+        let value := unwrapped b (declared_value g (found - 1));
+        match node_kind b value with
+          | 9 when declared_kind g (found - 1) = 0 -> value
+          | 1 -> declared_tuple g b value (steps - 1)
+          | _ -> 0
       )
-    | ty -> ty
+
+let before_pattern : bytes -> u32 -> u32 -> u32 :=
+  | b start node -> match true with
+    | _ when node < syntax_node_base   -> 0
+    | _ when node_start b node < start -> node
+    | _                                -> before_pattern b start (node - 20)
 
 // A product returned by a named function can tell a binding the widths
 // of its components. A prefix still gives a function, and extra inputs

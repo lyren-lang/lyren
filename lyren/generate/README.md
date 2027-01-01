@@ -277,7 +277,8 @@ unsupported under `V`. Options never allocate slots: in
 | `let apply := \| (f : a -> b) (x : a) : b -> f x` | Higher-order function (instantiated per function value) |
 | `let r := arena 3` | Preallocated counting provider (3 slots) |
 | `let header := (magic : u32, flags : u8 := 0)` | Record; parameterized records via `\| a b -> ...` ([sums.md](sums.md#records-with-type-parameters)) |
-| `let word := u32`, `let pair := (u64, u64)`, `let start := next` | Type, product type, function, or value alias (also `let step : type := (u32 -> u32, option pair)`) |
+| `let word := u32`, `let start := next` | Type, function, or value alias |
+| `let pair := (u64, u64)` | Product type alias (also with `: type`) |
 | `let positive := refine u32 (\| x -> x > 0)` | [Refinement](../elaborate/refinements.md) (erased; carrier is number, sum, or tuple; [second predicate](../elaborate/transitions.md) also erased) |
 | `let limit : u32 := next 5` | Pure top-level value (recomputed at use; accepts `{a := u32}` or expected type) |
 | `let port := new u16` | Nominal wrapper around tuple-part type |
