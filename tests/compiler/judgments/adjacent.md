@@ -328,9 +328,9 @@ The programs beside the scenarios of the [replay](README.md).
 | [octet_lent](cases/octet_lent.lyr) | octet_written | Another function had the loan since the guard and may have replaced the slice, so its length proves nothing: an effect error at the index. |
 | [vec_below](cases/vec_below.lyr) | taken | An index of -2 ** 64 ends the read with `bounds`. Before: its lowest 64 bits, which are zero, read the first element. |
 | [repeated_nonassoc](cases/repeated_nonassoc.lyr) | judgments_bad_add | `1 ⊗ 2 ⊗ 3` for a group marked `nonassoc`: an operator error at the second sign, also with a scope in front of the group. |
-| [scoped_associativity](cases/scoped_associativity.lyr) | repeated_nonassoc | `let {self} nonassoc := left` gives the word another meaning, so the unit is valid. It is unsupported and no error of the operators. |
-| [bound_associativity](cases/bound_associativity.lyr) | scoped_associativity | A top-level pattern does the same. |
-| [scoped_group](cases/scoped_group.lyr) | scoped_associativity | `let {self} sum := top` names another group, so no group is above itself: unsupported as well. |
+| [scoped_associativity](cases/scoped_associativity.lyr) | repeated_nonassoc | `let {self} nonassoc := left` gives the word another meaning, so the sign may repeat: accepted, and the run gives 1. |
+| [bound_associativity](cases/bound_associativity.lyr) | scoped_associativity | A top-level pattern does the same, but the reader of operators does not follow patterns: unsupported, and no error of the operators. |
+| [scoped_group](cases/scoped_group.lyr) | scoped_associativity | `let {self} sum := top` names another group, so no group is above itself: accepted, and the run gives 1. |
 | [made_precedence](cases/made_precedence.lyr) | scoped_group | `precedence` is a constructor here, so its value is no group and there is no cycle: unsupported as well. |
 | [listed_group](cases/listed_group.lyr) | made_precedence | An inner list of an import binds the name of the group, so the unit declares no operator: unsupported as well. |
 | [captured_told](cases/captured_told.lyr) | sum_failed | An attempt around two options gives `(option bool \| option u16)`. The 2 shows which one it is, so the run gives `err (inr (some 2))`. |
