@@ -122,10 +122,16 @@ result that takes the register of a call, whose lowering in turns has to equal t
 - **Unsigned byte minima and maxima.** When `vselect` immediately follows
   `vlt_u.i8 x, y` and is the only reader of the mask,
   [wide_folds.lyr](wide_folds.lyr) can use `pminub` for the arms `x, y`
-  or `pmaxub` for `y, x`. Both inputs stay live until the selection. Each
-  instruction must stand alone, including on the AVX2 path. The
+  or `pmaxub` for `y, x`. Both inputs stay live until the selection. The
   [fixture](../../../tests/compiler/coda/graph/modules/byte_choices.coda)
-  also reads a mask again and chooses an unrelated value.
+  also reads a mask again and chooses an unrelated value. With AVX2, two
+  adjacent comparisons followed by two adjacent selections can use a
+  single `vpminub` or `vpmaxub` when both pairs are joined. Check the arms
+  and the last use of each mask separately. The
+  [upper half](../../../tests/compiler/coda/graph/modules/paired_choices.coda)
+  can choose a different input or use its mask again. When a block
+  [receives raw NaNs](../../../tests/compiler/coda/graph/modules/carried_choices.coda),
+  the comparison already needs the bits of both arms in canonical form.
 - **Variable vector shifts.** [vectors.lyr](vectors.lyr) masks the count to the
   lane width and uses `movd` to clear the rest of `xmm15`. Adjacent shifts with
   the same instruction, shape and count can share that register. Pair stores
