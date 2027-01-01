@@ -142,7 +142,11 @@ Operation 27 sends a byte count, that many bytes of decoded previous ID (0 for f
 **Record store and caching.** The [record store](../../build/native/records.lyr) uses an anonymous file with a dense index of 25 offsets (100 bytes) per open document: URI, snapshot, full-dialect tree image, `lyr lsp dialect` result, local diagnostic items or import verdict, type marks, full layout, S0 layout, lint output, S0 check, S0 type rows, joined source, joined tree, completion key, completion result, verified range reply, folding ranges, document symbols, full semantic tokens, a verified pattern edit, the last importer or local proof publication, the import file index and three dependent query results.
 - A dependent snapshot with imports uses the S0 check slot for local prelude
   rows. The [router](../snapshots.lyr) chooses one of these checks from the
-  source bytes. Operation 29 passes the rows in the diagnostic packet. The
+  source bytes. On a miss the host runs the parser alongside lint. The parser
+  writes its image after the request byte in the anonymous input file for
+  `next_groups`. Only a successful parse within the 16 MiB image limit
+  reaches that filter. The store retains only the rows, including empty ones.
+  Operation 29 passes the rows in the diagnostic packet. The
   renderer leaves it unread until the checker has finished with the arena.
   A failed prelude scan leaves only the dependent verdict and lint findings.
 - Queries reuse the kept tree image (`lsp_syntax` for folding/selection/quick fixes, `lsp_hover` for hover, `lsp_names` for symbols/names, checker + `lsp_types` for type queries), reparsing per request only when no image exists (e.g., after a parse limit).

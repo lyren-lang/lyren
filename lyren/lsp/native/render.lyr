@@ -108,15 +108,8 @@ let asks_types : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
 // A next-dialect filter on the snapshot text, after its request byte if
 // it takes one.
 let next_on_text : bytes -> bytes -> u32 -> u32 -> u32 -> outcome :=
-  | server label tool request snapshot -> (
-    let src := io_result (host_memfd label);
-    let _   := match request with
-      | 0 -> 0
-      | _ -> send_byte src request;
-    let n := length snapshot;
-    let _ := transfer (data_fd 0) (snapshot + 8) src 0 (n - 4);
-    invoke_next server label tool src
-  )
+  | server label tool request snapshot ->
+    invoke_next server label tool (text_input label request snapshot)
 
 let diagnostic_items :
   u32 -> u32 -> u32 -> u32 -> bytes -> bytes -> analyzers -> (u32, u32, u32) :=
@@ -133,11 +126,22 @@ let diagnostic_items :
         | 15 -> (15, next_items   server label uri slot     snapshot)
         | 18 -> (18, next_items   server label uri slot     snapshot)
         | 20 -> (6,  import_error server label uri snapshot slot)
-        | 29 -> dependent_imports server label slot snapshot tools
         | _  -> check_snapshot op label slot snapshot tools;
-    let _        := watched_operation b slot op;
-    let warnings := required (local_result (slot + 32) lint label snapshot);
-    (mode, error, warnings)
+    let _ := watched_operation b slot op;
+    // A template can already have a verdict for operation 29.
+    let scan := match op with
+      | 29 when mode = 8 -> match error with
+        | 0 -> dependent_imports server label (slot + 36) snapshot
+        | _ -> no_scan
+      | _                -> no_scan;
+    let warnings := local_result (slot + 32) lint label snapshot;
+    match scan with
+      | no_scan        -> (mode, error, required warnings)
+      | kept_rows rows -> (29,   rows,  required warnings)
+      | parsing (pid, tree) -> (
+        let rows := proof_words server label (slot + 36) tree (wait_filter pid);
+        (29, rows, required warnings)
+      )
   )
 
 // Slot 16 holds either local JSON items (empty or starting with a brace)
