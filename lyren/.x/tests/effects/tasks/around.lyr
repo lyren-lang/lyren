@@ -5,7 +5,7 @@
 let whole_turns := (
   id := "EFF.TASK.860",
   source := raw """
-    let tell : string -> string -> () / log :=
+    let tell : str -> str -> () / log :=
       | a b -> (
         log a;
         log b
@@ -18,11 +18,11 @@ let whole_turns := (
         let b := spawn (future (tell "b1" "b2"))
         b.await
     """,
-  check := (status := pending, verdict := accept),
+  check := (status := pass, checker := next, verdict := accept),
   execute := (
-    status := pending,
+    status := pass,
     trace := ("a1", "a2", "b1", "b2"),
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -102,5 +102,225 @@ let crossing_failure := (
     status := pass,
     trace := ("once",),
     native := pass,
+  ),
+)
+
+// Both tasks are spawned before either await, and each turn's logs stay together.
+let spawned_before_await := (
+  id := "EFF.TASK.911",
+  source := raw """
+    let tell : str -> str -> () / log :=
+      | a b -> (
+        log a;
+        log b
+      )
+
+    let main : () -> () / log, async :=
+      | () -> with scope 2
+        let a := spawn (future (tell "a1" "a2"))
+        let b := spawn (future (tell "b1" "b2"))
+        a.await
+        b.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("a1", "a2", "b1", "b2"),
+    native := pass,
+  ),
+)
+
+// Suspension divides a task into whole turns; entries inside each turn stay together.
+let turns_across_yield := (
+  id := "EFF.TASK.912",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let turns : str -> str -> str -> str -> () / log, async :=
+      | a b c d -> (
+        log a;
+        log b;
+        give_turn ();
+        log c;
+        log d
+      )
+
+    let main : () -> () / log, async :=
+      | () -> with scope 2
+        let a := spawn (future (turns "a1" "a2" "a3" "a4"))
+        let b := spawn (future (turns "b1" "b2" "b3" "b4"))
+        a.await
+        b.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("a1", "a2", "b1", "b2", "a3", "a4", "b3", "b4"),
+    native := pass,
+  ),
+)
+
+// A task that logs through a helper can also return a non-unit value.
+let logging_task_result := (
+  id := "EFF.TASK.913",
+  source := raw """
+    let tell_value : str -> str -> u32 -> u32 / log :=
+      | a b n -> (
+        log a;
+        log b;
+        n
+      )
+
+    let main : () -> (u32, u32) / log, async :=
+      | () -> with scope 2
+        let a := spawn (future (tell_value "a1" "a2" 10))
+        let b := spawn (future (tell_value "b1" "b2" 20))
+        (a.await, b.await)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(10, 20)",
+    native := pass,
+  ),
+)
+
+// A handler around a logging scope keeps its tasks on that worker without losing state.
+let handler_around_logging_scope := (
+  id := "EFF.TASK.914",
+  source := raw """
+    let next : () -> u32 / next
+
+    let keep : u32 -> (() -> a / (next, e)) -> a / e :=
+      | s (next () k) -> k (s + 1) s
+      | _ x           -> x
+
+    let tell_two : str -> () -> u32 / next, log :=
+      | tag () -> (
+        log tag;
+        let x := next ();
+        let y := next ();
+        log tag;
+        x * 10 + y
+      )
+
+    let main : () -> (u32, u32) / log, async :=
+      | () -> with keep 1
+        with scope 2
+          let a := spawn (future (tell_two "a" ()))
+          let b := spawn (future (tell_two "b" ()))
+          (a.await, b.await)
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(12, 34)",
+    native := pass,
+  ),
+)
+
+// A nested scope inside a logging task preserves whole-turn entries with its sibling.
+let nested_scope_log := (
+  id := "EFF.TASK.915",
+  source := raw """
+    let tell : str -> str -> () / log :=
+      | a b -> (
+        log a;
+        log b
+      )
+
+    let main : () -> () / log, async :=
+      | () -> with scope 2
+        let a := spawn (
+          future (
+            with scope 2
+              let x := spawn (future (tell "a1" "a2"))
+              x.await
+          )
+        )
+        let b := spawn (future (tell "b1" "b2"))
+        a.await
+        b.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("a1", "a2", "b1", "b2"),
+    native := pass,
+  ),
+)
+
+// Entries logged before a helper fails inside a task stay before the failure crosses.
+let failure_after_helper_log := (
+  id := "EFF.TASK.916",
+  source := raw """
+    let tell_fail : str -> str -> u32 / log, fail u8 :=
+      | a b -> (
+        log a;
+        log b;
+        fail (u8 9)
+      )
+
+    let main : () -> result u32 u8 / log, async :=
+      | () -> with attempt
+        with scope 2
+          let a := spawn (future (tell_fail "a1" "a2"))
+          a.await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("a1", "a2"),
+    native := pass,
+  ),
+)
+
+// A logging helper called inside a task still belongs to the enclosing scope's row.
+let undeclared_task_log := (
+  id := "EFF.TASK.917",
+  source := raw """
+    let tell : str -> str -> () / log :=
+      | a b -> (
+        log a;
+        log b
+      )
+
+    let main : () -> () / async :=
+      | () -> with scope 2
+        let a := spawn (future (tell "a1" "a2"))
+        a.await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 7, text := ": () -> () / async"),
+    message := "The signature leaves out the log of the task.",
+  ),
+)
+
+// Passing nonempty owned string literals to a task helper still needs alloc and oom.
+let owned_literal_in_task := (
+  id := "EFF.TASK.918",
+  source := raw """
+    let tell : string -> string -> () / log :=
+      | a b -> (
+        log a;
+        log b
+      )
+
+    let main : () -> () / log, async :=
+      | () -> with scope 2
+        let a := spawn (future (tell "a1" "a2"))
+        a.await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 7, text := ": () -> () / log, async"),
+    message := "Owned nonempty literals passed to tell need alloc and fail oom.",
   ),
 )
