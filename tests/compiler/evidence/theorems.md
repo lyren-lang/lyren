@@ -54,6 +54,7 @@ must fail in its last line:
 | `reject/schedule` | E38 at a plan for one worker with no more rounds than a longest chain has tasks |
 | `reject/colouring` | E38 at greedy colours below d where no vertex has more than d earlier neighbours, although the vertex 0 gets the colour 0 |
 | `reject/warshall` | E38 at l rounds for each walk of l + 1 steps, although a walk may pass vertices whose numbers are l or more |
+| `reject/two_sat` | E38 at no assignment for a literal that leads to its negation only one way, although x false satisfies the clause not x or not x |
 | `reject/shannon` | E38 at the bound without a key, although a scheme without keys is correct and perfect for any number of messages |
 | `reject/cycles` | E38 at a meeting of the tortoise and the hare before n steps, although they meet first after n where f adds 1 modulo n |
 | `reject/winternitz` | E38 at a forgery that breaks the hash without the bound on the checksum, although with no digits of the checksum the raised signature of 0 signs 1 where h adds 1 |

@@ -1,0 +1,504 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(back, chained)
+let env.cases.(or, left, right, void, absurd, by_cases, same_or_not)
+let env.sets.(
+  flag, off, on, is_on, equal, equal_self, equal_sound, either, either_cases, below,
+)
+let env.warshall.(closure, from_edge, sound)
+let env.implications.(
+  flip, along, mapped, flip_even, flip_odd, sides, variable, flip_flip, flip_apart,
+  side_below, formula, first_on, second_on, implications, clause_edge, leads_to,
+  reach_back, reach_chain, exactly_one, assignment, satisfies, satisfiable, path,
+  true_at, unsatisfiable, direct, onward,
+)
+
+// 2-SAT (Aspvall, Plass and Tarjan): a formula of clauses with two literals has an
+// assignment that satisfies it exactly if no literal leads to its negation and back.
+// implications.lyr has the formulas, their implication graphs and the direction
+// without such an assignment. Here the rounds build one, a variable at a time. If
+// neither literal of variable v is true yet, round v makes 2 * v true, or 2 * v + 1
+// if 2 * v leads to it, and with it every literal that it leads to. Warshall's
+// closure decides this, so the rounds compute the assignment. Tools that place
+// labels on a map or plan timetables solve such formulas.
+//
+// No literal leads to its negation and back.
+let {pub} free : formula -> type 0 :=
+  | f -> ∀ (l : nat) -> l < 2 * f.n -> path f l (flip l) -> path f (flip l) l -> void
+
+// The literals after l: l and those that it leads to.
+let {pub} after : formula -> nat -> nat -> flag :=
+  | f l j -> either (equal l j) (closure (implications f) (2 * f.n) l j)
+
+// 2 * v for off and 2 * v + 1 for on.
+let choice : nat -> flag -> nat :=
+  | v b -> elim (| (b : flag) -> nat) (2 * v) (2 * v + 1) b
+
+// The literal of v to make true: 2 * v, unless it leads to its negation.
+let {pub} pick : formula -> nat -> nat :=
+  | f v -> choice v (closure (implications f) (2 * f.n) (2 * v) (2 * v + 1))
+
+// The next round keeps the literals of t. If neither literal of v is among them, it
+// adds those after pick f v.
+let {pub} next : formula -> nat -> (nat -> flag) -> nat -> flag :=
+  | f v t j ->
+    elim (| (b : flag) -> flag) (
+      either (t j) (after f (pick f v) j)
+    ) (t j) (either (t (2 * v)) (t (2 * v + 1)))
+
+// Round v has a literal of each variable below v.
+let {pub} rounds : formula -> nat -> nat -> flag :=
+  | f v ->
+    elim (| (v : nat) -> nat -> flag) (| (j : nat) -> off) (
+      | (v : nat) (t : nat -> flag) -> next f v t
+    ) v
+
+// The assignment that the rounds build.
+let {pub} solution : formula -> nat -> flag :=
+  | f -> rounds f f.n
+
+// t holds what its literals lead to, no literal with its negation, and a literal of
+// each variable below v.
+let {pub} settled : formula -> (nat -> flag) -> nat -> type 0 :=
+  | f t v -> (
+    ∀ (i j : nat) -> is_on (t i) -> leads_to f i j -> is_on (t j),
+    ∀ (l : nat) -> is_on (t l) -> is_on (t (flip l)) -> void,
+    ∀ (w : nat) -> w < v -> or (is_on (t (2 * w))) (is_on (t (2 * w + 1))),
+  )
+
+let on_off :
+  ∀ (q : flag -> type 0) (b : flag) ->
+    (is_on b -> q on) -> ((is_on b -> void) -> q off) -> q b := opaque
+      | q b h k ->
+        elim (
+          | (b : flag) -> (is_on b -> q on) -> ((is_on b -> void) -> q off) -> q b
+        ) (| h k -> k (| x -> x)) (| h k -> h refl) b h k
+
+// A literal of v that does not lead to its negation.
+let fit : formula -> nat -> nat -> type 0 :=
+  | f v l -> (sides l v (flip l), leads_to f l (flip l) -> void)
+
+let picked : ∀ (f : formula) (v : nat) -> v < f.n -> free f -> fit f v (pick f v) :=
+  opaque
+    | f v l h ->
+      on_off (| (b : flag) -> fit f v (choice v b)) (
+        closure (implications f) (2 * f.n) (2 * v) (2 * v + 1)
+      ) (
+        | (y : leads_to f (2 * v) (2 * v + 1)) -> (
+          right (refl, flip_odd v),
+          | (z : leads_to f (2 * v + 1) (flip (2 * v + 1))) ->
+            h (2 * v) (2 * l) (
+              along (| (w : nat) -> path f (2 * v) w) (back (flip_even v)) (
+                sound (implications f) (2 * f.n) (2 * v) (2 * v + 1) y
+              )
+            ) (
+              along (| (w : nat) -> path f w (2 * v)) (back (flip_even v)) (
+                sound (implications f) (2 * f.n) (2 * v + 1) (2 * v) (
+                  along (| (w : nat) -> leads_to f (2 * v + 1) w) (flip_odd v) z
+                )
+              )
+            )
+        )
+      ) (
+        | (y : leads_to f (2 * v) (2 * v + 1) -> void) -> (
+          left (refl, flip_even v),
+          | (z : leads_to f (2 * v) (flip (2 * v))) ->
+            y (along (| (w : nat) -> leads_to f (2 * v) w) (flip_even v) z)
+        )
+      )
+
+let after_cases :
+  ∀ (f : formula) (l j : nat) (p : type 0) ->
+    (l = j -> p) -> (leads_to f l j -> p) -> is_on (after f l j) -> p := opaque
+      | f l j p h k ->
+        either_cases p (equal l j) (
+          closure (implications f) (2 * f.n) l j
+        ) (| e -> h (equal_sound l j e)) k
+
+let after_self : ∀ (f : formula) (l : nat) -> is_on (after f l l) := opaque
+  | f l -> first_on (equal l l) (closure (implications f) (2 * f.n) l l) (equal_self l)
+
+// What a literal after l leads to is after l.
+let after_reach :
+  ∀ (f : formula) (l j k : nat) ->
+    is_on (after f l j) -> leads_to f j k -> is_on (after f l k) := opaque
+      | f l j k h r ->
+        second_on (equal l k) (closure (implications f) (2 * f.n) l k) (
+          after_cases f l j (leads_to f l k) (
+            | (e : l = j) -> along (| (z : nat) -> leads_to f z k) (back e) r
+          ) (| (g : leads_to f l j) -> reach_chain f l j k g r) h
+        )
+
+// If t holds what its literals lead to, the negation of a literal m after l is in t
+// only if that of l is.
+let back_to :
+  ∀ (f : formula) (t : nat -> flag) (l m : nat) ->
+    (∀ (i j : nat) -> is_on (t i) -> leads_to f i j -> is_on (t j)) ->
+    is_on (after f l m) -> is_on (t (flip m)) -> is_on (t (flip l)) := opaque
+      | f t l m c h g ->
+        after_cases f l m (is_on (t (flip l))) (
+          | (e : l = m) -> true_at t (mapped flip (back e)) g
+        ) (| (r : leads_to f l m) -> c (flip m) (flip l) g (reach_back f l m r)) h
+
+// No literal after l has its negation after l, unless l leads to its own.
+let both_after :
+  ∀ (f : formula) (l m : nat) ->
+    (leads_to f l (flip l) -> void) -> is_on (after f l m) ->
+    is_on (after f l (flip m)) -> void := opaque
+      | f l m u h g ->
+        after_cases f l m void (
+          | (e : l = m) ->
+            after_cases f l (flip m) void (
+              | (d : l = flip m) -> flip_apart m (chained (back d) e)
+            ) (
+              | (r : leads_to f l (flip m)) ->
+                u (along (| (z : nat) -> leads_to f l z) (mapped flip (back e)) r)
+            ) g
+        ) (
+          | (r : leads_to f l m) ->
+            after_cases f l (flip m) void (
+              | (d : l = flip m) ->
+                u (
+                  along (| (z : nat) -> leads_to f l z) (
+                    back (chained (mapped flip d) (flip_flip m))
+                  ) r
+                )
+            ) (
+              | (q : leads_to f l (flip m)) ->
+                u (reach_chain f l (flip m) (flip l) q (reach_back f l m r))
+            ) g
+        ) h
+
+let lifted :
+  ∀ (t s : nat -> flag) (w : nat) ->
+    or (is_on (t (2 * w))) (is_on (t (2 * w + 1))) ->
+    or (is_on (either (t (2 * w)) (s (2 * w)))) (
+      is_on (either (t (2 * w + 1)) (s (2 * w + 1)))
+    ) :=
+  opaque
+    | t s w c ->
+      by_cases (
+        or (is_on (either (t (2 * w)) (s (2 * w)))) (
+          is_on (either (t (2 * w + 1)) (s (2 * w + 1)))
+        )
+      ) c (| g -> left (first_on (t (2 * w)) (s (2 * w)) g)) (
+        | g -> right (first_on (t (2 * w + 1)) (s (2 * w + 1)) g)
+      )
+
+// The literal l of v is after itself, so the new round has a literal of v.
+let covers :
+  ∀ (f : formula) (t : nat -> flag) (l v : nat) ->
+    sides l v (flip l) ->
+    or (is_on (either (t (2 * v)) (after f l (2 * v)))) (
+      is_on (either (t (2 * v + 1)) (after f l (2 * v + 1)))
+    ) :=
+  opaque
+    | f t l v c ->
+      by_cases (
+        or (is_on (either (t (2 * v)) (after f l (2 * v)))) (
+          is_on (either (t (2 * v + 1)) (after f l (2 * v + 1)))
+        )
+      ) c (
+        | (s : (l = 2 * v, flip l = 2 * v + 1)) ->
+          left (
+            second_on (t (2 * v)) (after f l (2 * v)) (
+              along (| (z : nat) -> is_on (after f l z)) s.0 (after_self f l)
+            )
+          )
+      ) (
+        | (s : (l = 2 * v + 1, flip l = 2 * v)) ->
+          right (
+            second_on (t (2 * v + 1)) (after f l (2 * v + 1)) (
+              along (| (z : nat) -> is_on (after f l z)) s.0 (after_self f l)
+            )
+          )
+      )
+
+// Adding the literals after a fit literal l of v keeps a round settled, if neither l
+// nor its negation is in it.
+let added :
+  ∀ (f : formula) (t : nat -> flag) (v l : nat) ->
+    settled f t v -> fit f v l -> (is_on (t l) -> void) ->
+    (is_on (t (flip l)) -> void) ->
+    settled f (| (j : nat) -> either (t j) (after f l j)) (v + 1) := opaque
+      | f t v l s p a b -> (
+        | i j h r ->
+          either_cases (is_on (either (t j) (after f l j))) (t i) (after f l i) (
+            | g -> first_on (t j) (after f l j) (s.0 i j g r)
+          ) (| g -> second_on (t j) (after f l j) (after_reach f l i j g r)) h,
+        | m h g   ->
+          either_cases void (t m) (after f l m) (
+            | (x : is_on (t m)) ->
+              either_cases void (t (flip m)) (after f l (flip m)) (| y -> s.1.0 m x y) (
+                | y ->
+                  b (back_to f t l (flip m) s.0 y (true_at t (back (flip_flip m)) x))
+              ) g
+          ) (
+            | (x : is_on (after f l m)) ->
+              either_cases void (t (flip m)) (after f l (flip m)) (
+                | y -> b (back_to f t l m s.0 x y)
+              ) (| y -> both_after f l m p.1 x y) g
+          ) h,
+        | w c     ->
+          by_cases (
+            or (is_on (either (t (2 * w)) (after f l (2 * w)))) (
+              is_on (either (t (2 * w + 1)) (after f l (2 * w + 1)))
+            )
+          ) (same_or_not w v) (
+            | (e : w = v) ->
+              along (
+                | (z : nat) ->
+                  or (is_on (either (t (2 * z)) (after f l (2 * z)))) (
+                    is_on (either (t (2 * z + 1)) (after f l (2 * z + 1)))
+                  )
+              ) (back e) (covers f t l v p.0)
+          ) (| (u : w = v -> void) -> lifted t (after f l) w (s.1.1 w (below w v c u)))
+      )
+
+// Neither literal of v is in t.
+let neither :
+  ∀ (t : nat -> flag) (l v : nat) ->
+    sides l v (flip l) -> (is_on (either (t (2 * v)) (t (2 * v + 1))) -> void) ->
+    (is_on (t l) -> void, is_on (t (flip l)) -> void) := opaque
+      | t l v c n -> by_cases (
+        is_on (t l) -> void,
+        is_on (t (flip l)) -> void
+      ) c (
+        | (s : (l = 2 * v, flip l = 2 * v + 1)) -> (
+          | g -> n (first_on  (t (2 * v)) (t (2 * v + 1)) (true_at t s.0 g)),
+          | g -> n (second_on (t (2 * v)) (t (2 * v + 1)) (true_at t s.1 g))
+        )
+      ) (
+        | (s : (l = 2 * v + 1, flip l = 2 * v)) -> (
+          | g -> n (second_on (t (2 * v)) (t (2 * v + 1)) (true_at t s.0 g)),
+          | g -> n (first_on  (t (2 * v)) (t (2 * v + 1)) (true_at t s.1 g))
+        )
+      )
+
+let round_step :
+  ∀ (f : formula) (v : nat) (t : nat -> flag) ->
+    v < f.n -> free f -> settled f t v -> settled f (next f v t) (v + 1) := opaque
+      | f v t l h s ->
+        on_off (
+          | (b : flag) ->
+            settled f (
+              | (j : nat) ->
+                elim (| (b : flag) -> flag) (
+                  either (t j) (after f (pick f v) j)
+                ) (t j) b
+            ) (v + 1)
+        ) (either (t (2 * v)) (t (2 * v + 1))) (
+          | (y : is_on (either (t (2 * v)) (t (2 * v + 1)))) -> (
+            s.0,
+            s.1.0,
+            | w c ->
+              by_cases (
+                or (is_on (t (2 * w))) (is_on (t (2 * w + 1)))
+              ) (same_or_not w v) (
+                | (e : w = v) ->
+                  along (
+                    | (z : nat) -> or (is_on (t (2 * z))) (is_on (t (2 * z + 1)))
+                  ) (back e) (
+                    either_cases (
+                      or (is_on (t (2 * v))) (is_on (t (2 * v + 1)))
+                    ) (t (2 * v)) (t (2 * v + 1)) (| g -> left g) (| g -> right g) y
+                  )
+              ) (| (u : w = v -> void) -> s.1.1 w (below w v c u))
+          )
+        ) (
+          | (y : is_on (either (t (2 * v)) (t (2 * v + 1))) -> void) ->
+            added f t v (pick f v) s (
+              picked f v l h
+            ) (
+              neither t (pick f v) v (picked f v l h).0 y
+            ).0 (neither t (pick f v) v (picked f v l h).0 y).1
+        )
+
+let all_rounds :
+  ∀ (f : formula) -> free f -> ∀ (v : nat) -> v ≤ f.n -> settled f (rounds f v) v :=
+  opaque
+    | f h -> elim (| (v : nat) -> v ≤ f.n -> settled f (rounds f v) v) (
+      | b -> (
+        | i j g r -> absurd (is_on off) g,
+        | m g k   -> g,
+        | w c     -> absurd (or (is_on off) (is_on off)) c
+      )
+    ) (
+      | (v : nat) (r : v ≤ f.n -> settled f (rounds f v) v) (b : v + 1 ≤ f.n) ->
+        round_step f v (rounds f v) b h (r b)
+    )
+
+// A literal of each variable is in t, so a literal or its negation is.
+let one_side :
+  ∀ (t : nat -> flag) (l v : nat) ->
+    sides l v (flip l) -> or (is_on (t (2 * v))) (is_on (t (2 * v + 1))) ->
+    or (is_on (t l)) (is_on (t (flip l))) := opaque
+      | t l v c g ->
+        by_cases (or (is_on (t l)) (is_on (t (flip l)))) c (
+          | (s : (l = 2 * v, flip l = 2 * v + 1)) ->
+            by_cases (
+              or (is_on (t l)) (is_on (t (flip l)))
+            ) g (| x -> left (true_at t (back s.0) x)) (
+              | x -> right (true_at t (back s.1) x)
+            )
+        ) (
+          | (s : (l = 2 * v + 1, flip l = 2 * v)) ->
+            by_cases (or (is_on (t l)) (is_on (t (flip l)))) g (
+              | x -> right (true_at t (back s.1) x)
+            ) (| x -> left (true_at t (back s.0) x))
+        )
+
+let present :
+  ∀ (f : formula) (t : nat -> flag) ->
+    settled f t f.n ->
+    ∀ (l : nat) -> l < 2 * f.n -> or (is_on (t l)) (is_on (t (flip l))) := opaque
+      | f t s l b -> present_at f t s l (variable l).0 b (variable l).1
+
+let present_at :
+  ∀ (f : formula) (t : nat -> flag) ->
+    settled f t f.n ->
+    ∀ (l v : nat) ->
+    l < 2 * f.n -> sides l v (flip l) -> or (is_on (t l)) (is_on (t (flip l))) := opaque
+      | f t s l v b c -> one_side t l v c (s.1.1 v (side_below f.n l v b c).1)
+
+// The last round is an assignment that satisfies f.
+let finished :
+  ∀ (f : formula) (t : nat -> flag) ->
+    settled f t f.n -> (assignment f t, satisfies f t) := opaque
+      | f t s -> (
+        | l b -> (
+          s.1.0 l,
+          | (u : is_on (t l) -> void) ->
+            by_cases (is_on (t (flip l))) (present f t s l b) (
+              | x -> absurd (is_on (t (flip l))) (u x)
+            ) (| x -> x)
+        ),
+        | k c ->
+          by_cases (
+            or (is_on (t (f.one k))) (is_on (t (f.other k)))
+          ) (present f t s (f.one k) (f.within k c).0) (| x -> left x) (
+            | (x : is_on (t (flip (f.one k)))) ->
+              right (
+                s.0 (flip (f.one k)) (f.other k) x (
+                  from_edge (implications f) (2 * f.n) (flip (f.one k)) (f.other k) (
+                    clause_edge f k (flip (f.one k)) (f.other k) c (
+                      left (back (flip_flip (f.one k)), refl)
+                    )
+                  )
+                )
+              )
+          )
+      )
+
+// The rounds build an assignment if no literal leads to its negation and back.
+let {pub} solved :
+  ∀ (f : formula) -> free f -> (assignment f (solution f), satisfies f (solution f)) :=
+  opaque
+    | f h -> finished f (solution f) (all_rounds f h f.n refl)
+
+// Aspvall, Plass and Tarjan: f is satisfiable exactly if no literal leads to its
+// negation and back.
+let {pub} two_sat :
+  ∀ (f : formula) -> (free f -> satisfiable f, satisfiable f -> free f) :=
+  | f -> (
+    | h         -> (solution f, solved f h),
+    | s l b p q -> unsatisfiable f l b p q s
+  )
+
+// The values x, y and z at 0, 1 and 2.
+let three : nat -> nat -> nat -> nat -> nat :=
+  | x y z k ->
+    elim (| (k : nat) -> nat) x (
+      | (k r : nat) -> elim (| (k : nat) -> nat) y (| (k s : nat) -> z) k
+    ) k
+
+let three_below : ∀ (x y z b k : nat) -> x < b -> y < b -> z < b -> three x y z k < b :=
+  opaque
+    | x y z b k p q r ->
+      elim (| (k : nat) -> three x y z k < b) p (
+        | (k : nat) (h : three x y z k < b) ->
+          elim (| (k : nat) -> three x y z (k + 1) < b) q (
+            | (k : nat) (g : three x y z (k + 1) < b) -> r
+          ) k
+      ) k
+
+// The values w, x, y and z at 0, 1, 2 and 3.
+let four : nat -> nat -> nat -> nat -> nat -> nat :=
+  | w x y z k -> elim (| (k : nat) -> nat) w (| (k r : nat) -> three x y z k) k
+
+let four_below :
+  ∀ (w x y z b k : nat) -> w < b -> x < b -> y < b -> z < b -> four w x y z k < b :=
+  opaque
+    | w x y z b k o p q r ->
+      elim (| (k : nat) -> four w x y z k < b) o (
+        | (k : nat) (h : four w x y z k < b) -> three_below x y z b k p q r
+      ) k
+
+// All four clauses of x and y. Each assignment makes one of them false.
+let {pub} all_four : formula := (
+  2,
+  4,
+  four 0 1 0 1,
+  four 2 2 3 3,
+  | k c -> (
+    four_below 0 1 0 1 4 k refl refl refl refl,
+    four_below 2 2 3 3 4 k refl refl refl refl
+  ),
+)
+
+// x leads to y and y to not x, and not x leads to y and y to x.
+let {pub} no_assignment : satisfiable all_four -> void :=
+  | s ->
+    unsatisfiable all_four 0 refl (
+      onward all_four 0 2 1 refl refl (direct all_four 2 1 refl)
+    ) (onward all_four 1 2 0 refl refl (direct all_four 2 0 refl)) s
+
+// One variable and the clause not x or not x.
+let {pub} negative : formula := (
+  1,
+  1,
+  | (k : nat) -> 1,
+  | (k : nat) -> 1,
+  | k c       -> (refl, refl)
+)
+
+// x leads to not x, so round 0 makes not x true.
+let {pub} negative_solution :
+  (is_on (solution negative 0) -> void, is_on (solution negative 1)) := (
+    | h -> h,
+    refl
+  )
+
+let x_false : assignment negative (| (l : nat) -> equal l 1) := opaque elim (
+  | (l : nat) -> l < 2 -> exactly_one (| (l : nat) -> equal l 1) l
+) (
+  | b -> (
+    | h g -> h,
+    | u   -> refl
+  )
+) (
+  | (l : nat) (r : l < 2 -> exactly_one (| (l : nat) -> equal l 1) l) ->
+    elim (| (l : nat) -> l + 1 < 2 -> exactly_one (| (l : nat) -> equal l 1) (l + 1)) (
+      | b -> (
+        | h g -> g,
+        | u   -> absurd (is_on (equal 0 1)) (u refl)
+      )
+    ) (
+      | (l : nat) (s : l + 1 < 2 -> exactly_one (| (l : nat) -> equal l 1) (l + 1))
+        (b : l + 2 < 2) -> absurd (exactly_one (| (l : nat) -> equal l 1) (l + 2)) b
+    ) l
+)
+
+// x leads to its negation only one way: x false satisfies the clause.
+let {pub} one_way : type 0 :=
+  ∀ (f : formula) (l : nat) -> l < 2 * f.n -> path f l (flip l) -> satisfiable f -> void
+
+let {pub} needs_return : one_way -> void :=
+  | c -> c negative 0 refl (direct negative 0 1 refl) (
+    | (l : nat) -> equal l 1,
+    x_false,
+    | k c -> left refl
+  )
