@@ -8,11 +8,10 @@
 //
 // A processor with flags branches right behind a comparison. For a second switch it has to
 // make a 0 or 1 of the answer, keep that in a register, and test it there. To compare again
-// takes no longer than that test, if x is there anyway.
+// takes the place of that test. The other operand is a literal.
 //
-// So each reader of the answer has to be a switch, and behind each one in another block
-// somebody else still reads x. Then every such switch gets a comparison of its own, and the
-// first one goes to the flags alone. The other operand is a literal.
+// Every reader of the answer has to be a switch. Either somebody still needs x at the
+// later switch, or a fresh i32 can travel in place of the answer from the first switch.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -32,16 +31,21 @@ let env.package.graph.plain
 
 let env.package.graph.paired
 
+let env.package.graph.splits
+
 // What stand.ends_as says of a block whose switch gets a comparison. 1 and 2 stand there for
 // one that ends early or with another switch, see stand.cut and stand.end_with.
 let own_test := 3
 
-// How many walks over the function there are at most.
+// How many switches we may copy a comparison for, or examine without success.
 let most_walks := 64
 
-// Return how many switches get a comparison of their own.
+// The reader makes a value for each use of a literal, even a shared one.
+// Reserve room for that value as well as the result of the comparison.
 let {pub} find : bytes -> u32 -> u32 :=
-  | b reached -> each b reached 0 most_walks 0
+  | b reached -> match splits.free_values b / 2 with
+    | n when n < most_walks -> each b reached 0 n 0
+    | _                     -> each b reached 0 most_walks 0
 
 let each : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b reached k left found -> match k with
@@ -51,12 +55,9 @@ let each : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let n := flow.nth b reached k;
       match asked_before b n with
         | 0 -> each b reached (k + 1) left found
-        | v -> match all_follow b reached 0 (v - 1) true with
-          | false -> each b reached (k + 1) (left - 1) found
-          | true  -> (
-            let _ := put (b, stand.ends_as n, own_test);
-            each b reached (k + 1) (left - 1) (found + 1)
-          )
+        | v -> match mark_all b reached 0 (v - 1) left 0 with
+          | 0 -> each b reached (k + 1) (left - 1) found
+          | m -> each b reached (k + 1) (left - m) (found + m)
     )
 
 // One more than the key of the switch of a block, if it is such a comparison of another
@@ -65,6 +66,7 @@ let asked_before : bytes -> u32 -> u32 :=
   | b n -> (
     let last := flow.ending b n;
     match code.operation b last with
+      | 24 when get (b, stand.ends_as n) = own_test -> 0
       | 24 -> (
         let v := cells.load b (last + 2);
         match homes.block b v = n with
@@ -91,31 +93,81 @@ let is_literal : bytes -> u32 -> bool :=
     | 0  -> false
     | at -> code.operation b at = 0
 
-// Whether only switches read the answer v, and its first operand lasts at all of them.
-let all_follow : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
-  | b reached k v so_far -> match so_far with
-    | false -> false
-    | true  -> match k with
-      | _ when k = reached -> true
-      | _ -> (
-        let n    := flow.nth b reached k;
-        let last := flow.ending b n;
-        let from := flow.start b n |> code.after_list b;
-        let fine := match true with
-          | _ when reads_within b from last v -> false
-          | _ when on_edges b last v          -> false
-          | _ when ends_with b last v         -> follows b reached n last v
-          | _                                 -> true;
-        all_follow b reached (k + 1) v fine
-      )
+let reading := (
+  | unchanged
+  | later_switch
+  | needs_answer
+)
 
-// An ending that reads v is a switch on it, in the block of v or where x lasts.
-let follows : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b reached n last v -> match code.operation b last with
-    | 24 -> match homes.block b v = n with
+let reader : bytes -> u32 -> u32 -> reading :=
+  | b n v -> (
+    let last := flow.ending b n;
+    let from := flow.start b n |> code.after_list b;
+    match true with
+      | _ when splits.takes b n v         -> needs_answer
+      | _ when reads_within b from last v -> needs_answer
+      | _ when on_edges b last v          -> needs_answer
+      | _ when ends_with b last v -> match code.operation b last with
+        | 24 when homes.block b v = n -> unchanged
+        | 24 -> later_switch
+        | _  -> needs_answer
+      | _                         -> unchanged
+  )
+
+// Writing a comparison gives v a new number. A switch on another path
+// must not read that number. Mark all its switches together or none.
+// Only the switches we would change wait for the rest of the walk.
+let mark_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k v left count -> match k with
+    | _ when k = reached -> count
+    | _ -> (
+      let n := flow.nth b reached k;
+      match reader b n v with
+        | unchanged    -> mark_all b reached (k + 1) v left count
+        | needs_answer -> 0
+        | later_switch -> match count with
+          | _ when count = left -> 0
+          | _ when follows b reached n v ->
+            mark_all b reached (k + 1) v left (count + 1) |> mark b n
+          | _                            -> 0
+    )
+
+let mark : bytes -> u32 -> u32 -> u32 :=
+  | b n total -> match total with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (b, stand.ends_as n, own_test);
+      total
+    )
+
+let follows : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b reached n v -> (
+    let at := stand.definition b v;
+    let x  := cells.load b (at + 2);
+    match can_replace b at x v with
       | true  -> true
-      | false -> lasts b reached 0 n (cells.load b (stand.definition b v + 2))
-    | _  -> false
+      | false -> lasts b reached 0 n x
+  )
+
+// A fresh word, its comparison and the switch are consecutive. The literal
+// on the right can have its own instruction between the first two.
+let can_replace : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at x v -> match stand.definition b x with
+    | 0 -> false
+    | made when code.type b at = 0 -> (
+      let last := code.after b at;
+      match code.operation b last with
+        | 24 when cells.load b (last + 2) = v -> (
+          let next := code.after b made;
+          match next with
+            | _ when next = at -> true
+            | _ when next = stand.definition b (cells.load b (at + 4)) ->
+              code.after b next = at
+            | _                                                        -> false
+        )
+        | _                                   -> false
+    )
+    | _                            -> false
 
 // Whether a block that n dominates still reads x, or n itself.
 let lasts : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
