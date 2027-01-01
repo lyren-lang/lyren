@@ -196,6 +196,8 @@ bindings do not enter the native operation table or recorded runs.
 A handler that removes `process` must answer `take_variable` as well as `run_program`
 and `run_command`. A recorded run gives the value without any extra line break.
 See [EFF.HOST.081 and EFF.HOST.082](../.x/tests/effects/host/waits.lyr).
+In the same way one that removes `fs.read` must also answer `map_open`, `map_bytes` and
+`drop_map`, see [EFF.HANDLE.217 to EFF.HANDLE.219](../.x/tests/effects/handlers/host.lyr).
 
 A clause for `run_command`, `pour_file`, `pour_input` or `take_text` answers it with and without
 `async`, as [EFF.HOST.052](../.x/tests/effects/host/waits.lyr) shows. A recorded run has
