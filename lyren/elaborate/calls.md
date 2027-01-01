@@ -188,7 +188,9 @@ computation up. So the marked arrow has the number of a function that runs once 
 start, and a second `force x` on one path is an ownership error. The effects belong to the
 force, so a function that forces its input has them in its type. A local waits in the
 same way, as in `let later : lazy (u32 / log) := work ();`. The name of a lazy input goes
-on as it is where another function expects one.
+on as it is where another function expects one. An [owner without a
+name](owned_paths.md#an-owner-that-a-call-borrows) in the argument lives as long as the
+body: the force makes it and ends it.
 
 The parse filter knows the callee by its name alone. So a function that an expression uses
 in any other way than by a call with all its lazy inputs keeps the word, which is

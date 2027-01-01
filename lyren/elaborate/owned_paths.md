@@ -335,6 +335,13 @@ owner is made at the first poll and belongs to the state of the future. It ends 
 result, with a failure or when the future is cancelled, and a future that nobody polls
 never makes it. See [RUN.PROG.880 to 883](../.x/tests/evaluation/programs/unnamed_futures.lyr).
 
+So is the body of a [lazy input or local](calls.md#lazy-inputs). In `pick ready (look
+(view (file 3)))` only `force` makes the owner, which ends before `force` returns, also
+when the body fails. The row of the input needs the effects of the destructor. The
+parse filter writes the clause around such a body behind the nodes of the source, so the
+search for these expressions covers all nodes that it made. See
+[MEM.BORROW.799 to 808](../.x/tests/ownership/borrows/unnamed_lazies.lyr).
+
 The input of a pipeline is lent in the same way, as in `file 3 |> look` or `open 3 |> view |>
 look`. It runs before the other inputs of its call, so it ends behind their owners, and nothing
 has to stand on its left. A stage that is a function of the unit becomes the call before the
