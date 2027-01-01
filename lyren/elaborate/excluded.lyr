@@ -102,18 +102,20 @@ let prompt_inputs : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when opposite (is_arrow e arrow)  -> prior
     | _ -> (
       let input := type_first e arrow;
-      let found := prompt_in_type e input prior (number_walk e) at;
+      let found := prompt_in_type e input prior (number_walk e) at true;
       let out   := resolve e (type_second e arrow);
       match true with
         | _ when is_arrow e out -> prompt_inputs e out found at
         | _ when opposite (holds_part (type_kind e out)) -> found
-        | _ when 0 < prompt_in_type e out 0 (number_walk e) at ->
+        | _ when 0 < prompt_in_type e out 0 (number_walk e) at false ->
           unsupported e missing_effect_set at
-        | _                                                    -> found
+        | _                                                          -> found
     )
 
-let prompt_in_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e ty found walk at -> (
+// A returned callback can still be checked where it is supplied. Only
+// an arrow's input can hide a promise from that later call.
+let prompt_in_type : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | e ty found walk at input -> (
     let t    := resolve e ty;
     let kind := type_kind e t;
     match true with
@@ -121,15 +123,32 @@ let prompt_in_type : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when seen e t walk              -> found
       | _ when opposite (branch e at)     -> found
       | _ -> (
-        let more := match is_arrow e t with
-          | true  -> prompt_letters e (names_of (type_effects e t)) found at
-          | false -> found;
-        let left := prompt_in_type e (type_first e t) more walk at;
-        let _    := ascend e 0;
+        let arrow := is_arrow e t;
+        let more  := match true with
+          | _ when opposite input -> found
+          | _ when arrow -> prompt_callback e (names_of (type_effects e t)) found at
+          | _            -> found;
+        let first := type_first e t;
+        let left  := match true with
+          | _ when input -> prompt_in_type e first more walk at true
+          | _ when arrow -> prompt_in_type e first more (number_walk e) at true
+          | _            -> prompt_in_type e first more walk at false;
+        let _ := ascend e 0;
         match holds_second kind with
           | false -> left
-          | true  -> prompt_in_type e (type_second e t) left walk at
+          | true  -> prompt_in_type e (type_second e t) left walk at input
       )
+  )
+
+// Solving the letters checks only the entries supplied by the argument.
+// The operations already in the row need the same immediate answer.
+let prompt_callback : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e names found at -> (
+    let more := prompt_letters e names found at;
+    let _    := match more = found with
+      | true  -> 0
+      | false -> prompt_entries e names true;
+    more
   )
 
 let prompt_letters : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -203,8 +222,28 @@ let swap_prompt : bytes -> (u32, u32) -> (u32, u32) :=
     (names, pending)
   )
 
-// Only the clause made for a with body runs under that handler. A closure,
-// future or function returned by a call may run elsewhere or never run.
+// A future passed straight to await runs under the current handlers.
+// A join keeps each child's handler until that same await.
+let awaited_here : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match holder_of b e node (node + 20) with
+    | 0 -> false
+    | outer when node_is b outer tree_group -> awaited_here b e outer
+    | outer when parent_of b outer tree_select node ->
+      word_code b (next_sibling b node) = 21
+    | outer when node_is b outer tree_tuple -> joined_here b e outer
+    | _                                     -> false
+
+let joined_here : bytes -> bytes -> u32 -> bool :=
+  | b e node -> match holder_of b e node (node + 20) with
+    | 0 -> false
+    | call when node_is     b call tree_group -> joined_here b e call
+    | call when node_is_not b call tree_apply -> false
+    | call when making_word b e (first_child b call) = word_join ->
+      awaited_here b e call
+    | _                                                          -> false
+
+// A constructor can solve a row of the enclosing call while checking its
+// payload. It never calls that payload, so the enclosing call still owes it.
 let end_value_prompt : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
   | b e node before made -> (
     let (names, pending) := swap_prompt e before;
@@ -212,6 +251,14 @@ let end_value_prompt : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
       | _ when names = 0     -> true
       | _ when has_verdict e -> true
       | 12 -> clause_body b (first_child b node) = load_word e elaborate_answered_body
+      | _ when build_constructor b e (unwrapped b (first_child b node)) -> (
+        let _ := call_prompt e pending;
+        true
+      )
+      | _ when type_kind e (resolve e made) = type_future ->
+        match making_word b e (first_child b node) with
+          | 0 -> false
+          | _ -> awaited_here b e node
       | _ when keeps_functions e made -> false
       | _ -> names_within e pending (names_of (load_word e region_ran));
     match within with
@@ -290,20 +337,20 @@ let prompt_clauses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           match may_suspend e word with
             | true  -> reject_rule e rule_effect at
             | false -> (
-              let _ := prompt_outward e (names_of word);
+              let _ := prompt_entries e (names_of word) false;
               prompt_clauses b e later next (names_but e names entry 0) at
             )
         )
     )
 
 // A request in the answering clause runs outside this handler.
-let prompt_outward : bytes -> u32 -> u32 :=
-  | e names -> match names with
+let prompt_entries : bytes -> u32 -> bool -> u32 :=
+  | e names pending -> match names with
     | 0 -> 0
     | _ -> (
       let entry := first_name e names;
       let _     := match comes_back entry effect_asks with
         | false -> 0
-        | true  -> require_prompt e entry false;
-      prompt_outward e (later_names e names)
+        | true  -> require_prompt e entry pending;
+      prompt_entries e (later_names e names) pending
     )
