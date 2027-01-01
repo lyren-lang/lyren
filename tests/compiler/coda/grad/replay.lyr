@@ -17,14 +17,15 @@ let env.core.effect.(diverge, fail, state)
 let env.core.failure.(oom)
 let env.core.mem.(alloc, ref)
 let env.core.num.(u32)
-let env.core.option.(none, some)
+let env.core.option.(none, option, some)
 let env.core.result.(err, ok)
 let env.core.task.(async)
 let env.core.text.(str, string)
 let env.std.(
   fs,
   host.(
-    argument, command, exit, failure, print, program, reason, success, with_argument
+    argument, command, exit, failure, in_directory, print, program, reason, success,
+    with_argument, with_environment, with_input, with_input_from, with_output_to
   ),
   process, text,
 )
@@ -72,7 +73,7 @@ let rows_of :
 
 let rows_from :
   str -> str -> u32 -> u32 -> ref places ->
-    u32 / async, process, io, alloc, fail oom, diverge, state :=
+    u32 / async, process, fs.read, io, alloc, fail oom, diverge, state :=
   | table rows passed failed at -> match text.cut "\n" rows with
     | none -> (
       let _ := print "${table}: ${passed} passed\n";
@@ -84,7 +85,7 @@ let rows_from :
 
 let row_of :
   str -> str -> ref places ->
-    u32 / async, process, io, alloc, fail oom :=
+    u32 / async, process, fs.read, io, diverge, alloc, fail oom :=
   | table row at -> match table with
     | "values"   -> (
       let (name, rest)    := field row;
@@ -121,34 +122,166 @@ let field : str -> (str, str) :=
     | none             -> (text.trim row, "")
     | some (one, rest) -> (text.trim one, text.trim rest)
 
-// What stages.sh prints about a module.
+// What the evaluator answers for a module behind all stages, or what the stage says that
+// refuses it. The text of grad_settle is a module for the other tools, and the other texts
+// are not.
 let said :
-  string -> str -> ref places -> string / async, process, alloc, fail oom :=
-  | file asked at -> (
-    let shell := program "/bin/sh"
-      |> with_argument "${at.tables}/stages.sh"
-      |> with_places file at
-      |> with_argument "${asked}";
-    match process.output shell with
+  string -> str -> ref places ->
+    string / async, process, fs.read, alloc, fail oom :=
+  | file asked at -> match begun file at with
+    | some why -> why
+    | none     -> match all_stages at with
+      | some why -> why
+      | none     -> answered asked at
+
+let begun :
+  ref string -> ref places ->
+    option string / async, process, fs.read, alloc, fail oom :=
+  | file at -> match assembled file at with
+    | some why -> some why
+    | none     -> (
+      let tool := "${at.coda}/coda_dis";
+      let from := "${at.scratch}/out.cw";
+      let to   := "${at.scratch}/out.0";
+      wrote (joined_streams tool) from to
+    )
+
+let all_stages :
+  ref places -> option string / async, process, fs.read, alloc, fail oom :=
+  | at -> match settled "flatten" 0 at with
+    | some why -> some why
+    | none     -> settled "derive" 2 at
+
+// A stage gives a text that only grad_settle can read. What makes a module of it follows.
+let settled :
+  str -> u32 -> ref places ->
+    option string / async, process, fs.read, alloc, fail oom :=
+  | name n at -> match stage name n at with
+    | some why -> some why
+    | none     -> match stage "settle" (n + 1) at with
+      | some why -> some why
+      | none     -> verified name (n + 2) at
+
+// Each stage reads the text of the one before it.
+let stage :
+  str -> u32 -> ref places ->
+    option string / async, process, fs.read, alloc, fail oom :=
+  | name n at -> (
+    let tool := "${at.grad}/grad_${name}";
+    let from := "${at.scratch}/out.${n}";
+    let to   := "${at.scratch}/out.${n + 1}";
+    wrote (joined_streams tool) from to
+  )
+
+let verified :
+  str -> u32 -> ref places ->
+    option string / async, process, fs.read, alloc, fail oom :=
+  | name n at -> match checked n at with
+    | some why -> some "${name}: no module: ${why}"
+    | none     -> none
+
+let checked :
+  u32 -> ref places -> option string / async, process, fs.read, alloc, fail oom :=
+  | n at -> (
+    let text := "${at.scratch}/out.${n}";
+    match assembled text at with
+      | some why -> some why
+      | none     -> (
+        let tool := "${at.coda}/verify";
+        let from := "${at.scratch}/out.cw";
+        let to   := "${at.scratch}/verified";
+        wrote (joined_streams tool) from to
+      )
+  )
+
+let assembled :
+  ref string -> ref places ->
+    option string / async, process, fs.read, alloc, fail oom :=
+  | text at -> (
+    let tool := "${at.coda}/coda_asm";
+    let to   := "${at.scratch}/out.cw";
+    wrote (joined_streams tool) text to
+  )
+
+// The request stands in front of the module, which is no text.
+let answered :
+  str -> ref places -> string / async, process, alloc, fail oom :=
+  | asked at -> (
+    let request := "${at.scratch}/request";
+    match process.run (joined_request asked request at) with
+      | err cause -> reason cause
+      | ok _      -> evaluated request at
+  )
+
+let joined_request : str -> ref string -> ref places -> command / alloc, fail oom :=
+  | asked request at -> (
+    let image := "${at.scratch}/out.cw";
+    let start := program "/bin/cat"
+      |> with_argument "-"
+      |> with_argument image;
+    start
+      |> with_input "100000 ${asked}\n"
+      |> with_output_to request
+  )
+
+let evaluated :
+  ref string -> ref places -> string / async, process, alloc, fail oom :=
+  | request at -> (
+    let run := program "${at.coda}/evaluate" |> with_input_from request;
+    match process.output run with
       | err cause -> reason cause
       | ok ended  -> "${text.trim (string.view ended.text)}"
   )
 
-// The last line of lyr run.
+// A program whose errors go where its output goes, which the library has no word for.
+let joined_streams : ref string -> command / alloc, fail oom :=
+  | path -> program "/bin/sh"
+    |> with_argument "-c"
+    |> with_argument "exec \"\$0\" \"\$@\" 2>&1"
+    |> with_argument path
+
+// Run a tool from one file into another. Give what it wrote if it did not end with 0.
+let wrote :
+  command -> ref string -> ref string ->
+    option string / async, process, fs.read, alloc, fail oom :=
+  | tool from to -> (
+    let start := tool |> with_input_from from |> with_output_to to;
+    match process.run start with
+      | err cause -> some (reason cause)
+      | ok 0      -> none
+      | ok _ -> match fs.read_to_string to with
+        | err cause -> some (reason cause)
+        | ok why    -> some "${text.trim (string.view why)}"
+  )
+
+// The last line of lyr run. Some refusals name the file as the command does, so it runs in
+// the directory of the file.
 let ran : string -> ref places -> string / async, process, alloc, fail oom :=
   | file at -> (
-    let shell := program "/bin/sh"
-      |> with_argument "${at.tables}/program.sh"
-      |> with_argument at.lyr
-      |> with_argument file;
-    match process.output shell with
+    let (place, leaf) := match text.cut_last "/" (string.view file) with
+      | none      -> (".", string.view file)
+      | some both -> both;
+    let start := full_dialect (joined_streams at.lyr)
+      |> with_argument "${leaf}"
+      |> in_place place;
+    match process.output start with
       | err cause -> reason cause
-      | ok ended  -> "${text.trim (string.view ended.text)}"
+      | ok ended  -> last_line (string.view ended.text)
   )
 
-let with_places : string -> ref places -> command -> command / alloc, fail oom :=
-  | file at start -> start
-    |> with_argument at.grad
-    |> with_argument at.coda
-    |> with_argument file
-    |> with_argument at.scratch
+let full_dialect : command -> command / alloc, fail oom :=
+  | start -> start
+    |> with_argument "run"
+    |> with_argument "--dialect"
+    |> with_argument "full"
+
+let in_place : str -> command -> command / alloc, fail oom :=
+  | place start -> start |> in_directory "${place}" |> with_environment
+
+let last_line : str -> string / alloc, fail oom :=
+  | said -> (
+    let said := text.trim said;
+    match text.cut_last "\n" said with
+      | none           -> "${said}"
+      | some (_, line) -> "${line}"
+  )
