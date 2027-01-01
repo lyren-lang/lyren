@@ -132,6 +132,12 @@ let two : vec u32 (succ (succ zero)) := append u32 (succ zero) one one
 - **Hypotheses.** The declaration of a constructor decides which components
   are of the sum. The payload of `some` at `option (option nat)` is an option,
   but its declaration says `a`, so the method takes no hypothesis for it.
+  After the uniform parameters, a constructor with no further inputs
+  selects its method directly. For a single input declared as a type
+  variable, apply the method to that input directly. Neither case needs
+  the instantiated constructor type during reduction. The [editor
+  regression](../../../tests/compiler/lsp/main.lyr) exercises both methods
+  with 24 parameters and checks the final equality in the same arena.
 
 ## Functions into a sum
 
