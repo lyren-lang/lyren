@@ -39,15 +39,19 @@ even when two large numbers share a long suffix of the limb list.
 - Declaration names are single non-whitespace tokens (or `_` when anonymous)
   and are informational only; all references use integer node IDs.
 
-For `pi`, `lam` and `sigma`, visit the domain, key and body in that order
-before emitting the binder. A binder or polynomial sum has no separate
-variable ID, so that slot holds the previous pending record. For a sum,
-emit the scaled product first and keep its ID in the node slot while
-visiting the rest. No child can refer to its parent in the checked DAG.
-On return, replace the temporary ID with the ID of the `add` node.
-These tail calls preserve child order and use no space per term beyond
-the export table. The
-[CLI checks](../../build/tests/export.lyr) cover both directions of nesting.
+For `pi`, `lam` and `sigma`, visit the domain, key and body in that order.
+For binary nodes, visit the left child before the right. The optional
+proof of a `bound` contributes ID zero when absent. A polynomial sum
+visits its scaled product before the remaining terms.
+
+These records have no variable ID. That slot holds the previous pending
+record and two low bits of its aligned address distinguish the child to
+resume. While visiting the right child, the node slot holds the left ID.
+No child can refer to its parent in the checked DAG. On return, replace
+the temporary ID with the ID of the completed node. A chain of `bound`
+and `joint` nodes can then use the same constant stack space as a single
+addition. See the [deep order proof](../../../tests/compiler/evidence/theorems.lyr)
+and [nested binders](../../build/tests/export.lyr).
 
 ## Node Opcodes
 
