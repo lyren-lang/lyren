@@ -383,3 +383,247 @@ let boxed_payload_returns := (
     heap := "3",
   ),
 )
+
+// A three-arm match over try_send distinguishes ok, full and closed.
+let three_arm_send_error := (
+  id := "MEM.SHARE.677",
+  source := raw """
+    let put : u32 -> mut (sender u32) -> u32 / state :=
+      | x tx -> match try_send x tx with
+        | ok ()           -> 0
+        | err (y, full)   -> y + 100
+        | err (y, closed) -> y + 200
+
+    let main :=
+      | () -> (
+        let (tx, rx) := channel.new 1;
+        let tx := mut tx;
+        let a  := put 1 tx;
+        let b  := put 2 tx;
+        let _  := drop rx;
+        let c  := put 3 tx;
+        (a, b, c)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "(0, 102, 203)", native := pass, heap := "0"),
+)
+
+// Mismatched full/closed arms fall through to _ for both try_send and send.
+let mismatched_send_error_fallback := (
+  id := "MEM.SHARE.678",
+  source := raw """
+    let main :=
+      | () -> (
+        let (tx, rx) := channel.new 1;
+        let tx := mut tx;
+        let _  := try_send (u32 1) tx;
+        let a  := match try_send (u32 2) tx with
+          | err (_, closed) -> u32 111
+          | _               -> 222;
+        let b := match try_send (u32 6) tx with
+          | err (x, closed) -> x
+          | _               -> 222;
+        let _ := drop rx;
+        let c := match try_send (u32 3) tx with
+          | err (_, full) -> u32 111
+          | _             -> 222;
+        let d := match send (u32 4) tx with
+          | err (_, full) -> u32 111
+          | _             -> 222;
+        (a, b, c, d)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(222, 222, 222, 222)",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Owned strings drop cleanly when a mismatched send_error arm falls back to _.
+let owned_mismatch_drops := (
+  id := "MEM.SHARE.679",
+  source := raw """
+    let try_closed : string -> mut (sender string) -> string / state, alloc, fail oom :=
+      | s tx -> match try_send s tx with
+        | err (x, closed) -> x
+        | _               -> "fb1"
+
+    let try_full : string -> mut (sender string) -> string / state, alloc, fail oom :=
+      | s tx -> match try_send s tx with
+        | err (x, full) -> x
+        | _             -> "fb2"
+
+    let send_full :
+      string -> mut (sender string) -> string / async, state, alloc, fail oom :=
+      | s tx -> match send s tx with
+        | err (x, full) -> x
+        | _             -> "fb3"
+
+    let main :=
+      | () -> (
+        let (tx, rx) := channel.new 1;
+        let tx := mut tx;
+        let _  := try_send   "a${1}" tx;
+        let a  := try_closed "b${2}" tx;
+        let _  := drop rx;
+        let b  := try_full "c${3}" tx;
+        let c  := send_full "d${4}" tx;
+        (a, b, c)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(\"fb1\", \"fb2\", \"fb3\")",
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Boxed pairs also drop cleanly when a mismatched send_error arm falls through to _.
+let boxed_pair_mismatch_drops := (
+  id := "MEM.SHARE.680",
+  source := raw """
+    let try_closed :
+      (box u32, string) -> mut (sender (box u32, string)) -> u32 / state :=
+      | p tx -> match try_send p tx with
+        | err ((box n, _), closed) -> n
+        | _                        -> 99
+
+    let try_full : (box u32, string) -> mut (sender (box u32, string)) -> u32 / state :=
+      | p tx -> match try_send p tx with
+        | err ((box n, _), full) -> n
+        | _                      -> 88
+
+    let send_full :
+      (box u32, string) -> mut (sender (box u32, string)) -> u32 / async, state :=
+      | p tx -> match send p tx with
+        | err ((box n, _), full) -> n
+        | _                      -> 77
+
+    let main :=
+      | () -> (
+        let (tx, rx) := channel.new 1;
+        let tx := mut tx;
+        let _  := try_send   (box (u32 10), "a${1}") tx;
+        let a  := try_closed (box (u32 20), "b${2}") tx;
+        let _  := drop rx;
+        let b  := try_full (box (u32 30), "c${3}") tx;
+        let c  := send_full (box (u32 40), "d${4}") tx;
+        (a, b, c)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(99, 88, 77)",
+    drops := ("try_closed", "main", "try_full", "send_full"),
+    native := pass,
+    heap := "4",
+  ),
+)
+
+// Nested send_error patterns in option, tuple, record and option payloads.
+let nested_send_error_patterns := (
+  id := "MEM.SHARE.681",
+  source := raw """
+    let pair_rec := (
+      a : u32,
+      b : u32
+    )
+
+    let tag_opt : option send_error -> u32 :=
+      | x -> match x with
+        | none        -> 0
+        | some full   -> 1
+        | some closed -> 2
+
+    let keep_binder : option u32 -> u32 :=
+      | x -> match x with
+        | some full -> full + 1
+        | none      -> 0
+
+    let check_tuple : () -> (u32, u32) / state, alloc, fail oom :=
+      | () -> (
+        let (tx, rx) := channel.new 0;
+        let tx := mut tx;
+        let a  := match try_send (u32 3, u32 4) tx with
+          | ok ()                -> u32 0
+          | err ((x, y), full)   -> x + y
+          | err ((x, y), closed) -> x * y;
+        let _ := drop rx;
+        let b := match try_send (u32 3, u32 4) tx with
+          | ok ()                -> u32 0
+          | err ((x, y), full)   -> x + y
+          | err ((x, y), closed) -> x * y;
+        (a, b)
+      )
+
+    let check_record : () -> (u32, u32) / state, alloc, fail oom :=
+      | () -> (
+        let (tx, rx) := channel.new 0;
+        let tx := mut tx;
+        let a  := match try_send (pair_rec (a := 2, b := 9)) tx with
+          | ok () -> u32 0
+          | err (pair_rec (a := x, b := y), full)   -> x + y
+          | err (pair_rec (a := x, b := y), closed) -> x * y;
+        let _ := drop rx;
+        let b := match try_send (pair_rec (a := 2, b := 9)) tx with
+          | ok () -> u32 0
+          | err (pair_rec (a := x, b := y), full)   -> x + y
+          | err (pair_rec (a := x, b := y), closed) -> x * y;
+        (a, b)
+      )
+
+    let check_opt_item : () -> (u32, u32) / state, alloc, fail oom :=
+      | () -> (
+        let (tx, rx) := channel.new 0;
+        let tx := mut tx;
+        let a  := match try_send (some (u32 5)) tx with
+          | ok ()                -> u32 0
+          | err (some n, full)   -> n + 10
+          | err (some n, closed) -> n + 20
+          | err (none, _)        -> 99;
+        let _ := drop rx;
+        let b := match try_send (some (u32 5)) tx with
+          | ok ()                -> u32 0
+          | err (some n, full)   -> n + 10
+          | err (some n, closed) -> n + 20
+          | err (none, _)        -> 99;
+        (a, b)
+      )
+
+    let main :=
+      | () -> (
+        let (tx, rx) := channel.new 0;
+        let tx := mut tx;
+        let e1 := match try_send (u32 1) tx with
+          | err (_, e) -> some e
+          | ok ()      -> none;
+        let _  := drop rx;
+        let e2 := match try_send (u32 2) tx with
+          | err (_, e) -> some e
+          | ok ()      -> none;
+        (
+          tag_opt none,
+          tag_opt e1,
+          tag_opt e2,
+          keep_binder (some 5),
+          check_tuple (),
+          check_record (),
+          check_opt_item (),
+        )
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(0, 1, 2, 6, (7, 12), (11, 18), (15, 25))",
+    native := pass,
+    heap := "0",
+  ),
+)
