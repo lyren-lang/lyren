@@ -243,6 +243,8 @@ attack now, and without them the checker accepts it:
 | `note_captured` in [bare_functions.lyr](../../lyren/elaborate/bare_functions.lyr) | `copied_function_digits`, `copied_function_part`, `copied_function_numeral` |
 | `refuses_asked` in [limits.lyr](../../lyren/elaborate/limits.lyr) | `copied_function_made`. Another rule stops `copied_function_later` as well |
 | `ask_callback` in [loanless.lyr](../../lyren/elaborate/loanless.lyr) | `callback_kept_function`, `callback_kept_function_value` |
+| `refuse_returned_loan` in [returned_loans.lyr](../../lyren/elaborate/returned_loans.lyr). `ask_callback` still refuses these as `unsupported region` | `callback_returns_range`, `callback_keeps_older`, `callback_result_letters` |
+| `refuse_kept_input` in [returned_loans.lyr](../../lyren/elaborate/returned_loans.lyr). Without it these are unsupported | `callback_keeps_in_place`, `callback_spawns_reader` |
 | `letter_sent` in [sent.lyr](../../lyren/elaborate/sent.lyr), for a parameter whose note nobody sees | `own_entry_local`, `own_entry_polymorphic` |
 | `keep_numbers` in [open_numbers.lyr](../../lyren/elaborate/open_numbers.lyr) | `number_leaves_function` and the others with `number_leaves` |
 | `unify_products` in [open_numbers.lyr](../../lyren/elaborate/open_numbers.lyr) | `pair_opened_by_generic` |

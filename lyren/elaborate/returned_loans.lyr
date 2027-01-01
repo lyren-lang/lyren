@@ -1,0 +1,227 @@
+// A callback that gives back what its caller lends it for the call, as in
+//
+//   fs.map_read "log" (| data -> some data[0..1])
+//
+// for map_read : ref string -> (bytes -> a / e) -> ... By chapter 26 the loan of an
+// input without a region ends with each call, and a cannot name it. The types alone do
+// not tell that loan from one of a place that lasts longer, so ask_callback in
+// loanless.lyr only knows that a may hold one. A function written at the call shows
+// more: its body is read here for a value that surely holds the input. As in
+// sure_regions.lyr, a proof only makes a verdict clearer. Zero means that nothing is
+// known, never that nothing is given back.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The arguments of a call from this one on. declared is the type that the function has
+// before it takes them.
+let refuse_returned_loan : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e declared argument -> (
+    let t     := resolve e declared;
+    let next  := next_sibling b argument;
+    let input := type_first e t;
+    match true with
+      | _ when argument = 0       -> 0
+      | _ when elaborate_failed e -> 0
+      | _ when braced b argument  -> refuse_returned_loan b e t next
+      | _ when opposite (type_kind e t = type_arrow) -> 0
+      | _ -> match returned_loan b e (unwrapped b argument) input with
+        | 0     -> refuse_returned_loan b e (type_second e t) next
+        | found -> refuse_outlived b e found
+  )
+
+let refuse_outlived : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> reject_because e reason_outlived 0 rule_ownership (node_start b node)
+
+// The node that gives back an input of this function, or zero. The result that the
+// callee declares holds no loan but in what a letter stands for.
+let returned_loan : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e function declared -> match true with
+    | _ when node_is_not b function tree_clauses                 -> 0
+    | _ when opposite (is_arrow e (resolve e declared))          -> 0
+    | _ when opposite (letters_hold e (final_result e declared)) -> 0
+    | _ -> clauses_return b e (first_child b function) declared
+
+// Whether only a type parameter in this type leaves room for a loan.
+let letters_hold : bytes -> u32 -> bool :=
+  | e ty -> match holds_kind e ty type_parameter with
+    | false -> false
+    | true  -> match shows_loan e ty with
+      | true  -> false
+      | false -> opposite (keeps_functions e ty)
+
+let clauses_return : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e clause declared -> match clause with
+    | 0 -> 0
+    | _ -> (
+      let pattern := first_child b (first_child b clause);
+      let after   := after_inputs e declared (count_arguments b pattern 0);
+      let found   := match true with
+        | _ when after = 0        -> 0
+        // The body of this clause is a function that takes the other inputs, and it may
+        // hold the loan until then.
+        | _ when is_arrow e after -> 0
+        | _ -> input_returned b e pattern declared (clause_body b clause);
+      match found with
+        | 0 -> clauses_return b e (next_sibling b clause) declared
+        | _ -> found
+    )
+
+let input_returned : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e pattern declared body -> match pattern with
+    | 0 -> 0
+    | _ when braced b pattern -> 0
+    | _ -> (
+      let t     := resolve e declared;
+      let input := type_first e t;
+      let name  := written_name b pattern;
+      let found := match true with
+        | _ when name = 0 -> 0
+        | _ when opposite (lent_for_call e input) -> 0
+        | _ -> held_input b e body (number_of_name name) proof_depth;
+      match found with
+        | 0 -> input_returned b e (next_sibling b pattern) (type_second e t) body
+        | _ -> found
+    )
+
+// Whether a type is a shared loan that names no region, so that it ends with the call.
+let lent_for_call : bytes -> u32 -> bool :=
+  | e ty -> match shared_loan e ty with
+    | true  -> mask_has (marks_of e ty mark_loan) mark_loan
+    | false -> false
+
+// What mark_meaning says of each use of this binder.
+let number_of_name : u32 -> u32 :=
+  | name -> (name - syntax_node_base) / 20 + 1
+
+// A function value puts this value where it outlasts the call: into a place around the
+// function, a vec that it does not own or a task of a scope around it. So the value
+// may not hold an input that is only lent for the call, as x in | x -> kept := x.
+// Reject one that surely does. Any other one is left to whoever asks. That happens
+// only within a function value or a future, whose own bindings begin at the floor.
+let refuse_kept_input : bytes -> bytes -> u32 -> u32 :=
+  | b e value -> match scope_floor e < capture_floor e with
+    | true  -> refuse_input_from b e value (capture_floor e)
+    | false -> refuse_input_from b e value (scope_floor   e)
+
+let refuse_input_from : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e value i -> match true with
+    | _ when elaborate_failed e             -> 0
+    | _ when opposite (i < binding_count e) -> 0
+    | _ -> (
+      let found := match true with
+        | _ when input_word e i = 0 -> 0
+        | _ when opposite (lent_for_call e (binding_type e i)) -> 0
+        | _ -> held_input b e value (number_of_name (binding_name e i)) proof_depth;
+      match found with
+        | 0 -> refuse_input_from b e value (i + 1)
+        | _ -> refuse_outlived b e found
+    )
+
+// The node in this value that surely holds the input with this mark, see mark_meaning,
+// or zero. A name that a let gives holds what its value does.
+let held_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e written input depth -> (
+    let node  := unwrapped b written;
+    let first := first_child b node;
+    let left  := depth - 1;
+    match node_kind b node with
+      | _ when written = 0   -> 0
+      | _ when depth = 0     -> 0
+      | k when k = tree_name -> match meaning_mark e node with
+        | mark when mark = input -> node
+        | mark when mark - 1 < declared_mark - 1 -> (
+          let binder := syntax_node_base + (mark - 1) * 20;
+          held_input b e (value_of_name b e binder) input left
+        )
+        | _                                      -> 0
+      | k when k = tree_tuple      -> held_among b e first input left
+      | k when k = tree_array      -> held_among b e first input left
+      | k when k = tree_ascription -> held_input b e first input left
+      | k when k = tree_sequence   -> held_input b e (last_sibling b first) input left
+      | k when k = tree_clauses    -> captured_input b e first input
+      | k when k = tree_match ->
+        held_in_arms b e (first_child b (next_sibling b first)) input left
+      | k when k = tree_index -> match selects_range b node with
+        | true  -> held_input b e first input left
+        | false -> 0
+      | k when k = tree_apply -> (
+        let word  := meant_word b e first;
+        let given := first_argument b first;
+        match true with
+          | _ when holds_arguments b e first -> held_among b e given input left
+          | _ when word = word_future        -> captured_input b e given input
+          | _ when word = word_spawn         -> captured_input b e given input
+          | _                                -> 0
+      )
+      | _                     -> 0
+  )
+
+// Whether a call of this head gives a value that holds its arguments.
+let holds_arguments : bytes -> bytes -> u32 -> bool :=
+  | b e head -> match meant_word b e head with
+    | 0 -> makes_declared b e head
+    | 1 -> true
+    | word when word = word_box  -> true
+    | word when word = word_cell -> true
+    | word -> result_word word
+
+let held_among : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e item input depth -> match item with
+    | 0 -> 0
+    | _ -> match held_input b e (component_value b item) input depth with
+      | 0     -> held_among b e (next_sibling b item) input depth
+      | found -> found
+
+let held_in_arms : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e arm input depth -> match arm with
+    | 0 -> 0
+    | _ -> match held_input b e (clause_body b arm) input depth with
+      | 0     -> held_in_arms b e (next_sibling b arm) input depth
+      | found -> found
+
+// What a let gives a name alone, or zero for any other binder. In the let of a value
+// with its type, see ascriptions.lyr, the use is the next node, at the same place.
+let value_of_name : bytes -> bytes -> u32 -> u32 :=
+  | b e binder -> (
+    let next := binder + 20;
+    let from := match true with
+      | _ when node_is_not b next tree_name                -> next
+      | _ when 0 < node_start b next - node_start b binder -> next
+      | _                                                  -> next + 20;
+    let head    := holder_of b e binder from;
+    let binding := holder_of b e head (head + 20);
+    match true with
+      | _ when node_is_not b head tree_patterns        -> 0
+      | _ when node_is_not b binding tree_binding      -> 0
+      | _ when 0 < next_sibling b (first_child b head) -> 0
+      | _                                              -> value_given b binding
+  )
+
+// A use of the input from this node or a later sibling on, in a body that runs later.
+// The function or the future keeps the loan for it. A body that only reads a part, as
+// in data[0], may have a copy of that, see copy_captures.
+let captured_input : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node input -> match true with
+    | _ when node = 0 -> 0
+    | _ when opposite (elaborate_step e 0) -> 0
+    | _ when uses_mark b e node input      -> node
+    | _ -> (
+      let first := first_child b node;
+      let whole := match node_kind b node with
+        | k when k = tree_select -> false
+        | k when k = tree_index  -> selects_range b node
+        | _                      -> true;
+      let inner := match true with
+        | _ when whole -> first
+        | _ when uses_mark b e (unwrapped b first) input -> next_sibling b first
+        | _                                              -> first;
+      match captured_input b e inner input with
+        | 0     -> captured_input b e (next_sibling b node) input
+        | found -> found
+    )
+
+let uses_mark : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node input -> match node_is b node tree_name with
+    | true  -> meaning_mark e node = input
+    | false -> false
