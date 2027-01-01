@@ -30,7 +30,8 @@ let env.package.arch.forms
 let env.package.machine.witness
 
 let env.package.machine.widths.(
-  eight, end_for, four, is_inside, is_inside_wide, is_wide, one, sixteen, two, width
+  eight, end_for, four, is_inside, is_inside_wide, is_wide, one, sixteen, two,
+  wide_shift, width
 )
 
 let env.package.machine.lasts
@@ -476,14 +477,12 @@ let is_far_const : bytes -> u32 -> bool :=
 // Allocation may reuse either input as soon as the sum is made. Delay it
 // only across instructions that leave both registers intact, up to the last access.
 let {pub} defer : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b at stop v i -> match is_wide b with
-    | true  -> false
-    | false -> match code.form b at with
-      | words.pair -> match cells.load b (scales.address v) with
-        | 1 -> defer_pair b at stop v i
-        | 4 -> leave_sum b at v
-        | _ -> false
-      | _          -> false
+  | b at stop v i -> match code.form b at with
+    | words.pair -> match cells.load b (scales.address v) with
+      | 1 -> defer_pair b at stop v i
+      | 4 -> leave_sum b at v
+      | _ -> false
+    | _          -> false
 
 let defer_pair : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b at stop v i -> (
@@ -578,7 +577,7 @@ let {pub} reach : bytes -> u32 -> width -> u32 -> u32 -> (encoder.place, u32) :=
 
 let reach_in : bytes -> u32 -> width -> u32 -> bool -> u32 -> (encoder.place, u32) :=
   | b v many more guarded to -> match is_wide b with
-      | true  -> reach_wide b v many guarded to
+      | true  -> reach_wide b v many more guarded to
       | false -> match v with
         | _ when constants.is_known b v -> fixed b (constants.low b v) many to
         | _ when cells.load b (scales.address v) = 2 -> (
@@ -590,31 +589,51 @@ let reach_in : bytes -> u32 -> width -> u32 -> bool -> u32 -> (encoder.place, u3
           (encoder.at (x, layout.memory + more), next)
         )
 
-let reach_wide : bytes -> u32 -> width -> bool -> u32 -> (encoder.place, u32) :=
-  | b v many guarded to -> match constants.is_known b v with
+let reach_wide : bytes -> u32 -> width -> u32 -> bool -> u32 -> (encoder.place, u32) :=
+  | b v many more guarded to -> match constants.is_known b v with
       | true  -> fixed_at b (constants.low b v) (constants.high b v)
         (is_inside_wide b (constants.low b v) (constants.high b v) many) to
       | false -> match guarded with
-        | true  -> (
-          let (x, next) := debts.mark b to |> values.in_register b v bank.spare;
-          (encoder.at (x, layout.memory), next)
-        )
+        | true  -> match cells.load b (scales.address v) = 2 with
+          | true  -> (
+            let (x, y, k) := parts b (constants.definition b v);
+            (encoder.indexed (x, y, k, layout.memory + more), debts.mark b to)
+          )
+          | false -> (
+            let (x, next) := debts.mark b to |> values.in_register b v bank.spare;
+            (encoder.at (x, layout.memory + more), next)
+          )
         | false -> (
-          let (end_lo, end_hi) := end_for b many;
           let (x, ready) := values.in_register b v bank.spare to;
-          let next := match x = bank.spare with
-            | false ->
-              encoder.literal b bank.spare end_lo end_hi ready
-                |> encoder.compare b 1 x bank.spare
-                |> debts.trap b (branches.jump_if encoder.not_below)
-            | true  ->
-              encoder.push b encoder.rax ready
-                |> encoder.literal b encoder.rax end_lo end_hi
-                |> encoder.compare b 1 bank.spare encoder.rax
-                |> encoder.pop b encoder.rax
-                |> debts.trap b (branches.jump_if encoder.not_below);
+          let next := match wide_shift b with
+            | 0 -> check_wide_end b x many ready
+            | k -> check_wide_pow2 b x k ready |> debts.mark b;
           (encoder.at (x, layout.memory), next)
         )
+
+let check_wide_end : bytes -> u32 -> width -> u32 -> u32 :=
+  | b x many to -> (
+    let (lo, hi) := end_for b many;
+    let cmp := branches.jump_if encoder.not_below;
+    match x = bank.spare with
+      | false -> encoder.literal b bank.spare lo hi to
+        |> encoder.compare b 1 x bank.spare |> debts.trap b cmp
+      | true  -> encoder.push b encoder.rax to |> encoder.literal b encoder.rax lo hi
+        |> encoder.compare b 1 bank.spare encoder.rax |> encoder.pop b encoder.rax
+        |> debts.trap b cmp
+  )
+
+let check_wide_pow2 : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x k to -> (
+    let nz := branches.jump_if encoder.different;
+    match x = bank.spare with
+      | false -> encoder.move b 1 bank.spare x to
+        |> encoder.shift_number b encoder.right 1 bank.spare k |> debts.trap b nz
+      | true  -> encoder.push b encoder.rax to
+        |> encoder.move b 1 encoder.rax bank.spare
+        |> encoder.shift_number b encoder.right 1 encoder.rax k
+        |> encoder.pop b encoder.rax |> debts.trap b nz
+  )
 
 let fixed : bytes -> u32 -> width -> u32 -> (encoder.place, u32) :=
   | b n many to -> fixed_at b n 0 (is_inside b n many) to

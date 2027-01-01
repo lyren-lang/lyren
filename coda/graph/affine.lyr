@@ -1,7 +1,5 @@
-// A single i32 expression as scale * base + offset, modulo 2^32. Stop at
-// any other operation and use its result as the base. A literal leaves
-// one operand to follow. For x + x follow that value just once, so a
-// shared expression still costs one bounded walk.
+// Single i32 affine expression `scale * base + offset` (mod 2^32), or in wide
+// modules exact 64-bit `base + small_offset` (< 16 MiB) with no wrap assumptions.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get)
@@ -25,39 +23,63 @@ let env.package.graph.bounds
 
 let env.package.graph.affine_gaps
 
-// Only in this case does equality modulo 2^32 prove equality of addresses.
-// The count of mcpy and mfill has the width of an address too.
 let {pub} has_word_addresses : bytes -> bool :=
   | b -> get (b, places.wide_memory) = 0
 
-// Zero denotes a constant. Otherwise the first field is one plus the
-// base value, also suitable for indexing the address tables in checks and
-// gather. Their walks stay shorter since they run at each memory access.
 let {pub} address : bytes -> u32 -> (u32, u32, u32) :=
   | b v -> walk b v 1 0 4
 
 let {pub} form : bytes -> u32 -> (u32, u32, u32) :=
   | b v -> walk b v 1 0 8
 
-// The expression at hand stands for scale * v + offset. Resolve learned
-// constants as well as literals, also on the last step of the walk.
 let walk : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | b v scale offset left -> (
     let r := stand.resolve b v;
     match stand.meaning_of r with
-      | stand.known -> (0, 0, offset + scale * stand.low b r)
+      | stand.known -> match has_word_addresses b with
+        | true  -> (0, 0, offset + scale * stand.low b r)
+        | false -> match wk b r offset with
+          | k when k < 16777216 -> (0, 0, offset + k)
+          | _                   -> (v + 1, 1, offset)
       | stand.other_value -> match left with
         | 0 -> (r + 1, scale, offset)
         | _ -> step b (stand.definition b r) r scale offset (left - 1)
   )
 
+let wk : bytes -> u32 -> u32 -> u32 :=
+  | b r off -> match stand.high b r with
+    | 0 when stand.low b r < 16777216 - off -> stand.low b r
+    | _                                     -> 16777216
+
 let step : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | b at v scale offset left -> match at with
     | 0 -> (v + 1, scale, offset)
     | _ -> match cells.load b at with
+      | 257 -> match has_word_addresses b with
+        | false -> wadd b at v offset left
+        | true  -> (v + 1, scale, offset)
       | op when op - 1 < 3 -> pair b at v scale offset left op 1
       | op when op - 9 < 3 -> pair b at v scale offset left op 1
       | _                  -> (v + 1, scale, offset)
+
+let wadd : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at v off left -> (
+    let x := cells.load b (at + 2);
+    let y := cells.load b (at + 4);
+    match wterm b y off with
+      | k when k < 16777216 -> walk b x 1 (off + k) left
+      | _ -> match wterm b x off with
+        | k when k < 16777216 -> walk b y 1 (off + k) left
+        | _                   -> (v + 1, 1, off)
+  )
+
+let wterm : bytes -> u32 -> u32 -> u32 :=
+  | b u off -> (
+    let r := stand.resolve b u;
+    match stand.meaning_of r with
+      | stand.known       -> wk b r off
+      | stand.other_value -> 16777216
+  )
 
 // Normally a tag must give a fixed offset even at unit scale. Only
 // project asks whether it becomes fixed under the enclosing product.
@@ -246,16 +268,14 @@ let {pub} project : bytes -> (u32, u32, u32) -> (u32, u32, u32) :=
     match base with
       | 0                -> form
       | _ when m % 2 = 1 -> form
-      | _ -> match stand.definition b (base - 1) with
+      | _ when has_word_addresses b -> match stand.definition b (base - 1) with
         | 0  -> form
         | at -> match cells.load b at with
           | op when op - 8 < 3 -> pair b at (base - 1) m p 0 op m
           | _                  -> form
+      | _                           -> form
   )
 
-// A projected base can be the other operand's original base. Take
-// that match before dropping a second tag. For example, four times
-// ((x & mask) | tag) can match four times (x & mask) at once.
 let {pub} align :
   bytes -> (u32, u32, u32) -> (u32, u32, u32) -> ((u32, u32, u32), (u32, u32, u32)) :=
   | b x y -> (
@@ -288,11 +308,17 @@ let {pub} relative :
     gap left right
   )
 
-// For one remaining term m*(r + step*i), the difference is fixed
-// when m*step vanishes modulo 2^32. A nonzero second coefficient
-// means two independent inputs. Never use their packed key as a base.
-// An exact difference says nothing about unsigned order.
 let {pub} difference : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> distance :=
+  | b x y -> match has_word_addresses b with
+    | false -> wdiff x y
+    | true  -> ndiff b x y
+
+let wdiff : (u32, u32, u32) -> (u32, u32, u32) -> distance :=
+  | (a, m, p) (c, n, q) -> match a - c with
+    | 0 when m = n -> fixed (p - q)
+    | _            -> unknown
+
+let ndiff : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> distance :=
   | b x y -> (
     let (base, m, n, d) := relative b x y;
     match base with
@@ -321,9 +347,6 @@ let {pub} peak : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> u32 :=
       | _            -> bounds.most
   )
 
-// A projected gap can wrap past zero when some inputs skip the loop.
-// Compare the two projected words as well. Keep the original interval
-// limit and the gap bound, even when the ordered walk is too long.
 let {pub} relative_limit :
   bytes -> (u32, u32, u32) -> (u32, u32, u32) -> u32 -> u32 :=
   | b lower upper limit -> (
@@ -342,8 +365,6 @@ let {pub} relative_limit :
       | _ -> limit
   )
 
-// Streams already use the index into the input progression. Only
-// recover its width. Applying the input stride again could hide a hit.
 let {pub} stream_gap : bytes -> (u32, u32, u32, u32) -> (u32, u32, u32) :=
   | b difference -> (
     let (base, m, n, p) := difference;
@@ -356,9 +377,6 @@ let {pub} stream_gap : bytes -> (u32, u32, u32, u32) -> (u32, u32, u32) :=
       | _ -> (bounds.most, 1, 0)
   )
 
-// Canonical terms of x - y modulo 2^32. Each base is a value number
-// plus one and fits in half a word. Put them in increasing order with
-// the smaller one in the low half. A single term uses just that half.
 let {pub} gap : (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32, u32, u32) :=
   | x y -> (
     let (a, m, p) := x;
@@ -376,13 +394,15 @@ let {pub} gap : (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32, u32, u32) :=
       | _            -> (c + 65536 * a, 0 - n, m, d)
   )
 
-// Bound x - y + bias as an unsigned word. Combine the coefficients of
-// a shared base first. For distinct bases the sign of the second scale
-// does not affect the greatest power of two dividing both scales.
 let {pub} residues : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> u32 -> (u32, u32) :=
-  | b x y bias -> (
-    let (a, m, p) := x;
-    let (c, n, q) := y;
+  | b x y bias -> match has_word_addresses b with
+    | false -> match wdiff x y with
+      | fixed d -> (d + bias, d + bias)
+      | unknown -> (0, bounds.most)
+    | true  -> nres b x y bias
+
+let nres : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> u32 -> (u32, u32) :=
+  | b (a, m, p) (c, n, q) bias -> (
     let start := p - q + bias;
     match a - c with
       | 0 -> (
@@ -396,15 +416,14 @@ let {pub} residues : bytes -> (u32, u32, u32) -> (u32, u32, u32) -> u32 -> (u32,
       )
   )
 
-// Compare fields using the index j in base = r + step*j. Keep the
-// projected value number as the key. Only compare terms expressed in
-// the same index, even when the scale vanishes modulo 2^32.
 let {pub} field : bytes -> u32 -> (u32, u32, u32) :=
-  | b v -> (
-    let (base, m, p) := address b v |> project b;
-    let (scale, offset) := suffix b base m p;
-    (base, scale, offset)
-  )
+  | b v -> match has_word_addresses b with
+    | false -> address b v
+    | true  -> (
+      let (base, m, p) := address b v |> project b;
+      let (scale, offset) := suffix b base m p;
+      (base, scale, offset)
+    )
 
 // Use the same fixed low bits for a residue as for the entry range.
 let suffix : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=

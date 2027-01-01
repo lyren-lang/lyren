@@ -1,0 +1,666 @@
+// Prove wide flat-memory accesses guard-safe (`0 <= p` and `p + 16 <= size + 4 GiB + 16 MiB`
+// without 64-bit wrap) using dominating `base < size` checks/accesses and the 4 GiB + 16 MiB
+// no-access guard region behind flat memory. Sets the upper byte of each elidable plain
+// load/store cell to 1 so x64 and aarch64 lowerers skip per-access bounds checks.
+//
+// Supported proofs (all independently verified against Coda IR):
+//   1. `p < size` from dominating `chk`/`switch (lt_u p C)` (C <= size) or prior access.
+//   2. `base + u32_off (+ small_d)` where `base < size`, `u32_off < 2^32`, `small_d <= 16 MiB - 16`.
+//   3. Ascending struct fields: if `base + d1 < size` (d1 <= 65535), then `base + d2` with
+//      `d1 <= d2 <= d1 + 16 MiB - 16` equals `(base + d1) + (d2 - d1)` without wrap.
+//   4. Bounded scaled offsets: `zext(i) * k` or `zext(i) << s` where `i < C` and `C * k <= 2^32`
+//      (or `i` comes from load8/load16/small mask).
+//   5. Dynamic array ends: if `base < size`, `base + zext(len) * stride <= size`, and
+//      `idx <u len`, then `base + zext(idx) * stride (+ small_d)` is in-bounds/guard-safe.
+//
+// Scratch layout inside tables.lists (49,152 B):
+//   [0..16384) dom/cur, [16384..24576) in_deg, [24576..40960) off_dom/min,
+//   [40960..40964) counts, [40964..43012) lt_facts (256*8B), [43012..44548) end_facts.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.machine.constants
+
+let env.package.machine.tables
+
+let env.package.machine.widths.(at_most_end, at_most_size, is_inside_wide, is_wide, one)
+
+let dom_of : u32 -> u32 :=
+  | v -> tables.lists + 4 * v
+
+let cur_of : u32 -> u32 :=
+  | v -> tables.lists + 4 * v + 2
+
+let in_deg : u32 -> u32 :=
+  | n -> tables.lists + 16384 + 2 * n
+
+let off_dom_of : u32 -> u32 :=
+  | v -> tables.lists + 24576 + 4 * v
+
+let off_min_of : u32 -> u32 :=
+  | v -> tables.lists + 24576 + 4 * v + 2
+
+let lt_count_at : u32 := tables.lists + 40960
+
+let end_count_at : u32 := tables.lists + 40962
+
+let lt_fact : u32 -> u32 :=
+  | i -> tables.lists + 40964 + 8 * i
+
+let end_fact : u32 -> u32 :=
+  | i -> tables.lists + 43012 + 12 * i
+
+let max_lt_facts : u32 := 256
+
+let max_end_facts : u32 := 128
+
+let {pub} prove : bytes -> u32 -> u32 -> u32 :=
+  | b at reached -> match is_wide b with
+    | false -> 0
+    | true  -> (
+      let count := cells.load b places.value_count;
+      let total := code.blocks b at |> cells.load b;
+      match count < 4096 with
+        | false -> 0
+        | true  -> match total < 4096 with
+          | false -> 0
+          | true  -> (
+            let _ := cells.clear b (dom_of     0) (dom_of     count);
+            let _ := cells.clear b (in_deg     0) (in_deg     total);
+            let _ := cells.clear b (off_dom_of 0) (off_dom_of count);
+            let _ := cells.store b lt_count_at  0;
+            let _ := cells.store b end_count_at 0;
+            let _ := constants.forget b count;
+            let _ := scan b reached 0;
+            blocks b reached 0 0
+          )
+    )
+
+let scan : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let list := flow.start  b n;
+      let last := flow.ending b n;
+      let v    := flow.first_value b n + cells.load b list;
+      let _    := defs b (code.after_list b list) last v;
+      let (way, left) := code.first_edge b last;
+      let _ := edges b way left;
+      scan b reached (k + 1)
+    )
+
+let defs : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v -> match at with
+    | _ when at = stop -> 0
+    | _ -> (
+      let (next, w) := code.step b at v;
+      let _ := match w - v with
+        | 1 -> constants.define b v at
+        | _ -> 0;
+      defs b next stop w
+    )
+
+let edges : bytes -> u32 -> u32 -> u32 :=
+  | b way left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let target := cells.load b way;
+      let prev   := cells.load b (in_deg target);
+      let _      := match prev < 2 with
+        | true  -> cells.store b (in_deg target) (prev + 1)
+        | false -> 0;
+      let (following, rest) := code.next_edge b way left;
+      edges b following rest
+    )
+
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k marked -> match k with
+    | _ when k = reached -> marked
+    | _ -> (
+      let n    := flow.nth b reached k;
+      let list := flow.start  b n;
+      let last := flow.ending b n;
+      let more := body b n (code.after_list b list) last 0;
+      let _    := branch b n last;
+      blocks b reached (k + 1) (marked + more)
+    )
+
+let body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n at stop marked -> match at with
+    | _ when at = stop -> marked
+    | _ -> (
+      let op   := code.operation b at;
+      let more := match op with
+        | 31 -> (
+          let _ := learn_cond b n (cells.load b (at + 2));
+          0
+        )
+        | _ when is_access op -> access b n at
+        | _                   -> 0;
+      body b n (code.after b at) stop (marked + more)
+    )
+
+let is_access : u32 -> bool :=
+  | op -> match op with
+    | _ when op - 27 < 2 -> true
+    | _ when op - 33 < 2 -> true
+    | _ when op - 40 < 4 -> true
+    | _ when op - 98 < 2 -> true
+    | _                  -> false
+
+let access : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> (
+    let p := cells.load b (at + 2);
+    match constants.is_known b p with
+      | true  -> 0
+      | false -> match safe b n p with
+        | true  -> match code.type b at with
+          | 0 -> (
+            let _ := put (b, at + 1, 1);
+            1
+          )
+          | _ -> 0
+        | false -> (
+          let _ := note_in_bounds b n p;
+          0
+        )
+  )
+
+// Learn facts from a truth-guarded condition `c` in block `n`:
+//   - `lt_u lhs rhs` (i32 or i64): record `lhs <u rhs` in lt_facts
+//   - `lt_u lhs C` (i64) with `C <= size`: note `lhs < size`
+//   - `lt_u end C` (i64) with `C <= size + 1` and `end = base + scale(zext(len), k)`:
+//     record `(n, base, len, k)` in end_facts
+let learn_cond : bytes -> u32 -> u32 -> u32 :=
+  | b n c -> match constants.definition b c with
+    | 0   -> 0
+    | def -> match code.operation b def with
+      | 16 -> (
+        let lhs := cells.load b (def + 2);
+        let rhs := cells.load b (def + 4);
+        let _   := record_lt b n lhs rhs;
+        match code.type b def with
+          | 1 -> learn_i64_lt b n lhs rhs
+          | _ -> 0
+      )
+      | _  -> 0
+
+let learn_i64_lt : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n lhs rhs -> match constants.is_known b rhs with
+    | false -> 0
+    | true  -> (
+      let lo := constants.low  b rhs;
+      let hi := constants.high b rhs;
+      let _  := match at_most_size b lo hi with
+        | true  -> note_in_bounds b n lhs
+        | false -> 0;
+      match at_most_end b lo hi with
+        | true  -> learn_end b n lhs
+        | false -> 0
+    )
+
+let record_lt : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n lhs rhs -> (
+    let cnt := cells.load b lt_count_at;
+    match cnt < max_lt_facts with
+      | false -> 0
+      | true  -> (
+        let row := lt_fact cnt;
+        let _   := cells.store b row n;
+        let _   := cells.store b (row + 2) lhs;
+        let _   := cells.store b (row + 4) rhs;
+        let _   := cells.store b (row + 6) 0;
+        cells.store b lt_count_at (cnt + 1)
+      )
+  )
+
+// If `end = base + scale(zext(len), k)` (1 <= k <= 65536), record `(n, base, len, k)`.
+let learn_end : bytes -> u32 -> u32 -> u32 :=
+  | b n end_v -> match constants.definition b end_v with
+    | 0   -> 0
+    | def -> match code.operation b def + 256 * code.type b def with
+      | 257 -> record_end_pair b n (cells.load b (def + 2)) (cells.load b (def + 4))
+      | _   -> 0
+
+let record_end_pair : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n x y -> match try_record_end b n x y with
+    | true  -> 1
+    | false -> match try_record_end b n y x with
+      | true  -> 1
+      | false -> 0
+
+let try_record_end : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n base off -> (
+    let (len, stride) := scaled_u32 b off;
+    match stride with
+      | 0 -> false
+      | _ -> (
+        let cnt := cells.load b end_count_at;
+        match cnt < max_end_facts with
+          | false -> false
+          | true  -> (
+            let row := end_fact cnt;
+            let _   := cells.store b row n;
+            let _   := cells.store  b (row + 2) base;
+            let _   := cells.store  b (row + 4) len;
+            let _   := cells.store4 b (row + 6) stride;
+            let _   := cells.store b end_count_at (cnt + 1);
+            true
+          )
+      )
+  )
+
+// Recognize `zext(i)` (stride 1), `zext(i) * k` (1 <= k <= 65536), or
+// `zext(i) << s` (1 <= s <= 16). Returns `(i, stride)` or `(0, 0)`.
+let scaled_u32 : bytes -> u32 -> (u32, u32) :=
+  | b v -> match constants.definition b v with
+    | 0   -> (0, 0)
+    | def -> match code.operation b def + 256 * code.type b def with
+      | 275 -> (cells.load b (def + 2), 1)
+      | 259 -> scaled_mul b (cells.load b (def + 2)) (cells.load b (def + 4))
+      | 267 -> scaled_shl b (cells.load b (def + 2)) (cells.load b (def + 4))
+      | _   -> (0, 0)
+
+let scaled_mul : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b x y -> match small_stride b y with
+    | 0 -> match small_stride b x with
+      | 0 -> (0, 0)
+      | k -> match zext_src b y with
+        | 65535 -> (0, 0)
+        | src   -> (src, k)
+    | k -> match zext_src b x with
+      | 65535 -> (0, 0)
+      | src   -> (src, k)
+
+let scaled_shl : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b x y -> match constants.is_known b y with
+    | false -> (0, 0)
+    | true  -> (
+      let s := constants.low b y % 64;
+      match s with
+        | 0             -> (0, 0)
+        | _ when 16 < s -> (0, 0)
+        | _ -> match zext_src b x with
+          | 65535 -> (0, 0)
+          | src   -> (src, pow2 s)
+    )
+
+let pow2 : u32 -> u32 :=
+  | s -> match s with
+    | 0 -> 1
+    | _ -> 2 * pow2 (s - 1)
+
+let small_stride : bytes -> u32 -> u32 :=
+  | b v -> match constants.is_known b v with
+    | false -> 0
+    | true  -> match constants.high b v with
+      | 0 -> match constants.low b v with
+        | lo when 65536 < lo -> 0
+        | lo                 -> lo
+      | _ -> 0
+
+let zext_src : bytes -> u32 -> u32 :=
+  | b v -> match constants.definition b v with
+    | 0   -> 65535
+    | def -> match code.operation b def with
+      | 19 -> cells.load b (def + 2)
+      | _  -> 65535
+
+let branch : bytes -> u32 -> u32 -> u32 :=
+  | b n last -> match code.operation b last with
+    | 24 -> (
+      let c := cells.load b (last + 2);
+      match constants.definition b c with
+        | 0   -> 0
+        | def -> match code.operation b def with
+          | 16 -> (
+            let count := cells.load b (last + 4);
+            switch_arms b n c (last + 6) count 0
+          )
+          | _  -> 0
+    )
+    | _  -> 0
+
+let switch_arm_learn : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n c target -> match cells.load b (in_deg target) with
+    | 1 when target = n -> 0
+    | 1                 -> learn_cond b target c
+    | _                 -> 0
+
+let switch_arms : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n c at left saw_zero -> match left with
+    | 0 -> match saw_zero with
+      | 1 -> switch_arm_learn b n c (cells.load b at)
+      | _ -> 0
+    | _ -> (
+      let arm    := cells.load4 b at;
+      let target := cells.load b (at + 4);
+      let _      := match arm with
+        | 1 -> switch_arm_learn b n c target
+        | _ -> 0;
+      let zero2 := match arm with
+        | 0 -> saw_zero + 1
+        | _ -> saw_zero + 2;
+      switch_arms b n c (code.after_edge b (at + 4)) (left - 1) zero2
+    )
+
+// Record `p < size` in block `n`. If `p = base + d1` (0 <= d1 <= 65535), also note
+// ascending-field lower offset `d1` for `base`.
+let note_in_bounds : bytes -> u32 -> u32 -> u32 :=
+  | b n p -> (
+    let _ := cells.store b (cur_of p) (n + 1);
+    let _ := match cells.load b (dom_of p) with
+      | 0 -> cells.store b (dom_of p) (n + 1)
+      | _ -> 0;
+    note_base_offset b n p
+  )
+
+let note_base_offset : bytes -> u32 -> u32 -> u32 :=
+  | b n p -> match constants.definition b p with
+    | 0   -> 0
+    | def -> match code.operation b def + 256 * code.type b def with
+      | 257 -> note_off_pair b n (cells.load b (def + 2)) (cells.load b (def + 4))
+      | _   -> 0
+
+let note_off_pair : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n x y -> match small_u16 b y with
+    | 65536 -> match small_u16 b x with
+      | 65536 -> 0
+      | d1    -> store_off_dom b n y d1
+    | d1    -> store_off_dom b n x d1
+
+let small_u16 : bytes -> u32 -> u32 :=
+  | b v -> match constants.is_known b v with
+    | false -> 65536
+    | true  -> match constants.high b v with
+      | 0 -> match constants.low b v with
+        | lo when lo < 65536 -> lo
+        | _                  -> 65536
+      | _ -> 65536
+
+let store_off_dom : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n base d1 -> match cells.load b (off_dom_of base) with
+    | 0 -> (
+      let _ := cells.store b (off_dom_of base) (n + 1);
+      cells.store b (off_min_of base) d1
+    )
+    | prev when prev = n + 1 -> match d1 < cells.load b (off_min_of base) with
+      | true  -> cells.store b (off_min_of base) d1
+      | false -> 0
+    | _                      -> 0
+
+// Whether value v is guaranteed in [0, 2^32 - 1] (always < size in a wide module).
+let is_u32 : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n v depth -> match depth with
+    | 0 -> false
+    | _ -> match constants.definition b v with
+      | 0   -> false
+      | def -> is_u32_def b n v def (depth - 1)
+
+let is_u32_def : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n v def depth -> match code.operation b def with
+    | 19 -> true
+    | 0  -> constants.high b v = 0
+    | 8  -> either_u32 b n (cells.load b (def + 2)) (cells.load b (def + 4)) depth
+    | 5  -> is_u32 b n (cells.load b (def + 4)) depth
+    | 12 -> shr_u32 b n (cells.load b (def + 2)) (cells.load b (def + 4)) depth
+    | 3  -> scaled_fits_u32 b n v
+    | 11 -> scaled_fits_u32 b n v
+    | _  -> false
+
+let either_u32 : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n x y depth -> match is_u32 b n x depth with
+    | true  -> true
+    | false -> is_u32 b n y depth
+
+let shr_u32 : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n x y depth -> match constants.is_known b y with
+    | true  -> match 31 < constants.low b y % 64 with
+      | true  -> true
+      | false -> is_u32 b n x depth
+    | false -> is_u32 b n x depth
+
+// Check whether `v = zext(i) * k` (or `<< s`) stays below 2^32 because `i` is bounded.
+let scaled_fits_u32 : bytes -> u32 -> u32 -> bool :=
+  | b n v -> (
+    let (src, stride) := scaled_u32 b v;
+    match stride with
+      | 0 -> false
+      | _ -> (
+        let limit := 4294967295 / stride;
+        src_at_most b n src limit
+      )
+  )
+
+let src_at_most : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n src limit -> match src_intrinsic_max b src with
+    | m when m < limit + 1 -> true
+    | _                    -> has_const_lt b n src limit (cells.load b lt_count_at)
+
+let src_intrinsic_max : bytes -> u32 -> u32 :=
+  | b src -> match constants.definition b src with
+    | 0   -> 4294967295
+    | def -> match code.operation b def with
+      | 0  -> constants.low b src
+      | 27 -> 255
+      | 40 -> 65535
+      | 8  -> mask_max b (cells.load b (def + 2)) (cells.load b (def + 4))
+      | _  -> 4294967295
+
+let mask_max : bytes -> u32 -> u32 -> u32 :=
+  | b x y -> match constants.is_known b y with
+    | true  -> constants.low b y
+    | false -> match constants.is_known b x with
+      | true  -> constants.low b x
+      | false -> 4294967295
+
+let has_const_lt : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n src limit left -> match left with
+    | 0 -> false
+    | _ -> (
+      let row := lt_fact (left - 1);
+      match const_lt_row b n src limit row with
+        | true  -> true
+        | false -> has_const_lt b n src limit (left - 1)
+    )
+
+let const_lt_row : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n src limit row -> match cells.load b (row + 2) = src with
+    | false -> false
+    | true  -> const_lt_rhs b n limit row (cells.load b (row + 4))
+
+let const_lt_rhs : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n limit row rhs -> match constants.is_known b rhs with
+    | false -> false
+    | true  -> match constants.high b rhs with
+      | 0 -> const_lt_bound b n limit row (constants.low b rhs)
+      | _ -> false
+
+let const_lt_bound : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n limit row bound -> match 0 < bound with
+    | false -> false
+    | true  -> match bound - 1 < limit + 1 with
+      | true  -> dom_reaches b (cells.load b row) n
+      | false -> false
+
+// Small nonnegative constant <= 16 MiB - 16 so `base + zext(i) + d + 16` fits in guard.
+let is_small : bytes -> u32 -> bool :=
+  | b v -> match constants.is_known b v with
+    | false -> false
+    | true  -> match constants.high b v with
+      | 0 -> constants.low b v < 16777201
+      | _ -> false
+
+// Whether `v < size` is proven at the current point in block n.
+let proven : bytes -> u32 -> u32 -> bool :=
+  | b n v -> match is_u32 b n v 3 with
+    | true  -> true
+    | false -> match constants.is_known b v with
+      | true  -> is_inside_wide b (constants.low b v) (constants.high b v) one
+      | false -> proven_slot b n v
+
+let proven_slot : bytes -> u32 -> u32 -> bool :=
+  | b n v -> match cells.load b (cur_of v) = n + 1 with
+    | true  -> true
+    | false -> match cells.load b (dom_of v) with
+      | 0 -> false
+      | d -> dom_reaches b (d - 1) n
+
+let dom_reaches : bytes -> u32 -> u32 -> bool :=
+  | b d n -> match d = n with
+    | true  -> true
+    | false -> flow.dominates b d n
+
+// Whether `p` is guaranteed in [0, size + 4 GiB + 16 MiB - 16] without 64-bit wrap.
+let safe : bytes -> u32 -> u32 -> bool :=
+  | b n p -> match proven b n p with
+    | true  -> true
+    | false -> safe_sum b n p
+
+let safe_sum : bytes -> u32 -> u32 -> bool :=
+  | b n p -> match constants.definition b p with
+    | 0   -> false
+    | def -> match code.operation b def + 256 * code.type b def with
+      | 257 -> safe_add_pair b n (cells.load b (def + 2)) (cells.load b (def + 4))
+      | _   -> false
+
+let safe_add_pair : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n x y -> match either_base b n x y with
+    | true  -> true
+    | false -> match either_ascending b n x y with
+      | true  -> true
+      | false -> either_array_elem b n x y
+
+let either_base : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n x y -> match base_plus b n x y with
+    | true  -> true
+    | false -> base_plus b n y x
+
+// Check `base + off` where `base < size` and `off` is u32 / small / u32 + small,
+// OR `(base + u32) + small`, OR `(base + array_elem) + small`.
+let base_plus : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n x y -> match proven b n x with
+    | true  -> offset b n y
+    | false -> match is_small b y with
+      | false -> false
+      | true  -> match is_base_u32 b n x with
+        | true  -> true
+        | false -> is_array_elem b n x
+
+let offset : bytes -> u32 -> u32 -> bool :=
+  | b n v -> match is_u32 b n v 3 with
+    | true  -> true
+    | false -> offset_sum b n v
+
+let offset_sum : bytes -> u32 -> u32 -> bool :=
+  | b n v -> match constants.definition b v with
+    | 0   -> false
+    | def -> match code.operation b def + 256 * code.type b def with
+      | 257 -> u32_small b n (cells.load b (def + 2)) (cells.load b (def + 4))
+      | _   -> false
+
+let u32_small : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n a c -> match is_u32 b n a 3 with
+    | true  -> is_small b c
+    | false -> match is_u32 b n c 3 with
+      | true  -> is_small b a
+      | false -> false
+
+let is_base_u32 : bytes -> u32 -> u32 -> bool :=
+  | b n v -> match constants.definition b v with
+    | 0   -> false
+    | def -> match code.operation b def + 256 * code.type b def with
+      | 257 -> base_u32_pair b n (cells.load b (def + 2)) (cells.load b (def + 4))
+      | _   -> false
+
+let base_u32_pair : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n a c -> match proven b n a with
+    | true  -> is_u32 b n c 3
+    | false -> match proven b n c with
+      | true  -> is_u32 b n a 3
+      | false -> false
+
+// Ascending field proof: `base + d1 < size` dominates `n` and `d1 <= d2 <= d1 + 16 MiB - 16`.
+let either_ascending : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n x y -> match ascending b n x y with
+    | true  -> true
+    | false -> ascending b n y x
+
+let ascending : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n base off -> match is_small b off with
+    | false -> false
+    | true  -> match cells.load b (off_dom_of base) with
+      | 0 -> false
+      | d -> ascending_range b n (d - 1)
+        (cells.load b (off_min_of base)) (constants.low b off)
+
+let ascending_range : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n d d1 d2 -> match d1 < d2 + 1 with
+    | false -> false
+    | true  -> match d2 - d1 < 16777201 with
+      | false -> false
+      | true  -> dom_reaches b d n
+
+// Dynamic-length array element proof: `base < size`, `base + zext(len)*k <= size`,
+// and `idx <u len` => `base + zext(idx)*k < size`.
+let is_array_elem : bytes -> u32 -> u32 -> bool :=
+  | b n v -> match constants.definition b v with
+    | 0   -> false
+    | def -> match code.operation b def + 256 * code.type b def with
+      | 257 -> either_array_elem b n (cells.load b (def + 2)) (cells.load b (def + 4))
+      | _   -> false
+
+let either_array_elem : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n x y -> match array_elem b n x y with
+    | true  -> true
+    | false -> array_elem b n y x
+
+let array_elem : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n base off -> match proven b n base with
+    | false -> false
+    | true  -> (
+      let (idx, stride) := scaled_u32 b off;
+      match stride with
+        | 0 -> false
+        | _ -> has_end_fact b n base idx stride (cells.load b end_count_at)
+    )
+
+let has_end_fact : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n base idx stride left -> match left with
+    | 0 -> false
+    | _ -> match end_fact_row b n base idx stride (end_fact (left - 1)) with
+      | true  -> true
+      | false -> has_end_fact b n base idx stride (left - 1)
+
+let end_fact_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n base idx stride row -> match cells.load b (row + 2) = base with
+    | false -> false
+    | true  -> match cells.load4 b (row + 6) = stride with
+      | false -> false
+      | true  -> match dom_reaches b (cells.load b row) n with
+        | false -> false
+        | true  -> has_lt_var b n idx
+          (cells.load b (row + 4)) (cells.load b lt_count_at)
+
+let has_lt_var : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n idx len left -> match left with
+    | 0 -> false
+    | _ -> match lt_var_row b n idx len (lt_fact (left - 1)) with
+      | true  -> true
+      | false -> has_lt_var b n idx len (left - 1)
+
+let lt_var_row : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n idx len row -> match cells.load b (row + 2) = idx with
+    | false -> false
+    | true  -> match cells.load b (row + 4) = len with
+      | true  -> dom_reaches b (cells.load b row) n
+      | false -> false

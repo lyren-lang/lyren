@@ -39,36 +39,40 @@ let arena_opens : bytes -> bool :=
 // rt_arena_open(place) -> ()
 let arena_emit_open : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let place := ir_begin_words e f 1 0;
+    let place := ir_begin_sig e f "p" 0;
     let size  := arena_covers o f;
     let _     := match req_has_units o f with
       | false -> 0
       | true  -> arena_emit_ahead e o f;
     let _     := arena_emit_words e f place (runs_top e f) 0 size;
     let lists := match req_has_units o f with
-      | true  -> 4 * small_classes
-      | false -> 4 * req_class_count;
+      | true  -> ptr_bytes_f f * small_classes
+      | false -> ptr_bytes_f f * req_class_count;
     let zero := exact_n e f 0;
-    let _    := arena_emit_zeros e f 4 (4 + lists);
+    let _    := arena_emit_zeros e f (ptr_bytes_f f) (ptr_bytes_f f + lists);
     let _    := match req_has_units o f with
       | false -> 0
       | true  -> (
         let used := arena_used e o f;
         let had  := emit_load32 e f used 0;
-        let _    := emit_store32 e f (heap_addr_at e f place arena_used_at 0) had 0;
+        let at_u := heap_addr_at e f place (arena_used_at_of f) 0;
+        let _    := emit_store32 e f at_u had 0;
         emit_store32 e f used zero 0
       );
     let _ := ir_end_return f 0 0;
     exact_add b e o f rt_arena_open
   )
 
+let arena_used_at_of : bytes -> u32 :=
+  | f -> arena_used_at + 64 * wide_bit_f f
+
 // What the mark covers from the start of the header on: 14 free lists and the place of the
 // next small block with the end, or 25 free lists in a heap without units. The first word
 // says where the heap has never been. With units that goes on, since the runs come back.
 let arena_covers : bytes -> bytes -> u32 :=
   | o f -> match req_has_units o f with
-    | true  -> small_limit_off + 4
-    | false -> 4 + 4 * req_class_count
+    | true  -> wide_small_limit f + ptr_bytes_f f
+    | false -> ptr_bytes_f f * (1 + req_class_count)
 
 // Take the next units for small blocks now if only a few bytes are left. They belong to the
 // program then, and not to each of a thousand short arenas in turn.
@@ -78,37 +82,38 @@ let arena_emit_ahead : bytes -> bytes -> bytes -> u32 :=
     let some   := ir_empty_block e f;
     let apart  := ir_empty_block e f;
     let done   := ir_empty_block e f;
-    let next_p := emit_header e f small_next_off  0;
-    let end_p  := emit_header e f small_limit_off 0;
-    let end    := emit_load32 e f end_p 0;
-    let left   := exact_do e f op_sub end (emit_load32 e f next_p 0);
-    let _      := host_when e f (exact_do e f op_lt_u left (exact_n e f arena_least))
-      few done;
+    let next_p := emit_header e f (wide_small_next  f) 0;
+    let end_p  := emit_header e f (wide_small_limit f) 0;
+    let end    := emit_load_ptr e f end_p 0;
+    let left   := emit_binary e f op_sub end (emit_load_ptr e f next_p 0) 0;
+    let _      := host_when e f
+      (emit_binary e f op_lt_u left (emit_const_ptr e f arena_least 0) 0) few done;
     let _     := ir_enter_block f few;
     let many  := req_units_at_once o;
     let chunk := runs_call e f rt_runs_take (exact_n e f many);
-    let _     := host_when e f chunk some done;
+    let _     := host_when_ptr e f chunk some done;
     let _     := ir_enter_block f some;
-    let _     := emit_store32 e f end_p (file_plus e f chunk (many * unit_bytes)) 0;
-    let _     := host_when e f (exact_do e f op_eq chunk end) done apart;
-    let _     := ir_enter_block f apart;
-    let _     := emit_store32 e f next_p chunk 0;
-    let _     := ir_end_jump f done 0 0;
+    let _     := emit_store_ptr e f end_p
+      (emit_bin_pk e f op_add chunk (many * unit_bytes) 0) 0;
+    let _ := host_when e f (emit_binary e f op_eq chunk end 0) done apart;
+    let _ := ir_enter_block f apart;
+    let _ := emit_store_ptr e f next_p chunk 0;
+    let _ := ir_end_jump f done 0 0;
     ir_enter_block f done
   )
 
 // rt_arena_close(place) -> ()
 let arena_emit_close : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let place := ir_begin_words e f 1 0;
+    let place := ir_begin_sig e f "p" 0;
     let size  := arena_covers o f;
     let _     := match req_has_units o f with
       | false -> arena_emit_words e f (runs_top e f) place 0 size
       | true  -> (
         let _   := arena_give_runs e o f;
-        let had := emit_load32 e f (heap_addr_at e f place arena_used_at 0) 0;
+        let had := emit_load32 e f (heap_addr_at e f place (arena_used_at_of f) 0) 0;
         let _   := emit_store32 e f (arena_used e o f) had 0;
-        arena_emit_words e f (runs_top e f) place 4 size
+        arena_emit_words e f (runs_top e f) place (ptr_bytes_f f) size
       );
     let _ := ir_end_return f 0 0;
     exact_add b e o f rt_arena_close
@@ -138,7 +143,10 @@ let arena_emit_zeros : bytes -> bytes -> u32 -> u32 -> u32 :=
     )
 
 let arena_used : bytes -> bytes -> bytes -> u32 :=
-  | e o f -> exact_n e f (runs_start o + runs_used_off)
+  | e o f -> emit_const_ptr e f (runs_start o + runs_used_of f) 0
+
+let runs_used_of : bytes -> u32 :=
+  | f -> runs_used_off + 20 * wide_bit_f f
 
 // Give all runs of the list back, and go on behind that.
 let arena_give_runs : bytes -> bytes -> bytes -> u32 :=
