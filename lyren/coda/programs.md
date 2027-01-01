@@ -97,6 +97,19 @@ in [the entry programs](../../tests/compiler/coda/next/entry_array_programs.txt)
 
 No checked term makes an array for a length that it computes. Each array in a pair such as `(size : nat, array u8 size)` starts with a closed length, so the longest one in the source is known before the first function is lowered. [sized_arrays.lyr](sized_arrays.lyr) turns the type into an array of that length and a count of the elements in use. It has the two words of a slice, always fits its place, and needs neither the region below nor `fail stack_full`. A function that takes `{n : nat}` or `(n : nat)` has one more instance for it, whose `n` nobody knows. A length such as `size + 1` is one that nobody knows, too, and its array has a count of its own. Such an array has at most 4,096 elements. If they own something, the drop goes through those in use. A shared loan in a pair, as in `(size : nat, ref (array u8 size))`, is the address of the elements and gets its count where the pair takes it, or where a pattern opens a tuple such as `(size, xs)`. An array by value that only such a pattern opens moves into a place for the longest one there. Where a pair takes `box xs`, the block has room for the longest one and the count. A box that was made before has none, nor has another type, and the pair is `unsupported memory`. A tuple or an option of the pair is no such type.
 
+The [frame check](type_walks.lyr) follows the element type of an array
+whether its length is fixed or comes with the value. In
+[`deep_counted_loan`](../../tests/compiler/coda/next/deep_programs.txt),
+an element holds a slice of a local array. The caller must wait for the
+next call to read that slice before giving up its frame.
+
+Conversely, the slices in an array passed by value can all point outside
+the frame while the array itself lives in it. If the next call takes a
+reference to the array, its other inputs must leave that place intact.
+The [array tests](../../tests/compiler/coda/next/entry_array_programs.txt)
+exercise [this check](lent_records.lyr) in `sized_lent_input` and
+`fixed_lent_input`.
+
 A projection of an immutable tuple literal can close the length again.
 The projected array then needs just its address, including for a length
 of zero. If the selected value is a product, [the
