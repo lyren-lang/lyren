@@ -298,6 +298,14 @@ Conversion needs this shape on both sides and still compares the outer
 inputs. The [goal cases](../../../tests/dependent/goals/cases.jsonl)
 exercise a changed domain or result, an implicit input and a written `@ 0`.
 
+Keep the inner key in `fresh_binder` and the universe in `derive_body`
+in locals. [C0](../../bootstrap/c0/core/calling-convention.md) reserves
+frame space for each operand waiting across a call, including operands
+in other branches of the same function. Nesting either computation in
+its consumer can exhaust the stack on the
+[1,025-input comparison](../../../tests/compiler/levels/replay.lyr)
+before the checker reaches the result.
+
 ## Function eta
 
 [Function eta](../../.x/spec/12-kernel.md#eta-for-functions) compares `| x -> e` against `f` at a fresh input (short-circuiting `| x -> f x` for distinct vars and ordinary `x`). Otherwise [`same_at_input`](kernel_calls.lyr) saves the arena cursor, verifies the first new record is a fresh variable, checks `f` is applied to it (or its level wrapper), and verifies the binding maps the clause key to that argument with empty tail ([usages.md](../../../tests/compiler/evidence/usages.md#function-eta)).
