@@ -256,7 +256,7 @@ through the last syntax node. The evaluator reserves another 262,080 bytes for i
 Hash-bucket name
 lookup + cached local slots cost ~520,000 B0 records/turn (1,000 function calls: 0.18 s
 user time on `darwin-01`). Joined sizes: `interpret` = 736,600 / 2,883,583 bytes
-(~145,600 / 465,982 [wide C0](../bootstrap/c0/core/README.md#units-with-more-tokens)
+(~145,600 / 505,982 [wide C0](../bootstrap/c0/core/README.md#units-with-more-tokens)
 tokens); `observe` = 111,900 bytes (~23,200 tokens); `lookup_cost` = 0.28 s run + 0.03 s
 observe on `darwin-01`.
 

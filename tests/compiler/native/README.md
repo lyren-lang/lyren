@@ -346,7 +346,7 @@ reported phase there and the retained files in `DIR/suite-65`.
 | 31–33 | Compare the compatibility and build models, and trap on a modified finite reference. |
 | 34 | Check declaration visibility. |
 | 35 | Compile one unit to the same image with C0 and the wide compiler, and test the latter at 2,883,583 and 2,883,584 source bytes. |
-| 36 | Test the wide compiler at 465,982 and 465,983 tokens. |
+| 36 | Test the wide compiler at 505,982 and 505,983 tokens. |
 | 37 | Run a program of about 220,300 instructions from the wide compiler. Its last function has nested blocks behind more than 220,000 tokens. |
 | 38 | Compile a unit to 554,400 instructions with the wide compiler, and reject one that passes its limit of 555,000. |
 | 39 | Test the wide compiler at 16,384 and 16,385 names. |
