@@ -72,6 +72,7 @@ must fail in its last line:
 | `reject/spanning` | E38 at the cut property for chosen edges of which one may cross the cut, so that e can take its place |
 | `reject/handshake` | E38 at the degrees of a graph as many as its edges, although each edge gives both of its ends a neighbour |
 | `reject/cut_rank` | E38 at each rank kept by a divisible error, although 0 differs by 2 from the matrix with the entry 2 |
+| `reject/mantel` | E38 at the bound for each simple graph, although the complete graph on 3 vertices has 3 edges and 4 * 3 is more than 3 * 3 |
 | `reject/bipartite` | E38 at the colours by parity for each graph with walks from one vertex, although a triangle has none |
 | `reject/eulerian` | E38 at an even degree at each vertex for each walk along each edge once, although the walk along the edge of two vertices has two ends of degree 1 |
 | `reject/regex` | E38 at the derivative that keeps the words of its expression, although it drops their first character |

@@ -32,6 +32,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [handshake.lyr](handshake.lyr) | sets.lyr | The degrees of a graph add up to twice its edges, so an even number of vertices have an odd degree (handshake lemma). The lists of neighbours thus have twice as many entries as there are edges, and Christofides' tour can pair the vertices of odd degree in a spanning tree. No graph has 5 vertices with 3 neighbours each |
 | [bipartite.lyr](bipartite.lyr) | handshake.lyr | Along a walk a colouring with two colours changes at each step, so a graph with a closed walk of odd length has none, and a triangle has none. Two walks of the same parity from one vertex to the ends of an edge rule out each colouring. So with a walk from one vertex to each other one, as breadth-first search finds them, the parities of the walks colour the graph if any colouring does |
 | [cut_rank.lyr](cut_rank.lyr) | handshake.lyr | An integral matrix that agrees with the identity matrix modulo two sends only zero to zero, so its rank is its order. So an integral approximation of a tensor that differs from it by an error in 2 Z keeps the rank of each identity block across a cut (Theorem 2.1 of arithmetic tensor geometry without the norm error). A wire of d values and an index shared by the corners of a triangle keep rank d across each cut |
+| [mantel.lyr](mantel.lyr) | handshake.lyr | A graph on n vertices without a triangle has at most n * n / 4 edges (Mantel, Turán's theorem for r = 2), since the ends of each edge have at most n neighbours together and the square of the sum of the degrees is at most n times the sum of their squares (Cauchy and Schwarz). A graph with more edges has a triangle, and the proof finds one, so a count of the edges shows that a network has one. Two vertices on each side give n * n / 4 edges, and the triangle has more |
 | [eulerian.lyr](eulerian.lyr) | bipartite.lyr | A walk along each edge of a graph once leaves an even degree at each vertex but its ends, and an odd one at each end if the ends differ. So the graph has no or two vertices of odd degree (Euler). A postman, a snow plough or a pen plotter that would go along each line once needs such a graph. The complete graph on four vertices has none, and the triangle has such a walk |
 | [colouring.lyr](colouring.lyr) | pigeonhole.lyr, sets.lyr | The greedy colouring gives each vertex the least colour that none of its earlier neighbours has, so it needs at most d + 1 colours if no vertex has more than d earlier neighbours, and a graph whose vertices have at most d neighbours has a colouring with d + 1 colours. A register allocator such as Chaitin's colours the interference graph of a program so. k vertices that are all next to each other need k colours, so the complete graph on d + 1 vertices needs d + 1. The program colours a triangle with 0, 1 and 2 |
 | [warshall.lyr](warshall.lyr) | sets.lyr | Round k of Warshall's algorithm has the pairs that a walk joins whose vertices between are below k, and round n on a graph on n vertices those that any walk joins. Each round is transitive through the vertices below its number and the least such relation with the edges. Compilers close the calls of a program so, and databases recursive queries. The program finds the way from 0 to 2 along the edges from i to i + 1 and none back |
@@ -386,6 +387,15 @@ fails, the log shows the first line of the reply of the checker below its name.
   paper nor its lower bound per copy: these need real numbers and the asymptotic
   spectrum of tensors. The Lean statements of OpenAI do not cover the general tensor
   bounds either. No counterpart in Mathlib was found.
+- **Triangles.** mantel.lyr counts as handshake.lyr does. `triangle_free r n` asks that
+  no three vertices below n are neighbours of each other, as `SimpleGraph.CliqueFree 3`
+  does. `mantel` gives `4 * edges r n ≤ n * n`, so `mantel_quotient` gives at most
+  `n * n / 4` edges rounded down, as `CliqueFree.card_edgeFinset_le` with
+  `turanNumber_two` does in Mathlib. Mathlib proves Turán's theorem for each r by the
+  Turán graph. The file proves only r = 2, by the degrees. `triangle_found` returns
+  three vertices of a triangle, and `found` applies it to the complete graph on 3
+  vertices. `sides c` joins the two sides of a colouring c, as `turanGraph n 2` does,
+  and has no triangle. `needs_no_triangle` shows that the bound fails without the rule.
 - **Walks along each edge.** eulerian.lyr has the walks of sets.lyr, a vertex for each
   step. `uses p l x v` counts the steps between x and v in either direction, and
   `eulerian` asks that this is 1 for each edge and 0 for each other pair below n, as
