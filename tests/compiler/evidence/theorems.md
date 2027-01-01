@@ -116,6 +116,7 @@ must fail in its last line:
 | `reject/lists` | E38 at parts whose results are joined in the other order by an operation that may not commute |
 | `reject/algebras` | E38 at the fold for each arrow from an initial algebra, also one that does not keep the maps |
 | `reject/folds` | E38 at fusion for any function after foldr, also one that does not turn the steps into each other |
+| `reject/streams` | E38 at `map_iterate` for the stream of iterate from the same start, although map moves each value one step on |
 | `reject/excluded_middle` | E38 at a proof by contradiction for a type that is no proposition |
 | `reject/bernstein` | E38 at a bijection between two sets that have any functions to each other |
 | `reject/small` | E38 at the intersection of a set of sets in the universe of these sets |
