@@ -55,6 +55,11 @@ what the lists of free blocks lead to. [heap_asks.lyr](sources/heap_asks.lyr) ca
 [functions of the world](../../../../lyren/coda/world.md#functions-of-the-world). imports.txt
 has what each of these can touch.
 
+## An enum of many cases
+
+The suite also writes a source and a world with an enum of 1,200 cases. Its tag has to go
+through a function, and the module has to stay below 1,024 bytes.
+
 ## Streams
 
 A source whose name starts with `waits_` is lowered with `WPJT`.
