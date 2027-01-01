@@ -30,7 +30,7 @@ of Preview 1 and in components of WASI 0.2 and 0.3.
 
 ## A program for a processor
 
-Behind an `E` or an `M` in the [request](README.md), a program reads and writes files, lists
+Behind an `E`, an `A` or an `M` in the [request](README.md), a program reads and writes files, lists
 folders, reads file metadata and the standard input, the time and random bytes. The module
 imports these functions of the system, each only if something calls it:
 
@@ -53,8 +53,10 @@ imports these functions of the system, each only if something calls it:
 | Set the mode | `linux 90` | `c "chmod"` |
 
 Coda has had both [kinds of import](../../coda/graph/imports.md) before, and the
-[lifted](../../coda/lift/README.md) programs of the generator use the same numbers. Other
-processors have other numbers in Linux, so a bare `P` still refuses with `unsupported effects`
+[lifted](../../coda/lift/README.md) programs of the generator use the same numbers. Behind an
+`A` the module is for Linux on aarch64. [arm_calls.lyr](arm_calls.lyr) has its numbers and
+the calls with a folder in front of the path, such as `openat`. The mode of a file lies at
+another place there too. More processors have other numbers in Linux, so a bare `P` still refuses with `unsupported effects`
 or `unsupported expression`. A program that waits for a time is refused with each letter, and
 `lyr build` takes it through the [generator](../generate/program.md).
 

@@ -65,8 +65,8 @@ let native_path_at   := 4
 
 let native_path_most := 4095
 
-// 1 if the module may ask Linux for files, and 2 if it may ask macOS. fr_bflag_pos of
-// frames.lyr leaves the word free.
+// 1 if the module may ask Linux for files, 2 if it may ask macOS, and 3 for Linux on
+// aarch64. fr_bflag_pos of frames.lyr leaves the word free.
 let fr_native_off := fr_meta_base + 120
 
 // Tell the lowering that the system is known.
@@ -76,14 +76,21 @@ let native_begin : bytes -> bytes -> u32 :=
       let _ := store_word f st_replay_off (load_word o out_replay_off);
       store_word f fr_native_off (match host_on_mac o with
         | true  -> 2
-        | false -> 1)
+        | false -> match host_on_arm o with
+          | true  -> native_arm_mark
+          | false -> 1)
     )
     | false -> 0
 
 let host_on_native : bytes -> bool :=
-  | o -> match load_word o out_target_off = target_linux with
-    | true  -> true
-    | false -> host_on_mac o
+  | o -> match load_word o out_target_off with
+    | 1 -> true
+    | 4 -> true
+    | 5 -> true
+    | _ -> false
+
+let host_on_arm : bytes -> bool :=
+  | o -> load_word o out_target_off = target_arm
 
 // Whether the operations that read files, the time and random bytes have a lowering.
 let reads_files : bytes -> bool :=
@@ -101,6 +108,7 @@ let native_on_mac : bytes -> bool :=
 let native_origin : bytes -> u32 -> host_origin :=
   | o id -> match host_on_mac o with
     | false -> match id with
+      | _ when host_on_arm o -> arm_origin id
       | 55 -> host_system 271
       | 68 -> host_system 90
       | 69 -> host_system 89
@@ -153,6 +161,7 @@ let native_origin : bytes -> u32 -> host_origin :=
 let native_import_types : bytes -> u32 -> (bytes, bytes) :=
   | o id -> match host_on_mac o with
     | false -> match id with
+      | _ when arm_changes o id -> (arm_types id, "l")
       | 55 -> ("pihwii", "l")
       | 68 -> ("2ih",    "l")
       | 69 -> ("3plh",   "l")
@@ -197,6 +206,11 @@ let native_import_types : bytes -> u32 -> (bytes, bytes) :=
       | 129 -> ("i3ih", "i")
       | 130 -> ("i3ih", "i")
       | _   -> ("ipl", "l")
+
+let arm_changes : bytes -> u32 -> bool :=
+  | o id -> match host_on_arm o with
+    | true  -> 0 < size (arm_types id)
+    | false -> false
 
 let lower_native_operation :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
@@ -436,8 +450,8 @@ let native_stat_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
 let native_store_facts : bytes -> bytes -> bytes -> u32 -> u32 :=
   | o e f buf -> (
     let (mode, size_at, time_at) := match host_on_mac o with
-      | true  -> (emit_load16 e f (file_plus e f buf 4)  0, 96, 48)
-      | false -> (emit_load32 e f (file_plus e f buf 24) 0, 48, 88);
+      | true  -> (emit_load16 e f (file_plus e f buf 4) 0, 96, 48)
+      | false -> (emit_load32 e f (file_plus e f buf (linux_mode_at o)) 0, 48, 88);
     let nanos   := emit_load32 e f (file_plus e f buf (time_at + 8)) 0;
     let size_lo := emit_load32 e f (file_plus e f buf size_at) 0;
     let size_hi := emit_load32 e f (file_plus e f buf (size_at + 4)) 0;
@@ -453,6 +467,12 @@ let native_store_facts : bytes -> bytes -> bytes -> u32 -> u32 :=
     let _ := emit_store32 e f (emit_const32 e f (native_facts_at + 16) 0) sec_lo  0;
     emit_store32 e f (emit_const32 e f (native_facts_at + 20) 0) sec_hi 0
   )
+
+// Where stat of Linux writes the mode. The size and the times have one place on both.
+let linux_mode_at : bytes -> u32 :=
+  | o -> match host_on_arm o with
+    | true  -> 16
+    | false -> 24
 
 // The disk has 4 bytes on macOS, and the mode of the file is right behind them.
 let native_store_identity : bytes -> bytes -> bytes -> u32 -> u32 :=
