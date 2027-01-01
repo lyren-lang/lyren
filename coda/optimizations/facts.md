@@ -53,7 +53,7 @@ Each destructured `leaf`/`node` pays for the rebuilt one (zero new slots; [Q9](o
 - **Fact:** While a `mut` loan lives, no other access touches its range; while a `ref` loan lives, nobody writes there.
 - **Today / Missing:** Next checker checks loans across [one call](../../lyren/elaborate/rules.md). Missing: loans retained in results, loops, and memory-instruction emission.
 - **In Coda / Recheck:** Per-range state tokens split on borrow and join on end; loads forward when origin, interval, and state match. Verifier checks disjoint splits and linear token use.
-- **If wrong / Prior work:** Stale load or lost store. [Stacked Borrows][stacked].
+- **If wrong / Prior work:** Stale load or lost store. [Stacked Borrows][stacked], [Tree Borrows][tree], and [how both differ from Lyren](loans.md).
 
 ```lyren full
 let env.core.(
@@ -378,6 +378,7 @@ Accepted by the next checker: two cases, one compare, no third path (verifier co
 [rules]: https://downloads.haskell.org/ghc/latest/docs/users_guide/exts/rewrite_rules.html
 [stacked]: https://plv.mpi-sws.org/rustbelt/stacked-borrows/
 [stream]: https://doi.org/10.1145/1291151.1291199
+[tree]: https://doi.org/10.1145/3735592
 [trmc]: https://doi.org/10.1145/3571233
 [xi]: https://doi.org/10.1145/277650.277732
 [zig]: https://ziglang.org/documentation/master/#comptime
