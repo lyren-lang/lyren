@@ -93,6 +93,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [merkle.lyr](merkle.lyr) | cases.lyr | One hash stands for a whole tree (Merkle). A short proof for an entry that is not there, or a second tree with the same hash, gives two inputs with one hash. An accepted proof also gives the hash of the tree after a change of its entry. The last hash of a history or a long message is as safe (Merkle and Damgård) |
 | [winternitz.lyr](winternitz.lyr) | powers.lyr | Each digit of a message has a chain of hashes, and a signature shows the value after as many steps as the digit (Winternitz). With a checksum of the digits in digits of its own, a valid signature of another message gives two inputs with one hash, or a value that leads to a shown one. Without enough digits for the checksum, whoever hashes a signature once more signs higher digits. With hashes of 256 bits and digits below 16, as in XMSS and SPHINCS+, the checksum needs 3 digits |
 | [feistel.lyr](feistel.lyr) | sets.lyr, sequence.lyr | Each round of a Feistel network moves the right half of a block to the left and mixes a function of it into the left half. Whatever the functions are, the rounds in the opposite order undo the network, as in DES and Blowfish, and with xor it is a permutation whose rounds the same circuit undoes. Two rounds are no block cipher, since the left halves of the ciphertexts of (l, r) and (k, r) differ as l and k do, but three rounds do not keep this |
+| [modes.lyr](modes.lyr) | feistel.lyr | ECB, CBC and CTR, the modes of a block cipher, decrypt, and CTR needs no inverse of the cipher. ECB shows two equal blocks of a message and CBC need not. Bits flipped in a CBC block or its initial vector are flipped in the next block of the message, and two messages in CTR with one counter give their xor away |
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
 | [categories.lyr](categories.lyr) | propositions.lyr | What a category and a set are, and that functions to a set form one. The next files share this |
 | [yoneda.lyr](yoneda.lyr) | categories.lyr | The transformations of the arrows into x to a presheaf f are the elements of `f x` (Yoneda). So the arrows into an object determine it, and a value is the same as a program in continuation-passing style |
@@ -243,6 +244,12 @@ fails, the log shows the first line of the reply of the checker below its name.
   each number. The statements have no probabilities: that three rounds with random
   functions look like a random permutation (Luby and Rackoff) is no part of them. No
   counterpart in Mathlib was found.
+- **Modes.** modes.lyr has a message as a list of words of feistel.lyr and a cipher
+  with its key as `enc` with the `dec` that undoes it. The blocks of CTR are the cipher
+  of a counter, so `ctr` takes the words of the stream as any function on the numbers.
+  That the padding of a message and its length are checked is no part of the
+  statements, and neither are probabilities: CBC with a random initial vector may
+  still repeat a block by chance. `cbc_hides` shows only that it need not.
 - **Finite sets.** `fin n` is a number with a proof that it is below `n`. Two such proofs
   convert, and an assumed `i` of `fin n` converts to `(i.0, l)` for any proof `l` of
   `i.0 < n`. Lemmas of pigeonhole.lyr still take the two apart explicitly.

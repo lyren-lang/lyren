@@ -1,0 +1,206 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.path.(cong, trans)
+let env.cases.(void)
+let env.sets.(flag, on, is_on)
+let env.sequence.(list, nil, cons)
+let env.feistel.(differ, differ_cancel, word, xor, xor_twice, nothing, all)
+
+// Modes of operation of a block cipher, as for AES. ECB enciphers each block alone,
+// CBC mixes each block with the cipher block before it, and CTR mixes each block with
+// the cipher of a counter. All three decrypt, CTR even with a function that has no
+// inverse. ECB shows where two blocks are equal, and CBC need not. Flipping bits of a
+// CBC block flips the same bits of the next block of the message, and two messages in
+// CTR with one counter give the xor of the messages away.
+
+// A block cipher with its key: enc and the dec that undoes it.
+let {pub} cipher : type 0 := (
+  enc  : word -> word,
+  dec  : word -> word,
+  back : ∀ (b : word) -> dec (enc b) = b
+)
+
+// Xor of bits is associative, and a mask on both sides cancels.
+let differ_assoc : ∀ (a b c : flag) -> differ a (differ b c) = differ (differ a b) c :=
+  opaque (
+    elim (
+      | (a : flag) -> ∀ (b c : flag) -> differ a (differ b c) = differ (differ a b) c
+    ) (| b c -> refl) (
+      elim (
+        | (b : flag) -> ∀ (c : flag) -> differ on (differ b c) = differ (differ on b) c
+      ) (| c -> refl) (
+        elim (
+          | (c : flag) -> differ on (differ on c) = differ (differ on on) c
+        ) refl refl
+      )
+    )
+  )
+
+let {pub} xor_assoc : ∀ (a b c : word) -> xor a (xor b c) = xor (xor a b) c := opaque
+  | a b c -> (| i -> | (n : nat) -> differ_assoc (a n) (b n) (c n) i)
+
+let {pub} xor_cancel : ∀ (a b c : word) -> xor (xor a c) (xor b c) = xor a b := opaque
+  | a b c -> (| i -> | (n : nat) -> differ_cancel (a n) (b n) (c n) i)
+
+// The block at place i, or no bits after the end.
+let {pub} block : nat -> list word -> word :=
+  | i bs ->
+    elim (| (l : list word) -> nat -> word) (| j -> nothing) (
+      | (p : (word, list word)) (r : nat -> word) (j : nat) ->
+        elim (| (k : nat) -> word) p.0 (| (k : nat) (s : word) -> r k) j
+    ) bs i
+
+// ECB: each block alone.
+let {pub} ecb : (word -> word) -> list word -> list word :=
+  | f bs ->
+    elim (| (l : list word) -> list word) nil (
+      | (p : (word, list word)) (r : list word) -> cons (f p.0, r)
+    ) bs
+
+let {pub} ecb_decrypts :
+  ∀ (k : cipher) (ps : list word) -> ecb k.dec (ecb k.enc ps) = ps := opaque
+    | k ps ->
+      elim (| (l : list word) -> ecb k.dec (ecb k.enc l) = l) refl (
+        | (p : (word, list word)) (h : ecb k.dec (ecb k.enc p.1) = p.1) -> (
+          | i -> cons (k.back p.0 i, h i)
+        )
+      ) ps
+
+// Two equal blocks of a message give two equal blocks in ECB.
+let {pub} ecb_repeats :
+  ∀ (f : word -> word) (p : word) (ps : list word) ->
+    block 0 (ecb f (cons (p, cons (p, ps))))
+      = block 1 (ecb f (cons (p, cons (p, ps)))) :=
+  opaque
+    | f p ps -> refl
+
+// CBC: each block is mixed with the cipher block before it, the first one with the
+// initial vector.
+let {pub} cbc : (word -> word) -> word -> list word -> list word :=
+  | e iv ps ->
+    elim (| (l : list word) -> word -> list word) (| c -> nil) (
+      | (p : (word, list word)) (r : word -> list word) (c : word) ->
+        cons (e (xor p.0 c), r (e (xor p.0 c)))
+    ) ps iv
+
+let {pub} uncbc : (word -> word) -> word -> list word -> list word :=
+  | d iv cs ->
+    elim (| (l : list word) -> word -> list word) (| c -> nil) (
+      | (p : (word, list word)) (r : word -> list word) (c : word) ->
+        cons (xor (d p.0) c, r p.0)
+    ) cs iv
+
+let {pub} cbc_decrypts :
+  ∀ (k : cipher) (iv : word) (ps : list word) ->
+    uncbc k.dec iv (cbc k.enc iv ps) = ps := opaque
+      | k iv ps ->
+        elim (
+          | (l : list word) -> ∀ (c : word) -> uncbc k.dec c (cbc k.enc c l) = l
+        ) (| c -> refl) (
+          | (p : (word, list word))
+            (h : ∀ (c : word) -> uncbc k.dec c (cbc k.enc c p.1) = p.1) (c : word) -> (
+              | i ->
+                cons (
+                  trans (
+                    cong (| (t : word) -> xor t c) (k.back (xor p.0 c))
+                  ) (xor_twice p.0 c) i,
+                  h (k.enc (xor p.0 c)) i
+                )
+            )
+        ) ps iv
+
+// With the identity as cipher and no bits as initial vector, CBC turns a message of
+// two blocks of all bits into all bits and then no bits.
+let {pub} identity : cipher := (
+  | b -> b,
+  | b -> b,
+  | b -> refl
+)
+
+let {pub} cbc_repeats : type 0 :=
+  ∀ (k : cipher) (iv p : word) ->
+    block 0 (cbc k.enc iv (cons (p, cons (p, nil))))
+      = block 1 (cbc k.enc iv (cons (p, cons (p, nil))))
+
+let {pub} cbc_hides : cbc_repeats -> void := opaque
+  | t ->
+    elim (| (z : flag) (q : on = z) -> is_on z) refl (
+      cong (| (v : word) -> v 0) (t identity nothing all)
+    )
+
+// The message without its first block.
+let {pub} rest : list word -> list word :=
+  | bs ->
+    elim (| (l : list word) -> list word) nil (
+      | (p : (word, list word)) (r : list word) -> p.1
+    ) bs
+
+// Bits flipped in the initial vector are flipped in the first block of the message.
+let {pub} flips_first :
+  ∀ (d : word -> word) (iv x c : word) (cs : list word) ->
+    uncbc d (xor iv x) (cons (c, cs)) = cons (xor (xor (d c) iv) x, uncbc d c cs) :=
+  opaque
+    | d iv x c cs -> (| i -> cons (xor_assoc (d c) iv x i, uncbc d c cs))
+
+// Bits flipped in a cipher block are flipped in the next block of the message, and the
+// blocks after it stay as they were.
+let {pub} flips :
+  ∀ (d : word -> word) (iv x c b : word) (cs : list word) ->
+    rest (uncbc d iv (cons (xor c x, cons (b, cs))))
+      = cons (xor (xor (d b) c) x, uncbc d b cs) :=
+  opaque
+    | d iv x c b cs -> (| i -> cons (xor_assoc (d b) c x i, uncbc d b cs))
+
+// CTR: each block is mixed with the stream at its place. The stream is the cipher of
+// a counter, and any function will do.
+let {pub} ctr : (nat -> word) -> nat -> list word -> list word :=
+  | s j ps ->
+    elim (| (l : list word) -> nat -> list word) (| n -> nil) (
+      | (p : (word, list word)) (r : nat -> list word) (n : nat) ->
+        cons (xor p.0 (s n), r (n + 1))
+    ) ps j
+
+// CTR decrypts itself.
+let {pub} ctr_decrypts :
+  ∀ (s : nat -> word) (j : nat) (ps : list word) -> ctr s j (ctr s j ps) = ps := opaque
+    | s j ps ->
+      elim (| (l : list word) -> ∀ (n : nat) -> ctr s n (ctr s n l) = l) (| n -> refl) (
+        | (p : (word, list word)) (h : ∀ (n : nat) -> ctr s n (ctr s n p.1) = p.1)
+          (n : nat) -> (| i -> cons (xor_twice p.0 (s n) i, h (n + 1) i))
+      ) ps j
+
+// The xor of two messages, block by block, as long as the shorter one.
+let {pub} xors : list word -> list word -> list word :=
+  | xs ys ->
+    elim (| (l : list word) -> list word -> list word) (| m -> nil) (
+      | (p : (word, list word)) (r : list word -> list word) (m : list word) ->
+        elim (| (l : list word) -> list word) nil (
+          | (q : (word, list word)) (u : list word) -> cons (xor p.0 q.0, r q.1)
+        ) m
+    ) xs ys
+
+// Two messages with one stream: their cipher texts give the xor of the messages.
+let {pub} reused :
+  ∀ (s : nat -> word) (j : nat) (ps qs : list word) ->
+    xors (ctr s j ps) (ctr s j qs) = xors ps qs := opaque
+      | s j ps ->
+        elim (
+          | (l : list word) ->
+            ∀ (n : nat) (m : list word) -> xors (ctr s n l) (ctr s n m) = xors l m
+        ) (| n m -> refl) (
+          | (p : (word, list word)) (
+            h :
+              ∀ (n : nat) (m : list word) -> xors (ctr s n p.1) (ctr s n m) = xors p.1 m
+          ) (n : nat) (m : list word) ->
+            elim (
+              | (l : list word) -> xors (ctr s n (cons p)) (ctr s n l) = xors (cons p) l
+            ) refl (
+              | (q : (word, list word))
+                (u : xors (ctr s n (cons p)) (ctr s n q.1) = xors (cons p) q.1) -> (
+                  | i -> cons (xor_cancel p.0 q.0 (s n) i, h (n + 1) q.1 i)
+                )
+            ) m
+        ) ps j
