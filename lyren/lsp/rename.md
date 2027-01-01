@@ -20,7 +20,8 @@ use. In either case, the other binding keeps its name.
   gives the UTF-16 range under the cursor or null. The server needs a complete
   tree and a direct name in a pattern, optionally with a type. It declines
   top-level declarations, imports, field labels and names whose uses it cannot
-  account for. S0 and configurations have no such tree.
+  account for. A pattern spelled like an import is declined too, as it may be
+  a constructor of that module. S0 and configurations have no such tree.
 - Choose a fresh identifier of 1 to 256 UTF-8 bytes. The server declines
   a spelling that already names something else, even in an unrelated scope.
   The comparison uses the parser's normalized identity. The new text uses the
