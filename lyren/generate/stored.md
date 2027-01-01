@@ -61,6 +61,12 @@ in places of one arrow are such a choice.
   copy. A completed block, match arm or lambda cannot hide the outer name.
   For a top-level tuple without a signature, collection adds the widths of
   its parts. See [TYP.PROD.270-276](../.x/tests/types/products/aliases.lyr).
+- When [the parser](../elaborate/arms.lyr) turns several clauses into a match,
+  it creates an input and a use of that input in the subject as consecutive
+  names with the same span. The input carries its type. Its enclosing pattern
+  precedes it in the arena, so collection reads the paired input before
+  searching the surrounding scope. See
+  [TYP.CLAUSE.088–091](../.x/tests/types/clauses/values.lyr).
 - A partial application holds the arguments from every group. In
   `(total (u64 3)) (u64 4)`, the two inputs of a three-input function
   need four words plus the tag. Naming the prefix in a local binding
