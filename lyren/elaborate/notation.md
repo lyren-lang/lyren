@@ -79,8 +79,13 @@ group and function. Local operators cannot be imported.
 Each bound names one group, possibly declared later, or is `()` for no constraint
 on that side. A module can give a group or associativity another name with a
 plain alias, including `let {self} sum := top` or `let {self} nonassoc := left`.
-The header pass follows those names before checking cycles and transitive order.
-A value or import that hides a descriptor still needs another name.
+The header pass follows aliases from the bounds, associativity and operator
+group before checking cycles and transitive order. It removes only the aliases
+on those paths. An ordinary alias such as `let home := left` keeps its value
+when `left` is a constructor. See the [scope cases](../.x/tests/inference/operators/group_scopes.lyr).
+An imported or computed associativity that the pass cannot resolve gives
+`unsupported tree`. A cycle, an unbound name or a group in that field gives
+`rejected operator`.
 Two distinct groups between the same bounds have no relative order.
 Use parentheses when that order would change the tree. A group marked
 `nonassoc` also needs parentheses for repeated uses.
