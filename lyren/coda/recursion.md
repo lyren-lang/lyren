@@ -148,9 +148,11 @@ In `deep_loan_box` the local array goes away and the command keeps its heap.
 
 [loans]: ../../tests/compiler/coda/next/deep_programs.txt
 
-When the function is finished, its calls are known. If it calls nobody but itself, and only
-at its end, and keeps nothing in memory, it loses the question again, and the frame of 64
-bytes that came with it. `shorter` does in this walk:
+When the function is finished, its calls are known. A function that keeps nothing in
+memory loses the question and the 64 bytes that came with it if every call is at its
+end and goes to itself or to a declaration that the scan marked to ask. With separate
+compilation only a call to itself counts, since the body of an imported function lies
+in another unit. In this walk `shorter` only calls itself:
 
 ```lyren
 let shorter : ref list -> ref list -> bool / diverge :=
@@ -161,12 +163,24 @@ let shorter : ref list -> ref list -> bool / diverge :=
       | element (_, xs) -> shorter xs ys
 ```
 
-A function that hands its call on to another one keeps the question. In `given f x` of
+The rule for a walk like `shorter` took 16 % of the instructions from
+[`havlak`](../../.x/bench/awfy/havlak.lyr), 10 % from `json` and 5 % from `cd` and `list` on
+1 January 2027, see
+[the numbers](../../.x/bench/awfy/README.md#walks-along-lists-on-1-january-2027).
+
+In [`deep_forwarded`][loans], the instances of `even` and `odd` hand the same inputs
+to each other. Each takes the mark of its declaration.
+Both lose their questions. Each step takes no room and never waits, even if the next
+one loses its question too. The chain can end, reach a function that still asks or
+go on in the same room.
+
+In [`deep_forwarded_wide`][loans], `walk` can also call `last`, which does not ask.
+So `walk` keeps its question. The 40,000 bytes in `count` and the 40,000 in `last`
+would exceed the 72,768 bytes that `count` asks for on its own.
+A call of a value keeps the question too. In `given f x` of
 [`fail_rows_in_copies`](../../tests/compiler/coda/next/deep_programs.txt) the call goes to a
 value, and a function that the lowering puts in front of that value waits for it without a
-question of its own. On 1 January 2027 this rule took 16 % of the instructions from
-[`havlak`](../../.x/bench/awfy/havlak.lyr), 10 % from `json` and 5 % from `cd` and `list`, see
-[the numbers](../../.x/bench/awfy/README.md#walks-along-lists-on-1-january-2027).
+question of its own.
 
 Nothing relies on this scan. The graph of the finished functions drops each call of a function
 that asks, and what is left must have no cycle with a call that waits. Otherwise the answer is
