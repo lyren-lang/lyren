@@ -1,0 +1,217 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(compared, compare, back, extended, remainder)
+let env.cases.(or, void, absurd, same_or_not)
+let env.divisors.(dvd, prime)
+let env.powers.(modulo)
+let env.fermat.(sum)
+let env.residues.(
+  near, near_same, near_self, near_back, near_chain, near_add, near_less, near_modulo,
+  modulo_near, inverse, inverse_law,
+)
+let env.polynomials.(value, first_is, solved, points, points_spaced)
+let env.reed_solomon.(differs, errors, word, distance)
+
+// Universal hashing and one-time message authentication, after Carter and Wegman. A
+// message has k blocks modulo a prime n + 1. Its hash under the key r is the polynomial
+// with these coefficients at r, and its tag adds a pad s that is used once, as in
+// Poly1305 and GHASH. Two messages collide under fewer than k of the keys, and a forged
+// message passes under at most k of them. reed_solomon.lyr counts the roots.
+
+// Whether a and b agree modulo n + 1.
+let decided : nat -> nat -> nat -> type 0 :=
+  | n a b -> or (modulo (n + 1) a b) (modulo (n + 1) a b -> void)
+
+// This is 1 if a and b agree modulo n + 1, and 0 if not.
+let {pub} equals : nat -> nat -> nat -> nat :=
+  | n a b ->
+    elim (| (c : decided n a b) -> nat) (| (h : modulo (n + 1) a b) -> 1) (
+      | (h : modulo (n + 1) a b -> void) -> 0
+    ) (same_or_not (remainder a (n + 1)) (remainder b (n + 1)))
+
+// So equals counts exactly the places where a and b agree.
+let {pub} equals_cases :
+  ∀ (q : nat -> type 0) (n a b : nat) ->
+    (near n a b -> q 1) -> ((near n a b -> void) -> q 0) -> q (equals n a b) := opaque
+      | q n a b h g ->
+        elim (
+          | (c : decided n a b) ->
+            q (
+              elim (| (c : decided n a b) -> nat) (| (h : modulo (n + 1) a b) -> 1) (
+                | (h : modulo (n + 1) a b -> void) -> 0
+              ) c
+            )
+        ) (| (e : modulo (n + 1) a b) -> h (modulo_near n a b e)) (
+          | (u : modulo (n + 1) a b -> void) -> g (| w -> u (near_modulo n a b w))
+        ) (same_or_not (remainder a (n + 1)) (remainder b (n + 1)))
+
+// A place counts as equal or as an error, not both.
+let one_or_other : ∀ (n a b : nat) -> equals n a b + differs n a b = 1 := opaque
+  | n a b ->
+    elim (
+      | (c : decided n a b) ->
+        elim (| (c : decided n a b) -> nat) (| (h : modulo (n + 1) a b) -> 1) (
+          | (h : modulo (n + 1) a b -> void) -> 0
+        ) c + elim (| (c : decided n a b) -> nat) (| (h : modulo (n + 1) a b) -> 0) (
+          | (h : modulo (n + 1) a b -> void) -> 1
+        ) c = 1
+    ) (| (h : modulo (n + 1) a b) -> refl) (
+      | (h : modulo (n + 1) a b -> void) -> refl
+    ) (same_or_not (remainder a (n + 1)) (remainder b (n + 1)))
+
+// At how many of the first m places do y and z agree?
+let {pub} agreements : nat -> nat -> (nat -> nat) -> (nat -> nat) -> nat :=
+  | n m y z -> sum (| i -> equals n (y i) (z i)) m
+
+let {pub} split :
+  ∀ (n : nat) (y z : nat -> nat) (m : nat) -> agreements n m y z + errors n m y z = m :=
+  opaque
+    | n y z ->
+      elim (| (m : nat) -> agreements n m y z + errors n m y z = m) refl (
+        | (m : nat) (r : agreements n m y z + errors n m y z = m) -> (
+          | k -> r k + one_or_other n (y m) (z m) k
+        )
+      )
+
+let below : ∀ (a e m k : nat) -> a + e = m -> m < e + k -> a < k := opaque
+  | a e m k q ->
+    elim (
+      | (z : nat) (q : a + e = z) -> z < e + k -> a < k
+    ) (| (f : a + e < e + k) -> f) q
+
+// Polynomial.card_roots': if c and d differ at a coefficient below k, then their values
+// agree at fewer than k of m different points.
+let {pub} collisions :
+  ∀ (n k m i : nat) (x c d : nat -> nat) ->
+    prime (n + 1) -> points n m x -> i < k -> (near n (c i) (d i) -> void) ->
+    agreements n m (word k x c) (word k x d) < k := opaque
+      | n k m i x c d h w l u ->
+        elim (
+          | (o : compared (errors n m (word k x c) (word k x d) + k) m) ->
+            agreements n m (word k x c) (word k x d) < k
+        ) (
+          | (g : errors n m (word k x c) (word k x d) + k ≤ m) ->
+            absurd (agreements n m (word k x c) (word k x d) < k) (
+              u (distance n k m x c d (points_spaced n m x h w) g i l)
+            )
+        ) (
+          | (g : m < errors n m (word k x c) (word k x d) + k) ->
+            below (
+              agreements n m (word k x c) (word k x d)
+            ) (
+              errors n m (word k x c) (word k x d)
+            ) m k (split n (word k x c) (word k x d) m) g
+        ) (compare (errors n m (word k x c) (word k x d) + k) m)
+
+// The tag of the message c with k blocks under the key r and the pad s.
+let {pub} tag : nat -> (nat -> nat) -> nat -> nat -> nat :=
+  | k c r s -> r * value k c r + s
+
+// For each r, one pad gives c the tag t.
+let {pub} pad :
+  ∀ (n k r t : nat) (c : nat -> nat) ->
+    near n (tag k c r (t + n * (r * value k c r))) t := opaque
+      | n k r t c -> (0, r * value k c r, refl)
+
+let {pub} pad_unique :
+  ∀ (n k r s v t : nat) (c : nat -> nat) ->
+    near n (tag k c r s) t -> near n (tag k c r v) t -> near n s v := opaque
+      | n k r s v t c g h ->
+        near_less n s v (r * value k c r) (
+          near_chain n (r * value k c r + s) t (r * value k c r + v) g (
+            near_back n (r * value k c r + v) t h
+          )
+        )
+
+// The forger has seen c with the tag t and sends d with the tag t'. Under a key that
+// gives c the tag t, d passes just when r is a root of the polynomial with the
+// coefficients t - t', d 0 - c 0, d 1 - c 1 and so on.
+let {pub} passes :
+  ∀ (n k r s t v : nat) (c d : nat -> nat) ->
+    near n (tag k c r s) t ->
+    (
+      near n (tag k d r s) v -> near n (t + r * value k d r) (v + r * value k c r),
+      near n (t + r * value k d r) (v + r * value k c r) -> near n (tag k d r s) v,
+    ) :=
+  opaque
+    | n k r s t v c d h -> (
+      | g ->
+        near_chain n (t + r * value k d r) (
+          r * value k c r + s + r * value k d r
+        ) (v + r * value k c r) (
+          near_add n t (r * value k c r + s) (r * value k d r) (r * value k d r) (
+            near_back n (r * value k c r + s) t h
+          ) (near_self n (r * value k d r))
+        ) (
+          near_add n (r * value k d r + s) v (r * value k c r) (r * value k c r) g (
+            near_self n (r * value k c r)
+          )
+        ),
+      | e ->
+        near_less n (r * value k d r + s) v (r * value k c r) (
+          near_chain n (
+            r * value k d r + s + r * value k c r
+          ) (t + r * value k d r) (v + r * value k c r) (
+            near_add n (r * value k d r) (r * value k d r) (r * value k c r + s) t (
+              near_self n (r * value k d r)
+            ) h
+          ) e
+        ),
+    )
+
+// Of the keys x 0 to x (m - 1), how many let d with the tag v pass after c had the
+// tag t?
+let {pub} forged :
+  nat -> nat -> nat -> (nat -> nat) -> (nat -> nat) -> nat -> (nat -> nat) -> nat ->
+    nat :=
+  | n k m x c t d v ->
+    agreements n m (| j -> t + x j * value k d (x j)) (| j -> v + x j * value k c (x j))
+
+// Wegman and Carter: whatever d and v the forger picks, d passes under at most k of m
+// keys. With all n + 1 keys equally likely, a forgery succeeds with a chance of at
+// most k / (n + 1).
+let {pub} forgery :
+  ∀ (n k m i t v : nat) (x c d : nat -> nat) ->
+    prime (n + 1) -> points n m x -> i < k -> (near n (c i) (d i) -> void) ->
+    forged n k m x c t d v ≤ k := opaque
+      | n k m i t v x c d h w l u ->
+        collisions n (k + 1) m (i + 1) x (first_is t d) (first_is v c) h w l (
+          | z -> u (near_back n (d i) (c i) z)
+        )
+
+// With one block the bound is reached: one key lets any other message pass with any
+// tag.
+let {pub} one_block :
+  ∀ (n t v : nat) (c d : nat -> nat) ->
+    prime (n + 1) -> (near n (c 0) (d 0) -> void) ->
+    (r : nat, near n (t + r * value 1 d r) (v + r * value 1 c r)) := opaque
+      | n t v c d h u -> (
+        inverse n (d 0 + n * c 0) * (v + n * t),
+        near_chain n (t + inverse n (d 0 + n * c 0) * (v + n * t) * d 0) (
+          (d 0 + n * c 0) * (inverse n (d 0 + n * c 0) * (v + n * t))
+            + t
+            + inverse n (d 0 + n * c 0) * (v + n * t) * c 0
+        ) (v + inverse n (d 0 + n * c 0) * (v + n * t) * c 0) (
+          inverse n (d 0 + n * c 0) * (v + n * t) * c 0,
+          0,
+          refl
+        ) (
+          near_add n (
+            (d 0 + n * c 0) * (inverse n (d 0 + n * c 0) * (v + n * t)) + t
+          ) v (inverse n (d 0 + n * c 0) * (v + n * t) * c 0) (
+            inverse n (d 0 + n * c 0) * (v + n * t) * c 0
+          ) (
+            solved n (d 0 + n * c 0) (inverse n (d 0 + n * c 0)) (
+              inverse n (d 0 + n * c 0) * (v + n * t)
+            ) t v (
+              inverse_law n (d 0 + n * c 0) h (
+                | (w : dvd (n + 1) (d 0 + n * c 0)) ->
+                  u (near_back n (d 0) (c 0) (c 0, w.0, extended (back w.1) (c 0)))
+              )
+            ) (near_self n (inverse n (d 0 + n * c 0) * (v + n * t)))
+          ) (near_self n (inverse n (d 0 + n * c 0) * (v + n * t) * c 0))
+        )
+      )
