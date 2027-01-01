@@ -80,12 +80,15 @@ Each bound names one group, possibly declared later, or is `()` for no constrain
 on that side. A module can give a group or associativity another name with a
 plain alias, including `let {self} sum := top` or `let {self} nonassoc := left`.
 The header pass follows aliases from the bounds, associativity and operator
-group before checking cycles and transitive order. It removes only the aliases
-on those paths. An ordinary alias such as `let home := left` keeps its value
-when `left` is a constructor. See the [scope cases](../.x/tests/inference/operators/group_scopes.lyr).
-An imported or computed associativity that the pass cannot resolve gives
-`unsupported tree`. A cycle, an unbound name or a group in that field gives
-`rejected operator`.
+group before checking cycles and transitive order. It removes plain aliases that
+resolve to a descriptor or group, even when no header uses them. An ordinary
+alias such as `let home := left` keeps its value when `left` is a constructor,
+a local value or an import. See the [scope cases](../.x/tests/inference/operators/group_scopes.lyr).
+An unresolved import, a computed associativity or an exhausted search budget
+gives `unsupported tree`. A cycle, an unbound name or a group in that field
+gives `rejected operator`. So does `associativity := left` when a local
+`let left : u32 := 9` shadows the descriptor. Using `right` instead lets
+`home` keep the value 9.
 Two distinct groups between the same bounds have no relative order.
 Use parentheses when that order would change the tree. A group marked
 `nonassoc` also needs parentheses for repeated uses.
@@ -160,7 +163,8 @@ depends on the operators.
 | A sign that no declaration makes an operator, beside others that are | the sign |
 | A target that is no function with one input per hole | its name |
 | A group that no declaration gives | its name |
-| A conflicting binding of `sum`, `left`, `operator` or the name of a group in a module that declares operators, also by an import | the name |
+| An import that binds the direction used by a header | the imported name |
+| A conflicting binding of `sum`, `operator` or the name of a group in a module that declares operators, also by an import | the name |
 | `(_∈_to_)`, which reads as the sign and the name `_to_` | its parenthesis |
 
 [break_rule](../syntax/expressions.lyr) keeps the rule and its span while the
@@ -179,7 +183,7 @@ the parser's reason and the checker's location. Other N29 findings stay
 The header pass has to know what each name in a group means before it judges the order,
 so these units are `unsupported tree` as well:
 
-- A value or import can hide a descriptor without naming another one.
+- A computed value or an import may supply a descriptor of unknown origin.
 - A top-level pattern that is no name may bind such a name.
 - A constructor may be named `precedence`. Its values are no groups.
 
