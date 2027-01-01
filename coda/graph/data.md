@@ -43,8 +43,7 @@ The segments and their two header words must fit before the first such record.
 If even the header would overlap a record, the interpreter stops before it writes
 the block table or the inputs in front of it.
 
-The lowerers keep as many bytes as `optimize`. Their programs for Linux and macOS bring the
-segments along and [copy them](../system/README.md#start-data) before `main` runs. A program
-for a board does not have them yet, so that lowerer says `unsupported data`. Functions for C
-have no memory, so the [lowerer for them](../arch/aarch64/README.md#object-file) leaves the
-segments out.
+The lowerers keep as many bytes as `optimize`. Their programs, also those for a board, bring
+the segments along and [copy them](../system/README.md#start-data) before `main` runs.
+Functions for C have no memory, so the [lowerer for them](../arch/aarch64/README.md#object-file)
+leaves the segments out.

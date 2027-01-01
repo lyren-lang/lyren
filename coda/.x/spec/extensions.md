@@ -20,9 +20,8 @@ below, and its compilers for WebAssembly and WASI translate them. Each
 [lowerer](../../machine/README.md#ranges-of-the-memory) has them as well, but the one for the
 Cortex-M3 needs [narrow](../../graph/halves.md) to write `load64` and `store64` with
 narrower accesses first. The tools of the package have [`data`](../../graph/data.md), up
-to a limit of each that reports no verdict. So do programs for
-[Linux and macOS](../../system/README.md#start-data), and the lowerer for a board refuses it
-as `unsupported data`. The reader, the verifier and the passes have
+to a limit of each that reports no verdict. So do
+[all programs](../../system/README.md#start-data), also those for a board. The reader, the verifier and the passes have
 [`imports`](../../graph/imports.md), whose page also names the
 [start services](../../graph/imports.md#services-of-the-process). Programs for Linux on
 all six processors [bind](../../system/README.md#imports) those with the origins `linux`

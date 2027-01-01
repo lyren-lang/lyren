@@ -68,7 +68,9 @@ Segments with less than 24 bytes between them share a run, with zeros where no s
 The code and the table have 4,000,000 bytes together, and more is an `unsupported size`.
 
 The module `linux` of a processor has the loop in `bring`, and macOS takes that of
-[aarch64](../arch/aarch64/start_data.lyr). A program for a [board](#a-board) has none yet.
+[aarch64](../arch/aarch64/start_data.lyr). For a [board](#a-board) it is in the module
+[board](../arch/thumbv7m/board.lyr), which copies four bytes at a time. The table
+stays in the flash there.
 
 ## Imports
 
@@ -410,13 +412,14 @@ eight. It is the first thing that a program writes, and the last one:
 | 6 | The processor found a fault. No module leads to this, so it is a mistake of Coda or of the board |
 
 All other writes are done before the last word comes. Then the processor waits and never
-goes on. A reset starts the program again. It clears its state and its memory itself, so
-nothing that was there before has a meaning.
+goes on. A reset starts the program again. It clears its state and its memory itself and
+then copies the [start data](#start-data), so nothing that was there before has a meaning.
 
-The [file](board/object.lyr) has one part for the flash, with the table of the processor in
-front of the code. [start.lyr](board/start.lyr) puts steps of the module `board` of the
-processor together, as Linux does. All faults have one handler, which writes 6. A program
-never lets an interrupt in.
+The [file](board/object.lyr) has one part for the flash, with the table of the processor
+in front of the code. The start data is in that part too. If it is larger than the flash,
+the module is an `unsupported size for this board`. [start.lyr](board/start.lyr) puts
+steps of the module `board` of the processor together, as Linux does. All faults have one
+handler, which writes 6. A program never lets an interrupt in.
 
 The code compares each frame with the limit of the stack before it writes, also in a module
 with a `room`, so an overflow ends with 5. The stack is at the lower end of the memory. If that test were wrong, most

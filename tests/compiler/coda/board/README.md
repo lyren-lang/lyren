@@ -11,18 +11,14 @@ Each module loses its words of 64 bits first, through the pass
 
 - The [runs of suite 51](../graph/runs.md) that end with a result or a trap, as they
   are and after all passes. [wrap.lyr](../machine/wrap.lyr) gives each module a `main`. The
-  runs with wide accesses, `copy` and `fill` are among them.
+  runs with wide accesses, `copy` and `fill` are among them, and so are those of
+  [data.txt](../graph/data.txt), whose modules have
+  [start data](../../../../coda/system/README.md#start-data).
 - All rows of [numbers.json](../graph/numbers.json) in one program, which finds a wrong one
   itself.
 - The [programs of the lifter](../lift/README.md), from C0 over the passes.
 - Modules of [grow.lyr](../graph/README.md#generated-modules), 20 of the kind `values` and
   20 of the kind `crowded`, which has many values in slots.
-
-The board lowerer rejects [start data](../../../../coda/system/README.md#start-data)
-before the emulator runs, even if the requested export reads no bytes. So for a row whose
-module has a `data` line, the suite only checks that the lowerer says `unsupported data`.
-To run such a request on a board too, use explicit stores as in
-[branch_load](../graph/modules/branch_load.coda).
 
 ## Check the lane assignment
 
@@ -39,7 +35,7 @@ with the total from the repository root, including rows that
 ```bash
 cd tests/compiler/coda/graph
 wc -l runs.txt arithmetic.txt machine_forms.txt actions.txt remaining_actions.txt \
-  access_actions.txt loop_actions.txt slot_actions.txt field_actions.txt flat.txt rewrites.txt
+  access_actions.txt loop_actions.txt slot_actions.txt field_actions.txt copies.txt flat.txt rewrites.txt
 ```
 
 At `72e04c9a83` the total was 5,066. For each of the 4,992 requests that
