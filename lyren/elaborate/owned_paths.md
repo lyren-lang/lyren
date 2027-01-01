@@ -254,6 +254,15 @@ handing it to a function without `log` is unsupported `destructor`. That also ho
 a unit whose callers pass only closures that own nothing. A clause that calls a function
 from around it owns that function and gets its flag.
 
+The flag tells `log` from `log, alloc`. An input of a `/ log, alloc` function may
+allocate as it ends only if `cleanup_allocates` in [destructors.lyr](destructors.lyr)
+finds a destructor of the unit that does. Otherwise the input only logs, and the body
+may give it to a function with `log` alone. The written row of the destructor tells,
+since a signature may open before the destructor is checked. Without a signature its
+checked type does, and one that is still to be checked counts as allocating. See
+[MEM.BORROW.817 and 818](../.x/tests/ownership/borrows/partial_owners.lyr) and the
+attack `destructor_callback_log_alloc_forward`.
+
 `held_callee` takes the flag away for a call that gives a function back. Such a call has
 not run, so nothing charged its `log`, and it takes no closure whose captures log. An
 input with an effect variable, as in `(u32 -> u32 / e) -> u32 / e`, takes none either.
