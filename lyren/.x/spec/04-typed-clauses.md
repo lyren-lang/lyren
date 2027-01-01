@@ -109,6 +109,23 @@ let read_left : (left : u8, right : u32) -> u8 :=
   | (left := (x : u8), right := y) -> x
 ```
 
+In an **expression** `(e : t)` is `e` checked against `t`, as in `(let v : t := e; v)`. With a
+comma the same signs can also declare fields. A name is a value there if an input, a pattern
+or a `let` around it binds it, and a label otherwise. Anything but a name is a value, and one
+value makes the whole product one of values:
+
+```lyren
+let env.core.num.(u32)
+
+let point := (
+  x : u32,
+  y : u32
+)
+
+let both : u32 -> u32 -> (u32, u32) :=
+  | x y -> (x : u32, y : u32)
+```
+
 Preserve [product order and identity](02-language.md#labels-spread-and-assignment) (never infer labels from expected types or merge arguments into products):
 1. Propagate expected domains and product shapes inward; otherwise constrain unknowns via [inference](42-inference.md#decision-procedure) (omitted annotations add no implicit parameters).
 2. Resolve annotations in preceding scope and check left to right (substituting earlier matched values into dependent types; binders cannot occur in their own annotations; later components cannot bind earlier names, though constraints may refine earlier unknowns).

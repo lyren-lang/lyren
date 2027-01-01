@@ -159,7 +159,7 @@ or destructuring a `mut` loan of a dependent product remains `unsupported`.
 
 `(e : t)` is `e` checked against `t`, and `(x : u32, y : u32)` can be a pair of two such
 values. The parse filter writes the binding that
-[chapter 2](../.x/spec/02-language.md) checks in the same way, in
+[chapter 4](../.x/spec/04-typed-clauses.md#pattern-annotations) names, in
 [ascriptions.lyr](ascriptions.lyr). So the checker, the evaluator and the generators read
 nothing new, and an owner moves once:
 
