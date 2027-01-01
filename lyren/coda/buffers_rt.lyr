@@ -34,12 +34,16 @@ let runs_below : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 // rt_buffer_grow(vec, more, stride) -> i32: give a vec room for `more` items, more than it
 // has now, and return the buffer, or 0 if the provider or the heap refuses. Then the vec is
-// as it was. The items come along. A null counter is the heap.
+// as it was. The items come along. A null counter is the heap. In a command, 0 items stand
+// for twice as many as now, and for one in an empty vec.
 let buffer_emit_grow : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
     let vec    := ir_begin_words e f 3 1;
-    let more   := vec + 1;
     let stride := vec + 2;
+    let cap    := emit_load32 e f (heap_addr_at e f vec 8 0) 0;
+    let more   := match is_command f with
+      | true  -> host_either e f (vec + 1) (vec + 1) (vec_doubled e f cap 0)
+      | false -> vec + 1;
     let none   := ir_empty_block e f;
     let asks   := ir_empty_block e f;
     let fits   := ir_empty_block e f;
@@ -53,27 +57,50 @@ let buffer_emit_grow : bytes -> bytes -> bytes -> bytes -> u32 :=
     let left   := emit_load32 e f counts 0;
     let _      := host_when e f (exact_do e f op_lt_u left more) none fits;
     let _      := ir_enter_block f fits;
-    let bytes  := exact_do e f op_mul (emit_unary e f op_extend_u more 0)
-      (emit_unary e f op_extend_u stride 0);
-    let most  := emit_const64 e f (buffer_most f) 0 0;
-    let _     := host_when e f (exact_do e f op_lt_u most bytes) none sized;
-    let _     := ir_enter_block f sized;
-    let class := buffer_class_of e f more stride;
-    let buf   := emit_load32 e f vec 0;
-    let used  := exact_do e f op_mul (emit_load32 e f (heap_addr_at e f vec 4 0) 0)
+    let _      := host_when e f (buffer_too_large e f more stride) none sized;
+    let _      := ir_enter_block f sized;
+    let class  := buffer_class_of e f more stride;
+    let buf    := emit_load32 e f vec 0;
+    let used   := exact_do e f op_mul (emit_load32 e f (heap_addr_at e f vec 4 0) 0)
       stride;
-    let cap  := emit_load32 e f (heap_addr_at e f vec 8 0) 0;
-    let _    := host_when e f cap later first;
-    let _    := ir_enter_block f first;
-    let made := runs_call e f req_rt_alloc class;
-    let _    := ir_end_test e f made done (ir_vlist_push e f made 0) 1 none 0 0;
-    let _    := ir_enter_block f later;
-    let old  := buffer_class_of e f cap stride;
-    let _    := buffer_emit_later e o f (buf, used) old class done none;
-    let _    := buffer_emit_done e f vec more counts done;
-    let _    := runs_refuse e f none;
+    let _ := match is_command f with
+      | true  -> (
+        let made := runs_call e f req_rt_alloc class;
+        let _    := host_when e f made first none;
+        let _    := ir_enter_block f first;
+        let _    := ir_end_test e f cap later 0 0 done (ir_vlist_push e f made 0) 1;
+        let _    := ir_enter_block f later;
+        let old  := buffer_class_of e f cap stride;
+        buffer_emit_moved e f (buf, used) old made done
+      )
+      | false -> (
+        let _    := host_when e f cap later first;
+        let _    := ir_enter_block f first;
+        let made := runs_call e f req_rt_alloc class;
+        let _    := ir_end_test e f made done (ir_vlist_push e f made 0) 1 none 0 0;
+        let _    := ir_enter_block f later;
+        let old  := buffer_class_of e f cap stride;
+        buffer_emit_later e o f (buf, used) old class done none
+      );
+    let _ := buffer_emit_done e f vec more counts done;
+    let _ := runs_refuse e f none;
     exact_add b e o f rt_buffer_grow
   )
+
+// Whether so many items need more bytes than the largest buffer has. Of a command, whose
+// buffers have no more than a block, the code is short where the size of an item is known.
+let buffer_too_large : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f more stride -> match is_command f with
+    | true  -> (
+      let items := exact_do e f op_div_u (exact_n e f (buffer_most f)) stride;
+      exact_do e f op_lt_u items more
+    )
+    | false -> (
+      let bytes := exact_do e f op_mul (emit_unary e f op_extend_u more 0)
+        (emit_unary e f op_extend_u stride 0);
+      let most := emit_const64 e f (buffer_most f) 0 0;
+      exact_do e f op_lt_u most bytes
+    )
 
 // Note the buffer that a vec has now, and let the provider count its slots.
 let buffer_emit_done : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -127,10 +154,17 @@ let buffer_emit_later :
     let made  := ir_empty_block e f;
     let _     := host_when e f other made none;
     let _     := ir_enter_block f made;
-    let _     := emit_copy e f other buf used 0;
-    let gone  := command_pair e f buf old;
-    let _     := emit_rt_call_n e f req_rt_free gone 2 0 0;
-    ir_end_jump f done (ir_vlist_push e f other 0) 1
+    buffer_emit_moved e f (buf, used) old other done
+  )
+
+// The used bytes of a block go to the new one, and the old one goes back.
+let buffer_emit_moved :
+  bytes -> bytes -> (u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | e f (buf, used) old onto done -> (
+    let _    := emit_copy e f onto buf used 0;
+    let gone := command_pair e f buf old;
+    let _    := emit_rt_call_n e f req_rt_free gone 2 0 0;
+    ir_end_jump f done (ir_vlist_push e f onto 0) 1
   )
 
 // A large buffer takes the units behind it if they are free, and moves otherwise. A small
