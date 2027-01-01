@@ -7,7 +7,7 @@
 // and its switch as well, but the edge that stays in the loop leads to that first block.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -36,8 +36,22 @@ let rows     := row_count + 4
 
 let row_room := 1000
 
-// The first place behind the rows.
-let {pub} stop := rows + 40 * (row_room + 1)
+// The first place behind the rows, followed by an optional guarded join bypass.
+let bypass_flag   := rows + 40 * (row_room + 1)
+
+let bypass_way    := bypass_flag + 4
+
+let bypass_chosen := bypass_flag + 8
+
+let bypass_target := bypass_flag + 12
+
+let bypass_param  := bypass_flag + 16
+
+let bypass_arg    := bypass_flag + 20
+
+let bypass_old    := bypass_flag + 24
+
+let {pub} stop    := bypass_flag + 28
 
 let row : u32 -> u32 :=
   | r -> rows + 40 * r
@@ -45,8 +59,64 @@ let row : u32 -> u32 :=
 let {pub} begin : bytes -> u32 :=
   | b -> (
     let _ := stand.mark_detours b;
+    let _ := cells.store4 b bypass_flag 0;
     cells.store4 b row_count 0
   )
+
+// Record a zero-duplication bypass of a guarded join: redirect `way` to `target(arg)`,
+// add one parameter matching `param` to `target`, and pass `param` on `chosen`.
+let {pub} take_bypass : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b way chosen target param arg -> (
+    let _ := cells.store4 b bypass_way    way;
+    let _ := cells.store4 b bypass_chosen chosen;
+    let _ := cells.store4 b bypass_target target;
+    let _ := cells.store4 b bypass_param  param;
+    let _ := cells.store4 b bypass_arg    arg;
+    cells.store4 b bypass_flag 1
+  )
+
+let {pub} has_bypass : bytes -> bool :=
+  | b -> match stand.has_detours b with
+    | false -> false
+    | true  -> cells.load b bypass_flag = 1
+
+let {pub} is_bypass_way : bytes -> u32 -> bool :=
+  | b at -> match has_bypass b with
+    | false -> false
+    | true  -> cells.load4 b bypass_way = at
+
+let {pub} is_bypass_chosen : bytes -> u32 -> bool :=
+  | b at -> match has_bypass b with
+    | false -> false
+    | true  -> cells.load4 b bypass_chosen = at
+
+let {pub} is_bypass_target : bytes -> u32 -> bool :=
+  | b n -> match has_bypass b with
+    | false -> false
+    | true  -> cells.load4 b bypass_target = n
+
+let {pub} get_bypass_target : bytes -> u32 :=
+  | b -> cells.load4 b bypass_target
+
+let {pub} get_bypass_param : bytes -> u32 :=
+  | b -> cells.load4 b bypass_param
+
+let {pub} get_bypass_arg : bytes -> u32 :=
+  | b -> cells.load4 b bypass_arg
+
+let {pub} get_bypass_old : bytes -> u32 :=
+  | b -> cells.load4 b bypass_old
+
+let {pub} set_bypass_old : bytes -> u32 -> u32 :=
+  | b v -> cells.store4 b bypass_old v
+
+let {pub} bypass_is_active : bytes -> bool :=
+  | b -> match has_bypass b with
+    | false -> false
+    | true  -> cells.load b (bypass_flag + 2) = 1
+
+let {pub} set_bypass_active : bytes -> u32 -> u32 :=
+  | b flag -> cells.store b (bypass_flag + 2) flag
 
 // A free row, or 0 if all are taken. It stays free until an edge gets it.
 let {pub} free_row : bytes -> u32 :=
@@ -150,3 +220,124 @@ let edges : bytes -> u32 -> u32 -> u32 :=
 
 let {pub} entries : bytes -> u32 -> u32 :=
   | b n -> cells.load b (stand.hoist_tail + 2 * n)
+
+// Whether a binary unsigned-order switch dominates block `cur` (or ends `cur` when `self`).
+let {pub} has_guard : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b counts cur left self -> match true with
+    | _ when self     -> match is_order_switch b (flow.ending b cur) with
+      | true  -> true
+      | false -> has_guard b counts cur left false
+    | _ when cur = 0  -> false
+    | _ when left = 0 -> false
+    | _ -> (
+      let p := flow.parent b cur;
+      match get (b, counts + cur) with
+        | 1 when is_order_switch b (flow.ending b p) -> true
+        | _ -> has_guard b counts p (left - 1) false
+    )
+
+let is_order_switch : bytes -> u32 -> bool :=
+  | b last -> match code.operation b last with
+    | 24 when cells.load b (last + 4) = 1 -> match cells.load4 b (last + 6) < 2 with
+      | true  -> cells.load b (last + 2) |> stand.definition b |> is_order_op b
+      | false -> false
+    | _                                   -> false
+
+let {pub} is_order_op : bytes -> u32 -> bool :=
+  | b def -> match def with
+    | 0 -> false
+    | _ -> match cells.load b def with
+      | 16  -> true
+      | 272 -> true
+      | _   -> false
+
+// Return 0 if unknown, 1 if false, 2 if true for `x <u y` (cell 16 or 272)
+// under switches dominating edge `way` out of block `src`.
+let {pub} implies_order :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b counts src way cell x y ->
+    match on_switch b (flow.ending b src) way 0 cell x y with
+      | 0 -> on_ancestors b counts src 8 cell x y
+      | a -> a
+
+let on_ancestors : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b counts cur left cell x y -> match cur with
+    | 0               -> 0
+    | _ when left = 0 -> 0
+    | _ -> (
+      let p := flow.parent b cur;
+      match get (b, counts + cur) with
+        | 1 -> match on_switch b (flow.ending b p) 0 cur cell x y with
+          | 0 -> on_ancestors b counts p (left - 1) cell x y
+          | a -> a
+        | _ -> on_ancestors b counts p (left - 1) cell x y
+    )
+
+let on_switch : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b last way cur cell x y -> match code.operation b last with
+    | 24 when cells.load b (last + 4) = 1 -> match cells.load4 b (last + 6) with
+      | k when k < 2 -> (
+        let arm := last + 10;
+        let key := cells.load b (last + 2);
+        match true with
+          | _ when way = arm              -> proves b key k cell x y
+          | _ when 0 < way                -> proves b key (1 - k) cell x y
+          | _ when cells.load b arm = cur -> proves b key k cell x y
+          | _ when cells.load b (code.after_edge b arm) = cur ->
+            proves b key (1 - k) cell x y
+          | _                                                 -> 0
+      )
+      | _            -> 0
+    | _                                   -> 0
+
+let proves : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b key truth cell x y -> match stand.definition b key with
+    | 0   -> 0
+    | def -> (
+      let l := cells.load b (def + 2) |> stand.resolve b;
+      let r := cells.load b (def + 4) |> stand.resolve b;
+      match cells.load b def with
+        | 272 when cell = 16 -> match truth with
+          | 1 when wide_implies b l r x y -> 2
+          | _                             -> 0
+        | g when g = cell    -> same_order b l r x y truth
+        | _                  -> 0
+    )
+
+let same_order : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b l r x y truth -> match true with
+    | _ when stand.same b l x -> match stand.same b r y with
+      | true  -> truth + 1
+      | false -> 0
+    | _ when truth = 1 -> match stand.same b l y with
+      | true  -> match stand.same b r x with
+        | true  -> 1
+        | false -> 0
+      | false -> 0
+    | _                -> 0
+
+// l <u r (i64) implies x <u y (i32) when r = zext y (or literal < 2^32)
+// and x = wrap l (or l = zext x).
+let wide_implies : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b l r x y -> match matches_upper b r y with
+    | false -> false
+    | true  -> match is_conv b x 274 l with
+      | true  -> true
+      | false -> is_conv b l 19 x
+
+let matches_upper : bytes -> u32 -> u32 -> bool :=
+  | b r y -> match stand.meaning_of r with
+    | stand.known -> match stand.high b r with
+      | 0 -> match stand.meaning_of y with
+        | stand.known       -> stand.low b r = stand.low b y
+        | stand.other_value -> false
+      | _ -> false
+    | stand.other_value -> is_conv b r 19 y
+
+let is_conv : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v cell inner -> match stand.meaning_of v with
+    | stand.known -> false
+    | stand.other_value -> match stand.definition b v with
+      | def when stand.is_operation b def cell ->
+        cells.load b (def + 2) |> stand.resolve b |> stand.same b inner
+      | _                                      -> false

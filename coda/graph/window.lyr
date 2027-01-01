@@ -53,9 +53,8 @@ let from_key : bytes -> u32 -> u32 -> u32 -> search -> search :=
 // The gap from a to c is at least one on the true edge of a < c
 // and at least zero on the false edge of c < a.
 let ask : bytes -> u32 -> u32 -> u32 -> u32 -> search -> search :=
-  | b at x y gap seen -> match stand.is_operation b at 16 with
-    | false -> seen
-    | true  -> (
+  | b at x y gap seen -> match true with
+    | _ when stand.is_operation b at 16  -> (
       let left  := cells.load b (at + 2) |> stand.resolve b;
       let right := cells.load b (at + 4) |> stand.resolve b;
       let (a, c) := match gap with
@@ -65,6 +64,107 @@ let ask : bytes -> u32 -> u32 -> u32 -> u32 -> search -> search :=
         | true  -> refuted
         | false -> forward b a c x y gap seen
     )
+    | _ when stand.is_operation b at 272 -> (
+      let left  := cells.load b (at + 2) |> stand.resolve b;
+      let right := cells.load b (at + 4) |> stand.resolve b;
+      let (a, c) := match gap with
+        | 0 -> (right, left)
+        | _ -> (left, right);
+      ask_wide b a c x y gap seen
+    )
+    | _                                  -> seen
+
+// A 64-bit unsigned order a + gap <= c implies low32(a) + gap <= low32(c)
+// when both words share one upper half, which holds automatically if c < 2^32.
+let absent := 65535
+
+let ask_wide : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> search -> search :=
+  | b a c x y gap seen -> match same_top b a c with
+    | false -> seen
+    | true  -> (
+      let c_dis := narrow_of b c x;
+      let a_dis := narrow_of b a y;
+      match denies_narrow b a_dis c_dis x y gap with
+        | true  -> refuted
+        | false -> (
+          let a_fwd := narrow_of b a x;
+          let c_fwd := narrow_of b c y;
+          match true with
+            | _ when a_fwd = absent -> seen
+            | _ when c_fwd = absent -> seen
+            | _                     -> forward b a_fwd c_fwd x y gap seen
+        )
+    )
+
+// Whether the lower words disprove the order, if both are known.
+let denies_narrow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b a c x y gap -> match true with
+    | _ when a = absent -> false
+    | _ when c = absent -> false
+    | _                 -> disproves b a c x y gap
+
+let same_top : bytes -> u32 -> u32 -> bool :=
+  | b a c -> match fits_u32 b c with
+    | true  -> true
+    | false -> (
+      let (sa, _) := notes.wide b a;
+      let (sc, _) := notes.wide b c;
+      let ((_, ha1), (_, ha2)) := sa;
+      let ((_, hc1), (_, hc2)) := sc;
+      match ha1 = ha2 with
+        | false -> false
+        | true  -> match hc1 = hc2 with
+          | false -> false
+          | true  -> ha1 = hc1
+    )
+
+let fits_u32 : bytes -> u32 -> bool :=
+  | b w -> match stand.meaning_of w with
+    | stand.known -> stand.high b w = 0
+    | stand.other_value -> match stand.definition b w |> is_zext b with
+      | true  -> true
+      | false -> (
+        let (span, _) := notes.wide b w;
+        let (_, (_, high)) := span;
+        high = 0
+      )
+
+let is_zext : bytes -> u32 -> bool :=
+  | b at -> stand.is_operation b at 19
+
+// Map an i64 operand w to an i32 value representing its low 32 bits, using
+// `target` to find a matching `wrap w` base when w is not itself widened.
+let narrow_of : bytes -> u32 -> u32 -> u32 :=
+  | b w target -> match stand.meaning_of w with
+    | stand.known -> w
+    | stand.other_value -> (
+      let at := stand.definition b w;
+      match true with
+        | _ when stand.is_operation b at 19 ->
+          cells.load b (at + 2) |> stand.resolve b
+        | _ when stand.is_operation b at 20 ->
+          cells.load b (at + 2) |> stand.resolve b
+        | _                                 -> wrapped_in b w target
+    )
+
+let wrapped_in : bytes -> u32 -> u32 -> u32 :=
+  | b w target -> (
+    let (base, scale, _) := affine.address b target;
+    match scale with
+      | 1 when 0 < base -> (
+        let u   := base - 1;
+        let def := stand.definition b u;
+        match stand.is_operation b def 274 with
+          | false -> absent
+          | true  -> (
+            let src := cells.load b (def + 2) |> stand.resolve b;
+            match stand.same b w src with
+              | true  -> u
+              | false -> absent
+          )
+      )
+      | _               -> absent
+  )
 
 // We have a + gap <= c, x = c + back and y = a + up modulo 2^32. If c + back
 // did not wrap, x is at least a + gap + back. Then x < y is false for each

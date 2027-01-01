@@ -23,7 +23,7 @@ let env.package.graph.words
 let env.package.graph.code
 
 let env.package.graph.flow
-
+let env.package.graph.marks
 let env.package.machine.tables
 
 let env.package.machine.constants
@@ -38,17 +38,31 @@ let env.package.arch.forms
 let reads : u32 -> u32 :=
   | v -> tables.wishes + 2 * v
 
+// Two bytes for each block: incoming reachable edge count, capped at 2.
+let incoming : u32 -> u32 :=
+  | n -> places.visits + 2 * n
+
 // The definitions of the values are known, see distances.lyr.
 let {pub} function : bytes -> u32 -> u32 :=
   | b reached -> (
     let count := cells.load b places.value_count;
     let _     := cells.clear b (reads   0) (reads   count);
     let _     := cells.clear b (address 0) (address count);
+    let _     := clear_incoming b reached 0;
     let found := look b reached 0 0;
     match found with
       | 0 -> 0
       | _ -> blocks b reached 0
   )
+
+let clear_incoming : bytes -> u32 -> u32 -> u32 :=
+  | b reached k -> match k with
+    | _ when k = reached -> 0
+    | _ -> (
+      let n := flow.nth b reached k;
+      let _ := cells.store b (incoming n) 0;
+      clear_incoming b reached (k + 1)
+    )
 
 // Count who reads each value and how many sums or rotations could be folded.
 let look : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -78,6 +92,7 @@ let body : bytes -> u32 -> u32 -> u32 -> u32 :=
         | 11 -> found + 1
         | 3  -> found + 1
         | 9  -> found + 1
+        | 18 -> found + 1
         | _  -> found;
       body b next stop more
     )
@@ -107,6 +122,10 @@ let edges : bytes -> u32 -> u32 -> u32 :=
   | b way left -> match left with
     | 0 -> 0
     | _ -> (
+      let t := cells.load b way;
+      let _ := match cells.load b (incoming t) with
+        | 0 -> cells.store b (incoming t) 1
+        | _ -> cells.store b (incoming t) 2;
       let _ := code.after_edge b way |> all_from b (way + 4);
       let (following, rest) := code.next_edge b way left;
       edges b following rest
@@ -120,14 +139,18 @@ let blocks : bytes -> u32 -> u32 -> u32 :=
       let list := flow.start b n;
       let from := code.after_list b list;
       let v    := flow.first_value b n + cells.load b list;
-      let _    := sums b from from from (flow.ending b n) v;
+      let _    := sums b n from from from (flow.ending b n) v;
       blocks b reached (k + 1)
     )
 
 // After distances.settle the rest of homes is free until the next function.
-// 1 means a single access with a proof, 2 that emission deferred its address.
+// 1 means a single access with a proof, 2 that emission deferred its address,
+// and 3 a wrap whose operand is already below 2^32 on every path here.
 let {pub} address : u32 -> u32 :=
   | v -> places.homes + 1024 + 2 * v
+
+let {pub} is_cleared : bytes -> u32 -> bool :=
+  | b v -> cells.load b (address v) = 3
 
 // A second emission must defer the same addresses as the first. Keep
 // the proof and undo just the decision made by actions.defer_pair.
@@ -141,8 +164,8 @@ let {pub} retry : bytes -> u32 -> u32 -> u32 :=
       retry b (v + 1) stop
     )
 
-let sums : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b start since at stop v -> match at with
+let sums : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b n start since at stop v -> match at with
     | _ when at = stop -> 0
     | _ -> (
       let op := code.operation b at;
@@ -159,6 +182,7 @@ let sums : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 3  -> candidate b v
         | 11 -> candidate b v
         | 9  -> rotations.join b start at
+        | 18 -> cleared_wrap b n (cells.load b (at + 2)) v
         // A population count takes at least 12 operations and the mask one more.
         // The two operands of the mask can stand in another block.
         | 4 when 71 < at - start  -> bit_counts.finish b bit_counts.trailing start at
@@ -168,8 +192,62 @@ let sums : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let after_call := match words.leaves op with
         | true  -> next
         | false -> since;
-      sums b start after_call next stop (v + code.defined b at)
+      sums b n start after_call next stop (v + code.defined b at)
     )
+
+// Mark wrap x as cleared when a dominating single-entry switch proved x <u y
+// with y < 2^32. zeros.lyr may have already replaced zext y with the i32 y.
+let cleared_wrap : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n x v -> match guarded_small b n x 8 with
+    | true  -> cells.store b (address v) 3
+    | false -> 0
+
+let guarded_small : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b cur x left -> match cur with
+    | 0               -> false
+    | _ when left = 0 -> false
+    | _ -> (
+      let p   := flow.parent b cur;
+      let hit := match cells.load b (incoming cur) = 1 with
+        | false -> false
+        | true  -> edge_guards b (flow.ending b p) cur x;
+      match hit with
+        | true  -> true
+        | false -> guarded_small b p x (left - 1)
+    )
+
+let edge_guards : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b last cur x -> match code.operation b last with
+    | 24 when cells.load b (last + 4) = 1 -> (
+      let k    := cells.load4 b (last + 6);
+      let arm  := last + 10;
+      let rest := code.after_edge b arm;
+      let yes  := match k with
+        | 1 -> cells.load b arm  = cur
+        | 0 -> cells.load b rest = cur
+        | _ -> false;
+      match yes with
+        | false -> false
+        | true  ->
+          cells.load b (last + 2) |> constants.definition b |> compares_small b x
+    )
+    | _                                   -> false
+
+let compares_small : bytes -> u32 -> u32 -> bool :=
+  | b x at -> match at with
+    | 0 -> false
+    | _ when cells.load b at = 272 -> match cells.load b (at + 2) = x with
+      | false -> false
+      | true  -> cells.load b (at + 4) |> is_small b
+    | _                            -> false
+
+let is_small : bytes -> u32 -> bool :=
+  | b y -> match true with
+    | _ when marks.is_i32 b y       -> true
+    | _ when constants.is_known b y -> constants.high b y = 0
+    | _ -> match constants.definition b y with
+      | 0  -> false
+      | at -> cells.load b at = 19
 
 let candidate : bytes -> u32 -> u32 :=
   | b v -> match cells.load b (reads v) with
