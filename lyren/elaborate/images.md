@@ -26,7 +26,8 @@ starts after initialization and ends with the move into the checked
 destructor call. The same fact on an application marks a construction.
 When a branch transfers the record to a local with a deferred field
 call, `cleanup_field` on that binding disarms the whole-record duty.
-The first marked call or match in the deferred work identifies the owner.
+A marked call, sequence or match carries the cleanup. Its first projection
+identifies the owner, even inside a local initializer or a guard.
 The checker keeps the projections of all arms live until cleanup, including
 on cancellation. See [moving a field](owned_paths.md#moving-a-field).
 The `cleanup_factory` fact on a function's clauses marks an owning

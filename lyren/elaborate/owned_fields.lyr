@@ -12,14 +12,12 @@ let field_cleanup : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let clauses  := match node_kind b after = tree_signature with
       | true  -> next_sibling b after
       | false -> after;
-    let call := field_action b (first_child b clauses);
     match true with
-      | _ when call = 0 -> 0
       | _ when opposite (name_module b owner = name_module b name) -> 0
       | _ when opposite (projects_owner b first owner)             -> 0
-      | _ when 0 < before_drop b first name owner           -> 0
-      | _ when plain_record b (first_child b unit) receiver -> call
-      | _                                                   -> 0
+      | _ when 0 < before_drop b first name owner -> 0
+      | _ when plain_record b (first_child b unit) receiver -> field_action b clauses owner
+      | _ -> 0
   )
 
 // A path carries its live bindings in reverse acquisition order. A
@@ -146,17 +144,22 @@ let takes_projection : bytes -> u32 -> u32 -> bool :=
 
 // A projection can occur in any expression of the protected body.
 // Stop at a rebinding. The checker resolves the actual binding.
+// With owner zero, look for any projection in the destructor. Its
+// clauses may name different receivers, checked by field_branches.
 let projects_owner : bytes -> u32 -> u32 -> bool :=
   | b node owner -> match node with
     | 0 -> false
     | _ -> (
-      let base := first_child b node;
+      let base := written_child b node;
       let here := match node_kind b node = tree_select with
-        | true  -> same_owner b (input_place b base) owner
-        | false -> false;
+        | false -> false
+        | true  -> match owner with
+          | 0 -> true
+          | _ -> same_owner b (input_place b base) owner;
       match true with
         | _ when here -> true
-        | _ when projects_owner b base owner             -> true
+        | _ when projects_owner b base owner -> true
+        | _ when owner = 0 -> projects_owner b (next_sibling b node) owner
         | _ when same_owner b (local_owner b node) owner -> false
         | _ -> projects_owner b (next_sibling b node) owner
     )
@@ -193,80 +196,165 @@ let plain_fields : bytes -> u32 -> bool :=
     )
     | _                                          -> false
 
-// Keep the whole decision until cleanup. Each projection must name the
-// receiver and no arm may bind a name that could capture the substituted
-// owner or a helper. An opaque body still needs the complete receiver.
-let field_action : bytes -> u32 -> u32 :=
-  | b clause -> (
-    let pats := first_child b clause;
-    let arg  := first_child b pats;
-    let body := input_place b (last_sibling b pats);
+// Only direct projections can take part in a field cleanup. Keep a
+// lexical scope for the names that a guard or match subject may read.
+// A helper or projection root must still mean its original declaration.
+// Store the receiver, the owner at the call site and the local names.
+let field_scope := new (u32, u32, [u32])
+
+let field_action : bytes -> u32 -> u32 -> u32 :=
+  | b clauses owner -> (
+    let clause := first_child b clauses;
+    let pats   := first_child b clause;
+    let arg    := first_child b pats;
+    let body   := input_place b (last_sibling b pats);
+    let name   := input_name b arg;
     match true with
-      | _ when 0 < next_sibling b clause + next_sibling b arg -> 0
+      | _ when 0 < next_sibling b arg               -> 0
+      | _ when opposite (projects_owner b clause 0) -> 0
+      | _ when 0 < next_sibling b clause -> match has_guard b clause with
+        | false -> 0
+        | true  -> match field_branches b clause (field_scope (0, owner, [])) with
+          | true  -> clauses
+          | false -> 0
       | _ when has_guard b clause -> 0
-      | _ when field_body b body (input_name b arg) -> body
-      | _                                           -> 0
+      | _ when name = 0           -> 0
+      | _ when field_body b body (field_scope (name, owner, [])) -> body
+      | _                                                        -> 0
   )
 
-let field_body : bytes -> u32 -> u32 -> bool :=
-  | b body arg -> (
+let field_local : bytes -> u32 -> [u32] -> bool :=
+  | b node names -> match names with
+    | [] -> false
+    | [name, ..rest] -> match same_owner b node name with
+      | true  -> true
+      | false -> field_local b node rest
+
+let field_body : bytes -> u32 -> field_scope -> bool :=
+  | b body scope -> (
+    let field_scope (arg, owner, names) := scope;
     let head := first_child b body;
     match node_kind b body with
-      | 7 when node_kind b head = tree_name -> match next_sibling b head with
-        | 0    -> false
-        | path -> direct_fields b path arg
-      | 10 -> field_sequence b head arg
+      | 7 when node_kind b head = tree_name -> match true with
+        | _ when same_owner b head owner  -> false
+        | _ when field_local b head names -> false
+        | _ when next_sibling b head = 0  -> false
+        | _                               -> direct_fields b (next_sibling b head) arg
+      | 10 -> field_sequence b head scope
       | 17 -> (
-        let arms  := next_sibling b head;
-        let first := first_child b arms;
+        let arms := next_sibling b head;
         match true with
           | _ when opposite (node_kind b arms = tree_clauses) -> false
-          | _ when direct_field b head arg        -> field_branches b first arg
-          | _ when opposite (bool_literal b head) -> false
-          | _ when node_kind b (second_child b first) = tree_guard ->
-            field_branches b first arg
-          | _                                                      -> false
+          | _ when field_operand b head scope ->
+            field_branches b (first_child b arms) scope
+          | _                                 -> false
       )
       | _  -> false
   )
 
-let field_sequence : bytes -> u32 -> u32 -> bool :=
-  | b step arg -> match field_body b (input_place b step) arg with
-    | false -> false
-    | true  -> match next_sibling b step with
-      | 0    -> true
-      | next -> field_sequence b next arg
+// A let takes effect after its initializer and only in the rest of
+// this sequence. Do not move a read in front of the cleanup.
+let field_sequence : bytes -> u32 -> field_scope -> bool :=
+  | b step scope -> (
+    let field_scope (arg, owner, names) := scope;
+    let next := next_sibling b step;
+    match local_owner b step with
+      | 0    -> match field_body b (input_place b step) scope with
+        | false -> false
+        | true  -> match next with
+          | 0 -> true
+          | _ -> field_sequence b next scope
+      | name -> (
+        let value := second_child b step;
+        match true with
+          | _ when next = 0                 -> false
+          | _ when lone_hole b name         -> false
+          | _ when same_owner b name arg    -> false
+          | _ when 0 < next_sibling b value -> false
+          | _ when field_condition b value scope ->
+            field_sequence b next (field_scope (arg, owner, [name, ..names]))
+          | _                                    -> false
+      )
+  )
 
-// Only a direct projection may guard an arm. A literal or wildcard
-// does not introduce a new binding.
-let field_branches : bytes -> u32 -> u32 -> bool :=
-  | b arm arg -> (
-    let pats := first_child b arm;
-    let pat  := first_child b pats;
-    let slot := next_sibling b pats;
+// Before arms.lyr joins clauses, each clause binds its own receiver.
+// A pattern of an ordinary match binds only the tested field.
+let field_branches : bytes -> u32 -> field_scope -> bool :=
+  | b arm scope -> (
+    let field_scope (arg, owner, names) := scope;
+    let multi := arg = 0;
+    let pats  := first_child b arm;
+    let pat   := first_child b pats;
+    let slot  := next_sibling b pats;
+    let named := match node_kind b pat with
+      | 1 when lone_hole b pat -> false
+      | 1 -> match meaning_of b pat with
+        | binds_value -> true
+        | _           -> false
+      | _ -> false;
+    let inner := match true with
+      | _ when multi -> field_scope (pat, owner, [])
+      | _ when named -> field_scope (arg, owner, [pat, ..names])
+      | _            -> scope;
     let body := match node_kind b slot = tree_guard with
       | false -> slot
-      | true  -> match direct_field b (first_child b slot) arg with
+      | true  -> match field_condition b (first_child b slot) inner with
         | true  -> next_sibling b slot
         | false -> 0;
-    let plain := match node_kind b pat with
-      | 1 when lone_hole b pat -> true
-      | 2 -> true
-      | _ -> bool_literal b pat;
+    let plain := match true with
+      | _ when lone_hole b pat -> true
+      | _ when multi           -> named
+      | _ when named           -> opposite (same_owner b pat arg)
+      | _ when node_kind b pat = tree_number -> true
+      | _                                    -> bool_literal b pat;
     match true with
       | _ when body = 0       -> false
       | _ when opposite plain -> false
       | _ when 0 < next_sibling b pat + next_sibling b body -> false
-      | _ when opposite (field_branch b body arg)           -> false
+      | _ when opposite (field_branch b body inner)         -> false
       | _ -> match next_sibling b arm with
         | 0    -> true
-        | next -> field_branches b next arg
+        | next -> field_branches b next scope
   )
 
-let field_branch : bytes -> u32 -> u32 -> bool :=
-  | b body arg -> match is_unit b body with
+let field_branch : bytes -> u32 -> field_scope -> bool :=
+  | b body scope -> match is_unit b body with
     | true  -> true
-    | false -> field_body b (input_place b body) arg
+    | false -> field_body b (input_place b body) scope
+
+let field_operand : bytes -> u32 -> field_scope -> bool :=
+  | b node scope -> (
+    let field_scope (arg, _, names) := scope;
+    let value := input_place b node;
+    match node_kind b value with
+      | 1 when bool_literal b value -> true
+      | 1 -> field_local b value names
+      | 2 -> true
+      | _ -> direct_field b value arg
+  )
+
+// Only compare operands whose requirements we can see. A call or
+// an opaque use of the receiver still requires it to be whole.
+let field_condition : bytes -> u32 -> field_scope -> bool :=
+  | b node scope -> (
+    let test := input_place b node;
+    match node_kind b test = tree_infix with
+      | false -> field_operand b test scope
+      | true  -> (
+        let compare := match node_detail b test with
+          | 61 -> true
+          | 60 -> true
+          | 62 -> true
+          | 15 -> true
+          | 16 -> true
+          | _  -> false;
+        match true with
+          | _ when opposite compare -> false
+          | _ when field_operand b (first_child b test) scope ->
+            field_operand b (second_child b test) scope
+          | _                                                 -> false
+      )
+  )
 
 let direct_field : bytes -> u32 -> u32 -> bool :=
   | b path arg -> match node_kind b path = tree_select with
@@ -284,17 +372,26 @@ let direct_fields : bytes -> u32 -> u32 -> bool :=
 let schedule_field : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b body owner span link -> (
     let start := node_start b span;
-    let group := node_kind b body = tree_sequence;
-    let size  := match group with
-      | true  -> 5
-      | false -> 4;
+    let size  := match node_kind b body with
+      | 10 -> 5
+      | 12 -> 6
+      | _  -> 4;
     match tight b (field_nodes b (written_child b body) size) start with
       | true  -> 0
       | false -> (
         let made := copy_field_body b body owner span;
-        let work := match group with
-          | true  -> hold b (new_node b tree_group 40 start (node_end b span)) made
-          | false -> made;
+        let work := match node_kind b body with
+          | 10 -> hold b (new_node b tree_group 40 start (node_end b span)) made
+          // Match unit so the guards run in order without ever reading
+          // the whole receiver. Each projection has its own root.
+          | 12 -> (
+            let unit   := new_node b tree_group 40 start start;
+            let _      := store_word b (unit + 16) made;
+            let choice := new_node b tree_match 0 start (node_end b span);
+            let _      := put (b, choice + 3, cleanup_field);
+            hold b choice unit
+          )
+          | _  -> made;
         let _ := match node_kind b span = tree_binding with
           | true  -> put (b, span + 3, cleanup_field)
           | false -> 0;
@@ -314,6 +411,10 @@ let field_nodes : bytes -> u32 -> u32 -> u32 :=
 // occurrence. Copy children first so a clause follows its patterns.
 let copy_field_body : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b node owner span -> match node_kind b node with
+    // Only bare local names can collide with the substituted root.
+    // The enclosing let's full span cannot spell a source name. Use it
+    // consistently for shadowing binders and all their local reads.
+    | 1 when same_owner b node owner -> kept_name b span 0
     | 1 -> copy_node b node
     | kind when kind = tree_select -> (
       let root := copy_node b owner;
@@ -326,6 +427,7 @@ let copy_field_body : bytes -> u32 -> u32 -> u32 -> u32 :=
       let made  := copy_node b node;
       let _     := match kind with
         | 7  -> put (b, made + 3, cleanup_field)
+        | 10 -> put (b, made + 3, cleanup_field)
         | 17 -> put (b, made + 3, cleanup_field)
         | _  -> 0;
       hold b made parts

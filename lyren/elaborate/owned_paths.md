@@ -318,13 +318,26 @@ record. [RUN.PROG.962–972](../.x/tests/evaluation/programs/branch_fields.lyr)
 cover both arms, rejection at the move, a guard, an empty arm, resumption,
 failure and cancellation at the first or second pause.
 
+A guard can compare a direct field, a local name or a literal with
+another such operand. In `let flag := s.active` the initializer runs once
+at cleanup. The rest of the sequence can match on `flag`. A pattern
+binding is visible in its guard and body. If either kind of binding has
+the caller's name for the record, the copy gives that binding and its
+reads a private name. The roots of the copied projections still name
+the record. The checker verifies each helper against its declaration.
+
+The plan sees separate clauses before [arms.lyr](arms.lyr) joins them.
+In `| s when s.active -> close s.file | other -> unlock other.key`, each
+clause names its own receiver. Once all its uses are direct projections,
+the copied clauses can match on `()`. This tests the guards in order
+without reading the partially moved record. The requirements include
+both bodies and every guard. See
+[RUN.PROG.973–984](../.x/tests/evaluation/programs/bound_fields.lyr).
+
 This plan covers records of boxes, `bool` and `u32` in the defining module.
-The destructor has one unguarded clause. Its body can sequence calls on
-direct fields and nest matches on a field or on a boolean literal with a
-first guard. Patterns are boolean or numeric literals or `_`. A guard
-reads a direct field. No pattern introduces a name that could hide the
-owner or a helper. Other bodies and imported permissions still require
-the complete receiver.
+Helper arguments must be direct fields. Nested projections, opaque
+operations on the receiver, bindings that hide the receiver and imported
+permissions still require the complete record.
 
 ## An owner that a call borrows
 
