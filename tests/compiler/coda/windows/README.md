@@ -20,6 +20,23 @@ these programs come from, on main for the newest push that does, and once a week
 | [refused.txt](refused.txt) | Imports that get no program |
 | [x64_windows.wrong.txt](x64_windows.wrong.txt), [x64_windows.features.wrong.txt](x64_windows.features.wrong.txt) | [Mistakes](../linux/README.md#mistakes) in what only Windows has. Suite 69 has those in all other code |
 
+For the [full-dialect programs](../../program/README.md), copy each source
+except `replay.lyr` to a private directory. Use `lyr fix --dialect full --write`
+on the copies to add imports. A scratch path may otherwise select S0.
+
+Build each copy with
+`lyr build --dialect full --target x64_windows --memory 16 FILE --out NAME.exe`.
+Compare the name and first unsupported import with [units.txt](units.txt).
+The [Windows lifter](../../../../coda/lift/README.md#on-windows) lowers only
+process exit and standard I/O. Changes to the order of reachable calls can
+change which unsupported import it reports first.
+
+On Windows, compare stdout, stderr and exit status with `NAME.out`. When that
+file reports an exhausted fuel budget use `NAME.256.out` for the Coda program.
+Keep [lines.lyr](../../../next/host/lines.lyr) separate from the program of
+the same name above. Build it as `lines-input.exe` and check that it echoes
+empty input, two lines and 500,000 bytes after printing the byte count.
+
 The strange system of these suites fills all registers with garbage that the convention of
 Windows lets a function change, also `xmm0` to `xmm5` and the upper halves of the others.
 

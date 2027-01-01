@@ -1,0 +1,140 @@
+// --target NAME of lyr build makes a program for another processor or system, by its name
+// in ../build/targets.lyr. The lifter writes a module that asks that system for what the
+// program needs, and the program of Coda with the name of the target writes the code. So a
+// build takes no linker and no SDK of the other system. There is no other way: a unit that
+// one of these tools refuses gets no program.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.deps.driver.targets.(
+  aarch64_linux,
+  aarch64_macos,
+  loongarch64_linux,
+  ppc64le_linux,
+  riscv64_linux,
+  s390x_linux,
+  target_machine,
+  target_machines,
+  target_name,
+  thumbv7m_board,
+  x64_linux,
+  x64_windows,
+)
+
+let program_aim := (
+  | for_host
+  | for_target target_machine
+)
+
+// The name of this computer asks for what a build makes without the option.
+let aim_named : u32 -> program_aim :=
+  | word -> (
+    let _ := match word with
+      | 0 -> wants "a NAME after --target"
+      | _ -> 0;
+    let machine := machine_named word target_machines;
+    match is word (target_name (host_machine 0)) with
+      | true  -> for_host
+      | false -> (
+        let _ := wants_writer machine;
+        for_target machine
+      )
+  )
+
+let machine_named : u32 -> [target_machine] -> target_machine :=
+  | word machines -> match machines with
+    | [] -> (
+      let names := listed_targets target_machines (literal "");
+      let start := cat (literal "No target is named ") word (literal ". Take one of");
+      let _     := fatal 0 0 (cat start names (literal "."));
+      host_machine 0
+    )
+    | [it, ..others] -> match is word (target_name it) with
+      | true  -> it
+      | false -> machine_named word others
+
+// The targets that this lyr can write for.
+let listed_targets : [target_machine] -> u32 -> u32 :=
+  | machines names -> match machines with
+    | [] -> names
+    | [it, ..others] -> match has_writer it with
+      | false -> listed_targets others names
+      | true  -> (
+        let mark := match names with
+          | _ when length names = 0 -> literal " "
+          | _                       -> literal ", ";
+        cat names mark (literal (target_name it)) |> listed_targets others
+      )
+
+// A package has the programs of Coda for some targets only.
+let has_writer : target_machine -> bool :=
+  | machine -> (
+    let name := literal (target_name machine);
+    match optional (append (sibling_path name) (literal ".id")) with
+      | 0 -> false
+      | _ -> true
+  )
+
+let wants_writer : target_machine -> u32 :=
+  | machine -> match has_writer machine with
+    | true  -> 0
+    | false -> (
+      let name  := literal (target_name machine);
+      let start := literal "No tool of this lyr writes programs for ";
+      fatal 0 0 (cat start name (literal "."))
+    )
+
+let aimed_machine : program_aim -> target_machine :=
+  | aim -> match aim with
+    | for_host           -> host_machine 0
+    | for_target machine -> machine
+
+// The request to the lifter says what the module may ask of the system, see
+// ../../coda/lift/README.md.
+let lifted_for : target_machine -> bytes :=
+  | machine -> match machine with
+    | aarch64_macos     -> "FM"
+    | aarch64_linux     -> "F"
+    | loongarch64_linux -> "F"
+    | ppc64le_linux     -> "F"
+    | riscv64_linux     -> "F"
+    | s390x_linux       -> "F"
+    | thumbv7m_board    -> "F"
+    | x64_linux         -> "FE"
+    | x64_windows       -> "FW"
+
+let aim_text : program_aim -> u32 :=
+  | aim -> match aim with
+    | for_host           -> literal ""
+    | for_target machine -> literal (target_name machine)
+
+// How the name of a program ends if the command does not choose it. Windows starts only
+// some names.
+let aimed_ending : program_aim -> bytes :=
+  | aim -> match aimed_machine aim with
+    | x64_windows -> ".exe"
+    | _           -> ""
+
+let only_here : program_aim -> u32 :=
+  | aim -> match aim with
+    | for_host -> 0
+    | for_target _ -> fail "A program for --target runs elsewhere. Make it with lyr build."
+
+// A foreign image is complete. It must never reach the host linker, even on refusal.
+let foreign_program : program_aim -> u32 -> u32 -> u32 -> u32 :=
+  | aim bound stack log -> (
+    let machine := aimed_machine aim;
+    let target  := target_name machine;
+    let result  := match ask "lift" (lifted_for machine) [bound] with
+      | finished module -> lowered_coda target module stack log
+      | stopped verdict -> direct_skipped (direct_refused ("lift", verdict));
+    match result with
+      | direct_object code -> code
+      | direct_skipped why -> (
+        let line := match why with
+          | direct_refused (stage, reason) -> verdict_line stage reason
+          | _                              -> literal "Coda did not produce code";
+        let lead := append (literal "No program for ") (literal target);
+        fatal 0 0 (cat lead (literal ". ") line)
+      )
+  )

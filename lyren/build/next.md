@@ -444,7 +444,8 @@ program contract](../.x/spec/33-build.md#one-checked-program) governs
 which refusals may switch lowerings. The [retirement checks](../.x/spec/32-toolchain.md#retiring-s0)
 also cover builds that still invoke the generator.
 
-`lyr build [--memory MIB|--frame-room KIB] [--stack KIB] [--origins] FILE... [--out PROGRAM]` compiles
+`lyr build [--memory MIB|--frame-room KIB] [--stack KIB] [--target NAME|--origins] FILE... [--out PROGRAM]`
+compiles
 units in the [direct Coda fragment](../coda/README.md) via `next_coda` -> `coda_lower` ->
 `coda_close` -> `coda_finish` -> `optimize` -> host target (`x64_linux` ELF / `aarch64_macos` Mach-O + SDK `ld`), reporting `through Coda`.
 A reported `unsupported` operation, `limit` or recognized fuel exhaustion
@@ -460,6 +461,14 @@ Both read `comptime` from the
 [same tree](../interpret/stages.md) (direct path supports `u32` and `u64`); explicit `--memory` or
 `--stack` alone forces the generator. On Linux, [Coda passes](../generate/program.md#through-coda)
 also speed up generator binaries.
+
+For another system, use `lyr build --target x64_windows total.lyr --out total.exe`.
+The name of the host selects the usual build. A different target uses the generator,
+then the lifter and the packaged Coda writer. If any stage refuses the unit, the
+command fails without trying the host linker. Cross compilation needs a single
+unit and takes neither `--frame-room` nor `--origins`. Use `--memory` to
+size the generated program. The cache key includes the target and writer.
+The default name for Windows ends in `.exe`. Run the result on the target system.
 
 `--origins` also writes [where each instruction comes from](../coda/origins.md#beside-a-program)
 to `PROGRAM.origins`. Default output is `.work/next/<last-file>` (`--out` refuses `.lyr` or unit sources).
