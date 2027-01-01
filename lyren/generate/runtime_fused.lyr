@@ -3,6 +3,7 @@
 // is four words here, the lowest one first.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
+let env.s0.mem.(bytes)
 
 // What the operands ask for, given what each of them is and whether the product and z
 // have one sign. A NaN has no result, and neither has an infinity times zero or less
@@ -274,3 +275,74 @@ let integer_parts : u32 -> (u32, u32, u32, u32) -> u32 -> (u32, u32, u32, u32) :
       );
     (sign, field, low, high)
   )
+
+let f32_whole : bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32, u32) :=
+  | m mode bits signed x -> match float_magnitude x with
+    | 0 -> (0, 0, 0)
+    | magnitude -> (
+      let (field, high) := f32_significand magnitude;
+      float_whole m mode bits signed (negative x) (field + 1023 - 127) 0 high
+    )
+
+let f64_whole : bytes -> u32 -> u32 -> bool -> u32 -> u32 -> (u32, u32, u32) :=
+  | m mode bits signed low high -> match jammed (float_magnitude high) low with
+    | 0 -> (0, 0, 0)
+    | _ -> (
+      let (field, bottom, top) := f64_significand low (float_magnitude high);
+      float_whole m mode bits signed (negative high) field bottom top
+    )
+
+// Both significands have their leading one at bit 63 and use the bias of f64.
+// Nonfinite inputs lie above the last possible exponent. At that exponent
+// every input is already integral, so rounding cannot carry past bit 63.
+let float_whole :
+  bytes -> u32 -> u32 -> bool -> bool -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | m mode bits signed minus field low high -> match 4096 + 1023 + 63 < field with
+    | true  -> failed_with m 773
+    | false -> (
+      let places := 4096 + 1023 + 63 - field;
+      let (a, b) := whole_magnitude mode minus low high places;
+      let (end_low, end_high) := match bits with
+        | 64 -> (0, 0)
+        | _  -> f64_lowered 0 2147483648 (63 - bits);
+      match true with
+        | _ when jammed a b = 0 -> (0, 0, 0)
+        | _ when minus          -> negative_whole m signed a b end_low end_high
+        | _ when bits = 64      -> (0, a, b)
+        | _ when wide_below a b end_low end_high -> (0, a, b)
+        | _                                      -> failed_with m 773
+    )
+
+// Only the negative end of a signed range includes the power of two.
+let negative_whole :
+  bytes -> bool -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | m signed low high end_low end_high -> match signed with
+    | false -> failed_with m 773
+    | true  -> match wide_below end_low end_high low high with
+      | true  -> failed_with m 773
+      | false -> (
+        let (a, b) := wide_difference 0 0 low high;
+        (0, a, b)
+      )
+
+// Two bits distinguish zero, less than half, exactly half and more than half.
+// The low eleven bits of either significand start clear.
+let whole_magnitude : u32 -> bool -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | mode minus low high places -> match places < 2 with
+    | true  -> f64_lowered low high places
+    | false -> (
+      let (bottom, top) := f64_lowered low high (places - 2);
+      let whole := top % 4 * 1073741824 + bottom / 4;
+      let step  := match bottom % 4 with
+        | 0 -> 0
+        | _ when mode = 2 -> match minus with
+          | true  -> 1
+          | false -> 0
+        | _ when mode = 3 -> match minus with
+          | true  -> 0
+          | false -> 1
+        | 2 when mode = 4 -> whole % 2
+        | 3 when mode = 4 -> 1
+        | _               -> 0;
+      wide_sum whole (top / 4) step 0
+    )

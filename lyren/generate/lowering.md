@@ -94,7 +94,12 @@ other status is success.
   answers (unanswered numerals default to `u32`, turning subsequent width
   mismatches/negatives into unsupported). Conversions rely on checker `E`
   [evidence](../elaborate/conversions.lyr): widening sign/zero-extends; checked
-  narrowing emits `noted_failure m 773`.
+  narrowing emits `noted_failure m 773`. For `T.trunc`, `T.floor`, `T.ceil` and
+  `T.nearest`, [floats.lyr](floats.lyr) folds typed literals. For other `f32` and
+  `f64` inputs the [runtime](runtime_fused.lyr) rounds the significand before
+  testing the integer range. The checker marks the member when the conversion
+  can fail. A proved conversion stays pure even in a function used by another
+  [guard](../.x/tests/types/arithmetic/rounding_guards.lyr).
 - **Bits, equality, overflow, division.** `~a` -> `4294967295 - a` (`255 - a` for `u8`),
   literal shifts -> `*`/`/` powers of 2, low masks -> `%`; general `&` uses `word_and`
   (16 2-bit digits via `177 % (a * b + 1) % 4`; [single instruction on
