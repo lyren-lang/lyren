@@ -21,6 +21,8 @@ let world_lift_all :
       | 0 -> found
       | _ when world_node_way b e o node own_mod = world_plain ->
         world_lift_all b e o f (next_sibling b node) own_mod found
+      | _ when world_index b e node |> world_is_task b e o     ->
+        world_lift_all b e o f (next_sibling b node) own_mod true
       | _ -> (
         let uses := world_index b e node |> world_lift b e o f;
         let all  := match uses with
@@ -42,12 +44,8 @@ let world_lift : bytes -> bytes -> bytes -> bytes -> u32 -> bool :=
     let result := world_whole_result e o;
     let total  := world_flat_count   e result;
     let gives  := world_gives        e o;
-    let _      := ir_reset f;
-    let _      := eff_reset f;
-    let _      := world_begin_pipes f index;
-    let _      := load_word f st_pipe_next + world_reads e o 0
-      |> store_word f st_pipe_gives;
-    let _ := match spills with
+    let _      := world_begin_lift e o f index;
+    let _      := match spills with
       | true  -> ir_push_atype e f coda_i32 0
       | false -> world_push_inputs e o f 0;
     let words := load_word f ir_atype_count_off;
@@ -91,27 +89,6 @@ let world_lift : bytes -> bytes -> bytes -> bytes -> u32 -> bool :=
       | _                -> world_any_memory e o 0
   )
 
-// What the function returned goes into its future, and the call ends once all is read. Nobody
-// asks for the end of such a call, so it gives back its memory itself.
-let world_end_senders : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e f result last rs -> (
-    let _ := match last with
-      | 0 -> 0
-      | _ -> (
-        let _ := world_store e f result rs last channel_first;
-        emit_store32 e f last (emit_const32 e f (channel_item + sender_gone) 0) 0
-      );
-    let _ := world_end_pipes e f 0;
-    let _ := emit_call e f (rt_fn_base + rt_give_back) (ir_vlist_start f) 0 0 0;
-    ir_end_return f (ir_vlist_push e f (emit_const32 e f 0 0) 0) 1
-  )
-
-// With the memory of a program this function can wait, which needs parts of its own.
-let world_add_lift : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b e o f id -> match world_has_heap o with
-    | true  -> ir_add_func  b e o f id
-    | false -> ir_add_noted b e o f id
-
 // What the caller gets. A function that can fail gives a `result`.
 let world_whole_result : bytes -> bytes -> u32 :=
   | e o -> (
@@ -121,12 +98,13 @@ let world_whole_result : bytes -> bytes -> u32 :=
       | bad -> new_type e type_result good bad 0 0
   )
 
-let world_any_memory : bytes -> bytes -> u32 -> bool :=
-  | e o k -> match k < load_word o world_count_off with
-    | false -> false
-    | true  -> match world_input o k |> world_leads_on e with
-      | true  -> true
-      | false -> world_any_memory e o (k + 1)
+let world_begin_lift : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | e o f index -> (
+    let _ := ir_reset f;
+    let _ := eff_reset f;
+    let _ := world_begin_pipes f index;
+    load_word f st_pipe_next + world_reads e o 0 |> store_word f st_pipe_gives
+  )
 
 let world_push_inputs : bytes -> bytes -> bytes -> u32 -> u32 :=
   | e o f k -> match k < load_word o world_count_off with
@@ -208,7 +186,12 @@ let world_call_own :
         (vl, rc)
       )
       | _ -> (
-        let v0    := st_call_main e f index as ac cs cn at;
+        let v0 := match st_stops f with
+          | false -> st_call_main e f index as ac cs cn at
+          | true  -> (
+            let _ := eff_collect_row b e f row eff_call_row_base at;
+            emit_call e f index as ac (1 + cn) at |> st_mark e f fc cs cn
+          );
         let _     := world_end_reads e o f at;
         let types := load_word f ir_atype_count_off;
         let total := coda_flatten_type e f result at;
@@ -226,23 +209,6 @@ let world_call_own :
         let _ := world_end_outcome e o f result join 1 gs gc;
         coda_finish_join e f join total at
       )
-  )
-
-// A caller gets its result once the streams that the function had are over. With a `sender`
-// that is later.
-let world_end_reads : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | e o f at -> match world_gives e o with
-    | 0 -> world_end_pipes e f at
-    | _ -> 0
-
-let world_with_room :
-  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | e f vs vc room align at -> (
-    let place := fr_alloc_slot e f room align at;
-    let list  := ir_vlist_start f;
-    let _     := ir_vlist_push_range e f vs vc at;
-    let _     := ir_vlist_push e f place at;
-    (list, vc + 1)
   )
 
 // How many inputs a declaration has with its name, and the effects of the last arrow.
@@ -265,6 +231,24 @@ let world_arrows_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32)
         |> world_arrows_from b e (type_second e arrow) (n + 1) (type_effects e arrow)
     )
 
+let world_with_room :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f vs vc room align at -> (
+    let place := fr_alloc_slot e f room align at;
+    let list  := ir_vlist_start f;
+    let _     := ir_vlist_push_range e f vs vc at;
+    let _     := ir_vlist_push e f place at;
+    (list, vc + 1)
+  )
+
+// A caller gets its result once the streams that the function had are over. With a `sender`
+// that is later.
+let world_end_reads : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | e o f at -> match world_gives e o with
+    // One that can stop gives its result first.
+    | 0 when opposite (st_stops f) -> world_end_pipes e f at
+    | _                            -> 0
+
 let world_join_failures :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
     u32 -> u32 :=
@@ -274,13 +258,20 @@ let world_join_failures :
       let _  := ir_enter_block f (load_word f (ir_scratch_base + (base + i) * 8));
       let ty := load_word f (eff_fn_row_base + i * 4);
       let _  := match true with
-        | _ when st_is_cancel e f ty -> ir_end_trap f
-        | _ when world_is_oom e ty   -> ir_end_trap f
-        | _ -> (
-          let (vs, vc) := eff_unpack_error e f ty col cs cn at;
-          world_end_outcome e o f result join 2 vs vc
-        );
+        | _ when opposite (st_is_cancel e f ty) ->
+          world_join_failure e o f result ty join (col, cs, cn) at
+        | _ when st_stops f -> world_end_task e o f overlap_gone
+        | _                 -> ir_end_trap f;
       world_join_failures e o f result base (i + 1) fc col cs cn join at
+    )
+
+let world_join_failure :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
+  | e o f result ty join (col, cs, cn) at -> match world_is_oom e ty with
+    | true  -> ir_end_trap f
+    | false -> (
+      let (vs, vc) := eff_unpack_error e f ty col cs cn at;
+      world_end_outcome e o f result join 2 vs vc
     )
 
 // Go on with the value of a call, whose case is 1 if it came to its end.
@@ -295,6 +286,38 @@ let world_end_outcome :
       let more := world_push_cases e f result 1 case vs vc;
       ir_end_jump f join list (1 + more)
     )
+
+// The call ends once all is read. Nobody asks for the end of such a call, so it gives back
+// its memory itself.
+let world_end_senders : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f result last rs -> (
+    let _ := world_end_last e f result last rs;
+    let _ := world_end_pipes e f 0;
+    let _ := emit_call e f (rt_fn_base + rt_give_back) (ir_vlist_start f) 0 0 0;
+    ir_end_return f (ir_vlist_push e f (emit_const32 e f 0 0) 0) 1
+  )
+
+// What the function returned goes into its future, which the host has to read.
+let world_end_last : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f result last rs -> match last with
+    | 0 -> 0
+    | _ -> (
+      let _ := world_store e f result rs last channel_first;
+      emit_store32 e f last (emit_const32 e f (channel_item + sender_gone) 0) 0
+    )
+
+// With the memory of a program this function can wait, which needs parts of its own.
+let world_add_lift : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f id -> match world_has_heap o with
+    | true  -> ir_add_func  b e o f id
+    | false -> ir_add_noted b e o f id
+
+let world_any_memory : bytes -> bytes -> u32 -> bool :=
+  | e o k -> match k < load_word o world_count_off with
+    | false -> false
+    | true  -> match world_input o k |> world_leads_on e with
+      | true  -> true
+      | false -> world_any_memory e o (k + 1)
 
 // The integer that a float of the caller is. Any other float traps: it is not in the range
 // of a word of 64 bits or of the type, or it has a fraction, so the float of the word is
@@ -405,6 +428,14 @@ let world_give_realloc : bytes -> bytes -> bytes -> bytes -> bool -> u32 :=
     ir_add_noted b e o f (rt_fn_base + rt_realloc)
   )
 
+let world_push_often : bytes -> bytes -> u32 -> u32 :=
+  | e f times -> match times with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_push_atype e f coda_i32 0;
+      world_push_often e f (times - 1)
+    )
+
 let world_room_eight : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f align wants -> (
     let one  := emit_const32 e f 1 0;
@@ -454,14 +485,6 @@ let world_inputs_eight : bytes -> bytes -> u32 -> bool :=
         | _ -> world_inputs_eight e o (k + 1)
     )
 
-let world_push_often : bytes -> bytes -> u32 -> u32 :=
-  | e f times -> match times with
-    | 0 -> 0
-    | _ -> (
-      let _ := ir_push_atype e f coda_i32 0;
-      world_push_often e f (times - 1)
-    )
-
 // rt_give_back(): the state of the memory before the call.
 let world_give_ends : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e o f first own_mod -> (
@@ -502,6 +525,8 @@ let world_give_end : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
     let node := world_next b e o from own_mod;
     match node with
       | 0 -> 0
+      | _ when world_index b e node |> world_is_task b e o ->
+        world_give_end b e o f (next_sibling b node) own_mod
       | _ -> (
         let _     := ir_reset f;
         let given := world_whole_result e o;
@@ -526,9 +551,10 @@ let world_exports : bytes -> bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
           | true  -> index
           | false -> export_lift_base + index;
         let _ := w2_add_export o own;
-        let _ := match holds with
-          | false -> 0
-          | true  -> w2_add_export o (world_end_base + index);
+        let _ := match true with
+          | _ when opposite holds            -> 0
+          | _ when world_is_task b e o index -> 0
+          | _ -> w2_add_export o (world_end_base + index);
         world_exports b e o (next_sibling b node) own_mod holds
       )
   )

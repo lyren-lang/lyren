@@ -1,0 +1,511 @@
+// Calls of a component that overlap. An export whose row has `async` returns to the host as
+// long as all its tasks wait, and the host calls back with an event, see glue/calls.wat in
+// coda/component. So another call can begin meanwhile.
+//
+//   task_NAME     the function around the declaration, which can stop like any other, see
+//                 stops.lyr. It takes the inputs of the world, gives the result by the import
+//                 `[task-return]NAME`, and waits for the end of its streams
+//   NAME          makes the state of that function and polls it once
+//   cabi_callback polls it again
+//   rt_call_rests says what a poll means for the host
+//
+// The state lies in a block behind a header of 16 bytes: the first record of world_converts.lyr
+// while another call runs, and the number of the function. Once no call is left, the whole heap
+// is cleared, as behind a call that waits for nothing. Until then each call gives back what it
+// took, so the function also ends what its declaration got as a loan.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The function around the declaration has its number behind this.
+let world_task_base   := 3915000
+
+let world_rest_id     := 3900010
+
+let world_callback_id := 3900011
+
+let overlap_header    := 16
+
+// What a callback returns: the call is over, or it waits for its set.
+let overlap_over := 0
+
+// What the function with states gives once its caller has given the call up.
+let overlap_gone := 1
+
+// The questions of calls.wat.
+let overlap_begins := 3
+
+let overlap_low    := 4
+
+let overlap_rests  := 5
+
+let overlap_handle := 6
+
+let overlap_word   := 7
+
+let overlap_event  := 8
+
+let overlap_state  := 9
+
+let overlap_ends   := 10
+
+// The same for a call that its caller has given up.
+let overlap_drops := 11
+
+// The same once the exports are known. `run` of a command goes on to wait in place.
+let world_ask_overlap : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f from own_mod -> match true with
+    | _ when opposite (in_component f) -> 0
+    | _ when opposite (world_any_task b e o from own_mod) -> 0
+    | _ when world_overlaps f -> store_word o world_tasks_off 1
+    | _ -> (
+      let _ := rounds_could f;
+      unsupported e missing_rounds 0
+    )
+
+let world_any_task : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e o from own_mod -> match world_next b e o from own_mod with
+    | 0    -> false
+    | node -> match world_index b e node |> world_may_wait b e with
+      | true  -> true
+      | false -> world_any_task b e o (next_sibling b node) own_mod
+
+let world_may_wait : bytes -> bytes -> u32 -> bool :=
+  | b e index -> match declaration_kind e index with
+    | 2 -> (
+      let (_, row) := world_arrows b e index;
+      mask_has (effect_bits row) effect_async
+    )
+    | _ -> false
+
+// Whether calls of the module can overlap. Without the rounds of command_waits.lyr a function
+// that waits has the component for itself.
+let world_overlaps : bytes -> bool :=
+  | f -> match true with
+    | _ when opposite (fr_is_world f)  -> false
+    | _ when opposite (in_component f) -> false
+    | _                                -> waits_in_rounds f
+
+// Write the functions that can stop. This comes before their states have their size.
+let world_tasks_all : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f from own_mod -> match world_next b e o from own_mod with
+    | 0 -> 0
+    | _ when elaborate_failed e -> 0
+    | node -> (
+      let index := world_index b e node;
+      let _     := match world_is_task b e o index with
+        | false -> 0
+        | true  -> world_task_body b e o f index;
+      world_tasks_all b e o f (next_sibling b node) own_mod
+    )
+
+let world_is_task : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e o index -> match load_word o world_tasks_off with
+    | 0 -> false
+    | _ -> world_may_wait b e index
+
+let world_task_body : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f index -> (
+    let id     := world_task_base + index;
+    let spills := 0 < load_word o world_spills_off;
+    let result := world_whole_result e o;
+    let _      := world_begin_lift e o f index;
+    let _      := world_push_task  e o f spills;
+    let words  := load_word f ir_atype_count_off;
+    let _      := world_push_result e f (prim type_u32) 1;
+    let _      := ir_new_block e f 0 words 0 |> ir_enter_block f;
+    let _      := store_word f eff_fn_row_base (load_word f st_cancel_off);
+    let _      := st_begin e f 1;
+    let _      := fr_begin_func e f id 0 0 false 0;
+    let list   := ir_vlist_start f;
+    let _      := ir_vlist_push_seq e f 0 words 0;
+    let from   := match spills with
+      | true  -> lies_at (0, 0)
+      | false -> stands_in list;
+    let gives := world_gives e o;
+    let last  := match gives with
+      | 0 -> 0
+      | _ -> world_return_pipes e o f index;
+    let (vs, vc) := world_take_inputs e o f 0 from 0 0 0;
+    let _ := store_word o world_taken_off vs;
+    let (rs, _)  := world_call_own b e o f index result vs vc;
+    let _ := match gives with
+      | 0 -> world_return_value e f index  result rs
+      | _ -> world_end_last     e f result last   rs;
+    let _ := world_end_task e o f overlap_over;
+    let _ := convert_end b e o f id;
+    st_leave f
+  )
+
+let world_push_task : bytes -> bytes -> bytes -> bool -> u32 :=
+  | e o f spills -> match spills with
+    | true  -> ir_push_atype e f coda_i32 0
+    | false -> world_push_inputs e o f 0
+
+// Give the result of a call to the host, which has read it when this is over. Then it ends.
+let world_return_value : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f index result rs -> (
+    let id    := world_return_base + index;
+    let count := world_flat_count e result;
+    let chain := match world_has_list e result with
+      | false -> 0
+      | true  -> (
+        let slot := fr_alloc_slot e f 4 4 0;
+        let _    := emit_store32 e f slot (emit_const32 e f 0 0) 0;
+        let _    := store_word f st_chain_off (slot + 1);
+        slot
+      );
+    let (gs, gc) := match true with
+      | _ when world_is_unit e result   -> (0, 0)
+      | _ when count < world_many_words -> world_give e f result rs
+      | _ -> (
+        let place := world_frame_place e f result 0;
+        let _     := world_store e f result rs place 0;
+        ir_vlist_one e f place 0
+      );
+    let _ := store_word f st_chain_off 0;
+    let _ := emit_call e f id gs gc 0 0;
+    let _ := match chain with
+      | 0 -> 0
+      | _ -> world_free_chain e f chain 0;
+    dr_drop_value e f result rs (coda_flat_count e f result 0) 0
+  )
+
+// What the call took ends, and so do its streams. world_join_failures also goes here if the
+// caller has given the call up. What the declaration had is dropped by then.
+let world_end_task : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | e o f word -> (
+    let _ := load_word o world_taken_off |> world_end_loans e o f 0;
+    let _ := match load_word o world_spills_off with
+      | 0 -> 0
+      | _ -> world_free_place e f 0 8 0;
+    let _ := world_end_pipes e f 0;
+    convert_return e f (emit_const32 e f word 0)
+  )
+
+// What the declaration got as a loan ends with the call. An owner went to the declaration.
+let world_end_loans : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e o f k vs -> match k < load_word o world_count_off with
+    | false -> 0
+    | true  -> (
+      let type  := world_input o k;
+      let count := match true with
+        | _ when 0 < world_sent e type  -> 1
+        | _ when lent_record e f type 0 -> (
+          let held  := type_first e type;
+          let place := ir_vlist_at f vs;
+          let (hs, hc) := coda_layout_load e f held place 0 false 0;
+          let _ := world_end_held e f held hs hc;
+          let _ := world_free_place e f place (coda_layout_align e held 0) 0;
+          1
+        )
+        | _ -> (
+          let _ := world_end_loan e f type vs;
+          world_inside_count e f type
+        );
+      world_end_loans e o f (k + 1) (vs + count)
+    )
+
+// What stands behind a loan is an owner that nobody has now.
+let world_end_held : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f held vs count -> (
+    let _ := dr_drop_value e f held vs count 0;
+    world_end_loan e f held vs
+  )
+
+let world_end_loan : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty vs -> (
+    let t := resolve e ty;
+    match true with
+      | _ when elaborate_failed e            -> 0
+      | _ when opposite (world_has_loan e t) -> 0
+      | _ -> match world_shape_of e t with
+        | crosses_str -> (
+          let over := ir_vlist_at f (vs + 1) |> convert_if e f;
+          let _    := world_free_place e f (ir_vlist_at f vs) 1 0;
+          let _    := ir_end_jump f over 0 0;
+          ir_enter_block f over
+        )
+        | crosses_lent  held -> world_end_held e f held vs (coda_flat_count e f held 0)
+        | crosses_slice held ->
+          world_end_items e f held (ir_vlist_at f vs) (ir_vlist_at f (vs + 1))
+        | crosses_parts -> world_end_parts e f t (world_first_part e t) vs
+        | crosses_cases -> world_end_cases e f t vs
+        | _             -> 0
+  )
+
+let world_has_loan : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match world_shape_of e t with
+      | crosses_str     -> true
+      | crosses_lent _  -> true
+      | crosses_slice _ -> true
+      | crosses_parts   -> world_loan_parts e t (world_first_part e t)
+      | crosses_cases   -> world_loan_cases e t (world_first_case e t)
+      | _               -> false
+  )
+
+let world_loan_parts : bytes -> u32 -> u32 -> bool :=
+  | e t part -> match part with
+    | 0 -> false
+    | _ -> match world_part_type e t part |> world_has_loan e with
+      | true  -> true
+      | false -> world_next_part e t part |> world_loan_parts e t
+
+let world_loan_cases : bytes -> u32 -> u32 -> bool :=
+  | e t case -> match case with
+    | 0 -> false
+    | _ -> (
+      let own := match world_case_type e t case with
+        | 0    -> false
+        | held -> world_has_loan e held;
+      match own with
+        | true  -> true
+        | false -> world_next_case e t case |> world_loan_cases e t
+    )
+
+let world_end_items : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f held start count -> (
+    let holds := match dr_type_owns e f held 0 with
+      | true  -> true
+      | false -> world_has_loan e held;
+    let _ := match holds with
+      | false -> 0
+      | true  -> (
+        let head := ir_new_i32_block e f 1;
+        let _    := ir_end_jump f head (ir_vlist_push e f (emit_const32 e f 0 0) 0) 1;
+        let _    := ir_enter_block     f head;
+        let i    := ir_blk_args_vstart f head;
+        let done := convert_if e f (emit_binary e f op_lt_u i count 0);
+        let at   := coda_elem_addr e f start i (coda_layout_size e held 0) 0;
+        let (vs, vc) := coda_layout_load e f held at 0 false 0;
+        let _    := world_end_held e f held vs vc;
+        let next := emit_binary e f op_add i (emit_const32 e f 1 0) 0;
+        let _    := ir_end_jump f head (ir_vlist_push e f next 0) 1;
+        ir_enter_block f done
+      );
+    world_free_list e f held start count
+  )
+
+let world_end_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f t part vs -> match part with
+    | 0 -> 0
+    | _ -> (
+      let own := world_part_type e t part;
+      let _   := world_end_loan e f own vs;
+      world_end_parts e f t (world_next_part e t part)
+        (vs + coda_flat_count e f own 0)
+    )
+
+let world_end_cases : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f t vs -> (
+    let done := ir_empty_block e f;
+    let _    := world_end_each e f t (world_first_case e t) vs (vs + 1);
+    let _    := ir_end_jump f done 0 0;
+    ir_enter_block f done
+  )
+
+// The words of each case stand behind those of the one before.
+let world_end_each : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f t case tag vs -> match case with
+    | 0 -> 0
+    | _ -> match world_case_type e t case with
+      | 0    -> world_end_each e f t (world_next_case e t case) tag vs
+      | held -> (
+        let _ := match world_has_loan e held with
+          | false -> 0
+          | true  -> (
+            let own  := emit_const32 e f (world_tag_of e t case) 0;
+            let same := emit_binary e f op_eq (ir_vlist_at f tag) own 0;
+            let over := convert_if e f same;
+            let _    := world_end_loan e f held vs;
+            let _    := ir_end_jump f over 0 0;
+            ir_enter_block f over
+          );
+        world_end_each e f t (world_next_case e t case) tag
+          (vs + coda_flat_count e f held 0)
+      )
+
+// A loan of something small has its words.
+let world_inside_count : bytes -> bytes -> u32 -> u32 :=
+  | e f type -> match world_shape_of e (resolve e type) with
+    | crosses_lent held -> coda_flat_count e f held 0
+    | _                 -> coda_flat_count e f type 0
+
+// The functions for the host. They need the size of the states.
+let world_starts_all : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f first own_mod -> match load_word o world_tasks_off with
+    | 0 -> 0
+    | _ -> (
+      let _ := world_start_each b e o f first own_mod;
+      let _ := world_go_on b e o f first own_mod;
+      world_rest b e o f
+    )
+
+let world_start_each : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f from own_mod -> match world_next b e o from own_mod with
+    | 0 -> 0
+    | _ when elaborate_failed e -> 0
+    | node -> (
+      let index := world_index b e node;
+      let _     := match world_is_task b e o index with
+        | false -> 0
+        | true  -> world_start b e o f index;
+      world_start_each b e o f (next_sibling b node) own_mod
+    )
+
+let world_start : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f index -> (
+    let id    := export_lift_base + index;
+    let task  := world_task_base + index;
+    let _     := ir_reset f;
+    let _     := eff_reset f;
+    let _     := world_push_task e o f (0 < load_word o world_spills_off);
+    let words := load_word f ir_atype_count_off;
+    let _     := world_push_result e f (prim type_u32) 1;
+    let _     := ir_new_block e f 0 words 0 |> ir_enter_block f;
+    let _     := fr_begin_func e f id 0 0 false 0;
+    let k     := st_index e f task;
+    let room  := emit_call e f (st_room_base + k) (ir_vlist_start f) 0 1 0;
+    let more  := emit_const32 e f (overlap_header + 7) 0;
+    let eight := emit_const32 e f 3 0;
+    let units := emit_binary e f op_shr_u (emit_binary e f op_add room more 0) eight 0;
+    let block := req_emit_alloc_dyn e f units 8 8 0;
+    let zero  := emit_const32 e f 0 0;
+    let _     := emit_check e f (emit_binary e f op_ne block zero 0) 0;
+    let _     := emit_store32 e f block zero 0;
+    let _     := channel_put e f block 4 (emit_const32 e f k 0) 0;
+    let _     := channel_put e f block 8 units 0;
+    let _     := world_call_asks e f block overlap_begins;
+    let _     := world_call_keeps e f zero;
+    let _     := world_call_wakes e f;
+    let args  := ir_vlist_start f;
+    let _     := ir_vlist_push_seq e f 0 words 0;
+    let _     := ir_vlist_push e f (heap_addr_at e f block overlap_header 0) 0;
+    let said  := emit_call e f task args (words + 1) 1 0;
+    let _     := ir_end_tail f world_rest_id (command_pair e f block said) 2;
+    convert_end b e o f id
+  )
+
+let world_call_asks : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f word which -> world_task e f word which 0
+
+// The first record of world_converts.lyr belongs to the call that runs.
+let world_call_keeps : bytes -> bytes -> u32 -> u32 :=
+  | e f record -> match world_converts e f with
+    | false -> 0
+    | true  -> emit_store32 e f (convert_first e f) record 0
+
+// A new round begins: nobody waits for a time yet, and all see one reading of the clock.
+let world_call_wakes : bytes -> bytes -> u32 :=
+  | e f -> (
+    let most := emit_const64 e f 4294967295 4294967295 0;
+    let _    := clock_note e f clock_wake_at most 0;
+    match load_word f st_clock_off % 2 with
+      | 0 -> 0
+      | _ -> clock_note e f clock_now_at (clock_read e f 0) 0
+  )
+
+// cabi_callback(event, handle, word) -> what the function returns again.
+let world_go_on : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f first own_mod -> (
+    let event := convert_begin e f world_callback_id 3;
+    let _     := world_call_asks e f (event + 1) overlap_handle;
+    let _     := world_call_asks e f (event + 2) overlap_word;
+    let came  := world_call_asks e f event overlap_event;
+    let _     := emit_store32 e f (rounds_event e f 0) came 0;
+    let block := world_call_asks e f (emit_const32 e f 0 0) overlap_state;
+    let _     := world_call_keeps e f (emit_load32 e f block 0);
+    let _     := world_call_wakes e f;
+    // The host says -1 if the caller gives the call up. Then each task of it is cancelled.
+    let gone  := emit_binary e f op_eq came (emit_const32 e f (0 - 1) 0) 0;
+    let args  := command_pair e f (heap_addr_at e f block overlap_header 0) gone;
+    let kind  := channel_get e f block 4 0;
+    let none  := ir_empty_block e f;
+    let arms  := load_word f ir_blk_count_off;
+    let many  := world_open_polls b e o f first own_mod 0;
+    let cases := ir_case_start f;
+    let _     := world_name_polls b e o f first own_mod arms;
+    let _     := ir_end_switch f kind cases many none 0 0;
+    let _     := world_poll_each b e o f first own_mod arms block args;
+    let _     := ir_enter_block f none;
+    let _     := ir_end_trap f;
+    convert_end b e o f world_callback_id
+  )
+
+let world_open_polls : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f from own_mod n -> match world_next_task b e o from own_mod with
+    | 0    -> n
+    | node -> (
+      let _ := ir_empty_block e f;
+      world_open_polls b e o f (next_sibling b node) own_mod (n + 1)
+    )
+
+let world_next_task : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o from own_mod -> match world_next b e o from own_mod with
+    | 0    -> 0
+    | node -> match world_index b e node |> world_is_task b e o with
+      | true  -> node
+      | false -> world_next_task b e o (next_sibling b node) own_mod
+
+let world_name_polls : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f from own_mod arm -> match world_next_task b e o from own_mod with
+    | 0    -> 0
+    | node -> (
+      let k := world_task_base + world_index b e node |> st_index e f;
+      let _ := ir_push_case e f k arm 0 0 0;
+      world_name_polls b e o f (next_sibling b node) own_mod (arm + 1)
+    )
+
+let world_poll_each :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e o f from own_mod arm block args -> match world_next_task b e o from own_mod with
+    | 0    -> 0
+    | node -> (
+      let task := world_task_base + world_index b e node;
+      let _    := ir_enter_block f arm;
+      let said := emit_call e f (st_poll e f task) args 2 1 0;
+      let _    := ir_end_tail f world_rest_id (command_pair e f block said) 2;
+      world_poll_each b e o f (next_sibling b node) own_mod (arm + 1) block args
+    )
+
+// rt_call_rests(block, said) -> what the host gets.
+let world_rest : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let block := convert_begin e f world_rest_id 2;
+    let waits := emit_const32 e f st_waits 0;
+    let over  := convert_if e f (emit_binary e f op_eq (block + 1) waits 0);
+    let moved := match world_pipes f with
+      | false -> emit_const32 e f 0 0
+      | true  -> world_pipes_turn e f 0;
+    let _ := match world_converts e f with
+      | false -> 0
+      | true  -> emit_store32 e f block (emit_load32 e f (convert_first e f) 0) 0;
+    let wake := clock_word e f clock_wake_at 0;
+    let zero := emit_const32 e f 0 0;
+    let one  := emit_const32 e f 1 0;
+    let high := emit_unary e f op_wrap
+      (emit_binary e f op_shr_u wake (emit_const64 e f 32 0 0) 0) 0;
+    let low := emit_unary e f op_wrap wake 0;
+    // If something has moved, the call goes on after a turn of the host.
+    let first := host_either e f moved one  low;
+    let other := host_either e f moved zero high;
+    let _     := world_call_asks e f first overlap_low;
+    let _     := world_call_asks e f other overlap_rests |> convert_return e f;
+    let _     := ir_enter_block f over;
+    let units := channel_get e f block 8 0;
+    let _     := req_emit_free_dyn e f block units 8 8 0;
+    let which := emit_binary e f op_add (block + 1) (emit_const32 e f overlap_ends 0) 0;
+    let left  := emit_rt_call_n e f call_waits
+      (command_pair e f (emit_const32 e f 0 0) which) 2 1 0;
+    let last := ir_empty_block e f;
+    let some := ir_empty_block e f;
+    let _    := host_when e f left some last;
+    let _    := ir_enter_block f last;
+    let _    := emit_call e f (rt_fn_base + rt_give_back) (ir_vlist_start f) 0 0 0;
+    let _    := ir_end_jump f some 0 0;
+    let _    := ir_enter_block f some;
+    let _    := convert_return e f (emit_const32 e f overlap_over 0);
+    convert_end b e o f world_rest_id
+  )

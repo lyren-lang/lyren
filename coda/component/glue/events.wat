@@ -6,7 +6,8 @@
 ;;   16    the handle as long as that end waits for an event, or 0
 ;;   20    what the event said of a stream: how many bytes times 16, and 1 if it is closed
 ;;
-;; The first page is for the host, which puts an event at 0.
+;; The first page is for the host, which puts an event at 0. A set is a handle as well. Each call
+;; of an export that lets others in has one of its own, see calls.wat, and all else shares one.
 (module
   (import "x" "m" (memory 2))
   (import "x" "v" (func $new_set (result i32)))
@@ -17,8 +18,8 @@
   (import "x" "A" (func $until (param i64) (result i32)))
   (import "x" "B" (func $cancel (param i32) (result i32)))
   (import "x" "C" (func $drop_task (param i32)))
-  ;; One set for all that `next` waits for.
-  (global $set (mut i32) (i32.const 0))
+  ;; The set of who runs now, for all that `next` waits for.
+  (global $set (export "g") (mut i32) (i32.const 0))
 
   ;; The bytes of a handle. The memory grows as far as they need.
   (func $slot (export "S") (param $handle i32) (result i32)
@@ -40,7 +41,7 @@
     (i32.store (call $slot (local.get $handle)) (local.get $at))
     (call $join (local.get $handle) (call $events_of)))
 
-  (func $events_of (result i32)
+  (func $events_of (export "G") (result i32)
     (if (i32.eqz (global.get $set)) (then (global.set $set (call $new_set))))
     (global.get $set))
 
@@ -54,7 +55,7 @@
   ;; event, or 0. With the time 0 this looks only for what is there already, and with one that
   ;; is over the host can go on before. A time from 2^61 on never comes.
   (func (export "9") (param $when i64) (result i32)
-    (local $timer i32) (local $event i32) (local $at i32)
+    (local $timer i32) (local $event i32)
     (block $came
       (if (i64.eqz (local.get $when))
         (then
@@ -78,24 +79,29 @@
               (call $drop_task (local.get $timer))
               (return (i32.const 0))))
           (call $give_up (local.get $timer)))))
+    (call $came (local.get $event) (i32.load (i32.const 0)) (i32.load offset=4 (i32.const 0))))
+
+  ;; Note an event for the end that it belongs to, and give its handle, or 0 if nobody waits
+  ;; for that.
+  (func $came (export "F") (param $event i32) (param $handle i32) (param $word i32)
+    (result i32)
+    (local $at i32)
     (if (i32.eqz (local.get $event)) (then (return (i32.const 0))))
-    (local.set $timer (i32.load (i32.const 0)))
-    (local.set $at (i32.load (call $slot (local.get $timer))))
+    (local.set $at (i32.load (call $slot (local.get $handle))))
     (if (i32.eq (local.get $event) (i32.const 1))
       (then
         ;; A task that another component had to put off has only begun. It stays in the set.
-        (if (i32.eq (i32.load offset=4 (i32.const 0)) (i32.const 1))
-          (then (return (i32.const 0))))))
+        (if (i32.eq (local.get $word) (i32.const 1)) (then (return (i32.const 0))))))
     (i32.store offset=16 (local.get $at) (i32.const 0))
     ;; calls.wat ends its tasks itself. Their ends are not at the start of their bytes.
     (if (i32.and
           (i32.eq (local.get $event) (i32.const 1))
-          (i32.eq (local.get $at) (call $slot (local.get $timer))))
-      (then (call $drop_task (local.get $timer)))
+          (i32.eq (local.get $at) (call $slot (local.get $handle))))
+      (then (call $drop_task (local.get $handle)))
       (else
-        (call $join (local.get $timer) (i32.const 0))
-        (i32.store offset=20 (local.get $at) (i32.load offset=4 (i32.const 0)))))
-    (local.get $timer))
+        (call $join (local.get $handle) (i32.const 0))
+        (i32.store offset=20 (local.get $at) (local.get $word))))
+    (local.get $handle))
 
   ;; A task of the host without an end of its own uses its own bytes, which stay until its
   ;; event or its end here.

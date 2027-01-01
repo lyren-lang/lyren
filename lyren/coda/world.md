@@ -95,7 +95,7 @@ let {pub} both : string -> string -> (string, string) / async, io :=
 
 The call comes back at once, with the result or with a task of the host. Then the task of the
 program waits for that beside all its others, in the same [rounds](suspension.md) and in the
-one `tcp_next` of the component, as it does for a connection. So two calls of two components
+same wait, as it does for a connection. So two calls of two components
 take as long as the slower one. The place of the result lies in the frame or in the state of
 the task meanwhile, and the inputs stay until the call is over. Whoever gives up a call, as
 `race` does, waits until the other side has ended it, and drops a result that came after all.
@@ -130,7 +130,8 @@ which `recv` gives `none`. A stream without a type is that of `()`.
   only goes once the last one is with the host.
 - Who drops a `receiver` ends the stream, and the next `send` on the other side gives `closed`.
   This also ends a read that still waits, for example in a `race` that is over.
-- A call is over once all its streams are: what was sent is read, or nobody reads it.
+- A call is over once all its streams are: what was sent is read, or nobody reads it. Others
+  can begin meanwhile.
 - An end goes through the border as an input, as the result or as a part of a product there. A
   list, a case of a sum and a stream hold none. The items of a stream are all that else crosses
   and lends nothing, but for a `char`, whose stream the Component Model refuses so far.
@@ -145,17 +146,31 @@ result of an export that goes on.
 
 An export whose row has `async` can use all that waits in a
 [command](command.md): `sleep`, files, connections, tasks beside each other and such functions
-of the world. It is an `async func` there. `lyr` asks for `WPJ` then, and `WPJT` if tasks wait
-beside each other: the memory of a program, with the host of a component and the first page
-for it. The function around the export polls its state as `main` is polled.
+of the world. It is an `async func` there, and `lyr` asks for `WPJT` then: the memory of a
+program, with the host of a component and the first page for it, and [rounds](suspension.md)
+for its tasks.
 
-- A component of Lyren answers one call after the other. The host holds a second one back
-  until the first is over, so the memory belongs to one call. A stream that nobody reads to
-  its end keeps its call open as well. So a caller that opens two streams of one instance, and
-  reads none before both are there, waits forever
-  ([#10626](https://github.com/lyren-lang/lyren/issues/10626)). Two instances do not.
-- The Component Model tells such an export nothing of a caller that gives it up. It runs to
-  its end, and the caller waits for that.
+Calls of one component overlap. While all tasks of a call wait, it returns to the host, which
+can begin another one and calls back with the next event. So a component can read a stream
+that another function of its own writes, and two calls that sleep for 400 ms take 400 ms
+together. [world_tasks.lyr](world_tasks.lyr) writes four functions for that:
+
+| Function | What it does |
+| --- | --- |
+| `task_NAME` | The function around the export. It can stop, so it has a [state](suspension.md#3-the-state-of-a-computation) |
+| `NAME` | Makes a block for that state and polls it once |
+| `cabi_callback` | Polls the state again that an event of the host belongs to |
+| `rt_call_rests` | Tells the host what a poll means: wait for the set of this call, go on after a turn of others, or the end |
+
+- Each call has a set of handles for what it waits for, its own timer and its own streams, see
+  [calls.wat](../../coda/component/glue/calls.wat). So an event wakes the call it is for.
+- The result goes out by the import `[task-return]NAME`. Behind that a call only waits for the
+  end of its streams.
+- A caller can give a call up, as `race` does. Then each of its tasks is cancelled, what they
+  hold is dropped, and the call ends without a result.
+- Each call gives back what it took, also what it lent to the function. Once none is left, the
+  whole heap is cleared as well.
+- `run` of a [command](command.md) is the only function that waits in place. It is called once.
 - A function that waits and has no `async` in the world is refused, since only an `async func`
   may hold its caller up.
 

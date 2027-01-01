@@ -51,7 +51,7 @@ gives back all that the call used.
 
 ## Streams
 
-A source whose name starts with `waits_` is lowered with `WPJ`.
+A source whose name starts with `waits_` is lowered with `WPJT`.
 [waits_streams.lyr](sources/waits_streams.lyr) has ends of channels in its types, and
 offers.txt says what [the world](offers/waits_streams.wit) of the source makes of them. The
 streams themselves run in the [WASI checks](../../../../.x/world_tests.lyr).

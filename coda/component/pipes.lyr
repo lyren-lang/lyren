@@ -30,6 +30,8 @@ let env.package.component.value_types
 
 let env.package.component.world
 
+let env.package.component.type_section
+
 // Note which streams the program writes into: those that an import takes and those that an
 // export gives.
 let {pub} note : bytes -> u32 :=
@@ -65,8 +67,8 @@ let note_given : bytes -> u32 -> u32 :=
 
 // Start the module. It takes the two memories and the functions of events.wat, as all that
 // waits does. Return its instance.
-let {pub} connect : bytes -> u32 -> u32 -> (u32, u32) -> u32 :=
-  | b memory notes (first, ends) -> (
+let {pub} connect : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b memory notes (first, ends) events -> (
     let many := functions_of b 0;
     let _    := binary.number b many part.open
       |> host_functions b 0 memory
@@ -74,21 +76,21 @@ let {pub} connect : bytes -> u32 -> u32 -> (u32, u32) -> u32 :=
     let host  := part.fresh b part.a_core_function many;
     let table := with_table b many host;
     let code  := net_glue.pipes b;
-    let _     := part.text b "\x02\x01\x06" part.open
+    let _     := binary.byte b 1 part.open
+      |> wasi.core_export b 0 events "G"
+      |> part.close b part.alias;
+    let set := part.fresh b part.a_core_function 1;
+    let _   := part.text b "\x02\x01\x07" part.open
       |> given b "m" 2 notes
       |> given b "n" 2 memory
       |> given b "t" 1 table
       |> given b "w" 0 (first + 1)
       |> given b "S" 0 ends
       |> given b "E" 0 (ends + 1)
+      |> given b "G" 0 set
       |> wasi.instantiated b 1 code (part.made b part.a_core_instance)
       |> part.close b part.core_instance;
-    let own := part.fresh b part.a_core_instance 2 + 1;
-    let _   := binary.byte b 1 part.open
-      |> wasi.core_export b 0 own "b"
-      |> part.close b part.alias;
-    let _ := part.fresh b part.a_core_function 1 |> cells.store4 b room.pipe_call;
-    own
+    part.fresh b part.a_core_instance 2 + 1
   )
 
 // How many functions the first module takes, and how many the second one.
@@ -374,33 +376,41 @@ let late_fill_from : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when is_late b k -> fill_read b k n at |> late_fill_from b (k + 1) (n + 1)
     | _                  -> late_fill_from b (k + 1) n at
 
-// The functions by which an export gives its streams while it goes on, see own_calls.lyr. The
-// result holds nothing but ends, so it needs no memory. Return the first.
-let {pub} returns : bytes -> u32 -> u32 :=
-  | b count -> match count with
+// The functions by which an export gives its result while it goes on, see own_calls.lyr. What
+// does not fit into the words of a function lies in the memory. Return the first.
+let {pub} returns : bytes -> u32 -> u32 -> u32 :=
+  | b count memory -> match count with
     | 0 -> 0
     | _ -> (
       let _ := binary.number b count part.open
-        |> return_from b 0
+        |> return_from b 0 memory
         |> part.close b part.canon;
       part.fresh b part.a_core_function count
     )
 
-let return_from : bytes -> u32 -> u32 -> u32 :=
-  | b k at -> match k with
+let return_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k memory at -> match k with
     | _ when k = world.count b world.exported -> at
     | _ -> (
       let row := world.entry world.exported k;
-      match world.gives_pipe b row with
-        | false -> return_from b (k + 1) at
-        | true  -> (
-          let type := world.result b row |> value_types.known b;
-          part.text b "\x09\x00" at
-            |> binary.signed b (value_types.index b type - 1) 0
-            |> binary.byte   b 0
-            |> return_from b (k + 1)
-        )
+      match world.goes_on b row with
+        | false -> return_from b (k + 1) memory at
+        | true  ->
+          part.text b "\x09" at
+            |> result_type b (world.result b row)
+            |> with_memory b (world.returns_memory b row) memory
+            |> return_from b (k + 1) memory
     )
+
+let result_type : bytes -> u32 -> u32 -> u32 :=
+  | b result at -> match result with
+    | 0 -> part.text b "\x01\x00" at
+    | _ -> binary.byte b 0 at |> type_section.refer b result
+
+let with_memory : bytes -> bool -> u32 -> u32 -> u32 :=
+  | b needed memory at -> match needed with
+    | false -> binary.byte b 0 at
+    | true  -> part.text b "\x01\x03" at |> binary.number b memory
 
 // The module has to have one for each such export.
 let {pub} must_return : bytes -> u32 -> u32 :=
@@ -408,9 +418,11 @@ let {pub} must_return : bytes -> u32 -> u32 :=
     | _ when k = world.count b world.exported -> 0
     | _ -> (
       let row   := world.entry world.exported k;
-      let given := match world.gives_pipe b row with
-        | true  -> world.is_needed b row
-        | false -> true;
+      let given := match true with
+        | _ when world.is_needed b row  -> true
+        | _ when world.gives_pipe b row -> false
+        | _ when world.goes_on b row    -> false
+        | _                             -> true;
       let _ := match given with
         | true  -> 0
         | false -> (
@@ -426,9 +438,9 @@ let {pub} must_return : bytes -> u32 -> u32 :=
 let {pub} returning : bytes -> u32 -> u32 :=
   | b k -> match k with
     | _ when k = world.count b world.exported -> 0
-    | _ when world.entry world.exported k |> world.gives_pipe b ->
+    | _ when world.entry world.exported k |> world.goes_on b ->
       1 + returning b (k + 1)
-    | _                                                         -> returning b (k + 1)
+    | _                                                      -> returning b (k + 1)
 
 // Name them for the module.
 let {pub} named : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -436,7 +448,7 @@ let {pub} named : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when k = world.count b world.exported -> at
     | _ -> (
       let row := world.entry world.exported k;
-      match world.gives_pipe b row with
+      match world.goes_on b row with
         | false -> named b (k + 1) first at
         | true  -> (
           let name := world.name b row;

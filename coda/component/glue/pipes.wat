@@ -26,24 +26,27 @@
   (import "x" "w" (func $join (param i32 i32)))
   (import "x" "S" (func $slot (param i32) (result i32)))
   (import "x" "E" (func $watch (param i32 i32)))
+  ;; The set of who runs now. Its bytes have the first of its streams.
+  (import "x" "G" (func $set (result i32)))
   (type $items (func (param i32 i32 i32) (result i32)))
   (type $value (func (param i32 i32) (result i32)))
   (type $stop (func (param i32) (result i32)))
   (type $make (func (result i64)))
   (type $drop (func (param i32)))
-  (global $first (mut i32) (i32.const 0))
 
   (func $keep (export "^") (param $end i32) (param $kind i32) (param $block i32)
     (param $stride i32) (param $units i32)
-    (local $at i32)
+    (local $at i32) (local $set i32)
     (local.set $at (call $slot (local.get $end)))
-    (i32.store offset=4 (local.get $at) (global.get $first))
+    (i32.store offset=4 (local.get $at) (i32.load offset=12 (local.tee $set (call $here))))
     (i32.store offset=8 (local.get $at) (local.get $block))
     (i32.store offset=12 (local.get $at) (i32.shl (local.get $kind) (i32.const 2)))
     (i32.store offset=16 (local.get $at) (local.get $stride))
     (i32.store offset=20 (local.get $at) (local.get $units))
     (i64.store offset=24 (local.get $at) (i64.const 0))
-    (global.set $first (local.get $end)))
+    (i32.store offset=12 (local.get $set) (local.get $end)))
+
+  (func $here (result i32) (call $slot (call $set)))
 
   (func (export "_") (param $kind i32) (param $block i32) (param $stride i32)
     (param $units i32) (result i32)
@@ -78,8 +81,8 @@
   (func (export "`") (param $asks i32) (result i32)
     (local $end i32) (local $before i32) (local $at i32) (local $moved i32)
     (local $block i32) (local $state i32) (local $kind i32) (local $writes i32)
-    (local $word i32) (local $count i32) (local $room i32)
-    (local.set $end (global.get $first))
+    (local $word i32) (local $count i32) (local $room i32) (local $set i32)
+    (local.set $end (i32.load offset=12 (local.tee $set (call $here))))
     (if (local.get $asks) (then (return (i32.ne (local.get $end) (i32.const 0)))))
     (loop $each
       (if (i32.eqz (local.get $end)) (then (return (local.get $moved))))
@@ -177,7 +180,7 @@
             (local.set $end (i32.load offset=4 (local.get $at)))
             (if (local.get $before)
               (then (i32.store offset=4 (call $slot (local.get $before)) (local.get $end)))
-              (else (global.set $first (local.get $end))))
+              (else (i32.store offset=12 (local.get $set) (local.get $end))))
             ;; Who leaves last gives the block back.
             (if
               (i32.and (local.get $state)
@@ -190,8 +193,4 @@
       (local.set $before (local.get $end))
       (local.set $end (i32.load offset=4 (local.get $at)))
       (br $each))
-    (unreachable))
-
-  ;; A function that goes on behind its result is a task with a callback, which nobody calls,
-  ;; since it waits in place.
-  (func (export "b") (param i32 i32 i32) (result i32) (unreachable)))
+    (unreachable)))
