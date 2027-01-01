@@ -611,11 +611,14 @@ entries of a turn together, for any number of workers. So each thread, also that
   `arc`, since another task may observe these, and
 - before `main` ends, fails or finds the call stack full.
 
-Who writes takes the output with an `atomic_cas` and gives it back behind the last byte. A
-turn that logs more than 1 KiB keeps the output from there to its end, or to the next of the
-places above. So does one that offers a task, or the task could write before the turn has
-ended in which `spawn` stands. All waits of a program with workers lie behind one of them. So no thread waits
-while it has the output, and the others wait at most for what a turn computes.
+Who writes takes the output with an `atomic_cas` and gives it back behind the last byte. A turn
+that logs more than 1 KiB keeps the output from there to its end, or to the next of the places
+above. So does one that offers a task, or the task could write before the turn has ended in
+which `spawn` stands. And so does one with a `debug`, or a thread that ends the program with a
+line such as `Not completed: the text space is full`: all threads share the bytes that wait for
+the error output, and only the thread with the output uses them. All waits of a program with
+workers lie behind one of them. So no thread waits while it has the output, and the others wait
+at most for what a turn computes.
 
 A trap inside of a turn loses the entries of this turn. The checker leaves no division or
 index that could trap, so that is a fault of the compiler.
