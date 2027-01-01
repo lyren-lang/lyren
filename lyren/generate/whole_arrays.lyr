@@ -80,7 +80,8 @@ let select_made :
 // Treat the block and the borrowed words as a pair. The call takes the second
 // field and the caller releases the first, as for a field of a temporary record. A
 // function that waits for more inputs holds the pair instead, see hold_words.
-let lender_owner := 65528
+// Keep this below child_owner - row_words (65489) so placed_type reads it as a product.
+let lender_owner := 65488
 
 let borrows_box_item : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | g b argument expected early -> match true with
@@ -119,31 +120,73 @@ let pass_box_item :
 
 // The words that a waiting function holds go on top of the unwind stack once more, from
 // value i on. An element of an array made for the loan brings the block of the array
-// along, see pass_box_item, so the function owns it and ends it once.
+// along, see pass_box_item, and an unnamed owner lent to a partial application moves into
+// a one-part lender so the function owns it and ends it once.
 let hold_words : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g draft i entry at -> match i = load_word g (draft + 16) with
     | true  -> 0
     | false -> (
       let pair   := draft + 24 + i * 8;
-      let count  := words_of (load_word g pair);
+      let held   := load_word g pair;
+      let count  := words_of held;
       let action := match count with
         | 0 -> 0
         | _ -> unwind_action g entry;
       let owner := match shows_product action with
         | true  -> lent_owner action
         | false -> 0;
-      let words := match true with
-        | _ when keeps_lender g owner -> (
-          let _ := store_word g pair owner;
-          let _ := push_unwind g 0 (unwind_operand g entry - 1) at;
-          words_of owner - 1
+      let own := match true with
+        | _ when count = 0            -> 0
+        | _ when keeps_lender g owner -> 0
+        | _                           -> lent_owner_type held action;
+      let (words, step) := match true with
+        | _ when keeps_lender g owner -> match part_count g owner with
+          | 1 -> (
+            let _     := store_word g pair owner;
+            let inner := part_type g owner 0;
+            (words_of owner, words_of (loan_of inner))
+          )
+          | _ -> (
+            let _ := store_word g pair owner;
+            let _ := push_unwind g 0 (unwind_operand g entry - 1) at;
+            (words_of owner - 1, words_of owner - 1)
+          )
+        | _ when count = 0 -> (0, 0)
+        | _ when 0 < own   -> (
+          let wrap := wrap_lender g own at;
+          let _    := store_word g pair wrap;
+          match generation_failed g with
+            | true  -> (0, 0)
+            | false -> (words_of wrap, count)
         )
-        | _ when count = 0 -> 0
-        | _ when lends_made g (entry - 1) entry -> lacking g lacking_input at
-        | _                                     -> count;
+        | _ when lends_made g (entry - 1) entry -> (lacking g lacking_input at, 0)
+        | _ when is_storage action              -> (lacking g lacking_input at, 0)
+        | _                                     -> (count, count);
       let _ := repeat_entries g entry words at;
-      hold_words g draft (i + 1) (entry + words) at
+      hold_words g draft (i + 1) (entry + step) at
     )
+
+// The owned type behind a direct unnamed argument lent to a partial application, or zero.
+let lent_owner_type : u32 -> u32 -> u32 :=
+  | held action -> match true with
+    | _ when shows_product action -> match lent_offset action with
+      | 0 -> lent_owner action
+      | _ -> 0
+    | _ when action = unwind_lent -> owner_of held
+    | _ when action = unwind_block_lent -> owner_of held
+    | _ when action = unwind_inner_lent -> owner_of held
+    | _ when action = unwind_slot_lent  -> owner_of held
+    | _ when action = unwind_vec_lent   -> owner_of held
+    | _ when action = unwind_text_lent  -> owner_of held
+    | _ when action = unwind_mutex_lent -> owner_of held
+    | _ when action = unwind_guard_lent -> owner_of held
+    | _                                 -> 0
+
+let wrap_lender : bytes -> u32 -> u32 -> u32 :=
+  | g own at -> (
+    let _ := wait_part g own at;
+    close_product g lender_owner 1 lacking_input at
+  )
 
 let repeat_entries : bytes -> u32 -> u32 -> u32 -> u32 :=
   | g entry count at -> match count with
@@ -158,18 +201,23 @@ let keeps_lender : bytes -> u32 -> bool :=
     | true  -> record_owner g ty = lender_owner
     | false -> false
 
-// The words of a function value go to its call. The callee gets no block that the value
-// owns for a loan, which the caller ends after the call.
+// The words of a function value go to its call. A lender hands the callee its loan while
+// the caller keeps the unwind entry and drops the owned value behind the call.
 let push_function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g ty operand i count at -> match i = part_count g ty with
     | true  -> count
     | false -> (
       let part  := part_type g ty i;
       let words := match keeps_lender g part with
-        | true  -> (
-          let lent := part_type g part 1;
-          push_call_field g part operand 1 lent lent count at at
-        )
+        | true  -> match part_count g part with
+          | 1 -> (
+            let lent := loan_of (part_type g part 0);
+            push_call_field g part operand 0 lent lent count at at
+          )
+          | _ -> (
+            let lent := part_type g part 1;
+            push_call_field g part operand 1 lent lent count at at
+          )
         | false -> push_words g part operand (held_action g part) 0 at;
       push_function g ty (operand + words_of part) (i + 1) (count + words) at
     )

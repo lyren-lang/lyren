@@ -70,6 +70,12 @@ let later : box u32 -> box u32 -> u32 :=
 
 - `later (box 1) (box 2)` is two words. The value moves, and its call takes the owners
   as inputs. So does a call with too few arguments, as `both (box 1)`.
+- An unnamed owner lent to a partial application, as `add (box n)` for `add : ref (box
+  u32) -> u32 -> u32`, moves into a one-part `lender_owner` product in the shape
+  ([whole_arrays.lyr](whole_arrays.lyr)). The function owns it and may leave its block or
+  function. If never called, the shape's drop ends it; on a call, `push_function` lends
+  it to the callee and the caller drops it behind the call. See
+  [MEM.BORROW.775–776, 785–788](../.x/tests/ownership/borrows/partial_owners.lyr).
 - Where nothing calls it, its entry on the unwind stack drops the owners. The first one
   that its body names was taken first and goes last. With several of them the helper is
   `drop_i3 m v1 v2`, which has the number of the function's shape.
@@ -300,13 +306,16 @@ function or another array of an owner takes the whole of `p` along instead, as i
 where nothing else names `p`. If another field is used later or may be lent then, the
 move is unsupported.
 
-## Futures in results
+## Futures and owned functions in results
 
-An inferred result of `with attempt` can carry a concrete future in
-`ok`. Its [shape](closures.lyr) identifies the code, so the result stores
-only the captured words. Dropping an unopened success drops the captures.
-Matching `ok` can move them to an await. An `err` has no such captures.
-See [RUN.UNIT.708–711](../.x/tests/evaluation/units/failures.lyr).
+An inferred result of `with attempt` can carry a concrete future or owned
+function in `ok`. Its [shape](closures.lyr) identifies the code, so the
+result stores only the captured or supplied words (even when the checker's
+told type wrote the arrow as stored, see `kept_outcome` in
+[results.lyr](results.lyr)). Dropping an unopened success drops the held
+owners. Matching `ok` can move them to an await or a call. An `err` has no
+such owners. See [RUN.UNIT.708–711](../.x/tests/evaluation/units/failures.lyr)
+and [MEM.BORROW.776, 785–788](../.x/tests/ownership/borrows/partial_owners.lyr).
 
 When a match chooses a future that returns another future, the child
 can have different code in each arm. [one_of.lyr](one_of.lyr) asks the

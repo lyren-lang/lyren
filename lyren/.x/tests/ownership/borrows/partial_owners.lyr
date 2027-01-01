@@ -57,7 +57,7 @@ let leaves_block := (
   execute := (
     status := pass,
     value := "46",
-    native := pending,
+    native := pass,
   ),
 )
 
@@ -107,5 +107,186 @@ let named_stays := (
     rule := escaping_loan,
     at := (line := 8, text := "add c"),
     message := "The inner block ends c, but f still lends it.",
+  ),
+)
+
+// Uncalled returned partial applications (including an unopened attempt result) drop
+// their owned values in order; a called one ends its owner behind the call.
+let uncalled_drops := (
+  id := "MEM.BORROW.785",
+  source := raw """
+    let token := new u32
+
+    let drop : token -> () / log, alloc :=
+      | (token n) -> match with attempt (log "drop ${n}") with
+        | _ -> ()
+
+    let read : ref (rc token) -> u32 -> u32 / log :=
+      | t k -> (
+        let (token n) := rc.view t;
+        log "read";
+        n + k
+      )
+
+    let make : u32 -> (u32 -> u32 / log) / alloc, log, fail oom :=
+      | n -> read (rc.new (token n))
+
+    let main :=
+      | () -> (
+        let f := (
+          let n := u32 1;
+          read (rc.new (token n))
+        );
+        let g := make 2;
+        let h := with attempt
+          make 3;
+        log "mid";
+        let a := g 10;
+        log "after g";
+        let _ := h;
+        log "end";
+        a
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    trace := ("mid", "read", "drop 2", "after g", "drop 3", "end", "drop 1"),
+    drops := ("drop", "read", "drop", "main", "drop", "main"),
+    destroys := ("token", "rc", "token", "rc", "token", "rc"),
+    native := pass,
+  ),
+)
+
+// On oom, err carries no owner to drop and the outer partial application still runs.
+let attempt_oom := (
+  id := "MEM.BORROW.786",
+  source := raw """
+    let add : ref (box u32) -> u32 -> u32 :=
+      | (box a) n -> a + n
+
+    let make : u32 -> (u32 -> u32) / alloc, fail oom :=
+      | n -> add (box n)
+
+    let main :=
+      | () -> (
+        let r := arena 1;
+        let _ := with (alloc r);
+        let f := add (box 10);
+        let g := with attempt
+          make 40;
+        match g with
+          | ok h  -> h 2 + f 3
+          | err _ -> f 5
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "15",
+    drops := ("add",),
+    destroys := ("box",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// Unnamed string and vec owners move into returned partial applications and drop cleanly
+// whether called or ignored.
+let owns_string_and_vec := (
+  id := "MEM.BORROW.787",
+  source := raw """
+    let size_plus : ref string -> u32 -> u32 :=
+      | s k -> str.len (string.view s) + k
+
+    let count_plus : ref (vec u32) -> u32 -> u32 :=
+      | xs k -> vec.len xs + k
+
+    let build : u32 -> vec u32 / alloc, fail oom :=
+      | n -> (
+        let xs := mut (vec.empty ());
+        let _  := vec.push n xs;
+        let _  := vec.push (n + 1) xs;
+        xs
+      )
+
+    let make_text : u32 -> (u32 -> u32) / alloc, fail oom :=
+      | n -> size_plus "v=${n}"
+
+    let make_vec : u32 -> (u32 -> u32) / alloc, fail oom :=
+      | n -> count_plus (build n)
+
+    let main :=
+      | () -> (
+        let f  := make_text 123;
+        let _u := make_text 4567;
+        let _v := make_vec 1;
+        let g  := with attempt
+          make_vec 10;
+        match g with
+          | ok h  -> h 5 + f 2
+          | err _ -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "14",
+    drops := ("count_plus", "main"),
+    destroys := ("vec", "vec"),
+    native := pass,
+  ),
+)
+
+// Multi-argument and multi-owner inline unnamed arguments drop in reverse order.
+let multi_owner_args := (
+  id := "MEM.BORROW.788",
+  source := raw """
+    let tri : ref (box u32) -> ref (box u32) -> u32 -> u32 :=
+      | (box a) (box b) c -> a + b + c
+
+    let sum_pair : ref (box u32, box u32) -> u32 -> u32 :=
+      | (box a, box b) k -> a + b + k
+
+    let make_tri : u32 -> u32 -> (u32 -> u32) / alloc, fail oom :=
+      | a b -> tri (box a) (box b)
+
+    let make_pair : u32 -> (u32 -> u32) / alloc, fail oom :=
+      | n -> sum_pair (box n, box (n + 1))
+
+    let main :=
+      | () -> (
+        let f  := make_tri 10 20;
+        let _u := tri (box 1) (box 2);
+        let p  := with attempt
+          make_pair 3;
+        match p with
+          | ok h  -> f 5 + h 2
+          | err _ -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "44",
+    drops := ("tri", "tri", "sum_pair", "sum_pair", "main", "main"),
+    destroys := ("box", "box", "box", "box", "box", "box"),
+    native := pass,
   ),
 )
