@@ -34,14 +34,18 @@ let env.package.arch.packed
 
 let env.package.arch.wides
 
-// Both inputs of vlt_u stay live up to the selection. The mask can disappear only
-// when no later instruction reads it and neither operation belongs to a pair.
+// Both inputs of vlt_u stay live up to the selection. Only masks that
+// the selection reads for the last time can disappear. The comparison
+// already needs the bits of both arms, so put them right only there.
 let {pub} unsigned_choice :
   bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
   | b at stop v i to -> match code.after b at with
     | next when next = stop      -> (at, 0, to)
     | _ when 0 < code.shape b at -> (at, 0, to)
     | next -> match code.operation b next |> lanes.operation_of with
+      | lanes.vlt_u   -> match pairs.is_whole b v (v + 1) with
+        | false -> (at, 0, to)
+        | true  -> paired b at next stop v i to
       | lanes.vselect -> match true with
         | _ when opposite_last b v (i + 2) -> (at, 0, to)
         | _ when not_alone b v             -> (at, 0, to)
@@ -65,25 +69,65 @@ let byte_choice : u32 -> u32 -> u32 -> u32 -> u32 :=
       | false -> 0
     | _            -> 0
 
-let selected : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
-  | b at next v to -> (
+let choice_of : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at next v -> (
     let args := code.first_vector b at;
     let use  := code.first_vector b next;
     let x    := cells.load b args;
     let y    := cells.load b (args + 2);
-    let op   := match cells.load b use = v with
+    match cells.load b use = v with
       | true  -> byte_choice x y (cells.load b (use + 2)) (cells.load b (use + 4))
-      | false -> 0;
-    match op with
-      | 0 -> (at, 0, to)
-      | _ -> (
-        let d   := wides.target b (v + 1);
-        let end := wides.before b at v to
-          |> wides.before b next (v + 1)
-          |> wides.pair b op true x y d
-          |> wides.keep b (v + 1) d;
-        (code.after b next, 2, end)
-      )
+      | false -> 0
+  )
+
+let selected : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at next v to -> match choice_of b at next v with
+    | 0  -> (at, 0, to)
+    | op -> (
+      let end := wides.before b at v to
+        |> minimum_or_maximum b at op (v + 1);
+      (code.after b next, 2, end)
+    )
+
+let minimum_or_maximum : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at op v to -> (
+    let args := code.first_vector b at;
+    let x    := cells.load b args;
+    let y    := cells.load b (args + 2);
+    let d    := wides.target b v;
+    wides.pair b op true x y d to |> wides.keep b v d
+  )
+
+// Consecutive mates exclude intervening literals. Each half must ask for
+// the same operation on its own inputs, even if both selections are paired.
+let paired : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at next stop v i to -> match code.after b next with
+    | use when use = stop              -> (at, 0, to)
+    | _ when opposite_last b v (i + 3) -> (at, 0, to)
+    | _ when opposite_last b (v + 1) (i + 4) -> (at, 0, to)
+    | use -> match code.operation b use |> lanes.operation_of with
+      | lanes.vselect -> match common_choice b at next use v with
+        | 0  -> (at, 0, to)
+        | op -> together b at next use v op to
+      | _             -> (at, 0, to)
+
+let common_choice : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b at next use v -> match pairs.is_whole b (v + 2) (v + 3) with
+    | false -> 0
+    | true  -> match choice_of b at use v with
+      | 0 -> 0
+      | _ when tables.spot b (v + 2) = 0 -> 0
+      | op when op = choice_of b next (code.after b use) (v + 1) -> op
+      | _                                                        -> 0
+
+let together : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at next use v op to -> (
+    let high  := code.after b use;
+    let ready := wides.before b at v to
+      |> wides.before b next (v + 1);
+    let _   := wides.begin_pair b at;
+    let end := minimum_or_maximum b at op (v + 2) ready |> wides.end_pair b;
+    (code.after b high, 4, end)
   )
 
 // Return what follows the operation, how many instructions that are and the end of the
