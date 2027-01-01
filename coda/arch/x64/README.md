@@ -161,6 +161,14 @@ result that takes the register of a call, whose lowering in turns has to equal t
 
 An integer word used only via `from_bits`/`bits` [lives in a float register](../../machine/README.md#words-that-are-bits-of-floats): 64/32-bit accesses become `movsd`/`movss` (`f32` stores write 4 bytes), `bits`/`from_bits` become float moves or no-ops, and pending NaN repairs run before `bits`. [lower.lyr](lower.lyr) records register classes before [distances.lyr](distances.lyr) reuses type tables; [needs.lyr](../../machine/needs.lyr) computes cross-block liveness so [carried.lyr](../../machine/carried.lyr) can keep cross-call float-bit words in integer callee-saves instead of spilling (while [marks.lyr](../../graph/marks.lyr) still separates `i32`/`i64`).
 
+[fused.lyr](fused.lyr) can use the memory operand of a scalar add, subtract,
+multiply or divide for an adjacent `ld32` or `ld64` followed by `fbits`. The
+word and the float each have one use. Only addition and multiplication can
+take the load on the left. Prepare the other operand before computing the
+address so a literal cannot overwrite the address in the scratch register.
+The access keeps its width and bounds check. The result takes the usual
+path through [floats.lyr](floats.lyr) for NaN repair and spills.
+
 ### Large literals
 
 PC-relative loads read float and non-immediate 64-bit word literals from a deduplicated pool [behind the function](behind.lyr) (up to 64 entries; excess fall back to `r11`; zero uses register zeroing). This works at any address including linked binaries and previously saved 2 instructions / 15 bytes per float literal. `feq` literals load into a register first because `cmpsd`/`cmpss` appends an immediate byte after the displacement.

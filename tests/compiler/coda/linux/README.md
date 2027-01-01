@@ -141,6 +141,9 @@ that does runs
 - 40 modules of grow.lyr of the kind `real`,
 - the lines of [floats.txt](floats.txt) here, in the form of programs.txt, which are about
   rounding, NaNs, the ends of the conversions and units that are missing right before one.
+  [float_operands](../graph/modules/float_operands.coda) checks which operand can come
+  from memory, including repeated uses, a later read of the word or float, and a load that
+  has to trap even though the float comes from a different word.
 
 The file also says whether the target knows
 [references](../../../../coda/graph/references.md#on-a-processor), in `refers`. One that does
