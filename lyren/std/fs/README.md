@@ -41,6 +41,7 @@ backup: absent.txt: there is no such file
 | `read_to_string path` | `fs.read` | The text of a file, or `no_text` if it is no UTF-8 |
 | `open path body` | `fs.read` and those of `body` | Opens a file, lends it to `body` and closes it again, see [below](#a-file-piece-by-piece) |
 | `read_from file most data` | `fs.read` and those of `vec.append` | Puts the next bytes of an open file, at most `most` or 262,144, behind those of `data`, and gives their number. 0 is the end |
+| `map_read path body` | `fs.read`, `unsafe` and those of `body` | Lends all bytes of a file to `body` at once, see [below](#a-file-as-one-view) |
 | `write path data`, `write_text path text` | `fs.write` | The bytes or the text become the whole file |
 | `append path data`, `append_text path text` | `fs.write` | They go to the end of the file, which is new if there is none |
 | `create_new path data`, `create_new_text path text` | `fs.write` | They become a new file, or `taken` if something stands there |
@@ -175,6 +176,45 @@ at once.
 - **A number is no proof.** `opened 5` stands for whatever file has that number, as with
   a [connection](../next/tcp.md#what-this-version-does-not-do).
 - **A program that starts meanwhile** has the open file too, as one that C starts.
+
+## A file as one view
+
+`map_read` lends the bytes of a whole file to a function, as
+[chapter 19](../../.x/spec/19-services.md#read-only-file-views) says. **No target maps
+files yet.** So for a file with bytes in it the answer is `ok none`, and the function
+does not run. Read such a file with `open` or `read_into`.
+
+```lyren
+let env.core.(
+  array.(slice),
+  num.(u32),
+  option.(option),
+  ptr.(unsafe),
+  result.(result),
+)
+let env.std.(fs, host.(io_error))
+
+let size : () -> result (option u32) io_error / fs.read :=
+  | () -> with unsafe
+    fs.map_read "log" (| data -> slice.len data)
+```
+
+| Answer | When |
+| --- | --- |
+| `ok (some x)` | The function ran once and gave `x`. An empty file gives it an empty view |
+| `ok none` | It did not run, since the path leads to a pipe or a device, or the file cannot be mapped |
+| `err directory` | The path leads to a directory |
+| any other `err` | The file is missing or may not be read |
+
+- **`unsafe` is a promise of the caller:** no program changes the file or its length
+  until the function is done. A failure of the function stays one.
+- **Nothing keeps the bytes.** A function that gives back the view or a part of it, in a
+  product, a closure or a future, is an [error](../../.x/tests/effects/host/mapped_escapes.lyr),
+  and so is one that puts it into a place or a task around the call.
+- The file is looked at by its path and then opened. If another program puts a second
+  file there in between, the answer may be about the first one.
+
+[mapped.lyr](../../../tests/next/fs/mapped.lyr) asks for a file of each kind.
 
 ## What differs from Rust
 

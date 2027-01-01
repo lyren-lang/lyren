@@ -1,0 +1,282 @@
+// EFF.HOST - chapter 19, Read-only file views: what fs.map_read answers, which effects
+// it has and what its callback may do. See mapped_escapes.lyr for what may not leave
+// it.
+
+// The callback runs once for the empty file, and not at all for one that no target maps
+// yet.
+let mapped_answers := (
+  id := "EFF.HOST.104",
+  source := raw """
+    let env.std.fs
+
+    let main : () -> (u32, u32) / fs.read :=
+      | () -> (measured "log", measured "data")
+
+    let measured : ref string -> u32 / fs.read :=
+      | path -> match with unsafe (fs.map_read path (| data -> slice.len data + 7)) with
+        | ok (some n) -> n
+        | ok none     -> 100
+        | err _       -> 200
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    host := raw """
+      take_facts 1 "log" = ok (33188, 0, 0, 0, 0, 0)
+      open_file "log" = ok 3
+      close_file 3 = ok ()
+      take_facts 1 "data" = ok (33188, 0, 3, 0, 0, 0)
+      open_file "data" = ok 3
+      close_file 3 = ok ()
+      """,
+    value := "(7, 100)",
+    native := pass,
+  ),
+)
+
+// A pipe has no mapping, and it is never opened, which could wait for a writer.
+let mapped_refusals := (
+  id := "EFF.HOST.105",
+  source := raw """
+    let env.std.(fs, host.(io_error))
+
+    let main :
+      () ->
+        (
+          result (option u32) io_error,
+          result (option u32) io_error,
+          result (option u32) io_error,
+          result (option u32) io_error
+        ) / fs.read, log :=
+      | () -> (seen "folder", seen "pipe", seen "locked", seen "absent")
+
+    let seen : ref string -> result (option u32) io_error / fs.read, log :=
+      | path -> with unsafe
+        fs.map_read path (
+          | data -> (
+            log "called";
+            slice.len data
+          )
+        )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    host := raw """
+      take_facts 1 "folder" = ok (16877, 0, 64, 0, 0, 0)
+      take_facts 1 "pipe" = ok (4516, 0, 0, 0, 0, 0)
+      take_facts 1 "locked" = ok (32768, 0, 0, 0, 0, 0)
+      open_file "locked" = err 13
+      take_facts 1 "absent" = err 2
+      """,
+    value := "(err directory, ok none, err denied, err missing)",
+    native := pass,
+  ),
+)
+
+// An error that the callback gives is an answer as any other one.
+let mapped_error_inside := (
+  id := "EFF.HOST.106",
+  source := raw """
+    let env.std.(fs, host.(io_error))
+
+    let main : () -> result (option (result u32 u32)) io_error / fs.read :=
+      | () -> with unsafe
+        fs.map_read "log" (| data -> (err (slice.len data) : result u32 u32))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    host := raw """
+      take_facts 1 "log" = ok (33188, 0, 0, 0, 0, 0)
+      open_file "log" = ok 3
+      close_file 3 = ok ()
+      """,
+    value := "ok (some (err 0))",
+    native := pass,
+  ),
+)
+
+// A failure of the callback stays one, and the file is closed on the way.
+let mapped_failure := (
+  id := "EFF.HOST.107",
+  source := raw """
+    let env.std.(fs, host.(io_error))
+
+    let main : () -> result (result (option u32) io_error) u32 / fs.read :=
+      | () -> with attempt
+        with unsafe
+          fs.map_read "log" (| data -> fail (slice.len data + 5))
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    host := raw """
+      take_facts 1 "log" = ok (33188, 0, 0, 0, 0, 0)
+      open_file "log" = ok 3
+      close_file 3 = ok ()
+      """,
+    value := "err 5",
+    native := pass,
+  ),
+)
+
+let mapped_effect := (
+  id := "EFF.HOST.108",
+  source := raw """
+    let env.std.(fs, host.(io_error))
+
+    let main : () -> result (option ()) io_error / fs.read, log :=
+      | () -> with unsafe
+        fs.map_read "log" (| _ -> log "called")
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    host := raw """
+      take_facts 1 "log" = ok (33188, 0, 0, 0, 0, 0)
+      open_file "log" = ok 3
+      close_file 3 = ok ()
+      """,
+    value := "ok (some ())",
+    native := pass,
+  ),
+)
+
+let mapped_hides_effect := (
+  id := "EFF.HOST.109",
+  source := raw """
+    let env.std.(fs, host.(io_error))
+
+    let main : () -> result (option ()) io_error / fs.read :=
+      | () -> with unsafe
+        fs.map_read "log" (| _ -> log "called")
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 3, text := ":"),
+    message := "The callback logs, so the row of main names log.",
+  ),
+)
+
+let mapped_hides_read := (
+  id := "EFF.HOST.110",
+  source := raw """
+    let env.std.(fs, host.(io_error))
+
+    let main : () -> result (option u32) io_error :=
+      | () -> with unsafe
+        fs.map_read "log" (| data -> slice.len data)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := effect,
+    at := (line := 3, text := ":"),
+    message := "The boundary answers unsafe alone. main still names fs.read.",
+  ),
+)
+
+let mapped_number := (
+  id := "EFF.HOST.111",
+  source := raw """
+    let env.std.fs
+
+    let main :=
+      | () -> with unsafe
+        fs.map_read 3 (| data -> slice.len data)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 5, text := "3"),
+    message := "A path is a text.",
+  ),
+)
+
+let mapped_twice := (
+  id := "EFF.HOST.112",
+  source := raw """
+    let env.std.fs
+
+    let main :=
+      | () -> with unsafe
+        fs.map_read "log" (| data -> slice.len data) 3
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 5, text := "3"),
+    message := "map_read takes a path and a callback.",
+  ),
+)
+
+let mapped_result := (
+  id := "EFF.HOST.113",
+  source := raw """
+    let env.std.(fs, host.(io_error))
+
+    let main : () -> result u32 io_error / fs.read :=
+      | () -> with unsafe
+        fs.map_read "log" (| data -> slice.len data)
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := result_mismatch,
+    at := (line := 5, text := "fs.map_read"),
+    message := "The answer is an option, since the callback may not have run.",
+  ),
+)
+
+// Only the module gives the name its meaning.
+let mapped_elsewhere := (
+  id := "EFF.HOST.114",
+  source := raw """
+    let files := (map_read : u32,)
+
+    let main :=
+      | () -> (
+        let fs := files (map_read := 3,);
+        with unsafe
+          fs.map_read "log" (| (data : u32) -> data)
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := type_mismatch,
+    at := (line := 7, text := "\"log\""),
+    message := "This map_read is a field that holds a number.",
+  ),
+)
