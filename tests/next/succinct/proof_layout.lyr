@@ -1,0 +1,122 @@
+// Word addressing and half-word keys, using exact naturals. The bounds
+// below justify the indices before converting them back to machine words.
+let env.core.(num.(nat), proof.(refl))
+let env.std.proof.numbers.(
+  at_least, at_most, minus, minus_law, only_quotient, only_remainder, otherwise, parts,
+  quotient, quotient_least, quotient_most, remainder, remainder_below, same_number,
+)
+
+// For a nonempty row, stride is ((width - 1) >> 5) + 1.
+let stride : nat -> nat :=
+  | width -> quotient (minus width 1) 32 + 1
+
+let column_word :
+  ∀ (col width : nat) -> col < width -> quotient col 32 < stride width := opaque
+    | col width inside ->
+      otherwise (quotient col 32 + 1) (stride width) (
+        | (bad : stride width < quotient col 32 + 1) ->
+          32 * bad
+            + quotient_most col 32 refl
+            + inside
+            + at_least (minus_law width 1 inside)
+            + quotient_least (minus width 1) 32 refl
+      )
+
+// In a matrix, no cell's word reaches the row after it. If the checked
+// product fits, so does the index used for every valid cell.
+let matrix_word :
+  ∀ (r rows c width : nat) ->
+    r < rows -> c < width -> rows * stride width < 4294967296 ->
+    (
+      r * stride width + quotient c 32 < (r + 1) * stride width,
+      r * stride width + quotient c 32 < 4294967296
+    ) :=
+  opaque
+    | r rows c width row col fits -> (
+      column_word c width col,
+      column_word c width col + row * stride width + fits
+    )
+
+// packed_vector.start splits i before multiplying. Even when i * w is
+// wider than u32 the returned index is exactly floor(i * w / 32).
+let start : nat -> nat -> nat :=
+  | i w -> quotient i 32 * w + quotient (remainder i 32 * w) 32
+
+let split_field :
+  ∀ (i w : nat) -> 32 * start i w + remainder (remainder i 32 * w) 32 = i * w := opaque
+    | i w ->
+      same_number (32 * start i w + remainder (remainder i 32 * w) 32) (i * w) (
+        w * at_most (parts i 32 refl) + at_most (parts (remainder i 32 * w) 32 refl)
+      ) (w * at_least (parts i 32 refl) + at_least (parts (remainder i 32 * w) 32 refl))
+
+let field :
+  ∀ (i w : nat) ->
+    w ≤ 32 ->
+    (quotient (i * w) 32 = start i w, start i w ≤ i, remainder (i * w) 32 + w ≤ 64) :=
+  opaque
+    | i w width -> (
+      only_quotient (i * w) 32 (start i w) (
+        remainder (remainder i 32 * w) 32
+      ) (split_field i w) (remainder_below (remainder i 32 * w) 32 refl),
+      otherwise (start i w) i (
+        | (bad : i < start i w) -> 32 * bad + at_most (split_field i w) + i * width
+      ),
+      remainder_below (i * w) 32 refl + width
+    )
+
+// Wrapping the product to u32 in the shift calculation preserves its
+// low five bits. Apply uniqueness of the remainder after removing turns.
+let shift :
+  ∀ (full low turns : nat) ->
+    4294967296 * turns + low = full -> remainder full 32 = remainder low 32 := opaque
+      | full low turns eq ->
+        only_remainder full 32 (
+          134217728 * turns + quotient low 32
+        ) (remainder low 32) (
+          same_number (
+            32 * (134217728 * turns + quotient low 32) + remainder low 32
+          ) full (at_most (parts low 32 refl) + at_most eq) (
+            at_least (parts low 32 refl) + at_least eq
+          )
+        ) (remainder_below low 32 refl)
+
+// Roaring compares directory keys first, then compares the low halves.
+// Splitting and joining are inverse and directory order implies value order.
+let pair : nat -> nat -> nat :=
+  | key low -> 65536 * key + low
+
+let split_key :
+  ∀ (x : nat) ->
+    x < 4294967296 ->
+    (
+      quotient x 65536 < 65536,
+      remainder x 65536 < 65536,
+      pair (quotient x 65536) (remainder x 65536) = x
+    ) :=
+  opaque
+    | x fits -> (
+      otherwise (quotient x 65536 + 1) 65536 (
+        | (bad : 65536 < quotient x 65536 + 1) ->
+          65536 * bad + quotient_most x 65536 refl + fits
+      ),
+      remainder_below x 65536 refl,
+      parts x 65536 refl
+    )
+
+let join_key :
+  ∀ (key low : nat) ->
+    key < 65536 -> low < 65536 ->
+    (
+      pair key low < 4294967296,
+      quotient (pair key low) 65536 = key,
+      remainder (pair key low) 65536 = low
+    ) :=
+  opaque
+    | key low high small -> (
+      65536 * high + small,
+      only_quotient  (pair key low) 65536 key low refl small,
+      only_remainder (pair key low) 65536 key low refl small
+    )
+
+let directory_order : ∀ (a b x y : nat) -> a < b -> x < 65536 -> pair a x < pair b y :=
+  | a b x y keys low -> 65536 * keys + low

@@ -1,0 +1,100 @@
+// Compare the mutable operations with independent membership and path
+// tests. These executions complement the proofs about pure relations.
+let env.core.(
+  arith.(div, mod),
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32),
+)
+let env.std.(
+  bit_matrix,
+  bit_matrix.(bit_matrix),
+  roaring_bitmap,
+  roaring_bitmap.(roaring_bitmap),
+)
+
+let room := arena 1000000
+
+let main :=
+  | () -> (
+    let m := mut (roaring_bitmap.empty_in room);
+    fill 0 m;
+    let before  := check_bucket 0 0 0 m;
+    let _       := roaring_bitmap.insert_in room 1 m;
+    let after   := check_bucket 0 1 0 m;
+    let _       := roaring_bitmap.remove 1 m;
+    let removed := check_bucket 0 0 0 m;
+    (before, after, removed, graphs 0 0)
+  )
+
+// Sixteen apart, including 65535. Adding 1 promotes the bucket.
+let fill : u32 -> mut roaring_bitmap -> () / alloc, fail oom, state, diverge :=
+  | i m when i < 4096 -> (
+    let _ := roaring_bitmap.insert_in room (i * 16 + 15) m;
+    fill (i + 1) m
+  )
+  | _ _ -> ()
+
+let check_bucket : u32 -> u32 -> u32 -> ref roaring_bitmap -> u32 / diverge :=
+  | i extra errors m when i < 65536 -> (
+    let want := match i with
+      | 1 -> extra
+      | _ when mod i 16 = 15 -> 1
+      | _                    -> 0;
+    let got := match roaring_bitmap.contains i m with
+      | true  -> 1
+      | false -> 0;
+    check_bucket (i + 1) extra (errors + (want ^ got)) m
+  )
+  | _ _ errors _ -> errors
+
+// Enumerate every directed graph on three vertices, loops included.
+let graphs : u32 -> u32 -> u32 / alloc, fail bounds, fail oom, state, diverge :=
+  | g errors when g < 512 -> (
+    let m := mut (bit_matrix.empty_in room 3 3);
+    load g 0 m;
+    match bit_matrix.transitive_closure m with
+      | false -> graphs (g + 1) (errors + 1)
+      | true  -> graphs (g + 1) (check_graph g 0 errors m)
+  )
+  | _ errors -> errors
+
+let load : u32 -> u32 -> mut bit_matrix -> () / state, diverge :=
+  | g i m when i < 9 -> (
+    match edge g (div i 3) (mod i 3) with
+      | 0 -> ()
+      | _ -> (
+        let _ := bit_matrix.insert (div i 3) (mod i 3) m;
+        ()
+      );
+    load g (i + 1) m
+  )
+  | _ _ _ -> ()
+
+let edge : u32 -> u32 -> u32 -> u32 :=
+  | g a b -> (g >> ((3 * a + b) & 31)) & 1
+
+let check_graph : u32 -> u32 -> u32 -> ref bit_matrix -> u32 / diverge :=
+  | g i errors m when i < 9 -> (
+    let a    := div i 3;
+    let b    := mod i 3;
+    let miss := match (walks g a b 3, bit_matrix.get a b m) with
+      | (0, false) -> 0
+      | (0, true)  -> 1
+      | (_, false) -> 1
+      | (_, true)  -> 0;
+    check_graph g (i + 1) (errors + miss) m
+  )
+  | _ _ errors _ -> errors
+
+// A shortest nonempty walk visits no interior vertex twice, so three
+// edges suffice even for a cycle. Enumerate by first edge, without pivots.
+let walks : u32 -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | _ _ _ 0 -> 0
+  | g a b n ->
+    edge g a b
+      + edge g a 0 * walks g 0 b (n - 1)
+      + edge g a 1 * walks g 1 b (n - 1)
+      + edge g a 2 * walks g 2 b (n - 1)

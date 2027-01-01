@@ -1,0 +1,253 @@
+// Search invariant for sparse_bit_vector.zero_at. p lists m positions of
+// ones in a universe of size n. All counts and occurrences start at zero.
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(
+  at_least, at_most, compare, compared, minus, minus_law, otherwise, quotient,
+  quotient_most, same_number,
+)
+
+let ordered : (nat -> nat) -> nat -> type 0 :=
+  | p m -> ∀ (i : nat) -> i + 1 < m -> p i < p (i + 1)
+
+// Adjacent strict increases imply that p i - i never decreases.
+let distance :
+  ∀ (p : nat -> nat) (m : nat) ->
+    ordered p m -> ∀ (i d : nat) -> i + d < m -> p i + d ≤ p (i + d) := opaque
+      | p m order i ->
+        elim (| (d : nat) -> i + d < m -> p i + d ≤ p (i + d)) (| h -> refl) (
+          | (d : nat) (ih : i + d < m -> p i + d ≤ p (i + d)) (h : i + d + 1 < m) ->
+            ih h + order (i + d) h
+        )
+
+let gap :
+  ∀ (p : nat -> nat) (m : nat) ->
+    ordered p m -> ∀ (i j : nat) -> i ≤ j -> j < m -> p i + j ≤ p j + i := opaque
+      | p m order i j le inside ->
+        elim (
+          | (t : nat) (e : minus j i + i = t) -> t < m -> p i + t ≤ p t + i
+        ) (
+          | (h : i + minus j i < m) -> distance p m order i (minus j i) h
+        ) (minus_law j i le) inside
+
+// The count r of ones strictly below x partitions the sorted positions.
+let rank : (nat -> nat) -> nat -> nat -> nat -> type 0 :=
+  | p m x r -> (
+    r ≤ m,
+    ∀ (i : nat) -> i < r -> p i < x,
+    ∀ (i : nat) -> i < m -> r ≤ i -> x ≤ p i
+  )
+
+// [lo, hi] bounds the cut. At a one i, p i - i counts preceding zeros.
+// Everything before lo has at most k preceding zeros, everything from hi
+// onwards has more. The unknown part is [lo, hi).
+let window : (nat -> nat) -> nat -> nat -> nat -> nat -> type 0 :=
+  | p m k lo hi -> (
+    lo ≤ hi,
+    hi ≤ m,
+    ∀ (i : nat) -> i < lo -> p i ≤ k + i,
+    ∀ (i : nat) -> i < m -> hi ≤ i -> k + i < p i
+  )
+
+let initial :
+  ∀ (p : nat -> nat) (m k lo hi : nat) ->
+    rank p m k lo -> rank p m (k + m) hi -> window p m k lo hi := opaque
+      | p m k lo hi l h -> (
+        otherwise lo hi (| (bad : hi < lo) -> l.1.0 hi bad + h.1.1 hi (bad + l.0) refl),
+        h.0,
+        (| i small -> l.1.0 i small),
+        (| i inside large -> inside + h.1.1 i inside large)
+      )
+
+// The actual midpoint, computed without adding the endpoints.
+let {pub} middle : nat -> nat -> nat :=
+  | lo hi -> lo + quotient (minus hi lo) 2
+
+let {pub} split :
+  ∀ (lo hi : nat) -> lo < hi -> (lo ≤ middle lo hi, middle lo hi < hi) := opaque
+    | lo hi h -> (
+      refl,
+      otherwise (middle lo hi + 1) hi (
+        | (bad : hi < middle lo hi + 1) ->
+          2 * bad + quotient_most (minus hi lo) 2 refl + at_most (minus_law hi lo h) + h
+      )
+    )
+
+let zeros_before : (nat -> nat) -> nat -> nat :=
+  | p i -> minus (p i) i
+
+let partition :
+  ∀ (p : nat -> nat) (m : nat) ->
+    ordered p m -> ∀ (i : nat) -> i < m -> zeros_before p i + i = p i := opaque
+      | p m order i inside -> minus_law (p i) i (gap p m order 0 i refl inside)
+
+// Compare both sides of the cut with the gap at a known position.
+let sides :
+  ∀ (p : nat -> nat) (m : nat) ->
+    ordered p m ->
+    ∀ (i j : nat) ->
+    i ≤ j -> j < m -> (p i ≤ zeros_before p j + i, zeros_before p i + j ≤ p j) := opaque
+      | p m order i j le end -> (
+        gap p m order i j le end + at_least (partition p m order j end),
+        at_most (partition p m order i (le + end)) + gap p m order i j le end
+      )
+
+let prefix :
+  ∀ (p : nat -> nat) (m : nat) ->
+    ordered p m ->
+    ∀ (k mid : nat) ->
+    mid < m -> zeros_before p mid ≤ k -> ∀ (i : nat) -> i < mid + 1 -> p i ≤ k + i :=
+  | p m order k mid inside test i before ->
+    (sides p m order i mid before inside).0 + test
+
+let advance :
+  ∀ (p : nat -> nat) (m : nat) ->
+    ordered p m ->
+    ∀ (k lo hi mid : nat) ->
+    window p m k lo hi -> lo ≤ mid -> mid < hi -> zeros_before p mid ≤ k ->
+    window p m k (mid + 1) hi := opaque
+      | p m order k lo hi mid w lower upper test -> (
+        upper,
+        w.1.0,
+        prefix p m order k mid (upper + w.1.0) test,
+        w.1.1.1
+      )
+
+let retreat :
+  ∀ (p : nat -> nat) (m : nat) ->
+    ordered p m ->
+    ∀ (k lo hi mid : nat) ->
+    window p m k lo hi -> lo ≤ mid -> mid < hi -> k < zeros_before p mid ->
+    window p m k lo mid := opaque
+      | p m order k lo hi mid w lower upper test -> (
+        lower,
+        upper + w.1.0,
+        w.1.1.0,
+        (| i inside after -> test + (sides p m order mid i after inside).1)
+      )
+
+// At the cut, exactly j ones precede k + j. Every other one lies strictly
+// beyond it. Thus k + j is zero and there are exactly k earlier zeros.
+let answer :
+  ∀ (p : nat -> nat) (m n k j : nat) ->
+    k + m < n -> window p m k j j ->
+    (k + j < n, rank p m (k + j) j, ∀ (i : nat) -> i < m -> j ≤ i -> k + j < p i) :=
+  opaque
+    | p m n k j fits w -> (
+      w.1.0 + fits,
+      (
+        w.1.0,
+        (| i before -> w.1.1.0 i before + before),
+        (| i inside after -> after + w.1.1.1 i inside after)
+      ),
+      (| i inside after -> after + w.1.1.1 i inside after)
+    )
+
+let impossible : ∀ (a : type 0) -> 1 ≤ 0 -> a :=
+  | a h -> elim (| (e : 1 ≤ 0) -> a) h
+
+// The halves used by next0 and prev0 when the requested position is one j.
+let entire : ∀ (p : nat -> nat) (m k : nat) -> window p m k 0 m := opaque
+  | p m k -> (
+    refl,
+    refl,
+    (| i h -> impossible (p i ≤ k + i) h),
+    (| i h g -> impossible (k + i < p i) (h + g))
+  )
+
+let forward :
+  ∀ (p : nat -> nat) (m : nat) ->
+    ordered p m -> ∀ (j : nat) -> j < m -> window p m (zeros_before p j) (j + 1) m :=
+  opaque
+    | p m order j inside ->
+      advance p m order (zeros_before p j) 0 m j (
+        entire p m (zeros_before p j)
+      ) refl inside refl
+
+let backward :
+  ∀ (p : nat -> nat) (m : nat) ->
+    ordered p m ->
+    ∀ (j k : nat) -> j < m -> zeros_before p j = k + 1 -> window p m k 0 j := opaque
+      | p m order j k inside eq ->
+        retreat p m order k 0 m j (entire p m k) refl inside (at_least eq)
+
+// A cut is the count of preceding ones with no undecided positions left.
+// Bound recursion by the number of undecided positions.
+let cut : (nat -> nat) -> nat -> nat -> type 0 :=
+  | p m k -> (j : nat, window p m k j j)
+
+let done :
+  ∀ (p : nat -> nat) (m k lo hi : nat) -> window p m k lo hi -> hi ≤ lo -> cut p m k :=
+  opaque
+    | p m k lo hi w closed ->
+      elim (
+        | (j : nat) (e : lo = j) -> window p m k lo j -> cut p m k
+      ) (| (v : window p m k lo lo) -> (lo, v)) (same_number lo hi w.0 closed) w
+
+let search : (nat -> nat) -> nat -> nat -> nat -> type 0 :=
+  | p m k fuel -> ∀ (lo hi : nat) -> window p m k lo hi -> hi ≤ lo + fuel -> cut p m k
+
+let step :
+  ∀ (p : nat -> nat) (m : nat) ->
+    ordered p m ->
+    ∀ (k fuel : nat) ->
+    search p m k fuel ->
+    ∀ (lo hi mid : nat) ->
+    window p m k lo hi -> hi ≤ lo + fuel + 1 -> lo ≤ mid -> mid < hi -> cut p m k :=
+  opaque
+    | p m order k fuel recur lo hi mid w enough lower upper ->
+      elim (| (c : compared (zeros_before p mid) k) -> cut p m k) (
+        | (yes : zeros_before p mid ≤ k) ->
+          recur (mid + 1) hi (
+            advance p m order k lo hi mid w lower upper yes
+          ) (enough + lower)
+      ) (
+        | (no : k < zeros_before p mid) ->
+          recur lo mid (retreat p m order k lo hi mid w lower upper no) (upper + enough)
+      ) (compare (zeros_before p mid) k)
+
+let finish :
+  ∀ (p : nat -> nat) (m : nat) ->
+    ordered p m -> ∀ (k fuel : nat) -> search p m k fuel := opaque
+      | p m order k ->
+        elim (search p m k) (done p m k) (
+          | (fuel : nat) (recur : search p m k fuel) (lo hi : nat)
+            (w : window p m k lo hi) (enough : hi ≤ lo + fuel + 1) ->
+              elim (| (c : compared hi lo) -> cut p m k) (done p m k lo hi w) (
+                | (more : lo < hi) ->
+                  step p m order k fuel recur lo hi (
+                    middle lo hi
+                  ) w enough (split lo hi more).0 (split lo hi more).1
+              ) (compare hi lo)
+        )
+
+let result : (nat -> nat) -> nat -> nat -> nat -> type 0 :=
+  | p m n k -> (
+    j : nat,
+    k + j < n,
+    rank p m (k + j) j,
+    ∀ (i : nat) -> i < m -> j ≤ i -> k + j < p i
+  )
+
+let read_cut :
+  ∀ (p : nat -> nat) (m n k : nat) -> k + m < n -> cut p m k -> result p m n k :=
+  | p m n k fits r -> (r.0, answer p m n k r.0 fits r.1)
+
+let select_zero :
+  ∀ (p : nat -> nat) (m n k lo hi : nat) ->
+    ordered p m -> k + m < n -> rank p m k lo -> rank p m (k + m) hi ->
+    result p m n k := opaque
+      | p m n k lo hi order fits left right ->
+        read_cut p m n k fits (
+          finish p m order k m lo hi (initial p m k lo hi left right) right.0
+        )
+
+// Subtracting the one rank at the returned position gives zero rank k.
+let zero_rank : ∀ (k j : nat) -> minus (k + j) j = k := opaque
+  | k j ->
+    same_number (minus (k + j) j) k (at_most (minus_law (k + j) j refl)) (
+      at_least (minus_law (k + j) j refl)
+    )

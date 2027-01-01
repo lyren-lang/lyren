@@ -1,0 +1,130 @@
+// Warshall's recurrence, starting at the edge relation, with no diagonal
+// added. A pivot k may join paths through k. Endpoints stay arbitrary.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.(
+  proof.numbers.(compare, compared, same_number),
+  proof.path.(symm),
+  proof.truth.(and, carry, first, or, second, together),
+)
+
+let rows : type 0 := nat -> nat -> bool
+
+let pivot : rows -> nat -> rows :=
+  | a k i j -> or (a i j) (and (a i k) (a k j))
+
+let {pub} close : rows -> nat -> rows :=
+  | a -> elim (| (n : nat) -> rows) a (| (k : nat) (r : rows) -> pivot r k)
+
+// Merging the pivot row into itself and updating any column-k entry
+// leave both sources for every later row unchanged.
+let absorb : ∀ (x y : bool) -> (or x (and x y) = x, or x (and y x) = x) := opaque
+  | x y ->
+    elim (| (b : bool) -> (or b (and b y) = b, or b (and y b) = b)) (
+      refl,
+      elim (| (b : bool) -> or false (and b false) = false) refl refl y
+    ) (refl, refl) x
+
+let stable :
+  ∀ (a : rows) (k i : nat) -> (pivot a k i k = a i k, pivot a k k i = a k i) :=
+  | a k i -> ((absorb (a i k) (a k k)).0, (absorb (a k i) (a k k)).1)
+
+let closed : rows -> nat -> type 0 :=
+  | a k -> ∀ (i j : nat) -> a i k = true -> a k j = true -> a i j = true
+
+let contains : rows -> rows -> type 0 :=
+  | a b -> ∀ (i j : nat) -> a i j = true -> b i j = true
+
+let keep : ∀ (a : rows) (k : nat) -> contains a (pivot a k) := opaque
+  | a k i j h -> carry (| (b : bool) -> or b (and (a i k) (a k j)) = true) (symm h) refl
+
+let via :
+  ∀ (a : rows) (k i j : nat) -> a i k = true -> a k j = true -> pivot a k i j = true :=
+  opaque
+    | a k i j left right ->
+      elim (
+        | (b : bool) -> or b (and (a i k) (a k j)) = true
+      ) (together (a i k) (a k j) left right) refl (a i j)
+
+// An edge after a pivot was either present already or came from both legs.
+let cases :
+  ∀ (a : rows) (k i j : nat) (p : type 0) ->
+    (a i j = true -> p) -> (a i k = true -> a k j = true -> p) ->
+    pivot a k i j = true -> p := opaque
+      | a k i j p old new ->
+        elim (
+          | (b : bool) -> (b = true -> p) -> or b (and (a i k) (a k j)) = true -> p
+        ) (
+          | (unused : false = true -> p) (h : and (a i k) (a k j) = true) ->
+            new (first (a i k) (a k j) h) (second (a i k) (a k j) h)
+        ) (| f h -> f refl) (a i j) old
+
+// Joining through an earlier pivot still works after any new pivot.
+// Split both incoming paths into old and new, giving four cases.
+let preserve : ∀ (a : rows) (k t : nat) -> closed a t -> closed (pivot a k) t := opaque
+  | a k t join i j left right ->
+    cases a k i t (pivot a k i j = true) (
+      | old ->
+        cases a k t j (pivot a k i j = true) (
+          | direct -> keep a k i j (join i j old direct)
+        ) (| tk kj -> via a k i j (join i k old tk) kj) right
+    ) (
+      | ik kt ->
+        cases a k t j (pivot a k i j = true) (
+          | direct -> via a k i j ik (join k j kt direct)
+        ) (| tk kj -> via a k i j ik kj) right
+    ) left
+
+let at_pivot : ∀ (a : rows) (k : nat) -> closed (pivot a k) k := opaque
+  | a k i j left right ->
+    via a k i j (carry (| (b : bool) -> b = true) (stable a k i).0 left) (
+      carry (| (b : bool) -> b = true) (stable a k j).1 right
+    )
+
+let through : rows -> nat -> type 0 :=
+  | a n -> ∀ (t : nat) -> t < n -> closed a t
+
+let extend_pivots :
+  ∀ (r : rows) (k : nat) -> through r k -> through (pivot r k) (k + 1) := opaque
+    | r k ih t h ->
+      elim (| (c : compared k t) -> closed (pivot r k) t) (
+        | (le : k ≤ t) ->
+          carry (closed (pivot r k)) (same_number k t le h) (at_pivot r k)
+      ) (| (lt : t < k) -> preserve r k t (ih t lt)) (compare k t)
+
+let transitive : ∀ (a : rows) (n : nat) -> through (close a n) n := opaque
+  | a ->
+    elim (| (n : nat) -> through (close a n) n) (
+      | (t : nat) (h : t < 0) -> elim (| (e : 1 ≤ 0) -> closed a t) h
+    ) (| (k : nat) -> extend_pivots (close a k) k)
+
+let extends : ∀ (a : rows) (n : nat) -> contains a (close a n) := opaque
+  | a ->
+    elim (| (n : nat) -> contains a (close a n)) (| i j h -> h) (
+      | (k : nat) (ih : contains a (close a k)) (i j : nat) (h : a i j = true) ->
+        keep (close a k) k i j (ih i j h)
+    )
+
+let contained :
+  ∀ (a b : rows) (k : nat) -> contains a b -> closed b k -> contains (pivot a k) b :=
+  | a b k sub join i j ->
+    cases a k i j (b i j = true) (sub i j) (
+      | left right -> join i j (sub i k left) (sub k j right)
+    )
+
+// Every relation containing the edges and closed at all n vertices
+// contains the output. Together with extends and transitive this is the
+// least transitive closure, including self-reachability only via a path.
+let least :
+  ∀ (a b : rows) ->
+    contains a b -> ∀ (n : nat) -> through b n -> contains (close a n) b := opaque
+      | a b initial ->
+        elim (| (n : nat) -> through b n -> contains (close a n) b) (| h -> initial) (
+          | (k : nat) (ih : through b k -> contains (close a k) b)
+            (h : through b (k + 1)) ->
+              contained (close a k) b k (ih (| t lt -> h t lt)) (h k refl)
+        )

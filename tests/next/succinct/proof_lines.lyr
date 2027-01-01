@@ -1,0 +1,117 @@
+// Counts on two independent mark sequences. Assume the scanner has marked
+// LF and scalar starts correctly, and pos has already snapped to a boundary.
+let env.core.(
+  bool.(bool, false, true),
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.proof_counts.(weight, count)
+let env.std.proof.numbers.(
+  at_least, at_most, chained, minus, minus_law, otherwise, same_number
+)
+
+let light : ∀ (b : bool) -> weight b ≤ 1 := elim (
+  | (b : bool) -> weight b ≤ 1
+) refl refl
+
+// Across d bytes every mark contributes either zero or one.
+let span : (nat -> bool) -> nat -> nat -> type 0 :=
+  | s a d -> (count a s ≤ count (a + d) s, count (a + d) s ≤ count a s + d)
+
+let extend : ∀ (s : nat -> bool) (a d : nat) -> span s a d -> span s a (d + 1) :=
+  | s a d ih -> (ih.0, ih.1 + light (s (a + d)))
+
+let increments : ∀ (s : nat -> bool) (a d : nat) -> span s a d := opaque
+  | s a -> elim (span s a) (refl, refl) (extend s a)
+
+let interval :
+  ∀ (s : nat -> bool) (a b : nat) ->
+    a ≤ b -> (count a s ≤ count b s, count b s + a ≤ count a s + b) := opaque
+      | s a b h ->
+        elim (
+          | (z : nat) (e : minus b a + a = z) -> (
+            count a s ≤ count z s,
+            count z s + a ≤ count a s + z
+          )
+        ) (
+          (increments s a (minus b a)).0,
+          (increments s a (minus b a)).1
+        ) (minus_law b a h)
+
+// A scalar boundary is either a marked byte or the end sentinel.
+// Allowing the sentinel also covers the empty file and a trailing LF.
+let boundary : (nat -> bool) -> nat -> nat -> type 0 :=
+  | s n i -> (i ≤ n, i < n -> s i = true)
+
+let counted :
+  ∀ (s : nat -> bool) (i : nat) -> s i = true -> count i s + 1 = count (i + 1) s :=
+  opaque
+    | s i h -> (| u -> count i s + weight (h (¬u)))
+
+let earlier :
+  ∀ (s : nat -> bool) (n i j : nat) ->
+    boundary s n i -> j ≤ n -> i < j -> count i s < count j s := opaque
+      | s n i j b end lt ->
+        at_most (counted s i (b.1 (lt + end))) + (interval s (i + 1) j lt).0
+
+// Two candidate select results with the same rank must coincide.
+let unique :
+  ∀ (s : nat -> bool) (n i j : nat) ->
+    boundary s n i -> boundary s n j -> count i s = count j s -> i = j := opaque
+      | s n i j a b eq ->
+        same_number i j (
+          otherwise i j (| (lt : j < i) -> earlier s n j i b a.0 lt + at_most eq)
+        ) (otherwise j i (| (lt : i < j) -> earlier s n i j a b.0 lt + at_least eq))
+
+// If LF is the preceding feed, the line is rank(LF) + 2. This explains
+// selecting line - 2 in line_start. No prior feed means line one.
+let line :
+  ∀ (feeds : nat -> bool) (lf pos : nat) ->
+    feeds lf = true -> count (lf + 1) feeds = count pos feeds ->
+    count pos feeds + 1 = count lf feeds + 2 := opaque
+      | feeds lf pos marked same ->
+        same_number (count pos feeds + 1) (count lf feeds + 2) (
+          at_least same + at_least (counted feeds lf marked)
+        ) (at_most same + at_most (counted feeds lf marked))
+
+let column : (nat -> bool) -> nat -> nat -> nat :=
+  | s start pos -> minus (count pos s) (count start s) + 1
+
+let occurrence : (nat -> bool) -> nat -> nat -> nat :=
+  | s start col -> count start s + minus col 1
+
+// Subtract the line's initial rank, switch to one-based columns, then
+// undo both steps. Subtraction is truncated, so the order premise matters.
+let restore : ∀ (a b : nat) -> a ≤ b -> a + minus (minus b a + 1) 1 = b := opaque
+  | a b h ->
+    same_number (a + minus (minus b a + 1) 1) b (
+      at_most (minus_law (minus b a + 1) 1 refl) + at_most (minus_law b a h)
+    ) (at_least (minus_law (minus b a + 1) 1 refl) + at_least (minus_law b a h))
+
+// The byte guard of offset succeeds and the computed occurrence is the
+// scalar rank of pos. At EOF this rank equals the total number of scalars.
+let reverse :
+  ∀ (s : nat -> bool) (start pos n : nat) ->
+    start ≤ pos -> pos ≤ n ->
+    (
+      minus (column s start pos) 1 ≤ minus n start,
+      occurrence s start (column s start pos) = count pos s
+    ) :=
+  opaque
+    | s start pos n le end -> (
+      at_most (restore (count start s) (count pos s) (interval s start pos le).0)
+        + (interval s start pos le).1
+        + end
+        + at_least (minus_law n start (le + end)),
+      restore (count start s) (count pos s) (interval s start pos le).0
+    )
+
+let round_trip :
+  ∀ (s : nat -> bool) (n start pos out : nat) ->
+    start ≤ pos -> boundary s n pos -> boundary s n out ->
+    count out s = occurrence s start (column s start pos) -> out = pos := opaque
+      | s n start pos out le at_pos at_out found ->
+        unique s n out pos at_out at_pos (
+          chained found (reverse s start pos n le at_pos.0).1
+        )
