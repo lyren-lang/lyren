@@ -226,11 +226,10 @@ since that takes the 15 digits of SQLite. Such statements fail with `unsupported
 so does a column outside of the groups, unless one `min` or `max` selects its row.
 
 Each statement reads the rows of its tables from the first one. The engine has indexes and
-prepared listings, so it is faster at what it supports. A program should name one of the two
-modules, since both together do not fit in one [syntax tree](../../syntax/README.md#limits-and-cost).
-A native program with `queries` has room for about 6,000 more nodes, and one with the engine
-for about 26,000. A suite with `queries` has less, about 200, since the parts of a test cannot
-be [built apart](../../build/next.md#modules-and-files) yet.
+prepared listings, so it is faster at what it supports. Both modules give `open`, `prepare`
+and the types, and share [all other statements](statements.lyr). A program should name one
+of the two, since both SELECTs together do not fit in one
+[syntax tree](../../syntax/README.md#limits-and-cost).
 
 ## SQLite files
 
