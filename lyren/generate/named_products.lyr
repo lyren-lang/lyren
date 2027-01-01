@@ -1,0 +1,392 @@
+// Product type aliases: let pair := (u64, u64) and let step : type := (u32 -> u32,
+// option pair). Mirrors lyren/elaborate/named_products.lyr so next_collect marks a
+// tuple of types as kind_alias (leaving value tuples as kind_value) and both
+// next_collect and next_load spread aliased product domains onto tuple input patterns.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+// Whether a declaration's value is a record, whose first field has a label.
+let gives_record : bytes -> u32 -> bool :=
+  | b value -> match first_part b value with
+    | 0 -> false
+    | _ -> match node_kind b (first_part b value) with
+      | 11 -> true
+      | 25 -> true
+      | _  -> false
+
+// Whether a declaration is a product of components x := e, which is a value. A record
+// has a field with a type.
+let labeled_value : bytes -> u32 -> bool :=
+  | b value -> all_assigned b (first_part b value)
+
+// Whether there is a component and each one is x := e.
+let all_assigned : bytes -> u32 -> bool :=
+  | b element -> match true with
+    | _ when element = 0 -> false
+    | _ when 0 < node_kind b element - tree_assignment           -> false
+    | _ when 0 < node_kind b (first_child b element) - tree_name -> false
+    | _ when next_sibling b element = 0 -> true
+    | _                                 -> all_assigned b (next_sibling b element)
+
+// Whether a declaration's value is new t or layout t, whose words have the codes 11
+// and 42, see prelude_code. A declaration of the unit may hide the word, as a function
+// layout does in TYP.LAYOUT.179.
+let gives_type : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b value word -> match node_kind b value = tree_apply with
+    | false -> false
+    | true  -> match prelude_code b (first_child b value) = word with
+      | true  -> find_declared g b (first_child b value) = 0
+      | false -> false
+
+// Whether a declaration's value is refine t p. A declaration may hide the word.
+let makes_refinement : bytes -> bytes -> u32 -> bool :=
+  | g b value -> match node_kind b value = tree_apply with
+    | false -> false
+    | true  -> match refine_word b (first_child b value) with
+      | true  -> find_declared g b (first_child b value) = 0
+      | false -> false
+
+// Whether a value is result t, which names a type that only leaves out the error, as
+// parsed does in let parsed := result u8, see filled_result.
+let leaves_error : bytes -> bytes -> u32 -> bool :=
+  | g b value -> 0 < partial_result g b value
+
+// Whether declaration index names a product type alias: no signature or `: type`,
+// and a tuple whose parts all write types.
+let names_product_alias : bytes -> bytes -> u32 -> bool :=
+  | g b index -> match alias_signature_ok g b index with
+    | false -> false
+    | true  -> writes_product_parts g b (unwrapped b (declared_value g index)) 16
+
+// The first part of a product that a written type or a product type alias stands for,
+// or zero.
+let aliased_parts : bytes -> bytes -> u32 -> u32 :=
+  | g b node -> (
+    let inner := match node with
+      | 0 -> 0
+      | _ -> unwrapped b node;
+    match true with
+      | _ when 0 < first_part b inner            -> first_part b inner
+      | _ when 0 < node_kind b inner - tree_name -> 0
+      | _ -> (
+        let declared := find_declared g b (meant_name g b inner);
+        match declared with
+          | 0 -> 0
+          | _ -> match declared_kind g (declared - 1) = kind_alias with
+            | true  -> first_part b (declared_value g (declared - 1))
+            | false -> 0
+      )
+  )
+
+// Spread product type aliases from signatures and pattern ascriptions onto untyped
+// tuple input binders, mirroring type_signatures and split_typed in parse.lyr.
+let spread_aliased_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node with
+        | 19 -> spread_value g b (next_sibling b node) (first_child b node)
+        | 14 -> spread_ascribed g b (first_child b node)
+        | _  -> 0;
+      spread_aliased_inputs g b (node + 20) last
+    )
+
+let alias_signature_ok : bytes -> bytes -> u32 -> bool :=
+  | g b index -> (
+    let after := next_sibling b (declared_name g index);
+    match node_kind b after = tree_signature with
+      | false -> true
+      | true  -> (
+        let written := unwrapped b (first_child b after);
+        match small_type_node b written with
+          | false -> false
+          | true  -> find_declared g b written = 0
+      )
+  )
+
+let writes_product_parts : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b node fuel -> match true with
+    | _ when fuel = 0              -> false
+    | _ when first_part b node = 0 -> false
+    | _ when labeled_value b node  -> false
+    | _ when gives_record b node   -> false
+    | _ -> writes_type_parts g b (first_part b node) (fuel - 1)
+
+let writes_type_parts : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b part fuel -> match part with
+    | 0 -> true
+    | _ -> match writes_type_node g b part fuel with
+      | false -> false
+      | true  -> writes_type_parts g b (next_sibling b part) fuel
+
+let writes_type_node : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b node fuel -> (
+    let inner := unwrapped b node;
+    let first := first_child b inner;
+    match true with
+      | _ when fuel = 0  -> false
+      | _ when inner = 0 -> false
+      | _ -> match node_kind b inner with
+        | 1 -> writes_type_name g b inner fuel
+        | 6 when node_detail b inner = 10 ->
+          writes_type_pair g b first (arrow_target b inner) (fuel - 1)
+        | 6 when node_detail b inner = infix_bar ->
+          writes_type_pair g b first (next_sibling b first) (fuel - 1)
+        | 7 -> writes_applied_type g b inner (fuel - 1)
+        | 8 -> unit_group b inner
+        | 9 -> writes_product_parts g b inner (fuel - 1)
+        | _ -> false
+  )
+
+let writes_type_pair : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b left right fuel -> match writes_type_node g b left fuel with
+    | false -> false
+    | true  -> writes_type_node g b right fuel
+
+let writes_type_name : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b node fuel -> (
+    let declared := find_declared g b node;
+    match declared with
+      | 0 -> writes_prelude_type g b node
+      | _ -> writes_declared_type g b (declared - 1) (fuel - 1)
+  )
+
+let writes_declared_type : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b index fuel -> (
+    let kind := declared_kind g index;
+    match true with
+      | _ when fuel = 0            -> false
+      | _ when kind = kind_sum     -> true
+      | _ when kind = kind_record  -> true
+      | _ when kind = kind_nominal -> true
+      | _ when kind = kind_layout  -> true
+      | _ when kind = kind_alias   -> writes_alias_rhs g b index fuel
+      | _ when kind = 0            -> writes_alias_rhs g b index fuel
+      | _                          -> false
+  )
+
+let writes_alias_rhs : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b index fuel -> match alias_signature_ok g b index with
+    | false -> false
+    | true  -> (
+      let written := declared_value g index;
+      let value   := unwrapped b written;
+      match true with
+        | _ when gives_record b written     -> true
+        | _ when gives_type g b written 11  -> true
+        | _ when gives_type g b written 42  -> true
+        | _ when makes_refinement g b value -> true
+        | _ when leaves_error g b value     -> true
+        | _                                 -> writes_type_node g b value fuel
+    )
+
+// Prelude type names without mutating generate_floats.
+let writes_prelude_type : bytes -> bytes -> u32 -> bool :=
+  | g b node -> match true with
+    | _ when writes_unit g b node   -> true
+    | _ when never_word g b node    -> true
+    | _ when 0 < number_word b node -> true
+    | _ -> match prelude_code b node with
+      | 5   -> true
+      | 7   -> true
+      | 27  -> true
+      | 29  -> true
+      | 47  -> true
+      | 85  -> true
+      | 86  -> true
+      | 87  -> true
+      | 88  -> true
+      | 89  -> true
+      | 100 -> true
+      | _   -> false
+
+let writes_applied_type : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b node fuel -> (
+    let head := unwrapped b (first_child b node);
+    let arg  := next_sibling b (first_child b node);
+    match true with
+      | _ when 0 < written_width g b node              -> true
+      | _ when opposite (node_kind b head = tree_name) -> false
+      | _ when arg = 0 -> false
+      | _ -> match find_declared g b head with
+        | 0     -> writes_prelude_applied g b head arg fuel
+        | found -> writes_declared_applied g b (found - 1) arg fuel
+  )
+
+let writes_declared_applied : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b index arg fuel -> (
+    let kind := declared_kind g index;
+    match true with
+      | _ when kind = kind_sum    -> writes_type_node g b arg fuel
+      | _ when kind = kind_record -> writes_type_node g b arg fuel
+      | _ when kind = kind_alias  ->
+        match leaves_error g b (unwrapped b (declared_value g index)) with
+          | true  -> writes_type_node g b arg fuel
+          | false -> false
+      | _ when kind = 0 ->
+        match leaves_error g b (unwrapped b (declared_value g index)) with
+          | true  -> writes_type_node g b arg fuel
+          | false -> false
+      | _               -> false
+  )
+
+let writes_prelude_applied : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b head arg fuel -> match prelude_code b head with
+    | 8  -> writes_type_node g b arg fuel
+    | 9  -> writes_lent_type g b head arg fuel
+    | 10 -> writes_lent_type g b head arg fuel
+    | 22 -> writes_type_node g b arg fuel
+    | 31 -> writes_type_node g b arg fuel
+    | 40 -> writes_type_node g b arg fuel
+    | 42 -> writes_type_node g b (next_sibling b arg) fuel
+    | 44 -> writes_type_node g b arg fuel
+    | 45 -> writes_type_node g b arg fuel
+    | 46 -> writes_type_node g b arg fuel
+    | 49 -> writes_type_node g b arg fuel
+    | 55 -> writes_type_node g b arg fuel
+    | 56 -> true
+    | 57 -> 0 < float_width b arg
+    | 68 -> writes_result_args g b arg fuel
+    | 81 -> writes_type_node   g b arg fuel
+    | 94 -> true
+    | 0  -> writes_named_applied g b head arg fuel
+    | _  -> false
+
+let writes_lent_type : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b head arg fuel -> match lent_node b head arg with
+    | 0     -> false
+    | inner -> writes_type_node g b inner fuel
+
+let writes_result_args : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b arg fuel -> match writes_type_node g b arg fuel with
+    | false -> false
+    | true  -> match next_sibling b arg with
+      | 0     -> true
+      | error -> writes_type_node g b error fuel
+
+let writes_named_applied : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | g b head arg fuel -> (
+    let takes := match true with
+      | _ when spelled b head 4 (packed 102 97 115 116) 0 -> true
+      | _ when linear_name b head        -> true
+      | _ when mutex_name b head         -> true
+      | _ when rw_name b head            -> true
+      | _ when reads_shared_guard b head -> true
+      | _ when guard_name b head         -> true
+      | _ when lock_error_name b head    -> true
+      | _                                -> 0 < counted_family b head;
+    match takes with
+      | true  -> writes_type_node g b arg fuel
+      | false -> false
+  )
+
+let spread_ascribed : bytes -> bytes -> u32 -> u32 :=
+  | g b pattern -> match pattern with
+    | 0 -> 0
+    | _ -> (
+      let place := input_place b pattern;
+      let first := first_child b place;
+      let tuple := match node_kind b place = tree_ascription with
+        | true  -> node_kind b (input_place b first) = tree_tuple
+        | false -> false;
+      let _ := match tuple with
+        | true  -> spread_input g b first (next_sibling b first)
+        | false -> 0;
+      spread_ascribed g b (next_sibling b pattern)
+    )
+
+let spread_value : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b value ty -> (
+    let inner := first_child b value;
+    match node_kind b value with
+      | _ when value = 0 -> 0
+      | _ when ty = 0    -> 0
+      | 8                -> spread_value g b inner ty
+      | 9 when node_kind b inner = tree_assignment -> 0
+      | 9  -> spread_tuple_values g b inner (aliased_parts g b ty)
+      | 10 -> spread_value g b (last_sibling b inner) ty
+      | 12 -> spread_clauses g b inner ty
+      | 17 -> spread_arms g b (first_child b (next_sibling b inner)) ty
+      | _  -> 0
+  )
+
+let spread_tuple_values : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b component part -> match true with
+    | _ when component = 0 -> 0
+    | _ when part = 0      -> 0
+    | _ -> (
+      let _ := spread_value g b component (part_written b part);
+      spread_tuple_values g b (next_sibling b component) (next_sibling b part)
+    )
+
+let spread_arms : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b arm ty -> match arm with
+    | 0 -> 0
+    | _ -> (
+      let _ := spread_value g b (last_sibling b (first_child b arm)) ty;
+      spread_arms g b (next_sibling b arm) ty
+    )
+
+let spread_clauses : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b clause ty -> match clause with
+    | 0 -> 0
+    | _ -> (
+      let patterns := first_child b clause;
+      let given    := spread_inputs g b (first_child  b patterns) ty;
+      let _        := spread_value  g b (last_sibling b patterns) given;
+      spread_clauses g b (next_sibling b clause) ty
+    )
+
+let spread_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b pattern ty -> (
+    let arrow  := arrow_of b ty;
+    let domain := first_child b arrow;
+    match true with
+      | _ when pattern = 0 -> ty
+      | _ when node_with b pattern tree_group 123 ->
+        spread_inputs g b (next_sibling b pattern) ty
+      | _ when arrow = 0 -> 0
+      | _ when node_with b domain tree_group 123 ->
+        spread_inputs g b pattern (next_sibling b domain)
+      | _ -> (
+        let written := match node_kind b (input_place b domain) = tree_ascription with
+          | true  -> input_type b domain
+          | false -> domain;
+        let _ := spread_input g b pattern written;
+        spread_inputs g b (next_sibling b pattern) (next_sibling b domain)
+      )
+  )
+
+let spread_input : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b pattern ty -> (
+    let place  := input_place b pattern;
+    let first  := first_child b place;
+    let after  := next_sibling b first;
+    let linked := node_fact b place = name_linked;
+    match true with
+      | _ when ty = 0 -> 0
+      | _ -> match node_kind b place with
+        | 1 when first = 0 -> store_word b (place + 12) ty
+        | 1 when linked    -> (
+          let _ := put (b, place + 3, 0);
+          store_word b (place + 12) ty
+        )
+        | 21 -> spread_input g b first ty
+        | 9  -> spread_parts g b first (aliased_parts g b ty)
+        | 11 -> spread_input g b first after
+        | _  -> 0
+  )
+
+let spread_parts : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b pattern part -> match pattern with
+    | 0 -> 0
+    | _ -> (
+      let next := match part with
+        | 0 -> 0
+        | _ -> next_sibling b part;
+      let _ := match part with
+        | 0 -> 0
+        | _ -> spread_input g b pattern (part_written b part);
+      spread_parts g b (next_sibling b pattern) next
+    )

@@ -74,7 +74,7 @@ tuple of values looks the same, so [named_products.lyr](named_products.lyr) asks
 function type, an applied type or another such name. An arrow in a value
 [starts a function](../.x/spec/05-bars.md#one-clause-without-its-bar), so a product with a
 function type says what it is, as in `let step : type := (u32 -> u32, option pair)`. See
-[TYP.PROD.260 to 263](../.x/tests/types/products/aliases.lyr).
+[TYP.PROD.260 to 267](../.x/tests/types/products/aliases.lyr).
 
 ## Expected numbers
 
