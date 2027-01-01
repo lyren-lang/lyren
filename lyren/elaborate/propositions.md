@@ -258,7 +258,7 @@ part stays as it is, so the result above moves one token of the two.
 | --- | --- |
 | `h : n = m`, from `token n` to `token m` | Accepted |
 | `h : m = n` or `h : n = k`, from `token n` to `token m` | `rejected type` at the call. No proof is read backwards |
-| From `(token n, token n)` to `(token m, u32)`, or from `array u8 n` to `array u32 m` | `rejected type` at the call |
+| From `(token n, token n)` to `(token m, u32)`, from `array u8 n` to `array u32 m`, or from `result (token n) u32` to `(token m \| u32)` | `rejected type` at the call |
 | `let u := cast h t;` without a type for `u` | `rejected ambiguous` at the call. No later use tells the family |
 | `h : u32 = u32` or another equation of types | `rejected type` at the call, since such a path can compute |
 
@@ -281,7 +281,7 @@ also uses the name `cast` for something else is unsupported there.
 An equation of types, as in `(h @ 0 : u32 = u32)`, is the type of an input and nothing
 more. No argument proves it yet.
 
-[TYP.PROOF.039–060](../.x/tests/types/proofs/casts.lyr) show each rule.
+[TYP.PROOF.039–066](../.x/tests/types/proofs/casts.lyr) show each rule.
 
 ## Not supported yet
 

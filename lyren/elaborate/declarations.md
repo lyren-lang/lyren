@@ -52,9 +52,15 @@ Rules enforced by the [checker](README.md) on signatures, clause inputs, type pa
   Like any `new` of an owner, it opens behind a loan only.
 - **Nominal types with an index**: `let token := | (n : nat) -> new u32` declares a type
   `token n` for each `n`. The constructor takes the index first, as in `token 2 (u32 3)`,
-  and no such value copies. A parameter in parentheses writes its sort, also in front of a
-  sum or a record. A constructor with a type parameter is unsupported `generic`, and
-  constructor clauses behind `with` are unsupported.
+  and each of several in order, as in `token 2 5 (u32 3)` behind
+  `| (n : nat) (m : nat) -> new u32`. No such value copies. A parameter in parentheses
+  writes its sort, also in front of a sum or a record. A constructor with a type parameter
+  is unsupported `generic`, and constructor clauses behind `with` are unsupported.
+- **Names of the unit in a sort**: `nat`, `type`, `level` and `usage` are sorts only as
+  words of the prelude. Behind `let nat := (| zero | succ nat)` or a parameter with that
+  name, `{n : nat}`, `| (n : nat) -> …` and the signature `nat -> type` are unsupported
+  `binder`, since no parameter stands for a value of such a type yet
+  ([attack](../../tests/soundness/types/nat_hidden_from_signature.lyr)).
 - **Records, parameterized records & patterns**: fields (`name : type`, `name : type := value`, `name := value`) check initializers once in declaration order (earlier fields in scope, non-moving). Construct by label or `()`; omitted fields run initializers (joining effects), provided fields suppress them; unknown/duplicate/missing-required/mistyped labels are type errors. Parameterized records (`| a -> (compare : ..., name : string)`) follow sum parameter rules (labels stay distinct from binders; optional record name in patterns rejects mismatched records; loan/cell field declarations -> `unsupported type`; [families.lyr](../.x/tests/types/matches/families.lyr)). [Record patterns](../.x/spec/02-language.md#labels-spread-and-assignment) match all fields in declaration order (owning subject moves non-copyable bindings; behind loans, copyable parts copy and others borrow; unknown/duplicate/positional labels are type errors; unreachable arms, duplicate names, omitted/reordered fields, and non-record/unknown subjects are `unsupported`; [records.lyr](../.x/tests/types/matches/records.lyr)).
 
 ## Copies of a type parameter

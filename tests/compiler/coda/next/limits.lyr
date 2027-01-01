@@ -59,6 +59,8 @@ let main : u32 -> u32 :=
     let _     := report total " unsupported modules refused cleanly\n";
     let _     := told dir "origin_programs" "origin-" checked_origin
       "told where their places come from\n";
+    let _ := told dir "indexed_programs" "indexed-" checked_indexed
+      "with an index print their value in both modes\n";
     run_entry_tables dir
   )
 
@@ -116,6 +118,7 @@ let task := (
   | checked_entry_refusals
   | checked_refusal bytes
   | checked_origin
+  | checked_indexed
   | checked_entry
   | checked_trace
   | ran_traces
@@ -148,9 +151,10 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | checked_command -> run_command_program dir line
     | checked_entry_refusals -> run_entry_refusals dir
     | checked_refusal mode   -> run_refusal dir line mode
-    | checked_origin         -> run_origin_program dir line
-    | checked_entry          -> run_entry_program  dir line
-    | checked_trace          -> run_traced_program dir line
+    | checked_origin         -> run_origin_program  dir line
+    | checked_indexed        -> run_indexed_program dir line
+    | checked_entry          -> run_entry_program   dir line
+    | checked_trace          -> run_traced_program  dir line
     | ran_traces             -> run_traced_files dir
     | ran_entries            -> run_independent_entries dir
     | ran_cycles             -> run_cycles dir
@@ -164,6 +168,28 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | unasked_control        -> test_unasked   dir
     | checked_state_gaps     -> check_state_gaps dir
     | checked_deep           -> run_asked_program dir "PR" line
+
+// The evaluator does not run a nominal type with an index yet. So each of these programs
+// states its answer, as no index of it does, before the passes and behind them.
+let run_indexed_program : bytes -> bytes -> u32 :=
+  | dir name -> (
+    let src    := section_source dir "indexed-" name;
+    let module := made_entry dir src own_readers name;
+    let plain  := append_bytes dir "indexed-bin";
+    let _      := native_program dir plain module;
+    let _      := prints_held dir name plain;
+    prints_held dir name (native_entry dir module)
+  )
+
+let prints_held : bytes -> bytes -> bytes -> u32 :=
+  | dir name exe -> (
+    let out  := append_bytes dir "indexed-out";
+    let err  := append_bytes dir "indexed-err";
+    let code := run_exe exe no_args out err;
+    let _    := require (code = 0) (append_bytes "a failed run of " name);
+    let _    := expect (append_bytes "stderr of " name) err "";
+    expect (append_bytes "stdout of " name) out "value 99\n"
+  )
 
 // The frame checks in suite 75 do not read these sources. Load the tables
 // in a child so their buffers leave room for the stress checks below.
@@ -292,37 +318,36 @@ let wide_prefix : bytes -> bytes :=
     out
   )
 
-let wide_memory_source : bytes :=
-  append_bytes
+let wide_memory_source : bytes := append_bytes
+  (append_bytes wide_imports wide_fill)
+  (append_bytes wide_sum wide_main)
+
+let wide_imports : bytes := append_bytes
+  (append_bytes
+    "let env.core.(\n  array.(vec),\n  bool.(false, true),\n"
+    "  effect.(diverge, fail, log, state),\n  failure.(bounds, oom),\n")
+  "  mem.(alloc, box, mut),\n  num.(u32, u64),\n  text.(string),\n)\n\n"
+
+let wide_fill : bytes := append_bytes
+  (append_bytes
+    "let fill : u64 -> u64 -> mut (vec u64) -> () / alloc, state, fail oom, diverge :=\n"
+    "  | i n xs -> match i < n with\n    | false -> ()\n    | true  -> (\n")
+  (append_bytes
+    "      let _ := vec.push (i * 3 + 1) xs;\n      fill (i + 1) n xs\n"
+    "    )\n\n")
+
+let wide_sum : bytes := append_bytes
+  "let sum_down : u64 -> u64 / diverge :=\n  | 0 -> 0\n"
+  "  | n -> n + sum_down (n - 1)\n\n"
+
+let wide_main : bytes := append_bytes
+  (append_bytes
     (append_bytes
-      "let env.core.(\n  array.(vec),\n  bool.(false, true),\n"
-      "  effect.(diverge, fail, log, state),\n  failure.(bounds, oom),\n")
+      "let main : () -> u64 / alloc, state, fail oom, fail bounds, log, diverge :=\n"
+      "  | () -> (\n    let xs : vec u64 := mut (vec.empty ());\n")
+    "    let _ := fill 0 1000 xs;\n    let b := box (xs[999]);\n")
+  (append_bytes
     (append_bytes
-      (append_bytes
-        "  mem.(alloc, box, mut),\n  num.(u32, u64),\n  text.(string),\n)\n\n"
-        (append_bytes
-          "let fill : u64 -> u64 -> mut (vec u64) -> ()"
-          " / alloc, state, fail oom, diverge :=\n"))
-      (append_bytes
-        (append_bytes
-          "  | i n xs -> match i < n with\n    | false -> ()\n    | true  -> (\n"
-          "      let _ := vec.push (i * 3 + 1) xs;\n      fill (i + 1) n xs\n    )\n\n")
-        (append_bytes
-          (append_bytes
-            "let sum_down : u64 -> u64 / diverge :=\n  | 0 -> 0\n"
-            "  | n -> n + sum_down (n - 1)\n\n")
-          (append_bytes
-            (append_bytes
-              "let main : () -> u64"
-              " / alloc, state, fail oom, fail bounds, log, diverge :=\n")
-            (append_bytes
-              "  | () -> (\n    let xs : vec u64 := mut (vec.empty ());\n"
-              (append_bytes
-                "    let _ := fill 0 1000 xs;\n    let b := box (xs[999]);\n"
-                (append_bytes
-                  (append_bytes
-                    "    let add : u64 -> u64 :="
-                    " | x -> x + (match b with | box y -> y);\n")
-                  (append_bytes
-                    "    let _ := log \"len=${vec.len xs}\";\n"
-                    "    add (xs[0]) + sum_down 4\n  )\n"))))))))
+      "    let add : u64 -> u64 := | x -> x + (match b with | box y -> y);\n"
+      "    let _ := log \"len=${vec.len xs}\";\n    add (xs[0]) + sum_down 4\n")
+    "  )\n")
