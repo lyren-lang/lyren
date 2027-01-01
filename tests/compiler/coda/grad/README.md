@@ -1,0 +1,23 @@
+# Derivatives
+
+[replay.lyr](replay.lyr) sends the modules of two tables through the stages of
+[coda/grad](../../../../coda/grad/README.md). Build these first as its page says, and
+`verify` and `evaluate` of `//coda/graph`. Then
+
+```sh
+mkdir -p .work/grad_replay
+"$(cat .work/boot-path)" exec --dialect full tests/compiler/coda/grad/replay.lyr -- \
+    "$PWD/.work" "$PWD/.work/dev/coda+graph" "$PWD/tests/compiler/coda/grad" \
+    "$PWD/.work/grad_replay"
+```
+
+| Table | Columns | What it holds |
+| --- | --- | --- |
+| [values.txt](values.txt) | `NAME \| MODULE \| REQUEST \| ANSWER` | The answer of the evaluator for the module with its derivatives. `verify` has to take it first |
+| [refused.txt](refused.txt) | `MODULE \| REASON` | What the stage says that refuses the module |
+
+Each answer is a whole number worked out on paper, so an export turns the numbers of its
+stub into words. `power_at 64 3 4` is the fourth power of 3 with 64 bytes of tape: 81 and
+4 × 3³.
+
+No CI job runs this yet.

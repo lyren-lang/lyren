@@ -27,6 +27,9 @@ with one case in a line, so most new cases need no code.
 | 86 | [wire/written.lyr](wire/written.lyr) | What the assembler, the printer and the writer of [Wire v2](wire/README.md#the-way-back) make of every module of the graph suites |
 | 89 | [graph/remembered.lyr](graph/remembered.lyr) | Modules of the optimizer with a [log of earlier runs](graph/remembered.md) and without one, and with a list of [where the instructions come from](../../../coda/graph/origins.md) |
 
+[grad/replay.lyr](grad/README.md) has no number and runs by itself. It compares
+derivatives with answers worked out on paper.
+
 The pages of the [graph](graph/README.md), the [machine](machine/README.md), the
 [lifter](lift/README.md), [programs for Linux](linux/README.md),
 [programs for a board](board/README.md), [components](component/README.md) and
