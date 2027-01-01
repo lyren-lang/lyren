@@ -159,6 +159,9 @@ Each object has its own offset in the shared data area. Large `nat` and
 for their bytes. The splitter counts long numerals when reserving space.
 An object also keeps the zeros at the end of its data, because the next one starts
 behind what it has. [Two arenas and a text of zeros](tests/separate_arenas.lyr) test that.
+A constant arena counts its slots for the whole program, so an object refuses code that
+reaches the arena of another module. `arena 4294967295` never runs out: each object that
+reaches one, such as that of `env.std.num.limbs`, has a counter of its own.
 
 A cut with `comptime` expressions uses the solution from `lsp_settle u`,
 which admits the generated foreign declarations. On a native build a
