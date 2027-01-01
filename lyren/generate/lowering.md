@@ -237,6 +237,13 @@ other status is success.
   address observation, `ptr.from_ref` keeps the read scalar. With address observation,
   a call that lends a place gives that place to `ptr.from_ref`, also for a field
   of its result ([MEM.ADDR.192, 205–206](../.x/tests/ownership/pointers/functions.lyr)).
+  Any other input that takes a place gets one from a field of what a call, a block or a
+  `match` lends. A new value gets records of the body around the call
+  ([kept_temps.lyr](kept_temps.lyr)), as
+  [chapter 26](../.x/spec/26-destruction.md) lets it live that long: two copies never
+  share an address, and no call in tail position takes one along. A part of a tuple or an
+  option can be such a place, too
+  ([MEM.ADDR.230–241](../.x/tests/ownership/pointers/lent_results.lyr)).
   The single input of a callback gets its own places when the receiving arrow
   names a concrete scalar or product free of loans, including destructured
   inputs ([MEM.ADDR.199](../.x/tests/ownership/pointers/callbacks.lyr),
