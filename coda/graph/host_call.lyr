@@ -6,7 +6,7 @@
 // reach `all` may call an export, so the global is 0 while the host has control.
 let env.core.bool.(false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -64,7 +64,7 @@ let range : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match cells.load b row with
       | _ when cells.load b row = words.flat -> match cells.load b (row + 4) with
         | 0 ->
-          wide_local b start at
+          addr_local b start at
             |> wide_number b amount 0
             |> must_end_within b low high
         | _ -> (
@@ -82,7 +82,7 @@ let range : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
             | false -> wide_local b count at;
           wide_number b amount 0 length
             |> binary.byte b 126
-            |> wide_local b start
+            |> addr_local b start
             |> must_end_within b low high
         )
       | _                                    -> at
@@ -92,7 +92,7 @@ let range : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let memory_end : bytes -> (u32, u32) :=
   | b -> (
     let pages := cells.load4 b places.memory;
-    (65536 * pages, pages / 65536)
+    (65536 * pages, pages / 65536 + get (b, places.memory_high) * 65536)
   )
 
 // How many times AMOUNT bytes fit into the memory. The amount is 1 or more.
@@ -101,13 +101,46 @@ let most : bytes -> u32 -> (u32, u32) :=
     let (low, high) := memory_end b;
     match high with
       | 0                 -> (low / amount, 0)
-      | _ when amount = 1 -> (0, 1)
-      | _                 -> ((4294967295 - (amount - 1)) / amount + 1, 0)
+      | _ when amount = 1 -> (low, high)
+      | _                 -> divide_wide low high amount
   )
+
+let divide_wide : u32 -> u32 -> u32 -> (u32, u32) :=
+  | low high d -> (
+    let (q_lo, _) := div_bits low (high % d) d 32 0;
+    (q_lo, high / d)
+  )
+
+let div_bits : u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | low rem d left q -> match left with
+    | 0 -> (q, rem)
+    | _ -> (
+      let top    := low / 2147483648;
+      let borrow := 2147483647 < rem;
+      let r2     := rem + rem + top;
+      let fits   := match borrow with
+        | true  -> true
+        | false -> match r2 < d with
+          | true  -> false
+          | false -> true;
+      let next_r := match fits with
+        | true  -> r2 - d
+        | false -> r2;
+      let next_q := match fits with
+        | true  -> q + q + 1
+        | false -> q + q;
+      div_bits (low + low) next_r d (left - 1) next_q
+    )
 
 // The value type of input k, which is 0 for an i32 and 1 for an i64.
 let {pub} input_type : bytes -> u32 -> u32 -> u32 :=
   | b from k -> code.inputs b from + 2 + 2 * k |> cells.load b
+
+// A flat memory address as an i64 (already i64 in memory64, zero-extended in memory32).
+let addr_local : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> match get (b, places.wide_memory) with
+    | 0 -> wide_local b n at
+    | _ -> slots.fetch b n at
 
 // An i32 without a sign as an i64.
 let wide_local : bytes -> u32 -> u32 -> u32 :=

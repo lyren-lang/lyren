@@ -54,9 +54,10 @@ More than that takes [wide addresses](#11a-wide-addresses).
 
 ### 1.1a Wide addresses
 
-Status: decided ([#10572](https://github.com/lyren-lang/lyren/issues/10572)); text, wire
-form, verifier, interpreter, and x86-64/aarch64 native lowerers built. `next_coda`,
-`--memory` and `memory64` remain.
+Status: built ([#10572](https://github.com/lyren-lang/lyren/issues/10572)) across text,
+Wire v2, verifier, interpreter, optimizer, x86-64 and aarch64 native lowerers,
+`next_coda`, CLI `--memory` above 4,096 MiB, and WebAssembly core modules with
+`memory64`.
 
 `memory wide N` with `65536 < N <= 2^32` is one flat memory whose addresses are `i64`.
 It is the only memory of the module. The width belongs to the module and not to an

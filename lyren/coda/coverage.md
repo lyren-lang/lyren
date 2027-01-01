@@ -114,7 +114,6 @@ See the [decision and case index](../.x/spec/39-open.md#implementation-questions
 | Subject | Next step | Issue |
 | --- | --- | --- |
 | Device registers | Implement [mapped loads and stores](hosts.md#devices) and check the [transaction cases](../../coda/.x/tests/extensions.md) | [#3537](https://github.com/lyren-lang/lyren/issues/3537) |
-| Memory above 4 GiB | Give the modules of Coda [wide addresses](#memory-above-4-gib) | [#10572](https://github.com/lyren-lang/lyren/issues/10572) |
 | Bounds that a source states, chapter 31 | Validate the declared resource bound | [#9355](https://github.com/lyren-lang/lyren/issues/9355) |
 | `cast h t`, `transport`, `ua` and `glue` in a program, `RUN.PROG.148` | Erase only checked integer reindexing. Keep computing maps explicit | [#10255](https://github.com/lyren-lang/lyren/issues/10255) |
 | Conversions to `float 16` and to `float 128` | Handle destination widths symmetrically | [#9352](https://github.com/lyren-lang/lyren/issues/9352) |
@@ -153,10 +152,12 @@ There is no second option to choose, and no second kind of memory.
 - **Refused:** a component, a WASI command and a target with 32 bits that state more than
   4 GiB. The build says so before it compiles, with the limit in the message.
 
-Steps, each with its own tests: the text, wire form, verifier and interpreter of Coda, the
-lowerers for x86-64 and aarch64 with the check of the start, the width of a pointer in
-`next_coda`, `--memory` above 4,096, and then `memory64` in a core module. Measure `json`,
-`cd` and `havlak` in both widths, and a file of 6 GiB as the program that needs it.
+Built across all stages ([#10572](https://github.com/lyren-lang/lyren/issues/10572)):
+Coda text, Wire v2, verifier, interpreter, optimizer, x86-64 and aarch64 native lowerers,
+`next_coda` 8-byte pointers, CLI `--memory` up to 65,536 MiB, and WebAssembly core module
+`memory64`. On Linux x86-64, AWFY `--memory 8192` wide vs default narrow measured +1.3%
+on `json`, +12.9% on `cd`, and +13.5% on `havlak` (0% RSS overhead; narrow builds remain
+bit-identical), while a single 4.8 GiB `vec u64` ran in 1.69 s under `--memory 16384`.
 
 Room for text is decided and built: `oom` for a full text space on both paths
 ([#3566](https://github.com/lyren-lang/lyren/issues/3566)). A text from the host and the
