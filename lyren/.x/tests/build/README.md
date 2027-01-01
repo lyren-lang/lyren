@@ -38,7 +38,11 @@ with the same tools. A failed control or scenario exits 1.
   `generated` from env.std.build. A private `LYREN_HOME` holds a script for
   `/usr/bin/touch` at that pin, so only running the generator creates
   `generated.lyr`. `collision` and `escape` declare two such targets. Their adjacent
-  cases run the tool.
+  cases run the tool. The replay stages its projects under `build-scenarios/cases`.
+  The escape check scans all of `build-scenarios`, including the location
+  two levels above the package. This keeps the checkout's unrelated
+  [escaped directory](../../../../tests/compiler/playground/escaped/) outside
+  the search.
 * **Planning.** The trace driver writes one `#plan` row per planner run.
   A scenario that needs this observation is unsupported with the quiet
   driver.
