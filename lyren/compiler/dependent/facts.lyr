@@ -517,65 +517,95 @@ let {super} pair_detail := (
   | path_field  (u32, u32)
 )
 
-// Only compare endpoints when the labels and the other field agree.
-// The pair binds its key in the second field alone.
+// Compare endpoints only when the labels and the other field agree.
 let {super} pair_note : bytes -> u32 -> u32 -> pair_detail :=
   | b x y -> (
-    let p      := first b x;
-    let q      := first b y;
-    let u      := second b x;
-    let v      := second b y;
-    let a      := third b x;
-    let c      := third b y;
-    let labels := same_labels b p q;
-    match matching b u v 0 0 8 with
-      | true  -> match true with
-        | _ when labels               -> endpoint_field b a c p q
-        | _ when matching b a c p q 8 -> only_labels
-        | _                           -> no_pair_detail
-      | false -> match labels with
+    let u     := second b x;
+    let v     := second b y;
+    let a     := third b x;
+    let c     := third b y;
+    let inner := [(first b x, first b y)];
+    let same  := match matching b u v [] true 8 with
+      | true  -> matching b a c inner true 8
+      | false -> false;
+    match same with
+      | true  -> only_labels
+      | false -> match same_labels b (first b x) (first b y) with
         | false -> no_pair_detail
-        | true  -> match matching b a c p q 8 with
-          | true  -> endpoint_field b u v 0 0
-          | false -> no_pair_detail
+        | true  -> match true with
+          | _ when matching b u v [] false 8    -> endpoint_field b a c inner
+          | _ when matching b a c inner false 8 -> endpoint_field b u v []
+          | _                                   -> no_pair_detail
   )
 
-let endpoint_field : bytes -> u32 -> u32 -> u32 -> u32 -> pair_detail :=
-  | b a c p q -> match tag_of b a with
+let endpoint_field : bytes -> u32 -> u32 -> [(u32, u32)] -> pair_detail :=
+  | b a c scope -> match tag_of b a with
     | 70 when tag_of b c = 70 -> order_field (a, c)
-    | 36 when tag_of b c = 36 -> match matching b (first b a) (first b c) p q 8 with
-      | true  -> path_field (a, c)
-      | false -> no_pair_detail
+    | 36 when tag_of b c = 36 ->
+      match matching b (first b a) (first b c) scope false 8 with
+        | true  -> path_field (a, c)
+        | false -> no_pair_detail
     | _                       -> no_pair_detail
 
-let matching : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b x y p q fuel -> match true with
-    | _ when fuel = 0 -> false
-    | _ when x = p    -> y = q
-    | _ when y = q    -> false
-    | _ when x = y    -> true
+// Whether two types are the same up to bound variables, and labels if loose. scope has
+// the variables around them, the innermost first, and what stands for each on the right.
+let matching : bytes -> u32 -> u32 -> [(u32, u32)] -> bool -> u32 -> bool :=
+  | b x y scope loose fuel -> match true with
+    | _ when fuel = 0               -> false
+    | _ when bound_by scope x y = 1 -> true
+    | _ when bound_by scope x y = 2 -> false
+    | _ when x = y -> true
     | _ when tag_of b x = tag_of b y -> match tag_of b x with
       | 2    -> compare_nat b (first b x) (first b y) 0 = 0
       | 3    -> same_constant_universe b x y
-      | 10   -> matching_arguments b x y p q (fuel - 1)
-      | 36   -> matching_fields    b x y p q (fuel - 1)
-      | 68   -> matching_fields    b x y p q (fuel - 1)
-      | 69   -> matching_arguments b x y p q (fuel - 1)
-      | 70   -> matching_arguments b x y p q (fuel - 1)
+      | 10   -> matching_last    b x y scope loose (fuel - 1)
+      | 11   -> matching_binders b x y scope loose (fuel - 1)
+      | 36   -> matching_fields  b x y scope loose (fuel - 1)
+      | 46   -> matching_binders b x y scope loose (fuel - 1)
+      | 68   -> matching_fields  b x y scope loose (fuel - 1)
+      | 69   -> matching_last    b x y scope loose (fuel - 1)
+      | 70   -> matching_last    b x y scope loose (fuel - 1)
       | kind -> primitive_type kind
     | _                              -> false
 
+// 1 if the scope has x with y, 2 if it has just one of them, and 0 without both.
+let bound_by : [(u32, u32)] -> u32 -> u32 -> u32 :=
+  | scope x y -> match scope with
+    | [] -> 0
+    | [(left, right), ..rest] -> match true with
+      | _ when x = left  -> match y = right with
+        | true  -> 1
+        | false -> 2
+      | _ when y = right -> 2
+      | _                -> bound_by rest x y
+
+// A function or pair type binds its key in the last field alone.
+let matching_binders : bytes -> u32 -> u32 -> [(u32, u32)] -> bool -> u32 -> bool :=
+  | b x y scope loose fuel -> match same_binder b x y loose with
+    | false -> false
+    | true  -> match matching b (second b x) (second b y) scope loose fuel with
+      | false -> false
+      | true  ->
+        matching b (third b x) (third b y) [(first b x, first b y), ..scope] loose fuel
+
+let same_binder : bytes -> u32 -> u32 -> bool -> bool :=
+  | b x y loose -> match tag_of b x with
+    | 46 when loose -> true
+    | form          -> same_step b form (first b x) (first b y)
+
 // A sum stores a product, its coefficient and the remaining sum.
 // Check all three fields just as for a path's carrier and endpoints.
-let matching_fields : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b x y p q fuel -> match matching b (third b x) (third b y) p q fuel with
-    | true  -> matching_arguments b x y p q fuel
-    | false -> false
+let matching_fields : bytes -> u32 -> u32 -> [(u32, u32)] -> bool -> u32 -> bool :=
+  | b x y scope loose fuel ->
+    match matching b (third b x) (third b y) scope loose fuel with
+      | true  -> matching_last b x y scope loose fuel
+      | false -> false
 
-let matching_arguments : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b x y p q fuel -> match matching b (first b x) (first b y) p q fuel with
-    | true  -> matching b (second b x) (second b y) p q fuel
-    | false -> false
+let matching_last : bytes -> u32 -> u32 -> [(u32, u32)] -> bool -> u32 -> bool :=
+  | b x y scope loose fuel ->
+    match matching b (first b x) (first b y) scope loose fuel with
+      | true  -> matching b (second b x) (second b y) scope loose fuel
+      | false -> false
 
 // The two prefixes supply binding positions for every usage encountered
 // later. The type parameter is not itself a usage.
