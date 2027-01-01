@@ -94,7 +94,12 @@ Suite 37 builds the [goal reporter](../../../lyren/compiler/dependent/goals.md) 
 Suite 92 runs [library.lyr](library.lyr) and [theorems.lyr](theorems.lyr)
 via [proofs.lyr](proofs.lyr). They include the
 [theorems](../../dependent/theorems/README.md) and the corresponding
-[false claims](theorems.md). The library rows check
+[false claims](theorems.md). They also check the export and axiom ledger
+through the final declaration of [carry.lyr](../../../lyren/compiler/examples/dependent/carry.lyr).
+A type line binds a single dimension. A path clause that follows other inputs
+must still reject a dimension that repeats one of their names.
+
+The library rows check
 [long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
 for hidden constants and coefficients, swaps, rotations and neutral applications.
 
