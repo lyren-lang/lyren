@@ -162,12 +162,19 @@ let send_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // Run a next-dialect filter. Only the child builds its path.
 let invoke_next : bytes -> bytes -> u32 -> u32 -> outcome :=
   | server label tool src -> (
-    let _   := position_fd src 0;
     let dst := io_result (host_memfd label);
-    let pid := io_result (host_fork  0);
+    let pid := start_next server tool src dst;
+    captured (wait_filter pid) dst
+  )
+
+// The caller owns dst and its initial write position.
+let start_next : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | server tool src dst -> (
+    let _   := position_fd src 0;
+    let pid := io_result (host_fork 0);
     match pid with
-      | 0 -> rejected (exec_tool (next_tool_path server tool) src dst)
-      | _ -> collect pid src dst
+      | 0 -> exec_tool (next_tool_path server tool) src dst
+      | _ -> (let _ := io_result (host_close src); pid)
   )
 
 let exec_tool : bytes -> u32 -> u32 -> u32 :=
@@ -226,21 +233,19 @@ let copy_into : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       copy_into target text (at + 1) (i + 1) end
     )
 
-let collect : u32 -> u32 -> u32 -> outcome :=
-  | pid src dst -> (
-    let _      := io_result (host_close src);
-    let status := io_result (host_wait  pid);
-    match status with
-      | 0   -> captured status dst
-      | 256 -> captured status dst
-      | _   -> rejected (io_fail "Failed to run staged LSP tool.\n")
-  )
+let wait_filter : u32 -> u32 :=
+  | pid -> match io_result (host_wait pid) with
+    | 0   -> 0
+    | 256 -> 256
+    | _   -> io_fail "Failed to run staged LSP tool.\n"
+
+let filter_limit := 16777216
 
 // Discard excessive output before copying it into the document store.
 // A native checker trap exits 1 and may have emitted a located diagnostic.
 let captured : u32 -> u32 -> outcome :=
   | status dst -> match status with
-    | _ when 16777216 < extent dst -> (
+    | _ when filter_limit < extent dst -> (
       let _ := io_result (host_close dst);
       rejected 0
     )
@@ -280,44 +285,55 @@ let required : outcome -> u32 :=
     | accepted h -> h
     | rejected _ -> io_fail "LSP filter rejected its input.\n"
 
+let prelude_scan := (
+  | no_scan
+  | kept_rows u32
+  | parsing   (u32, u32)
+)
+
+// The local proof tree has one reader. Start it behind the P request
+// byte so next_groups can read that same file without a store record.
+// Lint reads its own copy of the source while the parser runs.
+let dependent_imports : bytes -> bytes -> u32 -> u32 -> prelude_scan :=
+  | server label at snapshot -> match load_word (scratch 0) at with
+    | 0     -> (
+      let src  := text_input label 73 snapshot;
+      let tree := io_result (host_memfd label);
+      let _    := send_byte tree 80;
+      parsing (start_next server next_parse_tool src tree, tree)
+    )
+    | saved -> kept_rows saved
+
+// Apply the ordinary capture limit to the image alone. The group
+// filter consumes the descriptor even on rejection. Cache only success.
+let proof_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | server label at tree status -> match status with
+    | 0 when extent tree - 1 < filter_limit + 1 -> (
+        let rows := output_of (invoke_next server label next_groups_tool tree);
+        match rows with
+          | 0 -> 0
+          | _ when 262144 < length rows -> 0
+          | _                           -> (let _ := keep_cached at rows; rows)
+      )
+    | _ -> (let _ := io_result (host_close tree); 0)
+
 // What a stage wrote, or the empty handle if it rejected its input.
 let output_of : outcome -> u32 :=
   | ran -> match ran with
     | accepted h -> h
     | rejected _ -> 0
 
-// A template can already have a verdict. Otherwise the renderer checks
-// the dependent terms before reporting any missing prelude words.
-let dependent_imports : bytes -> bytes -> u32 -> u32 -> analyzers -> (u32, u32) :=
-  | server label slot snapshot tools -> (
-    let (mode, error) := check_snapshot 8 label slot snapshot tools;
-    match mode with
-      | 8 when error = 0 -> (29, proof_words server label (slot + 36) snapshot)
-      | _                -> (mode, error)
-  )
-
-// As in cli/proofs.lyr, use request P on the local source alone. For the
-// same bytes the router cannot also select the S0 check at this slot.
-// Cache successful replies, including an empty list, but never a failure.
-let proof_words : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | server label at snapshot -> match load_word (scratch 0) at with
-    | 0     -> match next_on_text server label next_parse_tool 73 snapshot with
-      | rejected _     -> 0
-      | accepted image -> (
-        let rows := next_answer server label next_groups_tool 80 image 0;
-        match rows with
-          | 0 -> 0
-          | _ when 262144 < length rows -> 0
-          | _                           -> (let _ := keep_cached at rows; rows)
-      )
-    | saved -> saved
-
 let analyze_source : bytes -> bytes -> u32 -> outcome :=
-  | path label snapshot -> (
+  | path label snapshot -> invoke (path, label, text_input label 0 snapshot)
+
+let text_input : bytes -> u32 -> u32 -> u32 :=
+  | label request snapshot -> (
     let src := io_result (host_memfd label);
-    let n   := length snapshot;
-    let _   := transfer (data_fd 0) (snapshot + 8) src 0 (n - 4);
-    invoke (path, label, src)
+    let _   := match request with
+      | 0 -> 0
+      | _ -> send_byte src request;
+    let _ := transfer (data_fd 0) (snapshot + 8) src 0 (length snapshot - 4);
+    src
   )
 
 let invoke : (bytes, bytes, u32) -> outcome :=
@@ -335,7 +351,10 @@ let invoke_checked : bytes -> bytes -> u32 -> bytes -> u32 -> outcome :=
       | 0 -> match utf8 b 6 (n + 6) 0 with
         | 0 -> rejected (exec_tool path src dst)
         | _ -> rejected (process_exit 1)
-      | _ -> collect pid src dst
+      | _ -> (
+        let _ := io_result (host_close src);
+        captured (wait_filter pid) dst
+      )
   )
 
 // A record is already a router packet. Offset zero is the empty handle.
