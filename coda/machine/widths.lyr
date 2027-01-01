@@ -1,8 +1,9 @@
-// How many bytes an access takes, and where the memory ends for it. An end can be 2^32, so
-// it has two halves, the lower one first. Nothing here is added to an address.
-let env.core.bool.(bool, true)
+// How many bytes an access takes, and where the memory ends for it. An end can be 2^32 or
+// larger in a wide-address module, so it has two halves, the lower one first. Nothing
+// here is added to an address.
+let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -15,6 +16,12 @@ let {pub} width := (
   | sixteen
 )
 
+let {pub} is_wide : bytes -> bool :=
+  | b -> 0 < get (b, places.wide_memory)
+
+let {pub} has_memory : bytes -> bool :=
+  | b -> 0 < cells.load4 b places.memory + get (b, places.memory_high)
+
 // How far the last byte is from the first.
 let {pub} beyond : width -> u32 :=
   | many -> match many with
@@ -24,16 +31,35 @@ let {pub} beyond : width -> u32 :=
     | eight   -> 7
     | sixteen -> 15
 
-// The first address at which such an access is not inside any more. This is 2^32 for one
-// byte of the largest memory, and then every address is inside.
-let {pub} end_for : bytes -> width -> (u32, u32) :=
-  | b many -> (
-    let pages := cells.load4 b places.memory;
-    match pages with
-      | 0 -> (0, 0)
-      | 65536 when beyond many = 0 -> (0, 1)
-      | _                          -> (65536 * pages - beyond many, 0)
+let {pub} add64 : (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | (a_lo, a_hi) (b_lo, b_hi) -> (
+    let lo    := a_lo + b_lo;
+    let carry := match lo < a_lo with
+      | true  -> 1
+      | false -> 0;
+    (lo, a_hi + b_hi + carry)
   )
+
+let {pub} sub64 : (u32, u32) -> (u32, u32) -> (u32, u32) :=
+  | (a_lo, a_hi) (b_lo, b_hi) -> (
+    let borrow := match a_lo < b_lo with
+      | true  -> 1
+      | false -> 0;
+    (a_lo - b_lo, a_hi - b_hi - borrow)
+  )
+
+// The first address at which such an access is not inside any more. This is 2^32 for one
+// byte of the largest narrow memory, and then every 32-bit address is inside.
+let {pub} end_for : bytes -> width -> (u32, u32) :=
+  | b many -> match is_wide b with
+    | true  -> sub64 (memory_size b) (beyond many, 0)
+    | false -> (
+      let pages := cells.load4 b places.memory;
+      match pages with
+        | 0 -> (0, 0)
+        | 65536 when beyond many = 0 -> (0, 1)
+        | _                          -> (65536 * pages - beyond many, 0)
+    )
 
 let {pub} is_inside : bytes -> u32 -> width -> bool :=
   | b n many -> (
@@ -43,8 +69,35 @@ let {pub} is_inside : bytes -> u32 -> width -> bool :=
       | _ -> true
   )
 
+let {pub} is_inside_wide : bytes -> u32 -> u32 -> width -> bool :=
+  | b low high many -> (
+    let (end_lo, end_hi) := end_for b many;
+    match high < end_hi with
+      | true  -> true
+      | false -> match end_hi < high with
+        | true  -> false
+        | false -> low < end_lo
+  )
+
+let {pub} at_most_size : bytes -> u32 -> u32 -> bool :=
+  | b low high -> (
+    let (size_lo, size_hi) := memory_size b;
+    match high < size_hi with
+      | true  -> true
+      | false -> match size_hi < high with
+        | true  -> false
+        | false -> match size_lo < low with
+          | true  -> false
+          | false -> true
+  )
+
 let {pub} memory_size : bytes -> (u32, u32) :=
   | b -> (
     let pages := cells.load4 b places.memory;
-    (65536 * pages, pages / 65536)
+    match is_wide b with
+      | false -> (65536 * pages, pages / 65536)
+      | true  -> (
+        let top := get (b, places.memory_high);
+        (pages % 65536 * 65536, pages / 65536 + top * 65536)
+      )
   )

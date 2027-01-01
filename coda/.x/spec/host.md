@@ -55,8 +55,8 @@ More than that takes [wide addresses](#11a-wide-addresses).
 ### 1.1a Wide addresses
 
 Status: decided ([#10572](https://github.com/lyren-lang/lyren/issues/10572)); text, wire
-form, verifier and interpreter built. Native lowerers, `next_coda`, `--memory` and
-`memory64` remain.
+form, verifier, interpreter, and x86-64/aarch64 native lowerers built. `next_coda`,
+`--memory` and `memory64` remain.
 
 `memory wide N` with `65536 < N <= 2^32` is one flat memory whose addresses are `i64`.
 It is the only memory of the module. The width belongs to the module and not to an

@@ -1,6 +1,7 @@
 // What Linux has to know about x86-64: facts for its file, the numbers of its calls,
 // and the steps with which a program starts and ends. The files of
 // coda/system/linux put them together.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.words
@@ -10,6 +11,8 @@ let env.package.graph.places
 let env.package.graph.cells
 
 let env.package.machine.texts
+
+let env.package.machine.widths.(is_wide, memory_size, sub64)
 
 let env.package.arch.bank
 
@@ -113,30 +116,48 @@ let {pub} begin : bytes -> u32 -> u32 :=
 // system refuses, they have no access, and a program that uses them ends like one that
 // leaves its memory.
 let rest_of_memory : bytes -> u32 -> u32 :=
-  | b to -> match cells.load4 b places.memory with
-    | pages when addresses.first_pages < pages ->
-      encoder.literal b encoder.rdi (layout.memory + 65536 * addresses.first_pages) 0 to
-        |> encoder.literal b encoder.rsi (65536 * (pages - addresses.first_pages)) 0
-        |> encoder.literal b encoder.rdx read_and_write 0
-        |> encoder.literal b 10 only_there 0
-        |> encoder.literal b 8 4294967295 4294967295
-        |> encoder.literal b 9 0 0
-        |> encoder.literal b chosen give_memory 0
-        |> encoder.system_call b
-    | _                                        -> to
+  | b to -> match is_wide b with
+    | true  -> (
+      let (lo, hi) := sub64 (memory_size b) (65536 * addresses.first_pages, 0);
+      map_rest b lo hi to
+    )
+    | false -> match cells.load4 b places.memory with
+      | pages when addresses.first_pages < pages ->
+        map_rest b (65536 * (pages - addresses.first_pages)) 0 to
+      | _                                        -> to
+
+let map_rest : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b lo hi to ->
+    encoder.literal b encoder.rdi (layout.memory + 65536 * addresses.first_pages) 0 to
+      |> encoder.literal b encoder.rsi lo hi
+      |> encoder.literal b encoder.rdx read_and_write 0
+      |> encoder.literal b 10 only_there 0
+      |> encoder.literal b 8 4294967295 4294967295
+      |> encoder.literal b 9 0 0
+      |> encoder.literal b chosen give_memory 0
+      |> encoder.system_call b
 
 // Ask the system for transparent huge pages on the region past the first 2 MiB boundary,
 // when the program reserves more than 32 MiB. Small runs stay on 4 KiB pages; large tables
 // take far fewer page faults and dTLB misses.
 let advise_huge_pages : bytes -> u32 -> u32 :=
-  | b to -> match cells.load4 b places.memory with
-    | pages when huge_min_pages < pages ->
-      encoder.literal b encoder.rdi huge_start 0 to
-        |> encoder.literal b encoder.rsi (65536 * (pages - huge_lead_pages)) 0
-        |> encoder.literal b encoder.rdx huge_page_advice 0
-        |> encoder.literal b chosen advise_memory 0
-        |> encoder.system_call b
-    | _                                 -> to
+  | b to -> match is_wide b with
+    | true  -> (
+      let (lo, hi) := sub64 (memory_size b) (65536 * huge_lead_pages, 0);
+      advise_rest b lo hi to
+    )
+    | false -> match cells.load4 b places.memory with
+      | pages when huge_min_pages < pages ->
+        advise_rest b (65536 * (pages - huge_lead_pages)) 0 to
+      | _                                 -> to
+
+let advise_rest : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b lo hi to ->
+    encoder.literal b encoder.rdi huge_start 0 to
+      |> encoder.literal b encoder.rsi lo hi
+      |> encoder.literal b encoder.rdx huge_page_advice 0
+      |> encoder.literal b chosen advise_memory 0
+      |> encoder.system_call b
 
 // `mmap`, and what it takes: PROT_READ | PROT_WRITE, and MAP_PRIVATE | MAP_ANONYMOUS |
 // MAP_NORESERVE | MAP_FIXED_NOREPLACE.

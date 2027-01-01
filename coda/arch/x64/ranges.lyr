@@ -5,6 +5,7 @@
 //
 // As in streams.lyr, the rare parts are in front, and a name of a part is the place behind
 // the code of the part before it.
+let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.graph.places
@@ -23,16 +24,16 @@ let env.package.arch.branches
 
 let env.package.machine.jumps
 
-let env.package.machine.widths.(memory_size)
+let env.package.machine.widths.(has_memory, is_wide, memory_size)
 
 let env.package.arch.layout
 
 let env.package.arch.copies
 
 let {pub} routines : bytes -> u32 -> u32 :=
-  | b to -> match cells.load4 b places.memory with
-    | 0 -> to
-    | _ -> stray b to |> copy b to |> fill b to
+  | b to -> match has_memory b with
+    | false -> to
+    | true  -> stray b to |> copy b to |> fill b to
 
 let rax := encoder.rax
 
@@ -102,9 +103,9 @@ let take_ranges : bytes -> u32 -> u32 -> u32 :=
   | b outside to ->
     save b to
       |> copies.far b
-      |> operand b rdi 0
-      |> operand b rsi 4
-      |> operand b rcx 8
+      |> operand_at b rdi 0
+      |> operand_at b rsi 1
+      |> operand_at b rcx 2
       |> inside b outside rdi
       |> inside b outside rsi
       |> number b words.add rdi layout.memory
@@ -244,8 +245,8 @@ let fill : bytes -> u32 -> u32 -> u32 :=
   | b outside to -> (
     let _ := cells.store4 b tables.fill to;
     save b to
-      |> operand b rdi 0
-      |> operand b rcx 8
+      |> operand_at b rdi 0
+      |> operand_at b rcx 2
       |> inside b outside rdi
       |> number b words.add rdi layout.memory
       |> copies.outward b rdi
@@ -269,8 +270,15 @@ let finish : bytes -> u32 -> u32 :=
       |> encoder.pop b rax
       |> encoder.return b
 
+let operand_at : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b d k to -> match is_wide b with
+    | false -> encoder.load b 0 d (encoder.fixed (layout.asked + 4 * k)) to
+    | true  -> encoder.load b 1 d (encoder.fixed (layout.asked_wide + 8 * k)) to
+
 let operand : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b d far to -> encoder.load b 0 d (encoder.fixed (layout.asked + far)) to
+  | b d at to -> match is_wide b with
+    | false -> encoder.load b 0 d (encoder.fixed (layout.asked + at)) to
+    | true  -> encoder.load b 0 d (encoder.fixed (layout.asked_wide + at * 2)) to
 
 let number : bytes -> words.arithmetic -> u32 -> u32 -> u32 -> u32 :=
   | b op x n to -> encoder.operation_number b op 1 x n to
@@ -286,10 +294,17 @@ let down : bytes -> u32 -> u32 -> u32 :=
 
 // Leave if the rcx bytes from this address on are not all in the memory.
 let inside : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b outside x to ->
-    encoder.sum b 1 rax x rcx to
-      |> against_end b
-      |> branches.back b (branches.jump_if encoder.above) outside
+  | b outside x to -> match is_wide b with
+    | false ->
+      encoder.sum b 1 rax x rcx to
+        |> against_end b
+        |> branches.back b (branches.jump_if encoder.above) outside
+    | true  ->
+      encoder.move b 1 rax x to
+        |> encoder.operation b words.add 1 rax rcx
+        |> branches.back b (branches.jump_if encoder.below) outside
+        |> against_end b
+        |> branches.back b (branches.jump_if encoder.above) outside
 
 // Compare rax with the size of the memory. An instruction holds a number of 32 bits with a
 // sign, so a size of 2^31 or more goes to the register of the lowerer.

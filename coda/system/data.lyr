@@ -46,12 +46,13 @@ let runs : bytes -> order.order -> u32 -> u32 -> u32 :=
   | b it to at -> match at with
     | _ when at = segments.end b -> to
     | _ -> (
-      let address := segments.address b at / 8 * 8;
+      let addr_lo := segments.address b at / 8 * 8;
+      let addr_hi := segments.address_high b at;
       let start   := to + 16;
-      let (next, last) := run b (start - address) start at;
+      let (next, last) := run b addr_lo addr_hi start at;
       let stop := zeros b last (whole last);
-      let _    := number b it address to;
-      let _    := number b it (stop - start) (to + 8);
+      let _    := number64 b it addr_lo addr_hi to;
+      let _    := number64 b it (stop - start) 0 (to + 8);
       runs b it stop next
     )
 
@@ -59,23 +60,35 @@ let runs : bytes -> order.order -> u32 -> u32 -> u32 :=
 // no two runs have a part of the same eight bytes.
 let close := 24
 
-// Write segments up to one that is not close. The byte for an address stands `far` behind
-// it. Return the place of the next segment, and the one behind the last byte.
-let run : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | b far to at -> match at with
+// Write segments up to one that is not close. (cur_lo, cur_hi) is the 64-bit memory
+// address corresponding to buffer offset `to`. Return the next segment and end offset.
+let run : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b cur_lo cur_hi to at -> match at with
     | _ when at = segments.end b -> (at, to)
     | _ -> (
-      let from := segments.address b at + far;
-      match from - to < close with
-        | false -> (at, to)
-        | true  -> (
-          let next := segments.after   b at;
-          let body := segments.content b at;
-          let _    := must_fit b (from + next - body);
-          let _    := zeros b to from;
-          let stop := cells.copy b body next from;
-          run b far stop next
+      let seg_lo := segments.address b at;
+      let seg_hi := segments.address_high b at;
+      let borrow := match seg_lo < cur_lo with
+        | true  -> 1
+        | false -> 0;
+      let gap_lo := seg_lo - cur_lo;
+      let gap_hi := seg_hi - cur_hi - borrow;
+      match gap_hi with
+        | 0 when gap_lo < close -> (
+          let from   := to + gap_lo;
+          let next   := segments.after   b at;
+          let body   := segments.content b at;
+          let len    := next - body;
+          let _      := must_fit b (from + len);
+          let _      := zeros b to from;
+          let stop   := cells.copy b body next from;
+          let end_lo := seg_lo + len;
+          let carry  := match end_lo < seg_lo with
+            | true  -> 1
+            | false -> 0;
+          run b end_lo (seg_hi + carry) stop next
         )
+        | _                     -> (at, to)
     )
 
 // The zeros behind a run and the numbers of the next one fit as well.
@@ -84,16 +97,21 @@ let must_fit : bytes -> u32 -> u32 :=
       | true  -> 0
       | false -> text.stop "unsupported size"
 
-let number : bytes -> order.order -> u32 -> u32 -> u32 :=
-  | b it n to -> match it with
+let number64 : bytes -> order.order -> u32 -> u32 -> u32 -> u32 :=
+  | b it low high to -> match it with
     | order.lowest  -> (
-      let _ := cells.store4 b to n;
-      cells.store4 b (to + 4) 0
+      let _ := cells.store4 b to low;
+      cells.store4 b (to + 4) high
     )
     | order.highest -> (
-      let _ := cells.store4 b to 0;
-      let _ := put (b, to + 4, n / 16777216);
-      let _ := put (b, to + 5, n / 65536 % 256);
-      let _ := put (b, to + 6, n / 256   % 256);
-      put (b, to + 7, n % 256)
+      let _ := big_word b high to;
+      big_word b low (to + 4)
     )
+
+let big_word : bytes -> u32 -> u32 -> u32 :=
+  | b n to -> (
+    let _ := put (b, to, n / 16777216);
+    let _ := put (b, to + 1, n / 65536 % 256);
+    let _ := put (b, to + 2, n / 256   % 256);
+    put (b, to + 3, n % 256)
+  )
