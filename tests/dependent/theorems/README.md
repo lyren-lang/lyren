@@ -51,6 +51,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [chinese.lyr](chinese.lyr) | pigeonhole.lyr | A one-to-one function from a finite set to itself reaches each element, so there is one number below `m * n` for any two remainders of `m` and `n` without a common factor (Chinese remainder theorem) |
 | [factors.lyr](factors.lyr) | primes.lyr | Each number above 0 is the product of a list of primes, and any two such lists are permutations of each other |
 | [powers.lyr](powers.lyr) | divisors.lyr | Laws of powers and of numbers with the same remainder, which the next files share |
+| [cycles.lyr](cycles.lyr) | pigeonhole.lyr, powers.lyr | A tortoise that walks by f through the numbers below n one step at a time and a hare that takes two steps meet within n steps (Floyd). Where they meet first after the tortoise starts again, the cycle starts. So the rho method of Pollard, with `y * y + c` modulo n, finds within p steps two values whose difference a factor p of n divides |
 | [fermat.lyr](fermat.lyr) | powers.lyr | A prime p divides `a ^ p - a`, and `a ^ (p - 1) - 1` if it does not divide a (Fermat), by the binomial theorem for `(a + 1) ^ n` |
 | [wilson.lyr](wilson.lyr) | primes.lyr, pigeonhole.lyr, fermat.lyr | `n + 1` is a prime if and only if it divides `n! + 1`, for `n` from 1 on (Wilson) |
 | [rsa.lyr](rsa.lyr) | chinese.lyr, fermat.lyr | For two different primes p and q, each e without a common factor with `(p - 1) * (q - 1)` has a d so that the powers e and d modulo `p * q` undo each other (RSA), and both sides of a key exchange get one key (Diffie and Hellman) |
@@ -180,6 +181,12 @@ fails, the log shows the first line of the reply of the checker below its name.
   The remainders of the numbers library are opaque, so a value like `totient 10 = 4`
   needs a proof and is not computed. The product of products.lyr multiplies v for a
   member and 1 otherwise, like `kept` in wilson.lyr with flags of sets.lyr.
+- **Cycles.** cycles.lyr bounds the steps of Floyd's method by n and those of the rho
+  method by the factor p. For a function that behaves like a random one, the rho method
+  takes about `√p` steps, and the file says nothing about that. The difference of the
+  two values may be a multiple of n too, and then the common divisor is n itself. The
+  remainders of the numbers library are opaque, so the example of 91 proves its values.
+  Mathlib has `Function.minimalPeriod`, but neither method.
 - **Hash trees.** merkle.lyr has no probabilities either. It makes a collision, which is
   two inputs with one hash, out of each false proof. That collisions are hard to find is
   an assumption and no part of the statements. A hash of an entry that is also the hash

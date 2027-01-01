@@ -1,0 +1,306 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(
+  back, chained, agreed, extended, same_number, at_most, at_least, minus, minus_law,
+  quotient, remainder, parts, remainder_below, only_remainder, small,
+)
+let env.cases.(void)
+let env.divisors.(dvd, times, image, dvd_rest)
+let env.pigeonhole.(collision, pigeonhole)
+let env.powers.(modulo, modulo_by, modulo_times)
+
+// Cycle detection by Floyd and the rho method of Pollard. A function f on the numbers
+// below n leads from x to f x, f (f x) and so on. Two of the first n + 1 values are the
+// same (pigeonhole.lyr), and from there the walk goes round and round. The tortoise
+// takes one step at a time and the hare two, and they meet after m steps for some m
+// from 1 to n. Then a value comes again exactly if it comes again after m steps, so
+// the first one that does is where the cycle starts. Pollard's rho method takes
+// y * y + c modulo n for f. Modulo a factor p of n the walk has only p values, so
+// within p steps the tortoise and the hare have values whose difference p divides.
+// Mathlib has Function.minimalPeriod, but neither method.
+//
+// The walk from x: x, f x, f (f x) and so on.
+let {pub} walk : (nat -> nat) -> nat -> nat -> nat :=
+  | f x -> elim (| (i : nat) -> nat) x (| (i r : nat) -> f r)
+
+// Function.iterate_add_apply
+let {pub} walk_add :
+  ∀ (f : nat -> nat) (x i k : nat) -> walk f x (i + k) = walk f (walk f x i) k := opaque
+    | f x i ->
+      elim (| (k : nat) -> walk f x (i + k) = walk f (walk f x i) k) refl (
+        | (k : nat) (r : walk f x (i + k) = walk f (walk f x i) k) -> image f r
+      )
+
+// After one value, two walks go on alike.
+let {pub} shift :
+  ∀ (f : nat -> nat) (x i j k : nat) ->
+    walk f x i = walk f x j -> walk f x (i + k) = walk f x (j + k) := opaque
+      | f x i j k e ->
+        chained (walk_add f x i k) (
+          chained (image (| (y : nat) -> walk f y k) e) (back (walk_add f x j k))
+        )
+
+// If the walk comes back to its value at i after p steps, it does so again and again.
+let {pub} periodic :
+  ∀ (f : nat -> nat) (x i p : nat) ->
+    walk f x i = walk f x (i + p) ->
+    ∀ (k q : nat) -> walk f x (i + k + p * q) = walk f x (i + k) := opaque
+      | f x i p e k ->
+        elim (| (q : nat) -> walk f x (i + k + p * q) = walk f x (i + k)) refl (
+          | (q : nat) (r : walk f x (i + k + p * q) = walk f x (i + k)) ->
+            chained (back (shift f x i (i + p) (k + p * q) e)) r
+        )
+
+// f takes the numbers below n to numbers below n.
+let {pub} within : (nat -> nat) -> nat -> type 0 :=
+  | f n -> ∀ (y : nat) -> y < n -> f y < n
+
+let walk_below :
+  ∀ (f : nat -> nat) (n x : nat) ->
+    within f n -> x < n -> ∀ (i : nat) -> walk f x i < n := opaque
+      | f n x w l ->
+        elim (| (i : nat) -> walk f x i < n) l (
+          | (i : nat) (r : walk f x i < n) -> w (walk f x i) r
+        )
+
+// The value at i comes back after p steps, within the first n steps.
+let {pub} repeats : (nat -> nat) -> nat -> nat -> nat -> nat -> type 0 :=
+  | f x n i p -> (1 ≤ p, i + p ≤ n, walk f x i = walk f x (i + p))
+
+let apart :
+  ∀ (f : nat -> nat) (x n i j : nat) ->
+    i < j -> j ≤ n -> walk f x i = walk f x j -> repeats f x n i (minus j i) := opaque
+      | f x n i j l m e -> (
+        l + at_least (minus_law j i l),
+        at_most (minus_law j i l) + m,
+        chained e (image (walk f x) (back (minus_law j i l))),
+      )
+
+let from_collision :
+  ∀ (f : nat -> nat) (x n : nat) ->
+    collision (walk f x) n -> (i : nat, p : nat, repeats f x n i p) := opaque
+      | f x n c -> (
+        c.0,
+        minus c.1.0 c.0,
+        apart f x n c.0 c.1.0 c.1.1.0 c.1.1.1.0 c.1.1.1.1,
+      )
+
+// Two of the first n + 1 values are the same (pigeonhole.lyr).
+let {pub} repeat :
+  ∀ (f : nat -> nat) (n x : nat) ->
+    within f n -> x < n -> (i : nat, p : nat, repeats f x n i p) := opaque
+      | f n x w l ->
+        from_collision f x n (pigeonhole n (walk f x) (| y h -> walk_below f n x w l y))
+
+// After m steps the tortoise is at walk f x m and the hare, with two steps at a time,
+// at walk f x (2 * m).
+let {pub} meets : (nat -> nat) -> nat -> nat -> type 0 :=
+  | f x m -> walk f x m = walk f x (2 * m)
+
+// They meet after at most n steps.
+let {pub} meeting : (nat -> nat) -> nat -> nat -> type 0 :=
+  | f x n -> (m : nat, 1 ≤ m, m ≤ n, meets f x m)
+
+// If i = p * q + r with r < p, they meet at p * (q + 1), which is i + s for s = p - r.
+let meet_at :
+  ∀ (f : nat -> nat) (x n i p q r s : nat) ->
+    repeats f x n i p -> p * q + r = i -> s + r = p ->
+    (1 ≤ i + s, i + s ≤ n, meets f x (i + s)) := opaque
+      | f x n i p q r s h a b -> (
+        h.0 + at_most a + at_least b,
+        at_most b + h.1.0,
+        chained (back (periodic f x i p h.1.1 s (q + 1))) (
+          image (walk f x) (
+            extended (
+              same_number (p * q + p) (i + s) (at_least b + at_most a) (
+                at_least a + at_most b
+              )
+            ) (i + s)
+          )
+        ),
+      )
+
+let from_repeat :
+  ∀ (f : nat -> nat) (x n i p : nat) -> repeats f x n i p -> meeting f x n := opaque
+    | f x n i p h -> (
+      i + minus p (remainder i p),
+      meet_at f x n i p (quotient i p) (remainder i p) (
+        minus p (remainder i p)
+      ) h (parts i p h.0) (minus_law p (remainder i p) (remainder_below i p h.0)),
+    )
+
+let from_repeated :
+  ∀ (f : nat -> nat) (x n : nat) ->
+    (i : nat, p : nat, repeats f x n i p) -> meeting f x n := opaque
+      | f x n w -> from_repeat f x n w.0 w.1.0 w.1.1
+
+// Floyd's cycle detection: if f keeps the numbers below n below n, the tortoise and
+// the hare meet after at most n steps.
+let {pub} floyd :
+  ∀ (f : nat -> nat) (n x : nat) -> within f n -> x < n -> meeting f x n := opaque
+    | f n x w l -> from_repeated f x n (repeat f n x w l)
+
+// Once they meet after m steps, a value that comes again comes again after m steps.
+let returns_by :
+  ∀ (f : nat -> nat) (x m j d : nat) ->
+    meets f x m -> walk f x j = walk f x (j + (d + 1)) ->
+    walk f x j = walk f x (j + m) := opaque
+      | f x m j d h e ->
+        chained (back (periodic f x j (d + 1) e 0 m)) (
+          chained (
+            back (periodic f x m m h (j + d * m) 1)
+          ) (periodic f x j (d + 1) e m m)
+        )
+
+let {pub} returns :
+  ∀ (f : nat -> nat) (x m j k : nat) ->
+    meets f x m -> j < k -> walk f x j = walk f x k -> walk f x j = walk f x (j + m) :=
+  opaque
+    | f x m j k h l e ->
+      returns_by f x m j (minus k (j + 1)) h (
+        chained e (image (walk f x) (back (minus_law k (j + 1) l)))
+      )
+
+// The second phase: the tortoise starts again at x, the hare stays m steps ahead, and
+// both take one step at a time. Where they meet first, the cycle starts: no value
+// before comes again.
+let {pub} cycle_start :
+  ∀ (f : nat -> nat) (x m t : nat) ->
+    meets f x m -> (∀ (j : nat) -> j < t -> walk f x j = walk f x (j + m) -> void) ->
+    ∀ (j k : nat) -> j < t -> j < k -> walk f x j = walk f x k -> void := opaque
+      | f x m t h first j k l u e -> first j l (returns f x m j k h u e)
+
+// Pollard's rho method. f keeps numbers with the same remainder modulo p so.
+let {pub} keeps : nat -> (nat -> nat) -> type 0 :=
+  | p f -> ∀ (a b : nat) -> modulo p a b -> modulo p (f a) (f b)
+
+// Within p steps, the tortoise and the hare have values with one remainder modulo p.
+let {pub} caught : nat -> (nat -> nat) -> nat -> type 0 :=
+  | p f x -> (i : nat, 1 ≤ i, i ≤ p, modulo p (walk f x i) (walk f x (2 * i)))
+
+// f on the remainders modulo p.
+let rest : nat -> (nat -> nat) -> nat -> nat :=
+  | p f y -> remainder (f y) p
+
+let rest_walk :
+  ∀ (p : nat) (f : nat -> nat) (x : nat) ->
+    1 ≤ p -> keeps p f ->
+    ∀ (i : nat) -> walk (rest p f) (remainder x p) i = remainder (walk f x i) p :=
+  opaque
+    | p f x o k ->
+      elim (
+        | (i : nat) -> walk (rest p f) (remainder x p) i = remainder (walk f x i) p
+      ) (refl) (
+        | (i : nat)
+          (r : walk (rest p f) (remainder x p) i = remainder (walk f x i) p) ->
+            chained (image (rest p f) r) (
+              k (remainder (walk f x i) p) (walk f x i) (
+                small p (remainder (walk f x i) p) (remainder (walk f x i) p) refl (
+                  remainder_below (walk f x i) p o
+                )
+              )
+            )
+      )
+
+let rho_from :
+  ∀ (p : nat) (f : nat -> nat) (x : nat) ->
+    1 ≤ p -> keeps p f -> meeting (rest p f) (remainder x p) p -> caught p f x := opaque
+      | p f x o k w -> (
+        w.0,
+        w.1.0,
+        w.1.1.0,
+        chained (back (rest_walk p f x o k w.0)) (
+          chained w.1.1.1 (rest_walk p f x o k (2 * w.0))
+        ),
+      )
+
+// Modulo p the walk has only p values, so the tortoise and the hare meet there within
+// p steps.
+let {pub} rho :
+  ∀ (p : nat) (f : nat -> nat) (x : nat) -> 1 ≤ p -> keeps p f -> caught p f x := opaque
+    | p f x o k ->
+      rho_from p f x o k (
+        floyd (rest p f) p (remainder x p) (
+          | y l -> remainder_below (f y) p o
+        ) (remainder_below x p o)
+      )
+
+// The step of Pollard: y * y + c modulo n.
+let {pub} step : nat -> nat -> nat -> nat :=
+  | n c y -> remainder (y * y + c) n
+
+// A remainder modulo n has the same remainder modulo a divisor p of n.
+let drop : ∀ (p n a : nat) -> 1 ≤ p -> 1 ≤ n -> dvd p n -> modulo p (remainder a n) a :=
+  opaque
+    | p n a o u d ->
+      back (
+        modulo_by p a (remainder a n) o (
+          d.0 * quotient a n,
+          chained (back (parts a n u)) (
+            extended (times (back d.1) (quotient a n)) (remainder a n)
+          )
+        )
+      )
+
+let plus_mod : ∀ (p a c : nat) -> 1 ≤ p -> modulo p (a + c) (remainder a p + c) :=
+  opaque
+    | p a c o ->
+      modulo_by p (a + c) (remainder a p + c) o (
+        quotient a p,
+        extended (back (parts a p o)) c
+      )
+
+let square_plus :
+  ∀ (p a b c : nat) -> 1 ≤ p -> modulo p a b -> modulo p (a * a + c) (b * b + c) :=
+  opaque
+    | p a b c o e ->
+      chained (plus_mod p (a * a) c o) (
+        agreed (
+          image (| (t : nat) -> remainder (t + c) p) (
+            chained (modulo_times p a b a o e) (modulo_times p a b b o e)
+          )
+        ) (plus_mod p (b * b) c o)
+      )
+
+let {pub} step_keeps :
+  ∀ (p n c : nat) -> 1 ≤ p -> 1 ≤ n -> dvd p n -> keeps p (step n c) := opaque
+    | p n c o u d a b e ->
+      chained (drop p n (a * a + c) o u d) (
+        agreed (square_plus p a b c o e) (drop p n (b * b + c) o u d)
+      )
+
+// Two numbers with one remainder modulo p differ by a multiple of p.
+let {pub} difference :
+  ∀ (p a b : nat) -> 1 ≤ p -> modulo p a b -> b ≤ a -> dvd p (minus a b) := opaque
+    | p a b o e l ->
+      dvd_rest p (p * quotient b p) (minus a b) (p * quotient a p) o (
+        same_number (p * quotient b p + minus a b) (p * quotient a p) (
+          at_most (parts b p o)
+            + at_most (minus_law a b l)
+            + at_least (parts a p o)
+            + at_most e
+        ) (
+          at_least (parts b p o)
+            + at_least (minus_law a b l)
+            + at_most (parts a p o)
+            + at_least e
+        )
+      ) (quotient b p, refl) (quotient a p, refl)
+
+// Pollard's rho method finds each factor p of n: within p steps, the tortoise and the
+// hare have values with a difference that p divides. So the greatest common divisor of
+// the difference and n is a multiple of p.
+let {pub} pollard :
+  ∀ (n c x p : nat) -> 1 ≤ n -> 1 ≤ p -> dvd p n -> caught p (step n c) x := opaque
+    | n c x p u o d -> rho p (step n c) x o (step_keeps p n c o u d)
+
+// 91 = 7 * 13. From 2 with c = 1, the tortoise is at 5 after one step and the hare
+// at 26, and 7 divides 26 - 5.
+let example : (walk (step 91 1) 2 1 = 5, walk (step 91 1) 2 2 = 26, modulo 7 5 26) := (
+  small 91 5 5 refl refl,
+  chained (image (step 91 1) (small 91 5 5 refl refl)) (small 91 26 26 refl refl),
+  agreed (small 7 5 5 refl refl) (only_remainder 26 7 3 5 refl refl),
+)
