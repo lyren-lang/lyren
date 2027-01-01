@@ -119,6 +119,13 @@ result that takes the register of a call, whose lowering in turns has to equal t
   for the first pair, 2 and 3 for the second. With zeros throughout it
   gives 5 twice, then 2 twice. The final three digits test the high word
   of a splat, the last lane of a literal and a zero literal.
+- **Unsigned byte minima and maxima.** When `vselect` immediately follows
+  `vlt_u.i8 x, y` and is the only reader of the mask,
+  [wide_folds.lyr](wide_folds.lyr) can use `pminub` for the arms `x, y`
+  or `pmaxub` for `y, x`. Both inputs stay live until the selection. Each
+  instruction must stand alone, including on the AVX2 path. The
+  [fixture](../../../tests/compiler/coda/graph/modules/byte_choices.coda)
+  also reads a mask again and chooses an unrelated value.
 - **Variable vector shifts.** [vectors.lyr](vectors.lyr) masks the count to the
   lane width and uses `movd` to clear the rest of `xmm15`. Adjacent shifts with
   the same instruction, shape and count can share that register. Pair stores
