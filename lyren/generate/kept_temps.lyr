@@ -93,8 +93,7 @@ let is_owned_value : bytes -> bytes -> u32 -> bool :=
         match index with
           | 0 -> false
           | _ when declared_kind g (index - 1) = kind_record ->
-            mixed_record_parts g b
-              (first_part b (fields_written b (declared_value g (index - 1))))
+            mixed_record_parts g b (first_record_part g b index)
           | _                                                -> false
       )
 
@@ -303,11 +302,10 @@ let writes_loan_in : bytes -> bytes -> u32 -> u32 -> bool :=
         | _ when 0 < first_part b inner    ->
           parts_write_loan g b (first_part b inner) next
         | _ when is_kind b inner tree_name -> match find_declared g b inner with
-          | 0   -> false
-          | row -> match declared_kind g (row - 1) = kind_record with
-            | false -> false
-            | true  -> parts_write_loan g b
-              (first_part b (fields_written b (declared_value g (row - 1)))) next
+          | 0 -> false
+          | row when declared_kind g (row - 1) = kind_record ->
+            parts_write_loan g b (first_record_part g b row) next
+          | _                                                -> false
         | _ when not_kind b inner tree_apply -> false
         | _ when prelude_code b (first_child b inner) = word_array ->
           writes_loan_in g b (next_sibling b (first_child b inner)) next
@@ -323,6 +321,14 @@ let parts_write_loan : bytes -> bytes -> u32 -> u32 -> bool :=
       | true  -> true
       | false -> parts_write_loan g b (next_sibling b part) depth
 
+// A local function can hold the syntax itself or a chosen declaration without a meaning.
+let local_body_code : bytes -> u32 -> u32 -> u32 :=
+  | g ft code -> match true with
+    | _ when opposite (code < syntax_node_base) -> code
+    | _ when opposite (chosen g ft)             -> 0
+    | _ when declared_meaning g (code - 1) = 0  -> declared_value g (code - 1)
+    | _                                         -> 0
+
 // Whether a call whose head is a local function returns a shared place.
 let local_gives_ref : bytes -> bytes -> u32 -> bool :=
   | g b head -> match is_kind b head tree_name with
@@ -334,32 +340,23 @@ let local_gives_ref : bytes -> bytes -> u32 -> bool :=
         match true with
           | _ when is_stored ft -> is_storage (part_type g ft (part_count g ft - 1))
           | _ when opposite (is_function ft) -> false
-          | _ -> (
-            let code      := shape_code g ft;
-            let body_code := match code < syntax_node_base with
-              | false -> code
-              | true  -> match chosen g ft with
-                | false -> 0
-                | true  -> match declared_meaning g (code - 1) with
-                  | 0 -> declared_value g (code - 1)
-                  | _ -> 0;
-            match true with
-              | _ when 0 < body_code -> match is_kind b body_code tree_clauses with
-                | false -> false
-                | true  -> (
-                  let clause := first_child b body_code;
-                  let res    := result_of b clause;
-                  match 0 < res with
-                    | true  -> written_ref b (without_effect g b (child_of b res))
-                    | false -> (
-                      let body := arm_body b clause;
-                      hands_loan g b body body
-                    )
-                )
-              | _ when chosen g ft   -> is_storage (declared_meaning g (code - 1))
-              | _                    -> decl_gives_ref g b code 0
-          )
+          | _ -> function_gives_ref g b ft (shape_code g ft)
       )
+
+let function_gives_ref : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b ft code -> match local_body_code g ft code with
+    | 0 when chosen g ft -> is_storage (declared_meaning g (code - 1))
+    | 0 -> decl_gives_ref g b code 0
+    | node when not_kind b node tree_clauses -> false
+    | node -> (
+      let clause := first_child b node;
+      match result_of b clause with
+        | 0   -> (
+          let body := arm_body b clause;
+          hands_loan g b body body
+        )
+        | res -> written_ref b (without_effect g b (child_of b res))
+    )
 
 // Whether a call whose head is a local function returns a fresh copyable value.
 let local_gives_owned : bytes -> bytes -> u32 -> bool :=
@@ -373,36 +370,26 @@ let local_gives_owned : bytes -> bytes -> u32 -> bool :=
           | _ when is_stored ft ->
             has_shared_place g (part_type g ft (part_count g ft - 1))
           | _ when opposite (is_function ft) -> false
-          | _ -> (
-            let code      := shape_code g ft;
-            let body_code := match code < syntax_node_base with
-              | false -> code
-              | true  -> match chosen g ft with
-                | false -> 0
-                | true  -> match declared_meaning g (code - 1) with
-                  | 0 -> declared_value g (code - 1)
-                  | _ -> 0;
-            match true with
-              | _ when 0 < body_code -> match is_kind b body_code tree_clauses with
-                | false -> false
-                | true  -> (
-                  let clause := first_child b body_code;
-                  let res    := result_of b clause;
-                  match 0 < res with
-                    | true  -> is_owned_type g b (without_effect g b (child_of b res))
-                    | false -> (
-                      let body := arm_body b clause;
-                      match hands_loan g b body body with
-                        | true  -> false
-                        | false -> match makes_value g b body body with
-                          | true  -> true
-                          | false -> has_shared_place g (path_type g b body)
-                    )
-                )
-              | _ when chosen g ft -> has_shared_place g (declared_meaning g (code - 1))
-              | _ -> gives_owned_result g b (declared_name g (code - 1))
-          )
+          | _ -> function_gives_owned g b ft (shape_code g ft)
       )
+
+let function_gives_owned : bytes -> bytes -> u32 -> u32 -> bool :=
+  | g b ft code -> match local_body_code g ft code with
+    | 0 when chosen g ft -> has_shared_place g (declared_meaning g (code - 1))
+    | 0 -> gives_owned_result g b (declared_name g (code - 1))
+    | node when not_kind b node tree_clauses -> false
+    | node -> (
+      let clause := first_child b node;
+      match result_of b clause with
+        | 0   -> (
+          let body := arm_body b clause;
+          match true with
+            | _ when hands_loan g b body body  -> false
+            | _ when makes_value g b body body -> true
+            | _ -> has_shared_place g (path_type g b body)
+        )
+        | res -> is_owned_type g b (without_effect g b (child_of b res))
+    )
 
 // Tag a captured shared place with +1 so bind_held_from preserves local_shared.
 let held_capture_node : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -452,13 +439,16 @@ let read_field_place : bytes -> bytes -> u32 -> (u32, u32) :=
               | _ when sel = node          -> (own, handles)
               | _ -> (
                 let (part, offset) := part_below g b sel node (owned_in own);
-                match part with
-                  | 0 -> (0, 0)
-                  | _ -> (place_of_type part, handles + offset)
+                field_part_place part handles offset
               )
           )
       )
   )
+
+let field_part_place : u32 -> u32 -> u32 -> (u32, u32) :=
+  | part handles offset -> match part with
+    | 0 -> (0, 0)
+    | _ -> (place_of_type part, handles + offset)
 
 let part_below : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | g b stop node ty -> match true with
