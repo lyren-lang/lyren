@@ -185,3 +185,195 @@ let closure_captured_twice := (
   check := (status := pass, checker := next, verdict := accept),
   execute := (status := pass, value := "((0, 0, 8), (false, false))", native := pass),
 )
+
+// Selecting a `ref` field directly off a by-value call result (or passing that loan
+// field to a helper or projecting through a nested plain field) keeps the borrowed
+// owner's address, while plain value fields on the call result remain distinct copies.
+let call_result_loan_fields := (
+  id := "MEM.ADDR.261",
+  source := raw """
+    let big := (
+      k : u32,
+      w : u32
+    )
+
+    let view := (
+      n    : u32,
+      r    : ref big,
+      copy : big
+    )
+
+    let view_u32 := (
+      n : u32,
+      r : ref u32
+    )
+
+    let wrap := (
+      tag : u32,
+      v   : view
+    )
+
+    let addr : ref u32 -> u64 / address_observation :=
+      | r -> ptr.address (ptr.from_ref r)
+
+    let addr_w : ref big -> u64 / address_observation :=
+      | b -> addr b.w
+
+    let of : ref big -> view :=
+      | o -> view (n := 1, r := o, copy := big (k := o.k, w := o.w))
+
+    let of_u32 : ref u32 -> view_u32 :=
+      | x -> view_u32 (n := 1, r := x)
+
+    let wrapped : ref big -> wrap :=
+      | o -> wrap (tag := 2, v := of o)
+
+    let make_big : () -> big :=
+      | () -> big (k := 7, w := 8)
+
+    let main :=
+      | () -> (
+        let o := big (k := 7, w := 8);
+        let v := of o;
+        (
+          addr v.r.w - addr o.w < 1,
+          addr (of o).r.w - addr o.w < 1,
+          addr_w (of o).r - addr o.w < 1,
+          addr (of_u32 o.w).r - addr o.w < 1,
+          addr (wrapped o).v.r.w - addr o.w < 1,
+          addr (of o).n - addr (of o).n < 1,
+          addr (of o).copy.w - addr o.w < 1,
+          addr (make_big ()).w - addr o.w < 1
+        )
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "(true, true, true, true, true, false, false, false)",
+    native := pending,
+  ),
+)
+
+// Selecting a `ref` or `mut` field off a closure call, `match`, or block result also
+// preserves the borrowed owner's address while keeping non-loan fields as copies.
+let closure_and_branch_loan_fields := (
+  id := "MEM.ADDR.262",
+  source := raw """
+    let big := (
+      k : u32,
+      w : u32
+    )
+
+    let view := (
+      n : u32,
+      r : ref big
+    )
+
+    let mview := (
+      n : u32,
+      m : mut big
+    )
+
+    let addr : ref u32 -> u64 / address_observation :=
+      | r -> ptr.address (ptr.from_ref r)
+
+    let of : ref big -> view :=
+      | o -> view (n := 1, r := o)
+
+    let mof : mut big -> mview :=
+      | o -> mview (n := 2, m := o)
+
+    let from_closure : ref big -> (bool, bool) / address_observation :=
+      | r -> (
+        let f :=
+          | () -> of r;
+        (addr (f ()).r.w - addr r.w < 1, addr (f ()).r.k - addr r.k < 1)
+      )
+
+    let main :=
+      | () -> (
+        let o      := big (k := 7, w := 8);
+        let m      := mut (big (k := 3, w := 4));
+        let branch := addr (
+          match true with
+            | true  -> of o
+            | false -> of o
+        ).r.w - addr o.w < 1;
+        let blocked := addr (
+          let _ := 0;
+          of o
+        ).r.w - addr o.w < 1;
+        let mut_ok  := addr (mof m).m.w - addr m.w < 1;
+        let mut_cpy := addr (mof m).n - addr m.w < 1;
+        (from_closure o, branch, blocked, mut_ok, mut_cpy)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "((true, true), true, true, true, false)",
+    native := pending,
+  ),
+)
+
+// Taking the address of a `ref` field on a temporary record that also owns a
+// destructor-bearing resource preserves the borrowed owner's address and runs each
+// temporary's destructor cleanly.
+let owned_call_result_loan_field := (
+  id := "MEM.ADDR.263",
+  source := raw """
+    let big := (
+      k : u32,
+      w : u32
+    )
+
+    let ticket := new u32
+
+    let drop : ticket -> () / log, alloc :=
+      | (ticket n) -> match with attempt (log "drop ${n}") with
+        | _ -> ()
+
+    let owned_view := (
+      t : ticket,
+      r : ref big
+    )
+
+    let view := (
+      n : u32,
+      r : ref big
+    )
+
+    let owned_wrap := (
+      t : ticket,
+      v : view
+    )
+
+    let addr : ref u32 -> u64 / address_observation :=
+      | r -> ptr.address (ptr.from_ref r)
+
+    let make_owned : u32 -> ref big -> owned_view :=
+      | id o -> owned_view (t := ticket id, r := o)
+
+    let make_wrap : u32 -> ref big -> owned_wrap :=
+      | id o -> owned_wrap (t := ticket id, v := view (n := 1, r := o))
+
+    let main : () -> u32 / address_observation, log, alloc :=
+      | () -> (
+        let o := big (k := 7, w := 8);
+        let a := addr (make_owned 1 o).r.w - addr o.w < 1;
+        log "mid";
+        let b := addr (make_wrap 2 o).v.r.w - addr o.w < 1;
+        match (a, b) with
+          | (true, true) -> log "same"
+          | _            -> log "wrong";
+        o.w
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("drop 1", "mid", "drop 2", "same"),
+    native := pending,
+  ),
+)
