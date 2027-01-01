@@ -13,11 +13,9 @@ retain it across batches. The module writer checks its size when entering
 the full dialect's `mut (slice u8 graph_size)` functions.
 
 ```lyren
-let env.core.bool.(bool, true)
-let env.core.num.(u32)
+let env.core.(bool.(bool, true), num.(u32))
 let env.s0.mem.(alloc)
-let env.std.reactive.resource
-let env.std.reactive.signal
+let env.std.(reactive.resource, reactive.signal)
 
 let refresh :=
   | () : bool -> (
