@@ -289,6 +289,7 @@ unsupported under `V`. Options never allocate slots: in
 | `let header := (magic : u32, flags : u8 := 0)` | Record; parameterized records via `\| a b -> ...` ([sums.md](sums.md#records-with-type-parameters)) |
 | `let word := u32`, `let start := next` | Type, function, or value alias |
 | `let pair := (u64, u64)` | Product type alias (also with `: type`) |
+| `let words := chain u32` | [Applied type alias](../.x/tests/types/identity/applied_names.lyr). The generator reads the type arguments at each use. |
 | `let positive := refine u32 (\| x -> x > 0)` | [Refinement](../elaborate/refinements.md) (erased; carrier is number, sum, or tuple; [second predicate](../elaborate/transitions.md) also erased) |
 | `let limit : u32 := next 5` | Pure top-level value (recomputed at use; accepts `{a := u32}` or expected type) |
 | `let port := new u16` | Nominal wrapper around tuple-part type |
