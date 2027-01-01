@@ -160,11 +160,32 @@ A product may be the payload of a constructor of a
 A later component of a product with labels may name an earlier `nat` component as
 an index, as in `(n : nat, i : fin n)` or `(n : nat, xs : array u8 n, i : fin n)`.
 Each label comes into scope only for the components that follow it, shadowing any
-outer binding of the same name. Construction substitutes the supplied natural into later component types, and pattern
-matching opens each dependent component with a fresh natural parameter, as
-[labeled_patterns.lyr](../.x/tests/types/products/labeled_patterns.lyr) shows. Projecting `p.n` yields plain `nat`; projecting a component whose type
-depends on an earlier label, writing or borrowing a depended-on label exclusively,
-or destructuring a `mut` loan of a dependent product remains `unsupported`.
+outer binding of the same name. Construction substitutes the supplied natural
+into later component types. A pattern opens each dependent component with a
+fresh natural parameter. See
+[labeled_patterns.lyr](../.x/tests/types/products/labeled_patterns.lyr).
+
+Projecting `p.n` yields plain `nat`. For a local with a written type and an
+immutable tuple literal, a projection can also use an earlier length:
+
+```lyren
+let p : (n : nat, xs : array u8 n, i : fin n) :=
+  (n := 3, xs := [4, 6, 7], i := 2);
+p.xs[p.i]
+```
+
+Here `p.xs` has type `array u8 3` and `p.i` has type `fin 3`. A path can
+reach another tuple literal inside the first. Each length that the selected
+type uses must be a numeral the checker can read as a closed index. The
+[projection](parts.lyr) follows the binding and the labels, so a different
+`n` in scope at the read cannot supply the length. See
+[projections.lyr](../.x/tests/evaluation/programs/projections.lyr).
+
+For an input, an alias or a mutable local, use a pattern to open the
+dependent components of an owned value. A projection with a length still
+bound inside the tuple is unsupported. So are writing or exclusively
+borrowing a label that another component uses, exclusively borrowing a
+dependent component, and destructuring a `mut` loan of a dependent product.
 
 ## Values with their types
 
@@ -270,9 +291,7 @@ lends is unsupported while the value lives. A default in `new (w : u8, h : u8 :=
 unsupported in the type itself.
 
 An update of a component is unsupported. So are moving a component that does
-not copy out of `p`, a product with labels on only some components, projecting a
-component whose type depends on an earlier label of the product, destructuring a
-`mut` loan of a dependent product, and a component
+not copy out of `p`, a product with labels on only some components, and a component
 that states its type in a constant with a signature, as `x : u8 := 1` in
 `let p : (x : u8,) := (x : u8 := 1,)`, since no chapter says what it means there.
 

@@ -83,6 +83,99 @@ let part_named : bytes -> bytes -> u32 -> u32 -> u32 :=
     | _ when opposite (elaborate_step e 0)          -> 0
     | _ -> part_named b e (labeled_next e part) name
 
+// A read may take a dependent component out of a local tuple if its
+// type closes over the literal indices of that tuple. Never give an
+// exclusive loan of the component or a label that determines its type.
+let projected_component :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e receiver fields target how -> match true with
+    | _ when opposite (dependent_part e fields target how) -> part_type e target
+    | _ when how = use_exclusive -> 0
+    | _ -> (
+      let items := projection_items b e (unwrapped b receiver);
+      close_projection b e fields target items (part_type e target)
+    )
+
+// Follow only labels into a tuple literal. A parameter, a pattern or
+// an alias has no such literal at its own binding.
+let projection_items : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> match true with
+    | _ when node_is b node tree_name   -> match find_local b e node with
+      | 0 -> 0
+      | found when is_mutable e found -> 0
+      | found -> literal_binding_parts b (binding_name e (found - 1))
+    | _ when node_is b node tree_select -> match descend e (node_start b node) with
+      | false -> 0
+      | true  -> (
+        let base  := first_child b node;
+        let items := projection_items b e (unwrapped b base);
+        let field := explicit_field b items (next_sibling b base);
+        let parts := match field with
+          | 0 -> 0
+          | _ -> tuple_literal_parts b (component_value b field);
+        ascend e parts
+      )
+    | _                                 -> 0
+
+// A single name is immediately followed by its pattern list, and the
+// initializer by its binding. Check that both nodes own these children.
+let literal_binding_parts : bytes -> u32 -> u32 :=
+  | b name -> (
+    let list := name + 20;
+    match true with
+      | _ when opposite (list < load_word b 20)     -> 0
+      | _ when node_is_not b list tree_patterns     -> 0
+      | _ when opposite (first_child b list = name) -> 0
+      | _ when 0 < next_sibling b name              -> 0
+      | _ when next_sibling b list = 0              -> 0
+      | _ when node_is_not b (next_sibling b list) tree_signature -> 0
+      | _ -> (
+        let value := declaration_body b list;
+        let step  := value + 20;
+        match true with
+          | _ when value = 0 -> 0
+          | _ when opposite (step < load_word b 20)           -> 0
+          | _ when opposite (node_with b step tree_binding 0) -> 0
+          | _ when opposite (first_child b step = list)       -> 0
+          | _ -> tuple_literal_parts b value
+      )
+  )
+
+let tuple_literal_parts : bytes -> u32 -> u32 :=
+  | b value -> (
+    let tuple := unwrapped b value;
+    match node_is b tuple tree_tuple with
+      | false -> 0
+      | true  -> first_child b tuple
+  )
+
+// Repeat the substitutions of check_components for the target alone.
+// Skip other labels, even when their values are not numerals.
+let close_projection :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e part target item ty -> match true with
+    | _ when has_verdict e -> 0
+    | _ when item = 0      -> 0
+    | _ when part = 0      -> 0
+    | _ when ty = 0        -> 0
+    | _ when part = target -> ty
+    | _ when opposite (elaborate_step e 0) -> 0
+    | _ -> (
+      let (label, value) := labeled_value b item;
+      let param := dependent_nat_param e (part_type e part);
+      let next  := match true with
+        | _ when opposite (has_label b label (component_label e part)) -> 0
+        | _ when param = 0 -> ty
+        | _ when opposite (holds e ty param) -> ty
+        | _ -> (
+          let n := unwrapped b value;
+          match closed_numeral b n with
+            | false -> 0
+            | true  -> subst_index_type e ty param (word_value b n) (node_start b n)
+        );
+      close_projection b e (type_second e part) target (next_sibling b item) next
+    )
+
 // The number of a field or a component, from the one numbered n on.
 let field_digit : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e from field n -> match true with
