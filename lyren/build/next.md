@@ -111,6 +111,7 @@ Extra CLI files before the entry file take precedence over import lookup (e.g.
 `N30` in [tests/next](../../tests/next/)). The last file has no header; if it uses
 `env.package` or a [scope](../elaborate/modules.md#scopes) like `{super}`, the driver
 prepends `let env.package := ...` without shifting diagnostic lines ([cli/unit.lyr](../cli/unit.lyr)).
+A command may name at most 512 files. It refuses more before it reads any.
 
 Pruning and limits ([cli/joined.lyr](../cli/joined.lyr), [cli/named.lyr](../cli/named.lyr)):
 - Unused typed declarations, unused import items, and comment-only lines are pruned from
