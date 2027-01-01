@@ -530,7 +530,7 @@ task, gives it all its turns and reports its end.
 | Subject | Rule |
 | --- | --- |
 | Which programs have workers | None with a [replay](#replays), a stated memory, a constant that a loan fills or that is a provider, or a cleanup that can fail beside other tasks |
-| Which tasks leave | Those that compute and stop: their effects are at most `fail`, `diverge`, `alloc`, `sync` and `async`. They may wait for a time, but ask no provider around the scope, and the loop around the `spawn` does not wait for them at once |
+| Which tasks leave | Those that compute and stop: their effects are at most `fail`, `diverge`, `alloc`, `sync`, `async` and [`log`](#logs). They may wait for a time, but ask no provider around the scope, and the loop around the `spawn` does not wait for them at once |
 | How many threads | n - 1 for each scope and seven for the program. A scope calls one when it offers a task, and starts it if it never ran. If all are in use or the start fails, the parent runs the tasks |
 | Number of a thread | Bits 3 to 5 of `room`. The sizes of all frames are multiples of 64, and a worker takes `128 - 8 * j` bytes first, so no function has a further input |
 | Frames | `base + room + j * 16 MiB`. A program whose room is larger than that starts no thread |
@@ -600,11 +600,43 @@ of its own. Which of two failures is first depends on the threads, and so does t
 the changes that tasks make to an atomic cell. A test compares with the evaluator only what
 every permitted order has in common.
 
+### Logs
+
+[Chapter 29](../.x/spec/29-concurrency.md#what-tasks-share-with-their-surroundings) keeps the
+entries of a turn together, for any number of workers. So each thread, also that of `main`,
+[collects](worker_logs.lyr) what it logs in 1 KiB of its own. It writes that
+
+- at the end of each turn of a task, and before `main` gives one,
+- before an atomic operation, a request or the end of a lock, and the end of a handle of an
+  `arc`, since another task may observe these, and
+- before `main` ends, fails or finds the call stack full.
+
+Who writes takes the output with an `atomic_cas` and gives it back behind the last byte. A
+turn that logs more than 1 KiB keeps the output from there to its end, or to the next of the
+places above. So does one that offers a task, or the task could write before the turn has
+ended in which `spawn` stands. All waits of a program with workers lie behind one of them. So no thread waits
+while it has the output, and the others wait at most for what a turn computes.
+
+A trap inside of a turn loses the entries of this turn. The checker leaves no division or
+index that could trap, so that is a fault of the compiler.
+
+Only a unit in which some function logs has the code, about 650 bytes of its module. In two
+cases its tasks that log stay with the parent as before, and the others leave:
+
+- The unit asks the host for more than the time, or calls a function of C. Its output would
+  need a place among the entries that wait.
+- The unit has [channels](channels.md). Their operations wait inside of their steps.
+
+[worker_logs.txt](../../tests/compiler/coda/next/worker_logs.txt) states the turns of its
+programs and no order of them. In `worker_log_signals` two tasks wait for each other without
+a turn, so it ends only if each has a thread.
+
 ### What still stays with the parent
 
 | Tasks | What they need |
 | --- | --- |
-| Those that log or ask the host | A rule for the order of the lines, see [#9277](https://github.com/lyren-lang/lyren/issues/9277) |
+| Those that ask the host, and those that log in a unit that does | A place for the requests among the [collected entries](#logs) |
+| Those that log beside channels | The same before each step of a channel |
 | Those under a handler or `with (alloc r)` of the scope | Links and counts of arenas that two threads can change |
 | Those that reach the provider of the program | A provider that is `sync`, and the same rule for its calls |
 

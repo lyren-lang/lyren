@@ -1,0 +1,230 @@
+=== worker_log_signals
+// Neither task gives a turn, so this only ends if each has a thread of its own. An entry
+// stands before those of a task that has seen what was stored behind it.
+//> a1
+//> b1
+//> a2
+//> b2
+//> value 3
+let until : ref (atomic u32) -> u32 -> () / sync, diverge :=
+  | c n -> match atomic.load c acquire ^ n with
+    | 0 -> ()
+    | _ -> until c n
+
+let first : ref (atomic u32) -> u32 / log, sync, diverge :=
+  | c -> (
+    log "a1";
+    atomic.store c 1 release;
+    until c 2;
+    log "a2";
+    atomic.store c 3 release;
+    1
+  )
+
+let second : ref (atomic u32) -> u32 / log, sync, diverge :=
+  | c -> (
+    until c 1;
+    log "b1";
+    atomic.store c 2 release;
+    until c 3;
+    log "b2";
+    2
+  )
+
+let main :=
+  | () -> (
+    let c := atomic.new (u32 0);
+    with scope 3
+      let a := spawn (future (first c))
+      let b := spawn (future (second c))
+      a.await + b.await
+  )
+
+=== worker_log_turns
+// The entries of a turn stand together. The long turn has more bytes than a thread keeps and
+// computes before its last entry. The other tasks begin to log once it has begun.
+//| a a1 a2
+//| a a3 a4
+//| b b1 b2
+//| b b3 b4
+//| c c1 .. c2
+//> value 3
+let give_turn : () -> () / async
+
+let until : ref (atomic u32) -> () / sync, async, diverge :=
+  | c -> match atomic.load c acquire with
+    | 0 -> (
+      give_turn ();
+      until c
+    )
+    | _ -> ()
+
+let pairs : str -> ref (atomic u32) -> u32 / log, sync, async, alloc, fail oom, diverge :=
+  | s c -> (
+    until c;
+    log "${s}1";
+    log "${s}2";
+    give_turn ();
+    log "${s}3";
+    log "${s}4";
+    1
+  )
+
+let wide : u32 -> u32 / log, diverge :=
+  | n -> match n with
+    | 0 -> 1
+    | _ -> (
+      log "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+      wide (n - 1)
+    )
+
+let count : u32 -> u32 -> u32 / diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> count (n - 1) (rem (acc * 31 + n) 65521)
+
+let long : ref (atomic u32) -> u32 / log, sync, diverge :=
+  | c -> (
+    atomic.store c 1 release;
+    log "c1";
+    let n := wide 30;
+    let k := count 3000000 1;
+    log "c2";
+    n + (k >> 16)
+  )
+
+let main :=
+  | () -> (
+    let c := atomic.new (u32 0);
+    with scope 4
+      let x := spawn (future (long c))
+      let a := spawn (future (pairs "a" c))
+      let b := spawn (future (pairs "b" c))
+      a.await + b.await + x.await
+  )
+
+=== worker_log_spawns
+// The turn that spawns a task goes on, and what it logs stands before all of the task.
+//| m m1 m2
+//| m c1 c2
+//> value 7
+let count : u32 -> u32 -> u32 / diverge :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> count (n - 1) (rem (acc * 31 + n) 65521)
+
+let child : () -> u32 / log :=
+  | () -> (
+    log "c1";
+    log "c2";
+    7
+  )
+
+let main :=
+  | () -> with scope 2
+    let a := (
+      log "m1";
+      spawn (future (child ()))
+    )
+    let k := count 3000000 1
+    log "m2"
+    a.await + (k >> 16)
+
+=== worker_log_locks
+// What a task logs while it has the lock is out before the next one gets it.
+//| a a_in a_out
+//| b b_in b_out
+//| c c_in c_out
+//> value 3
+let enter : ref (mutex u32) -> str -> u32 / log, async, state, alloc, fail oom :=
+  | m k -> match mutex.lock m with
+    | err _   -> 0
+    | ok held -> (
+      let g := mut held;
+      log "${k}_in";
+      let old := mutex.get g;
+      let _ := mutex.write g (old + 1);
+      log "${k}_out";
+      1
+    )
+
+let main :=
+  | () -> (
+    let m := mutex.new (u32 0);
+    with scope 3
+      let a := spawn (future (enter m "a"))
+      let b := spawn (future (enter m "b"))
+      let c := spawn (future (enter m "c"))
+      a.await + b.await + c.await
+  )
+
+=== worker_log_owners
+// Each owner closes once: behind a result, behind a failure, and in a task that is cancelled.
+//| a kept1 closed1
+//| b closed2
+//| c closed3
+//> caught
+//> value 5
+let give_turn : () -> () / async
+
+let file := new u32
+
+let drop : file -> () / log :=
+  | (file n) -> match n with
+    | 1 -> log "closed1"
+    | 2 -> log "closed2"
+    | _ -> log "closed3"
+
+let keeps : ref (atomic u32) -> u32 / log, sync :=
+  | c -> (
+    let f := file 1;
+    let _ := atomic.fetch_add c 1 acq_rel;
+    log "kept1";
+    1
+  )
+
+let until : ref (atomic u32) -> u32 -> () / sync, async, diverge :=
+  | c n -> match atomic.load c acquire ^ n with
+    | 0 -> ()
+    | _ -> (
+      give_turn ();
+      until c n
+    )
+
+let breaks : ref (atomic u32) -> u32 / log, sync, async, diverge, fail u32 :=
+  | c -> (
+    let f := file 2;
+    until c 1;
+    fail 5
+  )
+
+let spin : u32 -> () / async, diverge :=
+  | n -> (
+    give_turn ();
+    spin (n + 1)
+  )
+
+let ever : file -> u32 / log, async, diverge :=
+  | f -> (
+    spin 0;
+    1
+  )
+
+let body : ref (atomic u32) -> u32 / log, sync, async, diverge, fail u32 :=
+  | c -> with scope 4
+    let a := spawn (future (keeps c))
+    let b := spawn (future (breaks c))
+    let own := file 3
+    let d := spawn (future (ever own))
+    a.await + b.await + d.await
+
+let main :=
+  | () -> (
+    let c := atomic.new (u32 0);
+    match with (attempt u32) (body c) with
+      | ok n  -> n
+      | err n -> (
+        log "caught";
+        n
+      )
+  )

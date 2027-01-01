@@ -1,0 +1,237 @@
+// What tasks on several threads log. Chapter 29 says that the entries of a turn stand
+// together, and that no task waits for another one to write. So each thread collects what
+// it logs and gives it to the program at the end of a turn, before an operation made for
+// sharing, and before the program ends. See "Logs" in suspension.md.
+//
+// A thread has 1 KiB for that. Those of all threads lie in front of their headers, see
+// workers.lyr:
+//
+//   0 how many bytes wait   4 whether it has the output   8 the bytes
+//
+// A turn with more than that takes the output and keeps it until the bytes are through.
+// Nobody waits for another thread while it has the output, as each such place gives it
+// back first. The last word in the room of main says who has the output: 0 for nobody, 1,
+// or 2 if another thread may sleep until it is free.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let logs_bytes    := 1024
+
+let logs_held     := 4
+
+let logs_first    := 8
+
+let logs_lock     := 1020
+
+let logs_most     := logs_lock - logs_first
+
+let logs_put_id   := 3978815
+
+let logs_full_id  := 3978816
+
+let logs_flush_id := 3978817
+
+// Added to the number of threads in fr_workers_off if their tasks may log.
+let logs_mark := 256
+
+let logs_room : bytes -> u32 :=
+  | f -> match has_logs f with
+    | false -> 0
+    | true  -> workers_of f * logs_bytes
+
+let has_logs : bytes -> bool :=
+  | f -> logs_mark - 1 < load_word f fr_workers_off
+
+// Whether some function logs and the unit asks the host for nothing but the time. What
+// another operation writes or reads would need its place among the entries that wait, and
+// so would that of a function of C. An end of a channel has steps inside of a wait. Tasks
+// that log stay with the parent there.
+let logs_alone : bytes -> bytes -> bytes -> u32 -> bool -> bool :=
+  | b e f index some -> match index < declaration_count e with
+    | false -> match some with
+      | false -> false
+      | true  -> opposite (channels_cross f)
+    | true  -> (
+      let other := match request_head b e index with
+        | 0    -> c_import b e index
+        | head -> match asked_operation (word_code b head) with
+          | op_none      -> false
+          | op_give_turn -> false
+          | op_pass_time -> false
+          | _            -> true;
+      match other with
+        | true  -> false
+        | false -> match some with
+          | true  -> logs_alone b e f (index + 1) true
+          | false -> (
+            let logs := logs_row e (declaration_type e index);
+            logs_alone b e f (index + 1) logs
+          )
+    )
+
+// Whether the call that gives a function its last input logs.
+let logs_row : bytes -> u32 -> bool :=
+  | e ty -> (
+    let arrow := resolve e ty;
+    match type_kind e arrow = type_arrow with
+      | false -> false
+      | true  -> match mask_has (effect_bits (type_effects e arrow)) effect_log with
+        | true  -> true
+        | false -> logs_row e (type_second e arrow)
+  )
+
+// A byte of an entry, on whichever thread.
+let logs_put : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f byte at -> emit_call e f logs_put_id (ir_vlist_push e f byte at) 1 0 at
+
+// Another task may observe what comes next, or the turn ends.
+let logs_flush : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match has_logs f with
+    | false -> 0
+    | true  -> emit_call e f logs_flush_id (ir_vlist_start f) 0 0 at
+
+// Another thread may begin a task now, but the entries of this turn stand before all of
+// its. So keep the output until the next place where this thread gives it back.
+let logs_keep : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match has_logs f with
+    | false -> 0
+    | true  -> emit_call e f logs_full_id (ir_vlist_start f) 0 0 at
+
+let logs_emit : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> match has_logs f with
+    | false -> 0
+    | true  -> (
+      let _ := logs_emit_put  b e o f;
+      let _ := logs_emit_full b e o f;
+      logs_emit_flush b e o f
+    )
+
+// put(byte) -> ().
+let logs_emit_put : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let byte  := ir_begin_words e f 1 0;
+    let full  := ir_empty_block e f;
+    let store := ir_new_i32_block e f 1;
+    let place := emit_logs e f 0;
+    let had   := emit_load32 e f place 0;
+    let most  := emit_binary e f op_eq had (emit_const32 e f logs_most 0) 0;
+    let _     := ir_end_test e f most full 0 0 store (ir_vlist_push e f had 0) 1;
+    let _     := ir_enter_block f full;
+    let _     := emit_call e f logs_full_id (ir_vlist_start f) 0 0 0;
+    let none  := emit_const32 e f 0 0;
+    let _     := ir_end_jump f store (ir_vlist_push e f none 0) 1;
+    let _     := ir_enter_block     f store;
+    let count := ir_blk_args_vstart f store;
+    let to    := emit_binary e f op_add place count 0;
+    let _     := emit_store8 e f (heap_addr_at e f to logs_first 0) byte 0;
+    let more  := emit_binary e f op_add count (emit_const32 e f 1 0) 0;
+    let _     := emit_store32 e f place more 0;
+    let _     := ir_end_return f (ir_vlist_start f) 0;
+    workers_add b e o f logs_put_id
+  )
+
+// A place in the room of the thread that asks.
+let emit_logs : bytes -> bytes -> u32 -> u32 :=
+  | e f off -> (
+    let back := req_hdr_size + workers_of f * logs_bytes - off;
+    let main := emit_const32 e f (fr_base_addr f - back) 0;
+    let far  := emit_binary e f op_shl (emit_worker e f 0) (emit_const32 e f 7 0) 0;
+    emit_binary e f op_sub main far 0
+  )
+
+// full() -> (): the turn logs more than fits, or offers a task. Take the output, unless the
+// thread has it, write what waits and keep the output.
+let logs_emit_full : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _     := ir_begin_words e f 0 0;
+    let place := emit_logs e f 0;
+    let _     := logs_take e f place;
+    let _     := emit_store32 e f (heap_addr_at e f place logs_held 0)
+      (emit_const32 e f 1 0) 0;
+    let _ := logs_write e f place;
+    let _ := ir_end_return f (ir_vlist_start f) 0;
+    workers_add b e o f logs_full_id
+  )
+
+// flush() -> (): write what waits and give the output back.
+let logs_emit_flush : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _     := ir_begin_words e f 0 0;
+    let some  := ir_empty_block e f;
+    let none  := ir_empty_block e f;
+    let wakes := ir_empty_block e f;
+    let place := emit_logs e f 0;
+    let count := emit_load32 e f place 0;
+    let held  := emit_load32 e f (heap_addr_at e f place logs_held 0) 0;
+    let _     := host_when e f (emit_binary e f op_or count held 0) some none;
+    let _     := ir_enter_block f some;
+    let _     := logs_take  e f place;
+    let _     := logs_write e f place;
+    let zero  := emit_const32 e f 0 0;
+    let _     := emit_store32 e f (heap_addr_at e f place logs_held 0) zero 0;
+    let lock  := logs_lock_at e f;
+    let had   := emit_atomic_rmw e f 0 2 order_release lock zero 0;
+    let two   := emit_const32 e f 2 0;
+    let _     := host_when e f (emit_binary e f op_eq had two 0) wakes none;
+    let _     := ir_enter_block f wakes;
+    let _     := emit_wake e f lock 1 0;
+    let _     := ir_end_jump f none 0 0;
+    let _     := ir_enter_block f none;
+    let _     := ir_end_return f (ir_vlist_start f) 0;
+    workers_add b e o f logs_flush_id
+  )
+
+let logs_lock_at : bytes -> bytes -> u32 :=
+  | e f -> (
+    let back := req_hdr_size + workers_of f * logs_bytes - logs_lock;
+    emit_const32 e f (fr_base_addr f - back) 0
+  )
+
+// Wait until nobody has the output and take it, unless this thread has it. Who sleeps sets
+// 2, and so does who wakes up, since others may still sleep.
+let logs_take : bytes -> bytes -> u32 -> u32 :=
+  | e f place -> (
+    let free  := ir_empty_block e f;
+    let loop  := ir_empty_block e f;
+    let sleep := ir_empty_block e f;
+    let mine  := ir_empty_block e f;
+    let held  := emit_load32 e f (heap_addr_at e f place logs_held 0) 0;
+    let _     := host_when e f held mine free;
+    let _     := ir_enter_block f free;
+    let lock  := logs_lock_at e f;
+    let zero  := emit_const32 e f 0 0;
+    let one   := emit_const32 e f 1 0;
+    let two   := emit_const32 e f 2 0;
+    let had   := emit_atomic_cas e f 2 order_acquire order_relaxed lock zero one 0;
+    let _     := host_when e f (had + 1) mine loop;
+    let _     := ir_enter_block f loop;
+    let old   := emit_atomic_rmw e f 0 2 order_acquire lock two 0;
+    let _     := host_when e f old sleep mine;
+    let _     := ir_enter_block f sleep;
+    let _     := emit_wait e f lock two (work_ever e f) 0;
+    let _     := ir_end_jump f loop 0 0;
+    ir_enter_block f mine
+  )
+
+// Write the bytes that wait. Only who has the output does so.
+let logs_write : bytes -> bytes -> u32 -> u32 :=
+  | e f place -> (
+    let loop  := ir_new_i32_block e f 1;
+    let some  := ir_empty_block e f;
+    let end   := ir_empty_block e f;
+    let count := emit_load32  e f place 0;
+    let zero  := emit_const32 e f 0     0;
+    let _     := ir_end_jump f loop (ir_vlist_push e f zero 0) 1;
+    let _     := ir_enter_block     f loop;
+    let i     := ir_blk_args_vstart f loop;
+    let _     := host_when e f (emit_binary e f op_lt_u i count 0) some end;
+    let _     := ir_enter_block f some;
+    let from  := emit_binary e f op_add place i 0;
+    let byte  := emit_load8 e f (heap_addr_at e f from logs_first 0) 0;
+    let _     := ir_emit e f op_write byte 0 0 0 0;
+    let next  := emit_binary e f op_add i (emit_const32 e f 1 0) 0;
+    let _     := ir_end_jump f loop (ir_vlist_push e f next 0) 1;
+    let _     := ir_enter_block f end;
+    emit_store32 e f place zero 0
+  )
