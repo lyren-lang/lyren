@@ -80,8 +80,8 @@ Syntax errors and `C12`–`C14` are standard compiler diagnostics; runtime check
 The [planner](plan.md) resolves labels, edges, and paths without file I/O (`lyr plan`
 prints dependency-ordered rows; refusals are [one-line errors](plan.md#when-there-is-no-plan)).
 Appending `\tPROFILE\n` emits a backend line before the source plan: `B` (B0, `dev` here),
-`E` (Linux x86-64 ELF, `release` here), `M` (Darwin arm64), or `N` (new-project host
-selection resolved by CLI to `E`/`M`). Neither `dev` nor `release` implies optimization.
+`E` (Linux x86-64 ELF, `release` here), `Y` (Linux aarch64), `M` (Darwin arm64), or `N` (new-project host
+selection resolved by CLI to `E`/`Y`/`M`). Neither `dev` nor `release` implies optimization.
 `B` compiles LF-separated planned sources with [C0 core](../bootstrap/c0/core/); `E` lowers
 that image with the [compact lowerer](../compiler/backends/native/README.md#compact-linux-programs).
 
@@ -261,7 +261,7 @@ builds `.work/dev/app/main` and prints `Hello, demo!`; `--release` selects `rele
 `main`, cross-buildable), `b0` (`main.b0`), `wasm1`/`wasip1`/`wasip2`/`wasip3` (`main.wasm`;
 see [wasm.md](wasm.md#webassembly-profiles)). `optimize := true` enables
 [optimized output](../std/build/README.md#backends) on Linux, macOS, WASI 1–3, or host.
-`native` supports Darwin arm64 and Linux x86-64 (other hosts fail planning); replacement
+`native` supports Darwin arm64, Linux x86-64 and, [through Coda](native/linux_arm64.lyr), Linux aarch64 (other hosts fail planning); replacement
 uses a fresh file so running binaries stay intact. This repository uses `b0` for `dev` and
 libraries.
 

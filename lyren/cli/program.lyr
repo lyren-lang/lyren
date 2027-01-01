@@ -123,14 +123,11 @@ let aimed_program :
         let log := append (parent_dir first) (literal "/optimize.log");
         let (object, state) := match aim with
           | for_host     -> (
-            let (code, way) := native_unit files (source, cut) room log;
+            let (code, way) := native_unit for_host files (source, cut) room log;
             (native_object code, way)
           )
           | for_target _ -> (
-            let unit  := accepted_unit files source for_value;
-            let plain := valued_image files unit;
-            let (code, way) := generate_for aim files source room
-              (log, no_direct_reason) (unit, plain);
+            let (code, way) := foreign_unit aim files (source, cut) room log;
             (foreign_image code, way)
           );
         let (made_at, program) := make_program path object input;
@@ -154,6 +151,7 @@ let program_input : bytes -> u32 -> bytes -> native_room -> [u32] :=
     let base := match host with
       | 69 -> ["next_coda", linux_tool, ..rest]
       | 77 -> ["next_coda", macos_tool, ..rest]
+      | 89 -> ["next_coda", arm_tool, ..rest]
       | _  -> [];
     // The cache lookup precedes parsing. A dense multi-file unit may
     // need the splitter and linker even below the byte limit.
@@ -319,35 +317,52 @@ let names : bytes -> bytes -> u32 -> u32 -> bool :=
 
 // next_coda gives each program the same memory, so one that asks for a size goes past it.
 // Large multi-file units use separate.lyr. log is where the log of improved.lyr is.
-let native_unit : bytes -> (u32, bytes) -> native_room -> u32 -> (u32, product_state) :=
-  | files (source, cut) room log ->
-    match check_or_split files source (native_aim 0) with
-      | split_unit       -> native_separate files cut room log
-      | joined_unit unit -> native_single files source room log unit
+let native_unit :
+  program_aim -> bytes -> (u32, bytes) -> native_room -> u32 -> (u32, product_state) :=
+  | aim files (source, cut) room log -> (
+    let way := way_to aim;
+    match check_or_split files source (native_aim way) with
+      | split_unit       -> native_separate way files cut room log
+      | joined_unit unit -> native_single aim files source room log unit
+  )
+
+// The same for another computer. The generator makes the program where next_coda has no
+// calls for its system.
+let foreign_unit :
+  program_aim -> bytes -> (u32, bytes) -> native_room -> u32 -> (u32, product_state) :=
+  | aim files (source, cut) room log -> match way_to aim with
+    | 0 -> (
+      let unit  := accepted_unit files source for_value;
+      let plain := valued_image files unit;
+      generate_for aim files source room (log, no_direct_reason) (unit, plain)
+    )
+    | _ -> native_unit aim files (source, cut) room log
 
 let native_single :
-  bytes -> u32 -> native_room -> u32 -> accepted -> (u32, product_state) :=
-  | files source (native_room (memory, stack, limit)) log unit -> (
+  program_aim -> bytes -> u32 -> native_room -> u32 -> accepted ->
+    (u32, product_state) :=
+  | aim files source (native_room (memory, stack, limit)) log unit -> (
     let plain  := valued_image files unit;
     let direct := match counts_b0 limit with
       | true  -> direct_skipped direct_limit
-      | false -> direct_spliced files unit plain memory stack log;
+      | false -> direct_spliced (way_to aim) files unit plain memory stack log;
     match direct with
       | direct_object object -> (object, made_through_coda)
       | direct_skipped why   -> match memory with
         | asked_frames _ -> (frame_refusal files why, made_through_coda)
-        | _ -> generated_unit files source
+        | _ -> generate_for aim files source
           (native_room (memory, stack, limit)) (log, why) (unit, plain)
   )
 
 let direct_single :
-  accepted -> u32 -> memory_choice -> u32 -> u32 -> direct_result :=
-  | unit plain memory stack log -> match memory with
+  u32 -> accepted -> u32 -> memory_choice -> u32 -> u32 -> direct_result :=
+  | way unit plain memory stack log -> match memory with
     | asked_generator _ -> direct_skipped direct_generator
-    | asked_frames _    -> coda_program unit (direct_image unit plain) log memory stack
+    | asked_frames _    ->
+      coda_program way unit (direct_image unit plain) log memory stack
     | _ -> match stack - 1 < 127 with
       | true  -> direct_skipped direct_stack
-      | false -> coda_program unit (direct_image unit plain) log memory stack
+      | false -> coda_program way unit (direct_image unit plain) log memory stack
 
 // lyr cost compares two units through the generator without attributing that choice to
 // --generator, which the command does not accept.
@@ -380,6 +395,12 @@ let generate_for :
         | for_host     -> lifted_program bound stack log
         | for_target _ -> foreign_program aim bound stack log;
     match program with
+      | 0 when way_to aim = 89 -> (
+        let _ := fatal 0 0 (literal (match counts_b0 limit with
+          | true  -> "--steps needs Linux on x86-64 or macOS."
+          | false -> "Coda makes no program for this unit on aarch64."));
+        (0, made_through_generator)
+      )
       | 0 when stack = 0 -> (
         let linked := limited_image limit bound |> assembled "link";
         (linked, made_through_generator)
@@ -416,6 +437,7 @@ let lifted_program : u32 -> u32 -> u32 -> u32 :=
   | bound stack log -> match record_byte (native_selector 0) 0 with
     | 69 -> lifted_target "x64_linux"     "FE"  bound stack log
     | 77 -> lifted_target "aarch64_macos" "FME" bound stack log
+    | 89 -> lifted_target "aarch64_linux" "FA"  bound stack log
     | _  -> 0
 
 // A request says what the module may ask of the system, see ../../coda/lift/README.md.
@@ -426,9 +448,10 @@ let lifted_target : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 // Only the direct pipeline reads the marks.
 let native_aim : u32 -> unit_aim :=
-  | _ -> match record_byte (native_selector 0) 0 with
+  | way -> match way with
     | 69 -> for_program
     | 77 -> for_program
+    | 89 -> for_program
     | _  -> for_value
 
 // The program may take this many KiB of stack, or as many as it needs for 0.
@@ -532,8 +555,12 @@ let passes_for : bytes -> bytes :=
   | target -> match matches (literal target) "x64_linux" with
     | true  -> "all lanes x64\n"
     | false -> match matches (literal target) "aarch64_macos" with
-      | true  -> "bare lanes aarch64\n"
-      | false -> no_feature
+      | true  -> arm_feature
+      | false -> match matches (literal target) "aarch64_linux" with
+        | true  -> arm_feature
+        | false -> no_feature
+
+let arm_feature : bytes := "bare lanes aarch64\n"
 
 let no_feature : bytes := "bare lanes\n"
 
@@ -543,8 +570,12 @@ let core_passes_for : bytes -> bytes :=
   | target -> match matches (literal target) "x64_linux" with
     | true  -> "core all lanes x64\n"
     | false -> match matches (literal target) "aarch64_macos" with
-      | true  -> "core bare lanes aarch64\n"
-      | false -> core_no_feature
+      | true  -> core_arm_feature
+      | false -> match matches (literal target) "aarch64_linux" with
+        | true  -> core_arm_feature
+        | false -> core_no_feature
+
+let core_arm_feature : bytes := "core bare lanes aarch64\n"
 
 let core_no_feature : bytes := "core bare lanes\n"
 

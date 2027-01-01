@@ -1,0 +1,57 @@
+name: arm
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    # What the driver of Linux on aarch64 needs and other hosts do not. All other changes
+    # wait for the push to main.
+    paths:
+      - .x/arm_pack.*
+      - coda/arch/aarch64/**
+      - coda/lift/**
+      - coda/targets/**
+      - lyren/build/native/**
+      - lyren/cli/**
+      - lyren/coda/arm_calls.lyr
+      - lyren/coda/native_*.lyr
+      - lyren/compiler/backends/native/*arm64*
+      - .github/workflows/arm.yml
+      - '!**/*.md'
+  push: {branches: [main]}
+  workflow_dispatch:
+permissions: {contents: read}
+# Closing a pull request starts a run that only ends the last one, and pushes to main
+# share a group, see check.yml.
+concurrency:
+  group: arm-${{ github.event.pull_request.number || github.event_name == 'push' && 'main' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# No boot runs on aarch64 yet. So x86-64 makes the package, and then a machine with the
+# other processor runs all checks of the repository with it.
+jobs:
+  make:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - {uses: actions/checkout@v7, with: {persist-credentials: false}}
+      - name: Make the package
+        shell: bash
+        run: |
+          ./x boot && bash .x/arm_pack.sh arm-package
+          tar -czf arm-package.tar.gz arm-package
+      - uses: actions/upload-artifact@v4
+        with: {name: arm-package, path: arm-package.tar.gz, retention-days: 7}
+  run:
+    needs: make
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - {uses: actions/checkout@v7, with: {persist-credentials: false}}
+      - {uses: actions/download-artifact@v4, with: {name: arm-package, path: '${{ runner.temp }}'}}
+      - name: Make a workspace, run its program and then the checks of this one
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP" && tar -xzf arm-package.tar.gz
+          lyr=$PWD/arm-package/lyr
+          "$lyr" new app
+          (cd app && "$lyr" run check && "$lyr" run | grep -x 'Hello, app!')
+          cd "$GITHUB_WORKSPACE" && "$lyr" run check

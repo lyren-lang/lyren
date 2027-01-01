@@ -378,7 +378,7 @@ Only the two boot hosts have native build profiles.
 | --- | --- | --- | --- |
 | [Linux x86-64](.x/setup.md#on-linux) | Native | ELF | [Native suites](tests/compiler/native/README.md) on Linux x86-64 |
 | [macOS on Apple silicon](.x/setup.md#on-apple-silicon) | Native | Mach-O after linking | [Mac workflow](.github/workflows/mac.yml) on Apple silicon |
-| Linux AArch64 | No host driver | Static ELF | [Suites 74 and 88](tests/compiler/coda/linux/README.md) in QEMU |
+| [Linux AArch64](.x/setup.md#on-linux-aarch64) | `lyr` only, packed on Linux x86-64 | Static ELF | [Suites 74 and 88](tests/compiler/coda/linux/README.md) in QEMU, and the [arm workflow](.github/workflows/arm.yml) on an AArch64 machine |
 | Linux RISC-V 64, LoongArch64, s390x and ppc64le | No host driver | Static ELF | [Suites 76–79](tests/compiler/coda/linux/README.md) in QEMU |
 | [Windows x86-64](.x/setup.md#on-windows) | Linux driver through WSL 2 | Native PE | [Suites 90 and 91](tests/compiler/coda/windows/README.md) build on Linux and run the programs on Windows without WSL |
 | Cortex-M3 board | No host driver | Flash image | [Suite 81](tests/compiler/coda/board/README.md) in QEMU |

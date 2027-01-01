@@ -92,7 +92,8 @@ CODA
 
 The [targets](targets/README.md) are Linux on x86-64, aarch64, riscv64, loongarch64, ppc64le
 and s390x, macOS on aarch64, Windows on x86-64, and a board with a Cortex-M3. Lyren builds its own tools on
-x86-64 Linux and aarch64 macOS. The others run programs so far.
+x86-64 Linux and aarch64 macOS, and [packs them](../.x/setup.md#on-linux-aarch64) for aarch64 Linux.
+The others run programs so far.
 
 ### Owned memory
 

@@ -185,6 +185,29 @@ that has no other program in `/bin` and `/usr/bin`. The [distributions
 workflow](../.github/workflows/distributions.yml) does the same on Alpine, Ubuntu 22.04
 and Fedora. The [native suites](../tests/compiler/native/README.md) still need GNU `env`.
 
+## On Linux AArch64
+
+`lyr` runs there, but `./x boot` does not yet. Make the package on Linux x86-64 after a
+boot and copy the directory over. It needs no other file of the checkout.
+
+```sh
+./x boot
+bash .x/arm_pack.sh lyr-arm64
+```
+
+Then `lyr-arm64/lyr` is the command on the other machine. Every program goes through
+[Coda](../coda/README.md) there, since the [linker of B0](../lyren/compiler/backends/native/README.md)
+writes for x86-64 only. So three things differ from `lyr` on x86-64:
+
+- A program that Coda refuses does not build. No generator takes over.
+- `lyr build --steps N` is refused, since only programs of B0 count their steps.
+- The package lacks the guard of `--b0-wasi`.
+
+`lyr build --target aarch64_linux FILE...` makes a program for AArch64 on any other host.
+
+To try the package under QEMU, the kernel has to hand the opened program to the emulator,
+which is the flag `O` of `binfmt_misc`. Without it a `.config.lyr` stops with C17.
+
 ## On Windows
 
 1. Run `wsl --install` as administrator and restart.

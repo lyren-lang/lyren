@@ -1,0 +1,122 @@
+// Make the package for Linux on aarch64 from an install on Linux x86-64:
+//
+//     arm_pack INSTALL OUT JOBS
+//
+// INSTALL has the texts of all tools in `units`, from which its own programs come. C0 and
+// bind read them as in pack.lyr, and then each goes through Coda: lift asks for the calls
+// of Linux on aarch64 and aarch64_linux writes the program. Coda has to take every tool,
+// since no other lowerer writes for that processor. arm_pack.sh starts it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let place := new (
+  from : u32,
+  out  : u32,
+)
+
+let stage := (
+  | all_filters
+  | all_processes
+)
+
+// The two programs of Coda and the filters of pack.lyr.
+let filter_total := 2 + listed_count + 7
+
+let main : u32 -> u32 :=
+  | _ -> (
+    let place (from := from, out := out) := here 0;
+    let dir     := under out "workspace-tools";
+    let it      := new_crew (jobs_of (arg 3));
+    let texts   := append (under out "units\t") (under out "unit_files\t");
+    let lowered := append (lowered_dir out) (literal "\t");
+    let _       := system_call "mkdir\t-p\t" (cat texts lowered dir);
+    let _       := run_stage it all_filters filter_total;
+    let _       := make_system out dir;
+    let _       := run_stage it all_processes process_count;
+    let link    := append (literal "workspace-tools/lyr\t") (under out "lyr");
+    system_call "ln\t-sf\t" link
+  )
+
+let here : u32 -> place :=
+  | _ -> (
+    let _ := initialize_driver 0;
+    place (from := arg 1, out := arg 2)
+  )
+
+let turn_of : stage -> u32 -> u32 -> turn :=
+  | _ _ _ -> has_turn
+
+let early_tool : place -> u32 -> u32 -> u32 :=
+  | _ _ _ -> 0
+
+let do_job : place -> stage -> u32 -> u32 :=
+  | at all i -> match all with
+    | all_filters   -> make_filter  at i
+    | all_processes -> make_process at i
+
+let make_filter : place -> u32 -> u32 :=
+  | at i -> (
+    let place (from := from, out := out) := at;
+    let name := filter_name i;
+    let text := file (under (under from "units") name);
+    let tool := match i with
+      | 1 -> "bind"
+      | _ -> "c0_wide";
+    make_tool from out tool name text |> write_identity
+  )
+
+// The largest come first.
+let filter_name : u32 -> bytes :=
+  | i -> match i - 2 with
+    | _ when i = 0 -> "lift"
+    | _ when i = 1 -> "optimize"
+    | k when k < listed_count -> (
+      let (name, _) := listed_unit (listed_count - 1 - k);
+      name
+    )
+    | k -> match k - listed_count with
+      | 0 -> "c0"
+      | 1 -> "c0_wide"
+      | 2 -> "filter"
+      | 3 -> "lower"
+      | 4 -> "bind"
+      | 5 -> "link"
+      | _ -> "fmt_next"
+
+// lyr has the host module of this processor, and lyr-tools the digest of its checker.
+let make_process : place -> u32 -> u32 :=
+  | at i -> (
+    let place (from := from, out := out) := at;
+    let start := under from "start";
+    let name  := process_name i;
+    let text  := match i with
+      | 0 -> linux_driver muted "linux_arm64.lyr\t" |> unit_file out start name
+      | 1 -> tool_file out (under out "workspace-tools") start "query.lyr\t"
+      | _ -> under (under from "units") name;
+    make_tool from out "bind" name (file text) |> identify_process i
+  )
+
+let make_tool : u32 -> u32 -> bytes -> bytes -> u32 -> u32 :=
+  | from out compiler name text -> (
+    let tools := under from "workspace-tools";
+    let image := compile_unit (literal name) (under tools compiler) text;
+    let _     := log (cat (literal "Building ") (literal name) (lf 0));
+    match append (literal "A") image
+      |> code_through tools (target_name aarch64_linux) name with
+      | given code -> save_process (under out "workspace-tools") name code
+      | refused (program, why) -> (
+        let _ := refusal_line name program why;
+        fail "Coda makes no program for aarch64 of this tool.\n"
+      )
+  )
+
+let make_system : u32 -> u32 -> u32 :=
+  | out dir -> (
+    let text   := tool_module "sys_arm64.lyr" |> unit_text;
+    let tools  := under (arg 1) "workspace-tools";
+    let image  := compile_unit (literal "lyr-sys") (under tools "c0") text;
+    let writer := run_filter (under tools "filter") image |> save_process out "sys";
+    let _      := run_filter writer 0 |> save_process dir "lyr-sys";
+    system_call "rm\t" writer
+  )

@@ -48,7 +48,8 @@ C0 and the filter lowerer (`install_system` builds `lyr-sys` and `lyr-guard`; `p
 feeds `lyr-tools` [through Coda](../../../../coda/lift/README.md#processes) in `./x boot`
 or the process linker in tests):
 - `lyr-sys` (`771` bytes, `0700`): C0-compile `linux_x64.lyr` + `sys.lyr`, lower with
-  filter lowerer, run with empty stdin.
+  filter lowerer, run with empty stdin. [sys_arm64.lyr](sys_arm64.lyr) writes the one for
+  Linux on aarch64, which [arm_pack.sh](../../../../.x/arm_pack.sh) packs.
 - `lyr-guard` (`963` bytes, private to [WASI B0 dispatch](../../wasi_worker.md#runtime-limits)):
   same with [guard.lyr](guard.lyr).
 - `lyr-tools`: `tool_source` joins common prefix, `lyren/std/text/utf8.lyr`, generated
