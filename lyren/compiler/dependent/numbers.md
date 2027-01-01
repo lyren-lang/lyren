@@ -476,9 +476,17 @@ The [editor regression](../../../tests/compiler/evidence/corpus.lyr)
 uses a 640-limb divisor and compares an exact case with its predecessor.
 
 For longer quotients, `high_first` makes a private copy of the dividend.
-Read each input digit once and replace it with its quotient digit.
-The links stay in order until `trimmed` drops leading zeros and reverses
-the remaining digits. The input and any shared suffixes stay intact.
+A positive divisor with k+1 limbs is at least B^k. The first k high
+digits of the dividend together are smaller than B^k. Use them as
+the initial remainder without comparing each prefix with the divisor.
+The next digit can already give an exact match. For a one-limb divisor
+start with zero as usual.
+
+Replace each remaining digit with its quotient digit. The links stay in
+order until `trimmed` drops any leading zero and reverses the remaining
+digits. The input and any shared suffixes stay intact. The editor test
+divides `(10^27000 + 1)*(10^9 + 1)` by `10^27000 + 1` and rejects the
+same dividend plus one.
 
 Mark the arena after making the copy. An exact division can release
 all later records through `release_scratch` before constructing the
