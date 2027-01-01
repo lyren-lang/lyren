@@ -78,6 +78,9 @@ options, results, sums, tuples or of a type with arguments has such a row for th
 under its own node. So has a `let` without a written type under the name that it binds,
 if its value is of such a type and leaves a part open or ends in arms, and so has a
 `comptime e` of such a type or of an array of them under its own node.
+A cell in one of these types has the head `17, 0, 1` followed by its
+element type. For example, `ok 5` needs the error type of
+`result u32 (cell u32)` even though the value holds no cell.
 A numeral whose uses settle a closed `fin n` has no number form. Its
 standalone row names the number node under any sign and gives the words
 `14, n, 0`. The [generator](../generate/told.lyr) reads the bound when
