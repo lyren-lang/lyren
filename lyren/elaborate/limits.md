@@ -81,13 +81,13 @@ unsupported if either tree bound would be exceeded or if it has used the
 16 slots for these readings.
 
 S0 keeps allocations until the filter exits. The 9 MiB include 65,536 bytes
-for frames, 3,367,244 for the tree and spellings, 1,868,688 for the checker
+for frames, 3,367,244 for the tree and spellings, 1,872,792 for the checker
 and at most 335,836 for the callee walk. Each pass clears the walk's header
 and declaration rows. Stack entries and hidden names are written before use.
 
 All readings in both orders share one 409,600-byte allowance for multi-word
 sum payloads, dictionary marks and repeated byte literals. Running out gives
-`limit types`. This leaves 3,390,280 bytes for the image tags and spare room.
+`limit types`. This leaves 3,386,176 bytes for the image tags and spare room.
 Charge new allocations to `reserve_reading` before constructing them. A sum
 payload of two or more words takes four bytes per word. A selector step
 reserves 80 bytes for its own temporaries. Combining two periodic operands

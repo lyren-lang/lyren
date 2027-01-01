@@ -75,11 +75,15 @@ it.
   input, so `scale {a := u8} 4 x` gives `n` the 4. A type parameter is no value
   of the program, and `comptime e` may name it. A `comptime` inside braces is
   `unsupported type`.
-- An effect of `e` other than `fail`, `log` and those of the [host](host.md), as
-  the `alloc` of a recursive constructor, is `unsupported effects`.
-  [Confined storage](../.x/spec/52-comptime.md#effects-and-private-storage)
-  needs evidence about regions and captures. Some [private cells](../.x/tests/effects/staging/local.lyr)
-  already run when the local effect has been discharged.
+- A [private cell](../.x/tests/effects/staging/local.lyr) may be read and
+  written during the build. A result containing a cell, even inside a product
+  or sum, is `rejected stage` at `comptime`. A closure may keep a copied value.
+- For a direct call with a coarse `/ state` row the checker uses the completed
+  definition of a single clause taking one `ref {r} (cell t)`. Its accesses
+  must be private or through `r`. A forwarding helper carries that evidence
+  to its own caller. An unfinished recursive call, a callback or a shared
+  cell cannot establish [confinement](../.x/spec/52-comptime.md#effects-and-private-storage).
+  Unconfined state gives `rejected effect`. Ordinary calls keep the written row.
 - A `comptime` that applies to nothing, as in `g comptime x`, is
   `unsupported type`, and so is then every other use in the unit.
 
