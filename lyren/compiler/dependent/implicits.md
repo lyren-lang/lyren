@@ -91,7 +91,14 @@ A later argument can supply its type if it is a local name or a
 taking `p (n + m)` and `p m` can infer `m = w.0` and `n = a`. For nested
 fields, open each component type at the preceding projections.
 
-Read the type without visiting the argument or charging a use. A
+A call of such a name or projection can also supply its result type.
+For example, `f 0 1` supplies `p b` when `f : nat -> nat -> p b`.
+Each applied input must be positional and explicit. A bounded
+[scan](terms.lyr) must show that none of their binders occur in the
+result at this arity. For `g : ∀ (k : nat) -> p k -> p b`, the call
+`g a x` supplies `p b` but `g a` alone cannot supply `p a -> p b`.
+
+Read the type without checking the argument or charging a use. A
 missing field or a computed receiver such as `(id w).data` occupies its
 slot without contributing a type. Do not cross a named argument or an
 intervening implicit input, or substitute an unchecked argument. All

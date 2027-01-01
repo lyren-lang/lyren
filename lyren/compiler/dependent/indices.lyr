@@ -102,8 +102,8 @@ let suffix : bytes -> u32 -> u32 -> [u32] -> [u32] :=
     | _ when outer = site -> args
     | _                   -> suffix b site (first b outer) [second b outer, ..args]
 
-// Stop at a named or implicit input. A computed argument still occupies
-// its slot. Do not substitute any unchecked argument for a binder.
+// Stop at a named or implicit input. Even an argument whose type
+// is unknown occupies its slot.
 let evidence :
   bytes -> u32 -> u32 -> [u32] -> u32 -> u32 -> [(u32, u32)] -> [(u32, u32)] :=
   | b env ty args goal wait acc -> match args with
@@ -115,10 +115,9 @@ let evidence :
       | 11 when tag_of b arg = 20   -> reverse_into acc []
       | 11 when tells b wait ty     -> []
       | 11 -> (
-        let local := local_argument b env arg [];
-        let next  := match tag_of b local with
-          | 19 -> [(second b ty, second b local), ..acc]
-          | _  -> acc;
+        let next := match later_type b env arg 0 with
+          | 0      -> acc
+          | actual -> [(second b ty, actual), ..acc];
         evidence b env (third b ty) rest goal wait next
       )
       | _  -> reverse_into acc []
@@ -129,6 +128,40 @@ let tells : bytes -> u32 -> u32 -> bool :=
   | b wait ty -> match wait with
     | 0 -> false
     | _ -> terms.scan b wait 0 (second b ty) 48 = 0
+
+// Only read a local head and the number of positional arguments.
+// An unchecked argument cannot be substituted into the result.
+let later_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b env arg count -> match tag_of b arg with
+    | 10 when tag_of b (second b arg) = 20 -> 0
+    | 10 -> later_type b env (first b arg) (count + 1)
+    | _  -> (
+      let local := local_argument b env arg [];
+      match tag_of b local with
+        | 19 -> (
+          let ty := second b local;
+          fixed_result b ty (after_inputs b ty count)
+        )
+        | _  -> 0
+    )
+
+let after_inputs : bytes -> u32 -> u32 -> u32 :=
+  | b ty count -> match count with
+    | 0 -> ty
+    | _ -> match tag_of b ty with
+      | 11 when implicit_input b ty -> 0
+      | 11 -> after_inputs b (third b ty) (count - 1)
+      | _  -> 0
+
+// An intervening input may depend on an earlier one. Only the
+// result at this arity has to be independent of all applied inputs.
+let fixed_result : bytes -> u32 -> u32 -> u32 :=
+  | b ty result -> match result with
+    | 0 -> 0
+    | _ when ty = result -> result
+    | _ when 0 < terms.scan b (first b ty) 0 result 48 ->
+      fixed_result b (third b ty) result
+    | _                                                -> 0
 
 let reverse_into : [(u32, u32)] -> [(u32, u32)] -> [(u32, u32)] :=
   | pairs acc -> match pairs with
