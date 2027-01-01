@@ -187,14 +187,13 @@ Program stdout prints first (ending with newline), then answer, then `spent N` i
 | `return A...` / `return_as K A...` | 0 | Signed results (`i64` as two halves); [multi-outcome](owned.md#in-the-interpreter) |
 | `trap` / `stop N` / `race N` / `exhausted` | 0 | Trap / exit status / [thread data race](threads.md#in-the-interpreter) at byte `N` / budget exhausted |
 | `inconclusive fuel` | 0 | Out of fuel or interpreter step limit |
-| `inconclusive room` | 0 | Frame stack > 342,304 B (16 + 8/value; tail calls reuse frames), more than 990,000 B of code or 78,600 blocks, flat memory > 240 pages or use of bytes beyond page 208 (202 with [vectors](vectors.md#in-the-interpreter)), more than 189 pages with [owned memory](owned.md#in-the-interpreter), less with [threads](threads.md#in-the-interpreter)), or start data overflow |
+| `inconclusive room` | 0 | Frame stack > 342,304 B (16 + 8/value; tail calls reuse frames), more than 990,000 B of code or 78,600 blocks, use of bytes beyond page 208 (202 with [vectors](vectors.md#in-the-interpreter)), more than 189 pages with [owned memory](owned.md#in-the-interpreter), less with [threads](threads.md#in-the-interpreter)), or start data overflow |
 | `inconclusive import` / `stream` | 0 | Foreign [import](imports.md) present / `send` to stream other than 1 |
 | `D...`, `P...`, `G...`, `unsupported size` | 1 | Module [refusal](#refusals) (offsets from module start) |
 | `malformed request` / `unknown export` / `wrong number of inputs` | 1 | Request error |
 
 For a module without threads, the interpreter can run a small input even when a narrow
-scalar module reserves up to 15 MiB (240 pages) or a `memory wide` module declares more
-than 4 GiB. Only the first 208 pages have storage, or 202 with vectors, or 183 with owned
+scalar module reserves up to 4 GiB (65,536 pages) or a `memory wide` module declares more. Only the first 208 pages have storage, or 202 with vectors, or 183 with owned
 memory. The declared size decides whether an access traps in exact 64-bit arithmetic. A
 valid access beyond the stored prefix gives `inconclusive room` before any byte of the
 action is read or written. An empty range at the declared end fits. Start data must fit
