@@ -86,12 +86,17 @@ let eff_pack_error : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match low with
       | 0 -> eff_pack_cols e f ty vs cs cn at
       | _ -> (
-        let t     := resolve e ty;
-        let words := ir_vlist_start f;
-        let _     := ir_vlist_push e f (ir_vlist_at f vs) at;
-        let _     := eff_join_words e f t (vs + 1) 0 0 (low - 1)   at;
-        let _     := eff_join_words e f t (vs + 1) 1 0 (all - low) at;
-        eff_push_shared e f words (low, all) cs cn at
+        let t    := resolve e ty;
+        let wide := eff_kind_count f cs (cs + cn) coda_i32;
+        let high := all - low;
+        // The return list already starts with the failure tag. Each class must
+        // fill its columns before the next one starts.
+        let _ := ir_vlist_push e f (ir_vlist_at f vs) at;
+        let _ := eff_join_words e f t (vs + 1) 0 0 (low - 1) at;
+        let _ := coda_push_zeros e f (cs + low) (wide - low) at;
+        let _ := eff_join_words e f t (vs + 1) 1 0 high at;
+        let _ := coda_push_zeros e f (cs + wide + high) (cn - wide - high) at;
+        cn
       )
   )
 
@@ -154,31 +159,6 @@ let eff_class : u32 -> u32 :=
     | true  -> kind % 2
     | false -> 2
 
-// Put the shared words into the columns of a function. Those of 64 bits follow all of
-// 32, including those of the successful result. Any other column is zero.
-let eff_push_shared :
-  bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> u32 :=
-  | e f words shape cs cn at -> (
-    let wide := eff_kind_count f cs (cs + cn) coda_i32;
-    let _    := eff_push_columns e f words shape wide cs 0 cn at;
-    cn
-  )
-
-let eff_push_columns :
-  bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e f words shape wide cs i cn at -> match i < cn with
-    | false -> 0
-    | true  -> (
-      let (low, all) := shape;
-      let v := match true with
-        | _ when i < low              -> ir_vlist_at f (words + i)
-        | _ when i < wide             -> eff_zero_word e f coda_i32 at
-        | _ when i - wide < all - low -> ir_vlist_at f (words + low + i - wide)
-        | _                           -> eff_zero_word e f (ir_atype_get f (cs + i)) at;
-      let _ := ir_vlist_push e f v at;
-      eff_push_columns e f words shape wide cs (i + 1) cn at
-    )
-
 // A payload that owns nothing in the frame of the callee stays shared across cleanup if
 // the function around returns the failure. Its row may give the failure another tag or
 // other columns.
@@ -213,6 +193,31 @@ let eff_raise_columns : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32
         ir_end_return f out (n + 1)
       )
   )
+
+// Put the shared words into the columns of a function. Those of 64 bits follow all of
+// 32, including those of the successful result. Any other column is zero.
+let eff_push_shared :
+  bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> u32 :=
+  | e f words shape cs cn at -> (
+    let wide := eff_kind_count f cs (cs + cn) coda_i32;
+    let _    := eff_push_columns e f words shape wide cs 0 cn at;
+    cn
+  )
+
+let eff_push_columns :
+  bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f words shape wide cs i cn at -> match i < cn with
+    | false -> 0
+    | true  -> (
+      let (low, all) := shape;
+      let v := match true with
+        | _ when i < low              -> ir_vlist_at f (words + i)
+        | _ when i < wide             -> eff_zero_word e f coda_i32 at
+        | _ when i - wide < all - low -> ir_vlist_at f (words + low + i - wide)
+        | _                           -> eff_zero_word e f (ir_atype_get f (cs + i)) at;
+      let _ := ir_vlist_push e f v at;
+      eff_push_columns e f words shape wide cs (i + 1) cn at
+    )
 
 // The shared words as they stand in the columns from the value tag on.
 let eff_shared_words :
