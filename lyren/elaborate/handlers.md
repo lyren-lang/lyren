@@ -130,11 +130,13 @@ A clause literal can leave such a promise unanswered only if a full call
 applies it directly or a local `let` binds it directly. Parentheses around
 the clause make no difference. The call must pass the promise on, and
 each use of the local name must satisfy the same direct call rule.
+For an annotated `let`, the written type must carry the promise. A mark
+on the clause parameter alone is invisible to callers of the local name.
 Otherwise the checker reports `unsupported effects`, even for an inline
 argument such as `pass f (| g -> g ())`. A clause that answers the request
 itself, as in `pass f (| g -> with soon (g ()))`, can still be passed
-as a value. See [EFF.ROW.874–875](../.x/tests/effects/rows/steady.lyr) and
-[EFF.ROW.876–877](../.x/tests/effects/rows/answers.lyr).
+as a value. See [EFF.ROW.874 and 878](../.x/tests/effects/rows/steady.lyr) and
+[EFF.ROW.875–877](../.x/tests/effects/rows/answers.lyr).
 
 The checker follows curried arrows through the last argument. If a record,
 tuple or other result contains a function that takes such a callback, even
