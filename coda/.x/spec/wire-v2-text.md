@@ -121,7 +121,8 @@ Declarations inside `coda 2 { ... }` appear in the following source order (each 
 group omitted when empty):
 
 ```text
-memory <pages>                                 // 1..65536
+memory <pages>                                 // 1..65536 (i32 addresses)
+memory wide <pages>                            // 65537..4294967296 (i64 addresses)
 room   <bytes>                                 // 1..2147483647
 shape  #<k> := <size>@<align> { <offset>: child #<j>, ... }
 type   #<k> := <type>

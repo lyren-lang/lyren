@@ -291,7 +291,7 @@ These lines are no verdict about a module:
 
 | Answer | Reason |
 | --- | --- |
-| `unsupported profile` | The module has a [volatile access](owned.md#shared-grants). Also a module with [F4](roots.md) for each tool but `verify`, `evaluate` and `coda_dis`, and one with F2 in which the reader has found no fault, for each tool but [`verify`](owned.md), `evaluate` and `coda_dis` |
+| `unsupported profile` | The module has a [volatile access](owned.md#shared-grants). Also a module with [F4](roots.md) or [wide addresses](../.x/spec/host.md#11a-wide-addresses) for each tool but `verify`, `evaluate`, `coda_asm` and `coda_dis`, and one with F2 in which the reader has found no fault, for each tool but [`verify`](owned.md), `evaluate` and `coda_dis` |
 | `unsupported feature` | A feature with a right name that the graph does not have |
 | `unsupported export` | An export for C. The graph has no such form |
 | `unsupported import` | A service for the environment, or a name for WebAssembly with other characters than printable ASCII without `"` and `\` |

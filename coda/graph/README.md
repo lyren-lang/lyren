@@ -76,7 +76,7 @@ All operators also have [ASCII aliases](../.x/spec/wire-v2-text.md#4-canonical-u
 
 ### Actions
 
-Inputs/results are `i32` except `ld64`/`st64` (`i64`); addresses and counts are unsigned. Memory actions require `memory PAGES` (65,536-byte pages); `enter`/`leave`/`room` require `room BYTES` (`1..2147483647`). See [memory-bounds example](../examples/README.md#memory-bounds).
+Inputs/results are `i32` except `ld64`/`st64` (`i64`) and flat addresses in a `memory wide PAGES` (`65,537..4,294,967,296`) module (`i64`; [wide addresses](../.x/spec/host.md#11a-wide-addresses)); addresses and counts are unsigned. Memory actions require `memory PAGES` or `memory wide PAGES` (65,536-byte pages); `enter`/`leave`/`room` require `room BYTES` (`1..2147483647`). See [memory-bounds example](../examples/README.md#memory-bounds).
 
 | Action | Inputs | Result and effect |
 | --- | --- | --- |
@@ -125,7 +125,7 @@ Decode errors start with `D` ([wire.md](wire.md#answers)), text errors with `T` 
 | `G10` / `G11` | Reference to import or in export signature / invalid [atomic order](atomics.md#orders) (checked before `G7`) |
 | `G12`–`G14` | Invalid [thread](threads.md#refusals) (import, non-void, or with `spend`), [vector](vectors.md#instructions) export (`G13@exports.NAME`), or unguarded/exported [feature-gated](features.md#guarded-functions) function |
 
-**Graph limits:** 8,192 functions and imports combined; 81,920 name bytes (+1/name); 4,096 blocks/fn; 65,535 instrs/block; 16,384 values/fn; 1,024 switch cases; 240,000 cells/fn (2-byte cells, [code.lyr](code.lyr); `sum` takes 45); 1,200,000 cells/module; 65,536 memory pages (4 GiB); 16,777,216 start-data bytes.
+**Graph limits:** 8,192 functions and imports combined; 81,920 name bytes (+1/name); 4,096 blocks/fn; 65,535 instrs/block; 16,384 values/fn; 1,024 switch cases; 240,000 cells/fn (2-byte cells, [code.lyr](code.lyr); `sum` takes 45); 1,200,000 cells/module; 65,536 narrow or 2^32 wide memory pages (4 GiB / 256 TiB); 16,777,216 start-data bytes.
 
 **Work budget:** Native tools get 5B instruction units per MiB requested. Work = cells + 16×(blocks + imports) + call results + [signatures](references.md#limits). `verify` requests 13 MiB and refuses > 1,900,000 work (counting 1 per 25 [start-data](data.md) bytes) as `unsupported size` (≤ 28,000 units/work). In Dec 2026, the largest repo tool ([generator](../../lyren/generate/README.md), 249,693 records) took 532,000 cells / 808,000 work (642,000 / 992,000 post-passes); [C0's max image](../../lyren/bootstrap/b0/README.md#length) (557,056 records) scales to ~1,430,000 cells / 2,220,000 work. Native lowerers can split across [several runs](../machine/README.md#several-runs).
 
@@ -192,13 +192,13 @@ Program stdout prints first (ending with newline), then answer, then `spent N` i
 | `D...`, `P...`, `G...`, `unsupported size` | 1 | Module [refusal](#refusals) (offsets from module start) |
 | `malformed request` / `unknown export` / `wrong number of inputs` | 1 | Request error |
 
-For a module without threads or owned memory, the interpreter can
-run a small input even when the module reserves up to 15 MiB for larger
-ones. Only the first 208 pages have storage, or 202 if it has vectors. The declared size decides
-whether an access traps. A valid access beyond the stored prefix gives
-`inconclusive room` before any byte of the action is read or written.
-An empty range at the declared end fits. Start data must fit the prefix
-before execution begins. See the [page checks](../../tests/compiler/coda/graph/pages.txt).
+For a module without threads, the interpreter can run a small input even when a narrow
+scalar module reserves up to 15 MiB (240 pages) or a `memory wide` module declares more
+than 4 GiB. Only the first 208 pages have storage, or 202 with vectors, or 183 with owned
+memory. The declared size decides whether an access traps in exact 64-bit arithmetic. A
+valid access beyond the stored prefix gives `inconclusive room` before any byte of the
+action is read or written. An empty range at the declared end fits. Start data must fit
+the prefix before execution begins. See the [page checks](../../tests/compiler/coda/graph/pages.txt).
 
 `evaluate` requests 15 MiB (max 800,000 work) and caps self-cost at `3,000,000 - 2×work` steps: 1 step normally; `&`/`|`/`⊕` (and `armw`) = 2 (`i32`) or 3 (`i64`); `i64` div = 9; floats = [1–8](floats.md#in-the-interpreter); edge/tail call = `1 + args`; call/ref-call/return = `1 + vals/2`; `send` = `1 + bytes`; `mcpy`/`mfill` = `1 + ceil(bytes/32)`; switch = edge + `ceil(skipped_cases/5)`.
 

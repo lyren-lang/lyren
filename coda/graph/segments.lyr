@@ -7,7 +7,7 @@
 // only checks them. The most that the format allows is more than a tool can keep.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -39,12 +39,23 @@ let {pub} end : bytes -> u32 :=
 let {pub} address : bytes -> u32 -> u32 :=
   | b at -> cells.load4 b at
 
+let {pub} address_high : bytes -> u32 -> u32 :=
+  | b at -> match get (b, places.wide_memory) with
+    | 0 -> 0
+    | _ -> cells.load4 b (at + 4)
+
 // The place of a segment's bytes. The next segment stands right behind them.
-let {pub} content : u32 -> u32 :=
-  | at -> at + 8
+// Narrow modules store (addr: u32, len: u32); wide modules store (lo, hi, len).
+let {pub} content : bytes -> u32 -> u32 :=
+  | b at -> at + header_size b
 
 let {pub} after : bytes -> u32 -> u32 :=
-  | b at -> content at + cells.load4 b (at + 4)
+  | b at -> content b at + cells.load4 b (at + header_size b - 4)
+
+let header_size : bytes -> u32 :=
+  | b -> match get (b, places.wide_memory) with
+    | 0 -> 8
+    | _ -> 12
 
 // End a tool that has to write segments which it could not keep.
 let {pub} must_fit : bytes -> u32 :=
@@ -62,28 +73,80 @@ let {pub} must_be_none : bytes -> u32 :=
 // sum can start again at zero here. check.lyr refuses data without a memory, so any address
 // will do until then, and the last one is then the largest number.
 let {pub} is_inside : bytes -> u32 -> u32 -> bool :=
-  | b at n -> (
-    let last := 65536 * cells.load4 b places.memory - 1;
-    match last < at with
+  | b at n -> is_inside_wide b at 0 n
+
+let {pub} is_inside_wide : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b low high n -> (
+    let pages := cells.load4 b places.memory;
+    let top   := get (b, places.memory_high);
+    match pages + top with
+      | 0 -> match high with
+        | 0 -> match 4294967295 - (n - 1) < low with
+          | true  -> false
+          | false -> true
+        | _ -> false
+      | _ -> (
+        let size_lo := pages % 65536 * 65536;
+        let size_hi := pages / 65536 + top * 65536;
+        fits_size low high n size_lo size_hi
+      )
+  )
+
+let fits_size : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | low high n size_lo size_hi -> match size_hi with
+    | 0 when size_lo < n -> false
+    | _ -> (
+      let borrow := match size_lo < n with
+        | true  -> 1
+        | false -> 0;
+      at_most_wide low high (size_lo - n) (size_hi - borrow)
+    )
+
+let at_most_wide : u32 -> u32 -> u32 -> u32 -> bool :=
+  | low high lim_lo lim_hi -> match high < lim_hi with
+    | true  -> true
+    | false -> match lim_hi < high with
       | true  -> false
-      | false -> match last - at < n - 1 with
+      | false -> match lim_lo < low with
         | true  -> false
         | false -> true
-  )
 
 // Keep the address and the length of a segment with room for its bytes, which come behind
 // all lengths, unless there is no room for them.
 let {pub} set_apart : bytes -> u32 -> u32 -> u32 :=
-  | b at n -> match place b with
+  | b at n -> set_apart_wide b at 0 n
+
+let {pub} set_apart_wide : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b low high n -> match place b with
     | 0  -> 0
-    | to -> match content to + n with
+    | to -> match content b to + n with
       | past when cells.load4 b (cells.load4 b places.data) < past -> set_end b 0
       | past when meets_types b past -> set_end b 0
       | past -> (
-        let _ := cells.store4 b to at;
-        let _ := cells.store4 b (to + 4) n;
+        let _ := cells.store4 b to low;
+        let _ := match get (b, places.wide_memory) with
+          | 0 -> cells.store4 b (to + 4) n
+          | _ -> (
+            let _ := cells.store4 b (to + 4) high;
+            cells.store4 b (to + 8) n
+          );
         set_end b past
       )
+
+// Whether (low, high) is at or behind the end of the previous segment.
+let {pub} is_behind_wide : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b least_lo least_hi low high -> match total b with
+    | 0 -> true
+    | _ -> at_most_wide least_lo least_hi low high
+
+// Add a segment length to its 64-bit starting address.
+let {pub} next_address : u32 -> u32 -> u32 -> (u32, u32) :=
+  | low high n -> (
+    let carry := match 4294967295 - low < n with
+      | true  -> 1
+      | false -> 0;
+    (low + n, high + carry)
+  )
 
 // Whether the segments stand in the place that the tool has named, up to now.
 let {pub} are_kept : bytes -> bool :=
