@@ -1,10 +1,11 @@
-// lyr test --coverage and --mutate on a suite in the full dialect. The reference
-// evaluator runs it, which knows each body that it starts, so the unit stays as it is.
-// next_arms of lyren/compiler/inspect finds the arms and the changes in the joined source,
-// and the reports are those of coverage.lyr and mutation.lyr.
+// lyr test --coverage and --mutate on a suite in the full dialect. next_arms of
+// lyren/compiler/inspect finds the arms and the changes in the joined source, and the
+// reports are those of coverage.lyr and mutation.lyr.
 //
-// The evaluator has limits and no machine around it, see lyren/interpret. A suite that
-// needs more runs as a native program only, under lyr test alone.
+// For --coverage the suite runs as a native program, which says itself which bodies it
+// started, see covered_runs.lyr. For --mutate the reference evaluator runs it, which knows
+// them, so the unit stays as it is. It also takes a suite that the direct compiler refuses.
+// It has limits and no machine around it, see lyren/interpret.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(alloc, bytes, size)
@@ -38,36 +39,55 @@ let change_verdict := (
   | no_unit
 )
 
-// target is the label of the suite, or 0 for a file, which needs no graph.
-let inspect_full : run_choice -> u32 -> u32 -> u32 -> u32 :=
-  | runs graph path target -> match runs with
+// target is the label of the suite, or 0 for a file, which needs no graph. dir is where
+// lyr test runs the suite.
+let inspect_full : run_choice -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | runs (dir, graph) path target -> match runs with
     | plain_runs    -> 0
     | profiled_runs -> fail "lyr test --profile reads suites in S0 only."
     | covered_runs records -> (
-      let run := follow_suite graph path target;
-      let _   := keep_record records (full_record run target);
-      must_pass run test_failure
+      let suite := open_suite graph path target (way_to for_host |> native_aim);
+      match covered_program dir suite with
+        | as_evaluated why -> (
+          let run := follow_suite suite;
+          let _   := keep_record records (full_record run target);
+          must_pass run why test_failure
+        )
+        | as_program place -> (
+          let opened_suite (files, source, _, _) := suite;
+          let (begun, lost) := covered_bodies dir place suite;
+          let run := followed (files, source, begun, 0, 0);
+          let _   := keep_record records (full_record run target);
+          match lost with
+            | 0 -> 0
+            | _ -> fatal 0 0 lost
+        )
     )
     | mutated_runs common  -> (
-      let run := follow_suite graph path target;
-      let _   := must_pass run changes_need_pass;
+      let run := open_suite graph path target for_value |> follow_suite;
+      let _   := must_pass run no_direct_reason changes_need_pass;
       let followed (_, source, _, _, taken) := run;
       let changes := inspection "next_arms" "m" source;
       let known   := cat (literal ".\n") (full_record run target) changes;
       report_changes (in_source (source, taken < 1000000)) known common
     )
 
-let follow_suite : u32 -> u32 -> u32 -> followed :=
-  | graph path target -> (
+let open_suite : u32 -> u32 -> u32 -> unit_aim -> opened_suite :=
+  | graph path target aim -> (
     let _     := every_case 0;
     let named := alloc 4;
     let _     := store_word named 0 path;
     let unit  := match target with
       | 0 -> unit_from named 0
       | _ -> target_unit graph target path;
-    let files  := with_library unit;
-    let source := joined_source files;
-    let trace  := ran (accepted_unit files source for_value) "T" (literal "");
+    let files := with_library unit;
+    let (source, cut) := joined_input files;
+    opened_suite (files, source, cut, accepted_unit files source aim)
+  )
+
+let follow_suite : opened_suite -> followed :=
+  | (opened_suite (files, source, _, unit)) -> (
+    let trace := ran unit "T" (literal "");
 
     // Behind the letter are the steps, the length of the source and a byte for each of
     // its places.
@@ -80,13 +100,31 @@ let follow_suite : u32 -> u32 -> u32 -> followed :=
   )
 
 // A wrong expectation ends the program with 1. What else stops a run is shown.
-let must_pass : followed -> bytes -> u32 :=
-  | (followed (files, _, _, rows, _)) hint -> (
+let must_pass : followed -> direct_reason -> bytes -> u32 :=
+  | (followed (files, _, _, rows, _)) why hint -> (
     let (status, found) := told_status rows;
     match length found with
       | 0 -> ensure (status = 0) hint
-      | _ -> explain files found
+      | _ -> explain files (row_of_suite files why found)
   )
+
+// The evaluator has no host. Its hint names options of lyr run that lyr test does not
+// take, so say what the suite needs here.
+let row_of_suite : bytes -> direct_reason -> u32 -> u32 :=
+  | files why row -> match starts row "N35" with
+    | false -> row
+    | true  -> (
+      let end := find_byte (buffer row) 0 (length row) 9;
+      match end < length row with
+        | false -> row
+        | true  -> (
+          let note := direct_note files why;
+          let hint := match length note with
+            | 0 -> literal "lyr test alone runs the suite as a native program"
+            | _ -> append (literal "Coverage needs a native program, but ") note;
+          cat (slice row 0 end) (literal "\t") (append hint (literal ".\n"))
+        )
+    )
 
 // The places of the joined source are those of the record, so no line of it moves.
 let full_record : followed -> u32 -> u32 :=

@@ -92,11 +92,15 @@ targets: 2 passed
 - The checker erases a [refinement predicate](../elaborate/refinements.md).
   Neither coverage nor mutation testing counts its clauses. A function declared with
   the name `refine` still counts.
-- **The evaluator runs the suite**, not a native program, so its
-  [limits](../interpret/README.md#limits-and-cost) hold: 2,000,000 steps, 120 nested
-  evaluations and no [host](../std/next/README.md). A suite that needs more passes under
-  `lyr test` alone. Here the report has what ran up to there, a row says which limit it
-  was, and the command fails. [deep.lyr](../../tests/coverage/full/deep.lyr) is one.
+- **The suite is the native program** of `lyr test` with a counter at each clause. So its
+  tests read the same files and the same standard input, and they have the same clocks,
+  tasks and processes. [host.lyr](../../tests/coverage/full/host.lyr) has one of each.
+- **The evaluator** runs only a suite without a native program, such as
+  [refused.lyr](../../tests/coverage/full/refused.lyr). Its
+  [limits](../interpret/README.md#limits-and-cost) hold then: 2,000,000 steps, 120 nested
+  evaluations and no [host](../std/next/README.md). If the suite needs more, the report has
+  what ran up to there, a row says what was missing, and the command fails. The row for an
+  operation of the host also says why there is no native program.
 
 ## Other tools
 
@@ -113,10 +117,17 @@ calls of a routine that writes each case once. [coverage.lyr](../compiler/inspec
 joins what the suites wrote. All suites of the standard library together take about a
 second.
 
-The full dialect needs no probes. The [evaluator](../interpret/README.md) marks where the
-body of each clause that it runs starts, and
+In the full dialect the source stays as it is, and the compiler puts the calls into the
+program. The body of each clause begins with one. It writes the place of the body in the
+source to stream 99, but only when the program comes there for the first time. From then on
+it costs one load: a loop of 300,000,000 turns with two clauses each takes 554 ms under
+`lyr test` and 623 ms here on an Apple M-series processor. The direct compiler has the calls
+of [coda/covered.lyr](../coda/covered.lyr), and the generator, which takes what that one
+refuses, those of [generate/covered.lyr](../generate/covered.lyr).
+[covered_runs.lyr](../cli/covered_runs.lyr) opens the stream and runs the program. It adds
+the clauses that ran [at build time](../interpret/stages.md), which the evaluator knows. Then
 [next_arms.lyr](../compiler/inspect/next_arms.lyr) finds the clauses in the tree of the
-parser and compares them with the marks.
+parser and compares them with these places.
 
 - An error of the compiler is shown for the suite without probes.
 - A suite that stops with a trap reports what it took up to there.
@@ -129,4 +140,6 @@ parser and compares them with the marks.
 - An expanded suite in S0 has at most 16,384 cases. The probes take fuel and space, so a suite
   close to another [limit](../build/README.md#limits-of-a-target) can fail only here. One
   that asks for 15 MiB of memory has 16 KiB less.
+- A program in the full dialect must leave stream 99 alone. It would get that number only
+  for its 97th open file.
 - A case that is taken says nothing about what the suite expects of it.
