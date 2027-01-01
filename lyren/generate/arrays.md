@@ -364,6 +364,18 @@ with its pattern and local binder. A clause can rename or discard it.
 caller's instance and binds the number in the callee's instance.
 See [TYP.INDEX.080–099](../.x/tests/types/indices/arguments.lyr).
 
+In a local type such as `let ys : array u8 k := xs`, [look up the
+binder](known.lyr) of `k` before asking the instance for its value. The
+names of two inputs can trade places. A reference in a signature still
+belongs to that signature, including a constant in the type of another
+function. The caller's locals apply only inside its body.
+
+An erased `(n @ 0 : nat)` also fixes later bounds. Its empty pattern
+keeps the spelling of the binder for type lookup. A literal or a forwarded
+index can [fill the row](applications.lyr) without adding a runtime word.
+The checker still rejects a runtime read of an erased input.
+See [TYP.INDEX.100–131](../.x/tests/types/indices/locals.lyr).
+
 An array can also give a missing length, including a `ref` or `mut` input
 or an empty literal. Read the type of the place or call result before
 borrowing it. The ordinary call evaluates the argument once. For
