@@ -19,10 +19,12 @@ let lost_step := 2
 let asked_loan := 6
 
 // The checker lends a field or an element where the type that it meets is ref t, and
-// copies it anywhere else. What the value becomes does not tell this later, so the types
-// of a unit with pointers go down to the expressions that give their values before these
-// run. Results, locals and ascriptions write such a type, and so do the fields of a
-// record, see ask_fields. The type of an argument is known at its call, see asked_late.
+// copies it anywhere else. What the value becomes does not tell this later, so the
+// types of a unit with pointers go down to the expressions that give their values
+// before these run. Results, locals and ascriptions write such a type, and so do the
+// fields of a record, see construct_record. The type of an argument is known at its
+// call, see asked_late. What an expression gave is held against the type again, see
+// lent_as.
 let ask_written : bytes -> bytes -> u32 -> u32 :=
   | b v node -> match node = load_word b 20 with
     | true  -> 0
@@ -53,7 +55,10 @@ let ask_loans : bytes -> bytes -> u32 -> u32 -> bool :=
         ask_bodies b v arms written false
       )
       | 28 -> ask_loans b v (scope_body_of b node) written
-      | 9  -> ask_components b v first (written_product b (aliased_type b v written))
+      | 9  -> (
+        let types := type_elements b (aliased_type b v written);
+        ask_components b v first types types
+      )
       | 12 -> ask_bodies b v first (aliased_type b v written) true
       | 29 -> (
         let ty := type_argument b (aliased_type b v written);
@@ -71,33 +76,101 @@ let ask_loan : bytes -> bytes -> u32 -> u32 -> bool :=
     | _ -> 0 < store_word v (scalar_row node) asked_loan
 
 // The arms of a match, or the clauses of a function value whose type is an arrow. One
-// that writes its own result has its marks already.
+// that writes its own result has its marks already. Nothing else says what the inputs
+// without a type and the body of such a clause meet, so these keep it, see told_type.
 let ask_bodies : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
   | b v clause written arrow -> match clause with
     | 0 -> false
     | _ -> (
       let ty := match true with
-        | _ when opposite arrow             -> written
-        | _ when 0 < clause_result b clause -> 0
-        | _ -> arrow_result b written (first_input b clause);
+        | _ when opposite arrow -> written
+        | _ when 0 < told_type v (clause_body b clause) -> 0
+        | _ -> tell_clause b v clause written;
       let here := ask_loans b v (clause_body b clause) ty;
       match ask_bodies b v (next_sibling b clause) written arrow with
         | true  -> true
         | false -> here
     )
 
-// The types of the components stand in a type, as in (ref u32, n : u32), or below the
-// names of a pattern whose signature has such a type.
-let ask_components : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b v element written -> match true with
-    | _ when element = 0 -> false
-    | _ when written = 0 -> false
+// Give the type of the body, unless the clause writes its own.
+let tell_clause : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v clause written -> (
+    let result := tell_inputs b v (first_input b clause) written;
+    match clause_result b clause with
+      | 0 -> (
+        let _ := tell_type v (clause_body b clause) result;
+        result
+      )
+      | _ -> 0
+  )
+
+// Keep what each input from pattern on takes of a function type, and give the type of
+// the result, past any effects, or zero.
+let tell_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v pattern written -> match true with
+    | _ when pattern = 0      -> past_effects b written
+    | _ when written = 0      -> 0
+    | _ when braced b pattern -> tell_inputs b v (next_sibling b pattern) written
     | _ -> (
-      let ty := match input_type b written with
-        | 0     -> written
-        | given -> given;
-      let here := ask_loans b v (given_component b element) ty;
-      match ask_components b v (next_sibling b element) (next_sibling b written) with
+      let taken := arrow_input b (aliased_type b v written);
+      let _     := tell_type v pattern taken;
+      match taken with
+        | 0 -> 0
+        | _ -> tell_inputs b v (next_sibling b pattern) (next_sibling b taken)
+    )
+
+// The type that reached an input or the body of a clause, or zero. Neither is a type or
+// an operand, whose scalar the same word keeps, see facts.lyr.
+let told_type : bytes -> u32 -> u32 :=
+  | v node -> numbered_node (known_width v node)
+
+let tell_type : bytes -> u32 -> u32 -> u32 :=
+  | v node ty -> match true with
+    | _ when ty = 0                 -> 0
+    | _ when 0 < known_width v node -> 0
+    | _                             -> keep_width v node (node_number ty - 1)
+
+// The type that an input meets: the one that it writes, the one that reached its
+// clause, or the pattern itself, whose names a signature gave their types.
+let met_type : bytes -> bytes -> u32 -> u32 :=
+  | b v pattern -> match input_type b pattern with
+    | 0  -> match told_type v pattern with
+      | 0  -> pattern
+      | ty -> ty
+    | ty -> ty
+
+// The components of a type or a pattern, or the fields of a record declaration.
+let type_elements : bytes -> u32 -> u32 :=
+  | b ty -> match declared_fields b ty with
+    | 0     -> written_product b ty
+    | first -> first
+
+// The type of a component stands alone, as in (ref u32, u32), behind a label, or below
+// the name of a pattern whose signature has such a type.
+let element_type : bytes -> u32 -> u32 :=
+  | b element -> match field_type b element with
+    | 0  -> match input_type b element with
+      | 0  -> element
+      | ty -> ty
+    | ty -> ty
+
+// A label chooses the element of its name among those from first on. Any other
+// component has the one at its own position.
+let ask_components : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v element written first -> match element with
+    | 0 -> false
+    | _ -> (
+      let named := match gives_field b element with
+        | true  -> declared_field b first (first_child b element)
+        | false -> 0;
+      let given := match named with
+        | 0 -> written
+        | _ -> named;
+      let here := match given with
+        | 0 -> false
+        | _ -> ask_loans b v (given_component b element) (element_type b given);
+      let rest := next_sibling b element;
+      match ask_components b v rest (next_sibling b written) first with
         | true  -> true
         | false -> here
     )
@@ -112,37 +185,33 @@ let ask_elements : bytes -> bytes -> u32 -> u32 -> bool :=
         | false -> here
     )
 
-// Whether an argument ran before its call told its type, as the input of a pipeline may,
-// and so read a part by value that the type lends.
+// Whether an argument ran before its call told its type, as the input of a pipeline
+// may, and so read a part by value that the type lends.
 let asked_late : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b v pattern argument -> match run_marked v mark_pointers with
-    | false -> false
-    | true  -> (
-      let written := match input_type b pattern with
-        | 0  -> pattern
-        | ty -> ty;
-      let asked := ask_loans b v argument written;
-      match true with
-        | _ when opposite asked -> false
-        // The body of a function runs later.
-        | _ when node_kind b (inside_parentheses b argument) = tree_clauses -> false
-        | _ -> argument = waiting_input v
-    )
+  | b v pattern argument -> (
+    let asked := ask_loans b v argument (met_type b v pattern);
+    match true with
+      | _ when opposite asked -> false
+      // The body of a function runs later.
+      | _ when node_kind b (inside_parentheses b argument) = tree_clauses -> false
+      | _ -> argument = waiting_input v
+  )
 
-// The elements that a call of a record type gives its fields, as in view (r := o.w).
-let ask_fields : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b v fields given -> match true with
-    | _ when given = 0 -> false
-    | _ when opposite (run_marked v mark_pointers) -> false
-    | _ -> (
-      let label := first_child b given;
-      let field := match gives_field b given with
-        | true  -> declared_field b fields label
-        | false -> 0;
-      let _ := match field with
-        | 0 -> false
-        | _ -> ask_loans b v (next_sibling b label) (field_type b field);
-      ask_fields b v fields (next_sibling b given)
+// What the fields of a record lend goes down to the product that gives them, which may
+// stand in a block or an arm, as in view (match x with | 0 -> (r := o.w) | _ -> ...).
+let ask_record : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v argument declared -> match run_marked v mark_pointers with
+    | true  -> ask_loans b v argument declared
+    | false -> false
+
+// A record once its fields have their values. One that ran before the call of the
+// record type, as the input of a pipeline may, gave a copy where the field lends.
+let lend_fields : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v fields made at -> match keeps_form v fields made with
+    | true  -> made
+    | false -> (
+      let _ := lend_elements b v (value_first v made) fields 0 0 at;
+      made
     )
 
 // The type of what some, ok, err, inl, inr, box or cell holds, in a type for all of it.
@@ -193,15 +262,125 @@ let lend_asked : bytes -> bytes -> u32 -> u32 :=
 
 // What a body or an initializer with this written type gives. A number that came back
 // by value from an expression of the type ref t has lost its place, unless its record
-// still tells.
+// still tells. So has each such part of a tuple, an option and so on. A pointer to it
+// is refused then, where the address of a copy would be wrong without an error.
 let lent_as : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b v written value at -> match true with
-    | _ when opposite (run_marked v mark_pointers) -> value
-    | _ when run_halted v             -> value
-    | _ when 0 < load_word v run_next -> value
-    | _ when paused v value           -> value
-    | _ when gives_shared b written   -> lent_result v value at
-    | _                               -> value
+  | b v written value at -> match keeps_form v written value with
+    | true  -> value
+    | false -> lend_typed b v written value at
+
+// The same for the body of a clause, whose type may have reached it from elsewhere.
+let lent_body : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v body written value -> match run_marked v mark_pointers with
+    | false -> value
+    | true  -> (
+      let ty := match told_type v body with
+        | 0    -> written
+        | told -> told;
+      lent_as b v ty value (node_start b body)
+    )
+
+// The same for the value of an input where pointers are followed. The input itself may
+// lend a temporary, which is the place of its own loan.
+let lent_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v pattern argument value -> (
+    let ty := met_type b v pattern;
+    match gives_shared b ty with
+      | true  -> value
+      | false -> lent_as b v ty value (node_start b argument)
+  )
+
+// Whether nothing follows places here, or the value is not there yet.
+let keeps_form : bytes -> u32 -> u32 -> bool :=
+  | v written value -> match true with
+    | _ when opposite (run_marked v mark_pointers) -> true
+    | _ when written = 0              -> true
+    | _ when value = 0                -> true
+    | _ when run_halted v             -> true
+    | _ when 0 < load_word v run_next -> true
+    | _                               -> paused v value
+
+let lend_typed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v written value at -> match gives_shared b written with
+    | true  -> lent_result v value at
+    | false -> (
+      let _ := lend_parts b v (aliased_type b v written) value at;
+      value
+    )
+
+// Go through a type and a value of it. A function value that a name or a call gave had
+// no type where it stands, so its clauses learn it here.
+let lend_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v ty value at -> match value_kind v value with
+    | _ when value_kind v value < 5 -> 0
+    | 5 when node_kind b ty = tree_apply -> (
+      let head   := first_child b ty;
+      let family := aliased_type b v head;
+      let clause := first_clause b family;
+      match clause with
+        | 0 -> 0
+        | _ -> lend_elements b v (chain_of v value) (declared_fields b family)
+          (first_input b clause) (next_sibling b head) at
+    )
+    | 7  -> lend_held b v (value + 4) (type_argument b ty) at
+    | 11 -> (
+      let _ := ask_bodies b v (callee_clause b v value) ty true;
+      0
+    )
+    | 22 when opposite (value_first v value < result_base) -> (
+      let word := value_first v value - result_base;
+      lend_held b v (value + 8) (carried_type b v word ty) at
+    )
+    | 23 -> lend_elements b v value (type_elements b ty) 0 0 at
+    | 27 -> lend_rows b v value (type_argument b ty) 0 at
+    | 29 -> lend_held b v (value + 4) (type_argument b ty) at
+    | _  -> 0
+
+// The word at row holds a part of the type ty.
+let lend_held : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v row ty at -> (
+    let held := load_word v row;
+    match keeps_form v ty held with
+      | true  -> 0
+      | false -> store_word v row (lend_typed b v ty held at)
+  )
+
+// The links of a product or a record beside the elements of its type. In a type such as
+// holder (ref u32) the names from letter on stand for the types from given on.
+let lend_elements : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v link element letter given at -> match true with
+    | _ when link = 0    -> 0
+    | _ when element = 0 -> 0
+    | _ -> (
+      let ty := meant_type b (element_type b element) letter given;
+      let _  := lend_held b v (link + 4) ty at;
+      lend_elements b v (value_second v link) (next_sibling b element) letter given at
+    )
+
+let meant_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b ty letter given -> match true with
+    | _ when letter = 0 -> ty
+    | _ when given = 0  -> ty
+    | _ when spells_letter b (written_name b letter) ty -> given
+    | _ -> meant_type b ty (next_sibling b letter) (next_sibling b given)
+
+// An array holds no loan of a number, see fill_elements.
+let lend_rows : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v array ty i at -> match true with
+    | _ when ty = 0               -> 0
+    | _ when run_halted v         -> 0
+    | _ when stored_array v array -> 0
+    | _ when i = value_second v array -> 0
+    | _ -> (
+      let _   := take_steps v 1;
+      let row := element_row v array i;
+      let _   := match gives_shared b ty with
+        | false -> lend_held b v (row + 4) ty at
+        | true  -> match reached_kind v (value_first v row) with
+          | true  -> lacking v lacking_loan at
+          | false -> 0;
+      lend_rows b v array ty (i + 1) at
+    )
 
 // Whether a written type is ref t.
 let gives_shared : bytes -> u32 -> bool :=
