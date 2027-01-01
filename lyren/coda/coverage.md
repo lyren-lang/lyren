@@ -203,6 +203,11 @@ heap and charges [no provider](exact_ints.lyr) (`exact_no_request`).
   its functions name no local and no letter from outside. A record that captures, that a
   lambda takes along or that a branch chooses is an input as before. So is each one that
   is new behind 256 instances.
+- With typed function references, a saturated call to a single-clause function
+  can also fix a named, pure, monomorphic callback. Its declaration identifies
+  the instance even through forwarding and recursion, under the same limit as
+  dictionaries. An overload, closure or run-time choice keeps the ordinary
+  calling convention. See [the recursive example](../../tests/compiler/coda/next/callback_programs.txt).
 - Evidence that comes as a value is a record of functions, in the tagged form.
 - The proposed [package](programs.md#6-instances) for `dyn` would use one
   `switch` for each method.

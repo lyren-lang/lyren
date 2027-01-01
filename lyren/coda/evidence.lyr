@@ -5,7 +5,9 @@
 // value takes the instance without this key.
 //
 // A row of the key stands among those of known_callees.lyr, with evidence_mark on the
-// binder, so nobody takes it for a function. Its second word is the node of the record.
+// binder, so nobody takes it for a fallible function. The second word is the node of a
+// record or, for a closed callback, its declaration index plus evidence_mark. Repeated
+// uses of the same function must share an instance even at different call sites.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
@@ -81,7 +83,7 @@ let evidence_fields : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
       evidence_fields b e (next_field e field) (next_sibling b given) depth
     | _                                                                      -> false
 
-// Whether a call of a function without letters gives such a constant.
+// Whether a saturated call to a function without letters supplies a fixed input.
 let evidence_some : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
   | b e f decl argument given arity -> (
     let clause := only_clause b (declaration_value e decl);
@@ -97,17 +99,55 @@ let evidence_some : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool 
 let evidence_among : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
   | b e f pattern argument -> match true with
     | _ when argument = 0 -> false
-    | _ when opposite (dictionary_input b pattern)     -> false
+    | _ when pattern = 0  -> false
     | _ when 0 < evidence_given b e f pattern argument -> true
     | _ -> evidence_among b e f (coda_next_explicit b pattern)
       (coda_next_explicit b argument)
 
-// The node of the constant that an argument for this input gives, or 0. Another function
-// hands on its own input, and then the key of its instance has it.
+// The key for a fixed input. Zero leaves the call indirect.
 let evidence_given : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e f pattern argument -> match dictionary_input b pattern with
-    | false -> 0
+    | false -> match true with
+      | _ when 0 < load_word f p2_off_off                 -> 0
+      | _ when evidence_most < load_word f inst_count_off -> 0
+      | _ -> fixed_callback b e f pattern argument
     | true  -> evidence_value b e f argument
+
+// A named function has no captured environment. Carry its name through
+// forwarding calls, including the back edge of a recursive loop.
+let fixed_callback : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e f pattern argument -> (
+    let name := unwrapped b argument;
+    match true with
+      | _ when opposite (node_kind b name = tree_name)              -> 0
+      | _ when opposite (p2_is_p2_arrow e f (marked_type b e name)) -> 0
+      | _ when opposite (coda_binds_name b e pattern)               -> 0
+      | _ -> match marked_meaning e name with
+        | means_declared decl -> fixed_declaration e f decl
+        | means_local binder  -> match evidence_key e binder with
+          | key when key < evidence_mark -> 0
+          | key -> key
+        | means_prelude -> 0
+        | means_nothing -> 0
+  )
+
+// A selected overload or a polymorphic function also needs a type in the key.
+let fixed_declaration : bytes -> bytes -> u32 -> u32 :=
+  | e f decl -> match true with
+    | _ when opposite (declaration_kind e decl = 2) -> 0
+    | _ when inst_decl_is_poly_cached e f decl      -> 0
+    | _ -> (
+      let ty := resolve e (declaration_type e decl);
+      match true with
+        | _ when opposite (type_kind e ty = type_arrow) -> 0
+        | _ when 0 < inst_last_effects e ty             -> 0
+        | _                                             -> evidence_mark + decl
+    )
+
+let evidence_key : bytes -> u32 -> u32 :=
+  | e binder -> match evidence_row e binder with
+    | 0   -> 0
+    | row -> load_word e (row + 4)
 
 // The record that a node stands for, or 0. A name leads to its value and a field to what
 // the record gives it, so an instance does not depend on the way there.
@@ -127,9 +167,9 @@ let evidence_value : bytes -> bytes -> bytes -> u32 -> u32 :=
           | record -> evidence_part b e f (first_child b record) (next_sibling b base)
         )
       | kind when kind = tree_name   -> match marked_meaning e inner with
-        | means_local name     -> match evidence_row e name with
-          | 0   -> 0
-          | row -> load_word e (row + 4)
+        | means_local name     -> match evidence_key e name with
+          | key when key < evidence_mark -> key
+          | _                            -> 0
         | means_declared index -> match get (f, fr_fixed_base + index) with
           | 0 -> 0
           | _ -> evidence_value b e f (declaration_value e index)
@@ -205,24 +245,30 @@ let evidence_row : bytes -> u32 -> u32 :=
 // Add a row to the key that inst_match.lyr puts together.
 let evidence_note : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e f fr ty pattern argument -> match evidence_given b e f pattern argument with
-    | 0 -> 0
-    | record -> match true with
+    | 0   -> 0
+    | key -> match true with
       | _ when evidence_most < load_word f inst_count_off          -> 0
       | _ when opposite (load_word f (fr + 8) < coda_subst_klimit) -> 0
       | _ when dr_type_owns e f ty (node_start b argument)         -> 0
       | _ -> inst_push_kparam e f fr (coda_param_binder b e pattern + evidence_mark)
-        record 0 0 0 0 (node_start b argument)
+        key 0 0 0 0 (node_start b argument)
 
 // The name of an input stands for the constant from here on. A name whose address
 // somebody takes keeps its place.
 let evidence_enter : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e f pattern at -> (
     let binder := coda_param_binder b e pattern;
-    match evidence_row e binder with
+    match evidence_key e binder with
       | 0 -> 0
       | _ when evidence_in_place f binder -> 0
-      | row -> (
-        let (vs, vc) := constant_here b e f (load_word e (row + 4));
+      | key -> (
+        let (vs, vc) := match key < evidence_mark with
+          | true  -> constant_here b e f key
+          | false -> (
+            let decl := key - evidence_mark;
+            lower_decl_value b e f decl (resolve e (declaration_type e decl))
+              (cl_decl_arity b e decl) at
+          );
         ir_bind_node f binder vs vc
       )
   )
