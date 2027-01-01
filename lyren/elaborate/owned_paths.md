@@ -203,6 +203,22 @@ unproven intervening lifetime prevents this implicit transfer.
 See [RUN.UNIT.133–140](../.x/tests/evaluation/units/field_exits.lyr)
 and [RUN.UNIT.582–589](../.x/tests/evaluation/units/field_paths.lyr).
 
+When all paths leave the receiver in place, the binding can register
+one field plan before the decision. The plan survives a common step and
+a pause. [MEM.PLACE.412–419](../.x/tests/ownership/places/branch_fields.lyr)
+compare keeping the buffer with moving it to an arm local. Only the
+first path still owns the buffer after the match. On either path a later
+owner closes first, even on cancellation or failure.
+
+For `let h := mut (file ...)`, [plan_mutable](owned_fields.lyr) looks
+through the initializer to the fresh construction. It requires the same
+field plan and rules out uses of the whole receiver. Replacing a buffer
+restores that field for the next turn. If cancellation precedes the write,
+only the local that took it owns that buffer. After the write the record
+also owns the replacement. See
+[MEM.PLACE.420–429](../.x/tests/ownership/places/iteration_fields.lyr)
+for zero turns, repeated writes, nested projections and both pauses.
+
 The [checker](destructors.lyr) remembers a field move separately from
 the joined whole-value state. A direct projection needed by the
 destructor cannot move. If one path would leave an incomplete record
