@@ -61,7 +61,7 @@ Rules if added:
 | Feature | Adds | Settle first |
 | --- | --- | --- |
 | `async` | Futures/tasks, `suspend`, wakers, cancellation | Measurement showing front-end state machines lose on size/speed |
-| `handlers` | Install, `perform`, `resume`, `abort` | Second-stack vs compiler-split continuation choice (required before costing) |
+| `handlers` | Install, `perform`, `resume`, `abort` | A source that needs a stored or passed `k`. The representation is [chosen below](#representation-of-a-continuation) |
 | `effect_rows` | Effect list + row variable in function types | Evidence that function [summaries](optimization.md) miss optimizer facts |
 | `fail` | `fail` ending, failure-edge call | Measurement vs tag + `switch` (likely 2-edge ending like `alloc`) |
 
@@ -70,6 +70,24 @@ Decided rules:
 - **`handlers`:** Linear continuation (resumed or aborted once while installed, same thread only); `abort` / `never` clause runs abandoned cleanup and returns handler result ([Lyren D72][l28]); handles operations only (not traps/cancellation); per-thread handler stack; unhandled operations are compile-time errors in Lyren.
 - **`effect_rows`:** May over-approximate, never under-approximate; handlers strip only named ops (not hidden behind row variables); amounts are [resource bounds](types.md#7-resource-bounds); legacy limits: 20 tokens, 1,024 entries/row, 64 row vars/function.
 - **`fail`:** Typed value without stack unwinding; cleanup runs before caller sees failure (`state` passes on); unhandled failure ends the program distinctly from a trap.
+
+#### Representation of a continuation
+
+*(Proposed)* The compiler splits functions on every target. No target gets a second stack.
+
+| Case | Representation |
+| --- | --- |
+| Handler whose operations come back or never do | A [link](../../../lyren/coda/suspension.md#links), without a continuation |
+| Tasks, futures and a later stored `k`, native and WASI | A [state](../../../lyren/coda/suspension.md#3-the-state-of-a-computation) of finite size |
+| The same on the Web | The same state through [poll](../../graph/poll.md) |
+| One computation that waits for numeric callbacks on the Web | The stack of the host, through [JSPI](../../../lyren/build/web/jspi.md) |
+
+A waiting state has a [finite size](../../../lyren/.x/spec/28-computation.md#recursive-suspension)
+known to the compiler, so its storage can be charged. A second stack has a size that no
+program states, and its host makes it outside of every provider. [Measurements](../../../.x/bench/continuations/README.md)
+show what that costs: a split turn grows by about 16 ns for each call above the stop, and
+WebAssembly stack switching is faster from about four calls on. It is off by default in every
+host that we tried. That page says when to ask again. Native programs are not measured.
 
 ## 3. Later
 

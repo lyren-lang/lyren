@@ -41,6 +41,8 @@ What each [newer pass](optimizer.md) of the optimizer brings has two pages, of w
 Another one has a loop that takes [four items a round](window.md).
 [Commands for WebAssembly](commands.md) are held against those of MoonBit and Wado, in bytes and
 in milliseconds.
+[Split functions or a second stack](continuations/README.md) times tasks that wait at the
+bottom of 0 to 64 calls, with states of the compiler and with WebAssembly stack switching.
 [Promise callbacks and Worker startup](wasm_async.md) compares poll, JSPI
 and Workers on the same Lyren programs in Node.
 What changed for [containers in place](containers.md) and for programs with
