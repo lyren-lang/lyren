@@ -50,6 +50,15 @@ let last :=
 A text literal on one line tells its own length, so `name "abc"` may call a function that
 asks for `0 < str.len s`. A multiline literal does not yet.
 
+For a [template](../.x/spec/14-data.md#templates), a single clause can take a
+signature such as `(t : template u32 1) -> {p @ 0 : str.len t.last = 1} -> u32`.
+The clause must use the same name for the template. The checker counts UTF-8
+bytes after decoding escapes in `t.last` or `t.pieces[0].text`, with a literal
+index for a piece. It never runs a hole to prove a length. Each text of a
+parameter has its own unknown length, so a forwarding call needs evidence
+about that same text. See the [template cases](../.x/tests/syntax/literals/templates.lyr)
+and the [unsupported computed index](../../tests/compiler/judgments/cases/template_index.lyr).
+
 It is the length where the call starts. Behind a push or a pop of a `mut` vec in the body,
 `h` still speaks of the old one, and so does a proof that a call names. A call shows the
 statement by a guard, by the bounds of a part such as `xs[0..5]` or by a proof of its own
@@ -208,9 +217,10 @@ other, and a declaration of the unit hides all three words.
 
 ## Not supported yet
 
-- A proof as an input of a function with several clauses or with a signature, of a clause
-  value or of a constant: `binder` at the braces, or `type` in a signature.
-- `{h @ 1 : p}`, `-` in a proposition, and one that speaks of a part of an input, as
+- Apart from the trailing equality on a template above, a proof as an input of a
+  function with several clauses or with a signature, of a clause value or of a
+  constant gives `binder` at the braces, or `type` in a signature.
+- `{h @ 1 : p}`, `-` in a proposition, and other projections of part of an input, as
   `slice.len p.xs`, or of a capacity: `binder` at the place. So is `t = u` for open function types, and for two types of which
   none is written as a function type, as `u32 = u32`.
 - A function that asks for a proof anywhere but at the head of a call with all its

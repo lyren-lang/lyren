@@ -188,3 +188,104 @@ let measures_length : bytes -> bytes -> u32 -> bool :=
           | code when code = word_slice -> true
           | code -> code = word_vec
   )
+
+// Keep the lengths of the fixed texts in the order of the template product.
+// read_value has already accounted for the effects of the argument. Only the
+// generated array has detail zero, and only its text fields are read here.
+let template_argument : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p argument -> (
+    let step := read_value b e p argument;
+    let node := unwrapped b argument;
+    match node_kind b node with
+      | 9 -> (
+        let pieces := field_initializer b (first_child b node);
+        match node_with b pieces tree_array 0 with
+          | false -> step
+          | true  -> (
+            let inner := first_child b pieces;
+            let first := match node_kind b inner with
+              | 9 -> first_child b inner
+              | _ -> inner;
+            let (_, rest) := steps.components p (as_part step);
+            steps.add_pair p (piece_lengths b e p first) (steps.step_of p rest)
+          )
+      )
+      | 1 -> match local_binder e node with
+        | 0 -> step
+        | binder when whole_input b binder (load_word e clause_inputs) ->
+          match steps.value_kind p step with
+            | steps.unread -> open_template b e p binder
+            | _            -> step
+        | _                                                            -> step
+      | _ -> step
+  )
+
+let piece_lengths : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p piece -> match piece with
+    | 0 -> 0
+    | _ when slack () < reading_calls -> steps.add_unread p
+    | _ -> (
+      let text := field_initializer b (record_elements b piece);
+      let head := read_text b e p text;
+      steps.add_pair p head (piece_lengths b e p (next_sibling b piece))
+    )
+
+let fixed_length : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p field -> (
+    let base := first_child b field;
+    let name := match node_kind b base with
+      | 1 -> base
+      | _ -> first_child b (first_child b base);
+    match local_binder e name with
+      | 0 -> steps.add_unread p
+      | binder -> (
+        let whole := note_of e binder;
+        match whole with
+          | 0 -> (
+            let given := open_template b e p binder;
+            let _     := note e binder given;
+            text_part b p base given
+          )
+          | _ -> text_part b p base whole
+      )
+  )
+
+let text_part : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b p base whole -> (
+    let (pieces, rest) := steps.components p (as_part whole);
+    match node_kind b base with
+      | 1 -> fixed_length_at p rest 0
+      | _ -> fixed_length_at p pieces (word_value b (place_index b base))
+  )
+
+let fixed_length_at : bytes -> steps.part -> u32 -> u32 :=
+  | p parts index -> (
+    let (first, rest) := steps.components p parts;
+    match first with
+      | steps.unknown    -> steps.add_unread p
+      | steps.known step -> match index with
+        | 0 -> step
+        | _ -> fixed_length_at p rest (index - 1)
+  )
+
+// A parameter fixes the number of pieces alone. Each text has its own
+// unknown length, shared between the hypothesis and calls in this clause.
+let open_template : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e p binder -> (
+    let ty   := marked_type b e binder;
+    let last := steps.add_free p length_form;
+    let many := match ty with
+      | 0 -> 0
+      | _ -> stated_extent e (resolve e (type_first e ty));
+    let pieces := free_texts p many (room_from p);
+    steps.add_pair p pieces (steps.add_pair p last 0)
+  )
+
+let free_texts : bytes -> u32 -> u32 -> u32 :=
+  | p extent room -> match true with
+    | _ when extent < 2           -> 0
+    | _ when room < steps.count p -> steps.add_unread p
+    | _ -> (
+      let length := steps.add_free p length_form;
+      steps.add_pair p length (free_texts p (extent - 1) room)
+    )

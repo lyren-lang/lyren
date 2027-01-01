@@ -27,9 +27,13 @@ let open_proofs : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e index written -> (
     let around := load_word e proof_clause;
     let clause := first_child b (declaration_value e index);
-    let sole   := match written + next_sibling b clause with
-      | 0 -> clause
-      | _ -> 0;
+    let proof  := next_proof b (first_declared b e index);
+    let sole   := match next_sibling b clause with
+      | 0 when written = 0 -> clause
+      | 0 when 0 < proof   -> match node_start b proof = node_end b proof with
+        | true  -> clause
+        | false -> 0
+      | _                  -> 0;
     let _ := store_word e proof_clause sole;
     around
   )
@@ -204,7 +208,7 @@ let check_term : bytes -> bytes -> u32 -> term_scope -> u32 :=
       | _                           -> refuse_term e scope at
   )
 
-// slice.len xs, vec.len xs or str.len s of a name.
+// The head of a length claim. check_length checks its operand.
 let spells_length : bytes -> u32 -> bool :=
   | b node -> (
     let head     := first_child b node;
@@ -214,8 +218,7 @@ let spells_length : bytes -> u32 -> bool :=
       | _ when opposite (node_kind b head = tree_select) -> false
       | _ when argument = 0                -> false
       | _ when 0 < next_sibling b argument -> false
-      | _ when opposite (node_kind b (unwrapped b argument) = tree_name) -> false
-      | _ when opposite (label_is b atom 3 (packed 108 101 110 0) 0)     -> false
+      | _ when opposite (label_is b atom 3 (packed 108 101 110 0) 0) -> false
       | _ -> match family_code b atom with
         | code when code = word_str   -> true
         | code when code = word_slice -> true
@@ -226,18 +229,27 @@ let spells_length : bytes -> u32 -> bool :=
 // expression that it is, which reads the input and keeps no loan of it.
 let check_length : bytes -> bytes -> u32 -> u32 :=
   | b e node -> (
-    let name  := unwrapped b (next_sibling b (first_child b node));
-    let found := find_local b e name;
-    let kind  := match found with
+    let head := first_child b node;
+    let arg  := unwrapped b (next_sibling b head);
+    let name := match node_kind b arg with
+      | 1 -> arg
+      | 26 when family_code b (first_child b head) = word_str -> fixed_input b arg
+      | _                                                     -> 0;
+    let found := match name with
+      | 0 -> 0
+      | _ -> find_local b e name;
+    let kind := match found with
       | 0 -> 0
       | _ -> type_kind e (lent_type e (binding_type e (found - 1)));
     let sized := match true with
-      | _ when found = 0         -> false
+      | _ when found = 0 -> false
+      | _ when opposite (arg = name) ->
+        template_input b (binding_name e (found - 1))
       | _ when kind = type_str   -> true
       | _ when kind = type_slice -> true
       | _                        -> is_vec kind;
     match true with
-      | _ when opposite sized -> refuse_term e input_alone (node_start b name)
+      | _ when opposite sized -> refuse_term e input_alone (node_start b arg)
       | _ when opposite (names_whole b e (binding_name e (found - 1))) ->
         refuse_term e input_alone (node_start b name)
       | _ -> (
@@ -433,4 +445,27 @@ let check_proof : bytes -> bytes -> u32 -> u32 :=
       | _ when 0 < find_declaration b e node -> unsupported e missing_expression at
       | _ when spells_refl b node            -> 0
       | _                                    -> unknown_name b e node at
+  )
+
+// Only a projection of fixed text may enter a claim. In particular a
+// computed subscript or a projection through a hole is outside the fragment.
+let fixed_input : bytes -> u32 -> u32 :=
+  | b field -> (
+    let base := first_child b field;
+    match node_kind b base with
+      | 1 when label_is b base 4 (packed 108 97 115 116) 0   -> base
+      | 30 when label_is b base 4 (packed 116 101 120 116) 0 -> (
+        let pieces := first_child b base;
+        let name   := first_child b pieces;
+        let index  := first_child b (next_sibling b pieces);
+        let prefix := packed 112 105 101 99;
+        match true with
+          | _ when opposite (node_kind b pieces = tree_select)   -> 0
+          | _ when opposite (node_kind b name = tree_name)       -> 0
+          | _ when opposite (node_kind b index = tree_number)    -> 0
+          | _ when opposite (word_numeral b index)               -> 0
+          | _ when label_is b name 6 prefix (packed 101 115 0 0) -> name
+          | _                                                    -> 0
+      )
+      | _                                                    -> 0
   )
