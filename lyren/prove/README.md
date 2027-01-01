@@ -68,7 +68,7 @@ A step has a number and names earlier steps alone.
   `xs[match n < 4 with | true -> n | false -> 3]` is a proof by [cases](#cases). What an
   inner match gives is known in its own arm only. An arm that fails gives no number, so
   nothing is known of the number of a match that has one.
-  A match may also give a truth value, an option, a result, a [sum](#sums) or a tuple with
+  A match may also give a truth value, an option, a result, a sum or a tuple with
   these in it. Then the statement speaks of the side or the constructor and of the
   payload, and `some e`, `ok e`, `err e` and `none` say which they have. So behind
   `match n < 4 with | true -> none | false -> some n` an arm for `none` may read `xs[n]`.
