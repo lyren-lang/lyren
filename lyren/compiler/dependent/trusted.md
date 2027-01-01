@@ -121,7 +121,7 @@ no evidence that the value is itself a type.
 Each slot holds the full term address and a stamp. Closed formation uses
 a generation below `first_round`. An open pair uses the round when its
 scope (30) was allocated plus the scope's record index. The round is a
-multiple of 2^18 in an arena of 4 MB and of 2^19 in the one of `lyr check` with 8 MB. The
+multiple of 2^18 in an arena of 4 MB and of 2^21 in the one of `lyr check` with 32 MB. The
 index is smaller, since a record has 20 bytes. A live outer scope keeps its
 stamp when an inner check releases scratch. A scope rebuilt at that
 address has a new round, even if it binds the same key. A reset to the
@@ -129,6 +129,14 @@ first round clears the tables. [Cases 236–241](../../../tests/compiler/evidenc
 distinguish the round, the scope address and the term address. Cases
 246–249 borrow a pair type containing `x = x` under a binder that gives
 the same key a different domain, across rounds or within one round.
+
+Half of the rounds may pass before a declaration begins. Then `renew_rounds` in
+[memos.lyr](memos.lyr) goes back to the first round, which stands above every address. At
+that place no scope of the kernel is alive. It forgets all that can name a round: the keys
+of applications (10) and of saved results (98), every record behind the cursor, and both
+tables. The reader does the same when it gives back its scratch.
+[Case 54](tests/cases.paths.lyr) goes round to the very same number and asks again with
+another type.
 
 On [suite 35 closed arrows](../../../tests/compiler/evidence/rows.lyr) (`a0 := nat`, `a1 := bool`, `a[i] := a[max(0, i - lag)] -> a[i - 1]`; identity passes, wrong return gives `E38` at `x`): at `83fc8c01c5`, `(n=640, lag=192)` hit arena limit in derivation and `(n=1,024, lag=80)` in formation; with word indexing in `108376971b`, `derive_step` calls fell from `57,665` to `512` at `(512, 192)` and `verify_form_step` from `90,347` to `768` at `(768, 80)`; reusing derived universes cut formation calls to `1` and made `(1,536, 512)` pass where `108376971b` gave `E39`.
 

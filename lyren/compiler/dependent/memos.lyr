@@ -4,8 +4,8 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, size)
 let env.package.dependent.arena.(
-  clear_words, closed_type, failed, first, is_wide, load32, oldest, second, sort_code,
-  store32, third
+  base, blocks, clear_words, closed_type, failed, first, first_round, is_wide, load32,
+  oldest, second, sort_code, store32, third
 )
 
 // After 1,024 derivation slots of 12 bytes and 512 check slots of 8 bytes,
@@ -16,17 +16,60 @@ let {super} memo_begin : bytes -> u32 :=
     | true  -> (
       let next := load32 b (generation_at b) + 1;
       match true with
-        | _ when load32 b 52 = 5242880 -> (
+        | _ when load32 b 52 = first_round -> (
           let _ := clear_words b (derive_base b) (generation_at b);
           store32 b (generation_at b) 1
         )
-        | _ when next < 5242880 -> store32 b (generation_at b) next
+        | _ when next < first_round -> store32 b (generation_at b) next
         | _ -> (
           let _ := clear_words b (derive_base b) (generation_at b);
           store32 b (generation_at b) 1
         )
     )
     | false -> 0
+
+// Begin with the first round again once half of them are used, if no result of an earlier
+// one can be found any more. The caller holds no scope of the kernel (30), which keeps its
+// round for the keys of memo_check. Everything else that names a round is here:
+//
+// - the word of an application (10) for the key of its last result,
+// - the key in a record (98) that a shared term points to, also in scratch that is gone,
+// - the stamps in the two tables of memos.
+let {super} renew_rounds : bytes -> u32 :=
+  | b -> match load32 b 52 < 2147483648 with
+    | true  -> 0
+    | false -> (
+      let end := load32 b 20;
+      let _   := forget_keys b (load32 b (base b)) end;
+      let _   := forget_scratch b end (blocks b);
+      let _   := match is_wide b with
+        | true  -> clear_words b (derive_base b) (generation_at b)
+        | false -> 0;
+      store32 b 52 first_round
+    )
+
+let forget_keys : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match at < end with
+    | false -> 0
+    | true  -> (
+      let _ := match get (b, at) with
+        | 10 -> store32 b (at + 16) 0
+        | 98 -> store32 b (at + 12) 0
+        | _  -> 0;
+      forget_keys b (at + 20) end
+    )
+
+// A record that is gone has no kind, so no older word can find it. Records stand side by
+// side and each has a kind, so the first word without one is behind all that were used.
+let forget_scratch : bytes -> u32 -> u32 -> u32 :=
+  | b at end -> match at < end with
+    | false -> 0
+    | true  -> match load32 b at with
+      | 0 -> 0
+      | _ -> (
+        let _ := store32 b at 0;
+        forget_scratch b (at + 20) end
+      )
 
 let generation_at : bytes -> u32 :=
   | b -> size b - 4
