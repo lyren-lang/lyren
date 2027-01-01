@@ -76,8 +76,16 @@ A request through a letter beside `¬async` needs an immediate answer
 operations separately for each declaration and passes them on at direct calls.
 The nearest matching `with` checks the inferred effects of the answering clause.
 Other clauses may wait. A request from that clause goes to an outer handler.
-See [EFF.ROW.846–859](../.x/tests/effects/rows/steady.lyr) and
+The promise names the operation, so an entry such as `get u32` in the body
+passes on a promise for `get`. Ordinary row comparisons still check the arguments.
+See [EFF.ROW.846–862](../.x/tests/effects/rows/steady.lyr) and
 [update_asks_waiter](../../tests/soundness/effects/update_asks_waiter.lyr).
+
+If two inputs of a callee share a letter constrained by `¬async`, one input
+may handle requests from the other before they reach the caller. The checker
+reports `unsupported effects` at the call, including when a function type
+carrying the letter is nested inside an input. Repeating the letter in the
+result row alone still passes the request to the caller.
 
 The clause made for a `with` body runs under its handler. A closure written
 there can run elsewhere or remain unused. A closure or future may settle its
