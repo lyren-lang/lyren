@@ -1,0 +1,621 @@
+// Compare two compilers across the 40-program Optimization Coverage Benchmark
+// (12 AWFY, 25 standard library, and 3 outside-the-score checks).
+//
+//   lyr exec --dialect full .x/bench/coverage/compare.lyr -- \
+//     OLD NEW WORK [--cpu N] [--pairs N] [--limit SECONDS] [--strict] [NAME...]
+//
+// OLD and NEW are each a `lyr` path, `boot` (read .work/boot-path), or
+// `LYR@FOLDER` to take benchmark sources from another checkout.
+let env.core.(
+  arith.(div, mod),
+  bool.(bool, false, true),
+  effect.(diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(f64, i64, u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  task.(async),
+  text.(str, string),
+)
+let env.fixture.(check_output, ensure_usage_jsonl)
+let env.score.(evaluate, fixed2, fixed4, reading, show_verdict)
+let env.std.(
+  cmp, fs,
+  host.(
+    arguments, command, exit, failure, finished, in_directory, io_error, now, program,
+    reason, success, tool, warn, with_argument, with_input_from, with_output_to
+  ),
+  io.(println),
+  fmt, list,
+  list.(cons, list, nil),
+  num.f64, parse, process, text,
+  time.(duration),
+)
+
+let bench_dir := ".x/bench/coverage"
+
+let side := (
+  lyr    : string,
+  folder : string,
+)
+
+let plan := (
+  old    : side,
+  new    : side,
+  work   : string,
+  root   : string,
+  cpu    : option string,
+  rounds : u32,
+  limit  : duration,
+  strict : bool,
+  names  : list string,
+)
+
+let case_row := (
+  name   : string,
+  suite  : string,
+  family : string,
+  source : string,
+  memory : u32,
+  input  : string,
+  want   : string,
+)
+
+let pair_sample := (
+  round  : u32,
+  order  : string,
+  old_ns : u64,
+  new_ns : u64,
+)
+
+let run_state := (
+  readings : list reading,
+  failed   : u32,
+  old_size : u64,
+  new_size : u64,
+)
+
+let usage :=
+  "compare.lyr -- OLD NEW WORK [--cpu N] [--pairs N] [--limit SECONDS] [--strict] [NAME...]"
+
+let main :=
+  | () -> match arguments () with
+    | cons (old, cons (new, cons (work, rest))) -> run_plan old new work rest
+    | _                                         -> stopped "${usage}"
+
+let run_plan :=
+  | (old_arg : string) (new_arg : string) (work_arg : string)
+    (rest : ref (list string)) -> (
+      let root := told (tool "pwd");
+      match (resolve_side root old_arg, resolve_side root new_arg) with
+        | (ok old, ok new) -> (
+          let asked := planned old new (abs_path root (string.view work_arg)) root rest;
+          compared asked
+        )
+        | (err why, _)     -> stopped "OLD: ${why}"
+        | (_, err why)     -> stopped "NEW: ${why}"
+    )
+
+let stopped :=
+  | (what : string) -> (
+    warn what;
+    failure 2
+  )
+
+let resolve_side :
+  ref string -> ref string -> result side string / alloc, fail oom, fs.read :=
+  | root word -> (
+    let (raw_lyr, raw_folder) := match text.cut "@" (string.view word) with
+      | some (a, b) -> ("${a}", "${b}")
+      | none        -> ("${word}", ".");
+    let folder := abs_path root (string.view raw_folder);
+    match text.equal (string.view raw_lyr) "boot" with
+      | false ->
+        ok (side (lyr := abs_path root (string.view raw_lyr), folder := folder))
+      | true  -> match fs.read_to_string "${folder}/.work/boot-path" with
+        | err cause -> err "boot-path: ${reason cause}"
+        | ok text_p -> (
+          let trimmed := text.trim (string.view text_p);
+          ok (side (lyr := abs_path root trimmed, folder := folder))
+        )
+  )
+
+let abs_path : ref string -> str -> string / alloc, fail oom :=
+  | root path -> match text.starts "/" path with
+    | true  -> "${path}"
+    | false -> match text.equal path "." with
+      | true  -> "${root}"
+      | false -> "${root}/${path}"
+
+let planned :=
+  | (old : side) (new : side) (work : string) (root : string)
+    (words : ref (list string)) ->
+      plan (
+        old    := old,
+        new    := new,
+        work   := work,
+        root   := root,
+        cpu    := option_of "--cpu" words,
+        rounds := larger 1 (number_of "--pairs" 15 words),
+        limit  := duration (
+          nanoseconds := i64 (number_of "--limit" 90 words) * 1000000000,
+        ),
+        strict := list.any (
+          | (w : ref string) -> text.equal (string.view w) "--strict"
+        ) words,
+        names := list.reverse (names_in false nil words),
+      )
+
+let larger : u32 -> u32 -> u32 :=
+  | a b when a < b -> b
+  | a _            -> a
+
+let number_of : str -> u32 -> ref (list string) -> u32 / alloc, fail oom :=
+  | name usual words -> match option_of name words with
+    | none   -> usual
+    | some n -> match parse.natural 100000 (string.view n) with
+      | ok x when x < 100000 -> u32 x
+      | _                    -> usual
+
+let option_of : str -> ref (list string) -> option string / alloc, fail oom :=
+  | _ nil -> none
+  | name (cons (word, rest)) -> match text.equal (string.view word) name with
+    | true  -> first_of rest
+    | false -> option_of name rest
+
+let first_of : ref (list string) -> option string / alloc, fail oom :=
+  | nil             -> none
+  | cons (value, _) -> some "${value}"
+
+let names_in :
+  bool -> list string -> ref (list string) -> list string / alloc, fail oom :=
+  | _ found nil                 -> found
+  | true found (cons (_, rest)) -> names_in false found rest
+  | false found (cons (word, rest)) -> match string.view word with
+    | "--strict" -> names_in false found rest
+    | "--cpu"    -> names_in true  found rest
+    | "--pairs"  -> names_in true  found rest
+    | "--limit"  -> names_in true  found rest
+    | _          -> names_in false (cons ("${word}", found)) rest
+
+let compared :=
+  | (asked : plan) -> match load_cases asked with
+    | err why  -> stopped why
+    | ok cases -> match prepare_work asked cases with
+      | err why -> stopped why
+      | ok _    -> execute_cases asked cases
+
+let load_cases :
+  ref plan -> result (list case_row) string / alloc, diverge, fail oom, fs.read :=
+  | asked -> (
+    let manifest := "${asked.root}/${bench_dir}/programs.tsv";
+    match fs.read_to_string manifest with
+      | err cause -> err "programs.tsv: ${reason cause}"
+      | ok table  -> parse_manifest asked (string.view table)
+  )
+
+let parse_manifest :
+  ref plan -> str ->
+    result (list case_row) string / alloc, diverge, fail oom, fs.read :=
+  | asked table -> (
+    let raw := text.lines (
+      | (acc : list (list string)) line -> cons (text.parts "\t" line, acc)
+    ) nil table;
+    collect_cases asked (list.reverse raw) nil
+  )
+
+let collect_cases :
+  ref plan -> ref (list (list string)) -> list case_row ->
+    result (list case_row) string / alloc, diverge, fail oom, fs.read :=
+  | _ nil found -> ok (list.reverse found)
+  | asked (cons (cols, rest)) found -> match cols with
+    | cons (name, cons (suite, cons (family, cons (src, cons (mem, cons (inp, _))))))
+      when ¬(text.equal (string.view name) "case")
+        ∧ wanted asked.names (string.view name) ->
+          match read_want asked.root (string.view name) with
+            | err why -> err why
+            | ok want -> (
+              let one := case_row (
+                name   := "${name}",
+                suite  := "${suite}",
+                family := "${family}",
+                source := "${src}",
+                memory := parse_u32 (string.view mem),
+                input  := "${inp}",
+                want   := want,
+              );
+              collect_cases asked rest (cons (one, found))
+            )
+    | _ -> collect_cases asked rest found
+
+let read_want : ref string -> str -> result string string / alloc, fail oom, fs.read :=
+  | root name -> match fs.read_to_string "${root}/${bench_dir}/want/${name}" with
+    | ok text_w -> ok text_w
+    | err cause -> err "want/${name}: ${reason cause}"
+
+let parse_u32 : str -> u32 :=
+  | s -> match parse.natural 100000 s with
+    | ok x when x < 100000 -> u32 x
+    | _                    -> 0
+
+let wanted : ref (list string) -> str -> bool :=
+  | nil _ -> true
+  | names name ->
+    list.any (| (one : ref string) -> text.equal (string.view one) name) names
+
+let prepare_work :
+  ref plan -> ref (list case_row) ->
+    result () string / alloc, diverge, fail oom, fs.read, fs.write, state :=
+  | asked cases -> (
+    let _          := fs.create_dir_all "${asked.work}/bin";
+    let _          := fs.create_dir_all "${asked.work}/logs";
+    let _          := fs.create_dir_all "${asked.work}/cwd/.work";
+    let pairs_path := "${asked.work}/pairs.tsv";
+    let header     := "case\tround\torder\tA_ns\tB_ns\n";
+    match fs.write_text pairs_path "${header}" with
+      | err cause -> err "pairs.tsv: ${reason cause}"
+      | ok _ -> match needs_usage_jsonl cases with
+        | false -> ok ()
+        | true  -> ensure_usage_jsonl "${asked.work}/usage.jsonl"
+  )
+
+let needs_usage_jsonl : ref (list case_row) -> bool :=
+  | cases ->
+    list.any (
+      | (c : ref case_row) -> text.equal (string.view c.input) "json_lines"
+    ) cases
+
+let execute_cases :=
+  | (asked : ref plan) (cases : ref (list case_row)) -> (
+    about asked (list.size cases);
+    println "";
+    let cols1 := "| Case | Suite | Family | Old ms | New ms ";
+    let cols2 := "| New / Old | Speedup | Old B | New B | Status |";
+    println "${cols1}${cols2}";
+    println "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |";
+    let empty := run_state (readings := nil, failed := 0, old_size := 0, new_size := 0);
+    let done  := run_each asked cases 1 empty;
+    let passed := finish_report asked done (list.size cases);
+    match asked.strict ∧ ¬passed with
+      | true  -> failure 1
+      | false -> success
+  )
+
+let about :=
+  | (asked : ref plan) (count : u32) -> (
+    let machine := told (tool "uname" |> with_argument "-srm");
+    let pinned  := match ref asked.cpu with
+      | none   -> "any processor"
+      | some n -> "processor ${n}";
+    println "Host: ${machine}";
+    println "Cases: ${count}, pairs: ${asked.rounds} (plus 1 warmup) on ${pinned}";
+    println "Old: ${asked.old.lyr} (sources: ${asked.old.folder})";
+    println "New: ${asked.new.lyr} (sources: ${asked.new.folder})";
+    println "Work: ${asked.work}"
+  )
+
+let run_each :
+  ref plan -> ref (list case_row) -> u32 -> run_state ->
+    run_state
+      / async, clock, diverge, fs.read, fs.write, io, log, process, alloc, fail oom :=
+  | _ nil _ st -> st
+  | asked (cons (one, rest)) idx st -> (
+    let next := run_one asked one idx st;
+    run_each asked rest (idx + 1) next
+  )
+
+let run_one :
+  ref plan -> ref case_row -> u32 -> run_state ->
+    run_state
+      / async, clock, diverge, fs.read, fs.write, io, log, process, alloc, fail oom :=
+  | asked one idx st -> (
+    let old_b := built "old" asked.old asked.work one;
+    let new_b := built "new" asked.new asked.work one;
+    match (old_b, new_b) with
+      | (ok p_old, ok p_new) -> match measure_case asked one idx p_old p_new with
+        | ok samples -> record_case asked one p_old p_new samples st
+        | err why    -> record_failure one why st
+      | (err why, _) -> record_failure one "old: ${why}" st
+      | (_, err why) -> record_failure one "new: ${why}" st
+  )
+
+let record_failure :
+  ref case_row -> string -> run_state -> run_state / alloc, fail oom, log :=
+  | one why st -> (
+    println "| ${one.name} | ${one.suite} | ${one.family} | | | | | | | ${why} |";
+    run_state (
+      readings := st.readings,
+      failed   := st.failed + 1,
+      old_size := st.old_size,
+      new_size := st.new_size,
+    )
+  )
+
+let built :
+  str -> ref side -> ref string -> ref case_row ->
+    result string string / async, process, alloc, fail oom :=
+  | which one work item -> (
+    let path     := "${work}/bin/${which}-${item.name}";
+    let log_path := "${work}/logs/${which}-${item.name}.log";
+    let cmd      := build_cmd one item path log_path;
+    match process.run cmd with
+      | err cause -> err (reason cause)
+      | ok 0      -> ok path
+      | ok code   -> err "build failed (${code})"
+  )
+
+let build_cmd :
+  ref side -> ref case_row -> ref string -> ref string -> command / alloc, fail oom :=
+  | one item out_path log_path -> (
+    let base :=
+      program one.lyr
+        |> with_argument "build"
+        |> with_argument "--dialect"
+        |> with_argument "full";
+    let with_mem := match item.memory with
+      | 0 -> base
+      | m ->
+        base
+          |> with_argument "--memory"
+          |> with_argument "${m}";
+    let full_cmd :=
+      with_mem
+        |> with_argument "${one.folder}/${item.source}"
+        |> with_argument "--out"
+        |> with_argument out_path;
+    with_output_to log_path full_cmd
+  )
+
+let measure_case :
+  ref plan -> ref case_row -> u32 -> ref string -> ref string ->
+    result (list pair_sample) string
+      / async, clock, diverge, process, alloc, fail oom :=
+  | asked one idx p_old p_new -> match run_pair asked one idx 0 p_old p_new with
+    | err why -> err "warmup: ${why}"
+    | ok warm -> collect_pairs asked one idx 1 p_old p_new (cons (warm, nil))
+
+let collect_pairs :
+  ref plan -> ref case_row -> u32 -> u32 -> ref string -> ref string ->
+    list pair_sample ->
+    result (list pair_sample) string
+      / async, clock, diverge, process, alloc, fail oom :=
+  | asked one idx rnd p_old p_new acc -> match rnd with
+    | _ when asked.rounds < rnd -> ok (list.reverse acc)
+    | _ -> match run_pair asked one idx rnd p_old p_new with
+      | err why -> err why
+      | ok row  -> collect_pairs asked one idx (rnd + 1) p_old p_new (cons (row, acc))
+
+let run_pair :
+  ref plan -> ref case_row -> u32 -> u32 -> ref string -> ref string ->
+    result pair_sample string / async, clock, process, alloc, fail oom :=
+  | asked one idx rnd p_old p_new -> match mod (idx + rnd) 2 with
+    | 1 -> run_ab asked one rnd p_old p_new
+    | _ -> run_ba asked one rnd p_old p_new
+
+let run_ab :
+  ref plan -> ref case_row -> u32 -> ref string -> ref string ->
+    result pair_sample string / async, clock, process, alloc, fail oom :=
+  | asked one rnd p_old p_new -> match timed asked one p_old with
+    | err why -> err "old: ${why}"
+    | ok a    -> match timed asked one p_new with
+      | err why -> err "new: ${why}"
+      | ok b -> ok (pair_sample (round := rnd, order := "AB", old_ns := a, new_ns := b))
+
+let run_ba :
+  ref plan -> ref case_row -> u32 -> ref string -> ref string ->
+    result pair_sample string / async, clock, process, alloc, fail oom :=
+  | asked one rnd p_old p_new -> match timed asked one p_new with
+    | err why -> err "new: ${why}"
+    | ok b    -> match timed asked one p_old with
+      | err why -> err "old: ${why}"
+      | ok a -> ok (pair_sample (round := rnd, order := "BA", old_ns := a, new_ns := b))
+
+let timed :
+  ref plan -> ref case_row -> ref string ->
+    result u64 string / async, clock, process, alloc, fail oom :=
+  | asked one exe -> (
+    let cmd   := launch_cmd asked one exe;
+    let start := now ();
+    let ended := process.within asked.limit cmd;
+    let spent := now () - start;
+    match inspect_run one ended with
+      | none     -> ok spent
+      | some why -> err why
+  )
+
+let launch_cmd : ref plan -> ref case_row -> ref string -> command / alloc, fail oom :=
+  | asked one exe -> (
+    let base := match ref asked.cpu with
+      | none   -> program exe
+      | some c ->
+        tool "taskset"
+          |> with_argument "-c"
+          |> with_argument c
+          |> with_argument exe;
+    let located := in_directory "${asked.work}/cwd" base;
+    match string.view one.input with
+      | "awfy" ->
+        with_input_from "${asked.old.folder}/.x/bench/awfy/request.json" located
+      | "json_lines" -> with_input_from "${asked.work}/usage.jsonl" located
+      | _            -> with_input_from "/dev/null" located
+  )
+
+let inspect_run :
+  ref case_row -> result (option finished) io_error ->
+    option string / alloc, fail oom :=
+  | _ (err cause) -> some "failed: ${reason cause}"
+  | _ (ok none)   -> some "timed out"
+  | one (ok (some ended)) -> match ended.status with
+    | 0    ->
+      check_output (string.view one.name) (
+        string.view one.suite
+      ) (string.view one.want) (string.view ended.text)
+    | code -> some "exit ${code}"
+
+let record_case :
+  ref plan -> ref case_row -> ref string -> ref string -> ref (list pair_sample) ->
+    run_state ->
+    run_state / async, diverge, fs.read, fs.write, io, log, process, alloc, fail oom :=
+  | asked one p_old p_new samples st -> (
+    append_pairs asked.work one.name samples;
+    let measured := drop_warmup samples;
+    let med_old  := median_u64 (collect_old    measured);
+    let med_new  := median_u64 (collect_new    measured);
+    let ratio    := median_f64 (collect_ratios measured);
+    let speed    := match ratio with
+      | r when r ≤ 0.0 -> 0.0
+      | r              -> 1.0 / r;
+    let s_old  := file_size p_old;
+    let s_new  := file_size p_new;
+    let status := status_of p_old p_new ratio;
+    let left   := "| ${one.name} | ${one.suite} | ${one.family} ";
+    let mid    := "| ${ms_text med_old} | ${ms_text med_new} | ${fixed4 ratio} ";
+    let tail   := "| ${fixed2 speed}x | ${s_old} | ${s_new} | ${status} |";
+    println "${left}${mid}${tail}";
+    let item := reading (
+      case   := "${one.name}",
+      suite  := "${one.suite}",
+      family := "${one.family}",
+      ratio  := ratio,
+    );
+    run_state (
+      readings := cons (item, st.readings),
+      failed   := st.failed,
+      old_size := st.old_size + s_old,
+      new_size := st.new_size + s_new,
+    )
+  )
+
+let status_of :
+  ref string -> ref string -> f64 -> str / async, process, alloc, fail oom :=
+  | p_old p_new ratio -> match same_binary p_old p_new with
+    | true  -> "same binary"
+    | false -> classify_ratio ratio
+
+let classify_ratio : f64 -> str :=
+  | r when r ≤ 0.99 -> "win"
+  | r when 1.05 < r -> "regress >5%"
+  | r when 1.01 ≤ r -> "slower"
+  | _               -> "neutral"
+
+let same_binary : ref string -> ref string -> bool / async, process, alloc, fail oom :=
+  | a b -> text.equal (string.view (cksum_of a)) (string.view (cksum_of b))
+
+let cksum_of : ref string -> string / async, process, alloc, fail oom :=
+  | path -> told (with_input_from path (tool "cksum"))
+
+let file_size : ref string -> u64 / fs.read :=
+  | path -> match fs.metadata path with
+    | ok info -> info.size
+    | err _   -> 0
+
+let append_pairs :
+  ref string -> ref string -> ref (list pair_sample) ->
+    () / alloc, fail oom, fs.write, io :=
+  | work name samples -> (
+    let body := list.look (
+      | (acc : string) (s : ref pair_sample) ->
+        "${acc}${name}\t${s.round}\t${s.order}\t${s.old_ns}\t${s.new_ns}\n"
+    ) "" samples;
+    match fs.append_text "${work}/pairs.tsv" body with
+      | ok _      -> ()
+      | err cause -> warn "pairs.tsv: ${reason cause}"
+  )
+
+let drop_warmup :
+  ref (list pair_sample) -> list pair_sample / alloc, diverge, fail oom :=
+  | nil -> nil
+  | cons (s, rest) -> match s.round with
+    | 0 -> drop_warmup rest
+    | _ ->
+      cons (
+        pair_sample (
+          round  := s.round,
+          order  := "${s.order}",
+          old_ns := s.old_ns,
+          new_ns := s.new_ns,
+        ),
+        drop_warmup rest,
+      )
+
+let collect_old : ref (list pair_sample) -> list u64 / alloc, fail oom :=
+  | rows ->
+    list.look (| (a : list u64) (s : ref pair_sample) -> cons (s.old_ns, a)) nil rows
+
+let collect_new : ref (list pair_sample) -> list u64 / alloc, fail oom :=
+  | rows ->
+    list.look (| (a : list u64) (s : ref pair_sample) -> cons (s.new_ns, a)) nil rows
+
+let collect_ratios : ref (list pair_sample) -> list f64 / alloc, fail oom :=
+  | rows ->
+    list.look (
+      | (a : list f64) (s : ref pair_sample) ->
+        cons (f64.of_u64 s.new_ns / f64.of_u64 s.old_ns, a)
+    ) nil rows
+
+let median_u64 : list u64 -> u64 / alloc, fail oom :=
+  | xs -> (
+    let sorted := list.sort cmp_u64 xs;
+    let n      := list.size sorted;
+    match n with
+      | 0 -> 0
+      | _ -> at_u64 (div n 2) sorted
+  )
+
+let median_f64 : list f64 -> f64 / alloc, fail oom :=
+  | xs -> (
+    let sorted := list.sort cmp_f64 xs;
+    let n      := list.size sorted;
+    match n with
+      | 0 -> 1.0
+      | _ when mod n 2 = 1 -> at_f64 (div n 2) sorted
+      | _ -> (at_f64 (div n 2 - 1) sorted + at_f64 (div n 2) sorted) / 2.0
+  )
+
+let cmp_u64 : ref u64 -> ref u64 -> cmp.ordering :=
+  | a b when a < b -> cmp.less
+  | a b when b < a -> cmp.greater
+  | _ _            -> cmp.equal
+
+let cmp_f64 : ref f64 -> ref f64 -> cmp.ordering :=
+  | a b when a < b -> cmp.less
+  | a b when b < a -> cmp.greater
+  | _ _            -> cmp.equal
+
+let at_u64 : u32 -> ref (list u64) -> u64 :=
+  | i xs -> match list.at i xs with
+    | some x -> x + 0
+    | none   -> 0
+
+let at_f64 : u32 -> ref (list f64) -> f64 :=
+  | i xs -> match list.at i xs with
+    | some x -> x + 0.0
+    | none   -> 1.0
+
+let ms_text : u64 -> string / alloc, fail oom :=
+  | ns -> "${div ns 1000000}.${fmt.zeros 2 "${div (mod ns 1000000) 10000}"}"
+
+let finish_report :
+  ref plan -> ref run_state -> u32 -> bool / alloc, diverge, fail oom, log :=
+  | asked st total -> (
+    println "";
+    println "Total executable bytes: old ${st.old_size}, new ${st.new_size}";
+    match st.failed with
+      | 0 when total = 40 ∧ list.size st.readings = 40 ->
+        show_verdict asked.rounds (evaluate st.readings)
+      | 0 -> (
+        let got := list.size st.readings;
+        println "Partial run (${got}/40 cases); full-panel score suppressed.";
+        true
+      )
+      | n -> (
+        println "Incomplete run (${n} failed or invalid cases); score suppressed.";
+        false
+      )
+  )
+
+let told : command -> string / async, process, alloc, fail oom :=
+  | start -> match process.output start with
+    | ok ended when ended.status = 0 -> "${text.trim (string.view ended.text)}"
+    | _                              -> "unknown"

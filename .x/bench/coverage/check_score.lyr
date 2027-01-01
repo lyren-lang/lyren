@@ -1,0 +1,198 @@
+// Check the coverage scoring rules on the deterministic synthetic cases from
+// coda/optimizations/coverage.md without building or timing any benchmark.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(f64, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.fixture.(check_output)
+let env.std.(
+  fs,
+  host.(exit, failure, reason, success, warn),
+  list,
+  list.(cons, list, nil),
+  text,
+)
+let env.score.(evaluate, fixed2, reading, verdict)
+
+let main : () -> exit / alloc, diverge, fail oom, fs.read, io, log :=
+  | () -> match fs.read_to_string ".x/bench/coverage/programs.tsv" with
+    | err cause -> (
+      warn "programs.tsv: ${reason cause}";
+      failure 2
+    )
+    | ok table  -> (
+      let base := load_base (string.view table);
+      match list.size base with
+        | 40 -> run_checks base
+        | _  -> (
+          warn "expected 40 rows in programs.tsv";
+          failure 1
+        )
+    )
+
+let run_checks : ref (list reading) -> exit / alloc, diverge, fail oom, io :=
+  | base -> (
+    let c1 := check_case "unchanged" base "100.00" 0 false false;
+    let c2 := check_case "fourfold_json" (
+      map_case "json" 0.25 base
+    ) "102.93" 0 false false;
+    let c3 := check_case "recursion_halved" (
+      map_family "recursion" 0.50 base
+    ) "109.05" 1 false false;
+    let c4 := check_case "one_winner_each" (
+      first_in_each_family 0.50 base
+    ) "116.71" 0 false false;
+    let c5 := check_case "training_only" (map_scored 0.96 base) "104.17" 8 true false;
+    let c6 := check_case "one_regression" (
+      map_case "storage" 1.20 (map_all 0.96 base)
+    ) "103.59" 7 false false;
+    let c7 := check_case "uniform_gain" (map_all 0.96 base) "104.17" 8 true true;
+    let c8 := check_case "outside_regression" (
+      map_case "autograd" 1.06 (map_all 0.96 base)
+    ) "104.17" 8 true false;
+    let c9 := check_outputs ();
+    match c1 ∧ c2 ∧ c3 ∧ c4 ∧ c5 ∧ c6 ∧ c7 ∧ c8 ∧ c9 with
+      | true  -> success
+      | false -> failure 1
+  )
+
+let check_outputs : () -> bool / alloc, fail oom, io :=
+  | () -> (
+    let a_ok := is_none (
+      check_output "mandelbrot" "awfy" "Mandelbrot 1\n" "Mandelbrot 1\nvalue ()\n"
+    );
+    let a_bad := is_some (
+      check_output "mandelbrot" "awfy" "Mandelbrot 1\n" "Mandelbrot 2\nvalue ()\n"
+    );
+    let s_ok := is_none (
+      check_output "succinct" "outside" "insert 42\n" "insert 12345 42\nvalue ()\n"
+    );
+    let s_bad := is_some (
+      check_output "succinct" "outside" "insert 42\n" "insert 12345 42\n"
+    );
+    let exact_ok  := is_none (check_output "digits" "std" "123\n" "123\n");
+    let exact_bad := is_some (check_output "digits" "std" "123\n" "124\n");
+    match a_ok ∧ a_bad ∧ s_ok ∧ s_bad ∧ exact_ok ∧ exact_bad with
+      | true  -> true
+      | false -> (
+        warn "output verifier checks failed";
+        false
+      )
+  )
+
+let is_none : option string -> bool :=
+  | none   -> true
+  | some _ -> false
+
+let is_some : option string -> bool :=
+  | some _ -> true
+  | none   -> false
+
+let check_case :
+  str -> ref (list reading) -> str -> u32 -> bool -> bool ->
+    bool / alloc, diverge, fail oom, io :=
+  | label readings want_score want_fams want_scored want_broad -> (
+    let v   := evaluate readings;
+    let got := fixed2 v.score;
+    let ok  := text.equal (string.view got) want_score
+      ∧ u32_eq v.family_wins want_fams
+      ∧ bool_eq v.scored_pass want_scored
+      ∧ bool_eq v.broad_pass want_broad;
+    match ok with
+      | true  -> true
+      | false -> (
+        warn "${label}: score=${got} fams=${v.family_wins}";
+        false
+      )
+  )
+
+let u32_eq : u32 -> u32 -> bool :=
+  | a b when a = b -> true
+  | _ _            -> false
+
+let bool_eq : bool -> bool -> bool :=
+  | true true   -> true
+  | false false -> true
+  | _ _         -> false
+
+let load_base : str -> list reading / alloc, fail oom :=
+  | table -> list.reverse (
+    text.lines (
+      | (found : list reading) line -> match text.parts "\t" line with
+        | cons (name, cons (suite, cons (family, _)))
+          when ¬(text.equal (string.view name) "case") ->
+            cons (
+              reading (case := name, suite := suite, family := family, ratio := 1.0,),
+              found,
+            )
+        | _ -> found
+    ) nil table
+  )
+
+let map_all : f64 -> ref (list reading) -> list reading / alloc, diverge, fail oom :=
+  | _ nil -> nil
+  | ratio (cons (r, rest)) -> cons (with_ratio r ratio, map_all ratio rest)
+
+let map_scored : f64 -> ref (list reading) -> list reading / alloc, diverge, fail oom :=
+  | _ nil -> nil
+  | ratio (cons (r, rest)) -> (
+    let next := match text.equal (string.view r.suite) "outside" with
+      | true  -> r.ratio
+      | false -> ratio;
+    cons (with_ratio r next, map_scored ratio rest)
+  )
+
+let map_case :
+  str -> f64 -> ref (list reading) -> list reading / alloc, diverge, fail oom :=
+  | _ _ nil -> nil
+  | name ratio (cons (r, rest)) -> (
+    let next := match text.equal (string.view r.case) name with
+      | true  -> ratio
+      | false -> r.ratio;
+    cons (with_ratio r next, map_case name ratio rest)
+  )
+
+let map_family :
+  str -> f64 -> ref (list reading) -> list reading / alloc, diverge, fail oom :=
+  | _ _ nil -> nil
+  | fam ratio (cons (r, rest)) -> (
+    let next := match text.equal (string.view r.family) fam with
+      | true  -> ratio
+      | false -> r.ratio;
+    cons (with_ratio r next, map_family fam ratio rest)
+  )
+
+let first_in_each_family :
+  f64 -> ref (list reading) -> list reading / alloc, diverge, fail oom :=
+  | ratio readings -> first_seen ratio nil readings
+
+let first_seen :
+  f64 -> list string -> ref (list reading) -> list reading / alloc, diverge, fail oom :=
+  | _ _ nil -> nil
+  | ratio seen (cons (r, rest)) -> match text.equal (string.view r.suite) "outside" with
+    | true  -> cons (with_ratio r r.ratio, first_seen ratio seen rest)
+    | false -> match has_name (string.view r.family) seen with
+      | true  -> cons (with_ratio r r.ratio, first_seen ratio seen rest)
+      | false ->
+        cons (with_ratio r ratio, first_seen ratio (cons ("${r.family}", seen)) rest,)
+
+let has_name : str -> ref (list string) -> bool / diverge :=
+  | _ nil -> false
+  | name (cons (x, rest)) -> match text.equal (string.view x) name with
+    | true  -> true
+    | false -> has_name name rest
+
+let with_ratio : ref reading -> f64 -> reading / alloc, fail oom :=
+  | r ratio ->
+    reading (
+      case   := "${r.case}",
+      suite  := "${r.suite}",
+      family := "${r.family}",
+      ratio  := ratio,
+    )

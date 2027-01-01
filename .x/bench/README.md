@@ -1,5 +1,12 @@
 # Benchmarks
 
+The proposed [Optimization Coverage Benchmark](../../coda/optimizations/coverage.md)
+compares native runtime across eight families and tests whether gains reach
+three programs outside the score. Run it with [the coverage runner](coverage/README.md)
+(`lyr run bench_coverage` for a 40-program A/A screen, `lyr run bench_coverage_check`
+for the synthetic scoring checks, or `compare.lyr -- OLD NEW WORK` to compare two
+compilers).
+
 [Autograd](autograd.md) compares forward and backward passes with portable,
 SIMD and Apple Accelerate kernels against [performance KPIs](autograd.md#performance-kpis),
 and measures [training on the GPU](autograd.md#training-on-the-gpu).

@@ -1,0 +1,139 @@
+// Deterministic input generation and output verification for the Optimization
+// Coverage Benchmark.
+let env.core.(
+  arith.(mod),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  text.(str, string),
+)
+let env.std.(
+  fs,
+  host.(io_error, reason),
+  list.(cons, nil),
+  text, text.builder,
+  text.builder.(builder),
+)
+
+let usage_rows : u32 := 100000
+
+let usage_bytes : u64 := 29002059
+
+let chunk_rows : u32 := 2000
+
+let chunk_arena := arena 2097152
+
+// Write the deterministic 100,000-line JSON Lines workload if not already
+// present at its exact byte size.
+let {pub} ensure_usage_jsonl :
+  ref string -> result () string / alloc, diverge, fail oom, fs.read, fs.write, state :=
+  | path -> match has_exact_size path usage_bytes with
+    | true  -> ok ()
+    | false -> (
+      let buf := mut (builder.empty_in chunk_arena);
+      write_chunks path 0 buf
+    )
+
+let has_exact_size : ref string -> u64 -> bool / fs.read :=
+  | path want -> match fs.metadata path with
+    | ok info -> size_matches info.size want
+    | err _   -> false
+
+let size_matches : u64 -> u64 -> bool :=
+  | a b when a = b -> true
+  | _ _            -> false
+
+let write_chunks :
+  ref string -> u32 -> mut builder ->
+    result () string / alloc, diverge, fail oom, fs.write, state :=
+  | path start buf -> match start with
+    | _ when usage_rows ≤ start -> ok ()
+    | _ -> (
+      let stop := chunk_stop start;
+      builder.clear buf;
+      fill_usage_rows start stop buf;
+      let chunk := builder.text buf;
+      let wrote := match start with
+        | 0 -> fs.write_text  path chunk
+        | _ -> fs.append_text path chunk;
+      match wrote with
+        | ok _      -> write_chunks path stop buf
+        | err cause -> err "usage.jsonl: ${reason cause}"
+    )
+
+let chunk_stop : u32 -> u32 :=
+  | start -> match usage_rows < start + chunk_rows with
+    | true  -> usage_rows
+    | false -> start + chunk_rows
+
+let fill_usage_rows :
+  u32 -> u32 -> mut builder -> () / alloc, diverge, fail oom, state :=
+  | i stop buf -> match i with
+    | _ when stop ≤ i -> ()
+    | _ -> (
+      append_usage_row i buf;
+      fill_usage_rows (i + 1) stop buf
+    )
+
+let append_usage_row : u32 -> mut builder -> () / alloc, fail oom, state :=
+  | i buf -> match mod i 40 with
+    | 0 ->
+      builder.add
+        "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"ping\"}}\n" buf
+    | 1 -> builder.add "{invalid\n" buf
+    | _ -> (
+      builder.add
+        "{\"type\":\"assistant\",\"timestamp\":\"2026-12-25T14:01:30.037Z\"," buf;
+      builder.add "\"message\":{\"id\":\"msg_" buf;
+      builder.add_u64 (u64 i) buf;
+      builder.add "\",\"model\":\"sample\",\"role\":\"assistant\"," buf;
+      builder.add
+        "\"content\":[{\"type\":\"text\",\"text\":\"An example with UTF-8 日本語\"}],"
+        buf;
+      builder.add "\"usage\":{\"input_tokens\":" buf;
+      builder.add_u64 (u64 (13 + mod i 300)) buf;
+      builder.add ",\"output_tokens\":" buf;
+      builder.add_u64 (u64 (3 + mod i 60)) buf;
+      builder.add
+        ",\"cache_creation_input_tokens\":2,\"cache_read_input_tokens\":130}}}\n" buf
+    )
+
+// Compare program stdout against the frozen expected answer in want/<case>.
+let {pub} check_output : str -> str -> str -> str -> option string / alloc, fail oom :=
+  | name suite want got -> match true with
+    | _ when text.equal name "succinct" -> check_succinct   want got
+    | _ when text.equal suite "awfy"    -> check_first_line want got
+    | _ -> match text.equal want got with
+      | true  -> none
+      | false -> some "wrong answer"
+
+let check_first_line : str -> str -> option string / alloc, fail oom :=
+  | want got -> (
+    let first := match text.cut "\n" got with
+      | some (line, _) -> "${line}\n"
+      | none           -> "${got}";
+    match text.equal want (string.view first) with
+      | true  -> none
+      | false -> some "wrong answer"
+  )
+
+// Succinct prints `<name> <nanoseconds> <checksum>` per batch and ends with
+// `value ()`. Ignore the timing middle column and check every name and checksum.
+let check_succinct : str -> str -> option string / alloc, fail oom :=
+  | want got -> (
+    let (summary, saw_trailer) := text.lines succinct_line ("", false) got;
+    match saw_trailer ∧ text.equal want (string.view summary) with
+      | true  -> none
+      | false -> some "wrong answer"
+  )
+
+let succinct_line : (string, bool) -> str -> (string, bool) / alloc, fail oom :=
+  | (acc, saw) line -> match text.equal line "value ()" with
+    | true  -> (acc, true)
+    | false -> match text.parts " " line with
+      | cons (name, cons (_, cons (answer, nil))) -> ("${acc}${name} ${answer}\n", saw)
+      | _                                         -> (acc, saw)

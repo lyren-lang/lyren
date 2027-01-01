@@ -1,0 +1,277 @@
+// Equal-weight family scoring and broad-gain checks for the Optimization
+// Coverage Benchmark. See coda/optimizations/coverage.md.
+let env.core.(
+  arith.(div, mod),
+  bool.(bool, false, true),
+  effect.(diverge, fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(f64, u32, u64),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.(fmt, io.(println), list, list.(cons, list, nil), math, num.f64, text)
+
+let {pub} reading := (
+  case   : string,
+  suite  : string,
+  family : string,
+  ratio  : f64,
+)
+
+let {pub} family_score := (
+  name  : string,
+  count : u32,
+  wins  : u32,
+  ratio : f64,
+  won   : bool,
+)
+
+let {pub} verdict := (
+  score          : f64,
+  awfy_wins      : u32,
+  std_wins       : u32,
+  family_wins    : u32,
+  weakest_omit   : f64,
+  weakest_family : string,
+  outside_wins   : u32,
+  worst_family   : f64,
+  worst_scored   : f64,
+  worst_outside  : f64,
+  scored_pass    : bool,
+  broad_pass     : bool,
+  families       : list family_score,
+)
+
+let {pub} family_names : () -> list string / alloc, fail oom :=
+  | () ->
+    cons (
+      "numeric",
+      cons (
+        "search",
+        cons (
+          "collections",
+          cons (
+            "text",
+            cons (
+              "streams",
+              cons ("graphs", cons ("recursion", cons ("state", nil)),),
+            ),
+          ),
+        ),
+      ),
+    )
+
+let {pub} evaluate : ref (list reading) -> verdict / alloc, fail oom, diverge :=
+  | readings -> (
+    let names     := family_names ();
+    let fams      := score_families names readings;
+    let total_log := sum_family_logs fams 0.0;
+    let overall   := 100.0 / math.exp (total_log / 8.0);
+    let (omit, weak) := weakest_omission fams total_log 1000000000.0 "";
+    let awfy     := count_wins "awfy"    readings 0;
+    let lib      := count_wins "std"     readings 0;
+    let out      := count_wins "outside" readings 0;
+    let fam_wins := count_family_wins fams 0;
+    let w_fam    := max_family_ratio fams     0.0;
+    let w_scored := max_scored_ratio readings 0.0;
+    let w_out    := max_suite_ratio "outside" readings 0.0;
+    let scored   := f64_le 102.0 overall
+      ∧ f64_le 101.0 omit
+      ∧ u32_le 7 awfy
+      ∧ u32_le 13 lib
+      ∧ u32_le 5 fam_wins
+      ∧ f64_le w_fam 1.02
+      ∧ f64_le w_scored 1.05;
+    let broad := scored ∧ u32_le 2 out ∧ f64_le w_out 1.05;
+    verdict (
+      score          := overall,
+      awfy_wins      := awfy,
+      std_wins       := lib,
+      family_wins    := fam_wins,
+      weakest_omit   := omit,
+      weakest_family := weak,
+      outside_wins   := out,
+      worst_family   := w_fam,
+      worst_scored   := w_scored,
+      worst_outside  := w_out,
+      scored_pass    := scored,
+      broad_pass     := broad,
+      families       := fams,
+    )
+  )
+
+let score_families :
+  ref (list string) -> ref (list reading) ->
+    list family_score / alloc, fail oom, diverge :=
+  | nil _ -> nil
+  | (cons (name, rest)) readings -> (
+    let one := score_one_family (string.view name) readings;
+    cons (one, score_families rest readings)
+  )
+
+let score_one_family :
+  str -> ref (list reading) -> family_score / alloc, fail oom, diverge :=
+  | name readings -> (
+    let (count, wins, sum_log) := accum_family name readings 0 0 0.0;
+    let ratio := match count with
+      | 0 -> 1.0
+      | _ -> math.exp (sum_log / f64.of_u64 (u64 count));
+    let won := f64_le ratio 0.99 ∧ u32_lt count (2 * wins);
+    family_score (
+      name  := "${name}",
+      count := count,
+      wins  := wins,
+      ratio := ratio,
+      won   := won,
+    )
+  )
+
+let accum_family :
+  str -> ref (list reading) -> u32 -> u32 -> f64 -> (u32, u32, f64) / diverge :=
+  | _ nil count wins sum -> (count, wins, sum)
+  | name (cons (r, rest)) count wins sum ->
+    match text.equal (string.view r.family) name with
+      | false -> accum_family name rest count wins sum
+      | true  -> (
+        let won := match f64_le r.ratio 0.99 with
+          | true  -> u32 1
+          | false -> u32 0;
+        accum_family name rest (count + 1) (wins + won) (sum + math.log r.ratio)
+      )
+
+let sum_family_logs : ref (list family_score) -> f64 -> f64 / diverge :=
+  | nil acc              -> acc
+  | (cons (f, rest)) acc -> sum_family_logs rest (acc + math.log f.ratio)
+
+let weakest_omission :
+  ref (list family_score) -> f64 -> f64 -> string ->
+    (f64, string) / alloc, fail oom, diverge :=
+  | nil _ best name -> (best, name)
+  | (cons (f, rest)) total_log best name -> (
+    let without := 100.0 / math.exp ((total_log - math.log f.ratio) / 7.0);
+    match f64_lt without best with
+      | true  -> weakest_omission rest total_log without "${f.name}"
+      | false -> weakest_omission rest total_log best    name
+  )
+
+let count_wins : str -> ref (list reading) -> u32 -> u32 / diverge :=
+  | _ nil found -> found
+  | suite (cons (r, rest)) found ->
+    match text.equal (string.view r.suite) suite ∧ f64_le r.ratio 0.99 with
+      | true  -> count_wins suite rest (found + 1)
+      | false -> count_wins suite rest found
+
+let count_family_wins : ref (list family_score) -> u32 -> u32 / diverge :=
+  | nil found -> found
+  | (cons (f, rest)) found -> match f.won with
+    | true  -> count_family_wins rest (found + 1)
+    | false -> count_family_wins rest found
+
+let max_family_ratio : ref (list family_score) -> f64 -> f64 / diverge :=
+  | nil best -> best
+  | (cons (f, rest)) best -> match f64_lt best f.ratio with
+    | true  -> max_family_ratio rest f.ratio
+    | false -> max_family_ratio rest best
+
+let max_scored_ratio : ref (list reading) -> f64 -> f64 / diverge :=
+  | nil best -> best
+  | (cons (r, rest)) best -> match text.equal (string.view r.suite) "outside" with
+    | true  -> max_scored_ratio rest best
+    | false -> match f64_lt best r.ratio with
+      | true  -> max_scored_ratio rest r.ratio
+      | false -> max_scored_ratio rest best
+
+let max_suite_ratio : str -> ref (list reading) -> f64 -> f64 / diverge :=
+  | _ nil best -> best
+  | suite (cons (r, rest)) best ->
+    match text.equal (string.view r.suite) suite ∧ f64_lt best r.ratio with
+      | true  -> max_suite_ratio suite rest r.ratio
+      | false -> max_suite_ratio suite rest best
+
+let {pub} fixed2 : f64 -> string / alloc, fail oom :=
+  | x -> (
+    let scaled := rounded_u64 (x * 100.0);
+    "${div scaled 100}.${fmt.zeros 2 "${mod scaled 100}"}"
+  )
+
+let {pub} fixed4 : f64 -> string / alloc, fail oom :=
+  | x -> (
+    let scaled := rounded_u64 (x * 10000.0);
+    "${div scaled 10000}.${fmt.zeros 4 "${mod scaled 10000}"}"
+  )
+
+let {pub} change_percent : f64 -> string / alloc, fail oom :=
+  | ratio -> (
+    let diff := (ratio - 1.0) * 100.0;
+    match f64_lt diff 0.0 with
+      | true  -> "-${fixed2 (0.0 - diff)}%"
+      | false -> "+${fixed2 diff}%"
+  )
+
+let rounded_u64 : f64 -> u64 :=
+  | x -> match f64_le x 0.0 with
+    | true  -> 0
+    | false -> match f64.to_u64 (math.round x) with
+      | some n -> n
+      | none   -> 0
+
+let f64_le : f64 -> f64 -> bool :=
+  | a b when a ≤ b -> true
+  | _ _            -> false
+
+let f64_lt : f64 -> f64 -> bool :=
+  | a b when a < b -> true
+  | _ _            -> false
+
+let u32_le : u32 -> u32 -> bool :=
+  | a b when a ≤ b -> true
+  | _ _            -> false
+
+let u32_lt : u32 -> u32 -> bool :=
+  | a b when a < b -> true
+  | _ _            -> false
+
+let {pub} show_verdict : u32 -> verdict -> bool / alloc, diverge, fail oom, log :=
+  | rounds v -> (
+    println "";
+    println "| Family | Ratio | Speedup | Score | Wins | Won |";
+    println "| --- | ---: | ---: | ---: | ---: | --- |";
+    print_families v.families;
+    println "";
+    let omit := "${fixed2 v.weakest_omit} without ${v.weakest_family}";
+    println "Score: ${fixed2 v.score} (weakest omission: ${omit})";
+    let w1 := "AWFY ${v.awfy_wins}/12, std ${v.std_wins}/25";
+    let w2 := "families ${v.family_wins}/8, outside ${v.outside_wins}/3";
+    println "Wins: ${w1}, ${w2}";
+    let c1 := "family ${change_percent v.worst_family}";
+    let c2 := "scored ${change_percent v.worst_scored}";
+    let c3 := "outside ${change_percent v.worst_outside}";
+    println "Worst change: ${c1}, ${c2}, ${c3}";
+    let label := verdict_label v;
+    let note  := match rounds with
+      | r when r < 15 -> " [fewer than 15 pairs; smoke only]"
+      | _             -> "";
+    println "Screen decision: ${label}${note}";
+    v.broad_pass
+  )
+
+let verdict_label : ref verdict -> str :=
+  | v -> match v.broad_pass with
+    | true  -> "PASS (broad gain screen)"
+    | false -> match v.scored_pass with
+      | true  -> "SCORED ONLY (outside check not met)"
+      | false -> "NO BROAD GAIN"
+
+let print_families : ref (list family_score) -> () / alloc, diverge, fail oom, log :=
+  | nil -> ()
+  | cons (f, rest) -> (
+    let speed := fixed2 (1.0   / f.ratio);
+    let pts   := fixed2 (100.0 / f.ratio);
+    let won   := match f.won with
+      | true  -> "yes"
+      | false -> "no";
+    let tail := "${pts} | ${f.wins}/${f.count} | ${won} |";
+    println "| ${f.name} | ${fixed4 f.ratio} | ${speed}x | ${tail}";
+    print_families rest
+  )
