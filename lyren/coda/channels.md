@@ -21,8 +21,10 @@ gaps as in an array. The state has 32 for each item and these flags:
   with it.
 - The receiver drops what is in the queue, in its order. The type of the item tells how,
   and an end counts as an [owner](programs.md#counted-owners) for the cycles of a type.
-- `channel.new` below a chosen provider is `unsupported expression`. So is a `race` whose
-  child takes a lent end along: move the end into the child. A block has 128 MiB at most.
+- `channel.new` takes one slot of the [provider in place](providers.md#a-request), whatever
+  its capacity is. A full one is `fail oom`. A block has 128 MiB at most.
+- A `race` whose child takes a lent end along is `unsupported expression`: move the end into
+  the child.
 
 ## With another component
 

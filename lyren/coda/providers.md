@@ -65,7 +65,9 @@ See [captured_provider](../../tests/compiler/coda/next/vec_programs.txt).
 
 A request may be lowered before the scope that serves it. So
 [`fr_find_scopes`](providers.lyr) goes through the node records first, and only in a
-program with such a scope does a request read the word. Other modules are as before.
+program with such a scope does a request read the word. In a program whose modules are
+[built apart](split/README.md) the scope can be in another object, so each object reads it.
+Other modules are as before.
 
 ## What the end of an arena costs
 
