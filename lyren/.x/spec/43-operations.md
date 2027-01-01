@@ -157,7 +157,7 @@ does no URL decoding.
 | [vec operations](#collection-storage) | fixed or growable owner | see below |
 | `deque.pop_front` | `mut deque[A]` | `option A` |
 | `map.get` / `map.insert` / `set.contains` | `ref K`, map/set | `option (ref V)` / `result (option V) (K,V,capacity_error)` / `bool` |
-| [Packed sets and sequences](../../std/next/succinct.md) | provider and shape or input, then queries by shared loan | [Membership, rank, select and range laws](46-library-laws.md#packed-sets-and-sequences). Construction may fail with `oom`. Queries allocate nothing. |
+| [Packed sets and sequences](../../std/next/succinct.md) | provider and shape or input, then queries by shared loan | [Membership, rank, select and range laws](46-library-laws.md#packed-sets-and-sequences). Construction and Roaring insertion may fail with `oom`. Invalid shapes or input order can fail with `bounds`. Queries allocate nothing. |
 | `str.from_utf8`, `str.slice`, [`str.slice_at`](14-data.md#views-and-evidence) | bytes / indices + `ref str` (+ evidence) | `result (ref str) index` / `ref str` |
 | `str.chars`, `str.graphemes`, [`str.lines`](49-unicode.md#lines-and-their-endings), [`str.line_spans`](49-unicode.md#the-span-invariant) | `ref str` (+ `line_endings`) | `iter[char]` / `iter[ref str]` (pinned Unicode / `lf_crlf`) / `iter[line_span]` |
 | [`mem.reserve`, `mem.release`](#blocks-of-a-provider) | `layout`, [`ref p`](25-placement.md#providers-in-a-program) with `serves p` / `owned_block[R]` | `result owned_block[R] oom` / `()` (provider effects) |

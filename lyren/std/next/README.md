@@ -24,6 +24,8 @@ Modules in the [full dialect](../../build/next.md). Their S0 counterparts remain
 | [heap.lyr](heap.lyr) | `env.std.heap`, see [the first of many](heap.md) |
 | [deque.lyr](deque.lyr) | `env.std.deque`, see [a row with two ends](deque.md) |
 | [bit_set.lyr](bit_set.lyr) and [bit_vector.lyr](bit_vector.lyr) | `env.std.bit_set` and `env.std.bit_vector`, see [membership, rank and select](succinct.md) |
+| [bit_matrix.lyr](bit_matrix.lyr) | `env.std.bit_matrix`, see [rows and reachability](succinct.md#rows-and-reachability) |
+| [sparse_bit_vector.lyr](sparse_bit_vector.lyr) and [roaring_bitmap.lyr](roaring_bitmap.lyr) | `env.std.sparse_bit_vector` and `env.std.roaring_bitmap`, see [sparse sets](succinct.md#sparse-sets) |
 | [packed_vector.lyr](packed_vector.lyr), [elias_fano.lyr](elias_fano.lyr) and [wavelet_matrix.lyr](wavelet_matrix.lyr) | `env.std.packed_vector`, `env.std.elias_fano` and `env.std.wavelet_matrix`, see [integer sequences](succinct.md#integer-sequences) |
 | [num.lyr](num.lyr) | `env.std.num` |
 | [num/u8.lyr](num/u8.lyr) and neighbors | `env.std.num.u8`–`u64` (also [bits](bits.md), [bytes](bytes.md)), `env.std.num.i8`–`i64` |
@@ -32,6 +34,7 @@ Modules in the [full dialect](../../build/next.md). Their S0 counterparts remain
 | [str.lyr](str.lyr), [text/grapheme.lyr](text/grapheme.lyr) | `env.std.str`, `env.std.text.grapheme`, see [pulling scalars and clusters](text.md#pulling-scalars-and-clusters) |
 | [text/diff.lyr](text/diff.lyr) | `env.std.text.diff`, see [what changes between two texts](diff.md) |
 | [text/pattern.lyr](text/pattern.lyr), [text/characters.lyr](text/characters.lyr) | `env.std.text.pattern`, `env.std.text.characters`, see [globs](text.md#globs) |
+| [text/line_index.lyr](text/line_index.lyr) | `env.std.text.line_index`, see [indexed places](text.md#indexed-places) |
 | [text/scan.lyr](text/scan.lyr) | `env.std.text.scan`, see [lines and words of a file](scan.md) |
 | [text/terminated.lyr](text/terminated.lyr) | `env.std.text.terminated`, see [texts for C](text.md#texts-for-c) |
 | [parse.lyr](parse.lyr) | `env.std.parse`, see [numbers from texts](parse.md) |

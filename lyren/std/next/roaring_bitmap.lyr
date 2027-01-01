@@ -1,0 +1,261 @@
+// A sorted directory of nonempty high-16-bit buckets. Each holds sorted
+// u16s until a bitmap costs less. A nonzero bit_set length marks a bitmap,
+// even if deletion takes its population below the promotion threshold.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, provider, ref),
+  num.(u16, u32, u64),
+  option.(none, option, some),
+  result.(err, ok),
+)
+let env.std.(bit_set, bit_set.(bit_set), vec)
+
+let {pub} container := (
+  key   : u32,
+  count : u32,
+  lows  : vec u16,
+  bits  : bit_set,
+)
+
+let {pub} roaring_bitmap := (
+  blocks : vec container,
+  total  : u64,
+)
+
+let {pub} empty_in : provider -> roaring_bitmap :=
+  | p -> roaring_bitmap (blocks := vec.empty_in p (), total := 0)
+
+let {pub} from_in :
+  provider -> slice u32 -> roaring_bitmap / alloc, fail oom, state, diverge :=
+  | p xs -> (
+    let m := mut (empty_in p);
+    build p 0 xs m;
+    m
+  )
+
+let build :
+  provider -> u32 -> slice u32 -> mut roaring_bitmap ->
+    () / alloc, fail oom, state, diverge :=
+  | p i xs m when i < slice.len xs -> (
+    let _ := insert_in p xs[i] m;
+    build p (i + 1) xs m
+  )
+  | _ _ _ _ -> ()
+
+let {pub} size : ref roaring_bitmap -> u64 :=
+  | m -> m.total
+
+let {pub} insert_in :
+  provider -> u32 -> mut roaring_bitmap -> bool / alloc, fail oom, state, diverge :=
+  | p x m -> (
+    let key     := x >> 16;
+    let low     := x & 65535;
+    let i       := find key 0 (vec.len m.blocks) (vec.view m.blocks);
+    let changed := match true with
+      | _ when i < vec.len m.blocks ∧ m.blocks[i].key = key -> add p low m.blocks[i]
+      | _ -> (
+        let lows := mut (vec.empty_in p ());
+        match vec.push (u16 low) lows with
+          | err _ -> fail (oom ())
+          | ok _  -> ();
+        let block := container (
+          key   := key,
+          count := 1,
+          lows  := lows,
+          bits  := bit_set.empty_in p 0,
+        );
+        match vec.insert i block m.blocks with
+          | err _ -> fail (oom ())
+          | ok _  -> true
+      );
+    match changed with
+      | true  -> (
+        m.total := m.total + 1;
+        ()
+      )
+      | false -> ();
+    changed
+  )
+
+let find : u32 -> u32 -> u32 -> slice container -> u32 / diverge :=
+  | key lo hi blocks when lo < hi -> (
+    let mid := lo + ((hi - lo) >> 1);
+    match true with
+      | _ when mid < slice.len blocks ∧ blocks[mid].key < key ->
+        find key (mid + 1) hi blocks
+      | _                                                     -> find key lo mid blocks
+  )
+  | _ lo _ _ -> lo
+
+let add : provider -> u32 -> mut container -> bool / alloc, fail oom, state, diverge :=
+  | p x c -> (
+    let changed := match bit_set.len c.bits with
+      | 0 -> (
+        let i := lower x 0 c.count (vec.view c.lows);
+        match true with
+          | _ when i < vec.len c.lows ∧ u32 c.lows[i] = x -> false
+          | _ when c.count = 4096 -> (
+            // Allocate before replacing the array so refusal leaves it intact.
+            let bits := mut (bit_set.empty_in p 65536);
+            promote 0 (vec.view c.lows) bits;
+            let _ := bit_set.insert x bits;
+            c.bits := bits;
+            vec.release c.lows;
+            true
+          )
+          | _ -> match vec.insert i (u16 (x & 65535)) c.lows with
+            | err _ -> fail (oom ())
+            | ok _  -> true
+      )
+      | _ -> bit_set.insert x c.bits;
+    match changed with
+      | true  -> (
+        c.count := c.count + 1;
+        ()
+      )
+      | false -> ();
+    changed
+  )
+
+let lower : u32 -> u32 -> u32 -> slice u16 -> u32 / diverge :=
+  | x lo hi xs when lo < hi -> (
+    let mid := lo + ((hi - lo) >> 1);
+    match true with
+      | _ when mid < slice.len xs ∧ u32 xs[mid] < x -> lower x (mid + 1) hi xs
+      | _                                           -> lower x lo mid xs
+  )
+  | _ lo _ _ -> lo
+
+let promote : u32 -> slice u16 -> mut bit_set -> () / state, diverge :=
+  | i xs bits when i < slice.len xs -> (
+    let _ := bit_set.insert (u32 xs[i]) bits;
+    promote (i + 1) xs bits
+  )
+  | _ _ _ -> ()
+
+let {pub} remove : u32 -> mut roaring_bitmap -> bool / state, diverge :=
+  | x m -> (
+    let key := x >> 16;
+    let i   := find key 0 (vec.len m.blocks) (vec.view m.blocks);
+    match true with
+      | _ when i < vec.len m.blocks ∧ m.blocks[i].key = key -> (
+        match erase (x & 65535) m.blocks[i] with
+          | false -> false
+          | true  -> (
+            m.total := m.total - 1;
+            match m.blocks[i].count with
+              | 0 -> (
+                let _ := vec.remove i m.blocks;
+                ()
+              )
+              | _ -> ();
+            true
+          )
+      )
+      | _                                                   -> false
+  )
+
+let erase : u32 -> mut container -> bool / state, diverge :=
+  | x c -> (
+    let changed := match bit_set.len c.bits with
+      | 0 -> (
+        let i := lower x 0 c.count (vec.view c.lows);
+        match true with
+          | _ when i < vec.len c.lows ∧ u32 c.lows[i] = x -> (
+            let _ := vec.remove i c.lows;
+            true
+          )
+          | _                                             -> false
+      )
+      | _ -> bit_set.remove x c.bits;
+    match changed with
+      | true  -> (
+        c.count := c.count - 1;
+        ()
+      )
+      | false -> ();
+    changed
+  )
+
+let {pub} contains : u32 -> ref roaring_bitmap -> bool / diverge :=
+  | x m -> (
+    let key := x >> 16;
+    let i   := find key 0 (vec.len m.blocks) (vec.view m.blocks);
+    match true with
+      | _ when i < vec.len m.blocks ∧ m.blocks[i].key = key ->
+        member (x & 65535) m.blocks[i]
+      | _                                                   -> false
+  )
+
+let member : u32 -> ref container -> bool / diverge :=
+  | x c -> match bit_set.len c.bits with
+    | 0 -> match successor x c with
+      | some low when x = low -> true
+      | _                     -> false
+    | _ -> bit_set.contains x c.bits
+
+let successor : u32 -> ref container -> option u32 / diverge :=
+  | x c -> match bit_set.len c.bits with
+    | 0 -> match lower x 0 c.count (vec.view c.lows) with
+      | i when i < vec.len c.lows -> some (u32 c.lows[i])
+      | _                         -> none
+    | _ -> bit_set.next x c.bits
+
+let {pub} next : u32 -> ref roaring_bitmap -> option u32 / diverge :=
+  | x m -> (
+    let i := find (x >> 16) 0 (vec.len m.blocks) (vec.view m.blocks);
+    seek x i (vec.view m.blocks)
+  )
+
+let seek : u32 -> u32 -> slice container -> option u32 / diverge :=
+  | x i blocks when i < slice.len blocks -> (
+    let key := blocks[i].key;
+    let lo  := match true with
+      | _ when key = x >> 16 -> x & 65535
+      | _                    -> 0;
+    match successor lo blocks[i] with
+      | some y -> some ((key << 16) | y)
+      | none   -> seek x (i + 1) blocks
+  )
+  | _ _ _ -> none
+
+let {pub} union_size : ref roaring_bitmap -> ref roaring_bitmap -> u64 / diverge :=
+  | b a -> a.total + b.total - intersection_size b a
+
+let {pub} intersection_size :
+  ref roaring_bitmap -> ref roaring_bitmap -> u64 / diverge :=
+  | b a -> common 0 0 0 (vec.view a.blocks) (vec.view b.blocks)
+
+let common : u32 -> u32 -> u64 -> slice container -> slice container -> u64 / diverge :=
+  | i j n a b when i < slice.len a ∧ j < slice.len b -> match true with
+    | _ when a[i].key < b[j].key -> common (i + 1) j n a b
+    | _ when a[i].key > b[j].key -> common i (j + 1) n a b
+    | _ -> common (i + 1) (j + 1) (n + u64 (shared a[i] b[j])) a b
+  | _ _ n _ _ -> n
+
+let shared : ref container -> ref container -> u32 / diverge :=
+  | a b -> match (bit_set.len a.bits, bit_set.len b.bits) with
+    | (0, 0) -> pairs 0 0 0 (vec.view a.lows) (vec.view b.lows)
+    | (0, _) -> hits 0 0 (vec.view a.lows) b.bits
+    | (_, 0) -> hits 0 0 (vec.view b.lows) a.bits
+    | _ -> match bit_set.intersection_size a.bits b.bits with
+      | some n -> n
+      | none   -> 0
+
+let pairs : u32 -> u32 -> u32 -> slice u16 -> slice u16 -> u32 / diverge :=
+  | i j n a b when i < slice.len a ∧ j < slice.len b -> match true with
+    | _ when a[i] < b[j] -> pairs (i + 1) j n a b
+    | _ when a[i] > b[j] -> pairs i (j + 1) n a b
+    | _                  -> pairs (i + 1) (j + 1) (n + 1) a b
+  | _ _ n _ _ -> n
+
+let hits : u32 -> u32 -> slice u16 -> ref bit_set -> u32 / diverge :=
+  | i n xs bits when i < slice.len xs -> match bit_set.contains (u32 xs[i]) bits with
+    | true  -> hits (i + 1) (n + 1) xs bits
+    | false -> hits (i + 1) n xs bits
+  | _ n _ _ -> n
+
+let env.module := env.std.roaring_bitmap

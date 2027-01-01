@@ -36,6 +36,10 @@ across four imports, including an edit behind previously checked modules.
 The [library probe](std/README.md) times programs that use `lyren/std`.
 The [succinct benchmarks](succinct.md) time packed sets, rank and select,
 packed fields, Elias–Fano and wavelet matrix queries.
+The [index benchmarks](succinct-indexes.md) compare dense and sparse queries,
+union counts and text positions, and measure transitive closure.
+The [sparse queries](sparse-queries.md) cover regular positions, uneven
+groups and runs of consecutive ones.
 The [word scans](word_scans.md) measure bit counts and the CLI's line feed
 count alongside a Tono workload.
 The [JSON Lines probe](json_lines.md) reads a stream of usage records and sums
