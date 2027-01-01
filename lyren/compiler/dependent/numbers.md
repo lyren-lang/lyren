@@ -547,12 +547,14 @@ only runs after rejection. A proof of `x <= x` still proves `y <= y`.
   at most one leaves its entire upper suffix unchanged. Those links
   stay private to extraction. The checker can release the doubles and
   remainders before multiplying to check `r*r = q`, including zero.
-  Each comparison keeps only the order and releases its product. If the
-  square differs, the checker can also release the candidate before the
-  independent check for an impossible index. The lower and upper bounds
-  can then use the same space for multiplication.
-  Only `r*r < q < (r+1)*(r+1)` rules out a natural root of the quotient
-  `q` (E37). Pair convertible factors in any order. Thus `4*a*b*b*a`
+  If the square differs, the candidate and product can be released before the
+  independent check for an impossible index. Only `r*r < q < (r+1)*(r+1)`
+  rules out a natural root of the quotient `q` (E37). Keep the lower square
+  until both comparisons finish. [trial_digits.lyr](trial_digits.lyr)
+  compares `r*r + 2*r + 1` with `q` one digit at a time, starting with
+  carry one. Three digits and a carry of at most two sum to at most
+  `3*B-1`, so the next carry is at most two. No second product is needed.
+  Pair convertible factors in any order. Thus `4*a*b*b*a`
   gives `2*a*b`. At all ones the sum must still be a square. Skip this
   early test if the total needs several limbs. Try the roots of all square terms.
   If cross terms overlap, [give convertible factors](factor_keys.lyr) such as
