@@ -294,6 +294,7 @@ The programs beside the scenarios of the [replay](README.md).
 | [array_slice_loan](cases/array_slice_loan.lyr) | array_slice | So does an exclusive loan of an array at a `mut (slice u8)` input: the write is in the array, (4, 7). |
 | [array_slice_set](cases/array_slice_set.lyr) | array_slice | A loan selects the candidate that takes a loan first, and no candidate gets the view yet: unsupported at the argument. |
 | [array_word](cases/array_word.lyr) | array_slice | Nothing proves that a `u32` index lies below the length, and the pure result does not name the failure of a check: an effect error at the index. |
+| [template_index](cases/template_index.lyr) | array_word | A computed piece index leaves a fixed-text length claim outside the checker’s fragment. |
 | [array_sum](cases/array_sum.lyr) | array_word | The sum `1 + 1` is exactly 2. The read returns the third octet, 30. |
 | [array_fin](cases/array_fin.lyr) | array_word | A `fin 5` may be 4, which is no index of four elements: an effect error too. |
 | [array_write](cases/array_write.lyr) | array_slice_loan | An exclusive loan of an element is accepted, and the write through it is in the array: 3. |
