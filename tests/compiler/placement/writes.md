@@ -30,6 +30,7 @@ evaluator say of them.
 | write_place | `mut xs[0]` of an array that a plain `let` bound gives a new place with a copy of the element. | `value 1` |
 | write_lent | `mut x` of a mutable place lends `x`, and without the answers of the checker the generator cannot tell. | unsupported name at `mut` |
 | write_lent_array, write_lent_arms | A call writes through an exclusive loan, directly or after a `match`. Copying the array would lose the write. | unsupported name at `mut` |
+| write_lent_tail | A block ends in `mut x`. Copying the old word would hide a later write to `x` while its loan is live. | unsupported name at `mut` |
 | write_place_arms | The two source arrays are immutable. Each arm makes a fresh mutable place, so the write leaves both originals alone. | `value (2, 4)` |
 
 The checker accepts write_elements, kinds, loans, failure and loop. The first, the third
@@ -43,3 +44,4 @@ write_unproved, whose clause without a result gets `fail bounds` from its body,
 write_place and write_lent, which gives 5. With the loan marks, write_lent_array
 gives 8 and write_lent_arms gives (8, 4). Without them the generator stops at
 the possible loan. It can still run write_place_arms, which gives (2, 4) both ways.
+The checker rejects write_lent_tail at the write to `x` because `q` still borrows it.
