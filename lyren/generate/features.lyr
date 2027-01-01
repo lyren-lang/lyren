@@ -1,7 +1,5 @@
-// Features of the processor, chapter 35. cpu.find f and env.target.find f both give an
-// option of the evidence has f. S0 has no operation that asks the processor and no
-// profile of this stage guarantees a feature, so the answer is what rule 3 gives a target
-// without detection: none. The code behind some proof is still made and checked.
+// Evidence takes no word, so only the option tag depends on the processor.
+// S0 cannot probe it. Apple silicon guarantees SHA-256 on every supported Mac.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
@@ -12,15 +10,209 @@ let feature_word : bytes -> u32 -> bool :=
     | 119 -> true
     | _   -> false
 
-let lower_find : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
-  | g b argument at -> (
-    let (feature, _) := lower g b argument;
+let lower_find : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b word argument at -> (
+    let (feature, value) := lower g b argument;
     match true with
       | _ when generation_failed g               -> (0, 0)
       | _ when opposite (feature = type_feature) -> mistyped g b argument
       | _ -> (
-        let ty    := option_type g type_evidence lacking_expression at;
-        let words := push_zeros g (words_of ty) 0 at;
-        (ty, gather_words g b words at)
+        let ty := option_type g type_evidence lacking_expression at;
+        match load_word g generate_mac with
+          | 1 when word = word_cpu_find -> (
+            let tag := begin_words g 1 at;
+            let _   := emit_text g "match ";
+            let _   := emit_operand g b value;
+            let _   := emit_text g " with | 119 -> 2 | _ -> 0;";
+            (ty, tag)
+          )
+          | _                           -> (ty, 0)
       )
+  )
+
+let lane_call : bytes -> u32 -> bool -> bool :=
+  | b head member -> match member with
+    | false -> false
+    | true  -> prelude_code b (child_of b head) = word_simd
+
+let lower_lanes : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b head argument at -> (
+    let value := sibling_of b argument;
+    match true with
+      | _ when value = 0                -> not_lowered g at
+      | _ when 0 < next_sibling b value -> not_lowered g at
+      | _ when names_lanes b head 5 (packed 115 112 108 97) 116 -> (
+        let count := index_number g b argument lacking_expression;
+        let (ty, x) := lower g b value;
+        match true with
+          | _ when generation_failed g       -> (0, 0)
+          | _ when opposite (count = 4)      -> not_lowered g at
+          | _ when opposite (ty = type_word) -> not_lowered g at
+          | _ -> (
+            let _ := push_unwind g 0 x at;
+            let _ := push_unwind g 0 x at;
+            let _ := push_unwind g 0 x at;
+            let _ := push_unwind g 0 x at;
+            (type_u32x4, gather_words g b 4 at)
+          )
+      )
+      | _ when names_lanes b head 4 (packed 108 97 110 101) 0   -> (
+        let lane := index_number g b argument lacking_expression;
+        let (ty, x) := lower g b value;
+        match true with
+          | _ when generation_failed g        -> (0, 0)
+          | _ when opposite (ty = type_u32x4) -> not_lowered g at
+          | _ when lane < 4 -> (type_word, x + lane)
+          | _               -> mistyped g b argument
+      )
+      | _                                                       -> not_lowered g at
+  )
+
+let word_sha256_rounds := 120
+
+let hashing_call : u32 -> u32 -> bool :=
+  | word declared -> match declared with
+    | 0 -> word - word_sha256_rounds < 2
+    | _ -> false
+
+let lower_hashing : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g b word proof at -> (
+    let (evidence, _) := lower g b proof;
+    let rounds := word = word_sha256_rounds;
+    let count  := match rounds with
+      | true  -> 3
+      | false -> 4;
+    match true with
+      | _ when generation_failed g                 -> (0, 0)
+      | _ when opposite (evidence = type_evidence) -> mistyped g b proof
+      | _ -> (
+        let _ := hashing_inputs g b (next_sibling b proof) count at;
+        emit_hash_call g b rounds count at
+      )
+  )
+
+let emit_hash_call : bytes -> bytes -> bool -> u32 -> u32 -> (u32, u32) :=
+  | g b rounds count at -> match generation_failed g with
+    | true  -> (0, 0)
+    | false -> (
+      let ty := match rounds with
+        | false -> type_u32x4
+        | true  -> (
+          let _ := wait_part g type_u32x4 at;
+          let _ := wait_part g type_u32x4 at;
+          close_product g 0 2 lacking_expression at
+        );
+      let result := begin_words g (words_of ty) at;
+      let _      := match rounds with
+        | false -> emit_text g "sha_words"
+        | true  -> emit_text g "sha_rounds";
+      let last := unwind_count g;
+      let _    := emit_arguments g b (last - count * 4) last;
+      let _    := pop_unwind g (count * 4);
+      let _    := emit_byte g 59;
+      let _    := need_word_and g;
+      let bit  := match rounds with
+        | true  -> 1
+        | false -> 2;
+      let mask := union_of (load_word g generate_hashing) bit;
+      let _    := store_word g generate_hashing mask;
+      (ty, result)
+    )
+
+let hashing_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | g b node left at -> match true with
+    | _ when generation_failed g -> 0
+    | _ when left = 0 -> match node with
+      | 0 -> 0
+      | _ -> lacking g lacking_input at
+    | _ when node = 0 -> lacking g lacking_input at
+    | _ -> (
+      let (ty, value) := lower g b node;
+      match ty = type_u32x4 with
+        | false -> lacking g lacking_input at
+        | true  -> (
+          let _ := push_words g ty value 0 0 at;
+          hashing_inputs g b (next_sibling b node) (left - 1) at
+        )
+    )
+
+// FIPS 180-4 sections 4.1.2 and 6.2.2. S0 multiplication wraps, so dividing
+// and multiplying by complementary powers of two rotates a word.
+let emit_hash_helpers : bytes -> u32 :=
+  | g -> match load_word g generate_hashing with
+    | 0    -> 0
+    | mask -> (
+      let _ := emit_text g "\nlet sha_xor :=\n";
+      let _ := emit_text g "  | (x y : u32) : u32 -> x + y - 2 * word_and x y\n";
+      let _ := emit_text g "\nlet sha_sum :=\n";
+      let _ := emit_text g "  | (x y z : u32) : u32 -> sha_xor (sha_xor x y) z\n";
+      let _ := match mask_has mask 1 with
+        | true  -> emit_rounds g
+        | false -> 0;
+      match mask_has mask 2 with
+        | true  -> emit_schedule g
+        | false -> 0
+    )
+
+let emit_rotate : bytes -> bytes -> u32 -> u32 :=
+  | g x n -> (
+    let _ := emit_text g " (";
+    let _ := emit_text g x;
+    let _ := emit_text g " / ";
+    let _ := emit_decimal g (two_to n);
+    let _ := emit_text g " + ";
+    let _ := emit_text g x;
+    let _ := emit_text g " * ";
+    let _ := emit_decimal g (two_to (32 - n));
+    emit_byte g 41
+  )
+
+let emit_rounds : bytes -> u32 :=
+  | g -> (
+    let _ := emit_text g "\nlet sha_rounds :=\n";
+    let _ := emit_text g "  | (a b c d e f g h k0 k1 k2 k3 : u32) :\n";
+    let _ := emit_text g "    (u32, u32, u32, u32, u32, u32, u32, u32) -> (\n";
+    let _ := emit_text g "    let (a1, b1, c1, d1, e1, f1, g1, h1) :=\n";
+    let _ := emit_text g "      sha_round a b c d e f g h k0;\n";
+    let _ := emit_text g "    let (a2, b2, c2, d2, e2, f2, g2, h2) :=\n";
+    let _ := emit_text g "      sha_round a1 b1 c1 d1 e1 f1 g1 h1 k1;\n";
+    let _ := emit_text g "    let (a3, b3, c3, d3, e3, f3, g3, h3) :=\n";
+    let _ := emit_text g "      sha_round a2 b2 c2 d2 e2 f2 g2 h2 k2;\n";
+    let _ := emit_text g "    sha_round a3 b3 c3 d3 e3 f3 g3 h3 k3\n  )\n";
+    let _ := emit_text g "\nlet sha_round :=\n";
+    let _ := emit_text g "  | (a b c d e f g h k : u32) :\n";
+    let _ := emit_text g "    (u32, u32, u32, u32, u32, u32, u32, u32) -> (\n";
+    let _ := emit_text g "    let s0 := sha_sum";
+    let _ := emit_rotate g "a" 2;
+    let _ := emit_rotate g "a" 13;
+    let _ := emit_rotate g "a" 22;
+    let _ := emit_text g ";\n    let s1 := sha_sum";
+    let _ := emit_rotate g "e" 6;
+    let _ := emit_rotate g "e" 11;
+    let _ := emit_rotate g "e" 25;
+    let _ := emit_text g ";\n    let ch := sha_xor g (word_and e (sha_xor f g));";
+    let _ := emit_text g "\n    let maj := word_and a b + word_and c (sha_xor a b);";
+    let _ := emit_text g "\n    let t := h + s1 + ch + k;\n";
+    emit_text g "    (t + s0 + maj, a, b, c, d + t, e, f, g)\n  )\n"
+  )
+
+let emit_schedule : bytes -> u32 :=
+  | g -> (
+    let _ := emit_text g "\nlet sha_word :=\n";
+    let _ := emit_text g "  | (w x y z : u32) : u32 -> (\n";
+    let _ := emit_text g "    let s0 := sha_sum";
+    let _ := emit_rotate g "x" 7;
+    let _ := emit_rotate g "x" 18;
+    let _ := emit_text g " (x / 8);\n    let s1 := sha_sum";
+    let _ := emit_rotate g "z" 17;
+    let _ := emit_rotate g "z" 19;
+    let _ := emit_text g " (z / 1024);\n    w + s0 + y + s1\n  )\n";
+    let _ := emit_text g "\nlet sha_words :=\n";
+    let _ := emit_text g "  | (w0 w1 w2 w3 w4 w5 w6 w7 : u32)\n";
+    let _ := emit_text g "    (w8 w9 w10 w11 w12 w13 w14 w15 : u32)\n";
+    let _ := emit_text g "    : (u32, u32, u32, u32) -> (\n";
+    let _ := emit_text g "    let x := sha_word w0 w1 w9 w14;\n";
+    let _ := emit_text g "    let y := sha_word w1 w2 w10 w15;\n";
+    let _ := emit_text g "    (x, y, sha_word w2 w3 w11 x, sha_word w3 w4 w12 y)\n";
+    emit_text g "  )\n"
   )
