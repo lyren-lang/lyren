@@ -71,9 +71,13 @@ Operations are numbered from `first_operation` ([masks.lyr](masks.lyr)). `ANSWER
 
 `(async, e)` forbids `async` in `e` the same way, and `(¬async, e)` does so where the input itself may not wait either ([excluded.lyr](excluded.lyr), [EFF.ROW.836–845](../.x/tests/effects/rows/excluded.lyr)). Each pair of a letter and an entry stands in a table of [requests.lyr](requests.lyr), under the variable that the binder of the letter made, so a use, an alias or a joined arm keeps it. The [same order](../../tests/soundness/effects/async_kept_out_late.lyr) of an annotation and a recursive call is unsupported here.
 
-A request through a letter beside `¬async` needs an immediate answer
-([chapter 28](../.x/spec/28-computation.md#rows)). The checker records these
-operations separately for each declaration and passes them on at direct calls.
+A callback row such as `(¬async, more, e)` needs an immediate answer to
+`more` as well as to operations supplied through `e`
+([chapter 28](../.x/spec/28-computation.md#rows)). Order makes no difference.
+The checker reads the expanded row, so `let web : effect := (more,)` makes
+`(web, ¬async, e)` ask for the same answer. Without a letter, `¬async` is
+an effect error. The checker records these operations separately for each
+declaration and passes them on at direct calls.
 The nearest matching `with` checks the inferred effects of the answering clause.
 Other clauses may wait. A request from that clause goes to an outer handler.
 The promise keeps the operation's type arguments. Each call must expose
@@ -81,7 +85,7 @@ the entries it promises in the effects of its own arrows. For example,
 `get bool` cannot account for `get u32`, and an earlier `more ()` cannot
 account for a callback's `more`. An eager argument checks its own calls.
 Their promises still reach the handler through a pure enclosing call.
-See [EFF.ROW.846–863](../.x/tests/effects/rows/steady.lyr) and
+See [EFF.ROW.846–865](../.x/tests/effects/rows/steady.lyr) and
 [update_asks_waiter](../../tests/soundness/effects/update_asks_waiter.lyr).
 
 A function whose callback input carries a `¬async` promise must be called
@@ -93,11 +97,14 @@ passed as an argument, even if its expected type has a pure row. It checks
 the name after opening any local type parameters and before the expected
 type can solve the row letter.
 
-The checker follows curried arrows through the last argument. If the
-result contains a function with a constrained row letter, for example in
-a record field or tuple component, even a full call gives
-`unsupported effects`. The caller could take that function out of the
-result and pass it to a different handler.
+The checker follows curried arrows through the last argument. If a record,
+tuple or other result contains a function that takes such a callback, even
+a full call gives `unsupported effects`. The caller could take that function
+out and pass it to a different handler. A callback with `¬async` in its own
+row can still travel in a value. For example, when a function takes
+`option (() -> u32 / (¬async, e))`, wrapping `more` in `some` leaves the
+enclosing call responsible for the answer, just as passing a stored
+`some more` does. The constructor itself never calls the callback.
 
 If two function types in the inputs share a letter constrained by `¬async`,
 one function may handle requests from the other before they reach the caller.
@@ -107,8 +114,10 @@ Repeating the letter in the callee's result row alone still passes the
 request to the caller.
 
 The clause made for a `with` body runs under its handler. A closure written
-there can run elsewhere or remain unused. A closure or future may settle its
-own requests with an inner `with`. If any remain, the checker reports
+there can run elsewhere or remain unused. A future awaited directly, or
+as a child of a directly awaited `join`, runs under the current handlers.
+A stored future or closure may settle its own requests with an inner
+`with`. If any remain, the checker reports
 `unsupported effects` at the value, including a closure passed directly to a
 handler. It also stops when a call could carry the request in its result
 or a promised entry is absent from the call's effects. See the
