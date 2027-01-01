@@ -107,12 +107,13 @@ let find :
         let inner := row + row_size;
         let outer := row - row_size;
         let (around, inside, group) := match x with
-          | 40 -> (inner, open_group b edits pos i row then state, nothing)
-          | 41 -> (outer, get (edits, row + 4), end_group b edits pos i row phase)
-          | 59 -> (row,   end_step     edits row then, nothing)
-          | 91 -> (inner, open_bracket edits row then, nothing)
-          | 93 -> (outer, get (edits, row + 4), nothing)
-          | _  -> (row, then, nothing);
+          | 40  -> (inner, open_group b edits pos i row then state, nothing)
+          | 41  -> (outer, get (edits, row + 4), end_group b edits pos i row phase)
+          | 59  -> (row,   end_step     edits row then, nothing)
+          | 91  -> (inner, open_bracket edits row then, nothing)
+          | 93  -> (outer, get (edits, row + 4), nothing)
+          | 124 -> (row, mark_bar b edits i row phase then, nothing)
+          | _   -> (row, then, nothing);
         find b edits source (tokens.past b i) (left - 1) around inside next group
       )
       | _                       -> false
@@ -171,6 +172,7 @@ let open_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> steps.state -> u3
     let _     := little.store edits i inner;
     let _     := put (edits, inner + 4, phase);
     let _     := put (edits, inner + 5, forbidden b pos row phase);
+    let _     := put (edits, inner + 6, one_step);
     match state with
       | steps.expects_body -> starting
       | steps.in_signature -> other
@@ -183,10 +185,32 @@ let open_bracket : bytes -> u32 -> u32 -> u32 :=
     bracket
   )
 
+// What a group has at +6: nothing to say, a bitwise OR, or a second step.
+let one_step  := 0
+
+let holds_bar := 1
+
+let two_steps := 2
+
+// C0 reads a bitwise OR in a block of one step as the start of a clause.
+let mark_bar : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b edits i row phase then -> (
+    let _ := match get (b, i + 1) with
+      | 124 -> 0
+      | 62  -> 0
+      | _ when phase = value ->
+        match get (edits, row + 6) = one_step with
+          | true  -> put (edits, row + 6, holds_bar)
+          | false -> 0
+      | _                    -> 0;
+    then
+  )
+
 // Behind a semicolon a group has two steps, and may hold anything.
 let end_step : bytes -> u32 -> u32 -> u32 :=
   | edits row phase -> (
     let _ := put (edits, row + 5, anything);
+    let _ := put (edits, row + 6, two_steps);
     phase
   )
 
@@ -199,7 +223,8 @@ let end_group : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> ended :=
     match gaps.newline_between b at i with
       | false -> nothing
       | true  -> match phase with
-        | _ when phase < value    -> nothing
+        | _ when phase < value -> nothing
+        | _ when get (edits, row + 6) = holds_bar -> nothing
         | _ when phase = value    -> match true with
           | _ when doubled b edits pos row at -> nothing
           | _ when never < no_literal         -> a_step at
