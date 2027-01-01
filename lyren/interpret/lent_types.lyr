@@ -50,7 +50,7 @@ let scoped_type : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _ when 0 < letter -> scoped_type b v letter (value_third v scope)
       | _ when node_kind b ty = tree_name -> (ty, 0)
       | _ when clause = 0                 -> (ty, scope)
-      | _ when names_types b v given      -> (ty, 0)
+      | _ when names_types b v given scope -> (ty, 0)
       | _ -> (
         let inner := new_value v value_rest (first_input b clause) given scope 0;
         (inside_parentheses b (clause_body b clause), inner)
@@ -63,8 +63,8 @@ let letter_meant : bytes -> bytes -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ -> meant_type b ty (value_first v scope) (value_second v scope)
 
-// The same as scoped_type, but an application stays one and so does the name of a sum
-// or a record, which lends nothing by itself.
+// The same as scoped_type, but an application stays one and so does the name of a sum,
+// a record or a nominal type, which lends nothing by itself.
 let meant_part : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b v written scope -> (
     let ty     := bare_type b written;
@@ -77,21 +77,25 @@ let meant_part : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _ when 0 < letter               -> meant_part b v letter (value_third v scope)
       | _ when value = 0                -> (ty, scope)
       | _ when 0 < sum_declared b value -> (ty, 0)
-      | _ when record_declaration b value -> (ty, 0)
-      | _                                 -> (inside_parentheses b value, 0)
+      | _ when record_declaration b value  -> (ty, 0)
+      | _ when nominal_declaration b value -> (ty, 0)
+      | _                                  -> (inside_parentheses b value, 0)
   )
 
-let names_types : bytes -> bytes -> u32 -> bool :=
-  | b v given -> (
+let names_types : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v given scope -> (
     let ty    := aliased_type b v given;
     let whole := match node_kind b ty = tree_name with
       | true  -> letter_written b v ty = 0
-      | false -> record_declaration b ty;
+      | false -> match record_declaration b ty with
+        | true  -> true
+        | false -> nominal_declaration b ty;
     match true with
       | _ when given = 0              -> true
       | _ when type_named b given = 0 -> false
-      | _ when opposite whole         -> false
-      | _                             -> names_types b v (next_sibling b given)
+      | _ when 0 < letter_meant b v (bare_type b given) scope -> false
+      | _ when opposite whole -> false
+      | _                     -> names_types b v (next_sibling b given) scope
   )
 
 // The type that the name ty stands for among the letters from letter on, or zero.
@@ -137,14 +141,12 @@ let tell_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ when settled     -> 0
       | _ -> (
         let (ty, inner) := scoped_type b v written scope;
-        let told := match inner with
-          | 0 -> number
-          | _ -> 0;
-        match spells_open b v ty with
-          | false -> numbered_node (keep_width v node (node_number ty - 1) + 1)
-          | true  -> match told with
-            | 0 -> tell_open v node ty inner
+        match true with
+          | _ when 0 < inner -> tell_open v node ty inner
+          | _ when spells_open b v ty 0 -> match number with
+            | 0 -> tell_open v node ty 0
             | _ -> 0
+          | _ -> numbered_node (keep_width v node (node_number ty - 1) + 1)
       )
   )
 
@@ -163,21 +165,38 @@ let tell_open : bytes -> u32 -> u32 -> u32 -> u32 :=
 // The word of a fact has room for fewer numbers than these, see fact_width.
 let told_numbers := 524287
 
-// Whether a type names a letter, which alone does not say what it lends.
-let spells_open : bytes -> bytes -> u32 -> bool :=
-  | b v ty -> (
+// Whether ty names one of the bound type parameters from letter on.
+let names_letter : bytes -> u32 -> u32 -> bool :=
+  | b ty letter -> match letter with
+    | 0 -> false
+    | _ when spells_letter b (written_name b letter) ty -> true
+    | _ -> names_letter b ty (next_sibling b letter)
+
+// Whether a type names a letter, or one of the bound parameters from letters on,
+// which alone does not say what it lends.
+let spells_open : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v ty letters -> (
     let first := first_child b ty;
     match node_kind b ty with
-      | 1  -> 0 < letter_written b v ty
-      | 7  -> opens_one b v (next_sibling b first)
-      | 11 -> spells_open b v (next_sibling b first)
-      | _ when node_with b ty tree_infix 47 -> spells_open b v first
-      | _                                   -> opens_one b v first
+      | 1 when names_letter b ty letters -> true
+      | 1 -> 0 < letter_written b v ty
+      | 7 when names_letter b first letters -> true
+      | 7  -> opens_one b v (next_sibling b first) letters
+      | 11 -> spells_open b v (next_sibling b first) letters
+      | _ when node_with b ty tree_infix 47 -> spells_open b v first letters
+      | _                                   -> opens_one b v first letters
   )
 
-let opens_one : bytes -> bytes -> u32 -> bool :=
-  | b v ty -> match ty with
+let opens_one : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v ty letters -> match ty with
     | 0 -> false
-    | _ -> match spells_open b v ty with
+    | _ -> match spells_open b v ty letters with
       | true  -> true
-      | false -> opens_one b v (next_sibling b ty)
+      | false -> opens_one b v (next_sibling b ty) letters
+
+// Whether any type argument held in a scope chain names an open letter.
+let opens_scope : bytes -> bytes -> u32 -> bool :=
+  | b v scope -> match scope with
+    | 0 -> false
+    | _ when opens_one b v (value_second v scope) 0 -> true
+    | _ -> opens_scope b v (value_third v scope)
