@@ -259,7 +259,11 @@ that wait before the child returns to `tasks_alone` and `loop_rest`.
 ### Programs beside the tasks
 
 Started commands hold one end of a completion pipe (output goes to an unnamed file so
-writers never block). Cancelled commands run on unless [configured to
+writers never block). Once the last writer has closed it, the driver waits for the direct
+child and then reads the output ([closed.lyr](../../tests/next/process/closed.lyr)). So a
+command that closes its end and goes on, as `lsof` does, can hold up the other tasks and
+its time limit until it ends.
+Cancelled commands run on unless [configured to
 terminate](../elaborate/host.md#how-a-program-starts), which spawns `/bin/sh` `kill` for
 the direct child. Chained commands pipe output to the immediately following command
 (closing if unclaimed or on cancel). Startup failures complete immediately.
