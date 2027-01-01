@@ -112,11 +112,11 @@ and report E4 for 24, which is only the tag of 16 MiB in an
 adds five billion instructions to the budget of every run of that filter, so a loop that
 does not end is found later. Never add a host capability to a filter just to obtain memory.
 
-The tools of Coda stay at 15 MiB
-([#10201](https://github.com/lyren-lang/lyren/issues/10201)). Their tables take
-[8,192 functions](../../../../coda/graph/README.md#graph-capacity), and C0 stops at 555,000
-instructions in a unit before a module of this workspace has that many. Take 32 MiB and
-16,384 functions once a real module needs them, and keep the 1,200,000 code cells.
+The tools of Coda that change or check a whole module ask for 32 MiB, since a program of
+ninety modules had more than the 1,200,000 code cells that fit into 15
+([#10809](https://github.com/lyren-lang/lyren/issues/10809)). Their tables take 2,400,000
+cells and [8,192 functions](../../../../coda/graph/README.md#graph-capacity). Take 16,384
+functions once a real module needs them, and keep the room for code.
 
 ## Examples for the complete S0 compiler
 

@@ -340,7 +340,7 @@ what upstream may have to raise when a program reaches a limit.
 | Functions of a module | 8,192 | 65,536 |
 | Blocks of a function | 4,096 | 65,536 |
 | Values of a function | 16,384 | 1,000,000 instructions |
-| Size of a module | 1,200,000 cells (240,000 per function; 65,535 instructions per block) | 16,777,216 instructions, 64 MiB |
+| Size of a module | 2,400,000 cells (240,000 per function; 65,535 instructions per block) | 16,777,216 instructions, 64 MiB |
 | Types or operands in one list | 128 | 1,024 |
 | Bytes of a name | 96 | 96 |
 | Cases of a switch | 1,024 | None |

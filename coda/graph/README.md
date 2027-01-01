@@ -138,7 +138,7 @@ For example, 8,192 definitions plus one import exceed the table. With
 all other limits met, 8,193 through 65,536 give `unsupported size` on
 this reader. A count of 65,537 at the wire check gives `D7`.
 
-Keep the space for 1,200,000 code cells. To support 16,384 names, ask for
+Keep the space for 2,400,000 code cells. To support 16,384 names, ask for
 [32 MiB](../../lyren/.x/spec/s0/README.md#filter-memory-and-module-capacity) or use
 tables sized to the input. Neither route may displace previously accepted large bodies. Check both
 many small functions and a few large ones, and measure peak storage and
