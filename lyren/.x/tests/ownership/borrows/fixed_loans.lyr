@@ -108,7 +108,7 @@ let owner_changed := (
   ),
 )
 
-// The place outlives the owner of the bytes. The checker takes no mut in a block yet.
+// The place outlives the owner of the bytes.
 let owner_gone := (
   id := "MEM.BORROW.782",
   source := raw """
@@ -136,7 +136,8 @@ let owner_gone := (
       )
     """,
   check := (
-    status := pending,
+    status := pass,
+    checker := next,
     verdict := reject,
     rule := escaping_loan,
     at := (line := 19, text := "mut"),
@@ -379,4 +380,251 @@ let read_after_cell_write := (
     """,
   check := (status := pass, checker := next, verdict := accept),
   execute := (status := pass, value := "2", native := pass),
+)
+
+// When the owner outlives the block that gives the mutable place, writes succeed.
+let block_place_mutated := (
+  id := "MEM.BORROW.824",
+  law := "R073",
+  source := raw """
+    let env.core.(
+      array.(slice, vec),
+      effect.(state),
+      mem.(alloc, mut),
+      num.(u8, u32),
+      text.(bytes),
+    )
+
+    let work := (
+      seen   : vec u8,
+      count  : u32,
+      source : bytes,
+    )
+
+    let clear : mut {s} work -> () / state s :=
+      | w -> (
+        vec.truncate 0 w.seen;
+        w.count := w.count + 1;
+      )
+
+    let main :=
+      | () -> (
+        let data := bytes "abc";
+        let w    := (
+          let k := u32 1;
+          mut (work (seen := vec.empty (), count := k, source := data))
+        );
+        clear w;
+        w.count := w.count * 10;
+        w.count + slice.len w.source
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (status := pass, value := "23", native := pass),
+)
+
+// A mutable place given by a block retains the loan of an outer owner.
+let block_place_owner_changed := (
+  id := "MEM.BORROW.825",
+  law := "R073",
+  source := raw """
+    let env.core.(
+      array.(slice, vec),
+      effect.(state),
+      mem.(alloc, mut),
+      num.(u8, u32),
+      text.(bytes),
+    )
+
+    let work := (
+      seen   : vec u8,
+      count  : u32,
+      source : bytes,
+    )
+
+    let run : () -> u32 / alloc :=
+      | () -> (
+        let owner : vec u8 := mut (vec.empty ());
+        let w := (
+          let k := u32 1;
+          mut (work (seen := vec.empty (), count := k, source := vec.view owner))
+        );
+        vec.truncate 0 owner;
+        w.count + slice.len w.source
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := overlapping_loans,
+    at := (line := 22, text := "vec.truncate 0 owner"),
+    message := "w still holds a loan of owner after the block.",
+  ),
+)
+
+// When the place stays inside the block with its owner, returning a number is sound.
+let block_place_used_inside := (
+  id := "MEM.BORROW.826",
+  law := "R073",
+  source := raw """
+    let env.core.(
+      array.(slice, vec),
+      effect.(state),
+      mem.(alloc, mut),
+      num.(u8, u32),
+      text.(bytes),
+    )
+
+    let work := (
+      seen   : vec u8,
+      count  : u32,
+      source : bytes,
+    )
+
+    let run : () -> u32 / alloc :=
+      | () -> (
+        let n := (
+          let owner : vec u8 := vec.empty ();
+          let w := mut (
+            work (seen := vec.empty (), count := 1, source := vec.view owner)
+          );
+          w.count + slice.len w.source
+        );
+        n
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+)
+
+// An arm-local owner cannot escape through a mutable place yielded by a match arm.
+let arm_owner_gone := (
+  id := "MEM.BORROW.827",
+  law := "R073",
+  source := raw """
+    let env.core.(
+      array.(slice, vec),
+      bool.(bool, false, true),
+      effect.(state),
+      mem.(alloc, mut),
+      num.(u8, u32),
+      text.(bytes),
+    )
+
+    let work := (
+      seen   : vec u8,
+      count  : u32,
+      source : bytes,
+    )
+
+    let run : bool -> u32 / alloc :=
+      | flag -> (
+        let data := bytes "abc";
+        let w    := match flag with
+          | true  -> (
+            let owner : vec u8 := vec.empty ();
+            mut (work (seen := vec.empty (), count := 1, source := vec.view owner))
+          )
+          | false -> mut (work (seen := vec.empty (), count := 2, source := data));
+        w.count
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 22, text := "mut"),
+    message := "owner ends with the arm that gives the place.",
+  ),
+)
+
+// A nested block cannot carry a loan of an outer block's local owner past that block.
+let nested_block_owner_gone := (
+  id := "MEM.BORROW.828",
+  law := "R073",
+  source := raw """
+    let env.core.(
+      array.(slice, vec),
+      effect.(state),
+      mem.(alloc, mut),
+      num.(u8, u32),
+      text.(bytes),
+    )
+
+    let work := (
+      seen   : vec u8,
+      count  : u32,
+      source : bytes,
+    )
+
+    let run : () -> u32 / alloc :=
+      | () -> (
+        let w := (
+          let owner : vec u8 := vec.empty ();
+          (
+            let k := u32 1;
+            mut (work (seen := vec.empty (), count := k, source := vec.view owner))
+          )
+        );
+        w.count
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 19, text := "("),
+    message := "owner ends with the outer block.",
+  ),
+)
+
+// A direct shared loan in a block-yielded mutable place cannot outlive its owner.
+let ref_owner_gone := (
+  id := "MEM.BORROW.829",
+  law := "R073",
+  source := raw """
+    let run : () -> u32 :=
+      | () -> (
+        let w := (
+          let owner := u32 7;
+          mut (ref owner)
+        );
+        w + 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 5, text := "mut"),
+    message := "owner ends with the block that gives the place.",
+  ),
+)
+
+// A tuple holding a string view in a block-yielded place cannot outlive its owner.
+let tuple_owner_gone := (
+  id := "MEM.BORROW.830",
+  law := "R073",
+  source := raw """
+    let run : () -> u32 / alloc, fail oom :=
+      | () -> (
+        let w := (
+          let owner := string.copy "hi";
+          mut (string.view owner, u32 1)
+        );
+        let (s, n) := w;
+        str.len s + n
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := escaping_loan,
+    at := (line := 5, text := "mut"),
+    message := "owner ends with the block that gives the place.",
+  ),
 )

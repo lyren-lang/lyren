@@ -114,3 +114,144 @@ let keeps_in_fields : bytes -> u32 -> bool :=
         | true  -> keeps_in_fields e (next_field e field)
         | false -> false
     )
+
+// Allow mut e in a tail position of a let initializer to start a fresh place.
+let open_place_target : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e value state -> (
+    let saved := (load_word e tail_place_target, load_word e tail_place_made);
+    let _     := store_word e tail_place_made 0;
+    let _     := store_word e tail_place_target (match state with
+      | 0 -> unwrapped b value
+      | _ -> 0);
+    saved
+  )
+
+let close_place_target : bytes -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | e saved state at -> (
+    let (target, prev) := saved;
+    let made := load_word e tail_place_made;
+    let _    :=
+      store_word e tail_place_target target + store_word e tail_place_made prev;
+    match true with
+      | _ when 0 < state -> state
+      | _ when made = 1  -> place_mutable
+      | _ when made = 3  -> (
+        let _ := match elaborate_failed e with
+          | true  -> 0
+          | false -> unsupported e missing_expression at;
+        0
+      )
+      | _                -> 0
+  )
+
+// Forward the let-tail target through a sequence to its final expression.
+let enter_scope_place : bytes -> u32 -> u32 -> u32 :=
+  | e node trailing -> (
+    let outer := load_word e tail_place_target;
+    let next  := match true with
+      | _ when 0 < trailing -> 0
+      | _ when outer = 0    -> 0
+      | _ when node = outer -> 1
+      | _ when node = 0     -> match outer = 1 with
+        | true  -> 1
+        | false -> 0
+      | _                   -> 0;
+    let _ := store_word e tail_place_target next;
+    outer
+  )
+
+let enter_final_place : bytes -> bytes -> u32 -> bool -> u32 :=
+  | b e element final -> match true with
+    | _ when opposite final -> 0
+    | _ when load_word e tail_place_target = 1 ->
+      store_word e tail_place_target (unwrapped b element)
+    | _                                        -> 0
+
+// Whether mut e at node starts a fresh mutable place in a let-initializer tail.
+let makes_tail_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e node head argument expected -> (
+    let made := unwrapped b argument;
+    let want := match expected with
+      | 0 -> false
+      | _ -> type_kind e (resolve e expected) = type_mut;
+    match true with
+      | _ when node < 3 -> false
+      | _ when opposite (node = load_word e tail_place_target) -> false
+      | _ when argument = 0                -> false
+      | _ when 0 < next_sibling b argument -> false
+      | _ when want -> false
+      | _ when opposite (prelude_head b e head word_mut) -> false
+      | _ when reserves_empty b e made      -> false
+      | _ when node_is b made tree_sequence -> true
+      | _ -> match operand_place b e made with
+        | fixed_place    -> true
+        | read_only_loan -> true
+        | mutable_place  -> false
+        | unstated       -> false
+  )
+
+let synth_fresh_place : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e head argument expected -> (
+    let _  := store_word e tail_place_target 0 + mark_meaning e head prelude_mark;
+    let ty := match expected with
+      | 0 -> synth b e argument use_consume
+      | _ -> checked_as b e argument expected;
+    let _ := store_word e tail_place_made (with_flag (load_word e tail_place_made) 1);
+    (0, ty)
+  )
+
+let enter_match_place : bytes -> u32 -> u32 :=
+  | e node -> (
+    let outer := load_word e tail_place_target;
+    let _     := store_word e tail_place_target 0;
+    outer
+  )
+
+let start_arms_place : bytes -> u32 -> u32 -> u32 :=
+  | e node outer -> match true with
+    | _ when node < 3     -> 0
+    | _ when outer = node -> store_word e tail_place_target 2
+    | _                   -> 0
+
+let enter_arm_place : bytes -> bytes -> u32 -> after_guard -> (bool, u32, u32) :=
+  | b e body next -> (
+    let saved  := load_word e tail_place_target;
+    let active := match next with
+      | next_clause -> false
+      | next_arm _  -> saved = 2;
+    match active with
+      | false -> (false, 0, 0)
+      | true  -> (
+        let before := load_word e tail_place_made;
+        let _      := store_word e tail_place_made 0;
+        let _      := store_word e tail_place_target (unwrapped b body);
+        (true, before, saved)
+      )
+  )
+
+let leave_arm_place : bytes -> (bool, u32, u32) -> u32 :=
+  | e state -> (
+    let (active, before, saved) := state;
+    match active with
+      | false -> 0
+      | true  -> (
+        let arm    := load_word e tail_place_made;
+        let merged := match true with
+          | _ when flow_ended e -> before
+          | _ when arm = 1      -> with_flag before 1
+          | _ when arm = 3      -> 3
+          | _                   -> with_flag before 2;
+        store_word e tail_place_made merged + store_word e tail_place_target saved
+      )
+  )
+
+let enter_storage_place : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e scope body -> (
+    let outer := load_word e tail_place_target;
+    let next  := match true with
+      | _ when scope < 3     -> 0
+      | _ when outer = scope -> unwrapped b body
+      | _                    -> 0;
+    let _ := store_word e tail_place_target next;
+    outer
+  )

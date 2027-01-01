@@ -411,6 +411,10 @@ let pick : ref {q} handle -> ref {q} handle -> ref {q} handle :=
 
 - `p := e;` adds the loans of `e` to those of `p`, and a later use of `p` uses them all.
   So no owner behind them may move, take a write or end before that use.
+- `mut e` at the tail of a block, match arm or non-`attempt` scope that initializes a
+  `let` binding also creates a mutable place, and rejects any loan of an owner that ends
+  with that block or arm
+  ([MEM.BORROW.782](../.x/tests/ownership/borrows/fixed_loans.lyr)).
 - A write of the whole of `p` in the sequence of steps that makes `p` ends the earlier
   loans. One in an arm, a loop or a clause keeps them, as does a write of a field. A copy
   that was read before has the loan itself.
