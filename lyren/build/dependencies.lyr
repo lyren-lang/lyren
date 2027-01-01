@@ -7,7 +7,7 @@
 // target, since no configuration names it.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(alloc, bytes, get, size)
+let env.s0.mem.(alloc, bytes, get, put, size)
 
 // The files of a target of the full dialect. The root lies at this path.
 let target_unit : u32 -> u32 -> u32 -> bytes :=
@@ -18,41 +18,110 @@ let target_unit : u32 -> u32 -> u32 -> bytes :=
     let files := unit_within named 0 tally;
     let own   := dependent_unit (buffer graph, buffer target, path);
     let _     := declared_only own (load_word tally tally_foreign);
-    let _     := select_contracts files (buffer graph) 0 0;
+    let _     := select_contracts files (buffer graph) (buffer target) 0;
     files
   )
 
-// A contract row identifies the library source, not the root target.
-// Select only constants of that file, even if two libraries use the same
-// name. Keep the selection in the joined input and its cache key.
-let select_contracts : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | files graph i package -> match get (graph, i) with
+// Two libraries can share a source but publish different contracts.
+// Follow the labels from this target only. A workspace without contracts
+// needs no marks. A shared dependency contributes its selection once.
+let select_contracts : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | files graph target i -> match get (graph, i) with
+    | 0 -> 0
+    | _ when column_is graph i "contract" -> (
+      let seen := alloc (size graph);
+      let _    := contract_target graph seen (target, 0) 0 0;
+      contract_rows files graph seen 0 (0, 0)
+    )
+    | _ -> select_contracts files graph target (line_end graph i + 1)
+
+let contract_target : bytes -> bytes -> (bytes, u32) -> u32 -> u32 -> u32 :=
+  | graph seen label i package -> match get (graph, i) with
+    | 0 -> 0
+    | _ -> (
+      let (text, start) := label;
+      let next  := line_end graph i + 1;
+      let name  := stop graph i + 1;
+      let found := match has_source graph i with
+        | false -> false
+        | true  -> names_unit graph package name text start;
+      match true with
+        | _ when column_is graph i "package" ->
+          contract_target graph seen label next name
+        | _ when found -> match get (seen, i) with
+          | 1 -> 0
+          | _ -> (
+            let _ := put (seen, i, 1);
+            contract_dependencies graph seen next
+          )
+        | _            -> contract_target graph seen label next package
+    )
+
+// target_rows writes dependencies immediately after their owner.
+let contract_dependencies : bytes -> bytes -> u32 -> u32 :=
+  | graph seen i -> match column_is graph i "depends" with
+    | false -> 0
+    | true  -> (
+      let _ := contract_target graph seen (graph, third_column graph i) 0 0;
+      contract_dependencies graph seen (line_end graph i + 1)
+    )
+
+// The product of an unselected sibling is still metadata. Only a
+// selected target may publish the paths that the product names.
+let contract_rows : bytes -> bytes -> bytes -> u32 -> (u32, u32) -> u32 :=
+  | files graph seen i (package, owner) -> match get (graph, i) with
     | 0 -> 0
     | _ -> (
       let next := line_end graph i + 1;
-      match true with
-        | _ when column_is graph i "package"  ->
-          select_contracts files graph next (stop graph i + 1)
-        | _ when column_is graph i "contract" -> (
-          let _ := select_contract files graph package (stop graph i + 1) 0;
-          select_contracts files graph next package
-        )
-        | _ -> select_contracts files graph next package
+      let name := stop graph i + 1;
+      let here := match true with
+        | _ when column_is graph i "package" -> (name, 0)
+        | _ when has_source graph i          -> (package, i)
+        | _                                  -> (package, owner);
+      let _ := match column_is graph i "contract" with
+        | false -> 0
+        | true  -> (
+          let start  := line_end graph package + 1;
+          let header := match sole_provider graph seen owner name start with
+            | true  -> literal "\nlet env.contracts := "
+            | false -> literal "\nlet env.unselected_contract := ";
+          select_contract files graph (package, name) header 0
+        );
+      contract_rows files graph seen next here
     )
 
-let select_contract : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | files graph package source at -> match load_word files at with
+// Imports identify a module by path. With two reachable targets for
+// that path the client cannot tell which interface it has.
+let sole_provider : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | graph seen owner source i -> match true with
+    | _ when get (seen, owner) = 0       -> false
+    | _ when get (graph, i) = 0          -> true
+    | _ when column_is graph i "package" -> true
+    | _ -> (
+      let other := match true with
+        | _ when owner = i         -> false
+        | _ when get (seen, i) = 0 -> false
+        | _ when column_is graph i "library" ->
+          same (column graph source) (column graph (third_column graph i))
+        | _                                  -> false;
+      match other with
+        | true  -> false
+        | false -> sole_provider graph seen owner source (line_end graph i + 1)
+    )
+
+let select_contract : bytes -> bytes -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | files graph (package, source) header at -> match load_word files at with
     | 0    -> 0
     | path -> (
       let found := match in_package path with
         | on_its_own      -> false
         | in_member place -> is_place graph package source (buffer place);
       match found with
-        | false -> select_contract files graph package source (at + 12)
+        | false -> select_contract files graph (package, source) header (at + 12)
         | true  -> (
           let name := column graph (stop graph source + 1);
           let text := load_word files (at + 4);
-          let more := cat text (literal "\nlet env.contracts := ") name;
+          let more := cat text header name;
           let _    := store_word files (files_end files 0 - 4) 1;
           store_word files (at + 4) (append more (lf 0))
         )
