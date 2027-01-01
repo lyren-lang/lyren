@@ -387,8 +387,9 @@ Its module asks for each byte, and with an `R` in the request it has the `read` 
 ahead.
 
 [processes.txt](processes.txt) checks a 16 MiB filter without a table and the
-same image with one. Both must lift and verify before and after optimization.
-Both exceed the evaluator's room. Other rows give [asks.lyr](programs/asks.lyr)
+same image with one, and one of 1 GiB. All must lift and verify before and after
+optimization. The evaluator stores the first 208 pages, and none touches more.
+Without a table the first call of a process traps. Other rows give [asks.lyr](programs/asks.lyr)
 a table of imports.
 Two of its functions become [imports](../../../../coda/lift/README.md#processes) this way:
 one writes bytes to a stream, the other ends the program. No interpreter of B0 can run that
