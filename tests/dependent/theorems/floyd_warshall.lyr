@@ -1,0 +1,484 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(back, joined, same, chained, at_least)
+let env.cases.(or, left, right, void, absurd, by_cases, same_or_not)
+let env.sets.(
+  flag, is_on, equal, equal_self, equal_sound, either, both, either_first,
+  either_second, both_least, both_cases, below, rows, walk,
+)
+let env.search.(costs, near, nearer)
+let env.shortest.(
+  way, shortest, longer, longer_old, longer_new, longer_walk, total_same, step_same,
+  distance, dijkstra,
+)
+let env.paths.(total)
+
+// The algorithm of Floyd and Warshall finds the least costs between all pairs of
+// vertices. Round 0 knows each vertex itself for nothing and each edge for its cost.
+// Round k + 1 keeps the cheaper of what round k knew of i and j and the way over k
+// that round k knows. So round k knows the least cost of the walks whose vertices
+// between are below k, and round n that of all walks on n vertices. Costs are natural
+// numbers, so no cycle is negative. Dijkstra's algorithm of shortest.lyr finds the
+// same costs.
+
+// What a round knows: whether it has joined i to j and for what.
+let {pub} matrix : type 0 := (
+  reached : nat -> nat -> flag,
+  cost    : nat -> nat -> nat
+)
+
+let {pub} start : rows -> costs -> matrix :=
+  | r c -> (
+    | i j -> either (equal i j) (r i j),
+    | i j -> (nearer (equal i j) (r i j) 0 (c i j)).0
+  )
+
+// Does z know the way from i over k to j, and what does it cost?
+let {pub} over : matrix -> nat -> nat -> nat -> flag :=
+  | z k i j -> both (z.0 i k) (z.0 k j)
+
+let {pub} via : matrix -> nat -> nat -> nat -> nat :=
+  | z k i j -> z.1 i k + z.1 k j
+
+let {pub} pivot : matrix -> nat -> matrix :=
+  | z k -> (
+    | i j -> either (z.0 i j) (over z k i j),
+    | i j -> (nearer (z.0 i j) (over z k i j) (z.1 i j) (via z k i j)).0
+  )
+
+let {pub} floyd : rows -> costs -> nat -> matrix :=
+  | r c ->
+    elim (| (k : nat) -> matrix) (start r c) (| (k : nat) (z : matrix) -> pivot z k)
+
+// z has joined i to j for no more than x.
+let {pub} knows : matrix -> nat -> nat -> nat -> type 0 :=
+  | z i j x -> (is_on (z.0 i j), z.1 i j ≤ x)
+
+let start_law :
+  ∀ (r : rows) (c : costs) (i j : nat) ->
+    near (equal i j) (r i j) 0 (c i j) ((start r c).1 i j) := opaque
+      | r c i j -> (nearer (equal i j) (r i j) 0 (c i j)).1
+
+let pivot_law :
+  ∀ (z : matrix) (k i j : nat) ->
+    near (z.0 i j) (over z k i j) (z.1 i j) (via z k i j) ((pivot z k).1 i j) := opaque
+      | z k i j -> (nearer (z.0 i j) (over z k i j) (z.1 i j) (via z k i j)).1
+
+let loosen :
+  ∀ (z : matrix) (i j x y : nat) -> knows z i j x -> x ≤ y -> knows z i j y := opaque
+    | z i j x y h l -> (h.0, h.1 + l)
+
+// No round loses a pair, and none pays more for it.
+let {pub} grows :
+  ∀ (z : matrix) (k i j x : nat) -> knows z i j x -> knows (pivot z k) i j x := opaque
+    | z k i j x h -> (
+      h.0 + either_first (z.0 i j) (over z k i j),
+      (pivot_law z k i j).0 h.0 + h.1,
+    )
+
+// The way over k, when z knows both halves of it.
+let {pub} across :
+  ∀ (z : matrix) (k i j x y : nat) ->
+    knows z i k x -> knows z k j y -> knows (pivot z k) i j (x + y) := opaque
+      | z k i j x y h g -> (
+        h.0
+          + g.0
+          + both_least (z.0 i k) (z.0 k j)
+          + either_second (z.0 i j) (over z k i j),
+        (pivot_law z k i j).1.0 (h.0 + g.0 + both_least (z.0 i k) (z.0 k j))
+          + h.1
+          + g.1,
+      )
+
+// Each round knows each vertex itself for nothing ...
+let {pub} itself : ∀ (r : rows) (c : costs) (k i : nat) -> knows (floyd r c k) i i 0 :=
+  opaque
+    | r c k i ->
+      elim (| (k : nat) -> knows (floyd r c k) i i 0) (
+        equal_self i + either_first (equal i i) (r i i),
+        (start_law r c i i).0 (equal_self i),
+      ) (| (k : nat) (h : knows (floyd r c k) i i 0) -> grows (floyd r c k) k i i 0 h) k
+
+// ... and each edge for its cost.
+let {pub} from_edge :
+  ∀ (r : rows) (c : costs) (k i j : nat) ->
+    is_on (r i j) -> knows (floyd r c k) i j (c i j) := opaque
+      | r c k i j e ->
+        elim (| (k : nat) -> knows (floyd r c k) i j (c i j)) (
+          e + either_second (equal i j) (r i j),
+          (start_law r c i j).1.0 e,
+        ) (
+          | (k : nat) (h : knows (floyd r c k) i j (c i j)) ->
+            grows (floyd r c k) k i j (c i j) h
+        ) k
+
+// What round k + 1 knows of i and j came from round k, directly or over k.
+let {pub} parts : matrix -> nat -> nat -> nat -> nat -> type 0 :=
+  | z k i j x ->
+    or (knows z i j x) (knows z i k (z.1 i k), knows z k j (z.1 k j), via z k i j ≤ x)
+
+let {pub} split :
+  ∀ (z : matrix) (k i j x : nat) -> knows (pivot z k) i j x -> parts z k i j x := opaque
+    | z k i j x h ->
+      by_cases (parts z k i j x) ((pivot_law z k i j).1.1 h.0) (
+        | (a : (is_on (z.0 i j), (pivot z k).1 i j = z.1 i j)) ->
+          left (a.0, at_least a.1 + h.1)
+      ) (
+        | (b : (is_on (over z k i j), (pivot z k).1 i j = via z k i j)) ->
+          both_cases (parts z k i j x) (z.0 i k) (z.0 k j) (
+            | (f : is_on (z.0 i k)) (g : is_on (z.0 k j)) ->
+              right ((f, refl), (g, refl), at_least b.1 + h.1)
+          ) b.0
+      )
+
+// A way to k or from k that round k + 1 knows, round k knows already.
+let lower_left :
+  ∀ (z : matrix) (k i x : nat) -> knows (pivot z k) i k x -> knows z i k x := opaque
+    | z k i x h ->
+      by_cases (knows z i k x) (split z k i k x h) (| a -> a) (
+        | b -> loosen z i k (z.1 i k) x b.0 b.1.1
+      )
+
+let lower_right :
+  ∀ (z : matrix) (k j y : nat) -> knows (pivot z k) k j y -> knows z k j y := opaque
+    | z k j y h ->
+      by_cases (knows z k j y) (split z k k j y h) (| a -> a) (
+        | b -> loosen z k j (z.1 k j) y b.1.0 b.1.1
+      )
+
+let moved : ∀ (f : nat -> type 0) (x y : nat) -> x = y -> f x -> f y := opaque
+  | f x y e h -> elim (| (z : nat) (q : x = z) -> f z) h e
+
+// Round k knows each way over a vertex below k, for no more than its two halves.
+let {pub} triangle : rows -> costs -> nat -> type 0 :=
+  | r c k ->
+    ∀ (i m j x y : nat) ->
+      m < k -> knows (floyd r c k) i m x -> knows (floyd r c k) m j y ->
+      knows (floyd r c k) i j (x + y)
+
+// Over k itself both halves come from the round before.
+let at_k :
+  ∀ (z : matrix) (k i m j x y : nat) ->
+    m = k -> knows (pivot z k) i m x -> knows (pivot z k) m j y ->
+    knows (pivot z k) i j (x + y) := opaque
+      | z k i m j x y e a b ->
+        across z k i j x y (
+          lower_left z k i x (moved (| (w : nat) -> knows (pivot z k) i w x) m k e a)
+        ) (lower_right z k j y (moved (| (w : nat) -> knows (pivot z k) w j y) m k e b))
+
+// Over a vertex below k, each half comes from round k directly or over k.
+let apart :
+  ∀ (r : rows) (c : costs) (k : nat) ->
+    triangle r c k ->
+    ∀ (i m j x y : nat) ->
+    m < k -> knows (floyd r c (k + 1)) i m x -> knows (floyd r c (k + 1)) m j y ->
+    knows (floyd r c (k + 1)) i j (x + y) := opaque
+      | r c k t i m j x y l a b ->
+        by_cases (
+          knows (floyd r c (k + 1)) i j (x + y)
+        ) (split (floyd r c k) k i m x a) (
+          | (f : knows (floyd r c k) i m x) ->
+            by_cases (
+              knows (floyd r c (k + 1)) i j (x + y)
+            ) (split (floyd r c k) k m j y b) (
+              | (g : knows (floyd r c k) m j y) ->
+                grows (floyd r c k) k i j (x + y) (t i m j x y l f g)
+            ) (
+              | g ->
+                loosen (floyd r c (k + 1)) i j (
+                  x + (floyd r c k).1 m k + (floyd r c k).1 k j
+                ) (x + y) (
+                  across (floyd r c k) k i j (
+                    x + (floyd r c k).1 m k
+                  ) ((floyd r c k).1 k j) (
+                    t i m k x ((floyd r c k).1 m k) l f g.0
+                  ) g.1.0
+                ) g.1.1
+            )
+        ) (
+          | f ->
+            by_cases (
+              knows (floyd r c (k + 1)) i j (x + y)
+            ) (split (floyd r c k) k m j y b) (
+              | (g : knows (floyd r c k) m j y) ->
+                loosen (floyd r c (k + 1)) i j (
+                  (floyd r c k).1 i k + ((floyd r c k).1 k m + y)
+                ) (x + y) (
+                  across (floyd r c k) k i j ((floyd r c k).1 i k) (
+                    (floyd r c k).1 k m + y
+                  ) f.0 (t k m j ((floyd r c k).1 k m) y l f.1.0 g)
+                ) f.1.1
+            ) (
+              | g ->
+                loosen (floyd r c (k + 1)) i j (
+                  (floyd r c k).1 i k + (floyd r c k).1 k j
+                ) (x + y) (
+                  across (floyd r c k) k i j ((floyd r c k).1 i k) (
+                    (floyd r c k).1 k j
+                  ) f.0 g.1.0
+                ) (f.1.1 + g.1.1)
+            )
+        )
+
+let {pub} triangles : ∀ (r : rows) (c : costs) (k : nat) -> triangle r c k := opaque
+  | r c k ->
+    elim (| (k : nat) -> triangle r c k) (
+      | i m j x y l a b -> absurd (knows (floyd r c 0) i j (x + y)) l
+    ) (
+      | (k : nat) (t : triangle r c k) (i m j x y : nat) (l : m < k + 1)
+        (a : knows (floyd r c (k + 1)) i m x) (b : knows (floyd r c (k + 1)) m j y) ->
+          by_cases (knows (floyd r c (k + 1)) i j (x + y)) (same_or_not m k) (
+            | (e : m = k) -> at_k (floyd r c k) k i m j x y e a b
+          ) (| (d : m = k -> void) -> apart r c k t i m j x y (below m k l d) a b)
+    ) k
+
+// A walk from i to j that costs x, where each vertex between i and j is below k.
+let {pub} priced :=
+  | (r : rows) (c : costs) (k : nat) : (nat -> nat -> nat -> type 0) -> (
+    | stay {i : nat} : priced r c k i i 0
+    | edge {i j : nat} (is_on (r i j)) : priced r c k i j (c i j)
+    | step {
+      i m j x : nat
+    } (priced r c k i m x, m < k, is_on (r m j)) : priced r c k i j (x + c m j)
+  )
+
+let up : ∀ (m k : nat) -> m < k -> m < k + 1 := opaque
+  | m k l -> l
+
+let cost_same :
+  ∀ (r : rows) (c : costs) (k i j : nat) {x y : nat} ->
+    x = y -> priced r c k i j x -> priced r c k i j y := opaque
+      | r c k i j e t -> elim (| (y : nat) (q : x = y) -> priced r c k i j y) t e
+
+let {pub} widen :
+  ∀ (r : rows) (c : costs) (k i j x : nat) ->
+    priced r c k i j x -> priced r c (k + 1) i j x := opaque
+      | r c k i j x t ->
+        elim (
+          | (i j x : nat) (t : priced r c k i j x) -> priced r c (k + 1) i j x
+        ) (| {i : nat} -> stay) (| {i j : nat} (e : is_on (r i j)) -> edge e) (
+          | {i m j x : nat} (p : (priced r c k i m x, m < k, is_on (r m j)))
+            (h : priced r c (k + 1) i m x) -> step (h, up m k p.1.0, p.1.1)
+        ) t
+
+// Two such walks make one when the vertex between them is below k.
+let {pub} joined_at :
+  ∀ (r : rows) (c : costs) (k i m j x y : nat) ->
+    priced r c k i m x -> m < k -> priced r c k m j y -> priced r c k i j (x + y) :=
+  opaque
+    | r c k i m j x y s l t ->
+      elim (
+        | (m j y : nat) (t : priced r c k m j y) ->
+          priced r c k i m x -> m < k -> priced r c k i j (x + y)
+      ) (| {m : nat} (s : priced r c k i m x) (l : m < k) -> s) (
+        | {m j : nat} (e : is_on (r m j)) (s : priced r c k i m x) (l : m < k) ->
+          step (s, l, e)
+      ) (
+        | {m w j y : nat} (p : (priced r c k m w y, w < k, is_on (r w j)))
+          (h : priced r c k i m x -> m < k -> priced r c k i w (x + y))
+          (s : priced r c k i m x) (l : m < k) -> step (h s l, p.1.0, p.1.1)
+      ) t s l
+
+// What round 0 knows is a vertex itself or an edge.
+let start_sound :
+  ∀ (r : rows) (c : costs) (i j : nat) ->
+    is_on ((start r c).0 i j) -> priced r c 0 i j ((start r c).1 i j) := opaque
+      | r c i j h ->
+        by_cases (priced r c 0 i j ((start r c).1 i j)) ((start_law r c i j).1.1 h) (
+          | (a : (is_on (equal i j), (start r c).1 i j = 0)) ->
+            cost_same r c 0 i j (back a.1) (
+              moved (| (w : nat) -> priced r c 0 i w 0) i j (equal_sound i j a.0) stay
+            )
+        ) (
+          | (b : (is_on (r i j), (start r c).1 i j = c i j)) ->
+            cost_same r c 0 i j (back b.1) (edge b.0)
+        )
+
+// What round k knows of i and j is what a walk from i to j costs whose vertices
+// between are below k ...
+let {pub} sound :
+  ∀ (r : rows) (c : costs) (k i j : nat) ->
+    is_on ((floyd r c k).0 i j) -> priced r c k i j ((floyd r c k).1 i j) := opaque
+      | r c k ->
+        elim (
+          | (k : nat) ->
+            ∀ (i j : nat) ->
+              is_on ((floyd r c k).0 i j) -> priced r c k i j ((floyd r c k).1 i j)
+        ) (start_sound r c) (
+          | (k : nat) (
+            g :
+              ∀ (i j : nat) ->
+                is_on ((floyd r c k).0 i j) -> priced r c k i j ((floyd r c k).1 i j)
+          ) (i j : nat) (h : is_on ((floyd r c (k + 1)).0 i j)) ->
+            by_cases (
+              priced r c (k + 1) i j ((floyd r c (k + 1)).1 i j)
+            ) ((pivot_law (floyd r c k) k i j).1.1 h) (
+              | a ->
+                cost_same r c (k + 1) i j (back a.1) (
+                  widen r c k i j ((floyd r c k).1 i j) (g i j a.0)
+                )
+            ) (
+              | b ->
+                both_cases (
+                  priced r c (k + 1) i j ((floyd r c (k + 1)).1 i j)
+                ) ((floyd r c k).0 i k) ((floyd r c k).0 k j) (
+                  | f e ->
+                    cost_same r c (k + 1) i j (back b.1) (
+                      joined_at r c (k + 1) i k j ((floyd r c k).1 i k) (
+                        (floyd r c k).1 k j
+                      ) (widen r c k i k ((floyd r c k).1 i k) (g i k f)) refl (
+                        widen r c k k j ((floyd r c k).1 k j) (g k j e)
+                      )
+                    )
+                ) b.0
+            )
+        ) k
+
+// ... and round k knows each such walk, for no more than it costs.
+let {pub} complete :
+  ∀ (r : rows) (c : costs) (k i j x : nat) ->
+    priced r c k i j x -> knows (floyd r c k) i j x := opaque
+      | r c k i j x t ->
+        elim (
+          | (i j x : nat) (t : priced r c k i j x) -> knows (floyd r c k) i j x
+        ) (| {i : nat} -> itself r c k i) (
+          | {i j : nat} (e : is_on (r i j)) -> from_edge r c k i j e
+        ) (
+          | {i m j x : nat} (p : (priced r c k i m x, m < k, is_on (r m j)))
+            (h : knows (floyd r c k) i m x) ->
+              triangles r c k i m j x (c m j) p.1.0 h (from_edge r c k m j p.1.1)
+        ) t
+
+// The first l steps of a walk of l + 1 steps.
+let front :
+  ∀ (r : rows) (n l : nat) (p : nat -> nat) -> walk r n (l + 1) p -> walk r n l p :=
+  opaque
+    | r n l p w -> (
+      | t h -> w.0 t h,
+      | t h -> w.1 t h
+    )
+
+let walked : rows -> costs -> nat -> nat -> type 0 :=
+  | r c n l ->
+    ∀ (p : nat -> nat) -> walk r n l p -> priced r c n (p 0) (p l) (total c p l)
+
+// Each walk on n vertices is one whose vertices between are below n.
+let walk_priced : ∀ (r : rows) (c : costs) (n l : nat) -> walked r c n l := opaque
+  | r c n l ->
+    elim (| (l : nat) -> walked r c n l) (| p w -> stay) (
+      | (l : nat) (h : walked r c n l) (p : nat -> nat) (w : walk r n (l + 1) p) ->
+        step (h p (front r n l p w), w.0 l refl, w.1 l refl)
+    ) l
+
+let {pub} way_priced :
+  ∀ (r : rows) (c : costs) (n i j x : nat) -> way r c n i j x -> priced r c n i j x :=
+  opaque
+    | r c n i j x w ->
+      cost_same r c n i j w.1.1.1.1 (
+        moved (
+          | (v : nat) -> priced r c n i v (total c w.1.0 w.0)
+        ) (w.1.0 w.0) j w.1.1.1.0 (
+          moved (
+            | (u : nat) -> priced r c n u (w.1.0 w.0) (total c w.1.0 w.0)
+          ) (w.1.0 0) i w.1.1.0.1 (walk_priced r c n w.0 w.1.0 w.1.1.0.0)
+        )
+      )
+
+// A way to u and a step from u to v make one to v.
+let way_next :
+  ∀ (r : rows) (c : costs) (n s u v x : nat) ->
+    way r c n s u x -> v < n -> is_on (r u v) -> way r c n s v (x + c u v) := opaque
+      | r c n s u v x w g h -> (
+        w.0 + 1,
+        longer w.0 v w.1.0,
+        (
+          longer_walk r n w.0 v w.1.0 w.1.1.0.0 g (
+            moved (| (y : nat) -> is_on (r y v)) u (w.1.0 w.0) (back w.1.1.1.0) h
+          ),
+          chained (longer_old w.0 v w.1.0 0 refl) w.1.1.0.1,
+        ),
+        longer_new w.0 v w.1.0,
+        joined (
+          chained (
+            total_same c (longer w.0 v w.1.0) w.1.0 w.0 (
+              | t k -> longer_old w.0 v w.1.0 t k
+            )
+          ) w.1.1.1.1
+        ) (
+          step_same c (
+            chained (longer_old w.0 v w.1.0 w.0 refl) w.1.1.1.0
+          ) (longer_new w.0 v w.1.0)
+        ),
+      )
+
+// The walk that stays at i.
+let here : ∀ (r : rows) (c : costs) (n i : nat) -> i < n -> way r c n i i 0 := opaque
+  | r c n i a -> (
+    0,
+    | t -> i,
+    (
+      (
+        | t k -> a,
+        | t k -> absurd (is_on (r i i)) k
+      ),
+      refl,
+    ),
+    refl,
+    refl,
+  )
+
+let {pub} priced_way :
+  ∀ (r : rows) (c : costs) (n i j x : nat) ->
+    priced r c n i j x -> i < n -> j < n -> way r c n i j x := opaque
+      | r c n i j x t ->
+        elim (
+          | (i j x : nat) (t : priced r c n i j x) -> i < n -> j < n -> way r c n i j x
+        ) (| {i : nat} (a : i < n) (b : i < n) -> here r c n i a) (
+          | {i j : nat} (e : is_on (r i j)) (a : i < n) (b : j < n) ->
+            way_next r c n i i j 0 (here r c n i a) b e
+        ) (
+          | {i m j x : nat} (p : (priced r c n i m x, m < n, is_on (r m j)))
+            (h : i < n -> m < n -> way r c n i m x) (a : i < n) (b : j < n) ->
+              way_next r c n i m j x (h a p.1.0) b p.1.1
+        ) t
+
+// Floyd and Warshall: after n rounds on a graph on n vertices, what the rounds know of
+// i and j is the least cost of a way from i to j ...
+let {pub} floyd_warshall :
+  ∀ (r : rows) (c : costs) (n i j : nat) ->
+    i < n -> j < n -> is_on ((floyd r c n).0 i j) ->
+    shortest r c n i j ((floyd r c n).1 i j) := opaque
+      | r c n i j a b h -> (
+        priced_way r c n i j ((floyd r c n).1 i j) (sound r c n i j h) a b,
+        | y w -> (complete r c n i j y (way_priced r c n i j y w)).1,
+      )
+
+// ... and they have joined each two vertices that some way joins.
+let {pub} joins :
+  ∀ (r : rows) (c : costs) (n i j x : nat) ->
+    way r c n i j x -> is_on ((floyd r c n).0 i j) := opaque
+      | r c n i j x w -> (complete r c n i j x (way_priced r c n i j x w)).0
+
+// Dijkstra's algorithm of shortest.lyr finds the same cost from i to each vertex
+// that the rounds have joined to i.
+let {pub} as_dijkstra :
+  ∀ (r : rows) (c : costs) (n : nat) (o : 1 ≤ n) (i j : nat) ->
+    i < n -> j < n -> is_on ((floyd r c n).0 i j) ->
+    distance r c n o i j = (floyd r c n).1 i j := opaque
+      | r c n o i j a b h ->
+        by_cases (
+          distance r c n o i j = (floyd r c n).1 i j
+        ) (dijkstra r c n o i a j b) (
+          | d ->
+            same (d.1 ((floyd r c n).1 i j) (floyd_warshall r c n i j a b h).0) (
+              (floyd_warshall r c n i j a b h).1 (distance r c n o i j) d.0
+            )
+        ) (
+          | u ->
+            absurd (distance r c n o i j = (floyd r c n).1 i j) (
+              u ((floyd r c n).1 i j) (floyd_warshall r c n i j a b h).0
+            )
+        )

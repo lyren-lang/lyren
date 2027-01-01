@@ -59,6 +59,7 @@ must fail in its last line:
 | `reject/vertex_cover` | E38 at a greedy cover no larger than any other, although the pass puts both ends of one edge in |
 | `reject/paths` | E38 at fewer than n - 1 steps for each simple walk on n vertices, although the walk 0, 1 up to n - 1 has n - 1 steps |
 | `reject/bellman_ford` | E38 at the ends of all walks from s after n - 2 rounds, although the walk 0, 1 up to n - 1 needs n - 1 |
+| `reject/floyd_warshall` | E38 at what round n - 1 knows of each way on n vertices, although the way from 0 over 2 to 1 has a vertex between that is not below 2 |
 | `reject/sets` | E38 when the decision that x equals itself is used to prove x equals any y |
 | `reject/max_flow` | E38 at a flow that crosses each cut only once, so that nothing comes back over it |
 | `reject/schedule` | E38 at a plan for one worker with no more rounds than a longest chain has tasks |

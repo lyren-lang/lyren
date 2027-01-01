@@ -41,6 +41,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [vertex_cover.lyr](vertex_cover.lyr) | sets.lyr | One pass over the edges keeps each edge that has no end in the cover yet and puts both its ends in. It ends with a vertex cover at most twice as large as any other (Gavril), since each cover has an end of each kept edge and no two of them share one. A least cover is hard to find (Karp), so network monitors and schedulers settle for such a bound. One edge needs the factor two: the pass takes both ends, but one end covers it |
 | [paths.lyr](paths.lyr) | pigeonhole.lyr, sets.lyr | A walk that comes back to a vertex can skip the steps between. So each walk has a simple walk with the same ends along its vertices, of no more steps and, with costs on the steps, for no more (`Walk.bypass`). A simple walk on n vertices has fewer than n steps by the pigeonhole principle. So the n - 1 rounds of Bellman and Ford, or a search that gives up after n - 1 steps, miss no way and no least cost. The walk 0, 1 up to n - 1 needs its n - 1 steps |
 | [bellman_ford.lyr](bellman_ford.lyr) | paths.lyr, shortest.lyr | Each round of Bellman and Ford keeps the cheaper of what it knew of a vertex and of the way over each step into it. After k rounds it has reached the end of each walk from s of at most k steps, for no more than the walk costs, and what it knows of a vertex is what such a walk to it costs. So n - 1 rounds know the least cost of each walk on n vertices, the next round changes nothing, and Dijkstra's algorithm finds the same costs. n - 2 rounds miss the end of the walk 0, 1 up to n - 1 |
+| [floyd_warshall.lyr](floyd_warshall.lyr) | paths.lyr, shortest.lyr | Round k + 1 of Floyd and Warshall keeps the cheaper of what round k knew of i and j and of the way over k. So round k knows the least cost of the walks whose vertices between are below k, and round n on a graph on n vertices the least cost of each way, which is what Dijkstra's algorithm finds. Round k knows each way over a vertex below k for no more than its two halves. Round 2 misses the way from 0 over 2 to 1 |
 | [warshall.lyr](warshall.lyr) | sets.lyr | Round k of Warshall's algorithm has the pairs that a walk joins whose vertices between are below k, and round n on a graph on n vertices those that any walk joins. Each round is transitive through the vertices below its number and the least such relation with the edges. Compilers close the calls of a program so, and databases recursive queries. The program finds the way from 0 to 2 along the edges from i to i + 1 and none back |
 | [implications.lyr](implications.lyr) | warshall.lyr | Formulas of clauses with two literals, and their implication graphs, where the negation of each literal of a clause leads to the other. An assignment that satisfies the clauses makes each literal true that a true one leads to, so there is none if a literal leads to its negation and back. The next file shares this |
 | [two_sat.lyr](two_sat.lyr) | implications.lyr | Otherwise there is one (Aspvall, Plass and Tarjan). Unless a literal of variable v is true already, round v makes one true that does not lead to its negation, and with it each literal that it leads to. Warshall's closure decides this, so the rounds compute the assignment: for x or y, not x or y, and not y or not x, they make x false and y true. One way is not enough: the clause not x or not x leads from x to not x, and x false satisfies it. Tools that place labels on a map or plan timetables solve such formulas |
@@ -390,6 +391,17 @@ fails, the log shows the first line of the reply of the checker below its name.
   and `longer_walk` of shortest.lyr adds a step to a walk. Costs are natural numbers,
   so the last check for a negative cycle finds none (`settled`). No counterpart in
   Mathlib was found.
+- **Floyd and Warshall.** The rounds of floyd_warshall.lyr keep a flag and a cost for
+  each pair, as those of bellman_ford.lyr do for each vertex, and round 0 knows each
+  vertex itself for nothing. `priced` is a walk whose vertices between are below k,
+  built from its last step. `triangles` shows that round k knows each way over a vertex
+  below k for no more than its two halves, by cases on how round k + 1 came to know
+  each half (`split`). So `complete` follows by induction on the walk and `sound` by
+  induction on k. Round k + 1 reads only round k. The usual program changes the table
+  in place, which gives the same costs, since no way over k to k or from k costs less
+  than round k knows. One entry of round k can take up to `3 ^ k` steps, as in
+  warshall.lyr, and the statements say nothing about the running time. No counterpart
+  in Mathlib was found.
 - **Closures.** `closure` in warshall.lyr computes a round from the one before, so
   one entry of round k can take up to `3 ^ k` steps. The algorithm keeps a table and
   takes `n ^ 3`, and the statements say nothing about that. A walk may repeat vertices
