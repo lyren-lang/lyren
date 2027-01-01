@@ -61,39 +61,65 @@ let {pub} begin : bytes -> u32 -> u32 :=
 let {pub} at : bytes -> u32 -> u32 :=
   | b n -> cells.load b (near + 2 * n)
 
-// Make block n a split if it is none yet. Return its number, or 0 without room.
-let {pub} open : bytes -> u32 -> u32 :=
+// Make block n a split if it is none yet. The caller has reserved the room.
+let open : bytes -> u32 -> u32 :=
   | b n -> match at b n with
-    | 0 -> match cells.load b counts with
-      | s when s = most -> 0
-      | s -> (
-        let _ := cells.store b counts (s + 1);
-        let _ := cells.store b (near + 2 * n) (s + 1);
-        let _ := cells.store4 b (split (s + 1)) 0;
-        let _ := cells.store4 b (split (s + 1) + 4) 0;
-        s + 1
-      )
+    | 0 -> (
+      let s := cells.load b counts + 1;
+      let _ := cells.store b counts s;
+      let _ := cells.store b (near + 2 * n) s;
+      let _ := cells.store4 b (split s) 0;
+      let _ := cells.store4 b (split s + 4) 0;
+      s
+    )
     | s -> s
 
 // Whether so many more rows fit.
 let {pub} has_room : bytes -> u32 -> bool :=
   | b more -> cells.load b row_count + more < row_room
 
-// Let split s rename v, once.
-let {pub} take : bytes -> u32 -> u32 -> u32 :=
-  | b s v -> match has b (first_row b s) v with
-    | true  -> 0
-    | false -> (
-      let i := cells.load b row_count + 1;
-      let _ := cells.store b row_count i;
-      let _ := cells.store b (row i) v;
-      let _ := cells.store b (row i + 2) 0;
-      let _ := match cells.load b (split s + 4) with
-        | 0    -> cells.store b (split s    + 2) i
-        | last -> cells.store b (row   last + 2) i;
-      let _ := cells.store b (split s + 4) i;
-      cells.load b (split s + 6) + 1 |> cells.store b (split s + 6)
-    )
+// How many new splits and rows the block behind an arm needs. Zero means
+// no such block. Another arm may already have given it this input.
+let needed : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b behind v -> match behind with
+    | 0 -> (0, 0)
+    | _ -> match at b behind with
+      | 0 -> (1, 1)
+      | s when has b (first_row b s) v -> (0, 0)
+      | _                              -> (0, 1)
+
+// The arm is new and visits each value once. Without its exit name a
+// value used behind the call would still live across it under the old name.
+let {pub} take : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e behind v -> (
+    let (blocks, extra) := needed b behind v;
+    let fresh := match at b e with
+      | 0 -> 1
+      | _ -> 0;
+    let i := cells.load b row_count + 1;
+    match true with
+      | _ when most < cells.load b counts + fresh + blocks -> 0
+      | _ when places.value_room < cells.load b places.value_count + i + extra -> 0
+      | _ -> (
+        let _ := add b (open b e) v i;
+        let _ := match extra with
+          | 0 -> 0
+          | _ -> add b (open b behind) v (i + 1);
+        1
+      )
+  )
+
+let add : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b s v i -> (
+    let _ := cells.store b row_count i;
+    let _ := cells.store b (row i) v;
+    let _ := cells.store b (row i + 2) 0;
+    let _ := match cells.load b (split s + 4) with
+      | 0    -> cells.store b (split s    + 2) i
+      | last -> cells.store b (row   last + 2) i;
+    let _ := cells.store b (split s + 4) i;
+    cells.load b (split s + 6) + 1 |> cells.store b (split s + 6)
+  )
 
 let first_row : bytes -> u32 -> u32 :=
   | b s -> cells.load b (split s + 2)

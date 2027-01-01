@@ -253,6 +253,18 @@ With 150 bytes, only `down` fits the cost without a bonus
 and the caller leaves exactly 48 places. One more byte rules it out.
 A vector elsewhere in the module lowers that boundary to 50 bytes.
 
+The `c` cases in [crowded](crowded.lyr) keep two words live across a call on
+one arm. The parameters, call result and final sum take four value numbers.
+With 16,378, 16,379 or 16,380 earlier sums, [aside](../../../../coda/graph/tails.md)
+can give the arm two, one or no new inputs. None should make the writer
+exceed the function limit.
+
+In the `d` cases two arms call the same function and meet at the same
+block. Both want to rename a float that the block reads. Three free
+numbers suffice for both arms because the exit takes the float once.
+Two suffice for one arm. With just one number the old name would still
+live across the call, so neither arm gets a new input.
+
 [guarded_calls](modules/guarded_calls.coda) checks the
 [return path](../../../../coda/graph/embed.md#guarded-return-paths)
 of a loop that calls out before retrying. Compare the
