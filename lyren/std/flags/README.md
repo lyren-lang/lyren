@@ -9,7 +9,21 @@ arguments say.
 ```text
 $ cat page.lyr
 // The program of the page: the options of a command, then what three lines say.
-let env.std.(flags, flags.(setting, switch), list, list.(cons, list, nil))
+let env.core.(
+  effect.(attempt, fail, log),
+  failure.(oom),
+  mem.(alloc),
+  option.(none, some),
+  result.(err, ok),
+  text.(str),
+)
+let env.std.(
+  flags,
+  flags.(setting, switch),
+  io.(println),
+  list,
+  list.(cons, list, nil),
+)
 
 let main :=
   | () -> (
@@ -22,26 +36,27 @@ let main :=
   )
 
 let show : list str -> () / alloc, fail oom, log :=
-  | arguments ->
-    let options := cons (switch "dry-run", cons (setting "seed", nil))
-    let parsed  := with attempt flags.problem
-      flags.parse options arguments
-    match parsed with
-      | err why  -> log "--${why.name} ${flags.message why.what}"
-      | ok found ->
+  | arguments -> (
+    let options := cons (switch "dry-run", cons (setting "seed", nil));
+    match with (attempt flags.problem) (flags.parse options arguments) with
+      | err why  -> println "--${why.name} ${flags.message why.what}"
+      | ok found -> (
         match flags.value_of "seed" found with
-          | some value -> log "seed ${value}"
-          | none       -> log "no seed"
+          | some value -> println "seed ${value}"
+          | none       -> println "no seed";
         list.fold said () (flags.operands found)
+      )
+  )
 
-let said : () -> str -> () / log :=
-  | () name -> log "operand ${name}"
+let said : () -> str -> () / log, alloc, fail oom :=
+  | () name -> println "operand ${name}"
 $ lyr exec page.lyr
 seed 4
 operand a.lyr
 seed 5
 operand --seed
 --seeds is no option of this program
+value ()
 ```
 
 | Name | Type | Meaning |
