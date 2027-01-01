@@ -1,0 +1,145 @@
+// env.std.region: 64-bit external memory regions mapped outside the 32-bit flat heap.
+//
+// A region owns a contiguous virtual address range mapped directly from the operating
+// system (anonymous mmap on Linux/macOS, with transparent huge pages hinted for
+// mappings >= 2 MiB on Linux). All offsets and sizes are u64, allowing allocations
+// larger than 4 GiB without changing the 32-bit flat memory ABI.
+//
+// Every read and write is bounds-checked with overflow-safe 64-bit arithmetic and
+// discharges unsafe internally so callers only need alloc / state / fail bounds /
+// fail oom as appropriate.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(bounds, oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u16, u32, u64),
+  ptr.(unsafe),
+)
+let env.std.raw_mem.(
+  ld8,
+  ld16,
+  ld32,
+  ld64,
+  map,
+  remap,
+  st8,
+  st16,
+  st32,
+  st64,
+  unmap,
+)
+
+// An OS-backed 64-bit memory mapping.
+let {pub} region := (
+  base : u64,
+  size : u64,
+)
+
+// Byte length of the mapping.
+let {pub} len : ref region -> u64 :=
+  | r -> r.size
+
+// Allocate a zero-initialized external region of `size` bytes.
+// Fails with `oom` if the operating system refuses the mapping.
+let {pub} allocate : u64 -> region / alloc, fail oom :=
+  | size -> match size with
+    | 0 -> region (base := 0, size := 0)
+    | _ -> (
+      let addr := with unsafe (map size);
+      match addr with
+        | 0 -> fail (oom ())
+        | _ -> region (base := addr, size := size)
+    )
+
+// Release the underlying OS mapping and reset the handle to empty.
+let {pub} free : mut region -> () / state :=
+  | r -> (
+    let addr := r.base;
+    let size := r.size;
+    match size with
+      | 0 -> ()
+      | _ -> (
+        with unsafe (unmap addr size);
+        r := region (base := 0, size := 0);
+      )
+  )
+
+// Grow the mapping to at least `new_size` bytes, preserving existing contents.
+// On Linux this uses mremap(MREMAP_MAYMOVE) without copying physical pages.
+// Fails with `oom` if the resize is refused, leaving the existing mapping intact.
+let {pub} grow : mut region -> u64 -> () / alloc, fail oom, state :=
+  | r new_size -> (
+    let addr     := r.base;
+    let old_size := r.size;
+    match old_size < new_size with
+      | false -> ()
+      | true  -> match old_size with
+        | 0 -> (
+          let fresh := allocate new_size;
+          r := fresh;
+        )
+        | _ -> (
+          let next := with unsafe (remap addr old_size new_size);
+          match next with
+            | 0 -> fail (oom ())
+            | _ -> (
+              r := region (base := next, size := new_size);
+            )
+        )
+  )
+
+let check_range : u64 -> u64 -> u64 -> () / fail bounds :=
+  | size off width -> match size < width with
+    | true  -> fail (bounds ())
+    | false -> match size - width < off with
+      | true  -> fail (bounds ())
+      | false -> ()
+
+let {pub} get8 : ref region -> u64 -> u8 / fail bounds :=
+  | r off -> (
+    check_range r.size off 1;
+    with unsafe (ld8 (r.base + off))
+  )
+
+let {pub} get16 : ref region -> u64 -> u16 / fail bounds :=
+  | r off -> (
+    check_range r.size off 2;
+    with unsafe (ld16 (r.base + off))
+  )
+
+let {pub} get32 : ref region -> u64 -> u32 / fail bounds :=
+  | r off -> (
+    check_range r.size off 4;
+    with unsafe (ld32 (r.base + off))
+  )
+
+let {pub} get64 : ref region -> u64 -> u64 / fail bounds :=
+  | r off -> (
+    check_range r.size off 8;
+    with unsafe (ld64 (r.base + off))
+  )
+
+let {pub} set8 : mut region -> u64 -> u8 -> () / fail bounds, state :=
+  | r off val -> (
+    check_range r.size off 1;
+    with unsafe (st8 (r.base + off) val)
+  )
+
+let {pub} set16 : mut region -> u64 -> u16 -> () / fail bounds, state :=
+  | r off val -> (
+    check_range r.size off 2;
+    with unsafe (st16 (r.base + off) val)
+  )
+
+let {pub} set32 : mut region -> u64 -> u32 -> () / fail bounds, state :=
+  | r off val -> (
+    check_range r.size off 4;
+    with unsafe (st32 (r.base + off) val)
+  )
+
+let {pub} set64 : mut region -> u64 -> u64 -> () / fail bounds, state :=
+  | r off val -> (
+    check_range r.size off 8;
+    with unsafe (st64 (r.base + off) val)
+  )

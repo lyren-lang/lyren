@@ -1,0 +1,153 @@
+// External 64-bit memory regions mapped outside the 32-bit flat heap.
+// Lowers the 11 intrinsics of env.std.raw_mem (word_map_pages .. +10) on native
+// targets to direct OS mmap/munmap/mremap/madvise syscalls and Coda raw_load/raw_store
+// instructions (opcodes 90..97, Wire v2 88..95).
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Raw external-address load/store opcodes in next_coda IR (Wire v2 88..95).
+let op_raw_load8   := 90
+
+let op_raw_load16  := 91
+
+let op_raw_load32  := 92
+
+let op_raw_load64  := 93
+
+let op_raw_store8  := 94
+
+let op_raw_store16 := 95
+
+let op_raw_store32 := 96
+
+let op_raw_store64 := 97
+
+let lower_region_word : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f code arg at -> match is_native f with
+    | false -> (unsupported e missing_expression at, 0)
+    | true  -> match code - word_map_pages with
+      | 0 -> lower_map_pages   b e f arg at
+      | 1 -> lower_unmap_pages b e f arg at
+      | 2 -> lower_remap_pages b e f arg at
+      | k when k - 3 < 4 -> lower_raw_load  b e f (op_raw_load8  + (k - 3)) arg at
+      | k                -> lower_raw_store b e f (op_raw_store8 + (k - 7)) arg at
+
+// map_pages(len: u64) -> u64: anonymous read-write mmap, returning 0 on error.
+// On Linux, requests transparent huge pages (MADV_HUGEPAGE = 14) for >= 2 MiB.
+let lower_map_pages : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let len := lower_scalar b e f arg at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let flags := match native_on_mac f with
+          | true  -> 4098 // MAP_PRIVATE | MAP_ANON
+          | false -> 34;  // MAP_PRIVATE | MAP_ANONYMOUS
+        let args := ir_vlist_push e f (emit_const64 e f 0 0 at) at;
+        let _    := ir_vlist_push e f len at;
+        let _    := ir_vlist_push e f (emit_const32 e f 3 at) at;
+        let _    := ir_vlist_push e f (emit_const32 e f flags at) at;
+        let _    := ir_vlist_push e f (emit_const64 e f 4294967295 4294967295 at) at;
+        let _    := ir_vlist_push e f (emit_const64 e f 0 0 at) at;
+        let raw  := emit_rt_call_n e f region_mmap_call args 6 1 at;
+        region_finish_map e f raw len at
+      )
+  )
+
+// unmap_pages(addr: u64, len: u64) -> ()
+let lower_unmap_pages : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let addr := lower_scalar b e f arg at;
+    let len  := lower_scalar b e f (next_sibling b arg) at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let args := ir_vlist_push e f addr at;
+        let _    := ir_vlist_push e f len  at;
+        let _    := emit_rt_call_n e f region_munmap_call args 2 1 at;
+        (0, 0)
+      )
+  )
+
+// remap_pages(old_addr: u64, old_len: u64, new_len: u64) -> u64
+// Uses mremap(MREMAP_MAYMOVE=1) on Linux; returns 0 on macOS (no mremap syscall).
+let lower_remap_pages : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let old_addr := lower_scalar b e f arg at;
+    let second   := next_sibling b arg;
+    let old_len  := lower_scalar b e f second at;
+    let new_len  := lower_scalar b e f (next_sibling b second) at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> match native_on_mac f with
+        | true  -> ir_vlist_one e f (emit_const64 e f 0 0 at) at
+        | false -> (
+          let args := ir_vlist_push e f old_addr at;
+          let _    := ir_vlist_push e f old_len  at;
+          let _    := ir_vlist_push e f new_len  at;
+          let _    := ir_vlist_push e f (emit_const32 e f 1 at) at;
+          let raw  := emit_rt_call_n e f region_mremap_call args 4 1 at;
+          region_finish_map e f raw new_len at
+        )
+  )
+
+// Normalize Linux/macOS mmap/mremap errors (unsigned > 0xfffffffffffff000) to 0,
+// and hint MADV_HUGEPAGE (14) on Linux when len >= 2 MiB.
+let region_finish_map : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f raw len at -> (
+    let err_floor := emit_const64 e f 4294963200 4294967295 at;
+    let failed    := emit_binary e f op_lt_u err_floor raw at;
+    let astart    := load_word f ir_atype_count_off;
+    let _         := ir_push_atype e f coda_i64 at;
+    let done      := ir_new_block e f astart 1 at;
+    let res       := load_word f (ir_blk_row done + 8);
+    let bad       := ir_empty_block_at e f at;
+    let ok        := ir_empty_block_at e f at;
+    let _         := host_when e f failed bad ok;
+    let _         := ir_enter_block f bad;
+    let _         := ir_end_jump f done (ir_vlist_push e f (emit_const64 e f 0 0 at) at) 1;
+    let _         := ir_enter_block f ok;
+    let _         := match native_on_mac f with
+      | true  -> 0
+      | false -> region_hint_huge e f raw len at;
+    let _         := ir_end_jump f done (ir_vlist_push e f raw at) 1;
+    let _         := ir_enter_block f done;
+    ir_vlist_one e f res at
+  )
+
+let region_hint_huge : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f addr len at -> (
+    let min_huge := emit_const64 e f 2097152 0 at;
+    let small    := emit_binary e f op_lt_u len min_huge at;
+    let skip     := ir_empty_block_at e f at;
+    let advise   := ir_empty_block_at e f at;
+    let _        := host_when e f small skip advise;
+    let _        := ir_enter_block f advise;
+    let args     := ir_vlist_push e f addr at;
+    let _        := ir_vlist_push e f len  at;
+    let _        := ir_vlist_push e f (emit_const32 e f 14 at) at;
+    let _        := emit_rt_call_n e f region_madvise_call args 3 1 at;
+    let _        := ir_end_jump f skip 0 0;
+    ir_enter_block f skip
+  )
+
+let lower_raw_load : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f op arg at -> (
+    let addr := lower_scalar b e f arg at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> ir_vlist_one e f (ir_emit e f op addr 0 0 1 at) at
+  )
+
+let lower_raw_store : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f op arg at -> (
+    let addr := lower_scalar b e f arg at;
+    let val  := lower_scalar b e f (next_sibling b arg) at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let _ := ir_emit e f op addr val 0 0 at;
+        (0, 0)
+      )
+  )

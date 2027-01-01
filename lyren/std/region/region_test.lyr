@@ -1,0 +1,99 @@
+// Native end-to-end verification of env.std.region beyond the 4 GiB 32-bit flat-heap
+// ceiling: allocates 5 GiB, writes and reads u8/u16/u32/u64 at both offset 0 and
+// offset 4.5 GiB (> 4 GiB), grows to 6 GiB via mremap while preserving earlier data,
+// verifies bounds-check failure on out-of-range access, and unmaps cleanly.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(attempt, fail, log, state),
+  failure.(bounds, oom),
+  io.(println),
+  mem.(alloc, mut, ref),
+  num.(u8, u16, u32, u64),
+  result.(err, ok),
+)
+let env.std.region.(
+  allocate,
+  free,
+  get8,
+  get16,
+  get32,
+  get64,
+  grow,
+  len,
+  region,
+  set8,
+  set16,
+  set32,
+  set64,
+)
+
+let neq : u64 -> u64 -> u32 :=
+  | a b -> match decide_bool (a = b) with
+    | true  -> 0
+    | false -> 1
+
+let run_test : () -> u32 / alloc, fail bounds, fail oom, log, state :=
+  | () -> (
+    let five_gib : u64 := 5368709120;
+    let hi_off   : u64 := 4500000000;
+    let r : region := mut (allocate five_gib);
+
+    set8  r 0            (u8 171);
+    set16 r 2            (u16 52719);
+    set32 r 4            (u32 305419896);
+    set64 r 8            (u64 1311768467294899695);
+
+    set8  r hi_off       (u8 205);
+    set16 r (hi_off + 2) (u16 48879);
+    set32 r (hi_off + 4) (u32 3735928559);
+    set64 r (hi_off + 8) (u64 18364758544493064720);
+
+    let lo8  := u64 (get8  (ref r) 0);
+    let lo16 := u64 (get16 (ref r) 2);
+    let lo32 := u64 (get32 (ref r) 4);
+    let lo64 := get64 (ref r) 8;
+
+    let v8  := u64 (get8  (ref r) hi_off);
+    let v16 := u64 (get16 (ref r) (hi_off + 2));
+    let v32 := u64 (get32 (ref r) (hi_off + 4));
+    let v64 := get64 (ref r) (hi_off + 8);
+    let l0  := len (ref r);
+
+    let six_gib : u64 := 6442450944;
+    let hi2     : u64 := 5500000000;
+    grow r six_gib;
+    let after64 := get64 (ref r) (hi_off + 8);
+    set64 r hi2 (u64 9876543210123456789);
+    let vhi2 := get64 (ref r) hi2;
+    let l1   := len (ref r);
+
+    let oob_caught : u64 :=
+      match with (attempt bounds) (get64 (ref r) (six_gib - 4)) with
+        | ok _  -> 0
+        | err _ -> 1;
+
+    free r;
+    let l2 := len (ref r);
+
+    let e0 := neq lo8 171 + neq lo16 52719 + neq lo32 305419896 + neq lo64 1311768467294899695;
+    let e1 := neq l0 five_gib + neq l1 six_gib + neq l2 0 + neq v8 205 + neq v16 48879;
+    let e2 := neq v32 3735928559 + neq v64 18364758544493064720;
+    let e3 := neq after64 18364758544493064720 + neq vhi2 9876543210123456789 + neq oob_caught 1;
+    match e0 + e1 + e2 + e3 with
+      | 0 -> (
+        println "PASS: 5 GiB -> 6 GiB external mmap region verified";
+        0
+      )
+      | _ -> (
+        println "FAIL: region mismatch";
+        1
+      )
+  )
+
+let main : () -> () / alloc, log, state :=
+  | () -> (
+    let _ := with (attempt oom) (
+      with (attempt bounds) (run_test ())
+    );
+    ()
+  )
