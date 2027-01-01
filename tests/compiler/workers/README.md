@@ -90,6 +90,7 @@ has to write.
 | `nested` | A team that a worker makes gets no threads. A worker that asks the team of the program for a step stops, and so does one that closes it. One that lets the program run on to its end is done with an empty result. |
 | `spent` | A job runs out of fuel between two others |
 | `outside` | The program stops when it calls `finish` itself |
+| `wrapped` | A job stops when `words.load` or `words.store` gets an index whose offset wraps |
 
 [Counts](counts/counts.lyr) must be complete decimal words. The suite checks
 that a suffix or overflow gives status 2 before a team starts. The copy
