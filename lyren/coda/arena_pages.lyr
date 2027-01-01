@@ -1,0 +1,347 @@
+// A function whose arena goes at once. See "An arena with pages of its own" in
+// providers.md for the rule, and arena_pages_rt.lyr for what the two marks do.
+//
+// A function that has only plain words as inputs, as its result and in its failures, and
+// no effect that leaves it but those below, can hand no block on. So each block that the
+// heap gives while it runs is dead when it ends. If it makes an arena and has a local
+// whose drop would walk from block to block, it opens the heap at its start and closes it
+// at its end, and no local that owns only memory is dropped there.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+let arena_effects := effect_state + effect_fail + effect_diverge + effect_alloc
+
+// Types and nodes that go deeper than the walks count as the worst case.
+let arena_depth := 64
+
+// Mark the clause of each function that opens the heap. next_coda does this behind all of
+// its other scans, which say what the program has.
+let arena_plan : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f index -> match true with
+    | _ when opposite (index < declaration_count e) -> 0
+    | _ when opposite (arena_possible f)            -> 0
+    | _ -> (
+      let clause := match declaration_kind e index with
+        | 2 -> only_clause b (declaration_value e index)
+        | _ -> 0;
+      let _ := match arena_fits b e f clause (declaration_type e index) with
+        | false -> 0
+        | true  -> match arena_constants_keep e f 0 with
+          | true  -> 0
+          | false -> fr_set_bflag f clause arena_flag;
+      arena_plan b e f (index + 1)
+    )
+
+// Whether the rule holds. A letter in a type is no plain word.
+let arena_fits : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f clause ty -> (
+    let body := clause_body b clause;
+    let at   := node_start b clause;
+    match true with
+      | _ when clause = 0 -> false
+      | _ when opposite (arena_is_made b e body 0) -> false
+      | _ when opposite
+        (arena_type_fits e f ty (coda_count_explicit b
+          (first_child b (first_child b clause))) at) -> false
+      | _ when opposite (arena_has_walk b e f body 0 at) -> false
+      | _ -> arena_ends_here b e f body 0 at
+  )
+
+// The effects stand on the arrow of the last input.
+let arena_type_fits : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f ty count at -> (
+    let arrow := resolve e ty;
+    let row   := type_effects e arrow;
+    match true with
+      | _ when count = 0 -> false
+      | _ when opposite (type_kind e arrow = type_arrow)          -> false
+      | _ when opposite (arena_takes e f (type_first e arrow) at) -> false
+      | _ when 1 < count ->
+        arena_type_fits e f (type_second e arrow) (count - 1) at
+      | _ when opposite (arena_is_plain e f (type_second e arrow) at) -> false
+      | _ -> arena_row_fits e f (effect_bits row) (names_of row) at
+  )
+
+// Only the heap of a program with one thread, where no block waits for a turn.
+let arena_possible : bytes -> bool :=
+  | f -> match true with
+    | _ when opposite (has_runs f) -> false
+    | _ when sep_is_object f       -> false
+    | _ when st_on f               -> false
+    | _                            -> req_pushes_here f
+
+// Words that belong to nobody and lead nowhere, or no word at all, as in `oom`.
+let arena_is_plain : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty at -> match true with
+    | _ when type_kind e (resolve e ty) = type_failure -> true
+    | _ when dr_type_owns e f ty at -> false
+    | _                             -> plain_words e ty 0 < costly_words + 1
+
+// A provider is the address of a counter, and a request from it takes a block of the same
+// heap. Nothing can leave through a loan of plain words either.
+let arena_takes : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty at -> (
+    let input := resolve e ty;
+    match type_kind e input with
+      | 8  -> arena_is_plain e f (type_first e input) at
+      | 9  -> arena_is_plain e f (type_first e input) at
+      | 28 -> arena_is_plain e f (type_first e input) at
+      | 31 -> true
+      | _  -> arena_is_plain e f input at
+  )
+
+// No request to the host or to a handler, and no letter that stands for an effect. Each
+// failure takes plain words along.
+let arena_row_fits : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f bits names at -> match true with
+    | _ when opposite (mask_within bits arena_effects 1) -> false
+    | _ when names = 0 -> true
+    | _ -> (
+      let name := first_name e names;
+      let fits := match true with
+        | _ when is_region name  -> true
+        | _ when is_payload name -> arena_is_plain e f (named_payload name) at
+        | _                      -> false;
+      match fits with
+        | true  -> arena_row_fits e f bits (later_names e names) at
+        | false -> false
+    )
+
+// Whether `arena n` stands below a node.
+let arena_is_made : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node depth -> match true with
+    | _ when node = 0            -> false
+    | _ when arena_depth < depth -> false
+    | _ when coda_prelude_code b e (first_child b node) = word_arena -> true
+    | _ -> arena_made_among b e (first_child b node) (depth + 1)
+
+let arena_made_among : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node depth -> match true with
+    | _ when node = 0 -> false
+    | _ when arena_is_made b e node depth -> true
+    | _ -> arena_made_among b e (next_sibling b node) depth
+
+// Whether a `let` below a node names a value whose drop goes from block to block and does
+// nothing but free them. Without one, an end that closes the heap would save nothing.
+let arena_has_walk : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f node depth at -> match true with
+    | _ when node = 0            -> false
+    | _ when arena_depth < depth -> false
+    | _ when node_kind b node = tree_binding -> (
+      let value := last_sibling b (first_child b node);
+      let ty    := resolve e (coda_expr_type b e value);
+      match true with
+        | _ when ty = 0 -> false
+        | _ when opposite (arena_walks e f ty 0 at) ->
+          arena_walk_among b e f value (depth + 1) at
+        | _                                         -> arena_only_memory e f ty
+    )
+    | _ -> arena_walk_among b e f (first_child b node) (depth + 1) at
+
+let arena_walk_among : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f node depth at -> match true with
+    | _ when node = 0 -> false
+    | _ when arena_has_walk b e f node depth at -> true
+    | _ -> arena_walk_among b e f (next_sibling b node) depth at
+
+// Whether the drop of a value goes from one block to others.
+let arena_walks : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f ty depth at -> (
+    let t    := resolve e ty;
+    let next := depth + 1;
+    match type_kind e t with
+      | _ when t = 0               -> false
+      | _ when arena_depth < depth -> false
+      | 6  -> match fields_of e t with
+        | 0      -> arena_walks e f (type_second e t) next at
+        | fields -> arena_field_walks e f fields next at
+      | 7  -> arena_walks       e f (type_first     e t) next at
+      | 9  -> arena_walks       e f (type_first     e t) next at
+      | 27 -> arena_field_walks e f (coda_fields_of e t) next at
+      | 29 -> dr_type_owns e f (type_first e t) at
+      | 30 -> dr_type_owns e f (type_first e t) at
+      | 43 -> dr_type_has e f t at true
+      | 44 -> match arena_walks e f (type_first e t) next at with
+        | true  -> true
+        | false -> arena_walks e f (type_second e t) next at
+      | _  -> false
+  )
+
+let arena_field_walks : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f field depth at -> match true with
+    | _ when field = 0 -> false
+    | _ when arena_walks e f (field_type e field) depth at -> true
+    | _ -> arena_field_walks e f (next_field e field) depth at
+
+// A call in the last place would leave the frame before the other function runs, so there
+// is none in a function with an open heap. A recursion would then need a frame for each
+// turn, so such a function does not open the heap.
+let arena_ends_here : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f node depth at -> match node_kind b node with
+    | _ when node = 0              -> false
+    | _ when arena_depth < depth   -> false
+    | kind when kind = tree_name   -> arena_is_local e node
+    | kind when kind = tree_number -> true
+    | kind when kind = tree_tuple  -> true
+    | kind when kind = tree_select -> true
+    | kind when kind = tree_index  -> true
+    | kind when kind = tree_group    ->
+      arena_ends_here b e f (first_child b node) (depth + 1) at
+    | kind when kind = tree_sequence ->
+      arena_ends_here b e f (last_sibling b (first_child b node)) (depth + 1) at
+    | kind when kind = tree_binding  -> true
+    | kind when kind = tree_match    ->
+      arena_arms_end b e f (first_arm b node) (depth + 1) at
+    | kind when kind = tree_infix -> arena_operands_plain b e f (first_child b node) at
+    | kind when kind = tree_apply -> arena_call_ends b e f node at
+    | _                           -> false
+
+let arena_arms_end : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f arm depth at -> match arm with
+    | 0 -> true
+    | _ -> match arena_ends_here b e f (clause_body b arm) depth at with
+      | true  -> arena_arms_end b e f (next_sibling b arm) depth at
+      | false -> false
+
+// A constant is a call.
+let arena_is_local : bytes -> u32 -> bool :=
+  | e node -> match marked_meaning e node with
+    | means_local _    -> true
+    | means_declared _ -> false
+    | means_prelude    -> true
+    | means_nothing    -> false
+
+// An operator on plain words is no call of a function of the source.
+let arena_operands_plain : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f node at -> match node with
+    | 0 -> true
+    | _ -> match arena_is_plain e f (coda_expr_type b e node) at with
+      | true  -> arena_operands_plain b e f (next_sibling b node) at
+      | false -> false
+
+let arena_call_ends : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f node at -> (
+    let head := first_child b node;
+    match true with
+      | _ when 0 < coda_prelude_code b e head -> true
+      | _ -> arena_lends_own b e f (coda_explicit_from b (next_sibling b head))
+        (coda_node_type b e head) at
+  )
+
+// A loan of something that owns is one of a local, and the call comes back for that anyway.
+let arena_lends_own : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f arg ty at -> match arg with
+    | 0 -> false
+    | _ -> (
+      let arrow := resolve e ty;
+      let input := resolve e (type_first e arrow);
+      match true with
+        | _ when opposite (type_kind e arrow = type_arrow) -> false
+        | _ when opposite (type_kind e input - 8 < 2)     -> arena_lends_own b e f
+          (coda_next_explicit b arg) (type_second e arrow) at
+        | _ when dr_type_owns e f (type_first e input) at -> true
+        | _ -> arena_lends_own b e f (coda_next_explicit b arg)
+          (type_second e arrow) at
+    )
+
+// Whether the first use of some constant makes a block that later uses share.
+let arena_constants_keep : bytes -> bytes -> u32 -> bool :=
+  | e f index -> match true with
+    | _ when opposite (index < declaration_count e) -> false
+    | _ when arena_constant_keeps e f index         -> true
+    | _ -> arena_constants_keep e f (index + 1)
+
+let arena_constant_keeps : bytes -> bytes -> u32 -> bool :=
+  | e f index -> (
+    let word := load_word f (fr_place_word index);
+    match true with
+      | _ when word = 0             -> false
+      | _ when table_bit < word + 1 -> false
+      | _                           -> fr_ty_holds_block e (declaration_type e index) 0
+  )
+
+// Whether the drop with a mark is one that the end of the heap makes needless.
+let arena_skips : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty mark -> match mark / arena_mark with
+    | 1 -> arena_only_memory e f ty
+    | _ -> false
+
+// Whether the drop of a value does nothing but give blocks of the heap back. The walk
+// keeps the declared types that it has met in the list of coda_validate_type, as
+// coda_holds_provider does.
+let arena_only_memory : bytes -> bytes -> u32 -> bool :=
+  | e f ty -> (
+    let _     := store_word f coda_val_count_off 0;
+    let found := arena_frees e f ty 0;
+    let _     := store_word f coda_val_count_off 0;
+    found
+  )
+
+let arena_frees : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty depth -> (
+    let t    := resolve e ty;
+    let next := depth + 1;
+    match type_kind e t with
+      | _ when t = 0               -> false
+      | _ when arena_depth < depth -> false
+      | 3 -> true
+      | 6 when 0 < des_find e f t -> false
+      | 6  -> arena_named_frees e f t next
+      | 7  -> arena_frees e f (type_first e t) next
+      | 8  -> true
+      | 9  -> arena_frees e f (type_first e t) next
+      | 18 -> true
+      | 27 -> arena_fields_free e f (coda_fields_of e t) next
+      | 28 -> true
+      | 29 -> arena_frees e f (type_first e t) next
+      | 30 -> arena_frees e f (type_first e t) next
+      | 31 -> true
+      | 33 -> arena_both_free   e f t next
+      | 43 -> arena_named_frees e f t next
+      | 44 -> arena_both_free   e f t next
+      | 46 -> arena_frees e f (type_first e t) next
+      | 51 -> false
+      | _  -> plain_words e t 0 < costly_words + 1
+  )
+
+let arena_both_free : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f t depth -> match true with
+    | _ when opposite (arena_frees e f (type_first e t) depth) -> false
+    | _ when type_second e t = 0 -> true
+    | _                          -> arena_frees e f (type_second e t) depth
+
+// A type that the walk has met before is asked there.
+let arena_named_frees : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f t depth -> (
+    let full := load_word f coda_val_count_off = coda_val_limit;
+    let sum  := type_second e t;
+    match true with
+      | _ when coda_val_record e f t -> true
+      | _ when full              -> false
+      | _ when 0 < fields_of e t -> arena_fields_free e f (fields_of e t) depth
+      | _ when type_kind e t = type_nominal -> arena_frees e f sum depth
+      | _ when family_record e sum          -> false
+      | _ -> arena_forms_free e f t (first_constructor e sum) depth
+  )
+
+let arena_fields_free : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f field depth -> match field with
+    | 0 -> true
+    | _ -> match arena_frees e f (field_type e field) depth with
+      | true  -> arena_fields_free e f (next_field e field) depth
+      | false -> false
+
+let arena_forms_free : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | e f t form depth -> match form with
+    | 0 -> true
+    | _ -> (
+      let payload := coda_ctor_payload e form t 0;
+      let frees   := match payload with
+        | 0 -> true
+        | _ -> arena_frees e f payload depth;
+      match frees with
+        | true  ->
+          arena_forms_free e f t (later_constructor e (type_second e t) form) depth
+        | false -> false
+    )

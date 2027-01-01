@@ -86,7 +86,11 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
    of a program, which are runs of units of 16 KiB. [pages_rt.lyr](pages_rt.lyr) takes, joins
    and gives back these runs, and [buffers_rt.lyr](buffers_rt.lyr) lets the buffer of a vec
    grow, where it is if the memory behind it is free. `vec.shrink` gives the end of a block
-   back there, and `rt_buffer_fill` makes copies of an item.
+   back there, and `rt_buffer_fill` makes copies of an item. [arena_pages.lyr](arena_pages.lyr)
+   finds the functions whose blocks all end with them, [arena_ends.lyr](arena_ends.lyr)
+   calls what opens and closes the heap there, and
+   [arena_pages_rt.lyr](arena_pages_rt.lyr) gives these back at once, see
+   [providers.md](providers.md#an-arena-with-pages-of-its-own).
 10. [drops.lyr](drops.lyr) and [drop_emit.lyr](drop_emit.lyr) keep the owners of a function,
    the flags of those that only one arm moves, `box p` patterns and the drops of a failure,
    and emit one `rt_drop_<k>` for each type. An entry stands for a whole value, and

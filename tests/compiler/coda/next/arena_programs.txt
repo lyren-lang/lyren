@@ -1,0 +1,430 @@
+=== arena_last_call
+// A function with an arena calls itself in the last place, and another one that reads a tree
+// of it there.
+let tree := (
+  | leaf (u32)
+  | node (tree, u32, tree)
+)
+
+let build : provider -> u32 -> u32 -> tree / alloc, fail oom, diverge :=
+  | _ 0 n -> leaf n
+  | r d n -> node (build r (d - 1) (n * 2), n, build r (d - 1) (n * 2 + 1))
+
+let sum : ref tree -> u32 / diverge :=
+  | leaf n         -> n
+  | node (a, n, b) -> sum a + n + sum b
+
+let again : u32 -> u32 -> u32 / alloc, fail oom, state, diverge :=
+  | 0 k -> k
+  | n k -> (
+    let r := arena 100;
+    let t := with alloc r
+      build r 2 n;
+    again (n - 1) (k * 3 + sum t)
+  )
+
+let read : u32 -> u32 / alloc, fail oom, state, diverge :=
+  | n -> (
+    let r := arena 100;
+    let t := with alloc r
+      build r 2 n;
+    sum t
+  )
+
+let main := | () -> (again 9 1, read 4, again 3 (read 5))
+
+=== arena_in_arena
+// A function with an arena calls another one with an arena, between trees that it makes, and
+// gives some of them back before its end. Its own trees stay whole.
+let tree := (
+  | leaf (u32)
+  | node (tree, u32, tree)
+)
+
+let build : provider -> u32 -> u32 -> tree / alloc, fail oom, diverge :=
+  | _ 0 n -> leaf n
+  | r d n -> node (build r (d - 1) (n * 2), n, build r (d - 1) (n * 2 + 1))
+
+let sum : ref tree -> u32 / diverge :=
+  | leaf n         -> n
+  | node (a, n, b) -> sum a + n + sum b
+
+let eat : tree -> u32 / diverge :=
+  | leaf n         -> n
+  | node (a, n, b) -> eat a + n + eat b
+
+let inner : u32 -> u32 / alloc, fail oom, state, diverge :=
+  | n -> (
+    let r := arena 100;
+    let t := with alloc r
+      build r 3 n;
+    let u := with alloc r
+      build r 2 (n + 1);
+    sum t + eat u
+  )
+
+let outer : u32 -> u32 / alloc, fail oom, state, diverge :=
+  | n -> (
+    let r := arena 200;
+    let a := with alloc r
+      build r 3 n;
+    let x := inner n;
+    let b := with alloc r
+      build r 3 (n + 7);
+    let y := eat a;
+    let c := with alloc r
+      build r 3 (n + 9);
+    let z := inner (n + 1);
+    x + y + z + sum b * 3 + sum c * 5
+  )
+
+let main := | () -> outer 1 + outer 2 * 7
+
+=== arena_left_by_failure
+// A failure leaves a function with an arena while its trees are alive, once from a call and
+// once as the arena is full. The trees of the caller are as they were.
+let tree := (
+  | leaf (u32)
+  | node (tree, u32, tree)
+)
+
+let build : provider -> u32 -> u32 -> tree / alloc, fail oom, diverge :=
+  | _ 0 n -> leaf n
+  | r d n -> node (build r (d - 1) (n * 2), n, build r (d - 1) (n * 2 + 1))
+
+let sum : ref tree -> u32 / diverge :=
+  | leaf n         -> n
+  | node (a, n, b) -> sum a + n + sum b
+
+let part : u32 -> u32 / alloc, fail oom, fail u8, state, diverge :=
+  | n -> (
+    let r := arena 100;
+    let t := with alloc r
+      build r 3 n;
+    let s := sum t;
+    let u := with alloc r
+      build r (stop (n & 3)) 1;
+    s + sum u
+  )
+
+let stop : u32 -> u32 / fail u8 :=
+  | 0 -> fail (u8 9)
+  | n -> n
+
+let full : u32 -> u32 / alloc, fail oom, state, diverge :=
+  | n -> (
+    let r := arena 20;
+    let t := with alloc r
+      build r 3 n;
+    let u := with alloc r
+      build r 3 n;
+    sum t + sum u
+  )
+
+let whole : u32 -> u32 / alloc, fail oom, state, diverge :=
+  | n -> (
+    let r := arena 100;
+    let t := with alloc r
+      build r 3 n;
+    let a := match with (attempt u8) (part n) with
+      | ok x  -> x
+      | err x -> 1000;
+    let b := match with (attempt oom) (full n) with
+      | ok x  -> x
+      | err _ -> 2000;
+    a + b + sum t
+  )
+
+let main := | () -> (whole 3, whole 4, whole 5)
+
+=== arena_grows
+// Rows in an arena grow, one after the other, give a part back and end early, with another
+// arena open in between.
+let numbers : u32 -> u32 -> mut (vec u32) -> () / alloc, state, diverge :=
+  | 0 _ _  -> ()
+  | n k xs -> (
+    let _ := vec.push (k + n) xs;
+    numbers (n - 1) k xs
+  )
+
+let rows : provider -> u32 -> u32 -> mut (vec (vec u32)) -> () / alloc, fail oom, state, diverge :=
+  | _ 0 _ _  -> ()
+  | r k n xs -> (
+    let row : vec u32 := mut (vec.empty_in r ());
+    numbers n k row;
+    let _ := vec.push row xs;
+    rows r (k - 1) (n * 2) xs
+  )
+
+let all : u32 -> u32 -> ref (vec (vec u32)) -> u32 / diverge :=
+  | i acc xs when i < vec.len xs -> all (i + 1) (row_sum 0 acc xs[i]) xs
+  | _ acc _                      -> acc
+
+let row_sum : u32 -> u32 -> ref (vec u32) -> u32 / diverge :=
+  | i acc xs when i < vec.len xs -> row_sum (i + 1) (acc * 3 + xs[i]) xs
+  | _ acc _                      -> acc
+
+let inner : u32 -> u32 / alloc, fail oom, state, diverge :=
+  | n -> (
+    let r := arena 100000000;
+    let xs : vec (vec u32) := mut (vec.empty_in r ());
+    rows r 3 n xs;
+    vec.truncate 1 xs;
+    rows r 2 (n + 1) xs;
+    vec.shrink 0 xs;
+    all 0 0 xs
+  )
+
+let outer : u32 -> u32 / alloc, fail oom, state, diverge :=
+  | n -> (
+    let r := arena 100000000;
+    let xs : vec (vec u32) := mut (vec.empty_in r ());
+    rows r 2 n xs;
+    let a := inner n;
+    rows r 2 (n + 3) xs;
+    let b := inner (n * 3);
+    vec.truncate 3 xs;
+    a + b * 5 + all 0 0 xs * 7
+  )
+
+let main := | () -> (outer 20, outer 37)
+
+=== arena_with_function
+// Functions, boxes and a handle that counts live beside a tree in the same function.
+let tree := (
+  | leaf (u32)
+  | node (tree, u32, tree)
+)
+
+let build : provider -> u32 -> u32 -> tree / alloc, fail oom, diverge :=
+  | _ 0 n -> leaf n
+  | r d n -> node (build r (d - 1) (n * 2), n, build r (d - 1) (n * 2 + 1))
+
+let sum : ref tree -> u32 / diverge :=
+  | leaf n         -> n
+  | node (a, n, b) -> sum a + n + sum b
+
+let last : (u32 -> u32) -> u32 -> u32 :=
+  | f n -> f n + 1
+
+let round : u32 -> u32 / alloc, fail oom, fail out_of_range, diverge :=
+  | n -> (
+    let r := arena 100;
+    let t := with alloc r
+      build r 3 n;
+    let s := sum t;
+    let c := rc.new (box s);
+    let d := rc.clone c;
+    let f : u32 -> u32 := | x -> x + s;
+    last f s + deep (rc.view d)
+  )
+
+let deep : ref (box u32) -> u32 :=
+  | box n -> n
+
+let main := | () -> round 1 * 7 + round 2
+
+=== arena_beside_caller
+// A function with an arena puts a tree into a place of its caller. That tree outlives it.
+let tree := (
+  | leaf (u32)
+  | node (tree, u32, tree)
+)
+
+let build : provider -> u32 -> u32 -> tree / alloc, fail oom, diverge :=
+  | _ 0 n -> leaf n
+  | r d n -> node (build r (d - 1) (n * 2), n, build r (d - 1) (n * 2 + 1))
+
+let sum : ref tree -> u32 / diverge :=
+  | leaf n         -> n
+  | node (a, n, b) -> sum a + n + sum b
+
+let plain : u32 -> u32 -> tree / alloc, fail oom, diverge :=
+  | 0 n -> leaf n
+  | d n -> node (plain (d - 1) (n * 2), n, plain (d - 1) (n * 2 + 1))
+
+let keep : mut (option tree) -> u32 -> u32 / alloc, fail oom, state, diverge :=
+  | slot n -> (
+    let r := arena 100;
+    let t := with alloc r
+      build r 3 n;
+    slot := some (plain 3 (n + 1));
+    sum t
+  )
+
+let main :=
+  | () -> (
+    let slot : option tree := mut none;
+    let a := keep slot 3;
+    let b := keep slot 5;
+    let c := plain 3 9;
+    let d := match mem.replace slot none with
+      | some t -> sum t
+      | none   -> 0;
+    (a + b + sum c, d)
+  )
+
+=== arena_destructor_logs
+// A destructor that writes a line runs for each value in turn, also beside an arena.
+let tree := (
+  | leaf (u32)
+  | node (tree, u32, tree)
+)
+
+let build : provider -> u32 -> u32 -> tree / alloc, fail oom, diverge :=
+  | _ 0 n -> leaf n
+  | r d n -> node (build r (d - 1) (n * 2), n, build r (d - 1) (n * 2 + 1))
+
+let sum : ref tree -> u32 / diverge :=
+  | leaf n         -> n
+  | node (a, n, b) -> sum a + n + sum b
+
+let file := new u32
+
+let drop : file -> () / log, alloc :=
+  | (file n) -> match with attempt (log "closed ${n}") with
+    | _ -> ()
+
+let round : u32 -> u32 / alloc, fail oom, state, diverge, log :=
+  | n -> (
+    let r := arena 100;
+    let g := file n;
+    let t := with alloc r
+      build r 2 n;
+    log "summed";
+    sum t
+  )
+
+let twice : u32 -> u32 / alloc, fail oom, state, diverge, log :=
+  | n -> (
+    let g := file (n + 10);
+    round n + round (n + 1)
+  )
+
+let main := | () -> twice 1
+
+=== arena_destructor_state
+// The destructor of a value beside a tree changes a cell of the same function. It runs
+// before that cell ends.
+let tree := (
+  | leaf (u32)
+  | node (tree, u32, tree)
+)
+
+let build : provider -> u32 -> u32 -> tree / alloc, fail oom, diverge :=
+  | _ 0 n -> leaf n
+  | r d n -> node (build r (d - 1) (n * 2), n, build r (d - 1) (n * 2 + 1))
+
+let sum : ref tree -> u32 / diverge :=
+  | leaf n         -> n
+  | node (a, n, b) -> sum a + n + sum b
+
+let file := new (
+  n : u32,
+  c : rc (cell u32)
+)
+
+let drop : file -> () / state :=
+  | f -> cell.set (rc.view f.c) (f.n + 10 * cell.get (rc.view f.c))
+
+let gone : file -> u32 / state :=
+  | _ -> 1
+
+let round : u32 -> u32 / alloc, fail oom, fail out_of_range, state, diverge :=
+  | n -> (
+    let r := arena 100;
+    let t := with alloc r
+      build r 3 n;
+    let k := rc.new (cell (u32 0));
+    let h := file (n := 3, c := rc.clone k);
+    let _ := gone (file (n := 5, c := rc.clone k));
+    sum t + 1000 * cell.get (rc.view k)
+  )
+
+let main := | () -> round 1 + round 2
+
+=== arena_request
+// An operation inside a function with an arena comes back once, and another one never does.
+let tree := (
+  | leaf (u32)
+  | node (tree, u32, tree)
+)
+
+let build : provider -> u32 -> u32 -> tree / alloc, fail oom, diverge :=
+  | _ 0 n -> leaf n
+  | r d n -> node (build r (d - 1) (n * 2), n, build r (d - 1) (n * 2 + 1))
+
+let sum : ref tree -> u32 / diverge :=
+  | leaf n         -> n
+  | node (a, n, b) -> sum a + n + sum b
+
+let ask : u32 -> u32 / ask
+
+let stop : u32 -> a / stop
+
+let given : (() -> u32 / (ask, e)) -> u32 / e :=
+  | (ask n k) -> k (n + 1)
+  | x         -> x
+
+let found : (() -> u32 / (stop, e)) -> u32 / e :=
+  | (stop n _) -> n + 100
+  | x          -> x
+
+let round : u32 -> u32 / alloc, fail oom, state, diverge :=
+  | n -> with given
+    let r := arena 100
+    let t := with alloc r
+      build r 2 n
+    let k := ask n
+    let u := with alloc r
+      build r 2 k
+    sum t + sum u
+
+let leaves : u32 -> u32 / alloc, fail oom, state, diverge :=
+  | n -> with found
+    let r := arena 100
+    let t := with alloc r
+      build r 2 n
+    let k : u32 := stop (sum t)
+    sum t + k
+
+let whole : u32 -> u32 / alloc, fail oom, state, diverge :=
+  | n -> (
+    let r := arena 100;
+    let t := with alloc r
+      build r 2 n;
+    sum t + round n + leaves n * 3 + sum t
+  )
+
+let main := | () -> whole 1 + whole 2
+
+=== arena_over_turns
+// Two tasks with an arena each give turns while their trees are alive.
+let tree := (
+  | leaf (u32)
+  | node (tree, u32, tree)
+)
+
+let build : provider -> u32 -> u32 -> tree / alloc, fail oom, diverge :=
+  | _ 0 n -> leaf n
+  | r d n -> node (build r (d - 1) (n * 2), n, build r (d - 1) (n * 2 + 1))
+
+let sum : ref tree -> u32 / diverge :=
+  | leaf n         -> n
+  | node (a, n, b) -> sum a + n + sum b
+
+let give_turn : () -> () / async
+
+let work :=
+  | (n : u32) -> future (
+    let r := arena 100;
+    let t := with alloc r
+      build r 2 n;
+    give_turn ();
+    let u := with alloc r
+      build r 2 (n + 1);
+    give_turn ();
+    sum t * 3 + sum u
+  )
+
+let main := | () -> (join (work 1, work 2)).await
