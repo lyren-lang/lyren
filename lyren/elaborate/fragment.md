@@ -68,8 +68,9 @@ raises its input and never returns, a constructor for each integer type, such as
 `u8 : u8 -> u8` in `u8 3`, the constructors `f32 : f32 -> f32` and `f64 : f64 -> f64`,
 `checked.add`, `overflowing.add` and `saturating.add` on two integers of one type and
 the same forms of `sub` and `mul`, `ieee.equal` and `bits.equal` on two numbers of one
-floating type, [`fma`](rules.md) on three, `bits.u32`, `bits.u64`, `bits.f32` and
-`bits.f64`, which join a number and its bits, the storage words `box` and
+floating type, [`fma`](rules.md) on three, [`sqrt`](../.x/spec/15-numeric.md#square-root)
+on one `f32` or `f64`, `bits.u32`, `bits.u64`, `bits.f32` and `bits.f64`, which join a
+number and its bits, the storage words `box` and
 `box.init : a -> box a / alloc, fail oom`, `arena : u32 -> provider` and `alloc`, which
 makes a handler of a provider, the types and constructors `oom`, `zero_divisor`,
 `bounds`, `invalid_shift` and `out_of_range` of [what these fail with](effects.md), the

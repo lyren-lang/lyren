@@ -197,9 +197,10 @@ An import from `env.builtin` may give each word of the prelude another name, as
 `let env.builtin.(word := u32)`. Every filter then reads the word that the name stands
 for. Most words have a code, which `denoted_word` in [arena.lyr](../syntax/arena.lyr)
 gives. Some have none, since a pattern may bind their names: `div`, `mod`, `quot`, `rem`,
-`fma`, `fast`, `drop`, `linear`, `refine`, `lazy`, `stack`, `succ`, `refl`, the orders of
-memory and the integer types of any width. `spelling_name` gives the name whose spelling
-tells such a word. After `let env.builtin.(drop := log)` no use of `drop` drops a value.
+`fma`, `sqrt`, `fast`, `drop`, `linear`, `refine`, `lazy`, `stack`, `succ`, `refl`, the
+orders of memory and the integer types of any width. `spelling_name` gives the name
+whose spelling tells such a word. After `let env.builtin.(drop := log)` no use of `drop`
+drops a value.
 
 The effects of the [host](host.md), as `io` and `fs.read`, are read by their text, see `host_effect_of` in
 [tree.lyr](tree.lyr). So a program may import a module `fs`, or call another
@@ -215,10 +216,12 @@ that modules only pass on to each other is one that none of them gives. A
 path that no closed module of the unit has is the missing feature `import`,
 since the unit cannot tell whether that module exists, and so are an empty
 list, a selection inside a list, as `(option.map)`, and an import of a whole module
-with a scope. An input without a written type cannot take the name
-of a renamed import yet, unsupported `binder`. A unit holds at most 160
-closed modules and one open module. The first 126 retain module numbers
-128 through 253. The next 34 use 92 through 125 on name nodes. The linker
+with a scope. A bare input may shadow a renamed prelude word without a code,
+as in [the square root cases](../.x/tests/types/arithmetic/roots.lyr). Other
+renamed imports still need a type on the input that hides them.
+
+A unit holds at most 160 closed modules and one open module. The first 126 retain
+module numbers 128 through 253. The next 34 use 92 through 125 on name nodes. The linker
 keeps the rows in source order. Detail 127 still marks a text binder.
 The parse filter stops at the first header beyond that bound with `L9`
 ([N43](../build/next.md)). The last two

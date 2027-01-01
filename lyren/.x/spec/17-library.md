@@ -123,7 +123,7 @@ Each of these modules is a file of [std/core](../../std/core/), as `env.core.num
 
 | Module | Words |
 | --- | --- |
-| `env.core.arith` | `div`, `mod`, `quot`, `rem`, `fma`, `fast`, `checked`, `overflowing`, `saturating`, `ieee`, `bits` |
+| `env.core.arith` | `div`, `mod`, `quot`, `rem`, `fma`, `sqrt`, `fast`, `checked`, `overflowing`, `saturating`, `ieee`, `bits` |
 | `env.core.array` | `array`, `slice`, `vec` |
 | `env.core.bool` | `bool`, `true`, `false`, `decide_bool` |
 | `env.core.effect` | `effect`, `log`, `state`, `fail`, `diverge`, `attempt` |
@@ -146,8 +146,7 @@ Each of these modules is a file of [std/core](../../std/core/), as `env.core.num
 | `env.core.unit` | `unit`, `never` |
 | `env.core.universe` | `type`, `level`, `usage`, `max` |
 
-The full profile also declares [`sqrt`](15-numeric.md#square-root) in
-`env.core.arith` and [`stack_full`](31-cost.md#depth-and-effects) in
+The full profile also declares [`stack_full`](31-cost.md#depth-and-effects) in
 `env.core.failure`.
 
 Only syntax needs no import: the keywords, `env`, `new`, `opaque`, `foreign`, `layout` and
