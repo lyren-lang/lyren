@@ -4,17 +4,13 @@
 //
 // the letter e stands for no effect that waits, in each row of the signature. A row
 // that names async beside a letter keeps it out too, by rule 8 of handlers by clauses,
-// but then the function with that row may wait itself. The pairs of a letter and what it
+// but then the function may wait itself. The pairs of a letter and what it
 // may not hold are in requests.lyr.
-//
-// The clause of a plain operation may wait, and no row tells which operations have such
-// a clause. A letter that excludes async therefore takes no operation that comes back,
-// also none of the host, which is unsupported and no error.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
-// The entries in a row that is read stand from element on. word is that whole row, since
+// The entries in a row stand from element on. word is that whole row, since
 // brackets group no letters of their own.
 let exclude_entries : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e element word -> match element with
@@ -38,7 +34,7 @@ let exclude_entry : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when elaborate_failed e  -> 0
       | 4 when holds_letter e word -> shut_letters e (names_of word)
       | 4 -> reject_because e reason_unlettered 0 rule_effect at
-      | _ -> unsupported e missing_effect_set at
+      | _ -> reject_rule e rule_effect at
   )
 
 let reason_unlettered := 170
@@ -75,4 +71,134 @@ let letter_waits : bytes -> u32 -> bool :=
         | _ when stands_apart e (binder_of e name) effect_asks 0 ->
           letter_waits e (later_names e names)
         | _                                                      -> true
+    )
+
+// Each declaration keeps the names of requests that still need an immediate
+// answer. Slot zero belongs to checks outside a declaration.
+let prompt_rows : u32 := submission_unit + 12
+
+let checker_size : u32 := prompt_rows + (elaborate_declaration_limit + 1) * 4
+
+let prompt_row : bytes -> u32 :=
+  | e -> prompt_rows + (load_word e elaborate_decl_now % raised_loan) * 4
+
+let add_prompt : bytes -> u32 -> u32 :=
+  | e names -> (
+    let row := prompt_row e;
+    store_word e row (join_names e (load_word e row) names)
+  )
+
+let require_prompt : bytes -> u32 -> u32 :=
+  | e entry -> match true with
+    | _ when opposite (is_operation entry) -> unsupported e missing_effect_set nowhere
+    | _ when load_word e elaborate_decl_now % raised_loan = 0 ->
+      unsupported e missing_effect_set nowhere
+    | _                                                       -> add_prompt e entry
+
+let use_prompt : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e index at -> match load_word e (prompt_rows + (index + 1) * 4) with
+    | 0 -> 0
+    | _ when elaborate_failed e -> 0
+    | _ when opposite (called_with_all b e index at) ->
+      unsupported e missing_effect_set at
+    | names -> add_prompt e names
+
+// A handler answers only requests made inside its body, even when the same
+// operation was requested before it.
+let take_prompt : bytes -> u32 :=
+  | e -> (
+    let row   := prompt_row e;
+    let names := load_word e row;
+    let _     := store_word e row 0;
+    names
+  )
+
+let check_prompt : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e head before made at -> (
+    let names := load_word e (prompt_row e);
+    let _     := store_word e (prompt_row e) before;
+    match true with
+      | _ when names = 0              -> 0
+      | _ when elaborate_failed e     -> 0
+      | _ when keeps_functions e made -> unsupported e missing_effect_set at
+      | _ -> (
+        let call := bound_handler b e (unwrapped b head);
+        let name := match node_is b call tree_apply with
+          | true  -> first_child b call
+          | false -> call;
+        let set := match named_declaration b e name with
+          | 0 -> call
+          | i -> unwrapped b (declaration_value e (i - 1));
+        let word := handler_word b set;
+        match word with
+          | 0 -> unsupported e missing_effect_set at
+          | _ -> (
+            let inputs := next_sibling b (next_sibling b word);
+            prompt_clauses b e (first_child b word) (first_set b inputs) names at
+          )
+      )
+  )
+
+// The match on ANSWERS, possibly wrapped in SETTLED, see handlers.lyr.
+// The outward row also includes other clauses and the return arm.
+let handler_word : bytes -> u32 -> u32 :=
+  | b set -> match node_is b set tree_clauses with
+    | false -> 0
+    | true  -> (
+      let body   := unwrapped b (clause_body b (first_child b set));
+      let chosen := match word_code b (first_child b body) = word_settled with
+        | true  -> unwrapped b (second_child b body)
+        | false -> body;
+      match node_is b chosen tree_match with
+        | false -> 0
+        | true  -> (
+          let call := unwrapped b (first_child b chosen);
+          let word := first_child b call;
+          match word_code b word = word_answers with
+            | true  -> word
+            | false -> 0
+        )
+    )
+
+let first_set : bytes -> u32 -> u32 :=
+  | b node -> match true with
+    | _ when node = 0 -> 0
+    | _ when node_is b node tree_clauses -> node
+    | _                                  -> first_set b (next_sibling b node)
+
+let prompt_clauses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e name set names at -> match true with
+    | _ when names = 0 -> 0
+    | _ when name = 0  -> add_prompt e names
+    | _ when word_code b name = word_lost ->
+      prompt_clauses b e (next_sibling b name) set names at
+    | _ -> (
+      let entry := operation_entry b e name;
+      let later := next_sibling b name;
+      let next  := next_sibling b set;
+      match true with
+        | _ when opposite (has_name e names entry) ->
+          prompt_clauses b e later next names at
+        | _ when noted_type e set = 0 -> unsupported e missing_effect_set at
+        | _ -> (
+          let word := last_effects e (noted_type e set);
+          match may_suspend e word with
+            | true  -> reject_rule e rule_effect at
+            | false -> (
+              let _ := prompt_outward e (names_of word);
+              prompt_clauses b e later next (names_but e names entry 0) at
+            )
+        )
+    )
+
+// A request in the answering clause runs outside this handler.
+let prompt_outward : bytes -> u32 -> u32 :=
+  | e names -> match names with
+    | 0 -> 0
+    | _ -> (
+      let entry := plain_entry e (first_name e names);
+      let _     := match comes_back entry effect_asks with
+        | false -> 0
+        | true  -> require_prompt e entry;
+      prompt_outward e (later_names e names)
     )
