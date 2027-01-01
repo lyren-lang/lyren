@@ -1,11 +1,13 @@
 // The expression of a splice, written out in the place of the splice. Each declaration
 // with a splice is copied as a whole, and each local that it binds gets a name that
-// nothing else has. So no binder can take a name of another scope, and the checker reads
-// the copy as any source. values.lyr computes the code.
+// nothing else has. So no binder can take a name of another scope, and the checker
+// reads the copy as any source. values.lyr computes the code.
 //
-// The copy is given up if it could mean anything else: a type that names a local, a name
-// that nobody explains and that is spelled as a local, a number without a scalar type,
-// and code that holds an owner, which a program gives back when it drops the code.
+// The copy of code is given up if it could mean anything else: a type that names a
+// local, a name that nobody explains and that is spelled as a local, a number without a
+// scalar type, and code that holds an owner, which a program gives back when it drops
+// the code. The splice itself is copied then, with its maker. literals.lyr writes the
+// values.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put, size)
@@ -88,52 +90,44 @@ let copy_name : bytes -> bytes -> bytes -> u32 -> u32 :=
     | means_declared _ -> like_node b x name 0
     | means_prelude    -> like_node b x name 0
 
-// A name of the running program, or a number that the maker computed.
+// A name of the running program, or a value that the maker computed. A literal comes
+// from another scope, but it has no names.
 let copy_local : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e x name value -> match value with
     | 0 -> splice_stop x splice_unknown
     | _ -> match load_word x value with
-      | 1 -> written_number b e x name (load_word x (value + 4))
+      | 1 -> written_number b x name value
+      | 2 -> match load_word x (value + 4) with
+        | 0 -> prelude_word b x "false" 4
+        | _ -> prelude_word b x "true"  3
       | 6 when holds_owner e x name value -> splice_stop x splice_unknown
       | 6 -> renamed b x name (load_word x (value + 4)) (load_word x (value + 8))
+      | 7 -> splice_copy b e x (load_word x (value + 4)) 0
       | _ -> splice_stop x splice_unknown
 
-let written_number : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e x name value -> (
-    let start := source_length b + 1;
-    let _     := splice_byte   b x 10;
-    let _     := splice_digits b x value;
-    let head  := tree_number + number_width value 0 * 16777216;
-    let copy  := splice_node b x head start (source_length b) 0;
-    typed_number b e x name copy
-  )
+let link_copy : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b x node next -> match splice_going x with
+    | true  -> store_word b (node + 16) next
+    | false -> 0
 
-// Write letters behind the source, which ends in a line for each.
-let splice_byte : bytes -> bytes -> u32 -> u32 :=
-  | b x byte -> (
-    let length := source_length b;
-    match length < syntax_source_limit with
-      | false -> splice_stop x splice_limit
-      | true  -> (
-        let _ := put (b, syntax_source_base + length, byte);
-        store_word b 8 (length + 1)
+// Code that stands for a name of another scope holds the value of that name. A value
+// that does not copy is given back with the code, whether it ran or not. A written
+// expression would keep it longer.
+let holds_owner : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e x name value -> match load_word x (value + 12) = load_word x splice_level with
+    | true  -> false
+    | false -> match load_word e (mark_row name) with
+      | 0 -> true
+      | number -> (
+        let ty := resolve e (elaborate_type_base + (number - 1) * 16);
+        match type_kind e ty = type_mut with
+          | true  -> false
+          | false -> opposite (copies_as_read e ty)
       )
-  )
 
-let splice_digits : bytes -> bytes -> u32 -> u32 :=
-  | b x value -> (
-    let _ := match value < 10 with
-      | true  -> 0
-      | false -> splice_digits b x (value / 10);
-    splice_byte b x (48 + value % 10)
-  )
-
-// The bits of a number, which leaves.lyr notes in the fact of its node.
-let number_width : u32 -> u32 -> u32 :=
-  | value bits -> match value with
-    | 0 when bits = 0 -> 1
-    | 0               -> bits
-    | _               -> number_width (value / 2) (bits + 1)
+// The name has no word code and no number any more, as it is spelled like no other.
+let renamed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b x name start end -> splice_node b x (load_word b name % 65536) start end 0
 
 // The new record of a node. Its children stand in front of it, as the parser has them.
 let splice_node : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -162,58 +156,6 @@ let tallest_sibling : bytes -> u32 -> u32 -> u32 :=
     | _ when height < node_height b node ->
       tallest_sibling b (next_sibling b node) (node_height b node)
     | _ -> tallest_sibling b (next_sibling b node) height
-
-// A number in code has the type that the checker gave it there. Where it stands now
-// nothing may ask for that type, so it is written in front. Patterns get theirs from
-// the value.
-let typed_number : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e x node copy -> match true with
-    | _ when opposite (splice_going x)         -> 0
-    | _ when 0 < load_word x splice_in_pattern -> copy
-    | _ when 0 < load_word x splice_under_type -> copy
-    | _ -> match scalar_kind e node with
-      | 0    -> splice_stop x splice_unknown
-      | kind -> (
-        let start := source_length b + 1;
-        let _     := splice_byte b x 10;
-        let _     := spell_word b x (spelled_scalar kind) 0;
-        let word  := scalar_code kind * 16777216 + module_builtin * 256 + tree_name;
-        let name  := splice_node b x word start (source_length b) 0;
-        let _     := link_copy b x name copy;
-        splice_node b x (tree_apply + 512) start (load_word b (node + 8)) name
-      )
-
-let spell_word : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | b x word i -> match i < size word with
-    | false -> 0
-    | true  -> (
-      let _ := splice_byte b x (get (word, i));
-      spell_word b x word (i + 1)
-    )
-
-let link_copy : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b x node next -> match splice_going x with
-    | true  -> store_word b (node + 16) next
-    | false -> 0
-
-// Code that stands for a name of another scope holds the value of that name. A value
-// that does not copy is given back with the code, whether it ran or not. A written
-// expression would keep it longer.
-let holds_owner : bytes -> bytes -> u32 -> u32 -> bool :=
-  | e x name value -> match load_word x (value + 12) = load_word x splice_level with
-    | true  -> false
-    | false -> match load_word e (mark_row name) with
-      | 0 -> true
-      | number -> (
-        let ty := resolve e (elaborate_type_base + (number - 1) * 16);
-        match type_kind e ty = type_mut with
-          | true  -> false
-          | false -> opposite (copies_as_read e ty)
-      )
-
-// The name has no word code and no number any more, as it is spelled like no other.
-let renamed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b x name start end -> splice_node b x (load_word b name % 65536) start end 0
 
 let like_node : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b x node child ->
@@ -289,11 +231,52 @@ let copy_operation : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// A number right behind the name of its type needs no second one.
+// A number right behind the name of its type needs no second one. A number further
+// inside has the type that the operators around it ask for.
 let copy_call : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e x node quoted -> match names_scalar b e (first_child b node) with
-    | true  -> under_type b e x node quoted
-    | false -> copy_children b e x node quoted
+  | b e x node quoted -> (
+    let head := first_child b node;
+    match true with
+      | _ when lends_splice b node quoted -> copy_lent b e x node
+      | _ when opposite (names_scalar b e head)   ->
+        copy_children b e x node quoted
+      | _ when is_literal b (next_sibling b head) -> under_type b e x node quoted
+      | _                                         -> copy_children b e x node quoted
+  )
+
+// Whether this is mut (splice c).
+let lends_splice : bytes -> u32 -> u32 -> bool :=
+  | b node quoted -> (
+    let head := first_child b node;
+    match true with
+      | _ when 0 < quoted -> false
+      | _ when opposite (word_code b head = word_mut) -> false
+      | _ -> 0 < spliced_code b (plain_inside b (next_sibling b head))
+  )
+
+// It gets a place of its own that starts with the value of the code. If the code is the
+// name of a place then mut and that name would lend the place to the program instead.
+let copy_lent : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e x node -> (
+    let head  := first_child b node;
+    let asked := next_sibling b head;
+    let first := like_node b x head 0;
+    let copy  := splice_copy b e x asked 0;
+    let value := match true with
+      | _ when opposite (splice_going x) -> 0
+      | _ when opposite (place_again b (plain_inside b copy)) -> copy
+      | _ when marked_kind e asked = type_mut -> splice_stop x splice_unknown
+      | _                                     -> value_of_place b x copy;
+    let _ := link_copy b x first value;
+    like_node b x node first
+  )
+
+let place_again : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node with
+    | 1  -> true
+    | 26 -> true
+    | 30 -> true
+    | _  -> false
 
 let names_scalar : bytes -> bytes -> u32 -> bool :=
   | b e head -> match node_kind b head = tree_name with
@@ -320,16 +303,15 @@ let under_type : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
 let after : u32 -> u32 -> u32 :=
   | value _ -> value
 
-// Braces hold types. The parentheses around the code of a splice inside a quotation lead
-// back to the stage around that quotation. Those around a single operand say nothing in a
-// tree and would only make it higher, and the lowering reads 64 levels.
+// Braces hold types. The parentheses around the code of a splice inside a quotation
+// lead back to the stage around that quotation. Those around a single operand say
+// nothing in a tree and would only make it higher, and the lowering reads 64 levels.
 let copy_group : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e x node quoted -> match true with
     | _ when node_detail b node = 123 -> copy_type b x node
-    | _ when node_fact b node = stage_code   -> match quoted with
+    | _ when node_fact b node = stage_code -> match quoted with
       | 0 -> splice_stop x splice_unknown
       | _ -> copy_children b e x node (quoted - 1)
-    | _ when stage_mark b node = stage_value -> splice_stop x splice_unknown
     | _ when groups_operand b x node -> splice_copy b e x (first_child b node) quoted
     | _                              -> copy_children b e x node quoted
 
@@ -394,20 +376,54 @@ let copy_labels : bytes -> bytes -> u32 -> u32 -> u32 :=
       copy_labels b x (next_sibling b node) copy
     )
 
-// A minus in front of a number is part of the number.
+// A minus in front of a number is part of the number, and the type stands in front of
+// it.
 let copy_prefix : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e x node quoted -> match node_kind b (first_child b node) = tree_number with
     | false -> copy_children b e x node quoted
     | true  -> typed_number b e x node (under_type b e x node quoted)
 
+// The code of a splice in its place. Inside a splice an unknown ends the walk. The
+// splice around all others stays then, with what its maker gets, and the rest goes on.
 let spliced_here : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b e x node code -> (
+  | b e x node code -> match load_word x splice_level with
+    | 0 -> (
+      let nodes  := load_word b 20;
+      let length := source_length b;
+      let cells  := load_word x splice_room;
+      let _      := store_word x splice_at (node_start b node);
+      let copy   := code_here b e x code;
+      match load_word x splice_state with
+        | 0 -> (
+          let _ := store_word x splice_placed (load_word x splice_placed + 1);
+          copy
+        )
+        | why when why = splice_unknown -> (
+          let _ := store_word x splice_room cells;
+          let _ := forget_copy b x nodes length;
+          copy_children b e x node deep_inside
+        )
+        | _                             -> 0
+    )
+    | _ -> code_here b e x code
+
+// More quotations around a splice than a source can have, so no splice in it is the
+// outermost one.
+let deep_inside := 1048576
+
+// Go back to where a copy began, whose records and letters are the last ones.
+let forget_copy : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b x nodes length -> (
+    let _ := store_word b 20 nodes;
+    let _ := store_word b 8  length;
+    store_word x splice_state 0
+  )
+
+let code_here : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e x code -> (
     let level := load_word x splice_level;
-    let _     := match level with
-      | 0 -> store_word x splice_at (node_start b node)
-      | _ -> 0;
-    let value := built_value b e x code;
     let scope := load_word x splice_scope;
+    let value := built_value b e x code;
     let copy  := match true with
       | _ when opposite (splice_going x)                 -> 0
       | _ when opposite (load_word x value = built_code) -> splice_stop x splice_unknown

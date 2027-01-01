@@ -1,0 +1,396 @@
+// The numbers of makers, see values.lyr. A number has the two words of its two's
+// complement and the code of its scalar type, as value_u32 of the evaluator keeps them
+// in lyren/interpret/values.lyr. So a sum wraps here where it wraps in a run. Only
+// integers of at most 64 bits are computed. Any other literal is a value that code may
+// hold and that nothing reads.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The value of a literal: a number, perhaps behind a minus, a character or a text.
+let built_literal_of : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e x node -> (
+    let code := marked_kind e node |> scalar_code;
+    match scalar_bits code with
+      | 0 -> splice_cell x built_literal node 0 0
+      | _ -> (
+        let (whole, low, high) := coda_parse_numeral b node;
+        match whole with
+          | true  -> number_within x code low high
+          | false -> splice_stop x splice_unknown
+      )
+  )
+
+// A text without parts in braces. Where nothing asks for a type its copy is a string,
+// so one of another type is no value here.
+let built_text : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e x node -> match first_child b node with
+    | 0 when marked_kind e node = type_string -> splice_cell x built_literal node 0 0
+    | _                                       -> splice_stop x splice_unknown
+
+// The kind of the type of a node, or zero.
+let marked_kind : bytes -> u32 -> u32 :=
+  | e node -> match load_word e (mark_row node) with
+    | 0      -> 0
+    | number -> type_kind e (resolve e (elaborate_type_base + (number - 1) * 16))
+
+// The prelude word of a scalar type, see words.lyr in lyren/elaborate, or zero.
+let scalar_code : u32 -> u32 :=
+  | kind -> match true with
+    | _ when kind = type_u32     -> 6
+    | _ when kind = type_u8      -> 18
+    | _ when kind = type_u64     -> 28
+    | _ when kind - type_i8 < 7  -> 33 + (kind - type_i8)
+    | _ when kind - type_f32 < 2 -> 58 + (kind - type_f32)
+    | _                          -> 0
+
+let spelled_scalar : u32 -> bytes :=
+  | code -> match code with
+    | 6  -> "u32"
+    | 18 -> "u8"
+    | 28 -> "u64"
+    | 33 -> "i8"
+    | 34 -> "i16"
+    | 35 -> "u16"
+    | 36 -> "i32"
+    | 37 -> "i64"
+    | 38 -> "i128"
+    | 39 -> "u128"
+    | 58 -> "f32"
+    | _  -> "f64"
+
+// The width of a scalar that makers compute with, or zero.
+let scalar_bits : u32 -> u32 :=
+  | code -> match code with
+    | 6  -> 32
+    | 18 -> 8
+    | 28 -> 64
+    | 33 -> 8
+    | 34 -> 16
+    | 35 -> 16
+    | 36 -> 32
+    | 37 -> 64
+    | _  -> 0
+
+// A number that its type holds, as the checker has shown of a literal and a conversion.
+let number_within : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | x code low high -> (
+    let (kept, upper) := cut_to code low high;
+    match true with
+      | _ when opposite (kept = low)   -> splice_stop x splice_unknown
+      | _ when opposite (upper = high) -> splice_stop x splice_unknown
+      | _                              -> splice_cell x built_number low high code
+  )
+
+// The words of a number within the width of its type, and past it copies of the sign.
+let cut_to : u32 -> u32 -> u32 -> (u32, u32) :=
+  | code low high -> match scalar_bits code with
+    | 64   -> (low, high)
+    | bits -> (
+      let span := power_of_two bits;
+      let half := power_of_two (bits - 1);
+      let kept := match span with
+        | 0 -> low
+        | _ -> low % span;
+      match true with
+        | _ when kept < half -> (kept, 0)
+        | _ when opposite (scalar_signed code) -> (kept, 0)
+        | _                                    -> (kept - span, 4294967295)
+    )
+
+let scalar_signed : u32 -> bool :=
+  | code -> match code with
+    | 35 -> false
+    | _  -> code - 33 < 5
+
+let built_operation : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e x node -> (
+    let operator := node_detail b node;
+    let left     := first_child b node;
+    let first    := built_value b e x left;
+    let right    := next_sibling b left;
+    match splice_going x with
+      | false -> 0
+      | true  -> match operation_of operator with
+        | connective -> match holds_bool x first (operator = operator_and) with
+          | true  -> built_value b e x right
+          | false -> first
+        | foreign    -> splice_stop x splice_unknown
+        | dividing   -> splice_stop x splice_unknown
+        | shifting   -> built_shift x (operator = 20) first (built_count b e x right)
+        | arithmetic -> built_numbers x operator first (built_value b e x right)
+        | bitwise    -> built_bits    x operator first (built_value b e x right)
+        | ordering   -> built_numbers x operator first (built_value b e x right)
+        | equality   -> match load_word x first = built_bool with
+          | true  -> same_bools x first (built_value b e x right)
+          | false -> built_numbers x operator first (built_value b e x right)
+  )
+
+// Whether a value is this bool. Any other value ends the walk.
+let holds_bool : bytes -> u32 -> bool -> bool :=
+  | x value asked -> match true with
+    | _ when opposite (splice_going x)                 -> false
+    | _ when opposite (load_word x value = built_bool) -> refuses_pattern x
+    | _ -> match load_word x (value + 4) with
+      | 0 -> opposite asked
+      | _ -> asked
+
+let same_bools : bytes -> u32 -> u32 -> u32 :=
+  | x first second -> match load_word x (first + 4) with
+    | 0 -> built_test x (holds_bool x second false)
+    | _ -> built_test x (holds_bool x second true)
+
+// The checker gives a bare count no type.
+let built_count : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e x node -> match marked_kind e node with
+    | 0 when node_kind b node = tree_number -> (
+      let (_, low, high) := coda_parse_numeral b node;
+      splice_cell x built_number low high 6
+    )
+    | _                                     -> built_value b e x node
+
+// A count of the width of the number or more fails in a run, if the checker allows it.
+let built_shift : bytes -> bool -> u32 -> u32 -> u32 :=
+  | x leftward number count -> match both_numbers x number count with
+    | false -> 0
+    | true  -> match counts_within x number count with
+      | false -> splice_stop x splice_unknown
+      | true  -> shifted_number x leftward number (load_word x (count + 4))
+
+let counts_within : bytes -> u32 -> u32 -> bool :=
+  | x number count -> match load_word x (count + 8) with
+    | 0 -> load_word x (count + 4) < scalar_bits (load_word x (number + 12))
+    | _ -> false
+
+let shifted_number : bytes -> bool -> u32 -> u32 -> u32 :=
+  | x leftward number bits -> (
+    let code := load_word x (number + 12);
+    let low  := load_word x (number + 4);
+    let high := load_word x (number + 8);
+    let fill := match number_below x number with
+      | true  -> 4294967295
+      | false -> 0;
+    let moved := match bits < 32 with
+      | true  -> match leftward with
+        | true  -> product_of low high (power_of_two bits) 0
+        | false -> (lowered_half low high bits, lowered_half high fill bits)
+      | false -> match leftward with
+        | true  -> (0, low * power_of_two (bits - 32))
+        | false -> (lowered_half high fill (bits - 32), fill);
+    wrapped_number x code moved
+  )
+
+let lowered_half : u32 -> u32 -> u32 -> u32 :=
+  | own above bits -> (
+    let scale := power_of_two bits;
+    own / scale + above % scale * power_of_two (32 - bits)
+  )
+
+let built_complement : bytes -> u32 -> u32 :=
+  | x value -> match both_numbers x value value with
+    | false -> 0
+    | true  -> (
+      let low  := 4294967295 - load_word x (value + 4);
+      let high := 4294967295 - load_word x (value + 8);
+      wrapped_number x (load_word x (value + 12)) (low, high)
+    )
+
+// Whether the walk goes on with two numbers. Any other value ends it.
+let both_numbers : bytes -> u32 -> u32 -> bool :=
+  | x first second -> match true with
+    | _ when opposite (splice_going x) -> false
+    | _ when opposite (load_word x first = built_number)  -> refuses_pattern x
+    | _ when opposite (load_word x second = built_number) -> refuses_pattern x
+    | _                                                   -> true
+
+let built_bits : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | x operator first second -> match both_numbers x first second with
+    | false -> 0
+    | true  -> (
+      let low := joined_word operator (load_word x (first + 4))
+        (load_word x (second + 4));
+      let high := joined_word operator (load_word x (first + 8))
+        (load_word x (second + 8));
+      wrapped_number x (load_word x (first + 12)) (low, high)
+    )
+
+let built_numbers : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | x operator first second -> match both_numbers x first second with
+    | false -> 0
+    | true  -> (
+      let code := load_word x (first  + 12);
+      let l    := load_word x (first  + 4);
+      let lh   := load_word x (first  + 8);
+      let r    := load_word x (second + 4);
+      let rh   := load_word x (second + 8);
+      match operator with
+        | 42 -> wrapped_number x code (product_of l lh r rh)
+        | 43 -> wrapped_number x code (sum_of     l lh r rh)
+        | 45 -> (
+          let (low, high) := coda_negate64 r rh;
+          wrapped_number x code (sum_of l lh low high)
+        )
+        | 60 -> built_test x (lies_below code l lh r rh)
+        | 62 -> built_test x (lies_below code r rh l lh)
+        | 15 -> built_test x (opposite (lies_below code r rh l lh))
+        | 16 -> built_test x (opposite (lies_below code l lh r rh))
+        | 61 -> built_test x (same_number x first second)
+        | _  -> splice_stop x splice_unknown
+    )
+
+let wrapped_number : bytes -> u32 -> (u32, u32) -> u32 :=
+  | x code (low, high) -> (
+    let (kept, upper) := cut_to code low high;
+    splice_cell x built_number kept upper code
+  )
+
+let sum_of : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | low high other upper -> (
+    let sum := low + other;
+    match sum < low with
+      | true  -> (sum, high + upper + 1)
+      | false -> (sum, high + upper)
+  )
+
+// Multiply by 16 bits of the other number at a time, the highest ones first.
+let product_of : u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | low high other upper -> product_digits (low, high) (0, 0) (other, upper) 4
+
+let product_digits : (u32, u32) -> (u32, u32) -> (u32, u32) -> u32 -> (u32, u32) :=
+  | (low, high) (sum, top) (other, upper) left -> match left with
+    | 0 -> (sum, top)
+    | _ -> (
+      let (part, above) := coda_mul_add64 low high (upper / 65536) 0;
+      let moved := top * 65536 + sum / 65536;
+      let next  := upper * 65536 + other / 65536;
+      product_digits (low, high) (sum_of (sum * 65536) moved part above)
+        (other * 65536, next) (left - 1)
+    )
+
+// A bit added at the top orders two signed numbers as those without a sign.
+let lies_below : u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | code low high other upper -> (
+    let sign := match scalar_signed code with
+      | true  -> 2147483648
+      | false -> 0;
+    match high = upper with
+      | true  -> low < other
+      | false -> high + sign < upper + sign
+  )
+
+let same_number : bytes -> u32 -> u32 -> bool :=
+  | x first second -> match load_word x (first + 4) = load_word x (second + 4) with
+    | true  -> load_word x (first + 8) = load_word x (second + 8)
+    | false -> false
+
+let built_test : bytes -> bool -> u32 :=
+  | x answer -> match answer with
+    | true  -> splice_cell x built_bool 1 0 0
+    | false -> splice_cell x built_bool 0 0 0
+
+// A call of a word of the prelude: u8 n, whose number keeps its value, or div n k.
+let built_by_word : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e x node -> (
+    let head   := first_child b node;
+    let first  := next_sibling b head;
+    let second := next_sibling b first;
+    match true with
+      | _ when second = 0 -> match names_scalar b e head with
+        | true  -> converted_by b e x node
+        | false -> splice_stop x splice_unknown
+      | _ when 0 < next_sibling b second -> splice_stop x splice_unknown
+      | _ -> match division_word b head with
+        | 0    -> splice_stop x splice_unknown
+        | word -> (
+          let number := built_value b e x first;
+          divided x word number (built_value b e x second)
+        )
+  )
+
+let converted_by : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e x node -> (
+    let head  := first_child b node;
+    let code  := node_fact b head;
+    let given := next_sibling b head;
+    match true with
+      | _ when 0 < scalar_bits code -> converted x code (built_value b e x given)
+      | _ when is_literal b given   -> splice_cell x built_literal node 0 0
+      | _                           -> splice_stop x splice_unknown
+  )
+
+let is_literal : bytes -> u32 -> bool :=
+  | b node -> (
+    let inside := plain_inside b node;
+    match node_kind b inside with
+      | 2  -> true
+      | 27 -> node_kind b (first_child b inside) = tree_number
+      | _  -> false
+  )
+
+let converted : bytes -> u32 -> u32 -> u32 :=
+  | x code value -> match both_numbers x value value with
+    | false -> 0
+    | true  -> (
+      let low  := load_word x (value + 4);
+      let high := load_word x (value + 8);
+      let kept := match lies_below code low high 0 0 with
+        | true  -> number_below x value
+        | false -> opposite (number_below x value);
+      match kept with
+        | true  -> number_within x code low high
+        | false -> splice_stop x splice_unknown
+    )
+
+// The magnitudes divide as numbers without a sign. quot and rem, the words 3 and 4,
+// round toward zero. div and mod, the words 1 and 2, round down, as divided_words does
+// in lyren/interpret/division.lyr. A divisor of zero fails in a run.
+let divided : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | x word first second -> match both_numbers x first second with
+    | false -> 0
+    | true  -> (
+      let code    := load_word x (first + 12);
+      let below_n := number_below x first;
+      let below_k := number_below x second;
+      let (n, n_high) := with_sign below_n
+        (load_word x (first + 4)) (load_word x (first + 8));
+      let (k, k_high) := with_sign below_k
+        (load_word x (second + 4)) (load_word x (second + 8));
+      let (low, high, rest, over) := divide_pair n n_high k k_high;
+      let differ := match below_n with
+        | true  -> opposite below_k
+        | false -> below_k;
+      let down := match joined_word 124 rest over with
+        | 0 -> false
+        | _ -> differ;
+      match joined_word 124 k k_high with
+        | 0 -> splice_stop x splice_unknown
+        | _ -> wrapped_number x code (
+          match word with
+            | 1 when down -> with_sign true (low + 1) (carried_high low high)
+            | 2 when down -> (
+              let (lacks, lacks_high) := coda_negate64 rest over;
+              let (least, most) := sum_of k k_high lacks lacks_high;
+              with_sign below_k least most
+            )
+            | 2 -> with_sign below_k rest over
+            | 4 -> with_sign below_n rest over
+            | _ -> with_sign differ  low  high
+        )
+    )
+
+let number_below : bytes -> u32 -> bool :=
+  | x value -> (
+    let code := load_word x (value + 12);
+    lies_below code (load_word x (value + 4)) (load_word x (value + 8)) 0 0
+  )
+
+let with_sign : bool -> u32 -> u32 -> (u32, u32) :=
+  | minus low high -> match minus with
+    | true  -> coda_negate64 low high
+    | false -> (low, high)
+
+// The high word of a number of two words plus one.
+let carried_high : u32 -> u32 -> u32 :=
+  | low high -> match low + 1 with
+    | 0 -> high + 1
+    | _ -> high
