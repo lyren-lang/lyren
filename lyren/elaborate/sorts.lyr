@@ -207,12 +207,82 @@ let check_sort : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _                     -> reject_rule e rule_type at
   )
 
-// A record family takes one type for each of its parameters.
+// A family takes a type or a natural index for each of its parameters.
 let record_sort : bytes -> u32 -> u32 :=
   | e own -> match own with
     | 0 -> makes_type
-    | _ when type_kind e own = type_product -> record_sort e (type_second e own) * 4 + 1
-    | _                                     -> takes_one
+    | _ when type_kind e own = type_product ->
+      record_sort e (type_second e own) * 4 + parameter_tag e (type_first e own)
+    | _                                     -> makes_type * 4 + parameter_tag e own
+
+let parameter_tag : bytes -> u32 -> u32 :=
+  | e param -> match parameter_sort e param = sort_index with
+    | true  -> 2
+    | false -> 1
+
+// Parameters of a family declaration, reading any written sort such as
+// type -> nat -> type so index parameters get sort_index.
+let family_parameters : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e clause index -> (
+    let sort     := declared_sort b (declaration_name e index);
+    let patterns := first_child b clause;
+    let slot     := next_sibling b patterns;
+    match node_kind b slot with
+      | _ when first_child b patterns = 0 ->
+        unsupported e missing_binder_type (node_start b clause)
+      | 15 -> (
+        let at := match node_detail b slot = result_given with
+          | true  -> node_start b (first_child b patterns)
+          | false -> node_start b slot;
+        unsupported e missing_binder_type at
+      )
+      | 16 -> unsupported e missing_binder_type (node_start b slot)
+      | _  -> sorted_parameters b e (first_child b patterns) 0 sort
+  )
+
+let sorted_parameters : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e name before sort -> (
+    let at    := node_start b name;
+    let word  := word_code b name;
+    let hides := match word with
+      | _ when relation_word word -> false
+      | 83 -> false
+      | _  -> 0 < word;
+    let earlier := match wildcard b name with
+      | true  -> 0
+      | false -> find_parameter b e name (load_word e 120);
+    let param_sort := match sort % 4 = 2 with
+      | true  -> sort_index
+      | false -> sort_type;
+    let own := match true with
+      | _ when opposite (has_room e at) -> 0
+      | _ when opposite (node_kind b name = tree_name) ->
+        unsupported e missing_binder_type at
+      | _ when unresolved b name -> unknown_type_path b e name
+      | _ when hides             -> unsupported e missing_binder_type at
+      | _ when 0 < earlier       -> reject_because e reason_taken 0 rule_scope at
+      | _                        -> introduce e name param_sort at;
+    let later := next_sibling b name;
+    match before + later with
+      | _ when own = 0 -> 0
+      | 0              -> own
+      | _ -> (
+        let rest := match later with
+          | 0 -> 0
+          | _ -> sorted_parameters b e later 1 (sort / 4);
+        new_type e type_product own rest 0 at
+      )
+  )
+
+let family_argument : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
+  | b e argument own joined -> (
+    let param := match joined with
+      | true  -> type_first e own
+      | false -> own;
+    match parameter_sort e param = sort_index with
+      | true  -> index_type e (index_value b e argument)
+      | false -> type_of_tree b e argument
+  )
 
 // Whether a type stands under the type of a value, as in let n : u32 := u32. The name
 // means the type u32 there, so what the signature says of it is not true.

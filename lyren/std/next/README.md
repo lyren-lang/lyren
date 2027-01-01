@@ -275,7 +275,7 @@ value "Ada"
 | `first \|> then second` | Lexicographic fallback when `first` returns `equal` |
 | `pairs first second` / `options order` | Pair order / `none` first, then `order` |
 | `before order x y` / `smaller` / `larger` | Strict `<` predicate / min (first on tie) / max (second on tie) |
-| `min x y`, `max x y`, `clamp a b x` | Convenience helpers for `u32` (`clamp` accepts bounds in either order) |
+| `min x y`, `max x y`, `clamp a b x` | Dictionary-selected total order helpers for fixed-width integers (`clamp` accepts bounds in either order) |
 
 - `then`, `smaller`, and `larger` take orders over borrowed `ref` values so inputs are not moved; `smaller` + `larger` return each equal input once. Floating-point numbers have no order here because NaN is unordered.
 - Laws for total orders `o`, `p`, `r`: `reversed (reversed o) = o`, `(o |> then p |> then r) = (o |> then (p |> then r))`, `reversed (o |> then p) = (reversed o |> then (reversed p))`.
