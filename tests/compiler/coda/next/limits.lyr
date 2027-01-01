@@ -8,9 +8,10 @@ let main : u32 -> u32 :=
     let _   := select_output 2;
     let _   := require (argc 0 = 3) "usage: coda-limits LOWER0 DIR";
     let dir := append_bytes (path_arg 2) "/";
-    let _   := in_child dir "tools" built;
-    let _   := in_child dir "gpu"   checked_gpu;
-    let _   := in_child dir "wide"  ran_wide_module;
+    let _   := in_child dir "tools"       built;
+    let _   := in_child dir "gpu"         checked_gpu;
+    let _   := in_child dir "wide"        ran_wide_module;
+    let _   := in_child dir "wide_memory" ran_wide_memory;
     let _   := show "a module with 1017 constants came out whole\n";
     let _   := told dir "host_programs" "host-" checked_host
       "asked the host as they state\n";
@@ -103,6 +104,7 @@ let paired_table : bytes -> bytes -> bytes :=
 let task := (
   | built
   | ran_wide_module
+  | ran_wide_memory
   | checked_gpu
   | checked_host
   | checked_c
@@ -136,6 +138,7 @@ let answer_line : bytes -> bytes -> task -> u32 :=
     | built           -> build_tools dir
     | checked_gpu     -> check_gpu dir
     | ran_wide_module -> run_wide_module dir
+    | ran_wide_memory -> run_wide_memory dir
     | checked_host    -> run_host_program  dir line
     | checked_c       -> run_with_c        dir line
     | checked_reader  -> run_read_program  dir line
@@ -249,3 +252,77 @@ let wide_functions : bytes -> u32 -> u32 -> u32 :=
       let k := copy_into buf h " + b;\n    y + x - 77\n  )\n\n" 0;
       wide_functions buf k (i + 1)
     )
+
+// A native program with >4 GiB flat memory (8-byte pointers) verifies, optimizes, lowers
+// and executes; a non-native wide request is refused with unsupported memory.
+let run_wide_memory : bytes -> u32 :=
+  | dir -> (
+    let src := append_bytes dir "wide-mem.lyr";
+    let _   := save src wide_memory_source;
+    let ref := lowered_entry dir "wide-non-native" (wide_prefix "P")
+      wide_memory_source 1 true;
+    let _ := require (same ref "unsupported memory@0\n")
+      "non-native wide memory refusal";
+    let pfx  := wide_prefix (append_bytes own_readers "R");
+    let cw   := made_entry dir src pfx "wide-mem";
+    let _    := verified dir cw;
+    let _    := optimized_whole dir "core all" cw "wide-mem-opt.cw";
+    let opt  := append_bytes dir "wide-mem-opt.cw";
+    let _    := verified dir opt;
+    let exe  := append_bytes dir "wide-mem-exe";
+    let _    := native_program dir exe opt;
+    let out  := append_bytes dir "wide-mem-stdout";
+    let err  := append_bytes dir "wide-mem-stderr";
+    let code := run_exe exe no_args out err;
+    let _    := require (code = 0) "wide memory exit status";
+    let _    := require (same (load err) "") "wide memory stderr";
+    require (same (load out) "len=1000\nvalue 3009\n") "wide memory stdout"
+  )
+
+let wide_prefix : bytes -> bytes :=
+  | head -> (
+    let n   := size head;
+    let out := alloc (n + 5);
+    let _   := copy_into out 0 head 0;
+    let _   := put (out, n, 78);
+    let _   := put (out, n + 1, 0);
+    let _   := put (out, n + 2, 0);
+    let _   := put (out, n + 3, 2);
+    let _   := put (out, n + 4, 0);
+    out
+  )
+
+let wide_memory_source : bytes :=
+  append_bytes
+    (append_bytes
+      "let env.core.(\n  array.(vec),\n  bool.(false, true),\n"
+      "  effect.(diverge, fail, log, state),\n  failure.(bounds, oom),\n")
+    (append_bytes
+      (append_bytes
+        "  mem.(alloc, box, mut),\n  num.(u32, u64),\n  text.(string),\n)\n\n"
+        (append_bytes
+          "let fill : u64 -> u64 -> mut (vec u64) -> ()"
+          " / alloc, state, fail oom, diverge :=\n"))
+      (append_bytes
+        (append_bytes
+          "  | i n xs -> match i < n with\n    | false -> ()\n    | true  -> (\n"
+          "      let _ := vec.push (i * 3 + 1) xs;\n      fill (i + 1) n xs\n    )\n\n")
+        (append_bytes
+          (append_bytes
+            "let sum_down : u64 -> u64 / diverge :=\n  | 0 -> 0\n"
+            "  | n -> n + sum_down (n - 1)\n\n")
+          (append_bytes
+            (append_bytes
+              "let main : () -> u64"
+              " / alloc, state, fail oom, fail bounds, log, diverge :=\n")
+            (append_bytes
+              "  | () -> (\n    let xs : vec u64 := mut (vec.empty ());\n"
+              (append_bytes
+                "    let _ := fill 0 1000 xs;\n    let b := box (xs[999]);\n"
+                (append_bytes
+                  (append_bytes
+                    "    let add : u64 -> u64 :="
+                    " | x -> x + (match b with | box y -> y);\n")
+                  (append_bytes
+                    "    let _ := log \"len=${vec.len xs}\";\n"
+                    "    add (xs[0]) + sum_down 4\n  )\n"))))))))

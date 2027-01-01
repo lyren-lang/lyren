@@ -6,31 +6,30 @@ let env.s0.mem.(bytes)
 // rt_buffer_class(size) -> i32: the class of a buffer with so many bytes.
 let buffer_emit_class : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let size := ir_begin_words e f 1 1;
+    let size := ir_begin_sig e f "p" 1;
     let _    := match heap_has_units o with
       | true  -> buffer_emit_units e f size
       | false -> 0;
-    let _ := host_return e f (emit_rt_call_n e f req_rt_class
-      (ir_vlist_push e f size 0) 1 1 0);
+    let small := emit_u32_from_ptr e f size 0;
+    let _     := host_return e f (emit_rt_call_n e f req_rt_class
+      (ir_vlist_push e f small 0) 1 1 0);
     exact_add b e o f rt_buffer_class
   )
 
 // Answer with the units of a large buffer, and go on with a small one.
 let buffer_emit_units : bytes -> bytes -> u32 -> u32 :=
   | e f size -> (
-    let many  := ir_empty_block e f;
-    let few   := ir_empty_block e f;
-    let _     := host_when e f (runs_below e f small_most size) many few;
+    let many := ir_empty_block e f;
+    let few  := ir_empty_block e f;
+    let _    := host_when e f
+      (exact_do e f op_lt_u (emit_const_ptr e f small_most 0) size) many few;
     let _     := ir_enter_block f many;
-    let units := exact_do e f op_shr_u (file_plus e f size (unit_bytes - 1))
-      (exact_n e f unit_shift);
+    let units := emit_u32_from_ptr e f
+      (exact_do e f op_shr_u (ptr_plus e f size (unit_bytes - 1))
+        (emit_const_ptr e f unit_shift 0)) 0;
     let _ := host_return e f (file_plus e f units unit_class);
     ir_enter_block f few
   )
-
-// Whether a literal is less than a word.
-let runs_below : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f n word -> exact_do e f op_lt_u (exact_n e f n) word
 
 // rt_buffer_grow(vec, more, stride) -> i32: give a vec room for `more` items, more than it
 // has now, and return the buffer, or 0 if the provider or the heap refuses. Then the vec is
@@ -38,9 +37,9 @@ let runs_below : bytes -> bytes -> u32 -> u32 -> u32 :=
 // for twice as many as now, and for one in an empty vec.
 let buffer_emit_grow : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let vec    := ir_begin_words e f 3 1;
+    let vec    := ir_begin_sig e f "pii" 2;
     let stride := vec + 2;
-    let cap    := emit_load32 e f (heap_addr_at e f vec 8 0) 0;
+    let cap    := vec_load_cap e f vec 0;
     let more   := match is_command f with
       | true  -> host_either e f (vec + 1) (vec + 1) (vec_doubled e f cap 0)
       | false -> vec + 1;
@@ -50,9 +49,9 @@ let buffer_emit_grow : bytes -> bytes -> bytes -> bytes -> u32 :=
     let sized  := ir_empty_block e f;
     let first  := ir_empty_block e f;
     let later  := ir_empty_block e f;
-    let done   := ir_new_i32_block e f 1;
-    let counts := emit_load32 e f (heap_addr_at e f vec 12 0) 0;
-    let _      := host_when e f counts asks fits;
+    let done   := ir_new_ptr_block e f 1;
+    let counts := vec_load_prov e f vec 0;
+    let _      := host_when_ptr e f counts asks fits;
     let _      := ir_enter_block f asks;
     let left   := emit_load32 e f counts 0;
     let _      := host_when e f (exact_do e f op_lt_u left more) none fits;
@@ -60,13 +59,12 @@ let buffer_emit_grow : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _      := host_when e f (buffer_too_large e f more stride) none sized;
     let _      := ir_enter_block f sized;
     let class  := buffer_class_of e f more stride;
-    let buf    := emit_load32 e f vec 0;
-    let used   := exact_do e f op_mul (emit_load32 e f (heap_addr_at e f vec 4 0) 0)
-      stride;
-    let _ := match is_command f with
+    let buf    := emit_load_ptr e f vec 0;
+    let used   := ptr_mul_u32 e f (vec_load_len e f vec 0) stride 0;
+    let _      := match is_command f with
       | true  -> (
         let made := runs_call e f req_rt_alloc class;
-        let _    := host_when e f made first none;
+        let _    := host_when_ptr e f made first none;
         let _    := ir_enter_block f first;
         let _    := ir_end_test e f cap later 0 0 done (ir_vlist_push e f made 0) 1;
         let _    := ir_enter_block f later;
@@ -77,13 +75,13 @@ let buffer_emit_grow : bytes -> bytes -> bytes -> bytes -> u32 :=
         let _    := host_when e f cap later first;
         let _    := ir_enter_block f first;
         let made := runs_call e f req_rt_alloc class;
-        let _    := ir_end_test e f made done (ir_vlist_push e f made 0) 1 none 0 0;
+        let _    := emit_if_ptr e f made done (ir_vlist_push e f made 0) 1 none 0 0 0;
         let _    := ir_enter_block f later;
         let old  := buffer_class_of e f cap stride;
         buffer_emit_later e o f (buf, used) old class done none
       );
     let _ := buffer_emit_done e f vec more counts done;
-    let _ := runs_refuse e f none;
+    let _ := runs_refuse_ptr e f none;
     exact_add b e o f rt_buffer_grow
   )
 
@@ -98,7 +96,7 @@ let buffer_too_large : bytes -> bytes -> u32 -> u32 -> u32 :=
     | false -> (
       let bytes := exact_do e f op_mul (emit_unary e f op_extend_u more 0)
         (emit_unary e f op_extend_u stride 0);
-      let most := emit_const64 e f (buffer_most f) 0 0;
+      let most := emit_buffer_most e f 0;
       exact_do e f op_lt_u most bytes
     )
 
@@ -109,27 +107,33 @@ let buffer_emit_done : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let end  := ir_empty_block e f;
     let _    := ir_enter_block     f done;
     let now  := ir_blk_args_vstart f done;
-    let _    := emit_store32 e f vec now 0;
-    let _    := emit_store32 e f (heap_addr_at e f vec 8 0) more 0;
-    let _    := host_when e f counts pays end;
+    let _    := emit_store_ptr e f vec now 0;
+    let _    := vec_store_cap e f vec more 0;
+    let _    := host_when_ptr e f counts pays end;
     let _    := ir_enter_block f pays;
     let rest := exact_do e f op_sub (emit_load32 e f counts 0) more;
     let _    := emit_store32 e f counts rest 0;
-    let _    := ir_end_jump f end 0 0;
+    let _    := ir_jump f end;
     let _    := ir_enter_block f end;
     host_return e f now
   )
 
 let buffer_class_of : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f count stride -> emit_buffer_class e f (exact_do e f op_mul count stride) 0
+  | e f count stride -> emit_buffer_class e f (ptr_mul_u32 e f count stride 0) 0
 
 let runs_call : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f id word -> emit_rt_call_n e f id (ir_vlist_push e f word 0) 1 1 0
+  | e f id word -> emit_rt_one e f id word 1 0
 
 let runs_refuse : bytes -> bytes -> u32 -> u32 :=
   | e f block -> (
     let _ := ir_enter_block f block;
     host_return e f (exact_n e f 0)
+  )
+
+let runs_refuse_ptr : bytes -> bytes -> u32 -> u32 :=
+  | e f block -> (
+    let _ := ir_enter_block f block;
+    host_return e f (emit_const_ptr e f 0 0)
   )
 
 // A block that has room stays, and so does one in front of what is free. Otherwise the
@@ -146,13 +150,13 @@ let buffer_emit_later :
     let _      := ir_enter_block f wider;
     let _      := match heap_has_units o with
       | true  -> buffer_emit_runs e o f (buf, used) old class (small, done, none)
-      | false -> ir_end_jump f small 0 0;
+      | false -> ir_jump f small;
     let _     := ir_enter_block f small;
     let _     := buffer_emit_widen e o f buf old class done copies;
     let _     := ir_enter_block f copies;
     let other := runs_call e f req_rt_alloc class;
     let made  := ir_empty_block e f;
-    let _     := host_when e f other made none;
+    let _     := host_when_ptr e f other made none;
     let _     := ir_enter_block f made;
     buffer_emit_moved e f (buf, used) old other done
   )
@@ -161,10 +165,10 @@ let buffer_emit_later :
 let buffer_emit_moved :
   bytes -> bytes -> (u32, u32) -> u32 -> u32 -> u32 -> u32 :=
   | e f (buf, used) old onto done -> (
-    let _    := emit_copy e f onto buf used 0;
+    let _    := emit_copy_wide e f onto buf used 0;
     let gone := command_pair e f buf old;
     let _    := emit_rt_call_n e f req_rt_free gone 2 0 0;
-    ir_end_jump f done (ir_vlist_push e f onto 0) 1
+    ir_jump_one e f done onto 0
   )
 
 // A large buffer takes the units behind it if they are free, and moves otherwise. A small
@@ -185,10 +189,14 @@ let buffer_emit_runs :
     let _     := ir_end_test e f grown done (ir_vlist_push e f buf 0) 1 moves 0 0;
     let _     := ir_enter_block f moves;
     let onto  := runs_call e f rt_runs_take want;
-    let _     := host_when e f onto taken none;
+    let _     := host_when_ptr e f onto taken none;
     let _     := ir_enter_block f taken;
     buffer_emit_move e o f (buf, used) had onto done
   )
+
+// Whether a literal is less than a word.
+let runs_below : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f n word -> exact_do e f op_lt_u (exact_n e f n) word
 
 // The last small block grows where it is unless a free one of the new size is there. Else a
 // program that makes one vec after the other would take new memory for each.
@@ -201,27 +209,33 @@ let buffer_emit_widen :
     let takes := ir_empty_block e f;
     let units := heap_has_units o;
     let (place, count) := match units with
-      | true  -> (emit_header e f small_next_off 0, small_classes)
+      | true  -> (emit_header e f (wide_small_next f) 0, small_classes)
       | false -> (runs_top e f, req_class_count);
-    let eight := exact_n e f 8;
-    let next  := emit_load32 e f place 0;
-    let end   := exact_do e f op_add buf (exact_do e f op_shl eight old);
+    let eight := emit_const_ptr e f 8     0;
+    let next  := emit_load_ptr  e f place 0;
+    let end   := exact_do e f op_add buf
+      (exact_do e f op_shl eight (emit_ptr_from_u32 e f old 0));
     let _     := host_when e f (exact_do e f op_eq end next) last copies;
     let _     := ir_enter_block f last;
     let fewer := exact_do e f op_lt_u class (exact_n e f count);
     let _     := host_when e f fewer room copies;
     let _     := ir_enter_block f room;
-    let then  := exact_do e f op_add buf (exact_do e f op_shl eight class);
+    let then  := exact_do e f op_add buf
+      (exact_do e f op_shl eight (emit_ptr_from_u32 e f class 0));
     let limit := match units with
-      | true  -> emit_load32 e f (emit_header e f small_limit_off 0) 0
-      | false -> exact_n e f (load_word o out_hend_off);
-    let _    := host_when e f (exact_do e f op_lt_u limit then) copies alone;
-    let _    := ir_enter_block f alone;
-    let list := exact_do e f op_add (emit_header e f 4 0) (runs_scaled e f class 2);
-    let _    := host_when e f (emit_load32 e f list 0) copies takes;
-    let _    := ir_enter_block f takes;
-    let _    := emit_store32 e f place then 0;
-    ir_end_jump f done (ir_vlist_push e f buf 0) 1
+      | true  -> emit_load_ptr e f (emit_header e f (wide_small_limit f) 0) 0
+      | false -> emit_memory_end e o f 0;
+    let _     := host_when e f (exact_do e f op_lt_u limit then) copies alone;
+    let _     := ir_enter_block f alone;
+    let shift := match is_wide_f f with
+      | true  -> 3
+      | false -> 2;
+    let list := exact_do e f op_add (emit_header e f (wide_free_off f 0) 0)
+      (ptr_scaled e f class shift);
+    let _ := host_when_ptr e f (emit_load_ptr e f list 0) copies takes;
+    let _ := ir_enter_block f takes;
+    let _ := emit_store_ptr e f place then 0;
+    ir_jump_one e f done buf 0
   )
 
 let runs_scaled : bytes -> bytes -> u32 -> u32 -> u32 :=
@@ -237,11 +251,11 @@ let buffer_emit_move :
   | e o f (buf, used) had onto done -> (
     let end := match is_native f with
       | false -> (
-        let _ := emit_copy e f onto buf used 0;
+        let _ := emit_copy_wide e f onto buf used 0;
         had
       )
       | true  -> (
-        let loop  := ir_new_i32_block e f 2;
+        let loop  := ir_new_sig_block e f "ip";
         let piece := ir_empty_block e f;
         let last  := ir_empty_block e f;
         let bytes := units_at_once * unit_bytes;
@@ -249,24 +263,24 @@ let buffer_emit_move :
         let _     := ir_enter_block     f loop;
         let left  := ir_blk_args_vstart f loop;
         let over  := left + 1;
-        let off   := runs_scaled e f (exact_do e f op_sub had left) unit_shift;
+        let off   := ptr_scaled e f (exact_do e f op_sub had left) unit_shift;
         let from  := exact_do e f op_add buf  off;
         let to    := exact_do e f op_add onto off;
         let _     := host_when e f (runs_below e f units_at_once left) piece last;
         let _     := ir_enter_block f piece;
-        let all   := exact_n e f bytes;
-        let count := host_either e f (exact_do e f op_lt_u over all) over all;
-        let _     := emit_copy e f to from count 0;
+        let all   := emit_const_ptr e f bytes 0;
+        let count := host_either_ptr e f (exact_do e f op_lt_u over all) over all;
+        let _     := emit_copy_wide e f to from count 0;
         let _     := emit_rt_call_n e f rt_pages_back (command_pair e f from all) 2 0 0;
         let fewer := file_plus e f left (0 - units_at_once);
         let rest  := exact_do e f op_sub over count;
         let _     := ir_end_jump f loop (command_pair e f fewer rest) 2;
         let _     := ir_enter_block f last;
-        let _     := emit_copy e f to from over 0;
+        let _     := emit_copy_wide e f to from over 0;
         left
       );
     let _ := runs_take_back e o f buf had end;
-    ir_end_jump f done (ir_vlist_push e f onto 0) 1
+    ir_jump_one e f done onto 0
   )
 
 // rt_buffer_shrink(vec, want, stride, more) -> (): leave a vec the slots for its items, and
@@ -275,36 +289,37 @@ let buffer_emit_move :
 // An alignment above 8 takes `more` bytes, see requests.lyr.
 let buffer_emit_shrink : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let vec    := ir_begin_words e f 4 0;
-    let want   := vec + 1;
-    let stride := vec + 2;
-    let extra  := vec + 3;
-    let less   := ir_empty_block e f;
-    let some   := ir_empty_block e f;
-    let whole  := ir_empty_block e f;
-    let done   := ir_empty_block e f;
-    let cap_p  := heap_addr_at e f vec 8 0;
-    let cap    := emit_load32 e f cap_p 0;
-    let len    := emit_load32 e f (heap_addr_at e f vec 4 0) 0;
-    let count  := host_either e f (exact_do e f op_lt_u want  len) len  want;
-    let _      := host_when   e f (exact_do e f op_lt_u count cap) less done;
-    let _      := ir_enter_block f less;
-    let buf    := emit_load32 e f vec 0;
-    let start  := buffer_start e f buf extra;
-    let size   := exact_do e f op_add (exact_do e f op_mul cap stride) extra;
-    let old    := emit_buffer_class e f size 0;
-    let _      := emit_store32 e f cap_p count 0;
-    let _      := host_when e f count some whole;
-    let _      := ir_enter_block f whole;
-    let _      := emit_rt_call_n e f req_rt_free (command_pair e f start old) 2 0 0;
-    let _      := emit_store32 e f vec count 0;
-    let _      := ir_end_jump f done 0 0;
-    let _      := ir_enter_block f some;
-    let bytes  := exact_do e f op_add (exact_do e f op_mul count stride) extra;
-    let class  := emit_buffer_class e f bytes 0;
-    let pieces := ir_new_i32_block e f 1;
-    let _      := match heap_has_units o with
-      | false -> ir_end_jump f pieces (ir_vlist_push e f old 0) 1
+    let vec     := ir_begin_sig e f "piii" 0;
+    let want    := vec + 1;
+    let stride  := vec + 2;
+    let extra   := vec + 3;
+    let less    := ir_empty_block e f;
+    let some    := ir_empty_block e f;
+    let whole   := ir_empty_block e f;
+    let done    := ir_empty_block e f;
+    let cap_p   := heap_addr_at e f vec (vec_cap_off f) 0;
+    let cap     := emit_load32 e f cap_p 0;
+    let len     := vec_load_len e f vec 0;
+    let count   := host_either e f (exact_do e f op_lt_u want  len) len  want;
+    let _       := host_when   e f (exact_do e f op_lt_u count cap) less done;
+    let _       := ir_enter_block f less;
+    let buf     := emit_load_ptr e f vec 0;
+    let start   := buffer_start e f buf extra;
+    let extra_p := emit_ptr_from_u32 e f extra 0;
+    let size    := exact_do e f op_add (ptr_mul_u32 e f cap stride 0) extra_p;
+    let old     := emit_buffer_class e f size 0;
+    let _       := emit_store32 e f cap_p count 0;
+    let _       := host_when e f count some whole;
+    let _       := ir_enter_block f whole;
+    let _       := emit_rt_call_n e f req_rt_free (command_pair e f start old) 2 0 0;
+    let _       := emit_store_ptr e f vec (emit_const_ptr e f 0 0) 0;
+    let _       := ir_jump f done;
+    let _       := ir_enter_block f some;
+    let bytes   := exact_do e f op_add (ptr_mul_u32 e f count stride 0) extra_p;
+    let class   := emit_buffer_class e f bytes 0;
+    let pieces  := ir_new_i32_block e f 1;
+    let _       := match heap_has_units o with
+      | false -> ir_jump_one e f pieces old 0
       | true  -> buffer_emit_cut e o f start old class pieces done;
     let _ := buffer_emit_pieces e f start class pieces done;
     let _ := ir_enter_block f done;
@@ -315,14 +330,15 @@ let buffer_emit_shrink : bytes -> bytes -> bytes -> bytes -> u32 :=
 // Where the block of a buffer starts.
 let buffer_start : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f buf extra -> (
-    let join  := ir_new_i32_block e f 1;
+    let join  := ir_new_ptr_block e f 1;
     let wide  := ir_empty_block e f;
     let plain := ir_vlist_push e f buf 0;
     let _     := ir_end_test e f extra wide 0 0 join plain 1;
     let _     := ir_enter_block f wide;
-    let raw   := emit_load32 e f (file_plus e f buf (0 - 4)) 0;
-    let _     := ir_end_jump f join (ir_vlist_push e f raw 0) 1;
-    let _     := ir_enter_block f join;
+    let raw   := emit_load_ptr e f
+      (exact_do e f op_sub buf (emit_const_ptr e f (ptr_bytes_f f) 0)) 0;
+    let _ := ir_jump_one e f join raw 0;
+    let _ := ir_enter_block f join;
     ir_blk_args_vstart f join
   )
 
@@ -345,22 +361,22 @@ let buffer_emit_cut :
     let _   := host_when e f (exact_do e f op_lt_u edge class) many few;
     let _   := ir_enter_block f many;
     let whole := file_plus e f class (0 - unit_class);
-    let _     := ir_end_jump f keep (ir_vlist_push e f whole 0) 1;
+    let _     := ir_jump_one e f keep whole 0;
     let _     := ir_enter_block f few;
     let one   := exact_n e f 1;
     let wide  := runs_below e f (unit_piece - 1) class;
     let power := exact_do e f op_mul wide (file_plus e f class (0 - unit_piece));
     let count := exact_do e f op_shl one power;
-    let _     := ir_end_jump f keep (ir_vlist_push e f count 0) 1;
+    let _     := ir_jump_one e f keep count 0;
     let _     := ir_enter_block     f keep;
     let kept  := ir_blk_args_vstart f keep;
     let over  := exact_do e f op_sub had kept;
     let _     := host_when e f over gives after;
     let _     := ir_enter_block f gives;
-    let from  := exact_do e f op_add start (runs_scaled e f kept unit_shift);
+    let from  := exact_do e f op_add start (ptr_scaled e f kept unit_shift);
     let _     := runs_note_size e o f start kept;
     let _     := runs_give e f from over over;
-    let _     := ir_end_jump f after 0 0;
+    let _     := ir_jump f after;
     let _     := ir_enter_block f after;
     let upto  := ir_vlist_push e f (exact_n e f unit_piece) 0;
     ir_end_jump f pieces upto 1
@@ -383,15 +399,16 @@ let buffer_emit_pieces : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let gives := ir_empty_block e f;
     let _     := ir_enter_block     f pieces;
     let upto  := ir_blk_args_vstart f pieces;
-    let _     := ir_end_jump f loop (ir_vlist_push e f class 0) 1;
+    let _     := ir_jump_one e f loop class 0;
     let _     := ir_enter_block     f loop;
     let k     := ir_blk_args_vstart f loop;
     let _     := host_when e f (exact_do e f op_lt_u k upto) gives done;
     let _     := ir_enter_block f gives;
-    let piece := exact_do e f op_add start (exact_do e f op_shl (exact_n e f 8) k);
-    let _     := emit_rt_call_n e f req_rt_free (command_pair e f piece k) 2 0 0;
-    let next  := file_plus e f k 1;
-    ir_end_jump f loop (ir_vlist_push e f next 0) 1
+    let piece := exact_do e f op_add start
+      (exact_do e f op_shl (emit_const_ptr e f 8 0) (emit_ptr_from_u32 e f k 0));
+    let _    := emit_rt_call_n e f req_rt_free (command_pair e f piece k) 2 0 0;
+    let next := file_plus e f k 1;
+    ir_jump_one e f loop next 0
   )
 
 // From how many bytes on zeros come from the system, for slots that a request has just
@@ -407,28 +424,29 @@ let fill_piece := 16384
 // at the place. Fill all `size` bytes with copies of it.
 let buffer_emit_fill : bytes -> bytes -> bytes -> bytes -> u32 :=
   | b e o f -> (
-    let place  := ir_begin_words e f 4 0;
+    let place  := ir_begin_sig e f "pipi" 0;
     let stride := place + 1;
     let size   := place + 2;
     let look   := ir_new_i32_block e f 1;
     let more   := ir_empty_block e f;
     let next   := ir_empty_block e f;
     let zeros  := ir_empty_block e f;
-    let copies := ir_new_i32_block e f 1;
+    let copies := ir_new_ptr_block e f 1;
     let _      := ir_end_jump f look (ir_vlist_push e f (exact_n e f 0) 0) 1;
     let _      := ir_enter_block     f look;
     let i      := ir_blk_args_vstart f look;
     let _      := host_when e f (exact_do e f op_lt_u i stride) more zeros;
     let _      := ir_enter_block f more;
-    let byte   := emit_load8 e f (exact_do e f op_add place i) 0;
-    let whole  := ir_vlist_push e f stride 0;
-    let _      := ir_end_test e f byte copies whole 1 next 0 0;
-    let _      := ir_enter_block f next;
-    let _      := ir_end_jump f look (ir_vlist_push e f (file_plus e f i 1) 0) 1;
-    let _      := buffer_emit_copies e f place size copies;
-    let _      := ir_enter_block f zeros;
-    let _      := buffer_emit_zeros e f place size (place + 3);
-    let _      := ir_end_return f 0 0;
+    let byte   := emit_load8 e f
+      (exact_do e f op_add place (emit_ptr_from_u32 e f i 0)) 0;
+    let whole := ir_vlist_push e f (emit_ptr_from_u32 e f stride 0) 0;
+    let _     := ir_end_test e f byte copies whole 1 next 0 0;
+    let _     := ir_enter_block f next;
+    let _     := ir_end_jump f look (ir_vlist_push e f (file_plus e f i 1) 0) 1;
+    let _     := buffer_emit_copies e f place size copies;
+    let _     := ir_enter_block f zeros;
+    let _     := buffer_emit_zeros e f place size (place + 3);
+    let _     := ir_end_return f 0 0;
     exact_add b e o f rt_buffer_fill
   )
 
@@ -443,14 +461,15 @@ let buffer_emit_copies : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _     := host_when e f (exact_do e f op_lt_u done size) some over;
     let _     := ir_enter_block f some;
     let left  := exact_do e f op_sub size done;
-    let piece := exact_n e f fill_piece;
-    let whole := exact_do e f op_sub piece (exact_do e f op_rem_u piece (place + 1));
-    let most  := host_either e f whole whole done;
-    let many  := host_either e f (exact_do e f op_lt_u most done) most done;
-    let count := host_either e f (exact_do e f op_lt_u left many) left many;
-    let _     := emit_copy e f (exact_do e f op_add place done) place count 0;
+    let piece := emit_const_ptr e f fill_piece 0;
+    let step  := emit_ptr_from_u32 e f (place + 1) 0;
+    let whole := exact_do e f op_sub piece (exact_do e f op_rem_u piece step);
+    let most  := host_either_ptr e f (emit_ptr_nz e f whole 0) whole done;
+    let many  := host_either_ptr e f (exact_do e f op_lt_u most done) most done;
+    let count := host_either_ptr e f (exact_do e f op_lt_u left many) left many;
+    let _     := emit_copy_wide e f (exact_do e f op_add place done) place count 0;
     let after := exact_do e f op_add done count;
-    let _     := ir_end_jump f copies (ir_vlist_push e f after 0) 1;
+    let _     := ir_jump_one e f copies after 0;
     let _     := ir_enter_block f over;
     ir_end_return f 0 0
   )
@@ -458,27 +477,30 @@ let buffer_emit_copies : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 // A large range of zeros has whole units in it, and the system gives those anew.
 let buffer_emit_zeros : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f place size fresh -> match is_native f with
-    | false -> emit_fill e f place (exact_n e f 0) size 0
+    | false -> emit_fill_wide e f place (exact_n e f 0) size 0
     | true  -> (
       let large := ir_empty_block e f;
       let small := ir_empty_block e f;
       let done  := ir_empty_block e f;
       let zero  := exact_n e f 0;
-      let least := host_either e f fresh (exact_n e f zeros_fresh)
-        (exact_n e f zeros_used);
+      let least := host_either_ptr e f fresh (emit_const_ptr e f zeros_fresh 0)
+        (emit_const_ptr e f zeros_used 0);
       let _    := host_when e f (exact_do e f op_lt_u size least) small large;
       let _    := ir_enter_block f small;
-      let _    := emit_fill e f place zero size 0;
-      let _    := ir_end_jump f done 0 0;
+      let _    := emit_fill_wide e f place zero size 0;
+      let _    := ir_jump f done;
       let _    := ir_enter_block f large;
-      let mask := exact_n e f (0 - unit_bytes);
-      let from := exact_do e f op_and (file_plus e f place (unit_bytes - 1)) mask;
+      let m_hi := match is_wide_f f with
+        | true  -> 4294967295
+        | false -> 0;
+      let mask := emit_const_ptr64 e f (0 - unit_bytes) m_hi 0;
+      let from := exact_do e f op_and (ptr_plus e f place (unit_bytes - 1)) mask;
       let end  := exact_do e f op_add place size;
       let to   := exact_do e f op_and end   mask;
-      let _    := emit_fill e f place zero (exact_do e f op_sub from place) 0;
+      let _    := emit_fill_wide e f place zero (exact_do e f op_sub from place) 0;
       let args := command_pair e f from (exact_do e f op_sub to from);
       let _    := emit_rt_call_n e f rt_pages_back args 2 0 0;
-      let _    := emit_fill e f to zero (exact_do e f op_sub end to) 0;
-      let _    := ir_end_jump f done 0 0;
+      let _    := emit_fill_wide e f to zero (exact_do e f op_sub end to) 0;
+      let _    := ir_jump f done;
       ir_enter_block f done
     )

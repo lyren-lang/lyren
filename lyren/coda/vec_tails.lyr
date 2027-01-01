@@ -32,12 +32,12 @@ let lower_vec_fixed : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
     let count := type_second e t;
     let hdr   := fr_alloc_slot e f size align at;
     let z     := emit_const32 e f 0 at;
-    let slots := heap_addr_at e f hdr 16 at;
-    let _     := emit_store32 e f hdr slots at;
-    let _     := emit_store32 e f (heap_addr_at e f hdr 4 at) z at;
+    let slots := heap_addr_at e f hdr (vec_hdr_bytes f) at;
+    let _     := emit_store_ptr e f hdr slots at;
+    let _     := vec_store_len e f hdr z at;
     let cap   := emit_const32 e f count at;
-    let _     := emit_store32 e f (heap_addr_at e f hdr 8  at) cap at;
-    let _     := emit_store32 e f (heap_addr_at e f hdr 12 at) z   at;
+    let _     := vec_store_cap e f hdr cap at;
+    let _     := vec_store_prov e f hdr (emit_const_ptr e f 0 at) at;
     ir_vlist_one e f hdr at
   )
 
@@ -48,7 +48,8 @@ let fr_fixed_stats : bytes -> u32 -> u32 -> (u32, u32) :=
     let stride := coda_layout_size e elem at;
     let count  := type_second e t;
     let slots  := fr_array_bytes e count stride at;
-    (16 + slots, larger 4 (coda_layout_align e elem at))
+    let align  := larger (vec_hdr_align_e e) (coda_layout_align e elem at);
+    (vec_hdr_bytes_e e + slots, align)
   )
 
 let fr_fixed_part : bytes -> u32 -> u32 -> (u32, u32, u32) :=
@@ -66,9 +67,9 @@ let fr_mat_one_fixed :
     let (made, next)  := fr_mat_slot e f size align vs vc i dst_base off nullable
       overlap at;
     let (here, _) := fr_slot_advance e off size align at;
-    let slots := heap_addr_at e f dst_base (here + 16) at;
+    let slots := heap_addr_at e f dst_base (here + vec_hdr_bytes f) at;
     let head  := heap_addr_at e f dst_base here at;
-    let _     := emit_store32 e f head slots at;
+    let _     := emit_store_ptr e f head slots at;
     (made, next)
   )
 
@@ -77,7 +78,7 @@ let assign_fixed : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f ty addr src at -> (
     let (size, _) := fr_fixed_stats e (resolve e ty) at;
     let _ := fr_mat_copy_slot e f addr src size false true at;
-    emit_store32 e f addr (heap_addr_at e f addr 16 at) at
+    emit_store_ptr e f addr (heap_addr_at e f addr (vec_hdr_bytes f) at) at
   )
 
 // Where the item of a write goes: behind the items of a guard, with a test or where the
@@ -100,10 +101,11 @@ let lower_vec_spare : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       match ir_goes_on e f with
         | false -> (0, 0)
         | true  -> (
-          let guard := fr_alloc_slot e f 8 4 at;
+          let pw    := ptr_bytes_f f;
+          let guard := fr_alloc_slot e f (pw + 4) pw at;
           let z     := emit_const32 e f 0 at;
-          let _     := emit_store32 e f guard vptr at;
-          let _     := emit_store32 e f (heap_addr_at e f guard 4 at) z at;
+          let _     := emit_store_ptr e f guard vptr at;
+          let _     := emit_put32 e f guard pw z at;
           ir_vlist_one e f guard at
         )
     )
@@ -112,10 +114,10 @@ let lower_vec_spare : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
 let dr_drop_tail : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | e f t guard at -> (
     let elem  := tail_element e t;
-    let vptr  := emit_load32 e f guard at;
-    let len   := emit_load32 e f (heap_addr_at e f vptr  4 at) at;
-    let count := emit_load32 e f (heap_addr_at e f guard 4 at) at;
-    let buf   := emit_load32 e f vptr at;
+    let vptr  := emit_load_ptr e f guard at;
+    let len   := vec_load_len e f vptr at;
+    let count := emit_load32 e f (heap_addr_at e f guard (ptr_bytes_f f) at) at;
+    let buf   := emit_load_ptr e f vptr at;
     let stop  := emit_binary e f op_add len count at;
     dr_drop_seq_loop e f elem buf stop (down_to len) (heap_type_bytes e f elem at) at
   )
@@ -141,9 +143,9 @@ let lower_vec_finish : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       match ir_goes_on e f with
         | false -> (0, 0)
         | true  -> (
-          let count_p := heap_addr_at e f guard 4 at;
-          let vptr    := emit_load32 e f guard at;
-          let len_p   := heap_addr_at e f vptr 4 at;
+          let count_p := heap_addr_at e f guard (ptr_bytes_f f) at;
+          let vptr    := emit_load_ptr e f guard at;
+          let len_p   := heap_addr_at e f vptr (vec_len_off f) at;
           let len     := emit_load32 e f len_p   at;
           let count   := emit_load32 e f count_p at;
           let _       := emit_store32 e f len_p
@@ -181,15 +183,15 @@ let lower_vec_write :
         match true with
           | _ when opposite (ir_goes_on e f) -> (0, 0)
           | _ -> (
-            let count_p := heap_addr_at e f guard 4 at;
+            let count_p := heap_addr_at e f guard (vec_len_off f) at;
             let count   := emit_load32 e f count_p at;
             let vptr    := match way with
               | tries_push -> guard
-              | _          -> emit_load32 e f guard at;
+              | _          -> emit_load_ptr e f guard at;
             let slot := match way with
               | tries_push -> count
               | _ -> (
-                let len := emit_load32 e f (heap_addr_at e f vptr 4 at) at;
+                let len := vec_load_len e f vptr at;
                 emit_binary e f op_add len count at
               );
             match way with
@@ -207,12 +209,12 @@ let lower_vec_write :
 let lower_vec_put_slot :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e f vptr count_p count slot elem evs stride at -> (
-    let buf  := emit_load32 e f vptr at;
+    let buf  := emit_load_ptr e f vptr at;
     let addr := coda_elem_addr e f buf slot stride at;
     let _    := match stride with
       | 0 -> 0
       | _ -> heap_store_value e f elem addr 0 evs at;
-    let next := emit_binary e f op_add count (emit_const32 e f 1 at) at;
+    let next := emit_bin_k e f op_add count 1 at;
     emit_store32 e f count_p next at
   )
 
@@ -224,9 +226,9 @@ let lower_vec_write_ir :
     let _        := ir_push_atype e f coda_i32 at;
     let _        := coda_flatten_type e f elem at;
     let join_blk := ir_new_block e f j_at (1 + ec) at;
-    let full_blk := ir_new_block e f 0 0 at;
-    let room_blk := ir_new_block e f 0 0 at;
-    let cap      := emit_load32 e f (heap_addr_at e f vptr 8 at) at;
+    let full_blk := ir_empty_block_at e f at;
+    let room_blk := ir_empty_block_at e f at;
+    let cap      := vec_load_cap e f vptr at;
     let fits     := emit_binary e f op_lt_u slot cap at;
     let _        := ir_end_test e f fits room_blk 0 0 full_blk 0 0;
     let _        := ir_enter_block f room_blk;

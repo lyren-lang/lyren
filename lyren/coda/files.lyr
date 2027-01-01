@@ -262,7 +262,10 @@ let lower_file : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
             2
           )
           | _  -> 1;
-        file_signed e f (emit_rt_call_n e f part vl count 1 at) at
+        let ans := emit_rt_call_n e f part vl count 1 at;
+        match part - rt_load < 3 with
+          | true  -> file_signed_ptr e f ans at
+          | false -> file_signed     e f ans at
       )
   )
 
@@ -361,7 +364,7 @@ let lower_closed : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | true  -> (
         let vl    := ir_vlist_push e f file at;
         let error := emit_rt_call_n e f file_close vl 1 1 at;
-        let fine  := emit_binary e f op_eq error (emit_const32 e f 0 at) at;
+        let fine  := emit_bin_k e f op_eq error 0 at;
         coda_two_i32 e f fine (emit_const32 e f host_no_stream at) at
       )
   )
@@ -394,12 +397,12 @@ let file_push_place : bytes -> bytes -> u32 -> u32 -> u32 :=
 let file_reason_of : bytes -> bytes -> u32 -> u32 -> u32 :=
   | e f error at -> match in_component f with
     | true  -> error
-    | false -> emit_rt_call_n e f rt_reason (ir_vlist_push e f error at) 1 1 at
+    | false -> emit_rt_one e f rt_reason error 1 at
 
 // The words of a result with nothing in it.
 let file_done : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | e f why at -> (
-    let fine := emit_binary e f op_eq why (emit_const32 e f 0 at) at;
+    let fine := emit_bin_k e f op_eq why 0 at;
     coda_two_i32 e f fine why at
   )
 
@@ -493,13 +496,13 @@ let lower_facts : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | false -> (0, 0)
       | true  -> (
         let why  := file_look e f path follow at;
-        let fine := emit_binary e f op_eq why (emit_const32 e f 0 at) at;
+        let fine := emit_bin_k e f op_eq why 0 at;
         // Four bits for each kind, from the lowest ones on.
         let (record, behind, modes) := match in_component f with
           | true  -> (file_answer, 8, 210375718)
           | false -> (file_record f, 16, 2898805344);
         let kind := emit_load8 e f (emit_const32 e f (record + behind) at) at;
-        let long := emit_binary e f op_shl kind (emit_const32 e f 2 at) at;
+        let long := emit_bin_k e f op_shl kind 2 at;
         let mode := emit_binary e f op_and
           (emit_binary e f op_shr_u (emit_const32 e f modes at) long at)
           (emit_const32 e f 15 at) at;
@@ -508,7 +511,7 @@ let lower_facts : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let size := record + 32;
         let out  := ir_vlist_push e f fine at;
         let _    := ir_vlist_push e f
-          (emit_binary e f op_shl mode (emit_const32 e f 12 at) at) at;
+          (emit_bin_k e f op_shl mode 12 at) at;
         let _ := ir_vlist_push e f rest at;
         let _ := ir_vlist_push e f (emit_load32 e f (emit_const32 e f size at) at) at;
         let _ := ir_vlist_push e f
@@ -584,9 +587,9 @@ let lower_filled :
     match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> (
-        let grow  := ir_new_block e f 0 0 at;
-        let read  := ir_new_block e f 0 0 at;
-        let last  := ir_new_i32_block e f 2;
+        let grow  := ir_empty_block_at e f at;
+        let read  := ir_empty_block_at e f at;
+        let last  := ir_new_i32_block  e f 2;
         let count := match source with
           | fill_random -> most
           | _ -> (
@@ -594,30 +597,30 @@ let lower_filled :
             let cut := emit_const32 e f 262144 at;
             host_either e f (emit_binary e f op_lt_u most cut at) most cut
           );
-        let len_p := heap_addr_at e f vptr 4 at;
+        let len_p := heap_addr_at e f vptr (vec_len_off f) at;
         let len   := emit_load32 e f len_p at;
-        let cap   := emit_load32 e f (heap_addr_at e f vptr 8 at) at;
+        let cap   := vec_load_cap e f vptr at;
         let free  := emit_binary e f op_sub cap len at;
         let zero  := emit_const32 e f 0 at;
         let full  := command_pair e f (emit_const32 e f 12 at) zero;
-        let lost  := ir_new_block e f 0 0 at;
+        let lost  := ir_empty_block_at e f at;
         let _     := host_when e f (emit_binary e f op_lt_u free count at) grow read;
         let _     := ir_enter_block f grow;
         let need  := file_room_needed e f len count at;
         let _     := native_vec_grow e f lost vptr len cap need at;
-        let _     := ir_end_jump f read 0 0;
+        let _     := ir_jump f read;
         let _     := ir_enter_block f lost;
         let _     := ir_end_jump f last full 2;
         let _     := ir_enter_block f read;
-        let next  := emit_binary e f op_add (emit_load32 e f vptr at) len at;
-        let good  := ir_new_block e f 0 0 at;
+        let next  := ptr_add_u32 e f (emit_load_ptr e f vptr at) len at;
+        let good  := ir_empty_block_at e f at;
         let came  := file_fill e f source file next (count, most) good last at;
         let sum   := emit_binary e f op_add len came at;
-        let _     := emit_store32 e f (heap_addr_at e f vptr 4 at) sum at;
+        let _     := vec_store_len e f vptr sum at;
         let _     := ir_end_jump f last (command_pair e f zero came) 2;
         let _     := ir_enter_block     f last;
         let why   := ir_blk_args_vstart f last;
-        let fine  := emit_binary e f op_eq why (emit_const32 e f 0 at) at;
+        let fine  := emit_bin_k e f op_eq why 0 at;
         let out   := ir_vlist_push e f fine at;
         let _     := ir_vlist_push e f (why + 1) at;
         let _     := ir_vlist_push e f why at;
