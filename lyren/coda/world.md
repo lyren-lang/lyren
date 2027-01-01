@@ -48,6 +48,8 @@ caller, and [world_give.lyr](world_give.lyr) the other way round.
 | `(a, b)`, `(x : a, y : b)`, records | `tuple<a, b>`, `record { x: a, y: b }` | The same fields in the same order |
 | Sums | `enum`, `variant` | Each case has words of its own here, and there they share them |
 
+- The tag of a sum whose cases hold nothing goes through as it is, so an `enum` costs the same
+  with a thousand cases as with two.
 - A list is copied only if its items have other bytes on the two sides, as texts and options
   do. What is no larger inside takes the place of the caller's items.
 - A `()` is no type of WIT. As an input, a result or what a case holds it is left out.
