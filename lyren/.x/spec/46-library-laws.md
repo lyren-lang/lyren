@@ -92,7 +92,7 @@ In [`env.std.iter.pull`](../../std/next/iter.md#selecting-items), adapters trans
 | `inspect visit` | Borrow `x` | Run `visit`, emit `x` unchanged |
 
 Sinks consume sources ignoring skips (effects include pulls, callbacks, cleanup, and divergence on skip-only sources; propagate failures before further pulls; drop discarded items before next pull; close once on early exit; no collection needed):
-- `nth n`: returns `some` at 0-based `u32` index `n` (or `none`); `find_map f = filter_map f |> nth 0`.
+- `nth n`: returns `some` at 0-based `u32` index `n` (or `none`); `find_map f = (filter_map f |> nth 0)`.
 - `all p`: borrows each item, stops with `false` on first `false`, `true` on exhaustion.
 - `reduce join` (see [left reduction](#fold-consumers)) and `last` (picks later item): `none` on empty.
 - `min_by order` / `max_by order`: reduce with `smaller`/`larger` using pure `order` (first min / last max; `none` on empty).

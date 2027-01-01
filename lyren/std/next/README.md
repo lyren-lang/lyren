@@ -270,7 +270,7 @@ value "Ada"
 | `min x y`, `max x y`, `clamp a b x` | Convenience helpers for `u32` (`clamp` accepts bounds in either order) |
 
 - `then`, `smaller`, and `larger` take orders over borrowed `ref` values so inputs are not moved; `smaller` + `larger` return each equal input once. Floating-point numbers have no order here because NaN is unordered.
-- Laws for total orders `o`, `p`, `r`: `reversed (reversed o) = o`, `o |> then p |> then r = o |> then (p |> then r)`, `reversed (o |> then p) = reversed o |> then (reversed p)`.
+- Laws for total orders `o`, `p`, `r`: `reversed (reversed o) = o`, `(o |> then p |> then r) = (o |> then (p |> then r))`, `reversed (o |> then p) = (reversed o |> then (reversed p))`.
 - Tests: [orders.lyr](../../../tests/next/cmp/orders.lyr), [laws.lyr](../../../tests/next/cmp/laws.lyr), [choices.lyr](../../../tests/next/cmp/choices.lyr) (native, all pairs/triples of 12 values), [lengths.lyr](../../../tests/next/cmp/lengths.lyr) (texts up to 16 bytes, evaluator + native), [table.lyr](../../../tests/next/cmp/table.lyr) (Python tuple order), and [mixed.lyr](../../../tests/next/cmp/mixed.lyr) (type error mixing team/player orders).
 
 ## Still missing
