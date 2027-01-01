@@ -12,6 +12,15 @@ let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
+// Unlike a mutable place this has one flag, see part_whole. The destructor
+// reads the protected projections and drops any boxes still in the record.
+let dr_kind_guard := 16
+
+let dr_in_place : u32 -> bool :=
+  | kind -> match kind = dr_kind_place with
+    | true  -> true
+    | false -> kind = dr_kind_guard
+
 // Select all leaves when closing the scope.
 let part_all := 4294967295
 
@@ -39,26 +48,58 @@ let take_part : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e f node vs count at -> match part_entry b e f node with
     | 0    -> 0
     | slot -> (
-      let row  := dr_entry_row (slot - 1);
-      let kind := load_word f row;
-      let from := part_words b e f node at;
-      let held := match kind with
-        | k when k = dr_kind_val   -> match load_word f (row + 16) < from + count with
-          | true  -> false
-          | false -> vs = load_word f (row + 12) + from
-        | k when k = dr_kind_place -> true
-        | _                        -> false;
-      let leaves := part_fill e f (load_word f (row + 4)) at;
-      let mask   := part_mask f from (from + count) 0 leaves;
-      match true with
+      let row := dr_entry_row (slot - 1);
+      match load_word f row with
         | _ when load_word f (row + 20) = 0 -> 0
-        | _ when part_empty mask            -> 0
-        | _ when opposite held              -> 0
-        | _ -> (
-          let _ := part_leave e f row mask (part_full leaves) at;
-          kind
-        )
+        | kind when kind = dr_kind_guard    -> take_guarded_part b e f node row at
+        | kind -> take_leaves b e f node vs count row kind at
     )
+
+// The checked field is already in registers. Clear only its storage.
+// A box drop skips a zero address, including inside a nested record.
+// The nominal drop still runs even if no owned field remains.
+let take_guarded_part : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node row at -> (
+    let (addr, ty) := guarded_part b e f node row at;
+    let size := emit_const32 e f (coda_layout_size e ty at) at;
+    let _    := emit_fill e f addr (emit_const32 e f 0 at) size at;
+    dr_kind_val
+  )
+
+// part_entry found a name under projections. Follow just that path,
+// without asking coda_close to lower expressions a second time.
+let guarded_part :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node row at -> (
+    let part := unwrapped b node;
+    match node_kind b part = tree_select with
+      | false -> (load_word f (row + 12), load_word f (row + 4))
+      | true  -> (
+        let (addr, ty) := guarded_part b e f (first_child b part) row at;
+        place_part b e f addr ty (second_child b part) at
+      )
+  )
+
+let take_leaves :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e f node vs count row kind at -> (
+    let from := part_words b e f node at;
+    let held := match kind with
+      | k when k = dr_kind_val   -> match load_word f (row + 16) < from + count with
+        | true  -> false
+        | false -> vs = load_word f (row + 12) + from
+      | k when k = dr_kind_place -> true
+      | _                        -> false;
+    let leaves := part_fill e f (load_word f (row + 4)) at;
+    let mask   := part_mask f from (from + count) 0 leaves;
+    match true with
+      | _ when part_empty mask -> 0
+      | _ when opposite held   -> 0
+      | _ -> (
+        let _ := part_leave e f row mask (part_full leaves) at;
+        kind
+      )
+  )
 
 // The entry of the local that a field, or a field of a field, is in, or 0. Parentheses
 // can stand around each of them, as in lower_place_addr.
