@@ -7,7 +7,7 @@ let env.package.dependent.arena
 let env.package.dependent.arena.(first, second, tag_of, third)
 let env.package.dependent.kernel_calls.(bind_argument)
 let env.package.dependent.kernel_sums.(last_codomain)
-let env.package.dependent.pairs.(local_argument)
+let env.package.dependent.pairs.(read_part)
 let env.package.dependent.solutions.(matched, solving)
 let env.package.dependent.substitution.(opened)
 let env.package.dependent.terms
@@ -115,7 +115,7 @@ let evidence :
       | 11 when tag_of b arg = 20   -> reverse_into acc []
       | 11 when tells b wait ty     -> []
       | 11 -> (
-        let next := match later_type b env arg 0 with
+        let next := match later_type b env arg [] with
           | 0      -> acc
           | actual -> [(second b ty, actual), ..acc];
         evidence b env (third b ty) rest goal wait next
@@ -129,39 +129,52 @@ let tells : bytes -> u32 -> u32 -> bool :=
     | 0 -> false
     | _ -> terms.scan b wait 0 (second b ty) 48 = 0
 
-// Only read a local head and the number of positional arguments.
-// An unchecked argument cannot be substituted into the result.
-let later_type : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b env arg count -> match tag_of b arg with
-    | 10 when tag_of b (second b arg) = 20 -> 0
-    | 10 -> later_type b env (first b arg) (count + 1)
-    | _  -> (
-      let local := local_argument b env arg [];
+// Read a chain of projections and positional calls from a local name.
+// No argument is checked or substituted here. Its ordinary check will
+// still record references and charge uses at the right multiplier.
+let later_type : bytes -> u32 -> u32 -> [u32] -> u32 :=
+  | b env arg parts -> match tag_of b arg with
+    | 1 -> (
+      let local := terms.lookup b env 0 arg;
       match tag_of b local with
-        | 19 -> (
-          let ty := second b local;
-          fixed_result b ty (after_inputs b ty count)
-        )
+        | 19 -> later_parts b (first b local) (second b local) parts []
         | _  -> 0
     )
+    | 10 when tag_of b (second b arg) = 20 -> 0
+    | 10 -> later_type b env (first b arg) [arg, ..parts]
+    | 48 -> later_type b env (first b arg) [arg, ..parts]
+    | 80 -> later_type b env (first b arg) [arg, ..parts]
+    | _  -> 0
 
-let after_inputs : bytes -> u32 -> u32 -> u32 :=
-  | b ty count -> match count with
-    | 0 -> ty
-    | _ -> match tag_of b ty with
+// A call has no checked value yet. If a projection needs a receiver,
+// give it a fresh key. Neither that key nor any applied binder may
+// occur in the final type, even when an intermediate field uses it.
+let later_parts : bytes -> u32 -> u32 -> [u32] -> [u32] -> u32 :=
+  | b value ty parts keys -> match parts with
+    | [] -> fixed_result b ty keys
+    | [part, ..rest] -> match tag_of b ty with
       | 11 when implicit_input b ty -> 0
-      | 11 -> after_inputs b (third b ty) (count - 1)
+      | 11 when tag_of b part = 10  ->
+        later_parts b 0 (third b ty) rest [first b ty, ..keys]
+      | 46 when tag_of b part = 10  -> 0
+      | 46 when value = 0 -> (
+        let key := terms.fresh b;
+        later_parts b key ty parts [key, ..keys]
+      )
+      | 46 -> (
+        let next := read_part b ty value part;
+        match tag_of b next with
+          | 19 -> later_parts b (first b next) (second b next) rest keys
+          | _  -> 0
+      )
       | _  -> 0
 
-// An intervening input may depend on an earlier one. Only the
-// result at this arity has to be independent of all applied inputs.
-let fixed_result : bytes -> u32 -> u32 -> u32 :=
-  | b ty result -> match result with
-    | 0 -> 0
-    | _ when ty = result -> result
-    | _ when 0 < terms.scan b (first b ty) 0 result 48 ->
-      fixed_result b (third b ty) result
-    | _                                                -> 0
+let fixed_result : bytes -> u32 -> [u32] -> u32 :=
+  | b ty keys -> match keys with
+    | [] -> ty
+    | [key, ..rest] -> match terms.scan b key 0 ty 48 with
+      | 0 -> 0
+      | _ -> fixed_result b ty rest
 
 let reverse_into : [(u32, u32)] -> [(u32, u32)] -> [(u32, u32)] :=
   | pairs acc -> match pairs with
