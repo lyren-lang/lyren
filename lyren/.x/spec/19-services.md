@@ -234,9 +234,9 @@ mapped address space, resident pages and callback costs. A dynamic mapping
 still counts as a [reservation](#capability-checks). A backend must first
 secure an aligned range disjoint from live storage and guard pages, and
 restore any promised zero backing before reuse. Until it can, return
-`ok none` for nonempty files. For [#8625](https://github.com/lyren-lang/lyren/issues/8625)
-compare the same scan and output with only the input path changed.
-Include open, page faults and cleanup, with cold and warm data separately.
+`ok none` for nonempty files. To compare it with another way of reading, use the same scan
+and output with only the input path changed. Include open, page faults and cleanup, with cold
+and warm data separately.
 See the [callback cases](../tests/effects/host/opened.lyr).
 
 ### Traversal and transfer

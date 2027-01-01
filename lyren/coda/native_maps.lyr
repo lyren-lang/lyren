@@ -1,0 +1,262 @@
+// How a program for Linux or macOS reads a file without a copy: the system puts the pages of
+// the file into the memory of the module. map_read of ../std/fs/fs.lyr lends them to one
+// function and gives them back behind it.
+//
+// The pages need a place that nobody else uses, so they take a block of the heap that is long
+// enough to start at a multiple of 64 KiB inside of it. No page of a system here is larger.
+// The block begins with the length of the file and the address of its first byte, which the
+// system never touches. Its address stands for the view:
+//
+//   block   length, address        written, and only this page is real
+//           up to 64 KiB           unused
+//   64 KiB  the pages of the file  a whole number of pages, with zeros behind the file
+//           up to 64 KiB           unused
+//
+// Behind the function the same pages become zeros again that nobody has written, as the heap
+// expects them, and then the block goes back.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The number of a view among the owners of drops.lyr.
+let dr_kind_map := 15
+
+let map_align   := 65536
+
+// What the block has more than the file.
+let map_spare := 131072
+
+// ENOSYS, for what cannot be mapped. fs.lyr makes `ok none` of it.
+let map_never := 38
+
+// PROT_READ, and MAP_PRIVATE | MAP_FIXED, which both systems number alike. Up to 64 MiB
+// Linux fills in all pages at once with MAP_POPULATE, which costs half as much as a fault for
+// every few of them.
+let map_reads    := 1
+
+let map_private  := 18
+
+let map_populate := 32768
+
+let map_at_once  := 67108864
+
+// MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS | MAP_NORESERVE of Linux.
+let linux_zeros := 16434
+
+let map_origin : bytes -> host_origin :=
+  | o -> match host_on_arm o with
+    | true  -> host_system 222
+    | false -> host_system 9
+
+let maps_emit_parts : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let _ := match host_is_needed o rt_map_open with
+      | true  -> maps_emit_open b e o f
+      | false -> 0;
+    match host_is_needed o rt_map_drop with
+      | true  -> maps_emit_drop b e o f
+      | false -> 0
+  )
+
+// rt_map_open(file) -> i32: the block of a view, or 0 minus the number of an error.
+let maps_emit_open : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let file  := ir_begin_words e f 1 1;
+    let size  := maps_size e f file;
+    let some  := ir_empty_block e f;
+    let empty := ir_empty_block e f;
+    let _     := host_when e f size some empty;
+    let _     := ir_enter_block f empty;
+    let small := maps_block e f (emit_const32 e f 16 0);
+    let _     := maps_note e f small size small;
+    let _     := host_return e f small;
+    let _     := ir_enter_block f some;
+    let block := maps_block e f (file_plus e f size map_spare);
+    let first := file_plus e f block (map_align + 15);
+    let high  := emit_const32 e f (0 - map_align) 0;
+    let at    := emit_binary e f op_and first high 0;
+    let _     := maps_note e f block size at;
+    let flags := match host_on_mac o with
+      | true  -> emit_const32 e f map_private 0
+      | false -> (
+        let most := emit_const32 e f map_at_once 0;
+        let all  := emit_const32 e f (map_private + map_populate) 0;
+        host_either e f (emit_binary e f op_lt_u most size 0)
+          (emit_const32 e f map_private 0) all
+      );
+    let reads := emit_const32 e f map_reads 0;
+    let why   := maps_call e f at size reads flags file;
+    let good  := ir_empty_block e f;
+    let lost  := ir_empty_block e f;
+    let _     := host_when e f why lost good;
+    let _     := ir_enter_block f good;
+    let _     := host_return e f block;
+    let _     := ir_enter_block f lost;
+    let _     := emit_rt_call_n e f rt_map_drop (ir_vlist_push e f block 0) 1 0 0;
+    let _     := host_return e f (file_minus e f why);
+    exact_add b e o f rt_map_open
+  )
+
+// The length of a regular file that the heap has room for. The function ends for any other.
+let maps_size : bytes -> bytes -> u32 -> u32 :=
+  | e f file -> (
+    let facts := emit_const32 e f native_facts_at 0;
+    let vl    := ir_vlist_push e f file  0;
+    let _     := ir_vlist_push e f facts 0;
+    let _     := ir_vlist_push e f (emit_const32 e f 144 0) 0;
+    let raw   := emit_rt_call_n e f native_fstat vl 3 1 0;
+    let (mode, size_at) := match native_on_mac f with
+      | true  -> (
+        let _ := native_tell_lost e f raw;
+        (emit_load16 e f (file_plus e f facts 4) 0, 96)
+      )
+      | false -> (
+        let why := emit_unary e f op_wrap raw 0;
+        let _   := native_leave e f (file_below_zero e f why) why;
+        (emit_load32 e f (file_plus e f facts (linux_mode_of f)) 0, 48)
+      );
+    let kind  := emit_binary e f op_and mode (emit_const32 e f 61440 0) 0;
+    let other := emit_binary e f op_ne  kind (emit_const32 e f 32768 0) 0;
+    let _     := native_leave e f other (emit_const32 e f (0 - map_never) 0);
+    let size  := emit_load32 e f (file_plus e f facts size_at) 0;
+    let above := emit_load32 e f (file_plus e f facts (size_at + 4)) 0;
+    let none  := emit_const32 e f (0 - 12) 0;
+    let _     := native_leave e f above none;
+    let most  := emit_const32 e f (buffer_most f - map_spare) 0;
+    let _     := native_leave e f (emit_binary e f op_lt_u most size 0) none;
+    size
+  )
+
+// A block of the heap, whose class the length tells again when it goes back. The function
+// ends without room for it.
+let maps_block : bytes -> bytes -> u32 -> u32 :=
+  | e f count -> (
+    let block := req_emit_alloc_dyn e f count 1 1 0;
+    let none  := emit_binary e f op_eq block (emit_const32 e f 0 0) 0;
+    let _     := native_leave e f none (emit_const32 e f (0 - 12) 0);
+    block
+  )
+
+let maps_note : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f block size at -> (
+    let _ := emit_store32 e f block size 0;
+    emit_store32 e f (file_plus e f block 4) at 0
+  )
+
+// Call mmap for pages at a place, and give the number of its error or 0.
+let maps_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f at size way flags file -> (
+    let args := ir_vlist_push e f at 0;
+    let none := emit_const64 e f 0 0 0;
+    match native_on_mac f with
+      | false -> (
+        let _    := ir_vlist_push e f size  0;
+        let _    := ir_vlist_push e f size  0;
+        let _    := ir_vlist_push e f way   0;
+        let _    := ir_vlist_push e f flags 0;
+        let _    := ir_vlist_push e f file  0;
+        let _    := ir_vlist_push e f none  0;
+        let said := emit_rt_call_n e f map_call args 7 1 0;
+        let lost := emit_binary e f op_lt_s said none 0;
+        let why  := file_minus e f (emit_unary e f op_wrap said 0);
+        host_either e f lost why (emit_const32 e f 0 0)
+      )
+      | true  -> (
+        let _    := ir_vlist_push e f (emit_unary e f op_extend_u size 0) 0;
+        let _    := ir_vlist_push e f size  0;
+        let _    := ir_vlist_push e f way   0;
+        let _    := ir_vlist_push e f flags 0;
+        let _    := ir_vlist_push e f file  0;
+        let _    := ir_vlist_push e f none  0;
+        let said := emit_rt_call_n e f pages_call args 7 1 0;
+        let fine := ir_empty_block e f;
+        let lost := ir_empty_block e f;
+        let done := ir_new_i32_block e f 1;
+        let gone := emit_binary e f op_eq (emit_unary e f op_wrap said 0)
+          (emit_const32 e f 4294967295 0) 0;
+        let _   := host_when e f gone lost fine;
+        let _   := ir_enter_block f fine;
+        let _   := ir_end_jump f done (ir_vlist_push e f (emit_const32 e f 0 0) 0) 1;
+        let _   := ir_enter_block f lost;
+        let why := file_minus e f (emit_rt_call_n e f native_why 0 0 1 0);
+        let _   := ir_end_jump f done (ir_vlist_push e f why 0) 1;
+        let _   := ir_enter_block f done;
+        ir_blk_args_vstart f done
+      )
+  )
+
+// rt_map_drop(block): zeros take the place of the file, and the block goes back. A system that
+// does not give them has no memory left for the program.
+let maps_emit_drop : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let block := ir_begin_words e f 1 0;
+    let size  := emit_load32 e f block 0;
+    let some  := ir_empty_block e f;
+    let empty := ir_empty_block e f;
+    let _     := host_when e f size some empty;
+    let _     := ir_enter_block f empty;
+    let _     := req_emit_free_dyn e f block (emit_const32 e f 16 0) 1 1 0;
+    let _     := ir_end_return f 0 0;
+    let _     := ir_enter_block f some;
+    let at    := emit_load32 e f (file_plus e f block 4) 0;
+    let flags := emit_const32 e f (match host_on_mac o with
+      | true  -> mac_fixed_zeros
+      | false -> linux_zeros) 0;
+    let both := emit_const32 e f mac_read_write 0;
+    let none := emit_const32 e f 4294967295     0;
+    let why  := maps_call e f at size both flags none;
+    let good := ir_empty_block e f;
+    let lost := ir_empty_block e f;
+    let _    := host_when e f why lost good;
+    let _    := ir_enter_block f lost;
+    let _    := ir_end_trap f;
+    let _    := ir_enter_block f good;
+    let _    := req_emit_free_dyn e f block (file_plus e f size map_spare) 1 1 0;
+    let _    := ir_end_return f 0 0;
+    exact_add b e o f rt_map_drop
+  )
+
+let lower_map_open : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let file := lower_scalar b e f arg at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let held := emit_rt_call_n e f rt_map_open (ir_vlist_push e f file at) 1 1 at;
+        file_signed e f held at
+      )
+  )
+
+let lower_map_bytes : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let block := lower_scalar b e f arg at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let size  := emit_load32 e f block at;
+        let first := emit_load32 e f (heap_addr_at e f block 4 at) at;
+        (command_pair e f first size, 2)
+      )
+  )
+
+let lower_map_drop : bytes -> bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b e f arg at -> (
+    let block := lower_scalar b e f arg at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> (
+        let _ := emit_rt_call_n e f rt_map_drop (ir_vlist_push e f block at) 1 0 at;
+        coda_two_i32 e f (emit_const32 e f 1 at) (emit_const32 e f 0 at) at
+      )
+  )
+
+// WASI has no such call. Nobody asks for the bytes of a view or drops one then.
+let lower_no_map : bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b e f arg opens at -> (
+    let _ := lower_scalar b e f arg at;
+    match ir_goes_on e f with
+      | false -> (0, 0)
+      | true  -> match opens with
+        | true  -> file_signed e f (emit_const32 e f (0 - map_never) at) at
+        | false -> coda_two_i32 e f (emit_const32 e f 1 at) (emit_const32 e f 0 at) at
+    )

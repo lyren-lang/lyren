@@ -23,6 +23,7 @@ reads it again 3,070. As [components](#a-component) of WASI 0.3 they take 1,239 
 | [native_writes.lyr](native_writes.lyr) | Writing and changing files on Linux or macOS |
 | [native_folders.lyr](native_folders.lyr) | Folders, links and the running folder there |
 | [native_lists.lyr](native_lists.lyr) | The facts of many entries at once on macOS |
+| [native_maps.lyr](native_maps.lyr) | The pages of a file as the bytes of a view on Linux and macOS |
 | [native_trees.lyr](native_trees.lyr) | Copying a file and removing a folder with all in it there |
 
 What a program sees is that of the [generator](../generate/program.md), and
@@ -47,6 +48,7 @@ imports these functions of the system, each only if something calls it:
 | Folder entries | `linux 217` | `c "__getdirentries64"` |
 | Facts of many entries | None | `c "getattrlistbulk"` |
 | Open file metadata | `linux 5` | `c "fstat"` |
+| Map a file, and take it out again | `linux 9` | `c "mmap"` |
 | Open or remove below an open folder | `linux 257`, `263` | `c "openat"`, `"unlinkat"` |
 | Read a link, ask for the running folder | `linux 89`, `79` | `c "readlink"`, `"getcwd"` |
 | Write | `linux 1` | `c "write"` |
@@ -103,6 +105,17 @@ no call of the system reads single bytes:
 
 A path with a zero byte gives the error 22 before the system sees it. One with more than 4,095
 bytes gives that for a long name. On macOS a read that a signal broke off starts again.
+
+## Views of files
+
+`map_open` of a program for Linux or macOS takes a block of the heap with 128 KiB more than the
+file and calls `mmap` with `MAP_FIXED` for the pages from the first multiple of 64 KiB in it on.
+They can only be read. Up to 64 MiB Linux fills them in at once with `MAP_POPULATE`. `drop_map`
+puts pages without a file in their place, which are zeros, and gives the block back. So the
+heap finds what it expects, and two views, or a view and a vec, never share a page.
+
+`with defer (drop_map view)` keeps the view among the [owners](drops.lyr) of the function, as
+`close_file` does for a file. So each way out of the function that reads it ends the view.
 
 ## Errors
 

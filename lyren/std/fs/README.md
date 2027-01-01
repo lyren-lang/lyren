@@ -220,9 +220,11 @@ at once.
 ## A file as one view
 
 `map_read` lends the bytes of a whole file to a function, as
-[chapter 19](../../.x/spec/19-services.md#read-only-file-views) says. **No target maps
-files yet.** So for a file with bytes in it the answer is `ok none`, and the function
-does not run. Read such a file with `open` or `read_into`.
+[chapter 19](../../.x/spec/19-services.md#read-only-file-views) says. A program that the
+direct compiler makes for Linux or macOS gets the pages of the file from the system, without a
+copy. On WASI, in the evaluator and in a program of the
+[generator](../../generate/program.md) nothing maps files. There the answer for a file with
+bytes in it is `ok none`, and the function does not run. Read it with `open` or `read_into` then.
 
 ```lyren
 let env.core.(
@@ -251,6 +253,10 @@ let size : () -> result (option u32) io_error / fs.read :=
 - **Nothing keeps the bytes.** A function that gives back the view or a part of it, in a
   product, a closure or a future, is an [error](../../.x/tests/effects/host/mapped_escapes.lyr),
   and so is one that puts it into a place or a task around the call.
+- **The view lies in the heap of the program**, which takes its length and up to 128 KiB more
+  for that time. A file without room there, or one above 2,000 MiB, gives `err full`.
+- **If the promise is broken** and the file gets shorter, a read behind its new end kills the
+  program with a signal of the system, and no status or text of Lyren says so.
 - The file is looked at by its path and then opened. If another program puts a second
   file there in between, the answer may be about the first one.
 

@@ -39,6 +39,9 @@ at its colon, as [EFF.HOST.002](../.x/tests/effects/host/operations.lyr) shows.
 | `open_file` | `ref string -> result u32 u32 / fs.read` | Opens a file to read it, and gives the number that stands for it |
 | `pour_open` | `u32 -> u32 -> mut (vec u8) -> result u32 u32 / alloc, fs.read, state` | As `pour_input`, for the open file with the first number |
 | `close_file` | `u32 -> result () u32 / fs.read` | Closes the file, and the number may stand for another one later |
+| `map_open` | `u32 -> result u32 u32 / fs.read` | Puts the open file with this number into the memory of the program and gives a number for the view. `err 38` says that the target or this file has no such view, and `err 12` that there is no room |
+| `map_bytes` | `u32 -> bytes / fs.read` | The bytes of a view. They end with `drop_map`, so only [`fs.map_read`](../std/fs/fs.lyr) should ask |
+| `drop_map` | `u32 -> result () u32 / fs.read` | Ends the view |
 | `pour_random` | `u32 -> mut (vec u8) -> result u32 u32 / alloc, random, state` | The same for as many bytes that nobody can guess as the first input says |
 | `take_text` | `ref string -> result string u32 / fs.read` | The text of a file, or `err 84` if it is no UTF-8 |
 | `take_facts` | `u32 -> ref string -> result (u32, u32, u32, u32, u32, u32) u32 / fs.read` | The mode, the nanoseconds of the last change, the size and the seconds of that change. The last two are two words each, the low one first. A first input of 1 goes along a link and 0 does not |
