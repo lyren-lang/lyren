@@ -1,0 +1,329 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(back)
+let env.cases.(void, absurd, by_cases, same_or_not)
+let env.sets.(
+  flag, is_on, equal, either, both, either_first, either_second, both_least,
+  either_cases, both_cases, below, rows, walk,
+)
+
+// Warshall's algorithm finds which vertices of a graph reach which. Round k + 1 adds
+// an edge from i to j when round k leads from i to k and from k to j. Round k then
+// has the pairs joined by a walk whose vertices between are below k, and round n the
+// pairs joined by any walk in a graph on n vertices. Compilers use the closure for
+// the calls a function can reach, and databases for recursive queries. Mathlib has
+// `Relation.TransGen`, but no counterpart of the algorithm was found.
+let {pub} closure : rows -> nat -> rows :=
+  | r k ->
+    elim (| (k : nat) -> rows) r (
+      | (k : nat) (w : rows) (i j : nat) -> either (w i j) (both (w i k) (w k j))
+    ) k
+
+// Round k has j in row i.
+let {pub} linked : rows -> nat -> nat -> nat -> type 0 :=
+  | r k i j -> is_on (closure r k i j)
+
+// i reaches j by edges of r, and each vertex between is below k. This is
+// `Relation.TransGen` with a bound on the vertices between.
+let {pub} through :=
+  | (r : rows) (k : nat) : (nat -> nat -> type 0) -> (
+    | edge {i j : nat} (is_on (r i j)) : through r k i j
+    | step {i m j : nat} (is_on (r i m), m < k, through r k m j) : through r k i j
+  )
+
+let moved : ∀ (f : nat -> type 0) (x y : nat) -> x = y -> f x -> f y := opaque
+  | f x y e h -> elim (| (z : nat) (q : x = z) -> f z) h e
+
+let up : ∀ (m k : nat) -> m < k -> m < k + 1 := opaque
+  | m k l -> l
+
+let first_on : ∀ (b c : flag) -> is_on b -> is_on (either b c) := opaque
+  | b c h -> h + either_first b c
+
+let second_on : ∀ (b c : flag) -> is_on c -> is_on (either b c) := opaque
+  | b c h -> h + either_second b c
+
+let both_on : ∀ (b c : flag) -> is_on b -> is_on c -> is_on (both b c) := opaque
+  | b c h g -> h + g + both_least b c
+
+// No round loses a pair.
+let {pub} grows :
+  ∀ (r : rows) (k i j : nat) -> linked r k i j -> linked r (k + 1) i j :=
+  | r k i j h -> first_on (closure r k i j) (both (closure r k i k) (closure r k k j)) h
+
+let {pub} from_edge : ∀ (r : rows) (k i j : nat) -> is_on (r i j) -> linked r k i j :=
+  opaque
+    | r k i j e ->
+      elim (| (k : nat) -> linked r k i j) e (
+        | (k : nat) (h : linked r k i j) -> grows r k i j h
+      ) k
+
+// A round leads to k through k only if the round before leads there already.
+let lower_left : ∀ (r : rows) (k i : nat) -> linked r (k + 1) i k -> linked r k i k :=
+  opaque
+    | r k i ->
+      either_cases (linked r k i k) (closure r k i k) (
+        both (closure r k i k) (closure r k k k)
+      ) (| h -> h) (
+        both_cases (linked r k i k) (closure r k i k) (closure r k k k) (| h g -> h)
+      )
+
+let lower_right : ∀ (r : rows) (k j : nat) -> linked r (k + 1) k j -> linked r k k j :=
+  opaque
+    | r k j ->
+      either_cases (linked r k k j) (closure r k k j) (
+        both (closure r k k k) (closure r k k j)
+      ) (| h -> h) (
+        both_cases (linked r k k j) (closure r k k k) (closure r k k j) (| g h -> h)
+      )
+
+let via :
+  ∀ (r : rows) (k i j : nat) ->
+    linked r k i k -> linked r k k j -> linked r (k + 1) i j :=
+  | r k i j a b ->
+    second_on (closure r k i j) (both (closure r k i k) (closure r k k j)) (
+      both_on (closure r k i k) (closure r k k j) a b
+    )
+
+let chained : rows -> nat -> type 0 :=
+  | r k ->
+    ∀ (i m j : nat) -> m < k -> linked r k i m -> linked r k m j -> linked r k i j
+
+// Through k itself, the new pairs come from the round before.
+let at_k :
+  ∀ (r : rows) (k i m j : nat) ->
+    m = k -> linked r (k + 1) i m -> linked r (k + 1) m j -> linked r (k + 1) i j :=
+  opaque
+    | r k i m j e a b ->
+      via r k i j (
+        lower_left r k i (moved (| (z : nat) -> linked r (k + 1) i z) m k e a)
+      ) (lower_right r k j (moved (| (z : nat) -> linked r (k + 1) z j) m k e b))
+
+// Through a vertex below k, each of the two pairs comes from round k in one of two
+// ways.
+let apart :
+  ∀ (r : rows) (k : nat) ->
+    chained r k ->
+    ∀ (i m j : nat) ->
+    m < k -> linked r (k + 1) i m -> linked r (k + 1) m j -> linked r (k + 1) i j :=
+  opaque
+    | r k h i m j l a b ->
+      either_cases (linked r (k + 1) i j) (closure r k i m) (
+        both (closure r k i k) (closure r k k m)
+      ) (
+        | (x : linked r k i m) ->
+          either_cases (linked r (k + 1) i j) (closure r k m j) (
+            both (closure r k m k) (closure r k k j)
+          ) (| (y : linked r k m j) -> grows r k i j (h i m j l x y)) (
+            both_cases (linked r (k + 1) i j) (closure r k m k) (closure r k k j) (
+              | (y : linked r k m k) (z : linked r k k j) ->
+                via r k i j (h i m k l x y) z
+            )
+          ) b
+      ) (
+        both_cases (linked r (k + 1) i j) (closure r k i k) (closure r k k m) (
+          | (x : linked r k i k) (w : linked r k k m) ->
+            either_cases (linked r (k + 1) i j) (closure r k m j) (
+              both (closure r k m k) (closure r k k j)
+            ) (| (y : linked r k m j) -> via r k i j x (h k m j l w y)) (
+              both_cases (linked r (k + 1) i j) (closure r k m k) (closure r k k j) (
+                | (y : linked r k m k) (z : linked r k k j) -> via r k i j x z
+              )
+            ) b
+        )
+      ) a
+
+// Each round is transitive through the vertices below its number.
+let {pub} chain : ∀ (r : rows) (k : nat) -> chained r k := opaque
+  | r k ->
+    elim (| (k : nat) -> chained r k) (| i m j l a b -> absurd (linked r 0 i j) l) (
+      | (k : nat) (h : chained r k) (i m j : nat) (l : m < k + 1)
+        (a : linked r (k + 1) i m) (b : linked r (k + 1) m j) ->
+          by_cases (linked r (k + 1) i j) (same_or_not m k) (
+            | (e : m = k) -> at_k r k i m j e a b
+          ) (| (d : m = k -> void) -> apart r k h i m j (below m k l d) a b)
+    ) k
+
+let {pub} widen :
+  ∀ (r : rows) (k i j : nat) -> through r k i j -> through r (k + 1) i j := opaque
+    | r k i j t ->
+      elim (
+        | (i j : nat) (t : through r k i j) -> through r (k + 1) i j
+      ) (| {i j : nat} (e : is_on (r i j)) -> edge e) (
+        | {i m j : nat} (p : (is_on (r i m), m < k, through r k m j))
+          (h : through r (k + 1) m j) -> step (p.0, up m k p.1.0, h)
+      ) t
+
+// Two such walks make one when the vertex between them is below k.
+let {pub} joined :
+  ∀ (r : rows) (k i m j : nat) ->
+    through r k i m -> m < k -> through r k m j -> through r k i j := opaque
+      | r k i m j s ->
+        elim (
+          | (i m : nat) (s : through r k i m) ->
+            m < k -> through r k m j -> through r k i j
+        ) (
+          | {i m : nat} (e : is_on (r i m)) (l : m < k) (t : through r k m j) ->
+            step (e, l, t)
+        ) (
+          | {i w m : nat} (p : (is_on (r i w), w < k, through r k w m))
+            (h : m < k -> through r k m j -> through r k w j) (l : m < k)
+            (t : through r k m j) -> step (p.0, p.1.0, h l t)
+        ) s
+
+// Each pair of round k has such a walk.
+let {pub} sound : ∀ (r : rows) (k i j : nat) -> linked r k i j -> through r k i j :=
+  opaque
+    | r k ->
+      elim (
+        | (k : nat) -> ∀ (i j : nat) -> linked r k i j -> through r k i j
+      ) (| i j e -> edge e) (
+        | (k : nat) (h : ∀ (i j : nat) -> linked r k i j -> through r k i j)
+          (i j : nat) ->
+            either_cases (through r (k + 1) i j) (closure r k i j) (
+              both (closure r k i k) (closure r k k j)
+            ) (| a -> widen r k i j (h i j a)) (
+              both_cases (through r (k + 1) i j) (closure r k i k) (closure r k k j) (
+                | a b ->
+                  joined r (k + 1) i k j (widen r k i k (h i k a)) refl (
+                    widen r k k j (h k j b)
+                  )
+              )
+            )
+      ) k
+
+// Each such walk gives a pair of round k.
+let {pub} complete : ∀ (r : rows) (k i j : nat) -> through r k i j -> linked r k i j :=
+  opaque
+    | r k i j t ->
+      elim (| (i j : nat) (t : through r k i j) -> linked r k i j) (
+        | {i j : nat} (e : is_on (r i j)) -> from_edge r k i j e
+      ) (
+        | {i m j : nat} (p : (is_on (r i m), m < k, through r k m j))
+          (h : linked r k m j) -> chain r k i m j p.1.0 (from_edge r k i m p.0) h
+      ) t
+
+// Round k is the least relation that contains r and is transitive through the
+// vertices below k.
+let {pub} least :
+  ∀ (r : rows) (k : nat) (s : nat -> nat -> type 0) ->
+    (∀ (i j : nat) -> is_on (r i j) -> s i j) ->
+    (∀ (i m j : nat) -> m < k -> s i m -> s m j -> s i j) ->
+    ∀ (i j : nat) -> linked r k i j -> s i j := opaque
+      | r k s e c i j h ->
+        elim (| (i j : nat) (t : through r k i j) -> s i j) (
+          | {i j : nat} (x : is_on (r i j)) -> e i j x
+        ) (
+          | {i m j : nat} (p : (is_on (r i m), m < k, through r k m j)) (g : s m j) ->
+            c i m j p.1.0 (e i m p.0) g
+        ) (sound r k i j h)
+
+// A walk of at least one step from i to j along numbers below n, as in sets.lyr.
+let {pub} reached : rows -> nat -> nat -> nat -> type 0 :=
+  | r n i j -> (l : nat, p : nat -> nat, walk r n (l + 1) p, p 0 = i, p (l + 1) = j)
+
+// The walk p after one step.
+let rest :
+  ∀ (r : rows) (n l : nat) (p : nat -> nat) ->
+    walk r n (l + 2) p -> walk r n (l + 1) (| (t : nat) -> p (t + 1)) :=
+  | r n l p w -> ((| t b -> w.0 (t + 1) b), (| t b -> w.1 (t + 1) b))
+
+let ahead : rows -> nat -> nat -> type 0 :=
+  | r n l -> ∀ (p : nat -> nat) -> walk r n (l + 1) p -> through r n (p 0) (p (l + 1))
+
+let walk_through : ∀ (r : rows) (n l : nat) -> ahead r n l := opaque
+  | r n l ->
+    elim (| (l : nat) -> ahead r n l) (| p w -> edge (w.1 0 refl)) (
+      | (l : nat) (h : ahead r n l) (p : nat -> nat) (w : walk r n (l + 2) p) ->
+        step (w.1 0 refl, w.0 1 refl, h (| (t : nat) -> p (t + 1)) (rest r n l p w))
+    ) l
+
+// The walk q after a first step from i.
+let {pub} cons : nat -> (nat -> nat) -> nat -> nat :=
+  | i q t -> elim (| (t : nat) -> nat) i (| (t s : nat) -> q t) t
+
+// The walk from i to j in one step.
+let two : nat -> nat -> nat -> nat :=
+  | i j -> cons i (| (t : nat) -> j)
+
+let single :
+  ∀ (r : rows) (n i j : nat) ->
+    i < n -> j < n -> is_on (r i j) -> walk r n 1 (two i j) :=
+  | r n i j a b e -> (
+    elim (| (t : nat) -> t ≤ 1 -> two i j t < n) (| c -> a) (| t s c -> b),
+    elim (| (t : nat) -> t < 1 -> is_on (r (two i j t) (two i j (t + 1)))) (| c -> e) (
+      | t s c -> absurd (is_on (r (two i j (t + 1)) (two i j (t + 2)))) c
+    ),
+  )
+
+let grown :
+  ∀ (r : rows) (n i m l : nat) (q : nat -> nat) ->
+    i < n -> is_on (r i m) -> walk r n (l + 1) q -> q 0 = m ->
+    walk r n (l + 2) (cons i q) :=
+  | r n i m l q a e w f -> (
+    elim (| (t : nat) -> t ≤ l + 2 -> cons i q t < n) (| c -> a) (| t s c -> w.0 t c),
+    elim (
+      | (t : nat) -> t < l + 2 -> is_on (r (cons i q t) (cons i q (t + 1)))
+    ) (
+      | c -> moved (| (z : nat) -> is_on (r i z)) m (q 0) (back f) e
+    ) (| t s c -> w.1 t c),
+  )
+
+let longer :
+  ∀ (r : rows) (n i m j : nat) ->
+    i < n -> is_on (r i m) -> reached r n m j -> reached r n i j :=
+  | r n i m j a e q -> (
+    q.0 + 1,
+    cons i q.1.0,
+    grown r n i m q.0 q.1.0 a e q.1.1.0 q.1.1.1.0,
+    refl,
+    q.1.1.1.1,
+  )
+
+let through_walk :
+  ∀ (r : rows) (n i j : nat) -> through r n i j -> i < n -> j < n -> reached r n i j :=
+  opaque
+    | r n i j t ->
+      elim (| (i j : nat) (t : through r n i j) -> i < n -> j < n -> reached r n i j) (
+        | {i j : nat} (e : is_on (r i j)) (a : i < n) (b : j < n) -> (
+          0,
+          two i j,
+          single r n i j a b e,
+          refl,
+          refl
+        )
+      ) (
+        | {i m j : nat} (p : (is_on (r i m), m < n, through r n m j))
+          (h : m < n -> j < n -> reached r n m j) (a : i < n) (b : j < n) ->
+            longer r n i m j a p.0 (h p.1.0 b)
+      ) t
+
+// After n rounds on a graph on n vertices, row i has the vertices that a walk from i
+// reaches.
+let {pub} warshall :
+  ∀ (r : rows) (n i j : nat) -> i < n -> j < n -> linked r n i j -> reached r n i j :=
+  | r n i j a b h -> through_walk r n i j (sound r n i j h) a b
+
+let {pub} warshall_walk :
+  ∀ (r : rows) (n l : nat) (p : nat -> nat) ->
+    walk r n (l + 1) p -> linked r n (p 0) (p (l + 1)) :=
+  | r n l p w -> complete r n (p 0) (p (l + 1)) (walk_through r n l p w)
+
+// The edges from each i to i + 1. Three rounds lead from 0 to 2 and not back.
+let {pub} line : rows :=
+  | i j -> equal (i + 1) j
+
+let {pub} forward : reached line 3 0 2 := warshall line 3 0 2 refl refl refl
+
+let {pub} no_way_back :
+  ∀ (l : nat) (p : nat -> nat) ->
+    walk line 3 (l + 1) p -> p 0 = 2 -> p (l + 1) = 0 -> void := opaque
+      | l p w a b ->
+        moved (| (z : nat) -> linked line 3 2 z) (p (l + 1)) 0 b (
+          moved (
+            | (z : nat) -> linked line 3 z (p (l + 1))
+          ) (p 0) 2 a (warshall_walk line 3 l p w)
+        )
