@@ -1,32 +1,109 @@
-// Trial digits for natural indices. A limb has base B = 10^9.
+// Division and trial digits for natural indices. A limb has base B = 10^9.
 // Compare the full product before accepting a digit. The search itself
 // needs only the leading two limbs of the divisor.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.dependent.arena
+let env.package.dependent.arena.(first, second)
 let env.package.dependent.arithmetic.(column)
-let env.package.dependent.syntax.(compare_nat, limb, split_nat)
+let env.package.dependent.check.(release_scratch)
+let env.package.dependent.syntax.(
+  compare_nat, finish_nat, limb, pending_limb, split_nat
+)
+
+// For positive d, try one quotient limb before copying x for long division.
+let {super} divide : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b x d -> (
+    let (_, high) := split_nat b x;
+    match compare_nat b high d 0 with
+      | 1 -> divide_digit b x d false
+      | _ -> (
+        let limbs := high_first b x 0;
+        let start := arena.load32 b 20;
+        let (digits, r) := short_prefix b d limbs 0;
+        let rem := divide_limbs b d digits r start;
+        (trimmed b digits 0, rem)
+      )
+  )
+
+// Only the suffix after the short prefix needs quotient digits.
+let high_first : bytes -> u32 -> u32 -> u32 :=
+  | b x pending -> match x with
+    | _ when arena.failed b -> 0
+    | 0 -> pending
+    | _ -> (let (a, xs) := split_nat b x; high_first b xs (pending_limb b a pending))
+
+// r < d, so the next digit fits in one limb even when d does not.
+let divide_limbs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b d limbs r start -> match limbs with
+    | _ when arena.failed b -> 0
+    | 0 when r = 0          -> (let _ := release_scratch b start; 0)
+    | 0 -> r
+    | _ -> (
+      let next := limb b (first b limbs) r;
+      let (digit, rem) := divide_digit b next d true;
+      let _ := arena.store32 b (limbs + 8) digit;
+      divide_limbs b d (second b limbs) rem start
+    )
+
+let divide_digit : bytes -> u32 -> u32 -> bool -> (u32, u32) :=
+  | b x d reuse -> match true with
+    | _ when x = d -> (1, 0)
+    | _ when x < 1000000000 -> match x < d with
+      | true  -> (0, x)
+      | false -> (x / d, x % d)
+    | _ -> (
+      let (digit, exact) := quotient_digit b x d;
+      match true with
+        | _ when exact -> (digit, 0)
+        | _ when reuse -> (digit, remainder b x d digit)
+        | _            -> (digit, difference b x d digit 0 0)
+    )
+
+// x >= y * digit + borrow. Add the product carry to the next borrow.
+// A borrowed dividend may share its limbs with the divisor.
+let {super} difference : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x y digit borrow pending -> match digit with
+    | _ when arena.failed b -> 0
+    | 0 -> x
+    | _ when x < 1000000000 -> trimmed b pending (x - y * digit - borrow)
+    | _ when y + borrow = 0 -> trimmed b pending x
+    | _ -> (
+      let (a, xs) := split_nat b x;
+      let (c, ys) := split_nat b y;
+      let (unit, carry) := column c digit borrow;
+      let low  := 1000000000 + a - unit;
+      let next := pending_limb b (low % 1000000000) pending;
+      difference b xs ys digit (carry + 1 - low / 1000000000) next
+    )
+
+// Drop leading zeros and keep zero immediate.
+let trimmed : bytes -> u32 -> u32 -> u32 :=
+  | b pending high -> match pending with
+    | 0               -> high
+    | _ when high = 0 -> trimmed b (second b pending) (first b pending)
+    | _               -> finish_nat b pending high
 
 // A positive divisor with k+1 limbs is at least B^k. The first k
 // high digits of the dividend therefore contribute zero to the quotient.
 // Read one of them for each low limb removed from d. Keep the full
 // divisor for the first trial, where equality is possible.
-let {super} short_prefix : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+let short_prefix : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
   | b d limbs r -> match true with
     | _ when arena.failed b -> (0, 0)
     | _ when d < 1000000000 -> (limbs, r)
     | _ -> (
       let (_, ds) := split_nat b d;
-      let next := limb b (arena.first b limbs) r;
-      short_prefix b ds (arena.second b limbs) next
+      let next := limb b (first b limbs) r;
+      short_prefix b ds (second b limbs) next
     )
 
 // B <= x < d*B and d > 0. The estimate m is exact or one too large.
 // Zero always falls short. For one, compare d with x directly: they
 // may have equal leading digits even when x is smaller.
 // If m*d exceeds x, (m-1)*d is strictly below x.
-let {super} quotient_digit : bytes -> u32 -> u32 -> (u32, bool) :=
+let quotient_digit : bytes -> u32 -> u32 -> (u32, bool) :=
   | b x d -> (
     let m     := estimate b x d;
     let order := match m with
