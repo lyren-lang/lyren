@@ -259,8 +259,9 @@ that wait before the child returns to `tasks_alone` and `loop_rest`.
 ### Programs beside the tasks
 
 Started commands hold one end of a completion pipe (output goes to an unnamed file so
-writers never block). Once the last writer has closed it, the driver waits for the direct
-child and then reads the output ([closed.lyr](../../tests/next/process/closed.lyr)). So a
+writers never block, and errors that the command takes to a second one). Once the last
+writer has closed it, the driver waits for the direct child and then reads the files
+([closed.lyr](../../tests/next/process/closed.lyr)). So a
 command that closes its end and goes on, as `lsof` does, can hold up the other tasks and
 its time limit until it ends.
 Cancelled commands run on unless [configured to

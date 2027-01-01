@@ -20,7 +20,10 @@ let lower_run : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
 let lower_run_command :
   bytes -> bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
   | b e f arg waits at -> (
-    let how := lower_scalar b e f arg at;
+    let sum := lower_scalar b e f arg at;
+    let how := match waits with
+      | true  -> sum
+      | false -> run_sum e f sum at;
     lower_run_words b e f how (next_sibling b arg) (true, waits) at
   )
 
@@ -32,34 +35,35 @@ let lower_run_words :
     match ir_goes_on e f with
       | false -> (0, 0)
       | true  -> (
-        let _     := store_word f fr_files_off 1;
-        let _     := text_take_room f at;
-        let vl    := ir_vlist_push e f how   at;
-        let _     := ir_vlist_push e f count at;
-        let _     := ir_vlist_push e f words at;
-        let child := emit_rt_call_n e f rt_run_start vl 3 1 at;
-        let lost  := ir_empty_block_at e f at;
-        let good  := ir_empty_block_at e f at;
-        let last  := ir_new_sig_block  e f "ipi";
-        let _     := host_when e f (file_below_zero e f child) lost good;
-        let _     := ir_enter_block f lost;
-        let zero  := emit_const32 e f 0 at;
-        let none  := emit_ptr_from_u32 e f zero at;
-        let fault := command_pair e f zero none;
-        let _     := ir_vlist_push e f (file_minus e f child) at;
-        let _     := ir_end_jump f last fault 3;
-        let _     := ir_enter_block f good;
-        let life  := net_word e f run_life_at;
-        let file  := net_word e f run_source_at;
-        let _     := match waits with
+        let _      := store_word f fr_files_off 1;
+        let _      := text_take_room f at;
+        let vl     := ir_vlist_push e f how   at;
+        let _      := ir_vlist_push e f count at;
+        let _      := ir_vlist_push e f words at;
+        let child  := emit_rt_call_n e f rt_run_start vl 3 1 at;
+        let lost   := ir_empty_block_at e f at;
+        let good   := ir_empty_block_at e f at;
+        let last   := ir_new_sig_block  e f "ipi";
+        let _      := host_when e f (file_below_zero e f child) lost good;
+        let _      := ir_enter_block f lost;
+        let zero   := emit_const32 e f 0 at;
+        let none   := emit_ptr_from_u32 e f zero at;
+        let fault  := command_pair e f zero none;
+        let _      := ir_vlist_push e f (file_minus e f child) at;
+        let _      := ir_end_jump f last fault 3;
+        let _      := ir_enter_block f good;
+        let life   := net_word e f run_life_at;
+        let file   := net_word e f run_source_at;
+        let errors := net_word e f run_errors_at;
+        let _      := match waits with
           | false -> 0
-          | true  -> run_waits e f how (child, life, file) at;
+          | true  -> run_waits e f how (child, life, file, errors) at;
         let pair   := command_pair e f child life;
         let status := emit_rt_call_n e f rt_run_status pair 2 1 at;
         let text   := match tells with
           | false -> emit_ptr_from_u32 e f zero at
           | true  ->
-            emit_rt_one e f rt_run_text file 1 at;
+            emit_rt_call_n e f rt_run_text (command_pair e f file errors) 2 1 at;
         let wrong := host_either e f (file_below_zero_ptr e f text)
           (file_minus_ptr e f text) zero;
         let why := host_either e f (file_below_zero e f status)
@@ -83,10 +87,18 @@ let lower_run_words :
       )
   )
 
+// Only a program beside the tasks has the bits from 32 on. Without async a sum with one
+// of them is no sum, as 512.
+let run_sum : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f how at -> (
+    let few := emit_bin_k e f op_lt_u how 32 at;
+    host_either e f few how (emit_const32 e f 512 at)
+  )
+
 // Ask whether the pipe has ended, and give turns until it has. If the task is given up
 // first, so is the program.
-let run_waits : bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
-  | e f how (child, life, file) at -> (
+let run_waits : bytes -> bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 :=
+  | e f how (child, life, file, errors) at -> (
     let ask  := ir_empty_block_at e f at;
     let wait := ir_empty_block_at e f at;
     let done := ir_empty_block_at e f at;
@@ -108,9 +120,10 @@ let run_waits : bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
       | false -> 0
       | true  -> (
         let vl := command_pair e f child life;
-        let _  := ir_vlist_push e f file at;
-        let _  := ir_vlist_push e f how  at;
-        emit_rt_call_n e f rt_run_stop vl 4 1 at
+        let _  := ir_vlist_push e f file   at;
+        let _  := ir_vlist_push e f errors at;
+        let _  := ir_vlist_push e f how    at;
+        emit_rt_call_n e f rt_run_stop vl 5 1 at
       );
     let _ := net_canceled e f at;
     ir_enter_block f done

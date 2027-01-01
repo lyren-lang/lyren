@@ -49,13 +49,15 @@ let driver_submit : bytes -> u32 -> (u32, u32) :=
 //     32   it ends if its request is given up
 //     64   its output goes to the command that is submitted next
 //    128   its input is the output of the command that was submitted last
+//    256   its errors are in the answer too, see read_both in program_files.lyr
 //
 // The driver adds this one, which starts a program and does not wait for its end.
-let runs_later := 256
+let runs_later := 512
 
 // Word 7 is the number of the program that runs and word 8 the file for its output, or
 // zero. Without a program word 8 is the error. Word 9 is twice the end of a pipe that the
-// next command reads, and one more if the program ends with its request.
+// next command reads, and one more if the program ends with its request. Word 10 is the
+// file for its errors, or zero.
 let driver_command : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | m request how count text -> (
     let _     := block_put m request 9 0;
@@ -63,7 +65,7 @@ let driver_command : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     let (tag, child, file) := match true with
       | _ when host_failed given -> (1, 0 - given, 0)
       | _ when how < runs_later  ->
-        read_command m (how + runs_later) count text given
+        read_command m (how + runs_later) count text (given, request)
       | _                        -> (1, 22, 0);
     let _ := close_file given;
     match tag with
@@ -115,12 +117,13 @@ let take_output : bytes -> u32 -> u32 :=
 // reading end tells when the last writer has closed it, and then the driver waits for the
 // program itself. Its output goes to a file without a name, which takes any length while
 // nobody reads, or through another pipe to the next command. Return two more than the
-// reading end, the number of the program and where to read its output.
+// reading end, the number of the program and where to read its output. The last of the streams
+// is the request, which keeps the file for the errors.
 let run_beside :
-  bytes -> u32 -> (u32, u32, u32) -> (u32, u32) -> (u32, u32, u32) :=
+  bytes -> u32 -> (u32, u32, u32) -> (u32, u32, u32) -> (u32, u32, u32) :=
   | m how words streams -> (
-    let (input, target)  := streams;
-    let (reader, writer) := host_pipe 0;
+    let (input, target, request) := streams;
+    let (reader, writer)         := host_pipe 0;
     let (source, given)  := match true with
       | _ when how / 64 % 2 = 1 -> host_pipe 0
       | _ when how / 2 % 2 = 1  -> (unnamed_file m 1886680431 29813, 0)
@@ -128,6 +131,12 @@ let run_beside :
     let output := match how / 2 % 2 with
       | 0 -> given
       | _ -> source;
+    let errors := match how / 256 % 2 with
+      | 0 -> 0
+      | _ when host_failed reader -> 0
+      | _ when host_failed source -> 0
+      | _                         -> errors_file m;
+    let _ := block_put m request 10 errors;
     match true with
       | _ when host_failed reader -> (
         let _ := close_sent how source given;
@@ -137,8 +146,15 @@ let run_beside :
         let _ := close_pipe reader writer;
         (1, 0 - source, 0)
       )
+      | _ when host_failed errors -> (
+        // The reading end is 0 if this program has no input.
+        let _ := host_close reader;
+        let _ := host_close writer;
+        let _ := close_sent how source given;
+        (1, 0 - errors, 0)
+      )
       | _ -> (
-        let (tag, child) := begin_child m how words (input, output, writer);
+        let (tag, child) := begin_child m how words (input, output, errors, writer);
         let _ := host_close writer;
         match tag with
           | 0 -> (
@@ -148,6 +164,7 @@ let run_beside :
           | _ -> (
             let _ := host_close reader;
             let _ := close_sent how source given;
+            let _ := close_file errors;
             (1, child, 0)
           )
       )
@@ -173,18 +190,16 @@ let driver_finish : bytes -> u32 -> (u32, u32, u32) :=
       | 8                -> finish_net  m request
       | _ when child = 0 -> (1, file, 0)
       | _ -> (
-        // A program can close its end of the pipe and go on, so the file has all of its
-        // output only after the wait. A pipe that no command took closes before that, or
+        // A program can close its end of the pipe and go on, so the files have all that it
+        // wrote only after the wait. A pipe that no command took closes before that, or
         // the program could fill it and never end.
         let _      := close_pipe 0 (block_word m request 9 / 2);
         let status := host_wait child;
-        let length := match file with
-          | 0 -> 0
-          | _ -> (
-            let _ := host_seek (file, 0, 0);
-            read_whole m file 0
-          );
-        let _ := close_pipe file 0;
+        let errors := block_word m request 10;
+        let length := match errors with
+          | 0 -> read_again m file 0
+          | _ -> read_both  m file errors;
+        let _ := close_pipe file errors;
         end_child m status length
       )
   )
@@ -204,6 +219,7 @@ let driver_cancel : bytes -> u32 -> u32 :=
       | _ -> (
         let word := block_word m request 9;
         let _    := close_pipe (block_word m request 8) (word / 2);
+        let _    := close_pipe (block_word m request 10) 0;
         let _    := match waits with
           | 0 -> 0
           | _ -> end_wait m request;
@@ -219,7 +235,7 @@ let driver_cancel : bytes -> u32 -> u32 :=
 // Until the wait the number belongs to this program and to no later one.
 let end_program : bytes -> u32 -> u32 :=
   | m child -> (
-    let (tag, one) := begin_child m 0 (2, child, 0) (0, 0, 0);
+    let (tag, one) := begin_child m 0 (2, child, 0) (0, 0, 0, 0);
     match tag with
       | 0 when host_wait one = 0 -> host_wait child
       | _                        -> 0
@@ -622,7 +638,7 @@ let begins_entry : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
 // printenv of a Mac writes the value.
 let printed_environment : bytes -> u32 -> u32 -> (u32, u32) :=
   | m start length -> (
-    let (tag, status, output) := run_words m 3 (1, start, length + 22) (0, 0);
+    let (tag, status, output) := run_words m 3 (1, start, length + 22) (0, 0, 0);
     match tag with
       | 1 -> (1, status)
       | _ -> (

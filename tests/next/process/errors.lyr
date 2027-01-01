@@ -1,0 +1,114 @@
+// A command with with_error_taken gives what it writes to its error stream beside its
+// output. Each of the two has to be UTF-8 and has any length.
+let env.core.(
+  effect.(diverge, fail, log),
+  failure.(oom),
+  mem.(alloc),
+  num.(i64, u8),
+  option.(none, some),
+  result.(err, ok, result),
+  task.(async),
+  text.(str, string),
+)
+let env.std.(
+  host.(
+    command, finished, io_error, program, reason, with_argument, with_error_taken,
+    with_output_to,
+  ),
+  list.(cons, nil),
+  process, time,
+)
+
+let main :=
+  | () -> (
+    streams ();
+    texts ();
+    large ();
+    limits ();
+    pipes ();
+    refusals ()
+  )
+
+let streams : () -> () / async, log, process, alloc, fail oom :=
+  | () -> (
+    shown (process.output (taken "echo out; echo no >&2; exit 3"));
+    shown (process.output (taken ":"));
+    shown (process.output (taken "echo no >&2" |> with_output_to "/dev/null"));
+    shown (process.output (program "/bin/absent" |> with_error_taken))
+  )
+
+let taken : string -> command / alloc, fail oom :=
+  | script -> with_error_taken (sh script)
+
+let sh : string -> command / alloc, fail oom :=
+  | script ->
+    program "/bin/sh"
+      |> with_argument "-c"
+      |> with_argument script
+
+let shown : result finished io_error -> () / log, alloc, fail oom :=
+  | ok ended  -> (
+    let text  := short (string.view ended.text);
+    let error := short (string.view ended.error);
+    log "${ended.status} [${text}] [${error}]"
+  )
+  | err cause -> log (reason cause)
+
+let short : str -> string / alloc, fail oom :=
+  | text when 100 < str.len text -> "${str.len text} bytes"
+  | text -> "${text}"
+
+// The two bytes of é, one on each stream, make no letter together. Without
+// with_error_taken nobody asks what the errors are, and the field is empty.
+let texts : () -> () / async, log, process, alloc, fail oom :=
+  | () -> (
+    shown (process.output (taken "printf é >&2; printf 'a\\0b'"));
+    shown (process.output (taken "printf '\\377' >&2"));
+    shown (process.output (taken "printf '\\303'; printf '\\251' >&2"));
+    shown (process.output (sh    "exec 2> /dev/null; printf '\\377' >&2"))
+  )
+
+// Each stream gets more than a pipe holds, in turns.
+let large : () -> () / async, log, process, alloc, fail oom :=
+  | () -> (
+    let writes := "echo 1234567; echo 12345678 >&2; i=$((i+1))";
+    shown (process.output (taken "i=0; while [ $i -lt 9000 ]; do ${writes}; done"))
+  )
+
+let limits : () -> () / async, log, process, alloc, fail oom :=
+  | () -> (
+    within 5000 "echo in time >&2; exit 4";
+    within 300  "echo early >&2; exec sleep 60"
+  )
+
+let within : i64 -> string -> () / async, log, process, alloc, fail oom :=
+  | milliseconds script -> (
+    let most := time.duration (nanoseconds := milliseconds * 1000000,);
+    match process.within most (taken script) with
+      | ok (some ended) -> shown (ok ended)
+      | ok none         -> log "too late"
+      | err cause       -> log (reason cause)
+  )
+
+// The status can be that of an earlier program. The texts are those of the last one.
+let pipes : () -> () / async, diverge, log, process, alloc, fail oom :=
+  | () -> (
+    shown (two (sh    "echo a; exit 5")     (taken "cat; echo b >&2"));
+    shown (two (taken "echo a; echo b >&2") (sh    "cat"))
+  )
+
+let two :
+  command -> command ->
+    result finished io_error / async, process, diverge, alloc, fail oom :=
+  | first second -> process.pipe_output (cons (first, cons (second, nil)))
+
+// Nobody would see these errors.
+let refusals : () -> () / async, diverge, log, process, alloc, fail oom :=
+  | () -> (
+    status (process.run (taken "echo never"));
+    status (process.pipe (cons (taken "echo never", nil)))
+  )
+
+let status : result u8 io_error -> () / log, alloc, fail oom :=
+  | ok code   -> log "${code}"
+  | err cause -> log (reason cause)

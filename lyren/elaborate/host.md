@@ -111,11 +111,13 @@ The first input of `run_command` is a sum of these:
 | 32 | The program is killed if the task that waits for it is given up |
 | 64 | The output goes to the `run_command` that starts next, and to nobody if that has no 128 |
 | 128 | The input is the output of the `run_command` that started last, or nothing if that has none to give |
+| 256 | The answer also has what the program writes to its error stream, which is not shown. The text is the length of the output in bytes, in decimal, a NUL, the output and the errors, each of which has to be UTF-8. Zeros can stand in front of the length. A handler answers in this form too |
 
 The words follow behind the input and the paths. Only an operation with `async` takes the
-last three. A program has one of 4, 8 and 128 at most, and one of 2, 16 and 64. Any other
+last four. A program has one of 4, 8 and 128 at most, and one of 2, 16 and 64. Any other
 sum is `err 22`, and so are a length that does not fit and a path with a NUL, before a
-file is opened. A program should use [`env.std.host`](../std/next/host.md) and
+file is opened. Only with 128 and no output to take, an empty file without a name can come
+first, so the error can be that of too many open files. A program should use [`env.std.host`](../std/next/host.md) and
 [`env.std.process`](../std/next/process.md) instead, which make the sum and the text.
 
 ## Connections

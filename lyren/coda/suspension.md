@@ -370,7 +370,7 @@ with `async` [waits](programs.lyr) for them like for a connection:
   [gives](hosts.md#1-the-address-of-flat-memory) that of flat memory, and the import states
   that it reads all of the memory.
 - The other program and all that it starts hold a pipe, whose end wakes the task. Its output
-  goes to a file without a name, which the task reads then.
+  goes to a file without a name, as errors that are taken do, which the task reads then.
 - If the task is given up, the program is killed and waited for if its command says so.
 - The variables of this program come from `/proc/self/environ`.
 
