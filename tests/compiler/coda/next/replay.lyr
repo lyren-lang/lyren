@@ -262,18 +262,10 @@ let lower_and_compare : bytes -> bytes -> u32 :=
     let _        := run dir (append_bytes dir "coda-observe") trace obs   0;
     let ref_txt  := load obs;
     let marker   := place_of ref_txt " value " 0;
-    let ref_val  := slice ref_txt (marker + 7) (size ref_txt - 1);
+    let ref_val  := result_text ref_txt (marker + 7);
+    let _        := require (7 < size coda_txt) "short Coda answer";
     match equal_prefix coda_txt "return " 7 with
-      | true  -> (
-        let coda_val := slice coda_txt 7 (size coda_txt - 1);
-        let ref_val  := bare_words ref_val;
-        let ok_val   := match same coda_val ref_val with
-          | true  -> true
-          | false -> match has_tagged_main dir module with
-            | true  -> same coda_val (append_bytes "0 " ref_val)
-            | false -> false;
-        require ok_val (append_bytes "Coda and evaluator disagree on " name)
-      )
+      | true  -> check_return dir name module (result_text coda_txt 7) ref_val
       | false -> check_logged_main dir name module coda_txt ref_txt marker ref_val
   )
 
@@ -292,26 +284,66 @@ let leaves_no_code : bytes -> bytes -> bytes -> u32 :=
     )
     | _                                 -> 0
 
-// The words of a tuple have spaces between them in a module, while the evaluator adds
-// parentheses and commas.
-let bare_words : bytes -> bytes :=
-  | text -> (
-    let out  := alloc (size text);
-    let used := copy_words text out 0 0;
-    slice out 0 used
+// Without the newline the last byte can be a digit of a different result.
+let result_text : bytes -> u32 -> bytes :=
+  | text start -> (
+    let _    := require (start < size text) "missing result line";
+    let last := size text - 1;
+    let _    := require (get (text, last) = 10) "missing newline after the result";
+    slice text start last
   )
 
-let copy_words : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | src dst i used -> match i < size src with
-    | false -> used
-    | true  -> match get (src, i) with
-      | 40 -> copy_words src dst (i + 1) used
-      | 41 -> copy_words src dst (i + 1) used
-      | 44 -> copy_words src dst (i + 1) used
-      | b  -> (
-        let _ := put (dst, used, b);
-        copy_words src dst (i + 1) (used + 1)
+// A scalar in a pair has a success tag. A pair of values does not.
+let check_return : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
+  | dir name module answer value -> (
+    let (words, stop) := result_words value 0;
+    let _    := require (stop = size value) "text after the result";
+    let want := match true with
+      | _ when get (value, 0) = 40        -> words
+      | _ when has_tagged_main dir module -> append_bytes "0 " words
+      | _                                 -> words;
+    require (same answer want) (append_bytes "Coda and evaluator disagree on " name)
+  )
+
+// Read the separators too. Dropping a comma could join two words into one.
+let result_words : bytes -> u32 -> (bytes, u32) :=
+  | text i -> (
+    let _ := require (i < size text) "missing result";
+    match get (text, i) with
+      | 40 -> (
+        let (first, at) := result_words text (i + 1);
+        result_tail text at first
       )
+      | _  -> result_word text i
+  )
+
+let result_tail : bytes -> u32 -> bytes -> (bytes, u32) :=
+  | text i words -> (
+    let _ := require (i + 1 < size text) "missing tuple field";
+    let _ := require (same (slice text i (i + 2)) ", ") "bad tuple separator";
+    let (next, stop) := result_words text (i + 2);
+    let both := append_bytes words (append_bytes " " next);
+    let _    := require (stop < size text) "unclosed tuple";
+    match get (text, stop) with
+      | 41 -> (both, stop + 1)
+      | _  -> result_tail text stop both
+  )
+
+let result_word : bytes -> u32 -> (bytes, u32) :=
+  | text i -> (
+    let start := match get (text, i) with
+      | 45 -> i + 1
+      | _  -> i;
+    match read_word text start with
+      | invalid_word -> ("", require false "bad result digits")
+      | word_ending (n, stop) -> match true with
+        | _ when i < start -> (
+          let _ := require (n - 1 < 2147483648) "bad negative result";
+          (slice text i stop, stop)
+        )
+        | _ when n < 2147483648 -> (slice text i stop, stop)
+        | _                     -> (append_bytes "-" (digits (0 - n)), stop)
+  )
 
 let prog_source : bytes -> bytes -> bytes :=
   | dir name -> section_source dir "prog-" name
@@ -330,16 +362,12 @@ let check_logged_main :
   | dir name module coda_txt ref_txt marker ref_val -> (
     let split     := place_of coda_txt "\n\nreturn " 0;
     let coda_logs := newlines_to_commas (slice coda_txt 0 split);
-    let coda_val  := slice coda_txt (split + 9) (size coda_txt - 1);
+    let coda_val  := result_text coda_txt (split + 9);
     let log_mark  := place_of ref_txt " logs " 0;
     let ref_logs  := slice ref_txt (log_mark + 6) marker;
     let _         := require (same coda_logs ref_logs)
       (append_bytes "Coda and evaluator logs disagree on " name);
-    let tagged := match has_tagged_main dir module with
-      | true  -> append_bytes "0 " ref_val
-      | false -> ref_val;
-    let _ := require (same coda_val tagged)
-      (append_bytes "Coda and evaluator disagree on " name);
+    let _   := check_return dir name module coda_val ref_val;
     let opt := through_passes dir module;
     let _   := verified dir opt;
     let _   := observe_file dir (append_bytes dir "run")
