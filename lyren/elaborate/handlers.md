@@ -87,6 +87,24 @@ another handler for the same operation. A handler by clauses checks its
 implicit call `c ()` inside `ANSWERS` in the same way. Other clauses may
 wait. A request from the answering clause goes to an outer handler.
 
+An unmarked callback such as `more` can meet a marked input. The input
+then requires an immediate answer when the callee runs it. In the other
+direction, an arrow that promises an immediate answer to a named request
+cannot become an unmarked arrow. The checker reports `unsupported effects`
+for that conversion, including inside a record, tuple or option. This
+applies both to a written row such as `(more, e)` and to the open row
+`e` in `apply : (a -> b / e) -> a -> b / e`. Solving the row records the
+effects but cannot say which handler will answer the callback. Even
+`with soon (apply f ())` is unsupported for such an `f`.
+
+An inferred binding `let g := f` keeps the arrow, as does a type variable
+that stands for the whole arrow. A match with no expected type keeps the
+promise if either arm requires it. The resulting arrow requires immediate
+answers to the named requests in its combined row. Thus either order of
+`more` and `f` permits a call under `soon` and rejects one under `late`
+([EFF.ROW.873](../.x/tests/effects/rows/steady.lyr)). A letter alone in
+`(¬async, e)` keeps its exclusion through its binder wherever `e` occurs.
+
 Only entries that the callee passes on reach its caller. A callback can
 name `more` even when the callee answers it and its result row omits it.
 At a direct call the checker opens the type parameters of the declaration's
