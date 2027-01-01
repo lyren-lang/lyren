@@ -1,0 +1,347 @@
+// Functions that hand their input on to one that gives it to a task, as again does in
+//
+//   let run   : (() -> u32) -> u32 / async := | g -> with scope (… spawn (future (g ())) …)
+//   let again : (() -> u32) -> u32 / async := | g -> run g
+//
+// The note that an input crosses, see mark_crossed in crossing.lyr, stands on the type
+// of the input of run. So a call gives the note to the types of the inputs that its
+// argument may come from, and a caller of again is asked as one of run is.
+//
+// Nothing in the type of a local tells where its value came from, so the source does:
+// an argument comes from each name in it, and a local from each name in the value of its
+// plain binding. Any other local, such as one of a pattern or a place that may change,
+// comes from every input with room for a function.
+//
+// A callee whose check has not ended, or that has called one, may still get the note.
+// Then the question waits in a row until no such check is open, see end_open_check.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// How many questions wait, and the rows of 12 bytes: the type of an input of the callee,
+// what takes its note, and the offset of the call. That is the type of an input around the
+// call, zero for an argument that stays on its worker, or relay_unsaid where a type that
+// does not tell of the note hides it.
+let relay_count  := 1856248
+
+let relay_rows   := 1856252
+
+let relay_limit  := 256
+
+let relay_unsaid := 1
+
+// Plain bindings that lead from one local to the next.
+let relay_levels := 8
+
+// A call ends. Its arguments go to the inputs of taker, the callee as it is declared, and
+// callee is its type with the letters solved.
+let relay_call : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 :=
+  | b e head argument callees -> (
+    let (_, callee) := callees;
+    let at := node_start b head;
+    let _  := place_relays e (load_word e relay_count) at;
+    let _  := send_given e 0;
+    let _  := refuse_pointed b e head callee;
+    relay_arguments b e argument callees 1 at
+  )
+
+let relay_arguments : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b e argument (taker, callee) n at -> match argument with
+    | 0 -> 0
+    | _ -> (
+      let input := nth_input e taker n;
+      let _     := refuse_sender e input at;
+      let used  := nth_input e callee n;
+      let given := match relays e input with
+        | true  -> input
+        | false -> used;
+      let _ := match true with
+        | _ when has_verdict e             -> 0
+        | _ when opposite (relays e given) -> 0
+        | _ -> (
+          let _ := match stays_home e used with
+            | true  -> wait_relay e given 0 at
+            | false -> 0;
+          relay_value b e argument (given, at) relay_levels
+        );
+      relay_arguments b e (next_sibling b argument) (taker, callee) (n + 1) at
+    )
+
+// Whether the callee hands this input to a task, or may yet turn out to do so.
+let relays : bytes -> u32 -> bool :=
+  | e input -> match true with
+    | _ when input = 0 -> false
+    | _ when hands_over e input passage_levels -> true
+    | _ when load_word e 76 = 0                -> false
+    | _                                        -> has_work e input
+
+// Whether a value of this type may be or hold a function, a future or a value of a type
+// parameter.
+let has_work : bytes -> u32 -> bool :=
+  | e ty -> opposite (rules_out e ty type_arrow)
+
+// What the value of this node comes from goes where an input of the callee does, or to
+// a task if that is zero.
+let relay_value : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b e node into levels -> match true with
+    | _ when node = 0      -> 0
+    | _ when has_verdict e -> 0
+    | _ when opposite (elaborate_step e 0) -> 0
+    | _ when node_is b (unwrapped b node) tree_name ->
+      relay_name b e (unwrapped b node) into levels
+    | _ -> relay_parts b e (first_child b node) into levels
+
+let relay_parts : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b e node into levels -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := relay_value b e node into levels;
+      relay_parts b e (next_sibling b node) into levels
+    )
+
+// Inputs have a word, and so have some locals, which their binding tells from these.
+let relay_name : bytes -> bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b e name into levels -> (
+    let place := match meaning_mark e name with
+      | 0 -> find_local b e name
+      | _ -> meant_local e name;
+    let works := match place with
+      | 0 -> false
+      | _ -> has_work e (binding_type e (place - 1));
+    match works with
+      | false -> 0
+      | true  -> (
+        let index   := place - 1;
+        let binder  := binding_name e index;
+        let binding := binding_from b e binder (binder + 20) name bound_nodes;
+        let value   := bound_value b binder binding;
+        match true with
+          | _ when binding = 0 -> match input_word e index with
+            | 0 -> relay_inputs e (scope_floor e) into
+            | _ -> relay_input e index into
+          | _ when levels = 0  -> relay_inputs e (scope_floor e) into
+          | _ when value = 0   -> relay_inputs e (scope_floor e) into
+          | _ when makes_place b value -> relay_inputs e (scope_floor e) into
+          | _                          -> relay_value b e value into (levels - 1)
+      )
+  )
+
+// Whether a value is mut v, a place that may hold another function by now.
+let makes_place : bytes -> u32 -> bool :=
+  | b value -> match node_is b value tree_apply with
+    | false -> false
+    | true  -> word_code b (first_child b value) = word_mut
+
+// Every input of the bodies here from i on that has room for a function.
+let relay_inputs : bytes -> u32 -> (u32, u32) -> u32 :=
+  | e i into -> match i < binding_count e with
+    | false -> 0
+    | true  -> (
+      let _ := match true with
+        | _ when input_word e i = 0 -> 0
+        | _ when opposite (has_work e (binding_type e i)) -> 0
+        | _                                               -> relay_input e i into;
+      relay_inputs e (i + 1) into
+    )
+
+let relay_input : bytes -> u32 -> (u32, u32) -> u32 :=
+  | e index (input, at) -> (
+    let ty := binding_type e index;
+    match true with
+      | _ when input = 0 -> cross_input e ty at
+      | _ when hands_over e input passage_levels -> cross_input e ty at
+      | _                                        -> wait_relay e input ty at
+  )
+
+// The payloads of a declared sum have no note of their own, so nobody who gives such a
+// value would be asked.
+let cross_input : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> (
+    let _ := mark_crossed e ty false passage_levels;
+    match hands_over e ty passage_levels with
+      | true  -> 0
+      | false -> unsupported e missing_sync at
+  )
+
+// Ask again once no check is open that a recursive use has reached.
+let wait_relay : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e input ty at -> (
+    let count := load_word e relay_count;
+    let row   := relay_rows + count * 12;
+    match true with
+      | _ when load_word e 76 = 0          -> 0
+      | _ when opposite (has_work e input) -> 0
+      | _ when input = resolve e ty        -> 0
+      | _ when relay_waits e input ty 0    -> 0
+      | _ when count = relay_limit         -> unsupported e missing_sync at
+      | _ -> (
+        let _ := store_word e relay_count (count + 1);
+        let _ := store_word e row input;
+        let _ := store_word e (row + 4) ty;
+        store_word e (row + 8) at
+      )
+  )
+
+// A comparison of types reports nowhere, so the last rows that it left get the offset of
+// the call around it.
+let place_relays : bytes -> u32 -> u32 -> u32 :=
+  | e left at -> match left with
+    | 0 -> 0
+    | _ -> (
+      let place := relay_rows + (left - 1) * 12 + 8;
+      match load_word e place = nowhere with
+        | false -> 0
+        | true  -> (
+          let _ := store_word e place at;
+          place_relays e (left - 1) at
+        )
+    )
+
+let relay_waits : bytes -> u32 -> u32 -> u32 -> bool :=
+  | e input ty i -> match i < load_word e relay_count with
+    | false -> false
+    | true  -> (
+      let row := relay_rows + i * 12;
+      match true with
+        | _ when opposite (load_word e row = input)    -> relay_waits e input ty (i + 1)
+        | _ when opposite (load_word e (row + 4) = ty) -> relay_waits e input ty (i + 1)
+        | _                                            -> true
+    )
+
+// No check is open any more. An input that crosses takes those with it that came into
+// it, which may be the end for a row before.
+let end_relays : bytes -> u32 -> u32 :=
+  | e i -> (
+    let count := load_word e relay_count;
+    let row   := relay_rows + i * 12;
+    match true with
+      | _ when has_verdict e -> store_word e relay_count 0
+      | _ when count < i + 1 -> store_word e relay_count 0
+      | _ when opposite (hands_over e (load_word e row) passage_levels) ->
+        end_relays e (i + 1)
+      | _ -> (
+        let input := load_word e row;
+        let ty    := load_word e (row + 4);
+        let at    := load_word e (row + 8);
+        let _     := copy_caught e (relay_rows + (count - 1) * 12) row 12;
+        let _     := store_word e relay_count (count - 1);
+        let _     := match true with
+          | _ when ty = 0            -> refuse_value e input at
+          | _ when ty = relay_unsaid -> unsupported e missing_sync at
+          | _                        -> cross_input e ty at;
+        end_relays e 0
+      )
+  )
+
+// The function right goes where a function of the type left is expected, and gives its
+// input to a task. Whoever calls it by the type left does not know that. Where a letter
+// stands for the input, the type that it has takes the note instead, and the call that
+// solved the letter asks for it.
+let meet_sender : bytes -> u32 -> u32 -> u32 :=
+  | e left right -> (
+    let wanted := type_first e left;
+    let input  := type_first e right;
+    match true with
+      | _ when resolve e input = resolve e wanted -> 0
+      | _ when hands_over e wanted passage_levels -> 0
+      | _ when opposite (hands_over e input passage_levels) ->
+        wait_relay e input (unless_letter e wanted) nowhere
+      | _ when type_kind e wanted = type_meta -> mark_crossed e wanted false passage_levels
+      | _ -> unsupported e missing_sync nowhere
+  )
+
+let unless_letter : bytes -> u32 -> u32 :=
+  | e wanted -> match type_kind e wanted = type_meta with
+    | true  -> wanted
+    | false -> relay_unsaid
+
+// A raw pointer writes a function into a place that nothing here names, so a task that
+// runs what is there could not be refused.
+let refuse_pointed : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e head callee -> match names_pointer b e head with
+    | false -> 0
+    | true  -> match type_kind e (nth_input e callee 1) = type_ptr_mut with
+      | false -> 0
+      | true  -> match keeps_functions e (nth_input e callee 2) with
+        | true  -> unsupported e missing_sync (node_start b head)
+        | false -> 0
+
+// A use of a declared function gives types for its letters. One whose values go to a task
+// notes that on the functions in the type that it stands for, as in lend send. The rows
+// are those of ask_crossing in crossing.lyr.
+let send_given : bytes -> u32 -> u32 :=
+  | e i -> match i < load_word e asked_count with
+    | false -> 0
+    | true  -> (
+      let row      := asked_rows + i * 12;
+      let declared := load_word e row;
+      let _        := match true with
+        | _ when declared < elaborate_type_base -> 0
+        | _ when declared = asks_elements       -> 0
+        | _ -> send_letters e declared (load_word e (row + 4)) passage_levels;
+      send_given e (i + 1)
+    )
+
+// The letters in a declared type and what a use gives for them, as in proven_passage.
+let send_letters : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e declared used depth -> (
+    let ty   := resolve e declared;
+    let t    := resolve e used;
+    let kind := type_kind e ty;
+    match true with
+      | _ when ty = t    -> 0
+      | _ when depth = 0 -> 0
+      | _ when opposite (elaborate_step e 0) -> 0
+      | _ when kind = type_parameter -> match has_note e ty note_sends with
+        | false -> 0
+        | true  -> match keeps_functions e t with
+          | true  -> mark_crossed e t false passage_levels
+          | false -> 0
+      | _ when opposite (kind = type_kind e t) -> 0
+      | _ when opposite (holds_part kind)      -> 0
+      | _ -> (
+        let _ := send_letters e (type_first e ty) (type_first e t) (depth - 1);
+        match holds_second kind with
+          | true  -> send_letters e (type_second e ty) (type_second e t) (depth - 1)
+          | false -> 0
+      )
+  )
+
+// An argument checked against the type of an input shares it. If it is a function that
+// gives its own input to a task, as the clause in lend (| g -> run g) is, the note is there
+// now, and the callee was judged without it.
+let refuse_sender : bytes -> u32 -> u32 -> u32 :=
+  | e input at -> match takes_sender e input passage_levels with
+    | true  -> unsupported e missing_sync at
+    | false -> 0
+
+let takes_sender : bytes -> u32 -> u32 -> bool :=
+  | e ty depth -> (
+    let t    := resolve e ty;
+    let kind := type_kind e t;
+    match true with
+      | _ when ty = 0              -> false
+      | _ when depth = 0           -> false
+      | _ when kind = type_nominal -> takes_sender e (type_second e t) (depth - 1)
+      | _ when kind = type_record  -> field_sends e (type_first e t) (depth - 1)
+      | _ when kind = type_arrow -> match noted_function e (type_first e t) with
+        | true  -> true
+        | false -> takes_sender e (type_second e t) (depth - 1)
+      | _ when opposite (holds_part kind) -> false
+      | _ when takes_sender e (type_first e t) (depth - 1) -> true
+      | _ when holds_second kind -> takes_sender e (type_second e t) (depth - 1)
+      | _                        -> false
+  )
+
+// Whether an input holds a function and goes to a task. Each use of a letter that does is
+// asked what it stands for.
+let noted_function : bytes -> u32 -> bool :=
+  | e input -> match keeps_functions e input with
+    | true  -> hands_over e input passage_levels
+    | false -> false
+
+let field_sends : bytes -> u32 -> u32 -> bool :=
+  | e field depth -> match field with
+    | 0 -> false
+    | _ when takes_sender e (field_type e field) depth -> true
+    | _ -> field_sends e (next_field e field) depth

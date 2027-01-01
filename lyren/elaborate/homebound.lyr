@@ -196,19 +196,30 @@ let hand_home : bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32 :=
   | e call taker flags at -> (
     let (_, callee, _) := call;
     let number := flags % loan_part / loan_argument;
-    let part   := home_part e taker flags;
+    let part   := home_part e taker  flags;
+    let used   := home_part e callee flags;
     let sure   := opposite (mask_has flags loan_doubtful);
     match true with
       | _ when number = 0             -> 0
       | _ when number = last_argument -> unsupported e missing_sync at
-      | _ when hands_over e part passage_levels -> match sure with
+      | _ when hands_any e part used -> match sure with
         | true  -> refuse_value e (nth_input e callee number) at
         | false -> unsupported e missing_sync at
-      | _ when opposite (gives_room e part type_arrow passage_levels) -> 0
-      | _ when gives_room e (home_part e callee flags) type_arrow passage_levels ->
-        unsupported e missing_sync at
-      | _                                                                        -> 0
+      | _ -> (
+        let _ := wait_relay e part 0 at + wait_relay e used 0 at;
+        match true with
+          | _ when opposite (gives_room e part type_arrow passage_levels) -> 0
+          | _ when opposite (gives_room e used type_arrow passage_levels) -> 0
+          | _ -> unsupported e missing_sync at
+      )
   )
+
+// Whether the callee hands this part to a task by its own type or by that of this use,
+// where a letter may stand for the input of a function that does, as in apply run g.
+let hands_any : bytes -> u32 -> u32 -> bool :=
+  | e part used -> match hands_over e part passage_levels with
+    | true  -> true
+    | false -> hands_over e used passage_levels
 
 // The type of the part of an argument that a row is about, as a callee takes it.
 let home_part : bytes -> u32 -> u32 -> u32 :=
@@ -228,6 +239,7 @@ let hands_over : bytes -> u32 -> u32 -> bool :=
       | _ when depth = 0             -> false
       | _ when kind = type_parameter -> has_note e t note_sends
       | _ when kind = type_nominal   -> hands_over e (type_second e t) (depth - 1)
+      | _ when kind = type_record    -> field_crosses e (type_first e t) (depth - 1)
       | _ when opposite (holds_part kind) -> false
       | _ when has_note e t note_sends    -> true
       | _ when kind = type_arrow          -> hands_over e (type_second e t) (depth - 1)
@@ -236,16 +248,27 @@ let hands_over : bytes -> u32 -> u32 -> bool :=
       | _                        -> false
   )
 
+let field_crosses : bytes -> u32 -> u32 -> bool :=
+  | e field depth -> match field with
+    | 0 -> false
+    | _ when hands_over e (field_type e field) depth -> true
+    | _ -> field_crosses e (next_field e field) depth
+
 // A task takes the name at index. A call makes a type of its own for a function that it
 // gives, see end_calls, so the note of mark_crossed does not reach the input whose
 // function was called. Every input of the bodies here that may give such a function gets
-// the note. An input that is taken itself has it already. The check of a declaration may
-// start within that of another one, whose inputs lie below the floor.
+// the note. An input that is taken itself has it already. The type of any other function
+// may be that of a declaration, which says nothing of this use, see relays.lyr. The check
+// of a declaration may start within that of another one, whose inputs lie below the floor.
 let send_name : bytes -> u32 -> bool -> u32 :=
   | e index how -> (
-    let ty := binding_type e index;
-    let _  := mark_crossed e ty how passage_levels;
-    match input_word e index with
+    let ty    := binding_type e index;
+    let taken := input_word e index;
+    let _     := match true with
+      | _ when 0 < taken            -> mark_crossed e ty how passage_levels
+      | _ when keeps_functions e ty -> 0
+      | _                           -> mark_crossed e ty how passage_levels;
+    match taken with
       | 0 -> mark_givers e ty (scope_floor e)
       | _ -> 0
   )
@@ -387,3 +410,13 @@ let shows_home : bytes -> u32 -> u32 -> bool :=
         | _ when stays_home e (binding_type e i) -> true
         | _                                      -> shows_home e (i + 1) word
     )
+
+// A future that the source does not write at the spawn has a row if what it keeps stays.
+let brought_home : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e future i at -> match i < loan_count e with
+    | false -> 0
+    | true  -> match loan_place e i = place_stays with
+      | false -> brought_home e future (i + 1) at
+      | true  -> match mask_has (loan_flags e i) loan_doubtful with
+        | true  -> unsupported e missing_sync at
+        | false -> refuse_value e future at

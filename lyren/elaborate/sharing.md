@@ -233,13 +233,55 @@ part of it, no other one takes such a value with a function that stays.
 | The same in a clause value whose own inputs do not show it, as `\| c -> (\| slot -> put slot (\| () -> peek p))` | `unsupported sync` |
 | `feed (init c)`, where `feed` lends its input a place of its own, whether or not a task runs that | `unsupported sync` |
 | `feed (\| slot -> put slot (\| () -> u32 7))` | Accepted |
-| `feed apply (init c)`, where `feed : (b -> mut (() -> u32) -> ()) -> b -> u32` | `unsupported sync`. With a number for `c` it is accepted |
+| `feed apply (init c)`, where `feed : (b -> mut (() -> u32) -> ()) -> b -> u32` | `ownership` at `feed`. With a number for `c` it is accepted |
 | `lend (init f) (\| x -> x)`, where `lend : (a -> ()) -> (ptr u32 -> a) -> ()`, also with `g u32` for `a`; then a task runs `f` | `unsupported sync`. With a number for the pointer it is accepted |
 | `run (\| () -> (\| () -> look c))`, where `run` spawns what its input gives | `ownership` at `run`. Accepted if `run` only calls it |
 | `run (make c)`, where `make` hides `look c` in a type declared with `new` and `run` spawns a part of it | `unsupported sync` |
 
 A place stays so even if a later call writes another function there. The pairs
 `task_function_*` in [the attacks](../../tests/soundness/README.md) hold these rules.
+
+### Functions that hand their input on
+
+A function may give its input to another one that spawns it. Then a caller has to know
+that as well, as in
+
+```lyren
+let run : (() -> u32) -> u32 / async :=
+  | g -> (
+    with scope
+      let t := spawn (future (g ()))
+      t.await
+  )
+
+let again : (() -> u32) -> u32 / async :=
+  | g -> run g
+```
+
+The note that an input crosses stands on its type. So a call that gives an argument to
+such an input puts the note on each input that the argument may come from
+([relays.lyr](relays.lyr)). An argument comes from every name in it, and a local from
+every name in the value of its binding, so `let k := | () -> g ();` and `run k` count as
+well. A local of a pattern and a place that may change come from every input with room
+for a function. A call to a function whose check is still open waits until the recursive
+group ends, since its inputs may get the note later.
+
+A written type such as `(() -> u32) -> u32` does not tell that its input goes to a task.
+So `run` is no value of that type where somebody else calls it, since a callee may give it
+a function over a cell of its own. Where a letter stands for the input, as in
+`apply : (a -> b / e) -> a -> b / e`, the call that solves the letter asks.
+
+| Program | Verdict |
+| --- | --- |
+| `again (\| () -> look c)` with a cell `c`, also through a closure, a local, a field of a record or a recursive group | `ownership` at `again` |
+| `apply run (\| () -> look c)` | `ownership` at `apply` |
+| `lend run` or `lend (\| g -> run g)`, where `lend : ((() -> u32) -> u32 / async) -> u32 / async` | `unsupported sync` at `lend` |
+| `run` in a field of a record with such a type, as a result, an element or an arm beside a function without the note, or behind `let f : (() -> u32) -> u32 / async := run;` | `unsupported sync`. Without the written type `let f := run;` is accepted |
+| `again : act -> u32 / async`, which spawns a function in a payload of the sum `act` | `unsupported sync` in `again` |
+| A future that a call gives, as `spawn (make (\| () -> look c))` | `ownership` at `spawn` |
+| `ptr.write p (\| () -> u32 2)`, since no type names the place behind `p` | `unsupported sync` |
+
+The pairs `task_relayed_*`, `task_sender_*` and `task_group_*` in the attacks hold these.
 
 ## Suspension
 
@@ -266,10 +308,8 @@ no execution claim.
 
 A function whose result is a function or a future does not say what a hidden capture of it
 keeps, as `make : ref u32 -> () -> u32` with a raw pointer inside. Neither does one that
-only hands its input on to another function that spawns it, or to a place, a function or a
-future of its own that a task runs, one that spawns a field of a record declared without
-`new`, one that spawns a payload of a sum or lends it a place, or one that gives a
-function that stays to an input such as `store : (() -> u32) -> ()`.
+lends a payload of a sum a place, or one that gives a function that stays to an input
+such as `store : (() -> u32) -> ()`, which may put it into a place of its caller.
 Handles inside captured containers and deeper payload ownership still keep
 native tasks local.
 [Local joins and races](../generate/turns.md#children-that-pause)
