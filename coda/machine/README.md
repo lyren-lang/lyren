@@ -72,7 +72,13 @@ of their function. The writers of all targets follow its list, `rare.after`. Suc
 has at most 32 blocks and leaves only to the other way of its switch. It is rare if it
 
 - traps and never returns,
-- stores behind an unlikely comparison, or
+- stores behind an unlikely comparison, or contains a call or unlikely multi-block path
+  when clearing the way to its join,
+- is the cold or heavy arm of a diamond whose other arm is a single simple block jumping
+  to a common merge block (first arm with a trap, call, or unlikely heavy path; or second
+  arm with a trap, call, multiple blocks, unlikely store, or cold return, eliminating the
+  fast arm's unconditional jump to the merge block; see
+  [cold_diamonds.coda](../../tests/compiler/coda/graph/modules/cold_diamonds.coda)), or
 - returns or ends in a tail call, and either leaves a loop that the other way stays in or
   stands behind an unlikely equality with a literal.
 

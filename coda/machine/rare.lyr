@@ -6,7 +6,11 @@
 //
 // - It traps, and never returns.
 // - It stores where the comparison of the switch is unlikely, as in the heuristics of
-//   Ball and Larus.
+//   Ball and Larus, or contains a call or unlikely multi-block path clearing the way.
+// - It is the cold or heavy arm of a diamond whose other arm is a single simple block
+//   jumping to a common merge block: either the first arm (behind a call, trap, or
+//   unlikely heavy path) or the second arm (trapping, calling, multi-block, or cold
+//   returning), letting the fast arm fall straight through to the merge block.
 // - It returns or ends in a tail call. Either it leaves a loop that the other way stays
 //   in, or the comparison is unlikely. The other way has to come next then, and the
 //   edge to the arm needs no moves. Otherwise the common way would jump as before.
@@ -90,7 +94,7 @@ let line_up : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
     | _ -> (
       let n := flow.nth b reached k;
-      match length b reached k with
+      match length b reached k last with
         | 0    -> (
           let _ := put_after b last n;
           line_up b reached (k + 1) n first end
@@ -121,18 +125,19 @@ let chain : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 // How many blocks the rare arm at block k of the order has, or 0 if none starts
 // there.
-let length : bytes -> u32 -> u32 -> u32 :=
-  | b reached k -> (
+let length : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k last -> (
     let over := flow.nth b reached (k - 1);
     let n    := flow.nth b reached k;
-    match flow.parent b n = over with
-      | false -> 0
+    let dom  := flow.parent b n;
+    match dom = over with
       | true  -> (
         let c := other_way b (flow.ending b over) n;
         match c with
           | _ when c = no_block -> 0
           | _                   -> arm b reached k n c
       )
+      | false -> diamond_second b reached k last dom n
   )
 
 // The target of the other edge of a two-way switch with an edge to n.
@@ -161,16 +166,143 @@ let arm : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | stop -> (
       let last  := flow.nth b reached (k - 1) |> flow.ending b;
       let moves := match exits b reached n c k stop joins with
-        | strays  -> false
+        | strays  -> diamond_first b reached last n c k stop
         | traps   -> true
-        | joins   -> match unlikely b n last with
-          | true  -> stores b n
-          | false -> false
+        | joins   -> moves_join   b reached last n c k stop
         | returns -> moves_return b reached last n c k stop;
       match moves with
         | true  -> stop - k
         | false -> 0
     )
+
+// The second arm of a diamond: the other arm c is the immediately preceding single
+// simple block (`last = c`) jumping to merge block m right after this arm. Moving
+// this arm out of line lets c fall straight through to m without an unconditional jump.
+let diamond_second : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k last dom n -> (
+    let c := other_way b (flow.ending b dom) n;
+    match c with
+      | _ when c = no_block -> 0
+      | _ when c = last     -> second_jump b reached k dom n c
+      | _                   -> 0
+  )
+
+let second_jump : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k dom n c -> match simple_jump b c with
+    | m when m = no_block -> 0
+    | m -> second_arm b reached k dom n m
+
+let second_arm : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached k dom n m -> match extent b reached n (k + 1) (k + longest) with
+    | 0    -> 0
+    | stop -> match stop < reached with
+      | false -> 0
+      | true  -> second_at b reached dom n m k stop
+
+let second_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached dom n m k stop -> match flow.nth b reached stop = m with
+    | false -> 0
+    | true  -> match cold_second b reached dom n m k stop with
+      | true  -> stop - k
+      | false -> 0
+
+let cold_second : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached dom n m k stop -> match exits b reached n m k stop joins with
+    | strays  -> false
+    | traps   -> true
+    | joins   -> cold_second_join b reached dom n k stop
+    | returns -> cold_second_return b reached dom n m k stop
+
+let cold_second_join : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached dom n k stop -> match 1 < stop - k with
+    | true  -> true
+    | false -> match has_call b reached k stop with
+      | true  -> true
+      | false -> cold_store b (flow.ending b dom) n
+
+let cold_second_return : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached dom n m k stop -> match leaves_loop b reached n m k stop with
+    | true  -> true
+    | false -> unlikely_equal b n (flow.ending b dom)
+
+// The first arm of a diamond: c follows this arm as a single simple block jumping to
+// merge block m, while this arm exits only to m (or traps).
+let diamond_first : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached last n c k stop -> match clears_the_way b reached last n c stop with
+    | false -> false
+    | true  -> match simple_jump b c with
+      | m when m = no_block -> false
+      | m -> first_exits b reached last n m k stop
+
+let first_exits : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached last n m k stop -> match exits b reached n m k stop joins with
+    | traps   -> true
+    | joins   -> cold_first b reached last n k stop
+    | strays  -> false
+    | returns -> false
+
+let cold_first : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached last n k stop -> match has_call b reached k stop with
+    | true  -> true
+    | false -> match unlikely b n last with
+      | false -> false
+      | true  -> cold_heavy b n k stop
+
+let moves_join : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached last n c k stop -> match cold_store b last n with
+    | true  -> true
+    | false -> match clears_the_way b reached last n c stop with
+      | false -> false
+      | true  -> cold_direct b reached last n k stop
+
+let cold_direct : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b reached last n k stop -> match has_call b reached k stop with
+    | true  -> true
+    | false -> match unlikely b n last with
+      | true  -> 1 < stop - k
+      | false -> false
+
+let cold_store : bytes -> u32 -> u32 -> bool :=
+  | b last n -> match unlikely b n last with
+    | true  -> stores b n
+    | false -> false
+
+let cold_heavy : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n k stop -> match 1 < stop - k with
+    | true  -> true
+    | false -> stores b n
+
+// If block c is a single simple block without calls ending in an unconditional jump,
+// return its jump target; otherwise no_block.
+let simple_jump : bytes -> u32 -> u32 :=
+  | b c -> (
+    let last := flow.ending b c;
+    match code.finish b last with
+      | words.jump -> (
+        match block_calls b c with
+          | true  -> no_block
+          | false -> cells.load b (last + 2)
+      )
+      | _          -> no_block
+  )
+
+let has_call : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b reached k stop -> match k with
+    | _ when k = stop -> false
+    | _ -> match flow.nth b reached k |> block_calls b with
+      | true  -> true
+      | false -> has_call b reached (k + 1) stop
+
+let block_calls : bytes -> u32 -> bool :=
+  | b n -> flow.start b n |> code.after_list b |> calls_from b (flow.ending b n)
+
+let calls_from : bytes -> u32 -> u32 -> bool :=
+  | b last at -> match at with
+    | _ when at = last -> false
+    | _ -> match code.form b at with
+      | words.calling     -> true
+      | words.calling_ref -> true
+      | _                 -> calls_from b last (code.after b at)
 
 // The end of the blocks that n dominates, which follow it in the order, or 0 if they
 // are more than `longest`.

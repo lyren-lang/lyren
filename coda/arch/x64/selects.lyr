@@ -1,0 +1,244 @@
+// Conditional moves for two-way switches whose edges go to the same block.
+//
+// Select one or two word inputs with `cmovcc` instead of branching around edge
+// moves. Every instruction emitted before `cmovcc` preserves the flags set by
+// the preceding comparison: `mov r32, 0` takes the place of `xor r32, r32`.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.flow
+
+let env.package.graph.marks
+
+let env.package.arch.bank
+
+let env.package.machine.tables
+
+let env.package.machine.constants
+
+let env.package.arch.encoder
+
+let env.package.arch.debts
+
+let env.package.arch.rooms
+
+let env.package.arch.values
+
+let env.package.arch.wides
+
+// Choose one or two word inputs without a branch when both edges go to the
+// same block and w is a flag condition (0..15). Return 0 if not eligible, or
+// the offset after the selects and any target debt, room or NaN settlements.
+let {pub} try_choose : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b w yes no to -> match w < 16 with
+    | false -> 0
+    | true  -> (
+      let target := cells.load b yes;
+      match cells.load b no = target with
+        | false -> 0
+        | true  -> choose_at b target w yes no to
+    )
+
+let choose_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b target w yes no to -> (
+    let count := cells.load b (yes + 2);
+    let first := flow.first_value b target;
+    let found := choose_scan b first (yes + 4) (no + 4) 0 count 0;
+    match found with
+      | 0 when count = 2 -> (
+        match choose_pair b first yes no w to with
+          | 0   -> 0
+          | end -> settle_target b target first yes end
+      )
+      | 0 -> 0
+      | _ -> (
+        let i  := found - 1;
+        let v  := first + i;
+        let yv := cells.load b (yes + 4 + 2 * i);
+        let nv := cells.load b (no  + 4 + 2 * i);
+        match choose_one b v yv nv w to with
+          | 0   -> 0
+          | end -> settle_target b target first yes end
+      )
+  )
+
+let settle_target : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b target first yes to ->
+    debts.cross b target to
+      |> rooms.cross b target
+      |> wides.before_edge b (yes + 4) (code.after_edge b yes) first
+
+// Return 1 + the index of the single differing live word input, or 0 if not eligible.
+let choose_scan : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first y_at n_at i count found -> match i with
+    | _ when i = count -> found
+    | _ -> (
+      let next := choose_input b (first + i) (cells.load b y_at) (cells.load b n_at)
+        i found;
+      match next with
+        | 65535 -> 0
+        | _     -> choose_scan b first (y_at + 2) (n_at + 2) (i + 1) count next
+    )
+
+let choose_input : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v yv nv i found -> (
+    let dst := tables.spot b v;
+    match dst with
+      | 0 -> found
+      | _ when yv = nv   -> (
+        match tables.spot b yv = dst with
+          | true  -> found
+          | false -> 65535
+      )
+      | _ when 0 < found -> 65535
+      | _ when is_word_triple b v yv nv -> i + 1
+      | _                               -> 65535
+  )
+
+let is_word_triple : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v yv nv -> match marks.kind b v = marks.word with
+    | false -> false
+    | true  -> match marks.kind b yv = marks.word with
+      | false -> false
+      | true  -> marks.kind b nv = marks.word
+
+// Select between yv (when w holds) and nv (otherwise) into v without a branch.
+// Return 0 if both sources are literals and v lives in a stack slot.
+let choose_one : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v yv nv w to -> (
+    let type := values.load_width b v;
+    let d    := values.target     b v;
+    let next := select_one b type d yv nv w to;
+    match next with
+      | 0 -> 0
+      | _ -> values.keep b v d next
+  )
+
+let select_one : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type d yv nv w to -> match constants.is_known b yv with
+    | true  -> select_known_yes   b type d yv nv w to
+    | false -> select_unknown_yes b type d yv nv w to
+
+let select_known_yes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type d yv nv w to -> match constants.is_known b nv with
+    | true  -> select_literals b type d yv nv w to
+    | false -> select_with_literal b type d yv nv (encoder.opposite w) to
+
+let select_unknown_yes : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type d yv nv w to -> match constants.is_known b nv with
+    | true  -> select_with_literal b type d nv yv w to
+    | false -> select_places b type d yv nv w to
+
+let select_literals : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type d yv nv w to -> match d = bank.spare with
+    | true  -> 0
+    | false ->
+      move_literal b nv d to
+        |> move_literal b yv bank.spare
+        |> cmov b w type d (encoder.register bank.spare)
+
+// Select `other` when `other_cond` holds, otherwise literal `lit`, into register d.
+let select_with_literal :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type d lit other other_cond to -> match values.register b other = d with
+    | true  ->
+      move_literal b lit bank.spare to
+        |> cmov b (encoder.opposite other_cond) type d (encoder.register bank.spare)
+    | false ->
+      move_literal b lit d to
+        |> cmov b other_cond type d (values.place b other)
+
+let select_places : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type d yv nv w to -> match d with
+    | _ when values.register b nv = d -> cmov b w type d (values.place b yv) to
+    | _ when values.register b yv = d ->
+      cmov b (encoder.opposite w) type d (values.place b nv) to
+    | _ ->
+      encoder.load b type d (values.place b nv) to
+        |> cmov b w type d (values.place b yv)
+
+// Parallel assignment with a shared condition. Only use word registers.
+// Neither select changes the flags. If both orders would overwrite an
+// input, hold the first result in r11 until the second is ready.
+let choose_pair : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b first yes no w to -> (
+    let a := choice_spot b first;
+    let d := choice_spot b (first + 1);
+    let x := choice_spot b (cells.load b (yes + 4));
+    let y := choice_spot b (cells.load b (no  + 4));
+    let z := choice_spot b (cells.load b (yes + 6));
+    let t := choice_spot b (cells.load b (no  + 6));
+    match true with
+      | _ when a = 0 -> 0
+      | _ when d = 0 -> 0
+      | _ when x = 0 -> 0
+      | _ when y = 0 -> 0
+      | _ when z = 0 -> 0
+      | _ when t = 0 -> 0
+      | _ when d = a -> 0
+      | _ when x = y -> 0
+      | _ when z = t -> 0
+      | _ -> (
+        let t1  := values.load_width b first;
+        let t2  := values.load_width b (first + 1);
+        let one := bank.register_of a;
+        let two := bank.register_of d;
+        let l   := bank.register_of x;
+        let r   := bank.register_of y;
+        let u   := bank.register_of z;
+        let v   := bank.register_of t;
+        match true with
+          | _ when free_to_write a z t ->
+            select_reg b t1 one l r w to |> select_reg b t2 two u v w
+          | _ when free_to_write d x y ->
+            select_reg b t2 two u v w to |> select_reg b t1 one l r w
+          | _ -> select_reg b t1 bank.spare l r w to
+            |> select_reg b t2 two u v w
+            |> encoder.load b t1 one (encoder.register bank.spare)
+      )
+  )
+
+let choice_spot : bytes -> u32 -> u32 :=
+  | b v -> (
+    let spot := tables.spot b v;
+    match spot with
+      | 0 -> 0
+      | _ when bank.last_kept < spot       -> 0
+      | _ when marks.kind b v = marks.word -> spot
+      | _                                  -> 0
+  )
+
+let free_to_write : u32 -> u32 -> u32 -> bool :=
+  | dst x y -> match dst with
+    | _ when dst = x -> false
+    | _ when dst = y -> false
+    | _              -> true
+
+let select_reg : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b type d yes no w to -> match d with
+    | _ when d = no  -> cmov b w type d (encoder.register yes) to
+    | _ when d = yes -> cmov b (encoder.opposite w) type d (encoder.register no) to
+    | _ -> encoder.load b type d (encoder.register no) to
+      |> cmov b w type d (encoder.register yes)
+
+// Load a literal into register d without changing the flags.
+// encoder.literal uses xor for zero, which clobbers flags; mov r32, 0 does not.
+let move_literal : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v d to -> match constants.low b v with
+    | 0 when constants.high b v = 0 -> zero_literal b d to
+    | _                             -> values.literal b v d to
+
+let zero_literal : bytes -> u32 -> u32 -> u32 :=
+  | b d to -> match d < 8 with
+    | true  -> encoder.byte b (184 + d) to |> encoder.word b 0
+    | false ->
+      encoder.byte b 65 to |> encoder.byte b (184 + d % 8) |> encoder.word b 0
+
+// `cmovcc d, [place]` for condition 0..15. Type 0 clears the upper 32 bits of d.
+let cmov : bytes -> u32 -> u32 -> u32 -> encoder.place -> u32 -> u32 :=
+  | b condition type d from to ->
+    encoder.on_place b (256 + 64 + condition) type d from to
