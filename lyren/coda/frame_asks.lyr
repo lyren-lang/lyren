@@ -179,16 +179,14 @@ let fr_check_room : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     ir_end_trap f
   )
 
-// Take the question back from a function without a frame that calls nobody but itself, and
-// only at its end, as a walk along a loan does. Then it is in no cycle with a call that
-// waits. Any other function keeps it, also one that only hands its call on: what it calls
-// can wait for it without a question of its own. The first block jumps to the body then,
-// and the one that ends the program has no call left.
+// A function without a frame can hand the question on to another one that
+// asks. If that one loses its question too, the whole chain takes no room
+// until it ends or reaches a question. A cycle of such calls never waits.
 let fr_drop_question : bytes -> u32 -> u32 -> u32 :=
   | f fn_id own -> match true with
     | _ when load_word f fr_asks_off = 0 -> 0
     | _ when 0 < own -> 0
-    | _ when fr_calls_others f fn_id 0 (load_word f ir_emit_count_off) -> 0
+    | _ when fr_needs_question f fn_id 0 (load_word f ir_emit_count_off) -> 0
     | _ -> (
       let asks := ir_blk_row 0;
       let full := ir_blk_row (load_word f (asks + 36));
@@ -200,19 +198,32 @@ let fr_drop_question : bytes -> u32 -> u32 -> u32 :=
       store_word f fr_force_off 0
     )
 
-let fr_calls_others : bytes -> u32 -> u32 -> u32 -> bool :=
+let fr_needs_question : bytes -> u32 -> u32 -> u32 -> bool :=
   | f fn_id k count -> match k < count with
     | false -> false
     | true  -> (
       let row  := ir_blk_row (load_word f (ir_emit_base + k * 4));
       let goes := match load_word f (row + 20) with
-        | 4 -> opposite (load_word f (row + 24) = fn_id)
+        | 4 -> opposite (fr_hands_on f fn_id (load_word f (row + 24)))
         | 6 -> true
         | _ -> false;
       match true with
         | _ when goes -> true
         | _ when fr_calls_from f (load_word f (row + 12)) -> true
-        | _ -> fr_calls_others f fn_id (k + 1) count
+        | _ -> fr_needs_question f fn_id (k + 1) count
+    )
+
+// An unmarked target can use the room that this question guards. In a
+// separate unit a mark can stand for a call across the unit boundary.
+let fr_hands_on : bytes -> u32 -> u32 -> bool :=
+  | f fn_id to -> match true with
+    | _ when to = fn_id      -> true
+    | _ when sep_is_object f -> false
+    | _ -> (
+      let decl := inst_decl_of_fn f to;
+      match decl < elaborate_declaration_limit with
+        | false -> false
+        | true  -> 0 < get (f, fr_ast_cycle_base + decl)
     )
 
 let fr_calls_from : bytes -> u32 -> bool :=
@@ -222,6 +233,8 @@ let fr_calls_from : bytes -> u32 -> bool :=
       let row := ir_inst_row inst;
       match load_word f (row + 4) with
         | 23 when opposite (load_word f (row + 8) = fr_full_id) -> true
+        // Each folder takes room below the caller, see native_drop_one.
+        | 25 when load_word f (row + 8) = rt_drop_tree          -> true
         | 53 -> true
         | _  -> fr_calls_from f (load_word f row)
     )
