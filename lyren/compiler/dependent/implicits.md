@@ -65,18 +65,26 @@ the next explicit input. For instance, matching `p (n + m) m` against
 `n` again. This gives `n = a` in either binder order. The same step can
 use an expected result type.
 
-[Combine constraints](indices.lyr) from adjacent arguments when a
-natural is still missing. Suppose `get` takes `x : p (n + m)` and
-`y : p m` after its implicit naturals. For `get x y` with `x : p (a + b)`
-and `y : p b`, the declared type of `y` gives `m = b` and then `n = a`.
-A final call with argument `x` and result `p m` can use an expected
-`p b` in the same way. A constructor still tries its result first.
+[Combine constraints](indices.lyr) across one application when a
+natural is still missing. Suppose `get` takes `x : p (n + m)`,
+`y : p (m + k)` and `z : p k` after its implicit naturals. In
+`get x y z` with inputs of types `p (a + b)`, `p (b + c)` and `p c`,
+the type of `z` gives `k = c`, then `y` gives `m = b` and `x` gives
+`n = a`. Declaring `k` before `n` works too.
+
+Try the current argument first, then later arguments in order and
+finally the expected type of the whole application. For a function
+taking just `x` and `y` and returning `p k`, an expected `p c` can
+supply `k`. A partial application can have a function type as its
+expected result. A constructor still tries its result first.
 
 Only a bare name in the scope of the call can supply a later argument's
-type. Look it up without visiting its value or charging a use. Do not
-cross an intervening implicit input or substitute an unchecked argument.
-The later argument still checks at its own multiplier. An input absent
-from the current domain can [wait for a later argument](#inputs-that-wait).
+type. Look it up without visiting its value or charging a use. An
+expression such as `id y` occupies its slot without contributing a
+type. Do not cross a named argument or an intervening implicit input,
+or substitute an unchecked argument. All arguments still check at
+their own multipliers. If the current domain can be filled without
+an input, it can [wait for a later argument](#inputs-that-wait).
 
 Each round must determine at least one new input. The caller still
 supplies every value in declaration order and checks its uses. Two

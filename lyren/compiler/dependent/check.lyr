@@ -25,8 +25,7 @@ let env.package.dependent.univalence
 let env.package.dependent.uses
 let env.package.dependent.written_rows
 
-// Infer a term whose uses count at multiplier m, then restore the outer
-// multiplier.
+// Infer at multiplier m, then restore the outer multiplier.
 let {super} infer_at : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b env term m -> contextual_at b env term m 0
 
@@ -41,13 +40,9 @@ let {super} contextual_at : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let {super} infer : bytes -> u32 -> u32 -> u32 :=
   | b env term -> contextual b env term 0
 
-// Only a call head may carry both alternatives into the next application.
-// Every other use must select now, including a body that is never called.
-// Only a call head may also be the prelude's path, before its endpoint,
-// elim before its motive, ua before its map, or transport, glue or unglue before its
-// path.
-//
-// An order has no value when the program runs. So its proof demands nothing.
+// Only a call head can defer selection or await the endpoint of path,
+// the motive of elim, the map of ua or the path of transport, glue or unglue.
+// An order has no runtime value, so its proof demands nothing.
 let {super} contextual : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b env term expected -> match tag_of b expected with
     | 70 -> (
@@ -108,7 +103,7 @@ let {super} reached : bytes -> u32 -> bool :=
 
 // Visit the inner operation and its operands even when folding a sum.
 // A written literal needs a visit. A checked left addend needs none.
-// A call head also knows the syntax of the argument immediately after it.
+// For a nested call, expected belongs to the outer application.
 let following := (
   | plain_value
   | in_call       u32
@@ -154,9 +149,9 @@ let synthesize : bytes -> u32 -> u32 -> u32 -> following -> u32 :=
       )
       | _ when terms.scalar_type kind -> typed b term (universe b (terms.level b 0 0))
       | _ when kind - 7 < 2           -> typed b term (node b 6 pos 0 0 0)
-      | 10 -> call b env (first b term) (second b term) expected (match rest with
-        | in_call next -> next
-        | _            -> 0)
+      | 10 -> match rest with
+        | in_call outer -> call b env term 0 outer expected
+        | _             -> call b env term expected 0 expected
       | 11 -> quantified b env term
       | 46 -> quantified b env term
       | 45 when tag_of b expected = 46 -> pairs.package b env term expected
@@ -213,8 +208,15 @@ let arithmetic_operand : bytes -> u32 -> u32 -> following -> u32 :=
   )
 
 let call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env head arg expected next -> (
-    let fn     := synthesize b env head 0 (in_call arg);
+  | b env site expected next goal -> (
+    let head  := first b site;
+    let arg   := second b site;
+    let outer := match next with
+      | 0 -> site
+      | _ -> next;
+    let fn := match tag_of b head with
+      | 10 -> synthesize b env head goal (in_call outer)
+      | _  -> synthesize b env head 0 plain_value;
     let ty     := second b fn;
     let _      := visit_argument b ty arg true;
     let result := match tag_of b ty with
@@ -248,7 +250,7 @@ let call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | 0 -> reject_at b 36 arg
         | _ -> implicits.with_name b env fn arg
       | _ when terms.implicit_input b ty ->
-        implicits.positional b env fn arg expected next
+        implicits.positional b env fn site expected next goal
       | _ -> calls.supplied b env fn (argument b env fn arg) (0 < next);
     let _ := visit_argument b ty arg false;
     written_rows.refuse_call b head result
@@ -259,8 +261,7 @@ let call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 let choose : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b term entry input pos -> (
     let signatures := second b entry;
-
-    let kind := tag_of b input;
+    let kind       := tag_of b input;
     match true with
       | _ when arena.failed b -> 0
       | _ when terms.scalar_type kind -> (
@@ -271,8 +272,7 @@ let choose : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
       | _ -> (
         let options := arena.store32 b 36 signatures;
-
-        let actual := arena.store32 b 40 input;
+        let actual  := arena.store32 b 40 input;
         match input with
           | 0 -> arena.reject b 42 pos
           | _ -> arena.reject b 43 pos
