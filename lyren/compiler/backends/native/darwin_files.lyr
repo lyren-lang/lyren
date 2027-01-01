@@ -153,8 +153,8 @@ let signal_call : bytes -> u32 -> u32 :=
     // ldur w2,[x20,#-4] / cmp w2,#1000
     let _ := arm b "\x82\xc2\x5f\xb8\x5f\xa0\x0f\x71";
     let _ := condition b at_least trap;
-    // mov w11,#0x4002 / str w11,[sp,#128]
-    let _     := arm b "\x4b\x00\x88\x52\xeb\x83\x00\xb9";
+    // mov w11,#0x4003 / str w11,[sp,#128]
+    let _     := arm b "\x6b\x00\x88\x52\xeb\x83\x00\xb9";
     let watch := when_signal b 3;
     let leave := when_signal b 4;
     let taken := when_signal b 5;
@@ -200,8 +200,10 @@ let signal_answer : bytes -> u32 -> u32 :=
     scalar (b, 2)
   )
 
-// The answer is 4 if SIGINT or SIGTERM has no usual action or was blocked already, which
-// the mask at 132 tells. Then nothing stays changed.
+// The answer is 4 if SIGINT or SIGTERM has no usual action, if something handles SIGHUP or
+// if one was blocked already, which the mask at 132 tells. Then nothing stays changed. It
+// is 2 if SIGHUP is ignored and 1 if it is not. While it is blocked, a look at its action
+// cannot end the program.
 let signal_watch : bytes -> u32 -> u32 :=
   | b index -> (
     let _ := usual_action b 2;
@@ -209,55 +211,72 @@ let signal_watch : bytes -> u32 -> u32 :=
     // mov w0,#1 / add x1,sp,#128 / add x2,sp,#132
     let _ := arm b "\x20\x00\x80\x52\xe1\x03\x02\x91\xe2\x13\x02\x91";
     let _ := library_call b index;
-    // ldr w9,[sp,#132] / mov w10,#0x4002 / ands w9,w9,w10
-    let _       := arm b "\xe9\x87\x40\xb9\x4a\x00\x88\x52\x29\x01\x0a\x6a";
-    let passing := pending b equal;
+    // ldr w9,[sp,#132] / mov w10,#0x4003 / tst w9,w10 / b.ne
+    let _       := arm b "\xe9\x87\x40\xb9\x6a\x00\x88\x52\x3f\x01\x0a\x6a";
+    let blocked := pending b unequal;
+    let usual   := former_action b 1;
+    // cmp x0,#1 / b.ne
+    let _       := arm b "\x1f\x04\x00\xf1";
+    let handled := pending b unequal;
+    let _       := signal_answer b 2;
+    let _       := resolve b usual;
+    let _       := signal_answer b 1;
+    let _       := resolve b handled;
+    let _       := resolve b blocked;
     // mov w0,#3 / add x1,sp,#132 / mov x2,#0
     let _ := arm b "\x60\x00\x80\x52\xe1\x13\x02\x91\x02\x00\x80\xd2";
     let _ := library_call b index;
-    let _ := signal_answer b 4;
-    let _ := resolve b passing;
-    signal_answer b 1
+    signal_answer b 4
   )
 
-// signal gives the action before. One that is not the usual one comes back at once.
 let usual_action : bytes -> u32 -> u32 :=
   | b n -> (
-    // mov w0,#n / mov x1,#0 / call / cbz x0
-    let _     := instruction b (1384120320 + 32 * n);
-    let _     := arm b "\x01\x00\x80\xd2";
-    let _     := library_call b 4;
-    let usual := pending b 3019898880;
-    // mov x1,x0 / mov w0,#n / call
-    let _ := arm b "\xe1\x03\x00\xaa";
-    let _ := instruction b (1384120320 + 32 * n);
-    let _ := library_call b 4;
-    let _ := signal_answer b 4;
+    let usual := former_action b n;
+    let _     := signal_answer b 4;
     resolve b usual
   )
 
-// A kqueue that SIGINT or SIGTERM wakes, also while they are blocked, and that poll can
-// wait for. The two changes lie below the frame: the signal, then EVFILT_SIGNAL and
+// signal gives the action before. One that is not the usual one comes back at once and
+// stays in x0. Give the branch for the usual one.
+let former_action : bytes -> u32 -> u32 :=
+  | b n -> (
+    // mov x1,#0 / mov w0,#n / call / cbz x0
+    let _     := arm b "\x01\x00\x80\xd2";
+    let _     := instruction b (1384120320 + 32 * n);
+    let _     := library_call b 4;
+    let usual := pending b 3019898880;
+    // str x0,[sp,#-16]! / mov x1,x0 / mov w0,#n / call / ldr x0,[sp],#16
+    let _ := arm b "\xe0\x0f\x1f\xf8\xe1\x03\x00\xaa";
+    let _ := instruction b (1384120320 + 32 * n);
+    let _ := library_call b 4;
+    let _ := arm b "\xe0\x07\x41\xf8";
+    usual
+  )
+
+// A kqueue that each of the three wakes, also while it is blocked, and that poll can
+// wait for. The changes lie below the frame: the signal, then EVFILT_SIGNAL and
 // EV_ADD | EV_CLEAR in one word. index is that of kqueue. An error gives 0.
 let signal_place : bytes -> u32 -> u32 :=
   | b index -> (
-    // sub sp,sp,#80 / call / str w0,[sp,#64] / cmn w0,#1
-    let _      := arm b "\xff\x43\x01\xd1";
+    // sub sp,sp,#112 / call / str w0,[sp,#96] / cmn w0,#1
+    let _      := arm b "\xff\xc3\x01\xd1";
     let _      := library_call b index;
-    let _      := arm b "\xe0\x43\x00\xb9\x1f\x04\x00\x31";
+    let _      := arm b "\xe0\x63\x00\xb9\x1f\x04\x00\x31";
     let failed := pending b equal;
     // mov x9,#2 / mov x10,#0xfffa / movk x10,#0x21,lsl #16 / stp x9,x10,[sp]
     let _ := arm b "\x49\x00\x80\xd2\x4a\xff\x9f\xd2\x2a\x04\xa0\xf2\xe9\x2b\x00\xa9";
     // stp xzr,xzr,[sp,#16] / mov x9,#15 / stp x9,x10,[sp,#32] / stp xzr,xzr,[sp,#48]
     let _ := arm b "\xff\x7f\x01\xa9\xe9\x01\x80\xd2\xe9\x2b\x02\xa9\xff\x7f\x03\xa9";
-    // mov x1,sp / mov w2,#2 / mov x3,#0 / mov w4,#0
-    let _ := arm b "\xe1\x03\x00\x91\x42\x00\x80\x52\x03\x00\x80\xd2\x04\x00\x80\x52";
+    // mov x9,#1 / stp x9,x10,[sp,#64] / stp xzr,xzr,[sp,#80]
+    let _ := arm b "\x29\x00\x80\xd2\xe9\x2b\x04\xa9\xff\x7f\x05\xa9";
+    // mov x1,sp / mov w2,#3 / mov x3,#0 / mov w4,#0
+    let _ := arm b "\xe1\x03\x00\x91\x62\x00\x80\x52\x03\x00\x80\xd2\x04\x00\x80\x52";
     // mov x5,#0 / call
     let _ := arm b "\x05\x00\x80\xd2";
     let _ := library_call b (index + 1);
     let _ := resolve b failed;
-    // ldr w0,[sp,#64] / add sp,sp,#80 / cmn w0,#1 / csel w0,wzr,w0,eq
-    let _ := arm b "\xe0\x43\x40\xb9\xff\x43\x01\x91\x1f\x04\x00\x31\xe0\x03\x80\x1a";
+    // ldr w0,[sp,#96] / add sp,sp,#112 / cmn w0,#1 / csel w0,wzr,w0,eq
+    let _ := arm b "\xe0\x63\x40\xb9\xff\xc3\x01\x91\x1f\x04\x00\x31\xe0\x03\x80\x1a";
     scalar (b, 2)
   )
 

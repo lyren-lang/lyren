@@ -166,8 +166,8 @@ Tested in [Suite 71](../../tests/compiler/files/README.md).
 - **`LRP8` (`host_signal`)**: [signal_process.lyr](../compiler/backends/native/signal_process.lyr)
   sleeps in `poll`, checks `sigpending`, drains via `sigwait`; `SIGTSTP` maps to `20` on
   both OSes (macOS native `18`). Requests `3`-`6` serve
-  [`env.std.process.signal`](../std/next/signal.md): block `SIGINT` and `SIGTERM` alone if
-  both have their usual action, let them through, take one, and give a descriptor that
+  [`env.std.process.signal`](../std/next/signal.md): block `SIGHUP`, `SIGINT` and `SIGTERM`
+  alone if each has its usual action, where `SIGHUP` can be ignored too, let them through, take one, and give a descriptor that
   becomes readable with the next one (`signalfd` on Linux, a kqueue here, with the names of
   `LRPD` and `LRPE`).
 - **`LRP9`–`LRPC`**: `host_poll` ([poll_process.lyr](../compiler/backends/native/poll_process.lyr),

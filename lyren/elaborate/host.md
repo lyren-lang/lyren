@@ -32,7 +32,7 @@ at its colon, as [EFF.HOST.002](../.x/tests/effects/host/operations.lyr) shows.
 | `take_variable` | `ref string -> result string u32 / process` | The value under one name in the environment. Error 200 means the name is absent |
 | `run_program` | `u32 -> ref string -> result u32 u32 / process` | Runs a program to its end and gives its status |
 | `run_command` | `u32 -> u32 -> ref string -> result (u32, string) u32 / process` | Runs a program as `run_program` does. In the first input 1 passes the environment on, 2 more takes what the program writes to its output, which is empty otherwise, and other flags select input and output files, see [below](#how-a-program-starts) |
-| `watch_signals` | `u32 -> result () u32 / process` | 1 begins to tell the program of SIGINT and SIGTERM, and 0 ends that. `err 16` says that the program listens already and `err 13` that it cannot. A program should use [`env.std.process.signal`](../std/next/signal.md) instead, which ends it on every way out |
+| `watch_signals` | `u32 -> result () u32 / process` | 1 begins to tell the program of SIGHUP, SIGINT and SIGTERM, and 0 ends that. `err 16` says that the program listens already and `err 13` that it cannot. A program should use [`env.std.process.signal`](../std/next/signal.md) instead, which ends it on every way out |
 | `take_time` | `() -> (u32, u32) / clock` | Seconds and nanoseconds of a clock that never goes back |
 | `pour_file` | `ref string -> mut (vec u8) -> result u32 u32 / alloc, fs.read, state` | How many bytes a file has, which lie behind those of the vec then |
 | `pour_input` | `u32 -> mut (vec u8) -> result u32 u32 / alloc, io, state` | The same for the next bytes of the standard input, at most as many as the first input says and at most 262,144. 0 is the end |
@@ -66,7 +66,7 @@ at its colon, as [EFF.HOST.002](../.x/tests/effects/host/operations.lyr) shows.
 | `take_text` | `ref string -> result string u32 / async, fs.read` | The same for the text of a file |
 | `pour_input` | `u32 -> mut (vec u8) -> result u32 u32 / alloc, async, io, state` | Waits for the next bytes of the standard input. One that is given up has taken none |
 | `open_port`, `read_port`, `drop_peer`, `pair_peers`, `take_peer`, `call_peer`, `pour_peer`, `tell_peer` | See [connections](#connections) | Connections over TCP |
-| `take_signal` | `() -> result u32 u32 / async, process` | The number of the next signal, 2 or 15, once `watch_signals 1` has succeeded. It has no form without `async` |
+| `take_signal` | `() -> result u32 u32 / async, process` | The number of the next signal, 1, 2 or 15, once `watch_signals 1` has succeeded. It has no form without `async` |
 | `find_host` | `ref string -> result string u32 / async, net` | The addresses of a host, see [names of hosts](#names-of-hosts) |
 
 - An `err` holds the number that the system gives the error.

@@ -2,8 +2,9 @@
 
 [Library modules of the next dialect](README.md)
 
-`env.std.process.signal` tells a program of SIGINT, which Ctrl-C sends, and of SIGTERM. So
-it can restore a setting, remove a file or finish a request before it ends.
+`env.std.process.signal` tells a program of SIGINT, which Ctrl-C sends, of SIGTERM, and of
+SIGHUP, which comes when its terminal closes. So it can restore a setting, remove a file or
+finish a request before it ends.
 [Chapter 19](../../.x/spec/19-services.md#awaited-signals) has the rules.
 
 ```text
@@ -27,25 +28,29 @@ is a whole program.
 
 | Function | What it does |
 | --- | --- |
-| `listen body` | Runs `body` with a listener. Meanwhile both signals are events and end nothing |
-| `next listener` | Waits for the oldest event, `interrupt` or `terminate`, while the other tasks go on |
+| `listen body` | Runs `body` with a listener. Meanwhile these signals are events and end nothing |
+| `next listener` | Waits for the oldest event, `interrupt`, `terminate` or `hangup`, while the other tasks go on |
 
 - **Without `listen` nothing changes.** An import alone asks the system for nothing, and a
   signal ends the program as always.
-- **`listen` gives both signals back** on every way out of `body`, after its cleanup.
+- **`listen` gives the signals back** on every way out of `body`, after its cleanup.
   Events that nobody took are gone then, and the next Ctrl-C ends the program. So leave the
   body before work that should not hold up the user.
 - **A second Ctrl-C does not cut a cleanup short.** At most one event of each kind waits,
   and `next` gives the older one first. A wait that is given up
   [takes none](../../../tests/next/signals/kept.lyr).
 - **`err busy`** is the answer inside of another `listen`.
-- **`err (unavailable denied)`** is the answer if the program was started with one of the
-  signals ignored or blocked, as by `nohup` or a shell that starts it in the background,
-  and while a task of the program runs on
+- **Under `nohup` there is no `hangup`.** A program that was started with SIGHUP ignored
+  keeps it so, and [`listen`](../../../tests/next/signals/hangup.lyr) tells of the other two.
+- **A closed terminal takes no output.** After `hangup` a `log` there ends the program
+  with status 1, and no cleanup behind it runs. So restore and save first, and report last.
+- **`err (unavailable denied)`** is the answer if the program was started with SIGINT or
+  SIGTERM ignored, as by a shell that starts it in the background, or with one of the
+  three blocked, and while a task of the program runs on
   [another thread](../../generate/turns.md#tasks-on-other-workers) or calls it there, see
   [worker.lyr](../../../tests/next/signals/worker.lyr). On Linux it needs `/proc` to see
   that.
-- **A program that starts meanwhile** has both signals
+- **A program that starts meanwhile** has the signals
   [as usual](../../../tests/next/signals/beside.lyr). Ctrl-C reaches it too, since a terminal
   sends the signal to all programs of a command.
 - A computation that never waits holds up the events. Put `give_turn ()` into its loop.
@@ -58,7 +63,7 @@ signal.
 
 ## How it works
 
-The first thread [blocks](../../generate/program_signals.lyr) both signals. So no code runs at
+The first thread [blocks](../../generate/program_signals.lyr) the signals. So no code runs at
 a signal, and the system keeps one of each kind. Each look of the event loop takes what has
 come as one batch. A wait adds a descriptor that the next signal makes readable, a
 `signalfd` on Linux and a kqueue on macOS, so it ends at once, and the loop asks for nothing

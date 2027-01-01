@@ -127,21 +127,23 @@ that step is not trusted.
 
 ### Awaited signals
 
-The full dialect exposes two process events through
+The full dialect exposes three process events through
 `env.std.process.signal` on targets with this service. An import, an
 unpolled future and a program that never calls `listen` leave signal
 handling unchanged.
 
 | Member | Contract |
 | --- | --- |
-| `event` | `interrupt` for SIGINT or `terminate` for SIGTERM |
+| `event` | `interrupt` for SIGINT, `terminate` for SIGTERM or `hangup` for SIGHUP |
 | `listen_error` | `busy` or `unavailable io_error` |
 | `listen` | `(mut listener -> a / e) -> result a listen_error / process, e` |
 | `next` | `mut listener -> result event io_error / async, process` |
 
-1. Acquire both signals for the process before calling the body once.
+1. Acquire the signals for the process before calling the body once.
    A competing or nested call returns `err busy`. Refuse an inherited
    ignore disposition or foreign handler with `err (unavailable denied)`.
+   An inherited ignore of SIGHUP refuses nothing: leave that signal
+   ignored, never give `hangup`, and acquire the other two.
    Give the same error if the provider cannot cover all threads or
    guarantee restoration of prior dispositions and masks.
    Other setup errors carry their `io_error` under `unavailable`.
@@ -157,7 +159,7 @@ handling unchanged.
    wakes the owning loop even if it would otherwise sleep indefinitely.
 3. Keep at most one pending event of each kind from acquisition onward,
    even before the first wait or between waits. Order by first observed
-   batch, with `interrupt` first on a tie. Further deliveries of a pending
+   batch, and on a tie `hangup`, `interrupt`, `terminate`. Further deliveries of a pending
    kind coalesce in place. Count neither raw keystrokes nor signals the
    host coalesced before delivery.
 4. `next` waits for the oldest event through a

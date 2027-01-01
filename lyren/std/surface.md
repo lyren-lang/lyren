@@ -133,7 +133,7 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 | --- | --- | --- | --- | --- | --- |
 | `process` | `getenv`, `exit`, PIDs, Go `os` | Tool: [args/exit](../build/native_darwin.md#process-boundary) | `services`, `views` | process | medium |
 | `process.command` | `spawn.h`, `wait.h`, `fork`/`exec`/`system`/`popen`, Go `os/exec` | Next dialect: [run/pipes/timeouts](next/process.md). Tool: [pipe/start/wait](../build/native_darwin.md#process-boundary) | `services`, `destructors`, `tasks` | process | medium |
-| `process.signal` | `signal.h`, Go `os/signal` | Next dialect: [awaited SIGINT and SIGTERM](next/signal.md) | `services`, `tasks` | process | medium |
+| `process.signal` | `signal.h`, Go `os/signal` | Next dialect: [awaited SIGINT, SIGTERM and SIGHUP](next/signal.md) | `services`, `tasks` | process | medium |
 | `process.usage` | `sys/resource.h`, `sys/times.h` | None | `services` | process | small |
 | `flags` | `getopt`, `getsubopt`, Go `flag` | Next dialect: [CLI flags](flags/README.md). Tool: [build CLI](../build/) | `parameters`, `views`, `parse` | none | small |
 | `os` | `utsname.h`, `sysconf`, `types.h`, Go `runtime`/`syscall` | Tool: [Linux/macOS syscalls](../build/native/tools/README.md) | `services`, `foreign` (raw syscalls) | host | medium |
