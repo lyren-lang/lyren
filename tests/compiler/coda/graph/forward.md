@@ -273,6 +273,11 @@ In [idle_nests.coda](modules/idle_nests.coda), `single` returns its second argum
 
 In [propagated_stores.coda](modules/propagated_stores.coda), `relay` permutes arguments to `choose`; `apart` writes at `p + 4` and ending at `p - 1` (moving either 1 byte closer keeps the load; the call can still trap). In [propagated_grants.coda](modules/propagated_grants.coda), the host writes at most `3 × 4` bytes before the load at 12 (scale 5 breaks the proof, including on [replay](remembered.md)).
 
+In [deep_calls.coda](modules/deep_calls.coda) ([result](modules/deep_calls_less.coda), [edits](forwarding.txt)) the
+loads are seven calls down. The pass maps arguments for four levels only, so behind those it just asks whether anything
+writes: `far`, `beside` and `paid` keep their stored words. A byte store or a fence at the bottom ends that for the calls
+above it, and a cycle uses up the work of the caller. `paid` is what is left of a constant that several functions add up.
+
 In [elements.coda](modules/elements.coda), a call adds to eight bytes at 24 of one record of 56 bytes between two reads of another. `other`, `beside` and `owned` (the array starts at a loaded word) keep the first value. `partial` and `behind` share four bytes, `same` all eight. `moved` loads the start again behind a call that changes it. In `wraps` an index up to 153,391,690 puts the write on the read field of record 1.
 
 In [process.coda](modules/process.coda), the child can modify the last byte of a shared page before wait returns, requiring `!memory` despite taking no address; keep the parent load across read-only `bytes` ([`copy_shared_last`](../linux/imports.txt)). An [owned slot](../ownership/modules/loaned_cell.coda) lends 4 initialized bytes across a call and tail call: after lowering, the callee read stays, `loads` forwards the caller reload, and the caller frees the slot ([execution checks](../ownership/README.md)).

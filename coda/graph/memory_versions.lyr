@@ -210,13 +210,60 @@ let summary : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     match true with
       | _ when 32 < cells.load b list -> 9
       | _ when f < imports.stop b     -> grants b f level to 0 n
-      | _ when level = stack + 16     -> 9
+      | _ when level = stack + 16     -> match keeps b f with
+        | true  -> n
+        | false -> 9
       | _ -> (
         let _ := cells.clear b (slot level 0) (slot level 128);
         scan b (code.after_list b list) (cells.load b (list - 2)) to level n
           (cells.load b list)
       )
   )
+
+// Whether a function behind the last level and all that it calls leave the memory as it is.
+// Nobody knows its inputs there, so a store ends the walk. The work left bounds its depth.
+let keeps : bytes -> u32 -> bool :=
+  | b f -> match f < imports.stop b with
+    | true  -> false
+    | false -> (
+      let list := code.inputs b f;
+      keeps_from b (code.after_list b list) (cells.load b (list - 2))
+    )
+
+let keeps_from : bytes -> u32 -> u32 -> bool :=
+  | b at left -> match cells.load4 b fuel with
+    | 0 -> false
+    | budget -> (
+      let _  := cells.store4 b fuel (budget - 1);
+      let op := code.operation b at;
+      let (next, _) := code.step b at 0;
+      match true with
+        | _ when next = at -> keeps_behind b at op left
+        | _ when op = 21   -> match callee b at |> keeps b with
+          | true  -> keeps_from b next left
+          | false -> false
+        | _ when changes b at -> false
+        | _                   -> keeps_from b next left
+    )
+
+let keeps_behind : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at op left -> match op with
+    | _ when 4 < op - 22                 -> false
+    | 24 when 16 < cells.load b (at + 4) -> false
+    | 25 when opposite (callee b at |> keeps b) -> false
+    | _ when left = 1 -> true
+    | _ -> (
+      let list := code.after_ending b at;
+      keeps_from b (code.after_list b list) (left - 1)
+    )
+
+let opposite : bool -> bool :=
+  | it -> match it with
+    | true  -> false
+    | false -> true
+
+let callee : bytes -> u32 -> u32 :=
+  | b at -> cells.load b (at + 2) |> names.code b
 
 // A store through an unknown address, an indirect call, a fence or
 // an incomplete traversal kills the entire summary. Bound switch lists
