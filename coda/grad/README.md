@@ -34,7 +34,23 @@ gives it its type.
 The function may have one number as result, or none if all of its results are in slices.
 Then the shadows of these hold what to derive, and the way back uses it up.
 
-If the function fails, no shadow changes.
+If the function fails, no shadow changes. In Coda a status is a word like any other, and
+`(true, 0)` looks like a failure. The stub tells them apart: the front end lets it ask for
+a status before it uses the other results. A tail call leaves no such question, so name the
+result:
+
+```lyren
+let grad_loss :
+  slice f64 -> mut (slice f64) -> mut (slice f64) -> mut (slice f64) ->
+    f64 / fail bounds, state :=
+  | w _ h _ -> (
+    let l := loss w h;
+    l
+  )
+```
+
+A tail call is refused if the answer depends on this, which is so with a tape and with
+stores into a slice that has a shadow.
 
 ## The tape
 
@@ -73,6 +89,7 @@ finds it says `grad: unsupported` with the reason and ends with 1. This holds fo
 - a call of an import without a rule
 - a recursion that is no tail call
 - an array or a cell of its own in the function
+- a status that a tail call hides, see [stubs](#stubs)
 
 A comparison has no derivative, and neither has a rounded number. These give zero.
 
@@ -92,8 +109,8 @@ $T/coda_dis < .work/before.cw | .work/grad_flatten | .work/grad_settle |
 
 | Program | What it makes of a module |
 | --- | --- |
-| [grad_flatten](flatten_main.lyr) | Adds `@flat.NAME` for the function of each stub, with all helpers in one body. Coda that does the same |
-| [grad_settle](settle_main.lyr) | Lets each variable be set once, and drops inputs of blocks that only pass a value on |
+| [grad_flatten](flatten_main.lyr) | Adds `@flat_grad_NAME` for each stub: the function that it calls, with all helpers in one body. A way on which a helper failed leads straight to the end. This text can set a value more than once |
+| [grad_settle](settle_main.lyr) | Lets each variable be set once, and drops inputs of blocks that only pass a value on. The result is Coda that does what the module did |
 | [grad_derive](derive_main.lyr) | Gives each stub the function and the way back. This text sets variables again and again, and has `gather` and `scale` for sums and products of derivatives, where a zero may be dropped |
 | [grad_settle](settle_main.lyr) | Turns that into Coda |
 
@@ -106,9 +123,9 @@ in [coda/.config.lyr](../.config.lyr).
 | --- | --- |
 | [words](words.lyr), [graph](graph.lyr), [order](order.lyr), [read](read.lyr), [write](write.lyr) | Functions as blocks over numbers, and their text |
 | [stub](stub.lyr), [filter](filter.lyr) | What a stub asks for, and what the programs share |
-| [flat](flat.lyr), [depth](depth.lyr) | One body, without the count of the stack |
+| [flat](flat.lyr), [depth](depth.lyr), [thread](thread.lyr) | One body, without the count of the stack and without questions that a way has decided |
 | [shape](shape.lyr), [canon](canon.lyr), [counters](counters.lyr) | Loops |
-| [plan](plan.lyr), [active](active.lyr), [needs](needs.lyr), [keeps](keeps.lyr), [frames](frames.lyr) | Which values have a derivative, and how the way back gets what it reads |
+| [plan](plan.lyr), [returns](returns.lyr), [active](active.lyr), [needs](needs.lyr), [keeps](keeps.lyr), [frames](frames.lyr) | Which ways come back, which values have a derivative, and how the way back gets what it reads |
 | [state](state.lyr), [code](code.lyr), [ahead](ahead.lyr), [back](back.lyr), [undo](undo.lyr), [derive](derive.lyr) | The code of both ways |
 | [settle](settle.lyr), [tidy](tidy.lyr) | Variables that are set once |
 
