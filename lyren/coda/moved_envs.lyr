@@ -378,14 +378,20 @@ let menv_calls_self : bytes -> bytes -> u32 -> bool :=
     | false -> false
     | true  -> inst_decl_of_fn f (load_word f fr_here_off) = index
 
-// The state of coda_lower: the tree and the types, the tables of the module and those of
-// the functions. What builder.lyr needs for one function starts blank.
+// The state of coda_lower in the parts of state.lyr. What builder.lyr needs for one
+// function starts blank.
 let menv_save_state : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
-  | kept b e o f ->
-    menv_save kept b 0 (size b) 4
-      |> menv_save kept e 0 (size e)
-      |> menv_save kept o 0 (size o)
-      |> menv_save kept f ir_arena_size st_live_base
+  | kept b e o f -> menv_save_parts kept b e o f 0 4
+
+let menv_save_parts :
+  bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | kept b e o f i to -> match i < state_parts with
+    | false -> to
+    | true  -> (
+      let (start, end) := state_part b e o i;
+      menv_save kept (state_arena b e o f i) start end to
+        |> menv_save_parts kept b e o f (i + 1)
+    )
 
 // Keep the words of an arena that are not 0, as the numbers of blank and of kept words
 // and then these. The answer is the place behind them, or 0 if they need too much room.
@@ -419,20 +425,39 @@ let menv_restore_state : bytes -> bytes -> bytes -> bytes -> bytes -> u32 :=
   | kept b e o f -> (
     let _ := clear_words f 0 ir_arena_size;
     let _ := clear_words f st_live_base (size f);
-    menv_restore kept b 0 (size b) 4
-      |> menv_restore kept e 0 (size e)
-      |> menv_restore kept o 0 (size o)
-      |> menv_restore kept f ir_arena_size st_live_base
+    let _ := menv_clear_parts b e o f state_parts;
+    menv_restore_parts kept b e o f 0 4
   )
 
-// Put them back into an arena, blank it otherwise, and answer the place behind them.
-let menv_restore : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | kept arena i stop from -> (
+// Blank what the parts have by now. The last one comes first, since the first part of an
+// arena has the counts that tell where the others end.
+let menv_clear_parts : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f i -> match i with
+    | 0 -> 0
+    | _ -> (
+      let (start, end) := state_part b e o (i - 1);
+      let _ := clear_words (state_arena b e o f (i - 1)) start end;
+      menv_clear_parts b e o f (i - 1)
+    )
+
+let menv_restore_parts :
+  bytes -> bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | kept b e o f i from -> match i < state_parts with
+    | false -> from
+    | true  -> (
+      let (start, _) := state_part b e o i;
+      menv_restore kept (state_arena b e o f i) start from
+        |> menv_restore_parts kept b e o f (i + 1)
+    )
+
+// Put them back into a blank part, and answer the place behind them. The last run of a
+// part has no words.
+let menv_restore : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | kept arena i from -> (
     let start := i + load_word kept from;
     let count := load_word kept (from + 4);
-    let _     := clear_words arena i start;
     let _     := menv_move_words kept (from + 8) (from + 8 + count) arena start;
-    match start = stop with
-      | true  -> from + 8
-      | false -> menv_restore kept arena (start + count) stop (from + 8 + count)
+    match count with
+      | 0 -> from + 8
+      | _ -> menv_restore kept arena (start + count) (from + 8 + count)
   )

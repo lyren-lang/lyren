@@ -13,6 +13,11 @@
 // An arena is written as runs, see lyren/elaborate/arena_runs.lyr. What builder.lyr needs
 // for a single function stays out, since each function starts with ir_reset.
 //
+// To find the runs, a filter reads all words, and the first read of a page costs more than
+// the rest of it. Most of the large tables have a count of what is in them. So the arenas
+// go in parts, and one that ends with such a table ends behind its last row. What a filter
+// writes behind that row is lost: it has to be in the count before the filter ends.
+//
 // Each table starts where the one before it ends. C0 makes a function of every computed
 // value, and the optimizer does not join such a chain once it is long: the last places
 // were 175 calls away, for every word that a filter read there. So the places where a
@@ -21,7 +26,7 @@
 let env.core.bool.(false, true)
 let env.core.num.(u32)
 let env.s0.io.(read, write)
-let env.s0.mem.(bytes, size)
+let env.s0.mem.(bytes)
 
 let state_write : bytes -> bytes -> bytes -> bytes -> (u32, u32, u32) -> u32 :=
   | b e o f (mode, first, own_mod) -> (
@@ -29,10 +34,7 @@ let state_write : bytes -> bytes -> bytes -> bytes -> (u32, u32, u32) -> u32 :=
     let _ := write_word mode;
     let _ := write_word first;
     let _ := write_word own_mod;
-    let _ := state_runs b 0 (size b);
-    let _ := state_runs e 0 (size e);
-    let _ := state_runs o 0 (size o);
-    state_runs f ir_arena_size st_live_base
+    state_write_parts b e o f 0
   )
 
 // Whether the input is a state. Anything else is a refusal of a filter in front, so it
@@ -43,10 +45,90 @@ let state_read : bytes -> bytes -> bytes -> bytes -> (u32, u32, u32) :=
       let mode    := read_image_word 0;
       let first   := read_image_word 0;
       let own_mod := read_image_word 0;
-      let _       := state_fill b 0;
-      let _       := state_fill e 0;
-      let _       := state_fill o 0;
-      let _       := state_fill f ir_arena_size;
+      let _       := state_read_parts b e o f 0;
       (mode, first, own_mod)
     )
     | byte -> (state_pass byte, 0, 0)
+
+let state_write_parts : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f i -> match i < state_parts with
+    | false -> 0
+    | true  -> (
+      let (start, end) := state_part b e o i;
+      let _ := state_runs (state_arena b e o f i) start end;
+      state_write_parts b e o f (i + 1)
+    )
+
+// A part starts at the same place for each unit, so the counts do not matter here.
+let state_read_parts : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e o f i -> match i < state_parts with
+    | false -> 0
+    | true  -> (
+      let (start, _) := state_part b e o i;
+      let _ := state_fill (state_arena b e o f i) start;
+      state_read_parts b e o f (i + 1)
+    )
+
+let state_parts := 19
+
+let state_arena : bytes -> bytes -> bytes -> bytes -> u32 -> bytes :=
+  | b e o f i -> match true with
+    | _ when i < 6  -> b
+    | _ when i < 13 -> e
+    | _ when i < 18 -> o
+    | _             -> f
+
+// Where a part starts and ends. The first part of an arena has its counts.
+let state_part : bytes -> bytes -> bytes -> u32 -> (u32, u32) :=
+  | b e o i -> match true with
+    | _ when i < 6  -> state_tree_part b (load_word b 20) i
+    | _ when i < 13 -> state_type_part e (load_word b 20) i
+    | _ when i < 18 -> state_module_part o i
+    | _             -> (ir_arena_size, st_live_base)
+
+// The source, the moves that the checker noted with a byte for each node, the nodes, a word
+// for each in captures.lyr and another one in spellings.lyr, and the rows there. The digits
+// behind the source serve a single literal, so they stay out.
+let state_tree_part : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b last i -> match i with
+    | 0 -> (0, state_words_end (syntax_source_base + source_length b))
+    | 1 -> state_move_part last
+    | 2 -> (syntax_node_base, last)
+    | 3 -> (syntax_table_base, cl_mark_addr last)
+    | 4 -> (spelled_base, cl_mark_addr last - syntax_table_base + spelled_base)
+    | _ -> (spelled_heads, spelled_row (load_word b spelled_count + 1))
+
+let state_move_part : u32 -> (u32, u32) :=
+  | last -> (
+    let end := checked_move_slot last;
+    (checked_move_slot syntax_node_base, state_words_end end)
+  )
+
+// The types among smaller tables, the marks of the checker for each node, and the tables
+// of type_facts.lyr with a word for each type.
+let state_type_part : bytes -> u32 -> u32 -> (u32, u32) :=
+  | e node i -> match i with
+    | 6  -> (0, load_word e 12)
+    | 7  -> (last_type_end, mark_base)
+    | 8  -> (mark_base, mark_row node)
+    | 9  -> state_fact_part e type_nodes_base
+    | 10 -> state_fact_part e type_equal_base
+    | 11 -> state_fact_part e type_words_base
+    | _  -> state_fact_part e type_env_base
+
+let state_fact_part : bytes -> u32 -> (u32, u32) :=
+  | e base -> (base, base + coda_fact_index (load_word e 12) * 4)
+
+// The names and lists of output.lyr and the tables of wire2.lyr. Of those, only
+// coda_close and coda_finish fill the large ones, and the order of the constants between
+// them and their slots is for the latter alone.
+let state_module_part : bytes -> u32 -> (u32, u32) :=
+  | o i -> match i with
+    | 13 -> (0, w2_func_row (load_word o w2_func_count_off))
+    | 14 -> (w2_slot_base,   w2_const_base + 16 * load_word o w2_const_count_off)
+    | 15 -> (w2_const_slots, w2_gap_base   + 8  * load_word o w2_gap_count_off)
+    | 16 -> (w2_store_base, state_words_end (w2_end o))
+    | _  -> (w2_store_stop, w2_arena_total)
+
+let state_words_end : u32 -> u32 :=
+  | at -> (at + 3) / 4 * 4

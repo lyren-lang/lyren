@@ -443,9 +443,9 @@ programs but `hello`:
   through the first three filters [twice](../../lyren/coda/recursion.md), which took 12 to
   17 percent of the first three programs. Most of them are
   [guessed](#a-guess-in-place-of-a-second-round--2027-01-01) now.
-- **Blank tables.** Each of the three filters looks for words in about 18 MB of
-  [arenas](../../lyren/elaborate/arena_runs.lyr), which is nearly all that they do for
-  `hello`: 72 million instructions in each round.
+- **Blank tables.** Each of the three filters looked for words in about 9 MB of
+  [arenas](../../lyren/elaborate/arena_runs.lyr), which was nearly all that they did for
+  `hello`. Now they [stop behind the last row](#the-used-part-of-a-table--2027-01-01).
 
 ## A guess in place of a second round · 2027-01-01
 
@@ -468,3 +468,34 @@ The same machine, `7b964bb2` without and with the guess, `lyr build` with an emp
 Of 3,160 sources with a `main`, 1,509 reach `next_coda`. 152 of these took two requests
 before. Now 114 of them take one, 37 still take two and one takes three. Ten that took one
 take two. Each source gave the same program, message and status as before.
+
+## The used part of a table · 2027-01-01
+
+The filters hand their tables on as [runs of words](../../lyren/elaborate/arena_runs.lyr).
+To find them, each of the three in front of `coda_finish` read its four arenas to the end,
+9.1 MB with room for the largest unit, and `coda_lower` did so twice for a program whose
+closures may need another round. The first read of a page also asks the kernel for it:
+`next_coda` had 2,246 page faults for `hello`, and now has 605. The trees, the types and
+the module go in [parts](../../lyren/coda/state.lyr) now that end behind their last row.
+
+The same machine, `488b12c4` without and with the parts, `lyr build` with an empty
+`.work/next`, median of 21 runs in milliseconds:
+
+| Program | Before | After |
+| --- | ---: | ---: |
+| [encoding/json/numbers](../../tests/next/encoding/json/numbers.lyr) | 152.0 | 148.6 |
+| [map/few](../../tests/next/map/few.lyr) | 55.7 | 52.1 |
+| [havlak](awfy/havlak.lyr) | 89.8 | 86.0 |
+| [channel/owner](../../tests/next/channel/owner.lyr) | 86.2 | 82.3 |
+| [hello](../../tests/next/hello.lyr) | 11.9 | 8.1 |
+
+All filters that lower `hello` ran 68.9 million instructions before and run 19.0 now.
+
+What a filter writes behind the last row is lost without a message. So 10,743 sources, of
+which 5,319 become a program through Coda, met filters that also looked there and trapped if
+they found a word. The first try found the bytes for
+[moved captures](../../lyren/elaborate/tree.lyr), which had no part yet. With them, each
+source gave the same program and status as before. Suite 93 keeps
+[this look](../../tests/compiler/coda/next/state_gaps.lyr) for a few programs.
+
+The tables of the functions, 1.4 MB, still go as a whole.

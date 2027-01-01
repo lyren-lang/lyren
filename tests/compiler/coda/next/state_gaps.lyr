@@ -1,0 +1,46 @@
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes)
+
+// The filters hand on only the used part of their large tables, see
+// lyren/coda/state.lyr. A word that one of them leaves behind the used part is lost without
+// a message. So let each filter look there too and trap if it finds one. A table that is
+// cut too early has to show that this look finds something.
+let check_state_gaps : bytes -> u32 :=
+  | dir -> (
+    let runs  := "state_runs (state_arena b e o f i) start end";
+    let next  := "; let (next, _) := state_part b e o (i + 1); ";
+    let stop  := "let stop := match true with | _ when i + 1 = state_parts -> end ";
+    let inner := "| _ when start < next -> next ";
+    let last  := "| _ -> size (state_arena b e o f i); ";
+    let found := "let _ := match state_nonzero (state_arena b e o f i) end stop ";
+    let trap  := "= stop with | true -> 0 | false -> write 256";
+    let ends  := append_bytes (append_bytes stop inner) last;
+    let looks := append_bytes (append_bytes next ends) (append_bytes found trap);
+    let base  := ("coda-emit", "coda-emit", "coda-emit", "coda-emit");
+    let steps := edited_filters dir base runs (append_bytes runs looks) "coda-gaps";
+    let _     := pipe_coda dir "coda-gaps" steps;
+    let _     := walk_gaps dir ["capture_callee", "capture_digits", "left_string"];
+    let early := "let end := checked_move_slot last";
+    let wrong := edited_filters dir steps early
+      "let end := checked_move_slot syntax_node_base" "wrong-gaps";
+    let _ := pipe_coda dir "wrong-gaps" wrong;
+    gaps_end dir "wrong-gaps" "capture_callee" 1
+  )
+
+let walk_gaps : bytes -> [bytes] -> u32 :=
+  | dir names -> match names with
+    | [] -> 0
+    | [name, ..rest] -> (
+      let _ := gaps_end dir "coda-gaps" name 0;
+      walk_gaps dir rest
+    )
+
+let gaps_end : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | dir tool name code -> (
+    let pair := append_bytes dir "gaps-pair";
+    let _    := prepare_pair dir (alloc 65536) (section_source dir "entry-" name)
+      (append_bytes dir "gaps.tree") (append_bytes dir "next-checked") "P" pair true
+      name;
+    run dir (append_bytes dir tool) pair (append_bytes dir "gaps.out") code
+  )
