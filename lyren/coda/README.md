@@ -90,7 +90,12 @@ A `D` in front of the image, as in `printf DPM | cat - marked tree`, says that t
 [grad.reverse](../std/next/grad.md) keeps the body of its clauses and gets a name that tells
 them about it: `gr_s12_loss`, or `gr_v12_loss` if it has no status in front of its results.
 The number is the row of the declaration. Without the `D`, `next_coda` and `coda_lower`
-refuse what the program reaches of it with `unsupported derivative@<offset>`. See
+refuse what the program reaches of it with `unsupported derivative@<offset>`.
+
+A rule of `grad.rule` is lowered when something calls it, like each function. With the `D`
+it is also lowered when the function that it is for is, and its name says for which one it
+is: `rule_exp`, or `rule_fn_12` if Coda has no name for that function but `fn_12`. Any other
+function whose own name starts with `gr_` or `rule_` gets a name with a number then. See
 [gradients.lyr](gradients.lyr).
 
 ## Wire v2
