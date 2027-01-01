@@ -113,6 +113,10 @@ of an order proof under addition and multiplication. The sum has 1,023
 variables checks, and a Boolean factor gives `E37` at its own position
 in either kind of product. Adding `y + 1` to `x` 512 times gives
 `x + 512 * y + 512`. Substituting 511 for the constant gives `E38` at `refl`.
+The [mixed products](proofs.lyr) repeat the 3,073-factor check with calls
+and projections, including a sum on the left. A smaller equality checks
+the two coefficients after distribution, rejects a changed coefficient
+and checks a zero among the factors.
 See [numbers.md](../../../lyren/compiler/dependent/numbers.md#long-chains-of-additions-and-multiplications).
 
 The library rows check

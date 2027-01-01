@@ -245,10 +245,19 @@ branches of a balanced tree use the stack to save space in the small arena.
 
 [Operand checking](numbers.lyr) keeps the pending operations while it
 visits the first operand. Each step still checks its children in source
-order, including their uses and the position of each probe. A run of
-natural variables can wait until its last factor. Multiply back from
-there with one variable on the left each time. This keeps the order
-of factors and the type of the first entry without copying each prefix.
+order, including their uses and the position of each probe.
+
+For a chain of eight factors or more, the first operand may be a sum.
+Once both operands are natural numbers, collect each following nonzero
+monomial in reverse order. A call, a projection and a product with a
+positive coefficient can each be one monomial. Multiply back from the
+last one. Each factor appears on the left just once. Appending the same
+factors to every term of the first operand preserves the order of the
+terms and the type of the first entry.
+
+Finish the pending product before a zero, another sum, an addition or a
+proof. A leading zero stays zero without constructing a long product to
+discard. Short products keep their direct evaluation and record sharing.
 A proof states its own intermediate order before the next operation.
 
 When [joining two products](products.lyr), save the factors of the left
