@@ -57,6 +57,10 @@ in places of one arrow are such a choice.
   words before that answer is available. A text with holes or a written `string` takes
   one word. A `bytes` literal takes two. Anything else that the source leaves unknown
   counts as one word.
+- When a local copies a tuple, collection follows the binding visible at the
+  copy. A completed block, match arm or lambda cannot hide the outer name.
+  For a top-level tuple without a signature, collection adds the widths of
+  its parts. See [TYP.PROD.270-276](../.x/tests/types/products/aliases.lyr).
 - A partial application holds the arguments from every group. In
   `(total (u64 3)) (u64 4)`, the two inputs of a three-input function
   need four words plus the tag. Naming the prefix in a local binding

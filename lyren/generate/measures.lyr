@@ -61,9 +61,7 @@ let given_words : bytes -> bytes -> u32 -> u32 -> u32 :=
       | 1 -> (
         let local := bound_words g b node (node - 20) (steps - 1);
         match local with
-          | 0 -> match declared_value_type g b node (steps - 1) with
-            | 0  -> 1
-            | ty -> larger 1 (written_words g b ty (steps - 1))
+          | 0 -> declared_words g b node (steps - 1)
           | _ -> larger 1 local
       )
       | 3 when first = 0 -> words_of type_str
@@ -75,6 +73,13 @@ let given_words : bytes -> bytes -> u32 -> u32 -> u32 :=
       | 25               -> given_words g b (last_child b first) steps
       | _                -> 1
   )
+
+let declared_words : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | g b name steps -> match declared_value_type g b name steps with
+    | 0  -> match declared_tuple g b name steps with
+      | 0     -> 1
+      | tuple -> given_words g b tuple steps
+    | ty -> larger 1 (written_words g b ty steps)
 
 let given_parts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b part steps count -> match part with
@@ -108,26 +113,42 @@ let applied_words : bytes -> bytes -> u32 -> u32 -> u32 :=
       )
   )
 
-// The words of the local that a pattern of the declaration bound to name before node,
-// or zero where none did.
+// A let binds in the remaining steps of its sequence. An input binds only
+// in its clause, including the guard. Neither binds in a later sibling scope.
+let visible_after : bytes -> u32 -> u32 -> bool :=
+  | b name step -> match step with
+    | 0 -> false
+    | _ when node_start b name < node_start b step -> false
+    | _ when lies_inside b name step               -> true
+    | _ -> visible_after b name (next_sibling b step)
+
+let visible_local : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b name node -> match true with
+    | _ when node < syntax_node_base             -> (0, 0)
+    | _ when node_kind b node = tree_declaration -> (0, 0)
+    | _ when opposite (same_name_node b name node) ->
+      visible_local b name (node - 20)
+    | _ -> match pattern_around b node (node + 20) with
+      | 0 -> visible_local b name (node - 20)
+      | patterns -> match visible_owner b name patterns (patterns + 20) with
+        | 0     -> visible_local b name (node - 20)
+        | owner -> (node, owner)
+
 let bound_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b name node steps -> match true with
-    | _ when node < syntax_node_base             -> 0
-    | _ when node_kind b node = tree_declaration -> 0
-    | _ when same_name_node b name node -> match pattern_around b node (node + 20) with
-      | 0 -> bound_words g b name (node - 20) steps
-      | _ -> (
-        let patterns := pattern_around b node (node + 20);
-        larger 1 (pattern_words g b node patterns steps)
-      )
-    | _                                 -> bound_words g b name (node - 20) steps
+  | g b name before steps -> (
+    let (node, owner) := visible_local b name before;
+    match node with
+      | 0 -> 0
+      | _ -> larger 1 (pattern_words g b node owner steps)
+  )
 
 // The words of what patterns give the name at node. A binding has a value or a written
 // type behind its pattern, and payloads.lyr finds the type of any other name.
 let pattern_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b node patterns steps -> (
-    let after := next_sibling b patterns;
-    match binds_value b patterns (patterns + 20) with
+  | g b node owner steps -> (
+    let patterns := first_child b owner;
+    let after    := next_sibling b patterns;
+    match node_kind b owner = tree_binding with
       | true  -> value_words g b node (first_child b patterns) after steps
       | false -> (
         let written := taken_out g b node patterns steps;
@@ -202,21 +223,17 @@ let named_tuple : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b name node steps -> match true with
     | _ when steps = 0 -> 0
     | _ when opposite (node_kind b name = tree_name) -> 0
-    | _                                              -> local_tuple g b name node steps
-
-let local_tuple : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | g b name node steps -> match true with
-    | _ when node < syntax_node_base             -> declared_tuple g b name (steps - 1)
-    | _ when node_kind b node = tree_declaration -> declared_tuple g b name (steps - 1)
-    | _ when opposite (same_name_node b name node) ->
-      local_tuple g b name (node - 20) steps
-    | _ -> match pattern_around b node (node + 20) with
-      | 0        -> local_tuple g b name (node - 20) steps
-      | patterns -> binding_tuple g b node patterns steps
+    | _ -> (
+      let (bound, owner) := visible_local b name node;
+      match true with
+        | _ when bound = 0 -> declared_tuple g b name (steps - 1)
+        | _ when node_kind b owner = tree_binding ->
+          binding_tuple g b bound (first_child b owner) steps
+        | _                                       -> 0
+    )
 
 let binding_tuple : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | g b node patterns steps -> match true with
-    | _ when opposite (binds_value b patterns (patterns + 20))      -> 0
     | _ when opposite (unwrapped b (first_child b patterns) = node) -> 0
     | _ -> (
       let after := next_sibling b patterns;
@@ -290,13 +307,21 @@ let part_around : bytes -> u32 -> u32 -> u32 :=
       part_around b (next_sibling b part) node
     | _                                        -> part
 
-// Whether patterns belong to a binding. The next node that starts no later holds them.
-let binds_value : bytes -> u32 -> u32 -> bool :=
-  | b patterns node -> match true with
-    | _ when load_word b 20 < node + 1 -> false
-    | _ when node_start b patterns < node_start b node ->
-      binds_value b patterns (node + 20)
-    | _ -> node_kind b node = tree_binding
+// The binding or clause has its patterns as its first child.
+let visible_owner : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b name patterns node -> match true with
+    | _ when load_word b 20 < node + 1 -> 0
+    | _ when opposite (first_child b node = patterns) ->
+      visible_owner b name patterns (node + 20)
+    | _ when node_kind b node = tree_binding ->
+      match visible_after b name (next_sibling b node) with
+        | true  -> node
+        | false -> 0
+    | _ when node_kind b node = tree_clause  ->
+      match visible_after b name (next_sibling b patterns) with
+        | true  -> node
+        | false -> 0
+    | _                                      -> 0
 
 // The patterns that a name stands in, or zero. The next node that starts no later than
 // the name holds it. A field label is separate from its binder.
