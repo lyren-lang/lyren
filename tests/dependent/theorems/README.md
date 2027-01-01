@@ -36,6 +36,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [colouring.lyr](colouring.lyr) | pigeonhole.lyr, sets.lyr | The greedy colouring gives each vertex the least colour that none of its earlier neighbours has, so it needs at most d + 1 colours if no vertex has more than d earlier neighbours, and a graph whose vertices have at most d neighbours has a colouring with d + 1 colours. A register allocator such as Chaitin's colours the interference graph of a program so. k vertices that are all next to each other need k colours, so the complete graph on d + 1 vertices needs d + 1. The program colours a triangle with 0, 1 and 2 |
 | [warshall.lyr](warshall.lyr) | sets.lyr | Round k of Warshall's algorithm has the pairs that a walk joins whose vertices between are below k, and round n on a graph on n vertices those that any walk joins. Each round is transitive through the vertices below its number and the least such relation with the edges. Compilers close the calls of a program so, and databases recursive queries. The program finds the way from 0 to 2 along the edges from i to i + 1 and none back |
 | [shannon.lyr](shannon.lyr) | pigeonhole.lyr, sets.lyr | An encryption whose ciphertexts have as many keys from one message as from another, so that they tell nothing about the message when the key is random, needs at least as many keys as messages (Shannon). The one-time pad modulo p has exactly one key from each message to each ciphertext. So the shift of one letter keeps it secret, but no scheme with 26 keys keeps two letters secret |
+| [erdos_szekeres.lyr](erdos_szekeres.lyr) | pigeonhole.lyr | Of r * s + 1 numbers in a row, more than r rise or more than s fall (Erdős and Szekeres). The labels of a number, the lengths of the longest chains that rise or fall to it, come from those before it, as in the dynamic program for a longest increasing subsequence, and no chain is longer. For distinct numbers the rise is strict. 2, 3, 0, 1 has no three that rise or fall, so r * s numbers are not enough |
 | [regex.lyr](regex.lyr) | sets.lyr, sequence.lyr | The matcher of Brzozowski takes the derivatives of a regular expression by the characters of a word in turn, and says yes exactly for the words of the expression. It reads each character once and does not go back, as a lexer does. It accepts abab for (ab)* and refuses aba by computing alone |
 | [automata.lyr](automata.lyr) | pigeonhole.lyr, sequence.lyr | A finite automaton with n states that accepts a word of at least n characters passes one state twice within the first n of them. So the word splits into a, b and c, where b has a character and a and b have at most n of them together, and the automaton accepts a, any number of copies of b and then c (pumping lemma). The next file shares this |
 | [brackets.lyr](brackets.lyr) | automata.lyr | No finite automaton accepts each word of n opening brackets followed by n closing ones and only words with as many of both, so none accepts exactly the words of n of each. So regular expressions cannot check how brackets, tags or blocks nest, and a parser for them needs a stack |
@@ -230,6 +231,14 @@ fails, the log shows the first line of the reply of the checker below its name.
   without keys is correct and perfect for any number of messages, so the bound needs
   one key. Messages and keys are numbers below t and s, and a ciphertext is any number.
   No counterpart in Mathlib was found.
+- **Monotone chains.** erdos_szekeres.lyr has a sequence as a function on all numbers
+  and looks at its first values. A chain is a list of places that increase, so a rising
+  chain may repeat a value and a falling one falls strictly. The file computes a label
+  from all labels before it again, so the label of place i can take about `2 ^ i`
+  steps, where patience sorting finds a longest increasing subsequence in `n log n`.
+  The statements say nothing about that. The flags are those of sets.lyr again, since
+  sets.lyr would take the unit of the native test above 65,535 bytes. The archive of
+  Mathlib has the theorem for an injective function to a linear order.
 - **Walks.** menger.lyr has directed graphs on the numbers below `n`, and `a` and `b` are
   sets of vertices that may overlap. Then a common vertex is a walk of no steps, and the
   least set may have members of both. No counterpart in Mathlib was found.

@@ -57,6 +57,7 @@ must fail in its last line:
 | `reject/shannon` | E38 at the bound without a key, although a scheme without keys is correct and perfect for any number of messages |
 | `reject/cycles` | E38 at a meeting of the tortoise and the hare before n steps, although they meet first after n where f adds 1 modulo n |
 | `reject/winternitz` | E38 at a forgery that breaks the hash without the bound on the checksum, although with no digits of the checksum the raised signature of 0 signs 1 where h adds 1 |
+| `reject/erdos_szekeres` | E38 at a rise of more than r or a fall of more than s among r * s numbers, although 2, 3, 0, 1 has no three that rise or fall |
 | `reject/shortest` | E38 at A* with any expectation, also one that a step can lower by more than it costs |
 | `reject/paxos` | E38 at one value for all if a proposal needs only half of the computers and a value the other half |
 | `reject/paxos_progress` | E38 at a new round that ends although one promise is missing |
