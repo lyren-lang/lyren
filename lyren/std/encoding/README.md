@@ -1,8 +1,8 @@
 # Encodings
 
 How words and bytes are written into other bytes. Each source is a module,
-as `env.std.encoding.base64`. Mail and forms have [a package of their
-own](mime/README.md).
+as `env.std.encoding.base64`. [Tables as texts](csv/README.md) and [mail and
+forms](mime/README.md) have packages of their own.
 
 ## Words
 
@@ -120,81 +120,6 @@ is at byte 8. The adapter uses the same reader to fill the result.
 constructors to tell a successful `means "no3"` from `wrong 3`. The former is
 the three bytes between the quotes in `"no3"`. The latter is the offset of
 the trailing `b` in `"a"b`.
-
-## Tables
-
-[csv.lyr](csv.lyr) reads and writes the comma-separated values of RFC 4180.
-Spreadsheets and databases export such files. This program prints a column of
-one, says where another one is wrong and writes a third:
-
-```lyren
-let env.core.num.(u32)
-let env.s0.mem.(bytes)
-let env.std.encoding.csv
-let env.std.io.print
-let env.std.text.lines
-
-let orders := "item,count,note\r\ntea,3,\"green, 100 g\"\r\ncups,12,\r\n"
-
-let report : bytes -> u32 :=
-  | text -> match csv.parse csv.comma text with
-    | csv.wrong (at := at, flaw := flaw) ->
-      let lines.place (line := line, ..) := lines.place_of text at
-      let _ := print.text "line "
-      let _ := print.decimal (line + 1)
-      let _ := print.text ": "
-      csv.explain flaw |> print.line
-    | csv.rows table -> match table with
-      | []               -> print.line "no rows"
-      | [names, ..items] -> print_notes names items
-
-let print_notes : [bytes] -> [[bytes]] -> u32 :=
-  | names items -> match items with
-    | [] -> 0
-    | [cells, ..rest] ->
-      let _ := match csv.under "note" names cells with
-        | csv.found note -> print.line note
-        | csv.missing    -> 0
-      print_notes names rest
-
-let main : u32 -> u32 :=
-  | _ ->
-    let _ := report orders
-    let _ := report "item,count\ntea,3\"\n"
-    csv.encode csv.semicolon [["a;b", "3 \""], ["c", ""]] |> print.text
-```
-
-```text
-green, 100 g
-
-line 2: a quote in a cell without quotes around it
-"a;b";"3 """
-c;
-```
-
-| Function | Answer |
-| --- | --- |
-| `parse separator text` | `rows table` with a list of cells for each row, or `wrong (at := ..., flaw := ...)`. `explain flaw` says in a few words what is wrong. |
-| `next separator text at` | One row with the index after it, `ended` or `fails (at := ..., flaw := ...)`, for a text whose rows have different widths |
-| `under name names cells` | `found cell` for the cell below a name, or `missing` |
-| `encode separator table` | The text, with quotes only where a cell needs them |
-
-A separator is `comma`, `semicolon`, `tab` or `bar`. A line ends at CR LF or
-LF, `encode` writes CR LF, and `parse` gives back what `encode` has written. Spaces belong
-to their cell. A line without anything in it is no row, so a row of one empty
-cell has quotes. A cell that starts with `=` is a formula to a spreadsheet,
-and `encode` writes it as it is.
-
-### What the CSV suite leaves
-
-The [suite](csv_spec.lyr) checks the bytes of a quoted carriage return. A round
-trip alone misses the quotes because the reader also accepts a bare return.
-
-`lyr test --mutate //std/encoding:csv_spec` leaves two changes to
-[`before_return`](csv.lyr). Both skip the guard for an empty cell before LF.
-The reader skips empty lines before it starts a row, so such a cell follows
-a separator. No separator is CR. Looking back one byte therefore leaves the
-end of the cell at LF, just as the guard does.
 
 ## XML
 

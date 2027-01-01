@@ -284,7 +284,7 @@ For `exhaustive limit body` (terminating, deterministic given prior draws): each
 
 - `env.std.checksum.{crc32, adler32}`: `of x = add x start`; `add y (of x) = of (x ++ y)` ([checksums](../../std/checksum/README.md)).
 - `env.std.encoding.base64`: `items (into f xs (encode f x)) = items xs ++ x`; `encode f` is injective; valid `into f xs s` appending `x` implies `encode f x = s` ([Base64](../../std/next/encoding.md#base64)).
-- `env.std.encoding.csv`: `rows s (encode s t) = t` (rectangular nonempty rows); `fold_uneven s step b (encode s t)` folds all cells of nonempty rows ([tables](../../std/next/csv.md)).
+- `env.std.encoding.csv`: `rows s (encode s t) = t` (rectangular nonempty rows); `fold_uneven s step b (encode s t)` folds all cells of nonempty rows ([tables](../../std/encoding/csv/README.md)).
 - `env.std.encoding.json` (finite numbers, unique object keys, nesting `<= 128`): `parse (encode v) = v`, `parse (indented n v) = v`, `encode (parse (encode v)) = encode v`, `find "" v = some v` ([JSON](../../std/next/json.md)).
 
 Each suite runs against Python, Node or Go; proofs remain open.

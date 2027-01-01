@@ -248,9 +248,7 @@ café         250  a|b
 | `markdown sides rows` | A table of GitHub's Markdown. The first row names the columns. |
 
 A side is `left`, `right` or `middle`. Columns without one stand on the left, and
-short rows get empty cells. The rows are those of
-[encoding.csv](../encoding/README.md#tables), so a file can go straight into a
-table.
+short rows get empty cells.
 
 A cell is as wide as [text.unicode.cluster](unicode/README.md#columns) says, and a
 tab has no width there. A table with other characters than printable ASCII

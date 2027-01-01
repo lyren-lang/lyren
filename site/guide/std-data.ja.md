@@ -1,130 +1,243 @@
 # CSV と表の整形
 
-3 件の支出を用途別に集計します．`train, bus` のコンマをセルの中に残したまま読み取り，金額の桁をそろえて合計を見比べます．
+このページでは，CSV の表の列を合計し，行を項目ごとにまとめ，桁をそろえて表示し，表の誤りを調べ，表を書き出します．
 
-## S0 のプログラムを二つ試す {#run}
+## 列を合計する {#sum}
 
-ここで使うのは S0 の [encoding.csv](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/csv.lyr) と [text.table](https://github.com/lyren-lang/lyren/blob/main/lyren/std/text/table.lyr) です．よく似た名前の `full` の `env.std.table` はハッシュマップやハッシュ集合を支えるモジュールです．dialect による違いは [std を使う](/ja/learn/std/) で比べられます．
+次のプログラムを `spent.lyr` として保存します．
 
-[ツールチェーンをビルド](/ja/learn/boot/)したら，リポジトリのルートで次のコマンドを Bash から実行します．どちらも入力データを自分で持っているので，端末からの入力を待たずに済むように標準入力を `/dev/null` に向けます．
+```lyren full
+let env.core.(
+  mem.(ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(string),
+)
+let env.std.(encoding.csv, io.(println), list, list.(cons, list, nil), num.u32)
+
+let main :=
+  | () -> match csv.rows csv.comma spent with
+    | nil                -> println "no table"
+    | cons (names, rows) -> println "${list.look (add names) 0 rows} yen"
+
+let spent := """
+  date,for,yen
+  2026-12-01,tea,1200
+  2026-12-03,"train, bus",340
+  2026-12-09,tea,80
+  """
+
+let add : ref (list string) -> u32 -> ref (list string) -> u32 :=
+  | names sum cells -> match csv.under "yen" names cells with
+    | none     -> sum
+    | some yen -> sum + number_in yen
+
+let number_in : ref string -> u32 :=
+  | cell -> match u32.parse (string.view cell) with
+    | ok n  -> n
+    | err _ -> 0
+```
+
+```sh
+lyr exec --interpret spent.lyr
+```
 
 ```text
-lyr=$(cat .work/boot-path)
-"$lyr" run lyren/std/examples/s0/expenses.lyr < /dev/null
-"$lyr" run lyren/std/examples/s0/notes.lyr < /dev/null
+1620 yen
+value ()
 ```
 
-[実行記録](https://github.com/lyren-lang/lyren/blob/main/lyren/std/examples/s0/transcript.txt)で最初のプログラムの出力を探してください．次の 2 行が見つかります．どちらのプログラムも終了状態は 0 です．二つ目の出力は後で使います．
+`csv.rows` は行のリストを返します．各行はテキストのリストです．最初の行には列の名前があります．
+
+`csv.under "yen" names cells` は，`yen` という名前の列にあるセルを探します．その列がないこともあるので，返るのは [option](/ja/learn/std-option/) です．列の順番が変わっても，このプログラムは同じように動きます．
+
+セルはテキストなので，`u32.parse` で数を読みます．`"train, bus"` は引用符で囲まれているため，中のコンマもセルの一部です．
+
+## 行を項目ごとにまとめる {#groups}
+
+次のプログラムは，用途ごとに支出を合計し，金額の桁をそろえます．
+
+```lyren full
+let env.core.(
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(some),
+  result.(err, ok),
+  text.(string),
+)
+let env.std.(
+  cmp.(by, texts),
+  encoding.csv, fmt,
+  io.(println),
+  list,
+  list.(cons, list, nil),
+  map,
+  map.(map),
+  num.u32,
+)
+
+let main :=
+  | () -> match csv.rows csv.comma spent with
+    | nil -> println "no table"
+    | cons (names, rows) ->
+      let sums := list.look (add names) (map.empty ()) rows
+      map.look show () sums
+
+let spent := """
+  date,for,yen
+  2026-12-01,tea,1200
+  2026-12-03,"train, bus",340
+  2026-12-09,tea,80
+  """
+
+let add :
+  ref (list string) -> map string u32 -> ref (list string) ->
+    map string u32 / alloc, fail oom :=
+  | names sums cells ->
+    match (csv.under "for" names cells, csv.under "yen" names cells) with
+      | (some name, some yen) ->
+        map.update by_name (| sum -> sum + number_in yen) 0 "${name}" sums
+      | _                     -> sums
+
+let number_in : ref string -> u32 :=
+  | cell -> match u32.parse (string.view cell) with
+    | ok n  -> n
+    | err _ -> 0
+
+let show : () -> ref string -> ref u32 -> () / log, alloc, fail oom :=
+  | () name sum -> println "${fmt.left 12 "${name}"}${fmt.right 6 "${sum}"}"
+
+let by_name := texts |> by (| (name : ref string) -> string.view name)
+```
 
 ```text
-tea         1280
-train, bus   340
+tea           1280
+train, bus     340
 ```
 
-## セルの中のコンマを読み分ける {#quotes}
+[マップ](/ja/learn/std-map/)には用途ごとの合計が入り，`map.update` がそこに足していきます．0 は，初めて出てきた用途の合計です．
 
-[expenses.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/std/examples/s0/expenses.lyr) の入力を見てみましょう．バックスラッシュは Lyren の文字列リテラルに引用符を書くためのものです．CSV を読む時点では `train, bus` の両側に二重引用符が一つずつあります．
+`fmt.left 12` は，12 文字になるまでテキストの後ろに空白を足します．`fmt.right 6` は前に足すので，一の位がそろいます．それより長いテキストは変わりません．
 
-```lyren
-let env.std.text.copy
+## 表の誤りを見つける {#wrong}
 
-let spent := copy.concat [
-  "date,for,yen\n",
-  "2026-12-01,tea,1200\n",
-  "2026-12-03,\"train, bus\",340\n",
-  "2026-12-09,tea,80\n",
-]
+```lyren full
+let env.core.(
+  effect.(attempt, fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(encoding.csv, io.(println), list)
+
+let main :=
+  | () ->
+    println (checked "a,b,c\n1,2,3\n")
+    println (checked "a,b,c\n\n1,2\n")
+    println (checked "a,b,c\n1,\"2,3\n")
+    println (checked "a,b,c\n1,say \"2\",3\n")
+
+let checked : str -> string / alloc, fail oom :=
+  | source -> match with (attempt csv.problem) (csv.rows csv.comma source) with
+    | ok rows -> "${list.size rows} rows"
+    | err why -> "The table ${csv.message why}"
 ```
 
-`csv.parse csv.comma spent` が各行をどう読むか追います．先頭行で列数が 3 に決まります．12 月 3 日の行では，最初のコンマで日付が終わります．次のコンマは引用符の内側にあるので，直後の空白も含めて用途名の一部です．引用符が閉じた後のコンマで金額欄に移ります．すべてのコンマで切ると 4 列になり，金額の位置に ` bus"` が来てしまいます．
-
-[CSV のテスト](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/csv_spec.lyr)には，引用符で囲んだセルが 2 行にまたがる例もあります．先に改行で分割すると，このセルは途中で切れてしまいます．セルの中に引用符そのものを書きたいときは二つ重ねます．CSV の `"b""bb"` は `b"bb` と読めます．
-
-## 列数の違いをどう扱うか決める {#width}
-
-処理の入り口で，形式に誤りがある場合，行が一つもない場合，先頭行がある場合に分けます．先頭行を列名として使うのは，このプログラムが決めた約束です．
-
-```lyren
-let env.core.num.(u32)
-let env.std.(encoding.csv, io.print, text.table)
-
-let main : u32 -> u32 :=
-  | _ -> match csv.parse csv.comma spent with
-    | csv.wrong (flaw := why, ..) -> csv.explain why |> print.line
-    | csv.rows all -> match all with
-      | [] -> 0
-      | [names, ..rows] ->
-        table.aligned "  " [table.left, table.right] (total names rows [] |> lines)
-          |> print.text
+```text
+2 rows
+The table has a row with another number of cells than the first one at offset 7
+The table has a quote that no other one closes at offset 8
+The table has a quote in a cell without quotes around it at offset 12
 ```
 
-誤りがある行を探すには，`csv.wrong` のパターンで `flaw` と一緒に `at` も受け取ります．`a,b,c\n\nd,e` の先頭を 0 としてバイトを数えてみましょう．最初の改行が位置 5，空行の改行が位置 6 です．空行は読み飛ばすので，次の行は位置 7 の `d` から始まります．列の不足が分かるのは末尾まで読んだときですが，`csv.uneven_row` が指す位置は行頭の 7 です．
+どの行にも，最初の行と同じ数のセルが必要です．空行は行に数えません．位置は 0 から数えたバイト数です．二つ目の表では，`1,2` の行が位置 7 から始まります．最初の表の 2 行には，名前の行も入っています．
 
-行ごとに列数が違ってよいなら，`csv.next csv.comma text 0` から始めます．`csv.row` を受け取るたびに，その `after` を次の開始位置として渡します．`csv.ended` で終了し，`csv.fails` は読み取りの失敗として扱います．この方法でも引用符の使い方は検査されます．列数の判定は呼び出し側に任されます．
+`attempt` は失敗を [result](/ja/learn/std-option/) に変えます．行の長さが違う表には `csv.fold_uneven` を使います．
 
-## 列名で金額を引いて足し合わせる {#totals}
+## 大きな表を読む {#large}
 
-集計に使うセルは名前で探します．次の関数のパイプを左から右へ追ってみてください．
+`csv.rows` はすべてのセルを保存します．`csv.fold` はセルを保存せず，一つずつ順に渡します．次のプログラムは，いちばん長いセルを探します．
 
-```lyren
-let env.s0.mem.(bytes)
-let env.std.encoding.csv
-let env.std.text.maybe
+```lyren full
+let env.core.(num.(u32), text.(str))
+let env.std.(encoding.csv, io.(println))
 
-let cell : bytes -> [bytes] -> [bytes] -> bytes :=
-  | name names cells -> csv.under name names cells |> maybe.or_value ""
+let main :=
+  | () -> println "${csv.fold csv.comma longest 0 stock} bytes"
+
+let stock := """
+  tea,3,"kitchen, left"
+  salt,12,cellar
+  """
+
+let longest : u32 -> u32 -> u32 -> str -> u32 :=
+  | most _ _ cell when most < str.len cell -> str.len cell
+  | most _ _ _ -> most
 ```
 
-2 件目の支出で `cell "yen" names cells` が返すのは文字列の `340` です．[10 進数の読み取り](https://github.com/lyren-lang/lyren/blob/main/lyren/std/num/README.md)では欄全体を検査します．`digits.spells` が返ったら，`for` 列で見つけた用途の合計にその数を足します．まずお茶代が 1200 円，次に交通費が 340 円と別々に記録され，最後の支出でお茶代が 1280 円に増えます．
-
-ここで，支出が集計から漏れる条件を確かめましょう．列が見つからないと `cell` は空文字列を返します．さらに `total` は `digits.no_digit` と `digits.too_large` のどちらでもその行を読み飛ばします．見出しの `yen` を書き間違えると，全行の列数がそろっていても合計が一つも出ません．見出しの誤りを一度だけ報告するなら，集計に入る前に列名を検査します．列の欠落を表す `csv.missing` と空欄を表す `csv.found ""` を，扱いが決まるまで区別しておきましょう．
-
-## 表示幅に合わせて桁をそろえる {#layout}
-
-`lines` は合計を 10 進数の文字列に戻します．`table.aligned "  " [table.left, table.right]` の空白二つは列の間隔です．用途名は最長の `train, bus` が 10 文字分なので，`tea` の後ろに 7 文字分の空白を足します．金額は最大 4 桁なので，`340` の前に空白をもう一つ足すと一の位がそろいます．
-
-[整形のテスト](https://github.com/lyren-lang/lyren/blob/main/lyren/std/text/table_spec.lyr)では，`抹` と `abc` の右にそれぞれ次の列を置きます．どちらも UTF-8 で 3 バイトですが，端末での表示幅は順に 2 と 3 です．バイト数だけで余白を決めると，`抹` の右にある列が 1 文字分左にずれます．
-
-## 同じ行を二通りに書き出す {#output}
-
-[notes.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/std/examples/s0/notes.lyr) の入力は 1 行に一つの JSON オブジェクトです．個数が先に書かれた行でも，`name`，`cups` の順で値を取り出します．先頭に見出しを加えたら，同じ行の並びを二つの関数に渡します．
-
-```lyren
-let env.core.num.(u32)
-let env.s0.mem.(bytes)
-let env.std.encoding.csv
-let env.std.io.print
-let env.std.text.table
-
-let show_both : [[bytes]] -> u32 :=
-  | rows ->
-    let all := [["name", "cups"], ..rows]
-    let _   := table.markdown [table.left, table.right] all |> print.text
-    csv.encode csv.comma all |> print.text
+```text
+13 bytes
 ```
 
-Markdown では先頭行が見出しになります．セル内の縦棒はエスケープされ，改行は `<br>` に変わります．CSV では，もう一度読み込んだときにセルの中身を復元できる形で書き出します．二つ目のプログラムの出力の末尾を見てください．
+`longest` が受け取るのは，それまでで最も長いセルの長さ，行，列，セルです．返した値は次のセルに渡ります．
+
+## 表を書き出す {#write}
+
+```lyren full
+let env.core.(
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc),
+  text.(str, string),
+)
+let env.std.(encoding.csv, io.(println), list.(cons, list, nil), text)
+
+let main :=
+  | () ->
+    let table :=
+      nil
+        |> row "Aki" ""
+        |> row "Rémi, junior" "12"
+        |> row "name" "cups"
+        |> csv.encode csv.comma
+    text.lines show () (string.view table)
+
+let row : str -> str -> list (list string) -> list (list string) / alloc, fail oom :=
+  | name cups rows -> cons (cons ("${name}", cons ("${cups}", nil)), rows)
+
+let show : () -> str -> () / log :=
+  | () line -> println line
+```
 
 ```text
 name,cups
-Mio,3
 "Rémi, junior",12
 Aki,
 ```
 
-名前にコンマが含まれるので，名前全体が引用符で囲まれています．最後のコンマは，Aki の個数が分からず空欄にしたことを伝えます．[CSV の書き出し](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/README.md)では各行が CR LF で終わります．この例の `show` は端末用に改行を変えるので，ファイルに保存するときは `csv.encode` が返したバイト列をそのまま使います．
+`csv.encode` は，必要なセルだけを引用符で囲みます．`row` は行を先頭に加えるので，最後の行から順に書きます．
 
-## 練習問題　消えた支出を探す {#exercise}
+表の各行の終わりは，標準のとおり復帰と改行です．ファイルに保存するときは，どちらも残してください．`text.lines` は二つとも取り除き，このプログラムは 1 行ずつ表示します．
 
-`spent` の最後の支出だけを，次のどちらか 1 行に差し替えます．一つ目は 80 の前に空白があり，二つ目は `tea` で終わります．それぞれの場合にお茶代の合計は表示されるでしょうか．表示されるならいくらでしょうか．
+[notes.lyr](https://github.com/lyren-lang/lyren/blob/main/lyren/std/examples/notes.lyr) は，JSON の行からこのような表を作ります．
 
-```text
-2026-12-09,tea, 80
-2026-12-09,tea
-```
+## 関数の一覧 {#functions}
 
-## 解答　数値より先に列数を調べる {#solution}
+| 名前 | 型 | すること |
+| --- | --- | --- |
+| `csv.under` | `str -> ref (list string) -> ref {r} (list string) -> option (ref {r} string)` | 名前の下にあるセルを行から探す |
+| `csv.fold` | `separator -> (b -> u32 -> u32 -> str -> b / e) -> b -> str -> b / alloc, fail oom, fail problem, e` | 途中の答えを持ちながらセルを順にたどる |
+| `csv.encode` | `separator -> ref (list (list string)) -> string / alloc, fail oom` | 表を書き出す |
+| `fmt.left` | `u32 -> string -> string / alloc, fail oom` | テキストの後ろに空白を足す |
+| `fmt.right` | `u32 -> string -> string / alloc, fail oom` | テキストの前に空白を足す |
 
-一つ目は 3 列そろっています．CSV が空白を残すため，10 進数を読む段階で位置 0 に数字以外の文字が見つかります．この支出は集計から外れ，お茶代は 1200 円，交通費は 340 円のままです．
+[JSON と CSV](/ja/learn/std-json/) では，表を JSON に変えます．
 
-二つ目は 2 列しかありません．ファイル全体の読み取りが `csv.uneven_row` で失敗し，`total` が呼ばれないので，どちらの合計も出ません．では `tea` の後にコンマだけを足し，金額を空欄にしてみます．今度は 3 列に戻ります．[数値のテスト](https://github.com/lyren-lang/lyren/blob/main/lyren/std/num/spec.lyr)で確かめられるように，空欄でも位置 0 で数値の読み取りに失敗します．合計は二つとも再び表示されますが，最後の支出はやはり集計に入りません．
+:::sources
+[env.std.encoding.csv](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/csv/README.md) · [env.std.fmt](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/fmt.md)
+:::

@@ -183,7 +183,7 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 | `encoding.base32` | Go `encoding/base32` | Next dialect: [Base32/Base32hex](next/base32.md) | `integers`, `storage` | alloc | small |
 | `encoding.base64` | `a64l`, Go `encoding/base64`, `ascii85` | Next dialect: [RFC 4648](next/encoding.md#base64). Library: [S0](encoding/README.md#texts) (no Ascii85) | `integers`, `storage` | none | small |
 | `encoding.json` | Go `encoding/json`, `jsontext`, `v2` | Next dialect: [JSON](next/json.md). Library: [S0](encoding/README.md#json) | `views`, `storage`; typed + `comptime` | alloc | large |
-| `encoding.csv` | Go `encoding/csv` | Next dialect: [CSV](next/csv.md). Library: [RFC 4180](encoding/README.md#tables) | `views`, `text.scan` | none | small |
+| `encoding.csv` | Go `encoding/csv` | [Cells one after another and whole tables](encoding/csv/README.md) | `views`, `text.scan` | none | small |
 | `encoding.xml` | Go `encoding/xml` | Library: [trees](encoding/README.md#xml) (no custom decls) | `views`, `storage` | alloc | large |
 | `encoding.html` | Go `html` | Next dialect: [entities](next/encoding.md#texts-inside-of-html) (write only). Library: [S0](encoding/README.md#texts-inside-of-other-texts), [doc](doc/README.md) | `storage` | none | small |
 | `encoding.html.template` | Go `html/template` | Next dialect: [`env.std.html`](next/html.md) (context-aware escaping) | `text.template` | caller's | large |

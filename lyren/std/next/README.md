@@ -60,7 +60,7 @@ Modules in the [full dialect](../../build/next.md). Their S0 counterparts remain
 | [encoding/base32.lyr](encoding/base32.lyr) | [Base32 and Base32hex](base32.md) |
 | [encoding/hex.lyr](encoding/hex.lyr), [encoding/base64.lyr](encoding/base64.lyr), [encoding/html.lyr](encoding/html.lyr) | `env.std.encoding.hex` ([hex](encoding.md#hexadecimal-digits)), `base64` ([Base64](encoding.md#base64)), `html` ([HTML](encoding.md#texts-inside-of-html)) |
 | [encoding/charset.lyr](encoding/charset.lyr), [encoding/mime/content.lyr](encoding/mime/content.lyr) | [Character encodings and MIME text](charset.md) |
-| [encoding/quote.lyr](encoding/quote.lyr), [encoding/csv.lyr](encoding/csv.lyr), [encoding/pem.lyr](encoding/pem.lyr) | `env.std.encoding.quote` ([quoted bytes](encoding.md#quoted-bytes)), `csv` ([CSV](csv.md)), `pem` ([PEM](encoding.md#blocks-with-a-label)) |
+| [encoding/quote.lyr](encoding/quote.lyr), [encoding/pem.lyr](encoding/pem.lyr) | `env.std.encoding.quote` ([quoted bytes](encoding.md#quoted-bytes)), `pem` ([PEM](encoding.md#blocks-with-a-label)) |
 | [encoding/json.lyr](encoding/json.lyr), [json/names.lyr](encoding/json/names.lyr) | `env.std.encoding.json` ([JSON](json.md)) and `env.std.encoding.json.names` |
 | [encoding/mime/fields.lyr](encoding/mime/fields.lyr), [media.lyr](encoding/mime/media.lyr), [quoted.lyr](encoding/mime/quoted.lyr) | `env.std.encoding.mime.fields` ([headers](mime.md#header-fields)), `media` ([media types](mime.md#media-types)), `quoted` ([quoted-printable](mime.md#quoted-printable)) |
 | [encoding/binary.lyr](encoding/binary.lyr), [encoding/percent.lyr](encoding/percent.lyr) | `env.std.encoding.binary` ([binary](encoding.md#numbers-in-bytes)), `percent` ([URL percent](encoding.md#texts-inside-of-a-url)) |

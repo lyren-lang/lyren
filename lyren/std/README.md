@@ -2,32 +2,39 @@
 
 A program names the modules that it uses and gives values from one to the next:
 
-```lyren
-let env.core.num.(u32)
-let env.std.encoding.csv
-let env.std.io.print
-let env.std.text.table
+```lyren full
+let env.core.(
+  effect.(log),
+  mem.(ref),
+  text.(string),
+)
+let env.std.(encoding.csv, fmt, io.(println), list, list.(cons, list))
 
-let cups := "tea,cups\nsencha,3\n\"oolong, cold\",12\n"
+let main :=
+  | () -> csv.rows csv.comma cups |> list.each shown
 
-let main : u32 -> u32 :=
-  | _ -> match csv.parse csv.comma cups with
-    | csv.wrong (flaw := why, ..) -> csv.explain why |> print.line
-    | csv.rows rows ->
-      table.markdown [table.left, table.right] rows |> print.text
+let cups := """
+  tea,cups
+  sencha,3
+  "oolong, cold",12
+  """
+
+let shown : ref (list string) -> () / log :=
+  | cons (tea, cons (count, _)) ->
+    println "${fmt.left 14 "${tea}"}${fmt.right 4 "${count}"}"
+  | _                           -> ()
 ```
 
-`lyr exec cups.lyr < /dev/null` checks it, runs it and prints this:
+`lyr exec cups.lyr` checks it, runs it and prints this:
 
 ```text
-| tea          | cups |
-| ------------ | ---: |
-| sencha       |    3 |
-| oolong, cold |   12 |
+tea           cups
+sencha           3
+oolong, cold    12
+value ()
 ```
 
-The program reads its input with [io](io/README.md), so `exec` without `< /dev/null` waits
-for the terminal. The [examples](examples/README.md) do whole jobs: they answer a request
+The [examples](examples/README.md) do whole jobs: they answer a request
 of HTTP, turn an RSS feed into a page, add up a CSV file and list the parts of a mail.
 
 ## Names
@@ -45,7 +52,7 @@ last.
 | `found it`, `missing` | What a search answers. `maybe.or_value other` gives the text or another one, see [texts that can be missing](text/README.md#texts-that-can-be-missing). |
 | `value_of name pairs`, `values_of name pairs` | The first or each value under a name, in fields, queries and cookies |
 
-A name of a sum belongs to its module, so a program writes `csv.wrong` and `url.wrong`.
+A name of a sum belongs to its module, so a program writes `json.wrong` and `url.wrong`.
 Where two answers stand in one module, one of them has names of its own, as
 `http.asks` and `http.answers`.
 
@@ -71,7 +78,7 @@ joins before its own code.
 | [compress](compress/README.md) | DEFLATE and the frames of zlib and gzip, reading and writing |
 | [core](core/) | The [words of the language](../.x/spec/17-library.md#declared-words), as `u32` and `some`, each with its type and a comment |
 | [doc](doc/README.md) | Document trees, Markdown, search, HTML and [markup checks](doc/markup.md) |
-| [encoding](encoding/README.md) | Words in bytes, LEB128, Base64 and hexadecimal text, tables, JSON, and [mail and forms](encoding/mime/README.md) |
+| [encoding](encoding/README.md) | Words in bytes, LEB128, Base64 and hexadecimal text, JSON, [tables](encoding/csv/README.md), and [mail and forms](encoding/mime/README.md) |
 | [examples](examples/README.md) | Programs that use several modules |
 | [flags](flags/README.md) | The options of a command line |
 | [fs](fs/README.md) | Files, directories and links, and [paths](fs/path.md) as texts |

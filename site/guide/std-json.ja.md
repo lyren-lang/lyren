@@ -226,8 +226,8 @@ let entry : list string -> json / alloc, fail oom :=
 | `csv.encode` | `separator -> ref (list (list string)) -> string / alloc, fail oom` | 表を書く |
 | `csv.message` | `problem -> string / alloc, fail oom` | テキストのどこがおかしいかを言葉にする |
 
-どの行にも，最初の行と同じ数のセルが必要です．行の長さが違う表には `csv.fold_uneven` を使います．[CSV と文字の表](/ja/learn/std-data/)では，`csv.fold` で支出を合計します．
+どの行にも，最初の行と同じ数のセルが必要です．行の長さが違う表には `csv.fold_uneven` を使います．[CSV と表の整形](/ja/learn/std-data/)では，列を合計し，桁をそろえ，表の誤りを調べます．
 
 :::sources
-[env.std.encoding.json](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/json.md) · [env.std.encoding.csv](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/csv.md)
+[env.std.encoding.json](https://github.com/lyren-lang/lyren/blob/main/lyren/std/next/json.md) · [env.std.encoding.csv](https://github.com/lyren-lang/lyren/blob/main/lyren/std/encoding/csv/README.md)
 :::
