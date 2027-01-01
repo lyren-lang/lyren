@@ -65,6 +65,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [wilson.lyr](wilson.lyr) | primes.lyr, pigeonhole.lyr, fermat.lyr | `n + 1` is a prime if and only if it divides `n! + 1`, for `n` from 1 on (Wilson) |
 | [rsa.lyr](rsa.lyr) | chinese.lyr, fermat.lyr | For two different primes p and q, each e without a common factor with `(p - 1) * (q - 1)` has a d so that the powers e and d modulo `p * q` undo each other (RSA), and both sides of a key exchange get one key (Diffie and Hellman) |
 | [blind.lyr](blind.lyr) | rsa.lyr | The owner of a message sends the signer the message times the power e of some r, and takes r out of the signature with an inverse of r. The result is the signature of the message (blind signature of Chaum), and what the signer saw fits each other message with an inverse as well. Without a hash, the signatures of two messages give one of their product |
+| [faults.lyr](faults.lyr) | rsa.lyr, rabin.lyr | A signer with n = p * q can sign m modulo p and modulo q and join both halves with the Chinese remainder theorem, which gives the signature of m modulo n. If a fault spoils the half modulo q, the signature s is still right modulo p, so the power e of s is m modulo p and not modulo q (Boneh, DeMillo and Lipton; Lenstra). So one faulty signature and its message split n as a square root does in rabin.lyr, and a signer that checks s with e first catches each such fault. With n = 15 = 3 * 5 and e = d = 3, the fault 14 for the signature 8 of 2 has the cube 14 modulo 15, and 14 - 2 has the factor 3 and not 5 |
 | [products.lyr](products.lyr) | sets.lyr, powers.lyr | Products of numbers over a set below n. Two maps that take the members of two sets to each other give the same product, and numbers with the same remainders give products with the same remainder |
 | [totient.lyr](totient.lyr) | rsa.lyr, products.lyr | If a has no common factor with n, then the power totient n of a is 1 modulo n (Euler), and so the power `k * totient n + 1` of a message without a common factor is the message again (RSA for any modulus). The totient counts the numbers below n with an inverse, which are those without a common factor with n. Conversely, a number whose power totient n is 1 has no common factor with n |
 | [orders.lyr](orders.lyr) | powers.lyr | If two powers of a number are 1 modulo p, then so is one for a common divisor of both. lucas.lyr, roots.lyr and schnorr.lyr share this |
@@ -286,6 +287,12 @@ fails, the log shows the first line of the reply of the checker below its name.
   remainder of the square, so it gives x and its partner the same answer. Rabin chooses
   x at random, and one of each such pair splits n. The file does not count the pairs,
   so it does not show the probability of one half.
+- **Faults.** faults.lyr states with `splits` of rabin.lyr that p and not q divides
+  the difference of the power e of s and m, since `nat` has no differences and the
+  files have no greatest common divisor. The attack needs one right half. With both
+  halves wrong the difference may have neither factor: modulo 6 the key e = d = 1
+  signs each m with m, and the wrong signature 1 of 2 splits nothing (`one_right`).
+  The check costs one more power e. No counterpart in Mathlib was found.
 - **Walks.** menger.lyr has directed graphs on the numbers below `n`, and `a` and `b` are
   sets of vertices that may overlap. Then a common vertex is a walk of no steps, and the
   least set may have members of both. No counterpart in Mathlib was found.

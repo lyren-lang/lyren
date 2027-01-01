@@ -1,0 +1,268 @@
+let env.core.(
+  num.(nat),
+  proof.(refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(
+  back, chained, same_number, at_most, at_least, quotient, remainder, parts,
+  remainder_below, only_remainder, small,
+)
+let env.cases.(or, left, void, by_cases)
+let env.divisors.(dvd, image, dvd_le, dvd_pos, dvd_rest)
+let env.chinese.(coprime, equal_by_remainders, solution)
+let env.powers.(pow, modulo_by, modulo_pow)
+let env.rsa.(crypt, key_pair)
+let env.rabin.(alike, alike_rest, rest_alike, splits)
+
+// Signatures of RSA with the Chinese remainder theorem, and the fault attack of Boneh,
+// DeMillo and Lipton in the form of Lenstra. A signer with n = p * q signs m modulo p
+// and modulo q and joins both halves, which takes about a quarter of the work. If a
+// fault, say in the hardware, spoils the half modulo q, the signature s is still right
+// modulo p. So the power e of s is m modulo p and not modulo q, and the greatest common
+// divisor of s^e - m and n is p. One faulty signature and its message factor n, as a
+// square root does in rabin.lyr. A signer that checks s with e first stops this.
+// rsa.lyr has the keys.
+//
+// Nat.mod_mod_of_dvd: the remainder modulo p * k has the remainder of x modulo p.
+let within :
+  ∀ (p k x : nat) ->
+    1 ≤ p -> 1 ≤ p * k -> remainder (remainder x (p * k)) p = remainder x p := opaque
+      | p k x o h ->
+        back (
+          modulo_by p x (remainder x (p * k)) o (
+            k * quotient x (p * k),
+            back (parts x (p * k) h)
+          )
+        )
+
+// The halves of the signature of m with d modulo p and modulo q, joined below p * q.
+let {pub} halves : nat -> nat -> nat -> nat -> nat -> type 0 :=
+  | p q d m s -> (s < p * q, remainder s p = crypt p d m, remainder s q = crypt q d m)
+
+// Nat.chineseRemainder: the signer can join each two halves.
+let {pub} crt_sign :
+  ∀ (p q d m : nat) -> 1 ≤ p -> 1 ≤ q -> coprime p q -> (x : nat, halves p q d m x) :=
+  opaque
+    | p q d m o k c ->
+      solution p q (crypt p d m) (crypt q d m) o k c (remainder_below (pow m d) p o) (
+        remainder_below (pow m d) q k
+      )
+
+// A signature with the right half modulo p has the remainder of the signature of m.
+let right_half :
+  ∀ (p q d m s : nat) ->
+    1 ≤ p -> 1 ≤ p * q -> remainder s p = crypt p d m ->
+    remainder s p = remainder (crypt (p * q) d m) p := opaque
+      | p q d m s o h e -> chained e (back (within p q (pow m d) o h))
+
+// The joined halves are the signature of m modulo p * q.
+let {pub} crt_signature :
+  ∀ (p q d m s : nat) ->
+    1 ≤ p -> 1 ≤ q -> coprime p q -> halves p q d m s -> s = crypt (p * q) d m := opaque
+      | p q d m s o k c h ->
+        equal_by_remainders p q s (crypt (p * q) d m) o k c h.0 (
+          remainder_below (pow m d) (p * q) (q * o + k)
+        ) (
+          right_half p q d m s o (q * o + k) h.1.0,
+          right_half q p d m s k (q * o + k) h.1.1
+        )
+
+// s is right modulo p and wrong modulo q: a fault in the half modulo q.
+let {pub} faulty : nat -> nat -> nat -> nat -> nat -> type 0 :=
+  | p q d m s -> (
+    s < p * q,
+    remainder s p = crypt p d m,
+    remainder s q = crypt q d m -> void
+  )
+
+// Boneh, DeMillo and Lipton: the right signature and a faulty one split p * q.
+let {pub} two_signatures :
+  ∀ (p q d m s : nat) ->
+    1 ≤ p -> 1 ≤ q -> faulty p q d m s -> splits p q s (crypt (p * q) d m) := opaque
+      | p q d m s o k f -> left (
+        rest_alike p s (crypt (p * q) d m) o (right_half p q d m s o (q * o + k) f.1.0),
+        | w ->
+          f.1.1 (
+            chained (
+              alike_rest q s (crypt (p * q) d m) k w
+            ) (within q p (pow m d) k (q * o + k))
+          )
+      )
+
+// A check with e that gives m back lets only the signature of m out.
+let {pub} verified :
+  ∀ (n e d m s : nat) ->
+    key_pair n e d -> s < n -> crypt n e s = m -> s = crypt n d m := opaque
+      | n e d m s y l v ->
+        chained (back (y s l).0) (image (| (t : nat) -> crypt n d t) v)
+
+// So this check catches each faulty signature.
+let {pub} caught :
+  ∀ (p q e d m s : nat) ->
+    1 ≤ p -> 1 ≤ q -> key_pair (p * q) e d -> faulty p q d m s ->
+    crypt (p * q) e s = m -> void := opaque
+      | p q e d m s o k y f v ->
+        f.1.1 (
+          chained (
+            image (| (t : nat) -> remainder t q) (verified (p * q) e d m s y f.0 v)
+          ) (within q p (pow m d) k (q * o + k))
+        )
+
+// Signatures with one remainder modulo p give messages with one remainder modulo p.
+let agree :
+  ∀ (p k e s t : nat) ->
+    1 ≤ p -> 1 ≤ p * k -> remainder s p = remainder t p ->
+    remainder (crypt (p * k) e s) p = remainder (crypt (p * k) e t) p := opaque
+      | p k e s t o h r ->
+        chained (within p k (pow s e) o h) (
+          chained (modulo_pow p s t e o r) (back (within p k (pow t e) o h))
+        )
+
+// The message of e from a faulty signature is m modulo p.
+let message_p :
+  ∀ (p q e d m s : nat) ->
+    1 ≤ p -> 1 ≤ q -> key_pair (p * q) e d -> m < p * q -> faulty p q d m s ->
+    remainder (crypt (p * q) e s) p = remainder m p := opaque
+      | p q e d m s o k y l f ->
+        chained (
+          agree p q e s (crypt (p * q) d m) o (q * o + k) (
+            right_half p q d m s o (q * o + k) f.1.0
+          )
+        ) (image (| (t : nat) -> remainder t p) (y m l).1)
+
+// If it were m modulo q too, it would be m, and the check would pass.
+let message_q :
+  ∀ (p q e d m s : nat) ->
+    1 ≤ p -> 1 ≤ q -> coprime p q -> key_pair (p * q) e d -> m < p * q ->
+    faulty p q d m s -> remainder (crypt (p * q) e s) q = remainder m q -> void :=
+  opaque
+    | p q e d m s o k c y l f w ->
+      caught p q e d m s o k y f (
+        equal_by_remainders p q (crypt (p * q) e s) m o k c (
+          remainder_below (pow s e) (p * q) (q * o + k)
+        ) l (message_p p q e d m s o k y l f, w)
+      )
+
+// Lenstra: the faulty signature and m alone split p * q.
+let {pub} lenstra :
+  ∀ (p q e d m s : nat) ->
+    1 ≤ p -> 1 ≤ q -> coprime p q -> key_pair (p * q) e d -> m < p * q ->
+    faulty p q d m s -> splits p q (crypt (p * q) e s) m := opaque
+      | p q e d m s o k c y l f -> left (
+        rest_alike p (crypt (p * q) e s) m o (message_p p q e d m s o k y l f),
+        | w ->
+          message_q p q e d m s o k c y l f (alike_rest q (crypt (p * q) e s) m k w)
+      )
+
+// With n = 15 = 3 * 5 and e = d = 3, the signature of 2 is 8, which is 2 modulo 3 and
+// 3 modulo 5.
+let {pub} signature_15 : halves 3 5 3 2 8 := (refl, refl, refl)
+
+// 14 is 2 modulo 3 and 4 modulo 5, so its half modulo 5 is wrong.
+let {pub} fault_15 : faulty 3 5 3 2 14 := (
+  refl,
+  modulo_by 3 14 8 refl (2, refl),
+  | e ->
+    at_most (
+      chained (back (only_remainder 14 5 2 4 refl refl)) (
+        chained e (only_remainder 8 5 1 3 refl refl)
+      )
+    )
+)
+
+// The cube of 14 is 2744, which is 14 modulo 15.
+let cube_14 : crypt 15 3 14 = 14 := opaque only_remainder 2744 15 182 14 refl refl
+
+// And 14 - 2 = 12 has the factor 3 of 15 and not the factor 5.
+let {pub} split_15 : splits 3 5 (crypt 15 3 14) 2 := opaque left (
+  rest_alike 3 (crypt 15 3 14) 2 refl (
+    chained (
+      image (| (t : nat) -> remainder t 3) cube_14
+    ) (modulo_by 3 14 2 refl (4, refl))
+  ),
+  | w ->
+    at_most (
+      chained (
+        back (
+          chained (
+            image (| (t : nat) -> remainder t 5) cube_14
+          ) (only_remainder 14 5 2 4 refl refl)
+        )
+      ) (chained (alike_rest 5 (crypt 15 3 14) 2 refl w) (small 5 2 2 refl refl))
+    )
+)
+
+// n and n + 1 have no common factor but 1.
+let next_coprime : ∀ (n : nat) -> 1 ≤ n -> coprime n (n + 1) := opaque
+  | n o d v w ->
+    same_number d 1 (
+      dvd_le d 1 refl (dvd_rest d n 1 (n + 1) (dvd_pos d n o v) refl v w)
+    ) (dvd_pos d n o v)
+
+// e = d = 1 is a key pair for each n. It signs each m below n with m.
+let plain : ∀ (n m : nat) -> m < n -> crypt n 1 (crypt n 1 m) = m := opaque
+  | n m l ->
+    chained (
+      image (| (t : nat) -> crypt n 1 t) (small n m m refl l)
+    ) (small n m m refl l)
+
+let plain_key : ∀ (n : nat) -> key_pair n 1 1 := opaque
+  | n m l -> (plain n m l, plain n m l)
+
+// The attack needs a right half. With both halves wrong, s^e - m may have neither
+// factor.
+let {pub} both_faults : type 0 :=
+  ∀ (p q e d m s : nat) ->
+    1 ≤ p -> 1 ≤ q -> coprime p q -> key_pair (p * q) e d -> m < p * q -> s < p * q ->
+    (remainder s p = crypt p d m -> void) -> (remainder s q = crypt q d m -> void) ->
+    splits p q (crypt (p * q) e s) m
+
+// Modulo 6 with the plain key, 1 is wrong for 2 modulo 2 and modulo 3, and 1 - 2 has
+// neither factor.
+let neither_6 : splits 2 3 (crypt 6 1 1) 2 -> void := opaque
+  | z ->
+    by_cases void z (
+      | a ->
+        at_most (
+          chained (
+            back (
+              chained (
+                image (| (t : nat) -> remainder t 2) (small 6 1 1 refl refl)
+              ) (small 2 1 1 refl refl)
+            )
+          ) (
+            chained (
+              alike_rest 2 (crypt 6 1 1) 2 refl a.0
+            ) (only_remainder 2 2 1 0 refl refl)
+          )
+        )
+    ) (
+      | b ->
+        at_least (
+          chained (
+            back (
+              chained (
+                image (| (t : nat) -> remainder t 3) (small 6 1 1 refl refl)
+              ) (small 3 1 1 refl refl)
+            )
+          ) (chained (alike_rest 3 (crypt 6 1 1) 2 refl b.0) (small 3 2 2 refl refl))
+        )
+    )
+
+let {pub} one_right : both_faults -> void := opaque
+  | claim ->
+    neither_6 (
+      claim 2 3 1 1 2 1 refl refl (next_coprime 2 refl) (plain_key 6) refl refl (
+        | e ->
+          at_most (
+            chained (back (small 2 1 1 refl refl)) (
+              chained e (only_remainder 2 2 1 0 refl refl)
+            )
+          )
+      ) (
+        | e ->
+          at_least (
+            chained (back (small 3 1 1 refl refl)) (chained e (small 3 2 2 refl refl))
+          )
+      )
+    )
