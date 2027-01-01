@@ -24,7 +24,8 @@ cat VERSION
 Both commands run the same parser over a complete and a partial header.
 `VERSION` gives the tag and commit. Keep the relative `lyr` link and
 `workspace-tools` together. Use the [source build](../../README.md#get-started)
-on other platforms. The checksum detects a damaged download. It is not a
+on other platforms. On Linux AArch64 take `lyren-linux-aarch64.tar.gz` instead, see
+[what differs there](../setup.md#on-linux-aarch64). The checksum detects a damaged download. It is not a
 publisher signature.
 
 ## How publication works
@@ -94,7 +95,9 @@ GitHub CLI inherits the environment. No credentials are written to disk.
 3. Reserve the tag with a create-only Git reference. A concurrent winner
    forces another lookup, with up to 16 retries. No tag is moved or deleted.
 4. [Package](bundle.lyr) only the boot manifest's tool files, the license,
-   a working example and build metadata. Test the extracted archive outside
+   a working example and build metadata. Make the [package for AArch64](../arm_pack.sh)
+   from the same install. The [arm workflow](../../.github/workflows/arm.yml) tests that
+   package on such a machine. Test the extracted archive outside
    the workspace and attach the archive and SHA-256 file as a prerelease.
 
 Retry the original failed job. An existing tagged commit keeps its

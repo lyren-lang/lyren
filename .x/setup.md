@@ -187,7 +187,8 @@ and Fedora. The [native suites](../tests/compiler/native/README.md) still need G
 
 ## On Linux AArch64
 
-`lyr` runs there, but `./x boot` does not yet. Make the package on Linux x86-64 after a
+`lyr` runs there, but `./x boot` does not yet. Each [nightly](nightly/README.md#try-a-build)
+has a package for it. To get one of your own checkout, make the package on Linux x86-64 after a
 boot and copy the directory over. It needs no other file of the checkout.
 
 ```sh
