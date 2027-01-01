@@ -382,24 +382,25 @@ stay plain. See [MEM.BORROW.749–750, 798 and
 
 ## Array elements
 
-For `let xs := [file 1, file 2]` with `file := new u32`,
-[owned_arrays.lyr](owned_arrays.lyr) registers one deferred sequence
-after construction. Each call takes one slot, from last to first.
-The final call consumes the array in the checker. A normal `xs[i]`
-still lends a noncopying value. A move of the array has no plan at
-the destination and remains unsupported.
+For `let xs := [a, file 2]`, [the filter](owned_arrays.lyr) marks
+the fresh construction and recognizes the move of `a` into the literal.
+A sequence may do work before its last expression gives the element.
+The ordinary use checker consumes each input. Reading `xs[i]` still lends
+a noncopying value.
 
-The literal must have 1 to 256 fresh constructions so a slot number
-fits in the [node fact](images.md). An element can end in a constructor
-after earlier steps, or its argument can pause or fail. Until the whole
-literal succeeds, each completed element has its own cleanup. On failure
-or cancellation only that prefix runs, last to first. Resumption continues
-the pending argument, then transfers all completed elements to the array
-on success. See [RUN.UNIT.183–189](../.x/tests/evaluation/units/partial_array.lyr)
-and [RUN.UNIT.222–229](../.x/tests/evaluation/units/array_resume.lyr).
+During construction each completed element has its own cleanup. A failure
+or cancellation drops only that prefix, last to first. Once a prefix exists,
+[the checker](arrays.lyr) charges its destructor effects if a later element
+can suspend or leave early, even when the function returns the finished array.
+See [partial arrays](../.x/tests/evaluation/units/partial_array.lyr)
+and [resumption](../.x/tests/evaluation/units/array_resume.lyr).
 
-[RUN.UNIT.343–349](../.x/tests/evaluation/units/owned_collections.lyr)
-cover the order among other owners, loans, failure and the effect row.
+On success the array takes over all the elements. Its last owner drops them
+in reverse order. Moving the array transfers the cleanup and changes its
+position among live owners. The [native block](../generate/arrays.md#values)
+carries the drop tag, including for elements wider than one word.
+See [moves and exits](../.x/tests/evaluation/units/array_moves.lyr)
+and [loans and effect rows](../.x/tests/evaluation/units/owned_collections.lyr).
 
 ## Vec elements
 

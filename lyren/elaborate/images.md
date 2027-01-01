@@ -52,10 +52,6 @@ the type under each synthetic constructor, including its other payload.
 See `loop_owned_choice` and `loop_owned_branches` in
 [the clause programs](../../tests/compiler/coda/next/clause_programs.txt).
 
-The prefix with detail `cleanup_slot` has no source operator. Its child
-is the array name and its one-byte fact is the zero-based position.
-Only [the array cleanup plan](owned_paths.md#array-elements) emits it.
-
 In a complete tree the filter also gives each clause under a signature what it leaves
 out: a name alone in place of an input gets the type of that input as its
 child, and a clause without a result gets a result node with an empty

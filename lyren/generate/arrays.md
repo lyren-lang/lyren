@@ -46,15 +46,13 @@ let main :=
 
 ## Values
 
-- **Owning literals & drops.** For [owning array
-  literals](../elaborate/owned_paths.md#array-elements), `lower_array_slot` reads one
-  scalar per generated destructor call and releases the block afterward (no source index
-  requests this; the evaluator clears the slot first). Unplanned arrays of values with a
-  custom destructor (including numerals such as `[6, 7]` at `array file 2`, wrapped
-  holders such as `[open 1, open 2]`, records, tuples and nested arrays) use block drop
-  kind `5` with a trailing `kept_row` tag word (`1 + place`, `0` when vacated) behind the
-  flat element words; `drop_array_items` walks backwards per element width and drops each
-  element. For boxes/cells, finished
+- **Owning literals & drops.** [Owning array
+  literals](../elaborate/owned_paths.md#array-elements) of values with a
+  custom destructor use block drop kind `5`. Examples include nominal owners,
+  numerals such as `[6, 7]` at `array file 2`, wrapped holders, records, tuples
+  and nested arrays. A trailing `kept_row` tag word (`1 + place`, `0` when
+  vacated) follows the flat element words. On release `drop_array_items`
+  walks backwards by element width and drops each element. During construction
   elements wait on the unwind stack so failure or cancellation drops only constructed
   elements right-to-left (matching [evaluator task
   resumption](../interpret/ownership.md#turns-of-tasks)). Block header drop kinds:

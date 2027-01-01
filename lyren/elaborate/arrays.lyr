@@ -58,8 +58,8 @@ let bound_storage : bytes -> bytes -> u32 -> u32 -> u32 :=
 
 // Check the elements from left to right against the type that they share and
 // count them. A numeral takes that type from any of the others or from a use.
-let check_elements : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e element ty unknown count -> match element with
+let check_elements : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e element ty unknown count at -> match element with
     | 0 -> count
     | _ when has_verdict e -> 0
     | _ -> (
@@ -69,33 +69,61 @@ let check_elements : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | false -> refuse_alternative e (node_start b element);
       let _ := join_later e unknown later (node_start b element);
       let _ := wait_owned e ty;
-      check_elements b e later ty unknown (count + 1)
+      // One completed element suffices: all later prefixes have its type.
+      let (saved, marker) := match count with
+        | 0 -> begin_fail_cleanup e later ty
+        | _ -> (0, 1);
+      match marker with
+        | 1 -> check_elements b e later ty unknown (count + 1) at
+        | _ -> (
+          let n     := check_elements b e later ty unknown 1 at;
+          let added := body_effects e - (marker - 2);
+          let _     := restore_effects e (merge_words e saved added);
+          let _     := match true with
+            | _ when row_has added effect_async -> array_cleanup b e ty at 0 0
+            | _ when may_leave e added          -> array_cleanup b e ty at 0 0
+            | _                                 -> 0;
+          n
+        )
     )
 
-// Only the generated reverse walk may take an element. The last
-// operation consumes the array so that a surviving loan conflicts.
-let synth_slot : bytes -> bytes -> u32 -> u32 :=
-  | b e node -> (
-    let name  := first_child b node;
-    let slot  := find_local b e name;
-    let at    := node_start b node;
-    let index := node_fact  b node;
-    match true with
-      | _ when slot = 0 -> unsupported e missing_destructor at
-      | _ when binding_moved e (slot - 1) -> unsupported e missing_destructor at
-      | _ -> (
-        let how := match index with
-          | 0 -> use_consume
-          | _ -> use_shared;
-        let ty := resolve e (synth b e name how);
+// Report an omitted cleanup effect at the initializer that owns the
+// array. Look for the exact binding only on an error, after the checker
+// has decided whether the array moved or remained live at scope exit.
+let array_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e ty at first name -> (
+    let row := load_word e allowed_row;
+    match tells_all e row with
+      | false -> counted_effect b e ty at 1
+      | true  -> (
+        let saved := body_effects e;
+        let mark  := arena_mark e;
+        let _     := restore_effects e mark;
+        let _     := counted_effect b e ty at 1;
+        let added := body_effects e - mark;
+        let _     := restore_effects e (merge_words e saved added);
         match true with
-          | _ when has_verdict e -> 0
-          | _ when opposite (type_kind e ty = type_array) ->
-            unsupported e missing_destructor at
-          | _ when index < type_second e ty -> type_first e ty
-          | _                               -> unsupported e missing_destructor at
+          | _ when has_verdict e         -> 0
+          | _ when added = 0             -> 0
+          | _ when word_fits e added row -> 0
+          | _ -> (
+            let site := array_site b first name at;
+            let _    := note_reason e reason_row 0 0;
+            reject_rule e rule_effect site
+          )
       )
   )
+
+let array_site : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b step name at -> match step with
+    | 0 -> at
+    | _ -> (
+      let patterns := first_child b step;
+      match node_kind b step with
+        | 22 when first_child b patterns = name ->
+          node_start b (unwrapped b (declaration_body b patterns))
+        | _ -> array_site b (next_sibling b step) name at
+    )
 
 // A literal checked against array t n must have n elements, whatever they
 // are. Without an expected type, zero, its elements fix t.
@@ -115,7 +143,7 @@ let synth_array : bytes -> bytes -> u32 -> u32 -> u32 :=
     let base    := loan_count e;
     let unknown := joined_unknown e element;
     let pending := load_word e duties_pending;
-    let count   := check_elements b e first element unknown 0;
+    let count   := check_elements b e first element unknown 0 at;
     let _       := store_word e duties_pending pending;
     let _       := close_joined e unknown at;
     let _       := hold_part e base 1;

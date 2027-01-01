@@ -1,71 +1,47 @@
-// Each completed constructor owns its word on the unwind stack until
-// the literal succeeds. Only then does the array take over the prefix
-// and register the reverse sequence of slot calls.
+// Until the literal succeeds, completed elements have individual unwind
+// entries. The array then owns them, even if it moves to another binding.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
 
-let plan_array : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b binding local name owner -> (
-    let array := input_place b (local_source b binding);
-    match true with
-      | _ when opposite (node_kind b array = tree_brackets) -> 0
-      | _ when lone_hole b local               -> 0
-      | _ when opposite (scalar_owner b owner) -> 0
-      | _ -> (
-        let inner := first_child b array;
-        let first := match node_kind b inner = tree_tuple with
-          | true  -> first_child b inner
-          | false -> inner;
-        let count := fresh_slots b first owner 0;
-        let at    := node_start b array;
-        match true with
-          | _ when count = 0 -> 0
-          | _ when tight b (5 + count * 4) at -> 0
-          | _ -> (
-            let calls := closing_slots b first local name owner 0 0;
-            schedule_elements b binding calls
-          )
-      )
+let array_first : bytes -> u32 -> u32 :=
+  | b array -> (
+    let inner := first_child b array;
+    match node_kind b inner = tree_tuple with
+      | true  -> first_child b inner
+      | false -> inner
   )
 
-// Only a direct new u32 has the single word used by a cleanup slot.
-let scalar_owner : bytes -> u32 -> bool :=
-  | b owner -> (
-    let body := next_sibling b owner;
-    let head := first_child b body;
-    let arg  := next_sibling b head;
-    match true with
-      | _ when opposite (node_kind b body = tree_apply) -> false
-      | _ when opposite (denoted_word b head = 11)      -> false
-      | _ when opposite (node_kind b arg = tree_name)   -> false
-      | _                                               -> denoted_word b arg = 6
-  )
-
-let fresh_slots : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b item owner count -> match item with
-    | 0 -> count
-    | _ when count = 256 -> 0
-    | _ -> match final_construction b item owner with
-      | 0     -> 0
-      | value -> match next_sibling b (first_child b value) with
-        | 0 -> 0
-        | arg when 0 < next_sibling b arg -> 0
-        | _ -> fresh_slots b (next_sibling b item) owner (count + 1)
-
-// Prepend each call. The last slot goes first, then the preceding
-// ones, all in one defer. Only this generated operation takes a slot.
-let closing_slots : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b item local name owner index later -> match item with
-    | 0 -> later
+let plan_array : bytes -> u32 -> u32 -> u32 :=
+  | b item owner -> match item with
+    | 0 -> 0
     | _ -> (
-      let at   := node_start b item;
-      let end  := node_end   b item;
-      let slot := new_node b tree_prefix cleanup_slot (at + 1) end;
-      let _    := put (b, final_construction b item owner + 3, cleanup_value);
-      let _    := put (b, slot + 3, index);
-      let _    := hold b slot (copy_node b local);
-      let call := drop_call b name slot at end;
-      let _    := store_word b (call + 16) later;
-      closing_slots b (next_sibling b item) local name owner (index + 1) call
+      let _ := match final_construction b item owner with
+        | 0     -> 0
+        | value -> put (b, value + 3, cleanup_value);
+      plan_array b (next_sibling b item) owner
     )
+
+// Only a whole value moves. An occurrence inside a call or index may
+// just borrow the local, so leave its ordinary cleanup in place.
+let array_takes : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b unit item owner -> match item with
+    | 0 -> false
+    | _ -> (
+      let value := discard_place b item;
+      let moved := match node_kind b value with
+        | 10 when node_detail b value = 0 ->
+          item_takes b unit (first_child b value) owner
+        | _                               -> same_owner b value owner;
+      match moved with
+        | true  -> true
+        | false -> array_takes b unit (next_sibling b item) owner
+    )
+
+// A sequence can pause before its last expression moves the local.
+// Stop at a binding that hides the original owner.
+let item_takes : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b unit step owner -> match step with
+    | 0 -> false
+    | _ when next_sibling b step = 0 -> same_owner b (discard_place b step) owner
+    | _ -> item_takes b unit (next_owner_step b unit step owner) owner
