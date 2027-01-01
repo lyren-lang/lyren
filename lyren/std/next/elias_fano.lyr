@@ -4,11 +4,11 @@
 let env.core.(
   arith.(checked, div),
   array.(slice),
-  bool.(false, true),
+  bool.(bool, decide_bool, false, true),
   effect.(diverge, fail, state),
   failure.(bounds, oom),
   mem.(alloc, mut, provider, ref),
-  num.(u32),
+  num.(u32, u64),
   option.(none, option, some),
 )
 let env.std.(
@@ -84,18 +84,41 @@ let {pub} at : u32 -> ref elias_fano -> option u32 / diverge :=
 // part in the binary search.
 let {pub} rank : u32 -> ref elias_fano -> u32 / diverge :=
   | x xs -> (
+    let (i, _) := lookup x xs;
+    i
+  )
+
+// The lower bound and membership come from the same bucket search.
+let {package} lookup : u32 -> ref elias_fano -> (u32, bool) / diverge :=
+  | x xs -> (
     let w  := packed_vector.width xs.low;
     let h  := x >> (w & 31);
     let lo := first h xs;
     match lo < len xs with
-      | false -> lo
+      | false -> (lo, false)
       | true  -> (
-        // The previous delimiter was at h + lo - 1. Find the next
-        // one locally instead of selecting twice from the root.
-        let hi := match bit_vector.next0 (h + lo) xs.high with
-          | some pos -> pos - h
-          | none     -> len xs;
-        bound (remainder x w) lo hi xs.low
+        let start := h + lo;
+        let rest  := remainder x w;
+        let word  := bit_set.word (start >> 5) xs.high.bits;
+        // The run of ones here is the bucket length. Inspect the first
+        // two bits directly when both lie in the same word.
+        let shift := start & 31;
+        let bits  := (word >> shift) & 3;
+        match true with
+          | _ when (bits & 1) = 0 -> (lo, false)
+          | _ when bits = 1 ∧ shift < 31 -> match packed_vector.at lo xs.low with
+            | some y -> (
+              // The high bit of the widened difference records y < rest.
+              let less := u32 ((u64 y - u64 rest) >> 63);
+              (lo + less, decide_bool (y = rest))
+            )
+            | none   -> (lo, false)
+          | _ -> (
+            let hi := match bit_vector.next0 start xs.high with
+              | some pos -> pos - h
+              | none     -> len xs;
+            bound rest lo hi false xs.low
+          )
       )
   )
 
@@ -105,14 +128,17 @@ let first : u32 -> ref elias_fano -> u32 / diverge :=
     | some pos -> pos - (h - 1)
     | none     -> len xs
 
-let bound : u32 -> u32 -> u32 -> ref packed_vector -> u32 / diverge :=
-  | x lo hi low when lo < hi -> (
+// If hi is a known match, the result remains a match until a smaller
+// upper bound is found. Continue left on equality for repeated values.
+let bound : u32 -> u32 -> u32 -> bool -> ref packed_vector -> (u32, bool) / diverge :=
+  | x lo hi found low when lo < hi -> (
     let mid := lo + ((hi - lo) >> 1);
     match packed_vector.at mid low with
-      | some y when y < x -> bound x (mid + 1) hi low
-      | _                 -> bound x lo mid low
+      | some y when y < x -> bound x (mid + 1) hi found low
+      | some y            -> bound x lo mid (decide_bool (x = y)) low
+      | none              -> (lo, false)
   )
-  | _ lo _ _ -> lo
+  | _ lo _ found _ -> (lo, found)
 
 let {pub} next_geq : u32 -> ref elias_fano -> option u32 / diverge :=
   | x xs -> at (rank x xs) xs
