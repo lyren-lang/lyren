@@ -264,10 +264,32 @@ existing restrictions.
 A closure takes a field in the same way: `| () -> use p.left` reads as
 `(let a := p.left; | () -> use a)`. So it runs at most once, and a call that may
 run it more often refuses it. Every other `p.left` in the body reads `a`, too, as
-in `| () -> look p.left + use p.left`. The binding is no place to write to and
-has nothing of the rest of `p`. So the check stops as unsupported if `p` is
-a `mut` place and the body names the field again, or if the body uses `p` as a
-whole. See [RUN.UNIT.621–625](../.x/tests/evaluation/units/closure_fields.lyr).
+in `| () -> look p.left + use p.left`.
+
+The body can name more than that field. By [chapter 28](../.x/spec/28-computation.md#functions)
+the uses that overlap it meet at their nearest common path, which
+[capture_paths.lyr](capture_paths.lyr) finds:
+
+| Body | Takes | Leaves with the caller |
+| --- | --- | --- |
+| `use p.left` | `p.left` | `p.right` |
+| `use p.left + look p.right` | `p.left`, and has a loan of `p.right` | `p.right` once the closure or future has ended |
+| `look q.p + use q.p.left` | `q.p` | The other fields of `q` |
+| `look p + use p.left` | All of `p` | Nothing |
+
+All of `p` goes at the start of the body, which reads as `(let p := p; look p + use p.left)`.
+The name is a local of the body then, so the ordinary rules judge what follows: `use
+p.left + look p` is a use after the move, and `p.left := e;` in between gives the field
+back. If `p` is a place to write to, the body gets one as well, with `let p := mut p;`
+behind the first binding. The same holds for a field that the body writes or names twice.
+It writes to its own place, and the caller may fill the one that the field left.
+
+A local that has lost a field lends the others to a body like any other one, so nobody
+takes or writes them while the closure or the future may still run. If a pattern in the
+body binds the letters of `p` again, paths with these letters may start at either local.
+Then the check stops as unsupported. See [MEM.OWN.390–406](../.x/tests/ownership/owners/captured_fields.lyr),
+[RUN.UNIT.621–625](../.x/tests/evaluation/units/closure_fields.lyr) and the attack
+[parted_owner_lent](../../tests/soundness/ownership/parted_owner_lent.lyr).
 
 The [resolution](requests.md#what-the-later-stages-read) lets each reader
 [build the same binding](field_captures.lyr) before using node numbers.

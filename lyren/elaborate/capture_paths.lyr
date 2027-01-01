@@ -1,0 +1,122 @@
+// The place that a future or a clause value takes when its body moves a field out of a
+// local, chapter 28. Uses of other fields lend their own places. Uses that overlap the
+// field meet at their nearest common path:
+//
+//   take p.a + look p.b         takes p.a alone
+//   look p.a + take p.a.x       takes p.a, and then moves x out of it
+//   both p + take p.a           takes all of p
+//
+// A field goes in front of the value, see bind_capture_field. All of the local goes at the
+// start of the body, where let p := p; makes it a local of the body, so that the ordinary
+// rules for moves, loans and writes hold for everything behind it. If the local is a place
+// to write to, so is what the body gets.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Propose the reading in which the value takes that place. The verdict stands if the unit
+// cannot be read so.
+let propose_capture : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let call  := load_word e field_future;
+    let first := first_child b call;
+    let root  := path_start b node;
+    let taken := match true with
+      | _ when binds_again b root first false -> 0
+      | _ when starts_at_name b root          -> shortest_used b node first
+      | _ when named_again b node first       -> 0
+      | _                                     -> node;
+    let writes := match taken with
+      | 0 -> false
+      | _ when opposite (is_mutable e (local_behind b e node)) -> false
+      | _ when taken = root -> true
+      | _                   -> named_again b taken first;
+    let owner := match taken = root with
+      | true  -> body_around b call node
+      | false -> call;
+    let _ := store_word e field_proposal taken;
+    let _ := store_word e (field_proposal + 4) (owned_code owner writes);
+    unsupported e missing_expression (node_start b node)
+  )
+
+let starts_at_name : bytes -> u32 -> bool :=
+  | b root -> node_kind b root = tree_name
+
+// The shortest path in front of a field, or the field, that stands alone in the body. All
+// of them start at the same name.
+let shortest_used : bytes -> u32 -> u32 -> u32 :=
+  | b path body -> (
+    let before := match selects b path with
+      | true  -> shortest_used b (first_child b path) body
+      | false -> 0;
+    match before with
+      | 0     -> match uses_path b path body false with
+        | true  -> path
+        | false -> 0
+      | found -> found
+  )
+
+// Whether a path is used from a node on without a field of it. labels says that an
+// assignment gives a field of a record or an input, whose label is no use.
+let uses_path : bytes -> u32 -> u32 -> bool -> bool :=
+  | b path node labels -> match node with
+    | 0 -> false
+    | _ when uses_here b path node labels -> true
+    | _ -> uses_path b path (next_sibling b node) labels
+
+let uses_here : bytes -> u32 -> u32 -> bool -> bool :=
+  | b path node labels -> match node_kind b node with
+    | 1  -> one_path b path node
+    | 26 -> (
+      let root := path_start b node;
+      match starts_at_name b root with
+        | true  -> one_path b path node
+        | false -> uses_here b path root false
+    )
+    | 8  -> uses_path b path (first_child  b node) true
+    | 9  -> uses_path b path (first_child  b node) true
+    | 25 when labels -> uses_path b path (second_child b node) false
+    | _              -> uses_path b path (first_child  b node) false
+
+let one_path : bytes -> u32 -> u32 -> bool :=
+  | b one other -> one_spelling b (node_start b one) (node_end b one)
+    (node_start b other) (node_end b other)
+
+// Whether a pattern in the body binds the name again. Paths with its letters may start at
+// another local then, so the unit is not read anew.
+let binds_again : bytes -> u32 -> u32 -> bool -> bool :=
+  | b name node bound -> match true with
+    | _ when node = 0 -> false
+    | _ when binds_here b name node bound -> true
+    | _ -> binds_again b name (next_sibling b node) bound
+
+// bound says that the node stands in a pattern.
+let binds_here : bytes -> u32 -> u32 -> bool -> bool :=
+  | b name node bound -> match node_kind b node with
+    | 1 when bound -> one_path b name node
+    | 14           -> binds_again b name (first_child b node) true
+    | _            -> binds_again b name (first_child b node) bound
+
+let named_again : bytes -> u32 -> u32 -> bool :=
+  | b field node -> match node with
+    | 0 -> false
+    | _ when same_field_text b field node             -> true
+    | _ when named_again b field (first_child b node) -> true
+    | _ -> named_again b field (next_sibling b node)
+
+// The input of a future, or the body of the clause around a node.
+let body_around : bytes -> u32 -> u32 -> u32 :=
+  | b call node -> match node_kind b call = tree_clauses with
+    | true  -> clause_body b (clause_holding b (first_child b call) node)
+    | false -> second_child b call
+
+let clause_holding : bytes -> u32 -> u32 -> u32 :=
+  | b clause node -> match next_sibling b clause with
+    | 0 -> clause
+    | _ when node_start b node < node_end b clause -> clause
+    | next -> clause_holding b next node
+
+let path_start : bytes -> u32 -> u32 :=
+  | b node -> match node_kind b node = tree_select with
+    | true  -> path_start b (first_child b node)
+    | false -> node

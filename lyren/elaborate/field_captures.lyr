@@ -6,6 +6,11 @@
 // value takes the field in the same way: (let t := p.x; | () -> ... t ...). Every other
 // p.x in the body has the letters of that name and reads it, too.
 //
+// A resolution (name, body + 2) gives all of a local to the body of a clause value or a
+// future, which becomes (let p := p; body). With the flag own_writes the name is a place to
+// write to, as of (let p := p; let p := mut p; body). On a field the flag says the same of
+// each body that names it. See capture_paths.lyr, which finds these resolutions.
+//
 // A resolution (place, 4 * length + 3) lends a whole array as a slice: xs becomes
 // xs[0..length]. The bounds have no text, so their digits stand behind them, see
 // unwritten_number.
@@ -95,12 +100,150 @@ let has_view : bytes -> u32 -> bool :=
         | _ -> is_unwritten b (first_child b range)
     )
 
+let own_writes := 1073741824
+
+let owned_code : u32 -> bool -> u32 :=
+  | node writes -> match writes with
+    | true  -> node + own_writes
+    | false -> node
+
 let bind_capture_field : bytes -> u32 -> u32 -> bool :=
+  | b field coded -> match coded < own_writes with
+    | true  -> bind_taken b field coded false
+    | false -> bind_taken b field (coded - own_writes) true
+
+let bind_taken : bytes -> u32 -> u32 -> bool -> bool :=
+  | b field call writes -> match true with
+    | _ when opposite (image_place b field) -> false
+    | _ when opposite (image_place b call)  -> false
+    // The tree from request K has the binding already.
+    | _ when is_bound b field call          -> true
+    | _ when node_kind b field = tree_name  -> give_body b field call writes
+    | _ when bind_selection b field call -> match writes with
+      | false -> true
+      | true  -> give_bodies b field (bound_body b call)
+    | _                                  -> false
+
+// Whether an expression is (let t := p.x; e) or (let p := p; e) for a use of that name. The
+// name and its value have one place in the source, as in no written binding.
+let is_bound : bytes -> u32 -> u32 -> bool :=
+  | b field call -> (
+    let binding  := first_child b (first_child b call);
+    let patterns := first_child b binding;
+    let value    := next_sibling b patterns;
+    match true with
+      | _ when 0 < node_kind b field - tree_name -> false
+      | _ when 0 < node_kind b call - tree_group -> false
+      | _ when binding = 0 -> false
+      | _ when 0 < node_kind b binding - tree_binding -> false
+      | _ when value = 0 -> false
+      | _ when 0 < node_start b binding - node_start b field -> false
+      | _ ->
+        node_start b (first_child b patterns) = node_start b value
+  )
+
+// What stands behind the binding.
+let bound_body : bytes -> u32 -> u32 :=
+  | b call -> next_sibling b (first_child b (first_child b call))
+
+// The bodies that name a field own what the name in front of them holds.
+let give_bodies : bytes -> u32 -> u32 -> bool :=
+  | b name value -> match node_kind b value = tree_clauses with
+    | false -> give_body b name (next_sibling b (first_child b value)) true
+    | true  -> give_clauses b name (first_child b value)
+
+let give_clauses : bytes -> u32 -> u32 -> bool :=
+  | b name clause -> match clause with
+    | 0 -> true
+    | _ -> (
+      let body  := clause_end b clause;
+      let owned := match names_taken b name body with
+        | true  -> give_body b name body true
+        | false -> true;
+      match owned with
+        | true  -> give_clauses b name (next_sibling b clause)
+        | false -> false
+    )
+
+let clause_end : bytes -> u32 -> u32 :=
+  | b node -> clause_end_from b (first_child b node)
+
+let clause_end_from : bytes -> u32 -> u32 :=
+  | b node -> match next_sibling b node with
+    | 0    -> node
+    | next -> clause_end_from b next
+
+// Whether a name with these letters stands in an expression.
+let names_taken : bytes -> u32 -> u32 -> bool :=
+  | b name node -> match node_kind b node = tree_name with
+    | true  -> one_spelling b (node_start b name) (node_end b name)
+      (node_start b node) (node_end b node)
+    | false -> names_taken_from b name (first_child b node)
+
+let names_taken_from : bytes -> u32 -> u32 -> bool :=
+  | b name node -> match node with
+    | 0 -> false
+    | _ when names_taken b name node -> true
+    | _                              -> names_taken_from b name (next_sibling b node)
+
+let give_body : bytes -> u32 -> u32 -> bool -> bool :=
+  | b name owner writes -> (
+    let sequence := load_word b 20;
+    let binding  := sequence + 20;
+    let patterns := binding + 20;
+    let binder   := patterns + 20;
+    let value    := binder + 20;
+    let body     := value + 20;
+    let again    := body + 20;
+    let stop     := match writes with
+      | true  -> again + 120
+      | false -> again;
+    let word := load_word b name;
+    let at   := node_start b name;
+    let past := node_end   b name;
+    let from := node_start b owner;
+    let last := node_end   b owner;
+    let next := match writes with
+      | true  -> again
+      | false -> body;
+    match syntax_node_end < stop with
+      | true  -> false
+      | false -> (
+        let _     := store_word b 20 stop;
+        let _     := capture_node b sequence tree_sequence from last binding  0;
+        let _     := capture_node b binding  tree_binding  at   past patterns next;
+        let _     := capture_node b patterns tree_patterns at   at   binder   value;
+        let _     := capture_node b binder word at past 0 0;
+        let _     := capture_node b value  word at past 0 0;
+        let inner := first_child b owner;
+        let _     := capture_node b body (load_word b owner) from last inner 0;
+        let _     := match writes with
+          | true  -> write_place_binding b again word at past body
+          | false -> 0;
+        let _ := capture_node b owner (tree_group + 40 * 256) from last sequence
+          (next_sibling b owner);
+        true
+      )
+  )
+
+// let p := mut p; in front of a body. The word mut has no letters here, see new_word.
+let write_place_binding : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b binding word at past body -> (
+    let patterns := binding + 20;
+    let binder   := patterns + 20;
+    let value    := binder + 20;
+    let head     := value + 20;
+    let taken    := head + 20;
+    let _        := capture_node b binding  tree_binding  at past patterns body;
+    let _        := capture_node b patterns tree_patterns at at   binder   value;
+    let _        := capture_node b binder word at past 0 0;
+    let _        := capture_node b value tree_apply at past head 0;
+    let _        := capture_node b head (tree_name + 10 * 16777216) at at 0 taken;
+    capture_node b taken word at past 0 0
+  )
+
+let bind_selection : bytes -> u32 -> u32 -> bool :=
   | b field call -> match true with
-    | _ when opposite (image_place b field)         -> false
-    | _ when opposite (image_place b call)          -> false
-    // The tree from request K has already bound the field.
-    | _ when node_kind b field = tree_name          -> node_kind b call = tree_group
     | _ when opposite (binds_early b field call)    -> false
     | _ when syntax_node_end < load_word b 20 + 120 -> false
     | _ -> (
