@@ -95,12 +95,15 @@ let link_object : u32 -> u32 :=
   | program -> (
     let object := append program (literal ".o");
     let staged := append program (literal ".link");
-    let _      := macho_path object 1;
+    let stamp  := macho_path object 1;
     let host   := "\x00-arch\x00arm64\x00-platform_version\x00macos\x0013.0\x0013.0";
     let ld     := cat (linker_path 0) (literal host) (literal "\x00-syslibroot\x00");
     let flags  := append ld (sdk_dir 0);
-    let files  := separate staged object;
-    let args   := cat flags (literal "\x00-lSystem\x00-o\x00") files;
+    // The linker puts the output name in the signature. The staging name
+    // includes the source key, which can change without changing the object.
+    let name  := append (literal "\x00-lSystem\x00-final_output\x00lyren-") stamp;
+    let files := append (literal "\x00-o\x00") (separate staged object);
+    let args  := cat flags name files;
     let (linked, _) := inspect args same_env;
     let _ := match linked with
       | 0 -> macho_path staged 2
@@ -111,21 +114,26 @@ let link_object : u32 -> u32 :=
   )
 
 // Require more than 32 bytes, the arm64 Mach-O magic and CPU type, and
-// the file type kind (1 for an object, 2 for an executable).
+// the file type kind (1 for an object, 2 for an executable). Only the
+// object needs a stamp. Read it from the descriptor we checked.
 let macho_path : u32 -> u32 -> u32 :=
   | path kind -> (
     let fd     := host_open (133120, 0, buffer path);
     let header := alloc 33;
     let n      := match fd with
-      | _ when fd < 2147483648 -> (
-        let count := host_read (fd, 0, 33, header);
-        let _     := host_close fd;
-        count
-      )
+      | _ when fd < 2147483648 -> host_read (fd, 0, 33, header)
       | _                      -> 0;
-    match n with
-      | 33 when is_macho header kind -> 0
-      | _ -> invalid path "Expected an arm64 Mach-O file of the requested type."
+    let stamp := match n with
+      | 33 when is_macho header kind -> match kind with
+        | 1 -> (
+          let size := extent fd;
+          let _    := position_fd fd 0;
+          input_stamp fd size
+        )
+        | _ -> 0
+      | _ -> invalid path "Expected an arm64 Mach-O file of the requested type.";
+    let _ := host_close fd;
+    stamp
   )
 
 let is_macho : bytes -> u32 -> bool :=

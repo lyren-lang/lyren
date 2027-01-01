@@ -261,6 +261,13 @@ with `.id` cache files. Optimized `native`/`aarch64_macos` profiles route throug
 routes through [next_coda](../coda/README.md) -> `optimize` -> `aarch64_macos` -> `ld`
 (fallback `next_generate`/`bind`/`link`); explicit Linux profiles still cross-compile ELF.
 
+When linking a program on disk, [operation 45](native/tools/darwin.lyr) passes
+`-final_output` with a name derived from the object bytes. The linker uses that name
+in the ad hoc signature. Using the staging name would let a source change alter the
+executable even when it leaves [the same object](../../tests/next/unused_effects/).
+The stamp only names the output. The linker still writes to `PROGRAM.link` and the
+helper checks the executable before replacing `PROGRAM`.
+
 ### Programs in memory
 
 To avoid macOS first-launch file scans on one-shot B0 binaries (tests, configs), the driver
