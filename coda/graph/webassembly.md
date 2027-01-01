@@ -78,6 +78,19 @@ end
 
 Signed division by any literal `≠ -1` skips overflow guards. [truths.lyr](truths.lyr) propagates `{0, 1}` boolean facts module-wide for up to 16 rounds (local-only on [long modules](#a-module-that-is-long) or non-convergence; tracks first 8 results as bitmasks, skipping cleared functions via their [address](#one-place-for-many-functions); self tail calls preserve bits; re-sweeps a function only when a backward edge changes an input, since [verified operands](sight.lyr) precede uses).
 
+## A last look at the code
+
+[wasm.lyr](wasm.lyr) writes one instruction after the other, so it can give a local what nobody reads behind it. [finish.lyr](finish.lyr) goes through the finished code of a function from its end, with a byte for each local that says if it is still read, and repeats loops until their heads have no more:
+
+| Code | Becomes |
+| --- | --- |
+| `local.tee a`, `a` not read again | Nothing |
+| `x`, `local.set a`, `a` not read again | `drop`, or nothing if `x` only pushes a local or a literal |
+| `local.set a`, `local.get a` (also a run, as `set b`, `set a`, `get a`, `get b`) | `local.tee a`, or nothing |
+| `T.const 0`, `local.set a` outside a loop, `a` not set before | Nothing, since a local starts as 0 |
+
+Code of 262,144 bytes or more, with an instruction that it does not know, or with more locals and open blocks than its tables hold stays as it is. On 2027-01-01 this took 392 of 51,005 bytes off 12 [benchmarks](../../.x/bench/awfy/README.md) as WASI commands, and 591 of 68,537 off 25 short commands.
+
 ## Function names
 
 Prefixing `compile` input with `N` (78, before optional `M`) appends a `name` custom section for [profiling](../../lyren/build/web/core.md#profile-internal-functions) defined graph functions after optimization/ranking (excluding imports and backend wrappers). [core_module.lyr](core_module.lyr) saves names from [`setting.scan`](setting.lyr) before sizes overwrite addresses, and [`function_types`](room_inputs.lyr) assigns final post-import indices.
