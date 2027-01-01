@@ -465,6 +465,13 @@ since `(m-1)*(D+1) < m*D` and `d < (D+1)*B^k`. Thus the full comparison
 either confirms m or lowers it by one. For example, with d = B²+1 and
 x = 2B², the estimate is 2 and the quotient is 1.
 
+A trial need not compare all of x and d before estimating the digit.
+If the shortened dividend is below D, then m is zero and x < d.
+For m = 1 the full comparison of d and x decides between zero and
+one, including exact equality. For example, the leading two limbs
+of B⁴ and B⁴ + 1 agree, but the digit for B⁴ is zero. For m > 1
+the digit is at least one and the comparison with m*d suffices.
+
 For a root prefix r the next digit q must satisfy
 `q*(2*r + q/B) <= high + low/B`. Use the same estimate on high and
 2*r when 2*r has at least two limbs. Adding q/B to the divisor cannot
@@ -473,7 +480,7 @@ Check the candidate with the full square term. For a shorter 2*r,
 search the digit range using the full comparison. Both paths still
 check the completed root by multiplication in [inference](solutions.lyr).
 The [editor regression](../../../tests/compiler/evidence/corpus.lyr)
-uses a 640-limb divisor and compares an exact case with its predecessor.
+uses a 756-limb divisor and compares an exact case with its predecessor.
 
 For longer quotients, `high_first` makes a private copy of the dividend.
 A positive divisor with k+1 limbs is at least B^k. The first k high
