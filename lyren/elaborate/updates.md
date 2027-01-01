@@ -415,9 +415,11 @@ let pick : ref {q} handle -> ref {q} handle -> ref {q} handle :=
   loans. One in an arm, a loop or a clause keeps them, as does a write of a field. A copy
   that was read before has the loan itself.
 - `cell.set c e` and `vec.push e v` add loans likewise, and so does a call whose
-  signature stores an input with a region in such a `cell` or `mut` input.
-- An exchange of the loan, a write of one through an input without a named region, and a
-  call that stores one in a `vec` are unsupported `region`.
+  signature stores an input with a region in such a `cell`, `mut` or `vec` input, as
+  `put : ref {q} t -> mut (vec (ref {q} t)) -> () / alloc, state` does.
+- An exchange of the loan, and a write of one through an input without a named region are
+  unsupported `region`. So are a push into a captured `vec`, and one into a `vec` input
+  whose elements hold loans in another type, as `option (ref {q} t)`.
 - At run time the write is that of a reference. It neither counts nor drops anything.
   The evaluator makes the name a view of the new owner. It does not evaluate the write of
   a loan of an owner through a `mut` input or in a field.

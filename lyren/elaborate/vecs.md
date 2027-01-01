@@ -137,8 +137,9 @@ let main :=
     `ownership` error; `vec.pop`, indexing, and views preserve those loans. `vec.pour n
     ys xs` transfers `ys`'s loans to `xs` when both are locals. Generic calls like `keep
     : a -> mut (vec a) -> ()` or `wrap : a -> vec a` propagate argument loans to the
-    caller's vec and return type (`vec_known`). Vecs behind inputs or captures, views of
-    temporaries, and `mem.swap` on loan-bearing vecs stay unsupported (see
+    caller's vec and return type (`vec_known`). A push of `ref {q} t` into an input `mut
+    (vec (ref {q} t))` does so too (`gives_to_vec`). Other vecs behind inputs or captures,
+    views of temporaries, and `mem.swap` on loan-bearing vecs stay unsupported (see
     [vec_texts.lyr](../.x/tests/ownership/allocation/vec_texts.lyr), MEM.ALLOC.730–733,
     750–766;
     [vec_moved_views.lyr](../.x/tests/ownership/allocation/vec_moved_views.lyr),
