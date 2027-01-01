@@ -128,11 +128,21 @@ is a length that no build knows. A local or a declaration named `stack` hides th
 [TYP.ARRAY](../.x/tests/types/arrays/storage.lyr) shows each case.
 
 The zeros are written on each call, which costs more than the work if a short call uses
-few elements of a long array. Coda leaves them out where a loop writes the whole array
-first, see [covered.lyr](../../coda/graph/covered.lyr). Where the program fills the
-storage from the front, take a [`fixed` vec](vecs.md#fixed-storage-and-tail-guards). It
-lies in the frame as well, and only what `try_push` put there can be read, so nothing is
-cleared:
+few elements of a long array. Programs through Coda have none in two cases:
+
+- The array only occurs as `buf[i]`, and each read has a write with the same index in an
+  earlier step of the block, see [unread_zeros.lyr](../coda/unread_zeros.lyr).
+- A loop writes the whole array first, see
+  [covered.lyr](../../coda/graph/covered.lyr).
+
+An array that goes into a function, a slice or a record keeps its zeros otherwise, as the
+tables of `env.std.zstd` do. So does one in a function that calls itself other than at its
+end, where only the first case counts. A record that is made in one function and kept in a
+place of another still copies its arrays twice.
+
+Where the program fills the storage from the front, take a
+[`fixed` vec](vecs.md#fixed-storage-and-tail-guards). It lies in the frame as well, and
+only what `try_push` put there can be read, so nothing is cleared:
 
 ```text
 let some := mut (fixed u32 1024 ());

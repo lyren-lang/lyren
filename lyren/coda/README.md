@@ -270,7 +270,7 @@ For 32/64-bit `simd.lane` of `simd.splat` (optionally through an unshared `simd.
 
 ### Flat memory
 
-64/16/8-bit flat-memory accesses use `load64`/`store64` (split by [narrow](../../coda/graph/halves.md) on 32-bit), `load16`/`store16`, and `load8`/`store8`. `copy` handles arrays, strings > 32 bytes, and static interpolation fragments > 32 bytes (shorter copies use loads/stores to avoid ~100 ns store-forwarding penalty on x86-64; `vec` growth omits `copy` as it yields `<= 10%` only on x86-64 while enlarging modules). `fill` clears `stack.array`. [Start data](../../coda/graph/data.md) (`"data"`) holds deduplicated literals and > 32-byte fragments (`0` with cursor in Library/World; `4160` without cursor in Program; [boards](../../coda/system/README.md#a-board) refuse with `unsupported data`).
+64/16/8-bit flat-memory accesses use `load64`/`store64` (split by [narrow](../../coda/graph/halves.md) on 32-bit), `load16`/`store16`, and `load8`/`store8`. `copy` handles arrays, strings > 32 bytes, and static interpolation fragments > 32 bytes (shorter copies use loads/stores to avoid ~100 ns store-forwarding penalty on x86-64; `vec` growth omits `copy` as it yields `<= 10%` only on x86-64 while enlarging modules). `fill` clears `stack.array`, unless each read follows a write to the same item in [an earlier step](unread_zeros.lyr). [Start data](../../coda/graph/data.md) (`"data"`) holds deduplicated literals and > 32-byte fragments (`0` with cursor in Library/World; `4160` without cursor in Program; [boards](../../coda/system/README.md#a-board) refuse with `unsupported data`).
 
 ## Files
 

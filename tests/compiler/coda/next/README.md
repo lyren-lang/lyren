@@ -116,6 +116,8 @@ numerals in an option and in a nested payload.
 
 `once_used` ([array_programs.txt](array_programs.txt)) has arrays that go into a record or a place. The limits of `once_goes_along`, `once_arm` and `once_round` are the steps that they need, 14, 7 and 42 fewer than with a copy at each use. In `once_stays` the name has a second use, and a build that counts it as the last one returns `77`.
 
+`unread_zeros` of the same file has arrays from `stack.array`. `zeros_unread` needs a step less than with a `fill`. The functions behind `zeros_read` see a zero, on a frame that another call left dirty: at another index, at an index whose name changed, behind one arm, in the step of the write, and through a slice. A build that takes all names for the same index returns `0 9 0 4 4`.
+
 In `array_extents` ([array_programs.txt](array_programs.txt)), first/last words are at offsets `0` and `12` ([cases.txt](cases.txt) step limits include return: 2–3 read, 5 write+read; +1 byte past last legal start traps; `main` reads `3, 17`, writes/reads `22`). [Lowering](../../../../lyren/coda/README.md#fixed-array-indices) reduces `main` from 40 to 27 steps while preserving `42`. Two large unit-array lengths (`2³¹` and `2³¹ + 1`) distinguish the unsigned check from the sign check on `INT_MIN` (both accept `INT_MAX`) without allocating elements.
 
 ### Rows and ranges

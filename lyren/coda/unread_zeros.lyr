@@ -1,0 +1,185 @@
+// A `stack.array` whose zeros nobody reads gets its room in the frame and no fill, as
+// chapter 21 allows. The name may only stand in xs[i], and each read needs a write to the
+// same item in an earlier step of the block that binds the name. Such a step has run
+// whenever a later one does. A write never looks at what it replaces, since the items are
+// integers.
+//
+// Two indices are the same item if they are the same numbers, names and operators on
+// integers. A name of a place that can change does not count, as it may have another value
+// at the read. Anything else that uses the array, such as a slice, a call or a function
+// that takes it, could read any item, so the zeros stay.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// More nesting than this keeps the zeros.
+let zeros_most_depth := 48
+
+// Lower `stack.array t n`: allocate zero-initialized frame storage. Zeros that
+// nobody reads stay out.
+// Frame bytes are reused across calls, so `fill` explicitly zeroes them.
+let lower_stack_array : bytes -> bytes -> u32 -> bool -> u32 -> (u32, u32) :=
+  | e f ty unread at -> (
+    let len := index_of e ty;
+    match true with
+      | _ when opposite (type_kind e ty = type_array) ->
+        (unsupported e missing_type_form at, 0)
+      | _ when opposite (closed_index len) ->
+        (unsupported e missing_type_form at, 0)
+      | _ -> (
+        let elem   := resolve e (type_first e ty);
+        let stride := coda_layout_size  e elem at;
+        let align  := coda_layout_align e elem at;
+        let total  := fr_array_bytes e len stride at;
+        match true with
+          | _ when elaborate_failed e -> (0, 0)
+          | _ when total = 0          -> ir_vlist_one e f (emit_const32 e f 0 at) at
+          | _ -> (
+            let addr := cl_alloc_place e f ty total align at;
+            let _    := match unread with
+              | true  -> 0
+              | false -> emit_fill e f addr (emit_const32 e f 0 at)
+                (emit_const32 e f total at) at;
+            ir_vlist_one e f addr at
+          )
+      )
+  )
+
+// Whether the steps from first on leave the zeros of the name unread.
+let zeros_unread : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f top binder -> match coda_binds_name b e binder with
+    | false -> false
+    | true  -> zeros_steps b e f top top binder
+
+let zeros_steps : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e f top step binder -> match step with
+    | 0 -> true
+    | _ -> match zeros_kept b e f top step step binder 0 with
+      | false -> false
+      | true  -> zeros_steps b e f top (next_sibling b step) binder
+
+// Whether a node in a step reads no item but those that the steps before it wrote.
+let zeros_kept : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f top step node binder depth -> (
+    let child := written_child b node;
+    let index := zeros_index b e node binder;
+    match node_kind b node with
+      | _ when zeros_most_depth < depth -> false
+      | 1  -> once_is e node binder = 0
+      | 12 -> once_uses b e child binder 0 0 = 0
+      | 28 -> once_uses b e child binder 0 0 = 0
+      | 30 when 0 < index -> match zeros_written b e f top top step index binder with
+        | false -> false
+        | true  -> zeros_kept b e f top step index binder (depth + 1)
+      | 25 when 0 < zeros_target b e node binder ->
+        match zeros_kept b e f top step (zeros_target b e node binder) binder
+          (depth + 1) with
+            | false -> false
+            | true -> zeros_all b e f top step (next_sibling b child) binder (depth + 1)
+      | _ -> zeros_all b e f top step child binder (depth + 1)
+  )
+
+let zeros_all : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f top step node binder depth -> match node with
+    | 0 -> true
+    | _ -> match zeros_kept b e f top step node binder depth with
+      | false -> false
+      | true  -> zeros_all b e f top step (next_sibling b node) binder depth
+
+// Whether one of the steps in front of a step writes the item.
+let zeros_written :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f top from step index binder -> match from = step with
+    | true  -> false
+    | false -> match zeros_same b e f top (zeros_target b e from binder) index 0 with
+      | true  -> true
+      | false -> zeros_written b e f top (next_sibling b from) step index binder
+
+// The index that a node writes in the array, or 0 if it is no such write.
+let zeros_target : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node binder -> match node_with b node tree_assignment role_update with
+    | false -> 0
+    | true  -> zeros_index b e (unwrapped b (first_child b node)) binder
+
+// The index in xs[i], or 0 for any other node and for a range.
+let zeros_index : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node binder -> match node_kind b node with
+    | 30 -> (
+      let base := unwrapped b (first_child b node);
+      match true with
+        | _ when opposite (node_kind b base = tree_name) -> 0
+        | _ when once_is e base binder = 0               -> 0
+        | _ when selects_range b node -> 0
+        | _ -> only_node b (first_child b (next_sibling b (first_child b node)))
+    )
+    | _  -> 0
+
+// A node that has no other beside it, or 0.
+let only_node : bytes -> u32 -> u32 :=
+  | b node -> match next_sibling b node with
+    | 0 -> node
+    | _ -> 0
+
+let zeros_same : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e f top one two depth -> (
+    let a := unwrapped b one;
+    let c := unwrapped b two;
+    match node_kind b a with
+      | _ when one = 0   -> false
+      | _ when 8 < depth -> false
+      | kind when opposite (node_kind b c = kind) -> false
+      | 1 -> match marked_meaning e a with
+        | means_local id   -> match once_is e c id with
+          | 0 -> false
+          | _ -> match coda_is_int e (resolve e (coda_node_type b e id)) with
+            | true  -> zeros_fixed b e f top id
+            | false -> false
+        | means_declared _ -> false
+        | means_prelude    -> false
+        | means_nothing    -> false
+      | 2 -> spelled_same b a c
+      | 6 -> match node_detail b a = node_detail b c with
+        | false -> false
+        | true  -> match zeros_operator (node_detail b a) with
+          | false -> false
+          | true  -> match zeros_same b e f top (first_child b a) (first_child b c)
+            (depth + 1) with
+              | false -> false
+              | true  -> zeros_same b e f top (next_sibling b (first_child b a))
+                (next_sibling b (first_child b c)) (depth + 1)
+      | _ -> false
+  )
+
+// Whether a name keeps its value. The type does not tell, since a `mut` number has the
+// type of the number. The flag does for a name from before the array. One of a later step
+// has none yet, so the value of its binding must be no place, in a form that shows it.
+let zeros_fixed : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e f step id -> match step with
+    | 0 -> fr_get_bflag f id = fr_flag_value
+    | _ -> match zeros_binds b step id with
+      | false -> zeros_fixed b e f (next_sibling b step) id
+      | true  -> (
+        let value := unwrapped b (last_sibling b (first_child b step));
+        match node_kind b value with
+          | 1  -> true
+          | 2  -> true
+          | 6  -> true
+          | 7  -> names_declared b e (first_child b value)
+          | 30 -> true
+          | _  -> false
+      )
+
+let zeros_binds : bytes -> u32 -> u32 -> bool :=
+  | b step id -> match node_kind b step = tree_binding with
+    | false -> false
+    | true  -> first_child b (first_child b step) = id
+
+// The signs & + - * |, whose value follows from the two integers.
+let zeros_operator : u32 -> bool :=
+  | sign -> match sign with
+    | 38  -> true
+    | 43  -> true
+    | 45  -> true
+    | 42  -> true
+    | 124 -> true
+    | _   -> false
