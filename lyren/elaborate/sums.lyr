@@ -5,13 +5,9 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-// A record has no place for a value of its own type. One met in its own field waits
-// until family_type knows all fields, and no other recursive one is read.
-let raise_shape : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e index shape at -> match true with
-    | _ when family_record e index -> match shape = sum_handle with
-      | true  -> 0
-      | false -> unsupported e missing_recursion at
+// Record fields keep their tag until the group has placed its sums.
+let raise_shape : bytes -> u32 -> u32 -> u32 :=
+  | e index shape -> match true with
     | _ when shape - 1 < sum_shape e index -> 0
     | _ -> (
       let first := sum_record e index / 4 * 4;
@@ -126,15 +122,17 @@ let innermost_sum : bytes -> u32 :=
 // A payload that names its own sum makes it recursive. One that names a
 // sum whose check goes on further out may close a mutual group. Which sums belong to
 // it is known at the end of the outermost check, and they stay open until then.
-let meet_sum : bytes -> u32 -> u32 -> u32 :=
-  | e index at -> (
+let meet_sum : bytes -> u32 -> u32 :=
+  | e index -> (
     let enclosing := load_word e 96;
     match true with
-      | _ when innermost_sum e = index + 1 -> raise_shape e index sum_handle at
-      | _ when enclosing = 0               -> 0
+      | _ when innermost_sum e = index + 1 -> match family_record e index with
+        | true  -> store_word e sums_together group_met
+        | false -> raise_shape e index sum_handle
+      | _ when enclosing = 0 -> 0
       | _ -> (
-        let _ := raise_shape e index sum_open at;
-        let _ := raise_shape e (enclosing - 1) sum_open at;
+        let _ := raise_shape e index sum_open;
+        let _ := raise_shape e (enclosing - 1) sum_open;
         store_word e sums_together group_met
       )
   )
@@ -151,17 +149,16 @@ let group_walked  := 2
 
 // The check of the sum index ends. Within another check it stays open if a group does.
 // The outermost check gives each open sum its shape.
-let close_group : bytes -> u32 -> u32 -> u32 :=
-  | e index outer -> match load_word e sums_together with
+let close_group : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e index outer -> match load_word e sums_together with
     | _ when has_verdict e -> 0
-    | 0 -> 0
-    | _ when 0 < outer -> match family_record e index with
-      | true  -> 0
-      | false -> raise_shape e index sum_open 0
+    | 0                -> 0
+    | _ when 0 < outer -> raise_shape e index sum_open
     | _ -> (
       let _ := store_word e sums_together group_walked;
       let _ := shape_group e 0;
-      store_word e sums_together 0
+      let _ := store_word e sums_together 0;
+      place_records b e 0
     )
 
 // Chapter 25 gives a handle to each payload position whose type leads back into its
@@ -232,7 +229,9 @@ let member_asks : bytes -> u32 -> u32 -> bool -> u32 :=
       | _ -> (
         let _ := put (e, sums_walked + sum, met + bit);
         match family_record e sum with
-          | true  -> fields_ask e (declared_first e sum) index true
+          | true  -> match type_first e (declaration_type e sum) with
+            | 0 -> fields_ask e (declared_first e sum) index behind
+            | _ -> fields_ask e (declared_first e sum) index true
           | false -> payloads_ask e sum (first_constructor e sum) index behind
       )
   )
@@ -255,7 +254,7 @@ let applied_sum : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let _     := match true with
       | _ when has_verdict e  -> 0
       | _ when opposite known -> unsupported e missing_recursion at
-      | _ when state = 1      -> meet_sum e index at
+      | _ when state = 1      -> meet_sum e index
       | _                     -> 0;
     match has_verdict e with
       | true  -> 0
@@ -364,7 +363,7 @@ let payload_of_tree : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when holds_stepped e ty           -> unsupported e missing_type_form at
       | _ when has_duty e ty                -> unsupported e missing_generic   at
       | _ -> match shape_asked e ty index false with
-        | 2 -> raise_shape e index sum_open at
+        | 2 -> raise_shape e index sum_open
         | _ -> 0;
     ty
   )
@@ -397,7 +396,7 @@ let settle_inputs : bytes -> u32 -> u32 :=
       let first := first_constructor e index;
       match sum_taken_payloads e index first index 0 false with
         | 0 -> 0
-        | _ -> raise_shape e index sum_open 0
+        | _ -> raise_shape e index sum_open
     )
 
 let held_in_line : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
@@ -456,7 +455,7 @@ let sum_type : bytes -> bytes -> u32 -> u32 -> u32 :=
         store_word e (declaration_type e index + 12) (sum_record e index / 4 * 4);
     let _ := type_constructors b e index (constructor - 1) first;
     let _ := settle_inputs e index;
-    let _ := close_group e index saved;
+    let _ := close_group b e index saved;
     ty
   )
 
@@ -480,16 +479,19 @@ let family_type : bytes -> bytes -> u32 -> u32 -> u32 :=
     let first := match new_in_itself b e index with
       | true  -> new_type e type_field 0 (type_of_tree b e parts) 0 (node_start b parts)
       | false -> record_fields b e parts mark 0 0;
-    let _ := fields_kept b e mark first;
-    let _ := pop_bindings b e mark;
-    let _ := closed_fields b e first;
-    let _ := finite_fields b e first index;
-    let _ := store_word e 96  saved;
-    let _ := store_word e 100 level;
+    let _    := fields_kept b e mark first;
+    let _    := pop_bindings b e mark;
+    let _    := closed_fields b e first;
+    let _    := store_word e 96  saved;
+    let _    := store_word e 100 level;
+    let tag  := field_mark b e index + sum_fields;
+    let flag := match load_word e sums_together with
+      | 0 -> tag
+      | _ -> tag + pending_record;
     let _ := match ty with
       | 0 -> 0
-      | _ -> store_word e (ty + 12) (first * 4 + field_mark b e index + sum_fields);
-    let _ := close_group e index saved;
+      | _ -> store_word e (ty + 12) (first * 4 + flag);
+    let _ := close_group b e index saved;
     ty
   )
 
@@ -521,7 +523,7 @@ let family_constructor : bytes -> u32 -> u32 -> u32 :=
     let record := match wrapped_type e made with
       | 0     -> new_type e type_record (fields_of e made) 0 0 at
       | whole -> whole;
-    new_type e type_arrow record made 0 at
+    new_type e type_arrow record made (record_effects e made at) at
   )
 
 // Checking a sum checks its constructors. Until then a constructor holds its
@@ -547,11 +549,9 @@ let constructor_value : bytes -> bytes -> u32 -> u32 -> u32 :=
     let open    := match has_verdict e with
       | true  -> false
       | false -> sum_shape e (constructor_sum e constructor) = sum_open;
-    let _ := match true with
-      | _ when opposite carries      -> 0
-      | _ when type_effects e ty = 0 -> 0
-      | _ when 0 < load_word e 104   -> 0
-      | _                            -> store_word e 104 (at + 1);
+    let _ := match carries with
+      | false -> 0
+      | true  -> note_storage e (type_effects e ty) at;
     match true with
       | _ when has_verdict e    -> 0
       | _ when opposite carries -> used_type e ty at
@@ -559,7 +559,7 @@ let constructor_value : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _                       -> used_type e ty at
   )
 
-// The constructor of a recursive sum requests storage, though nothing at its use
+// A constructor with a hidden handle requests storage, though nothing at its use
 // looks like that. So where the effects found fit apart from alloc, fail oom, the
 // error stands at the first such constructor of the declaration and its rule says
 // what the type leaves out.

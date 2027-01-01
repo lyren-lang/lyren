@@ -1,0 +1,213 @@
+// Chapter 25 places sums before records. The group filter checks
+// positivity independently, including paths through function inputs.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// Whether uses of a declared name are those of a family. Its kind tells once its check
+// has begun.
+let heads_family : bytes -> bytes -> u32 -> bool :=
+  | b e index -> match true with
+    | _ when declaration_kind e index = kind_sum           -> true
+    | _ when declares_family b (declaration_value e index) -> true
+    | _ when 0 < declaration_state e index                 -> false
+    | _                                                    -> 0 < family_first b e index
+
+// The first field of a record that is a family, or zero.
+let family_first : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> (
+    let value := declaration_value e index;
+    match family_elements b value with
+      | 0     -> (
+        let first := record_elements b value;
+        match recursive_fields b e first index with
+          | true  -> first
+          | false -> match new_in_itself b e index with
+            | true  -> second_child b value
+            | false -> 0
+      )
+      | first -> first
+  )
+
+// Before types exist, find paths through the written fields. Only a
+// cycle back to this declaration needs a family instead of a nominal.
+let recursive_fields : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e first index -> match first with
+    | 0 -> false
+    | _ -> (
+      let _ := clear_words e sums_walked (sums_walked + elaborate_declaration_limit);
+      fields_name b e first index
+    )
+
+// Whether the written type of a field has this name in it. A label may be spelled so.
+let fields_name : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e element index -> match element with
+    | 0 -> false
+    | _ -> (
+      let place := match node_kind b element = tree_assignment with
+        | true  -> first_child b element
+        | false -> element;
+      let named := match node_kind b place = tree_ascription with
+        | true  -> reaches_record b e (second_child b place) index
+        | false -> false;
+      match named with
+        | true  -> true
+        | false -> fields_name b e (next_sibling b element) index
+    )
+
+let reaches_record : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node index -> match node with
+    | 0 -> false
+    | _ when opposite (branch e 0) -> false
+    | _ -> (
+      let here := match node_kind b node = tree_name with
+        | false -> reaches_record b e (first_child b node) index
+        | true  -> match find_declaration b e node with
+          | 0 -> false
+          | found when found = index + 1 -> true
+          | found when walked_first e (found - 1) 1 ->
+            declaration_names b e (declaration_value e (found - 1)) index
+          | _                                       -> false;
+      match ascended e here with
+        | true  -> true
+        | false -> reaches_record b e (next_sibling b node) index
+    )
+
+let declaration_names : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e value index -> match declared_sum b value with
+    | 0   -> match family_elements b value with
+      | 0      -> fields_name b e (record_elements b value) index
+      | fields -> fields_name b e fields index
+    | sum -> payloads_name b e (first_child b sum) index
+
+let payloads_name : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e alternative index -> match alternative with
+    | 0 -> false
+    | _ -> (
+      let payload := second_child b (first_child b alternative);
+      match reaches_record b e payload index with
+        | true  -> true
+        | false -> payloads_name b e (next_sibling b alternative) index
+    )
+
+// Only after all sum handles are known can a record tell which of its
+// fields still lead back to it. Test each root independently, so a handle
+// given to the first record cannot hide the cycle from another member.
+let pending_record := 16
+
+let place_records : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> match true with
+    | _ when elaborate_failed e          -> 0
+    | _ when index = declaration_count e -> 0
+    | _ -> (
+      let _ := match declaration_kind e index with
+        | 6 when family_record e index -> finish_record b e index
+        | _                            -> 0;
+      place_records b e (index + 1)
+    )
+
+let finish_record : bytes -> bytes -> u32 -> u32 :=
+  | b e index -> (
+    let word := sum_record e index;
+    match mask_has word pending_record with
+      | false -> 0
+      | true  -> (
+        let _ := store_word e (declaration_type e index + 12) (word - pending_record);
+        let _ := clear_words e sums_walked (sums_walked + elaborate_declaration_limit);
+        place_fields b e (declared_first e index) index
+      )
+  )
+
+let place_fields : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e field index -> match field with
+    | 0 -> 0
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let path := record_path e (field_type e field) index required_path;
+      let name := match field_element e field with
+        | 0       -> 0
+        | element -> field_name b element;
+      match true with
+        | _ when path = 0 -> place_fields b e (next_field e field) index
+        | _ when name = 0 ->
+          unsupported e missing_recursion (node_start b (declaration_name e index))
+        | _ when path = required_path ->
+          reject_rule e rule_type (node_start b (next_sibling b name))
+        | _ when path = sum_open ->
+          unsupported e missing_recursion (node_start b name)
+        | _ -> (
+          let _ := match storage_shape e index with
+            | 1 -> 0
+            | _ -> store_word e (declaration_type e index + 12)
+              (sum_record e index + record_handle);
+          place_fields b e (next_field e field) index
+        )
+    )
+
+// A required path outweighs one with a finite alternative, even when
+// both visit the same declaration. An uncertain path stays unsupported.
+let required_path := 3
+
+let record_path : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e ty index path -> (
+    let t      := resolve e ty;
+    let kind   := type_kind   e t;
+    let first  := type_first  e t;
+    let second := type_second e t;
+    match true with
+      | _ when t = 0 -> 0
+      | _ when opposite (holds_types kind) -> 0
+      | _ when opposite (branch e 0)       -> 0
+      | _ -> ascend e (match kind with
+        | 6  -> record_path  e second index path
+        | 7  -> record_path  e first  index sum_handle
+        | 16 -> record_paths e first  index path
+        | 33 -> newer (record_path e first index sum_open)
+          (record_path e second index sum_open)
+        | 43 when second = index         -> path
+        | 43 when family_record e second -> member_path e t index path
+        | 44 -> newer (record_path e first index path)
+          (record_path e second index path)
+        | 46 when second = 0          -> 0
+        | 46 when closed_index second -> record_path e first index path
+        | 46 -> record_path e first index sum_open
+        | _  -> shape_asked e t index true)
+  )
+
+// Keep the active path, not a global set. Two fields can instantiate
+// the same family differently or reach it on different sides of an option.
+let member_path : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e t index path -> (
+    let slot := sums_walked + type_second e t;
+    match get (e, slot) with
+      | 0 -> (
+        let _     := put (e, slot, 1);
+        let mark  := load_word e 12;
+        let found := record_paths e (fields_of e t) index path;
+        let _     := forget_types e mark;
+        let _     := put (e, slot, 0);
+        found
+      )
+      | _ -> shape_asked e (type_first e t) index true
+  )
+
+let record_paths : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e field index path -> match field with
+    | 0 -> 0
+    | _ -> newer (record_path e (field_type e field) index path)
+      (record_paths e (next_field e field) index path)
+
+let record_effects : bytes -> u32 -> u32 -> u32 :=
+  | e t at -> match type_kind e t with
+    | 43 when storage_shape e (type_second e t) = sum_handle ->
+      note_storage e (storage_row e) at
+    | _                                                      -> 0
+
+let note_storage : bytes -> u32 -> u32 -> u32 :=
+  | e row at -> (
+    let _ := match true with
+      | _ when row = 0             -> 0
+      | _ when 0 < load_word e 104 -> 0
+      | _                          -> store_word e 104 (at + 1);
+    row
+  )
