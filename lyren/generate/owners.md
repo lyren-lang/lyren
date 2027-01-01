@@ -275,7 +275,9 @@ the extra cell after the words to track moved fields. A bit is set when
 its field moves. A write clears the bit and drops the old value only if
 the bit was clear. At scope exit [live_fields](runtime_vecs.lyr) gives
 the finisher the remaining fields in reverse declaration order. A place
-that starts empty still uses that cell for initialization order.
+that starts empty still uses that cell for initialization order. An arm or a
+turn that takes the whole record frees the cell with the other words, see
+`mark_local` in [part_names.lyr](part_names.lyr).
 
 In a unit without a destructor nobody can tell when the other fields end. There the last
 move of a field takes the whole of `p` along, so nothing of `p` is left to drop behind a
