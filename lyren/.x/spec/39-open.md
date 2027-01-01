@@ -96,6 +96,8 @@ clauses. [Union and guard cases](../tests/types/matches/usefulness.lyr)
 run in the checker. [Remaining cases](../tests/types/matches/boundaries.lyr)
 include `fin` literals and decoded text inside products. The [checker](../../elaborate/guards.md#coverage)
 identifies the hidden arm. It still needs the spans of its joint predecessors.
+Around an extractor inside a constructor it compares with one earlier arm at a time,
+so it still misses an arm that only several earlier ones take together.
 
 [Refactoring](54-refactoring.md) connects [checked predicates](../../elaborate/slices.md#reading-a-slice-of-any-length),
 [local calculations](../tests/inference/numerals/locals.lyr) and

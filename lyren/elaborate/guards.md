@@ -181,6 +181,11 @@ What follows from that:
 - A plain arm in front takes what it matches. If the extractor only borrows the subject,
   the filter names what is left for the arms behind that one, as in `x -> match x with`.
   So `(get "/")` can stand in front of `(get "/notes/${id}")`.
+- An arm behind or with an extractor is useless if one arm in front without a guard takes
+  all that it could, as `some _` does for `some "a${x}"`. The filter marks it before it
+  writes the matches out, see [shadowed.lyr](shadowed.lyr), since the coverage check reads
+  each of them alone. It compares with one arm at a time, so an arm that only several
+  others take together stays unnoticed, and so does a repeated literal.
 - The arms behind it still read the subject. An extractor that takes a subject without
   copies by value moves it away, which is an ownership error. Let it take a `ref`.
 - The source has to show the `option`, in the type of the function or where a clause ends
