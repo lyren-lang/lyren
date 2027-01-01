@@ -330,7 +330,10 @@ plain stores through those parameters. A read-only callee leaves the
 incoming state intact. Never infer separation from different parameters.
 
 Inspect up to 128 callee instructions and endings per caller and at most
-16 cases per switch. Track the first 128 local values at each depth in
+16 cases per switch. The load and copy passes can start a fresh memory
+state without inspecting a call if there are no facts to carry across it.
+The same holds for a loop with no incoming facts in the load pass.
+Track the first 128 local values at each depth in
 the unused block numbering table. A word can hold a literal, or name
 a caller parameter with an i32 displacement from adding or subtracting
 a constant. Compose displacements across calls. Each range keeps its own
