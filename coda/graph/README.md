@@ -209,7 +209,7 @@ the prefix before execution begins. See the [page checks](../../tests/compiler/c
 "$P/compile" < "$D/sum.cw" > "$D/sum.wasm"
 ```
 
-- Values live [on stack or in locals](webassembly.md); signed division guards `INT_MIN ÷ -1`; float ops canonicalize [NaNs](floats.md#in-webassembly); `mul_high_u` splits into half-products; [references](references.md#in-webassembly) emit a table; [atomics](atomics.md#in-webassembly) require Wasm threads.
+- Values live [on stack or in locals](webassembly.md); signed division guards `INT_MIN ÷ -1`; float ops canonicalize [NaNs](floats.md#in-webassembly); `mul_high_u` calls [one function](webassembly.md#the-upper-half-of-a-product); [references](references.md#in-webassembly) emit a table; [atomics](atomics.md#in-webassembly) require Wasm threads.
 - `memory` defines/exports fixed pages (unless [imported](webassembly.md#imported-memory)), alignment 1, `memory.copy`/`fill`; [start data](data.md) emits active segments (engines cap counts, e.g. 100,000).
 - `chk` branches to `unreachable` (some [elided](webassembly.md#checks-that-the-engine-makes)). `read`/`write` import `env.read`/`env.write` (masking `write` to low byte except in WASI/components). `"wasm"` [imports](imports.md#in-webassembly) follow. `room` uses [function params](webassembly.md#room) or a mutable `i32` global (`i32.lt_u`). `spend` uses mutable `i64` budget (`4,294,967,295`) + exported `i32` `__coda_trap_code` (set to `20` before `unreachable`).
 - [shape.lyr](shape.lyr) structures blocks into nested `block` (joins) and `loop` (back-edges), omitting unreachable blocks.
