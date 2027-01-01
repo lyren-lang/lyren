@@ -36,6 +36,12 @@ let main :=
 - Arrays and `fin`s work as inputs, results, bindings, constructor fields,
   [boxes](holders.md), tuples, options, and `ref (array t n)`. `cell` holds arrays whose
   elements own no storage (`cell [u8 1, 2, 3]`).
+- An immutable local pair can give its length first, as in
+  `let p : (n : nat, array u8 n) := (0x2, [1, 2]);`.
+  [The generator](guarded_indices.lyr) reads a literal in the first position
+  for a direct `fin n` or `array t n` with a named element type. The name
+  belongs to this pair alone. [RUN.PROG.913–920](../.x/tests/evaluation/programs/hexadecimal.lyr)
+  cover both positional and labeled pairs. The layout must be known at build time.
 - Numerals `>= n` against `fin n` are type errors.
   [guarded_indices.lyr](guarded_indices.lyr) lets a guarded `u32` local supply `fin n`
   as the same word ([RUN.PROG.222, 230](../.x/tests/evaluation/programs/proofs.lyr)); no

@@ -9,7 +9,7 @@ the bound in `fin n`. Two types agree only if their indexes are equal.
 
 | Written | Value |
 | --- | --- |
-| `4` | The number, in decimal digits. |
+| `4`, `0x4` | The number in decimal or hexadecimal digits. |
 | `m + n`, `m - n`, `m * n` | Computed with naturals, whatever the operands are. |
 | `size` | The value of a declaration that holds an index, also of one with a written integer type, as `let size : u8 := 200`. |
 | `u32 4` | 4, where the type holds it. |
@@ -30,7 +30,7 @@ width of a constant: `size + size` is 400 where `size` is the `u8` 200.
   operation could cancel it. A fixed-width initializer keeps its own
   arithmetic. The stage leaves a wrapped intermediate unsupported.
 - A value that no word holds is `unsupported type` at the operator.
-  So are a local, a call as in `fin (f 2)`, division and a hex numeral.
+  So are a local, a call as in `fin (f 2)` and division.
 
 [TYP.INDEX](../.x/tests/types/indices/closed.lyr) shows each case.
 
@@ -99,12 +99,12 @@ compute these again, and no program reads an endpoint.
 
 For fixed-width integers the checker also reads an equality in a signature,
 as in `(n : u16) -> (n = n)` or `(n : u16) -> path n n`.
-A named input or a typed decimal numeral within
-the index range can stand at either end. The endpoints must have the same
+A named input or a typed decimal or hexadecimal numeral in the index
+range can stand at either end. The endpoints must have the same
 integer type. The input does not become a natural that could index an array.
 The [application](runtime_indices.lyr) substitutes the argument before the
 result fixes an unknown type.
-[INF.PIPE.009 and 045–052](../.x/tests/inference/pipelines/inputs.lyr)
+[INF.PIPE.009, 045–052 and 097–098](../.x/tests/inference/pipelines/inputs.lyr)
 compare pipes and calls, the numbers and their types. These are checks only.
 
 ## Guarded arguments
@@ -171,6 +171,8 @@ own, see [open_numbers.lyr](open_numbers.lyr). It is one number that nobody know
 
 The [binder cases](../.x/tests/inference/pipelines/binders.lyr) check these rules
 for calls and pipelines with `nat` and `u8` inputs.
+[RUN.PROG.911–920](../.x/tests/evaluation/programs/hexadecimal.lyr) use the
+value of a literal as the index of an argument or the next part of a pair.
 
 A clause under a type with `(n : nat)` or `(f : nat -> nat)` gets a copy of that type
 with numbers of its own. When it ends, its type gets those of the other one back, and

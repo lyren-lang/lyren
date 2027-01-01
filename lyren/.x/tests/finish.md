@@ -54,7 +54,7 @@ them as `pending` before the work starts, and add their names here.
 | own.9 | One field moves or is lent while its sibling stays in use | `INF.PROJ.013-027`, `RUN.PROG.132-134` |
 | own.10 | A function gives back a loan of a part of its input | `MEM.PROJ`, `RUN.PROG.135-136` |
 | own.11 | Slices: their length, the bytes of a text, parts, `slice.get`, `slice.at` and `slice.split_at` | `TYP.SLICE`, `TYP.STR`, `INF.VIEW`, `RUN.UNIT.102-105`, `RUN.PROG.137-139` |
-| own.12 | Arrays and vecs own their elements | `MEM.ALLOC.101-145`, `MEM.ALLOC.148-160`, `MEM.ALLOC.171-181`, `MEM.ALLOC.189-208`, `MEM.ALLOC.267-278`, `MEM.ALLOC.296-303`, `MEM.ALLOC.305-306`, `MEM.ALLOC.311-323`, `RUN.STORE.015-040`, `RUN.STORE.051-084`, `RUN.STORE.092-099`, `INF.VEC`, `RUN.PROG.140-141`, `RUN.UNIT.343-357` |
+| own.12 | Arrays and vecs own their elements | `MEM.ALLOC.101-145`, `MEM.ALLOC.148-160`, `MEM.ALLOC.171-181`, `MEM.ALLOC.189-208`, `MEM.ALLOC.267-278`, `MEM.ALLOC.296-303`, `MEM.ALLOC.305-306`, `MEM.ALLOC.311-323`, `RUN.STORE.015-040`, `RUN.STORE.051-084`, `RUN.STORE.092-099`, `INF.VEC`, `RUN.PROG.140-141`, `RUN.UNIT.343-357`, `MEM.ALLOC.913-914` |
 | own.13 | `drop x`, a destructor of a type, `linear` and `defer` | `MEM.OWN.080-093`, `MEM.OWN.358-366`, `INF.USE.007-012`, `RUN.PROG.142-147`, `RUN.PROG.375-415`, `RUN.UNIT.331-357` |
 | own.14 | Only what [may cross a task](../spec/21-resources.md#sharing-and-asynchronous-work) crosses it | `EFF.TASK.024-039`, `MEM.BORROW.181`, `MEM.BORROW.190` |
 | own.15 | [`mutex`, `rw_lock`, `arc` and `rc`](../spec/21-resources.md#counted-owners-and-synchronization) | `MEM.SHARE.001-007`, `MEM.SHARE.011-279`, `MEM.SHARE.601-612` |
@@ -66,14 +66,14 @@ them as `pending` before the work starts, and add their names here.
 
 | Tick | What has to work | Cases |
 | --- | --- | --- |
-| dep.1 | An index, a divisor, a shift and a conversion are proved from guards, failed guards, lets, constants, lengths and arithmetic | `TYP.ARRAY.033-037`, `TYP.ARRAY.052-053`, `TYP.ARRAY.110-119`, `TYP.ARRAY.299-302`, `RUN.NUM.700-724`, `RUN.NUM.787-794`, `RUN.NUM.800-824`, `RUN.NUM.849-854`, `RUN.NUM.860-889`, `RUN.NUM.959-965`, `RUN.PROG.201-204` |
+| dep.1 | An index, a divisor, a shift and a conversion are proved from guards, failed guards, lets, constants, lengths and arithmetic | `TYP.ARRAY.033-037`, `TYP.ARRAY.052-053`, `TYP.ARRAY.110-119`, `TYP.ARRAY.299-302`, `RUN.NUM.700-724`, `RUN.NUM.787-794`, `RUN.NUM.800-824`, `RUN.NUM.849-854`, `RUN.NUM.860-889`, `RUN.NUM.959-965`, `RUN.PROG.201-204`, `RUN.PROG.907-908` |
 | dep.2 | What stays open is checked when the program runs, and `fail bounds` stands in the row. What is refuted is an [error](../spec/30-execution.md#indexing) | `TYP.ARRAY.038-039`, `TYP.ARRAY.055`, `TYP.ARRAY.120`, `RUN.NUM.795`, `RUN.NUM.855`, `RUN.NUM.966`, `MEM.ALLOC.124-130`, `MEM.ALLOC.156-160`, `RUN.PROG.205-206`, `RUN.PROG.240-249` |
-| dep.3 | Recursion on numbers ends by the table of [chapter 8](../spec/08-recursion.md#recursion-on-numbers) | `RUN.PROG.001-007`, `INF.NAME.027`, `TYP.CLAUSE.014` |
+| dep.3 | Recursion on numbers ends by the table of [chapter 8](../spec/08-recursion.md#recursion-on-numbers) | `RUN.PROG.001-007`, `INF.NAME.027`, `TYP.CLAUSE.014`, `RUN.PROG.739`, `RUN.PROG.903-906` |
 | dep.4 | Other measures end too, as `hi - lo` of a binary search | `RUN.PROG.207-208`, `RUN.PROG.250-254` |
-| dep.5 | Lengths are inputs: `{n : nat} (xs : ref (array u8 n))` and `fin n`, with named and computed lengths | `INF.INDEX`, `TYP.INDEX`, `SYN.LIT.393-407`, `RUN.PROG.209-212` |
+| dep.5 | Lengths are inputs: `{n : nat} (xs : ref (array u8 n))` and `fin n`, with named and computed lengths | `INF.INDEX`, `TYP.INDEX`, `SYN.LIT.393-407`, `RUN.PROG.209-212`, `RUN.PROG.911-912` |
 | dep.6 | `@ 0` erases an input, and `@ 1` uses it once | `TYP.ERASE`, `TYP.USAGE`, `INF.USE`, `RUN.PROG.213-216` |
-| dep.7 | Propositions are inputs and results: `{h @ 0 : i < n}`, `refl`, `decide` and `cast` | `PRF.REL.001-010`, `PRF.REL.020-032`, `RUN.PROG.217-221`, `RUN.PROG.340-354`, `RUN.PROG.460-473` |
-| dep.8 | A guard turns a number into a `fin n`, and a value carries its own length | `RUN.PROG.222-225`, `RUN.PROG.230-236` |
+| dep.7 | Propositions are inputs and results: `{h @ 0 : i < n}`, `refl`, `decide` and `cast` | `PRF.REL.001-010`, `PRF.REL.020-032`, `RUN.PROG.217-221`, `RUN.PROG.340-354`, `RUN.PROG.460-473`, `INF.PIPE.097-098`, `RUN.PROG.909-910` |
+| dep.8 | A guard turns a number into a `fin n`, and a value carries its own length | `RUN.PROG.222-225`, `RUN.PROG.230-236`, `RUN.PROG.913-920` |
 | dep.9 | A lemma is a function. The kernel checks it, and `opaque` closes it | `PRF.OPAQUE`, `RUN.PROG.226-227`, `RUN.PROG.440-453` |
 | dep.10 | CI replays in the kernel each proof that a tool uses | `PRF.NUMBER` |
 | dep.11 | Inputs with type parameters, higher kinds and levels | `INF.KIND`, `INF.RANK` |
