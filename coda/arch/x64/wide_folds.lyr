@@ -20,6 +20,8 @@ let env.package.machine.lasts
 
 let env.package.machine.pairs
 
+let env.package.machine.tables
+
 let env.package.machine.widths.(sixteen)
 
 let env.package.arch.actions
@@ -31,6 +33,58 @@ let env.package.arch.encoder
 let env.package.arch.packed
 
 let env.package.arch.wides
+
+// Both inputs of vlt_u stay live up to the selection. The mask can disappear only
+// when no later instruction reads it and neither operation belongs to a pair.
+let {pub} unsigned_choice :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at stop v i to -> match code.after b at with
+    | next when next = stop      -> (at, 0, to)
+    | _ when 0 < code.shape b at -> (at, 0, to)
+    | next -> match code.operation b next |> lanes.operation_of with
+      | lanes.vselect -> match true with
+        | _ when opposite_last b v (i + 2) -> (at, 0, to)
+        | _ when not_alone b v             -> (at, 0, to)
+        | _ when not_alone b (v + 1)       -> (at, 0, to)
+        | _ when tables.spot b (v + 1) = 0 -> (at, 0, to)
+        | _                                -> selected b at next v to
+      | _             -> (at, 0, to)
+
+let not_alone : bytes -> u32 -> bool :=
+  | b v -> match pairs.part_of b v with
+    | pairs.alone -> false
+    | _           -> true
+
+let byte_choice : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | x y a z -> match a with
+    | _ when a = x -> match z = y with
+      | true  -> packed.least_byte
+      | false -> 0
+    | _ when a = y -> match z = x with
+      | true  -> packed.most_byte
+      | false -> 0
+    | _            -> 0
+
+let selected : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
+  | b at next v to -> (
+    let args := code.first_vector b at;
+    let use  := code.first_vector b next;
+    let x    := cells.load b args;
+    let y    := cells.load b (args + 2);
+    let op   := match cells.load b use = v with
+      | true  -> byte_choice x y (cells.load b (use + 2)) (cells.load b (use + 4))
+      | false -> 0;
+    match op with
+      | 0 -> (at, 0, to)
+      | _ -> (
+        let d   := wides.target b (v + 1);
+        let end := wides.before b at v to
+          |> wides.before b next (v + 1)
+          |> wides.pair b op true x y d
+          |> wides.keep b (v + 1) d;
+        (code.after b next, 2, end)
+      )
+  )
 
 // Return what follows the operation, how many instructions that are and the end of the
 // code. A count of zero leaves the load to the ordinary lowerer.
