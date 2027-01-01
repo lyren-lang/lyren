@@ -289,9 +289,10 @@ SIMD update build. Other architectures were not measured.
 
 Select used to count one word at a time and then clear its ones up to the
 occurrence. Where that loop ends depends on the query, so the processor
-often guessed wrong. Select now counts pairs of words and finds the byte
-and the bit within a pair by counting prefixes in parallel. Occurrence 0
-still takes the trailing zeros, which suits sparse sets.
+often guessed wrong. Select now counts pairs of words, finds the byte
+within a pair by counting prefixes in parallel and reads the bit from a
+table of 2,048 characters. Occurrence 0 still takes the trailing zeros,
+which suits sparse sets.
 
 On 2027-01-01 we ran 40 rounds on an Apple M4 in random order, with a
 byte-identical copy of the old executable as the control. The machine was
@@ -300,17 +301,21 @@ of the paired changes, and the rounds in which the new build was faster.
 
 | Batch | Change | Faster | Control |
 | --- | ---: | ---: | ---: |
-| select1 | −17.4% | 32 of 40 | +0.6% |
-| skew_select | −25.5% | 32 of 40 | +4.6% |
-| ef_rank | −16.1% | 32 of 40 | +0.5% |
-| ef_at | −25.5% | 32 of 40 | +0.5% |
-| wm_select | −21.1% | 35 of 40 | −0.0% |
-| cycles of the process | −9.2% | 39 of 40 | +0.5% |
-| instructions of the process | +0.4% | 0 of 40 | −0.0% |
+| select1 | −28.0% | 40 of 40 | −0.9% |
+| skew_select | −32.0% | 40 of 40 | +0.5% |
+| ef_rank | −18.3% | 40 of 40 | −0.0% |
+| ef_at | −35.5% | 40 of 40 | −0.0% |
+| wm_select | −22.1% | 39 of 40 | −0.0% |
+| cycles of the process | −11.8% | 40 of 40 | +0.0% |
+| instructions of the process | +0.2% | 0 of 40 | −0.0% |
 
-The other batches do not select. Their changes stayed within 3.5%.
+The other batches do not select. `set13` took 12% less time and
+`wm_quantile` 5% less. The rest stayed within 2.5%.
 
 The steps for the byte and the bit depend on each other. A separate probe
-fed each answer into the next query. Where every 2nd, 3rd or 20th bit was
-set, this took 29%, 6% and 17% longer than before. Random sets stayed
-within 5%. The same sets with independent queries took 12% to 31% less time.
+fed each answer into the next query, 41 rounds with the same kind of
+control. Where every 2nd, 3rd or 20th bit was set, this took 19%, 6% and
+18% longer than before. Finding the bit by counting prefixes too took 41%,
+17% and 26% longer. Random sets stayed within 5%. The same regular sets
+with independent queries took from 41% less time to 8% more, the latter
+for zeros with every 2nd bit set.
