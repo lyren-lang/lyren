@@ -296,8 +296,10 @@ an arrow. Each input after the first must be explicit with no written
 usage. Conversion still compares the outer inputs and requires equal
 nonzero counts. For domains that are themselves arrows the scan has no
 fixed arity limit. For other domains it only looks for up to four inputs.
-This avoids rescanning all suffixes of long parameter lists and still
-covers short shared types. A longer chain takes the general path.
+Check for a possible result in those four positions before inspecting
+keys. A matching second input alone would start a walk at every suffix
+of the 128 inputs in [`delayed_domains`](../../../tests/compiler/evidence/usages.lyr).
+A longer chain with a non-arrow domain takes the general path.
 See the [goal cases](../../../tests/dependent/goals/cases.jsonl)
 for different arities, domains, results, braces and usages.
 
