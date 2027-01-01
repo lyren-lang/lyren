@@ -13,7 +13,7 @@
 // 65,536. If r15 comes below zero, the units have run out in any case.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 let env.package.graph.places
 
 let env.package.graph.cells
@@ -62,6 +62,13 @@ let last_said := tables.debts + 4
 // The branches to a trap that wait in this function: how many debts they have, and
 // for each of them eight bytes with the debt and the target for jumps.lyr.
 let trap_count := tables.debts + 8
+
+// The distance from out_of_units to the last short jl that aims at it,
+// and how often that jl may stand in for its target. A signed byte
+// displacement puts the distance in 0..126.
+let gap        := tables.debts + 10
+
+let links_left := tables.debts + 11
 
 let traps      := tables.debts + 16
 
@@ -281,8 +288,8 @@ let returns : bytes -> u32 -> u32 -> u32 -> u32 :=
 // it, and the other edges pay the difference or give it back.
 let {pub} plan : bytes -> u32 -> u32 :=
   | b reached -> (
-    let _ := cells.store4 b tables.out_of_units (cells.load4 b tables.exhausted);
-    let _ := cells.store4 b trap_count 0;
+    let _ := direct_exit b (cells.load4 b tables.exhausted);
+    let _ := cells.store b trap_count 0;
     let _ := forget b reached 0;
     let _ := cells.store b (of_block 0) 0;
     blocks b reached 0
@@ -398,27 +405,54 @@ let pay : bytes -> u32 -> u32 -> u32 :=
     | 0 -> to
     | _ -> take b n to |> if_exhausted b
 
+// After the first short branch, allow four more before a fresh direct jump.
+let direct_exit : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := cells.store4 b tables.out_of_units at;
+    let _ := put (b, gap, 0);
+    put (b, links_left, 4)
+  )
+
 // A jump back to the handler takes at most five bytes. When the padding
 // in front of a function has that much room, give it a direct way out.
 let {pub} way_out : bytes -> u32 -> u32 :=
   | b to -> (
-    let _ := cells.store4 b tables.out_of_units to;
+    let _ := direct_exit b to;
     jumps.to_known b branches.jump tables.exhausted to
   )
 
-// A taken jl leaves the flags alone, so an earlier jl takes the same
-// branch. Either that or the jump in the padding goes straight to the
-// handler. Remember only a direct one to keep the way out to two jumps.
+// A taken jl leaves the flags alone. Keep aiming at the same branch
+// until it goes out of reach. Its last user reaches furthest and takes
+// the same way out, with at most six branches in all.
 let if_exhausted : bytes -> u32 -> u32 :=
   | b to -> (
-    let jump := branches.jump_if encoder.less;
-    let at   := cells.load4 b tables.out_of_units;
+    let at := cells.load4 b tables.out_of_units;
     match branches.near at to with
-      | true  -> branches.back b jump at to
+      | true  -> short_exit b at to
       | false -> (
-        let _ := cells.store4 b tables.out_of_units to;
-        jumps.to_known b jump tables.exhausted to
+        let last := at + get (b, gap);
+        match get (b, links_left) with
+          | 0 -> long_exit b to
+          | n when branches.near last to -> (
+            let _ := put (b, links_left, n - 1);
+            let _ := cells.store4 b tables.out_of_units last;
+            short_exit b last to
+          )
+          | _                            -> long_exit b to
       )
+  )
+
+let short_exit : bytes -> u32 -> u32 -> u32 :=
+  | b at to -> (
+    let jump := branches.jump_if encoder.less;
+    let _    := put (b, gap, to - at);
+    branches.back b jump at to
+  )
+
+let long_exit : bytes -> u32 -> u32 :=
+  | b to -> (
+    let _ := direct_exit b to;
+    jumps.to_known b (branches.jump_if encoder.less) tables.exhausted to
   )
 
 let take : bytes -> u32 -> u32 -> u32 :=
@@ -461,7 +495,7 @@ let {pub} trap : bytes -> u32 -> u32 -> u32 :=
   | b branch to -> match now b with
     | 0 -> jumps.to_known b branch tables.trap to
     | _ -> (
-      let k := find b (now b) (cells.load4 b trap_count) 0;
+      let k := find b (now b) (cells.load b trap_count) 0;
       match k with
         | _ when k = most_traps -> trap_here b branch to
         | _                     -> jumps.branch b branch (traps + 8 * k + 4) to
@@ -492,7 +526,7 @@ let find : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when k = count -> (
       let _ := cells.store4 b (traps + 8 * k) n;
       let _ := cells.store4 b (traps + 8 * k + 4) 0;
-      let _ := cells.store4 b trap_count (count + 1);
+      let _ := cells.store b trap_count (count + 1);
       k
     )
     | _ when cells.load4 b (traps + 8 * k) = n -> k
@@ -502,7 +536,7 @@ let find : bytes -> u32 -> u32 -> u32 -> u32 :=
 // loads its own debt. A short jump can then reach the jump of an earlier
 // stub, skipping its load. Remember only a jump straight to the handler.
 let {pub} close : bytes -> u32 -> u32 :=
-  | b to -> close_from b (cells.load4 b trap_count) 0 (cells.load4 b tables.owing) to
+  | b to -> close_from b (cells.load b trap_count) 0 (cells.load4 b tables.owing) to
 
 let close_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b count k direct to -> match k with

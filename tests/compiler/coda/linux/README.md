@@ -67,6 +67,11 @@ x86-64 handler for a short branch to reach only an earlier branch to it. `short`
 runs out there before writing C. `even` pays and finishes with AB. In `padded`
 the first payment after the call is already too much. Redirecting the jump
 in front of the function to a trap loses the message about the empty budget.
+In [payments](../graph/modules/payments.coda) the last payment reaches the
+handler through four earlier conditional branches and a jump in the padding.
+`even` has exactly enough for Y. `last` spends one unit before the call, so
+the output must end at X.
+
 A module `limit EDIT` comes from
 [limits.lyr](../graph/limits.lyr). It is large in one way, and a lowerer has to come to its end
 within its own budget. The largest one, `tests_many`, takes several runs and shows whether

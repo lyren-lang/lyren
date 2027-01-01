@@ -307,7 +307,14 @@ Unaligned 2- and 8-byte accesses fault atomically even if only the last byte is 
 
 Programs get 312,500,000 units per memory page (minimum 16 pages). [debts.lyr](debts.lyr) defers `spend` payments until calls, tail calls, I/O, or edges to blocks with different debt (unreferenced functions may return with known debt).
 
-Subtracted payments branch with `jl` to the handler, chaining via short `jl` to earlier direct jumps or a 5-byte jump placed in the 32-byte function alignment padding ([lower.lyr](lower.lyr)) so at most 2 jumps reach the handler. Trapping ops with debt route through post-function stubs (up to 64 cached, loading debt into `r11d` and sharing short jumps; overflow stubs sit inline behind checks) so exhaustion takes precedence over traps; faulting accesses look up debt in a post-code address table.
+After subtracting a payment, `jl` branches to the handler on exhaustion. Its
+target can also be a jump in the padding before the function or a previous
+`jl` for another payment. Both preserve the flags. When a target falls out of
+short range, its last user becomes the next target. After four such changes,
+the next miss needs a direct branch. At most six jumps reach the handler. A payment that
+succeeds still falls through a single branch.
+
+Trapping ops with debt route through post-function stubs (up to 64 cached, loading debt into `r11d` and sharing short jumps; overflow stubs sit inline behind checks) so exhaustion takes precedence over traps; faulting accesses look up debt in a post-code address table.
 
 ## Stream bytes
 
