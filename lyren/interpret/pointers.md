@@ -115,17 +115,24 @@ themselves, also across a turn that they give away. MEM.SHARE.601-612 show it fo
 [tasks](../.x/tests/ownership/sharing/workers.lyr),
 [scopes and calls inside them](../.x/tests/ownership/sharing/transfers.lyr),
 [joins](../.x/tests/ownership/sharing/join_slots.lyr) and
-[races](../.x/tests/ownership/sharing/race_captures.lyr). The evaluator runs the children
-in one order, which would hide a [data race](../.x/spec/22-memory.md) through two
-pointers. So an access of any other place through a pointer is `unsupported 5` in a child,
-even where no other child uses that place:
+[races](../.x/tests/ownership/sharing/race_captures.lyr). The evaluator runs tasks and
+children in one order, which would hide a [data race](../.x/spec/22-memory.md) through two
+pointers. So an access through a pointer is `unsupported 5` whenever another worker or
+sibling could conflict with it:
 
-- The place was bound before the child had its turn. `run_child` keeps the number of
-  those bindings. The cleanup of a cancelled child counts as part of it, and so does the
-  drop of a result that a child gave and nobody takes.
-- The place belongs to another child that has paused. Its bindings wait outside the
-  table then, so each origin of the place has a mark until they are back. Without it such
-  a place would look as if it had ended.
+- Inside a `spawn`ed task, the cleanup of a cancelled child or the drop of a child result
+  that nobody takes, any place bound before that turn began is refused. `run_child` and
+  `drop_child` keep the number of those bindings in `run_child_base`.
+- A local child of `join` or `race` stays on its parent's worker, so it keeps the
+  enclosing `run_child_base` and may access an outer place when no sibling makes a
+  conflicting access to an overlapping place (`MEM.SHARE.268` and
+  [local pointers](../.x/tests/ownership/sharing/local_pointers.lyr)). Each active group
+  records its outer-place accesses per slot in `run_slot_frame`; a second sibling that
+  writes an overlapping outer place, or reads one that another sibling wrote, stops with
+  `unsupported 5`, including across pauses and nested groups.
+- A place belonging to another child that has paused is always refused. Its bindings wait
+  outside the table then, so each origin of the place has a mark until they are back.
+  Without it such a place would look as if it had ended.
 
 A place that did end stays `invalid 8`, also if its child was cancelled or if the place
 moved before the pause. The `ptr_child` cases of the

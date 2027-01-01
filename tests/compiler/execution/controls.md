@@ -341,8 +341,11 @@ Each of these changes made the replay fail when its cases were added.
 - Giving the pointer at the start of the place for every address. Cases ptr_past_read
   and ptr_past_write then complete. Without the size of a half, ptr_half_end
   stops at the address with `unsupported 2` before it can report `invalid 10`.
-- Not asking whether the running child holds the place. Cases ptr_child_writes,
+- Not asking whether the running task or cleanup holds the place. Cases
   ptr_child_captured and ptr_child_cleanup then complete.
+- Not recording conflicting outer accesses per local join/race slot across flat
+  and nested groups. Cases ptr_child_writes, ptr_child_read_write and
+  ptr_child_nested then complete.
 - Dropping what a cancelled child holds as part of its parent. Case ptr_child_cleanup
   then completes.
 - Dropping the result of a child that is done as part of its parent. Cases ptr_child_held

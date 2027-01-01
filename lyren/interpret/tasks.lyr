@@ -276,24 +276,53 @@ let poll_task : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
       )
   )
 
-// Give a child of a spawn, a join or a race its turn. Whatever is bound so far lies
-// outside of it, see leaves_child.
-let run_child : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+// Run one turn of a child, keeping any shared handlers and checking moved inputs.
+let step_child : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v held open at -> (
-    let around := load_word v run_child_base;
     let _      := share_answers v (load_word v run_handlers) at;
-    let _      := store_word v run_child_base (run_binding_count v);
     let moved  := moved_answers v (load_word v run_handlers);
     let result := match paused v held with
       | true  -> resume_pause b v held at
       | false -> run_future b v held open at;
-    let _ := store_word v run_child_base around;
     match paused v result with
       | false -> result
       | true  -> match moved < moved_answers v (load_word v run_handlers) with
         | false -> result
         | true  -> lacking v lacking_call at
   )
+
+// Give a spawned task its turn. Whatever is bound so far lies outside of it,
+// see leaves_child.
+let run_child : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v held open at -> (
+    let around := load_word v run_child_base;
+    let frames := load_word v run_slot_frame;
+    let _      := store_word v run_child_base (run_binding_count v);
+    let _      := store_word v run_slot_frame 0;
+    let result := step_child b v held open at;
+    let _      := store_word v run_child_base around;
+    let _      := store_word v run_slot_frame frames;
+    result
+  )
+
+// Give a local child of join or race its turn on the parent's worker. Keep any
+// enclosing task floor and track outer pointer accesses per slot instead.
+let run_local_slot : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v head slot held open at -> match run_marked v mark_pointers with
+    | false -> step_child b v held open at
+    | true  -> (
+      let outer := load_word v run_slot_frame;
+      let frame := new_value v (value_unit + run_binding_count v * 256)
+        head slot outer at;
+      match frame with
+        | 0 -> 0
+        | _ -> (
+          let _      := store_word v run_slot_frame frame;
+          let result := step_child b v held open at;
+          let _      := store_word v run_slot_frame outer;
+          result
+        )
+    )
 
 // A child may pause with inputs of its own. Only a handler that
 // can recover its inputs on cancellation may share them across turns.
@@ -467,8 +496,11 @@ let cancel_task : bytes -> bytes -> u32 -> u32 -> u32 :=
 let drop_child : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v held at -> (
     let around := load_word v run_child_base;
+    let frames := load_word v run_slot_frame;
     let _      := store_word v run_child_base (run_binding_count v);
+    let _      := store_word v run_slot_frame 0;
     let _      := drop_pending b v held at;
+    let _      := store_word v run_slot_frame frames;
     store_word v run_child_base around
   )
 

@@ -1,0 +1,234 @@
+// MEM.SHARE - chapters 21, 23 and 29. Local join and deferred futures sharing
+// raw pointers on the same worker without conflicting sibling accesses.
+
+// One join child writes through a pointer and the caller reads through it after.
+let join_write_then_read := (
+  id := "MEM.SHARE.665",
+  source := raw """
+    let main :=
+      | () -> (
+        let x     := mut (u32 0);
+        let p     := ptr.from_mut x;
+        let left  := future (with unsafe (ptr.write p 20));
+        let right := future (u32 22);
+        let ((), more) := (join (left, right)).await;
+        let got := with unsafe
+          ptr.read (ptr.as_const p);
+        got + more
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "42",
+    native := pass,
+  ),
+)
+
+// Two join children both read through the same shared outer pointer.
+let join_two_readers := (
+  id := "MEM.SHARE.666",
+  source := raw """
+    let main :=
+      | () -> (
+        let x     := u32 20;
+        let p     := ptr.from_ref x;
+        let left  := future (with unsafe (ptr.read p));
+        let right := future (with unsafe (ptr.read p) + 2);
+        let (a, b) := (join (left, right)).await;
+        a + b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "42",
+    native := pass,
+  ),
+)
+
+// Two join children write disjoint elements of an outer mutable array.
+let join_disjoint_elements := (
+  id := "MEM.SHARE.667",
+  source := raw """
+    let main :=
+      | () -> (
+        let xs    := mut [u32 0, 0];
+        let pa    := ptr.from_mut xs[0];
+        let pb    := ptr.from_mut xs[1];
+        let left  := future (with unsafe (ptr.write pa 20));
+        let right := future (with unsafe (ptr.write pb 22));
+        let ((), ()) := (join (left, right)).await;
+        xs[0] + xs[1]
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "42",
+    native := pass,
+  ),
+)
+
+// One join child writes an outer pointer across a turn while its sibling waits.
+let join_paused_writer := (
+  id := "MEM.SHARE.668",
+  source := raw """
+    let give_turn : () -> () / async
+
+    let main :=
+      | () -> (
+        let x    := mut (u32 0);
+        let p    := ptr.from_mut x;
+        let left := future (
+          with unsafe
+            ptr.write p 10;
+          give_turn ();
+          with unsafe
+            ptr.write p 20
+        );
+        let right := future (
+          give_turn ();
+          u32 22
+        );
+        let ((), more) := (join (left, right)).await;
+        x + more
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "42",
+    native := pass,
+  ),
+)
+
+// A nested join writes an outer pointer when no sibling at either level touches it.
+let nested_join_writer := (
+  id := "MEM.SHARE.669",
+  source := raw """
+    let main :=
+      | () -> (
+        let x     := mut (u32 0);
+        let p     := ptr.from_mut x;
+        let inner := join (future (with unsafe (ptr.write p 20)), future (u32 10));
+        let outer := join (inner, future (u32 12));
+        let (((), a), b) := outer.await;
+        x + a + b
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "42",
+    native := pass,
+  ),
+)
+
+// A join inside a spawned task writes a local owned by that task.
+let spawn_inner_join := (
+  id := "MEM.SHARE.670",
+  source := raw """
+    let main :=
+      | () -> with scope
+        let child := spawn (
+          future (
+            let y     := mut (u32 0);
+            let q     := ptr.from_mut y;
+            let left  := future (with unsafe (ptr.write q 20));
+            let right := future (u32 22);
+            let ((), more) := (join (left, right)).await;
+            y + more
+          )
+        )
+        child.await
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "42",
+    native := pass,
+  ),
+)
+
+// A deferred future in an option reads a pointer write made before await.
+let future_in_option_after_write := (
+  id := "MEM.SHARE.671",
+  source := raw """
+    let main :=
+      | () -> (
+        let x     := mut (u32 10);
+        let p     := ptr.from_mut x;
+        let first := false;
+        let work  := match first with
+          | true  -> some (future (u32 1))
+          | false -> some (future (with unsafe (ptr.read (ptr.as_const p))));
+        with unsafe
+          ptr.write p 42;
+        match work with
+          | some job -> job.await
+          | none     -> 0
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "42",
+    native := pass,
+  ),
+)
+
+// A deferred future in a tuple observes a pointer write made before its await.
+let future_in_tuple_after_write := (
+  id := "MEM.SHARE.672",
+  source := raw """
+    let main :=
+      | () -> (
+        let x    := mut (u32 10);
+        let p    := ptr.from_mut x;
+        let pair := (future (with unsafe (ptr.read (ptr.as_const p))), u32 2);
+        with unsafe
+          ptr.write p 40;
+        let (job, extra) := pair;
+        job.await + extra
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := accept,
+  ),
+  execute := (
+    status := pass,
+    value := "42",
+    native := pass,
+  ),
+)
