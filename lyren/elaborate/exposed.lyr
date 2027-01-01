@@ -29,7 +29,7 @@ let check_finished : bytes -> bytes -> u32 -> u32 :=
   )
 
 // Recheck deferred value paths after inference: fn-bearing or still-unresolved
-// endpoints report N31 before any deferred refl mismatch reports N30.
+// endpoints report N31 before any deferred refl or reuse mismatch reports N30.
 let check_path_values : bytes -> u32 :=
   | e -> (
     let head := reverse_pv_checks e (load_word e path_value_checks) 0;
@@ -51,28 +51,66 @@ let check_pv_list : bytes -> u32 -> u32 -> u32 :=
     | _ when row = 0            -> 0
     | _ when elaborate_failed e -> 0
     | _ -> (
-      let _ := match pv_tag e row = wanted with
+      let tag := pv_tag e row;
+      let run := match wanted with
+        | 0 -> tag = 0
+        | _ -> 0 < tag;
+      let _ := match run with
         | false -> 0
-        | true  -> check_pv_row e row wanted;
+        | true  -> check_pv_row e row tag;
       check_pv_list e (type_effects e row) wanted
     )
 
 let check_pv_row : bytes -> u32 -> u32 -> u32 :=
-  | e row wanted -> (
-    let path_ty := type_first  e row;
-    let lhs     := type_first  e path_ty;
-    let rhs     := type_second e path_ty;
-    match wanted with
+  | e row tag -> (
+    let item := type_first  e row;
+    let lhs  := type_first  e item;
+    let rhs  := type_second e item;
+    match tag with
       | 0 -> match pv_fn_state e lhs + pv_fn_state e rhs with
         | 0 -> 0
         | _ -> unsupported e missing_type_form (type_second e row)
-      | _ -> match same_path_value e lhs rhs with
+      | 1 -> match same_path_value e lhs rhs with
+        | true  -> 0
+        | false -> (
+          let _ := note_reason e 0 0 0;
+          reject_rule e rule_type (type_second e row)
+        )
+      | _ -> match pv_paths_equal e lhs rhs with
         | true  -> 0
         | false -> (
           let _ := note_reason e 0 0 0;
           reject_rule e rule_type (type_second e row)
         )
   )
+
+// Unify two value_path types; defer mismatches while any endpoint still
+// holds an unresolved metavariable so later fn-bearing types report N31 first.
+let check_pv_unify : bytes -> u32 -> u32 -> bool :=
+  | e left right -> match pv_paths_equal e left right with
+    | true  -> true
+    | false -> (
+      let left_state :=
+        pv_fn_state e (type_first e left) + pv_fn_state e (type_second e left);
+      let right_state :=
+        pv_fn_state e (type_first e right) + pv_fn_state e (type_second e right);
+      match left_state + right_state with
+        | 0 -> false
+        | _ -> (
+          let at   := load_word e path_value_at;
+          let pair := new_type e 0 left right 0 at;
+          let _    := match pair with
+            | 0 -> 0
+            | _ -> defer_pv_check e 2 pair at;
+          true
+        )
+    )
+
+let pv_paths_equal : bytes -> u32 -> u32 -> bool :=
+  | e left right ->
+    match same_path_value e (type_first e left) (type_first e right) with
+      | true  -> same_path_value e (type_second e left) (type_second e right)
+      | false -> false
 
 let mark_public : bytes -> bytes -> u32 -> u32 :=
   | b e node -> match node with
