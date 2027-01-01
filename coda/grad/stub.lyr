@@ -41,33 +41,41 @@ let {pub} told := (
   | is_value
 )
 
+// A constant of the module is a call without inputs in Coda.
+let {pub} constant := (
+  value : u32,
+  op    : u32,
+)
+
 // givens has what the stub passes for each input of the function. The results of the
 // stub are a status if shift is 1, those of the function, and then the derivatives for
 // its numbers if wants is true. seed is the place of the result to derive.
 let {pub} stub := (
-  order  : order,
-  inputs : vec u32,
-  givens : vec u32,
-  roles  : vec role,
-  callee : u32,
-  first  : told,
-  shift  : u32,
-  wants  : bool,
-  seed   : u32,
+  order     : order,
+  inputs    : vec u32,
+  givens    : vec u32,
+  constants : vec constant,
+  roles     : vec role,
+  callee    : u32,
+  first     : told,
+  shift     : u32,
+  wants     : bool,
+  seed      : u32,
 )
 
 let {pub} empty_in : provider -> stub :=
   | p ->
     stub (
-      order  := order.empty_in p,
-      inputs := vec.empty_in p (),
-      givens := vec.empty_in p (),
-      roles  := vec.empty_in p (),
-      callee := graph.nothing,
-      first  := is_value,
-      shift  := 0,
-      wants  := false,
-      seed   := graph.nothing,
+      order     := order.empty_in p,
+      inputs    := vec.empty_in p (),
+      givens    := vec.empty_in p (),
+      constants := vec.empty_in p (),
+      roles     := vec.empty_in p (),
+      callee    := graph.nothing,
+      first     := is_value,
+      shift     := 0,
+      wants     := false,
+      seed      := graph.nothing,
     )
 
 let {pub} is_stub : u32 -> ref store -> bool / fail bounds :=
@@ -109,6 +117,7 @@ let {pub} understand :
     let f := read.function_at n m r s;
     vec.truncate 0 x.inputs;
     vec.truncate 0 x.givens;
+    vec.truncate 0 x.constants;
     vec.truncate 0 x.roles;
     x.callee := graph.nothing;
     x.first := is_value;
@@ -153,6 +162,11 @@ let call_in :
   | i n m x s when i < vec.len s.code -> (
     let c := s.code[i];
     let _ := match s.ops[c.op].deed with
+      | called _ when c.inputs.count = 0 ∧ c.outputs.count = 1 -> (
+        let made := constant (value := graph.item c.outputs 0 s, op := c.op);
+        let _    := graph.put made x.constants;
+        ()
+      )
       | called g -> (
         let first := match c.outputs.count with
           | 0 -> is_value
@@ -214,31 +228,43 @@ let asked_from : u32 -> u32 -> ref stub -> ref store -> told / fail bounds, dive
       | _                        -> asked_from (k + 1) v x s
   | _ _ _ _ -> is_value
 
-// A call counts if it gets an input of the stub.
+// A call counts if it gets an input of the stub. That of a rule has none.
 let take_call :
   u32 -> run -> told -> u32 -> ref library -> mut stub -> ref store ->
     () / alloc, fail oom, fail bounds, fail refusal, state, diverge :=
-  | g xs first n m x s -> match (read.has g m, known 0 0 xs x s) with
-    | (true, (true, some_input)) when 0 < some_input -> match x.callee with
+  | g xs first n m x s -> match (read.has g m, known 0 true 0 xs x s) with
+    | (true, (true, some_input)) when 0 < some_input  -> match x.callee with
       | c when c = graph.nothing -> (
         x.callee := g;
         x.first := first;
         keep_all 0 xs x.givens s
       )
       | _ -> fail (unsupported "a stub that calls more than one function")
-    | _                                              -> ()
+    | (true, (false, some_input)) when 0 < some_input ->
+      fail (unsupported "a stub that computes an input of the function")
+    | _                                               -> ()
 
-// Whether all values are inputs of the stub or literals, and how many are inputs.
+// Whether all values are inputs of the stub, literals or constants, and how many are
+// inputs.
 let known :
-  u32 -> u32 -> run -> ref stub -> ref store -> (bool, u32) / fail bounds, diverge :=
-  | k found xs x s when k < xs.count -> (
+  u32 -> bool -> u32 -> run -> ref stub -> ref store ->
+    (bool, u32) / fail bounds, diverge :=
+  | k all found xs x s when k < xs.count -> (
     let v := graph.item xs k s;
-    match (graph.is_literal v, place_of 0 v x.inputs) with
-      | (true, _) -> known (k + 1) found xs x s
-      | (_, p) when p = graph.nothing -> (false, found)
-      | _                             -> known (k + 1) (found + 1) xs x s
+    match (graph.is_literal v, place_of 0 v x.inputs, op_for 0 v x) with
+      | (true, _, _) -> known (k + 1) all found xs x s
+      | (_, p, _) when p < graph.nothing -> known (k + 1) all (found + 1) xs x s
+      | (_, _, o) when o < graph.nothing -> known (k + 1) all   found xs x s
+      | _                                -> known (k + 1) false found xs x s
   )
-  | _ found _ _ _ -> (true, found)
+  | _ all found _ _ _ -> (all, found)
+
+// The call that makes a constant, or nothing for another value.
+let {pub} op_for : u32 -> u32 -> ref stub -> u32 / fail bounds, diverge :=
+  | k v x when k < vec.len x.constants -> match x.constants[k].value with
+    | made when made = v -> x.constants[k].op
+    | _                  -> op_for (k + 1) v x
+  | _ _ _ -> graph.nothing
 
 let {pub} place_of : u32 -> u32 -> ref (vec u32) -> u32 / diverge :=
   | k v xs when k < vec.len xs ∧ xs[k] = v -> k
@@ -372,17 +398,18 @@ let same_from : u32 -> run -> run -> u32 -> ref store -> bool / fail bounds, div
 // Whether the results from i on have the kinds of the numbers from input k on.
 let same_numbers :
   u32 -> u32 -> run -> ref stub -> ref store -> bool / fail bounds, diverge :=
-  | i k mine x s when k < vec.len x.givens -> match is_number x.givens[k] s with
+  | i k mine x s when k < vec.len x.givens -> match is_number x.givens[k] x s with
     | false -> same_numbers i (k + 1) mine x s
     | true  -> match has_kind i mine x.givens[k] s with
       | true  -> same_numbers (i + 1) (k + 1) mine x s
       | false -> false
   | i _ mine _ _ -> decide_bool (i = mine.count)
 
-let {pub} is_number : u32 -> ref store -> bool / fail bounds :=
-  | v s -> match graph.is_literal v with
-    | true  -> false
-    | false -> is_float (graph.kind_of v s)
+// Whether the stub gives a derivative by it.
+let {pub} is_number : u32 -> ref stub -> ref store -> bool / fail bounds, diverge :=
+  | v x s -> match place_of 0 v x.inputs with
+    | p when p = graph.nothing -> false
+    | _                        -> is_float (graph.kind_of v s)
 
 let has_kind : u32 -> run -> u32 -> ref store -> bool / fail bounds :=
   | i mine v s when i < mine.count -> (
