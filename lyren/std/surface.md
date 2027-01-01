@@ -125,7 +125,7 @@ Operations live in each numeric type's module ([Ch. 15](../.x/spec/15-numeric.md
 | `fs.glob` | `glob.h` | Next dialect: [`*` and `**`](fs/README.md#matching-names) | `services`, `text.matches` | fs.read, alloc, fail oom | small |
 | `fs.lock` | `lockf`, `fcntl.h` | None | `services`, `destructors` | fs | small |
 | `fs.embed` | Go `embed` | None | `comptime`, `storage` | none | small |
-| `terminal` | `termios.h`, `isatty`, `stdlib.h` terminals | None | `services`, `destructors` | host | medium |
+| `terminal` | `termios.h`, `isatty`, `stdlib.h` terminals | Next dialect: [whether a stream is a terminal, and its size](next/terminal.md) | `services`, `destructors` | io | medium |
 
 ### Processes and the system
 

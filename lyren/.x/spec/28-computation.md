@@ -97,7 +97,7 @@ Operations are called, passed and named like functions; the nearest handler or h
 
 | Effect | Host capability |
 | --- | --- |
-| `io` | Program arguments or standard stream bytes |
+| `io` | Program arguments, standard stream bytes or [the terminal behind a stream](19-services.md#terminals-behind-the-streams) |
 | `fs.read`, `fs.write` | Reading/inspecting or mutating files, directories and paths |
 | `process` | Running another program, reading the environment or [awaiting signals](19-services.md#awaited-signals) |
 | `clock` | Current time |

@@ -6,6 +6,7 @@
 | --- | --- |
 | `print`, `print_error`, `write_output` and `write_error` of [`env.std.host`](../std/next/host.md), and any [operation](../elaborate/host.md) `give_text` or `give_bytes` | A call of `rt_give`, which answers 0 or the number of the error |
 | `argument` | A call of `rt_argument`, which answers the place of a text or 0 |
+| `is_terminal` and `size` of [`env.std.terminal`](../std/next/terminal.md) | One `ioctl` in a program that [names the system](files.md#a-program-for-a-processor), and `none` in a command |
 | `debug` of [`env.std.io`](../std/next/io.md) | Calls of the printers for the error output, see [below](#the-error-output) |
 
 [host.lyr](host.lyr) has the imports and the calls, [host_rt.lyr](host_rt.lyr) the functions
@@ -24,7 +25,7 @@ The host stands behind `main` alone. In Library and World mode a row with `io` s
 needs a program for [Linux](suspension.md#waits-for-a-connection) or a [component with
 sockets](command.md#connections), and `process` one for
 [Linux](suspension.md#waits-for-a-program).
-`fs.read`, `fs.write`, `pour_input`, `clock` and `random` need a
+`fs.read`, `fs.write`, `pour_input`, `take_terminal`, `clock` and `random` need a
 [command](files.md), or a request that [names the
 system](files.md#a-program-for-a-processor). Any other operation with `io` is an
 `unsupported expression` at its declaration. An operation that a

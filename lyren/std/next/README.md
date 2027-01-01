@@ -49,6 +49,7 @@ Modules in the [full dialect](../../build/next.md). Their S0 counterparts remain
 | [pin.lyr](pin.lyr) | `env.std.pin`, see [values that stay in place](pin.md) |
 | [ptr/device.lyr](ptr/device.lyr), [ptr/code.lyr](ptr/code.lyr) | `env.std.ptr.device` ([device registers](device.md)), `env.std.ptr.code` ([machine code addresses](code.md)) |
 | [process/signal.lyr](process/signal.lyr) | `env.std.process.signal`, see [signals](signal.md) |
+| [terminal.lyr](terminal.lyr) | `env.std.terminal`, see [terminals](terminal.md) |
 | [channel.lyr](channel.lyr) | `env.std.channel`, see [texts between tasks](channel.md) |
 | [cmp.lyr](cmp.lyr), [algebra.lyr](algebra.lyr) | `env.std.cmp`, `env.std.algebra` ([monoids](algebra.md)) |
 | [iter.lyr](iter.lyr), [iter/pull.lyr](iter/pull.lyr) | `env.std.iter` ([fold/slice consumers](iter.md)), `env.std.iter.pull` ([pulling one step at a time](iter.md#pulling-one-step-at-a-time)) |
