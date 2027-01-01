@@ -42,7 +42,9 @@ let evaluate_lanes : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | shuffles_lanes     -> evaluate_shuffle b v argument at
     | shows_bits         -> evaluate_each b v argument lanes_recoded at
     | reads_bits         -> evaluate_each b v argument lanes_recoded at
-    | recuts_lanes       -> evaluate_recut     b v argument at
+    | recuts_lanes       -> evaluate_recut b v argument at
+    | joins_octets how   -> evaluate_octets b v head argument how at
+    | splits_octets how  -> evaluate_split b v argument how at
     | selects_lanes      -> evaluate_selection b v argument at
     | other_call         -> lacking v lacking_expression at
 
@@ -355,6 +357,117 @@ let low_bits : u32 -> u32 -> u32 :=
   | width word -> match width with
     | 32 -> word
     | _  -> word % power_of_two width
+
+// simd.of_bytes_le v reads each lane from the next octets of v, the lowest first, and
+// simd.of_bytes_be v the highest. The checker leaves the scalar of the lanes beside the
+// name of the operation.
+let evaluate_octets : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b v head given how at -> (
+    let held := evaluate b v given take_consume;
+    let word := load_word v (scalar_row (second_child b head));
+    let size := word_bits word / 8;
+    match true with
+      | _ when run_halted v -> 0
+      | _ when opposite (holds_lanes v held) -> lacking v lacking_expression at
+      | _ when size = 0 -> lacking v lacking_expression at
+      | _ -> (
+        let made := new_value v value_lanes 0 word (value_third v held / size) at;
+        let _    := join_octets v word size how (value_first v held) made at;
+        made
+      )
+  )
+
+let join_octets : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v word size how from last at -> match from with
+    | 0 -> 0
+    | _ when opposite (enter_lane v at) -> 0
+    | _ -> (
+      let (low, high) := octet_pair v from size how 0;
+      let value := match size with
+        | 16 -> (
+          let (third, fourth) := octet_pair v from size how 8;
+          wide_octets v word (low, high, third, fourth) at
+        )
+        | _  -> fixed v word low high at;
+      let lane := add_lane v last value at;
+      join_octets v word size how (lane_after v from size) lane at
+    )
+
+// The two words of a number from octet low on, whose octets start at a lane.
+let octet_pair : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | v from size how low ->
+    (octets_word v from size how low 0, octets_word v from size how (low + 4) 0)
+
+// What octet i and those behind it add to a word, up to four of them and the size of
+// the number. i counts from the low end of the number and k within the word.
+let octets_word : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v from size how i k -> match true with
+    | _ when k = 4               -> 0
+    | _ when opposite (i < size) -> 0
+    | _ -> (
+      let lane  := lane_after v from (octet_place size how i);
+      let above := octets_word v from size how (i + 1) (k + 1);
+      value_first v (value_second v lane) + above * 256
+    )
+
+// Where octet i, from the low end of a number, stands among those of its group.
+let octet_place : u32 -> u32 -> u32 -> u32 :=
+  | size how i -> match how = octets_lowest with
+    | true  -> i
+    | false -> size - 1 - i
+
+// A number of 128 bits of these words, the lowest first.
+let wide_octets : bytes -> u32 -> (u32, u32, u32, u32) -> u32 -> u32 :=
+  | v word (first, second, third, fourth) at -> match wide_room v 4 0 at with
+      | 0     -> 0
+      | place -> (
+        let _ := store_word v place first;
+        let _ := store_word v (place + 4)  second;
+        let _ := store_word v (place + 8)  third;
+        let _ := store_word v (place + 12) fourth;
+        wide_wrapped v place 4 word at
+      )
+
+// simd.bytes_le v and simd.bytes_be v give the octets of each lane in that order.
+let evaluate_split : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v given how at -> (
+    let held := evaluate b v given take_consume;
+    let size := word_bits (value_second v held) / 8;
+    match true with
+      | _ when run_halted v -> 0
+      | _ when opposite (holds_lanes v held) -> lacking v lacking_expression at
+      | _ when size = 0 -> lacking v lacking_expression at
+      | _ -> (
+        let count := value_third v held * size;
+        let made  := new_value v value_lanes 0 word_u8 count at;
+        let _     := split_octets v size how (value_first v held) made at;
+        made
+      )
+  )
+
+let split_octets : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v size how from last at -> match from with
+    | 0 -> 0
+    | _ -> (
+      let end := split_number v size how (value_second v from) 0 last at;
+      match run_halted v with
+        | true  -> 0
+        | false -> split_octets v size how (value_first v from) end at
+    )
+
+// Add the octets of a number from the one at place i on behind a lane and give the last
+// of them. Each is a step.
+let split_number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v size how value i last at -> match true with
+    | _ when opposite (i < size)        -> last
+    | _ when opposite (enter_lane v at) -> last
+    | _ -> (
+      let place := octet_place size how i;
+      let word  := number_word v value (place / 4);
+      let octet := word / power_of_two (place % 4 * 8) % 256;
+      let lane  := add_lane v last (new_value v value_u32 octet word_u8 0 at) at;
+      split_number v size how value (i + 1) lane at
+    )
 
 // The lane that a numeral names, as a number of its own.
 let evaluate_lane : bytes -> bytes -> u32 -> u32 -> u32 :=

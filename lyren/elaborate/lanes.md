@@ -33,6 +33,8 @@ gives such a type another name, as for [other types](fragment.md).
 | `simd.shuffle (k, ...) v w` | A vector with as many lanes as the tuple has numerals. Each names a lane of `v`, from 0 to `n - 1`, or one of `w` behind them, up to `2 * n - 1` | this page |
 | `simd.bits v`, `simd.from_bits v` | The lanes of a `simd f32 n` as a `simd u32 n` with the same bits, of an `f64` as `u64`, and back | this page |
 | `simd.lanes t v` | The bits of a `simd s n` as lanes of `t`, as many as fill them: `simd.lanes u32 v` of a `simd u8 16` is a `simd u32 4`. Lane zero of either has the lowest bits | [Lanes of another width](#lanes-of-another-width) |
+| `simd.of_bytes_le v`, `simd.of_bytes_be v` | The octets of a `simd u8 (k * n)` as a `simd t n`, where `t` is an integer of `k` octets. Lane `i` takes the octets from `k * i` on, in `_le` the lowest first and in `_be` the highest. The expected type or a later use tells `t` | [chapter 35](../.x/spec/35-abi.md#byte-order-of-lanes) |
+| `simd.bytes_le v`, `simd.bytes_be v` | The octets of a `simd t n` in the same order | [chapter 35](../.x/spec/35-abi.md#byte-order-of-lanes) |
 | `simd.load xs`, `simd.load_unaligned xs` | For a `slice t n` or a loan of one a `simd t n` whose lane `i` is `xs[i]`. It reads those `n` elements and nothing else | chapter 43, the book |
 | `simd.store v xs` | Writes lane `i` of a `simd t n` to `xs[i]`, for a `mut (slice t n)`, and gives `()` | chapter 43 |
 | `simd.count_true m` | How many lanes of a mask are true, a `nat` | the book |
@@ -91,6 +93,14 @@ caller has the state of its region.
 element alone, which a slice promises, and for no separate unaligned operation. So
 `simd.load` takes what `simd.load_unaligned` does, and code for either load or for the
 store must not assume more.
+
+A block of octets becomes wider lanes without a copy. This reads 32 octets at once and
+gives eight words, in two loads of 128 bits or one of 256.
+
+```lyren
+let block : ref (slice u8 32) -> simd u32 8 :=
+  | xs -> simd.of_bytes_le (simd.load xs)
+```
 
 No load or store takes a mask. A loop over a slice of any length takes whole blocks
 behind the guard above and the elements behind the last block one by one, as

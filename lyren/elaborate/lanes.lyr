@@ -43,8 +43,6 @@ let lane_count : bytes -> bytes -> u32 -> u32 -> u32 :=
         | _                                      -> digits_of b number
   )
 
-let lane_limit := 33554431
-
 let lanes_of : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | e element lanes missing at -> (
     let t    := resolve e element;
@@ -118,9 +116,10 @@ let calls_lanes : bytes -> bytes -> u32 -> bool :=
   )
 
 // Such a call takes all of its arguments. They run from left to right. Any other
-// number of them is unsupported.
-let synth_lanes : bytes -> bytes -> u32 -> u32 :=
-  | b e call -> (
+// number of them is unsupported. Only simd.of_bytes_le and simd.of_bytes_be ask for
+// the expected type, which is zero where nothing says it.
+let synth_lanes : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e call expected -> (
     let head   := first_child b call;
     let first  := next_sibling b head;
     let second := following b first;
@@ -165,7 +164,7 @@ let synth_lanes : bytes -> bytes -> u32 -> u32 :=
           let ty := resolve e (synth b e first use_consume);
           match true with
             | _ when has_verdict e            -> 0
-            | _ when opposite (is_lanes e ty) -> unsupported e missing_expression at
+            | _ when opposite (is_lanes e ty) -> no_vector b e ty at
             | _ -> (
               let lanes  := type_first e ty / lane_span;
               let slice  := slice_of e (type_second e ty) (lanes + 1) at;
@@ -181,8 +180,13 @@ let synth_lanes : bytes -> bytes -> u32 -> u32 :=
           | _ -> new_scalar e type_integer integer_exact (node_start b first)
         | asks_lanes how -> question_type b e head first how
         | compares_lanes how -> (
-          let at := node_start b first;
-          let ty := resolve e (synth b e first use_consume);
+          let at    := node_start b first;
+          let own   := resolve e (synth b e first use_consume);
+          let other := next_sibling b first;
+          let later := lanes_open b e own;
+          let ty    := match later with
+            | true  -> lanes_beside b e own other
+            | false -> own;
           let ok := match true with
             | _ when opposite (is_lanes e ty) -> false
             | _ when how = 0 -> integer_type e (type_second e ty)
@@ -191,16 +195,15 @@ let synth_lanes : bytes -> bytes -> u32 -> u32 :=
             | _              -> true;
           match true with
             | _ when has_verdict e -> 0
-            | _ when opposite ok   -> unsupported e missing_expression at
-            | _ when checked_as b e (next_sibling b first) ty = 0 -> 0
-            | _ -> new_type e type_mask (type_first e ty / lane_span) 0 0 at
+            | _ when opposite ok   -> no_vector b e ty at
+            | _ when later         -> lanes_mask e ty at
+            | _ when checked_as b e other ty = 0 -> 0
+            | _                                  -> lanes_mask e ty at
         )
         | joins_masks _  -> match mask_operand b e first with
           | 0  -> 0
           | ty -> checked_as b e (next_sibling b first) ty
-        | bounds_lanes _ -> match vector_operand b e first with
-          | 0  -> 0
-          | ty -> checked_as b e (next_sibling b first) ty
+        | bounds_lanes _ -> two_vectors b e first
         | roots_lanes    -> (
           let ty := vector_operand b e first;
           match true with
@@ -220,18 +223,15 @@ let synth_lanes : bytes -> bytes -> u32 -> u32 :=
         )
         | shuffles_lanes -> (
           let whole := unwrapped b first;
-          let ty    := vector_operand b e second;
-          let both  := match ty with
-            | 0 -> 0
-            | _ -> checked_as b e (next_sibling b second) ty;
+          let ty    := two_vectors b e second;
           let count := match true with
-            | _ when both = 0 -> 0
+            | _ when ty = 0 -> 0
             | _ when opposite (node_kind b whole = tree_tuple) ->
               unsupported e missing_expression (node_start b first)
             | _ ->
               order_count b e (first_child b whole) (type_first e ty / lane_span * 2) 0;
           match true with
-            | _ when both = 0      -> 0
+            | _ when ty = 0        -> 0
             | _ when has_verdict e -> 0
             | _ -> lanes_of e (type_second e ty) count missing_expression
               (node_start b first)
@@ -239,22 +239,56 @@ let synth_lanes : bytes -> bytes -> u32 -> u32 :=
         | shows_bits     -> recoded_lanes b e first false
         | reads_bits     -> recoded_lanes b e first true
         | recuts_lanes   -> recut_lanes b e first second
-        | selects_lanes  -> (
+        | joins_octets _ -> joined_octets b e head first expected
+        | splits_octets _ -> split_octets b e first
+        | selects_lanes   -> (
           // select_lanes m x y : by rule R086 the mask has as many lanes as x and y.
           let mask := mask_operand b e first;
           let left := next_sibling b first;
           let at   := node_start b left;
           let ty   := match mask with
             | 0 -> 0
-            | _ -> resolve e (synth b e left use_consume);
+            | _ -> two_vectors b e left;
           match true with
-            | _ when has_verdict e            -> 0
-            | _ when opposite (is_lanes e ty) -> unsupported e missing_expression at
-            | _ when type_first e ty / lane_span = type_first e mask ->
-              checked_as b e (next_sibling b left) ty
+            | _ when has_verdict e -> 0
+            | _ when type_first e ty / lane_span = type_first e mask -> ty
             | _ -> reject_rule e rule_type at
         )
-        | other_call     -> 0
+        | other_call -> 0
+  )
+
+let lanes_mask : bytes -> u32 -> u32 -> u32 :=
+  | e ty at -> new_type e type_mask (type_first e ty / lane_span) 0 0 at
+
+// The type of a vector and of the one behind it, which has to have the same.
+let two_vectors : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let ty    := resolve e (synth b e node use_consume);
+    let other := next_sibling b node;
+    match true with
+      | _ when has_verdict e     -> 0
+      | _ when lanes_open b e ty -> lanes_beside b e ty other
+      | _ when is_lanes e ty     -> checked_as b e other ty
+      | _                        -> no_vector b e ty (node_start b node)
+  )
+
+// Whether a call of simd.of_bytes_le or simd.of_bytes_be has left the type open.
+let lanes_open : bytes -> bytes -> u32 -> bool :=
+  | b e ty -> match true with
+    | _ when has_verdict e -> false
+    | _ when opposite (type_kind e ty = type_meta) -> false
+    | _ -> 0 < open_call_of b e ty (load_word e elaborate_checks)
+
+// The other operand of an operation tells an open type then.
+let lanes_beside : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e ty other -> (
+    let at    := node_start b other;
+    let found := resolve e (synth b e other use_consume);
+    match true with
+      | _ when has_verdict e               -> 0
+      | _ when opposite (is_lanes e found) -> no_vector b e found at
+      | _ when unify e ty found            -> found
+      | _                                  -> reject_rule e rule_type at
   )
 
 let question_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -285,7 +319,7 @@ let laned_operand : bytes -> bytes -> u32 -> u32 -> u32 :=
     match true with
       | _ when has_verdict e         -> 0
       | _ when type_kind e ty = kind -> ty
-      | _ -> unsupported e missing_expression (node_start b node)
+      | _                            -> no_vector b e ty (node_start b node)
   )
 
 let lane_index : bytes -> bytes -> u32 -> u32 :=
@@ -376,3 +410,87 @@ let lane_bits : bytes -> u32 -> u32 :=
         | 32 -> 32
         | 64 -> 64
         | _  -> 0
+
+// simd.of_bytes_le v and simd.of_bytes_be v : simd t n for a simd u8 (k * n), where t is
+// an integer of k octets. The octets do not tell t. The expected type does, or what a
+// later use asks of the result, which the settling filter checks, see lane_octets.lyr.
+let joined_octets : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e head node expected -> (
+    let at      := node_start b head;
+    let ty      := resolve e expected;
+    let open_ty := match ty with
+      | 0 -> true
+      | _ -> type_kind e ty = type_meta;
+    let count := lane_octets e ty;
+    match true with
+      | _ when open_ty   -> (
+        let given := octets_operand b e node (resolve e (synth b e node use_consume));
+        joins_later b e head node (fresh_meta e at) given
+      )
+      | _ when count = 0 -> reject_rule e rule_type at
+      | _ -> (
+        let from := lanes_of e (prim type_u8) count missing_expression at;
+        match checked_as b e node from with
+          | 0 -> 0
+          | _ -> joins_later b e head node ty from
+      )
+  )
+
+// Keep both types of the call for the settling filter, which needs them in any case to
+// tell the evaluator what the lanes are.
+let joins_later : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e head node made from -> (
+    let about := new_type e 0 made from node (node_start b head);
+    let _     := defer b e (joins_lanes head) about;
+    match has_verdict e with
+      | true  -> 0
+      | false -> made
+  )
+
+// An operand that has to be a vector of octets.
+let octets_operand : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node ty -> (
+    let at := node_start b node;
+    match true with
+      | _ when has_verdict e              -> 0
+      | _ when type_kind e ty = type_meta -> no_vector b e ty at
+      | _ when holds_octets e ty          -> ty
+      | _                                 -> reject_rule e rule_type at
+  )
+
+// simd.bytes_le v and simd.bytes_be v go the other way, and there v tells t.
+let split_octets : bytes -> bytes -> u32 -> u32 :=
+  | b e node -> (
+    let at := node_start b node;
+    let ty := resolve e (synth b e node use_consume);
+    match true with
+      | _ when has_verdict e              -> 0
+      | _ when type_kind e ty = type_meta -> no_vector b e ty at
+      | _ -> match lane_octets e ty with
+        | 0     -> reject_rule e rule_type at
+        | count -> lanes_of e (prim type_u8) count missing_expression at
+  )
+
+// The verdict on an operand that has to be a vector or a mask. If its type is one that a
+// call of simd.of_bytes_le left open, that call is ambiguous.
+let no_vector : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e ty at -> match type_kind e ty = type_meta with
+    | false -> unsupported e missing_expression at
+    | true  -> match open_call_of b e ty (load_word e elaborate_checks) with
+      | 0    -> unsupported e missing_expression at
+      | head -> reject_rule e rule_ambiguous (node_start b head)
+
+// The head of the last call before row i that gives this open type, or zero.
+let open_call_of : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e ty i -> match i with
+    | 0 -> 0
+    | _ -> (
+      let row   := unsettled_row (i - 1);
+      let about := load_word b (row + 8);
+      let gives := match row_code b row = join_check with
+        | true  -> resolve e (type_first e about) = ty
+        | false -> false;
+      match gives with
+        | true  -> load_word b (row + 4)
+        | false -> open_call_of b e ty (i - 1)
+    )

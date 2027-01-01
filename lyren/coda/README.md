@@ -251,6 +251,8 @@ A handler is for a module with the memory of a program, which a [component](worl
 | `<<`, `>>` on integer vectors | `vshl`, `vshr_u` or `vshr_s` with one shared `i32`; a count that is no numeral takes the scalar `lt_u` guard first |
 | `simd.shuffle` | One `shuffle` if `<= 2` source `v128`s, else several |
 | `simd.lanes t v` | No instruction: a `v128` does not say how wide its lanes are |
+| `simd.of_bytes_le`, `simd.bytes_le` | No instruction: lane 0 of a `v128` has the lowest octets |
+| `simd.of_bytes_be`, `simd.bytes_be` | A `shuffle` that turns the octets of each lane round |
 | `simd.bitmask` | Join the masked `vbits` results in lane order, low word first |
 | `simd.any`, `simd.all`, `simd.count_true` comparisons | `vbits` masking unused lanes; [lanes.lyr](lanes.lyr) joins complete mask words with `vor`/`vand` before one `vbits` for `any`/`all`, and pairwise-adds counts for direct `<= 32`-bit comparisons; any other use gives a small `nat`, so only a program has it |
 | `simd.load`, `simd.store` | `load128`/`store128` plus lane-by-lane tail |

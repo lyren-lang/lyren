@@ -67,6 +67,8 @@ whose lanes have only ones or only zeros. It has no type of its own.
 | `simd.any`, `simd.all` | `vbits` with one bit for each lane, and a comparison |
 | `simd.count_true` | The same, and the bits of that word are counted. `next_coda` refuses it, since its result is a `nat` |
 | `simd.load`, `simd.store` | Accesses of 16 bytes. A rest is read lane by lane, and so are numbers of 8 and 16 bits, which take a word each in its flat memory |
+| `simd.of_bytes_le`, `simd.bytes_le` | The same `v128`, since lane 0 has the lowest bits whatever their width is |
+| `simd.of_bytes_be`, `simd.bytes_be` | `shuffle` of the octets in each lane |
 | `simd.lane`, `simd.shuffle` | `lane`, `shuffle`, also for lanes of several `v128` |
 
 No access reaches past the last element, not even one whose result is dropped. The first
