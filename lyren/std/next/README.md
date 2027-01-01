@@ -176,7 +176,7 @@ value err "too much"
 
 `env.std.container` abstracts over any type constructor `f : type -> type` by taking its `map` explicitly (higher-rank parameter so `via` can map both `a -> b` and `b -> a`):
 
-```lyren
+```lyren part
 let env.core.universe.(type)
 
 let via : {
@@ -234,6 +234,7 @@ value ((8, 3), ok 144, err too_large)
 
 ```lyren
 let env.core.(effect.(fail), num.(u32))
+let env.std.(num.(overflow), num.arithmetic.(plus, times))
 
 let bitmap : u32 -> u32 -> u32 / fail overflow :=
   | width height ->

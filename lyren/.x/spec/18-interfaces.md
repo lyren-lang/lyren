@@ -113,7 +113,9 @@ A full-dialect program asks for derivatives with a declaration whose whole value
 `grad.reverse` applied to clauses, for example
 `let {pub} cube_grad : f64 -> (f64, f64) := grad.reverse (| x -> (cube x, 0))` after
 `let env.std.grad`. The names, visibility, types and [effects](19-services.md) follow the
-ordinary rules, as if the clauses stood there alone. The name that counts is the resolved
+ordinary rules, as if the clauses stood there alone. One effect comes on top: a
+`mut` input takes a shadow or the tape, and the derivative writes there, so the type of a
+function with such an input has to name `state`. The name that counts is the resolved
 one, so a renamed import asks as well and a value of the program called `grad` does not.
 
 The [library operation](../../std/next/grad.md) says what the clauses may hold and which

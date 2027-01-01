@@ -1,0 +1,140 @@
+// Check the examples of Markdown pages. Each block that starts with ```lyren has to pass
+// lyr check as a file of its own. One that starts with ```lyren part shows only a part
+// of a program and is passed over.
+//
+//     lyr exec --native .x/ci/pages.lyr -- PATHSPEC...
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  task.(async),
+  text.(str, string),
+)
+
+let env.std.(
+  fs,
+  host.(
+    argument, command, exit, failure, print, print_error, program, success, tool,
+    with_argument, with_environment
+  ),
+  process, text,
+)
+
+// The examples that passed and the others.
+let counts := (u32, u32)
+
+let main :
+  () -> exit / async, fs.read, fs.write, io, process, alloc, fail oom, diverge :=
+  | () -> match fs.read_to_string ".work/boot-path" with
+    | err _   -> refused "Run ./x boot first"
+    | ok path -> match said (pages 0) with
+      | ""    -> refused "Expected the paths of pages, as git ls-files takes them"
+      | names -> checked "${text.trim (string.view path)}" names
+
+let checked :
+  ref string -> ref string ->
+    exit / async, fs.read, fs.write, io, process, alloc, fail oom, diverge :=
+  | lyr names -> match said (tool "mktemp" |> with_argument "-d") with
+    | ""  -> refused "There is no directory for the examples"
+    | dir -> (
+      let file := "${dir}/example.lyr";
+      let seen := text.lines (each_page lyr file) (0, 0) (string.view names);
+      let _    := fs.remove_dir_all dir;
+      told seen
+    )
+
+let told : counts -> exit / io, alloc, fail oom :=
+  | (passed, wrong) -> (
+    let _ := print "${passed} examples passed, ${wrong} did not\n";
+    match wrong with
+      | 0 when 0 < passed -> success
+      | _                 -> failure 1
+  )
+
+let refused : ref string -> exit / io, alloc, fail oom :=
+  | why -> (
+    let _ := print_error "pages: ${why}.\n";
+    failure 1
+  )
+
+let pages : u32 -> command / io, alloc, fail oom, diverge :=
+  | n -> match argument n with
+    | none when n = 0 -> tool "false"
+    | none ->
+      tool "git"
+        |> with_argument "ls-files"
+        |> with_argument "--"
+    | some path -> pages (n + 1) |> with_argument path
+
+// The text that a program writes, or an empty one if it fails.
+let said : command -> string / async, process, alloc, fail oom :=
+  | start -> match process.output start with
+    | ok done when done.status = 0 -> "${text.trim (string.view done.text)}"
+    | _                            -> ""
+
+let each_page :
+  ref string -> ref string -> counts -> str ->
+    counts / async, fs.read, fs.write, io, process, alloc, fail oom, diverge :=
+  | lyr file seen path -> match fs.read_to_string "${path}" with
+    | ok page -> each_example lyr file path 1 seen (string.view page)
+    | err _   -> (
+      let _ := print "${path}: this page cannot be read\n";
+      refuse seen
+    )
+
+// The text begins in the given line of the page, which the message of an example names.
+let each_example :
+  ref string -> ref string -> str -> u32 -> counts -> str ->
+    counts / async, fs.write, io, process, alloc, fail oom, diverge :=
+  | lyr file path line seen rest -> match text.cut "\n```lyren" rest with
+    | none -> seen
+    | some (before, block) -> (
+      let start := line + text.count "\n" before + 1;
+      match text.cut "\n```" block with
+        | none -> refuse seen
+        | some (example, behind) -> (
+          let next := start + text.count "\n" example + 1;
+          let now  := judge lyr file path start seen example;
+          each_example lyr file path next now behind
+        )
+    )
+
+let judge :
+  ref string -> ref string -> str -> u32 -> counts -> str ->
+    counts / async, fs.write, io, process, alloc, fail oom :=
+  | lyr file path line seen example -> match text.cut "\n" example with
+    | none              -> seen
+    | some (" part", _) -> seen
+    | some (_, source) -> match passes lyr file path line source with
+      | true  -> accept seen
+      | false -> refuse seen
+
+let accept : counts -> counts :=
+  | (passed, wrong) -> (passed + 1, wrong)
+
+let refuse : counts -> counts :=
+  | (passed, wrong) -> (passed, wrong + 1)
+
+// The messages of lyr name the line in the example and stand before the one here, which
+// names the page and the line where the example starts.
+let passes :
+  ref string -> ref string -> str -> u32 -> str ->
+    bool / async, fs.write, io, process, alloc, fail oom :=
+  | lyr file path line source -> (
+    let check :=
+      program lyr
+        |> with_environment
+        |> with_argument "check"
+        |> with_argument file;
+    let _ := fs.write file (str.bytes source);
+    match process.run check with
+      | ok 0 -> true
+      | _    -> (
+        let _ := print "${path}:${line}: the example that starts here fails\n";
+        false
+      )
+  )

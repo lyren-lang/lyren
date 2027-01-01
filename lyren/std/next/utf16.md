@@ -14,7 +14,7 @@ reads a tab-separated file, swaps its columns and writes it back. It uses
 `csv.tab` so that the tab inside the quoted name stays part of the name.
 The original order travels with the decoded text.
 
-```lyren
+```lyren part
 let (order, text) := utf16.decode_file input;
 let table   := csv.rows csv.tab (string.view text);
 let swapped := list.map swap table;

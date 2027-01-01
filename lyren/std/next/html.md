@@ -7,7 +7,9 @@ markup, a component is a function, and a click is a value of your own type.
 
 ```lyren
 let env.core.(
-  mem.(ref),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
   num.(u32),
   text.(string),
 )
@@ -30,7 +32,7 @@ let change : message -> ref votes -> votes :=
   | tea v    -> votes (..v, tea    := v.tea    + 1)
   | coffee v -> votes (..v, coffee := v.coffee + 1)
 
-let view : ref votes -> () / html message :=
+let view : ref votes -> () / html message, alloc, fail oom :=
   | v -> show """
     <h1>Tea or coffee?</h1>
     <ul>
@@ -39,7 +41,7 @@ let view : ref votes -> () / html message :=
     </ul>
     """
 
-let row : string -> message -> u32 -> element / html message :=
+let row : string -> message -> u32 -> element / html message, alloc, fail oom :=
   | name vote count -> markup "<li><button ${on vote}>${name}</button> ${count}</li>"
 
 let script := """
@@ -101,14 +103,19 @@ look at each page once.
 written:
 
 ```lyren
-let env.core.(mem.(ref), text.(string))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  text.(string),
+)
 let env.std.html.(html, on, show, typed)
 
 let message := (
   | greet string
 )
 
-let view : ref string -> () / html message :=
+let view : ref string -> () / html message, alloc, fail oom :=
   | last ->
     let name := typed "name"
     show """
@@ -128,13 +135,18 @@ for the element around it, wherever it stands in the block.
 comes from a function that calls itself:
 
 ```lyren
-let env.core.num.(u32)
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+)
 let env.std.html.(block, html, li, show, text)
 
-let countdown : u32 -> () / html () :=
+let countdown : u32 -> () / html (), alloc, fail oom :=
   | n -> show "<ol>${block (| () -> steps n)}</ol>"
 
-let steps : u32 -> () / html () :=
+let steps : u32 -> () / html (), alloc, fail oom :=
   | 0 -> ()
   | n ->
     with li
@@ -172,17 +184,22 @@ not check. A click finds the first button of that name: what is written on it, o
 [env.std.http](http.md) sends a page to a browser:
 
 ```lyren
-let env.core.(mem.(ref), num.(u32))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+)
 let env.std.(html, html.(h1, html, text), http, http.(get, missing, reply, request))
 
 let main :=
   | () -> http.serve 8080 app 0
 
-let app : request -> ref u32 -> reply u32 :=
+let app : request -> ref u32 -> reply u32 / alloc, fail oom :=
   | (get "/") _ -> http.html (with (html.page "Hello") (view ()))
   | _ _         -> missing
 
-let view : () -> () / html () :=
+let view : () -> () / html (), alloc, fail oom :=
   | () -> with h1
     text "Hello"
 ```
@@ -193,7 +210,12 @@ let view : () -> () / html () :=
 only `main` is another one:
 
 ```lyren
-let env.core.(mem.(ref), num.(u32))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+)
 let env.std.(html.(button, html, text), html.live)
 
 let message := (
@@ -206,7 +228,7 @@ let main :=
 let change : message -> ref u32 -> u32 :=
   | more n -> n + 1
 
-let view : ref u32 -> () / html message :=
+let view : ref u32 -> () / html message, alloc, fail oom :=
   | n -> with button more
     text "${n} clicks"
 ```

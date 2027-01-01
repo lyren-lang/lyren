@@ -9,6 +9,11 @@ in the wrong registers. So `env.std.ptr.code` writes the convention into the typ
 System V convention.
 
 ```lyren
+let env.core.(
+  effect.(state),
+  mem.(mut),
+  num.(u32),
+)
 let env.std.(ptr.code, ptr.code.(ms_x64, sysv64))
 
 // The callbacks that a program of two compilers keeps.

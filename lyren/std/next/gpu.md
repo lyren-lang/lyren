@@ -5,9 +5,22 @@ Import [env.std.gpu](gpu.lyr) with `let env.std.gpu`. The
 bindings, type applications and calls. See the [runnable example](../shader/teams.md#offload-an-ordinary-loop).
 
 ```lyren
-let {pub} total_gpu := gpu.offload total
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+)
+let env.std.gpu
 
-let compute : u32 -> u32 / gpu.execute :=
+let total : u32 -> u32 -> u32 :=
+  | n acc -> match n with
+    | 0 -> acc
+    | _ -> total (n - 1) (acc + n)
+
+let {pub} total_gpu : gpu.kernel (u32 -> u32 -> u32) := gpu.offload total
+
+let compute : u32 -> u32 / gpu.execute, alloc, fail oom :=
   | n -> gpu.dispatch total_gpu n 1
 ```
 

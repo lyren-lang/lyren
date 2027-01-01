@@ -163,7 +163,7 @@ Use the same body with `exhaustive` as with `each`. The
 a vec and checks all runs of up to four steps. Each step can push or pop
 at either end. With the empty run, that gives 1 + 4 + 16 + 64 + 256 = 341 rows.
 
-```lyren
+```lyren part
 with it "a deque has the items of a vec"
   each 1000 (| () -> rows 60)
 with it "all deque runs of up to four steps"

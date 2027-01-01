@@ -45,7 +45,7 @@ compares users.
 - **A type of your own.** A capability is a record, and the label of a function in it is the
   name of the type. So another type is another field:
 
-```lyren
+```lyren part
 let wide := (
   ..eq,
   point :=

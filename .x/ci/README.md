@@ -18,6 +18,15 @@ here the tests of the command line:
 "$(cat .work/boot-path)" exec --native .x/ci/program.lyr -- cli
 ```
 
+[pages.lyr](pages.lyr) checks the examples in Markdown pages, and the step `page_examples`
+runs it on the [pages of the library](../../lyren/std/next/README.md). Each block that
+starts with ` ```lyren ` has to pass `lyr check` as a file of its own. Start a block that
+only shows a part of a program with ` ```lyren part `.
+
+```bash
+"$(cat .work/boot-path)" exec --native .x/ci/pages.lyr -- 'lyren/std/next/*.md'
+```
+
 ## Keep a run short
 
 The times below are mostly of machines with 32 processors. Since 31 December 2026 the

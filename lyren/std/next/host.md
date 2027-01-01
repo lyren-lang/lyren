@@ -63,7 +63,9 @@ The program has the streams of this one. Its environment is empty unless
 
 ```lyren
 let env.core.(
-  mem.(ref),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
   num.(u8),
   result.(result),
   task.(async),
@@ -71,7 +73,7 @@ let env.core.(
 )
 let env.std.(host.(io_error, program, with_argument), process)
 
-let listed : ref string -> result u8 io_error / async, process :=
+let listed : ref string -> result u8 io_error / async, process, alloc, fail oom :=
   | dir ->
     program "/bin/ls"
       |> with_argument "-l"
@@ -85,13 +87,16 @@ gives the names that git knows, one on each line:
 
 ```lyren
 let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
   result.(err, ok, result),
   task.(async),
   text.(string),
 )
 let env.std.(host.(io_error, tool, with_argument), process)
 
-let tracked : () -> result string io_error / async, process :=
+let tracked : () -> result string io_error / async, process, alloc, fail oom :=
   | () -> (
     let listing := tool "git" |> with_argument "ls-files";
     match process.output listing with
@@ -113,14 +118,16 @@ More of these functions change a command before it runs:
 
 ```lyren
 let env.core.(
-  mem.(ref),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
   result.(result),
   task.(async),
   text.(string),
 )
 let env.std.(host.(finished, io_error, tool, with_input, with_variable), process)
 
-let sorted : ref string -> result finished io_error / async, process :=
+let sorted : ref string -> result finished io_error / async, process, alloc, fail oom :=
   | text ->
     tool "sort"
       |> with_variable "LC_ALL" "C"

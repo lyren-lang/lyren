@@ -6,7 +6,12 @@ With `env.std.http` a program is one pure function: from a request and a state t
 reply. The library reads the bytes, writes them, and keeps the state.
 
 ```lyren
-let env.core.(mem.(ref), num.(u32))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+)
 let env.std.(http, http.(get, missing, post, reply, request))
 
 let votes := (
@@ -17,14 +22,14 @@ let votes := (
 let main :=
   | () -> votes (tea := 0, coffee := 0) |> http.serve 8080 app
 
-let app : request -> ref votes -> reply votes :=
+let app : request -> ref votes -> reply votes / alloc, fail oom :=
   | (get "/score") v             -> http.text "tea ${v.tea}, coffee ${v.coffee}\n"
   | (post ("/vote", "tea"))    v -> voted (votes (..v, tea    := v.tea    + 1))
   | (post ("/vote", "coffee")) v -> voted (votes (..v, coffee := v.coffee + 1))
   | (post ("/vote", other))    _ -> http.wrong "no ${other} here"
   | _ _ -> missing
 
-let voted : votes -> reply votes :=
+let voted : votes -> reply votes / alloc, fail oom :=
   | v -> http.moved "/score" |> http.keeping v
 ```
 
@@ -171,13 +176,18 @@ both for one site. Only the name in `Host` still tells them apart, so a program 
 the names that are its own:
 
 ```lyren
-let env.core.(mem.(ref), num.(u32))
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+)
 let env.std.(http, http.(get, missing, reply, request))
 
 let main :=
   | () -> http.serve 8080 (http.at_localhost 8080 app) 0
 
-let app : request -> ref u32 -> reply u32 :=
+let app : request -> ref u32 -> reply u32 / alloc, fail oom :=
   | (get "/") _ -> http.text "only for this computer"
   | _ _         -> missing
 ```

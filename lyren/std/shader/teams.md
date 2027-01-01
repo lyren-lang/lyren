@@ -630,7 +630,7 @@ call `dispatch` explicitly, as in [total.lyr](../../../tests/next/gpu/total.lyr)
 ```lyren
 let {pub} total_gpu : gpu.kernel (u32 -> u32 -> u32) := gpu.offload total
 
-let compute : u32 -> u32 / gpu.execute :=
+let compute : u32 -> u32 / gpu.execute, alloc, fail oom :=
   | n -> gpu.dispatch total_gpu n 1
 ```
 

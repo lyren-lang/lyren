@@ -68,24 +68,25 @@ Errors are those of [`env.std.host`](host.md).
   of this module. If `act` fails, no other call starts, and the programs of those that
   run are killed.
 
-This makes the eleven goals of an array, up to four at a time, and stops at the first one
-that fails:
+This makes the goals `part_0` to `part_10` of a makefile, up to four at a time, and stops
+at the first one that fails:
 
 ```lyren
 let env.core.(
-  arith.(mod),
   effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc),
   num.(u32),
   result.(ok),
   task.(async),
 )
 let env.std.(host.(tool, with_argument), process)
 
-let make_all : () -> () / async, process, state, fail u32, diverge :=
+let make_all : () -> () / async, process, state, alloc, fail u32, fail oom, diverge :=
   | () -> process.spread 4 11 (| i -> goal i)
 
-let goal : u32 -> () / async, process, fail u32 :=
-  | i -> match process.run (tool "make" |> with_argument goals[mod i 11]) with
+let goal : u32 -> () / async, process, alloc, fail u32, fail oom :=
+  | i -> match process.run (tool "make" |> with_argument "part_${i}") with
     | ok 0 -> ()
     | _    -> fail i
 ```

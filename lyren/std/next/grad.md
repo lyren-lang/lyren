@@ -4,6 +4,9 @@ Import [env.std.grad](grad.lyr) with `let env.std.grad`. A declaration that give
 to `grad.reverse` asks for derivatives of the one function that they call:
 
 ```lyren
+let env.core.num.(f64)
+let env.std.grad
+
 let cube : f64 -> f64 :=
   | x -> x * x * x
 
@@ -49,6 +52,15 @@ as result, the shadow of a slice that the function writes has to start with zero
 numbers are derived too. Derivatives add up over calls, so clear a shadow between steps.
 
 ```lyren
+let env.core.(
+  array.(slice),
+  effect.(fail, state),
+  failure.(bounds),
+  mem.(mut),
+  num.(f64, u32),
+)
+let env.std.grad
+
 let dot : slice f64 -> slice f64 -> u32 -> f64 -> f64 / fail bounds :=
   | _ _ 0 sum -> sum
   | a b n sum -> dot a b (n - 1) (sum + a[n - 1] * b[n - 1])
@@ -58,7 +70,8 @@ let dot_grad : slice f64 -> mut (slice f64) -> slice f64 -> f64 / fail bounds, s
   grad.reverse (| a _ b -> dot a b 2 0)
 ```
 
-If the function fails, so does `dot_grad`, and no shadow changes.
+If the function fails, so does `dot_grad`, and no shadow changes. A derivative
+with a `mut` input writes to it, so its type names `state`.
 
 ## The tape
 
@@ -68,11 +81,19 @@ of bytes from the caller. So the storage is visible in the signature, and two th
 each have one.
 
 ```lyren
+let env.core.(
+  array.(slice),
+  effect.(state),
+  mem.(mut),
+  num.(f64, u8, u32),
+)
+let env.std.grad
+
 let power : f64 -> u32 -> f64 -> f64 :=
   | _ 0 acc -> acc
   | x n acc -> power x (n - 1) (acc * x)
 
-let power_grad : mut (slice u8) -> f64 -> u32 -> (f64, f64) := grad.reverse (
+let power_grad : mut (slice u8) -> f64 -> u32 -> (f64, f64) / state := grad.reverse (
   | _ x n -> (power x n 1, 0)
 )
 ```
@@ -86,6 +107,8 @@ function that can fail does so, and another one traps.
 what the derivative of a call of `NAME` is, and the body of `NAME` is not looked at:
 
 ```lyren
+let env.core.num.(f64)
+
 // The input, the result and the derivative of the result.
 let rule_exp : f64 -> f64 -> f64 -> f64 :=
   | _ y d -> d * y
