@@ -156,11 +156,15 @@ missing input. It must still give E36 without comparing identical
 types. An odd target for `2 * n` gives E37. A wrong witness fails
 at its proof (E38).
 
-Split the same equations between two arguments, or between an
-argument and its expected result. Compare a call with the same call
-given both indices by name. A binder local to the second argument's
-function type cannot escape into an index. Looking ahead must leave a single use of the
-second argument and still reject a use of an erased variable (E49).
+Split the same equations between arguments and the expected result.
+Link `p (n + m)`, `p (m + k)` and `p k` in both binder orders. Compare
+the inferred call with the same call given all three indices by name.
+Check the expected result after one or two applications, including an
+index that occurs only in the result. A computed argument occupies its
+slot but supplies no type. No local of a function type can escape into
+an index. Stop at a named or implicit input. Check that a later argument
+is still checked for its own type (E37) and used once if linear, and
+that using an erased variable there still fails (E49).
 
 For `p (d * n * n + k)`, check zero, a root across limbs, both neighbors
 of a square (E37), a wrong witness (E38), permuted pairs of factors
