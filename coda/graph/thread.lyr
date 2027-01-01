@@ -16,6 +16,7 @@ let env.package.graph.stand
 let env.package.graph.fold
 let env.package.graph.sink
 let env.package.graph.detours
+let env.package.graph.later_uses
 
 // The most instructions of a block that an edge passes, and how many of all blocks on its
 // way can be other ones than literals and charges.
@@ -24,47 +25,19 @@ let most_length := 32
 let most_weight := 8
 
 // One byte for each block: 0 if no edge can pass it, or else its weight plus one.
-let weights := detours.stop
+let weights := later_uses.stop
 
-// Two bytes for each block with the number of the last search that came to it.
-let seen    := weights + places.block_room
-
-let waiting := seen + 2 * places.block_room
-
-// Four bytes for each block t: the block n of the last search from t, twice and with 1
-// more if nobody needs its values there.
-let answers      := waiting + 2 * places.block_room
-
-let search_count := answers + 4 * places.block_room
-
-// How many bytes of code all walks and searches in a function can still read, and how many
-// the new blocks can still have. So the function is read four times at most, and it grows
-// by a quarter and a few blocks.
-let to_read  := search_count + 4
-
-let to_write := to_read + 4
-
-// One byte for each value: 1 for a literal that somebody needs outside of its block.
-let wanted := to_write + 4
-
-// One byte for each block: incoming reachable edge count, capped at 2.
-let entries := wanted + places.value_room
+// One byte for each block: incoming reachable edge count, capped at 3.
+let entries := weights + places.block_room
 
 // Source block and edge currently being walked, plus optional skipped parameter.
 let origin_block := entries + places.block_room
 
 let origin_edge  := origin_block + 4
 
-let skip_param   := origin_edge  + 4
-
-let skip_target  := skip_param + 4
-
 let most_reads   := 4
 
 let few_blocks   := 256
-
-// What a block counts beside its code.
-let block_cost := 32
 
 // Return how many edges pass blocks.
 let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -81,16 +54,12 @@ let {pub} function : bytes -> u32 -> u32 -> u32 -> u32 :=
 let {pub} prepare : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached count values -> (
     let _   := detours.begin b;
-    let _   := cells.store4 b skip_param  65535;
-    let _   := cells.store4 b skip_target 65535;
-    let _   := cells.clear b wanted  (wanted  + values + values % 2);
-    let _   := cells.clear b entries (entries + count  + count  % 2);
+    let _   := later_uses.begin b count values;
+    let _   := cells.clear b entries (entries + count + count % 2);
     let _   := cells.clear b stand.hoist_head (stand.hoist_head + 2 * count);
     let _   := cells.clear b stand.hoist_dest (stand.hoist_dest + 2 * values);
     let sum := survey b reached 0 0;
-    let _   := cells.store4 b search_count 0;
-    let _   := cells.store4 b to_read (most_reads * sum);
-    cells.store4 b to_write (sum / 4 + few_blocks)
+    later_uses.allow b (most_reads * sum) (sum / 4 + few_blocks)
   )
 
 // Weigh all blocks. The first block of a loop comes before the edge that goes back to it,
@@ -103,11 +72,10 @@ let survey : bytes -> u32 -> u32 -> u32 -> u32 :=
       let from := flow.start b n |> code.after_list b;
       let last := flow.ending b n;
       let _    := weight_of b n from last |> set_weight b n;
-      let _    := cells.store  b (seen    + 2 * n) 0;
-      let _    := cells.store4 b (answers + 4 * n) 0;
       let (way, left) := code.first_edge b last;
-      let _ := look_back b (flow.order b n) way left;
-      survey b reached (k + 1) (total + code.after_ending b last - from + block_cost)
+      let _    := look_back b (flow.order b n) way left;
+      let size := code.after_ending b last - from + later_uses.block_cost;
+      survey b reached (k + 1) (total + size)
     )
 
 let set_weight : bytes -> u32 -> u32 -> u32 :=
@@ -124,8 +92,8 @@ let look_back : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := detours.forget b way;
       let t := cells.load b way;
       let _ := match get (b, entries + t) with
-        | 0 -> put (b, entries + t, 1)
-        | _ -> put (b, entries + t, 2);
+        | 3 -> 3
+        | k -> put (b, entries + t, k + 1);
       let _ := match flow.order b t < order with
         | true  -> 0
         | false -> set_weight b t 0;
@@ -169,17 +137,6 @@ let weigh_other : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | words.testing    -> weigh b next last (length + 1) (weight + 1)
     | _                -> 0
 
-// Whether there is enough left to read or to write a block with so many bytes. It takes
-// them then, and some more for the block itself.
-let spends : bytes -> u32 -> u32 -> bool :=
-  | b place count -> (
-    let left := cells.load4 b place;
-    let cost := count + block_cost;
-    match left < cost with
-      | true  -> false
-      | false -> (let _ := cells.store4 b place (left - cost); true)
-  )
-
 let blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b reached k found -> match k with
     | _ when k = reached -> found
@@ -198,8 +155,8 @@ let edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let (following, rest) := code.next_edge b way left;
       let more := match get (b, weights + cells.load b way) with
         | 0 -> 0
-        | _ when cells.load4 b to_write < block_cost -> 0
-        | _ -> hopeful b src way |> pass b src way count;
+        | _ when later_uses.is_full b -> 0
+        | _                           -> hopeful b src way |> pass b src way count;
       edges b src following rest (count + more)
     )
 
@@ -247,6 +204,7 @@ let bypass_edge : bytes -> u32 -> u32 -> u32 :=
       | _ when get (b, weights + join) = 0 -> 0
       | _ when get (b, entries + join) < 2 -> 0
       | _ when cells.load b (way + 2) = 1  -> bypass_join b src way join
+      | _ when cells.load b (way + 2) = 2  -> bypass_answer b way join
       | _                                  -> 0
   )
 
@@ -264,6 +222,35 @@ let bypass_join : bytes -> u32 -> u32 -> u32 -> u32 :=
         | true  -> match is_cmp_switch b last c with
           | false -> 0
           | true  -> bypass_decide b src way join body last p c
+  )
+
+// A join of two edges takes an answer and a word that goes along, and does nothing but
+// switch on the answer. If one edge knows it, that edge can go straight to the arm with the
+// word. Then the join has a single edge and ends with its block, so the comparison there
+// stands right in front of the switch.
+let bypass_answer : bytes -> u32 -> u32 -> u32 :=
+  | b way join -> (
+    let list  := flow.start       b join;
+    let last  := flow.ending      b join;
+    let first := flow.first_value b join;
+    let key   := cells.load b (last + 2) - first;
+    match true with
+      | _ when 2 < get (b, entries + join) -> 0
+      | _ when 1 < key -> 0
+      | _ when 0 < last - code.after_list b list -> 0
+      | _ when 0 < code.operation b last - 24    -> 0
+      | _ when 1 < cells.load b (last + 4)       -> 0
+      | _ -> (
+        let answer := cells.load b (way + 4 + 2 * key) |> stand.resolve b;
+        match stand.meaning_of answer with
+          | stand.other_value -> 0
+          | stand.known -> (
+            let chosen := fold.chosen b (last + 6) 1 (stand.low b answer);
+            let other  := 1 - key;
+            let word   := cells.load b (way + 4 + 2 * other);
+            bypass_commit b way join chosen (first + other) word
+          )
+      )
   )
 
 // Whether a block takes one word p and starts with an order of two words.
@@ -307,7 +294,7 @@ let bypass_commit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when target = 0 -> 0
       | _ when get (b, entries + target) = 1 -> match cells.load b (chosen + 2) with
         | 0 when cells.load b (flow.start b target) = 0 ->
-          match search_bypass b join target p with
+          match later_uses.is_unneeded_but b join target p with
             | false -> 0
             | true  -> (
               let _ := detours.take_bypass b way chosen target p arg;
@@ -315,16 +302,6 @@ let bypass_commit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
             )
         | _                                             -> 0
       | _                                    -> 0
-  )
-
-let search_bypass : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b join target p -> (
-    let _  := cells.store4 b skip_param  p;
-    let _  := cells.store4 b skip_target target;
-    let ok := search b join target;
-    let _  := cells.store4 b skip_param  65535;
-    let _  := cells.store4 b skip_target 65535;
-    ok
   )
 
 // Try to let an edge pass, and return 1 if it does. Only the walk needs the literals that
@@ -351,7 +328,7 @@ let pass : bytes -> u32 -> u32 -> u32 -> bool -> u32 :=
 
 // Return 1 if there is room for the new block of an edge.
 let written : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b way r steps number -> match length_of b r steps |> spends b to_write with
+  | b way r steps number -> match length_of b r steps |> later_uses.writes b with
       | false -> 0
       | true  -> (
         let _ := detours.take b way r steps number;
@@ -378,9 +355,9 @@ let move_from : bytes -> u32 -> u32 -> u32 -> u32 :=
       let count := code.defined b at;
       let _     := match count with
         | 0 -> 0
-        | _ when get (b, wanted + v) = 0 -> 0
-        | _ when stand.is_hoisted b v    -> 0
-        | _                              -> sink.append b v 0;
+        | _ when later_uses.is_left b v -> 0
+        | _ when stand.is_hoisted b v   -> 0
+        | _                             -> sink.append b v 0;
       move_from b (code.after b at) last (v + count)
     )
 
@@ -404,7 +381,7 @@ let walk : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | _ when own = 0 -> best
       | _ when step = detours.most_steps      -> best
       | _ when most_weight < weight + own - 1 -> best
-      | _ -> match 2 * (flow.ending b n - flow.start b n) |> spends b to_read with
+      | _ -> match 2 * (flow.ending b n - flow.start b n) |> later_uses.reads b with
         | false -> best
         | true  -> through b r way step (weight + own - 1) best
   )
@@ -538,162 +515,7 @@ let is_free : bytes -> u32 -> u32 -> u32 -> bool :=
       let n := detours.edge b r (left - 1) |> cells.load b;
       match flow.dominates b n t with
         | false -> is_free b r (left - 1) t
-        | true  -> match is_unneeded b n t with
+        | true  -> match later_uses.is_unneeded b n t with
           | true  -> is_free b r (left - 1) t
           | false -> false
-    )
-
-// Whether no code that t leads to needs a value of block n. Many edges can ask the same.
-let {pub} is_unneeded : bytes -> u32 -> u32 -> bool :=
-  | b n t -> (
-    let place := answers + 4 * t;
-    let last  := cells.load4 b place;
-    match last / 2 with
-      | _ when last / 2 = n -> last % 2 = 1
-      | _ -> match search b n t with
-        | true  -> (let _ := cells.store4 b place (2 * n + 1); true)
-        | false -> (let _ := cells.store4 b place (2 * n); false)
-  )
-
-// A search goes from a block to all others, but never through block n.
-let search : bytes -> u32 -> u32 -> bool :=
-  | b n t -> (
-    let number := cells.load4 b search_count + 1;
-    let _      := cells.store4 b search_count number;
-    match number with
-      | 65536 -> false
-      | _     -> visit b number n t 0 |> spread b number n
-  )
-
-let visit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b number n t count -> match t with
-    | _ when t = n -> count
-    | _ when cells.load b (seen + 2 * t) = number -> count
-    | _ -> (
-      let _ := cells.store b (seen    + 2 * t)     number;
-      let _ := cells.store b (waiting + 2 * count) t;
-      count + 1
-    )
-
-let spread : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b number n count -> match count with
-    | 0 -> true
-    | _ -> (
-      let t    := cells.load b (waiting + 2 * (count - 1));
-      let from := flow.start b t |> code.after_list b;
-      let last := flow.ending b t;
-      match code.after_ending b last - from |> spends b to_read with
-        | false -> false
-        | true  -> (
-          let (way, some) := code.first_edge b last;
-          let target  := cells.load4 b skip_target;
-          let skipped := match target with
-            | 65535 -> 65535
-            | _ when flow.dominates b target t -> cells.load4 b skip_param
-            | _                                -> 65535;
-          match needs b n skipped from last with
-            | true  -> false
-            | false -> visit_all b number n way some (count - 1) |> spread b number n
-        )
-    )
-
-let visit_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b number n way left count -> match left with
-    | 0 -> count
-    | _ -> (
-      let (following, rest) := code.next_edge b way left;
-      let t := cells.load b way;
-      visit b number n t count |> visit_all b number n following rest
-    )
-
-// Whether the code from one place on needs a value of block n (other than `skip`).
-let needs : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b n skip at last -> (
-    let cell   := cells.load b at;
-    let op     := cell % 256;
-    let length := code.length_of b cell;
-    match op with
-      | _ when at = last -> ending_needs b n skip at
-      | 0                -> needs b n skip (at + length) last
-      | _ when words.is_charge op -> needs b n skip (at + 6) last
-      | _ when words.is_common op -> match any b n skip (at + 2) (at + length) with
-        | true  -> true
-        | false -> needs b n skip (at + length) last
-      | _ -> (
-        let next := code.after b at;
-        match others_need b n skip at next with
-          | true  -> true
-          | false -> needs b n skip next last
-      )
-  )
-
-let others_need : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b n skip at next -> match code.form b at with
-    | words.pair       -> any b n skip (at + 2) next
-    | words.single     -> any b n skip (at + 2) next
-    | words.acting     -> any b n skip (at + 2) next
-    | words.on_vectors -> any b n skip (code.first_vector b at) next
-    | words.on_floats  -> any b n skip (at + 2) next
-    | words.calling    -> any b n skip (at + 6) next
-    | words.atomic     -> any b n skip (at + 4) next
-    | words.spawning   -> any b n skip (at + 6) next
-    | words.joining    -> any b n skip (at + 2) next
-    | words.calling_ref ->
-      either (any b n skip (at + 2) (at + 4)) (any b n skip (at + 8) next)
-    | _                 -> false
-
-let any : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b n skip at stop -> match at with
-    | _ when at = stop -> false
-    | _ -> (
-      let v := cells.load b at;
-      match true with
-        | _ when v = skip -> any b n skip (at + 2) stop
-        | _ when homes.block b v = n -> match is_lost b v with
-          | true  -> true
-          | false -> any b n skip (at + 2) stop
-        | _                          -> any b n skip (at + 2) stop
-    )
-
-// Whether a value goes with its block. A literal does not, but then somebody wants it.
-let is_lost : bytes -> u32 -> bool :=
-  | b v -> match get (b, wanted + v) with
-    | 1 -> false
-    | _ -> (
-      let at := stand.definition b v;
-      match at with
-        | 0 -> true
-        | _ when code.operation b at = 0 -> put (b, wanted + v, 1) |> never
-        | _                              -> true
-    )
-
-let never : u32 -> bool :=
-  | _ -> false
-
-let either : bool -> bool -> bool :=
-  | x y -> match x with
-    | true  -> true
-    | false -> y
-
-let ending_needs : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b n skip at -> match code.finish b at with
-    | words.return   -> any b n skip (at + 4) (code.after_ending b at)
-    | words.tail     -> any b n skip (at + 6) (code.after_ending b at)
-    | words.tail_ref ->
-      either (any b n skip (at + 2) (at + 4))
-        (any b n skip (at + 8) (code.after_ending b at))
-    | words.jump     -> edges_need b n skip (at + 2) 1
-    | words.switch   -> (
-      let (way, left) := code.first_edge b at;
-      either (any b n skip (at + 2) (at + 4)) (edges_need b n skip way left)
-    )
-    | _              -> false
-
-let edges_need : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b n skip way left -> match left with
-    | 0 -> false
-    | _ when any b n skip (way + 4) (code.after_edge b way) -> true
-    | _ -> (
-      let (following, rest) := code.next_edge b way left;
-      edges_need b n skip following rest
     )

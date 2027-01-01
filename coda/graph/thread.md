@@ -43,12 +43,30 @@ its copy would leave less room for other edges.
 A literal is no such value. If somebody needs it there, it moves to the end of the first
 block of the function, where all others have it.
 
-To find out who needs a value takes a search through the code behind that place.
-[thread.lyr](thread.lyr) looks at four times the code of a function at most, for all
+To find out who needs a value takes a search through the code behind that place, which is
+[later_uses.lyr](later_uses.lyr). [thread.lyr](thread.lyr) looks at four times the code of a function at most, for all
 edges together, and its new blocks take a quarter of the code and 256 bytes. When either
 is spent, the other edges stay as they are. This bounds the
 [price](README.md#size-of-a-request) of the pass. Each number on the way is computed
 once, also one that many others need.
+
+## A join of an answer and a word
+
+A `match` that gives a word and an answer, such as `(w, w < 512)` on one side and `(0, true)`
+on the other, becomes a join of two inputs that only switches on the answer:
+
+```text
+block 1       { ... a = w < 512; jump block 2 (w, a) }
+block 2 (p,q) { switch q { 0 -> block 4; default -> block 3 } }
+```
+
+The edge with the literal answer cannot pass block 2 as above, since block 3 reads p. So it
+goes straight to block 3, and p goes along as an input of that block, which the other edge
+gives as well. Then block 2 has one way in and ends with block 1, so the comparison there
+stands at the switch and needs no register. This asks for exactly two edges into the join,
+an arm without inputs or other ways in, and that nobody reads p but in what this arm
+dominates, and nobody q at all. Each run of the pass does one such join for a function.
+[answered_join](../../tests/compiler/coda/graph/modules/answered_join.coda) has the cases.
 
 [detours.lyr](detours.lyr) keeps the way of each such edge until
 [rewrite.lyr](rewrite.lyr) writes the function. If a mistake in the search let an edge

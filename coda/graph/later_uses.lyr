@@ -1,0 +1,254 @@
+// Whether the code behind a place needs a value of one block. thread.lyr and retest.lyr
+// ask this before they lead an edge past that block. A search goes through the code behind
+// the place, and all searches in a function share the bytes that they can still read.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+let env.package.graph.cells
+let env.package.graph.words
+let env.package.graph.homes
+let env.package.graph.code
+let env.package.graph.flow
+let env.package.graph.stand
+let env.package.graph.detours
+
+// Two bytes for each block with the number of the last search that came to it.
+let seen    := detours.stop
+
+let waiting := seen + 2 * places.block_room
+
+// Four bytes for each block t: the block n of the last search from t, twice and with 1
+// more if nobody needs its values there.
+let answers      := waiting + 2 * places.block_room
+
+let search_count := answers + 4 * places.block_room
+
+// How many bytes of code all walks and searches in a function can still read, and how many
+// the new blocks can still have. So the function is read four times at most, and it grows
+// by a quarter and a few blocks.
+let to_read  := search_count + 4
+
+let to_write := to_read + 4
+
+// One byte for each value: 1 for a literal that somebody needs outside of its block.
+let wanted := to_write + 4
+
+// A value that the blocks behind this target may need, or 65535 twice.
+let skip_param  := wanted + places.value_room
+
+let skip_target := skip_param  + 4
+
+let {pub} stop  := skip_target + 4
+
+// What a block counts beside its code.
+let {pub} block_cost := 32
+
+// The next two functions start with a function that has so many blocks and values.
+let {pub} begin : bytes -> u32 -> u32 -> u32 :=
+  | b count values -> (
+    let _ := cells.store4 b skip_param   65535;
+    let _ := cells.store4 b skip_target  65535;
+    let _ := cells.store4 b search_count 0;
+    let _ := cells.clear b seen    (seen    + 2 * count);
+    let _ := cells.clear b answers (answers + 4 * count);
+    cells.clear b wanted (wanted + values + values % 2)
+  )
+
+// How many bytes all searches can read, and the new blocks can have.
+let {pub} allow : bytes -> u32 -> u32 -> u32 :=
+  | b to_look new -> (
+    let _ := cells.store4 b to_read to_look;
+    cells.store4 b to_write new
+  )
+
+let {pub} is_full : bytes -> bool :=
+  | b -> cells.load4 b to_write < block_cost
+
+let {pub} reads : bytes -> u32 -> bool :=
+  | b count -> spends b to_read count
+
+let {pub} writes : bytes -> u32 -> bool :=
+  | b count -> spends b to_write count
+
+// Whether there is enough left to read or to write a block with so many bytes. It takes
+// them then, and some more for the block itself.
+let spends : bytes -> u32 -> u32 -> bool :=
+  | b place count -> (
+    let left := cells.load4 b place;
+    let cost := count + block_cost;
+    match left < cost with
+      | true  -> false
+      | false -> (let _ := cells.store4 b place (left - cost); true)
+  )
+
+// Whether no search has found a use of this literal outside of its block.
+let {pub} is_left : bytes -> u32 -> bool :=
+  | b v -> get (b, wanted + v) = 0
+
+// Whether nobody behind `target` needs a value of `join`, but for p in what the target
+// dominates.
+let {pub} is_unneeded_but : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b join target p -> (
+    let _  := cells.store4 b skip_param  p;
+    let _  := cells.store4 b skip_target target;
+    let ok := search b join target;
+    let _  := cells.store4 b skip_param  65535;
+    let _  := cells.store4 b skip_target 65535;
+    ok
+  )
+
+// Whether no code that t leads to needs a value of block n. Many edges can ask the same.
+let {pub} is_unneeded : bytes -> u32 -> u32 -> bool :=
+  | b n t -> (
+    let place := answers + 4 * t;
+    let last  := cells.load4 b place;
+    match last / 2 with
+      | _ when last / 2 = n -> last % 2 = 1
+      | _ -> match search b n t with
+        | true  -> (let _ := cells.store4 b place (2 * n + 1); true)
+        | false -> (let _ := cells.store4 b place (2 * n); false)
+  )
+
+// A search goes from a block to all others, but never through block n.
+let search : bytes -> u32 -> u32 -> bool :=
+  | b n t -> (
+    let number := cells.load4 b search_count + 1;
+    let _      := cells.store4 b search_count number;
+    match number with
+      | 65536 -> false
+      | _     -> visit b number n t 0 |> spread b number n
+  )
+
+let visit : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b number n t count -> match t with
+    | _ when t = n -> count
+    | _ when cells.load b (seen + 2 * t) = number -> count
+    | _ -> (
+      let _ := cells.store b (seen    + 2 * t)     number;
+      let _ := cells.store b (waiting + 2 * count) t;
+      count + 1
+    )
+
+let spread : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b number n count -> match count with
+    | 0 -> true
+    | _ -> (
+      let t    := cells.load b (waiting + 2 * (count - 1));
+      let from := flow.start b t |> code.after_list b;
+      let last := flow.ending b t;
+      match code.after_ending b last - from |> spends b to_read with
+        | false -> false
+        | true  -> (
+          let (way, some) := code.first_edge b last;
+          let target  := cells.load4 b skip_target;
+          let skipped := match target with
+            | 65535 -> 65535
+            | _ when flow.dominates b target t -> cells.load4 b skip_param
+            | _                                -> 65535;
+          match needs b n skipped from last with
+            | true  -> false
+            | false -> visit_all b number n way some (count - 1) |> spread b number n
+        )
+    )
+
+let visit_all : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b number n way left count -> match left with
+    | 0 -> count
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      let t := cells.load b way;
+      visit b number n t count |> visit_all b number n following rest
+    )
+
+// Whether the code from one place on needs a value of block n (other than `skip`).
+let needs : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n skip at last -> (
+    let cell   := cells.load b at;
+    let op     := cell % 256;
+    let length := code.length_of b cell;
+    match op with
+      | _ when at = last -> ending_needs b n skip at
+      | 0                -> needs b n skip (at + length) last
+      | _ when words.is_charge op -> needs b n skip (at + 6) last
+      | _ when words.is_common op -> match any b n skip (at + 2) (at + length) with
+        | true  -> true
+        | false -> needs b n skip (at + length) last
+      | _ -> (
+        let next := code.after b at;
+        match others_need b n skip at next with
+          | true  -> true
+          | false -> needs b n skip next last
+      )
+  )
+
+let others_need : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n skip at next -> match code.form b at with
+    | words.pair       -> any b n skip (at + 2) next
+    | words.single     -> any b n skip (at + 2) next
+    | words.acting     -> any b n skip (at + 2) next
+    | words.on_vectors -> any b n skip (code.first_vector b at) next
+    | words.on_floats  -> any b n skip (at + 2) next
+    | words.calling    -> any b n skip (at + 6) next
+    | words.atomic     -> any b n skip (at + 4) next
+    | words.spawning   -> any b n skip (at + 6) next
+    | words.joining    -> any b n skip (at + 2) next
+    | words.calling_ref ->
+      either (any b n skip (at + 2) (at + 4)) (any b n skip (at + 8) next)
+    | _                 -> false
+
+let any : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n skip at stop -> match at with
+    | _ when at = stop -> false
+    | _ -> (
+      let v := cells.load b at;
+      match true with
+        | _ when v = skip -> any b n skip (at + 2) stop
+        | _ when homes.block b v = n -> match is_lost b v with
+          | true  -> true
+          | false -> any b n skip (at + 2) stop
+        | _                          -> any b n skip (at + 2) stop
+    )
+
+// Whether a value goes with its block. A literal does not, but then somebody wants it.
+let is_lost : bytes -> u32 -> bool :=
+  | b v -> match get (b, wanted + v) with
+    | 1 -> false
+    | _ -> (
+      let at := stand.definition b v;
+      match at with
+        | 0 -> true
+        | _ when code.operation b at = 0 -> put (b, wanted + v, 1) |> never
+        | _                              -> true
+    )
+
+let never : u32 -> bool :=
+  | _ -> false
+
+let either : bool -> bool -> bool :=
+  | x y -> match x with
+    | true  -> true
+    | false -> y
+
+let ending_needs : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b n skip at -> match code.finish b at with
+    | words.return   -> any b n skip (at + 4) (code.after_ending b at)
+    | words.tail     -> any b n skip (at + 6) (code.after_ending b at)
+    | words.tail_ref ->
+      either (any b n skip (at + 2) (at + 4))
+        (any b n skip (at + 8) (code.after_ending b at))
+    | words.jump     -> edges_need b n skip (at + 2) 1
+    | words.switch   -> (
+      let (way, left) := code.first_edge b at;
+      either (any b n skip (at + 2) (at + 4)) (edges_need b n skip way left)
+    )
+    | _              -> false
+
+let edges_need : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b n skip way left -> match left with
+    | 0 -> false
+    | _ when any b n skip (way + 4) (code.after_edge b way) -> true
+    | _ -> (
+      let (following, rest) := code.next_edge b way left;
+      edges_need b n skip following rest
+    )
