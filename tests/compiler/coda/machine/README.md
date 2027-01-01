@@ -290,6 +290,10 @@ Compare the local multiplier in `digit` with the hoisted divisor in
   [same mistake](../linux/x64_linux.wrong.txt) runs in `checks_*`, which trap on a wrong
   answer, and in `guarded`, whose trap moves as well.
 - [delayed_save.coda](../graph/modules/delayed_save.coda): `maybe_down` stores x30 only in the block with the call, see [late.lyr](../../../../coda/machine/late.lyr); `restored_unsaved` makes the early return load x30 from a slot nobody wrote.
+- [shared_save.coda](../graph/modules/shared_save.coda): three ways lead to the block where
+  `joined` stores x30, and the two of its rare arm come from behind it. In
+  `saves_passed_by` they repeat the test of that block instead of jumping to it. Then
+  nobody stores x30, and the return leaves the code.
 
 ## Programs
 
