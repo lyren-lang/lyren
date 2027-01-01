@@ -92,45 +92,42 @@ let find : u32 -> u32 -> ref bit_set -> option u32 / diverge :=
   | j w _ -> some ((j << 5) + u32.trailing_zeros w)
 
 let {pub} size : ref bit_set -> u32 / diverge :=
-  | s -> cardinality 0 0 (vec.view s.words)
+  | s -> cardinality 0 (vec.view s.words)
 
-let cardinality : u32 -> u32 -> slice u32 -> u32 / diverge :=
-  | i n words when i < slice.len words ∧ 8 ≤ slice.len words - i -> (
-    let w := u64.count_ones (pair words[i + 1] words[i]);
-    let x := u64.count_ones (pair words[i + 3] words[i + 2]);
-    let y := u64.count_ones (pair words[i + 5] words[i + 4]);
-    let z := u64.count_ones (pair words[i + 7] words[i + 6]);
-    cardinality (i + 8) (n + w + x + y + z) words
+let cardinality : u32 -> slice u32 -> u32 / diverge :=
+  | n words when 8 ≤ slice.len words -> (
+    let c0 := u64.count_ones (pair words[1] words[0]);
+    let c2 := u64.count_ones (pair words[3] words[2]);
+    let c4 := u64.count_ones (pair words[5] words[4]);
+    let c6 := u64.count_ones (pair words[7] words[6]);
+    cardinality (n + c0 + c2 + c4 + c6) words[8..slice.len words]
   )
-  | i n words when i < slice.len words ->
-    cardinality (i + 1) (n + u32.count_ones words[i]) words
-  | _ n _ -> n
+  | n words when 0 < slice.len words ->
+    cardinality (n + u32.count_ones words[0]) words[1..slice.len words]
+  | n _ -> n
 
 let pair : u32 -> u32 -> u64 :=
   | hi lo -> (u64 hi << 32) + u64 lo
 
 let {pub} intersection_size : ref bit_set -> ref bit_set -> option u32 / diverge :=
   | b a when a.length = b.length ->
-    some (common 0 0 (vec.view b.words) (vec.view a.words))
+    some (common 0 (vec.view b.words) (vec.view a.words))
   | _ _ -> none
 
-let common : u32 -> u32 -> slice u32 -> slice u32 -> u32 / diverge :=
-  | i n b a
-    when i < slice.len a
-      ∧ 8 ≤ slice.len a - i
-      ∧ i < slice.len b
-      ∧ 8 ≤ slice.len b - i -> (
-        let w := u64.count_ones (pair a[i + 1] a[i] & pair b[i + 1] b[i]);
-        let x := u64.count_ones (pair a[i + 3] a[i + 2] & pair b[i + 3] b[i + 2]);
-        let y := u64.count_ones (pair a[i + 5] a[i + 4] & pair b[i + 5] b[i + 4]);
-        let z := u64.count_ones (pair a[i + 7] a[i + 6] & pair b[i + 7] b[i + 6]);
-        common (i + 8) (n + w + x + y + z) b a
-      )
-  | i n b a when i < slice.len a ∧ i < slice.len b ->
-    common (i + 1) (n + u32.count_ones (a[i] & b[i])) b a
-  | _ n _ _ -> n
+let common : u32 -> slice u32 -> slice u32 -> u32 / diverge :=
+  | n b a when 8 ≤ slice.len a ∧ 8 ≤ slice.len b -> (
+    let c0 := u64.count_ones (pair a[1] a[0] & pair b[1] b[0]);
+    let c2 := u64.count_ones (pair a[3] a[2] & pair b[3] b[2]);
+    let c4 := u64.count_ones (pair a[5] a[4] & pair b[5] b[4]);
+    let c6 := u64.count_ones (pair a[7] a[6] & pair b[7] b[6]);
+    common (n + c0 + c2 + c4 + c6) b[8..slice.len b] a[8..slice.len a]
+  )
+  | n b a when 0 < slice.len a ∧ 0 < slice.len b ->
+    common (n + u32.count_ones (a[0] & b[0])) b[1..slice.len b] a[1..slice.len a]
+  | n _ _ -> n
 
-// Check the universe once before the first write.
+// Check the universe once before the first write. Keep a single clause
+// in each helper so Coda can follow the named operation into the loop.
 let {pub} union : ref bit_set -> mut bit_set -> bool / state, diverge :=
   | b a -> combine joined b a
 
@@ -138,18 +135,28 @@ let joined : u32 -> u32 -> u32 :=
   | x y -> (x | y)
 
 let {pub} intersect : ref bit_set -> mut bit_set -> bool / state, diverge :=
-  | b a -> combine (| x y -> x & y) b a
+  | b a -> combine shared b a
+
+let shared : u32 -> u32 -> u32 :=
+  | x y -> x & y
 
 let {pub} difference : ref bit_set -> mut bit_set -> bool / state, diverge :=
-  | b a -> combine (| x y -> x & ~y) b a
+  | b a -> combine without b a
+
+let without : u32 -> u32 -> u32 :=
+  | x y -> x & ~y
 
 let {pub} symmetric_difference : ref bit_set -> mut bit_set -> bool / state, diverge :=
-  | b a -> combine (| x y -> x ^ y) b a
+  | b a -> combine toggled b a
+
+let toggled : u32 -> u32 -> u32 :=
+  | x y -> x ^ y
 
 let combine :
   (u32 -> u32 -> u32) -> ref bit_set -> mut bit_set -> bool / state, diverge :=
-  | op b a when a.length = b.length -> update op (vec.view b.words) a.words
-  | _ _ _ -> false
+  | op b a -> match true with
+    | _ when a.length = b.length -> update op (vec.view b.words) a.words
+    | _                          -> false
 
 let update :
   (u32 -> u32 -> u32) -> slice u32 -> mut (vec u32) -> bool / state, diverge :=
@@ -159,10 +166,11 @@ let update :
 // then run its scalar body on the last few words.
 let apply_words :
   (u32 -> u32 -> u32) -> u32 -> slice u32 -> mut (slice u32) -> bool / state, diverge :=
-  | op i b a when i < slice.len a ∧ i < slice.len b -> (
-    a[i] := op a[i] b[i];
-    apply_words op (i + 1) b a
-  )
-  | _ _ _ _ -> true
+  | op i b a -> match true with
+    | _ when i < slice.len a ∧ i < slice.len b -> (
+      a[i] := op a[i] b[i];
+      apply_words op (i + 1) b a
+    )
+    | _                                        -> true
 
 let env.module := env.std.bit_set
