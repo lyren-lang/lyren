@@ -18,8 +18,9 @@ let reserves_empty : bytes -> bytes -> u32 -> bool :=
     )
 
 // Whether the words of each owner in a value can tell that it is gone. Those in a slot,
-// a vec, a cell and a text can. A type with a destructor may use every word that there
-// is, so a value of it cannot, but the tag of an option or a result around it can.
+// a vec, a cell, a text and an array can. A type with a destructor may use every word
+// that there is, so a value of it cannot, but the tag of an option or a result around it
+// can.
 let only_slots : bytes -> u32 -> bool :=
   | g ty -> match owned ty with
     | false -> true
@@ -27,6 +28,7 @@ let only_slots : bytes -> u32 -> bool :=
       | _ when in_slot ty       -> true
       | _ when is_vec ty        -> true
       | _ when is_cell ty       -> true
+      | _ when is_array ty      -> true
       | _ when ty = type_string -> true
       | _ when 0 < nominal_drop_index g ty -> false
       | _ when is_holder ty                -> cases_from g ty 0
@@ -54,6 +56,8 @@ let cases_from : bytes -> u32 -> u32 -> bool :=
 let empty_words_of : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | g b ty at -> match true with
     | _ when generation_failed g        -> (0, 0)
+    // A write to a whole array fills the block of its local, and there is none yet.
+    | _ when is_array ty                -> not_lowered g at
     | _ when opposite (only_slots g ty) -> not_lowered g at
     | _ -> (
       let _ := match contains_cell g ty with
@@ -98,15 +102,40 @@ let tracks_fields : bytes -> u32 -> bool -> bool :=
     | _ when opposite (is_product ty)    -> false
     | _ when 0 < nominal_drop_index g ty -> false
     | _ when 8 < part_count g ty         -> false
-    | _ when opposite empty              -> nominal_field_from g ty 0
+    | _ when opposite empty              -> opposite (slots_from g ty 0)
     | _ when part_count g ty < 3         -> false
     | _                                  -> 1 < owners_of g ty
 
-let nominal_field_from : bytes -> u32 -> u32 -> bool :=
-  | g ty i -> match true with
-    | _ when i = part_count g ty -> false
-    | _ when 0 < nominal_drop_index g (part_type g ty i) -> true
-    | _ -> nominal_field_from g ty (i + 1)
+// Whether the cell behind the words of a local says which of its fields moved away, since
+// the words of some cannot tell.
+let masks_fields : bytes -> u32 -> bool :=
+  | g local -> match order_cell g local with
+    | 0 -> false
+    | _ -> opposite (only_slots g (owned_in (local_type g (local - 1))))
+
+// The whole value moves away, and a later write may fill the place again. If the words
+// cannot tell, all of its fields count as moved until then.
+let vacate_local : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g ty index at -> match masks_fields g (index + 1) with
+    | true  -> vacate_fields g ty index at
+    | false -> vacate_place g ty (local_operand g index) at
+
+let vacate_fields : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | g ty index at -> (
+    let (_, first) := read_stored g ty (local_operand g index) at;
+    let _ := reserve_wildcard g at;
+    let _ := emit_on_line g 0 "let _ := place_put m ";
+    let _ := emit_variable g (order_cell g (index + 1));
+    let _ := emit_byte g 32;
+    let _ := emit_decimal g (all_fields (part_count g (owned_in ty)) - 1);
+    let _ := emit_byte g 59;
+    (owned_in ty, first)
+  )
+
+let all_fields : u32 -> u32 :=
+  | count -> match count with
+    | 0 -> 1
+    | _ -> 2 * all_fields (count - 1)
 
 let begin_fields : bytes -> bytes -> u32 -> u32 -> bool -> u32 :=
   | g b name ty empty -> begin_fields_at g b name ty empty (local_count g)

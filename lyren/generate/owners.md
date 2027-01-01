@@ -170,10 +170,14 @@ let main :=
 - If the text has a later `x := e;`, the move leaves the records and the entry. It writes
   `immediate_base` into each word of an owner, a value that a drop passes over. So it does
   not matter which arm ran or where a step failed: the next write and the end of the
-  scope drop what is there. A type with a declared destructor may use each word that
+  scope drop what is there. An array tells it by the word that names its block, for
+  which `block_drop` has a test. A type with a declared destructor may use each word that
   there is. There the tag of the [option or the result](holders.md) around it tells, for
   which `drop_u4` has the arm `2147483648 -> 0`. See
-  [RUN.PROG.823–824](../.x/tests/evaluation/programs/owned_values.lyr).
+  [RUN.PROG.823–824](../.x/tests/evaluation/programs/owned_values.lyr). Without such a
+  tag the cell of the [moved fields](#fields-that-move) tells it for a record of up to
+  eight fields: all of them count as moved until the write, see
+  [RUN.PROG.482](../.x/tests/evaluation/programs/refilled_places.lyr).
 - `mut (box t)` is the word of the slot. In a declaration that writes a whole input, as
   `| b -> (b := box 8;)` does, it is a place, and so is each local box of the unit that a
   call takes. The same holds for `mem.replace b e` and `mem.swap a b`, and for a
@@ -245,8 +249,9 @@ owner reaches more, so a cell that reaches the whole set takes any of them.
 
 `let b : box u32 := mut mem.uninit;` gives `b` the records that a move leaves behind: each
 word of an owner has a constructor without a payload, for which a drop does nothing, and
-any other word is zero, see [empty_places.lyr](empty_places.lyr). A type with an array
-is unsupported.
+any other word is zero, see [empty_places.lyr](empty_places.lyr). A field may be an
+array. A local that is an array itself is unsupported, since a write to it fills its
+block, and there is none yet.
 
 Before the last field arrives, the live fields end in reverse order of acquisition.
 When two owners can be live before then, a private cell follows the records of the
@@ -275,7 +280,8 @@ do, see [field_moves.lyr](field_moves.lyr). The move leaves the records of `p.x`
 - `p.x := e;` fills the empty records again
 - each arm of a match may move another field, and the end of `p` drops what is there then
 
-A nominal field with a destructor can use every payload word. For a local
+A nominal field with a destructor can use every payload word, and so can a field that
+is a record or a tuple with such a value in it. For a local
 record with up to eight fields, [empty_places.lyr](empty_places.lyr) uses
 the extra cell after the words to track moved fields. A bit is set when
 its field moves. A write clears the bit and drops the old value only if
@@ -310,12 +316,21 @@ keeps its other fields until its body ends, even on its last use. In
 leaves the buffer in place. Request `V` with the checker's solutions gives
 `log closed` before `heap-1` for the moved file and `heap-2` for the buffer.
 
-This holds for a field that is a box, a sum, a cell, a vec or a product of these. An
-array of boxes moves into a block of its own, and the one of the field stays there
-without a box, as for a [mutable local](arrays.md), so `p.x := e;` may fill it. A
-function or another array of an owner takes the whole of `p` along instead, as it does
-where nothing else names `p`. If another field is used later or may be lent then, the
-move is unsupported.
+This holds for a field that is a box, a sum, a cell, a vec, an array or a product of
+these. An array moves with its block, and `p.x := e;` puts the word of another one there. See
+[RUN.PROG.474–487](../.x/tests/evaluation/programs/refilled_fields.lyr) for an initializer
+that fails, waits or is cancelled.
+
+Where the words of a field cannot tell that it is gone and `p` has no cell for that, as in a
+record of more than eight fields, the field takes the whole of `p` along, as it does where
+nothing else names `p`. If another field is used later or may be lent then, the move is
+unsupported.
+
+A place that changes holds no function that owns something. The checker refuses it before
+the generator sees it: a function that gives away what it captured runs once, a field of a
+declared type asks for one that may run again (`once`,
+[RUN.PROG.487](../.x/tests/evaluation/programs/refilled_places.lyr)), and a place whose
+type is a parameter or comes from the value is `unsupported region`.
 
 ## Futures and owned functions in results
 
@@ -337,8 +352,7 @@ See [RUN.UNIT.712–714](../.x/tests/evaluation/units/failures.lyr).
 
 ## Not yet
 
-A write after a move of a value that has an array or a function in it,
-one through a `mut` of a slot that a field of a sum or the result of a call lends,
+A write through a `mut` of a slot that a field of a sum or the result of a call lends,
 `ref a` for one made for the call, a
 function with owners in one of these, in a sum, an option or a result
 outside the case above, one that `main`

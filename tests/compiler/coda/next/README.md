@@ -133,12 +133,13 @@ compares the evaluator and the program of the [generator](../../../../lyren/gene
 with them, and also the ends of the boxes in `drops`, `destroys` and `heap`.
 [traced.lyr](traced.lyr) takes the same sources and events, so Coda is the third engine.
 It reads `branch_fields`, `bound_fields`, `nested_fields`, `required_paths` and
-`inner_fields`, and a new case there needs nothing here.
+`inner_fields`, `refilled_fields` and `refilled_places`, and a new case there needs
+nothing here.
 
 Each stage has a message of its own: `next_coda does not take the source`, `the evaluator
 writes another trace` or `the program of next_coda writes another trace`. The source stays
-in `entry-ID.lyr` and the refusal in `entry.cw`. On 1 January 2027 there is no gap in the
-45 traces. For each case the comparison also has to refuse a trace without its first event,
+in `entry-ID.lyr` and the refusal in `entry.cw`. On 2 January 2027 there is no gap in the
+56 traces. For each case the comparison also has to refuse a trace without its first event,
 one that has it twice, and one that has it last.
 
 Coda does not tell one box from another. `capture_chosen_field` in

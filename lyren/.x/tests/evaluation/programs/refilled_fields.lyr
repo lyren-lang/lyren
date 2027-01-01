@@ -1,0 +1,385 @@
+// A field of a local that moves away and gets a value again, where the field has an array of
+// owners or holds one. The old value ends once, with whoever took it or with the write, and
+// the new one exists only behind the write. The files tell in which order that happens.
+//
+// Suite 93 runs these sources through Coda too, see tests/compiler/coda/next/traced.lyr.
+
+// Each way reaches the write with another state of the field. The write ends the old array
+// only if it is still there.
+let refilled_array := (
+  id := "RUN.PROG.474",
+  law := "R011",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> match n with
+        | 1 -> log "close 1"
+        | 2 -> log "close 2"
+        | 3 -> log "close 3"
+        | 4 -> log "close 4"
+        | _ -> log "close 9"
+
+    let pair := (
+      left  : array file 2,
+      right : file
+    )
+
+    let job : bool -> () / log :=
+      | take -> (
+        let p := mut (pair (left := [file 1, file 2], right := file 9));
+        match take with
+          | true  -> (
+            let taken := p.left;
+            log "taken"
+          )
+          | false -> log "kept";
+        p.left := [file 3, file 4];
+        log "written"
+      )
+
+    let main :=
+      | () -> (
+        job true;
+        job false
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := (
+      "taken",
+      "close 2",
+      "close 1",
+      "written",
+      "close 9",
+      "close 4",
+      "close 3",
+      "kept",
+      "close 2",
+      "close 1",
+      "written",
+      "close 9",
+      "close 4",
+      "close 3",
+    ),
+    native := pass,
+  ),
+)
+
+// The initializer fails before the write, so the field is still empty when the record ends.
+// The array that moved out ends with its own name.
+let failed_initializer := (
+  id := "RUN.PROG.475",
+  law := "R011",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> match n with
+        | 1 -> log "close 1"
+        | 2 -> log "close 2"
+        | 3 -> log "close 3"
+        | 4 -> log "close 4"
+        | _ -> log "close 9"
+
+    let inner := (
+      xs : array file 2,
+      n  : u32
+    )
+
+    let pair := (
+      left  : inner,
+      right : file
+    )
+
+    let give : bool -> inner / fail u32 :=
+      | true  -> fail (u32 7)
+      | false -> inner (xs := [file 3, file 4], n := 6)
+
+    let job : bool -> () / fail u32, log :=
+      | stops -> (
+        let p := mut (
+          pair (left := inner (xs := [file 1, file 2], n := 5), right := file 9)
+        );
+        let taken := p.left;
+        p.left := give stops;
+        log "written"
+      )
+
+    let main :=
+      | () -> (
+        let _ := with attempt
+          job true;
+        log "failed";
+        let _ := with attempt
+          job false;
+        log "done"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := (
+      "close 2",
+      "close 1",
+      "close 9",
+      "failed",
+      "written",
+      "close 2",
+      "close 1",
+      "close 9",
+      "close 4",
+      "close 3",
+      "done",
+    ),
+    native := pass,
+  ),
+)
+
+// The initializer waits. Behind the wait it gives the array in the first job and fails in the
+// second one.
+let suspended_initializer := (
+  id := "RUN.PROG.476",
+  law := "R011",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> match n with
+        | 1 -> log "close 1"
+        | 2 -> log "close 2"
+        | 3 -> log "close 3"
+        | 4 -> log "close 4"
+        | _ -> log "close 9"
+
+    let give_turn : () -> () / async
+
+    let pair := (
+      left  : array file 2,
+      right : file
+    )
+
+    let give : bool -> array file 2 / async, fail u32 :=
+      | stops -> (
+        give_turn ();
+        match stops with
+          | true  -> fail (u32 7)
+          | false -> [file 3, file 4]
+      )
+
+    let job : bool -> () / async, fail u32, log :=
+      | stops -> (
+        let p     := mut (pair (left := [file 1, file 2], right := file 9));
+        let taken := p.left;
+        log "moved";
+        p.left := give stops;
+        log "written"
+      )
+
+    let main :=
+      | () -> (
+        let _ := with attempt
+          job false;
+        log "done";
+        let _ := with attempt
+          job true;
+        log "failed"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := (
+      "moved",
+      "written",
+      "close 2",
+      "close 1",
+      "close 9",
+      "close 4",
+      "close 3",
+      "done",
+      "moved",
+      "close 2",
+      "close 1",
+      "close 9",
+      "failed",
+    ),
+    native := pass,
+  ),
+)
+
+// The race is lost while the initializer waits. Nothing was written, so nothing of the new
+// array exists.
+let cancelled_before_write := (
+  id := "RUN.PROG.477",
+  law := "R011",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> match n with
+        | 1 -> log "close 1"
+        | 2 -> log "close 2"
+        | 3 -> log "close 3"
+        | 4 -> log "close 4"
+        | _ -> log "close 9"
+
+    let give_turn : () -> () / async
+
+    let pair := (
+      left  : option (array file 2),
+      right : file
+    )
+
+    let job : () -> () / async, log :=
+      | () -> (
+        let p     := mut (pair (left := some [file 1, file 2], right := file 9));
+        let taken := p.left;
+        log "moved";
+        p.left := (
+          give_turn ();
+          give_turn ();
+          log "late";
+          some [file 3, file 4]
+        );
+        log "written"
+      )
+
+    let quick : () -> () / async :=
+      | () -> give_turn ()
+
+    let main :=
+      | () -> (
+        (race (future (job ()), future (quick ()))).await;
+        log "won"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("moved", "close 2", "close 1", "close 9", "won"),
+    native := pass,
+  ),
+)
+
+// The race is lost behind the write. The record has the new array then.
+let cancelled_after_write := (
+  id := "RUN.PROG.478",
+  law := "R011",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> match n with
+        | 1 -> log "close 1"
+        | 2 -> log "close 2"
+        | 3 -> log "close 3"
+        | 4 -> log "close 4"
+        | _ -> log "close 9"
+
+    let give_turn : () -> () / async
+
+    let pair := (
+      left  : option (array file 2),
+      right : file
+    )
+
+    let job : () -> () / async, log :=
+      | () -> (
+        let p     := mut (pair (left := some [file 1, file 2], right := file 9));
+        let taken := p.left;
+        log "moved";
+        p.left := some [file 3, file 4];
+        log "written";
+        give_turn ();
+        give_turn ();
+        log "late"
+      )
+
+    let quick : () -> () / async :=
+      | () -> give_turn ()
+
+    let main :=
+      | () -> (
+        (race (future (job ()), future (quick ()))).await;
+        log "won"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := (
+      "moved",
+      "written",
+      "close 2",
+      "close 1",
+      "close 9",
+      "close 4",
+      "close 3",
+      "won",
+    ),
+    native := pass,
+  ),
+)
+
+// The initializer itself takes the old array. If it fails then, the field stays empty.
+let initializer_takes_field := (
+  id := "RUN.PROG.479",
+  law := "R011",
+  source := raw """
+    let file := new u32
+
+    let drop : file -> () / log :=
+      | (file n) -> match n with
+        | 1 -> log "close 1"
+        | 2 -> log "close 2"
+        | 3 -> log "close 3"
+        | 4 -> log "close 4"
+        | _ -> log "close 9"
+
+    let pair := (
+      left  : array file 2,
+      right : file
+    )
+
+    let give : bool -> array file 2 -> array file 2 / fail u32, log :=
+      | true old  -> fail (u32 7)
+      | false old -> [file 3, file 4]
+
+    let job : bool -> () / fail u32, log :=
+      | stops -> (
+        let p := mut (pair (left := [file 1, file 2], right := file 9));
+        p.left := give stops p.left;
+        log "written"
+      )
+
+    let main :=
+      | () -> (
+        let _ := with attempt
+          job true;
+        log "failed";
+        let _ := with attempt
+          job false;
+        log "done"
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := (
+      "close 2",
+      "close 1",
+      "close 9",
+      "failed",
+      "close 2",
+      "close 1",
+      "written",
+      "close 9",
+      "close 4",
+      "close 3",
+      "done",
+    ),
+    native := pass,
+  ),
+)
