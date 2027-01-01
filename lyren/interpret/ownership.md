@@ -212,9 +212,13 @@ sequentially).
   [delayed cleanup](../elaborate/results.md#delayed-cleanup) keeps the pause in the
   binding for the protected body or the work itself. Cancellation restores frames
   outside-in. It starts untouched work after releasing the inner scope or finishes
-  the paused work before releasing the saved outcome. A parent encountering a failed
-  child while yielding or awaiting runs that cleanup immediately. A sibling's error
-  remains with the parent even when the interrupted body could raise the same type
+  the paused work before releasing the saved outcome. A call whose argument still waits
+  has not started, so `drop_scope` and a failing `resume_argument` end its arguments in
+  reverse order, as `finish_chosen` does
+  ([EFF.TASK.060–072](../.x/tests/effects/tasks/unstarted_calls.lyr)). A parent
+  encountering a failed child while yielding or awaiting runs that cleanup immediately.
+  A sibling's error remains with the parent even when the interrupted body could raise
+  the same type
   ([RUN.UNIT.331–342](../.x/tests/evaluation/units/cancellation.lyr),
   [803–815](../.x/tests/evaluation/units/deferred_owners.lyr),
   [891–905](../.x/tests/evaluation/units/deferred_turns.lyr)).
