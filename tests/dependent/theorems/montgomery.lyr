@@ -1,0 +1,291 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.numbers.(
+  compared, compare, otherwise, back, chained, same_number, at_most, at_least, minus,
+  minus_law, quotient, remainder, parts, remainder_below, only_quotient, only_remainder,
+  small,
+)
+let env.cases.(void)
+let env.divisors.(dvd, times, image, dvd_rest)
+let env.powers.(pow, modulo, modulo_by, modulo_times)
+let env.lame.(gcd)
+let env.bezout.(inverse)
+
+// Montgomery's reduction and multiplication (1985), as RSA and elliptic curve code
+// computes modulo an odd n. REDC divides by r, a power of two in practice, in place of
+// n. With k such that n * k + 1 is a multiple of r, it adds to t the multiple m * n of
+// n that makes the sum a multiple of r. So the division is exact, and redc t * r is t
+// modulo n. For t below r * n the result is below 2 * n, and one subtraction of n
+// brings it below n. If gcd r n = 1, numbers go into the form a * r modulo n and back
+// out by REDC alone, and the product of two forms is the form of the product, as are
+// powers. bezout.lyr gives k and the inverse of r. Other numbers below r * n may need
+// the subtraction.
+
+// n * k is one less than a multiple of r: k is -1 / n modulo r (N' of Montgomery).
+let {pub} negated : nat -> nat -> nat -> type 0 :=
+  | r n k -> (s : nat, n * k + 1 = r * s)
+
+// The multiple m of n that REDC adds to t: (t mod r) * k mod r.
+let {pub} low : nat -> nat -> nat -> nat :=
+  | r k t -> remainder (remainder t r * k) r
+
+// REDC: (t + m * n) / r.
+let {pub} redc : nat -> nat -> nat -> nat -> nat :=
+  | r n k t -> quotient (t + low r k t * n) r
+
+// t + m * n is a multiple of r. With t = r * a + b, b * k = r * c + m and
+// n * k + 1 = r * s, r * (c * n) + (t + m * n) is r * (a + b * s).
+let filled : ∀ (r n k t : nat) -> 1 ≤ r -> negated r n k -> dvd r (t + low r k t * n) :=
+  opaque
+    | r n k t o v ->
+      dvd_rest r (r * (quotient (remainder t r * k) r * n)) (t + low r k t * n) (
+        r * (quotient t r + remainder t r * v.0)
+      ) o (
+        same_number (
+          r * (quotient (remainder t r * k) r * n) + (t + low r k t * n)
+        ) (r * (quotient t r + remainder t r * v.0)) (
+          at_least (parts t r o)
+            + n * at_most (parts (remainder t r * k) r o)
+            + remainder t r * at_most v.1
+        ) (
+          at_most (parts t r o)
+            + n * at_least (parts (remainder t r * k) r o)
+            + remainder t r * at_least v.1
+        )
+      ) (quotient (remainder t r * k) r * n, refl) (
+        quotient t r + remainder t r * v.0,
+        refl
+      )
+
+// A multiple of r is r times its quotient.
+let divided : ∀ (x r : nat) -> 1 ≤ r -> dvd r x -> r * quotient x r = x := opaque
+  | x r o d ->
+    same_number (r * quotient x r) x (
+      r * at_most (only_quotient x r d.0 0 d.1 o) + at_most d.1
+    ) (r * at_least (only_quotient x r d.0 0 d.1 o) + at_least d.1)
+
+// So the division of REDC is exact.
+let {pub} exact :
+  ∀ (r n k t : nat) -> 1 ≤ r -> negated r n k -> r * redc r n k t = t + low r k t * n :=
+  | r n k t o v -> divided (t + low r k t * n) r o (filled r n k t o v)
+
+// Montgomery's law: redc t * r is t modulo n.
+let {pub} redc_law :
+  ∀ (r n k t : nat) ->
+    1 ≤ r -> 1 ≤ n -> negated r n k -> modulo n (redc r n k t * r) t := opaque
+      | r n k t o p v ->
+        modulo_by n (redc r n k t * r) t p (low r k t, exact r n k t o v)
+
+// For t below r * n, redc t is below 2 * n, as m is below r.
+let {pub} redc_below :
+  ∀ (r n k t : nat) -> 1 ≤ r -> negated r n k -> t < r * n -> redc r n k t < n + n :=
+  opaque
+    | r n k t o v l ->
+      otherwise (redc r n k t + 1) (n + n) (
+        | (h : n + n < redc r n k t + 1) ->
+          r * h
+            + at_most (exact r n k t o v)
+            + l
+            + n * remainder_below (remainder t r * k) r o
+      )
+
+// At most one subtraction of n.
+let choose : ∀ (n x : nat) -> compared n x -> nat :=
+  | n x -> elim (| (c : compared n x) -> nat) (| h -> minus x n) (| h -> x)
+
+let {pub} reduce : nat -> nat -> nat :=
+  | n x -> choose n x (compare n x)
+
+let {pub} reduce_law :
+  ∀ (n x : nat) -> 1 ≤ n -> x < n + n -> (reduce n x < n, modulo n (reduce n x) x) :=
+  opaque
+    | n x o l ->
+      elim (| (c : compared n x) -> (choose n x c < n, modulo n (choose n x c) x)) (
+        | (h : n ≤ x) -> (
+          at_most (minus_law x n h) + l,
+          back (modulo_by n x (minus x n) o (1, back (minus_law x n h)))
+        )
+      ) (| (h : x < n) -> (h, refl)) (compare n x)
+
+// Montgomery's multiplication: REDC of the product, and one subtraction.
+let {pub} mont : nat -> nat -> nat -> nat -> nat -> nat :=
+  | r n k x y -> reduce n (redc r n k (x * y))
+
+let {pub} mont_law :
+  ∀ (r n k x y : nat) ->
+    1 ≤ r -> 1 ≤ n -> n ≤ r -> negated r n k -> x < n -> y < n ->
+    (mont r n k x y < n, modulo n (mont r n k x y * r) (x * y)) := opaque
+      | r n k x y o p q v a b -> (
+        (
+          reduce_law n (redc r n k (x * y)) p (
+            redc_below r n k (x * y) o v (y * a + n * b + n * q + p)
+          )
+        ).0,
+        chained (
+          modulo_times n (mont r n k x y) (
+            redc r n k (x * y)
+          ) r p (
+            reduce_law n (redc r n k (x * y)) p (
+              redc_below r n k (x * y) o v (y * a + n * b + n * q + p)
+            )
+          ).1
+        ) (redc_law r n k (x * y) o p v)
+      )
+
+// r can be taken from both sides modulo n, with r * u = n * y + 1.
+let unscaled :
+  ∀ (n r u y x z : nat) ->
+    1 ≤ n -> r * u = n * y + 1 -> modulo n (x * r) (z * r) -> modulo n x z := opaque
+      | n r u y x z o e h ->
+        chained (back (modulo_by n (x * r * u) x o (x * y, times e x))) (
+          chained (modulo_times n (x * r) (z * r) u o h) (
+            modulo_by n (z * r * u) z o (z * y, times e z)
+          )
+        )
+
+// The form of a, a * r modulo n.
+let {pub} form : nat -> nat -> nat -> nat :=
+  | r n a -> remainder (a * r) n
+
+let again : ∀ (n x : nat) -> 1 ≤ n -> modulo n (remainder x n) x := opaque
+  | n x o -> small n (remainder x n) (remainder x n) refl (remainder_below x n o)
+
+// A number below n whose product with r is z * r modulo n is z modulo n, if
+// gcd r n = 1.
+let settled :
+  ∀ (r n m z : nat) ->
+    1 ≤ r -> 1 ≤ n -> gcd r n = 1 -> m < n -> modulo n (m * r) (z * r) ->
+    m = remainder z n := opaque
+      | r n m z o p g l h ->
+        chained (back (small n m m refl l)) (
+          unscaled n r (
+            inverse r n o g
+          ).0 (inverse r n o g).1.0 m z p (inverse r n o g).1.1 h
+        )
+
+// The product of two forms is the form of the product.
+let {pub} mont_form :
+  ∀ (r n k a b : nat) ->
+    1 ≤ r -> 1 ≤ n -> n ≤ r -> gcd r n = 1 -> negated r n k ->
+    mont r n k (form r n a) (form r n b) = form r n (a * b) := opaque
+      | r n k a b o p q g v ->
+        settled r n (
+          mont r n k (form r n a) (form r n b)
+        ) (
+          a * b * r
+        ) o p g (
+          mont_law r n k (form r n a) (form r n b) o p q v (
+            remainder_below (a * r) n p
+          ) (remainder_below (b * r) n p)
+        ).0 (
+          chained (
+            mont_law r n k (form r n a) (form r n b) o p q v (
+              remainder_below (a * r) n p
+            ) (remainder_below (b * r) n p)
+          ).1 (
+            chained (
+              modulo_times n (form r n a) (a * r) (form r n b) p (again n (a * r) p)
+            ) (modulo_times n (form r n b) (b * r) (a * r) p (again n (b * r) p))
+          )
+        )
+
+// The form of a below n is its product with r * r modulo n.
+let {pub} enter :
+  ∀ (r n k a : nat) ->
+    1 ≤ r -> 1 ≤ n -> n ≤ r -> gcd r n = 1 -> negated r n k -> a < n ->
+    mont r n k a (remainder (r * r) n) = form r n a := opaque
+      | r n k a o p q g v l ->
+        settled r n (
+          mont r n k a (remainder (r * r) n)
+        ) (
+          a * r
+        ) o p g (
+          mont_law r n k a (remainder (r * r) n) o p q v l (remainder_below (r * r) n p)
+        ).0 (
+          chained (
+            mont_law r n k a (remainder (r * r) n) o p q v l (
+              remainder_below (r * r) n p
+            )
+          ).1 (modulo_times n (remainder (r * r) n) (r * r) a p (again n (r * r) p))
+        )
+
+// For t below n, redc t is below n, so no subtraction is needed.
+let {pub} redc_small :
+  ∀ (r n k t : nat) -> 1 ≤ r -> negated r n k -> t < n -> redc r n k t < n := opaque
+    | r n k t o v l ->
+      otherwise (redc r n k t + 1) n (
+        | (h : n < redc r n k t + 1) ->
+          r * h
+            + at_most (exact r n k t o v)
+            + l
+            + n * remainder_below (remainder t r * k) r o
+      )
+
+// So REDC alone takes a form back to a modulo n.
+let {pub} leave :
+  ∀ (r n k a : nat) ->
+    1 ≤ r -> 1 ≤ n -> gcd r n = 1 -> negated r n k ->
+    redc r n k (form r n a) = remainder a n := opaque
+      | r n k a o p g v ->
+        settled r n (redc r n k (form r n a)) a o p g (
+          redc_small r n k (form r n a) o v (remainder_below (a * r) n p)
+        ) (chained (redc_law r n k (form r n a) o p v) (again n (a * r) p))
+
+// Powers in the form, as RSA computes them: each step is one multiplication.
+let {pub} mont_pow : nat -> nat -> nat -> nat -> nat -> nat :=
+  | r n k f e ->
+    elim (| (e : nat) -> nat) (form r n 1) (| (e p : nat) -> mont r n k p f) e
+
+let {pub} mont_pow_form :
+  ∀ (r n k a e : nat) ->
+    1 ≤ r -> 1 ≤ n -> n ≤ r -> gcd r n = 1 -> negated r n k ->
+    mont_pow r n k (form r n a) e = form r n (pow a e) := opaque
+      | r n k a e o p q g v ->
+        elim (| (e : nat) -> mont_pow r n k (form r n a) e = form r n (pow a e)) refl (
+          | (e : nat) (h : mont_pow r n k (form r n a) e = form r n (pow a e)) ->
+            chained (
+              image (| (z : nat) -> mont r n k z (form r n a)) h
+            ) (mont_form r n k (pow a e) a o p q g v)
+        ) e
+
+// k exists if gcd n r = 1: n * x = r * y + 1 gives
+// n * (x * (r - 1)) + 1 = r * (y * (r - 1) + 1).
+let negated_of :
+  ∀ (r n x y : nat) -> 1 ≤ r -> n * x = r * y + 1 -> negated r n (x * minus r 1) :=
+  opaque
+    | r n x y o e -> (
+      y * minus r 1 + 1,
+      same_number (n * (x * minus r 1) + 1) (r * (y * minus r 1 + 1)) (
+        minus r 1 * at_most e + at_most (minus_law r 1 o)
+      ) (minus r 1 * at_least e + at_least (minus_law r 1 o))
+    )
+
+let {pub} negated_exists :
+  ∀ (r n : nat) -> 1 ≤ r -> 1 ≤ n -> gcd n r = 1 -> (k : nat, negated r n k) := opaque
+    | r n o p g -> (
+      (inverse n r p g).0 * minus r 1,
+      negated_of r n (inverse n r p g).0 (inverse n r p g).1.0 o (inverse n r p g).1.1
+    )
+
+// The toy key of RSA in bezout.lyr has n = 61 * 53 = 3233. With r = 4096 = 2 ^ 12,
+// k is 2207.
+let {pub} toy_negated : negated 4096 3233 2207 := (1742, refl)
+
+// REDC alone may give n or more: with r = 4, n = 3 and k = 1, redc 11 is 5.
+let {pub} eleven : redc 4 3 1 11 = 5 := opaque chained (
+  image (| (z : nat) -> quotient (11 + z * 3) 4) (
+    chained (
+      image (| (z : nat) -> remainder (z * 1) 4) (only_remainder 11 4 2 3 refl refl)
+    ) (only_remainder 3 4 0 3 refl refl)
+  )
+) (only_quotient 20 4 5 0 refl refl)
+
+// REDC as if its result were below n without the last subtraction.
+let {pub} once_below : type 0 :=
+  ∀ (r n k t : nat) -> 1 ≤ r -> negated r n k -> t < r * n -> redc r n k t < n
+
+let {pub} not_once_below : once_below -> void :=
+  | h -> at_least eleven + h 4 3 1 11 refl (1, refl) refl
