@@ -1,7 +1,7 @@
 # Two sources with one digest
 
 `one.lyr` and `two.lyr` have the same length and the same
-[digest](../../../lyren/build/native/workspace_host.lyr), and so have `accepted.lyr`
+[digest](../../../lyren/build/native/tools/stamp.lyr), and so have `accepted.lyr`
 and `refused.lyr`. The digest is a pair of polynomials in 257 and 65599 modulo 2^32.
 The two names of 32 letters in these files follow the Thue-Morse sequence and its
 complement, and an odd factor cannot tell those apart.

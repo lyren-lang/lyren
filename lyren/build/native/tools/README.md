@@ -19,7 +19,7 @@ lives in `driver_inputs` ([.x/workspace.lyr](../../../../.x/workspace.lyr)); gro
 the record store (relative to `lyren/build/`, except `cli/`, `build/`, `syntax/`, and
 command modules relative to `lyren/`):
 1. `native/{environment,system,paths}.lyr`
-2. `native/tools/{argv,digest,fields,bridge}.lyr`
+2. `native/tools/{argv,digest,stamp,fields,bridge}.lyr`
 3. `native/{linux,workspace_host}.lyr`
 4. `tests/trace.lyr` (fixture driver) or `native/quiet.lyr` (packaging)
 5. `component.lyr`, `workspace_graph.lyr`, `module_lanes.lyr`, `budget.lyr`, `plans.lyr`,
@@ -52,9 +52,10 @@ or the process linker in tests):
 - `lyr-guard` (`963` bytes, private to [WASI B0 dispatch](../../wasi_worker.md#runtime-limits)):
   same with [guard.lyr](guard.lyr).
 - `lyr-tools`: `tool_source` joins common prefix, `lyren/std/text/utf8.lyr`, generated
-  checker binding, `argv.lyr`, `digest.lyr`, `policy.lyr`, `query.lyr` (`darwin.lyr` on
-  Darwin), `output.lyr`, `command.lyr`, `checker.lyr`, `http.lyr`, `store.lyr`,
-  `module.lyr`, `native/paths.lyr`, `select.lyr`, `project.lyr`, `lock.lyr`, `main.lyr`.
+  checker binding, `argv.lyr`, `digest.lyr`, [stamp.lyr](stamp.lyr), `policy.lyr`,
+  `query.lyr` (`darwin.lyr` on Darwin), `output.lyr`, `command.lyr`, `checker.lyr`,
+  `http.lyr`, `store.lyr`, `module.lyr`, `native/paths.lyr`, `select.lyr`, `project.lyr`,
+  `lock.lyr`, `main.lyr`.
 
 `check` is hard-linked as `lyr-check` and its SHA-256 embedded in `lyr-tools`. S0 checks
 verify caller/root ownership with no group/other write bits on dir and executable, hash

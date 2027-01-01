@@ -73,7 +73,7 @@ Coda modules use the
 Reports use `report-` followed by a 16-digit hex hint. Starting with the B0
 header, `report_hint` folds the function hashes in image order and appends
 the target and filter. Each function starts with the pair `(1, 1)`.
-The [two polynomials](native/workspace_host.lyr) take one opcode and one
+The [two polynomials](native/tools/stamp.lyr) take one opcode and one
 operand per instruction. Return closes a function. Both words then feed
 the running hash. The runtime and any final segment also contribute.
 An inlined callee contributes to its caller. No hash process runs for a
