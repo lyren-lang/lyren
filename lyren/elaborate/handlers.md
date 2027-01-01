@@ -113,8 +113,8 @@ can become one for `get u32`. The full entry must match. For example,
 `get bool` cannot account for `get u32`, and an earlier `more ()` cannot
 account for a callback's `more`. An eager argument checks its own calls.
 Their promises still reach the handler through a pure enclosing call.
-See [EFF.ROW.846–867](../.x/tests/effects/rows/steady.lyr),
-[EFF.ROW.868–872](../.x/tests/effects/rows/answers.lyr) and
+See [EFF.ROW.846–865](../.x/tests/effects/rows/steady.lyr),
+[EFF.ROW.866–872](../.x/tests/effects/rows/answers.lyr) and
 [update_asks_waiter](../../tests/soundness/effects/update_asks_waiter.lyr).
 
 A function whose callback input carries a `¬async` promise must be called
@@ -125,6 +125,16 @@ answer the callback when the value is called. The checker therefore reports
 passed as an argument, even if its expected type has a pure row. It checks
 the name after opening any local type parameters and before the expected
 type can solve the row letter.
+
+A clause literal can leave such a promise unanswered only if a full call
+applies it directly or a local `let` binds it directly. Parentheses around
+the clause make no difference. The call must pass the promise on, and
+each use of the local name must satisfy the same direct call rule.
+Otherwise the checker reports `unsupported effects`, even for an inline
+argument such as `pass f (| g -> g ())`. A clause that answers the request
+itself, as in `pass f (| g -> with soon (g ()))`, can still be passed
+as a value. See [EFF.ROW.874–875](../.x/tests/effects/rows/steady.lyr) and
+[EFF.ROW.876–877](../.x/tests/effects/rows/answers.lyr).
 
 The checker follows curried arrows through the last argument. If a record,
 tuple or other result contains a function that takes such a callback, even
