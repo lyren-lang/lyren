@@ -93,8 +93,11 @@ Suite 37 builds the [goal reporter](../../../lyren/compiler/dependent/goals.md) 
 
 ## Theorems
 
-Suite 92 runs [library.lyr](library.lyr), [theorems.lyr](theorems.lyr) and
-[path_theorems.lyr](path_theorems.lyr) via [proofs.lyr](proofs.lyr). They include the
+Suite 92 runs [library.lyr](library.lyr), [theorems.lyr](theorems.lyr),
+[power_theorems.lyr](power_theorems.lyr) and [path_theorems.lyr](path_theorems.lyr)
+via [proofs.lyr](proofs.lyr). [theorems.files](../darwin/theorems.files) lists the
+same files for a Mac, and the workspace compiles that list on Linux, so a new file of
+suite 92 goes into both lists. They include the
 [theorems](../../dependent/theorems/README.md) and the corresponding
 [false claims](theorems.md). They also check the export and axiom ledger
 through the final declaration of [carry.lyr](../../../lyren/compiler/examples/dependent/carry.lyr).
