@@ -46,6 +46,11 @@ evaluator say of them.
 | lent_field_boxes | An array of boxes that the callee ignores stands between a box and the field. | unsupported expression at `both` |
 | lent_field_failing | The callee fails, a later argument fails, and an arena refuses the record. | `heap-2 heap-1 heap-3` twice, then `r-1 r-3` and `fail oom` |
 | lent_field_named | The callee names one of the boxes in front of the field. | unsupported expression at `both` |
+| lent_field_nested | A partial application borrows an offset-0 nested record field of a temporary record. | unsupported input at `read_inner` |
+| lent_field_partial | A partial application borrows the offset-0 first field of a temporary record and calls it. | unsupported input at `add` |
+| lent_field_single | A partial application borrows the field of a one-field temporary record. | unsupported input at `add` |
+| lent_field_uncalled | An uncalled partial application borrows the offset-0 first field of a temporary record. | unsupported input at `add` |
+| lent_field_whole | Partial applications borrow a whole temporary record, one called and one ignored. | `heap-41 heap-40 heap-11 heap-10`, then `value 83` |
 | lent_field_words | An array of words in front of the field, then one of boxes behind it, whose call runs once and once fails before it starts. | `heap-2 heap-1 heap-3`, then `heap-5 heap-4 heap-2 heap-1 heap-3` twice and `value 2109` |
 | lent_nodes_whole | A record made for its loan behind an array of records with a box, which the callee owns. | unsupported expression at `mk` |
 | lent_nodes_tuple, lent_nodes_record | Such an array in a tuple of a tuple and in a record of a record. | unsupported expression at `mk` |
@@ -68,7 +73,9 @@ and accepts the others. The evaluator gives the same values, and
 lent_field_boxes, `value 2` for lent_boxes_element,
 lent_boxes_tuple, lent_boxes_whole and lent_nodes_element, and `value 1` for
 lent_nodes_whole, lent_nodes_tuple and lent_nodes_record, where the record made for the
-loan ends first. It reaches limit 6 at lent_turns, and it does not support the clause of
+loan ends first, and `value 42` for lent_field_partial and lent_field_single,
+`value 9` for lent_field_uncalled and `value 43` for lent_field_nested. It reaches
+limit 6 at lent_turns, and it does not support the clause of
 lent_clause or the pointer of lent_written.
 
 ## Changed beside an owner

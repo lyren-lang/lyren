@@ -74,8 +74,10 @@ let later : box u32 -> box u32 -> u32 :=
   u32) -> u32 -> u32`, moves into a one-part `lender_owner` product in the shape
   ([whole_arrays.lyr](whole_arrays.lyr)). The function owns it and may leave its block or
   function. If never called, the shape's drop ends it; on a call, `push_function` lends
-  it to the callee and the caller drops it behind the call. See
-  [MEM.BORROW.775–776, 785–788](../.x/tests/ownership/borrows/partial_owners.lyr).
+  it to the callee and the caller drops it behind the call. Only a whole owner wraps this
+  way: because a projected first field also has `lent_offset = 0`, `lent_owner_type`
+  checks `loan_of (lent_owner action) = held` so temporary-field projections are refused.
+  See [MEM.BORROW.775–776, 785–788](../.x/tests/ownership/borrows/partial_owners.lyr).
 - Where nothing calls it, its entry on the unwind stack drops the owners. The first one
   that its body names was taken first and goes last. With several of them the helper is
   `drop_i3 m v1 v2`, which has the number of the function's shape.
