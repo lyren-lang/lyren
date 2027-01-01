@@ -93,10 +93,13 @@
         ;; A task that another component had to put off has only begun. It stays in the set.
         (if (i32.eq (local.get $word) (i32.const 1)) (then (return (i32.const 0))))))
     (i32.store offset=16 (local.get $at) (i32.const 0))
-    ;; calls.wat ends its tasks itself. Their ends are not at the start of their bytes.
+    ;; Only calls.wat keeps a completed task, at byte 32 of its own slot.
+    ;; A pending connect in talk.wat uses byte 20 of the socket slot. Storing the
+    ;; event word there at offset 20 would overwrite the host's result at byte 40.
     (if (i32.and
           (i32.eq (local.get $event) (i32.const 1))
-          (i32.eq (local.get $at) (call $slot (local.get $handle))))
+          (i32.ne (local.get $at)
+            (i32.add (call $slot (local.get $handle)) (i32.const 32))))
       (then (call $drop_task (local.get $handle)))
       (else
         (call $join (local.get $handle) (i32.const 0))
