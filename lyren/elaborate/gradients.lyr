@@ -1,65 +1,99 @@
-// A declaration let f : t := grad.reverse (| ...) of env.std.grad asks for derivatives,
-// see ../std/next/grad.md. The clauses take the place of the whole call, so each reader
-// has an ordinary function whose node says declaration_derives. Without derivatives its
-// body would give zeros, so nothing may run it.
+// Two declarations of env.std.grad, see ../std/next/grad.md. Their clauses take the place
+// of the whole call, so each reader has an ordinary function.
 //
-// The declaration of reverse says the same. A call that stays, such as one within a
-// function or one of a name, is a use of it.
+//   let f : t := grad.reverse (| ...)   asks for derivatives. Its node says
+//                                       declaration_derives. Without derivatives its body
+//                                       would give zeros, so nothing may run it
+//   let f : t := grad.rule g (| ...)    is the rule for g and runs as it stands. Its node
+//                                       says declaration_rules, and the name g comes
+//                                       behind the clauses
+//
+// The declarations of reverse and rule say declaration_derives too. A call that stays, such
+// as one within a function or one of a name, is a use of it.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, put)
 
 let keep_gradient_origin : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b path first header -> match gradient_path b path with
-    | true  -> mark_reverse b first header
+    | true  -> mark_asking b first header
     | false -> 0
 
-let mark_reverse : bytes -> u32 -> u32 -> u32 :=
-  | b node header -> match true with
-    | _ when node = header -> 0
-    | _ when spells_one b (bound_pattern b node) "reverse " 0 ->
-      put (b, node + 1, declaration_derives)
-    | _ -> mark_reverse b (next_sibling b node) header
+let mark_asking : bytes -> u32 -> u32 -> u32 :=
+  | b node header -> match node = header with
+    | true  -> 0
+    | false -> (
+      let name := bound_pattern b node;
+      let asks := match spells_one b name "reverse " 0 with
+        | true  -> true
+        | false -> spells_one b name "rule " 0;
+      let _ := match asks with
+        | true  -> put (b, node + 1, declaration_derives)
+        | false -> 0;
+      mark_asking b (next_sibling b node) header
+    )
 
 // The names of the declaration are linked already.
-let take_reverse : bytes -> bytes -> u32 -> u32 -> u32 :=
+let take_gradient : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b l declaration bound -> (
     let after := next_sibling b bound;
     let front := match node_kind b after = tree_signature with
       | true  -> after
       | false -> bound;
-    let value   := next_sibling b front;
-    let clauses := match node_kind b value = tree_apply with
-      | true  -> reversed_clauses b l (first_child b value)
+    let value := next_sibling b front;
+    let head  := match node_kind b value = tree_apply with
+      | true  -> first_child b value
       | false -> 0;
-    match clauses with
+    let given := match head with
       | 0 -> 0
+      | _ -> next_sibling b head;
+    match true with
+      | _ when head = 0 -> 0
+      | _ when names_gradient b l head "reverse " ->
+        take_clauses b declaration bound front
+          (only_clauses b given) declaration_derives
+      | _ when opposite (names_gradient b l head "rule ") -> 0
+      | _ when opposite (node_kind b given = tree_name)   -> 0
       | _ -> (
-        let _ := store_word b (front + 16) clauses;
-        // The checker reads it there, see unused_effects.lyr.
-        let _ := match front = after with
-          | true  -> put (b, front + 1, declaration_derives)
-          | false -> 0;
-        put (b, declaration + 1, declaration_derives)
+        let clauses := only_clauses b (next_sibling b given);
+        let _       := match clauses with
+          | 0 -> 0
+          | _ -> (
+            let _ := store_word b (given + 16) 0;
+            store_word b (clauses + 16) given
+          );
+        take_clauses b declaration bound front clauses declaration_rules
       )
   )
 
-let reversed_clauses : bytes -> bytes -> u32 -> u32 :=
-  | b l head -> (
-    let given := next_sibling b head;
+let take_clauses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b declaration bound front clauses asks -> match clauses with
+    | 0 -> 0
+    | _ -> (
+      let _ := store_word b (front + 16) clauses;
+      // The checker reads it there, see unused_effects.lyr.
+      let _ := match front = bound with
+        | true  -> 0
+        | false -> put (b, front + 1, asks);
+      put (b, declaration + 1, asks)
+    )
+
+// The clauses of the last input of a call, or zero.
+let only_clauses : bytes -> u32 -> u32 :=
+  | b given -> (
     let inner := match node_kind b given = tree_group with
       | true  -> first_child b given
       | false -> given;
     match true with
+      | _ when given = 0 -> 0
       | _ when opposite (node_kind b inner = tree_clauses) -> 0
       | _ when 0 < next_sibling b given -> 0
       | _ when 0 < next_sibling b inner -> 0
-      | _ when names_reverse b l head   -> inner
-      | _                               -> 0
+      | _                               -> inner
   )
 
-let names_reverse : bytes -> bytes -> u32 -> bool :=
-  | b l head -> match node_kind b head = tree_name with
+let names_gradient : bytes -> bytes -> u32 -> bytes -> bool :=
+  | b l head word -> match node_kind b head = tree_name with
     | false -> false
     | true  -> (
       let number := name_module b head;
@@ -69,7 +103,7 @@ let names_reverse : bytes -> bytes -> u32 -> bool :=
         | _ when module_builtin - 1 < number -> false
         | _ when load_word l 0 < row + 1     -> false
         | _ when gradient_path b (load_word l row) ->
-          spells_one b (denoted_name b head) "reverse " 0
+          spells_one b (denoted_name b head) word 0
         | _                                        -> false
     )
 

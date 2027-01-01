@@ -23,12 +23,7 @@ A cup of tea cools towards the warmth of the room. Three numbers describe the cu
 let misses_grad :
   mut (slice u8) -> slice f64 -> f64 -> f64 -> f64 ->
     (f64, f64, f64, f64) / fail bounds, state :=
-  grad.reverse (
-    | _ seen warm rate room -> (
-      let _ := rule_exp 0 0 0;
-      (misses 9 seen warm rate room 0, 0, 0, 0)
-    )
-  )
+  grad.reverse (| _ seen warm rate room -> (misses 9 seen warm rate room 0, 0, 0, 0))
 ```
 
 ```text
