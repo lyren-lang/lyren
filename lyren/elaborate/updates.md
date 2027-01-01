@@ -420,6 +420,8 @@ let pick : ref {q} handle -> ref {q} handle -> ref {q} handle :=
 - A write of the whole of `p` in the sequence of steps that makes `p` ends the earlier
   loans. One in an arm, a loop or a clause keeps them, as does a write of a field. A copy
   that was read before has the loan itself.
+- A function or a future that reads `p` lends it as any other place, so its last call
+  comes before the next write of `p`.
 - `cell.set c e` and `vec.push e v` add loans likewise, and so does a call whose
   signature stores an input with a region in such a `cell`, `mut` or `vec` input, as
   `put : ref {q} t -> mut (vec (ref {q} t)) -> () / alloc, state` does.
