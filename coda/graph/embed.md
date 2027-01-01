@@ -183,6 +183,14 @@ format had room for all up to 5. A change of the sources moves a weight in or ou
 jump by tens of thousands of bytes. [tool_sizes.lyr](../../.x/tool_sizes.lyr) leaves room for
 that.
 
+`lyr` took such a step on 2027-01-01. 94a8ef2529 changed two of its 2,584 functions, and its
+module became 24 bytes shorter. Yet it grew from 1,150,661 to 1,175,232 bytes on x86-64
+Linux, without any new function. The third `absorb` of the order had 62,220 units of work
+left instead of 62,196. After the marks for loops alone it then took all weights up to 11 and
+not only up to 2. So 29 small functions, most of them with up to 20 instructions and up to 37
+calls, went to all their places. To write such a function in another way moves the step but
+does not remove it, so the limit of a tool needs this room.
+
 Two such steps were worse until 2026-12-27. `inline` could not stop, so a limit of 1,260,000
 left it out and `lsp_check` took 10 % more instructions. And the calls of a function went
 all together or not at all. Once those of `main` in `lsp_settle` brought more than 96
