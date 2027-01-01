@@ -78,6 +78,7 @@ number of the old one comes back behind it.
 | `÷u`, `remu` | The interval for a divisor that is not zero. A division stays where the divisor can be zero |
 | `÷s`, `rems`, `≫s` | The unsigned rule where no operand has the first bit |
 | `zext`, `sext`, `wrap` | The low half. `zext (wrap x)` is `x` if the upper half of `x` is zero |
+| `(x ≪ k) ≫u k`, `(x ≫u k) ≪ k` | `x` itself if the first shift loses no bit that `x` can have, see [shifts_back](../../tests/compiler/coda/graph/modules/shifts_back.coda). Otherwise both stay, since a mask of more than 32 bits is a literal of its own on x86-64 |
 
 A test learns something about the word that it reads and about what gave that word, but not
 about what else was made of it. So a test of a half word asks the word of 64 bits behind it

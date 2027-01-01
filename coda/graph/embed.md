@@ -360,7 +360,7 @@ way past it. The call that stays stands on the zero edge of the same comparison,
 `nest` knows it by that.
 
 The program of #10701 has a hundred functions with ten such reads each, a loop and two
-functions that call each other. It takes 2,130 instead of 2,570 million instructions on
+functions that call each other. It takes 2,137 instead of 2,570 million instructions on
 x86-64, counted in QEMU, and 2,412 instead of 2,803 on an Apple M2 Max, with the same answer.
 Its code grows from 66 to 113 KB. No program of [Are We Fast Yet](../../.x/bench/awfy/README.md)
 changes. Of the [library programs](../../.x/bench/std) six take up to 2.8 percent fewer
@@ -369,7 +369,9 @@ instructions, `spans` 0.1 percent more.
 A leaf with two ways and no tag, as the lookup in two tables there, stays a call outside of
 loops if `absorb` has no room for it. With copies of it behind the accessors all 259 calls
 went, but the program took 2,372 instead of 2,366 million instructions on the M2 Max and as
-many cycles, and its file grew from 133 to 166 KB.
+many cycles, and its file grew from 133 to 166 KB. A leaf with many callers repays only the
+call and its moves, about ten instructions, where the copy of an accessor also takes the
+test of the tag away.
 
 ### Shared returns
 
