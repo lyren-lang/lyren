@@ -257,12 +257,13 @@ value (2, 2, 7, 11)
   option counts, but not a result, whose tag tells which of its words are texts.
   `text_layout` in [vec_sizes.lyr](vec_sizes.lyr) decides it and gives the bits
   of these words. A two-word [`boxed_item`](arrays.md#values) (`option (box t)` or a
-  `boxed_pair` such as `(u32, box u32)` or a record `(n : u32, b : box u32)`) also lies
+  `boxed_pair` such as `(u32, box u32)` or a record `(n : u32, b : box u32)` without a
+  destructor) also lies
   inline in the buffer as two words, matching `array` storage, with `owns` set to `6`.
   Word 1 holds the box slot (or `0` for `none`). `vec_cut`, discarded `vec.pop`,
   discarded refused pushes, and writes call `slot_drop_opt`, which skips `0`. Products
-  whose box is not in word 1, such as `(box u32, u32)` or `(box u32, box u32)`, remain
-  vec-only `has_block` rows (matching `arrays.md`).
+  with a destructor or whose box is not in word 1, such as `(box u32, u32)` or `(box
+  u32, box u32)`, remain vec-only `has_block` rows (matching `arrays.md`).
 - **No storage.** A type with one value at most, as `()`, `fin 1` or a record of these,
   takes no storage, so its first push gives the capacity 4294967295 and asks for nothing. [vec_sizes.lyr](vec_sizes.lyr) tells which
   these are and gives their one value, whose tags need not be 0, to a read or a pop.
@@ -423,8 +424,6 @@ local provider is a fault while a vec that it serves lives, see
 - A range in the [pipeline of Coda](../coda/README.md) that starts from the solved unit.
 - An element that is a loan, a function, or an array of owners other than
   boxes, as `array string 2` or an array of records with arrays.
-- An element that is a record with a [destructor](../elaborate/declarations.md#destructors).
-  Its type does not tell of the call, so [ends_by_call](owners.lyr) refuses the push.
 - A write in an element of an element of an element, as `xs[i][j][k] := e;`, and a range
   of an inner vec, as `xs[i][1..2]`. The checker reads neither.
 - What a pattern names behind `xs[i]` cannot move, since the vec keeps the element.
