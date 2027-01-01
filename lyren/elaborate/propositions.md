@@ -54,9 +54,10 @@ For a [template](../.x/spec/14-data.md#templates), a single clause can take a
 signature such as `(t : template u32 1) -> {p @ 0 : str.len t.last = 1} -> u32`.
 The clause must use the same name for the template. The checker counts UTF-8
 bytes after decoding escapes in `t.last` or `t.pieces[0].text`, with a literal
-index for a piece. It never runs a hole to prove a length. Each text of a
-parameter has its own unknown length, so a forwarding call needs evidence
-about that same text. See the [template cases](../.x/tests/syntax/literals/templates.lyr)
+index for a piece. With no holes, `t.last` holds the entire literal.
+The checker never runs a hole to prove a length. Each fixed text has its own
+length, shared by the hypothesis, reads in the body and forwarding calls.
+See the [template cases](../.x/tests/syntax/literals/templates.lyr)
 and the [unsupported computed index](../../tests/compiler/judgments/cases/template_index.lyr).
 
 It is the length where the call starts. Behind a push or a pop of a `mut` vec in the body,
