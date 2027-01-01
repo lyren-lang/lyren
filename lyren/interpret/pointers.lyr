@@ -51,9 +51,9 @@ let loan_node : bytes -> u32 -> bool :=
 let newest_node : bytes -> u32 :=
   | v -> value_first v (shared_value shared_nodes)
 
-// The third word of that record, behind the one of lent_parts.lyr: how many bindings
-// the child of a spawn, a join or a race found when its turn began, see run_child, or
-// zero outside of all children.
+// The third word of that record, behind the one of lent_parts.lyr: how many bindings a
+// spawned task or the cleanup of a child found when its turn began, see run_child, or
+// zero outside of both. A local child of a join or a race keeps the number around it.
 let run_child_base := shared_nodes * 16 + run_value_base + 12
 
 // The active local join/race slot frame stack, in the second word of shared_kept.
@@ -184,101 +184,86 @@ let admits_access : bytes -> u32 -> u32 -> bool -> u32 -> bool :=
     let (ended, conflict) := match value_kind v node = value_pointer with
       | true  -> (broken_pointer, broken_origin)
       | false -> (broken_dangling, broken_conflict);
+    let alive := node_lives v node;
     match true with
       | _ when run_halted v              -> false
       | _ when run_marked v mark_updates -> true
       | _ when leaves_child v owner node -> 0 < lacking v lacking_capture at
       | _ when opposite lives            -> 0 < broken v ended at
       | _ when opposite permitted        -> 0 < broken v broken_access at
-      | _ when slot_conflicts v (load_word v run_slot_frame) owner storage writes ->
-        0 < lacking v lacking_capture at
-      | _ when opposite (node_lives v node) -> 0 < broken v conflict at
+      | _ when sibling_conflicts v (load_word v run_slot_frame) owner storage writes
+        alive at -> 0 < lacking v lacking_capture at
+      | _ when opposite alive -> 0 < broken v conflict at
+      // Recording the access may have used up the records.
+      | _ when run_halted v   -> false
       | _ -> (
-        let frame := load_word v run_slot_frame;
-        let _     := note_slot_access v frame owner storage writes at;
-        match run_halted v with
-          | true  -> false
-          | false -> (
-            let _ := end_conflicts v (newest_node v) storage node writes;
-            true
-          )
+        let _ := end_conflicts v (newest_node v) storage node writes;
+        true
       )
   )
 
-// Whether another sibling of an enclosing local join or race already made a
-// conflicting access to an outer place overlapping storage.
-let slot_conflicts : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
-  | v frame owner storage writes -> match true with
+// Whether another child of a local join or race around the running one already made a
+// conflicting access to an overlapping place that the child did not bind. If none did
+// and the access is valid, each of these groups records it, the outermost one first.
+let sibling_conflicts : bytes -> u32 -> u32 -> u32 -> bool -> bool -> u32 -> bool :=
+  | v frame owner storage writes valid at -> match true with
     | _ when frame = 0 -> false
     | _ when load_word v frame / 256 < owner -> false
-    | _ when entry_conflicts v (value_second v (value_first v frame))
-      (value_second v frame) storage writes -> true
-    | _ -> slot_conflicts v (value_third v frame) owner storage writes
-
-let entry_conflicts : bytes -> u32 -> u32 -> u32 -> bool -> bool :=
-  | v entry slot storage writes -> match entry with
-    | 0 -> false
-    | _ -> (
-      let _        := take_steps v 1;
-      let conflict := match true with
-        | _ when value_first v entry = slot -> false
-        | _ when opposite (overlaps v (value_second v entry) storage) -> false
-        | _ when writes -> true
-        | _             -> get (v, entry + 1) = 1;
-      match conflict with
-        | true  -> true
-        | false -> entry_conflicts v (value_third v entry) slot storage writes
-    )
-
-// Record an outer-place access on each enclosing local join or race frame
-// whose child did not bind the place. Deduplicate identical places so a loop
-// inside one child adds at most one entry per place.
-let note_slot_access : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
-  | v frame owner storage writes at -> match true with
-    | _ when frame = 0 -> 0
-    | _ when load_word v frame / 256 < owner -> 0
     | _ -> (
       let head  := value_first  v frame;
       let slot  := value_second v frame;
-      let list  := value_second v head;
-      let found := find_slot_entry v list slot storage;
-      let _     := match found with
-        | 0 -> (
-          let mark := match writes with
-            | true  -> 256
-            | false -> 0;
-          let made := new_value v (value_unit + mark) slot storage list at;
-          match made with
-            | 0 -> 0
-            | _ -> store_word v (head + 8) made
-        )
-        | _ when writes -> put (v, found + 1, 1)
-        | _             -> 0;
-      match run_halted v with
-        | true  -> 0
-        | false -> note_slot_access v (value_third v frame) owner storage writes at
-    )
-
-let find_slot_entry : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | v entry slot storage -> match entry with
-    | 0 -> 0
-    | _ -> (
-      let _ := take_steps v 1;
+      let found := recorded_access v (value_second v head) slot storage writes 0;
       match true with
-        | _ when value_first v entry = slot ->
-          match same_place v (value_second v entry) storage with
-            | true  -> entry
-            | false -> find_slot_entry v (value_third v entry) slot storage
-        | _ -> find_slot_entry v (value_third v entry) slot storage
+        | _ when found = sibling_access -> true
+        | _ when sibling_conflicts v (value_third v frame) owner storage writes
+          valid at -> true
+        | _ when opposite valid -> false
+        | _ -> (
+          let _ := record_access v head slot storage writes found at;
+          false
+        )
     )
 
-let same_place : bytes -> u32 -> u32 -> bool :=
-  | v one other -> (
-    let far := steps_of v one;
-    match far = steps_of v other with
-      | true  -> same_steps v one other far
-      | false -> false
-  )
+// What the search for an access gives if another child made a conflicting one. No entry
+// has this address.
+let sibling_access := 1
+
+// The entry of the child in slot for exactly this place, zero if it has none yet, or
+// sibling_access. A list has one entry for each place and child, so a loop in a child
+// adds no more.
+let recorded_access : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | v entry slot storage writes own -> match entry with
+    | 0 -> own
+    | _ -> (
+      let _     := take_steps v 1;
+      let place := value_second v entry;
+      let later := value_third  v entry;
+      match true with
+        | _ when opposite (overlaps v place storage) ->
+          recorded_access v later slot storage writes own
+        | _ when value_first v entry = slot ->
+          match steps_of v place = steps_of v storage with
+            | true  -> recorded_access v later slot storage writes entry
+            | false -> recorded_access v later slot storage writes own
+        | _ when writes                 -> sibling_access
+        | _ when get (v, entry + 1) = 1 -> sibling_access
+        | _ -> recorded_access v later slot storage writes own
+    )
+
+// Byte 1 of an entry tells whether the child wrote.
+let record_access : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> u32 -> u32 :=
+  | v head slot storage writes found at -> match found with
+    | 0 -> (
+      let mark := match writes with
+        | true  -> 256
+        | false -> 0;
+      let made := new_value v (value_unit + mark) slot storage (value_second v head) at;
+      match made with
+        | 0 -> 0
+        | _ -> store_word v (head + 8) made
+    )
+    | _ when writes -> put (v, found + 1, 1)
+    | _             -> 0
 
 // Whether the running child reaches a place that it does not hold: one bound before
 // its turn, or one of another child that paused. Children run in one order here, which
