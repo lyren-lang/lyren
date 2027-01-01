@@ -1,0 +1,173 @@
+// The header of a vec over a store of an element. `xs[i] := a; xs[j] := b` reads the buffer
+// and the length of xs for each of the two, and Coda cannot tell that the first store leaves
+// them alone: the buffer is an address like any other.
+//
+// The types tell it. A place of one number, as an element or a field, never is a word of a
+// header, and a place that had another type before gets its new header from a store that is
+// no such one. So coda_lower puts a mark on the reads of a header at an index and on the
+// store of a number, and coda_close takes the second read of a header out if nothing but
+// marked stores and what writes no memory stands between the two in one block. The passes
+// of Coda do the rest, as for any value that two places use.
+//
+// A program that makes pointers can give a header any type, so it gets no marks.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The third operand of such a store and the second one of such a read. Nobody else looks
+// at them.
+let header_mark := 1
+
+let emit_header_word : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f addr at -> (
+    let _ := ir_use_memory f;
+    ir_emit e f op_load32 addr header_mark 0 1 at
+  )
+
+// Store to a place that owns nothing. A number takes one store, which is the last one then.
+let store_plain : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty addr vs at -> (
+    let done := coda_layout_store e f ty addr 0 vs at;
+    let _    := match plain_words e ty 0 + load_word f fr_has_ptr_off with
+      | 1 -> store_word f (ir_inst_row (load_word f ir_inst_count_off) + 16) header_mark
+      | _ -> 0;
+    done
+  )
+
+// The reads that a block knows, twelve bytes each: the value that the address counts from,
+// how far behind it stands, and the value of the word. The tables of frame_places.lyr have
+// the same place while a function is lowered, and not afterwards.
+let header_rows := fp_slots
+
+let header_most := 16
+
+// Return 0. Only a function with a marked store takes the walk.
+let header_words : bytes -> u32 :=
+  | f -> match has_number_store f 0 (load_word f ir_emit_count_off) with
+    | false -> 0
+    | true  -> (
+      let values := load_word f ir_vid_count_off;
+      let _      := w2_no_readers f values;
+      let _      := header_blocks f 0 (load_word f ir_emit_count_off);
+      w2_no_readers f values
+    )
+
+let has_number_store : bytes -> u32 -> u32 -> bool :=
+  | f k count -> match k < count with
+    | false -> false
+    | true  -> match is_number_store f (fp_first f k) with
+      | true  -> true
+      | false -> has_number_store f (k + 1) count
+
+let is_number_store : bytes -> u32 -> bool :=
+  | f idx -> match idx with
+    | 0 -> false
+    | _ -> (
+      let row := ir_inst_row idx;
+      match is_store (load_word f (row + 4)) with
+        | false -> is_number_store f (load_word f row)
+        | true  -> match load_word f (row + 16) with
+          | 0 -> is_number_store f (load_word f row)
+          | _ -> true
+    )
+
+let is_store : u32 -> bool :=
+  | op -> match op with
+    | 28 -> true
+    | 30 -> true
+    | 32 -> true
+    | 62 -> true
+    | _  -> false
+
+let header_blocks : bytes -> u32 -> u32 -> u32 :=
+  | f k count -> match k < count with
+    | false -> 0
+    | true  -> (
+      let _ := header_walk f (fp_first f k) 0;
+      header_blocks f (k + 1) count
+    )
+
+// A literal and a sum leave their instruction at their value, for the addresses.
+let header_walk : bytes -> u32 -> u32 -> u32 :=
+  | f idx known -> match idx with
+    | 0 -> 0
+    | _ -> (
+      let row  := ir_inst_row idx;
+      let next := load_word f row;
+      let op   := load_word f (row + 4);
+      let some := match true with
+        | _ when op - 1 < 1     -> note_address f row idx known
+        | _ when op = op_add    -> note_address f row idx known
+        | _ when op = op_load32 -> match load_word f (row + 12) with
+          | 1 -> header_read f row known
+          | _ -> known
+        | _ when is_store op    -> known * load_word f (row + 16)
+        | _ when keeps_memory op -> known
+        | _                      -> 0;
+      header_walk f next some
+    )
+
+let note_address : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f row idx known -> (
+    let _ := store_word f (ir_vnum_base + 4 * load_word f (row + 20)) idx;
+    known
+  )
+
+// What computes, loads or checks.
+let keeps_memory : u32 -> bool :=
+  | op -> match true with
+    | _ when op < op_call           -> true
+    | _ when op - op_const_f32 < 18 -> true
+    | _ when op = op_load8          -> true
+    | _ when op = op_load16         -> true
+    | _ when op = op_load64         -> true
+    | _ when op = op_check          -> true
+    | _ when op = op_mul_high       -> true
+    | _ when op = op_same           -> true
+    | _                             -> false
+
+// The same word again stands for the first read of it.
+let header_read : bytes -> u32 -> u32 -> u32 :=
+  | f row known -> (
+    let (base, off) := header_place f (load_word f (row + 8));
+    match header_find f base off known with
+      | 0 when known = header_most -> known
+      | 0 -> (
+        let at := header_rows + 12 * known;
+        let _  := store_word f at base;
+        let _  := store_word f (at + 4) off;
+        let _  := store_word f (at + 8) (load_word f (row + 20));
+        known + 1
+      )
+      | n -> (
+        let _ := store_word f (row + 4) op_same;
+        let _ := store_word f (row + 8) (load_word f (header_rows + 12 * n - 4));
+        known
+      )
+  )
+
+// One more than the number of the row, or 0.
+let header_find : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f base off left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let at := header_rows + 12 * (left - 1);
+      match true with
+        | _ when 0 < load_word f at - base      -> header_find f base off (left - 1)
+        | _ when 0 < load_word f (at + 4) - off -> header_find f base off (left - 1)
+        | _                                     -> left
+    )
+
+// An address as a value and a literal behind it.
+let header_place : bytes -> u32 -> (u32, u32) :=
+  | f vid -> match load_word f (ir_vnum_base + 4 * vid) with
+    | 0   -> (vid, 0)
+    | idx -> (
+      let row := ir_inst_row idx;
+      match load_word f (ir_vnum_base + 4 * load_word f (row + 12)) with
+        | _ when 0 < load_word f (row + 4) - op_add -> (vid, 0)
+        | 0 -> (vid, 0)
+        | number -> match load_word f (ir_inst_row number + 4) with
+          | 1 -> (load_word f (row + 8), load_word f (ir_inst_row number + 8))
+          | _ -> (vid, 0)
+    )

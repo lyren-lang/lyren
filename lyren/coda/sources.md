@@ -152,6 +152,9 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
    `stack.array`), places (`x`, `p.f`, `xs[i]`, assignments), and slices
    (`xs[a..b]`, `slice.len`/`get`/`at`). [exchanges.lyr](exchanges.lyr) lowers
    `mem.replace` and `mem.swap` for the same places.
+   [header_words.lyr](header_words.lyr) keeps the buffer and the length of a vec over a
+   store of a number, as in `xs[i] := a; xs[i + 1] := b`. The types tell that such a store
+   never writes a header, which Coda cannot see. It looks at one block at a time.
 15. [vecs.lyr](vecs.lyr) implements arena providers (`arena n`),
     growable vecs (`vec.empty_in`/`push`/`append`/`pop`/`truncate`/`len`/`capacity`/`view`),
     and general `len`. [vec_turns.lyr](vec_turns.lyr) has `vec.turn` and `vec.pour`, and
