@@ -5,10 +5,14 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 
-// What byte 9 of the row says of let best := mut (ref a), where a is an owner. An input that
-// lends best views the same and has no such mark, as a write there would change its own view
-// alone. A unit that follows pointers has none either.
+// What byte 9 of the row says of let best := mut (ref a), where a is an owner. A unit that
+// follows pointers has no such mark.
 let view_changes := 3
+
+// An input that lends best alone, as p of put best (ref b), views the same. It keeps the
+// index of best, plus one, in the place of its arenas, and a write goes on to best. That
+// index is zero once a pause has moved the bindings.
+let view_lent := 4
 
 let name_view : bytes -> u32 -> u32 -> u32 -> u32 :=
   | v name value at -> (
@@ -34,11 +38,87 @@ let lends_again : bytes -> bytes -> u32 -> u32 -> bool :=
       | 0     -> false
       | found -> match run_binding_state v (found - 1) = held_view with
         | false -> false
-        | true  -> get (v, run_binding_row (found - 1) + 9) = view_changes
+        | true  -> reaches_name v (found - 1)
 
 let name_again : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v place given -> (
     let index := lookup_binding b v place (run_binding_count v) - 1;
-    let _     := store_word v (run_binding_row index + 4) (lent_value v given);
+    let _     := view_again v index (lent_value v given);
     shared_value shared_unit
   )
+
+// Whether the local itself changes its view, or an input leads to it.
+let reaches_name : bytes -> u32 -> bool :=
+  | v index -> match get (v, run_binding_row index + 9) with
+    | 3 -> true
+    | 4 -> match viewed_name v index with
+      | 0    -> false
+      | next -> reaches_name v (next - 1)
+    | _ -> false
+
+let view_again : bytes -> u32 -> u32 -> u32 :=
+  | v index value -> (
+    let _ := store_word v (run_binding_row index + 4) value;
+    match get (v, run_binding_row index + 9) = view_lent with
+      | true  -> view_again v (viewed_name v index - 1) value
+      | false -> 0
+  )
+
+let viewed_name : bytes -> u32 -> u32 :=
+  | v index -> load_word v (run_binding_row index + 12)
+
+// The newest binding is the input that got this argument. Give zero.
+let lend_view : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v pattern argument -> (
+    let place := inside_parentheses b argument;
+    let found := match true with
+      | _ when opposite (run_marked v mark_updates)     -> 0
+      | _ when opposite (node_kind b place = tree_name) -> 0
+      | _ -> match input_shape b v pattern % 4 = reads_writes with
+        | true  -> local_use b v place
+        | false -> 0;
+    let mark := match found with
+      | 0 -> 0
+      | _ -> get (v, run_binding_row (found - 1) + 9);
+    match mark - view_changes < 2 with
+      | false -> 0
+      | true  -> (
+        let row := run_binding_row (run_binding_count v - 1);
+        let _   := put (v, row + 9, view_lent);
+        let _   := store_word v (row + 12) found;
+        0
+      )
+  )
+
+// The names from base up to from end with a tail call, and the rows from there on move to
+// base. An input that led to such a name leads to where that led.
+let settle_views : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v from count base -> match run_marked v mark_updates with
+    | false -> 0
+    | true  -> settle_rows v from count from base
+
+let settle_rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | v index count from base -> match index = count with
+    | true  -> 0
+    | false -> (
+      let _ := match get (v, run_binding_row index + 9) = view_lent with
+        | false -> 0
+        | true  -> store_word v (run_binding_row index + 12)
+          (settled_link v (viewed_name v index) from base);
+      settle_rows v (index + 1) count from base
+    )
+
+let settled_link : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v link from base -> match true with
+    | _ when link < base + 1 -> link
+    | _ when from < link     -> link - from + base
+    | _ -> match get (v, run_binding_row (link - 1) + 9) = view_lent with
+      | true  -> settled_link v (viewed_name v (link - 1)) from base
+      | false -> 0
+
+// Whether an input keeps others from the owner that it holds. One that lends a view keeps
+// them from the name alone.
+let claims_owner : bytes -> u32 -> u32 -> bool :=
+  | v permission index -> match permission = reads_writes with
+    | true  -> opposite (get (v, run_binding_row index + 9) = view_lent)
+    | false -> false
