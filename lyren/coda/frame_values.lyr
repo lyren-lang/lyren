@@ -1,0 +1,455 @@
+// Turn small places of the frame into values: the flags of drops.lyr, which say on each path
+// whether an arm has moved an owner, a `mut` number or handle and the parts of a small `mut`
+// record. While a function is lowered each of them has a place, since no block knows yet
+// what comes behind it. Once all blocks are there, those of frame_places.lyr need none:
+// each load is the value that the last store left.
+//
+// A block with a single way in takes what the block in front of it knows. Any other block
+// has an input for each place that it, or one behind it, still reads. A frame that ends in
+// slots which went is shorter, and one that has no others goes.
+//
+// All of them stay if the tables of builder.lyr have no room for the inputs.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// A word for each block: the one in front of it plus one, or fv_joined. fv_passed is on top
+// of that behind the scan of the block.
+let fv_ways := fp_stop
+
+// Each block has a word for each place, the value there at its end plus one.
+let fv_held  := fv_ways + 4 * ir_block_limit
+
+let fv_cells := 4192
+
+// And a byte: fv_read if the block needs the value from in front of it, fv_kept if a store
+// of its own comes first.
+let fv_needs  := fv_held + 4 * fv_cells
+
+let fv_read   := 1
+
+let fv_kept   := 2
+
+let fv_joined := 65535
+
+let fv_passed := 65536
+
+// The result is the operand. It is no instruction of the module, see w2_number_insts.
+let op_same := 98
+
+let places_to_values : bytes -> bytes -> u32 -> u32 :=
+  | e f at -> match elaborate_failed e with
+    | true  -> 0
+    | false -> (
+      let count := load_word f ir_emit_count_off;
+      let most  := match fv_cells / larger 1 (load_word f ir_blk_count_off) with
+        | few when few < fp_most -> few
+        | _                      -> fp_most;
+      match fp_find f count most with
+        | 0 -> 0
+        | n -> (
+          let _ := fv_clear f n;
+          let _ := fv_scan f n 0 count;
+          let _ := fv_settle f n count;
+          match fv_fits f n count with
+            | false -> 0
+            | true  -> (
+              let _ := fv_begin e f n 0 at;
+              let _ := fv_open e f n 0 count at;
+              let _ := fv_walk e f n 0 count at;
+              fv_shrink f 0 (load_word f fp_slot_count)
+            )
+        )
+    )
+
+let fv_clear : bytes -> u32 -> u32 :=
+  | f n -> (
+    let blocks := load_word f ir_blk_count_off;
+    let _      := fr_zero_words f fv_ways 0 blocks;
+    let _      := fr_zero_words f fv_held 0 (blocks * n);
+    fr_zero_words f fv_needs 0 (blocks * n / 4 + 1)
+  )
+
+// What each block does with the places, and how it is reached.
+let fv_scan : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f n k count -> match k < count with
+    | false -> 0
+    | true  -> (
+      let blk := load_word f (ir_emit_base + 4 * k);
+      let row := ir_blk_row blk;
+      let way := fv_ways + 4 * blk;
+      let _   := store_word f way (load_word f way + fv_passed);
+      let _   := fv_scan_insts f n blk (load_word f (row + 12));
+      let _   := fv_scan_edges f blk row 0;
+      fv_scan f n (k + 1) count
+    )
+
+let fv_scan_insts : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f n blk idx -> match idx with
+    | 0 -> 0
+    | _ -> (
+      let row := ir_inst_row idx;
+      let _   := match fp_place_of f row with
+        | 0 -> 0
+        | i -> match get (f, fv_need_at n blk (i - 1)) with
+          | 0 when 16 < fp_width (load_word f (row + 4)) ->
+            put (f, fv_need_at n blk (i - 1), fv_kept)
+          | 0 -> put (f, fv_need_at n blk (i - 1), fv_read)
+          | _ -> 0;
+      fv_scan_insts f n blk (load_word f row)
+    )
+
+let fv_need_at : u32 -> u32 -> u32 -> u32 :=
+  | n blk i -> fv_needs + n * blk + i
+
+// A block that the scan passed already is the head of a loop, or stands in front of its way
+// in. Nothing is known of the values there yet.
+let fv_scan_edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f blk row j -> match fv_edge f row j with
+    | 0    -> 0
+    | edge -> (
+      let way := fv_ways + 4 * load_word f edge;
+      let _   := match load_word f way with
+        | 0 -> store_word f way (blk + 1)
+        | w when fv_passed - 1 < w -> store_word f way (fv_passed + fv_joined)
+        | _                        -> store_word f way fv_joined;
+      fv_scan_edges f blk row (j + 1)
+    )
+
+// The place of the j-th way out of a block, or 0. There stand the block that it leads to,
+// where the list of its values starts and how many it has.
+let fv_edge : bytes -> u32 -> u32 -> u32 :=
+  | f row j -> match load_word f (row + 20) with
+    | kind when kind = end_jump   -> match j with
+      | 0 -> row + 24
+      | _ -> 0
+    | kind when kind = end_switch -> match load_word f (row + 32) with
+      | cases when j < cases -> ir_case_row (load_word f (row + 28) + j) + 4
+      | cases when j = cases -> row + 36
+      | _                    -> 0
+    | _                           -> 0
+
+// A block needs a value if one behind it does and no store comes first. Each round goes from
+// the last block to the first, so only a loop takes another one that changes something.
+let fv_settle : bytes -> u32 -> u32 -> u32 :=
+  | f n count -> match fv_settle_blocks f n count 0 with
+    | 0 -> 0
+    | _ -> fv_settle f n count
+
+let fv_settle_blocks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f n k changes -> match k with
+    | 0 -> changes
+    | _ -> (
+      let blk := load_word f (ir_emit_base + 4 * (k - 1));
+      fv_settle_edges f n blk (ir_blk_row blk) 0 changes
+        |> fv_settle_blocks f n (k - 1)
+    )
+
+let fv_settle_edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f n blk row j changes -> match fv_edge f row j with
+    | 0    -> changes
+    | edge -> fv_settle_places f n blk (load_word f edge) 0 changes
+      |> fv_settle_edges f n blk row (j + 1)
+
+let fv_settle_places : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f n blk next i changes -> match i < n with
+    | false -> changes
+    | true  -> match get (f, fv_need_at n blk i) with
+      | 0 when get (f, fv_need_at n next i) = fv_read -> (
+        let _ := put (f, fv_need_at n blk i, fv_read);
+        fv_settle_places f n blk next (i + 1) (changes + 1)
+      )
+      | _ -> fv_settle_places f n blk next (i + 1) changes
+
+// Whether the tables have room. What a frame takes at the start and in front of each end
+// still comes.
+let fv_fits : bytes -> u32 -> u32 -> bool :=
+  | f n count -> (
+    let (inputs, values, widest, masks) := fv_sum f n 0 count (0, 0, 0, 0);
+    let more := inputs + masks + n + count + 16;
+    match true with
+      | _ when 0 < fv_way f (load_word f ir_emit_base) -> false
+      | _ when 128 < widest -> false
+      | _ when ir_atype_limit < load_word f ir_atype_count_off + inputs   -> false
+      | _ when ir_inst_limit < load_word f ir_inst_count_off + more       -> false
+      | _ when ir_vid_limit < load_word f ir_vid_count_off + more + masks -> false
+      | _ -> load_word f ir_vlist_count_off + values < ir_vlist_limit
+  )
+
+// The inputs that fv_open adds or moves, the values on all ways to them, the most inputs of
+// one block and the masks.
+let fv_sum :
+  bytes -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) -> (u32, u32, u32, u32) :=
+  | f n k count sums -> match k < count with
+    | false -> sums
+    | true  -> (
+      let (inputs, values, widest, masks) := sums;
+      let blk  := load_word f (ir_emit_base + 4 * k);
+      let row  := ir_blk_row blk;
+      let own  := fv_inputs_of f n blk;
+      let more := values + fv_sum_edges f n row 0 0;
+      let bits := masks + fv_sum_masks f (load_word f (row + 12)) 0;
+      fv_sum f n (k + 1) count (inputs + own, more, larger widest own, bits)
+    )
+
+// How many inputs a block gets in all, or 0 if it keeps what it has. The first one has those
+// of the function. No path comes to another one without a way in.
+let fv_inputs_of : bytes -> u32 -> u32 -> u32 :=
+  | f n blk -> match fv_way f blk with
+    | _ when blk = load_word f ir_emit_base -> 0
+    | way when way = 0         -> fv_all_inputs f n blk
+    | way when way = fv_joined -> fv_all_inputs f n blk
+    | _                        -> 0
+
+let fv_way : bytes -> u32 -> u32 :=
+  | f blk -> load_word f (fv_ways + 4 * blk) % fv_passed
+
+let fv_all_inputs : bytes -> u32 -> u32 -> u32 :=
+  | f n blk -> match fv_count f n blk 0 with
+    | 0 -> 0
+    | c -> load_word f (ir_blk_row blk + 4) + c
+
+// How many values a block needs from in front of it.
+let fv_count : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f n blk i -> match i < n with
+    | false -> 0
+    | true  -> match get (f, fv_need_at n blk i) = fv_read with
+      | true  -> 1 + fv_count f n blk (i + 1)
+      | false -> fv_count f n blk (i + 1)
+
+let fv_sum_edges : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f n row j sum -> match fv_edge f row j with
+    | 0    -> sum
+    | edge -> sum + fv_inputs_of f n (load_word f edge) |> fv_sum_edges f n row (j + 1)
+
+let fv_sum_masks : bytes -> u32 -> u32 -> u32 :=
+  | f idx sum -> match idx with
+    | 0 -> sum
+    | _ -> (
+      let row  := ir_inst_row idx;
+      let more := match fv_mask f row with
+        | 0 -> 0
+        | _ -> 1;
+      fv_sum_masks f (load_word f row) (sum + more)
+    )
+
+// The bits that a narrow store keeps, or 0.
+let fv_mask : bytes -> u32 -> u32 :=
+  | f row -> match load_word f (row + 4) with
+    | 30 -> 255
+    | 62 -> 65535
+    | _  -> 0
+
+// A place that is read on a way without a store has zero there.
+let fv_begin : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f n i at -> match i < n with
+    | false -> 0
+    | true  -> (
+      let first := load_word f ir_emit_base;
+      let _     := match get (f, fv_need_at n first i) = fv_read with
+        | false -> 0
+        | true  -> (
+          let zero := ir_alloc_vids e f 1 at;
+          let op   := match fp_bytes f i with
+            | 8 -> op_const64
+            | _ -> op_const32;
+          let _ := ir_prepend_inst e f first op 0 0 0 zero 1 at;
+          store_word f (fv_held_at n first i) (zero + 1)
+        );
+      fv_begin e f n (i + 1) at
+    )
+
+let fv_held_at : u32 -> u32 -> u32 -> u32 :=
+  | n blk i -> fv_held + 4 * (n * blk + i)
+
+// Give the blocks their inputs. All inputs of a block have numbers in a row, so those that
+// it had get new ones, and the old ones are the same values.
+let fv_open : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f n k count at -> match k < count with
+    | false -> 0
+    | true  -> (
+      let blk := load_word f (ir_emit_base + 4 * k);
+      let _   := match fv_inputs_of f n blk with
+        | 0   -> 0
+        | all -> fv_open_block e f n blk all at;
+      fv_open e f n (k + 1) count at
+    )
+
+let fv_open_block : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f n blk all at -> (
+    let row   := ir_blk_row blk;
+    let types := load_word f ir_atype_count_off;
+    let had   := load_word f (row + 4);
+    let first := ir_alloc_vids e f all at;
+    let _     := fv_move_inputs e f blk had first at;
+    let _     := fv_types e f n blk 0 at;
+    let _     := store_word f row types;
+    let _     := store_word f (row + 4) all;
+    let _     := store_word f (row + 8) first;
+    fv_hold_inputs f n blk 0 (first + had + 1)
+  )
+
+let fv_move_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f blk had first at -> fv_move_from e f blk 0 had first at
+
+let fv_move_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f blk i had first at -> match i < had with
+    | false -> 0
+    | true  -> (
+      let row := ir_blk_row blk;
+      let _   := ir_push_atype e f (ir_atype_get f (load_word f row + i)) at;
+      let old := load_word f (row + 8) + i;
+      let _   := ir_prepend_inst e f blk op_same (first + i) 0 0 old 1 at;
+      fv_move_from e f blk (i + 1) had first at
+    )
+
+let fv_types : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f n blk i at -> match i < n with
+    | false -> 0
+    | true  -> (
+      let type := match fp_bytes f i with
+        | 8 -> coda_i64
+        | _ -> coda_i32;
+      let _ := match get (f, fv_need_at n blk i) = fv_read with
+        | true  -> ir_push_atype e f type at
+        | false -> 0;
+      fv_types e f n blk (i + 1) at
+    )
+
+// The value of each place at the start, which is there for the walk.
+let fv_hold_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f n blk i value -> match i < n with
+    | false -> 0
+    | true  -> match get (f, fv_need_at n blk i) = fv_read with
+      | false -> fv_hold_inputs f n blk (i + 1) value
+      | true  -> (
+        let _ := store_word f (fv_held_at n blk i) value;
+        fv_hold_inputs f n blk (i + 1) (value + 1)
+      )
+
+// Take out the stores and loads, and add the values to each way into a block with inputs.
+let fv_walk : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f n k count at -> match k < count with
+    | false -> 0
+    | true  -> (
+      let blk := load_word f (ir_emit_base + 4 * k);
+      let row := ir_blk_row blk;
+      let _   := match fv_way f blk with
+        | 0 -> 0
+        | way when way = fv_joined -> 0
+        | way -> fv_take f n (way - 1) blk 0;
+      let _ := fv_walk_insts e f n blk 0 (load_word f (row + 12)) at;
+      let _ := fv_walk_edges e f n blk row 0 at;
+      fv_walk e f n (k + 1) count at
+    )
+
+let fv_take : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | f n from blk i -> match i < n with
+    | false -> 0
+    | true  -> (
+      let _ := load_word f (fv_held_at n from i) |> store_word f (fv_held_at n blk i);
+      fv_take f n from blk (i + 1)
+    )
+
+// `last` is the instruction in front of the next one that stays.
+let fv_walk_insts : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f n blk last idx at -> match idx with
+    | 0 -> store_word f (ir_blk_row blk + 16) last
+    | _ -> (
+      let row  := ir_inst_row idx;
+      let next := load_word f row;
+      let here := match fp_place_of f row with
+        | 0 -> idx
+        | i -> match fp_width (load_word f (row + 4)) < 16 with
+          | false -> (
+            let _ := fv_leave_memory f;
+            fv_take_store e f blk last idx (fv_held_at n blk (i - 1)) at
+          )
+          | true  -> (
+            let _     := fv_leave_memory f;
+            let _     := store_word f (row + 4) op_same;
+            let value := load_word f (fv_held_at n blk (i - 1)) - 1;
+            let _     := store_word f (row + 8) value;
+            idx
+          );
+      fv_walk_insts e f n blk here next at
+    )
+
+// A store goes. One of a byte or of two leaves a mask for those bits behind, since a load
+// of them has nothing above. Return the instruction that is the last one then.
+let fv_take_store : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f blk last idx held at -> (
+    let row   := ir_inst_row idx;
+    let value := load_word f (row + 12);
+    match fv_mask f row with
+      | 0    -> (
+        let _ := store_word f held (value + 1);
+        let _ := fv_link f blk last (load_word f row);
+        last
+      )
+      | mask -> (
+        let bits := ir_alloc_vids e f 2 at;
+        let _    := ir_new_inst f idx op_const32 mask 0 0 bits 1 |> fv_link f blk last;
+        let _    := store_word f (row + 4)  op_and;
+        let _    := store_word f (row + 8)  value;
+        let _    := store_word f (row + 12) bits;
+        let _    := store_word f (row + 16) 0;
+        let _    := store_word f (row + 20) (bits + 1);
+        let _    := store_word f (row + 24) 1;
+        let _    := store_word f held (bits + 2);
+        idx
+      )
+  )
+
+let fv_link : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | f blk last idx -> match last with
+    | 0 -> store_word f (ir_blk_row blk + 12) idx
+    | _ -> store_word f (ir_inst_row last) idx
+
+let fv_walk_edges : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f n blk row j at -> match fv_edge f row j with
+    | 0    -> 0
+    | edge -> (
+      let to := load_word f edge;
+      let _  := match fv_inputs_of f n to with
+        | 0 -> 0
+        | _ -> (
+          let start := ir_vlist_start f;
+          let _     := ir_vlist_push_range e f (load_word f (edge + 4))
+            (load_word f (edge + 8)) at;
+          let _ := fv_push_values e f n blk to 0 at;
+          let _ := store_word f (edge + 4) start;
+          store_word f (edge + 8) (load_word f (ir_blk_row to + 4))
+        );
+      fv_walk_edges e f n blk row (j + 1) at
+    )
+
+let fv_push_values :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f n blk to i at -> match i < n with
+    | false -> 0
+    | true  -> (
+      let _ := match get (f, fv_need_at n to i) = fv_read with
+        | true  -> ir_vlist_push e f (load_word f (fv_held_at n blk i) - 1) at
+        | false -> 0;
+      fv_push_values e f n blk to (i + 1) at
+    )
+
+let fv_leave_memory : bytes -> u32 :=
+  | f -> store_word f ir_uses_mem_off (load_word f ir_uses_mem_off - 1)
+
+// Give back the end of the frame as long as a slot that went had it.
+let fv_shrink : bytes -> u32 -> u32 -> u32 :=
+  | f i n -> match i < n with
+    | false -> 0
+    | true  -> (
+      let slot := fp_slots + 12 * i;
+      let last := load_word f (slot + 4) = load_word f fr_used_off;
+      match load_word f (slot + 8) with
+        | 1 when last -> (
+          let _ := fv_leave_memory f;
+          let _ := store_word f fr_used_off (load_word f slot);
+          fv_shrink f 0 n
+        )
+        | _           -> fv_shrink f (i + 1) n
+    )
