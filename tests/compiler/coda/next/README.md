@@ -43,6 +43,15 @@ must stop the replay there and leave `arith_u8_wrap` in `case.name`.
 
 ## Pipeline stages
 
+For a library `main`, [the graph evaluator](../../../../coda/graph/README.md)
+prints each result word as a signed integer. The Lyren evaluator and
+Wasmtime print a `u32` as unsigned. Suite 75 and the [WASI lane tests](../../../../.x/lane_tests.lyr)
+[read each word](words.lyr) before comparing it with the signed spelling.
+For example, `lane_octets` in [lane_mask_programs.txt](lane_mask_programs.txt)
+returns `2879692184`, recorded as `-1415275112` in [lane_cases.txt](lane_cases.txt).
+In `logged_words` in [effect_programs.txt](effect_programs.txt), the comparison
+applies to each field of the tuple. The log keeps its original text.
+
 1. **Interpreter equivalence**: [programs.txt](programs.txt) (plus [float_programs.txt](float_programs.txt), [atomic_programs.txt](atomic_programs.txt), [instance_programs.txt](instance_programs.txt)) runs `lsp_parse` (`I`), `lsp_check` (`M`), `lsp_settle` (`C`), `next_coda`, and `//coda/graph:verify`, matching `//coda/graph:evaluate` against `next_run` + `next_observe` (details in [program_cases.md](program_cases.md)).
 2. **Pass, 32-bit, Wasm & vector checks**: [cases.txt](cases.txt) runs `evaluate`, `optimize` + `verify`, `halves` (no `i64`), and `compile` + Wasm engine; [float_cases.txt](float_cases.txt), [ref_cases.txt](ref_cases.txt), and [atomic_cases.txt](atomic_cases.txt) skip `halves`. [lane_cases.txt](lane_cases.txt) ([vectors](../../../../lyren/elaborate/lanes.md)) runs before/after `optimize`, natively on x86-64, and in Wasmtime via [lane_tests.lyr](../../../../.x/lane_tests.lyr): `lane_wide` (256/512-bit), `lane_features` ([AVX2](../../../../lyren/coda/README.md#features-of-the-processor)), `lane_counts` (17 lanes: nine 1s, seven 2s, one 3 -> no zero; 17 equal self-cmp; 3-lane mask vs. `4294967295` and `0`), `lane_joined` of [lane_mask_programs.txt](lane_mask_programs.txt) (`any` and `all` over three whole words and half of a fourth, where the key 0 equals only the padding), and `lane_scan` (16-byte JSON string scanner: first/last lane, second block, tail, outside quotes, `block` raw comparison, bytes `≥ 128` unsigned).
 3. **Native library runs**: [native_cases.txt](native_cases.txt) wraps via [wrap.lyr](../machine/wrap.lyr), lowers with `//coda/targets:x64_linux`, executes natively, and matches `evaluate`.
