@@ -21,6 +21,8 @@ let env.package.graph.flow
 
 let env.package.graph.stand
 
+let env.package.graph.starts
+
 let env.package.graph.nest
 
 // The greatest mark of a function that can take the place of a call here, or 0 if all can.
@@ -97,12 +99,14 @@ let each : bytes -> u32 -> u32 -> u32 :=
       each b reached (left - 1)
     )
 
-// A call to the function at hand is a way back to its first block.
+// A call or tail call to the function at hand is a way back to its first block.
 let calls_itself : bytes -> u32 -> u32 -> bool :=
   | b last at -> (
     let open := code.next_open b at;
     match open with
-      | _ when open = last -> false
+      | _ when open = last -> match code.operation b last with
+        | 25 -> cells.load b (last + 2) = stand.name b
+        | _  -> false
       | _ -> match code.operation b open with
         | 21 when cells.load b (open + 2) = stand.name b -> true
         | _ -> code.after b open |> calls_itself b last
@@ -142,13 +146,215 @@ let {pub} enter : bytes -> u32 -> u32 :=
     | k when k < in_loop -> cells.store b inside 0
     | _                  -> cells.store b inside (n + 1)
 
-// Whether a regular (non-tail) call stands in the blocks from one place to another.
-let {pub} has_calls : bytes -> u32 -> u32 -> bool :=
+// Whether any call (regular, tail, indirect or spawn) stands in the blocks from one
+// place to another.
+let {pub} has_any_call : bytes -> u32 -> u32 -> bool :=
   | b at stop -> match at with
     | _ when at = stop -> false
     | _ -> (
       let open := code.after_list b at |> code.next_open b;
       match code.after b open with
-        | next when next = open -> has_calls b (code.after_ending b open) stop
+        | next when next = open -> match code.operation b open with
+          | 25 -> true
+          | 64 -> true
+          | _  -> has_any_call b (code.after_ending b open) stop
         | _                     -> true
     )
+
+// Whether an acyclic function is a small loop-inlining helper: either a pure leaf
+// (0 calls) with a return, or a fast-path accessor with at most one call whose
+// call-free path from block 0 reaches a return block that accesses memory.
+let {pub} has_fast_return : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b start count weight max_cold_w ->
+    fast_block b start 0 count 1 0 weight max_cold_w false false
+
+let fast_block :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> bool -> bool :=
+  | b at n count reach seen weight max_cold_w found mem_ret -> match n = count with
+    | true  -> match seen with
+      | 0 -> found
+      | _ -> mem_ret
+    | false -> (
+      let (last, in_block, has_mem) :=
+        code.after_list b at |> scan_block_calls b 0 false;
+      let op   := code.operation b last;
+      let tail := match op with
+        | 25 -> 1
+        | 64 -> 1
+        | _  -> 0;
+      let total := seen + in_block + tail;
+      match total with
+        | _ when 1 < total           -> false
+        | 1 when max_cold_w < weight -> false
+        | 1 when 8 < count           -> false
+        | _ -> (
+          let bit  := bit_of n;
+          let live := match bit with
+            | 0 -> false
+            | _ -> reach / bit % 2 = 1;
+          let (next_reach, next_found, next_mem) :=
+            advance_fast b last op in_block live has_mem reach found mem_ret;
+          fast_block b (code.after_ending b last) (n + 1) count next_reach
+            total weight max_cold_w next_found next_mem
+        )
+    )
+
+let advance_fast :
+  bytes -> u32 -> u32 -> u32 -> bool -> bool -> u32 -> bool -> bool
+    -> (u32, bool, bool) :=
+  | b last op in_block live has_mem reach found mem_ret -> (
+    let got_mem := match has_mem with
+      | true  -> true
+      | false -> mem_ret;
+    match live with
+      | false -> (reach, found, mem_ret)
+      | true  -> match in_block with
+        | 0 -> match op with
+          | 22 -> (reach, true, got_mem)
+          | _ when op - 23 < 2 -> (
+            let (edge, left) := code.first_edge b last;
+            (mark_edges b edge left reach, found, mem_ret)
+          )
+          | _                  -> (reach, found, mem_ret)
+        | _ -> (reach, found, mem_ret)
+  )
+
+let scan_block_calls : bytes -> u32 -> bool -> u32 -> (u32, u32, bool) :=
+  | b calls has_mem at -> (
+    let op   := code.operation b at;
+    let next := code.after     b at;
+    match next = at with
+      | true  -> (at, calls, has_mem)
+      | false -> (
+        let mem := match has_mem with
+          | true  -> true
+          | false -> is_mem_op op;
+        match op with
+          | 21 -> scan_block_calls b (calls + 1) mem next
+          | 63 -> scan_block_calls b (calls + 1) mem next
+          | 70 -> scan_block_calls b (calls + 1) mem next
+          | _  -> scan_block_calls b calls mem next
+      )
+  )
+
+let is_mem_op : u32 -> bool :=
+  | op -> match op with
+    | _ when op - 27 < 2 -> true
+    | _ when op - 33 < 2 -> true
+    | _ when op - 40 < 4 -> true
+    | _                  -> false
+
+let mark_edges : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b edge left reach -> match left with
+    | 0 -> reach
+    | _ -> (
+      let (following, rest) := code.next_edge b edge left;
+      let bit  := cells.load b edge |> bit_of;
+      let next := match bit with
+        | 0 -> reach
+        | _ when reach / bit % 2 = 0 -> reach + bit
+        | _                          -> reach;
+      mark_edges b following rest next
+    )
+
+let bit_of : u32 -> u32 :=
+  | n -> match n with
+    | 0             -> 1
+    | _ when n < 11 -> 2 * bit_of (n - 1)
+    | _             -> 0
+
+// Count regular calls that lie inside the loop block span [min_head, max_tail] of each
+// function, storing two bytes per callee in `table`.
+let {pub} count_loop_calls : bytes -> u32 -> u32 -> u32 :=
+  | b table count -> (
+    let _ := cells.clear b table (table + 2 * names.count b);
+    tally_loops b table count
+  )
+
+let tally_loops : bytes -> u32 -> u32 -> u32 :=
+  | b table left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let at     := starts.at b (left - 1);
+      let f      := cells.load b at;
+      let list   := code.blocks b at;
+      let blocks := cells.load b list;
+      let (head, tail) := loop_span b f (list + 2) 0 blocks 65535 0;
+      let _ := match head < 65535 with
+        | false -> 0
+        | true  -> add_loop_calls b table (list + 2) 0 head tail;
+      tally_loops b table (left - 1)
+    )
+
+let loop_span : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b f at n blocks head tail -> match n = blocks with
+    | true  -> (head, tail)
+    | false -> (
+      let (last, self) := code.after_list b at |> scan_self b f;
+      let back_self := match self with
+        | true  -> true
+        | false -> match code.operation b last with
+          | 25 -> cells.load b (last + 2) = f
+          | _  -> false;
+      let (head0, tail0) := match back_self with
+        | true  -> (0, n)
+        | false -> (head, tail);
+      let (edge, left) := code.first_edge b last;
+      let (head1, tail1) := edge_span b edge left n head0 tail0;
+      loop_span b f (code.after_ending b last) (n + 1) blocks head1 tail1
+    )
+
+let scan_self : bytes -> u32 -> u32 -> (u32, bool) :=
+  | b f at -> (
+    let open := code.next_open b at;
+    let next := code.after     b open;
+    match next = open with
+      | true  -> (open, false)
+      | false -> match code.operation b open with
+        | 21 when cells.load b (open + 2) = f -> (code.ending b next, true)
+        | _                                   -> scan_self b f next
+  )
+
+let edge_span : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b edge left n head tail -> match left with
+    | 0 -> (head, tail)
+    | _ -> (
+      let (following, rest) := code.next_edge b edge left;
+      let target := cells.load b edge;
+      let (next_head, next_tail) := match n < target with
+        | true  -> (head, tail)
+        | false -> match target < head with
+          | true  -> (target, n)
+          | false -> (head,   n);
+      edge_span b following rest n next_head next_tail
+    )
+
+let add_loop_calls : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b table at n head tail -> match tail < n with
+    | true  -> 0
+    | false -> (
+      let body := code.after_list b at;
+      let last := match n < head with
+        | true  -> code.ending b body
+        | false -> count_calls_in b table body;
+      add_loop_calls b table (code.after_ending b last) (n + 1) head tail
+    )
+
+let count_calls_in : bytes -> u32 -> u32 -> u32 :=
+  | b table at -> (
+    let open := code.next_open b at;
+    let next := code.after     b open;
+    match next = open with
+      | true  -> open
+      | false -> (
+        let _ := match code.operation b open with
+          | 21 -> (
+            let place := table + 2 * cells.load b (open + 2);
+            match cells.load b place with
+              | 65535 -> 0
+              | cur   -> cells.store b place (cur + 1)
+          )
+          | _  -> 0;
+        count_calls_in b table next
+      )
+  )

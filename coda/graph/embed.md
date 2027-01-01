@@ -106,22 +106,33 @@ A function always goes there up to a weight of 20 and not of 10. One that checks
 and writes a field weighs 12.
 
 For a larger module (at least 80,000 units of work), `absorb` keeps the single-scale limits
-and caps per-pass growth to a twelfth of the module's work (and the remaining space in the
+and caps per-pass growth to a sixteenth of the module's work (and the remaining space in the
 code buffer, leaving a 128 KiB margin for rewrites and later passes), while avoiding the cliff
-for small accessors:
+for small cross-module and loop helpers:
 
 - Small leaf functions (no calls, up to 8 blocks and weight 28) count at a third of their
-  weight so bounds-guarded `vec` and table accessors still inline everywhere and take priority
-  in tight budgets.
+  weight so bounds-guarded `vec` and table accessors still inline everywhere when their fanout
+  fits within a tenth of the pass budget, and take priority in tight budgets.
 - A function that only counts the bits of a word weighs 3, in `embed` too.
   [tally.lyr](tally.lyr) knows it by its last operations, the product and the shift that add
   up the bytes. A lowerer makes one or two instructions of it, so no copy is dear, and a
   call costs more. `leading_zeros` of `u64` weighs 27 by its instructions and a third of
   that as a leaf, which the budget of a large module often refused. The operations stay
   arithmetic, so each target still finds them in [bit_counts](../machine/bit_counts.lyr).
-- Heavier small accessors without regular calls (up to 10 blocks and weight 40, such as
-  accessors whose cold error paths end in tail calls) keep their mark for calls inside loops
-  (`guest_marks.in_loops`) when they have too many calls to inline everywhere.
+- Small loop helpers keep their mark for calls inside loops (`guest_marks.in_loops`) when
+  they are too heavy or have too many calls to inline everywhere, or when everywhere-inlining
+  overflows the pass growth budget (which demotes cut-off functions to `in_loops` and re-prices
+  against the budget instead of dropping them):
+  - Pure leaves up to 10 blocks and weight 42 (such as multi-field `vec` stores and near/far
+    loads).
+  - Fast-path / cold-call memory accessors up to 8 blocks and weight 28 with at most one call
+    (regular or tail) whose call-free path from entry reaches a return block that accesses
+    memory (such as near-path stores with an out-of-line slow helper). Pure dispatchers and
+    base-case guards without memory access on their return path stay out of line.
+- Loop-only marks price their work using actual regular calls inside loop block spans
+  ([guest_marks.count_loop_calls](guest_marks.lyr)), and [guest_marks.find_loops](guest_marks.lyr)
+  treats self tail calls (`tail` to the current function) as loop back-edges so tail-recursive
+  loops inline small helpers before `jumps` lowers them.
 - Callers may grow up to 160 blocks (`most_large_grown`).
 - Wide requests (`wanted.share`) pass their scaled work budget to `absorb` (leaving `embed`
   and `spare` at the single-request limit) so large modules above 1,333,333 units of work

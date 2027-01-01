@@ -8,31 +8,18 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
 let env.package.graph.places
-
 let env.package.graph.cells
-
 let env.package.graph.words
-
 let env.package.graph.names
-
 let env.package.graph.code
-
 let env.package.graph.flow
-
 let env.package.graph.stand
-
 let env.package.graph.guest_marks
-
 let env.package.graph.nest
-
 let env.package.graph.tally
-
 let env.package.graph.outgoing
-
 let env.package.graph.starts
-
 let env.package.graph.imports
-
 let env.package.graph.extrema.(lesser)
 
 // The most weight of a function: one for each block and for each instruction other
@@ -146,7 +133,10 @@ let input_gain := 3
 
 // The same for a call elsewhere. A function that calls others only moves these calls, so it
 // costs more here.
-let idle_costs      := costs + places.name_room
+let idle_costs := costs + places.name_room
+
+// Two bytes per function: regular calls inside loop block spans for large-module absorb.
+let loop_calls      := idle_costs + places.name_room
 
 let idle_call_gain  := 3
 
@@ -194,14 +184,16 @@ let only_in_loops : bytes -> u32 -> u32 :=
     )
 
 // The same with the higher limits, where the module is small. In a larger module,
-// small leaf accessors up to `most_accessor` still inline everywhere, heavier small
-// accessors without regular calls up to `most_loop_weight` still inline inside loops,
-// and callers may grow up to `most_large_grown`.
+// small leaf accessors up to `most_accessor` still inline everywhere when their fanout
+// fits, heavier or high-fanout helpers with a call-free fast path up to
+// `most_loop_weight` still inline inside loops, and callers grow to `most_large_grown`.
 let most_accessor        := 28
 
 let most_accessor_blocks := 8
 
-let most_loop_weight     := 40
+let most_loop_weight     := 42
+
+let most_cold_weight     := 28
 
 let most_loop_blocks     := 10
 
@@ -211,8 +203,7 @@ let {pub} absorb : bytes -> u32 -> u32 :=
   | b space -> match starts.total b < most_gathered / 3 * 2 with
     | true  -> choose_by b weights most_light (most_copied * small_times)
                  (most_grown * small_times) space small_times false
-    | false -> choose_by b weights most most_copied
-                 most_large_grown space 1 true
+    | false -> choose_by b weights most most_copied most_large_grown space 1 true
 
 // Reserve enough space in the code buffer for rewrites and later passes.
 let buffer_margin := 131072
@@ -227,17 +218,17 @@ let free_work : bytes -> u32 :=
   )
 
 // Mark the functions. The passes that come next take a module of so much work at most, and
-// each mode limits the growth of the module. Where all calls
-// would bring more than that, only the lightest functions keep their marks: all up to the
-// greatest weight whose calls, with those of the lighter ones, still leave the module small
-// enough. So no choice depends on the order of the functions.
+// each mode limits the growth of the module. Where all calls would bring more than that,
+// only the lightest functions keep their marks: all up to the greatest weight whose calls,
+// with those of the lighter ones, still leave the module small enough. So no choice depends
+// on the order of the functions.
 let choose_by : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
   | b table light limit max_blocks space times prefer_leaves -> (
     let had   := starts.total b;
     let count := starts.count b;
     let raw   := match times with
       | 1 -> match prefer_leaves with
-        | true  -> had / 12
+        | true  -> had / 16
         | false -> had / 2
       | _ when had < most_gathered / 4 -> had * 3
       | _                              -> most_gathered - had;
@@ -251,13 +242,30 @@ let choose_by : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :
     let _ := cells.store4 b work_left   work;
     let _ := mark_all b count prefer_leaves;
     let _ := outgoing.measure b needed count;
-    let _ := forget_common b table light limit count prefer_leaves;
+    let _ := match prefer_leaves with
+      | true  -> guest_marks.count_loop_calls b loop_calls count
+      | false -> 0;
+    let budget := match space < had with
+      | true  -> 0
+      | false -> lesser (space - had) grown;
+    let _ := forget_common b table light limit count budget prefer_leaves;
     let _ := clear b 1;
-    let _ := bring b count;
-    match space with
-      | _ when space < had         -> forget b 0 count
-      | _ when space - had < grown -> forget b (heaviest b 0 (space - had)) count
-      | _                          -> forget b (heaviest b 0 grown) count
+    let _ := bring b count prefer_leaves;
+    match space < had with
+      | true  -> forget b 0 count
+      | false -> (
+        let cut := heaviest b 0 budget;
+        match prefer_leaves with
+          | false -> forget b cut count
+          | true  -> match cut < scaled b most_ever with
+            | false -> forget b cut count
+            | true  -> (
+              let _ := demote_above b cut count;
+              let _ := clear b 1;
+              let _ := bring b count true;
+              forget b (heaviest b 0 budget) count
+            )
+      )
   )
 
 let scaled : bytes -> u32 -> u32 :=
@@ -273,50 +281,65 @@ let clear : bytes -> u32 -> u32 :=
     )
 
 // Take the marks of heavy functions with many calls. In large-module `absorb`, keep
-// small multi-block accessors (with no regular calls) marked for calls inside loops so
-// hot loops inline them without bloating cold code or recursive callers.
-let forget_common : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b table light limit left keep_in_loops -> match left with
+// small helpers with a call-free fast path marked for calls inside loops.
+let forget_common : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b table light limit left budget keep_in_loops -> match left with
     | 0 -> 0
     | _ -> (
-      let at    := starts.at b (left - 1);
-      let f     := cells.load b at;
-      let heavy := get (b, table + f);
-      let _     := match light < heavy with
-        | false -> 0
-        | true  -> match limit < heavy * outgoing.copies b needed f with
+      let at     := starts.at b (left - 1);
+      let f      := cells.load b at;
+      let heavy  := get (b, table + f);
+      let copies := outgoing.copies b needed f;
+      let mark   := names.mark b f;
+      let _      := match mark with
+        | 0 -> 0
+        | _ when guest_marks.in_loops - 1 < mark -> 0
+        | _ when light < heavy -> match limit < heavy * copies with
           | false -> 0
-          | true  -> drop_common b at (starts.after b (left - 1)) f heavy keep_in_loops;
-      forget_common b table light limit (left - 1) keep_in_loops
+          | true  -> keep_in_loop b at f heavy mark keep_in_loops
+        | _ when keep_in_loops -> match copies with
+          | 0 -> 0
+          | _ when heavy < counting + 1 -> 0
+          | _ when budget / 10 < copies * names.values b f ->
+            keep_in_loop b at f heavy mark true
+          | _                                              -> 0
+        | _                    -> 0;
+      forget_common b table light limit (left - 1) budget keep_in_loops
     )
 
-let drop_common : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b at stop f heavy keep_in_loops -> match keep_in_loops with
-    | false -> names.set_mark b f 0
-    | true  -> keep_in_loop b at stop f heavy (names.mark b f)
-
-let keep_in_loop : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop f heavy mark -> match mark with
-    | 0 -> 0
-    | _ when mark < most_loop_blocks + 1 ->
-      match heavy < most_loop_weight + 1 with
-        | false -> names.set_mark b f 0
-        | true  -> match guest_marks.has_calls b (code.blocks b at + 2) stop with
-          | true  -> names.set_mark b f 0
-          | false -> (
-            let _ := put (b, weights + f, (heavy + 3) / 4);
-            names.set_mark b f (mark + guest_marks.in_loops)
-          )
-    | _                                  -> names.set_mark b f 0
+let keep_in_loop : bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b at f heavy mark keep -> (
+    let loop_w := match heavy < most + 1 with
+      | true  -> heavy
+      | false -> (heavy + 3) / 4;
+    match keep with
+      | false -> names.set_mark b f 0
+      | true  -> match mark with
+        | 0 -> names.set_mark b f 0
+        | _ when most_loop_blocks < mark  -> names.set_mark b f 0
+        | _ when most_loop_weight < heavy -> names.set_mark b f 0
+        | _ -> (
+          let start := code.blocks b at + 2;
+          match guest_marks.has_fast_return b start mark heavy most_cold_weight with
+            | false -> names.set_mark b f 0
+            | true  -> (
+              let _ := put (b, weights + f, loop_w);
+              names.set_mark b f (mark + guest_marks.in_loops)
+            )
+        )
+  )
 
 // Add up what the calls bring and what goes with them.
-let bring : bytes -> u32 -> u32 :=
-  | b left -> match left with
+let bring : bytes -> u32 -> bool -> u32 :=
+  | b left use_loops -> match left with
     | 0 -> 0
     | _ -> (
       let f     := starts.at b (left - 1) |> cells.load b;
       let count := outgoing.calls_of needed f |> cells.load b;
-      let _     := match names.mark b f with
+      let loops := match use_loops with
+        | true  -> cells.load b (loop_calls + 2 * f)
+        | false -> count / 4 + 1;
+      let _ := match names.mark b f with
         | 0    -> 0
         | mark -> (
           let weight := get (b, weights + f);
@@ -327,9 +350,9 @@ let bring : bytes -> u32 -> u32 :=
               let saved := count - outgoing.copies b needed f;
               add b (brought_by weight + 4) (saved * work)
             )
-            | false -> add b (brought_by weight) ((count / 4 + 1) * work)
+            | false -> add b (brought_by weight) (loops * work)
         );
-      bring b (left - 1)
+      bring b (left - 1) use_loops
     )
 
 let add : bytes -> u32 -> u32 -> u32 :=
@@ -344,6 +367,23 @@ let heaviest : bytes -> u32 -> u32 -> u32 :=
       match free < more with
         | true  -> weight
         | false -> heaviest b (weight + 1) (free - more)
+    )
+
+// In large-module `absorb`, demote cut-off functions to loop-only inlining.
+let demote_above : bytes -> u32 -> u32 -> u32 :=
+  | b weight left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let at   := starts.at b (left - 1);
+      let f    := cells.load b at;
+      let mark := names.mark b f;
+      let _    := match true with
+        | _ when get (b, weights + f) < weight + 1     -> 0
+        | _ when outgoing.copies b needed f = 0        -> 0
+        | _ when guest_marks.in_loops - 1 < mark       -> 0
+        | _ when cells.load b (loop_calls + 2 * f) = 0 -> names.set_mark b f 0
+        | _ -> keep_in_loop b at f (get (b, weights + f)) mark true;
+      demote_above b weight (left - 1)
     )
 
 // Take the marks of the functions that are heavier. One whose last calls go only moves, so
@@ -376,34 +416,40 @@ let mark_all : bytes -> u32 -> bool -> u32 :=
       let share := match count with
         | _ when scaled b most_blocks < count -> 1
         | _                                   -> share_of b f (list + 2) next;
+      let max_w := match prefer_leaves with
+        | true  -> most_loop_weight * share
+        | false -> scaled b most_ever * share;
       let own := match count with
         | _ when scaled b most_blocks < count -> 0
-        | _ -> weigh_blocks b f share (list + 2) 0 count count 0 false;
+        | _ -> weigh_blocks b f share max_w (list + 2) 0 count count 0 false;
       let _ := match own with
         | 0 -> 0
         | _ -> (
-          let work   := (next - at) / 2 + 16 * count;
-          let raw_w  := (own - 1) / share + 1;
-          let weight := match true with
-            | _ when tally.is_count b at count raw_w -> counting
-            | _ when prefer_leaves -> leaf_weight b (list + 2) next count raw_w
-            | _                    -> raw_w;
-          let _ := names.set_values b f work;
-          let _ := put (b, weights + f, weight);
-          let _ := raw_w + work / (dearer * share) |> store_costs b at next share;
-          names.set_mark b f count
+          let work  := (next - at) / 2 + 16 * count;
+          let raw_w := (own - 1) / share + 1;
+          let _     := names.set_values b f work;
+          match scaled b most_ever < raw_w with
+            | true  -> keep_in_loop b at f raw_w count true
+            | false -> (
+              let weight := leaf_weight b at (list + 2) next count raw_w prefer_leaves;
+              let _      := put (b, weights + f, weight);
+              let _ := raw_w + work / (dearer * share) |> store_costs b at next share;
+              names.set_mark b f count
+            )
         );
       mark_all b (left - 1) prefer_leaves
     )
 
-let leaf_weight : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b start stop count raw_w -> match count < most_accessor_blocks + 1 with
-    | false -> raw_w
-    | true  -> match raw_w < most_accessor + 1 with
+let leaf_weight : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b at start stop count raw_w prefer -> match tally.is_count b at count raw_w with
+    | true  -> counting
+    | false -> match prefer with
       | false -> raw_w
-      | true  -> match has_calls b start stop with
-        | false -> (raw_w + 2) / 3
-        | true  -> raw_w
+      | true  -> match true with
+        | _ when most_accessor_blocks < count          -> raw_w
+        | _ when most_accessor < raw_w                 -> raw_w
+        | _ when guest_marks.has_any_call b start stop -> raw_w
+        | _                                            -> (raw_w + 2) / 3
 
 let store_costs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at stop share cost -> (
@@ -421,7 +467,6 @@ let store_cost : bytes -> u32 -> u32 -> u32 :=
     | true  -> put (b, to, cost)
     | false -> put (b, to, 255)
 
-// What is left of a cost without the gain of the function at a place.
 let without_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b at own each whole -> (
     let gain := own + each * (code.inputs b at |> cells.load b);
@@ -431,25 +476,11 @@ let without_call : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 let loss : bytes -> u32 -> u32 -> u32 :=
-  | b at stop -> match has_calls b (code.blocks b at + 2) stop with
+  | b at stop -> match guest_marks.has_any_call b (code.blocks b at + 2) stop with
     | true  -> caller_loss
     | false -> 0
 
-// Whether a call stands in the blocks from one place to another.
-let has_calls : bytes -> u32 -> u32 -> bool :=
-  | b at stop -> match at with
-    | _ when at = stop -> false
-    | _ -> (
-      let open := code.after_list b at |> code.next_open b;
-      match code.after b open with
-        | next when next = open -> match code.operation b open with
-          | 25 -> true
-          | _  -> has_calls b (code.after_ending b open) stop
-        | _                     -> true
-    )
-
-// Whether a function computes with floats or vectors, or gets or gives some. No register
-// keeps them across its calls.
+// Whether a function computes with floats or vectors, or gets or gives some.
 let keeps_floats : bytes -> u32 -> u32 -> bool :=
   | b at share -> match share with
     | 1 -> match code.results b at |> has_floats b with
@@ -470,14 +501,13 @@ let float_from : bytes -> u32 -> u32 -> bool :=
 // The weight of a function whose blocks from number n on are light together with those
 // before them, if one of them returns, or 0.
 let weigh_blocks :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b f share at n count weight length returns -> match n with
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | b f share top at n count weight length returns -> match n with
       | _ when n = count -> match returns with
         | true  -> weight
         | false -> 0
       | _ -> (
         let first := code.after_list b at;
-        let top   := scaled b most_ever * share;
         let (last, more, longer) := weigh b f first top weight length;
         match more with
           | _ when top < more -> 0
@@ -485,8 +515,10 @@ let weigh_blocks :
           | _ -> (
             let next := code.after_ending b last;
             match way_on b f last n with
-              | nowhere -> weigh_blocks b f share next (n + 1) count more longer returns
-              | out     -> weigh_blocks b f share next (n + 1) count more longer true
+              | nowhere ->
+                weigh_blocks b f share top next (n + 1) count more longer returns
+              | out     ->
+                weigh_blocks b f share top next (n + 1) count more longer true
               | back    -> 0
           )
       )

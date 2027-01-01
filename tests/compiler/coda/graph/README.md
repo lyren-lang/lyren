@@ -474,7 +474,9 @@ even if both probes still fit on the first turn.
   calls × 128 results), and `apart` `p` cases (`p46` = 26,622 words fits, `p47`/`p48`
   spill; work = `82,912 + 3N`). Other `apart` caps: `k30`/`k31` (96-block `embed` cap),
   `m` (single-call weight + light calls), `absorb` 126/127 (384 blocks), `a` (26,628
-  charges < 80,000 units), `w` (4,096 vs 4,097 stores hitting 8,192-value Wire v2 cap in
+  charges < 80,000 units), `L` (large-module loop-only inlining of high-fanout leaves and
+  fast-path memory stores with a cold fallback call in CFG and tail-recursive loops, while
+  rejecting dispatchers and non-memory base cases), `w` (4,096 vs 4,097 stores hitting 8,192-value Wire v2 cap in
   [wire.md](../../../../coda/graph/wire.md#the-way-back)).
 - **21 planted mistakes & chunked requests**: sweep (`x - 0 -> 0`), wrong new-value count,
   mismatched input-drop, 2 in `thread` (wrong arm, value escaping edge), 3 in `frames`
