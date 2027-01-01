@@ -229,8 +229,14 @@ other status is success.
   cell record per word; `mut t` passes those [record IDs](places.lyr) (forwarding
   preserves IDs via `passes_loan` in [conversions.lyr](conversions.lyr); `ptr.from_mut
   xs[i]` uses [element](lent_elements.lyr)/[small](small_places.lyr) places). Without
-  address observation, `ptr.from_ref` keeps the read scalar; with address observation,
-  declarations deriving/forwarding pointers from a concrete `ref t` of a scalar or a
+  address observation, `ptr.from_ref` keeps the read scalar. With address observation,
+  a call that lends a place gives that place to `ptr.from_ref`, also for a field
+  of its result ([MEM.ADDR.192, 205–206](../.x/tests/ownership/pointers/functions.lyr)).
+  The single input of a callback gets its own places when the receiving arrow
+  names a concrete scalar or product free of loans, including destructured
+  inputs ([MEM.ADDR.199](../.x/tests/ownership/pointers/callbacks.lyr),
+  [207](../.x/tests/ownership/pointers/functions.lyr)).
+  Declarations deriving or forwarding pointers from a concrete `ref t` of a scalar or a
   plain product pass place records ([sharers.lyr](sharers.lyr)), so each loan of a live
   field names one record. Only a local that holds no loan gets records for this. A copy
   in their place may not leave a pure callee, or else the program is unsupported
