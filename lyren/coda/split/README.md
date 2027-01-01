@@ -13,6 +13,7 @@ together. Both ways [have to agree](../../.x/spec/32-toolchain.md#modules-built-
 | A function whose type holds a function or an operation of the program | Its text |
 | A function whose type holds an array with a length that only a value tells | Its text |
 | A function that gives a lambda | Its text |
+| A destructor or a function that takes or returns an owner with a cleanup plan | Its text |
 | A function whose module does not tell how many inputs its clauses have | Its text |
 | An operation, a type, a value, a generic function | Its text |
 
@@ -43,6 +44,26 @@ reason:
 Everything else that a caller and its callee agree on is a word at a fixed place or
 follows from the type alone. The [provider in place](../providers.md#the-word-of-the-provider-in-place)
 is such a word: an object always reads it, since the scope can be in another one.
+
+## Ownership
+
+[The extractor](ownership.lyr) gives a destructor a second lookup key,
+the spelling of its receiver in the type declaration. The private function
+stays in its own module. Selecting the type now brings in the destructor
+and its helpers even when the client names only a factory. A stub for
+the factory would lose the caller's duty to drop its result.
+
+When a record has [published moves](../../elaborate/owned_paths.md#published-field-moves),
+its text includes the checked product and selection. Walk the marked
+fields in declaration order to write the paths. The cut checks this
+promise again. An unselected product supplies no permission. Compare
+the [interfaces of two list orders](../../build/tests/separate_names.lyr).
+
+If all providers supply text alone, the last cut has the complete program.
+With the default stack budget the driver sends that cut to the ordinary
+program compiler. It can then plan both arms of a suspended
+[race](../../build/tests/grants/app/paused.lyr) together. A program with
+another object or an explicit stack budget still takes the object path.
 
 ## Stubs
 

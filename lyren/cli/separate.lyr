@@ -69,18 +69,11 @@ let retry_parse : bytes -> u32 -> bool :=
     | _ when starts line "L3@" -> can_separate files
     // Only retry L9 when the files themselves outnumber the 160 IDs.
     // A file can close several modules. Keep its joined header diagnostic.
-    | _ when starts line "L9@" -> 160 < separate_count files
+    | _ when starts line "L9@" -> 160 < sep_count_mods files 0 0
     | _                        -> false
 
 let can_separate : bytes -> bool :=
-  | files -> 1 < separate_count files
-
-// Contract selections mark the last word of the terminator. Keep the
-// original limit until split interfaces preserve the provider's cleanup.
-let separate_count : bytes -> u32 :=
-  | files -> match load_word files (files_end files 0 - 4) with
-    | 1 -> 0
-    | _ -> sep_count_mods files 0 0
+  | files -> 1 < sep_count_mods files 0 0
 
 let sep_count_mods : bytes -> u32 -> u32 -> u32 :=
   | files row n -> match load_word files row with
@@ -203,7 +196,7 @@ let sep_extract_from : bytes -> u32 -> u32 -> u32 -> u32 :=
           let source := load_word mods (at + 4);
           sep_extract_error (sep_location mods at) source tree why
         );
-      let size := sep_interface mods m mcnt iface;
+      let size := sep_interface mods m iface;
       sep_extract_from mods (m + 1) mcnt (troom + size)
     )
 
@@ -527,8 +520,9 @@ let sep_single_files : u32 -> u32 -> bytes :=
     f
   )
 
-// Compile a large multi-file unit through separate compilation -> coda_link ->
-// optimize -> host target.
+// Check the providers before the last module, the root. When none needs
+// an object the root cut has the entire program, including any scheduler.
+// Keep explicit stack budgets on the object path with its frame charges.
 let native_separate :
   u32 -> bytes -> bytes -> native_room -> u32 -> (u32, product_state) :=
   | way files cut (native_room (memory, stack, limit)) log -> (
@@ -552,15 +546,19 @@ let native_separate :
       | asked_frames _    -> fail "--frame-room requires a single compilation unit.";
     let (mods, mcnt, pkg_hdr) := sep_collect_mods files cut;
     let (ifaces_blob, troom)  := sep_extract_all mods mcnt;
-    let _       := sep_own_library mods mcnt;
-    let obj_cnt := sep_compile_all mods 0 mcnt pkg_hdr ifaces_blob
+    let _ := sep_own_library mods mcnt;
+    let (count, offset) := sep_providers mods 0 mcnt pkg_hdr ifaces_blob
       tbyte troom pages 0 0;
-    let objs_blob := sep_batch mods obj_cnt;
-    let linked    := match ask "coda_link" "" [sep_u32 obj_cnt, objs_blob] with
-      | finished cw -> cw
-      | stopped why ->
-        fatal 0 0 (append (literal "Separate compilation failed in coda_link: ") why);
-    match lowered_coda target linked stack log with
+    let root := mcnt - 1;
+    let (tree, marks) := sep_check_one mods mcnt pkg_hdr ifaces_blob root for_program;
+    let built := match count with
+      | 0 when stack = 0 -> coda_marked way marks tree log memory stack as_written
+      | _ -> (
+        let (_, obj) := sep_compile_one root true tbyte troom pages offset marks tree;
+        let _ := store_word mods (count * sep_stride + 12) obj;
+        lowered_coda target (sep_link mods (count + 1)) stack log
+      );
+    match built with
       | direct_object obj  -> (obj, made_through_coda)
       | direct_skipped why -> (
         let _ := match why with
@@ -572,41 +570,33 @@ let native_separate :
       )
   )
 
-let sep_compile_all :
-  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+// Check even a provider that contributes only text. Its declarations
+// can be invalid independently of the subset the root asks for.
+// Clear the library bit for object providers before requesting any
+// cut. Both the prefix batch and its reader skip rows with that bit.
+let sep_providers :
+  bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    (u32, u32) :=
   | mods m mcnt pkg_hdr ifaces_blob tbyte troom pages data_off cnt ->
-    match m < mcnt with
-      | false -> cnt
-      | true  -> (
-        let flags   := load_word mods (m * sep_stride + 16);
-        let is_std  := flags / 2 % 2 = 1;
-        let has_pub := flags % 2 = 1;
-        let is_root := flags / 8 % 2 = 1;
-        match is_std with
-          | true  ->
-            sep_compile_all mods (m + 1) mcnt pkg_hdr ifaces_blob tbyte troom
-              pages data_off cnt
-          | false -> (
-            let emit_obj := match has_pub with
-              | true  -> true
-              | false -> is_root;
-            // Every native cut needs staged values. Only an object needs marks.
-            let aim := match emit_obj with
-              | true  -> for_program
-              | false -> for_value;
-            let (lti, marked_end) := sep_check_one mods mcnt pkg_hdr ifaces_blob m aim;
-            match emit_obj with
-              | false ->
-                sep_compile_all mods (m + 1) mcnt pkg_hdr ifaces_blob tbyte troom
-                  pages data_off cnt
-              | true  -> (
-                let (next_off, opt_obj) := sep_compile_one m is_root tbyte troom pages
-                  data_off marked_end lti;
-                let _ := store_word mods (cnt * sep_stride + 12) opt_obj;
-                sep_compile_all mods (m + 1) mcnt pkg_hdr ifaces_blob tbyte troom
-                  pages next_off (cnt + 1)
-              )
+    match m + 1 = mcnt with
+      | true  -> (cnt, data_off)
+      | false -> (
+        let flags := load_word mods (m * sep_stride + 16);
+        let (next, n) := match flags % 4 with
+          | 2 -> (data_off, cnt)
+          | 0 -> (
+            let _ := sep_check_one mods mcnt pkg_hdr ifaces_blob m for_value;
+            (data_off, cnt)
           )
+          | _ -> (
+            let (tree, marks) := sep_check_one mods mcnt pkg_hdr ifaces_blob m
+              for_program;
+            let (off, obj) := sep_compile_one m false tbyte troom pages data_off
+              marks tree;
+            let _ := store_word mods (cnt * sep_stride + 12) obj;
+            (off, cnt + 1)
+          );
+        sep_providers mods (m + 1) mcnt pkg_hdr ifaces_blob tbyte troom pages next n
       )
 
 let sep_compile_one :

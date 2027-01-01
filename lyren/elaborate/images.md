@@ -41,7 +41,9 @@ on cancellation. See [moving a field](owned_paths.md#moving-a-field).
 A [published projection](owned_paths.md#published-field-moves) sets
 `move_grant` on the defining tuple and each granted field ascription.
 The resolved path identifies a field even if a client renames the type.
-The linker removes the selected metadata. On a bad promise it keeps the
+The linker removes the metadata from the root. Only a selected product
+has the same fact on its linked declaration so [the splitter](../coda/split/ownership.lyr)
+can recover its private name. On a bad promise the linker keeps the
 selection with `invalid_grant` at the offending source span so the group
 check can reject the provider before any client uses it.
 

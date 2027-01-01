@@ -343,9 +343,10 @@ A loose file has no target configuration. Omitting the input publishes
 no moves. A selection is part of the joined source key and changes
 to the product also invalidate that key. The [linked record](../elaborate/images.md)
 carries the normalized set in field order. The source key can still change
-on a reorder or a private edit. A unit with contracts keeps the joined
-limits until [split interfaces](../coda/split/README.md) can carry both
-permissions and cleanup. See [the supported forms](../elaborate/owned_paths.md#published-field-moves).
+on a reorder or a private edit. When a unit exceeds a joined limit,
+[the splitter](../coda/split/README.md#ownership) puts the checked paths
+and the cleanup in the provider's module in each cut that uses the type.
+See [the supported forms](../elaborate/owned_paths.md#published-field-moves).
 
 ### Names that a file cannot use
 
