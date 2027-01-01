@@ -64,6 +64,9 @@ Launch with a normalized absolute path: the host checks `argv[0]` (including lea
 On Linux, set `dir` to the absolute staging directory without a trailing slash and run tests under the CI timeout:
 - `"$dir/lsp_tests" "$dir"`, `"$dir/lsp_outline_tests" "$dir"`, `"$dir/lsp_edit_tests" "$dir"`, `"$dir/lsp_config_tests" "$dir"`, `"$dir/lsp_next_tests" "$dir"`, `"$dir/lsp_hover_tests" "$dir"`, `"$dir/lsp_names_tests" "$dir"`, `"$dir/lsp_types_tests" "$dir"`.
 - From the repository root: `"$dir/lsp_warm_tests" "$dir" tests/compiler/lsp/traces.txt` (an optional trailing number draws different traces; mismatches print the edits, request, and both replies).
+  After changing the recorded traces, run without a seed and check the totals
+  against `warm_lsp_suite` in [hosts.lyr](../../build/tests/hosts.lyr).
+  Each ordinary recording also runs with a generated sequence of edits.
 
 Standalone smoke test (expect one framed capabilities response and exit 0 at EOF):
 
