@@ -267,7 +267,7 @@ uncalled loads modes given unread wholes fold share ranges dead line absorb unca
 dead line absorb move uncalled inline move uncalled jumps move uncalled jumps move uncalled fuse inputs share ranges dead thread
 loads fold share dead absorb uncalled thread line frames fold given wholes once copies loads inputs fold share ranges callers line
 checks gather checks dead unroll inputs fold dead nest retest nest apart ranges line hoist ahead seek assured dead prune share hoist line cases charges dead
-merge uncalled given fold dead line absorb uncalled line loads fold hoist dead line
+merge uncalled given fold dead line uncalled line loads fold hoist dead line
 ```
 
 The words behind `merge uncalled` are [one more round](late_round.md) over what the others made known.

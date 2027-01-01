@@ -25,6 +25,27 @@ given fold dead line   absorb uncalled line   loads fold hoist dead line
 The first part takes the inputs and the switches on them, the second one puts functions in
 place that became small, and the last one reads and moves what stands beside each other then.
 
+## Without lanes
+
+`absorb` is there only for a request with `lanes`, which is what `lyr build` asks for. The
+plain `all` and `growing` leave it out. A boot asks for `all`, and it keeps the
+[charges](../.x/spec/semantics.md#charges) of the steps in its tools, which `lyr build`
+omits. With charges `absorb` made `next_load` 15 % larger here, without them under 2 %. On
+1 January 2027 some tools of a boot for x86-64 Linux had these bytes:
+
+| Tool | With `absorb` | Without `absorb` |
+| --- | ---: | ---: |
+| `lyr` | 1,175,346 | 1,136,666 |
+| `optimize_origins` | 1,123,630 | 1,085,604 |
+| `compile_component` | 715,935 | 696,484 |
+| `next_split` | 100,703 | 81,677 |
+| `lsp_parse` | 615,270 | 598,398 |
+| `next_load` | 78,946 | 68,522 |
+
+Before the round `next_load` had 68,962 bytes. With it, five tools were above their
+[limits](../../.x/tool_sizes.lyr). For `cd`, which has no charges, the round without
+`absorb` gave 323 instead of 312 million instructions, and 343 without any round.
+
 ## Why not all passes again
 
 Counts on an Apple M2 Max, by `/usr/bin/time -l`, on 1 January 2027. The columns are the
