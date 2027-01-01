@@ -16,118 +16,57 @@ let path_value_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     let rhs := match lhs with
       | 0 -> 0
       | _ -> eval_path_value b e 0 right (node_start b right);
+    let lfn := match lhs with
+      | 0 -> 0
+      | _ -> pv_fn_state e lhs;
+    let rfn := match rhs with
+      | 0 -> 0
+      | _ -> pv_fn_state e rhs;
     match true with
       | _ when elaborate_failed e -> 0
       | _ when lhs = 0            -> 0
+      | _ when lfn = 2            -> unsupported e missing_type_form at
       | _ when rhs = 0            -> 0
-      | _ when pv_has_fn e lhs    -> 0
-      | _ when pv_has_fn e rhs    -> 0
+      | _ when rfn = 2            -> unsupported e missing_type_form at
       | _ when same_path_value_type e lhs rhs -> (
         let (la, lx) := pv_to_scalar e lhs;
         let (ra, rx) := pv_to_scalar e rhs;
-        match true with
+        let ty := match true with
           | _ when 0 < la -> match la = ra with
             | true  -> new_type e type_path lx rx la at
             | false -> new_type e type_path lhs rhs value_path at
-          | _             -> new_type e type_path lhs rhs value_path at
+          | _             -> new_type e type_path lhs rhs value_path at;
+        let _ := match lfn + rfn with
+          | 0 -> 0
+          | _ -> defer_pv_check e 0 ty at;
+        ty
       )
       | _ -> reject_rule e rule_type (node_start b right)
   )
 
-// Whether a reduced path value is or contains an unapplied function. Function
-// equality stays outside this fragment (unsupported, never rejected).
-let pv_has_fn : bytes -> u32 -> bool :=
-  | e value -> match pv_tag e value with
-    | 5 -> true
-    | 6 -> pv_fn_type e (type_second e value)
-    | 4 -> match pv_has_fn e (type_first e value) with
+// Check refl against a value_path; defer mismatches while either endpoint still
+// holds an unresolved metavariable so later fn-bearing types report N31 first.
+let check_pv_refl : bytes -> u32 -> u32 -> bool :=
+  | e target at -> (
+    let lhs := type_first  e target;
+    let rhs := type_second e target;
+    match same_path_value e lhs rhs with
       | true  -> true
-      | false -> match type_second e value with
-        | 0    -> false
-        | rest -> pv_has_fn e rest
-    | _ -> false
-
-// Whether a type is or contains a function anywhere inside wrappers, loans,
-// slices, pointers, records, sums, nominals or applied families.
-let pv_fn_type : bytes -> u32 -> bool :=
-  | e ty -> pv_fn_walk e ty (number_walk e)
-
-let pv_fn_walk : bytes -> u32 -> u32 -> bool :=
-  | e ty walk -> match ty with
-    | 0 -> false
-    | _ -> (
-      let t    := resolve e ty;
-      let kind := type_kind e t;
-      match true with
-        | _ when kind < type_nominal -> false
-        | _ when kind = 10           -> true
-        | _ when kind = 57           -> true
-        | _ when seen e t walk       -> false
-        | _ when opposite (elaborate_step e 0) -> false
-        | _                                    -> pv_fn_kind e t kind walk
-    )
-
-let pv_fn_kind : bytes -> u32 -> u32 -> u32 -> bool :=
-  | e t kind walk -> (
-    let first := type_first e t;
-    match kind with
-      | 6  -> pv_fn_walk e (type_second e t) walk
-      | 11 -> pv_fn_walk e (type_second e t) walk
-      | 49 -> pv_fn_walk e (type_second e t) walk
-      | 16 -> pv_fn_fields e first walk
-      | 27 -> pv_fn_walk   e first walk
-      | 51 -> pv_fn_walk   e first walk
-      | 66 -> pv_fn_walk   e first walk
-      | 43 -> pv_fn_sum e t first (type_second e t) walk
-      | _ when holds_second kind -> match pv_fn_part e first walk with
-        | true  -> true
-        | false -> pv_fn_walk e (type_second e t) walk
-      | _ when holds_part kind   -> pv_fn_walk e first walk
-      | _                        -> false
+      | false -> match pv_fn_state e lhs + pv_fn_state e rhs with
+        | 0 -> false
+        | _ -> (
+          let _ := defer_pv_check e 1 target at;
+          true
+        )
   )
 
-let pv_fn_sum : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | e t first index walk -> match pv_fn_part e first walk with
-    | true  -> true
-    | false -> (
-      let decl := declaration_type e index;
-      match true with
-        | _ when decl = t         -> pv_fn_declared e index walk
-        | _ when seen e decl walk -> false
-        | _                       -> pv_fn_declared e index walk
-    )
-
-let pv_fn_part : bytes -> u32 -> u32 -> bool :=
-  | e ty walk -> match ty with
-    | 0                 -> false
-    | _ when branch e 0 -> ascended e (pv_fn_walk e ty walk)
-    | _                 -> false
-
-let pv_fn_declared : bytes -> u32 -> u32 -> bool :=
-  | e index walk -> match sum_record e index / 4 with
-    | 0     -> false
-    | first -> match family_record e index with
-      | true  -> pv_fn_fields e (declared_first e index) walk
-      | false -> pv_fn_payloads e index (first - 1) walk
-
-let pv_fn_fields : bytes -> u32 -> u32 -> bool :=
-  | e field walk -> match field with
-    | 0 -> false
-    | _ when pv_fn_part e (field_type e field) walk -> true
-    | _ -> pv_fn_fields e (next_field e field) walk
-
-let pv_fn_payloads : bytes -> u32 -> u32 -> u32 -> bool :=
-  | e index ctor walk -> (
-    let ty  := declaration_type e ctor;
-    let hit := match true with
-      | _ when opposite (declaration_state e ctor = 2) -> false
-      | _ when type_kind e ty = type_arrow -> pv_fn_part e (type_first e ty) walk
-      | _                                  -> false;
-    match hit with
-      | true  -> true
-      | false -> match later_constructor e index ctor with
-        | 0    -> false
-        | next -> pv_fn_payloads e index next walk
+let defer_pv_check : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e tag path_ty at -> (
+    let prev := load_word e path_value_checks;
+    let row  := new_type e (tag * 256) path_ty at prev at;
+    match row with
+      | 0 -> 0
+      | _ -> store_word e path_value_checks row
   )
 
 // Project a reduced path value into the scalar path representation of
@@ -195,12 +134,21 @@ let same_path_value_type : bytes -> u32 -> u32 -> bool :=
     let lt := pv_tag e left;
     let rt := pv_tag e right;
     match true with
-      | _ when lt = pv_local -> same_type e (type_second e left) (pv_to_type  e right)
-      | _ when rt = pv_local -> same_type e (pv_to_type  e left) (type_second e right)
+      | _ when lt = pv_local ->
+        pv_types_match e (type_second e left) (pv_to_type e right)
+      | _ when rt = pv_local ->
+        pv_types_match e (pv_to_type e left) (type_second e right)
       | _ when opposite (lt = rt)          -> false
       | _ when opposite (branch e nowhere) -> false
       | _ -> ascended e (same_pv_type_body e lt left right)
   )
+
+let pv_types_match : bytes -> u32 -> u32 -> bool :=
+  | e left right -> match same_type e left right with
+    | true  -> true
+    | false -> match pv_fn_type e left + pv_fn_type e right with
+      | 0 -> false
+      | _ -> unify e left right
 
 let same_pv_type_body : bytes -> u32 -> u32 -> u32 -> bool :=
   | e tag left right -> match tag with
@@ -217,6 +165,121 @@ let same_pv_tuple_type : bytes -> u32 -> u32 -> bool :=
     | _ when same_path_value_type e (type_first e left) (type_first e right) ->
       same_pv_tuple_type e (type_second e left) (type_second e right)
     | _                                                                      -> false
+
+// Function status of a reduced path value: 0 = fn-free and concrete,
+// 1 = contains an unresolved metavariable, 2 = contains a function (N31).
+let pv_fn_state : bytes -> u32 -> u32 :=
+  | e value -> match pv_tag e value with
+    | 5 -> 2
+    | 6 -> pv_fn_type e (type_second e value)
+    | 4 -> (
+      let head := pv_fn_state e (type_first e value);
+      match true with
+        | _ when head = 2                -> 2
+        | _ when type_second e value = 0 -> head
+        | _ -> pv_fn_join head (pv_fn_state e (type_second e value))
+    )
+    | _ -> 0
+
+// Whether a type contains a function (2) or an unresolved metavariable (1)
+// anywhere inside wrappers, loans, slices, pointers, records, sums, nominals or
+// applied families.
+let pv_fn_type : bytes -> u32 -> u32 :=
+  | e ty -> pv_fn_walk e ty (number_walk e)
+
+let pv_fn_walk : bytes -> u32 -> u32 -> u32 :=
+  | e ty walk -> match ty with
+    | 0 -> 0
+    | _ -> (
+      let t    := resolve e ty;
+      let kind := type_kind e t;
+      match true with
+        | _ when kind < type_nominal -> 0
+        | _ when kind = 10           -> 2
+        | _ when kind = 57           -> 2
+        | _ when seen e t walk       -> 0
+        | _ when opposite (elaborate_step e 0) -> 0
+        | _                                    -> pv_fn_kind e t kind walk
+    )
+
+let pv_fn_kind : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e t kind walk -> (
+    let first := type_first e t;
+    match kind with
+      | 6  -> pv_fn_walk e (type_second e t) walk
+      | 11 -> pv_fn_join 1 (pv_fn_walk e (type_second e t) walk)
+      | 49 -> pv_fn_walk e (type_second e t) walk
+      | 16 -> pv_fn_fields e first walk
+      | 27 -> pv_fn_walk   e first walk
+      | 51 -> pv_fn_walk   e first walk
+      | 66 -> pv_fn_walk   e first walk
+      | 43 -> pv_fn_sum e t first (type_second e t) walk
+      | _ when holds_second kind -> (
+        let head := pv_fn_part e first walk;
+        match head = 2 with
+          | true  -> 2
+          | false -> pv_fn_join head (pv_fn_walk e (type_second e t) walk)
+      )
+      | _ when holds_part kind   -> pv_fn_walk e first walk
+      | _                        -> 0
+  )
+
+let pv_fn_sum : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e t first index walk -> (
+    let arg := pv_fn_part e first walk;
+    match arg = 2 with
+      | true  -> 2
+      | false -> (
+        let decl := declaration_type e index;
+        let body := match true with
+          | _ when decl = t         -> pv_fn_declared e index walk
+          | _ when seen e decl walk -> 0
+          | _                       -> pv_fn_declared e index walk;
+        pv_fn_join arg body
+      )
+  )
+
+let pv_fn_part : bytes -> u32 -> u32 -> u32 :=
+  | e ty walk -> match ty with
+    | 0                 -> 0
+    | _ when branch e 0 -> ascend e (pv_fn_walk e ty walk)
+    | _                 -> 0
+
+let pv_fn_declared : bytes -> u32 -> u32 -> u32 :=
+  | e index walk -> match sum_record e index / 4 with
+    | 0     -> 0
+    | first -> match family_record e index with
+      | true  -> pv_fn_fields e (declared_first e index) walk
+      | false -> pv_fn_payloads e index (first - 1) walk
+
+let pv_fn_fields : bytes -> u32 -> u32 -> u32 :=
+  | e field walk -> match field with
+    | 0 -> 0
+    | _ -> (
+      let head := pv_fn_part e (field_type e field) walk;
+      match head = 2 with
+        | true  -> 2
+        | false -> pv_fn_join head (pv_fn_fields e (next_field e field) walk)
+    )
+
+let pv_fn_payloads : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e index ctor walk -> (
+    let ty  := declaration_type e ctor;
+    let hit := match true with
+      | _ when opposite (declaration_state e ctor = 2) -> 0
+      | _ when type_kind e ty = type_arrow -> pv_fn_part e (type_first e ty) walk
+      | _                                  -> 0;
+    match hit = 2 with
+      | true  -> 2
+      | false -> match later_constructor e index ctor with
+        | 0    -> hit
+        | next -> pv_fn_join hit (pv_fn_payloads e index next walk)
+  )
+
+let pv_fn_join : u32 -> u32 -> u32 :=
+  | left right -> match left < right with
+    | true  -> right
+    | false -> left
 
 // Convert a path value to its Lyren type record for signature unification.
 let pv_to_type : bytes -> u32 -> u32 :=
