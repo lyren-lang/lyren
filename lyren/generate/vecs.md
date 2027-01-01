@@ -118,13 +118,22 @@ value (2, 2, 7, 11)
   capacity c asks its provider for 2c slots at once, and an empty one for 1. The new
   buffer is there before the old one goes, so a refused push changes nothing. An arena
   gets no slot back. An arena of 7 slots therefore serves the capacities 1, 2 and 4.
-- **Appending.** `vec.append part xs`, in [appends.lyr](appends.lyr), runs the slice
-  and then lends the vec. The elements copy and lie in a slice as they do in a buffer,
-  so `vec_append` asks once for `max(n + k, 2c)` slots and copies all their bytes in
-  one go. Coda has [one instruction](../../coda/lift/README.md) for that. An empty slice
-  asks for nothing. The answer is `ok ()` or `err oom`, and after a refusal nothing has
-  changed. What a slice cannot hold in this way is unsupported, as an element with
-  owners.
+- **Appending, repeating and copying.** `vec.append part xs` and `vec.repeat x n xs`, in
+  [appends.lyr](appends.lyr), run their inputs and then lend `xs`. For plain copyable
+  elements that lie in a slice as in a buffer, `vec_append` asks once for
+  `max(n + k, 2c)` slots and copies all their bytes in one go (Coda has
+  [one instruction](../../coda/lift/README.md) for that), while `vec_repeat` writes
+  elements of 0, 1, 2, 4 or 8 bytes. `vec.copy_within`, in
+  [vec_turns.lyr](vec_turns.lyr), moves plain bytes with `vec_run`, and `slice.copy`, in
+  [octets.lyr](octets.lyr), copies plain slices or `bytes` with `slice_copy`. For
+  `kept_row` elements that own only arrays (`row_copyable`),
+  [row_copies.lyr](row_copies.lyr) emits on-demand helpers that deep-copy rows across
+  `vec.append` (from flat array slices or direct `vec` views/ranges), `vec.repeat`,
+  `vec.copy_within` (in safe overlap order, dropping overwritten rows), and
+  `slice.copy` (between flat array slices and direct `vec` views/ranges). An empty slice
+  or zero count asks for nothing; `vec.append` and `vec.repeat` return `ok ()` or
+  `err oom`, and after a refusal nothing has changed. Non-copyable owned elements remain
+  unsupported in these four operations.
 - **A refusal.** A push gives `ok ()`, or `err (e, oom)` with the element again.
   A match, `?` and a report read it, and discarded it drops an element that owns
   something. Either the provider or [backing storage](#runtime) can run out.
@@ -407,8 +416,10 @@ local provider is a fault while a vec that it serves lives, see
   two-word inline `boxed_item` such as `option (box t)` and `boxed_pair` `(u32, box
   u32)`, `vec t`, `cell t`, owned sums in a slot, and vec-only `has_block` rows
   without arrays such as `option (entry k (box v))`, `(u32, u32, box u32)`, `(box t,
-  u32)`, and `(box t, box t)`) work as `slice` and `mut (slice a)`. `vec.append`
-  remains copyable-only.
+  u32)`, and `(box t, box t)`) work as `slice` and `mut (slice a)`. Direct `vec.view`
+  and ranges of array-only `row_copyable` rows work in `vec.append` and `slice.copy`,
+  while `vec.append`, `vec.repeat`, `vec.copy_within`, and `slice.copy` remain
+  unsupported for non-copyable owners.
 - A range in the [pipeline of Coda](../coda/README.md) that starts from the solved unit.
 - An element that is a loan, a function, or an array of owners other than
   boxes, as `array string 2` or an array of records with arrays.

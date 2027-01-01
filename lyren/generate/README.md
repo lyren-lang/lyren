@@ -163,7 +163,8 @@ See [the room check](../coda/README.md#room-for-next_coda).
     [shown_arrays.lyr](shown_arrays.lyr), [debug.lyr](debug.lyr),
     [slices.lyr](slices.lyr), [octets.lyr](octets.lyr), [general.lyr](general.lyr),
     [vecs.lyr](vecs.lyr) ([vecs.md](vecs.md)), [open_vecs.lyr](open_vecs.lyr),
-    [appends.lyr](appends.lyr), [vec_turns.lyr](vec_turns.lyr),
+    [appends.lyr](appends.lyr), [row_copies.lyr](row_copies.lyr),
+    [vec_turns.lyr](vec_turns.lyr),
     [writes.lyr](writes.lyr), [whole_arrays.lyr](whole_arrays.lyr) ([whole
     arrays](arrays.md#whole-arrays)), [storage.lyr](storage.lyr),
     [tables.lyr](tables.lyr), [choices.lyr](choices.lyr), [texts.lyr](texts.lyr),
