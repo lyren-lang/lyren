@@ -207,6 +207,13 @@ Plain `mov` gives `acquire` loads and `release` stores; `lock` instructions and 
 
 Program segments sit at [fixed addresses](layout.lyr) with unmapped guards below the stack and for 4 GiB + 16 MiB after memory start. Normal accesses emit no bounds or stack checks: out-of-bounds faults run a [Linux signal handler](linux.lyr) on an alternate stack that traps (stack overflow faults only occur without [`room`](../../system/README.md#linux)). Literal addresses are checked at lowering (addresses `≥ 2^31` load via a register).
 
+A register that was just stored to a slot, or read from one, stands for that slot in the next
+instruction. It still does so behind a move that takes some low bits of it to another
+register, and behind the last store of some moves, as the result of a call has it. So a word
+of 64 bits that lives in a slot is taken apart without a read of the slot
+([kept_slots](../../../tests/compiler/coda/graph/modules/kept_slots.coda)). Any other
+instruction in between ends this, also if it leaves the register alone.
+
 A comparison of a slot with a register reads the slot as the second operand and turns the
 condition around. Only a sum that takes the carry keeps the order
 ([slot_compare](../../../tests/compiler/coda/graph/modules/slot_compare.coda)).
