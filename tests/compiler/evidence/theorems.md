@@ -149,6 +149,7 @@ must fail in its last line:
 | `reject/lawful_monads` | E38 at `put_put` for two writes in the other order, although the second write wins |
 | `reject/lenses` | E38 at `put_put` for the lens that counts the writes that change the view, although this lens satisfies `get_put` |
 | `reject/transformers` | E38 at `bind_pure` at each state for a StateT bind that runs the rest from the first state, which forgets each write |
+| `reject/handlers` | E38 at `refl` for a write and a read after it against the write and its value in the free monad, which only a handler of the state identifies |
 | `reject/excluded_middle` | E38 at a proof by contradiction for a type that is no proposition |
 | `reject/bernstein` | E38 at a bijection between two sets that have any functions to each other |
 | `reject/small` | E38 at the intersection of a set of sets in the universe of these sets |

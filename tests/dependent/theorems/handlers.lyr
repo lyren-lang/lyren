@@ -1,0 +1,311 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.path.(cong, symm, trans)
+let env.lawful_monads.(lawful, state, stateful, unit, done, get, put)
+
+// Free monads and effect handlers. A signature has the operations s, and an operation
+// x answers with a value of p x. A program of the free monad is a tree: a leaf
+// returns a value, and a node performs an operation and goes on with its answer.
+// bind grafts a program onto each leaf, and the laws of a monad hold by induction on
+// the tree. A handler gives each operation a computation of a lawful monad m, and run
+// folds a program with it. run keeps pure and bind and sends each operation to its
+// handler, and no other monad morphism does both (Plotkin and Pretnar). So the
+// handlers into m and the monad morphisms into m correspond, a morphism after a
+// handler is a handler, and handlers compose.
+//
+// Cslib has these for FreeM F, whose operations carry the type of their answer. That
+// is the free monad here whose operations are the pairs of a type and an operation
+// of F at it, one universe higher, and whose answers are of that type. The commands
+// of a state of numbers show that the free monad has no laws of its own: the handler
+// of the state gives a read after a write the value written, and a handler that
+// forgets each write does not.
+
+// Two continuations that agree at each value give the same bind.
+let under :
+  ∀ (m : type 0 -> type 0) (t : lawful m) (a b : type 0) (x : m a) (k l : a -> m b) ->
+    (∀ (y : a) -> k y = l y) -> t.bind a b x k = t.bind a b x l := opaque
+      | m t a b x k l h -> (| i -> t.bind a b x (| (y : a) -> h y i))
+
+// FreeM
+let {pub} free :=
+  | (s : type 0) (p : s -> type 0) (a : type 0) : type 0 -> (
+    | leaf a
+    | node (x : s, p x -> free s p a)
+  )
+
+// FreeM.bind grafts f onto each leaf.
+let {pub} bind :
+  ∀ (s : type 0) (p : s -> type 0) (a b : type 0) ->
+    free s p a -> (a -> free s p b) -> free s p b :=
+  | s p a b x f -> elim (| (y : free s p a) -> free s p b) f (| y r -> node (y.0, r)) x
+
+// FreeM.bind_pure and FreeM.bind_assoc. At a node the path runs under the continuation.
+let bind_pure :
+  ∀ (s : type 0) (p : s -> type 0) (a : type 0) (x : free s p a) ->
+    bind s p a a x (| (v : a) -> leaf v) = x := opaque
+      | s p a x ->
+        elim (
+          | (y : free s p a) -> bind s p a a y (| (v : a) -> leaf v) = y
+        ) (| (v : a) -> refl) (| y r -> (| i -> node (y.0, (| (w : p y.0) -> r w i)))) x
+
+let bind_assoc :
+  ∀ (s : type 0) (p : s -> type 0) (a b c : type 0) (x : free s p a)
+      (f : a -> free s p b) (g : b -> free s p c) ->
+    bind s p b c (bind s p a b x f) g
+      = bind s p a c x (| (v : a) -> bind s p b c (f v) g) :=
+  opaque
+    | s p a b c x f g ->
+      elim (
+        | (y : free s p a) ->
+          bind s p b c (bind s p a b y f) g
+            = bind s p a c y (| (v : a) -> bind s p b c (f v) g)
+      ) (| (v : a) -> refl) (| y r -> (| i -> node (y.0, (| (w : p y.0) -> r w i)))) x
+
+// FreeM.instLawfulMonad. A leaf computes pure_bind.
+let {pub} monad : ∀ (s : type 0) (p : s -> type 0) -> lawful (free s p) :=
+  | s p -> (
+    | a v         -> leaf v,
+    | a b x f     -> bind s p a b x f,
+    | a b v f     -> refl,
+    | a x         -> bind_pure s p a x,
+    | a b c x f g -> bind_assoc s p a b c x f g,
+  )
+
+// FreeM.lift performs an operation and returns its answer.
+let {pub} op : ∀ (s : type 0) (p : s -> type 0) (x : s) -> free s p (p x) :=
+  | s p x -> node (x, (| (w : p x) -> leaf w))
+
+// And a node is its operation bound to the rest.
+let {pub} op_bind :
+  ∀ (s : type 0) (p : s -> type 0) (a : type 0) (x : s) (k : p x -> free s p a) ->
+    bind s p (p x) a (op s p x) k = node (x, k) := opaque
+      | s p a x k -> refl
+
+// FreeM.liftM folds a program with the handler h into m.
+let {pub} run :
+  ∀ (s : type 0) (p : s -> type 0) (m : type 0 -> type 0) ->
+    lawful m -> (∀ (x : s) -> m (p x)) -> ∀ (a : type 0) -> free s p a -> m a :=
+  | s p m t h a x ->
+    elim (| (y : free s p a) -> m a) (| (v : a) -> t.pure a v) (
+      | y r -> t.bind (p y.0) a (h y.0) r
+    ) x
+
+// FreeM.liftM_lift
+let {pub} run_op :
+  ∀ (s : type 0) (p : s -> type 0) (m : type 0 -> type 0) (t : lawful m)
+      (h : ∀ (x : s) -> m (p x)) (x : s) ->
+    run s p m t h (p x) (op s p x) = h x := opaque
+      | s p m t h x -> t.bind_pure (p x) (h x)
+
+// FreeM.liftM_bind, by induction with the associativity of m.
+let {pub} run_bind :
+  ∀ (s : type 0) (p : s -> type 0) (m : type 0 -> type 0) (t : lawful m)
+      (h : ∀ (x : s) -> m (p x)) (a b : type 0) (x : free s p a)
+      (f : a -> free s p b) ->
+    run s p m t h b (bind s p a b x f)
+      = t.bind a b (run s p m t h a x) (| (v : a) -> run s p m t h b (f v)) :=
+  opaque
+    | s p m t h a b x f ->
+      elim (
+        | (y : free s p a) ->
+          run s p m t h b (bind s p a b y f)
+            = t.bind a b (run s p m t h a y) (| (v : a) -> run s p m t h b (f v))
+      ) (| (v : a) -> symm (t.pure_bind a b v (| (v : a) -> run s p m t h b (f v)))) (
+        | y r ->
+          trans (
+            under m t (p y.0) b (h y.0) (
+              | (w : p y.0) -> run s p m t h b (bind s p a b (y.1 w) f)
+            ) (
+              | (w : p y.0) ->
+                t.bind a b (run s p m t h a (y.1 w)) (
+                  | (v : a) -> run s p m t h b (f v)
+                )
+            ) r
+          ) (
+            symm (
+              t.bind_assoc (p y.0) a b (h y.0) (
+                | (w : p y.0) -> run s p m t h a (y.1 w)
+              ) (| (v : a) -> run s p m t h b (f v))
+            )
+          )
+      ) x
+
+// A monad morphism keeps pure and bind.
+let {pub} keeps :
+  ∀ (m n : type 0 -> type 0) ->
+    lawful m -> lawful n -> (∀ (a : type 0) -> m a -> n a) -> type 1 :=
+  | m n t u g -> (
+    ∀ (a : type 0) (v : a) -> g a (t.pure a v) = u.pure a v,
+    ∀ (a b : type 0) (x : m a) (f : a -> m b) ->
+      g b (t.bind a b x f) = u.bind a b (g a x) (| (v : a) -> g b (f v)),
+  )
+
+// FreeM.isMonadHom_liftM
+let {pub} run_keeps :
+  ∀ (s : type 0) (p : s -> type 0) (m : type 0 -> type 0) (t : lawful m)
+      (h : ∀ (x : s) -> m (p x)) ->
+    keeps (free s p) m (monad s p) t (run s p m t h) :=
+  | s p m t h -> (
+    | a v     -> refl,
+    | a b x f -> run_bind s p m t h a b x f
+  )
+
+// FreeM.Interprets.eq: a monad morphism that sends each operation to its handler is
+// run. It keeps the bind of the operation of a node with the rest.
+let {pub} unique :
+  ∀ (s : type 0) (p : s -> type 0) (m : type 0 -> type 0) (t : lawful m)
+      (h : ∀ (x : s) -> m (p x)) (g : ∀ (a : type 0) -> free s p a -> m a) ->
+    keeps (free s p) m (monad s p) t g -> (∀ (x : s) -> g (p x) (op s p x) = h x) ->
+    ∀ (a : type 0) (x : free s p a) -> g a x = run s p m t h a x := opaque
+      | s p m t h g k e a x ->
+        elim (| (y : free s p a) -> g a y = run s p m t h a y) (| (v : a) -> k.0 a v) (
+          | y r ->
+            trans (k.1 (p y.0) a (op s p y.0) y.1) (
+              trans (
+                cong (
+                  | (z : m (p y.0)) -> t.bind (p y.0) a z (| (w : p y.0) -> g a (y.1 w))
+                ) (e y.0)
+              ) (
+                under m t (p y.0) a (h y.0) (| (w : p y.0) -> g a (y.1 w)) (
+                  | (w : p y.0) -> run s p m t h a (y.1 w)
+                ) r
+              )
+            )
+        ) x
+
+// The operations that a morphism from the free monad gives.
+let {pub} handler_of :
+  ∀ (s : type 0) (p : s -> type 0) (m : type 0 -> type 0) ->
+    (∀ (a : type 0) -> free s p a -> m a) -> ∀ (x : s) -> m (p x) :=
+  | s p m g x -> g (p x) (op s p x)
+
+// So the handlers and the morphisms correspond.
+let {pub} handled :
+  ∀ (s : type 0) (p : s -> type 0) (m : type 0 -> type 0) (t : lawful m)
+      (g : ∀ (a : type 0) -> free s p a -> m a) ->
+    keeps (free s p) m (monad s p) t g ->
+    ∀ (a : type 0) (x : free s p a) -> run s p m t (handler_of s p m g) a x = g a x :=
+  opaque
+    | s p m t g k a x ->
+      symm (unique s p m t (handler_of s p m g) g k (| (y : s) -> refl) a x)
+
+// Monad morphisms compose.
+let {pub} composed :
+  ∀ (l m n : type 0 -> type 0) (r : lawful l) (t : lawful m) (u : lawful n)
+      (f : ∀ (a : type 0) -> m a -> n a) (g : ∀ (a : type 0) -> l a -> m a) ->
+    keeps m n t u f -> keeps l m r t g ->
+    keeps l n r u (| (a : type 0) (x : l a) -> f a (g a x)) :=
+  | l m n r t u f g j k -> (
+    | a v     -> trans (cong (f a) (k.0 a v)) (j.0 a v),
+    | a b x h ->
+      trans (cong (f b) (k.1 a b x h)) (j.1 a b (g a x) (| (v : a) -> g b (h v))),
+  )
+
+// IsMonadHom.map_freeMLiftM: a morphism after a handler is the handler of the
+// operations after the morphism.
+let {pub} fusion :
+  ∀ (s : type 0) (p : s -> type 0) (m n : type 0 -> type 0) (t : lawful m)
+      (u : lawful n) (h : ∀ (x : s) -> m (p x)) (f : ∀ (a : type 0) -> m a -> n a) ->
+    keeps m n t u f ->
+    ∀ (a : type 0) (x : free s p a) ->
+    f a (run s p m t h a x) = run s p n u (| (y : s) -> f (p y) (h y)) a x := opaque
+      | s p m n t u h f j ->
+        unique s p n u (| (y : s) -> f (p y) (h y)) (
+          | (a : type 0) (x : free s p a) -> f a (run s p m t h a x)
+        ) (
+          composed (free s p) m n (monad s p) t u f (run s p m t h) j (
+            run_keeps s p m t h
+          )
+        ) (| (y : s) -> cong (f (p y)) (run_op s p m t h y))
+
+// FreeM.liftM_comp: handlers compose. Translate each operation into a program of
+// other operations, and handle those.
+let {pub} layered :
+  ∀ (s : type 0) (p : s -> type 0) (q : type 0) (r : q -> type 0) (m : type 0 -> type 0)
+      (t : lawful m) (g : ∀ (x : s) -> free q r (p x)) (h : ∀ (y : q) -> m (r y))
+      (a : type 0) (x : free s p a) ->
+    run q r m t h a (run s p (free q r) (monad q r) g a x)
+      = run s p m t (| (y : s) -> run q r m t h (p y) (g y)) a x :=
+  opaque
+    | s p q r m t g h ->
+      fusion s p (free q r) m (monad q r) t g (run q r m t h) (run_keeps q r m t h)
+
+// FreeM.liftM_lift_eq_self: handling each operation by itself changes nothing.
+let {pub} reflect :
+  ∀ (s : type 0) (p : s -> type 0) (a : type 0) (x : free s p a) ->
+    run s p (free s p) (monad s p) (op s p) a x = x := opaque
+      | s p a x -> symm (
+        unique s p (free s p) (monad s p) (op s p) (
+          | (b : type 0) (y : free s p b) -> y
+        ) (
+          | b v     -> refl,
+          | b c y f -> refl,
+        ) (| (y : s) -> refl) a x
+      )
+
+// The commands of a state of numbers: read it, or write a number. A read answers
+// with a number and a write with nothing.
+let {pub} command : type 0 := (
+  | fetch
+  | store nat
+)
+
+let {pub} answer : command -> type 0 :=
+  | c -> elim (| (c : command) -> type 0) nat (| (v : nat) -> unit) c
+
+// The handler of the state reads and writes it.
+let {pub} memory : ∀ (c : command) -> state nat (answer c) :=
+  | c -> elim (| (c : command) -> state nat (answer c)) (get nat) (put nat) c
+
+// A handler that forgets each write.
+let {pub} forgetful : ∀ (c : command) -> state nat (answer c) :=
+  | c ->
+    elim (| (c : command) -> state nat (answer c)) (get nat) (
+      | (v : nat) -> (stateful nat).pure unit done
+    ) c
+
+// Programs with these commands, and what the state makes of them.
+let {pub} program : type 0 -> type 0 := free command answer
+
+let {pub} fetched : program nat := op command answer fetch
+
+let {pub} stored : nat -> program unit :=
+  | v -> op command answer (store v)
+
+let {pub} handle : ∀ (a : type 0) -> program a -> state nat a :=
+  | a x -> run command answer (state nat) (stateful nat) memory a x
+
+// A program that adds 1 to the state takes 3 to 4.
+let {pub} successor : nat -> program unit :=
+  | n -> stored (n + 1)
+
+let {pub} increment : program unit := bind command answer nat unit fetched successor
+
+let {pub} counted : handle unit increment 3 = (done, 4) := refl
+
+// A write of v and a read after it, and the write of v followed by v itself.
+let {pub} read_back : nat -> program nat :=
+  | v -> bind command answer unit nat (stored v) (| (z : unit) -> fetched)
+
+let {pub} written : nat -> program nat :=
+  | v -> bind command answer unit nat (stored v) (| (z : unit) -> leaf v)
+
+// The handler of the state gives both the same meaning, as the laws of reads and
+// writes say.
+let {pub} handled_put_get :
+  ∀ (v : nat) -> handle nat (read_back v) = handle nat (written v) :=
+  | v -> refl
+
+// But the free monad keeps them apart, since a handler that forgets the write of 1
+// reads 0. 1 ≤ 0 is void of cases.lyr.
+let {pub} kept_apart : read_back 1 = written 1 -> 1 ≤ 0 :=
+  | e ->
+    elim (| (z : nat) (q : 0 = z) -> z ≤ 0) refl (
+      cong (
+        | (y : program nat) ->
+          (run command answer (state nat) (stateful nat) forgetful nat y 0).0
+      ) e
+    )

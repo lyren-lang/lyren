@@ -138,6 +138,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [lawful_monads.lyr](lawful_monads.lyr) | path.lyr, sequence.lyr | The three laws of pure and bind give the laws of map, seq and Kleisli composition (`LawfulMonad.mk'`, `KleisliCat`), and join flattens two layers with the laws of a monoid. Identity, state, failure, counted steps, continuations and lists are lawful monads, and reads and writes of a state have the laws of Gibbons and Hinze. A traversal with one step for each element takes as many steps as the list has elements |
 | [lenses.lyr](lenses.lyr) | path.lyr, lawful_monads.lyr | A lens with the three laws of Foster, Greenwald, Moore, Pierce and Schmitt is the same as a coalgebra of the store comonad (O'Connor), and the two translations undo each other by computation. Lenses compose to a category, the composite of two very well-behaved lenses is one, and zoom into the state monad keeps pure and bind. A lens that counts the writes that change the view satisfies two of the laws but not the third, so it is no coalgebra |
 | [transformers.lyr](transformers.lyr) | path.lyr, lawful_monads.lyr | StateT, OptionT and ReaderT over a lawful monad are lawful monads (`StateT.instLawfulMonad`, `OptionT.instLawfulMonad`, `ReaderT.instLawfulMonad`), and their lifts keep pure and bind (`LawfulMonadLift`). Over the identity StateT is the state monad, and its reads and writes have the laws of Gibbons and Hinze over each lawful monad. A failure skips what follows. StateT over Option forgets the writes before a failure, while OptionT over the state keeps them |
+| [handlers.lyr](handlers.lyr) | path.lyr, lawful_monads.lyr | The free monad of a signature of operations is a lawful monad, and a handler of the operations in a lawful monad runs its programs with the only monad morphism that sends each operation to its handler (`FreeM.liftM`, `FreeM.Interprets.eq` of Cslib; Plotkin and Pretnar). So handlers and monad morphisms correspond, a morphism after a handler is a handler, and handlers compose. The handler of a state gives a read after a write the value written, but the free monad keeps the two programs apart, since a handler that forgets each write does not |
 | [excluded_middle.lyr](excluded_middle.lyr) | propositions.lyr | Proof by contradiction, with excluded middle as an input |
 | [bernstein.lyr](bernstein.lyr) | excluded_middle.lyr | With that input, two sets with a one-to-one function to each other have one that also reaches each element (Schröder and Bernstein) |
 | [small.lyr](small.lyr) | excluded_middle.lyr | With that input, each proposition of `type 1` has an equivalent one in `type 0` |
@@ -766,6 +767,16 @@ fails, the log shows the first line of the reply of the checker below its name.
   of m, and that of ReaderT by computation. The laws of reads and writes follow from
   `pure_bind`. Instances compare by pure and bind alone, since their laws are paths
   that need not be `refl`.
+- **Effect handlers.** handlers.lyr takes a signature as a type s of operations and a
+  family p of their answers. A node holds an operation x and a function from p x, so
+  `elim` gives a hypothesis for each answer, and the laws of bind follow with a path
+  under that function. `unique` uses that a node is its operation bound to the rest,
+  with eta for functions and pairs. The pair of a node has the label x, which is part
+  of its type, so a method that writes this type must name it x too
+  ([#10829](https://github.com/lyren-lang/lyren/issues/10829)). Cslib's FreeM is the
+  freer monad, whose operations carry the type of their answer. It is the free monad
+  here whose operations are the pairs of such a type and an operation, one universe
+  higher.
 - **Parallel loops.** The third homomorphism theorem in lists.lyr takes one more input:
   a function that gives some list for each result, so that the loop has this result for
   the list again. Classical logic with choice always has one. The operation that joins
