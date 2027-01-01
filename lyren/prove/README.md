@@ -93,6 +93,8 @@ A step has a number and names earlier steps alone.
   type is known. The clauses of the loop run in order on that one state, and each knows
   that the earlier ones did not match, as an arm does. This ends with the last clause:
   the next round has another state, and behind the loop nothing is known of either.
+  [Invariants of a loop](invariants.md) says how a program states more, and why nobody
+  searches for it.
 - **Questions.** Whether a number is below another one, fits a type or is not zero, and
   whether a statement holds: by what is known there, or by another statement alone.
   A number is not zero if it is above zero or, of a signed type, below zero, or if the
