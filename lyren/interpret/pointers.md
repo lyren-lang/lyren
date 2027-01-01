@@ -63,10 +63,13 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
   value without types keeps those that it meets, so a call of `| (_, y) -> addr y` lends
   what its arrow says, also after a partial application. A local keeps the type that it
   writes for each later `x := e;`. One without a type takes that of its first value, see
-  [lent_writes.lyr](lent_writes.lyr): from an ascription or a declared call, and otherwise
-  each later value lends where the old one did. The payload of a constructor meets the
-  type of its declaration. The record of a number belongs to one place alone, so
-  it tells the place of `r.w` and the run needs no note of how `r` got there. That holds
+  [lent_writes.lyr](lent_writes.lyr): from an ascription or a declared call, and
+  otherwise each later value lends where the old one did. For the result of a function
+  value its clause has to tell this, by an ascription, a field, an input or a declared
+  call, or one of the two results has to show that it copies nothing that could lend.
+  The payload of a constructor meets the type of its declaration. The record of a number
+  belongs to one place alone, so it tells the place of `r.w` and the run needs no note
+  of how `r` got there. That holds
   only because each use by value is a copy, also in a unit without `mut`. A loan whose
   place the run cannot tell, as that of an element, of a part of a top-level value or of
   a temporary record, reads alike, and a pointer to it is unsupported. So is a pointer
@@ -76,8 +79,13 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
   [lent_types.lyr](lent_types.lyr), but what goes into `p : (a, a)` or `some` for
   `option a` is copied before they are known. So a pointer to it is unsupported as well,
   and so is one to a tuple that runs as the input of a pipeline before its stage tells
-  that it lends, or to what `m := some x.k;` gives a local whose first value was a `none`
-  of a type that the run does not know, as that of a callback.
+  that it lends, or to what `m := some x.k;` gives a local whose first value was a
+  `none` of a type that the run does not know, as that of a callback. The clauses of
+  `same` serve each of its uses, so they keep no type of one. Where the function itself,
+  a partial application of it or `some` meets a type with a loan for such a letter, as
+  `ref u32 -> ref u32`, that use is unsupported, see
+  [lent_functions.lyr](lent_functions.lyr). A letter that the signature names only once,
+  as in `option a -> bool`, does no harm.
 - **Conflicts.** A write through one origin ends every other one that is not
   above it in the tree, and a read ends the exclusive ones among them. Making an
   origin that writes counts as a write and making one that reads as a read. A

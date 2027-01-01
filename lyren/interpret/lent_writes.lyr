@@ -44,6 +44,7 @@ let named_type : bytes -> bytes -> u32 -> (u32, u32) :=
       | _  -> 0;
     match true with
       | _ when name = 0 -> (0, 0)
+      | _ when 0 < next_sibling b result   -> (0, 0)
       | _ when spells_letter b name result -> told_type v name
       | _                                  -> (0, 0)
   )
@@ -94,7 +95,8 @@ let lent_like : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 let lend_alike : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b v old given at -> match value_kind v (unapplied v given) with
     | 11 -> learn_inputs b v old given at
-    | _  -> match chain_of v given with
+    | _ when copies_like b v old given -> lacking v lacking_loan at
+    | _ -> match chain_of v given with
       | 0                 -> lend_payload b v old given at
       | link when 0 < old -> lend_links b v (chain_of v old) link at
       | link              -> lend_links b v 0 link at
@@ -154,12 +156,7 @@ let learn_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       | _  -> false;
     let learnt := match known with
       | false -> false
-      | true  -> (
-        let from := callee_clause b v old;
-        let into := callee_clause b v given;
-        learn_clauses b v from (input_left b v old from) into
-          (supplied_len v (callee_supplied v given) 0)
-      );
+      | true  -> learn_clauses b v old given (callee_clause b v given);
     match learnt with
       | true  -> 0
       | false -> lacking v lacking_loan at
@@ -170,32 +167,209 @@ let input_left : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b v callee clause -> input_at b (first_input b clause)
     (supplied_len v (callee_supplied v callee) 0)
 
-let learn_clauses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b v from first clause supplied -> match clause with
+let learn_clauses : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v old given clause -> match clause with
     | 0 -> true
     | _ -> (
-      let pattern := input_at b (first_input b clause) supplied;
-      match learn_clause b v from first clause pattern with
-        | true  -> learn_clauses b v from first (next_sibling b clause) supplied
+      let first   := input_left b v old (callee_clause b v old);
+      let pattern := input_left b v given clause;
+      match learn_clause b v old given first clause pattern with
+        | true  -> learn_clauses b v old given (next_sibling b clause)
         | false -> false
     )
 
-let learn_clause : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b v from old clause pattern -> (
-    let (result, scope) := told_type v (clause_body b from);
+// first and pattern are inputs of the old function and of the clause. The letters of a
+// declared function stand for types that it does not tell.
+let learn_clause : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b v old given first clause pattern -> match true with
+    | _ when first = 0   -> learn_result b v old given clause pattern
+    | _ when pattern = 0 -> false
+    | _ -> (
+      let (ty, scope) := met_type b v first;
+      let _ := match leaves_open b v old ty scope with
+        | true  -> 0
+        | false -> tell_type b v pattern ty scope;
+      learn_clause b v old given (input_at b (next_sibling b first) 0) clause
+        (input_at b (next_sibling b pattern) 0)
+    )
+
+let leaves_open : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v old ty scope -> match true with
+    | _ when 0 < scope -> false
+    | _ when value_kind v (unapplied v old) = value_closure -> false
+    | _                                                     -> opens_type b v ty
+
+// The result of the clause lends where the old one did. If nothing tells this, one of
+// the two has to show that no copy can stand for a loan.
+let learn_result : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b v old given clause pattern -> (
+    let from := callee_clause b v old;
+    let (ty, scope) := clause_type b v old from;
+    let unknown := match ty with
+      | 0 -> true
+      | _ -> leaves_open b v old ty scope;
     match true with
-      | _ when 0 < old    -> match pattern with
-        | 0 -> false
-        | _ -> (
-          let (ty, inner) := met_type b v old;
-          let _ := tell_type b v pattern ty inner;
-          learn_clause b v from (input_at b (next_sibling b old) 0) clause
-            (input_at b (next_sibling b pattern) 0)
-        )
-      | _ when result = 0 -> pattern = 0
-      | _ -> (
-        let ty := tell_inputs b v clause pattern result scope;
-        let _  := ask_loans b v (clause_body b clause) ty;
+      | _ when opposite unknown -> (
+        let told := tell_inputs b v clause pattern ty scope;
+        let _    := ask_loans b v (clause_body b clause) told;
         true
       )
+      | _ when 0 < pattern -> false
+      | _ when settles b v old from (clause_body b from) false -> true
+      | _ -> settles b v given clause (clause_body b clause) true
   )
+
+// The type of what a clause of the function value gives, and the scope of its letters,
+// or zeros.
+let clause_type : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b v callee clause -> (
+    let body := clause_body b clause;
+    let (ty, scope) := told_type v body;
+    match ty with
+      | 0 -> body_type b v callee clause body
+      | _ -> (ty, scope)
+  )
+
+// The same for an expression in such a clause, which does not run here. So no name of
+// it means a local of the running frame.
+let body_type : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v callee clause node -> (
+    let place := inside_parentheses b node;
+    let first := first_child b place;
+    match node_kind b place with
+      | 1 -> told_input_named b v (first_input b clause) place
+      | 7 when opposite (binds_head b v callee clause first) ->
+        result_type b v first (first_argument b first)
+      | 8 when node_kind b first = tree_sequence -> named_type b v (first_child b first)
+      | 26 -> (
+        let (ty, scope) := body_type b v callee clause first;
+        field_told b v ty scope (next_sibling b first)
+      )
+      | _  -> (0, 0)
+  )
+
+let told_input_named : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b v pattern name -> match pattern with
+    | 0 -> (0, 0)
+    | _ -> (
+      let (ty, scope) := met_type b v pattern;
+      match true with
+        | _ when opposite (spells_letter b name (written_name b pattern)) ->
+          told_input_named b v (next_sibling b pattern) name
+        | _ when ty = pattern -> (0, 0)
+        | _                   -> (ty, scope)
+    )
+
+// Whether the head of a call may be an input or a capture, which hides a declaration.
+let binds_head : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v callee clause head -> match true with
+    | _ when opposite (node_kind b head = tree_name) -> true
+    | _ when inputs_spell b clause head              -> true
+    | _ -> 0 < lookup_capture b v head (callee_captures v callee)
+
+// The type of a field of a record, also behind a loan of it.
+let field_told : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b v written scope label -> match written with
+    | 0 -> (0, 0)
+    | _ -> (
+      let (ty, inner) := scoped_type b v written scope;
+      let word := match node_kind b ty = tree_apply with
+        | true  -> word_code b (first_child b ty)
+        | false -> 0;
+      match true with
+        | _ when word = word_ref -> field_told b v (type_argument b ty) inner label
+        | _ when word = word_mut -> field_told b v (type_argument b ty) inner label
+        | _ -> match declared_field b (type_elements b ty) label with
+          | 0     -> (0, 0)
+          | field -> (field_type b field, inner)
+    )
+
+// Whether an expression of such a clause surely gives no loan, or if fresh, no copy of
+// a place that a loan would name.
+let settles : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b v callee clause node fresh -> (
+    let place := inside_parentheses b node;
+    let first := first_child b place;
+    match node_kind b place with
+      | 2                -> true
+      | 3                -> true
+      | 6                -> true
+      | 8 when first = 0 -> true
+      | 9                -> settles_parts b v callee clause first fresh
+      | 7 when wraps_argument b v callee clause first ->
+        settles b v callee clause (first_argument b first) fresh
+      | kind -> (
+        let (ty, scope) := body_type b v callee clause place;
+        match true with
+          | _ when ty = 0 -> false
+          | _ when fresh  -> opposite (kind = 26)
+          | _ when leaves_open b v callee ty scope -> false
+          | _                                      -> opposite (lends_part b v ty scope)
+      )
+  )
+
+let settles_parts : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b v callee clause part fresh -> match part with
+    | 0 -> true
+    | _ -> match settles b v callee clause (given_component b part) fresh with
+      | true  -> settles_parts b v callee clause (next_sibling b part) fresh
+      | false -> false
+
+// Whether a call is some e or the like, which gives what e does.
+let wraps_argument : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v callee clause head -> match true with
+    | _ when first_argument b head = 0         -> false
+    | _ when binds_head b v callee clause head -> false
+    | _ when 0 < lookup_declaration b v head   -> false
+    | _                                        -> carries_letter (word_code b head)
+
+// Whether a function with letters would copy where the old value of its place lends.
+let copies_like : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v old given -> match takes_letters b v given with
+    | false -> false
+    | true  -> (
+      let kind := match old with
+        | 0 -> 0
+        | _ -> value_kind v (unapplied v old);
+      let shows := match kind with
+        | 8  -> true
+        | 11 -> true
+        | _  -> false;
+      match shows with
+        | false -> true
+        | true  -> copies_beside b v old given (signature_of b v old)
+          (signature_of b v given)
+    )
+
+// written and whole are the signatures of the two functions, or zeros.
+let copies_beside : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b v old given written whole -> match true with
+    | _ when 0 < written -> function_copies b v given (type_left b v old written) 0
+    | _ when whole = 0   -> true
+    | _ -> inputs_copy b v old whole (type_left b v given whole)
+      (input_left b v old (callee_clause b v old))
+
+// What is left of the type whole beside the inputs of the old function from pattern on.
+let inputs_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b v old whole left pattern -> match pattern with
+    | 0 -> (
+      let from := callee_clause b v old;
+      let (ty, scope) := clause_type b v old from;
+      match true with
+        | _ when left = 0 -> true
+        | _ when opposite (opens_type b v left) -> false
+        | _ when settles b v old from (clause_body b from) false -> false
+        | _ when ty = 0 -> true
+        | _             -> copies_loan b v whole left ty scope
+    )
+    | _ -> (
+      let taken := match left with
+        | 0 -> 0
+        | _ -> arrow_input b (aliased_type b v left);
+      let (ty, scope) := met_type b v pattern;
+      match true with
+        | _ when taken = 0 -> true
+        | _ when copies_loan b v whole taken ty scope -> true
+        | _ -> inputs_copy b v old whole (next_sibling b taken)
+          (input_at b (next_sibling b pattern) 0)
+    )
