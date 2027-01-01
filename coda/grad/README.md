@@ -37,7 +37,8 @@ failure, so nothing but the name can say it. The number keeps stubs of two modul
 and a message only has what stands behind it.
 
 A stub calls one function. A function `@rule_NAME` of the module is the rule for calls of
-`@NAME`, so here a name still has a meaning that the source does not declare.
+`@NAME`. The front end gives this name to what the source declares with
+[`grad.rule`](../../lyren/std/next/grad.md#rules), and to nothing else.
 
 What a filter cannot derive, it refuses: it says `grad: unsupported` with the reason and
 ends with 1.
