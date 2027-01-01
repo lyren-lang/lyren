@@ -43,6 +43,14 @@ All rejections exit `1` with `<CODE>@<OFFSET>` + LF; accepted cases exit `0` wit
 
 **Why each check matters**: The kernel reconstructs types from binder identities/domains (sharing arena, numbers, substitution, conversion with the elaborator; discarding cached app/box/glue results; validating signatures separately; comparing open overload prefixes under left binder ids—saving 64,000 bytes in case `40`—while elaborator checks arities). Cases `18–24` and `56–60` catch errors hidden by reduction (`true`) or level substitution; `31` needs a fresh symbolic level; `41–44` validate recorded call results; `49–50` check `max` universe levels; `65–74` check second obligation bytes (offset `0`, cannot catch coordinated dual-byte erasure). New path/ind nodes (`84–87`, `89`, `91–92`, `94–102`) test endpoint/motive/method checks (`87` left, `85` right, `94` motive, `97`/`102` method); `104–106` catch mutated discarded calls; [pairs.lyr](../../../lyren/compiler/dependent/tests/pairs.lyr) (`107–121`: `118` well-formed type, `121` 1st, `108`/`110`/`120` 2nd, `116` labels); [sums.lyr](../../../lyren/compiler/dependent/tests/sums.lyr) (`122–141`: `130`/`123`/`125`/`141`; `134`/`132`/`139`/`136` would only fail later); [cases.sums.lyr](../../../lyren/compiler/dependent/tests/cases.sums.lyr) (`142–165`); [groups.lyr](../../../lyren/compiler/dependent/tests/groups.lyr) (`166–180`, `189` preserving old-term sharing); [functions.lyr](../../../lyren/compiler/dependent/tests/functions.lyr) (`181–188`). This graph check does not validate serialized bytes, missing source calls, effects, or ownership.
 
+## Repeated inputs
+
+In [row cases 21 and 23](../../../lyren/compiler/dependent/tests/cases.rows.lyr),
+the checker accepts `a -> a -> a -> a` as a result and as an input.
+Cases 22 and 24 give the last binder the first binder's key. The common
+domain and the result still agree. Only extending the scope at the last
+input reveals the collision. Both cases require `E38@4`.
+
 ## Records (`cases.records.lyr`)
 
 Bytes `31`, `38`, `50`, `51`, `56`, `57`, `59`, `60`, `62–118`, `122`, `126`,

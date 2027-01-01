@@ -288,21 +288,34 @@ Before substituting under a binder, [`verify_parameter`](kernel_calls.lyr) check
 
 When opening both bodies, [`bind_both`](kernel_calls.lyr) saves the arena cursor, requires the first new record to be a variable matching the domain, and checks both bindings before opening ([probes](../../../tests/compiler/evidence/usages.md#comparing-two-binders)). [`compare_open`](substitution.lyr) threads both environments across nested function types ([space checks](../../../tests/compiler/evidence/usages.md#nested-function-types)) and [pair types](pairs.md) (`same_input` compares field names as written, including the final label stored in the last key; [nested pairs](../../../tests/compiler/evidence/usages.md#nested-pair-types)).
 
-For `a -> (a -> a)`, [`repeated_arrow`](arena.lyr) requires one domain
-record older than both keys in an ordered graph. Neither binder can occur
-in that record. The inner input must be explicit with no usage annotation.
-Substitution opens the domain once and still freshens both keys. When
-deriving the universe, the kernel checks both scope extensions. The rank
-of the domain suffices since taking its maximum with itself preserves it.
-Conversion needs this shape on both sides and still compares the outer
-inputs. The [goal cases](../../../tests/dependent/goals/cases.jsonl)
-exercise a changed domain or result, an implicit input and a written `@ 0`.
+For `a -> ... -> a`, [`repeated_inputs`](arena.lyr) counts inputs only
+when every domain and the result share one record older than every key
+in an ordered graph. No input can occur in that record. The walk follows
+strictly older arrows and stops at the domain itself, which can also be
+an arrow. Each input after the first must be explicit with no written
+usage. Conversion still compares the outer inputs and requires equal
+nonzero counts. For domains that are themselves arrows the scan has no
+fixed arity limit. For other domains it only looks for up to four inputs.
+This avoids rescanning all suffixes of long parameter lists and still
+covers short shared types. A longer chain takes the general path.
+See the [goal cases](../../../tests/dependent/goals/cases.jsonl)
+for different arities, domains, results, braces and usages.
 
-Keep the inner key in `fresh_binder` and the universe in `derive_body`
-in locals. [C0](../../bootstrap/c0/core/calling-convention.md) reserves
+Taking the maximum of a rank with itself preserves it. Formation and
+universe synthesis can reuse the domain check, but [replay](kernel_calls.lyr)
+still extends every scope. [Row cases 21–24](../../../tests/compiler/evidence/mutations.md#repeated-inputs)
+check for a duplicate key. Substitution opens the domain once and
+[freshens each key](kernel_uses.lyr) in order. Until the arrows are rebuilt
+from the inside out, fresh keys link backwards through their position words.
+Each word returns to zero before the key enters an arrow. The
+[editor test](../../../tests/compiler/lsp/imports.lyr) exercises 20 inputs
+and 128 expansions in the smaller arena.
+
+Keep `fresh_body` separate from `fresh_arrows` and keep the universe in `derive_body`
+in a local. [C0](../../bootstrap/c0/core/calling-convention.md) reserves
 frame space for each operand waiting across a call, including operands
-in other branches of the same function. Nesting either computation in
-its consumer can exhaust the stack on the
+in other branches of the same function. Holding more operands across
+recursive calls can exhaust the stack on the
 [1,025-input comparison](../../../tests/compiler/levels/replay.lyr)
 before the checker reaches the result.
 

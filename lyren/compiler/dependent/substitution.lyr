@@ -4,7 +4,9 @@ let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, size)
 let env.package.dependent.arena
-let env.package.dependent.arena.(first, load32, node, second, shared, tag_of, third)
+let env.package.dependent.arena.(
+  first, load32, node, second, shared, shared_binder, tag_of, third
+)
 let env.package.dependent.arithmetic
 let env.package.dependent.calls
 let env.package.dependent.composition
@@ -18,7 +20,7 @@ let env.package.dependent.kernel_calls.(
 )
 let env.package.dependent.kernel_paths.(subst_path)
 let env.package.dependent.kernel_sums.(subst_cases, subst_induction, subst_link)
-let env.package.dependent.kernel_uses.(fresh_key)
+let env.package.dependent.kernel_uses.(fresh_arrows, fresh_key)
 let env.package.dependent.products.(subst_product)
 let env.package.dependent.projections.(subst_projection)
 let env.package.dependent.rows
@@ -350,13 +352,29 @@ let rebind : bytes -> u32 -> u32 -> u32 :=
       fresh_binder b env term key domain
     )
 
-// Only this frame waits for the body. Read the tag in the tail call below. One more value
-// here costs a type of 1,024 arrows its room.
+// Most binders repeat nothing, so look at two inputs before counting them all.
 let fresh_binder : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b env term key domain -> (
-    let body := match arena.repeated_domain b term with
-      | true  -> domain
-      | false -> rebind_body b env term key domain;
+    let old   := second b term;
+    let inner := third b term;
+    match true with
+      | _ when old = inner          -> repeated_binder b env term key domain
+      | _ when old = second b inner -> repeated_binder b env term key domain
+      | _                           -> fresh_body b env term key domain
+  )
+
+let repeated_binder : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env term key domain -> match arena.repeated_inputs b term with
+    | 0 -> fresh_body b env term key domain
+    | 1 -> finish_binder b term key domain domain
+    | n -> fresh_arrows b env (third b term) domain (n - 1) 0
+      |> finish_binder b term key domain
+
+// Only this frame waits for the body. One more value here costs a type
+// of 1,024 arrows its room, so fresh_binder has asked for the shape.
+let fresh_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b env term key domain -> (
+    let body := rebind_body b env term key domain;
     finish_binder b term key domain body
   )
 
@@ -375,21 +393,10 @@ let rebind_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 1                 -> subst_var b env body
       | 2                 -> body
       | 67                -> body
-      | kind when kind - 5 < 4          -> body
-      | 11 when arena.ends_alike b term -> rebind_arrow b env term value domain
-      | _ when skips_input b old body   -> subst b env body
-      | _                               -> subst b (bind_argument b term value env) body
+      | kind when kind - 5 < 4        -> body
+      | _ when skips_input b old body -> subst b env body
+      | _                             -> subst b (bind_argument b term value env) body
   )
-
-// In a -> (a -> a) the second arrow needs no more than a key of its own.
-let rebind_arrow : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b env term value domain -> match third b term with
-    | body when arena.repeated_arrow b term -> (
-      let inner := fresh_key b env (first b body) 0;
-      node b 11 0 inner domain domain
-    )
-    | body when skips_input b (first b term) body -> subst b env body
-    | body -> subst b (bind_argument b term value env) body
 
 // When children precede parents, a newer key cannot occur in the term.
 // The kernel sets byte 25 if the order breaks. Then keep every binding.
@@ -456,7 +463,6 @@ let {super} compare_bodies : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> 
     | 1 when both_inputs b x y -> true
     | kind when terms.both_primitive kind (tag_of b (third b y)) ->
       kind = tag_of b (third b y)
-    | 11 when arena.both_arrows b x y       -> true
     | _ when arena.both_repeat b x y        -> true
     | _ when shared_binder b left x right y -> convertible b (third b x) (third b y)
     | _ -> match parameter_chain b left x right y with
@@ -669,9 +675,3 @@ let {super} same_labels : bytes -> u32 -> u32 -> bool :=
   | b p q -> match same_name b (third b p) (third b q) with
     | true  -> same_name b (second b p) (second b q)
     | false -> false
-
-// A shared binder suffices only outside pending substitutions.
-let shared_binder : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b left x right y -> match left + right with
-    | 0 -> first b x = first b y
-    | _ -> false
