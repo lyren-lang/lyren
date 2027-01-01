@@ -92,8 +92,9 @@ lyr ci --learn logs/*.log
 ```
 
 It takes only the lines `  Passed  NAME in N ms` and `  Failed  NAME in N ms`, also with
-the time that GitHub puts in front of them. Any program can write such lines for parts of
-its own. Each one moves the row of its name:
+the time that GitHub puts in front of them, and in front of that the job and the step
+that `gh` adds. Any program can write such lines for parts of its own. Each one moves
+the row of its name:
 
 - **Time.** A pass moves it a quarter of the way to the new one. What fails ends early,
   so its time says nothing.
