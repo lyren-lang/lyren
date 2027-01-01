@@ -54,12 +54,18 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
   owner. `ptr.from_ref` derives a pointer that reads and `ptr.from_mut` one that
   also writes. A copy of a pointer is the same origin.
   The loan of a number or a truth value is in that tree as well, whether a local, a tuple,
-  an option or an input has it, so a pointer from it names `x`. So is the result of a
-  function with the type `ref t`, also behind a block, an arm or another such call
-  ([lent_results.lyr](lent_results.lyr)). The record of a number belongs to one place
-  alone, so it tells the place of `r.w` and the run needs no note of how `r` got there.
-  A loan whose place the run cannot tell, as that of an element, reads alike, and a
-  pointer to it is unsupported.
+  an option or an input has it, so a pointer from it names `x`. A field lends its place
+  where the checker meets the type `ref t`, and is copied anywhere else. So each such type
+  goes down to the fields that give its value before they run, see
+  [lent_results.lyr](lent_results.lyr): from a result, a local, an argument or a field of
+  a record through blocks, arms, tuples, options and the bodies of function values, as in
+  `apply (| r -> r.w) o` or `(ref u32, ref u32)` for `(r.k, r.w)`. The record of a number
+  belongs to one place alone, so it tells the place of `r.w` and the run needs no note of
+  how `r` got there. That holds only because each use by value is a copy, also in a unit
+  without `mut`. A loan whose place the run cannot tell, as that of an element, of a part
+  of a top-level value or of a temporary record, reads alike, and a pointer to it is
+  unsupported. So is a tuple that runs as the input of a pipeline before its stage tells
+  that it lends.
 - **Conflicts.** A write through one origin ends every other one that is not
   above it in the tree, and a read ends the exclusive ones among them. Making an
   origin that writes counts as a write and making one that reads as a read. A
