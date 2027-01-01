@@ -91,6 +91,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [elgamal.lyr](elgamal.lyr) | orders.lyr, residues.lyr | A message m with the random number k becomes `(g ^ k, m * h ^ k)` for the public key `h = g ^ x`, where `h ^ k` is the key that Diffie and Hellman share for h and `g ^ k`. The owner of x decrypts it if the power `n + 1` of g is 1 modulo p (ElGamal). The product of two ciphertexts encrypts the product of their messages, so anybody can double a message or give it another random number, and one random number for a known message and another one gives the other one away |
 | [merkle.lyr](merkle.lyr) | cases.lyr | One hash stands for a whole tree (Merkle). A short proof for an entry that is not there, or a second tree with the same hash, gives two inputs with one hash. An accepted proof also gives the hash of the tree after a change of its entry. The last hash of a history or a long message is as safe (Merkle and Damgård) |
 | [winternitz.lyr](winternitz.lyr) | powers.lyr | Each digit of a message has a chain of hashes, and a signature shows the value after as many steps as the digit (Winternitz). With a checksum of the digits in digits of its own, a valid signature of another message gives two inputs with one hash, or a value that leads to a shown one. Without enough digits for the checksum, whoever hashes a signature once more signs higher digits. With hashes of 256 bits and digits below 16, as in XMSS and SPHINCS+, the checksum needs 3 digits |
+| [feistel.lyr](feistel.lyr) | sets.lyr, sequence.lyr | Each round of a Feistel network moves the right half of a block to the left and mixes a function of it into the left half. Whatever the functions are, the rounds in the opposite order undo the network, as in DES and Blowfish, and with xor it is a permutation whose rounds the same circuit undoes. Two rounds are no block cipher, since the left halves of the ciphertexts of (l, r) and (k, r) differ as l and k do, but three rounds do not keep this |
 | [propositions.lyr](propositions.lyr) | path.lyr | A proposition is a set, and two that follow from each other are equal |
 | [categories.lyr](categories.lyr) | propositions.lyr | What a category and a set are, and that functions to a set form one. The next files share this |
 | [yoneda.lyr](yoneda.lyr) | categories.lyr | The transformations of the arrows into x to a presheaf f are the elements of `f x` (Yoneda). So the arrows into an object determine it, and a value is the same as a program in continuation-passing style |
@@ -233,6 +234,14 @@ fails, the log shows the first line of the reply of the checker below its name.
   can then be signed. XMSS and SPHINCS+ hash each step with a mask or a tweak of its
   own, and their proofs ask other properties of the hash. Digits and hashes are numbers
   of any size. No counterpart in Mathlib was found.
+- **Feistel networks.** feistel.lyr has a half of a block of any type with a way to mix
+  a value in and take it out again (`mixing`). A list of functions gives the rounds.
+  `decrypted` needs only that taking out undoes mixing, so addition with `minus`
+  decrypts too, although the blocks of numbers are no permutation. `encrypted` needs the
+  law from the other side as well, which xor on words of bits has. A word is a bit for
+  each number. The statements have no probabilities: that three rounds with random
+  functions look like a random permutation (Luby and Rackoff) is no part of them. No
+  counterpart in Mathlib was found.
 - **Finite sets.** `fin n` is a number with a proof that it is below `n`. Two such proofs
   convert, and an assumed `i` of `fin n` converts to `(i.0, l)` for any proof `l` of
   `i.0 < n`. Lemmas of pigeonhole.lyr still take the two apart explicitly.

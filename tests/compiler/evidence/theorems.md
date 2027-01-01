@@ -76,6 +76,7 @@ must fail in its last line:
 | `reject/cut_rank` | E38 at each rank kept by a divisible error, although 0 differs by 2 from the matrix with the entry 2 |
 | `reject/mantel` | E38 at the bound for each simple graph, although the complete graph on 3 vertices has 3 edges and 4 * 3 is more than 3 * 3 |
 | `reject/ramsey` | E38 at a triangle of one colour on five vertices, although the sides of a pentagon in red and its diagonals in blue have none |
+| `reject/feistel` | E38 at the test of two rounds for three rounds, although with the identity, no bits and the identity the left halves of all bits and of none are the same |
 | `reject/bipartite` | E38 at the colours by parity for each graph with walks from one vertex, although a triangle has none |
 | `reject/eulerian` | E38 at an even degree at each vertex for each walk along each edge once, although the walk along the edge of two vertices has two ends of degree 1 |
 | `reject/regex` | E38 at the derivative that keeps the words of its expression, although it drops their first character |

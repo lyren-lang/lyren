@@ -1,0 +1,220 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.path.(cong, symm, trans)
+let env.std.proof.numbers.(minus, minus_law, same_number, at_most, at_least)
+let env.cases.(void)
+let env.sets.(flag, off, on, is_on)
+let env.sequence.(list, nil, cons)
+
+// A Feistel network, as in DES and Blowfish. A block has a left and a right half. Each
+// round moves the right half to the left and mixes a function of it into the left half,
+// which moves to the right. Whatever the functions are, the rounds in the opposite
+// order undo the network, so it is a permutation. This needs only a way to take the
+// mixed value out again: with xor the same circuit undoes a round, and addition
+// decrypts too. Two rounds are no block cipher: the left halves of the ciphertexts of
+// (l, r) and (k, r) differ as l and k do, whatever the functions are. Three rounds do
+// not keep this.
+
+// Mixing a value into a half, and taking it out again.
+let {pub} mixing : type 0 -> type 0 :=
+  | w -> (mix : w -> w -> w, unmix : w -> w -> w, ∀ (a b : w) -> unmix (mix a b) b = a)
+
+// One round with the function f.
+let {pub} round : ∀ (w : type 0) -> mixing w -> (w -> w) -> (w, w) -> (w, w) :=
+  | w m f x -> (x.1, m.0 x.0 (f x.1))
+
+let {pub} unround : ∀ (w : type 0) -> mixing w -> (w -> w) -> (w, w) -> (w, w) :=
+  | w m f y -> (m.1.0 y.1 (f y.0), y.0)
+
+// The rounds in order, each with its own function.
+let {pub} encrypt : ∀ (w : type 0) -> mixing w -> list (w -> w) -> (w, w) -> (w, w) :=
+  | w m ks ->
+    elim (| (l : list (w -> w)) -> (w, w) -> (w, w)) (| x -> x) (
+      | (p : (w -> w, list (w -> w))) (e : (w, w) -> (w, w)) (x : (w, w)) ->
+        e (round w m p.0 x)
+    ) ks
+
+// The rounds undone, the last one first.
+let {pub} decrypt : ∀ (w : type 0) -> mixing w -> list (w -> w) -> (w, w) -> (w, w) :=
+  | w m ks ->
+    elim (| (l : list (w -> w)) -> (w, w) -> (w, w)) (| y -> y) (
+      | (p : (w -> w, list (w -> w))) (d : (w, w) -> (w, w)) (y : (w, w)) ->
+        unround w m p.0 (d y)
+    ) ks
+
+let unrounded :
+  ∀ (w : type 0) (m : mixing w) (f : w -> w) (x : (w, w)) ->
+    unround w m f (round w m f x) = x := opaque
+      | w m f x -> (| i -> (m.1.1 x.0 (f x.1) i, x.1))
+
+// Decryption undoes encryption, whatever the functions of the rounds are.
+let {pub} decrypted :
+  ∀ (w : type 0) (m : mixing w) (ks : list (w -> w)) (x : (w, w)) ->
+    decrypt w m ks (encrypt w m ks x) = x := opaque
+      | w m ks ->
+        elim (
+          | (l : list (w -> w)) -> ∀ (x : (w, w)) -> decrypt w m l (encrypt w m l x) = x
+        ) (| x -> refl) (
+          | (p : (w -> w, list (w -> w)))
+            (h : ∀ (x : (w, w)) -> decrypt w m p.1 (encrypt w m p.1 x) = x)
+            (x : (w, w)) ->
+              trans (cong (unround w m p.0) (h (round w m p.0 x))) (unrounded w m p.0 x)
+        ) ks
+
+let rounded :
+  ∀ (w : type 0) (m : mixing w) ->
+    (∀ (a b : w) -> m.0 (m.1.0 a b) b = a) ->
+    ∀ (f : w -> w) (y : (w, w)) -> round w m f (unround w m f y) = y := opaque
+      | w m g f y -> (| i -> (y.0, g y.1 (f y.0) i))
+
+// If mixing also undoes taking out, then encryption undoes decryption, so the network
+// is a permutation of the blocks.
+let {pub} encrypted :
+  ∀ (w : type 0) (m : mixing w) ->
+    (∀ (a b : w) -> m.0 (m.1.0 a b) b = a) ->
+    ∀ (ks : list (w -> w)) (y : (w, w)) -> encrypt w m ks (decrypt w m ks y) = y :=
+  opaque
+    | w m g ks ->
+      elim (
+        | (l : list (w -> w)) -> ∀ (y : (w, w)) -> encrypt w m l (decrypt w m l y) = y
+      ) (| y -> refl) (
+        | (p : (w -> w, list (w -> w)))
+          (h : ∀ (y : (w, w)) -> encrypt w m p.1 (decrypt w m p.1 y) = y)
+          (y : (w, w)) ->
+            trans (cong (encrypt w m p.1) (rounded w m g p.0 (decrypt w m p.1 y))) (h y)
+      ) ks
+
+// One round leaves the right half in the clear.
+let {pub} one_round :
+  ∀ (w : type 0) (m : mixing w) (f : w -> w) (l r : w) ->
+    (encrypt w m (cons (f, nil)) (l, r)).0 = r := opaque
+      | w m f l r -> refl
+
+// Xor of two bits.
+let {pub} differ : flag -> flag -> flag :=
+  | a b -> elim (| (a : flag) -> flag) b (elim (| (b : flag) -> flag) on off b) a
+
+let differ_twice : ∀ (a b : flag) -> differ (differ a b) b = a := opaque (
+  elim (| (a : flag) -> ∀ (b : flag) -> differ (differ a b) b = a) (
+    elim (| (b : flag) -> differ (differ off b) b = off) refl refl
+  ) (elim (| (b : flag) -> differ (differ on b) b = on) refl refl)
+)
+
+let differ_cancel : ∀ (a b c : flag) -> differ (differ a c) (differ b c) = differ a b :=
+  opaque (
+    elim (
+      | (a : flag) -> ∀ (b c : flag) -> differ (differ a c) (differ b c) = differ a b
+    ) (
+      elim (
+        | (b : flag) ->
+          ∀ (c : flag) -> differ (differ off c) (differ b c) = differ off b
+      ) (
+        elim (
+          | (c : flag) -> differ (differ off c) (differ off c) = differ off off
+        ) refl refl
+      ) (
+        elim (
+          | (c : flag) -> differ (differ off c) (differ on c) = differ off on
+        ) refl refl
+      )
+    ) (
+      elim (
+        | (b : flag) -> ∀ (c : flag) -> differ (differ on c) (differ b c) = differ on b
+      ) (
+        elim (
+          | (c : flag) -> differ (differ on c) (differ off c) = differ on off
+        ) refl refl
+      ) (
+        elim (
+          | (c : flag) -> differ (differ on c) (differ on c) = differ on on
+        ) refl refl
+      )
+    )
+  )
+
+// A half as bits, one for each number.
+let {pub} word : type 0 := nat -> flag
+
+let {pub} xor : word -> word -> word :=
+  | a b n -> differ (a n) (b n)
+
+let xor_twice : ∀ (a b : word) -> xor (xor a b) b = a := opaque
+  | a b -> (| i -> | (n : nat) -> differ_twice (a n) (b n) i)
+
+// Xor both mixes and takes out.
+let {pub} xor_mixing : mixing word := (xor, xor, xor_twice)
+
+let {pub} xor_permutes :
+  ∀ (ks : list (word -> word)) (y : (word, word)) ->
+    encrypt word xor_mixing ks (decrypt word xor_mixing ks y) = y := opaque
+      | ks y -> encrypted word xor_mixing xor_twice ks y
+
+let {pub} swap : (word, word) -> (word, word) :=
+  | x -> (x.1, x.0)
+
+// With xor the circuit of a round undoes it, with the halves swapped before and after.
+let {pub} same_circuit :
+  ∀ (f : word -> word) (y : (word, word)) ->
+    unround word xor_mixing f y = swap (round word xor_mixing f (swap y)) := opaque
+      | f y -> refl
+
+let added : ∀ (a b : nat) -> minus (a + b) b = a := opaque
+  | a b ->
+    same_number (minus (a + b) b) a (at_most (minus_law (a + b) b refl)) (
+      at_least (minus_law (a + b) b refl)
+    )
+
+// Addition mixes too, and subtraction takes out, although it undoes no addition from
+// the other side. So the network of numbers decrypts.
+let {pub} adding : mixing nat := (
+  | a b -> a + b,
+  minus,
+  added
+)
+
+let {pub} two : (word -> word) -> (word -> word) -> list (word -> word) :=
+  | f g -> cons (f, cons (g, nil))
+
+// Two rounds: the left halves of the ciphertexts of (l, r) and (k, r) differ as l and
+// k do, whatever f and g are.
+let {pub} two_rounds :
+  ∀ (f g : word -> word) (l k r : word) ->
+    xor (encrypt word xor_mixing (two f g) (l, r)).0 (
+      encrypt word xor_mixing (two f g) (k, r)
+    ).0 = xor l k := opaque
+      | f g l k r -> (| i -> | (n : nat) -> differ_cancel (l n) (k n) (f r n) i)
+
+let {pub} three :
+  (word -> word) -> (word -> word) -> (word -> word) -> list (word -> word) :=
+  | f g h -> cons (f, two g h)
+
+// The same for three rounds.
+let {pub} three_rounds : type 0 :=
+  ∀ (f g h : word -> word) (l k r : word) ->
+    xor (
+      encrypt word xor_mixing (three f g h) (l, r)
+    ).0 (encrypt word xor_mixing (three f g h) (k, r)).0 = xor l k
+
+let {pub} nothing : word :=
+  | n -> off
+
+let {pub} all : word :=
+  | n -> on
+
+// With f and h the identity and g of no bits, three rounds of (l, r) give r on the left
+// for each l. So the ciphertexts of (all, r) and (nothing, r) have one left half,
+// although all and nothing differ.
+let {pub} three_differ : three_rounds -> void := opaque
+  | t ->
+    elim (| (z : flag) (q : on = z) -> is_on z) refl (
+      symm (
+        cong (| (v : word) -> v 0) (
+          t (| (v : word) -> v) (
+            | (v : word) -> nothing
+          ) (| (v : word) -> v) all nothing nothing
+        )
+      )
+    )
