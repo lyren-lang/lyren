@@ -195,8 +195,9 @@ space gives E69. An oversized count or payload gives E39.
 
 Neither request accepts a checked prefix or uses the ordinary proof cache.
 Each checks every body, including opaque ones, in one arena of 8 MB, and keeps all
-proofs until the end, since the ledger follows them. Longer inputs leave less space for
-records. E39 names the limit that stopped it: no space for records, a source that is too
+proofs until the end, since the ledger follows them. So one budget of 320 billion steps
+pays for all modules of the unit, where a check has as much for each of them. Longer inputs
+leave less space for records. E39 names the limit that stopped it: no space for records, a source that is too
 long, or no number left for a step of the kernel, which has about 8,000 of them.
 The driver looks up a given imported file's policy at most once per audit.
 Every invocation checks the unit again with the current permissions.
