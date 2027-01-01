@@ -35,7 +35,10 @@ The sign `*` stands for a `()` with a mark. With it the names keep their meaning
 a renaming, since the scopes are those of functions. The evaluator, the generator and
 Coda run code as they run any function, and no expansion copies a tree. The price is that a build
 puts nothing in place yet: an optimizer sees the calls of the functions and not
-one expression. Nobody can tell the difference by a value, an effect or a failure.
+one expression. Nobody can tell the difference by a value or an effect. A program can run
+out of stack, since a tail call in a quotation is none for the function that splices it
+([#10354](https://github.com/lyren-lang/lyren/issues/10354)).
+[Code without closures](closure_free.md) measures the price.
 
 | Filter | Its part |
 | --- | --- |
