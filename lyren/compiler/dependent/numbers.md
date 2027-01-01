@@ -428,9 +428,20 @@ A numeral uses base B = 10^9. To multiply by a numeral, take its limbs
 from the low end. Each row adds the other number times one limb to what
 remains of the preceding row. Keep the low limb of the result and pass
 the rest to the next row. The product of two limbs plus a carry and an
-addend is at most B² − 1. [Arithmetic](arithmetic.lyr) splits each limb
-into three digits of base 1,000 so that every partial sum fits in a word
-of 32 bits. Only the new, private lists of limbs may be reversed.
+addend is at most B² − 1. Only private lists of limbs may be reversed.
+
+[Arithmetic](arithmetic.lyr) computes four partial products per column.
+Write `x = x0 + 25000*x1` and `y = y0 + 40000*y1`. Since 25000 times
+40000 is B, the product of the high parts contributes `x1*y1` to the
+carry. Split `side = x1*y0` at 40000. Its quotient also goes to the
+carry. The remainder times 25000 joins `x0*y0` and the extra addend
+and carry in `units`. Divide these units by 40000 and add the quotient
+to `x0*y1`. Split that sum at 25000 to finish the low limb and carry.
+
+All intermediates fit in 32 bits. The side product is below 40000²,
+the units below 4B and the second cross product plus its incoming
+carry below 25000² + 100000. For a multiplier of one, adding the
+three limbs directly gives at most 3B − 3.
 
 [Inference](solutions.lyr) divides coefficients by a positive numeral d.
 Read the dividend from its high end. With remainder r below d and next
@@ -487,8 +498,8 @@ At each step `x >= y*m + borrow`. For low limbs a and c of x and y,
 write `c*m + borrow = carry*B + unit`. Subtract unit from a, borrowing
 one base if needed. The next borrow is the carry plus that one bit.
 It stays below B because `(B-1)^2 + (B-1) = (B-1)*B`, so a carry of
-B-1 requires a zero unit. With m = 1, subtracting c and the incoming
-bit together also works when their sum is B. Once x fits in a limb,
+B-1 requires a zero unit. With m = 1, a sum of B gives a zero unit
+and a carry of one. Once x fits in a limb,
 the remaining product and borrow fit too. The
 [inference cases](../../../tests/compiler/evidence/indices.lyr) use
 the decimal digits of `(10^k - 1)^2` to check both operations.
