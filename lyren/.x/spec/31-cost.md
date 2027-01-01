@@ -18,10 +18,11 @@ It is a pure, total function of the inputs of the subject and gives a product of
 ```lyren
 let map_contract := (
   subject := map,
-  cost    := | f xs -> (
-    requests := vec.len xs * (cost f xs[_]).requests,
-    live     := vec.len xs * mem.size_of u32,
-  ),
+  cost    :=
+    | f xs -> (
+      requests := vec.len xs * (cost f xs[_]).requests,
+      live     := vec.len xs * mem.size_of u32,
+    ),
 )
 ```
 

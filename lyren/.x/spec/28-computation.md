@@ -265,7 +265,7 @@ let keep :
     let m := spend s;
     k none (n + m)
   )
-  | s x         -> (x, s)
+  | s x -> (x, s)
 ```
 
 With the first two steps exchanged, the clause would have nothing to give back. The rule holds for each owner by itself, so the others keep coming back. No destructor is put off and no handler ends early, since either would change what a program without cancellation does. See the [cases](../tests/effects/handlers/cancelled_owners.lyr).
