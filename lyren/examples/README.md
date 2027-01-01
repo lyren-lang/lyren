@@ -78,6 +78,13 @@ Train a classifier for images on an Apple GPU and compare it with MLX and PyTorc
 Run five epochs of MNIST. The losses agree with the other libraries, and the times
 do not. Follow one step from the batch to the update of the weights to see why.
 
+## [gradients](gradients/README.md)
+
+Fit a curve, steer a craft and train a network with derivatives from the compiler.
+
+Steer around the pillar first. Move the pillar or the goal, run it again and see another
+way around, without a line of calculus to change.
+
 ## [editor](editor/README.md)
 
 Edit a file in the terminal with search as you type and colours for Lyren.

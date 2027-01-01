@@ -1,0 +1,181 @@
+// Steer a craft around a pillar and stop it at the goal. It has a push to the right and
+// one up in each of 100 steps, so there are 200 numbers to choose.
+let env.core.arith.(mod)
+let env.core.array.(slice, vec)
+let env.core.bool.(bool, false, true)
+let env.core.effect.(fail, state)
+let env.core.failure.(bounds, oom)
+let env.core.mem.(alloc, arena, mut)
+let env.core.num.(f64, u32, u64, u8)
+let env.std.(grad, host.(now, print), math, num.f64, vec)
+
+let steps : u32 := 100
+
+let pushes : u32 := 2 * steps
+
+let room_for_tape : u32 := 20000
+
+let main : () -> (f64, bool) / io, clock, alloc, fail oom, fail bounds, state :=
+  | () -> (
+    let room  := arena 1000000;
+    let push  := mut (vec.empty_in room ());
+    let slope := mut (vec.empty_in room ());
+    let speed := mut (vec.empty_in room ());
+    let tape  := mut (vec.empty_in room ());
+    vec.fill (f64 0) pushes        push;
+    vec.fill (f64 0) pushes        slope;
+    vec.fill (f64 0) pushes        speed;
+    vec.fill (u8 0)  room_for_tape tape;
+    let first := flight steps push[0..pushes] 0 0 0 0 0;
+    descend 3000 push slope speed tape;
+    let last := flight steps push[0..pushes] 0 0 0 0 0;
+    let _    := print "price ${first} at first, ${last} at last\n";
+    let _    := shown steps push[0..pushes] 0 0 0 0;
+    (math.round last, compare push slope tape)
+  )
+
+// The price of a flight: the pushes, the way through the pillar, and how far from the
+// goal and how fast it ends.
+let flight :
+  u32 -> slice f64 -> f64 -> f64 -> f64 -> f64 -> f64 -> f64 / fail bounds :=
+  | 0 _ x y right up price    ->
+    price + 10 * (square (x - 10) + square (y - 10)) + 10 * (square right + square up)
+  | n push x y right up price -> (
+    let a := push[pushes - 2 * n];
+    let b := push[pushes - 2 * n + 1];
+    let (x, y, right, up) := moved a b x y right up;
+    let price := price + 0.001 * (square a + square b) + pillar x y;
+    flight (n - 1) push x y right up price
+  )
+
+let square : f64 -> f64 :=
+  | x -> x * x
+
+// A step takes a twentieth of a second. The air holds the craft back with the square of
+// its speed.
+let moved : f64 -> f64 -> f64 -> f64 -> f64 -> f64 -> (f64, f64, f64, f64) :=
+  | a b x y right up -> (
+    let drag  := 0.3 * math.sqrt (square right + square up + 0.000001);
+    let right := right + 0.05 * (a - drag * right);
+    let up    := up + 0.05 * (b - drag * up);
+    (x + 0.05 * right, y + 0.05 * up, right, up)
+  )
+
+// It stands at (5, 4) and is 4 wide.
+let pillar : f64 -> f64 -> f64 :=
+  | x y -> match 4 - square (x - 5) - square (y - 4) with
+    | inside when 0 < inside -> square inside
+    | _                      -> 0
+
+let descend :
+  u32 -> mut (vec f64) -> mut (vec f64) -> mut (vec f64) -> mut (vec u8) ->
+    () / fail bounds, state :=
+  | 0 _ _ _ _ -> ()
+  | n push slope speed tape -> (
+    let _ :=
+      flight_grad (mut tape[0..room_for_tape]) push[0..pushes] (mut slope[0..pushes]);
+    follow pushes push slope speed;
+    descend (n - 1) push slope speed tape
+  )
+
+// The price, and its derivative by each push.
+let flight_grad :
+  mut (slice u8) -> slice f64 -> mut (slice f64) -> f64 / fail bounds, state :=
+  grad.reverse (
+    | _ push _ -> flight steps push 0 0 0 0 0
+  )
+
+// Go down and keep a part of the speed, and clear the slopes for the next flight.
+let follow :
+  u32 -> mut (vec f64) -> mut (vec f64) -> mut (vec f64) -> () / fail bounds, state :=
+  | 0 _ _ _ -> ()
+  | n push slope speed -> (
+    let i := n - 1;
+    speed[i] := 0.95 * speed[i] - 0.02 * slope[i];
+    push[i]  := push[i] + speed[i];
+    slope[i] := 0;
+    follow i push slope speed
+  )
+
+// Where the craft is after each second.
+let shown :
+  u32 -> slice f64 -> f64 -> f64 -> f64 -> f64 ->
+    () / io, alloc, fail oom, fail bounds :=
+  | 0 _ _ _ _ _ -> ()
+  | n push x y right up -> (
+    let a := push[pushes - 2 * n];
+    let b := push[pushes - 2 * n + 1];
+    let (x, y, right, up) := moved a b x y right up;
+    let _ := match mod n 20 with
+      | 1 -> print "at ${cents x} ${cents y}, speed ${cents right} ${cents up}\n"
+      | _ -> print "";
+    shown (n - 1) push x y right up
+  )
+
+// Whether two flights for each push give the same derivatives, but for the digits that
+// the difference of two prices loses.
+let compare :
+  mut (vec f64) -> mut (vec f64) -> mut (vec u8) ->
+    bool / io, clock, alloc, fail oom, fail bounds, state :=
+  | push slope tape -> (
+    let start  := now ();
+    let price  := many_flights 1000 push 0;
+    let plain  := now ();
+    let again  := many_grads 1000 push slope tape 0;
+    let graded := now ();
+    let times  := ratio (graded - plain) (plain - start);
+    let gap    := farthest pushes push slope 0;
+    let _      := print "${pushes} derivatives for the time of ${times} flights\n";
+    let _      := print "prices ${price / 1000} and ${again / 1000}, ";
+    let _      := print "differences ${gap} away\n";
+    match gap with
+      | far when far < 0.000001 -> true
+      | _                       -> false
+  )
+
+let many_flights : u32 -> mut (vec f64) -> f64 -> f64 / fail bounds, state :=
+  | 0 _ sum    -> sum
+  | n push sum -> (
+    let price := flight steps push[0..pushes] 0 0 0 0 0;
+    many_flights (n - 1) push (sum + price)
+  )
+
+// The slopes add up, so they end a thousand times as large.
+let many_grads :
+  u32 -> mut (vec f64) -> mut (vec f64) -> mut (vec u8) -> f64 ->
+    f64 / fail bounds, state :=
+  | 0 _ _ _ sum -> sum
+  | n push slope tape sum -> (
+    let price :=
+      flight_grad (mut tape[0..room_for_tape]) push[0..pushes] (mut slope[0..pushes]);
+    many_grads (n - 1) push slope tape (sum + price)
+  )
+
+let ratio : u64 -> u64 -> f64 :=
+  | a b -> cents (f64.of_u64 a / f64.of_u64 b)
+
+let cents : f64 -> f64 :=
+  | x -> math.round (100 * x) / 100
+
+let farthest :
+  u32 -> mut (vec f64) -> mut (vec f64) -> f64 -> f64 / fail bounds, state :=
+  | 0 _ _ most -> most
+  | n push slope most -> (
+    let i    := n - 1;
+    let kept := push[i];
+    push[i] := kept + 0.0001;
+    let above := flight steps push[0..pushes] 0 0 0 0 0;
+    push[i] := kept - 0.0001;
+    let below := flight steps push[0..pushes] 0 0 0 0 0;
+    push[i] := kept;
+    let gap := size ((above - below) / 0.0002 - slope[i] / 1000);
+    farthest i push slope (larger gap most)
+  )
+
+let size : f64 -> f64 :=
+  | x when x < 0 -> 0 - x
+  | x            -> x
+
+let larger : f64 -> f64 -> f64 :=
+  | a b when b < a -> a
+  | _ b            -> b

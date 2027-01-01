@@ -1,0 +1,263 @@
+// The derivatives of one network twice: as grad.reverse gives them, and as a person
+// writes them. Everything from by_hand on is what the clauses of loss_grad replace.
+let env.core.arith.(mod)
+let env.core.array.(slice, vec)
+let env.core.bool.(bool, false, true)
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(bounds, oom)
+let env.core.mem.(alloc, arena, mut)
+let env.core.num.(f64, u32, u64, u8)
+let env.std.(grad, host.(now, print), math, num.f64, vec)
+
+let pictures : u32 := 64
+
+let inputs : u32 := 128
+
+let hidden : u32 := 128
+
+let classes : u32 := 10
+
+// The weights of the first layer, and those of both.
+let middle : u32 := hidden * inputs
+
+let weights : u32 := middle + classes * hidden
+
+let room_for_tape : u32 := 100000
+
+// A hundred times all pictures with each of the two.
+let turns : u32 := 100 * pictures
+
+let main : () -> bool / io, clock, alloc, fail oom, fail bounds, state, diverge :=
+  | () -> (
+    let room    := arena 4000000;
+    let xs      := mut (vec.empty_in room ());
+    let w       := mut (vec.empty_in room ());
+    let derived := mut (vec.empty_in room ());
+    let written := mut (vec.empty_in room ());
+    let bent    := mut (vec.empty_in room ());
+    let b_slope := mut (vec.empty_in room ());
+    let scores  := mut (vec.empty_in room ());
+    let s_slope := mut (vec.empty_in room ());
+    let tape    := mut (vec.empty_in room ());
+    vec.grow (pictures * inputs) (| i -> drawn i)             xs;
+    vec.grow weights             (| i -> drawn (i + 77) / 10) w;
+    vec.fill (f64 0) weights       derived;
+    vec.fill (f64 0) weights       written;
+    vec.fill (f64 0) hidden        bent;
+    vec.fill (f64 0) hidden        b_slope;
+    vec.fill (f64 0) classes       scores;
+    vec.fill (f64 0) classes       s_slope;
+    vec.fill (u8 0)  room_for_tape tape;
+    race 3 (vec.view xs) (vec.view w) derived written bent b_slope scores s_slope tape;
+    match farthest weights derived[0..weights] written[0..weights] 0 with
+      | far when far < 0.000001 -> true
+      | _                       -> false
+  )
+
+// Between -1 and 1, and always the same.
+let drawn : u32 -> f64 :=
+  | i -> real (mod (i * 7919 + 13) 2003) / 1001 - 1
+
+let real : u32 -> f64 :=
+  | n -> f64.of_u64 (u64 n)
+
+let race :
+  u32 -> slice f64 -> slice f64 -> mut (vec f64) -> mut (vec f64) -> mut (vec f64) ->
+    mut (vec f64) -> mut (vec f64) -> mut (vec f64) -> mut (vec u8) ->
+      () / io, clock, alloc, fail oom, fail bounds, state :=
+  | 0 _ _ _ _ _ _ _ _ _ -> ()
+  | n xs w derived written bent b_slope scores s_slope tape -> (
+    clear weights (mut derived[0..weights]);
+    clear weights (mut written[0..weights]);
+    clear hidden (mut b_slope[0..hidden]);
+    clear classes (mut s_slope[0..classes]);
+    let start := now ();
+    let one   := all_derived turns xs w derived bent b_slope scores s_slope tape 0;
+    let half  := now ();
+    let two   := all_written turns xs w written bent b_slope scores s_slope 0;
+    let end   := now ();
+    let gap   := farthest weights derived[0..weights] written[0..weights] 0;
+    let _ := print "derived ${millis start half} ms, by hand ${millis half end} ms, ";
+    let _ := print "losses ${(one - two) / 100} apart, slopes ${gap / 100} apart\n";
+    race (n - 1) xs w derived written bent b_slope scores s_slope tape
+  )
+
+let clear : u32 -> mut (slice f64) -> () / fail bounds, state :=
+  | 0 _ -> ()
+  | n a -> (
+    a[n - 1] := 0;
+    clear (n - 1) a
+  )
+
+let all_derived :
+  u32 -> slice f64 -> slice f64 -> mut (vec f64) -> mut (vec f64) -> mut (vec f64) ->
+    mut (vec f64) -> mut (vec f64) -> mut (vec u8) -> f64 -> f64 / fail bounds, state :=
+  | 0 _ _ _ _ _ _ _ _ sum -> sum
+  | n xs w slope bent b_slope scores s_slope tape sum -> (
+    let i   := mod (n - 1) pictures;
+    let one :=
+      loss_grad (mut tape[0..room_for_tape])
+        w (mut slope[0..weights])
+        xs[i * inputs..i * inputs + inputs] (mod i classes)
+        (mut bent[0..hidden]) (mut b_slope[0..hidden])
+        (mut scores[0..classes]) (mut s_slope[0..classes]);
+    all_derived (n - 1) xs w slope bent b_slope scores s_slope tape (sum + one)
+  )
+
+let loss_grad :
+  mut (slice u8) -> slice f64 -> mut (slice f64) -> slice f64 -> u32 ->
+    mut (slice f64) -> mut (slice f64) -> mut (slice f64) -> mut (slice f64) ->
+      f64 / fail bounds, state :=
+  grad.reverse (
+    | _ w _ x label bent _ scores _ -> (
+      let _ := rule_exp 0 0 (rule_log 0 0 0);
+      loss w x label bent scores
+    )
+  )
+
+let rule_exp : f64 -> f64 -> f64 -> f64 :=
+  | _ y d -> d * y
+
+let rule_log : f64 -> f64 -> f64 -> f64 :=
+  | x _ d -> d / x
+
+let loss :
+  slice f64 -> slice f64 -> u32 -> mut (slice f64) -> mut (slice f64) ->
+    f64 / fail bounds, state :=
+  | w x label bent scores -> (
+    rows hidden inputs w[0..middle] x true bent;
+    rows classes hidden w[middle..weights] bent[0..hidden] false scores;
+    log (powers classes scores[0..classes] 0) - scores[label]
+  )
+
+let rows :
+  u32 -> u32 -> slice f64 -> slice f64 -> bool -> mut (slice f64) ->
+    () / fail bounds, state :=
+  | 0 _ _ _ _ _ -> ()
+  | n width w x bends out -> (
+    let i := n - 1;
+    let s := dot width w (i * width) x 0;
+    out[i] := match bends with
+      | true when s < 0 -> 0
+      | _               -> s;
+    rows i width w x bends out
+  )
+
+let dot : u32 -> slice f64 -> u32 -> slice f64 -> f64 -> f64 / fail bounds :=
+  | 0 _ _ _ sum    -> sum
+  | n w from x sum -> dot (n - 1) w from x (sum + w[from + n - 1] * x[n - 1])
+
+let log : f64 -> f64 :=
+  | x -> math.log x
+
+let powers : u32 -> slice f64 -> f64 -> f64 / fail bounds :=
+  | 0 _ sum      -> sum
+  | n scores sum -> powers (n - 1) scores (sum + exp scores[n - 1])
+
+let exp : f64 -> f64 :=
+  | x -> math.exp x
+
+let all_written :
+  u32 -> slice f64 -> slice f64 -> mut (vec f64) -> mut (vec f64) -> mut (vec f64) ->
+    mut (vec f64) -> mut (vec f64) -> f64 -> f64 / fail bounds, state :=
+  | 0 _ _ _ _ _ _ _ sum -> sum
+  | n xs w slope bent b_slope scores s_slope sum -> (
+    let i   := mod (n - 1) pictures;
+    let one :=
+      by_hand w (mut slope[0..weights])
+        xs[i * inputs..i * inputs + inputs] (mod i classes)
+        (mut bent[0..hidden]) (mut b_slope[0..hidden])
+        (mut scores[0..classes]) (mut s_slope[0..classes]);
+    all_written (n - 1) xs w slope bent b_slope scores s_slope (sum + one)
+  )
+
+let by_hand :
+  slice f64 -> mut (slice f64) -> slice f64 -> u32 -> mut (slice f64) ->
+    mut (slice f64) -> mut (slice f64) -> mut (slice f64) -> f64 / fail bounds, state :=
+  | w slope x label bent b_slope scores s_slope -> (
+    rows hidden inputs w[0..middle] x true bent;
+    rows classes hidden w[middle..weights] bent[0..hidden] false scores;
+    let total := powers classes scores[0..classes] 0;
+    shares classes total label scores[0..classes] s_slope;
+    clear hidden b_slope;
+    second_back classes w bent[0..hidden] s_slope[0..classes] slope b_slope;
+    unbend hidden bent[0..hidden] b_slope;
+    first_back hidden x b_slope[0..hidden] slope;
+    log total - scores[label]
+  )
+
+// The share of each class, less 1 for the label.
+let shares :
+  u32 -> f64 -> u32 -> slice f64 -> mut (slice f64) -> () / fail bounds, state :=
+  | 0 _ _ _ _ -> ()
+  | n total label scores s_slope -> (
+    let i     := n - 1;
+    let share := exp scores[i] / total;
+    s_slope[i] := match i with
+      | k when k = label -> share - 1
+      | _                -> share;
+    shares i total label scores s_slope
+  )
+
+let second_back :
+  u32 -> slice f64 -> slice f64 -> slice f64 -> mut (slice f64) -> mut (slice f64) ->
+    () / fail bounds, state :=
+  | 0 _ _ _ _ _ -> ()
+  | n w bent s_slope slope b_slope -> (
+    let i    := n - 1;
+    let from := middle + i * hidden;
+    add_scaled hidden s_slope[i] bent from slope;
+    add_row hidden s_slope[i] w from b_slope;
+    second_back i w bent s_slope slope b_slope
+  )
+
+let add_scaled :
+  u32 -> f64 -> slice f64 -> u32 -> mut (slice f64) -> () / fail bounds, state :=
+  | 0 _ _ _ _ -> ()
+  | n d x from out -> (
+    let j := from + n - 1;
+    out[j] := out[j] + d * x[n - 1];
+    add_scaled (n - 1) d x from out
+  )
+
+let add_row :
+  u32 -> f64 -> slice f64 -> u32 -> mut (slice f64) -> () / fail bounds, state :=
+  | 0 _ _ _ _ -> ()
+  | n d w from out -> (
+    out[n - 1] := out[n - 1] + d * w[from + n - 1];
+    add_row (n - 1) d w from out
+  )
+
+let unbend : u32 -> slice f64 -> mut (slice f64) -> () / fail bounds, state :=
+  | 0 _ _ -> ()
+  | n bent b_slope -> (
+    let i := n - 1;
+    let d := b_slope[i];
+    b_slope[i] := match bent[i] with
+      | a when 0 < a -> d
+      | _            -> 0;
+    unbend i bent b_slope
+  )
+
+let first_back :
+  u32 -> slice f64 -> slice f64 -> mut (slice f64) -> () / fail bounds, state :=
+  | 0 _ _ _ -> ()
+  | n x b_slope slope -> (
+    let i := n - 1;
+    add_scaled inputs b_slope[i] x (i * inputs) slope;
+    first_back i x b_slope slope
+  )
+
+let farthest : u32 -> slice f64 -> slice f64 -> f64 -> f64 / fail bounds :=
+  | 0 _ _ most -> most
+  | n a b most -> (
+    let gap  := a[n - 1] - b[n - 1];
+    let size := math.sqrt (gap * gap);
+    match size with
+      | far when most < far -> farthest (n - 1) a b far
+      | _                   -> farthest (n - 1) a b most
+  )
+
+// The time for all pictures once, from nanoseconds for a hundred times.
+let millis : u64 -> u64 -> f64 :=
+  | start end -> math.round (f64.of_u64 (end - start) / 1000000) / 100

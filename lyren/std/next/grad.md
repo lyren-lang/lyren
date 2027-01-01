@@ -113,3 +113,8 @@ zero.
 The [CLI cases](../../../tests/next/grad/transcript.txt) check the ways that refuse without
 the filters, and the [suite of the filters](../../../tests/compiler/coda/grad/README.md)
 checks the rest.
+
+## Examples
+
+[The examples](../../examples/gradients/README.md) fit a curve, steer around a pillar,
+train a network and race a way back that a person wrote.
