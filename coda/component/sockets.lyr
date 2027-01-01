@@ -23,11 +23,15 @@
 //                              -255 is 0 - 256 - the number of an error-code
 //   file_wait N                as tcp_wait for that read
 //   file_end N                 nothing, but the host forgets the read
+//   call_wait N WHICH          for a function of the world that has not returned, whose task
+//                              is N: 0 waits for it from now on, 1 asks whether it goes on,
+//                              and 2 gives it up, see glue/calls.wat
 //
 // Only `tcp_next` and `input_wait 2` wait. A result below 0 is the number of Linux for the
 // reason of a failure, and -11 says that there is nothing yet. WASI 0.3 uses
 // glue/events.wat for the waits, glue/talk.wat for connections, glue/hear.wat for the input
-// and glue/flow.wat for files, and WASI 0.2 the modules of sync_net.lyr. A component has only those that it calls.
+// and glue/flow.wat for files, and WASI 0.2 the modules of sync_net.lyr. A component has only
+// those that it calls.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put, size)
@@ -59,9 +63,11 @@ let env.package.component.files
 
 let env.package.component.sync_net
 
+let env.package.component.net_glue
+
 let env.package.component.lookup
 
-let {pub} count    := 19
+let {pub} count    := 20
 
 let {pub} resolver := 12
 
@@ -70,6 +76,8 @@ let next           := 9
 let hearer         := 13
 
 let opener         := 15
+
+let caller         := 19
 
 let name : u32 -> bytes :=
   | k -> match k with
@@ -91,7 +99,8 @@ let name : u32 -> bytes :=
     | 15 -> "file_flow"
     | 16 -> "file_receive"
     | 17 -> "file_wait"
-    | _  -> "file_end"
+    | 18 -> "file_end"
+    | _  -> "call_wait"
 
 // The inputs as preview1.lyr has them, a 4 for an i32 and an 8 for an i64.
 let inputs : u32 -> bytes :=
@@ -107,6 +116,7 @@ let inputs : u32 -> bytes :=
     | 12 -> "44"
     | 13 -> "44"
     | 16 -> "444"
+    | 19 -> "44"
     | _  -> "4"
 
 let gives : u32 -> bool :=
@@ -118,6 +128,7 @@ let gives : u32 -> bool :=
 
 let {pub} available : bytes -> u32 -> bool :=
   | b k -> match true with
+    | _ when k = caller     -> true
     | _ when opener - 1 < k -> world.has b world.files
     | _ when hearer - 1 < k -> world.has b world.stdin
     | _ when k = next       -> waits_for_something b
@@ -137,9 +148,30 @@ let waits_for_something : bytes -> bool :=
   | b -> match true with
     | _ when world.has b world.stdin  -> true
     | _ when world.has b world.files  -> true
+    | _ when calls_waiting b 0        -> true
     | _ when world.is_async b         -> world.has b world.sockets
     | _ when world.has b world.lookup -> true
     | _                               -> sync_available b 0
+
+let calls_waiting : bytes -> u32 -> bool :=
+  | b k -> match k with
+    | _ when k = world.count b world.imported -> false
+    | _ -> match world.entry world.imported k |> world.may_wait b with
+      | true  -> true
+      | false -> calls_waiting b (k + 1)
+
+// Whether `tcp_next` and `call_wait` are all that the module takes of these. Then it needs no
+// clock, since no time but the end of all comes up.
+let {pub} needs_clock : bytes -> u32 -> bool :=
+  | b k -> match k with
+    | _ when k = next   -> opposite (calls_waiting b 0)
+    | _ when k = caller -> false
+    | _                 -> true
+
+let opposite : bool -> bool :=
+  | given -> match given with
+    | true  -> false
+    | false -> true
 
 let sync_available : bytes -> u32 -> bool :=
   | b k -> match k with
@@ -251,7 +283,7 @@ let all_methods : bytes -> u32 -> u32 -> u32 :=
 let letters : bytes := "abcdefghijklnopqrstu"
 
 // Those for events.wat. The other modules use the first three for a future alone.
-let waiters : bytes := "vwxyzABC"
+let waiters : bytes := "vwxyzBCA"
 
 // Put core functions behind the imports of the module and return the first. The command has
 // its memory, in WASI 0.2 the instance of that, what wasi.lyr and flows.lyr give first for
@@ -265,7 +297,11 @@ let {pub} connect :
       let parts := (connects b, called b resolver, hears b, file_calls.flows b);
       let given := match world.is_async b with
         | true  -> asynchronous b program timing files parts
-        | false -> sync_net.connect b timing program files parts;
+        | false -> (
+          let (tcp, names, events, input, opened) :=
+            sync_net.connect b timing program files parts;
+          (tcp, names, events, input, opened, 0)
+        );
       let _ := binary.number b (taken b) part.open
         |> given_from b given 0
         |> part.close b part.alias;
@@ -276,14 +312,16 @@ let {pub} connect :
 // or 0 for each that the module does not ask for.
 let asynchronous :
   bytes -> (u32, u32, u32, u32) -> (u32, u32, u32) -> (u32, u32) ->
-    (u32, u32, u32, u32) -> (u32, u32, u32, u32, u32) :=
+    (u32, u32, u32, u32) -> (u32, u32, u32, u32, u32, u32) :=
   | b (memory, _, reason, stdin) (clock, _, _) files parts -> (
     let (tcp, resolves, reads, flowing) := parts;
     let _     := with_notes b (glue.notes b) clock;
     let notes := part.fresh b part.a_core_memory   1;
     let place := part.fresh b part.a_core_function 1;
-    let until := part.fresh b part.a_function      1;
-    let (first, events, ends) := with_events b notes until;
+    let until := match clock with
+      | 0 -> 0
+      | _ -> part.fresh b part.a_function 1;
+    let (first, events, ends) := with_events b notes (clock, until);
     let calls := match tcp with
       | 0 -> 0
       | _ -> with_talk b memory (notes, place) (first, ends);
@@ -296,19 +334,29 @@ let asynchronous :
     let opened := match flowing with
       | 0 -> 0
       | _ -> with_files b memory (notes, place) (first, ends) files;
-    (calls, names, events, hearing, opened)
+    let tasks := match called b caller with
+      | 0 -> 0
+      | _ -> with_calls b notes (first, ends);
+    (calls, names, events, hearing, opened, tasks)
   )
 
 // The module in which all wait. Return the first of the functions that the host has for it,
 // its instance, and the first of `S`, `E` and `D` of that.
-let with_events : bytes -> u32 -> u32 -> (u32, u32, u32) :=
-  | b notes until -> (
-    let code := glue.events b;
-    let _    := binary.byte b (size waiters) part.open
-      |> waiting b notes until
+let with_events : bytes -> u32 -> (u32, u32) -> (u32, u32, u32) :=
+  | b notes (clock, until) -> (
+    let code  := glue.events b;
+    let timed := match clock with
+      | 0 -> 0
+      | _ -> 1;
+    let _ := binary.byte b (size waiters - 1 + timed) part.open
+      |> waiting  b notes
+      |> with_time b timed until
       |> part.close b part.canon;
-    let first := part.fresh b part.a_core_function (size waiters);
-    let _     := with_memory b notes (size waiters)
+    let first := part.fresh b part.a_core_function (size waiters - 1 + timed);
+    let _     := match timed with
+      | 0 -> no_time b
+      | _ -> 0;
+    let _ := with_memory b notes (size waiters)
       |> with_letters b waiters first 0
       |> wasi.instantiated b 1 code (part.made b part.a_core_instance)
       |> part.close b part.core_instance;
@@ -444,6 +492,19 @@ let with_files :
     part.fresh b part.a_core_instance 2 + 1
   )
 
+// The same for functions of the world, whose tasks only need the set.
+let with_calls : bytes -> u32 -> (u32, u32) -> u32 :=
+  | b notes (first, ends) -> (
+    let code := net_glue.calls b;
+    let _    := with_memory b notes 5
+      |> with_letters b "w"  (first + 1) 0
+      |> with_letters b "BC" (first + 5) 0
+      |> with_letters b "SE" ends        0
+      |> wasi.instantiated b 1 code (part.made b part.a_core_instance)
+      |> part.close b part.core_instance;
+    part.fresh b part.a_core_instance 2 + 1
+  )
+
 // The type of a stream of sockets that the component owns.
 let callers : bytes -> u32 -> u32 :=
   | b socket -> (
@@ -465,10 +526,13 @@ let with_notes : bytes -> u32 -> u32 -> u32 :=
       |> binary.byte   b 0
       |> part.close b part.core_instance;
     let shared := part.fresh b part.a_core_instance 1;
-    binary.byte b 3 part.open
+    let timed  := match clock with
+      | 0 -> 0
+      | _ -> 1;
+    binary.byte b (2 + timed) part.open
       |> wasi.core_export b 2 shared "m"
       |> wasi.core_export b 0 shared "a"
-      |> wasi.function_from b clock "wait-until"
+      |> wasi.maybe_function b timed clock "wait-until"
       |> part.close b part.alias
   )
 
@@ -528,15 +592,42 @@ let ending : bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
 
 // A set, a member of it, the wait for an event and a look for one, a turn for the host, and
 // the time as a task that can be given up.
-let waiting : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b memory until at ->
+let waiting : bytes -> u32 -> u32 -> u32 :=
+  | b memory at ->
     part.text b "\x1f\x23\x20\x00" at
       |> binary.number b memory
       |> part.text     b "\x21\x00"
       |> binary.number b memory
-      |> part.text     b "\x0c\x00\x01\x00"
-      |> binary.number b until
-      |> part.text     b "\x01\x06\x06\x00\x0d"
+      |> part.text     b "\x0c\x00\x06\x00\x0d"
+
+let with_time : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b present until at -> match present with
+    | 0 -> at
+    | _ ->
+      part.text b "\x01\x00" at
+        |> binary.number b until
+        |> part.text     b "\x01\x06"
+
+// Without a clock the only time is the one which says that a task has moved on, and that is
+// over. So the function that waits for it has returned at once.
+let no_time : bytes -> u32 :=
+  | b -> (
+    let _ :=
+      part.text b "\x00asm\x01\x00\x00\x00\x01\x06\x01\x60\x01\x7e\x01\x7f" part.open
+        |> part.text b "\x03\x02\x01\x00\x07\x05\x01\x01\x41\x00\x00"
+        |> part.text b "\x0a\x06\x01\x04\x00\x41\x02\x0b"
+        |> part.close b part.core_module;
+    let module := part.fresh b part.a_module 1;
+    let _      := part.text b "\x01\x00" part.open
+      |> binary.number b module
+      |> binary.byte   b 0
+      |> part.close b part.core_instance;
+    let own := part.fresh b part.a_core_instance 1;
+    let _   := binary.byte b 1 part.open
+      |> wasi.core_export b 0 own "A"
+      |> part.close b part.alias;
+    part.fresh b part.a_core_function 1
+  )
 
 let with_letters : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b names first k at -> match k with
@@ -551,11 +642,12 @@ let named : bytes -> u32 -> u32 -> u32 -> u32 :=
       |> binary.number b n
 
 // Only what the module imports has a number.
-let given_from : bytes -> (u32, u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
+let given_from :
+  bytes -> (u32, u32, u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
   | b modules k at -> match k with
     | _ when k = count -> at
     | _ -> (
-      let (instance, names, events, input, opened) := modules;
+      let (instance, names, events, input, opened, tasks) := modules;
       let after := match called b k with
         | 0 -> at
         | _ ->
@@ -563,6 +655,7 @@ let given_from : bytes -> (u32, u32, u32, u32, u32) -> u32 -> u32 -> u32 :=
             |> binary.number b (match k with
               | _ when k = next       -> events
               | _ when k = resolver   -> names
+              | _ when k = caller     -> tasks
               | _ when opener - 1 < k -> opened
               | _ when hearer - 1 < k -> input
               | _                     -> instance)

@@ -26,6 +26,8 @@ let env.package.component.type_section
 
 let env.package.component.shims
 
+let env.package.component.inner
+
 let env.package.component.part
 
 let env.package.component.glue
@@ -82,8 +84,12 @@ let {pub} write_all : bytes -> u32 :=
     let core := name_functions b given runs ends instance;
     let _    := match many with
       | 0 -> 0
-      | _ -> shims.fill b many asked shim (core + given + runs);
-    lift b given runs core (types + taken) |> give b given runs
+      | _ -> (
+        let memory := part.made b part.a_core_memory;
+        shims.fill b many asked shim (memory, core + given + runs)
+      );
+    lift b given runs core (types + taken) (part.made b part.a_core_memory)
+      |> give b given runs
   )
 
 // The same for the module of inner.lyr, which has a memory outside of it and only `run` as
@@ -117,7 +123,14 @@ let {pub} write_command : bytes -> u32 -> u32 :=
       | false -> sync_files.interfaces b io;
     let (host_files, _, _, reasons, _) := asked;
     let stopper := wasi.ending b;
-    let types   := declare b 0 0 1;
+    let runs    := match world.has b world.run with
+      | true  -> 1
+      | false -> 0;
+    let given := world.count b world.exported;
+    let taken := needed b 0 (world.count b world.imported) 0;
+    let _     := type_section.declare b;
+    let types := declare b taken given runs;
+    let own   := ask b taken types;
     let (host, storage) := match world.is_async b with
       | true  -> (
         let page := memory_module b;
@@ -140,29 +153,62 @@ let {pub} write_command : bytes -> u32 -> u32 :=
       );
     let memory := part.made b part.a_core_memory - 1;
     let (asks, reader) := environment.command b (figures.variables b);
-    let (numbers, wait, clock) := figures.connect b calls poll;
+    let timed := match world.has b world.clock with
+      | true  -> calls
+      | false -> 0;
+    let (numbers, wait, clock) := figures.connect b timed poll;
     let talks := sockets.connect
       b (memory, storage, io, stdin) (clock, events, event) (host_files, reasons);
+    let many := shims.count b 0 0;
+    let (shim, through) := match many with
+      | 0 -> (0, 0)
+      | _ -> shims.open b many;
     let code     := module b;
-    let instance := part.fresh b part.a_core_instance 2 + 1;
-    let _        := binary.byte b 2 part.open
+    let root     := any taken;
+    let plain    := lower b (taken - many) own;
+    let instance := part.fresh b part.a_core_instance (2 + root) + 1 + root;
+    let _        := binary.byte b (2 + root) part.open
       |> shared_functions b reads host stopper
       |> environment.named b asks
       |> wasi.named_function b (figures.variables b) "y" reader
       |> files.named b
       |> figures.named b numbers wait
       |> sockets.all_named b talks
+      |> world_functions b taken (plain, through)
       |> binary.byte   b 0
       |> binary.number b code
-      |> binary.byte   b 1
-      |> argument      b 1 "e" (instance - 1)
+      |> binary.byte   b (1 + root)
+      |> argument      b 1 "e" (instance - 1 - root)
+      |> argument      b root "$root" (instance - 1)
       |> part.close b part.core_instance;
-    let _ := binary.byte b 1 part.open
-      |> wasi.core_export b 0 instance "0"
-      |> part.close b part.alias;
-    let run := part.fresh b part.a_core_function 1;
-    lift b 0 1 run types |> give b 0 1
+    give_inner b (given, runs) instance (many, own, shim) memory (types + taken)
   )
+
+// Name what the component needs of that module, and give it.
+let give_inner :
+  bytes -> (u32, u32) -> u32 -> (u32, u32, u32) -> u32 -> u32 -> u32 :=
+  | b (given, runs) instance (many, own, shim) memory types -> (
+    let last  := inner.own_exports b;
+    let extra := match given with
+      | 0 -> 0
+      | _ -> last - given;
+    let _ := binary.number b (given + runs + extra) part.open
+      |> name_from b 0 given instance
+      |> named_inner b runs last instance
+      |> name_from b (last - extra) last instance
+      |> part.close b part.alias;
+    let core := part.fresh b part.a_core_function (given + runs + extra);
+    let _    := match many with
+      | 0 -> 0
+      | _ -> shims.fill b many own shim (memory, core + given + runs);
+    lift b given runs core types memory |> give b given runs
+  )
+
+// `run` of inner.lyr stands behind the other exports.
+let named_inner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b present k instance at -> match present with
+    | 0 -> at
+    | _ -> name_from b k (k + 1) instance at
 
 let shared_functions : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b reads host stopper at -> (
@@ -490,22 +536,23 @@ let named_run : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> wasi.core_export b 0 instance "r" at
 
 // Core functions as functions of the component. Return the number of the first.
-let lift : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b given runs core types -> match given + runs with
+let lift : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b given runs core types memory -> match given + runs with
     | 0 -> 0
     | _ -> (
       let realloc := core + given + runs;
       let ends    := realloc + bit (world.takes_texts b);
       let _       := binary.number b (given + runs) part.open
-        |> lift_from  b 0 given core types realloc ends
+        |> lift_from  b 0 given core types (memory, realloc) ends
         |> lift_run   b runs (core + given) (types + given + 1)
         |> part.close b part.canon;
       part.fresh b part.a_function (given + runs)
     )
 
 // The next function for the end of a call has the number `ends`.
-let lift_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b k count core types realloc ends at -> match k with
+let lift_from :
+  bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | b k count core types (memory, realloc) ends at -> match k with
     | _ when k = count -> at
     | _ -> (
       let row   := world.entry world.exported k;
@@ -515,11 +562,11 @@ let lift_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       part.text b "\x00\x00" at
         |> binary.number b (core + k)
         |> binary.byte   b (texts + into + end)
-        |> option b texts 3 (part.made b part.a_core_memory)
+        |> option b texts 3 memory
         |> option b into  4 realloc
         |> option b end   5 ends
         |> binary.number b (types + k)
-        |> lift_from b (k + 1) count core types realloc (ends + end)
+        |> lift_from b (k + 1) count core types (memory, realloc) (ends + end)
     )
 
 let option : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=

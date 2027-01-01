@@ -81,8 +81,16 @@
     (if (i32.eqz (local.get $event)) (then (return (i32.const 0))))
     (local.set $timer (i32.load (i32.const 0)))
     (local.set $at (i32.load (call $slot (local.get $timer))))
-    (i32.store offset=16 (local.get $at) (i32.const 0))
     (if (i32.eq (local.get $event) (i32.const 1))
+      (then
+        ;; A task that another component had to put off has only begun. It stays in the set.
+        (if (i32.eq (i32.load offset=4 (i32.const 0)) (i32.const 1))
+          (then (return (i32.const 0))))))
+    (i32.store offset=16 (local.get $at) (i32.const 0))
+    ;; calls.wat ends its tasks itself. Their ends are not at the start of their bytes.
+    (if (i32.and
+          (i32.eq (local.get $event) (i32.const 1))
+          (i32.eq (local.get $at) (call $slot (local.get $timer))))
       (then (call $drop_task (local.get $timer)))
       (else
         (call $join (local.get $timer) (i32.const 0))

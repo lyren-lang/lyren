@@ -33,7 +33,8 @@ world sums {
 | --- | --- |
 | `export NAME: func(...)` | Module export `NAME` (`_` for `-`) |
 | `import NAME: func(...)` | Module import `wasm "$root" "NAME"` (keeps `-`) |
-| `export NAME: async func(...)` | Same, permitted to [wait](#streams-of-wasi-03) on WASI 0.3 streams |
+| `export NAME: async func(...)` | Same, permitted to [wait](#functions-that-wait) |
+| `import NAME: async func(...)` | Module import with the form of an [`async` call](#functions-that-wait) |
 | `import wasi:cli/stdin@0.2.N`, `stdout@0.2.N` | `read`, `write`, and `send` stream 1 |
 | `import wasi:cli/stderr@0.2.N` | `send` stream 2 |
 | `import wasi:cli/exit@0.2.N` | `stop` and `start exit` |
@@ -64,7 +65,13 @@ In the component a `record`, `variant` or `enum` is an import that equals its de
 
 ## Functions that take or give memory
 
-The host can only make a function with a memory once the program is there, and the program gets its functions before. So for imports with texts, lists or a result of several words [shims.lyr](shims.lyr) writes a small module with one function for each, which calls an entry of a table, and a second module that fills the table behind the program. Other imports go to the program directly. `cabi_realloc` runs while such an import does, so [library.lyr](../graph/library.lyr) leaves it without the trap for a second call.
+The host can only make a function with a memory once the program is there, and the program gets its functions before. So for imports with texts, lists or a result of several words [shims.lyr](shims.lyr) writes a small module with one function for each, which calls an entry of a table, and a second module that fills the table behind the program. Other imports go to the program directly, but for an `async func`, which needs the memory for its result. `cabi_realloc` runs while such an import does, so [library.lyr](../graph/library.lyr) leaves it without the trap for a second call.
+
+## Functions that wait
+
+With `front` and WASI 0.3, or no WASI at all, a world can have functions beside `run` and in its place, and they can use all that a command can: streams, files, connections, clocks. An `async func` is lifted without a callback, so the host keeps other calls back until it returns. [waits.lyr](waits.lyr) refuses one without `async` that reaches something the host can take its time with (`W11`).
+
+An imported `async func` takes its inputs as up to 4 words or as one address, then the address for a result, and gives the state of the call: 2 if it has returned, and else the number of a task above the lowest four bits. `call_wait` and `tcp_next` of [`wasi_sockets`](#connections-of-wasi-03) wait for that task, see [calls.wat](glue/calls.wat). Without another wait the world needs no clock.
 
 ## Strings
 
@@ -185,6 +192,7 @@ With `front`, the program leaves bytes `0..11` to the host (`next_coda` manages 
 | `file_flow` | `(FILE) -> N` | [A read of an open file](#files-beside-other-waits) from its start |
 | `file_receive` | `(N, PLACE, COUNT) -> i32` | Bytes of it that have come (`0` = end, `-11` = none yet, `-256 - code` = an `error-code` of 0.3); never waits |
 | `file_wait` / `file_end` | `(N) -> i32` / `()` | Register as `tcp_wait` (`0` = retry now) / end the read, also while it is pending |
+| `call_wait` | `(TASK, WHICH) -> i32` | For a [call of the world](#functions-that-wait): `0` registers, `1` asks whether it goes on, `2` gives it up (`1` = its result came) |
 
 With `ip-name-lookup`, `resolve(N, OP) -> i32` runs a state machine: `resolve(0, 0)` allocates `N`; `OP` feeds ≤ 254 name bytes; `256` starts lookup (returns `tcp_next` event or `0` if done); `257` returns count or negative error; `260+` reads 18 bytes/address (tag `0`=IPv4/`1`=IPv6, octets or LE pairs from byte 2); `258` cancels; `259` finishes ([lookup.wat](glue/lookup.wat), [resolve.coda](../../tests/compiler/coda/graph/modules/resolve.coda)).
 
@@ -198,7 +206,7 @@ With `ip-name-lookup`, `resolve(N, OP) -> i32` runs a state machine: `resolve(0,
   A read of 0 bytes, which `tcp_wait` uses for a connection, is no wait here: Wasmtime 52 completes it at once for the standard input, whether or not there is any, and the program would spin through its rounds. A read of 1 byte or more does stay pending, but into the program's own memory it would have to be cancelled with its task, and bytes that come at that moment would be lost.
 - **WASI 0.2**: [sync_hear.wat](glue/sync_hear.wat) subscribes to `get-stdin` in the list of `sync_poll.wat` and reads without waiting, through `sync_bytes.wat` beside connections and else through [sync_take.wat](glue/sync_take.wat).
 
-[hears.coda](../../tests/compiler/coda/graph/modules/hears.coda) waits for two bytes that way: 2,067 bytes as a component of WASI 0.3 and 2,580 of WASI 0.2.
+[hears.coda](../../tests/compiler/coda/graph/modules/hears.coda) waits for two bytes that way: 2,097 bytes as a component of WASI 0.3 and 2,580 of WASI 0.2.
 
 ## Files beside other waits
 
@@ -207,7 +215,7 @@ With `ip-name-lookup`, `resolve(N, OP) -> i32` runs a state machine: `resolve(0,
 - **WASI 0.3**: [flow.wat](glue/flow.wat) keeps one stream of `read-via-stream` open. Its pending read joins the set of `events.wat` and fills a page of 65,536 bytes in a second memory ([lookup_room.wat](glue/lookup_room.wat)). The program may free its own memory at any time, so the host never writes there. Behind the last byte the future of the stream is read, also without a wait in place, and only its answer makes an end or an error. `file_end` cancels what is pending and only then gives the page back. At most 1,023 reads can be open at once.
 - **WASI 0.2**: [sync_flow.wat](glue/sync_flow.wat) subscribes to the `input-stream` of the file in the list of `sync_poll.wat` and then reads without waiting, directly into the program. A stream that fails on the way gives `io`, whatever the reason was.
 
-[flowing.coda](../../tests/compiler/coda/graph/modules/flowing.coda) opens a folder that way, whose error has to come: 3,404 bytes as a component of WASI 0.3 and 3,800 of WASI 0.2. Wasmtime 52 opens a pipe as a file and then cannot read it (`invalid-seek`), so a slow file needs another host: [slow_files_3.wat](../../.x/wasi/slow_files_3.wat) and [slow_files_2.wat](../../.x/wasi/slow_files_2.wat) stand in front of a command and make each file out of the standard input.
+[flowing.coda](../../tests/compiler/coda/graph/modules/flowing.coda) opens a folder that way, whose error has to come: 3,432 bytes as a component of WASI 0.3 and 3,798 of WASI 0.2. Wasmtime 52 opens a pipe as a file and then cannot read it (`invalid-seek`), so a slow file needs another host: [slow_files_3.wat](../../.x/wasi/slow_files_3.wat) and [slow_files_2.wat](../../.x/wasi/slow_files_2.wat) stand in front of a command and make each file out of the standard input.
 
 ## A handler of `wasi:http`
 
@@ -256,7 +264,7 @@ Prints one line and exits with status `1` (`N` = byte offset from start of world
 | `W8@NAME` | Signature mismatch with the module or `world source`, or import takes range/hidden length |
 | `W9@NAME` | Module imports function absent from world (`read`/`write`/`send`/`stop`/`arguments`, or specific `wasi_*` name) |
 | `W10@NAME` | A function through the memory on a module without one |
-| `W11@NAME` | Export reaches WASI 0.3 stream without `async func` |
+| `W11@NAME` | Export reaches something that can wait without `async func` |
 | `P...`, `G...` | Invalid [module](../graph/README.md) (`N` counts from start of world) |
 | `unsupported size` | [Module work](../graph/README.md#refusals) + 1 per 200 start-data bytes > 780,000, or retained size exceeds [`compile`](../graph/README.md#compile-a-module) |
 | Other `unsupported ...` | Same as [`compile`](../graph/README.md#compile-a-module) on retained code |
@@ -266,10 +274,10 @@ Prints one line and exits with status `1` (`N` = byte offset from start of world
 | File(s) | Contents |
 | --- | --- |
 | [component_main.lyr](component_main.lyr), [room.lyr](room.lyr), [world.lyr](world.lyr), [scan.lyr](scan.lyr) | CLI entry, world storage, WIT lexer/parser |
-| [value_types.lyr](value_types.lyr), [core_types.lyr](core_types.lyr), [type_section.lyr](type_section.lyr), [shims.lyr](shims.lyr) | Types of a world, their words, their section, and imports with memory |
+| [value_types.lyr](value_types.lyr), [core_types.lyr](core_types.lyr), [type_section.lyr](type_section.lyr), [shims.lyr](shims.lyr), [own_calls.lyr](own_calls.lyr) | Types of a world, their words, their section, imports with memory, and what a module imports of the world |
 | [live.lyr](live.lyr), [waits.lyr](waits.lyr) | Reachability/world checks and WASI 0.3 `async` validation |
 | [outer.lyr](outer.lyr), [part.lyr](part.lyr), [inner.lyr](inner.lyr) | Component wrapper sections, section writer, `front` shared-memory module |
-| [handler.lyr](handler.lyr), [handler_glue.lyr](handler_glue.lyr) | Everything around a program for `wasi:http/handler` |
+| [handler.lyr](handler.lyr), [handler_glue.lyr](handler_glue.lyr), [answers.lyr](answers.lyr) | Everything around a program for `wasi:http/handler` |
 | [wasi.lyr](wasi.lyr), [glue.lyr](glue.lyr), [flows.lyr](flows.lyr) | WASI 0.2/0.3 stream/exit interfaces and glue modules |
 | [files.lyr](files.lyr), [file_calls.lyr](file_calls.lyr), [sync_files.lyr](sync_files.lyr), [sync_glue.lyr](sync_glue.lyr) | WASI 0.3/0.2 filesystem bindings and adapters |
 | [sockets.lyr](sockets.lyr), [sync_net.lyr](sync_net.lyr), [interface_types.lyr](interface_types.lyr) | WASI 0.3/0.2 TCP/lookup glue and shared interface types |

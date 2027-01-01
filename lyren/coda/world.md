@@ -82,6 +82,39 @@ the world for nothing.
   an owner, since the world has a copy.
 - A call needs the memory of a program, as each request to a host does.
 
+With `async` in its row the function is an `async func` of the world, which can take its time:
+
+```lyren
+let env.core.(num.(u32), task.(async, future, join), text.(string))
+
+let fetch : string -> string / async, io
+
+let {pub} both : string -> string -> (string, string) / async, io :=
+  | a b -> (join (future (fetch a), future (fetch b))).await
+```
+
+The call comes back at once, with the result or with a task of the host. Then the task of the
+program waits for that beside all its others, in the same [rounds](suspension.md) and in the
+one `tcp_next` of the component, as it does for a connection. So two calls of two components
+take as long as the slower one. The place of the result lies in the frame or in the state of
+the task meanwhile, and the inputs stay until the call is over. Whoever gives up a call, as
+`race` does, waits until the other side has ended it, and drops a result that came after all.
+
+## Functions that wait
+
+An export whose row has `async` can use all that waits in a
+[command](command.md): `sleep`, files, connections, tasks beside each other and such functions
+of the world. It is an `async func` there. `lyr` asks for `WPJ` then, and `WPJT` if tasks wait
+beside each other: the memory of a program, with the host of a component and the first page
+for it. The function around the export polls its state as `main` is polled.
+
+- A component of Lyren answers one call after the other. The host holds a second one back
+  until the first is over, so the memory belongs to one call.
+- The Component Model tells such an export nothing of a caller that gives it up. It runs to
+  its end, and the caller waits for that.
+- A function that waits and has no `async` in the world is refused, since only an `async func`
+  may hold its caller up.
+
 ## The memory of a program
 
 With `W` a module has the memory of a library: a heap that only grows, no drops and a trap

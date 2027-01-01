@@ -43,33 +43,170 @@ let lower_world_ask :
             let _    := store_word f st_chain_off (slot + 1);
             slot
           );
-        let (as, ac) := world_ask_inputs e f fn vs at;
-        let _     := store_word f st_chain_off 0;
-        let wide  := 1 < world_flat_count e result;
-        let place := match wide with
-          | false -> 0
-          | true  -> world_frame_place e f result at;
-        let list := ir_vlist_start f;
-        let _    := ir_vlist_push_range e f as ac at;
-        let _    := match wide with
-          | false -> 0
-          | true  -> ir_vlist_push e f place at;
-        let (all, given) := match wide with
-          | true  -> (ac + 1, 0)
-          | false -> (ac, world_flat_count e result);
-        let value := emit_call e f (world_import_base + index) list all given at;
-        let _     := match chain with
-          | 0 -> 0
-          | _ -> world_free_chain e f chain at;
-        let _ := world_drop_inputs e f fn vs at;
-        match world_is_unit e result with
-          | true  -> (0, 0)
-          | false -> match wide with
-            | true  -> world_take e f result (lies_at (place, 0))
-            | false ->
-              world_take e f result (stands_in (ir_vlist_push e f value at))
+        let later := world_asks_later e fn;
+        let (as, ac) := world_ask_inputs e f fn vs later at;
+        let _    := store_word f st_chain_off 0;
+        let call := (world_import_base + index, fn, vs, chain);
+        match later with
+          | false -> world_call_now e f call as ac result at
+          | true  -> match world_has_rounds f with
+            | true  -> world_call_later e f call as ac result at
+            | false -> (
+              let _ := rounds_could f;
+              (unsupported e missing_expression at, 0)
+            )
       )
   )
+
+// Tasks beside each other need the rounds of command_waits.lyr, and one alone does not.
+let world_has_rounds : bytes -> bool :=
+  | f -> match true with
+    | _ when opposite (in_component f) -> false
+    | _ when st_stops f                -> has_rounds f
+    | _                                -> true
+
+// The import, the type of the operation, the words of its inputs inside, and the chain or 0.
+let world_call_now :
+  bytes -> bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f call as ac result at -> (
+    let (id, _, _, _) := call;
+    let wide  := 1 < world_flat_count e result;
+    let place := match wide with
+      | false -> 0
+      | true  -> world_frame_place e f result at;
+    let list := world_with_place e f as ac place at;
+    let (all, given) := match wide with
+      | true  -> (ac + 1, 0)
+      | false -> (ac, world_flat_count e result);
+    let value := emit_call e f id list all given at;
+    let _     := match given with
+      | 0 -> 0
+      | _ -> (
+        let (words, _) := world_flat_list e result;
+        get (words, 0) |> st_set_type f value
+      );
+    let _ := world_end_inputs e f call at;
+    match world_is_unit e result with
+      | true  -> (0, 0)
+      | false -> match wide with
+        | true  -> world_take e f result (lies_at (place, 0))
+        | false -> world_take e f result (stands_in (ir_vlist_push e f value at))
+  )
+
+let world_with_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f as ac place at -> (
+    let list := ir_vlist_start f;
+    let _    := ir_vlist_push_range e f as ac at;
+    let _    := match place with
+      | 0 -> 0
+      | _ -> ir_vlist_push e f place at;
+    list
+  )
+
+// What the inputs needed goes back once the world has read them.
+let world_end_inputs : bytes -> bytes -> (u32, u32, u32, u32) -> u32 -> u32 :=
+  | e f (_, fn, vs, chain) at -> (
+    let _ := match chain with
+      | 0 -> 0
+      | _ -> world_free_chain e f chain at;
+    world_drop_inputs e f fn vs at
+  )
+
+// A function that can take its time gives the state of its call in the lowest four bits, where
+// 2 says that it has returned, and above them the number of its task. Among other tasks this
+// one gives its turns until the task is over, and alone it waits for the next event. The
+// inputs and the place of the result lie in the frame or in the heap, so they stay where they
+// are meanwhile. A call that is given up ends before this goes on, and a result that came all
+// the same is dropped.
+let world_call_later :
+  bytes -> bytes -> (u32, u32, u32, u32) -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f call as ac result at -> (
+    let (id, _, _, _) := call;
+    let place := match world_flat_count e result with
+      | 0 -> 0
+      | _ -> world_frame_place e f result at;
+    let list := world_with_place e f as ac place at;
+    let all  := match place with
+      | 0 -> ac
+      | _ -> ac + 1;
+    let begin := ir_empty_block_at e f at;
+    let look  := ir_empty_block_at e f at;
+    let wait  := ir_empty_block_at e f at;
+    let done  := ir_empty_block_at e f at;
+    let state := emit_call e f id list all 1 at;
+    let _     := st_set_type f state coda_i32;
+    let low   := emit_binary e f op_and state (emit_const32 e f 15 at) at;
+    let over  := emit_binary e f op_eq  low   (emit_const32 e f 2  at) at;
+    let _     := host_when e f over done begin;
+    let _     := ir_enter_block f begin;
+    let task  := emit_binary e f op_shr_u state (emit_const32 e f 4 at) at;
+    let _     := world_task e f task 0 at;
+    let _     := ir_end_jump f look 0 0;
+    let _     := ir_enter_block f look;
+    let _     := host_when e f (world_task e f task 1 at) wait done;
+    let _     := ir_enter_block f wait;
+    let ever  := emit_const64 e f 4294967295 2147483647 at;
+    let _     := match st_stops f with
+      | false -> (
+        let _ := socket_sleep e f ever at;
+        ir_end_jump f look 0 0
+      )
+      | true  -> (
+        let _    := clock_lower e f ever at;
+        let _    := turn_give_own e f look at;
+        let came := world_task e f task 2 at;
+        let _    := world_end_inputs e f call at;
+        let _    := world_drop_late e f result place came at;
+        net_canceled e f at
+      );
+    let _ := ir_enter_block f done;
+    let _ := world_end_inputs e f call at;
+    match place with
+      | 0 -> (0, 0)
+      | _ -> world_take e f result (lies_at (place, 0))
+  )
+
+let world_task : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f task asks at -> (
+    let pair := command_pair e f task (emit_const32 e f asks at);
+    emit_rt_call_n e f call_waits pair 2 1 at
+  )
+
+let world_drop_late : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f result place came at -> match world_leads_on e result with
+    | false -> 0
+    | true  -> (
+      let some := ir_empty_block_at e f at;
+      let none := ir_empty_block_at e f at;
+      let _    := host_when e f came some none;
+      let _    := ir_enter_block f some;
+      let (rs, rc) := world_take e f result (lies_at (place, 0));
+      let _ := dr_drop_value e f result rs rc at;
+      let _ := ir_end_jump f none 0 0;
+      ir_enter_block f none
+    )
+
+// Whether an operation of the world can take its time, as its row says.
+let world_asks_later : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> false
+      | true  -> match mask_has (effect_bits (type_effects e t)) effect_async with
+        | true  -> true
+        | false -> world_asks_later e (type_second e t)
+  )
+
+// Tasks that wait for such an operation need the events of the component, see clocks.lyr. They
+// need no clock for that.
+let world_notes_wait : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f index -> match world_imports b e index with
+    | false -> 0
+    | true  -> match declaration_type e index |> world_asks_later e with
+      | false -> 0
+      | true  -> match load_word f st_clock_off / 2 % 2 with
+        | 0 -> store_word f st_clock_off (load_word f st_clock_off + 2)
+        | _ -> 0
 
 let world_arrow_count : bytes -> u32 -> u32 -> u32 :=
   | e ty n -> (
@@ -146,8 +283,8 @@ let world_case_list : bytes -> u32 -> u32 -> bool :=
         | false -> world_next_case e t case |> world_case_list e t
 
 // The words for the import, or the place of all inputs if they have too many.
-let world_ask_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
-  | e f fn vs at -> match world_most_words < world_ask_words e fn 0 with
+let world_ask_inputs : bytes -> bytes -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | e f fn vs later at -> match world_ask_most later < world_ask_words e fn 0 with
     | false -> world_ask_each e f fn vs 0 0 at
     | true  -> (
       let (size, align) := world_ask_room e fn 0 1;
@@ -155,6 +292,12 @@ let world_ask_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
       let _     := world_ask_store e f fn vs place 0 at;
       ir_vlist_one e f place at
     )
+
+// A function that can take its time has fewer words.
+let world_ask_most : bool -> u32 :=
+  | later -> match later with
+    | true  -> 4
+    | false -> world_most_words
 
 // How many words the inputs of an arrow have for the world.
 let world_ask_words : bytes -> u32 -> u32 -> u32 :=
@@ -283,9 +426,11 @@ let world_say_imports : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       let result := world_arrow_end e fn;
       let _      := out_say o "  import ";
       let _      := world_kebab b o (node_start b name) (node_end b name);
-      let _      := out_say o ": func(";
-      let _      := world_say_asked b e o fn 0;
-      let _      := match world_is_unit e result with
+      let _      := match world_asks_later e fn with
+        | true  -> out_say o ": async func("
+        | false -> out_say o ": func(";
+      let _ := world_say_asked b e o fn 0;
+      let _ := match world_is_unit e result with
         | true  -> out_put o 41
         | false -> (
           let _ := out_say o ") -> ";
@@ -399,7 +544,8 @@ let world_keep_import : bytes -> bytes -> u32 -> u32 -> u32 :=
       | false -> (
         let _     := store_word o world_import_count (count + 1);
         let _     := store_word o row index;
-        let words := match world_most_words < world_ask_words e fn 0 with
+        let later := world_asks_later e fn;
+        let words := match world_ask_most later < world_ask_words e fn 0 with
           | true  -> world_flat_word o (row + 9) coda_i32
           | false -> world_flat_asked e fn o (row + 9);
         let stop := match world_flat_count e result with
@@ -407,7 +553,7 @@ let world_keep_import : bytes -> bytes -> u32 -> u32 -> u32 :=
             let _ := put (o, row + 8, 255);
             words
           )
-          | 1 -> (
+          | 1 when opposite later -> (
             let (list, _) := world_flat_list e result;
             let _ := put (o, row + 8, get (list, 0));
             words
@@ -416,6 +562,9 @@ let world_keep_import : bytes -> bytes -> u32 -> u32 -> u32 :=
             let _ := put (o, row + 8, 255);
             world_flat_word o words coda_i32
           );
+        let _ := match later with
+          | true  -> put (o, row + 8, coda_i32)
+          | false -> 0;
         store_word o (row + 4) (stop - row - 9)
       )
   )

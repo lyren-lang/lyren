@@ -50,6 +50,8 @@ let env.package.component.value_types
 
 let env.package.component.core_types
 
+let env.package.component.own_calls
+
 let env.package.component.part
 
 let env.package.component.file_calls
@@ -82,7 +84,9 @@ let wanted_from : bytes -> u32 -> u32 -> u32 :=
       let own  := world.find b world.wanted name 0;
       let same := match own with
         | 0 -> true
-        | _ -> core_types.are_same b row own;
+        | _ when world.wait_alike b row own ->
+          core_types.are_same b row own
+        | _                                 -> false;
       let _ := match same with
         | true  -> 0
         | false -> world.refuse_name b 8 name;
@@ -185,7 +189,7 @@ let pass_imports : bytes -> u32 -> u32 -> u32 :=
       let more := match cells.load b at |> names.mark b with
         | 0 -> 0
         | _ when cells.load b (imports.origin b at) = words.start -> 0
-        | _ -> row_behind b at |> pass_import b;
+        | _ -> own_calls.row_behind b at |> pass_import b;
       pass_imports b (imports.after b at) (most found more)
     )
 
@@ -193,16 +197,6 @@ let most : u32 -> u32 -> u32 :=
   | one other -> match one with
     | 0 -> other
     | _ -> one
-
-let row_behind : bytes -> u32 -> u32 :=
-  | b at -> (
-    let module := host_type.module_name b at;
-    let origin := copied b module room.buffer;
-    let name   := copied b (code.after_list b module) (room.buffer + 8192);
-    match names.spells b origin "$root" 0 with
-      | true  -> world.find b world.imported name 0
-      | false -> 0
-  )
 
 let pass_import : bytes -> u32 -> u32 :=
   | b row -> match row with
@@ -509,9 +503,10 @@ let {pub} command : bytes -> u32 :=
     | false -> 0
     | true  -> match foreign_from b imports.first 1 with
       | 0     -> 0
-      | known -> match setting.has_send b + host_type.count b with
-        | 0 -> 0
-        | _ -> known
+      | known ->
+        match setting.has_send b + host_type.count b + world.count b world.exported with
+          | 0 -> 0
+          | _ -> known
 
 // Look at the imports that are no services. The answer is 0 if there is another one, 2 with
 // `fd_read` and else 1. All the others get their notes.
@@ -520,6 +515,10 @@ let foreign_from : bytes -> u32 -> u32 -> u32 :=
     | _ when at = imports.stop b -> known
     | _ when cells.load b (imports.origin b at) = words.start ->
       foreign_from b (imports.after b at) known
+    | _ when own_calls.is_call b at -> (
+      let _ := own_calls.give b at;
+      foreign_from b (imports.after b at) known
+    )
     | _ when file_calls.is_file_call b at -> (
       let _ := note_file_call b at (file_calls.number_of b at);
       foreign_from b (imports.after b at) known
@@ -546,7 +545,7 @@ let foreign_from : bytes -> u32 -> u32 -> u32 :=
 let note_file_call : bytes -> u32 -> u32 -> u32 :=
   | b at k -> (
     let module := host_type.module_name b at;
-    let name   := copied b (code.after_list b module) room.buffer;
+    let name   := own_calls.copied b (code.after_list b module) room.buffer;
     let known  := match k with
       | 17 -> false
       | 15 -> match world.has b world.folders with
@@ -565,12 +564,14 @@ let note_file_call : bytes -> u32 -> u32 -> u32 :=
 let note_socket_call : bytes -> u32 -> u32 -> u32 :=
   | b at k -> (
     let module    := host_type.module_name b at;
-    let name      := copied b (code.after_list b module) room.buffer;
+    let name      := own_calls.copied b (code.after_list b module) room.buffer;
     let available := match k < sockets.count with
       | false -> false
       | true  -> sockets.available b k;
     let known := match available with
-      | true  -> world.has b world.clock
+      | true  -> match sockets.needs_clock b k with
+        | true  -> world.has b world.clock
+        | false -> true
       | false -> false;
     let _ := match known with
       | true  -> 0
@@ -585,7 +586,7 @@ let note_socket_call : bytes -> u32 -> u32 -> u32 :=
 let note_figure : bytes -> u32 -> u32 -> u32 :=
   | b at k -> (
     let module := host_type.module_name b at;
-    let name   := copied b (code.after_list b module) room.buffer;
+    let name   := own_calls.copied b (code.after_list b module) room.buffer;
     let known  := match k < figures.count with
       | true  -> figures.interface_of k |> world.has b
       | false -> false;
@@ -601,19 +602,22 @@ let note_figure : bytes -> u32 -> u32 -> u32 :=
 let has_nothing_else : bytes -> bool :=
   | b -> match world.has_front b with
     | false -> false
-    | true  -> match world.has b world.run with
-      | false -> false
-      | true  ->
-        world.count b world.exported + setting.has_read b + setting.has_write b = 0
+    | true  -> match setting.has_read b + setting.has_write b with
+      | 0 when world.is_async b -> true
+      // In WASI 0.2 only `run` asks for the streams that the module has.
+      | 0 -> match world.has b world.run with
+        | true  -> world.count b world.exported + world.count b world.imported = 0
+        | false -> false
+      | _ -> false
 
 let is_input : bytes -> u32 -> bool :=
   | b at -> (
     let module := host_type.module_name b at;
-    let origin := copied b module room.buffer;
+    let origin := own_calls.copied b module room.buffer;
     match names.spells b origin "wasi_snapshot_preview1" 0 with
       | false -> false
       | true  -> (
-        let name := copied b (code.after_list b module) (room.buffer + 8192);
+        let name := own_calls.copied b (code.after_list b module) (room.buffer + 8192);
         names.spells b name "fd_read" 0
       )
   )
@@ -645,51 +649,6 @@ let given_from : bytes -> u32 -> u32 :=
     | _ when cells.load b (imports.origin b at) = words.start ->
       imports.after b at |> given_from b
     | _ -> (
-      let module := host_type.module_name b at;
-      let origin := copied b module room.buffer;
-      let name   := copied b (code.after_list b module) (room.buffer + 8192);
-      let row    := match names.spells b origin "$root" 0 with
-        | true  -> row_of b name 0 (world.count b world.imported)
-        | false -> world.refuse_name b 9 name;
-      let fits := match core_types.fits_import b row at with
-        | true  -> is_plain b (imports.row b at 0) (imports.origin b at)
-        | false -> false;
-      let _ := match fits with
-        | true  -> world.need b row
-        | false -> world.refuse_name b 8 name;
+      let _ := own_calls.give b at;
       imports.after b at |> given_from b
     )
-
-// The letters of a list as a text with a NUL behind it. Return its place.
-let copied : bytes -> u32 -> u32 -> u32 :=
-  | b list to -> (
-    let _ := letters b (list + 2) (code.after_list b list) to;
-    to
-  )
-
-let letters : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at stop to -> match at with
-    | _ when at = stop -> put (b, to, 0)
-    | _ -> (
-      let _ := put (b, to, get (b, at));
-      letters b (at + 2) stop (to + 1)
-    )
-
-let row_of : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b name k count -> match k with
-    | _ when k = count -> world.refuse_name b 9 name
-    | _ -> (
-      let row := world.entry world.imported k;
-      match world.name b row |> cells.is_same b name with
-        | true  -> row
-        | false -> row_of b name (k + 1) count
-    )
-
-// A component has no memory that its host can see, so no input is a range, and every one
-// has a type in the world, so none is hidden.
-let is_plain : bytes -> u32 -> u32 -> bool :=
-  | b at stop -> match at with
-    | _ when at = stop -> true
-    | _ when cells.load b at = words.flat   -> false
-    | _ when cells.load b at = words.hidden -> false
-    | _                                     -> is_plain b (at + imports.row_size) stop

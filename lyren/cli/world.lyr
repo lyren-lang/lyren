@@ -51,7 +51,24 @@ let build_world : dialect_choice -> native_room -> u32 -> u32 :=
 // program takes more of the language, such as a handler.
 let world_component : bytes -> u32 -> u32 -> [u32] -> u32 :=
   | files path world texts -> (
-    let answer := coda_world texts |> for_wasm files "next_coda";
+    let small := coda_module "W" texts;
+    match refused_for small "" with
+      | false -> around_module files path world "" small
+      | true  -> (
+        let whole := coda_recursive "WP" "WPR" texts;
+        match refused_for whole "" with
+          | false -> around_module files path world "" whole
+          | true  ->
+            coda_waiting texts |> around_module files path world "front\n"
+      )
+  )
+
+// Another request can only help after a refusal. A module that waits has its host in front,
+// which a line says to compile_component.
+let around_module : bytes -> u32 -> u32 -> bytes -> filter_end -> u32 :=
+  | files path world front lowered -> (
+    let module := for_wasm files "next_coda" lowered;
+    let answer := append (literal front) module;
     match component_from world answer with
       | finished wasm   -> wasm
       | stopped verdict -> (
@@ -60,19 +77,22 @@ let world_component : bytes -> u32 -> u32 -> [u32] -> u32 :=
       )
   )
 
-// Another request can only help after a refusal. With an R a recursion can stand beside
-// frames.
-let coda_world : [u32] -> filter_end :=
+// With an R a recursion can stand beside frames, and with a T tasks can wait beside each
+// other. A refusal says which of them can help.
+let coda_recursive : bytes -> bytes -> [u32] -> filter_end :=
+  | once again texts -> (
+    let whole := coda_module once texts;
+    match refused_for whole "unsupported recursion@" with
+      | false -> whole
+      | true  -> coda_module again texts
+  )
+
+let coda_waiting : [u32] -> filter_end :=
   | texts -> (
-    let small := coda_module "W" texts;
-    match refused_for small "" with
-      | false -> small
-      | true  -> (
-        let whole := coda_module "WP" texts;
-        match refused_for whole "unsupported recursion@" with
-          | false -> whole
-          | true  -> coda_module "WPR" texts
-      )
+    let first := coda_recursive "WPJ" "WPJR" texts;
+    match refused_for first "unsupported rounds@" with
+      | false -> first
+      | true  -> coda_recursive "WPJT" "WPJTR" texts
   )
 
 let refused_for : filter_end -> bytes -> bool :=
@@ -392,20 +412,31 @@ let world_reason : u32 -> u32 -> u32 -> u32 :=
       detail
       (offered_line offer detail)
     | 11 -> append detail (literal (
-      " uses a stream of WASI 0.3, so it may wait\tWrite async func for it in the world."
+      " can wait for its host\tWrite async func for it in the world."
     ))
     | 9  -> (
       let start := append (literal "The source needs ") detail;
       match name_place (buffer offer) detail 0 (length offer) with
-        | 0  -> append start (literal (
-          "\tImport wasi:cli/stdout@0.2.0, or @0.3.0, which log writes to."
-        ))
+        | 0  -> literal (wasi_help detail) |> append start
         | at -> (
           let line := slice offer at (line_end (buffer offer) at);
           append (cat start (literal "\tWrite import ") line) (literal " in the world.")
         )
     )
     | _  -> append (literal "The component compiler cannot give ") detail
+
+// The interface of WASI that has a function of the host.
+let wasi_help : u32 -> bytes :=
+  | detail -> match true with
+    | _ when starts detail "monotonic_clock" ->
+      "\tImport wasi:clocks/monotonic-clock@0.3.0, which tells the time and waits."
+    | _ when starts detail "get_random" ->
+      "\tImport wasi:random/random@0.3.0, which draws it."
+    | _ when starts detail "tcp_" ->
+      "\tImport wasi:sockets/types@0.3.0 and wasi:clocks/monotonic-clock@0.3.0."
+    | _ when starts detail "descriptor_" ->
+      "\tImport wasi:filesystem/types@0.3.0 and preopens@0.3.0."
+    | _ -> "\tImport wasi:cli/stdout@0.2.0, or @0.3.0, which log writes to."
 
 // The line of the source's own world for a function, as a hint.
 let offered_line : u32 -> u32 -> u32 :=

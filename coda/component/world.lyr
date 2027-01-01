@@ -112,6 +112,9 @@ let {pub} note_end : bytes -> u32 -> u32 :=
 let {pub} may_wait : bytes -> u32 -> bool :=
   | b row -> get (b, row + 9) = 1
 
+let {pub} wait_alike : bytes -> u32 -> u32 -> bool :=
+  | b row other -> get (b, row + 9) = get (b, other + 9)
+
 // How many words the inputs have for the module. More than it takes go through the memory.
 let {pub} words : bytes -> u32 -> u32 :=
   | b row -> words_from b row 0
@@ -239,6 +242,12 @@ let {pub} parse : bytes -> u32 :=
     let _ := scan.word b;
     let _ := scan.take b 123;
     let _ := items b;
+    let _ := match has_front b with
+      | false -> 0
+      | true  -> match get (b, room.version) with
+        // A world without WASI can have functions that wait, as those of 0.3 do.
+        | 0 -> put (b, room.version, 51)
+        | _ -> 0;
     value_types.settle b
   )
 
@@ -280,9 +289,16 @@ let offers : bytes -> u32 :=
       let _     := scan.peek b;
       let start := cells.load4 b places.position;
       let first := scan.word b;
-      let _     := scan.take    b 58;
-      let _     := scan.keyword b "func";
-      let _     := function b side first start 0;
+      let _     := scan.take b 58;
+      let _     := scan.peek b;
+      let there := scan.word b;
+      let waits := match names.spells b there "async" 0 with
+        | false -> 0
+        | true  -> waiting b there;
+      let _ := match names.spells b there "func" 0 with
+        | true  -> scan.forget b there
+        | false -> cells.load4 b places.position |> scan.refuse_at 3;
+      let _ := function b side first start waits;
       offers b
     )
 
@@ -382,7 +398,7 @@ let item : bytes -> side -> u32 -> u32 :=
       | _  -> (
         let waits := match names.spells b next "async" 0 with
           | false -> 0
-          | true  -> waiting b from next there;
+          | true  -> waiting b next;
         let _ := match names.spells b next "func" 0 with
           | true  -> scan.forget    b next
           | false -> scan.refuse_at 3 there;
@@ -390,18 +406,14 @@ let item : bytes -> side -> u32 -> u32 :=
       )
   )
 
-// Only a function that goes out can wait. The word behind `async` takes its place.
-let waiting : bytes -> side -> u32 -> u32 -> u32 :=
-  | b from at there -> match from with
-    | imported -> scan.refuse_at 3 there
-    | offered  -> scan.refuse_at 3 there
-    | wanted   -> scan.refuse_at 3 there
-    | exported -> (
-      let _ := scan.forget b at;
-      let _ := scan.peek b;
-      let _ := scan.word b;
-      1
-    )
+// The word behind `async` takes its place.
+let waiting : bytes -> u32 -> u32 :=
+  | b at -> (
+    let _ := scan.forget b at;
+    let _ := scan.peek b;
+    let _ := scan.word b;
+    1
+  )
 
 let package_of : bytes -> side -> u32 -> u32 -> u32 :=
   | b from it start -> match names.spells b it "cli" 0 with
@@ -426,38 +438,6 @@ let must_be_alone : bytes -> u32 -> u32 -> u32 :=
   | b start others -> match others + get (b, flag handler) with
     | 0 -> 0
     | _ -> scan.refuse_at 5 start
-
-// Take the function that the source has for a handler as the one that the world exports:
-// two numbers and three texts in, and a text out.
-let {pub} take_answer : bytes -> u32 :=
-  | b -> match has b handler with
-    | false -> 0
-    | true  -> (
-      let row := answer_from b 0;
-      let _   := match takes_request b row 0 with
-        | true  -> 0
-        | false -> refuse_word 8 "answer";
-      let to := entry exported 0;
-      let _  := cells.copy b row (row + room.row_size) to;
-      cells.store4 b (room.counts + 4 * number_of exported) 1
-    )
-
-let takes_request : bytes -> u32 -> u32 -> bool :=
-  | b row k -> match k with
-    | 5 when inputs b row = 5 -> result b row = value_types.text
-    | 5 -> false
-    | _ when k < 2 -> match input_type b row k with
-      | 121 -> takes_request b row (k + 1)
-      | _   -> false
-    | _ -> match input_type b row k with
-      | 115 -> takes_request b row (k + 1)
-      | _   -> false
-
-let answer_from : bytes -> u32 -> u32 :=
-  | b k -> match k with
-    | _ when k = count b offered -> refuse_word 7 "answer"
-    | _ when names.spells b (entry offered k |> name b) "answer" 0 -> entry offered k
-    | _ -> answer_from b (k + 1)
 
 // Those that a program can only ask for.
 let further_package : bytes -> u32 -> u32 -> u32 :=

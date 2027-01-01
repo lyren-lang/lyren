@@ -55,6 +55,8 @@ let env.package.graph.core_module
 
 let env.package.component.world
 
+let env.package.component.own_calls
+
 let env.package.component.file_calls
 
 let env.package.component.figures
@@ -192,21 +194,18 @@ let {pub} plan : bytes -> u32 -> u32 -> u32 :=
       |> taken_imports b imports.first to_read (made * to_fill)
       |> core_module.maybe_import b stops "e" "x" to_stop
       |> core_module.service_imports b "e" to_ask;
-    let defined  := run - imported + 1;
+    let defined  := run - imported + runs_of b;
     let memories := binary.number b defined functions
       |> core_module.indices b 0 count
       |> core_module.maybe_index b (made * sends) to_send
       |> core_module.maybe_index b asked (to_read + place)
       |> core_module.indices b to_serve kinds
-      |> core_module.maybe_index b 1 count;
+      |> core_module.maybe_index b (runs_of b) count;
     let exports := setting.checked memories |> table.section b;
     let _       := core_module.own_globals b |> flags b streams |> pool.globals b;
-    let filling := binary.text b "\x01" (setting.checked exports)
-      |> core_module.short_name b 0
-      |> binary.byte   b 0
-      |> binary.number b run;
-    let codes := setting.checked filling |> table.elements b;
-    let _     := wasm.bodies b (imports.stop b) core_module.sizes codes
+    let filling := own_names b run (setting.checked exports);
+    let codes   := setting.checked filling |> table.elements b;
+    let _       := wasm.bodies b (imports.stop b) core_module.sizes codes
       |> sender_body b (made * sends) count handles (outs + errs) streams
       |> reader_body b asked slot (handles + outs + errs) (streams + sends + place)
       |> core_module.service_bodies b 0 (slot + asked) asks
@@ -215,6 +214,43 @@ let {pub} plan : bytes -> u32 -> u32 -> u32 :=
     core_module.lay b types foreign functions memories exports exports filling codes
       defined
   )
+
+// 1 if the component has `run` and else 0.
+let runs_of : bytes -> u32 :=
+  | b -> match world.has b world.run with
+    | true  -> 1
+    | false -> 0
+
+// The exports of the module with their short names, and `run` behind them.
+let own_names : bytes -> u32 -> u32 -> u32 :=
+  | b run to -> (
+    let given := own_exports b;
+    let runs  := runs_of b;
+    binary.number b (given + runs) to
+      |> give_each b 0 given
+      |> give_run  b runs given run
+  )
+
+// How many exports of the module the world has beside `run`.
+let {pub} own_exports : bytes -> u32 :=
+  | b -> match world.count b world.exported with
+    | 0 -> 0
+    | _ -> cells.load b places.export_count
+
+let give_each : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k count to -> match k with
+    | _ when k = count -> to
+    | _ ->
+      core_module.short_name b k (setting.checked to)
+        |> binary.byte   b 0
+        |> binary.number b (names.exported b k |> names.mark b)
+        |> give_each     b (k + 1) count
+
+let give_run : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b present k run to -> match present with
+    | 0 -> to
+    | _ ->
+      core_module.short_name b k to |> binary.byte b 0 |> binary.number b run
 
 // Give `fd_read` the number of the function that the module has for it. Return how many other
 // imports stand before it.
@@ -254,12 +290,28 @@ let taken_imports : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let own    := match letter with
         | 114 when 0 < fill -> fill
         | _                 -> type;
-      binary.text b "\x01e\x01" (setting.checked to)
-        |> binary.byte   b letter
+      import_name b at letter (setting.checked to)
         |> binary.byte   b 0
         |> binary.number b (wasm_types.of b own)
         |> taken_imports b (imports.after b at) (type + 1) fill
     )
+
+// The functions of the world have the names that it gives them.
+let import_name : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at letter to -> match own_calls.is_call b at with
+    | false -> binary.text b "\x01e\x01" to |> binary.byte b letter
+    | true  -> (
+      let list := host_type.module_name b at |> code.after_list b;
+      let stop := code.after_list b list;
+      binary.text b "\x05$root" to
+        |> binary.number b ((stop - list - 2) / 2)
+        |> spelled b (list + 2) stop
+    )
+
+let spelled : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop to -> match at with
+    | _ when at = stop -> to
+    | _                -> binary.byte b (cells.load b at) to |> spelled b (at + 2) stop
 
 // The module of WASI 0.3 that waits for the host takes a page of the memory, even if the
 // program uses none. So do the adapters of sync_net.lyr for bytes that come and go.
@@ -351,13 +403,20 @@ let reader_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // (func $run (result i32)
 //   (global.set $o (call $o)) .. (call $main) (i32.const 0))
 let run_body : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b slot handle streams to ->
-    binary.byte b 0 (setting.checked to)
-      |> asks b 0 streams handle
-      |> binary.byte   b 16
-      |> binary.number b (names.exported b 0 |> names.mark b)
-      |> binary.text   b "\x41\x00\x0b"
-      |> core_module.counted b slot to
+  | b slot handle streams to -> match runs_of b with
+    | 0 -> to
+    | _ ->
+      binary.byte b 0 (setting.checked to)
+        |> asks b 0 streams handle
+        |> binary.byte   b 16
+        |> binary.number b (main_from b 0 |> names.mark b)
+        |> binary.text   b "\x41\x00\x0b"
+        |> core_module.counted b slot to
+
+let main_from : bytes -> u32 -> u32 :=
+  | b k -> match names.is_called b (names.exported b k) "main" with
+    | true  -> names.exported b k
+    | false -> main_from b (k + 1)
 
 let asks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b n count handle to -> match n with

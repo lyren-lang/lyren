@@ -641,6 +641,7 @@ the last file (`_` for `-`); unexported declarations are tree-shaken (`greet` + 
 | `a -> b -> c`, `(a, b) -> c` / `()` input / `()` result | `func(NAME: a, NAME: b) -> c` / `func()` / no result |
 | `a -> b / fail e` | `func(NAME: a) -> result<b, e>` |
 | `let f : a -> b / io` without a body | `import f: func(NAME: a) -> b;` |
+| `a -> b / async`, `let f : a -> b / async, io` | `async func`, which [waits](../coda/world.md#functions-that-wait) beside other tasks |
 
 The world defines its types between its functions, in any order, as
 [shapes.wit](../../tests/next/world/shapes.wit) does for

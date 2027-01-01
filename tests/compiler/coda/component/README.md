@@ -65,6 +65,9 @@ The worlds `figures` and `figures_3` have the interfaces for
 checks run [figures.coda](../graph/modules/figures.coda) in both, since the engine has neither,
 and [wait.coda](../graph/modules/wait.coda), which waits for a time and uses no memory.
 
+The world `calls` has functions of its own that wait, and [calling.coda](../graph/modules/calling.coda)
+calls one and waits for its end by `call_wait`.
+
 The world `handler` exports `wasi:http/handler` and has the `world source` that lyr puts in
 front. [http_answer.coda](../graph/modules/http_answer.coda) is its program, and the rows `world_handler_`
 of refused.txt are about what cannot stand beside it. The [WASI
