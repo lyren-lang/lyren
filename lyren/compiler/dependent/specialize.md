@@ -406,6 +406,7 @@ scalar inputs plus locals combined. Counting uses has no budget of its
 own, because a call that already has a mark is never walked again. The
 entire program including any wrapper must fit C0's limits.
 
+An expression starts at its parentheses if it has some, and an unknown name at its bytes.
 The standalone entries report the first error as `E<code>@<byte offset>`
 and trap before emitting any S0. Existing
 [checker diagnostics](README.md#diagnostics-and-tests)

@@ -95,7 +95,7 @@ Suite 37 builds the [goal reporter](../../../lyren/compiler/dependent/goals.md) 
 
 Suite 92 runs [theorems.lyr](theorems.lyr), [power_theorems.lyr](power_theorems.lyr)
 and [path_theorems.lyr](path_theorems.lyr) via [theorem_rows.lyr](theorem_rows.lyr).
-Suite 96 runs [library.lyr](library.lyr) and the cases of single rules via
+Suite 96 runs [library.lyr](library.lyr), [places.lyr](places.lyr) and the cases of single rules via
 [proofs.lyr](proofs.lyr). [theorems.files](../darwin/theorems.files) and
 [proofs.files](../darwin/proofs.files) list the same files for a Mac, and the workspace
 compiles those lists on Linux, so a new file goes into both places. A theorem takes about
