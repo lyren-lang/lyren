@@ -4,20 +4,23 @@
 // A block is heavy if a value of it lives in a slot or in a register that a call keeps, or
 // if it calls without trapping right after.
 // Each block that a heavy one can reach needs the frame too. The others are light and
-// have none, if the entry is one of them and one of them returns. A block behind a
-// light one that is not light opens the frame, so each of its ways in must come from a
-// light one. Otherwise the whole function keeps its frame from the entry, as before.
+// have none, if the entry is one of them and one of them returns. Otherwise the whole
+// function keeps its frame from the entry. A block behind a light one that is not light
+// opens the frame. No way leads from a heavy block back to a light one, so a run opens the
+// frame once, also in a function with loops.
 //
 // An edge moves the inputs of a block before the block starts. So where a block that
 // opens the frame has an input in such a place, each edge to it opens the frame first.
+// The same holds for a block that a heavy one leads to as well, as the first block of a
+// loop behind the light part. Only its edges from light blocks open the frame.
 //
-// Functions that call themselves (also at their end) and acyclic functions open the
-// frame late so a fast path without calls avoids saving and restoring registers.
-// Functions with loops keep their frame from entry so loop bodies do not open it
-// repeatedly. ../graph/loop.lyr leaves a second try at the end of a function for this.
+// ../graph/aside.lyr gives the values of an arm with a call names of their own, so the
+// light part has none of them in such a place.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
 let env.package.graph.cells
 
 let env.package.graph.words
@@ -37,12 +40,15 @@ let env.package.machine.tables
 let env.package.arch.frame
 
 // What a block is, in a byte for each block: 0 for one that has the frame from the
-// start, 1 for a light one, 2 for one that opens the frame, and 3 while it is heavy.
+// start, 1 for a light one, 2 for one that opens the frame, and 3 while it is heavy. One
+// with 4 has the frame already on some ways in, so each edge from a light block opens it.
 let light   := 1
 
 let opening := 2
 
 let heavy   := 3
+
+let joined  := 4
 
 let row : u32 -> u32 :=
   | n -> tables.framing + n
@@ -59,11 +65,16 @@ let {pub} note : bytes -> bool -> u32 -> u32 :=
     | false -> cells.store4 b tables.opened 0
     | true  -> cells.store4 b tables.opened (room + 1)
 
-// Whether an edge to block n opens the frame.
+// Whether an edge from the block at hand to block n opens the frame.
 let {pub} opens_to : bytes -> u32 -> bool :=
   | b n -> match cells.load4 b tables.opened with
     | 0 -> false
-    | _ -> on_edges b n
+    | _ -> match mark_of b n with
+      | 4 -> cells.load b places.at_block |> mark_of b |> is_light
+      | _ -> on_edges b n
+
+let is_light : u32 -> bool :=
+  | mark -> mark = light
 
 // What an edge to block n does before its moves.
 let {pub} cross : bytes -> u32 -> u32 -> u32 :=
@@ -78,6 +89,7 @@ let {pub} on_edges : bytes -> u32 -> bool :=
       let first := flow.first_value b n;
       kept_from b first (first + (flow.start b n |> cells.load b))
     )
+    | 4 -> true
     | _ -> false
 
 // Mark the reached blocks of the function at this place for a frame of so many bytes,
@@ -94,33 +106,7 @@ let plan_kind : bytes -> u32 -> u32 -> bool -> bool :=
     | true  -> code.blocks b at |> cells.load b |> within b reached false
     | false -> match allow_acyclic with
       | false -> false
-      | true  -> match acyclic b reached 0 with
-        | false -> false
-        | true  -> code.blocks b at |> cells.load b |> within b reached true
-
-let acyclic : bytes -> u32 -> u32 -> bool :=
-  | b reached k -> match k with
-    | _ when k = reached -> true
-    | _ -> (
-      let n := flow.nth b reached k;
-      let (way, left) := flow.ending b n |> code.first_edge b;
-      match forward_edges b n way left with
-        | false -> false
-        | true  -> acyclic b reached (k + 1)
-    )
-
-let forward_edges : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b n way left -> match left with
-    | 0 -> true
-    | _ -> (
-      let to := cells.load b way;
-      match flow.order b to < flow.order b n with
-        | false -> false
-        | true  -> (
-          let (following, rest) := code.next_edge b way left;
-          forward_edges b n following rest
-        )
-    )
+      | true  -> code.blocks b at |> cells.load b |> within b reached true
 
 let calls_itself : bytes -> u32 -> u32 -> u32 -> bool :=
   | b f reached k -> match k with
@@ -291,15 +277,16 @@ let lighten : bytes -> u32 -> u32 -> bool -> bool :=
         | _ -> lighten b reached (k + 1) returns
     )
 
-// The heavy targets of light blocks open the frame. Return whether no heavy block leads
-// to one of them as well, and whether at least one opens it when required.
+// The heavy targets of light blocks open the frame. Return whether at least one opens it
+// when required. A heavy block can lead to one of them too, as the end of a loop does.
 let opened : bytes -> u32 -> u32 -> bool -> bool -> bool :=
   | b reached k need_opening any -> match k with
-    | _ when k = reached -> match need_opening with
-      | true  -> match any with
-        | false -> false
-        | true  -> alone b reached 0
-      | false -> alone b reached 0
+    | _ when k = reached -> (
+      let _ := join_all b reached 0;
+      match need_opening with
+        | true  -> any
+        | false -> true
+    )
     | _ -> (
       let n    := flow.nth b reached k;
       let more := match mark_of b n with
@@ -326,25 +313,26 @@ let opens : bytes -> u32 -> u32 -> bool -> bool :=
       opens b following rest more
     )
 
-let alone : bytes -> u32 -> u32 -> bool :=
+let join_all : bytes -> u32 -> u32 -> u32 :=
   | b reached k -> match k with
-    | _ when k = reached -> true
+    | _ when k = reached -> 0
     | _ -> (
       let n := flow.nth b reached k;
       let (way, left) := flow.ending b n |> code.first_edge b;
-      match mark_of b n with
-        | 1 -> alone b reached (k + 1)
-        | _ -> match leads_to_opening b way left with
-          | true  -> false
-          | false -> alone b reached (k + 1)
+      let _ := match mark_of b n with
+        | 1 -> 0
+        | _ -> join b way left;
+      join_all b reached (k + 1)
     )
 
-let leads_to_opening : bytes -> u32 -> u32 -> bool :=
+let join : bytes -> u32 -> u32 -> u32 :=
   | b way left -> match left with
-    | 0 -> false
-    | _ -> match cells.load b way |> mark_of b with
-      | 2 -> true
-      | _ -> (
-        let (following, rest) := code.next_edge b way left;
-        leads_to_opening b following rest
-      )
+    | 0 -> 0
+    | _ -> (
+      let n := cells.load b way;
+      let _ := match mark_of b n with
+        | 2 -> set b n joined
+        | _ -> 0;
+      let (following, rest) := code.next_edge b way left;
+      join b following rest
+    )

@@ -289,7 +289,16 @@ Compare the local multiplier in `digit` with the hoisted divisor in
   The first late-frame guard is in `enter_late`. The half-frame edit
   opens the frame there and saves the return address, leaving the exit
   unchanged. The caller then adds one twice and returns 10 instead of 9.
-- [framing.coda](../graph/modules/framing.coda): a self-calling or acyclic function opens its frame only in blocks that [need it](../../../../coda/machine/framing.lyr) (`both` joins two light blocks, `into` passes a kept value, `hop` ends its light path with a tail call, `plain` defers on its acyclic call path; `back` has a loop and keeps the frame from the start; `kept_forgotten`, `call_forgotten`).
+- [framing.coda](../graph/modules/framing.coda): a function opens its frame only in blocks that [need it](../../../../coda/machine/framing.lyr) (`both` joins two light blocks, `into` passes a kept value, `hop` ends its light path with a tail call, `plain` defers on its acyclic call path; `back` needs it from its first block on; `kept_forgotten`, `call_forgotten`).
+- [late_loops.coda](../graph/modules/late_loops.coda): the frame opens on the edges into a loop (`probe`),
+  from a table and from another arm with and without inputs (`picked`), behind a loop that
+  needs none (`twice`), and into two blocks that a heavy one leads to (`counted`). The
+  mistakes open it on each turn (`light_not_asked`), not for a block that has other ways in
+  (`joined_forgotten`), and leave its instructions out of a branch over an edge without
+  moves (`plain_edge_forgotten`).
+- [late_stores.coda](../graph/modules/late_stores.coda): a light arm that stores stands behind
+  the loop that it leads to. If it repeats the test at the head of the loop, the second way
+  opens the frame once more (`frame_opened_twice`).
 - [modes.txt](modes.txt) & [entries.txt](entries.txt): corrupt `fpcr` instructions ([floats-and-vectors](../../../../coda/arch/aarch64/README.md#floats-and-vectors)) and `x19`–`x28` save/restore pairs to verify only needed registers/modes are emitted.
 - [rare_arms.coda](../graph/modules/rare_arms.coda) checks both orders of a trap and a return. `rare_falls_through` incorrectly names the trap as the physical successor and returns 7.
 - [cold_returns.coda](../graph/modules/cold_returns.coda) tests which returns move behind
