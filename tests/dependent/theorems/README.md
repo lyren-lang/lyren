@@ -38,6 +38,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | [shannon.lyr](shannon.lyr) | pigeonhole.lyr, sets.lyr | An encryption whose ciphertexts have as many keys from one message as from another, so that they tell nothing about the message when the key is random, needs at least as many keys as messages (Shannon). The one-time pad modulo p has exactly one key from each message to each ciphertext. So the shift of one letter keeps it secret, but no scheme with 26 keys keeps two letters secret |
 | [erdos_szekeres.lyr](erdos_szekeres.lyr) | pigeonhole.lyr | Of r * s + 1 numbers in a row, more than r rise or more than s fall (Erdős and Szekeres). The labels of a number, the lengths of the longest chains that rise or fall to it, come from those before it, as in the dynamic program for a longest increasing subsequence, and no chain is longer. For distinct numbers the rise is strict. 2, 3, 0, 1 has no three that rise or fall, so r * s numbers are not enough |
 | [regex.lyr](regex.lyr) | sets.lyr, sequence.lyr | The matcher of Brzozowski takes the derivatives of a regular expression by the characters of a word in turn, and says yes exactly for the words of the expression. It reads each character once and does not go back, as a lexer does. It accepts abab for (ab)* and refuses aba by computing alone |
+| [sorting.lyr](sorting.lyr) | sets.lyr, sequence.lyr | Insertion sort and merge sort give a list in order with the same members, each as often, for any comparison that orders each pair one way or the other. Two such lists are the same if the comparison is also transitive and orders no two different numbers both ways. So any two correct sorts of numbers agree, and a test can check a fast one against a simple one. A comparison of keys that ties numbers leaves their order open: merge sort gives 0, 2, 1 for 0, 1, 2 where all keys are the same, and insertion sort keeps 0, 1, 2 |
 | [automata.lyr](automata.lyr) | pigeonhole.lyr, sequence.lyr | A finite automaton with n states that accepts a word of at least n characters passes one state twice within the first n of them. So the word splits into a, b and c, where b has a character and a and b have at most n of them together, and the automaton accepts a, any number of copies of b and then c (pumping lemma). The next file shares this |
 | [brackets.lyr](brackets.lyr) | automata.lyr | No finite automaton accepts each word of n opening brackets followed by n closing ones and only words with as many of both, so none accepts exactly the words of n of each. So regular expressions cannot check how brackets, tags or blocks nest, and a parser for them needs a stack |
 | [shares.lyr](shares.lyr) | sets.lyr | A word as the sum of what each of n threads has of it, and what a thread knows of a word. The locks and counts share this |
@@ -247,6 +248,15 @@ fails, the log shows the first line of the reply of the checker below its name.
   term is a row of ack that its structure gives, above its value and the sum of its
   arguments. Mathlib has `Nat.Primrec` for functions of one number, which pair their
   arguments into one, and the bound at that number.
+- **Sorting.** sorting.lyr counts how often each number is in two lists instead of the
+  inductive `List.Perm`, as `List.perm_iff_count` allows. A list is sorted if each
+  member may come before the next one, as `List.Chain'` says, where `List.Sorted` of
+  Mathlib relates each member to each later one. So both sorts need only a total
+  comparison, and `sorted_unique` asks for transitivity to reach the later members.
+  Merge sort splits a list into the members at even and at odd places, and it has as
+  many rounds as the list has members. It stops at lists of at most one member, so
+  each member takes part in about log n merges. The split does not keep tied members
+  in their order, so this merge sort is not stable.
 - **Walks.** menger.lyr has directed graphs on the numbers below `n`, and `a` and `b` are
   sets of vertices that may overlap. Then a common vertex is a walk of no steps, and the
   least set may have members of both. No counterpart in Mathlib was found.

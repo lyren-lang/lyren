@@ -59,6 +59,7 @@ must fail in its last line:
 | `reject/winternitz` | E38 at a forgery that breaks the hash without the bound on the checksum, although with no digits of the checksum the raised signature of 0 signs 1 where h adds 1 |
 | `reject/erdos_szekeres` | E38 at a rise of more than r or a fall of more than s among r * s numbers, although 2, 3, 0, 1 has no three that rise or fall |
 | `reject/ackermann` | E38 at one row of ack above each primitive recursive function and the sum of its arguments, although row 2 of ack is primitive recursive and stays below no row up to 2 |
+| `reject/sorting` | E38 at one result of insertion sort and merge sort for each total and transitive comparison, although with a comparison that ties all numbers merge sort gives 0, 2, 1 for 0, 1, 2 and insertion sort keeps it |
 | `reject/shortest` | E38 at A* with any expectation, also one that a step can lower by more than it costs |
 | `reject/paxos` | E38 at one value for all if a proposal needs only half of the computers and a value the other half |
 | `reject/paxos_progress` | E38 at a new round that ends although one promise is missing |
