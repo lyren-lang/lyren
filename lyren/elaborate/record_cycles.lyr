@@ -93,17 +93,16 @@ let payloads_name : bytes -> bytes -> u32 -> u32 -> bool :=
 // Only after all sum handles are known can a record tell which of its
 // fields still lead back to it. Test each root independently, so a handle
 // given to the first record cannot hide the cycle from another member.
-let pending_record := 16
-
-let place_records : bytes -> bytes -> u32 -> u32 :=
-  | b e index -> match true with
+let place_records : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e root index -> match true with
     | _ when elaborate_failed e          -> 0
     | _ when index = declaration_count e -> 0
     | _ -> (
       let _ := match declaration_kind e index with
-        | 6 when family_record e index -> finish_record b e index
-        | _                            -> 0;
-      place_records b e (index + 1)
+        | 6 when declaration_type e index < root -> 0
+        | 6 when family_record e index           -> finish_record b e index
+        | _                                      -> 0;
+      place_records b e root (index + 1)
     )
 
 let finish_record : bytes -> bytes -> u32 -> u32 :=
@@ -197,11 +196,23 @@ let record_paths : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ -> newer (record_path e (field_type e field) index path)
       (record_paths e (next_field e field) index path)
 
+let record_open : bytes -> u32 -> bool :=
+  | e t -> match type_kind e t with
+    | 43 -> storage_shape e (type_second e t) = sum_open
+    | _  -> false
+
 let record_effects : bytes -> u32 -> u32 -> u32 :=
   | e t at -> match type_kind e t with
     | 43 when storage_shape e (type_second e t) = sum_handle ->
       note_storage e (storage_row e) at
     | _                                                      -> 0
+
+// A default runs at the omission. Its declaration has already restored the
+// caller's first storage request, so give the diagnostic the call site.
+let note_default_storage : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e field row at -> match row_has row effect_alloc with
+    | true  -> record_effects e (resolve e (field_type e field)) at
+    | false -> 0
 
 let note_storage : bytes -> u32 -> u32 -> u32 :=
   | e row at -> (
@@ -211,3 +222,18 @@ let note_storage : bytes -> u32 -> u32 -> u32 :=
       | _                          -> store_word e 104 (at + 1);
     row
   )
+
+// The name of a record with type parameters makes a value from its fields. Each
+// use gives them unknowns of its own.
+let family_constructor : bytes -> u32 -> u32 -> u32 :=
+  | e index at -> match storage_shape e index with
+    | 2 -> unsupported e missing_recursion at
+    | _ -> (
+      let own    := type_first e (declaration_type e index);
+      let given  := filled e own 0 at;
+      let made   := new_type e type_sum given index 0 at;
+      let record := match wrapped_type e made with
+        | 0     -> new_type e type_record (fields_of e made) 0 0 at
+        | whole -> whole;
+      new_type e type_arrow record made (record_effects e made at) at
+    )
