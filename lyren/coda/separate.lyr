@@ -21,8 +21,9 @@ let sep_text_room : bytes -> u32 :=
 
 let sep_begin_module : bytes -> bytes -> u32 :=
   | o f -> (
-    let _ := store_word f fr_sep_off (load_word o out_sep_off);
-    let _ := store_word f fr_sep_data_off (load_word o out_sep_data_off);
+    let own := load_word o out_sep_off * (load_word o out_sep_mod_off + 1);
+    let _   := store_word f fr_sep_off own;
+    let _   := store_word f fr_sep_data_off (load_word o out_sep_data_off);
     store_word f fr_sep_text_room_off (load_word o out_sep_text_room_off)
   )
 
@@ -250,6 +251,8 @@ let sep_emit_nonroot_tail : bytes -> bytes -> bytes -> bytes -> u32 :=
     fr_emit_full b e o f
   )
 
+// A public function that another object cannot call gets the name of a private one, so a
+// stub for it finds nothing. What the program reaches of it is lowered at its uses.
 let sep_enqueue_exports : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o f node -> match node with
     | 0 -> 0
@@ -265,13 +268,32 @@ let sep_enqueue_exports : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
           let index := found - 1;
           match out_decl_exported o index with
             | false -> 0
-            | true  -> (
-              let _ := inst_enqueue_mono e f index (node_start b name);
-              w2_add_export o index
-            )
+            | true  -> match sep_stays_apart b e f index with
+              | true  -> coda_alloc_mangled b e o |> out_set_decl_mode o index
+              | false -> (
+                let _ := inst_enqueue_mono e f index (node_start b name);
+                w2_add_export o index
+              )
         );
       sep_enqueue_exports b e o f (next_sibling b node)
     )
+
+// Whether the type of a function holds what only one object can read, see fr_walk_apart.
+// The splitter brings the text of such a function where it can tell, see split/apart.lyr.
+let sep_stays_apart : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f index ->
+    sep_type_apart e f (declaration_type e index) (cl_decl_arity b e index)
+
+let sep_type_apart : bytes -> bytes -> u32 -> u32 -> bool :=
+  | e f ty arity -> (
+    let t := resolve e ty;
+    match true with
+      | _ when arity = 0 -> fr_walk_type e f t fr_walk_apart
+      | _ when opposite (type_kind e t = type_arrow)           -> true
+      | _ when link_asks_own e (names_of (type_effects e t))   -> true
+      | _ when fr_walk_type e f (type_first e t) fr_walk_apart -> true
+      | _ -> sep_type_apart e f (type_second e t) (arity - 1)
+  )
 
 // Lower a `foreign (unit := "<sym>",)` declaration into a typed 1-block `[trap]`
 // stub matching the exact Wire v2 signature that the defining module emits.
@@ -294,8 +316,9 @@ let sep_lower_extern : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> 
     match true with
       | _ when elaborate_failed e -> 0
       | _ when arity = 0          -> unsupported e missing_type_form at
-      | _ when 128 < acount       -> exhausted e limit_bindings at
-      | _ when 128 < rcount       -> exhausted e limit_bindings at
+      | _ when sep_type_apart e f ty arity -> unsupported e missing_import    at
+      | _ when 128 < acount                -> exhausted e limit_bindings at
+      | _ when 128 < rcount                -> exhausted e limit_bindings at
       | _ -> (
         let _   := store_word f ir_fres_start_off rstart;
         let _   := store_word f ir_fres_count_off rcount;
@@ -389,6 +412,7 @@ let sep_flatten_arrows :
 //   - `foreign (unit := "<sym>",)`: `e__<sym>`
 //   - own `{pub}` monomorphic function: `p<mod>_<arity>_<name>`
 //   - all module-local functions (`fn_*`, `gi_*`, `cl_*`, `rt_drop_*`, ctors): `m<mod>_...`
+//   - those of handlers, which have the numbers from link_fn_base on: `m<mod>_cl_ask_*`
 let sep_fn_name : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e o index -> (
     let mod_id := load_word o out_sep_mod_off;
@@ -406,6 +430,11 @@ let sep_fn_name : bytes -> bytes -> bytes -> u32 -> u32 :=
         let _ := sep_mod_prefix o mod_id;
         let _ := out_say o "gi_";
         out_decimal o (index - inst_fn_base)
+      )
+      | _ when link_fn_base - 1 < index    -> (
+        let _ := sep_mod_prefix o mod_id;
+        let _ := out_say o "cl_ask_";
+        out_decimal o (index - link_fn_base)
       )
       | _ when index = fr_prog_main_id     -> out_say o "main"
       | _ when index = fr_full_id     -> out_say o "rt_calls_full"

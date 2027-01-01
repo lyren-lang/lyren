@@ -1,0 +1,176 @@
+// Code that runs when the program is built, as comptime (f 3) does. The evaluator can call
+// no stub, so a cut needs the texts of all functions that such code reaches, in any
+// module. Reply F has both for each stub. The others of the cut stay stubs.
+//
+// This extends the selection in cut.lyr: a declaration with the mark 2 is not only kept,
+// but may run early. Its references may too, so their names go into a set of their own.
+// That set is one for all modules. A name that two modules share costs a longer cut and
+// nothing else.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// Zero until some name is in the set, so most programs look for none.
+let ct_early_used := 84
+
+// Behind the tags of the private names of each module, see ct_name_op.
+let ct_early_tag := cut_mod_limit + 1
+
+let ct_runs_deep := 2
+
+let ct_seed_early : bytes -> bytes -> u32 -> u32 :=
+  | ibuf c tid -> (
+    let _  := store_word c ct_early_used 0;
+    let mr := ct_mod_row tid;
+    ct_seed_early_from ibuf c tid (load_word c (mr + 32)) (load_word c (mr + 36))
+  )
+
+let ct_seed_early_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c tid i left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := match ct_runs_early (get (c, ct_decl_row i)) with
+        | false -> false
+        | true  -> ct_go_deep ibuf c tid i;
+      ct_seed_early_from ibuf c tid (i + 1) (left - 1)
+    )
+
+// The target has marks only here, and the batch clears those of the others.
+let ct_end_early : bytes -> u32 -> u32 :=
+  | c tid -> match load_word c ct_early_used with
+    | 0 -> 0
+    | _ -> (
+      let mr   := ct_mod_row tid;
+      let from := ct_imp_kept + load_word c (mr + 24);
+      let _    := ct_unmark c from (load_word c (mr + 28));
+      ct_unmark c (ct_decl_kept + load_word c (mr + 32)) (load_word c (mr + 36))
+    )
+
+let ct_unmark : bytes -> u32 -> u32 -> u32 :=
+  | c at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := put (c, at, 0);
+      ct_unmark c (at + 1) (left - 1)
+    )
+
+// Mark a declaration, and select all that its text names.
+let ct_go_deep : bytes -> bytes -> u32 -> u32 -> bool :=
+  | ibuf c m i -> (
+    let dr   := ct_decl_row i;
+    let refs := load_word c dr / 256;
+    let _    := put (c, ct_decl_kept + i, ct_runs_deep);
+    let _    := match m = load_word c ct_target_id with
+      | true  -> 0
+      | false -> put (c, ct_mod_row m + 44, ct_private_refs);
+    let _ := ct_add_early ibuf c m refs (load_word ibuf (refs - 4));
+    let _ := match ct_has_body (get (c, dr)) with
+      | false -> 0
+      | true  -> (
+        let at := ct_body_refs ibuf c dr;
+        ct_add_early ibuf c m (at + 4) (load_word ibuf at)
+      );
+    true
+  )
+
+let ct_add_early : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | ibuf c m at left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let n := load_word ibuf at;
+      let _ := ct_gused_add ibuf c (at + 4) n;
+      let _ := ct_mused_add ibuf c m (at + 4) n;
+      let _ := ct_early_add ibuf c (at + 4) n;
+      ct_add_early ibuf c m (at + 4 + n) (left - 1)
+    )
+
+let ct_early_add : bytes -> bytes -> u32 -> u32 -> bool :=
+  | ibuf c off len -> (
+    let _ := store_word c ct_early_used 1;
+    ct_name_op ibuf c ct_mused_hash ct_early_tag off len true
+  )
+
+// Early code of the target can also call functions of the target, which the cut has as
+// they stand. Only what those name is new.
+let ct_deepen_target : bytes -> bytes -> u32 -> bool -> bool :=
+  | ibuf c tid changed -> match load_word c ct_early_used with
+    | 0 -> changed
+    | _ -> (
+      let mr   := ct_mod_row tid;
+      let more := ct_deepen_each ibuf c tid (load_word c (mr + 32))
+        (load_word c (mr + 36)) changed;
+      ct_deepen_imports ibuf c (load_word c (mr + 24)) (load_word c (mr + 28)) more
+    )
+
+let ct_deepen_each : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | ibuf c tid i left changed -> match left with
+    | 0 -> changed
+    | _ -> ct_deepen_each ibuf c tid (i + 1) (left - 1) (ct_deepen ibuf c tid i changed)
+
+// Another look at a declaration that the cut has already, since a name can join the set
+// behind it. Whether anything changed yet in this pass is the last input and the result.
+let ct_deepen : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | ibuf c m i changed -> match true with
+    | _ when load_word c ct_early_used = 0            -> changed
+    | _ when get (c, ct_decl_kept + i) = ct_runs_deep -> changed
+    | _ -> (
+      let names := load_word c (ct_decl_row i + 4);
+      match ct_any_early ibuf c names (load_word ibuf (names - 4)) with
+        | false -> changed
+        | true  -> ct_go_deep ibuf c m i
+    )
+
+let ct_any_early : bytes -> bytes -> u32 -> u32 -> bool :=
+  | ibuf c at left -> match left with
+    | 0 -> false
+    | _ -> (
+      let n := load_word ibuf at;
+      match ct_early_has ibuf c (at + 4) n with
+        | true  -> true
+        | false -> ct_any_early ibuf c (at + 4 + n) (left - 1)
+    )
+
+let ct_early_has : bytes -> bytes -> u32 -> u32 -> bool :=
+  | ibuf c off len -> ct_name_op ibuf c ct_mused_hash ct_early_tag off len false
+
+let ct_deepen_imports : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | ibuf c i left changed -> match left with
+    | 0 -> changed
+    | _ -> ct_deepen_imports ibuf c (i + 1) (left - 1)
+      (ct_deepen_import ibuf c i changed)
+
+// An import can give a name of the set another one in its own module.
+let ct_deepen_import : bytes -> bytes -> u32 -> bool -> bool :=
+  | ibuf c i changed -> (
+    let ir   := ct_imp_row i;
+    let leaf := load_word c ir;
+    let n    := load_word c (ir + 4);
+    match true with
+      | _ when load_word c ct_early_used = 0           -> changed
+      | _ when get (c, ct_imp_kept + i) = ct_runs_deep -> changed
+      | _ when n = 0 -> changed
+      | _ when opposite (ct_early_has ibuf c leaf n) -> changed
+      | _ -> (
+        let _ := put (c, ct_imp_kept + i, ct_runs_deep);
+        // The name there ends in front of the closing parenthesis and the line feed.
+        let _    := ct_import_target ibuf c ir;
+        let size := load_word c (ir + 8);
+        let text := load_word c (ir + 16);
+        let _    := match size with
+          | 0 -> false
+          | _ -> ct_early_add ibuf c (text + load_word ibuf (text - 4) - 2 - size) size;
+        true
+      )
+  )
+
+// What a cut has for a declaration: its text or, where a stub may run early, the one that
+// the stub stands for.
+let ct_kept_text : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | ibuf c d kept -> (
+    let dr   := ct_decl_row d;
+    let text := load_word c (dr + 12);
+    match true with
+      | _ when kept < ct_runs_deep -> text
+      | _ when opposite (ct_has_whole (get (c, dr))) -> text
+      | _ -> ct_names_end ibuf (ct_body_refs ibuf c dr) cut_ibuf_limit + 4
+  )

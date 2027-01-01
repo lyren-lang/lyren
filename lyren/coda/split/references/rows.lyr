@@ -14,9 +14,11 @@ let env.core.(
 //   [4096..8192)     import prefix scratch
 //   Text pool for flattened imports and stubbed declarations.
 //   Import rows (16 B) store three lengths and the start of the text.
-//   Declaration rows (20 B) store flags, three counts and a text span.
+//   Declaration rows (28 B) store flags, three counts, a text span and
+//   the span of the source that F sends beside a stub.
 //   Bound name and reference pools hold source offset-length pairs.
 //   Each hash slot holds a one-based reference index across the batch.
+//   Held rows (8 B) name what hides a function or an operation, see ../apart.lyr.
 let {pub} ex_close_buf : u32 := 0
 
 let {pub} ex_pref_buf : u32 := 4096
@@ -35,7 +37,7 @@ let ex_decl_rows : u32 := ex_imp_rows + ex_imp_limit * 16
 // select a smaller subset. The aggregate cut table has its own bound.
 let {pub} ex_decl_limit : u32 := 4096
 
-let {pub} ex_bname_pool : u32 := ex_decl_rows + ex_decl_limit * 20
+let {pub} ex_bname_pool : u32 := ex_decl_rows + ex_decl_limit * 28
 
 let {pub} ex_bname_limit : u32 := 16384
 
@@ -45,7 +47,9 @@ let {pub} ex_ref_limit : u32 := 65536
 
 let {pub} ex_ref_hash : u32 := ex_ref_pool + ex_ref_limit * 8
 
-let ex_meta_base : u32 := ex_ref_hash + ex_ref_limit * 4
+let {pub} ex_held_rows : u32 := ex_ref_hash + ex_ref_limit * 4
+
+let ex_meta_base : u32 := ex_held_rows + ex_decl_limit * 8
 
 let {pub} ex_text_used : u32 := ex_meta_base
 
@@ -77,7 +81,15 @@ let {pub} ex_scope_at : u32 := ex_meta_base + 48
 
 let {pub} ex_scope_len : u32 := ex_meta_base + 52
 
-let {pub} ex_total_size : u32 := ex_meta_base + 64
+let {pub} ex_held_count : u32 := ex_meta_base + 56
+
+// Whether a stub brings the text that it stands for, as F asks.
+let {pub} ex_whole : u32 := ex_meta_base + 60
+
+// Whether a module outside of the standard library runs code when it is built.
+let {pub} ex_early : u32 := ex_meta_base + 64
+
+let {pub} ex_total_size : u32 := ex_meta_base + 68
 
 // I has a fresh zeroed arena whatever its external module ID. X reuses
 // the arena for up to 512 files, in order. Give each file 65,536 indices
@@ -194,7 +206,7 @@ let {pub} ct_import_reference :
     | _                                   -> (false, 0, 0)
 
 // A declaration holds a flag byte, two name lists and its text. A stub
-// can have another name list after that. Zero signals a truncated field.
+// can have another name list after that, and its whole text behind it. Zero signals a truncated field.
 // The input is at most 2^22 bytes, including a possible end offset of
 // exactly 2^22 for empty text. Eight flag bits leave room for that offset
 // in the high bits.
@@ -220,7 +232,7 @@ let {pub} ct_names_end : ref (slice u8) -> u32 -> u32 -> u32 :=
   )
   | _ _ _ -> 0
 
-let ct_skip_fields : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
+let {pub} ct_skip_fields : ref (slice u8) -> u32 -> u32 -> u32 -> u32 :=
   | _ at 0 _ -> at
   | src at left end when at + 4 ≤ end -> (
     let n := ex_word src at;
@@ -274,40 +286,68 @@ let {pub} ex_local_flag : ref (slice u8) -> u32 -> u32 :=
 // signature references, including when either list is empty. The emitter can
 // advance both cursors by count. Text can be interleaved with import text.
 let {pub} ex_store_decl :
-  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 / state :=
-  | w i flags names refs body start len -> (
+  mut (slice u8) -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) -> (u32, u32) ->
+    u32 / state :=
+  | w i flags names refs body (start, len) (from, whole) -> (
     let r := ex_decl_at i;
-    // At most 16,384 names. Keep the three flag bits below the count.
-    ex_put_word w r (names * 8 + flags);
+    // At most 16,384 names. Keep the five flag bits below the count.
+    ex_put_word w r (names * 32 + flags);
     ex_put_word w (r + 4)  refs;
     ex_put_word w (r + 8)  body;
     ex_put_word w (r + 12) start;
     ex_put_word w (r + 16) len;
+    ex_put_word w (r + 20) from;
+    ex_put_word w (r + 24) whole;
     ex_put_word w ex_decl_count (i + 1);
-    // Only a non-diverging stub emits a body reference count.
-    match rem (div flags 2) 4 with
-      | 1 -> (
-        let n := ex_word w ex_body_bytes;
-        ex_put_word w ex_body_bytes (n + 4);
-        0
-      )
-      | _ -> 0
+    // A body has a count of its references. The text behind it has a length and ends
+    // with a line feed.
+    let more := match ct_has_body flags with
+      | false -> 0
+      | true  -> match ct_has_whole flags with
+        | false -> 4
+        | true  -> 9 + whole;
+    let n := ex_word w ex_body_bytes;
+    ex_put_word w ex_body_bytes (n + more);
+    0
   )
 
-let ex_decl_at : u32 -> u32 :=
-  | i -> ex_decl_rows + i * 20
+// The flags of a declaration in an interface: 1 for a public one, 2 for one whose cycles
+// through other modules the cut looks for unless it has 4 too, which says that it may
+// run forever. A declaration with 8 runs code when the program is built. One with 16 is a
+// stub and brings the text that it stands for, which only F sends.
+let {pub} ct_has_body : u32 -> bool :=
+  | flags -> match ct_has_whole flags with
+    | true  -> true
+    | false -> match rem (div flags 2) 4 with
+      | 1 -> true
+      | _ -> false
 
-let {pub} ex_decl_fields : ref (slice u8) -> u32 -> (u32, u32, u32, u32, u32, u32) :=
+let {pub} ct_has_whole : u32 -> bool :=
+  | flags -> match rem (div flags 16) 2 with
+    | 1 -> true
+    | _ -> false
+
+let {pub} ct_runs_early : u32 -> bool :=
+  | flags -> match rem (div flags 8) 2 with
+    | 1 -> true
+    | _ -> false
+
+let ex_decl_at : u32 -> u32 :=
+  | i -> ex_decl_rows + i * 28
+
+// The flags, the three counts, the span of the text and that of the source of a stub.
+let {pub} ex_decl_fields :
+  ref (slice u8) -> u32 -> (u32, u32, u32, u32, (u32, u32), (u32, u32)) :=
   | w i -> (
     let r   := ex_decl_at i;
     let tag := ex_word w r;
     (
-      rem tag 8,
-      div tag 8,
+      rem tag 32,
+      div tag 32,
       ex_word w (r + 4),
       ex_word w (r + 8),
-      ex_word w (r + 12),
-      ex_word w (r + 16)
+      (ex_word w (r + 12), ex_word w (r + 16)),
+      (ex_word w (r + 20), ex_word w (r + 24))
     )
   )
 

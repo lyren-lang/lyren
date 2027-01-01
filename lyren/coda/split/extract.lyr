@@ -27,8 +27,15 @@ let ex_extract : bytes -> bytes -> u32 -> bool -> u32 :=
     // Scan the final header once. Import flattening cannot overwrite it.
     let (start, end) := sp_header_path w ex_close_buf (load_word w ex_close_len);
     let is_std := sp_starts_lit w start (end - start) "env.std.";
-    let _      := ex_walk_decls b w mod_id is_std (first_child b root);
-    let _      := ex_keep_linked b w (first_child b root) syntax_node_base
+    let _      := match is_std with
+      | true  -> 0
+      | false -> (
+        let early := ap_any_early b syntax_node_base (load_word b 20);
+        let _     := store_word w ex_early (ex_number early);
+        ap_note_types b w (first_child b root)
+      );
+    let _ := ex_walk_decls b w mod_id is_std (first_child b root);
+    let _ := ex_keep_linked b w (first_child b root) syntax_node_base
       (load_word b 20);
     let _ := match framed with
       | false -> 0
@@ -360,10 +367,7 @@ let ex_process_decl : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
       | true  -> store_word w ex_shadows_for 1
       | false -> 0;
     let is_pub := ex_is_public b decl;
-    let after  := next_sibling b name;
-    let (sig, val) := match node_kind b after = tree_signature with
-      | true  -> (after, next_sibling b after)
-      | false -> (0, after);
+    let (sig, val) := ex_declared b name;
     let _ := match load_word w ex_takes_spawn with
       | 0 -> 0
       | _ -> match ex_spawns b val with
@@ -373,17 +377,12 @@ let ex_process_decl : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
     let arity  := match clause with
       | 0 -> 0
       | _ -> ex_clause_arity b (first_child b (first_child b clause)) 0;
-    let can_stub := match true with
-      | _ when is_std          -> false
-      | _ when opposite is_pub -> false
-      | _ when sig = 0         -> false
-      | _ when clause = 0      -> false
-      | _ when arity = 0       -> false
-      | _ when 0 < ex_clause_guard b clause -> false
-      | _ when ex_has_braced b (first_child b (first_child b clause)) -> false
-      | _ when ex_sig_blocked b sig -> false
-      | _                           -> true;
-    let has_div := match sig with
+    let typed   := ap_has_one_form b is_std is_pub name sig clause arity;
+    let as_text := match typed with
+      | false -> true
+      | true  -> ap_needs_text b w sig arity clause;
+    let can_stub := opposite as_text;
+    let has_div  := match sig with
       | 0 -> false
       | _ -> ex_subtree_has_word b sig "diverge";
     let _ := match can_stub with
@@ -401,24 +400,52 @@ let ex_process_decl : bytes -> bytes -> u32 -> bool -> u32 -> u32 -> u32 :=
       | true  -> ex_collect_refs b w sig  first
       | false -> ex_collect_refs b w decl first;
     let rcnt  := load_word w ex_ref_used - rbase;
-    let brcnt := ex_collect_nd_body b w can_stub has_div val;
+    let whole := 0 < load_word w ex_whole * ex_number can_stub;
+    let brcnt := match true with
+      | _ when opposite typed   -> 0
+      | _ when whole            -> ex_collect_body b w val
+      | _ when opposite has_div -> ex_collect_body b w val
+      | _ when as_text          -> 0
+      | _ -> (
+        // Such a stub has no body references in its interface.
+        let _ := store_word w ex_needs_source 1;
+        0
+      );
     let (to, tn) := match can_stub with
       | true  -> ex_make_stub_text b w mod_id arity decl name sig
       | false -> ex_make_raw_text b w decl;
-    let flags := (match is_pub with
-      | true  -> 1
-      | false -> 0) +
-      (match can_stub with
-        | true  -> 2
-        | false -> 0) +
-      (match has_div  with
-        | true  -> 4
-        | false -> 0);
+    let flags := ex_number is_pub +
+      2 * ex_number typed + 4 * ex_number has_div +
+      8 * ex_number (ex_early_text b w val) + 16 * ex_number whole;
+    let from := node_start b decl;
     let dcnt := load_word w ex_decl_count;
     match dcnt < ex_decl_limit with
       | false -> sp_fail "next_split: too many declarations"
-      | true  -> ex_store_decl w dcnt flags bcnt rcnt brcnt to tn
+      | true  -> ex_store_decl w dcnt flags bcnt rcnt brcnt (to, tn)
+        (from, node_end b decl - from)
   )
+
+let ex_number : bool -> u32 :=
+  | yes -> match yes with
+    | true  -> 1
+    | false -> 0
+
+// The signature and the value of a declaration with this name. Zero is none.
+let ex_declared : bytes -> u32 -> (u32, u32) :=
+  | b name -> (
+    let after := next_sibling b name;
+    match node_kind b after = tree_signature with
+      | true  -> (after, next_sibling b after)
+      | false -> (0, after)
+  )
+
+// Only F lets a cut take other texts for code that runs early.
+let ex_early_text : bytes -> bytes -> u32 -> bool :=
+  | b w val -> match load_word w ex_whole with
+    | 0 -> false
+    | _ -> match load_word w ex_early with
+      | 0 -> false
+      | _ -> ap_runs_early b val
 
 let ex_is_public : bytes -> u32 -> bool :=
   | b decl -> (
@@ -432,82 +459,12 @@ let ex_is_public : bytes -> u32 -> bool :=
       )
   )
 
-let ex_collect_nd_body : bytes -> bytes -> bool -> bool -> u32 -> u32 :=
-  | b w can_stub has_div val -> match can_stub with
-    | false -> 0
-    | true  -> match has_div with
-      | true  -> (
-        // A diverging stub has no body references in its interface.
-        let _ := store_word w ex_needs_source 1;
-        0
-      )
-      | false -> (
-        let base := load_word w ex_ref_used;
-        let _    := ex_collect_refs b w val (load_word w ex_origin + base);
-        load_word w ex_ref_used - base
-      )
-
-let ex_clause_arity : bytes -> u32 -> u32 -> u32 :=
-  | b pat n -> match pat with
-    | 0 -> n
-    | _ -> match node_with b pat tree_group 123 with
-      | true  -> ex_clause_arity b (next_sibling b pat) n
-      | false -> ex_clause_arity b (next_sibling b pat) (n + 1)
-
-let ex_has_braced : bytes -> u32 -> bool :=
-  | b pat -> match pat with
-    | 0 -> false
-    | _ when node_with b pat tree_group 123 -> true
-    | _                                     -> ex_has_braced b (next_sibling b pat)
-
-let ex_clause_guard : bytes -> u32 -> u32 :=
-  | b clause -> (
-    let slot  := next_sibling b (first_child b clause);
-    let after := match node_kind b slot = tree_result with
-      | true  -> next_sibling b slot
-      | false -> slot;
-    match node_kind b after = tree_guard with
-      | true  -> after
-      | false -> 0
+let ex_collect_body : bytes -> bytes -> u32 -> u32 :=
+  | b w val -> (
+    let base := load_word w ex_ref_used;
+    let _    := ex_collect_refs b w val (load_word w ex_origin + base);
+    load_word w ex_ref_used - base
   )
-
-// Refuse stubbing if the signature has braced generics `{t}`, `type`, `comptime`, `effect`
-// or a letter such as `a`, which stands for any type. Only its body can make an instance, so
-// that goes to the module that calls it.
-let ex_sig_blocked : bytes -> u32 -> bool :=
-  | b node -> match node with
-    | 0 -> false
-    | _ when node_with b node tree_group 123 -> true
-    | _ when node_kind b node = tree_name    -> (
-      let s := syntax_source_base + node_start b node;
-      let n := node_end b node - node_start b node;
-      match true with
-        | _ when ex_is_letter b s n         -> true
-        | _ when sp_eq_lit b s n "type"     -> true
-        | _ when sp_eq_lit b s n "comptime" -> true
-        | _ when sp_eq_lit b s n "effect"   -> true
-        | _                                 -> false
-    )
-    | _ -> ex_sig_blocked_kids b (first_child b node)
-
-// A to z, or alpha to omega, whose UTF-8 is CE B1 to CF 89.
-let ex_is_letter : bytes -> u32 -> u32 -> bool :=
-  | b s n -> match n with
-    | 1 -> get (b, s) - 97 < 26
-    | 2 -> (
-      let code := get (b, s) * 256 + get (b, s + 1);
-      match get (b, s) with
-        | 206 -> code - 52913 < 15
-        | 207 -> code - 53120 < 10
-        | _   -> false
-    )
-    | _ -> false
-
-let ex_sig_blocked_kids : bytes -> u32 -> bool :=
-  | b kid -> match kid with
-    | 0 -> false
-    | _ when ex_sig_blocked b kid -> true
-    | _                           -> ex_sig_blocked_kids b (next_sibling b kid)
 
 let ex_subtree_has_word : bytes -> u32 -> bytes -> bool :=
   | b node word -> match node with
