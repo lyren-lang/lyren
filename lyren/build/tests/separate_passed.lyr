@@ -27,6 +27,7 @@ let separate_passed : u32 -> u32 -> u32 -> u32 :=
       |> way_is through_coda;
     let shown := command dir (join dir (literal "passed_bin"));
     let _     := ensure (is shown "value 42\n") "Wrong value of a passed name.\n";
+    let _     := separate_alloc_import dir driver;
     // Without a scope the name stays in its module, and a wider scope than
     // that of the name is refused.
     let cmd  := append driver (literal "\tcheck\t--dialect\tfull\tpassed.lyr");
@@ -36,8 +37,32 @@ let separate_passed : u32 -> u32 -> u32 -> u32 :=
       "Expected a private import to stay in its module.\n";
     let _    := save last (append (literal "let {pub} ") c);
     let wide := check_result dir cmd 1;
-    ensure (contains (buffer wide) 0 "near has no public name uno")
-      "Expected a scope that does not widen.\n"
+    let _    := ensure (contains (buffer wide) 0 "near has no public name uno")
+      "Expected a scope that does not widen.\n";
+    0
+  )
+
+// Importing env.std.vec while naming a local `fill` pulls env.std.vec.fill
+// into the prefix, and `vec.reserve` uses the passed-on env.alloc.vec import.
+// Both rely on next_split recovering env.alloc imports from declaration gaps.
+let separate_alloc_import : u32 -> u32 -> u32 :=
+  | dir driver -> (
+    let i1   := literal "let env.core.(effect.(state), mem.(alloc, mut), num.(u32))\n";
+    let i2   := literal "let env.core.result.(err, ok)\nlet env.std.(vec)\n";
+    let i3   := literal "let env.package.(far1.(one), far2.(two))\n";
+    let fn1  := literal "let use_fill : u32 -> u32 := | fill -> one (two fill)\n";
+    let fn2  := literal "let main : () -> u32 / alloc, state := | () -> (\n";
+    let fn3  := literal "  let xs := mut (vec.empty ());\n";
+    let fn4  := literal "  let _  := vec.push (u32 1) xs;\n";
+    let fn5  := literal "  match vec.reserve 4 xs with\n";
+    let fn6  := literal "    | ok _  -> use_fill 0\n    | err _ -> 0\n)\n";
+    let src  := cat (cat i1 i2 i3) (cat fn1 fn2 fn3) (cat fn4 fn5 fn6);
+    let _    := save (join dir (literal "alloc_imp.lyr")) src;
+    let args := "alloc_imp.lyr\t--out\talloc_imp_bin";
+    let _    := program_report dir driver args "   Built  " "alloc_imp_bin"
+      |> way_is through_coda;
+    let out := command dir (join dir (literal "alloc_imp_bin"));
+    ensure (is out "value 41\n") "Wrong value with env.alloc import.\n"
   )
 
 // The body of f reaches g through a module that passes it on as hop, so
@@ -70,5 +95,14 @@ let passed_cycle : u32 -> u32 -> u32 -> u32 :=
     let got  := cut_filter input split (cat head (cat left good mid) end);
     let stub := literal "foreign (unit := \"p1_1_g\",)\n";
     let want := cat (cat core sig stub) b (append pass c);
-    ensure (same got (cut_field want)) "Wrong prefix with a passed name.\n"
+    let _    := ensure (same got (cut_field want)) "Wrong prefix with a passed name.\n";
+    // Built-in env.alloc imports (private and passed on) survive gap recovery.
+    let al   := literal "let {pub} env.alloc.vec.(push, reserve)\n";
+    let priv := literal "let env.alloc.vec.(reserve)\n";
+    let gp   := cut_fixture input parser split 1 b
+      (cat core priv (append sig (literal "| n -> n\n")));
+    let kept := cut_fixture input parser split 2 c (append al pass);
+    let got2 := cut_filter input split (cat head (cat left gp kept) end);
+    let w2   := cat (cat core priv (append sig stub)) b (cat al pass c);
+    ensure (same got2 (cut_field w2)) "Wrong prefix with env.alloc import.\n"
   )

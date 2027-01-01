@@ -136,9 +136,10 @@ Pruning and limits ([cli/joined.lyr](../cli/joined.lyr), [cli/named.lyr](../cli/
 - Whole-unit cap: `3,000,000` bytes and `511` imported modules (exit `1`, no location).
 
 For separate compilation each module contributes an interface to
-`next_split`. The [extractor](../coda/split/extract.lyr) recovers core imports
-and module headers removed during linking from the gaps between top-level
-declarations. An example inside a multiline literal cannot add imports or
+`next_split`. The [extractor](../coda/split/extract.lyr) recovers linked
+built-in imports (`env.core`, `env.alloc`, `env.builtin`, `env.target`,
+`env.std.*`) and module headers removed during linking from the gaps between
+top-level declarations. An example inside a multiline literal cannot add imports or
 classify its file as a standard module.
 A type does not tell that a function
 [spawns for its caller](../elaborate/recursion.md#tasks-for-the-scope-of-a-caller),
