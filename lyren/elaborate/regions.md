@@ -83,6 +83,8 @@ place from before the text takes it, this holds from the `let` of the place on
 ([before](../../tests/soundness/ownership/text_with_hole_word_hidden_before.lyr)).
 The word `mut` counts only where nothing hides it
 ([mut](../../tests/soundness/ownership/text_with_hole_mut_hidden.lyr)).
+The word `future` delays its input unless something surely hides it
+([future](../../tests/soundness/ownership/text_with_hole_future_hidden.lyr)).
 A function that reads the text may do so if a `let` names it and each use calls it in the
 scope ([captured](../../tests/soundness/ownership/text_with_hole_captured_twin.lyr)).
 What a call gives takes the same way, but a call that may let a text go is only
