@@ -279,7 +279,8 @@ The lines with one item at a time are the [host](../../lyren/std/linalg/README.m
 before it used SIMD. The results have the same bits. The largest resident size for the
 first network was 77 MiB with Accelerate and 85 MiB with Metal.
 
-`metal.run` leaves short lists to Accelerate. The next table shows why. It gives the
+`metal.run` leaves short lists to Accelerate. The next table shows why. The CPU has
+[become faster](#results-in-place) since, and the limit has moved. The table gives the
 median microseconds per step for smaller networks, from 14 rounds of 100 steps.
 `metal.submit` always takes the GPU. Its cost varied by up to a factor of two between
 rounds.
@@ -329,7 +330,7 @@ steps on the same Mac, with the [kernels below](#kernels-on-the-gpu).
 | 128 × 784 × 1,024 | 586 | 467 | 250 | 187 |
 
 A submission costs the GPU about 150 µs and the twelve commands of a step about 50 µs.
-`metal.run` counts 0.25 ms for a submission, since the GPU answers more slowly after a
+`metal.run` counted 0.25 ms for a submission, since the GPU answers more slowly after a
 pause. With that it chose the faster device for K = 1. For K = 4 and 16 it took up to
 1.3 times as long as the other device near the limit.
 
@@ -441,18 +442,69 @@ not fit into the heap. All others have twelve.
 
 ### Commands on the CPU
 
-`metal.run` weighs these prices against those of the GPU. The products come from a fit
-to the first 13 networks above, which stayed within 15% of each measurement. The
-others are medians of five runs of 40 commands with 65,536 items, in picoseconds per
-item.
+These are medians of five runs of 200 commands with 65,536 items, or 40 for the curves, in
+picoseconds per item. The product has 256 × 256 × 256 terms. One with 1,024 × 784 × 1,024
+took 1.4 ps for each. The time of `classify` comes from a training step with 1,024 rows
+and 10 classes.
 
 | Command | Time | Command | Time |
 | --- | ---: | --- | ---: |
-| `multiply`, each term | 1.2 | `sum`, `squared`, `residual` | 700 |
-| `scale` | 80 | `gather_times`, `gather_over` | 1,200–1,500 |
-| `relu`, `zip` | 210 | `exp`, `logarithm`, `logistic` | 8,300–10,500 |
-| `zip` with one item per row | 2,000 | `swish`, `smooth` | 13,200, 26,000 |
-| `gather` into one item per row | 3,100 | `classify`, from the fit | 39,000 |
+| `multiply`, each term | 1.6 | `sum`, `squared`, `residual` | 660–710 |
+| `gather` into one row, from each item | 60 | `gather_times`, `gather_over` | 1,400 |
+| `scale`, `relu` | 80–90 | `zip` with one item per row | 1,900 |
+| `fill` | 110 | `gather` into one item per row | 3,000 |
+| `gate`, `zip` | 130–160 | `exp`, `logarithm`, `logistic` | 7,400–10,000 |
+| `unpack` | 200 | `swish`, `smooth` | 13,600, 22,700 |
+| | | `classify` | 24,000 |
+
+### Results in place
+
+The example with Accelerate took 385 ms for an epoch of Fashion-MNIST with 128 images in
+a batch and 318 ms with 1,024. It takes 277 and 225 ms now, with the same losses in all
+digits. PyTorch took 321 and 204 ms on its CPU in the same rounds. These are the changes
+one after another, in milliseconds per epoch with a clock around each command, from one
+run each.
+
+| Change | 128 images | 1,024 images |
+| --- | ---: | ---: |
+| Before | 375 | 310 |
+| Pack and unpack bytes with SIMD, write to dst at once | 345 | 289 |
+| Start large steps at multiples of 64 bytes | 330 | 278 |
+| Find the operands inside the loop, not in a call per sixteen items | 286 | 238 |
+| Add four rows at once in `gather` | 284 | 233 |
+| Give products their operands without a copy | 277 | 223 |
+
+- A loop over 1,048,576 items took 70 µs, or 105 µs if its items did not start at a
+  multiple of 64 bytes. Small products lost more: two of them took 105 and 47 µs at such
+  places, and 384 and 101 µs elsewhere.
+- The form of the loop, its direction and shorter pieces that fit the first cache made no
+  difference. The same loop in C took 20 to 30% less time.
+
+A faster CPU moves the limit for `metal.run`. These are microseconds per step of the
+[training above](#training-on-the-gpu), as medians of five rounds of 200 steps, with one
+step in a list. The GPU rests between two lists here and answers more slowly.
+
+| Batch × inputs × hidden | Accelerate | `metal.submit` | `metal.run` | It picks |
+| --- | ---: | ---: | ---: | --- |
+| 128 × 128 × 256 | 62 | 371 | 59 | Accelerate |
+| 256 × 256 × 256 | 133 | 461 | 132 | Accelerate |
+| 256 × 256 × 512 | 221 | 575 | 220 | Accelerate |
+| 128 × 784 × 512 | 259 | 614 | 261 | Accelerate |
+| 256 × 512 × 512 | 329 | 656 | 328 | Accelerate |
+| 512 × 256 × 512 | 387 | 662 | 386 | Accelerate |
+| 256 × 784 × 512 | 444 | 680 | 447 | Accelerate |
+| 128 × 784 × 1,024 | 497 | 848 | 497 | Accelerate |
+| 512 × 512 × 512 | 572 | 827 | 576 | Accelerate |
+| 256 × 784 × 1,024 | 841 | 1,022 | 1,015 | Metal |
+| 1,024 × 512 × 512 | 1,081 | 1,140 | 1,159 | Metal |
+| 512 × 784 × 1,024 | 1,632 | 1,379 | 1,383 | Metal |
+| 1,024 × 784 × 1,024 | 3,166 | 2,088 | 2,064 | Metal |
+
+With the earlier count of 0.25 ms for a submission, `metal.run` took up to twice as long
+as Accelerate. It counts 0.42 ms now, which lies between a GPU that rests and one that
+works anyway. Lists of several steps were not measured again. By the
+[earlier times of the GPU](#several-steps-in-one-submission), four steps in a list with
+256 × 256 × 512 take 1.5 times as long on the CPU, which `metal.run` picks for them.
 
 ### Moving the kernels
 

@@ -90,8 +90,9 @@ the distances grow with the epochs, and their order says little about a library.
 
 ## Speed
 
-On the same GPU, Lyren takes 28% less time than MLX with 128 images in a batch and 6%
-less with 1,024. On the CPU it takes 1.1 to 1.5 times as long as PyTorch.
+On the same GPU, Lyren takes 27% less time than MLX with 128 images in a batch and 4%
+less with 1,024. On the CPU it takes 14% less time than PyTorch with 128 images and 10%
+more with 1,024.
 
 These are milliseconds for one epoch of Fashion-MNIST, as the median and [min, max] of
 the epochs 2 to 5 in three runs. The programs ran one at a time in a rotating order on
@@ -100,11 +101,11 @@ the Mac.
 
 | Program | 128 images in a batch | 1,024 images in a batch |
 | --- | ---: | ---: |
-| Lyren, Metal | 76 [75, 84] | 62 [62, 64] |
-| MLX | 105 [104, 105] | 66 [66, 68] |
-| PyTorch, MPS | 121 [116, 130] | 69 [69, 70] |
-| PyTorch, CPU | 353 [343, 422] | 222 [218, 244] |
-| Lyren, Accelerate | 400 [394, 409] | 331 [328, 344] |
+| Lyren, Metal | 80 [80, 80] | 66 [65, 66] |
+| MLX | 110 [109, 111] | 69 [68, 69] |
+| PyTorch, MPS | 122 [121, 127] | 72 [71, 73] |
+| Lyren, Accelerate | 277 [277, 279] | 225 [223, 233] |
+| PyTorch, CPU | 321 [318, 324] | 204 [202, 209] |
 
 For the second column set `batch` and `BATCH` to 1,024 in both programs and `trial` to
 250. A larger test would leave the
@@ -117,5 +118,6 @@ the GPU divides them by 255. In eleven of the twelve steps the GPU also
 [joins commands](../../../.x/bench/autograd.md#joined-commands) that belong together,
 such as a product, its bias and relu.
 
-On the CPU about a third of the time goes to the products, for which PyTorch uses
-Accelerate too.
+On the CPU the products take about 60% of the time with 128 images in a batch and 70%
+with 1,024. PyTorch uses Accelerate for them too. The other commands of Lyren run on one
+core and [write most results in place](../../../.x/bench/autograd.md#results-in-place).

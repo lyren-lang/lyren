@@ -16,6 +16,7 @@ as such lists.
 | [host](host.lyr) | Command lists on the CPU with any product kernel | Everything |
 | [spans](spans.lyr) | The loops of the host over whole slices, sixteen items at a time | Everything |
 | [packed](packed.lyr) | Bytes, four in an item, and their quotients | Everything |
+| [buffers](buffers.lyr) | Buffers that grow by zeros, and starts at multiples of 64 bytes | Everything |
 | [activation](activation.lyr), [loss](loss.lyr) | Elementwise functions and softmax cross entropy with their slopes | Everything |
 
 ## Matrix products
@@ -82,13 +83,22 @@ end of its buffer or a class without a column.
 
 ### The host
 
-The [host](host.lyr) computes most results in the scratch buffer and copies them.
-A product, a `scale` or an `unpack` without `add` writes to dst at once if fewer items
-of its operands lie in the same buffer. Then it copies those operands first.
+The [host](host.lyr) writes results to dst at once where it can. Otherwise it computes
+them in the scratch buffer and copies them.
+
+- `scale`, and `relu`, `gate` and `zip` with whole rows of Y without `add`, go from the
+  last item to the first. So they replace only items that they have read, unless an
+  operand starts between the first result and the last. Such a command takes the scratch
+  buffer.
+- A product, or an `unpack` without `add`, copies the operands that lie in the buffer of
+  the result if they have fewer items than it.
+- `accelerate.run` needs no copy for a product. Lyren cannot lend two parts of one buffer
+  at once if one of them changes, so [products.c](darwin/products.c) takes the whole
+  buffer and the places in it. It declines an operand that overlaps the result.
 
 `fill`, `scale`, `gate`, `relu`, and `zip` and `gather` with a row of Y for whole rows
-take sixteen items at a time. The other commands take one. Both ways give the same
-bits. The [measurements](../../../.x/bench/autograd.md#commands-on-the-cpu) give the
+take sixteen items at a time. `gather` adds four rows at once, in their order. The other
+commands take one item. All ways give the same bits. The [measurements](../../../.x/bench/autograd.md#commands-on-the-cpu) give the
 time of each command.
 
 ### Streams
@@ -132,10 +142,10 @@ run the cases of [metal.lyr](../../../tests/next/linalg/metal.lyr) on it.
 ## Metal
 
 `metal.run` estimates what the GPU saves for a list. A submission costs about
-0.25 ms and each command 6 µs more, so short lists go to Accelerate. The
-[measurements](../../../.x/bench/autograd.md#several-steps-in-one-submission) give
-these numbers. Near the limit the choice can take 1.5 times as long as the other one. `metal.submit` always asks the GPU first, and `metal.offer` says
-whether the GPU ran the list.
+0.42 ms and each command 6 µs more, so short lists go to Accelerate. The
+[measurements](../../../.x/bench/autograd.md#results-in-place) give these numbers.
+Near the limit the choice can take 1.5 times as long as the other one. `metal.submit`
+always asks the GPU first, and `metal.offer` says whether the GPU ran the list.
 
 - The whole list becomes one command buffer. Dispatches run concurrently
   unless one touches what an earlier one wrote. Only then does the
@@ -160,7 +170,7 @@ whether the GPU ran the list.
 - Metal declines a list before it starts if the GPU lacks SIMD group matrices
   (family 7, from the M1 on), if a result overlaps an operand of the same
   command, or if a class has no column when the list starts. The host then
-  runs the list. It keeps each result apart from its operands, so it can
+  runs the list. It reads operands before it replaces them, so it can
   take an overlap, and it fails with `bounds` for the class.
 - Threads of a program can share the GPU. One list runs at a time.
 - If the GPU runs out of memory in the middle, the call fails with `oom`. The
@@ -177,6 +187,8 @@ them. It compiles the adapters and links only the ones that the program calls.
 ```sh
 lyr=$(cat .work/boot-path)
 export LYREN_LD="$PWD/lyren/std/linalg/darwin/ld.sh"
+"$lyr" exec --native tests/next/linalg/accelerate.lyr
+# value ok (true, 0)
 "$lyr" exec --native tests/next/linalg/metal.lyr
 # value ok (true, 0)
 "$lyr" exec --native tests/next/autograd/metal.lyr
@@ -184,11 +196,12 @@ export LYREN_LD="$PWD/lyren/std/linalg/darwin/ld.sh"
 "$lyr" test //std/linalg:spec
 ```
 
-The first program compares the GPU with the host on 3,792 commands, and on every byte
-over 255. It also runs 4,000 random lists as they are and once more so that nothing can
-join, and wants equal bits. The second program trains a network on both. For a Mac without a suitable GPU
-they print `false` in front. The Macs of CI have none, so run both programs after a
-change to the adapter. To let Metal check the calls and the memory accesses of a
+The first program compares Accelerate with the portable kernel on 3,456 products with
+operands in all places. The second one compares the GPU with the host on 3,792 commands,
+and on every byte over 255. It also runs 4,000 random lists as they are and once more so
+that nothing can join, and wants equal bits. The third program trains a network on both.
+For a Mac without a suitable GPU the last two print `false` in front. The Macs of CI have
+none, so run them after a change to the adapter. To let Metal check the calls and the memory accesses of a
 built program, set `MTL_DEBUG_LAYER=1` and `MTL_SHADER_VALIDATION=1`.
 
 The [build cache](../../build/README.md) keys the linker by its path. After an

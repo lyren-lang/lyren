@@ -92,9 +92,11 @@ occupy only the value buffer. `scale` stores its factor once, and `relu` and
 by the preceding pull. The tape's `active` field holds the length of the prefix
 through that root. Later steps cannot contribute, so reset skips them. A clear
 sets the prefix length to zero and keeps the scratch buffer at its largest size.
-Use `empty_in` to construct tapes. Code that inspects a step directly must use
-`start` for values and `adj` for gradients. Prefer `value` and `grad` to indexing
-these buffers.
+Use `empty_in` to construct tapes. A step with 64 items or more starts at a multiple of
+64 bytes in both buffers, since [the CPU takes half as long
+again](../../../.x/bench/autograd.md#results-in-place) for other places. Up to 15 zeros
+lie in front of it. Code that inspects a step directly must use `start` for values and
+`adj` for gradients. Prefer `value` and `grad` to indexing these buffers.
 
 ## Operations and laws
 
