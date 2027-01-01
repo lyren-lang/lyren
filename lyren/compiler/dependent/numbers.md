@@ -427,8 +427,15 @@ projections with at least twelve nonconstant terms across both sides,
 [name convertible factors](factor_keys.lyr) with shared fresh variables.
 Cache each spelling under its key, so `f (a+b)` and `f (b+a)` share one
 key. Check the remaining room before each product. Reuse the source
-coefficients in the original order. Only the verdict survives. If indexing
-is unavailable, check equality by searching in both directions.
+coefficients in the original order. Only the verdict survives.
+
+Without an index, [search](arithmetic.lyr) removes the first right term
+with a matching product and a suitable coefficient. For equality the
+coefficient must match exactly. When the left runs out of products, the
+right must contain only the same constant. This avoids a second search
+in reverse and agrees with the index even for the [damaged sums](tests/arithmetic.lyr)
+`y + 2*x + x` and `x + 2*x + y`. Testing two orders instead can pair
+the first `x` with `2*x`, leaving too few copies for the next term.
 
 Each match consumes a distinct slot, even for a duplicated product.
 `same_number` requires equal lengths, coefficients and constants.
