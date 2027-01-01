@@ -272,7 +272,8 @@ let snapshot_version : bytes -> u32 -> u32 :=
 let render_diagnostics :
   bytes -> bytes -> u32 -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
   | render label uri snapshot (mode, error, warnings) cache -> (
-    let fd  := diagnostic_packet label mode uri snapshot error warnings;
+    let old := clean_predecessor cache mode;
+    let fd  := diagnostic_packet label mode uri snapshot error warnings old;
     let ran := invoke (render, label, fd);
     // Only these packets run the dependent checker inside the renderer.
     // It can stop after writing the JSON header. Discard that partial reply
@@ -287,9 +288,55 @@ let render_diagnostics :
         | false -> required ran
         | true  -> (
           let why   := literal "lyr lsp dependent check stopped early";
-          let input := diagnostic_packet label 6 uri snapshot why warnings;
+          let input := diagnostic_packet label 6 uri snapshot why warnings 0;
           required (invoke (render, label, input))
         )
+  )
+
+// The undo record stores the live handle at +80 at offset 72. Require the
+// same document and proof mode, even when only the dialect has changed.
+let clean_predecessor : u32 -> u32 -> u32 :=
+  | cache mode -> (
+    let b := scratch 0;
+    match cache with
+      | 0 -> 0
+      | _ when load_word b undo_slot + 80 = cache ->
+        match load_word b (undo_start + 72) with
+          | 0 -> 0
+          | h when first_byte h = mode -> (
+            let n := length_only h - 1;
+            let _ := read_store (h + 5) b 16 n;
+            match clean_proof b 16 (16 + n) with
+              | true  -> load_word b undo_start
+              | false -> 0
+          )
+          | _                          -> 0
+      | _                                         -> 0
+  )
+
+// publish emits a proof error first, then lint warnings. Accept only an
+// empty list (the final []}}) or a first severity of 2. Quotes inside the
+// URI are escaped and cannot match the field.
+let clean_proof : bytes -> u32 -> u32 -> bool :=
+  | b i end -> match load_word b severity_key with
+    | n when end < i + n + 1 -> load_word b (end - 4) = 2105367899
+    | n when equal_chunk b i b (severity_key + 4) n -> get (b, i + n) = 50
+    | _                                             -> clean_proof b (i + 1) end
+
+let diagnostic_packet : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | label mode uri snapshot error warnings old -> (
+    let fd := io_result (host_memfd label);
+    let _  := send_byte fd (match old with
+      | 0 -> mode
+      | _ -> mode + 128);
+    let _ := packet fd uri;
+    let _ := packet fd snapshot;
+    let _ := match old with
+      | 0 -> 0
+      | _ -> packet fd old;
+    let _ := packet fd error;
+    let _ := packet fd warnings;
+    fd
   )
 
 // Bound both the copy and the search for the version to the transfer
