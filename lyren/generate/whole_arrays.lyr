@@ -178,17 +178,85 @@ let push_function : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 // its elements leaves the name empty until the next whole assignment. The slots of a
 // row leave the block around it in the same way.
 let take_boxes : bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
-  | g b ty (block, start, place) at -> (
-    let made := fresh_variable g at;
-    let _    := emit_binding g made;
-    let _    := emit_box_block g "take_box_block m " ty (element_items g ty);
-    let _    := emit_byte g 32;
-    let _    := emit_operand g b block;
-    let _    := emit_byte g 32;
-    let _    := emit_box_start g b ty start place;
-    let _    := emit_byte g 59;
-    let _    := set_region g made (region_of g block);
-    made
+  | g b ty (block, start, place) at -> match nested_custom g ty start place with
+    | true  -> lacking g lacking_expression at
+    | false -> (
+      let made := fresh_variable g at;
+      let _    := emit_binding g made;
+      let _    := emit_box_block g "take_box_block m " ty (block_words g ty);
+      let _    := emit_byte g 32;
+      let _    := emit_operand g b block;
+      let _    := emit_byte g 32;
+      let _    := emit_box_start g b ty start place;
+      let _    := emit_byte g 59;
+      let _    := set_region g made (region_of g block);
+      made
+    )
+
+let nested_custom : bytes -> u32 -> u32 -> u32 -> bool :=
+  | g ty start place -> match start + place with
+    | 0 -> false
+    | _ -> custom_drop_array g ty
+
+// Words stored in a whole block of this array: one trailing tag word for kind 5.
+let block_words : bytes -> u32 -> u32 :=
+  | g ty -> match custom_drop_array g ty with
+    | true  -> element_items g ty + 1
+    | false -> element_items g ty
+
+// Allocate and populate a flat array literal block, using a plain block when
+// the elaborator already scheduled cleanup_slot calls or a kind-5 block with
+// a trailing drop tag for custom-drop elements.
+let build_flat_block : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g b first element entry words at -> (
+    let planned := planned_items g b first element;
+    let tagged  := match planned with
+      | true  -> false
+      | false -> custom_item g element;
+    let block := match true with
+      | _ when planned -> new_block g type_word words 1 at
+      | _ when tagged  -> new_block g element (words + 1) 1 at
+      | _              -> new_block g element words 1 at;
+    let _ := put_array_words g b element block entry words tagged at;
+    block
+  )
+
+// Write the element words of an array literal, appending the trailing drop tag for kind 5.
+let put_array_words :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 -> u32 :=
+  | g b element block entry words tagged at -> match tagged with
+    | false -> match words with
+      | 0 -> 0
+      | _ -> put_words g b element block entry 0 words
+    | true  -> (
+      let tag := array_drop_tag g element at;
+      let _   := match words with
+        | 0 -> 0
+        | _ -> (
+          let _ := put_words_open g b element block entry 0 words;
+          emit_on_line g 2 "+ "
+        );
+      let _ := emit_text     g "block_put m ";
+      let _ := emit_variable g block;
+      let _ := emit_byte     g 32;
+      let _ := emit_decimal  g words;
+      let _ := emit_byte     g 32;
+      let _ := emit_decimal  g tag;
+      emit_byte g 59
+    )
+
+// Store the trailing drop tag of a nested custom-drop array block as its own statement.
+let write_block_tag : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | g block element words at -> (
+    let tag := array_drop_tag g element at;
+    let _   := reserve_wildcard g at;
+    let _   := emit_on_line g 0 "let _ := block_put m ";
+    let _   := emit_variable g block;
+    let _   := emit_byte     g 32;
+    let _   := emit_decimal  g words;
+    let _   := emit_byte     g 32;
+    let _   := emit_decimal  g tag;
+    emit_byte g 59
   )
 
 // 1 once an array of the program owns vecs, in byte 3 of generate_writers.
@@ -229,20 +297,22 @@ let emit_box_start : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
 
 let replace_boxes :
   bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 -> u32 :=
-  | g b ty (block, start, place) value at -> (
-    let _ := note_effect g;
-    let _ := reserve_wildcard g at;
-    let _ := emit_on_line g 0 "let _ := replace_box_block m ";
-    let _ := emit_operand g b block;
-    let _ := emit_byte g 32;
-    let _ := emit_box_start g b ty start place;
-    let _ := emit_byte g 32;
-    let _ := emit_operand g b value;
-    let _ := emit_byte g 32;
-    let _ := emit_decimal g (element_items g ty);
-    let _ := emit_byte g 59;
-    add_region g block (region_of g value)
-  )
+  | g b ty (block, start, place) value at -> match nested_custom g ty start place with
+    | true  -> lacking g lacking_expression at
+    | false -> (
+      let _ := note_effect g;
+      let _ := reserve_wildcard g at;
+      let _ := emit_on_line g 0 "let _ := replace_box_block m ";
+      let _ := emit_operand g b block;
+      let _ := emit_byte g 32;
+      let _ := emit_box_start g b ty start place;
+      let _ := emit_byte g 32;
+      let _ := emit_operand g b value;
+      let _ := emit_byte g 32;
+      let _ := emit_decimal g (block_words g ty);
+      let _ := emit_byte g 59;
+      add_region g block (region_of g value)
+    )
 
 // The type of the array that such a place holds, or zero.
 let whole_array_type : bytes -> bytes -> u32 -> u32 :=

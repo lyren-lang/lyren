@@ -49,14 +49,19 @@ let main :=
 - **Owning literals & drops.** For [owning array
   literals](../elaborate/owned_paths.md#array-elements), `lower_array_slot` reads one
   scalar per generated destructor call and releases the block afterward (no source index
-  requests this; the evaluator clears the slot first). An array of other values with a destructor, as `[6, 7]` of
-  numerals, is unsupported. For boxes/cells, finished
+  requests this; the evaluator clears the slot first). Unplanned arrays of values with a
+  custom destructor (including numerals such as `[6, 7]` at `array file 2`, wrapped
+  holders such as `[open 1, open 2]`, records, tuples and nested arrays) use block drop
+  kind `5` with a trailing `kept_row` tag word (`1 + place`, `0` when vacated) behind the
+  flat element words; `drop_array_items` walks backwards per element width and drops each
+  element. For boxes/cells, finished
   elements wait on the unwind stack so failure or cancellation drops only constructed
   elements right-to-left (matching [evaluator task
   resumption](../interpret/ownership.md#turns-of-tasks)). Block header drop kinds:
   stride 1 for `box`, stride 2 for `option (box t)` or `(word, box)`, kind `3` for
-  `cell`, kind `4` for `vec`; `block_drop` walks backwards skipping empty slots via
-  `slot_drop`, `drop_cell_word`, and `drop_vec_word`
+  `cell`, kind `4` for `vec`, kind `5` for custom-drop elements; `block_drop` walks
+  backwards skipping empty slots via `slot_drop`, `drop_cell_word`, `drop_vec_word`, and
+  `drop_array_items`
   ([runtime_elements.lyr](runtime_elements.lyr),
   [array.txt](../../tests/compiler/placement/lists/array.txt)).
 - **Literals.** `[x, y, z]` evaluates left-to-right onto the unwind stack before

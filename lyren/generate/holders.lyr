@@ -238,9 +238,26 @@ let kept_row : bytes -> u32 -> u32 -> u32 :=
       place
     )
 
+// The tag stored behind the element words of an array block with drop kind 5,
+// counting from one so zero marks an empty or moved-out block.
+let array_drop_tag : bytes -> u32 -> u32 -> u32 :=
+  | g ty at -> (
+    let row := match holds_owner ty with
+      | true  -> ty
+      | false -> (
+        let _ := wait_part g ty at;
+        close_product g 0 1 lacking_field at
+      );
+    let place := product_place row;
+    let _     := match generation_failed g with
+      | true  -> 0
+      | false -> note_use g (helper_array_items * 262144 + place);
+    place + 1
+  )
+
 // The runtime calls drop_row for such a block, which starts with that number, and
-// drop_cell_word or drop_vec_word for each element of an array of cells or vecs. A
-// program without such arrays has empty ones, so it keeps no code that ends a vec.
+// drop_cell_word, drop_vec_word or drop_array_items for owned elements of an array. A
+// program without such arrays has empty ones, so it keeps no code that ends them.
 let emit_kept_rows : bytes -> bytes -> u32 :=
   | g b -> (
     let _ := emit_text g "\nlet drop_row :=\n  | (m : bytes) (block : u32) : u32 -> ";
@@ -249,8 +266,65 @@ let emit_kept_rows : bytes -> bytes -> u32 :=
     let _ := emit_text g "    | _ -> 0\n";
     let cells := mask_has (get (g, 127)) uses_cell_array;
     let _     := emit_word_drop g "cell" cells "end_cell";
-    emit_word_drop g "vec" (get (g, generate_vec_items) = 1) "vec_drop"
+    let _     := emit_word_drop g "vec" (get (g, generate_vec_items) = 1) "vec_drop";
+    emit_array_items_drop g
   )
+
+let emit_array_items_drop : bytes -> u32 :=
+  | g -> match has_array_items g 0 with
+    | false ->
+      emit_text g "\nlet drop_array_items :=\n  | (_ : bytes) (_ _ _ : u32) : u32 -> 0\n"
+    | true  -> (
+      let _ := emit_text g
+        "\nlet drop_array_items :=\n  | (m : bytes) (block left tag : u32) : u32 -> ";
+      let _ := emit_text g "match left with\n    | 0 -> 0\n    | _ -> match tag with\n";
+      let _ := emit_array_item_arms g 0;
+      emit_text g "      | _ -> 0\n"
+    )
+
+let has_array_items : bytes -> u32 -> bool :=
+  | g i -> match i < load_word g generate_helper_base with
+    | false -> false
+    | true  -> match load_word g (helper_entry i) / 262144 = helper_array_items with
+      | true  -> true
+      | false -> has_array_items g (i + 1)
+
+let emit_array_item_arms : bytes -> u32 -> u32 :=
+  | g i -> match i < load_word g generate_helper_base with
+    | false -> 0
+    | true  -> (
+      let helper := load_word g (helper_entry i);
+      let _      := match helper / 262144 = helper_array_items with
+        | false -> 0
+        | true  -> emit_array_item_arm g (helper % 262144);
+      emit_array_item_arms g (i + 1)
+    )
+
+let emit_array_item_arm : bytes -> u32 -> u32 :=
+  | g place -> (
+    let ty    := dropped_type g place;
+    let words := words_of ty;
+    let _     := emit_text g "      | ";
+    let _     := emit_decimal g (place + 1);
+    let _     := emit_text    g " -> (\n        let at := left - ";
+    let _     := emit_decimal g words;
+    let _     := emit_byte    g 59;
+    let _     := emit_item_words g 0  words;
+    let _     := emit_part_drop  g ty 1;
+    emit_text g "\n        drop_array_items m block at tag\n      )\n"
+  )
+
+let emit_item_words : bytes -> u32 -> u32 -> u32 :=
+  | g i stop -> match i = stop with
+    | true  -> 0
+    | false -> (
+      let _ := emit_text g "\n        let ";
+      let _ := emit_variable g (i + 1);
+      let _ := emit_text    g " := block_word m block (at + ";
+      let _ := emit_decimal g i;
+      let _ := emit_text    g ");";
+      emit_item_words g (i + 1) stop
+    )
 
 let emit_word_drop : bytes -> bytes -> bool -> bytes -> u32 :=
   | g kind used ending -> (

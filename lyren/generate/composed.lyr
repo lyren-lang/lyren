@@ -239,7 +239,7 @@ let innermost : bytes -> u32 -> u32 :=
     | false -> ty
 
 // Block drop tag for an owning array element: 1 for a box, 2 for a two-word
-// boxed_item, 3 for a cell, 4 for a vec, and 0 for any other element.
+// boxed_item, 3 for a cell, 4 for a vec, 5 for a custom-drop element, and 0 otherwise.
 let item_block_kind : bytes -> u32 -> u32 :=
   | g ty -> match true with
     | _ when boxed_item g ty -> words_of ty
@@ -247,17 +247,63 @@ let item_block_kind : bytes -> u32 -> u32 :=
     | _ when is_cell ty -> match lock_or_guard ty with
       | true  -> 0
       | false -> 3
-    | _                 -> 0
+    | _ when custom_item g ty -> 5
+    | _                       -> 0
+
+// Whether an array element has a custom destructor and needs block drop kind 5
+// (a trailing kept_row tag behind the element words). Boxes, boxed pairs/options,
+// cells and vecs use kinds 1..4; nested arrays use their innermost element kind.
+let custom_item : bytes -> u32 -> bool :=
+  | g ty -> match true with
+    | _ when opposite (has_custom_drop g ty) -> false
+    | _ when boxed_item g ty                 -> false
+    | _ when is_vec ty       -> false
+    | _ when is_cell ty      -> false
+    | _ when is_array ty     -> false
+    | _ when is_function ty  -> false
+    | _ when is_mutex ty     -> false
+    | _ when is_guard ty     -> false
+    | _ when is_task ty      -> false
+    | _ when is_task_link ty -> false
+    | _ when words_of ty = 0 -> false
+    | _ when in_slot ty      -> true
+    | _ when in_block ty     -> words_of ty < row_words
+    | _                      -> false
+
+let has_custom_drop : bytes -> u32 -> bool :=
+  | g ty -> match true with
+    | _ when ty = 0 -> false
+    | _ when 0 < nominal_drop_index g ty -> true
+    | _ when is_vec ty                 -> has_custom_drop g (vec_element     g ty)
+    | _ when is_box ty                 -> has_custom_drop g (box_held        g ty)
+    | _ when is_array ty               -> has_custom_drop g (array_element   g ty)
+    | _ when is_cell ty                -> has_custom_drop g (cell_held       g ty)
+    | _ when is_counted ty             -> has_custom_drop g (counted_payload g ty)
+    | _ when opposite (holds_owner ty) -> false
+    | _                                -> parts_custom_drop g ty 0
+
+let parts_custom_drop : bytes -> u32 -> u32 -> bool :=
+  | g ty index -> match true with
+    | _ when index = part_count g ty -> false
+    | _ when has_custom_drop g (part_type g ty index) -> true
+    | _ ->
+      parts_custom_drop g ty (index + 1)
 
 let celled_array : bytes -> u32 -> bool :=
   | g ty -> match is_array ty with
     | true  -> item_block_kind g (array_element g ty) = 3
     | false -> false
 
+let custom_drop_array : bytes -> u32 -> bool :=
+  | g ty -> match is_array ty with
+    | true  -> custom_item g (innermost g ty)
+    | false -> false
+
 let owned_element_array : bytes -> u32 -> bool :=
-  | g ty -> match boxed_array g ty with
-    | true  -> true
-    | false -> celled_array g ty
+  | g ty -> match true with
+    | _ when boxed_array g ty  -> true
+    | _ when celled_array g ty -> true
+    | _                        -> custom_drop_array g ty
 
 // A literal alone may also hold vecs, see fills_literal.
 let array_accepts : bytes -> u32 -> bool :=
@@ -265,6 +311,7 @@ let array_accepts : bytes -> u32 -> bool :=
     | _ when is_vec (innermost g ty)  -> false
     | _ when 0 < item_block_kind g ty -> true
     | _ when boxed_array g ty         -> true
+    | _ when custom_drop_array g ty   -> true
     | _                               -> holds_items g ty
 
 // What can be copied into a flat block.
@@ -281,6 +328,7 @@ let lies_flat : bytes -> u32 -> bool :=
     | _ when opposite (is_product ty)  -> false
     | _ when shows_product ty          -> false
     | _ when opposite (holds_owner ty) -> false
+    | _ when has_custom_drop g ty      -> false
     | _ when owns_texts g ty           -> false
     | _                                -> parts_lie_flat g ty 0
 

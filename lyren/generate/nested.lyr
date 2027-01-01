@@ -321,9 +321,10 @@ let emit_moved_block : bytes -> bytes -> u32 -> u32 -> u32 :=
 // (counted in elements of `array_element g ty`) and drop `value`.
 let store_array_at :
   bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b block start ty value at -> match celled_array g ty with
-    | true  -> replace_boxes g b ty (block, 0, 0) value at
-    | false -> (
+  | g b block start ty value at -> match true with
+    | _ when celled_array g ty      -> replace_boxes g b ty (block, 0,     0) value at
+    | _ when custom_drop_array g ty -> replace_boxes g b ty (block, start, 0) value at
+    | _ -> (
       let _ := note_effect g;
       let _ := reserve_wildcard g at;
       let _ := emit_on_line g 0 "let _ := block_fill m ";
@@ -336,9 +337,10 @@ let store_array_at :
 // Read a fresh block copy of an array of type `ty` from `block` at element offset
 // `start`.
 let read_array_at : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | g b block start ty at -> match celled_array g ty with
-    | true  -> take_boxes g b ty (block, 0, 0) at
-    | false -> (
+  | g b block start ty at -> match true with
+    | _ when celled_array g ty      -> take_boxes g b ty (block, 0,     0) at
+    | _ when custom_drop_array g ty -> take_boxes g b ty (block, start, 0) at
+    | _ -> (
       let made := fresh_variable g at;
       let _    := emit_binding g made;
       let _    := emit_text    g "block_part m ";
@@ -412,7 +414,7 @@ let read_inner : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
 
 let emit_inner_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | g b block start place ty at -> (
-    let _ := match boxed_array g ty with
+    let _ := match owned_element_array g ty with
       | true  -> lacking g lacking_expression at
       | false -> 0;
     let _ := emit_text g "block_part m ";
@@ -444,16 +446,23 @@ let fill_inner :
     match generation_failed g with
       | true  -> (0, 0)
       | false -> (
-        let entry := unwind_count g - made + 1;
-        let _     := note_effect g;
-        let block := fresh_variable g at;
-        let _     := emit_binding g block;
-        let words := made * element_items g element;
-        let _     := match boxed_array g element with
-          | true  -> emit_box_block g "box_block m " element words
-          | false -> emit_block g element words;
+        let entry  := unwind_count g - made + 1;
+        let _      := note_effect g;
+        let block  := fresh_variable g at;
+        let _      := emit_binding g block;
+        let words  := made * element_items g element;
+        let custom := custom_drop_array g element;
+        let _      := match true with
+          | _ when boxed_array g element ->
+            emit_box_block g "box_block m " element words
+          | _ when custom ->
+            emit_box_block g "box_block m " element (words + 1)
+          | _             -> emit_block g element words;
         let _ := emit_byte g 59;
         let _ := place_inner g element block entry 0 made at;
+        let _ := match custom with
+          | false -> 0
+          | true  -> write_block_tag g block (innermost g element) words at;
         let _ := pop_unwind g made;
         (array_type g element count at, block)
       )
@@ -494,10 +503,14 @@ let place_inner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let extent := elements_size g element 1;
         let value  := unwind_operand g entry;
         let boxed  := boxed_array g element;
+        let custom := custom_drop_array g element;
         let _      := match boxed with
           | true  ->
             set_region g block (union_of (region_of g block) (region_of g value))
-          | false -> 0;
+          | false -> match custom with
+            | true  ->
+              set_region g block (union_of (region_of g block) (region_of g value))
+            | false -> 0;
         let _ := reserve_wildcard g at;
         let _ := match boxed with
           | true  -> emit_on_line g 0 "let _ := give_boxes m "
@@ -509,6 +522,15 @@ let place_inner : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := emit_variable g value;
         let _ := emit_byte     g 32;
         let _ := emit_decimal  g extent;
+        let _ := match custom with
+          | false -> 0
+          | true  -> (
+            let _ := emit_text     g " + block_put m ";
+            let _ := emit_variable g value;
+            let _ := emit_byte     g 32;
+            let _ := emit_decimal g (element_items g element);
+            emit_text g " 0"
+          );
         let _ := match boxed with
           | true  -> 0
           | false -> (

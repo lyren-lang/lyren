@@ -17,6 +17,8 @@ let drop_cell_word := | (_ : bytes) (_ : u32) : u32 -> write 256
 
 let drop_vec_word := | (_ : bytes) (_ : u32) : u32 -> write 256
 
+let drop_array_items := | (_ : bytes) (_ _ _ : u32) : u32 -> write 256
+
 let drop_row := | (_ : bytes) (_ : u32) : u32 -> write 256
 
 let main := | (_ : u32) : u32 -> (
