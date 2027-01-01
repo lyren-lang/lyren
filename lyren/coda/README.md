@@ -83,6 +83,12 @@ still needs its linker script for these.
 
 For [loop offload](../std/shader/teams.md#offload-an-ordinary-loop), run `printf V | cat - marked tree | next_coda | coda_lower | coda_close | coda_finish > module.gpu-input` with [env.std.gpu](../std/next/gpu.lyr) linked. Only root public bindings directly applying [gpu.offload](../std/next/gpu.md) to a named root function (possibly private; aliases resolved before [selection](gpu.lyr)) export under the descriptor's name; other modules' `offload` is ignored. Missing roots give `unsupported gpu kernel@0`; duplicate exports for one function or anonymous targets are refused. Output is `kernel name\n` lines in source order followed by Wire v2 for an [`auto` request](../../coda/spirv/teams.md#recognizing-a-loop); Program mode binds each descriptor to its 1-based index. None of these modes starts a GPU.
 
+## Which clauses ran
+
+A `C` in front of the image of a program, as in `printf PMC | cat - marked tree`, makes one
+that writes the place of each body of a clause to stream 99 when it runs for the first
+time. See [branch coverage](../test/coverage.md#how-it-works) and [covered.lyr](covered.lyr).
+
 ## Derivatives
 
 A `D` in front of the image, as in `printf DPM | cat - marked tree`, says that the

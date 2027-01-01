@@ -1,0 +1,155 @@
+// A program that says which clauses ran, for lyr test --coverage, see
+// ../test/coverage.md#how-it-works. The letter C in the request asks for it. The lowering
+// of each body of a clause begins with a call of rt_cover. That one writes the place of the
+// body to a stream of its own when the program comes there for the first time. So a run
+// that ends with a trap has told all up to there, and a place costs one load from then on.
+//
+// A word for each place of the source lies between the static texts and the places of the
+// constants. It is 0 until the body there ran, and then the place plus one, which is what
+// the stream gets. Two threads that come to a body at once can both write it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// The driver opens this stream. A program can have a hundred files before it gets there.
+let cover_stream := 99
+
+// Behind the tree of coda_lower and coda_close, which both lower bodies: the address of the
+// words or 0, and then a bit for each place. It is set if a body starts there, or what a
+// group around a whole body holds, since some of the lowering looks through such a group.
+let cover_base  : u32 := spelled_tree_size
+
+let cover_rows  : u32 := cover_base + 4
+
+let cover_total : u32 := cover_rows + 65536
+
+// Take the room for the words, right behind the texts. The header of the requests ends
+// where the base is, so it moves behind them.
+let cover_plan : bytes -> bytes -> bytes -> u32 :=
+  | b o f -> match load_word o out_cover_off with
+    | 0 -> 0
+    | _ -> (
+      let base := load_word f fr_base_addr_off;
+      let room := round_up (4 * (source_length b + 1)) 64;
+      let _    := store_word o out_cover_off (base - req_hdr_size);
+      store_word f fr_base_addr_off (base + room)
+    )
+
+// Note the bodies of all clauses before the first function is lowered.
+let cover_begin : bytes -> bytes -> u32 :=
+  | b o -> match load_word o out_cover_off with
+    | 0    -> 0
+    | base -> (
+      let _ := store_word b cover_base base;
+      cover_clauses b syntax_node_base (load_word b 20)
+    )
+
+let cover_clauses : bytes -> u32 -> u32 -> u32 :=
+  | b node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := match node_kind b node = tree_clause with
+        | false -> 0
+        | true  -> match first_child b node with
+          | 0 -> 0
+          | _ -> (
+            let body := clause_body b node;
+            match body with
+              | 0 -> 0
+              | _ -> cover_body b body
+          );
+      cover_clauses b (node + 20) last
+    )
+
+let cover_body : bytes -> u32 -> u32 :=
+  | b node -> (
+    let _ := cover_note b (node_start b node);
+    cover_note b (node_start b (unwrapped b node))
+  )
+
+let cover_note : bytes -> u32 -> u32 :=
+  | b at -> match true with
+    | _ when opposite (at < syntax_source_limit) -> 0
+    | _ when cover_starts b at -> 0
+    | _ -> (
+      let row := cover_rows + at / 8;
+      put (b, row, get (b, row) + cover_bit at)
+    )
+
+let cover_starts : bytes -> u32 -> bool :=
+  | b at -> match at < syntax_source_limit with
+    | false -> false
+    | true  -> get (b, cover_rows + at / 8) / cover_bit at % 2 = 1
+
+let cover_bit : u32 -> u32 :=
+  | at -> coda_pow2 (at % 8)
+
+// Lower a node that may leave a loan, as lower_in_taking asks for it.
+let lower_lending : bytes -> bytes -> bytes -> u32 -> bool -> (u32, u32) :=
+  | b e f node tail -> (
+    let outer := cover_enter b e f node;
+    let res   := lower_node_wrap b e f node tail (node_start b node);
+    let _     := cover_leave b f outer;
+    res
+  )
+
+// Tell of a body that is lowered next. What stands first in it starts at the same place,
+// and a group has told of what it holds. So the place of the node around it says whether
+// the call is there. Return that place, which cover_leave puts back.
+let cover_enter : bytes -> bytes -> bytes -> u32 -> u32 :=
+  | b e f node -> match load_word b cover_base with
+    | 0    -> 0
+    | base -> (
+      let outer := load_word f ir_place_off;
+      let at    := node_start b node;
+      let _     := match cover_starts b at with
+        | false -> 0
+        | true  -> match true with
+          | _ when outer = at                -> 0
+          | _ when cover_told b outer        -> 0
+          | _ when opposite (ir_goes_on e f) -> 0
+          | _ when ir_blk_ended f (ir_cur_blk f) -> 0
+          | _ -> (
+            let word := emit_const32 e f (base + 4 * at) at;
+            let _    := ir_use_memory f;
+            let _    := emit_rt_call_n e f rt_cover (ir_vlist_push e f word at) 1 0 at;
+            ir_note_place f at
+          );
+      outer
+    )
+
+// Whether the node around is a group that is a body.
+let cover_told : bytes -> u32 -> bool :=
+  | b outer -> match cover_starts b outer with
+    | false -> false
+    | true  -> source_byte b outer = 40
+
+let cover_leave : bytes -> bytes -> u32 -> u32 :=
+  | b f outer -> match load_word b cover_base with
+    | 0 -> 0
+    | _ -> ir_note_place f outer
+
+// rt_cover(word: i32) -> (): write the place of a word to the stream if it has none yet.
+// A stream that nobody opened takes nothing, and the program goes on.
+let cover_emit : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> match host_is_needed o rt_cover with
+    | false -> 0
+    | true  -> (
+      let word  := ir_begin_rt e f 1 coda_i32 0 0;
+      let first := ir_empty_block e f;
+      let done  := ir_empty_block e f;
+      let _     := ir_use_memory f;
+      let _     := host_when e f (emit_load32 e f word 0) done first;
+      let _     := ir_enter_block f first;
+      let base  := emit_const32 e f (load_word o out_cover_off) 0;
+      let bytes := emit_binary e f op_sub word base 0;
+      let index := emit_binary e f op_shr_u bytes (emit_const32 e f 2 0) 0;
+      let place := emit_binary e f op_add   index (emit_const32 e f 1 0) 0;
+      let _     := emit_store32 e f word place 0;
+      let count := emit_const32 e f 4 0;
+      let _     := host_emit_send e o f (emit_const32 e f cover_stream 0) word count 0;
+      let _     := ir_end_jump f done 0 0;
+      let _     := ir_enter_block f done;
+      let _     := ir_end_return f 0 0;
+      host_print b e o f rt_cover
+    )
