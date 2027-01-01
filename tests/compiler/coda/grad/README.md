@@ -2,18 +2,14 @@
 
 [replay.lyr](replay.lyr) sends the modules of two tables through the stages of
 [coda/grad](../../../../coda/grad/README.md), and the programs of a third one through
-`lyr run`. Put the stages beside `lyr` first as that page says, and build all four of `coda_dis`,
-`coda_asm`, `verify` and `evaluate` of `//coda/graph` into one directory the same way,
-here the one of the release profile. Then
+`lyr run`. After a boot
 
 ```sh
-mkdir -p .work/grad_replay
-lyr=$(cat .work/boot-path)
-beside=$(dirname "$(readlink "$lyr" || echo "$lyr")")
-"$lyr" exec --dialect full tests/compiler/coda/grad/replay.lyr -- \
-    "$beside" "$PWD/.work/release/coda+graph" "$PWD/tests/compiler/coda/grad" \
-    "$PWD/.work/grad_replay" "$lyr"
+"$(cat .work/boot-path)" run derivatives
 ```
+
+builds what they need and runs them, as a step of [CI](../../../../.x/ci/README.md) does.
+[That step](../../../../.x/ci/derivatives.lyr) puts the filters beside a copy of `lyr`.
 
 | Table | Columns | What it holds |
 | --- | --- | --- |
@@ -28,4 +24,4 @@ of its stub into words. `power_at 64 3 4` is the fourth power of 3 with 64 bytes
 81 and 4 × 3³.
 
 The [CLI cases](../../../next/grad/transcript.txt) have what `lyr` refuses without the
-filters. No CI job runs the tables here yet.
+filters. They fail while the filters stand beside the `lyr` of the last boot.

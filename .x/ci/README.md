@@ -27,6 +27,11 @@ only shows a part of a program with ` ```lyren part `.
 "$(cat .work/boot-path)" exec --native .x/ci/pages.lyr -- 'lyren/std/next/*.md'
 ```
 
+[derivatives.lyr](derivatives.lyr) is the step `derivatives`. It builds the filters of
+[coda/grad](../../coda/grad/README.md) with the profile `native` and compares their
+[tables](../../tests/compiler/coda/grad/README.md). No boot has these filters, so they go
+beside a copy of `lyr` that ends with the step.
+
 ## Keep a run short
 
 The times below are mostly of machines with 32 processors. Since 31 December 2026 the

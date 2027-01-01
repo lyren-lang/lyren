@@ -17,26 +17,11 @@ beside itself if a unit imports `env.std.grad`, and stops if one is missing:
 ```sh
 lyr=$(cat .work/boot-path)
 beside=$(dirname "$(readlink "$lyr" || echo "$lyr")")
-for stage in flatten derive settle; do
-  "$lyr" build coda/grad/${stage}_main.lyr --out "$beside/grad_$stage"
+for tool in grad:grad_{flatten,settle,derive} graph:coda_{dis,asm}; do
+  "$lyr" build //coda/$tool --profile native
 done
-"$lyr" build //coda/graph:coda_dis --profile release
-"$lyr" build //coda/graph:coda_asm --profile release
-cp .work/release/coda+graph/coda_dis .work/release/coda+graph/coda_asm "$beside"
+cp .work/native/coda+grad/grad_* .work/native/coda+graph/coda_{dis,asm} "$beside"
 "$lyr" run --dialect full tests/compiler/coda/grad/programs/loss.lyr
-```
-
-The release profile makes programs for x86-64 Linux. On Apple silicon take these lines in
-place of the two builds and the copy:
-
-```sh
-for tool in coda_dis coda_asm; do
-  "$lyr" build //coda/graph:$tool
-  "$beside/darwin_arm64" < .work/dev/coda+graph/$tool.b0 > .work/$tool.o
-  /usr/bin/ld -arch arm64 -platform_version macos 13.0 13.0 -lSystem \
-      -syslibroot "$(xcrun --sdk macosx --show-sdk-path)" \
-      -o "$beside/$tool" .work/$tool.o
-done
 ```
 
 The last line prints `value ok (36, 36, 24)`. The next boot has a directory of its own, so
@@ -76,9 +61,10 @@ $T/coda_dis < .work/before.cw | $T/grad_flatten | $T/grad_settle |
 | [grad_settle](settle_main.lyr) | Turns that into Coda |
 
 The programs are three because one would have more nodes than a
-[unit](../../lyren/build/next.md) can. `grad_derive` is close to the limits of the
-checker: a build by file passes, and one by label runs out of steps. So the package is not
-in [coda/.config.lyr](../.config.lyr).
+[unit](../../lyren/build/next.md) can. They are in the full dialect, so the
+[package](.config.lyr) needs the profile `native`, and a `lyr build` of everything leaves
+them out. `grad_derive` has more steps than the checker takes at once, so `lyr` checks its
+files one by one.
 
 | Files | Subject |
 | --- | --- |

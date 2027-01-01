@@ -19,8 +19,8 @@ scope, signature, effects and a renamed import follow the
 [ordinary rules](../../.x/spec/18-interfaces.md#derivatives-opt-in). The compiler replaces
 its body, so the `0` only gives a type to the derivative.
 
-This is a prototype. The [filters](../../../coda/grad/README.md#from-a-source) that write
-the derivatives have no package yet and stand beside `lyr` by hand.
+This is a prototype. No boot builds the [filters](../../../coda/grad/README.md#from-a-source)
+that write the derivatives, so they stand beside `lyr` by hand.
 
 ## Where it stands
 
