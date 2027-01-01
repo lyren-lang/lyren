@@ -37,8 +37,9 @@ without a guess.
 
 A Wasm engine keeps its own call stack. A cycle consumes linear memory on
 each turn only if a caller waits with a frame. For instance, a function
-that reads an array element after a recursive call keeps the array, while
-a tail call passes its input on and leaves the frame.
+that passes a local array by reference after a recursive call keeps the array
+across that call. A direct read such as `a[3]` can become a value and need
+no frame. A tail call passes its input on and leaves the frame.
 
 * A command (`PI` or `PJ`) reports `unsupported recursion` for a growing
   cycle. The driver retries with `PIR` or `PJR`, using the same checks and
