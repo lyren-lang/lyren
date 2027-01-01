@@ -92,7 +92,8 @@ gives.
 ### What decides whether a pass stays
 
 Measure each pass alone and also removed from the full pipeline, since passes
-hide each other.
+hide each other. The [Optimization Coverage Benchmark](coverage.md) asks a
+separate question about releases. How many kinds of programs get faster?
 
 | Question | Measure |
 | --- | --- |

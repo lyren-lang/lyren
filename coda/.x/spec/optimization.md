@@ -349,6 +349,10 @@ lost:
 Compare owned memory with a build of the same program in flat memory. The difference is
 what the tokens give.
 
+The [Optimization Coverage Benchmark](../../optimizations/coverage.md) proposes
+how to tell whether a compiler change speeds up a range of native programs.
+Pass counts help explain the result and carry no weight in the score.
+
 ## 7. Decisions that are needed
 
 | Decision | Opens | Changes | Without it |

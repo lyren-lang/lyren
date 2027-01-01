@@ -20,6 +20,7 @@ until the [measurements](optimizations/order.md#measurements) exist.
 | [Destinations as values](optimizations/destinations.md) | Whether a program may hold the address of a result, compared with destination calculi |
 | [Rule](optimizations/rule.md) | What Coda cannot express, what every instruction does, how a pass is validated |
 | [Order](optimizations/order.md) | Steps, measurements, open questions |
+| [Coverage](optimizations/coverage.md) | Do native programs get faster across workloads? |
 | [Values](optimizations/values.md) | Values, control flow and checks |
 | [Memory](optimizations/memory.md) | Loads, stores, allocation and layout |
 | [Loops](optimizations/loops.md) | Loops, vectors and parallel work |
