@@ -523,7 +523,7 @@ For a root prefix r the next digit q must satisfy
 reach the next integer, so the same bounds hold even when k = 0.
 Check the candidate with the full square term. For a shorter 2*r,
 search the digit range using the full comparison. Both paths still
-check the completed root by multiplication in [inference](solutions.lyr).
+check the completed root by multiplication in [trial_digits.lyr](trial_digits.lyr).
 The [editor regression](../../../tests/compiler/evidence/corpus.lyr)
 uses a 756-limb divisor and compares an exact case with its predecessor.
 
@@ -612,7 +612,7 @@ only runs after rejection. A proof of `x <= x` still proves `y <= y`.
   The kernel still checks the application with the proposed input.
 
   For a closed square
-  [solutions.lyr](solutions.lyr) takes two limbs at a time, most significant
+  [trial_digits.lyr](trial_digits.lyr) takes two limbs at a time, most significant
   first. Each pair contributes one base-`10^9` digit to the candidate root
   `r`. Keep the leading digit directly. Each later digit replaces the high
   limb of its consumed pair in the private copy. Its link points to the

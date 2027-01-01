@@ -148,6 +148,14 @@ products in a fourth power. Reorder calls and projections, change one
 projection and leave both inputs unknown. Check inference from a result
 type against both endpoints of the path.
 
+For `p (n + m) m`, check that the second index can supply the first
+one's offset. Try both argument orders, a multiplier, a square and a
+chain of three inputs. Under a function type, neither solution can
+refer to the function's own parameter. A zero multiplier erases the
+missing input. It must still give E36 without comparing identical
+types. An odd target for `2 * n` gives E37. A wrong witness fails
+at its proof (E38).
+
 For `p (d * n * n + k)`, check zero, a root across limbs, both neighbors
 of a square (E37), a wrong witness (E38), permuted pairs of factors
 and the square of `a*b+c`. In the square of `a*a+2`, `4*a*a` comes from

@@ -59,6 +59,18 @@ For a repeated factor take the [exact natural root](numbers.md) of the
 quotient. Matching `p (2 * n * n + m)` against `p (m + 18)` gives `n = 3`.
 All three steps are unique by strict monotonicity on the naturals.
 
+When a natural is still unknown, try the other implicit naturals before
+the next explicit input. For instance, matching `p (n + m) m` against
+`p (a + b) b` determines `m = b`. Substitute it in the type and try
+`n` again. This gives `n = a` in either binder order. The same step can
+use an expected result type. It does not inspect later arguments.
+
+Each round must determine at least one new input. The caller still
+supplies every value in declaration order and checks its uses. Two
+copies of `n + m` alone determine neither input. If a multiplier turns
+out to be zero, `n * 0` also says nothing about `n`. See the
+[linked indices](../../../tests/compiler/evidence/proofs.lyr).
+
 A natural endpoint of a path can also supply the input. The filled
 term must still check against both endpoints. An unannotated
 `1000000000 = 1000000000` compares words and cannot supply a natural
@@ -74,8 +86,9 @@ the domain itself unknown, the ordinary numeral default still applies.
 
 A filled type must inhabit its domain (E37). The argument is then checked against the
 filled domain (E37). An implicit input that no rule determines is never guessed: the
-argument reports E36. If the type of the argument's own input names it, the message has
-both types, as `Expected vec u32 (m + n), found vec u32 2`. Two numbers that no value
+argument reports E36. If the type of the argument's own input names it
+and the two types still differ, the message has both types, as
+`Expected vec u32 (m + n), found vec u32 2`. Two numbers that no value
 can make equal are E37 instead, as `n + 1` and 0 or `2 * n` and 5.
 The kernel rechecks the filled values as ordinary arguments of the call.
 A level can no longer be passed positionally to an implicit `{u : level}`.
