@@ -8,16 +8,13 @@ let env.s0.mem.(bytes, get, put)
 // charged once unknowns resolve. Lies in [99264, 99268).
 let generic_cleanups := 99264
 
-// Minimum captured binding index + 1 that requires log on drop, or zero.
-// Lies in [99268, 99272).
+// Minimum captured binding index + 1 that requires cleanup on drop, packed with
+// drop bits * 65536 (1 for log, 3 for log + alloc), or zero. Lies in [99268, 99272).
 let capture_cleanup_log := 99268
 
-// What the destructors that log do besides, as far as they were read. A flag tells only
-// that a value logs, so whoever charges one takes this. Lies in [99272, 99276).
-let cleanup_row := 99272
-
-// Cleanup effect kind of any unnamed temporary owner lent to a ref/mut input of the
-// current call: 0 none, 1 quiet (log / log+alloc), 2 non-quiet. Lies in [99276, 99280).
+// Cleanup state for the current call: low 3 bits hold unnamed lent temporary kind
+// (0 none, 1 log, 3 log + alloc, 4 non-quiet); upper bits (/ 8) hold the drop bits
+// (0, 1, or 3) of any arrow stepped through by this call. Lies in [99276, 99280).
 let lent_cleanup_flag := 99276
 
 // One bit per declaration records a whole move of a destructor receiver.
@@ -43,18 +40,22 @@ let mark_receiver_moved : bytes -> u32 -> u32 :=
   )
 
 // A destructor may log, and request the storage for the text of its line. It handles the
-// failure of that request itself.
-let quiet_cleanup : u32 -> bool :=
+// failure of that request itself. Returns 1 for log, 3 for log + alloc, 0 otherwise.
+let quiet_bits : u32 -> u32 :=
   | row -> match row with
-    | _ when row = effect_log -> true
-    | _                       -> row = effect_log + effect_alloc
+    | _ when row = effect_log                -> 1
+    | _ when row = effect_log + effect_alloc -> 3
+    | _                                      -> 0
+
+let quiet_cleanup : u32 -> bool :=
+  | row -> 0 < quiet_bits row
 
 let harmless_cleanup : u32 -> bool :=
   | 0   -> true
   | row -> bounded_cleanup row
 
 // A destructor may also have these effects where each place that charges it knows the
-// type of the owner. The flag of a function or a future tells only that it logs.
+// type of the owner. The flag of a function or a future tells only log or log + alloc.
 let bounded_cleanup : u32 -> bool :=
   | row -> (
     let known := effect_log + effect_state + effect_alloc + effect_observes
@@ -64,12 +65,29 @@ let bounded_cleanup : u32 -> bool :=
       | false -> false
   )
 
-let note_cleanup_row : bytes -> u32 -> u32 :=
-  | e row -> store_word e cleanup_row
-    (merge_words e (load_word e cleanup_row) (row - effect_log))
+let charge_drop : bytes -> u32 -> u32 :=
+  | e bits -> match bits with
+    | 0 -> 0
+    | 1 -> add_effect_word e effect_log
+    | _ -> add_effect_word e (effect_log + effect_alloc)
 
-let logging_row : bytes -> u32 :=
-  | e -> effect_log + load_word e cleanup_row
+let record_capture_cleanup : bytes -> u32 -> u32 -> u32 :=
+  | e idx bits -> (
+    let cur      := load_word e capture_cleanup_log;
+    let cur_idx  := cur % 65536;
+    let next_idx := match cur_idx - 1 < idx - 1 with
+      | true  -> cur_idx
+      | false -> idx;
+    store_word e capture_cleanup_log (newer (cur / 65536) bits * 65536 + next_idx)
+  )
+
+let widen_open_drop : bytes -> u32 -> u32 -> u32 :=
+  | e t bits -> (
+    let _ := drops_log_flag e t bits;
+    match bits with
+      | 1 -> put (e, drop_byte t, with_flag (get (e, drop_byte t)) 4)
+      | _ -> 0
+  )
 
 // Restore capture_cleanup_log after a closure body, propagate outer captures,
 // refuse plain arrow coercions and mark the closure type when it owns a logger.
@@ -81,25 +99,28 @@ let finish_closure_cleanup :
     match own with
       | 0 -> result
       | _ -> (
-        let _ := match own - 1 < floor % open_scope with
+        let idx  := own % 65536;
+        let bits := own / 65536;
+        let _    := match idx - 1 < floor % open_scope with
           | false -> 0
-          | true  -> match saved_cap - 1 < own - 1 with
-            | true  -> 0
-            | false -> store_word e capture_cleanup_log own;
+          | true  -> record_capture_cleanup e idx bits;
         match goal with
           | goal_function ty -> (
             let t := resolve e ty;
             match true with
               | _ when drop_is_open e t -> (
-                let _ := drops_log_flag e t 1;
-                let _ := drops_log_flag e (resolve e result) 1;
+                let _ := widen_open_drop e t bits;
+                let _ := drops_log_flag e (resolve e result) bits;
                 result
               )
-              | _ when 0 < drops_log_flag e t 0 -> result
+              | _ when bits < drops_log_flag e t 0 + 1 -> (
+                let _ := drops_log_flag e (resolve e result) bits;
+                result
+              )
               | _ -> unsupported e missing_destructor (node_start b node)
           )
           | _ -> (
-            let _ := drops_log_flag e (resolve e result) 1;
+            let _ := drops_log_flag e (resolve e result) bits;
             result
           )
       )
@@ -138,9 +159,10 @@ let note_cleanup_receiver : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// Bit 1 of a type's plain byte says that dropping its value logs. Bit 2 says that the
-// type is still open: nothing relied on bit 1 yet (for a widened future unknown or a
-// factory's returned arrow while its body is checked).
+// Bit 1 of a type's plain byte says that dropping its value logs; bit 3 says it also
+// allocates. Bit 2 says that the type is still open: nothing relied on its drop bits
+// yet (for a widened future unknown or a factory's returned arrow while its body is
+// checked).
 let drop_byte : u32 -> u32 :=
   | t -> elaborate_plain_base + (t - elaborate_type_base) / 16
 
@@ -154,54 +176,56 @@ let drop_is_open : bytes -> u32 -> bool :=
     | 10 -> get (e, drop_byte t) / 4 % 2 = 1
     | _  -> open_future e t
 
-// mode 0 reads bit 1 (0 or 1), mode 1 sets bit 1 on t, mode >= elaborate_type_base
-// copies bit 1 from t (or any product element of t into a future) onto mode. Whoever
-// reads or copies a zero relies on it, so the type is no longer open.
+// mode 0 reads drop bits (0 none, 1 log, 3 log + alloc), mode 1 sets log, mode 3 sets
+// log + alloc, mode >= elaborate_type_base copies drop bits from t (or any product
+// element of t into a future) onto mode. Reading or copying closes bit 2.
 let drops_log_flag : bytes -> u32 -> u32 -> u32 :=
   | e t mode ->
     match t - elaborate_type_base < load_word e 116 - elaborate_type_base with
       | false -> 0
       | true  -> (
-        let at   := drop_byte t;
-        let byte := get (e, at);
-        let bit  := byte / 2 % 2;
-        let _    := match byte / 4 % 2 with
-          | 0 -> 0
-          | _ -> put (e, at, byte % 4);
+        let at     := drop_byte t;
+        let byte   := get (e, at);
+        let bits   := byte / 2 % 2 + byte / 8 % 2 * 2;
+        let closed := byte - byte / 4 % 2 * 4;
+        let _      := match byte = closed with
+          | true  -> 0
+          | false -> put (e, at, closed);
         match mode with
-          | 0 -> bit
-          | 1 -> put (e, at, byte % 4 + 2 * (1 - bit))
+          | 0 -> bits
+          | 1 -> put (e, at, with_flag closed 2)
+          | 3 -> put (e, at, closed % 2 + 10)
           | _ when type_kind e t = type_product -> match type_kind e mode with
             | 14 -> (
               let _ := drops_log_flag e (resolve e (type_first e t)) mode;
               drops_log_flag e (type_second e t) mode
             )
-            | _ when 0 < bit -> drops_log_flag e mode 1
-            | _              -> 0
-          | _ when 0 < bit -> drops_log_flag e mode 1
-          | _              -> 0
+            | _ when 0 < bits -> drops_log_flag e mode bits
+            | _               -> 0
+          | _ when 0 < bits -> drops_log_flag e mode bits
+          | _               -> 0
       )
 
 // What an expected unknown stands for once it takes a value of type ty. A future
-// whose drop is pure gets a copy that a later value of the same unknown can widen, as
-// in second (future 1) (future owner). The value keeps its own type.
+// whose drop is pure or log-only gets a copy that a later value of the same unknown
+// can widen, as in second (future 1) (future owner). The value keeps its own type.
 let widened_later : bytes -> u32 -> u32 :=
   | e ty -> match true with
     | _ when load_word e first_cleanup = declaration_count e -> ty
     | _ when compared_both_ways e             -> ty
     | _ when 0 < type_kind e ty - type_future -> ty
-    | _ when 0 < drops_log_flag e ty 0        -> ty
+    | _ when 2 < drops_log_flag e ty 0        -> ty
     | _ -> (
       let made := renoted e ty (noted_word e ty) (type_first e ty) (type_second e ty)
         nowhere;
       let _ := match made = ty with
         | true  -> 0
-        | false -> put (e, drop_byte made, 4);
+        | false -> put (e, drop_byte made, with_flag (get (e, drop_byte made)) 4);
       made
     )
 
 // Whether a found arrow or future may stand where left is expected, as far as their
-// drops go. Like a latent effect, a pure drop fits where one may log.
+// drops go. Like a latent effect, a lighter drop fits where a heavier one is allowed.
 let drops_agree : bytes -> u32 -> u32 -> bool :=
   | e left right -> (
     let both  := compared_both_ways e;
@@ -210,11 +234,25 @@ let drops_agree : bytes -> u32 -> u32 -> bool :=
       | _ when both      -> found = drops_log_flag e left 0
       | _ when found = 0 -> true
       | _ when drop_is_open e left -> (
-        let _ := drops_log_flag e left 1;
+        let _ := widen_open_drop e left found;
         true
       )
-      | _                          -> 0 < drops_log_flag e left 0
+      | _                          -> found < drops_log_flag e left 0 + 1
   )
+
+// Record any drop bits on an arrow stepped through by the current call, closing bit 2.
+let note_called_drop : bytes -> u32 -> u32 :=
+  | e arrow -> match load_word e first_cleanup = declaration_count e with
+    | true  -> 0
+    | false -> (
+      let bits := drops_log_flag e arrow 0;
+      match bits with
+        | 0 -> 0
+        | _ -> (
+          let prev := load_word e lent_cleanup_flag;
+          store_word e lent_cleanup_flag (newer (prev / 8) bits * 8 + prev % 8)
+        )
+    )
 
 // Update calls_kept for one argument and note if an unnamed lent temporary has cleanup.
 let supply_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -228,9 +266,9 @@ let supply_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         match type_kind e domain - 8 < 2 with
           | false -> 0
           | true  -> (
-            let hit := probe_cleanup b e (type_first e domain) (node_start b argument);
-            store_word e lent_cleanup_flag
-              (newer (load_word e lent_cleanup_flag) hit)
+            let hit  := probe_cleanup b e (type_first e domain) (node_start b argument);
+            let prev := load_word e lent_cleanup_flag;
+            store_word e lent_cleanup_flag (prev / 8 * 8 + newer (prev % 8) hit)
           )
       )
   )
@@ -243,61 +281,82 @@ let probe_cleanup : bytes -> bytes -> u32 -> u32 -> u32 :=
     let _     := counted_effect b e ty at 1;
     let added := body_effects e - mark;
     let _     := restore_effects e prev;
+    let bits  := quiet_bits added;
     match true with
-      | _ when added = 0           -> 0
-      | _ when quiet_cleanup added -> note_cleanup_row e added * 0 + 1
-      | _                          -> 2
+      | _ when added = 0 -> 0
+      | _ when 0 < bits  -> bits
+      | _                -> 4
   )
 
-let partial_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e cur at made -> (
-    let out := partial_cleanup_from b e cur at made (load_word e lent_cleanup_flag);
-    let _   := match true with
+let partial_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e cur stop at made -> (
+    let raw  := load_word e lent_cleanup_flag;
+    let lent := raw % 8;
+    let drop := raw / 8;
+    let out  := partial_cleanup_from b e cur (resolve e stop) at made lent drop;
+    let _    := match true with
       | _ when load_word e first_cleanup = declaration_count e -> 0
       | _ when elaborate_failed e -> 0
-      | _ when 0 < drops_log_flag e (resolve e cur) 0 ->
-        match drops_log_flag e (resolve e out) 0 with
-          | 0 -> add_effect_word e (logging_row e)
-          | _ -> 0
-      | _                                             -> 0;
+      | _ -> (
+        let need := newer drop (drops_log_flag e (resolve e cur) 0);
+        match need with
+          | 0 -> 0
+          | _ -> match drops_log_flag e (resolve e out) 0 < need with
+            | true  -> charge_drop e need
+            | false -> 0
+      );
     out
   )
 
-let partial_cleanup_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b e cur at made lent -> (
+let partial_cleanup_from :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e cur stop at made lent acc -> (
     let m  := resolve e made;
-    let c  := resolve e cur;
     let ok := match true with
       | _ when load_word e first_cleanup = declaration_count e -> false
       | _ when elaborate_failed e             -> false
       | _ when 0 < type_kind e m - type_arrow -> false
-      | _ when c = m -> false
-      | _ when 0 < type_kind e c - type_arrow -> false
-      | _ when limited e m -> elaborate_step e at
+      | _ when limited e m -> true
       | _                  -> false;
     match ok with
       | false -> made
       | true  -> match lent with
-        | 2 -> (
+        | 4 -> (
           let _ := unsupported e missing_effect_set at;
           made
         )
-        | 1 -> mark_arrow_log e m at
         | _ -> (
-          let hit := match drops_log_flag e c 0 with
-            | 0 when open_future e (first_type e c) -> 0
-            | 0 -> finish_fail_cleanup b e 0 0 (type_first e c) at
-            | _ -> 1;
-          match hit with
-            | 0 -> partial_cleanup_from b e (type_second e c) at made 0
-            | _ -> mark_arrow_log e m at
+          let found := partial_walk_args b e cur stop m at (newer lent acc);
+          match true with
+            | _ when elaborate_failed e -> made
+            | _ when found = 0          -> made
+            | _                         -> mark_arrow_log e m at found
         )
   )
 
-let mark_arrow_log : bytes -> u32 -> u32 -> u32 :=
-  | e m at -> (
+let partial_walk_args : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e cur stop m at acc -> (
+    let c := resolve e cur;
+    match true with
+      | _ when elaborate_failed e -> acc
+      | _ when c = m              -> acc
+      | _ when c = stop           -> acc
+      | _ when 0 < type_kind e c - type_arrow -> acc
+      | _ when opposite (elaborate_step e at) -> acc
+      | _ -> (
+        let step := drops_log_flag e c 0;
+        let arg  := match open_future e (first_type e c) with
+          | true  -> 0
+          | false -> finish_fail_cleanup b e 0 0 (type_first e c) at;
+        partial_walk_args b e (type_second e c) stop m at
+          (newer acc (newer step arg))
+      )
+  )
+
+let mark_arrow_log : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e m at bits -> (
     let copy := renoted e m (noted_word e m) (type_first e m) (type_second e m) at;
-    let _    := drops_log_flag e copy 1;
+    let _    := drops_log_flag e copy bits;
     copy
   )
 
@@ -414,19 +473,15 @@ let finish_fail_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let next  := match saved with
         | 0 -> prev
         | _ -> merge_words e prev added;
-      let _   := restore_effects e next;
-      let cur := load_word e capture_cleanup_log;
-      match quiet_cleanup added with
-        | false -> match added with
+      let _    := restore_effects e next;
+      let bits := quiet_bits added;
+      match bits with
+        | 0 -> match added with
           | 0 -> 0
           | _ -> unsupported e missing_effect_set at
-        | true  -> (
-          let _ := note_cleanup_row e added;
-          match saved with
-            | 0 -> 1
-            | _ when cur - 1 < saved - 1 -> 0
-            | _                          -> store_word e capture_cleanup_log saved
-        )
+        | _ -> match saved with
+          | 0 -> bits
+          | _ -> record_capture_cleanup e saved bits
     )
     | _ -> (
       let added := body_effects e - (marker - 2);
@@ -437,7 +492,7 @@ let finish_fail_cleanup : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
           let _ := counted_effect b e ty at 1;
           let t := resolve e ty;
           match true with
-            | _ when load_word e lent_cleanup_flag = 0 -> 0
+            | _ when load_word e lent_cleanup_flag % 8 = 0 -> 0
             | _ when type_kind e t - 8 < 2 ->
               counted_effect b e (type_first e t) at 1
             | _                            -> 0
@@ -513,14 +568,19 @@ let mark_callbacks : bytes -> bytes -> u32 -> u32 -> u32 :=
       | _ when holds_kind e given type_parameter -> 0
       | _ when contains e given content_code     ->
         mark_returned_logging e (resolve e written) last given
-      | _ -> mark_inputs_logging e (resolve e written) last;
+      | _ -> (
+        let bits := match row_has (type_effects e last) effect_alloc with
+          | true  -> 3
+          | false -> 1;
+        mark_inputs_logging e (resolve e written) last bits
+      );
     written
   )
 
 // A declaration with log that takes no functions and returns a function with log may
 // return one whose captures or held owners log on drop. Leave bit 2 open so the body
-// sets bit 1 only when it actually returns a logging-drop arrow; close_spine settles
-// unused open arrows back to a plain drop.
+// sets drop bits only when it actually returns a logging-drop arrow; close_spine
+// settles unused open arrows back to a plain drop.
 let mark_returned_logging : bytes -> u32 -> u32 -> u32 -> u32 :=
   | e arrow last given -> match true with
     | _ when 0 < type_kind e given - type_arrow -> 0
@@ -528,7 +588,7 @@ let mark_returned_logging : bytes -> u32 -> u32 -> u32 -> u32 :=
     | _ when inputs_hold_code e arrow last -> 0
     | _ -> (
       let at := drop_byte given;
-      put (e, at, get (e, at) % 4 + 4)
+      put (e, at, with_flag (get (e, at)) 4)
     )
 
 let inputs_hold_code : bytes -> u32 -> u32 -> bool :=
@@ -540,16 +600,17 @@ let inputs_hold_code : bytes -> u32 -> u32 -> bool :=
         inputs_hold_code e (resolve e (type_second e arrow)) last
       | _                         -> true
 
-let mark_inputs_logging : bytes -> u32 -> u32 -> u32 :=
-  | e arrow last -> (
+let mark_inputs_logging : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e arrow last bits -> (
     let domain := resolve e (type_first e arrow);
     let _      := match type_kind e domain with
-      | 10 when row_has (type_effects e domain) effect_log -> drops_log_flag e domain 1
+      | 10 when row_has (type_effects e domain) effect_log ->
+        drops_log_flag e domain bits
       | _                                                  -> 0;
     match true with
       | _ when arrow = last -> 0
       | _ when elaborate_step e 0 ->
-        mark_inputs_logging e (resolve e (type_second e arrow)) last
+        mark_inputs_logging e (resolve e (type_second e arrow)) last bits
       | _                         -> 0
   )
 

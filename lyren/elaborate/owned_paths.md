@@ -351,16 +351,19 @@ When a fresh nominal owner (from its constructor or a planned factory) is lent
 directly to a partial application of a declared function, as in
 `let f := add (file 40);`, `held_by_partial` in [destructors.lyr](destructors.lyr)
 accepts the construction and `supply_call`/`partial_cleanup` in
-[cleanup_effects.lyr](cleanup_effects.lyr) propagate the destructor's `/ log` flag
-onto the returned arrow (refusing non-quiet destructors such as `/ state`). Dropping
-`f` uncalled or completing `f` charges the cleanup effect. `mark_returned_logging`
-leaves the returned arrow of a `/ log` non-higher-order factory open while its body is
-checked so only factories that actually return a logging-drop arrow keep that flag
-after `close_spine` (rejecting pure sinks), while ordinary `/ log` factories stay
-plain. See [MEM.BORROW.749–750, 798 and
+[cleanup_effects.lyr](cleanup_effects.lyr) propagate the destructor's drop bits
+(`/ log` or `/ log, alloc`) onto the returned arrow (refusing non-quiet destructors
+such as `/ state` or `/ alloc`). Dropping `f` uncalled or completing `f`—including
+multi-argument and piped calls stepping through an intermediate logging-drop arrow via
+`note_called_drop` in [writes.lyr](writes.lyr) and [candidates.lyr](candidates.lyr)—
+charges those drop bits. `mark_returned_logging` leaves the returned arrow of a `/ log`
+non-higher-order factory open while its body is checked so only factories that actually
+return a logging-drop arrow keep those bits after `close_spine` (rejecting pure sinks
+and `/ log`-only callbacks for `/ log, alloc` drops), while ordinary `/ log` factories
+stay plain. See [MEM.BORROW.749–750, 798 and
 809–812](../.x/tests/ownership/borrows/unnamed_kept.lyr),
 [MEM.BORROW.813–816](../.x/tests/ownership/borrows/partial_owners.lyr) and
-`destructor_partial_factory_sink` in
+`destructor_partial_factory_*` and `destructor_callback_log_alloc` in
 [tests/soundness/ownership](../../tests/soundness/ownership).
 
 ## Array elements
