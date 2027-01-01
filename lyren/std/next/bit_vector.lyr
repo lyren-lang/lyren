@@ -55,18 +55,19 @@ let {pub} get : u32 -> ref bit_vector -> bool :=
 // Count in [0, end), clipping the endpoint to the length.
 let {pub} rank1 : u32 -> ref bit_vector -> u32 / diverge :=
   | end v when end < len v -> (
-    let b  := end >> 9;
-    let i  := end >> 5;
+    let b := end >> 9;
+    // Align to the pair containing end. Its high word may be absent.
+    let i  := (end >> 6) << 1;
     let ws := vec.view v.bits.words;
-    let w  := bit_set.word i v.bits;
-    let m  := (u32 1 << (end & 31)) - 1;
-    // Use the closer boundary when both counts are available.
-    match 8 ≤ (i & 15) ∧ b < vec.len v.counts with
+    let w  := pair_at i ws;
+    let m  := (u64 1 << (end & 63)) - 1;
+    // In the second half, subtract the suffix if the block has an end count.
+    match 0 < (end & 256) ∧ b < vec.len v.counts with
       | true  -> (
-        let right := count (i + 1) ((b + 1) << 4) (u32.count_ones (w & ~m)) ws;
-        prefix (b + 1) v - right
+        let right := count (i + 2) ((b + 1) << 4) (u64.count_ones (w & ~m)) ws;
+        v.counts[b] - right
       )
-      | false -> count (b << 4) i (prefix b v + u32.count_ones (w & m)) ws
+      | false -> count (b << 4) i (prefix b v + u64.count_ones (w & m)) ws
   )
   | _ v -> v.ones
 
@@ -75,10 +76,16 @@ let prefix : u32 -> ref bit_vector -> u32 :=
   | b v when 0 < b ∧ b ≤ vec.len v.counts -> v.counts[b - 1]
   | _ _ -> 0
 
+// The endpoints are even. Take the slice once so the loop needs only
+// a length check before each complete pair.
 let count : u32 -> u32 -> u32 -> slice u32 -> u32 / diverge :=
-  | i stop n ws when i < stop ∧ i < slice.len ws ->
-    count (i + 1) stop (n + u32.count_ones ws[i]) ws
+  | i stop n ws when i < stop ∧ stop ≤ slice.len ws -> count_pairs n ws[i..stop]
   | _ _ n _ -> n
+
+let count_pairs : u32 -> slice u32 -> u32 / diverge :=
+  | n ws when 1 < slice.len ws ->
+    count_pairs (n + u64.count_ones (pair_at 0 ws)) ws[2..slice.len ws]
+  | n _ -> n
 
 let {pub} rank0 : u32 -> ref bit_vector -> u32 / diverge :=
   | end v -> u32.least end (len v) - rank1 end v
@@ -93,8 +100,12 @@ let {pub} select0 : u32 -> ref bit_vector -> option u32 / diverge :=
 
 let select : bool -> u32 -> ref bit_vector -> option u32 / diverge :=
   | one k v -> (
-    let b := locate one k v;
-    scan (flip one) (k - before one b v) (b << 4) (vec.view v.bits.words)
+    let b  := locate one k v;
+    let i  := b << 4;
+    let ws := vec.view v.bits.words;
+    match i < slice.len ws with
+      | true  -> scan (flip one) (k - before one b v) i ws[i..slice.len ws]
+      | false -> none
   )
 
 // Approximate the position by density. On a miss, use the count at
@@ -162,15 +173,18 @@ let flip : bool -> u64 :=
   | true  -> 0
   | false -> 0xffffffffffffffff
 
-// k counts only logical bits. Padding follows the last valid match.
+// ws starts at word i. The caller checked k against the logical count,
+// so if one word remains it must contain the match before any padding.
 let scan : u64 -> u32 -> u32 -> slice u32 -> option u32 / diverge :=
-  | mask k i ws when i < slice.len ws -> (
-    let w := pair_at i ws ^ mask;
+  | mask k i ws when 1 < slice.len ws -> (
+    let w := pair_at 0 ws ^ mask;
     let n := u64.count_ones w;
     match k < n with
       | true  -> some ((i << 5) + offset (u64 k) w)
-      | false -> scan mask (k - n) (i + 2) ws
+      | false -> scan mask (k - n) (i + 2) ws[2..slice.len ws]
   )
+  | mask k i ws when 0 < slice.len ws ->
+    some ((i << 5) + offset (u64 k) (u64 ws[0] ^ mask))
   | _ _ _ _ -> none
 
 // Words i and i + 1, with zeros in the place of a word past the end.

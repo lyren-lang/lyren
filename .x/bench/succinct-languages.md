@@ -163,3 +163,47 @@ rows, an incorrect checksum, a zero duration and an incorrect final status.
 The [library benchmark convention](std/README.md#the-speed-of-the-library)
 keeps the other languages' source files outside the tree. The comparison
 programs and their runner are local to these measurements.
+
+## Rank with 64-bit pairs
+
+On 2027-01-01 we rebuilt the native benchmark at `36cd9c3ef8` and again
+with [the bit vector changes](../../lyren/std/next/bit_vector.lyr).
+Rank counts pairs of words from the nearer indexed boundary. Select
+advances a slice by two words and handles a lone final word separately.
+Both loops use a 64-bit load and `cnt.8b` with `addv.8b` on the M5.
+Storage and build commands stayed the same.
+
+For this comparison we also changed rank in the Rust and Go ports to
+combine adjacent words and use 64-bit population counts. Their select
+loops still scan 32-bit words. Each of two runs used three warmup rounds
+and 120 measured rounds, with each of the 24 orders five times. All 17
+checksums matched in every process, including 3955762020 for the 262,144
+rank queries.
+
+Times are medians in milliseconds over 240 rounds on the shared host.
+Change is the median percentage change from the old Lyren time in each
+round. Faster counts the rounds in which the new Lyren time was lower.
+
+| Batch | Old | New | Rust | Go | Change | Faster |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| rank1 | 0.949 | 0.663 | 0.582 | 0.758 | −29.6% | 239 |
+| select1 | 0.978 | 0.917 | 1.115 | 1.497 | −6.4% | 228 |
+| wm_quantile | 1.770 | 1.417 | 1.266 | 1.678 | −19.7% | 239 |
+| wm_at | 1.819 | 1.519 | 1.235 | 1.564 | −16.5% | 237 |
+| wm_select | 2.629 | 2.357 | 2.754 | 3.224 | −10.3% | 233 |
+| total17 | 15.726 | 14.377 | 13.834 | 19.396 | −8.6% | 235 |
+
+The middle half of the paired new/old ratios ranged from 0.685 to 0.729
+for rank and 0.904 to 0.923 for the total. The largest median increase
+was 0.3% for `set13` (ratio quartiles 0.981 and 1.024).
+For rank, Lyren took 13.8% more time than Rust and 13.1% less than Go
+by paired medians. A separate 120 rounds with the original 32-bit rank
+loops in the ports gave Lyren 7.6% less time than Rust and 23.0% less
+than Go. These comparisons depend on the specific implementations.
+
+A separate Lyren probe used 40 rounds alternating the order of the two
+builds after three warmups. It repeated the rank workload with 2,097,152
+queries, first independently and then adding the previous checksum to
+the counter before multiplying. For each end the reference count was
+`floor((end + 2) / 3)`. Checksums were 3745761386 and 1936913916.
+The median paired reductions were 29.2% and 21.6%, respectively.

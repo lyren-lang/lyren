@@ -67,14 +67,22 @@ The last word has zeros above the universe. Freezing takes ownership of these wo
 | `next1 i v`, `next0 i v` | First matching position at or after i |
 | `prev1 i v`, `prev0 i v` | Last matching position at or before i |
 
-Each complete block of 512 bits adds one 32-bit cumulative count of ones.
-Rank reads up to eight words from the closer boundary of a complete block
-or up to 16 words from the start of a partial block. Select estimates the
-block from the overall density and checks the counts on either side. On a
-miss, it estimates again within the half containing the occurrence, then
-uses binary search if needed. It scans just one block, two words at a
-time, and [finds the bit](../../../.x/bench/succinct.md#select-without-a-loop-over-ones)
-within them without a loop.
+Each block of 16 stored words (512 bits) adds one 32-bit cumulative count
+of ones. The last word can include padding. [Rank][paired] counts two adjacent
+32-bit words at a time with `u64.count_ones`. It masks the pair containing
+the exclusive end, reading a missing high word as zero. It reads at most
+four pairs from the nearer boundary of an indexed block or eight pairs
+from the start of an unindexed tail.
+
+Select estimates the block from the overall density and checks the counts
+on either side. On a miss, it estimates again within the half containing
+the occurrence, then uses binary search if needed. It scans one block,
+two words at a time, and [finds the bit][offset] within a pair without a
+loop. If a single word remains, the requested occurrence must be in it.
+
+[paired]: ../../../.x/bench/succinct-languages.md#rank-with-64-bit-pairs
+[offset]: ../../../.x/bench/succinct.md#select-without-a-loop-over-ones
+
 Neighbor queries check the current word first. Predecessors can fall back
 to rank and select. Successors skip runs of empty blocks by searching for
 the last block with the same prefix count. Zero queries derive their counts
