@@ -1,0 +1,158 @@
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put, size)
+
+// The cases below say in which order a program ends its owners, and they name no engine.
+// Their own runner compares the evaluator and the program of lyren/generate with that.
+// Here the program that next_coda makes of the same source has to write the same lines.
+//
+// Each stage has its own message: a source that next_coda does not take, an evaluator that
+// writes other lines than the case states, and a program that does. A gap leaves the
+// source in entry-ID.lyr and what next_coda says of it in entry.cw.
+let traced_files := [
+  "branch_fields", "bound_fields", "nested_fields", "required_paths", "inner_fields"
+]
+
+let run_traced_files : bytes -> u32 :=
+  | dir -> (
+    let count := walk_traced dir traced_files 0;
+    report count " orders of destructors were as their cases state\n"
+  )
+
+let walk_traced : bytes -> [bytes] -> u32 -> u32 :=
+  | dir names count -> match names with
+    | [] -> count
+    | [name, ..rest] -> (
+      let leaf  := append_bytes name ".lyr";
+      let text  := append_bytes "lyren/.x/tests/evaluation/programs/" leaf |> load;
+      let total := walk_cases dir text 0 0;
+      let _     := require (0 < total) (append_bytes "no order of events in " leaf);
+      walk_traced dir rest (count + total)
+    )
+
+// Run each case that has a trace. One that the checker refuses has none.
+let walk_cases : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | dir text at count -> match next_part text "\n  id := \"" at with
+    | i when i = size text -> count
+    | i -> (
+      let start := i + size "\n  id := \"";
+      let name  := slice text start (find text 34 start);
+      let stop  := next_part text "\n  id := \""    start;
+      let trace := next_part text "\n    trace := " start;
+      match trace < stop with
+        | false -> walk_cases dir text stop count
+        | true  -> (
+          let end := next_part text ",\n" trace;
+          let src := section_source dir "entry-" name;
+          let _   := stated_events text trace end |> save (trace_path dir name);
+          let _   := case_source text start stop |> save src;
+          let _   := in_child dir name checked_trace;
+          walk_cases dir text stop (count + 1)
+        )
+    )
+
+let trace_path : bytes -> bytes -> bytes :=
+  | dir name -> append_bytes dir (append_bytes name ".trace")
+
+// Where a part comes next, or the end of the text.
+let next_part : bytes -> bytes -> u32 -> u32 :=
+  | text wanted at -> match part_before text wanted at (size text) with
+    | i when i < size text -> i
+    | _                    -> size text
+
+// The names between the quotes, each as a line.
+let stated_events : bytes -> u32 -> u32 -> bytes :=
+  | text at stop -> match find text 34 at with
+    | open when open < stop -> (
+      let end  := find text 34 (open + 1);
+      let line := append_bytes (slice text (open + 1) end) "\n";
+      append_bytes line (stated_events text (end + 1) stop)
+    )
+    | _                     -> ""
+
+// The lines of the raw string without the four columns in front of them.
+let case_source : bytes -> u32 -> u32 -> bytes :=
+  | text from stop -> (
+    let head  := "source := raw \"\"\"\n";
+    let start := place_before text head from stop + size head;
+    let end   := place_before text "\n    \"\"\"" start stop + 1;
+    let room  := alloc (end - start);
+    let count := copy_lines text start end room 0;
+    slice room 0 count
+  )
+
+let copy_lines : bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | text at stop room count -> match at < stop with
+    | false -> count
+    | true  -> (
+      let end  := find text 10 at + 1;
+      let from := match end - at with
+        | 1 -> at
+        | _ -> at + 4;
+      let next := copy_into room count (slice text from end) 0;
+      copy_lines text end stop room next
+    )
+
+// The value of main stands behind the events.
+let run_traced_program : bytes -> bytes -> u32 :=
+  | dir name -> (
+    let src    := section_source dir "entry-" name;
+    let want   := trace_path dir name |> load;
+    let _      := taken_by_coda dir src name;
+    let module := append_bytes dir "entry.cw";
+    let ref    := evaluated dir "";
+    let other  := slice ref 0 (find ref 0 0);
+    let _      := require (is_trace other want)
+      (append_bytes "the evaluator writes another trace of " name);
+    let _   := verified dir module;
+    let exe := native_entry dir module;
+    let out := append_bytes dir "entry-stdout";
+    let err := append_bytes dir "entry-stderr";
+    let end := run_exe exe no_args out err;
+    let _   := require (is_trace (load out) want)
+      (append_bytes "the program of next_coda writes another trace of " name);
+    let _ := compare_entry_outcome dir module name ref (load out) (load err) end;
+    notices_changes (load out) want name
+  )
+
+// next_coda ends with 1 behind the reason if it does not take a source.
+let taken_by_coda : bytes -> bytes -> bytes -> u32 :=
+  | dir src name -> (
+    let pair := append_bytes dir "entry-pair";
+    let _    := prepare_pair dir (alloc 65536) src (append_bytes dir "entry.tree")
+      (append_bytes dir "next-checked") "P" pair true name;
+    let module := append_bytes dir "entry.cw";
+    let tool   := append_bytes dir "coda-emit";
+    let pid  := spawn (arg (tool, no_args)) pair module (append_bytes dir "gap") false;
+    let code := match wait_process pid with
+      | exited n -> n
+      | _        -> 1;
+    append_bytes "next_coda does not take the source of " name |> require (code = 0)
+  )
+
+let is_trace : bytes -> bytes -> bool :=
+  | wrote want -> match size want < size wrote with
+    | false -> false
+    | true  -> match equal_prefix wrote want (size want) with
+      | false -> false
+      | true  -> stands_at wrote "value " (size want) 0
+
+// A comparison has to see an event that is missing, one that comes twice, and one at
+// another place. If all events are the same, none has another place.
+let notices_changes : bytes -> bytes -> bytes -> u32 :=
+  | wrote want name -> (
+    let first := find want 10 0 + 1;
+    let head  := slice want 0 first;
+    let rest  := slice want first (size want);
+    let _     := differs wrote rest name;
+    let _     := differs wrote (append_bytes head want) name;
+    let moved := append_bytes rest head;
+    match same moved want with
+      | true  -> 0
+      | false -> differs wrote moved name
+  )
+
+let differs : bytes -> bytes -> bytes -> u32 :=
+  | wrote want name -> match is_trace wrote want with
+    | false -> 0
+    | true  -> append_bytes "a changed trace passes for " name |> fail

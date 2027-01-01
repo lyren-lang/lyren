@@ -317,6 +317,10 @@ the selected call consumes a box, then the other box drops with the
 record. [RUN.PROG.962–972](../.x/tests/evaluation/programs/branch_fields.lyr)
 cover both arms, rejection at the move, a guard, an empty arm, resumption,
 failure and cancellation at the first or second pause.
+[RUN.PROG.856–866](../.x/tests/evaluation/programs/inner_fields.lyr) move the field into
+a future inside the scope, and the
+[same sources](../../tests/compiler/coda/next/README.md#orders-of-destructors) run through
+Coda.
 
 A guard can compare a field, a local name or a literal with
 another such operand. In `let flag := s.active` the initializer runs once

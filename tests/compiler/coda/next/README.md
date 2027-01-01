@@ -105,6 +105,27 @@ either side of the move. In `fail_outer_choice` only the successful arm
 reaches the second await. The other cases pass a box through three futures
 and fail during the inner poll. Compare destructor logs with the evaluator.
 
+## Orders of destructors
+
+The [cases of destructors](../../../../lyren/.x/tests/evaluation/programs/branch_fields.lyr)
+state the events of a run in `trace`. Nobody took them from an engine. Their runner
+compares the evaluator and the program of the [generator](../../../../lyren/generate/README.md)
+with them, and also the ends of the boxes in `drops`, `destroys` and `heap`.
+[traced.lyr](traced.lyr) takes the same sources and events, so Coda is the third engine.
+It reads `branch_fields`, `bound_fields`, `nested_fields`, `required_paths` and
+`inner_fields`, and a new case there needs nothing here.
+
+Each stage has a message of its own: `next_coda does not take the source`, `the evaluator
+writes another trace` or `the program of next_coda writes another trace`. The source stays
+in `entry-ID.lyr` and the refusal in `entry.cw`. On 1 January 2027 there is no gap in the
+45 traces. For each case the comparison also has to refuse a trace without its first event,
+one that has it twice, and one that has it last.
+
+Coda does not tell one box from another. `capture_chosen_field` in
+[capture_turns.txt](capture_turns.txt) moves such fields 20,000 times in one page instead,
+in a future that nobody asks and in one that a lost race ends. A box that stays fills the
+page.
+
 ## Matching a borrowed sum
 
 In [clause_programs.txt](clause_programs.txt), `lent_rows` distinguishes
