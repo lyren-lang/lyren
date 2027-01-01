@@ -28,7 +28,14 @@ before inferring anything from their components. For example, `(bool, nat)`
 supplies `bool` for `a` in `(a, nat)` and leaves `a` unknown in `a -> nat`. A domain
 `path x y` fixes its carrier and both endpoints. A domain `vec a n` is read against
 another call of `vec` argument by argument, so it fixes `a` and `n`, and so is `succ n`
-against `succ zero`. A component of a pair can be called too: `c.arrow x y` is read
+against `succ zero`. A pair in an index can meet a pair variable. For
+`pack (x, y)` against `pack a`, [pair eta](../../.x/spec/12-kernel.md#dependent-pairs)
+allows the matcher to try `a.0` for `x` and `a.1` for `y`. The same rule
+applies to a projected pair and to the result of a call. The checker
+still compares the whole index. A component bound inside a function
+type cannot [escape its scope](../../.x/tests/evidence/sums/families.lyr).
+
+A component of a pair can be called too. The matcher reads `c.arrow x y`
 against another call of the same component of the same `c`. A level `u` in the domain of
 an implicit `{a : type u}` is the sort of `a`'s value: one above the level of a
 universe, zero for a primitive type, the level that a type variable or an applied family
