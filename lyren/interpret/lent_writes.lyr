@@ -343,15 +343,55 @@ let copies_like : bytes -> bytes -> u32 -> u32 -> bool :=
 
 // written and whole are the signatures of the two functions, or zeros.
 let copies_beside : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b v old given written whole -> match true with
-    | _ when 0 < written -> function_copies b v given (type_left b v old written) 0
-    | _ when whole = 0   -> true
-    | _ -> inputs_copy b v old whole (type_left b v given whole)
-      (input_left b v old (callee_clause b v old))
+  | b v old given written whole -> (
+    let from  := callee_clause b v old;
+    let first := input_left b v old from;
+    match true with
+      | _ when 0 < written -> function_copies b v given (type_left b v old written) 0
+      | _ when 0 < whole   -> inputs_copy b v old (type_left b v given whole) first
+      | _ when inputs_lend b v old first         -> true
+      | _ when opposite (copied_early b v given) -> false
+      | _ when settles b v old from (clause_body b from) false -> false
+      | _ -> (
+        let (ty, scope) := clause_type b v old from;
+        match ty with
+          | 0 -> true
+          | _ -> lends_part b v ty scope
+      )
+  )
 
-// What is left of the type whole beside the inputs of the old function from pattern on.
-let inputs_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b v old whole left pattern -> match pattern with
+// Whether a partial application got a value for an input that left its type open.
+let copied_early : bytes -> bytes -> u32 -> bool :=
+  | b v value -> match value_kind v value = value_partial with
+    | false -> false
+    | true  -> (
+      let clause := callee_clause b v value;
+      leaves_one b v (first_input b clause) (input_left b v value clause)
+    )
+
+let inputs_lend : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v old pattern -> match pattern with
+    | 0 -> false
+    | _ -> match input_lends b v old pattern with
+      | true  -> true
+      | false -> inputs_lend b v old (input_at b (next_sibling b pattern) 0)
+
+// An input of a declared function that nothing tells may take anything. The checker
+// lets one of a clause value go without a type only where it is a number.
+let input_lends : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v old pattern -> (
+    let (ty, scope) := met_type b v pattern;
+    match ty = pattern with
+      | true  -> opposite (value_kind v (unapplied v old) = value_closure)
+      | false -> match leaves_open b v old ty scope with
+        | true  -> true
+        | false -> lends_part b v ty scope
+  )
+
+// What is left of the type of a function beside the inputs of the old one from pattern
+// on.
+let inputs_copy : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v old left pattern -> match pattern with
     | 0 -> (
       let from := callee_clause b v old;
       let (ty, scope) := clause_type b v old from;
@@ -360,16 +400,27 @@ let inputs_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
         | _ when opposite (opens_type b v left) -> false
         | _ when settles b v old from (clause_body b from) false -> false
         | _ when ty = 0 -> true
-        | _             -> copies_loan b v whole left ty scope
+        | _             -> copies_loan b v left ty scope
     )
     | _ -> (
       let taken := match left with
         | 0 -> 0
         | _ -> arrow_input b (aliased_type b v left);
-      let (ty, scope) := met_type b v pattern;
       match true with
         | _ when taken = 0 -> true
-        | _ when copies_loan b v whole taken ty scope -> true
-        | _ -> inputs_copy b v old whole (next_sibling b taken)
+        | _ when met_copies b v old pattern taken -> true
+        | _ -> inputs_copy b v old (next_sibling b taken)
           (input_at b (next_sibling b pattern) 0)
     )
+
+// Whether what an input of the old function takes would be copied for a letter.
+let met_copies : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v old pattern taken -> (
+    let (ty, scope) := met_type b v pattern;
+    match true with
+      | _ when opposite (opens_type b v taken)        -> false
+      | _ when opposite (input_lends b v old pattern) -> false
+      | _ when ty = pattern                 -> true
+      | _ when leaves_open b v old ty scope -> true
+      | _                                   -> copies_loan b v taken ty scope
+  )

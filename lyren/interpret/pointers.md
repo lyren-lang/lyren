@@ -84,8 +84,11 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
   `same` serve each of its uses, so they keep no type of one. Where the function itself,
   a partial application of it or `some` meets a type with a loan for such a letter, as
   `ref u32 -> ref u32`, that use is unsupported, see
-  [lent_functions.lyr](lent_functions.lyr). A letter that the signature names only once,
-  as in `option a -> bool`, does no harm.
+  [lent_functions.lyr](lent_functions.lyr). So is one where the letter stands alone, as in
+  `option a -> bool`, since the body can still compare the address of what it got. An
+  input without a type counts as a letter in a function without a signature, whatever its
+  name. The name of a sum or a record lends nothing there: its values met their types
+  where they were made.
 - **Conflicts.** A write through one origin ends every other one that is not
   above it in the tree, and a read ends the exclusive ones among them. Making an
   origin that writes counts as a write and making one that reads as a read. A

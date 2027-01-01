@@ -13,9 +13,8 @@ let function_copies : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     let core := unapplied v value;
     match value_kind v core with
       | 8 -> match signature_of b v value with
-        | 0     ->
-          patterns_copy b v (input_left b v value (callee_clause b v value)) ty scope
-        | whole -> copies_loan b v whole (type_left b v value whole) ty scope
+        | 0     -> clauses_copy b v value (callee_clause b v value) ty scope
+        | whole -> copies_loan b v (type_left b v value whole) ty scope
       | 9 when carries_letter (value_first v core) -> payload_copies b v 0 ty scope
       | 10 when 0 < value_second v core ->
         payload_copies b v (payload_written b v (value_first v core)) ty scope
@@ -30,7 +29,7 @@ let payload_copies : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
     let taken := arrow_input b arrow;
     match payload with
       | 0 -> lends_part b v taken inner
-      | _ -> copies_loan b v 0 payload taken inner
+      | _ -> copies_loan b v payload taken inner
   )
 
 // Whether a function value has letters of its own where its next inputs or its result
@@ -40,13 +39,39 @@ let takes_letters : bytes -> bytes -> u32 -> bool :=
     let core := unapplied v value;
     match value_kind v core with
       | 8 -> match signature_of b v value with
-        | 0     -> opens_one b v (input_left b v value (callee_clause b v value))
+        | 0     -> clauses_open b v (callee_clause b v value)
         | whole -> opens_type b v (type_left b v value whole)
       | 9 -> carries_letter (value_first v core)
       | 10 when 0 < value_second v core ->
         opens_type b v (payload_written b v (value_first v core))
       | _                               -> false
   )
+
+let clauses_open : bytes -> bytes -> u32 -> bool :=
+  | b v clause -> match clause with
+    | 0 -> false
+    | _ -> match leaves_one b v (first_input b clause) 0 with
+      | true  -> true
+      | false -> clauses_open b v (next_sibling b clause)
+
+// Whether an input says too little of what it takes: it writes no type, or one with
+// letters. The names of a pattern are no types, even where one is spelled like a type.
+let leaves_input : bytes -> bytes -> u32 -> bool :=
+  | b v pattern -> match element_type b pattern with
+    | _ when wildcard b pattern -> false
+    | ty when ty = pattern -> match written_product b pattern with
+      | 0    -> true
+      | part -> leaves_one b v part 0
+    | ty -> opens_type b v ty
+
+// The same for any of the inputs from pattern on that come before end.
+let leaves_one : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v pattern end -> match true with
+    | _ when pattern = 0              -> false
+    | _ when pattern = end            -> false
+    | _ when braced b pattern         -> leaves_one b v (next_sibling b pattern) end
+    | _ when leaves_input b v pattern -> true
+    | _                               -> leaves_one b v (next_sibling b pattern) end
 
 let opens_type : bytes -> bytes -> u32 -> bool :=
   | b v written -> match written with
@@ -81,78 +106,109 @@ let behind_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
       | 0     -> 0
       | input -> behind_inputs b v (next_sibling b input) (count - 1)
 
-// The inputs of a function without a signature say what it takes.
-let patterns_copy : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
-  | b v pattern ty scope -> (
+// The inputs of a function without a signature say what it takes, each clause its own.
+let clauses_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b v value clause ty scope -> match clause with
+    | 0 -> false
+    | _ -> (
+      let left  := input_left b v value clause;
+      let early := leaves_one b v (first_input b clause) left;
+      match patterns_copy b v left ty scope early with
+        | true  -> true
+        | false -> clauses_copy b v value (next_sibling b clause) ty scope
+    )
+
+// A partial application copied what its first inputs left open. So if early, a loan in
+// the result may be one of such a copy.
+let patterns_copy : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b v pattern ty scope early -> (
     let (arrow, inner) := scoped_type b v ty scope;
     let taken := arrow_input b arrow;
     match true with
-      | _ when pattern = 0 -> false
+      | _ when pattern = 0 -> match early with
+        | true  -> lends_part b v ty scope
+        | false -> false
       | _ when taken = 0   -> false
-      | _ when copies_loan b v 0 (element_type b pattern) taken inner -> true
+      | _ when input_copies b v pattern taken inner -> true
       | _ -> patterns_copy b v (input_at b (next_sibling b pattern) 0)
-        (next_sibling b taken) inner
+        (next_sibling b taken) inner early
   )
 
-// Whether a loan in the type written stands for a letter of the declared one. A value
-// of a letter that the type whole spells nowhere else, as in option a -> bool, goes
-// nowhere, so a copy does no harm there. Zero for whole says that it may go on.
-let copies_loan : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b v whole declared written scope -> match true with
-    | _ when declared = 0 -> false
-    | _ when written = 0  -> false
+let input_copies : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v pattern taken scope -> match input_type b pattern with
+    | _ when opposite (leaves_input b v pattern) -> false
+    | 0  -> lends_part b v taken scope
+    | ty -> copies_loan b v ty taken scope
+
+// Whether a loan in the type written stands for a letter of the declared one. Even a
+// letter that the signature names only once counts: a -> u64 can observe the address of
+// what it got, also without an effect, see ptr.with_address.
+let copies_loan : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v declared written scope -> match true with
+    | _ when opposite (opens_type b v declared)      -> false
+    | _ when opposite (lends_part b v written scope) -> false
     | _ -> (
       let own := aliased_type b v declared;
-      let (met, inner) := scoped_type b v written scope;
-      match true with
-        | _ when opposite (spells_open b v own) -> false
-        | _ when node_kind b own = tree_name    -> match spelled_again b whole own with
-          | true  -> lends_part b v met inner
-          | false -> false
-        | _ when node_kind b own = node_kind b met ->
-          parts_copy b v whole (type_parts b own) (type_parts b met) inner
-        | _                                        -> lends_part b v met inner
+      let (met, inner) := meant_part b v written scope;
+      match same_form b own met with
+        | true  -> parts_copy b v (type_parts b own) (type_parts b met) inner
+        | false -> true
     )
 
-let parts_copy : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | b v whole part other scope -> match true with
+let parts_copy : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b v part other scope -> match true with
     | _ when part = 0  -> false
     | _ when other = 0 -> false
-    | _ when copies_loan b v whole (element_type b part) (element_type b other) scope ->
-      true
-    | _ -> parts_copy b v whole (next_sibling b part) (next_sibling b other) scope
+    | _ when copies_loan b v (element_type b part) (element_type b other) scope -> true
+    | _ -> parts_copy b v (next_sibling b part) (next_sibling b other) scope
 
-// The input and the result of an arrow without its type parameters, or the parts of any
-// other type.
+// Whether the parts of two types answer to each other: two arrows, two products or two
+// applications of one name.
+let same_form : bytes -> u32 -> u32 -> bool :=
+  | b own met -> (
+    let head := first_child b own;
+    match node_kind b own with
+      | _ when opposite (node_kind b own = node_kind b met) -> false
+      | 1 -> false
+      | 6 -> node_detail b own = node_detail b met
+      | 7 when node_kind b head = tree_name -> spells_letter b head (first_child b met)
+      | 7  -> false
+      | 24 -> false
+      | _  -> true
+  )
+
+// The input and the result of an arrow without its type parameters, the arguments of an
+// application, or the parts of any other type.
 let type_parts : bytes -> u32 -> u32 :=
   | b ty -> match arrow_input b ty with
+    | 0 when node_kind b ty = tree_apply -> next_sibling b (first_child b ty)
     | 0     -> first_child b ty
     | input -> input
 
-let spelled_again : bytes -> u32 -> u32 -> bool :=
-  | b whole letter -> match true with
-    | _ when whole = 0 -> true
-    | _ when opposite (encloses_node b whole letter) -> true
-    | _ when spelled_in b letter (node_start b whole) (node_start b letter) -> true
-    | _ -> spelled_in b letter (node_end b letter) (node_end b whole)
-
-// Whether some part of a type is ref t. A name alone lends nothing that did not lend
-// where its value was made, see scoped_type.
+// Whether some part of a type is ref t. An application has the loans of its arguments.
+// The name of a sum or a record has none: its values lent where they were made, see
+// scoped_type. So this ends for a type that holds itself.
 let lends_part : bytes -> bytes -> u32 -> u32 -> bool :=
   | b v written scope -> match written with
     | 0 -> false
     | _ -> (
-      let ty     := aliased_type b v written;
-      let letter := match scope with
-        | 0 -> 0
-        | _ -> meant_type b ty (value_first v scope) (value_second v scope);
-      match true with
-        | _ when 0 < letter -> lends_part b v letter (value_third v scope)
-        | _ when node_kind b ty = tree_name -> false
-        | _ when gives_shared b ty          -> true
-        | _ when node_kind b ty = tree_apply ->
-          lends_one b v (next_sibling b (first_child b ty)) scope
-        | _                                  -> lends_one b v (type_parts b ty) scope
+      let (ty, inner) := meant_part b v written scope;
+      match node_kind b ty with
+        | 1 -> false
+        | _ when gives_shared b ty -> true
+        | 24 when inner = 0        -> false
+        | 24 -> lends_payload b v (first_child b ty) inner
+        | _  -> lends_one     b v (type_parts  b ty) inner
+    )
+
+let lends_payload : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b v alternative scope -> match alternative with
+    | 0 -> false
+    | _ -> (
+      let header := first_child b alternative;
+      match lends_one b v (next_sibling b (first_child b header)) scope with
+        | true  -> true
+        | false -> lends_payload b v (next_sibling b alternative) scope
     )
 
 let lends_one : bytes -> bytes -> u32 -> u32 -> bool :=

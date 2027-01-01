@@ -16,28 +16,33 @@ let type_argument : bytes -> u32 -> u32 :=
 // input, as in (p : ref t) -> u64, and for an alias what it stands for.
 let aliased_type : bytes -> bytes -> u32 -> u32 :=
   | b v written -> (
-    let ty := inside_parentheses b (past_effects b (inside_parentheses b written));
+    let ty := bare_type b written;
     let (_, found) := type_origin b v ty;
     match found with
-      | 0 when node_kind b ty = tree_ascription ->
-        aliased_type b v (next_sibling b (first_child b ty))
       | 0 -> ty
       | _ -> inside_parentheses b (run_declaration_value v (found - 1))
+  )
+
+let bare_type : bytes -> u32 -> u32 :=
+  | b written -> (
+    let ty := inside_parentheses b (past_effects b (inside_parentheses b written));
+    match node_kind b ty = tree_ascription with
+      | true  -> bare_type b (next_sibling b (first_child b ty))
+      | false -> ty
   )
 
 // Such a type where its letters may stand for others. A scope is a record with the
 // letters of a declaration, the types that they stand for and the scope of those, or
 // zero. holder (ref u32) is what the declaration of holder says of a, in the scope
 // where a stands for ref u32. If each of its types is the name of one, as u32 or a
-// record, no part of it lends that did not where it was made.
+// record, no part of it lends that did not where it was made. A letter hides a
+// declaration of its name.
 let scoped_type : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
   | b v written scope -> (
     let ty     := aliased_type b v written;
     let head   := first_child b ty;
     let given  := next_sibling b head;
-    let letter := match scope with
-      | 0 -> 0
-      | _ -> meant_type b ty (value_first v scope) (value_second v scope);
+    let letter := letter_meant b v (bare_type b written) scope;
     let clause := match node_kind b ty = tree_apply with
       | true  -> first_clause b (aliased_type b v head)
       | false -> 0;
@@ -50,6 +55,30 @@ let scoped_type : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
         let inner := new_value v value_rest (first_input b clause) given scope 0;
         (inside_parentheses b (clause_body b clause), inner)
       )
+  )
+
+// The type that a name stands for in a scope, or zero where it is no letter of it.
+let letter_meant : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b v ty scope -> match scope with
+    | 0 -> 0
+    | _ -> meant_type b ty (value_first v scope) (value_second v scope)
+
+// The same as scoped_type, but an application stays one and so does the name of a sum
+// or a record, which lends nothing by itself.
+let meant_part : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b v written scope -> (
+    let ty     := bare_type b written;
+    let letter := letter_meant b v ty scope;
+    let (_, found) := type_origin b v ty;
+    let value := match found with
+      | 0 -> 0
+      | _ -> run_declaration_value v (found - 1);
+    match true with
+      | _ when 0 < letter               -> meant_part b v letter (value_third v scope)
+      | _ when value = 0                -> (ty, scope)
+      | _ when 0 < sum_declared b value -> (ty, 0)
+      | _ when record_declaration b value -> (ty, 0)
+      | _                                 -> (inside_parentheses b value, 0)
   )
 
 let names_types : bytes -> bytes -> u32 -> bool :=
