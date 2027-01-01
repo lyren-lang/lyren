@@ -20,7 +20,7 @@ let run_on : debugger -> u32 -> bytes -> u32 :=
     let _     := set_debug_word debugged output_shown (place - 1);
     let rows  := slice told place (length told);
     match starts rows "stop\t" with
-      | true  -> stop_run debugged rows reason
+      | true  -> stop_run debugged rows depth reason
       | false -> end_run debugged rows
   )
 
@@ -38,7 +38,7 @@ let observed_run : bytes -> [u32] -> u32 :=
 let stop_request : debugger -> u32 -> u32 :=
   | debugged depth -> (
     let marks   := kept_part debugged slot_marks |> buffer;
-    let count   := size marks / 8;
+    let count   := size marks / 16;
     let request := alloc (12 + 4 * count);
     let _       := store_word request 0 (debug_word debugged stop_points);
     let _       := store_word request 4 depth;
@@ -51,7 +51,7 @@ let lay_marks : bytes -> bytes -> u32 -> u32 :=
   | request marks count -> match count with
     | 0 -> 0
     | _ -> (
-      let _ := store_word request (8 + 4 * count) (load_word marks (8 * count - 4));
+      let _ := store_word request (8 + 4 * count) (load_word marks (16 * count - 12));
       lay_marks request marks (count - 1)
     )
 
@@ -93,31 +93,63 @@ let character_start : bytes -> u32 -> u32 :=
     | true  -> character_start b (i - 1)
     | false -> i
 
-// The rows are those of print_stopped in ../interpret/stopped.lyr.
-let stop_run : debugger -> u32 -> bytes -> u32 :=
-  | debugged rows reason -> (
+// The rows are those of print_stopped in ../interpret/stopped.lyr. A run stops at every
+// mark, so each of those stops counts as a hit. One that waits for a later hit and that
+// no step asked for goes on.
+let stop_run : debugger -> u32 -> u32 -> bytes -> u32 :=
+  | debugged rows depth reason -> (
     let b := buffer rows;
     let (count, gap)  := decimal_from b 5 0;
     let (calls, feed) := decimal_from b (gap + 1) 0;
     let (place, _)    := decimal_from b (feed + 7) 0;
-    let marks := kept_part debugged slot_marks |> buffer;
-    let shown := match is_marked marks 0 place with
-      | true  -> literal "breakpoint"
-      | false -> literal reason;
-    let _    := set_debug_word debugged stop_points count;
-    let _    := set_debug_word debugged stop_calls  calls;
-    let _    := set_debug_word debugged run_phase   phase_stopped;
-    let _    := keep_part debugged slot_rows (slice rows (feed + 1) (length rows));
-    let rest := literal "\",\"threadId\":1,\"allThreadsStopped\":true}";
-    tell debugged "stopped" (cat (literal "{\"reason\":\"") shown rest)
+    let (marked, met) := count_hit debugged place;
+    let _      := set_debug_word debugged stop_points count;
+    let passes := match met with
+      | true  -> false
+      | false -> depth < calls;
+    match passes with
+      | true  -> run_on debugged depth reason
+      | false -> (
+        let hit := match met with
+          | true  -> marked
+          | false -> false;
+        let shown := match hit with
+          | true  -> literal "breakpoint"
+          | false -> literal reason;
+        let _    := set_debug_word debugged stop_calls calls;
+        let _    := set_debug_word debugged run_phase  phase_stopped;
+        let _    := keep_part debugged slot_rows (slice rows (feed + 1) (length rows));
+        let rest := literal "\",\"threadId\":1,\"allThreadsStopped\":true}";
+        tell debugged "stopped" (cat (literal "{\"reason\":\"") shown rest)
+      )
   )
 
-let is_marked : bytes -> u32 -> u32 -> bool :=
+// Count a hit of the mark at a place. Whether there is one, and whether it has had as
+// many hits as it waits for. A place without a mark waits for none.
+let count_hit : debugger -> u32 -> (bool, bool) :=
+  | debugged place -> (
+    let marks := kept_part debugged slot_marks |> buffer;
+    let at    := breakpoint_at marks 0 place;
+    match at + 1 = size marks with
+      | true  -> (false, true)
+      | false -> (
+        let hits := load_word marks (at + 12) + 1;
+        let _    := store_word marks (at + 12) hits;
+        let kept := record_bytes marks 0 (size marks - 1);
+        let _    := keep_part debugged slot_marks kept;
+        match hits < load_word marks (at + 8) with
+          | true  -> (true, false)
+          | false -> (true, true)
+      )
+  )
+
+// Where the first mark of a place starts, or where the marks end.
+let breakpoint_at : bytes -> u32 -> u32 -> u32 :=
   | marks i place -> match i + 1 = size marks with
-    | true  -> false
+    | true  -> i
     | false -> match load_word marks (i + 4) = place with
-      | true  -> true
-      | false -> is_marked marks (i + 8) place
+      | true  -> i
+      | false -> breakpoint_at marks (i + 16) place
 
 // The rows of a run that ended have the status that the program gave and what kept main
 // from its value.
