@@ -79,6 +79,71 @@ work on a hit or a miss. The [trace model](../.x/tests/models.md#build-work-mode
 exercises this rule separately. The tree walk above also visits nested
 markers in branches that a build computation would skip.
 
+## Code in its place
+
+Request `X` is for a build of a unit with [typed quotations](../elaborate/quotes.md). It
+takes the marks of the checker, which are the answer to its request `M`, in front of the
+tree and the solved types. Its answer starts with one of these:
+
+| Answer | Meaning |
+| --- | --- |
+| `LTI7` | The tree, with the code of each splice where the splice was |
+| `accepted` | No splice of the program has code to put in place |
+| `R` | The trace of an evaluation that came to no end, for the message |
+
+[expanded.lyr](expanded.lyr) finds the splices that stand in no quotation and evaluates
+their arguments. The locals around such a splice have no value then, and none is needed:
+the [group filter](../elaborate/phases.lyr) has checked that no code depends on one. What comes
+out is a clause of a quotation with its captures. [code_copies.lyr](code_copies.lyr) copies its
+body to the end of the tree and goes on with the splices in it, and
+[code_values.lyr](code_values.lyr) writes what the build knows. At the end
+[code_order.lyr](code_order.lyr) moves each copy right in front of the splice whose place
+it has, since the checker reads some things by the order of the records. It leaves out the
+argument of that splice, and so a `comptime` in it asks for no value any more.
+
+Most of a copy is as the source has it, also its spans, so a message about it shows the
+quotation. What differs is what the new place could change:
+
+| In the source | In the copy | Since |
+| --- | --- | --- |
+| A name `n` that the code binds | `n@7`, which no source can spell | It could take a name of the code that comes there |
+| A name `n` that has the value 5 in the build | `u32 5` | The program has no such name, or another local with it |
+| A name of a declaration | A link to the declaration | A local around the splice can have that name |
+| `3` in `expr u8` | `u8 3` | The type of the code had told that of the number |
+| A place `n` that something may lend | `(let n@8 := n; n@8)` | A call of the code gives the value and not the place |
+
+Numbers around the splice name their scalars too, since a use in the quotation may have
+told them. What a name denotes and what type a number has come from the
+[marks](../elaborate/marks.lyr), see [code_marks.lyr](code_marks.lyr).
+
+The filter shows neither that the copy has its type nor that an owner goes one way. The
+checks that follow do. It only keeps what they cannot know, and leaves a splice alone if
+it cannot do so.
+
+A unit can make code without an end. So a build has these limits, and the message names
+the splice of the program that reached one:
+
+| Limit | Count |
+| --- | --- |
+| Splices inside one another, for one splice of the program | 64 |
+| Nodes of the tree that one splice puts in place | 32,768 |
+| Steps for the code of all splices | 1,000,000 |
+| Nodes and height of the whole tree | Those of any [source](../elaborate/limits.md) |
+
+```text
+code_nested.lyr:12:5  warning[N36] Not completed: the evaluator's limit on the code of a splice was reached
+  |     splice (power 100 (quote y))
+  |     ^
+```
+
+[The programs for these rules](../../tests/next/rules/types/transcript.txt) run in both ways
+where the evaluator has the steps for it: [names](../../tests/next/rules/types/code_names.lyr),
+[values](../../tests/next/rules/types/code_values.lyr),
+[numbers](../../tests/next/rules/types/code_numbers.lyr),
+[places and owners](../../tests/next/rules/types/code_moved.lyr) and
+[effects](../../tests/next/rules/types/code_ordered.lyr). The evaluator keeps the calls, so it
+is an independent answer.
+
 ## Owners that live on
 
 A program says nowhere where the file of `size (view (open 1))` ends. The checker finds

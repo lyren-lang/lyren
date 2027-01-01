@@ -1,0 +1,148 @@
+// Names in quoted code that the code does not bind, for code_copies.lyr. Such a name is a
+// local of the program, which stands around the splice and keeps its name, or a local of
+// the build, as n here:
+//
+//   let add : u32 -> expr u32 -> expr u32 :=
+//     | n x -> quote (splice x + n)
+//
+// The clause of the quotation has captured the value of n. The program has no such name,
+// or another local with these letters, so the copy is the value as a literal: u32 5.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+let copy_outer : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) name binder role -> (
+    let captures := load_word m code_captures;
+    match lookup_capture b v name captures with
+      | 0 -> match around_splice (o, m) binder with
+        | false -> keep_splice m
+        | true  -> (
+          let _ := store_word m (code_note name) (load_word m code_serial);
+          copy_leaf (b, v, o, m) name
+        )
+      | capture -> match value_first v capture = binder with
+        | false -> keep_splice m
+        | true  -> copy_value (b, v, o, m) name (value_second v capture) role
+    )
+
+// Whether a binder is a local of the declaration around the splice and not one in the
+// splice. A local of the build without a value must not take a name of the program.
+let around_splice : (bytes, bytes) -> u32 -> bool :=
+  | (o, m) binder -> match holds_place o (load_word m code_declaration) binder with
+    | false -> false
+    | true  -> opposite (holds_place o (load_word m code_whole) binder)
+
+let holds_place : bytes -> u32 -> u32 -> bool :=
+  | o node binder -> match node_start o binder < node_start o node with
+    | true  -> false
+    | false -> node_start o binder < node_end o node
+
+// A value that is no number, truth value or text has no literal here. Its splice stays.
+let copy_value : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) name value role -> (
+    let at := node_start o name;
+    match value with
+      | 0 -> keep_splice m
+      | _ -> match value_kind v value with
+        | 1 -> (
+          let word := match value_first v value with
+            | 0 -> word_false
+            | _ -> word_true;
+          scalar_name (b, v, o, m) word |> copy_link (b, v, o, m)
+        )
+        | 2 when value_second v value = word_char ->
+          char_literal o v at (value_first v value) |> sized_literal (v, o, m) 65533
+        | 2 -> (
+          let (bits, alone) := magnitude_bits v value 0 1 (0, false);
+          let literal := digits_literal o v at value |> sized_literal (v, o, m) bits;
+          let _       := match alone with
+            | true  -> mark_power (v, o, m) literal
+            | false -> 0;
+          copy_known (b, v, o, m) name value literal role
+        )
+        | 3 -> quoted_literal o v at value
+        | _ when value_kind v value = value_float -> (
+          let literal := rounded_literal o v at value |> sized_literal (v, o, m) 65535;
+          copy_known (b, v, o, m) name value literal role
+        )
+        | _                                       -> keep_splice m
+  )
+
+// The literal of a number, whose scalar both the checker and the value may tell.
+let copy_known : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) name value literal role -> match code_ends v m with
+    | true  -> 0
+    | false -> (
+      let word  := known_scalar (o, m) name (value_second v value);
+      let digit := first_child o literal;
+      match true with
+        | _ when word = no_scalar          -> keep_splice m
+        | _ when digit + role = role_count -> literal
+        | _ -> told_number (b, v, o, m) name word digit literal
+    )
+
+// The checker reads what the parser notes about a literal, see number_size in
+// lyren/elaborate/nodes.lyr: its bits, 65533 for a character and 65535 for a fraction.
+let sized_literal : (bytes, bytes, bytes) -> u32 -> u32 -> u32 :=
+  | (v, o, m) bits literal -> match code_ends v m with
+    | true  -> 0
+    | false -> (
+      let number := match first_child o literal with
+        | 0     -> literal
+        | digit -> digit;
+      let _ := put (o, number + 1, bits / 256);
+      let _ := put (o, number + 3, bits % 256);
+      literal
+    )
+
+// A minus notes that its number is a power of two, which the least value of a type is.
+let mark_power : (bytes, bytes, bytes) -> u32 -> u32 :=
+  | (v, o, m) literal -> match code_ends v m with
+    | true  -> 0
+    | false -> match first_child o literal with
+      | 0 -> 0
+      | _ -> put (o, literal + 3, 1)
+
+// The bits of a number without its sign, from its word i on, and whether just one is set.
+// A negative number has the complement and one, which the words of zero carry on.
+let magnitude_bits : bytes -> u32 -> u32 -> u32 -> (u32, bool) -> (u32, bool) :=
+  | v value i carry (bits, alone) -> match i = number_count v value with
+    | true  -> (bits, alone)
+    | false -> (
+      let _    := take_steps v 1;
+      let kept := number_word v value i;
+      let word := match number_negative v value with
+        | true  -> 4294967295 - kept + carry
+        | false -> kept;
+      let next := match word with
+        | 0 -> carry
+        | _ -> 0;
+      let found := match word with
+        | 0 -> (bits, alone)
+        | _ -> (i * 32 + bits_of word 0, bits + word = power_below word 1);
+      magnitude_bits v value (i + 1) next found
+    )
+
+// The highest power of two in a number, from a lower one.
+let power_below : u32 -> u32 -> u32 :=
+  | number power -> match number / 2 < power with
+    | true  -> power
+    | false -> power_below number (power * 2)
+
+// A letter of a generic function leaves the scalar to the value.
+let known_scalar : (bytes, bytes) -> u32 -> u32 -> u32 :=
+  | (o, m) name own -> (
+    let ty   := code_type o m name;
+    let told := number_word_of m ty;
+    match true with
+      | _ when own = 0 -> match ty with
+        | 0 -> no_scalar
+        | _ -> told
+      | _ when opposite (names_scalar own) -> no_scalar
+      | _ when ty = 0           -> own
+      | _ when told = 0         -> own
+      | _ when told = no_scalar -> own
+      | _ when told = own       -> own
+      | _                       -> no_scalar
+  )

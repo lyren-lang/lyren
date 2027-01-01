@@ -23,7 +23,7 @@ The result is 92. The `x` of `main` is 9 also in the quotation of `shadow`, whic
 `x` of its own.
 
 **Code is a computation that waits.** The [parse pass](quotes.lyr) writes the three words
-out as functions, and no later stage reads them:
+out as functions, and the checks read nothing else:
 
 | Source | Behind the parse |
 | --- | --- |
@@ -32,13 +32,30 @@ out as functions, and no later stage reads them:
 | `splice c` | `(c) *` |
 
 The sign `*` stands for a `()` with a mark. With it the names keep their meaning without
-a renaming, since the scopes are those of functions. The evaluator, the generator and
-Coda run code as they run any function, and no expansion copies a tree. The price is that a build
-puts nothing in place yet: an optimizer sees the calls of the functions and not
-one expression. Nobody can tell the difference by a value or an effect. A program can run
-out of stack, since a tail call in a quotation is none for the function that splices it
-([#10354](https://github.com/lyren-lang/lyren/issues/10354)).
-[Code without closures](closure_free.md) measures the price.
+a renaming, since the scopes are those of functions. `lyr exec --interpret` runs code as
+it runs any function.
+
+**A build puts the code in its place.** Once the unit has passed the checks, the
+[evaluator](../interpret/stages.md#code-in-its-place) computes the code of each splice of
+the program and writes the tree with that code where the splice was. So `main` above is
+`let x := u32 9; (let x@1 := u32 2; x * u32 10 + x@1)`, and neither the generator nor Coda
+sees a function of it. [The driver](../cli/spliced.lyr) then checks that tree as if somebody had
+written it. Nobody can tell the difference by a value or an effect, but a tail call in a
+quotation is one for the function that splices it, and code may be made by recursion.
+[Code without closures](closure_free.md) measures both ways.
+
+The program calls its code as the evaluator does where the build leaves a splice alone:
+
+| Where | Why |
+| --- | --- |
+| A unit that is [built in parts](../build/next.md) | A part does not have the code of the others |
+| A splice whose code holds a value of the build that is no number, truth value, character or text | The filter writes no literal for it |
+| A splice whose code needs the type of a number that no program can write | The number could get another type in its new place |
+| A splice that takes an owner which its code does not name | The call ends the owner, and the code alone would keep it |
+| A program that the checks or Coda refuse once the code is in place | They have limits for how deep an expression may be |
+
+The last row is about a program. With `--world`, `--wasm-core`, `--wasm-poll` and
+`--origins` a build tries no calls after Coda and shows its refusal.
 
 | Filter | Its part |
 | --- | --- |
@@ -61,9 +78,11 @@ away may be spliced once, and `quote (splice c + splice c)` rejects it, as
   A declaration `let c := quote 3` outside of it works.
 - An input for code needs its type, as `(c : expr u32)` or in a signature. Without one,
   `splice c` tells nothing about `c`.
-- A function that makes code by recursion, as `power` in chapter 40, runs in the
-  evaluator. The generator has no such recursion through functions yet and gives
-  `unsupported recursion`.
+- A function may make code by recursion, as `power` in chapter 40. A build stops at
+  [64 splices inside one another](../interpret/stages.md#code-in-its-place), at 32,768
+  nodes of the tree for one splice and at the steps of an evaluation. The message names
+  the splice. Where a splice stays a call, the generator has no such recursion through
+  functions and gives `unsupported recursion`.
 - `fail` in what computes the code is `unsupported effects`. The
   [full profile](../.x/spec/52-comptime.md#effects-and-private-storage)
   allows recovery in the build and stops on unhandled failure.

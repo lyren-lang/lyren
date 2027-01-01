@@ -1,0 +1,195 @@
+// What request M of the checker found out about the nodes of a unit with code, see
+// lyren/elaborate/marks.lyr: what each name denotes and the type of each expression.
+// expanded.lyr asks for both, since a name that a splice moves has to keep its meaning
+// and a number its type. They stand in a buffer of their own:
+//
+//   0     the registers of expanded.lyr, named below
+//   384   two words for each node, as the checker wrote them
+//   then  its table of types, and a word for each node that expanded.lyr keeps
+//
+// The image of a unit without a verdict is the only one with marks.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.io.(read)
+let env.s0.mem.(alloc, bytes, get)
+
+let code_marks_base := 384
+
+// The place of the first type in the arena of the checker, whose types name one another
+// by their places there, and where the last one that it writes ends: elaborate_type_base
+// and last_type_end of lyren/elaborate/arena.lyr. Where they differ, no build of a program
+// with code gets past this filter, as those of tests/next/rules/types.
+let checked_type_base := 153984
+
+let checked_type_end  := 678272
+
+let code_types_base   := code_marks_base + syntax_node_limit * 8
+
+let code_notes_base   := code_types_base + checked_type_end - checked_type_base
+
+let code_marks_size   := code_notes_base + syntax_node_limit * 8
+
+// LTM1 in front of an image with marks.
+let marked_image         := 827151436
+
+let declaration_row_size := 16
+
+let resolved_row_size    := 12
+
+let called_row_size      := 8
+
+let skip_image_bytes : u32 -> u32 :=
+  | count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := read 0;
+      skip_image_bytes (count - 1)
+    )
+
+// Read the marks into m, and answer whether they are whole.
+let load_code_marks : bytes -> bool :=
+  | m -> (
+    let header := alloc 32;
+    let short  := read_image_short header 0 32;
+    let last   := load_word header 16;
+    let sized  := match last < checked_type_base with
+      | true  -> false
+      | false -> last < checked_type_end + 1;
+    match true with
+      | _ when short -> false
+      | _ when opposite (load_word header 0 = marked_image) -> false
+      | _ when opposite sized -> false
+      | _ -> (
+        let stop  := code_types_base + last - checked_type_base;
+        let cut   := read_image_short m code_types_base stop;
+        let rows  := load_word header 20 * declaration_row_size;
+        let found := load_word header 24 * resolved_row_size;
+        let _     := skip_image_bytes (rows + found);
+        let _     := skip_image_bytes (load_word header 28 * called_row_size);
+        let marks := read_image_word 0;
+        match true with
+          | _ when cut -> false
+          | _ when syntax_node_limit * 8 < marks -> false
+          | _ -> opposite (read_image_short m code_marks_base (code_marks_base + marks))
+      )
+  )
+
+let code_node_index : u32 -> u32 :=
+  | node -> (node - syntax_node_base) / 20
+
+// What a name denotes. The binder is a node.
+let code_meaning := (
+  | means_nothing
+  | means_local u32
+  | means_global
+)
+
+// From here on a mark names a declaration or the prelude. A binder that is lent may have
+// a mark of its own above those.
+let marks_global := 1048576
+
+let marks_binder := 4194304
+
+let meaning_of : bytes -> u32 -> code_meaning :=
+  | m name -> match load_word m (code_marks_base + code_node_index name * 8 + 4) with
+    | 0 -> means_nothing
+    | mark when marks_binder - 1 < mark -> means_nothing
+    | mark when marks_global - 1 < mark -> means_global
+    | mark -> means_local (syntax_node_base + (mark - 1) * 20)
+
+// The place in m of the type that the checker gave a node, or zero. Parentheses without
+// one have that of what they hold. An unknown and a numeral stand for the type that the
+// unit gave them.
+let code_type : bytes -> bytes -> u32 -> u32 :=
+  | o m node -> match load_word m (code_marks_base + code_node_index node * 8) with
+    | 0 -> match node_kind o node with
+      | 8 when node_detail o node = 40 -> match first_child o node with
+        | 0     -> 0
+        | inner -> code_type o m inner
+      | _                              -> 0
+    | number -> known_code_type m (code_types_base + (number - 1) * 16)
+
+let known_code_type : bytes -> u32 -> u32 :=
+  | m ty -> match get (m, ty) with
+    | 11 -> named_code_type m ty
+    | 50 -> named_code_type m ty
+    | _  -> ty
+
+let named_code_type : bytes -> u32 -> u32 :=
+  | m ty -> match load_word m (ty + 4) with
+    | 0     -> ty
+    | place -> known_code_type m (code_types_base + place - checked_type_base)
+
+// The two words that expanded.lyr keeps for a node.
+let code_note : u32 -> u32 :=
+  | node -> code_notes_base + code_node_index node * 8
+
+// The word of the scalar of a number, and no_scalar for a type without such a word. It is
+// zero for the exact types, which a number has by itself. Once every other number names
+// its scalar, a number without a word can only get the type that it had.
+let no_scalar := 4294967295
+
+// The word of int, which a number stands for where nothing gives it a type.
+let exact_scalar := 72
+
+let number_word_of : bytes -> u32 -> u32 :=
+  | m ty -> match ty with
+    | 0 -> 0
+    | _ -> match get (m, ty) with
+      | 2  -> word_u32
+      | 5  -> 18
+      | 19 -> 28
+      | 20 -> 33
+      | 21 -> 34
+      | 22 -> 35
+      | 23 -> 36
+      | 24 -> 37
+      | 25 -> 38
+      | 26 -> 39
+      | 38 -> 58
+      | 39 -> 59
+      | 41 -> match load_word m (ty + 4) with
+        | 131072 -> 30
+        | 196608 -> exact_scalar
+        | _      -> no_scalar
+      | 50 -> 0
+      | 83 -> 0
+      | _  -> no_scalar
+
+// Whether a value of the type is a loan, a function or a slice, which owns no place that
+// somebody could write.
+let lends_or_calls : bytes -> u32 -> bool :=
+  | m ty -> match ty with
+    | 0 -> false
+    | _ -> match get (m, ty) with
+      | 8  -> true
+      | 9  -> true
+      | 10 -> true
+      | 18 -> true
+      | 28 -> true
+      | 49 -> true
+      | 57 -> true
+      | _  -> false
+
+// Whether a value of the type holds nothing that ends with it: a number, a truth value, a
+// text, a loan or a pointer.
+let owns_nothing : bytes -> u32 -> bool :=
+  | m ty -> match ty with
+    | 0 -> false
+    | _ -> match get (m, ty) with
+      | 1  -> true
+      | 2  -> true
+      | 3  -> true
+      | 4  -> true
+      | 5  -> true
+      | 8  -> true
+      | 9  -> true
+      | 28 -> true
+      | 34 -> true
+      | 45 -> true
+      | 50 -> true
+      | 82 -> true
+      | 83 -> true
+      | n  -> match n - 18 < 9 with
+        | true  -> true
+        | false -> n - 35 < 7

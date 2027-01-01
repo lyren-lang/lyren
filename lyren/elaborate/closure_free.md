@@ -16,32 +16,40 @@ it depends on an optimizer. The paper shows no times.
 
 ## What Lyren does today
 
-A build removes nothing: `quote e` becomes a function and `splice c` a call
-([how](quotes.md)). Two programs of the paper are written here in three ways, as a
-direct program, with plain functions, and with quotations
+A build puts the code of each splice [in its place](quotes.md), before any optimizer. Two
+programs of the paper are written here in three ways, as a direct program, with plain
+functions, and with quotations
 ([state monad](../../tests/next/rules/types/code_state.lyr),
-[stream with `concat_map`](../../tests/next/rules/types/code_stream.lyr)). The last
-stream is the one with quotations, with each splice put in place by hand.
+[stream with `concat_map`](../../tests/next/rules/types/code_stream.lyr)). The plain
+functions take values where the quotations take code, and a `() -> u32` for the end of a
+stream. The rows "as calls" are the programs with quotations as a build made them before
+([#10354](https://github.com/lyren-lang/lyren/issues/10354)): `quote e` was a function and
+`splice c` a call. The last row is the stream with each splice put in place by hand.
 
-| Program | Calls of closures in Coda before / after the optimizer | Bytes of the program | 199,990,000 items |
+| Program | Calls of closures in Coda before the optimizer | Bytes of the program | 199,990,000 items |
 | --- | --- | --- | --- |
-| State, direct | 0 / 0 | 5,600 | |
-| State, plain functions | 5 / 0 | 6,371 | |
-| State, quotations | 18 / 0 | 8,227 | |
-| Stream, direct | 0 / 0 | 7,026 | 75 ms |
-| Stream, plain functions | 7 / 0 | 7,349 | 173 ms |
-| Stream, quotations | 24 / 36 | 11,125 | `the call stack is full` |
-| Stream, expanded by hand | 0 / 0 | 7,090 | 76 ms |
+| State, direct | 0 | 1,552 | |
+| State, plain functions | 7 | 3,040 | |
+| State, quotations as calls | 18 | 4,768 | |
+| State, quotations | 0 | 1,552 | |
+| Stream, direct | 0 | 1,444 | 78 ms |
+| Stream, plain functions | 5 | 3,168 | `the call stack is full` |
+| Stream, quotations as calls | 24 | 6,240 | `the call stack is full` |
+| Stream, quotations | 0 | 1,444 | 77 ms |
+| Stream, expanded by hand | 0 | 1,444 | 76 ms |
 
-- **Quotations cost more than plain functions.** They add a function for each piece of
-  code, and the optimizer gives up on the larger program. Calls of closures that are
-  gone can still leave their records: both versions of the state monad with functions
-  write some to the frame.
-- **A tail call is lost.** The records of the code are in the frame of the function that
-  splices it. So `run` in the stream takes a frame for each step, and already
-  1,999,000 items are too many. Plain functions `() -> t` in place of the code end in
-  the same way.
-- **Expansion is enough.** The version expanded by hand is as fast as the direct one.
+The times are medians of 15 runs on a virtual machine with a Xeon at 2.3 GHz.
+
+- **Quotations cost nothing.** The state monad with them is the same file as the direct
+  program, byte for byte, and the stream the same as the one expanded by hand.
+- **A tail call stays one.** As calls, the records of the code are in the frame of the
+  function that splices it. So `run` in the stream took a frame for each step, and already
+  1,999,000 items were too many.
+- **Plain functions depend on the optimizer.** It removes their closures in some programs.
+  Another version of the stream with plain functions took 173 ms in an earlier
+  measurement, and the one here keeps closures and fills the stack.
+- **Some splices stay calls.** [The list](quotes.md) has each case, as a unit that is built
+  in parts. Nothing tells the programmer about it.
 
 ## What the checker refuses
 
@@ -52,7 +60,7 @@ works with letters for the values, and the steps need names of their own.
 | --- | --- |
 | `let` before a continuation, `quote (let now := splice c; splice (k (quote now)))` | Accepted for `expr u32`, `unsupported generic` for `expr a` |
 | The state of `concat_map` has a type that depends on the outer item | `unsupported generic` for a type from a function such as `bool -> type 0`. The stream has one state type for all inner streams |
-| Code made by recursion | Only in the evaluator |
+| Code made by recursion | Accepted, up to [64 splices inside one another](../interpret/stages.md#code-in-its-place) |
 
 ## Where owners and effects change the translation
 
@@ -76,15 +84,13 @@ Effect rows need no change: the row is on the code, so a splice has it in either
 
 **No change to [chapter 52](../.x/spec/52-comptime.md), and no lint yet.**
 
-- **A guarantee would be false today.** First a build has to put the code of each splice in
-  place ([#10354](https://github.com/lyren-lang/lyren/issues/10354)). The
-  [stage check](phases.lyr) already rejects an argument of a splice that needs a value of
-  the run, so nothing of it has to stay.
-- **Then the type `expr t` says most of it.** What makes code is gone, and a closure stays
-  only where the code itself has a function. Lyren allows that, as
+- **The type `expr t` says most of it.** What makes code is gone from a program, and a
+  closure stays only where the code itself has a function. Lyren allows that, as
   `quote (| x -> x + splice n)` does, and the paper's object level does not. So the full
   promise also needs a check that the code in one splice has no function as a value.
-- **A lint is for that time.** Today it would report every splice, and its answer for
-  plain functions would depend on the optimizer.
-- **Until then** use plain functions where speed counts. In both programs they leave no
-  call of a closure.
+- **It is no guarantee yet.** A splice may stay a call, see above. A promise has to say so
+  at that splice, or the build has to read the rest of them.
+- **A lint is for that time.** Its answer for plain functions would depend on the
+  optimizer.
+- **Use quotations where an abstraction must cost nothing.** Each splice adds its own copy
+  of the code, so a large one in many places belongs in a function.

@@ -1,0 +1,334 @@
+// Code in its place, chapter 40. lyren/elaborate/quotes.lyr makes code a clause that
+// waits and a splice the call of it, and the evaluator runs both so. Request X computes
+// the code of each splice of the program before the program exists and writes the tree
+// with that code where the splice was:
+//
+//   let next : expr u32 -> expr u32 :=
+//     | x -> quote (splice x + 1)
+//
+//   let add : u32 -> u32 :=                 let add : u32 -> u32 :=
+//     | n -> splice (next (quote n))          | n -> n + 1
+//
+// The group filter has checked that the code depends on no value of the running program,
+// and the checker that it comes without an effect. So the evaluator can compute it here,
+// where the locals of the program have no value. Code holds only the names of them.
+//
+// The checker reads the new tree as it reads any other, see lyren/cli/spliced.lyr. So
+// this filter need not show that a copy has the type and the ownership of the code. It
+// has to keep what the checker cannot know: what a name meant, which type a number had,
+// when a place was moved and that an owner went with the code, see code_copies.lyr and
+// loses_owner. A splice that it does not read stays a call.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, put)
+
+let request_code : u32 := 88
+
+// The image of the unit for the copies. Take it before the evaluator changes its own.
+let unit_copy : bytes -> bytes :=
+  | b -> (
+    let o    := alloc syntax_node_end;
+    let stop := syntax_source_base + source_length b;
+    let _    := copy_image b o 0 stop;
+    let _    := copy_image b o syntax_node_base (load_word b 20);
+    o
+  )
+
+let copy_image : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b o at stop -> match at < stop with
+    | false -> 0
+    | true  -> (
+      let _ := store_word o at (load_word b at);
+      copy_image b o (at + 4) stop
+    )
+
+// Put code in the place of each splice of the program, and answer how many there were.
+// All of them share the steps that a build has for its values, see stages.lyr.
+let expand_unit : (bytes, bytes, bytes, bytes) -> u32 -> u32 :=
+  | (b, v, o, m) root -> (
+    let _ := store_word v 24 (run_step_limit - stage_steps);
+    let _ := store_word v run_building 1;
+    let _ := put (v, run_trace_paid, 1);
+    let _ := open_values v;
+    let _ := new_record b v 0 tree_name 0 0 0 |> store_word m code_nameless;
+    let _ := expand_declarations (b, v, o, m) (first_child o root);
+    let _ := set_height (v, o, m) root;
+    let _ := match run_halted v with
+      | true  -> mark_run v mark_build
+      | false -> 0;
+    load_word m code_done
+  )
+
+let expand_declarations : (bytes, bytes, bytes, bytes) -> u32 -> u32 :=
+  | (b, v, o, m) declaration -> match declaration with
+    | 0 -> 0
+    | _ when run_halted v -> 0
+    | _ -> (
+      let before := load_word m code_done;
+      let first  := first_child o declaration;
+      let _      := store_word m code_declaration declaration;
+      let _      := store_word m code_height 2;
+      let _      := expand_parts (b, v, o, m) declaration first role_value;
+      let _      := match load_word m code_done = before with
+        | true  -> 0
+        | false -> name_scalars (b, v, o, m) declaration first role_value;
+      expand_declarations (b, v, o, m) (next_sibling o declaration)
+    )
+
+// Whatever a quotation holds belongs to the splice that takes it. A node around code is
+// as high as the code makes it.
+let expand_parts : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) parent part role -> match part with
+    | 0 -> set_height (v, o, m) parent
+    | _ when run_halted v -> 0
+    | _ -> (
+      let own := part_role o parent part role;
+      let _   := match node_kind o part with
+        | _ when role_pattern < own  -> 0
+        | _ when quotes_code o part  -> 0
+        | _ when splices_code o part -> expand_splice (b, v, o, m) part own
+        | 1 -> 0
+        | _ -> (
+          let height := load_word m code_height;
+          let _      := store_word m code_height (height + 1);
+          let _      := expand_parts (b, v, o, m) part (first_child o part) own;
+          store_word m code_height height
+        );
+      expand_parts (b, v, o, m) parent (next_sibling o part) role
+    )
+
+// The numbers around a splice name their scalars too, since a use in the quotation may
+// have told one. The code in place has done so.
+let name_scalars : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) parent part role -> match part with
+    | 0 -> set_height (v, o, m) parent
+    | _ when run_halted v -> 0
+    | _ -> (
+      let own  := part_role o parent part role;
+      let last := load_word b 20;
+      let _    := match node_kind o part with
+        | 1 -> 0
+        | _ when last < part + 20    -> 0
+        | _ when role_pattern < own  -> 0
+        | _ when quotes_code o part  -> 0
+        | _ when splices_code o part -> 0
+        | 2 when own < role_count    -> name_scalar (b, v, o, m) part part
+        | 27 when negates o part     -> match own < role_count with
+          | true  -> name_scalar (b, v, o, m) part (first_child o part)
+          | false -> 0
+        | _ -> name_scalars (b, v, o, m) part (first_child o part) own;
+      name_scalars (b, v, o, m) parent (next_sibling o part) role
+    )
+
+// A number whose type has no word keeps it, since the place did not change. So does one
+// that is exact.
+let name_scalar : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) node number -> match number_scalar (o, m) node number with
+    | 0 -> 0
+    | n when n = no_scalar    -> 0
+    | n when n = exact_scalar -> 0
+    | _ -> copy_number (b, v, o, m) node number |> replace_record (v, o, m) node
+
+// The record of a node takes what another one says. It keeps its place in the tree.
+let replace_record : (bytes, bytes, bytes) -> u32 -> u32 -> u32 :=
+  | (v, o, m) node code -> match code_ends v m with
+    | true  -> 0
+    | false -> (
+      let _ := store_word o node (load_word o code);
+      let _ := store_word o (node + 4) (load_word o (code + 4));
+      let _ := store_word o (node + 8) (load_word o (code + 8));
+      store_word o (node + 12) (first_child o code)
+    )
+
+let set_height : (bytes, bytes, bytes) -> u32 -> u32 :=
+  | (v, o, m) node -> (
+    let height := highest_part o (first_child o node) 0 + 1;
+    match syntax_height_limit < height with
+      | true  -> code_grows v m
+      | false -> put (o, node + 2, height)
+  )
+
+// A splice whose code the filter does not read leaves no trace. Its evaluation made no
+// resource and changed no place, since it has no effect.
+let expand_splice : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) node role -> (
+    let nodes  := load_word o 20;
+    let source := source_length o;
+    let base   := run_binding_count v;
+    let _      := store_word m code_splice (node_start o node);
+    let _      := store_word m code_whole node;
+    let _      := store_word m code_serial (load_word m code_serial + 1);
+    let _      := store_word m code_from  nodes;
+    let _      := store_word m code_stays 0;
+    let _      := forget_words m code_word_count;
+    let _      := store_word m code_captures 0;
+    let _      := store_word m code_nested   0;
+    let _      := store_word m code_level    0;
+    let code   := splice_code (b, v, o, m) node role;
+    let _      := match ends_build v m with
+      | true  -> 0
+      | false -> settle_splice v m;
+    let held := first_child o node;
+    let lost := match code_ends v m with
+      | true  -> true
+      | false -> loses_owner (o, m) node held role_value (load_word m code_serial);
+    match true with
+      | _ when outcome v = outcome_limit -> 0
+      | _ when lost -> (
+        let _ := store_word v 16 base;
+        let _ := store_word o 8  source;
+        store_word o 20 nodes
+      )
+      | _ -> (
+        let _ := drop_parts o m held;
+        let _ := replace_record (v, o, m) node code;
+        store_word m code_done (load_word m code_done + 1)
+      )
+  )
+
+// A scalar name belongs to the splice that made it, which may have taken it back.
+let forget_words : bytes -> u32 -> u32 :=
+  | m left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := store_word m (code_words + left * 4 - 4) 0;
+      forget_words m (left - 1)
+    )
+
+// Code without an end ends the build, and so does code that takes too many steps. The
+// other limits of an evaluation are those of a run, which a native program does not have.
+let ends_build : bytes -> bytes -> bool :=
+  | v m -> match outcome v = outcome_limit with
+    | false -> false
+    | true  -> match outcome_detail v with
+      | _ when outcome_detail v = exceeded_code  -> true
+      | _ when outcome_detail v = exceeded_steps -> (
+        let _ := store_word v 8 (load_word m code_splice);
+        true
+      )
+      | _                                        -> false
+
+// Go on behind a splice that stays as it is.
+let settle_splice : bytes -> bytes -> u32 :=
+  | v m -> match run_halted v with
+    | false -> 0
+    | true  -> (
+      let _ := store_word v 4  0;
+      let _ := store_word v 8  0;
+      let _ := store_word v 56 0;
+      let _ := store_word v 60 0;
+      let _ := put (v, run_outcome, 0);
+      let _ := put (v, 1, 0);
+      let _ := open_values v;
+      keep_splice m
+    )
+
+// The code of a splice, computed among the captures of the quotation around it.
+let splice_code : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) node role -> (
+    let nested   := load_word m code_nested + 1;
+    let captures := load_word m code_captures;
+    match code_nesting_limit < nested with
+      | true  -> code_grows v m
+      | false -> (
+        let code    := first_child o (first_child o node);
+        let value   := built_value b v code captures;
+        let clauses := match value_kind v value = value_closure with
+          | true  -> value_first v value
+          | false -> 0;
+        let quoted := match clauses with
+          | 0 -> false
+          | _ -> quotes_code o clauses;
+        match true with
+          | _ when code_ends v m   -> 0
+          | _ when opposite quoted -> keep_splice m
+          | _ -> (
+            let _    := store_word m code_nested nested;
+            let _    := store_word m code_captures (value_second v value);
+            let body := last_sibling o (first_child o (first_child o clauses))
+              |> bare_code o;
+            let copy := copy_code (b, v, o, m) body role;
+            let _    := store_word m code_captures captures;
+            let _    := store_word m code_nested (nested - 1);
+            match moves_place (o, m) body role with
+              | true  -> named_copy (b, v, o, m) body 0 copy
+              | false -> copy
+          )
+      )
+  )
+
+// The code without parentheses that the tree can spare. So each step of a recursion adds
+// less to its height. Only a chain of comparisons asks for those around an operand.
+let bare_code : bytes -> u32 -> u32 :=
+  | o body -> match load_word o body % 65536 = tree_group + 40 * 256 with
+    | false -> body
+    | true  -> match first_child o body with
+      | 0     -> body
+      | inner -> match node_kind o inner with
+        | 1 -> inner
+        | 7 -> inner
+        | 8 -> bare_code o inner
+        | 6 -> bare_operation o body inner
+        | _ -> body
+
+let bare_operation : bytes -> u32 -> u32 -> u32 :=
+  | o body inner -> match node_detail o inner with
+    | 37 -> inner
+    | 42 -> inner
+    | 43 -> inner
+    | 45 -> inner
+    | 47 -> inner
+    | _  -> body
+
+// Whether the code is a place of the program, as a local or a field of one, and stands
+// where something may lend it. A call of the code would have moved the value out.
+let moves_place : (bytes, bytes) -> u32 -> u32 -> bool :=
+  | (o, m) body role -> match role = role_lent with
+    | false -> false
+    | true  -> match names_place (o, m) body with
+      | true  -> opposite (lends_or_calls m (code_type o m body))
+      | false -> false
+
+let names_place : (bytes, bytes) -> u32 -> bool :=
+  | (o, m) node -> match node_kind o node with
+    | 1  -> match meaning_of m node with
+      | means_local _ -> true
+      | _             -> false
+    | 8  -> match first_child o node with
+      | 0     -> false
+      | inner -> names_place (o, m) inner
+    | 26 -> names_place (o, m) (first_child o node)
+    | 30 -> names_place (o, m) (first_child o node)
+    | _  -> false
+
+// Whether the splice takes an owner of the program that its code does not name. A call
+// takes it along and ends it there. Without a use the program would keep it.
+let loses_owner : (bytes, bytes) -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | (o, m) parent part role serial -> match part with
+    | 0 -> false
+    | _ -> (
+      let own  := part_role o parent part role;
+      let lost := match node_kind o part with
+        | _ when role_pattern < own -> false
+        | 1 -> loses_name (o, m) part own serial
+        | _ -> loses_owner (o, m) part (first_child o part) own serial;
+      match lost with
+        | true  -> true
+        | false -> loses_owner (o, m) parent (next_sibling o part) role serial
+    )
+
+// The note of a use that the code has is the number of the splice. So is that of each
+// local of the build from here on, which comes before its uses.
+let loses_name : (bytes, bytes) -> u32 -> u32 -> u32 -> bool :=
+  | (o, m) name role serial -> match meaning_of m name with
+    | means_global  -> false
+    | means_nothing -> match role = role_pattern with
+      | false -> false
+      | true  -> (
+        let _ := store_word m (code_note name) serial;
+        false
+      )
+    | means_local binder -> match true with
+      | _ when load_word m (code_note name) = serial   -> false
+      | _ when load_word m (code_note binder) = serial -> false
+      | _ -> opposite (owns_nothing m (code_type o m name))

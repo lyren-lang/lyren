@@ -209,7 +209,7 @@ to `lyr`, in `workspace-tools`:
 
 | File | What it is |
 | --- | --- |
-| `next_run` | the evaluator, whose request `K` writes the [values at build time](../interpret/stages.md) into the image. It also names each [owner that lives on](../interpret/stages.md#owners-that-live-on) after its call. A unit without either needs no such step |
+| `next_run` | the evaluator, whose request `X` puts the [code of each splice](../interpret/stages.md#code-in-its-place) in its place and whose request `K` writes the [values at build time](../interpret/stages.md) into the image. It also names each [owner that lives on](../interpret/stages.md#owners-that-live-on) after its call. A unit without any of them needs no such step |
 | `next_collect`, `next_load`, `next_generate`, `next_finish` | the collect filter and the three parts of the generator |
 | `next_runtime` | the files that such a program joins, in front of what the generator wrote |
 | `next_wasi` | the same with [program_wasi.lyr](program_wasi.lyr) for the files of a [command of WASI](../build/wasm.md#files), from [wasi.files](wasi.files). It and the next two have [wasi_loop.lyr](wasi_loop.lyr) in the place of program_loop.lyr, program_ring.lyr, program_net.lyr and program_talks.lyr |

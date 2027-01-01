@@ -1,0 +1,100 @@
+// The order of the records in the tree that expanded.lyr writes. The copies stand behind
+// the source, but the checker reads some things by their order. For one, the uses of an
+// arena behind a write are records behind it, up to the end of the scope, see stays_named
+// in lyren/elaborate/sure_regions.lyr. So each copy comes right in front of the splice
+// whose place it has, children first as the parse writes them. What the source has keeps
+// its order. The argument of such a splice goes, since a build would still compute each
+// comptime in it, see stages.lyr.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// Order the records of o and answer where the root is then. The evaluator needs its
+// unit b no more, so the new ones are made there.
+let order_records : (bytes, bytes, bytes) -> u32 -> u32 :=
+  | (b, o, m) root -> (
+    let copies := load_word m code_nameless;
+    let _      := forget_places m syntax_node_base (load_word o 20);
+    let _      := store_word b 20 syntax_node_base;
+    let _      := order_source (b, o, m) syntax_node_base copies;
+    let last   := load_word b 20;
+    let _      := link_records b m syntax_node_base last;
+    let _      := copy_image b o syntax_node_base last;
+    let _      := store_word o 20 last;
+    load_word m (code_note root)
+  )
+
+// The notes of names have done their work. Each now takes the new place of its node.
+let forget_places : bytes -> u32 -> u32 -> u32 :=
+  | m node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := store_word m (code_note node) 0;
+      forget_places m (node + 20) last
+    )
+
+let order_source : (bytes, bytes, bytes) -> u32 -> u32 -> u32 :=
+  | (b, o, m) node copies -> match node < copies with
+    | false -> 0
+    | true  -> (
+      let _ := match load_word m (code_note node + 4) = code_dropped with
+        | true  -> 0
+        | false -> (
+          let _ := order_copies (b, o, m) (first_child o node) copies;
+          order_record (b, o, m) node
+        );
+      order_source (b, o, m) (node + 20) copies
+    )
+
+// The copies among these siblings. A link leads to a name that others may share.
+let order_copies : (bytes, bytes, bytes) -> u32 -> u32 -> u32 :=
+  | (b, o, m) node copies -> match true with
+    | _ when node < copies -> 0
+    | _ when 0 < load_word m (code_note node) -> 0
+    | _ -> (
+      let _ := order_copies (b, o, m) (first_child o node) copies;
+      let _ := order_record (b, o, m) node;
+      order_copies (b, o, m) (next_sibling o node) copies
+    )
+
+let order_record : (bytes, bytes, bytes) -> u32 -> u32 :=
+  | (b, o, m) node -> (
+    let to := load_word b 20;
+    let _  := store_word m (code_note node) to;
+    let _  := store_word b to (load_word o node);
+    let _  := store_word b (to + 4) (load_word o (node + 4));
+    let _  := store_word b (to + 8) (load_word o (node + 8));
+    let _  := store_word b (to + 12) (first_child  o node);
+    let _  := store_word b (to + 16) (next_sibling o node);
+    store_word b 20 (to + 20)
+  )
+
+let link_records : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b m node last -> match node < last with
+    | false -> 0
+    | true  -> (
+      let _ := store_word b (node + 12) (ordered_place m (first_child  b node));
+      let _ := store_word b (node + 16) (ordered_place m (next_sibling b node));
+      link_records b m (node + 20) last
+    )
+
+let ordered_place : bytes -> u32 -> u32 :=
+  | m node -> match node with
+    | 0 -> 0
+    | _ -> load_word m (code_note node)
+
+// A note that no declaration has, see takes_name. It says that the tree loses the node.
+let code_dropped := 1
+
+// The argument of a splice goes with its code in place. What a name has as a child stands
+// elsewhere too: its type in the signature, or the name that it links to.
+let drop_parts : bytes -> bytes -> u32 -> u32 :=
+  | o m node -> match node with
+    | 0 -> 0
+    | _ -> (
+      let _ := store_word m (code_note node + 4) code_dropped;
+      let _ := match node_kind o node with
+        | 1 -> 0
+        | _ -> drop_parts o m (first_child o node);
+      drop_parts o m (next_sibling o node)
+    )

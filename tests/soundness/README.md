@@ -14,7 +14,9 @@ once worked in another language. Suite 70 runs all of them in the job `native`.
    owner, reads nothing outside of its storage, divides by zero only with a declared
    failure, keeps its refinements and has no effect that its type does not name.
 3. The [evaluator](../../lyren/interpret/README.md), the
-   [generator](../../lyren/generate/README.md) and Coda give one answer.
+   [generator](../../lyren/generate/README.md) and Coda give one answer. A native run
+   has the code of each splice [in its place](../../lyren/interpret/stages.md#code-in-its-place),
+   as in a build, and the evaluator calls it.
 4. A function of [lyren/std](../../lyren/std/README.md) keeps its contract for every
    input, also for one that somebody made to break it.
 

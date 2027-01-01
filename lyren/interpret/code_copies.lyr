@@ -1,0 +1,552 @@
+// Copies of quoted code, for expanded.lyr. A copy has the spans of what it copies, so a
+// message about it shows the quotation. Only these differ from the source:
+//
+// - A name that the code binds gets a new spelling, n@7 for n, which no source can
+//   write, and its uses get that too. So nothing takes a name that comes from elsewhere.
+// - A name of a declaration or of the prelude becomes a link to it, see name_linked in
+//   lyren/syntax/arena.lyr, where a local around the splice has the same spelling.
+// - A number names its scalar: u8 3 for the 3 of quote 3 : expr u8. What told its type
+//   may be gone, here the type of the code, and a number without one is exact. So do the
+//   numbers around the splice. Only the quote of let n := 3; f (quote n) tells that of 3.
+// - A name that has a value in the build becomes that value, see code_values.lyr.
+// - A place that the code names is moved out of it where something could write it, as a
+//   call of the code would: (let n@8 := n; n@8) for n.
+//
+// The functions take four buffers. b is the unit of the evaluator, v its run, o the unit
+// that the filter writes and m what the checker found out. b and o have the same nodes up
+// to the end of the source, and only o gets the copies.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, put)
+
+// The registers in front of the marks: the captures of the code being copied, how many
+// quotations stand around it, its height in the tree, how many splices stand around it,
+// the splice of the program, a name that equals no other, the number of the splice, that
+// of the next name, the declaration around the splice, whether the splice stays as it is,
+// how many did not, where the copies of the splice start and the node of the splice.
+let code_captures    := 0
+
+let code_level       := 4
+
+let code_height      := 8
+
+let code_nested      := 12
+
+let code_splice      := 16
+
+let code_nameless    := 20
+
+let code_serial      := 24
+
+let code_names       := 28
+
+let code_declaration := 32
+
+let code_stays       := 36
+
+let code_done        := 40
+
+let code_from        := 44
+
+let code_whole       := 48
+
+// A word for each scalar and for true and false, see scalar_name.
+let code_words      := 64
+
+let code_word_count := 80
+
+// The limits of one splice of the program, chapter 03: what a splice puts in its place
+// may hold 64 splices inside one another and this many nodes. The whole tree has the
+// limits of any other, so a copy is no higher than a source could write it.
+let code_nesting_limit := 64
+
+let code_node_limit    := 32768
+
+// Where a node stands. The type of a count follows from its place. The copy of a pattern
+// binds names. One of a type or a label has names that are no values.
+let role_value   := 0
+
+let role_lent    := 1
+
+let role_count   := 2
+
+let role_pattern := 3
+
+let role_type    := 4
+
+let role_label   := 5
+
+// The role of a part of a node that has a role itself. A place may be lent as an
+// argument, as what a match reads and in front of a field or an index.
+let part_role : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | o parent part role -> (
+    let first := first_child o parent = part;
+    match node_kind o parent with
+      | _ when role = role_type  -> role_type
+      | _ when role = role_label -> role_label
+      | 6  -> match node_detail o parent with
+        | 10           -> role_type
+        | n when first -> plain_role role
+        | n when n = shifts_left  -> role_count
+        | n when n = shifts_right -> role_count
+        | _                       -> plain_role role
+      | 7  -> match divides_by o parent part with
+        | true  -> role_count
+        | false -> lent_role role
+      | 8  -> match node_detail o parent with
+        | 123 when role = role_pattern -> role_pattern
+        | 123 -> role_type
+        | _   -> role
+      | 11 -> match first with
+        | true  -> role
+        | false -> role_type
+      | 14 -> role_pattern
+      | 15 -> role_type
+      | 17 -> match first with
+        | true  -> role_lent
+        | false -> role_value
+      | 19 -> role_type
+      | 21 -> match first with
+        | true  -> role
+        | false -> role_type
+      | 24 -> role_type
+      | 25 -> match first with
+        | false -> plain_role role
+        | true  -> match node_detail o parent = role_update with
+          | true  -> role_value
+          | false -> role_label
+      | 26 -> match first with
+        | true  -> lent_role role
+        | false -> role_label
+      | 30 -> match first with
+        | true  -> lent_role role
+        | false -> role_count
+      | 36 -> role_type
+      | _  -> plain_role role
+  )
+
+// How the tree writes << and >>, see lyren/syntax/tokens.lyr.
+let shifts_left  := 20
+
+let shifts_right := 21
+
+// Whether a part of a call is the divisor of div, mod, quot or rem. A number there asks for
+// no check, and it has the type of the dividend.
+let divides_by : bytes -> u32 -> u32 -> bool :=
+  | o call part -> (
+    let head := first_child o call;
+    match next_sibling o (next_sibling o head) = part with
+      | false -> false
+      | true  -> 0 < division_word o head
+  )
+
+let plain_role : u32 -> u32 :=
+  | role -> match role = role_pattern with
+    | true  -> role_pattern
+    | false -> role_value
+
+let lent_role : u32 -> u32 :=
+  | role -> match role = role_pattern with
+    | true  -> role_pattern
+    | false -> role_lent
+
+// (| * -> e), the clauses of a quotation.
+let quotes_code : bytes -> u32 -> bool :=
+  | o node -> match node_kind o node = tree_clauses with
+    | false -> false
+    | true  -> (
+      let input := first_child o (first_child o (first_child o node));
+      match node_kind o input = tree_group with
+        | false -> false
+        | true  -> node_fact o input = stage_unit
+    )
+
+let holds_spliced : bytes -> u32 -> bool :=
+  | o node -> match node_kind o node = tree_group with
+    | true  -> node_fact o node = stage_code
+    | false -> false
+
+// (c) *, a splice of the code c.
+let splices_code : bytes -> u32 -> bool :=
+  | o node -> match node_kind o node = tree_apply with
+    | true  -> holds_spliced o (first_child o node)
+    | false -> false
+
+// Nothing more is copied once the run has ended or the splice stays as it is.
+let code_ends : bytes -> bytes -> bool :=
+  | v m -> match run_halted v with
+    | true  -> true
+    | false -> 0 < load_word m code_stays
+
+let keep_splice : bytes -> u32 :=
+  | m -> (
+    let _ := store_word m code_stays 1;
+    0
+  )
+
+// The code outgrows what a build takes. The message names the splice of the program.
+let code_grows : bytes -> bytes -> u32 :=
+  | v m -> exceeded v exceeded_code (load_word m code_splice)
+
+// A node of the copy. Its first word is that of the source but for the height, which
+// follows from its parts.
+let code_record :
+  (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | (_, v, o, m) word start end child -> (
+    let count  := load_word o 20 - load_word m code_from;
+    let height := highest_part o child 0 + 1;
+    match true with
+      | _ when code_ends v m                -> 0
+      | _ when code_node_limit * 20 < count -> code_grows v m
+      | _ when syntax_node_end < load_word o 20 + 20 -> code_grows v m
+      | _ when syntax_height_limit < height          -> code_grows v m
+      | _ -> (
+        let kind := word - word / 65536 % 256 * 65536 + height * 65536;
+        new_record o v 0 kind start end child
+      )
+  )
+
+let highest_part : bytes -> u32 -> u32 -> u32 :=
+  | o part most -> match part with
+    | 0 -> most
+    | _ when most < node_height o part ->
+      highest_part o (next_sibling o part) (node_height o part)
+    | _                                -> highest_part o (next_sibling o part) most
+
+let copy_code : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) node role -> match node_kind o node with
+    | _ when node = 0      -> 0
+    | _ when code_ends v m -> 0
+    | 1 -> copy_name   (b, v, o, m) node role
+    | 2 when role < role_count   -> copy_number (b, v, o, m) node node
+    | 7 when splices_code o node -> match load_word m code_level with
+      | 0 -> splice_code (b, v, o, m) node role
+      | _ -> copy_node (b, v, o, m) node role
+    | 27 when role < role_count  -> match negates o node with
+      | true  -> copy_number (b, v, o, m) node (first_child o node)
+      | false -> copy_node (b, v, o, m) node role
+    | _                          -> copy_node (b, v, o, m) node role
+
+// A splice belongs to the quotation around it. So one inside another quotation stays.
+let copy_node : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) node role -> (
+    let height := load_word m code_height + 1;
+    let level  := load_word m code_level;
+    let inside := match true with
+      | _ when quotes_code o node   -> level + 1
+      | _ when holds_spliced o node -> level - 1
+      | _                           -> level;
+    match syntax_height_limit < height with
+      | true  -> code_grows v m
+      | false -> (
+        let _     := store_word m code_height height;
+        let _     := store_word m code_level  inside;
+        let parts := copy_parts (b, v, o, m) node (first_child o node) role 0 0;
+        let _     := store_word m code_level level;
+        let _     := store_word m code_height (height - 1);
+        let start := node_start o node;
+        code_record (b, v, o, m) (load_word o node) start (node_end o node) parts
+      )
+  )
+
+let copy_parts :
+  (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) parent part role before first -> match part with
+    | 0 -> first
+    | _ when code_ends v m -> 0
+    | _ -> (
+      let copy := copy_code (b, v, o, m) part (part_role o parent part role);
+      let head := match before with
+        | 0 -> copy
+        | _ -> (
+          let _ := link_literal o v before copy;
+          first
+        );
+      copy_parts (b, v, o, m) parent (next_sibling o part) role copy head
+    )
+
+// A record as it is. The child of a name is its type, which the signature shares.
+let copy_leaf : (bytes, bytes, bytes, bytes) -> u32 -> u32 :=
+  | (b, v, o, m) name -> (
+    let child := match node_fact o name = name_linked with
+      | true  -> first_child o name
+      | false -> copy_code (b, v, o, m) (first_child o name) role_type;
+    match code_ends v m with
+      | true  -> 0
+      | false -> (
+        let copy := code_record (b, v, o, m) (load_word o name) 0 0 0;
+        match copy with
+          | 0 -> 0
+          | _ -> (
+            let _ := store_word o (copy + 4) (load_word o (name + 4));
+            let _ := store_word o (copy + 8) (load_word o (name + 8));
+            let _ := store_word o (copy + 12) child;
+            copy
+          )
+      )
+  )
+
+let copy_name : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) name role -> match role = role_label with
+    | true  -> copy_leaf (b, v, o, m) name
+    | false -> match meaning_of m name with
+      | means_nothing -> copy_unused (b, v, o, m) name role
+      | means_global  -> match takes_name (b, v, o, m) name with
+        | true  -> copy_link (b, v, o, m) name
+        | false -> copy_leaf (b, v, o, m) name
+      | means_local binder ->
+        match new_name_of v m binder (load_word m code_captures) with
+          | 0     -> copy_outer (b, v, o, m) name binder role
+          | given -> copy_use (b, v, o, m) name given
+
+// A name without a mark: a binder, _, or a name of a type or an effect. The filter does
+// not link one of those, so none may have the spelling of a local around the splice.
+let copy_unused : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) name role -> match true with
+    | _ when binds_code o m name role     -> copy_binder (b, v, o, m) name
+    | _ when wildcard o name              -> copy_leaf   (b, v, o, m) name
+    | _ when takes_name (b, v, o, m) name -> keep_splice m
+    | _                                   -> copy_leaf (b, v, o, m) name
+
+// A name in a pattern that denotes nothing yet and has a type is a binder. _ is none.
+let binds_code : bytes -> bytes -> u32 -> u32 -> bool :=
+  | o m name role -> match true with
+    | _ when opposite (role = role_pattern) -> false
+    | _ when wildcard o name                -> false
+    | _ -> 0 < load_word m (code_marks_base + code_node_index name * 8)
+
+// Keep the new name of a binder among the captures. What the code in a nested splice
+// quotes captures them too, so the copy of a quotation knows the names of its own copy
+// and not those of another one. No lookup of the evaluator finds a name without letters.
+let copy_binder : (bytes, bytes, bytes, bytes) -> u32 -> u32 :=
+  | (b, v, o, m) name -> (
+    let copy := copy_leaf (b, v, o, m) name;
+    match copy with
+      | 0 -> 0
+      | _ -> (
+        let (start, end) := new_spelling (b, v, o, m) name;
+        let _     := store_word o (copy + 4) start;
+        let _     := store_word o (copy + 8) end;
+        let known := new_value v value_u32 name copy 0 0;
+        let blank := load_word m code_nameless;
+        let chain := load_word m code_captures;
+        let _     := new_value v value_capture blank known chain 0
+          |> store_word m code_captures;
+        copy
+      )
+  )
+
+let new_name_of : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | v m binder capture -> match capture with
+    | 0 -> 0
+    | _ -> (
+      let known   := value_second v capture;
+      let _       := take_steps v 1;
+      let renames := match value_first v capture = load_word m code_nameless with
+        | true  -> value_first v known = binder
+        | false -> false;
+      match renames with
+        | true  -> value_second v known
+        | false -> new_name_of v m binder (value_third v capture)
+    )
+
+let copy_use : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) name given -> (
+    let word := load_word o name;
+    code_record (b, v, o, m) word (node_start o given) (node_end o given) 0
+  )
+
+// The letters of a name, @ and a number, behind the source.
+let new_spelling : (bytes, bytes, bytes, bytes) -> u32 -> (u32, u32) :=
+  | (_, v, o, m) name -> (
+    let number := load_word m code_names;
+    let length := node_end o name - node_start o name;
+    let start  := source_length o + 1;
+    match syntax_source_limit < start + length + 16 with
+      | true  -> (code_grows v m, 0)
+      | false -> (
+        let _  := store_word m code_names (number + 1);
+        let _  := join_span o v 0 o (syntax_source_base + node_start o name) length;
+        let at := syntax_source_base + start + length;
+        let _  := put (o, at, 64);
+        let to := spell_count o (at + 1) number;
+        let _  := put (o, to, 0);
+        let _  := store_word o 8 (to - syntax_source_base);
+        (start, to - syntax_source_base)
+      )
+  )
+
+let spell_count : bytes -> u32 -> u32 -> u32 :=
+  | o at number -> (
+    let to := match number < 10 with
+      | true  -> at
+      | false -> spell_count o at (number / 10);
+    let _ := put (o, to, 48 + number % 10);
+    to + 1
+  )
+
+// A link to what a name denotes. Its span starts at the space before the letters, so it
+// is spelled like no local.
+let copy_link : (bytes, bytes, bytes, bytes) -> u32 -> u32 :=
+  | (b, v, o, m) name -> (
+    let given  := denoted_name o name;
+    let length := node_end o given - node_start o given;
+    match syntax_source_limit < source_length o + length + 2 with
+      | true  -> code_grows v m
+      | false -> (
+        let from   := syntax_source_base + node_start o given;
+        let start  := join_span o v 0 o from length;
+        let module := name_module o given;
+        let kind   := tree_name + module * 256 + name_linked * 16777216;
+        let copy   := code_record (b, v, o, m) kind (start - 1) (source_length o) 0;
+        let _      := match copy with
+          | 0 -> 0
+          | _ -> store_word o (copy + 12) given;
+        copy
+      )
+  )
+
+// Whether a local of the declaration around the splice has the spelling of a name that
+// is none. The note of a name keeps the answer for the declaration.
+let takes_name : (bytes, bytes, bytes, bytes) -> u32 -> bool :=
+  | (_, v, o, m) name -> (
+    let declaration := load_word m code_declaration;
+    let note        := code_note name + 4;
+    match load_word m note with
+      | known when known = declaration     -> false
+      | known when known = declaration + 1 -> true
+      | _ -> (
+        let first := first_child o declaration;
+        let taken := binds_alike (v, o, m) first declaration role_value name;
+        let _     := match taken with
+          | true  -> store_word m note (declaration + 1)
+          | false -> store_word m note declaration;
+        taken
+      )
+  )
+
+let binds_alike : (bytes, bytes, bytes) -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | (v, o, m) part parent role name -> match part with
+    | 0 -> false
+    | _ -> (
+      let _     := take_steps v 1;
+      let own   := part_role o parent part role;
+      let inner := first_child o part;
+      let found := match node_kind o part = tree_name with
+        | true  -> match binds_code o m part own with
+          | true  -> same_name o part name
+          | false -> false
+        | false -> match own = role_type with
+          | true  -> false
+          | false -> binds_alike (v, o, m) inner part own name;
+      match found with
+        | true  -> true
+        | false -> binds_alike (v, o, m) (next_sibling o part) parent role name
+    )
+
+// A number, perhaps behind a minus, which is the node then. A scalar takes the minus in
+// parentheses, as in a source. An int has no such call, and it needs none but for the
+// minus, whose place has to tell a type: (-3 : int).
+let copy_number : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) node number -> (
+    let word  := number_scalar (o, m) node number;
+    let digit := match node = number with
+      | true  -> 0
+      | false -> copy_raw (b, v, o, m) number 0;
+    let plain := copy_raw (b, v, o, m) node digit;
+    told_number (b, v, o, m) node word digit plain
+  )
+
+// A number with its scalar in the place of a node. digit is the number behind a minus.
+let told_number : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) node word digit plain -> match word with
+    | 0 -> plain
+    | _ when word = no_scalar    -> keep_splice m
+    | _ when word = exact_scalar -> match digit with
+      | 0 -> plain
+      | _ -> (
+        let ty := scalar_name (b, v, o, m) word;
+        named_copy (b, v, o, m) node ty plain
+      )
+    | _ -> (
+      let from  := node_start o node;
+      let to    := node_end   o node;
+      let value := match digit with
+        | 0 -> plain
+        | _ -> code_record (b, v, o, m) (tree_group + 40 * 256) from to plain;
+      let name := scalar_name (b, v, o, m) word |> copy_link (b, v, o, m);
+      let _    := link_literal o v name value;
+      code_record (b, v, o, m) tree_apply from to name
+    )
+
+// The checker gives the type of a negative number to the minus.
+let number_scalar : (bytes, bytes) -> u32 -> u32 -> u32 :=
+  | (o, m) node number -> match code_type o m node with
+    | 0  -> code_type o m number |> number_word_of m
+    | ty -> number_word_of m ty
+
+let negates : bytes -> u32 -> bool :=
+  | o node -> match node_detail o node = 45 with
+    | true  -> node_kind o (first_child o node) = tree_number
+    | false -> false
+
+let copy_raw : (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) node child -> (
+    let start := node_start o node;
+    code_record (b, v, o, m) (load_word o node) start (node_end o node) child
+  )
+
+// The name to which the numbers of a splice link for a scalar, as it stands in an import.
+let scalar_name : (bytes, bytes, bytes, bytes) -> u32 -> u32 :=
+  | (b, v, o, m) word -> match load_word m (code_words + word * 4) with
+    | 0    -> match syntax_source_limit < source_length o + 8 with
+      | true  -> code_grows v m
+      | false -> (
+        let start := prelude_text word |> join_text o v 0;
+        let kind  := tree_name + module_builtin * 256 + word * 16777216;
+        let name  := code_record (b, v, o, m) kind start (source_length o) 0;
+        let _     := store_word m (code_words + word * 4) name;
+        name
+      )
+    | name -> name
+
+let prelude_text : u32 -> bytes :=
+  | word -> match word with
+    | n when n = word_u32 -> "u32"
+    | 3 -> "true"
+    | 4 -> "false"
+    | _ -> scalar_text word
+
+// (let n@8 : t := code; n@8), how the tree has (code : t) too. Without a type the code
+// moves out of its place. The letters of the name are the first ones of what it copies.
+let named_copy :
+  (bytes, bytes, bytes, bytes) -> u32 -> u32 -> u32 -> u32 :=
+  | (b, v, o, m) node ty code -> (
+    let start := node_start o node;
+    let end   := node_end   o node;
+    let (from, to) := match code_ends v m with
+      | true  -> (0, 0)
+      | false -> new_spelling (b, v, o, m) (first_leaf o node);
+    let signature := match ty with
+      | 0 -> code
+      | _ -> (
+        let typed := code_record (b, v, o, m) tree_signature start end ty;
+        let _     := link_literal o v typed code;
+        typed
+      );
+    let named    := tree_name + 256;
+    let name     := code_record (b, v, o, m) named from to 0;
+    let patterns := code_record (b, v, o, m) tree_patterns start start name;
+    let _        := link_literal o v patterns signature;
+    let binding  := code_record (b, v, o, m) tree_binding start end patterns;
+    let result   := code_record (b, v, o, m) named from to 0;
+    let _        := link_literal o v binding result;
+    let sequence := code_record (b, v, o, m) tree_sequence start end binding;
+    code_record (b, v, o, m) (tree_group + 40 * 256) start end sequence
+  )
+
+let first_leaf : bytes -> u32 -> u32 :=
+  | o node -> match node_kind o node with
+    | 1 -> node
+    | 2 -> node
+    | _ -> first_leaf o (first_child o node)
