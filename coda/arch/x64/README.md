@@ -136,7 +136,8 @@ result that takes the register of a call, whose lowering in turns has to equal t
 | `vmul`, `vlt_s`, `vlt_u` (`i64`) | Scalar word ops lane by lane |
 | `vshr_s` (`i64`) | `vshr_u` with sign bit flipped before and after |
 | `i8` shifts | 16-bit shifts on separated low/high bytes |
-| `vlt_u` (other) | `pcmpgtd` with flipped sign bits or saturating `psubus` |
+| `vlt_u` (`i8`) | Compare `pmaxub(x, y)` with `x` and invert. If the result replaces `x`, compare `pminub(x, y)` with `y` instead. |
+| `vlt_u` (`i16`, `i32`) | Saturating `psubusw` or `pcmpgtd` with flipped sign bits |
 | `veq` (`i64`) | Compare both 32-bit halves |
 | `vselect` | `w xor ((v xor w) and m)` |
 | 4-byte `shuffle` | 1–3 of `shufps`/`pshufd`/`unpcklps` ([shuffles.lyr](shuffles.lyr)) |
@@ -179,6 +180,7 @@ A function that needs [`x64.sha`](../../graph/features.md#steps-of-sha-256) keep
 Functions requiring [`x86_64.avx2`](../../graph/features.md) emit AVX; others stay SSE2. Modules using `feature` probe once at [startup](cpu.lyr) (`cpuid` leaf 7 + `xgetbv` OS YMM support) and cache the flag (`linked` does too; C libraries return 0). The same start asks for `x64.sha` (leaf 7 bit 29 of `ebx`, and SSSE3 and SSE4.1 of leaf 1).
 
 - **3-operand VEX ([vex.lyr](vex.lyr)):** Eliminates most operand copies and relaxes memory alignment.
+- **Unsigned comparisons:** `vlt_u` for 8-, 16- and 32-bit lanes uses `vpmaxub`, `vpmaxuw` or `vpmaxud`. The result differs from the first input exactly where that input is smaller. [Unsigned lanes](../../../tests/compiler/coda/graph/modules/unsigned_lanes.coda) checks both operand orders for bytes and the 16-bit mask on the same inputs.
 - **256-bit `ymm` pairs ([joins.lyr](joins.lyr), [pairs.lyr](../../machine/pairs.lyr)):** Adjacent vector ops (as from Lyren `simd f32 8`) fuse into one `ymm` op and one register-allocation pair, starting from two loads (even non-adjacent) through all ops except `i8`/`i64` `vmul`, `i64` `vlt_u`, and byte `shuffle`. Operands from literals, `splat`, or loads fill both halves natively; other halves assemble inline only when paired inputs equal or exceed assemblies (except `vsqrt`/`vdiv`). Values crossing edges, calls, or references stay split (e.g., 8-lane loop sums stay 2 `xmm`s). Loads and stores 16 bytes apart are one access, also with the address of the upper half or up to four other word operations between them ([pairs_beside](../../../tests/compiler/coda/graph/modules/pairs_beside.coda)); adjacent 16-byte stores of adjacent loads or of one broadcast/literal also pair directly into 256-bit copies and fills. A loaded pair that only one bitwise operation reads is its operand in the memory ([wide_folds.lyr](wide_folds.lyr)); spilled pairs use adjacent slots written by one 256-bit store (split stores hurt store-forwarding and slowed the plane engine 11–15%).
 - **Shifts by a number:** The assembler writes a literal for each use, so each of two shifts has its own count, and the second count stands between them. Literals may, and two with the same bits are one count. The pair is then one `vpsrld ymm, ymm, imm8` (or `vpslld`, `vpsrlq`, `vpsraw` and so on) that leaves its operand in place. Counts that differ stay two shifts. A shift by a number of one `xmm` has the same form.
 - **Exit transition:** Functions with pairs emit `vzeroupper` before calls and returns to avoid SSE2 transition stalls.
