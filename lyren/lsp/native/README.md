@@ -136,7 +136,7 @@ Operation 27 sends a byte count, that many bytes of decoded previous ID (0 for f
 
 **Framing and UTF-8.** The host reads through CRLF without reading into the next frame, reusing a 512 KiB body window with a 6-byte router prefix. A router child checks UTF-8 before exec; for larger bodies, the parent drains the frame and forks a validator per window, carrying partial scalars across boundaries. The validator skips 4 ASCII bytes at a time only within a window between complete scalars. Invalid UTF-8 takes precedence over router size errors. Failed phase-one edits discard the entire batch.
 
-**Record store and caching.** The [record store](../../build/native/records.lyr) uses an anonymous file with a dense index of 22 offsets (88 bytes) per open document: URI, snapshot, full-dialect tree image, `lyr lsp dialect` result, local diagnostic items or import verdict, type marks, full layout, S0 layout, lint output, S0 check, S0 type rows, joined source, joined tree, completion key, completion result, verified range reply, folding ranges, document symbols, full semantic tokens, a verified pattern edit, the last importer or local proof publication and the import file index.
+**Record store and caching.** The [record store](../../build/native/records.lyr) uses an anonymous file with a dense index of 25 offsets (100 bytes) per open document: URI, snapshot, full-dialect tree image, `lyr lsp dialect` result, local diagnostic items or import verdict, type marks, full layout, S0 layout, lint output, S0 check, S0 type rows, joined source, joined tree, completion key, completion result, verified range reply, folding ranges, document symbols, full semantic tokens, a verified pattern edit, the last importer or local proof publication, the import file index and three dependent query results.
 - A dependent snapshot with imports uses the S0 check slot for local prelude
   rows. The [router](../snapshots.lyr) chooses one of these checks from the
   source bytes. Operation 29 passes the rows in the diagnostic packet. The
@@ -167,13 +167,13 @@ Operation 27 sends a byte count, that many bytes of decoded previous ID (0 for f
   do not populate this cache. See [proof edits](../../../tests/compiler/lsp/main.lyr)
   and [import edits](../../../tests/compiler/lsp/imports.lyr).
 - Lint on both dialects, ordinary S0 checks and S0 type rows depend only on the source. Cache successful filter results, including empty ones. The router still selects each occurrence and renders each response. [The edit trace](../../../tests/compiler/lsp/main.lyr) changes one byte, closes another document before undo and reopens the original URI with a different type.
-- On dependent sources the S0 type slot holds the last nonempty result of
+- On dependent sources retain the last nonempty result of each kind from
   [renderer operation 13](../render.lyr). At the same byte, hover and
-  definition share a binding. Highlights share references that include the
-  declaration. Uses alone have a separate key. Inlay hints read all facts
+  definition share the S0 type slot. Highlights share references that include the
+  declaration. Uses alone have a separate slot. Inlay hints read all facts
   and the router applies the current range. Every reply uses the current ID.
-  To measure reuse, ask twice each for hover, definition, references with
-  the declaration and highlights at `outcome` in
+  To measure reuse, run hover, highlights, definition and references with
+  the declaration at `outcome` twice in that order in
   [shared_cache.lyr](../../../tests/dependent/shared_cache.lyr). This takes
   two checks for eight requests. See [query tests](../../../tests/compiler/lsp/main.lyr)
   and [range tests](../../../tests/compiler/lsp/hints.lyr).
