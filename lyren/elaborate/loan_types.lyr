@@ -93,12 +93,15 @@ let marks_within : bytes -> u32 -> u32 -> u32 -> u32 :=
         let left := marks_within e part loan depth;
         unite left (marks_within e second loan depth) 1
       )
-      | _ when kind = type_sum     -> (
-        let inside := marks_within e part loan depth;
-        match free_declared e second any_loan free_levels free_types with
-          | 0 -> unite inside hidden 1
-          | _ -> inside
-      )
+      | _ when kind = type_sum     ->
+        match free_declared e second a_function free_levels free_types with
+          | 0 when 0 < depth -> declared_marks e t loan (depth - 1)
+          | _ -> (
+            let inside := marks_within e part loan depth;
+            match free_declared e second any_loan free_levels free_types with
+              | 0 -> unite inside hidden 1
+              | _ -> inside
+          )
       | _ when kind = type_future  -> unite (marks_within e part loan depth) hidden 1
       | _ when kind = type_slice   -> unite (marks_within e part loan depth) loan   1
       | _ when holds_part kind     -> marks_within e part loan depth
@@ -107,6 +110,27 @@ let marks_within : bytes -> u32 -> u32 -> u32 -> u32 :=
       | _ -> match labeled_fields e t with
         | 0 -> hidden
         | _ -> field_marks e (labeled_fields e t) loan (depth - 1) 0
+  )
+
+// The marks of a declared type that holds a function. Its arguments may stand for what
+// this function takes, and no value holds that, so only the parts tell.
+let declared_marks : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e t loan depth -> (
+    let index := type_second e t;
+    match family_record e index with
+      | true  -> field_marks e (fields_of e t) loan depth 0
+      | false -> constructor_marks e t loan depth (first_constructor e index) 0
+  )
+
+let constructor_marks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e t loan depth constructor marks -> (
+    let payload := payload_type e constructor t nowhere;
+    let more    := match payload with
+      | 0 -> marks
+      | _ -> unite marks (marks_within e payload loan depth) 1;
+    match later_constructor e (type_second e t) constructor with
+      | 0    -> more
+      | next -> constructor_marks e t loan depth next more
   )
 
 let field_marks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
@@ -175,7 +199,9 @@ let after_inputs : bytes -> u32 -> u32 -> u32 :=
 // A name may hold a declared function that some arguments were given, whose
 // type has its type parameters solved. The row of a binding keeps the name,
 // which tells it from an earlier binding there, and 64 times the declared type
-// plus the number of those arguments, clause_value for a clause value, or zero.
+// plus the number of those arguments, clause_value for a clause value, or zero. 32 more
+// say that each function among those arguments stores where its type shows it, and that
+// none is left to give, see known_writer.
 let clause_value := 1
 
 let function_row : u32 -> u32 :=
@@ -205,9 +231,22 @@ let held_function : bytes -> bytes -> u32 -> u32 :=
     match true with
       | _ when elaborate_failed e -> 0
       | _ when declared = 0       -> partial_tag b e head argument before
-      | _ when 63 < given         -> 0
-      | _ when rest = type_arrow  -> declared * 64 + given
-      | _                         -> 0
+      | _ when 31 < given         -> 0
+      | _ when opposite (rest = type_arrow) -> 0
+      | _ when opposite (shows_targets b e head (after_inputs e declared before)) ->
+        declared * 64 + given
+      | _ -> declared * 64 + 32 + given
+  )
+
+let shows_targets : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e head callee -> (
+    let found := find_local b e head;
+    let known := match found with
+      | 0 -> true
+      | _ -> known_writer b e head;
+    match known with
+      | true  -> opposite (takes_opaque_writer b e callee (first_argument b head))
+      | false -> false
   )
 
 // The declared type of the function that a head names, or zero, and how many arguments
@@ -228,7 +267,7 @@ let declared_function : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
       | _                                                              -> 0;
     match type_kind e ty = type_arrow with
       | true  -> (ty, 0)
-      | false -> (held / 64, held % 64)
+      | false -> (held / 64, held % 32)
   )
 
 // The type that a declared callee gives after the arguments from argument
@@ -251,84 +290,6 @@ let final_result : bytes -> u32 -> u32 :=
     match type_kind e t = type_arrow with
       | true  -> final_result e (type_second e t)
       | false -> t
-  )
-
-// A function that the callee takes may give the result, whose marks these are, what
-// that function was given, so its inputs add their marks. A loan of a region of its own
-// ends with its call, so a type parameter may not stand for a type that holds one. A
-// type parameter of the function around cannot name that region either. The result keeps
-// no such loan then, and whoever says what the parameter stands for is asked in turn.
-// made is the input type at the use, or zero. Only a call passes on the loan.
-// The callee cannot make a value of a type parameter. Its body checks other results.
-let through_input : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e input made marks -> (
-    let t := resolve e input;
-    let m := resolve e made;
-    let (first, second) := match m with
-      | 0 -> (0, 0)
-      | _ -> (type_first e m, type_second e m);
-    match type_kind e t with
-      | _ when t = 0 -> marks
-      | _ when opposite (elaborate_step e 0) -> marks
-      | 10 -> (
-        let gives := type_second e t;
-        let inner := through_input e gives second marks;
-        let out   := marks_of e gives mark_loan;
-        let into  := marks_of e (type_first e t) mark_loan;
-        let (free, closed) := match second with
-          | 0 -> (false, false)
-          | _ ->
-            (loan_free e second, free_of e (made_in_end e gives second) an_outsider);
-        match true with
-          | _ when free -> marks
-          | _ when opposite (shares_mark out inner 1) -> inner
-          | _ when out % mark_region = 0              -> unite inner into 1
-          | _ when opposite (mask_has into mark_loan) -> unite inner into 1
-          | _ when closed -> unite inner (into - mark_loan) 1
-          | _             -> unite (unite inner into 1) mark_escape 1
-      )
-      | 48 -> through_input e (type_first e t) (last_part e m) marks
-      | _ when holds_second (type_kind e t) ->
-        through_input e (type_second e t) second
-          (through_input e (type_first e t) first marks)
-      | _ when holds_part (type_kind e t)   ->
-        through_input e (type_first e t) first marks
-      | _                                   -> marks
-  )
-
-// What a use gives after the inputs that the declared function takes in turn.
-let made_in_end : bytes -> u32 -> u32 -> u32 :=
-  | e declared made -> (
-    let t := resolve e declared;
-    let m := resolve e made;
-    match true with
-      | _ when opposite (type_kind e t = type_arrow) -> m
-      | _ when opposite (type_kind e m = type_arrow) -> m
-      | _ -> made_in_end e (type_second e t) (type_second e m)
-  )
-
-// The callee was given the first inputs before, whose types in this use are
-// not known any more, and made is its type since.
-let through_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e callee given made marks -> (
-    let t := resolve e callee;
-    let m := resolve e made;
-    let (input, rest, after) := match given with
-      | 0 -> (type_first e m, type_second e m, 0)
-      | _ -> (0, made, given - 1);
-    match type_kind e t = type_arrow with
-      | false -> marks
-      | true  -> through_inputs e (type_second e t) after rest
-        (through_input e (type_first e t) input marks)
-  )
-
-// Every mark that reaches the result through the functions of the inputs.
-let reaching : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e callee given made marks -> (
-    let more := through_inputs e callee given made marks;
-    match more = marks with
-      | true  -> marks
-      | false -> reaching e callee given made more
   )
 
 // Whether a value of this type keeps no loan of what it was computed from.

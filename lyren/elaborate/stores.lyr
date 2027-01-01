@@ -6,7 +6,8 @@
 // callback stores nothing there, which the check of its body ensures. The type
 // of a function does not say what that captured, so storage with room for one
 // takes any loan. Any other callee, cell.set above all, may store each loan
-// that its inputs leave room for.
+// that its inputs leave room for. A function among the inputs may store what the callee
+// hands it, see through_functions.lyr.
 //
 // A local cell takes on loans stored into it, and one bound before the lent
 // place owes that loan until it ends. A store into storage that belongs to a
@@ -168,14 +169,28 @@ let known_writer : bytes -> bytes -> u32 -> bool :=
           | 1 -> true
           | 2 -> false
           | 3 -> true
-          | _ -> opposite (takes_writer e (held / 64))
+          | _ when held / 32 % 2 = 1 -> true
+          | _                        -> opposite (takes_writer e (held / 64))
       )
       | _ -> (
         let declared := held_to b e inner;
         match declared with
+          | 0 when node_kind b inner = tree_apply -> known_partial_writer b e inner
           | 0 -> cell_setter b e inner
           | _ -> opposite (takes_writer e declared)
       )
+  )
+
+// A declared function with some of its arguments is one if each function among these is.
+let known_partial_writer : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
+    let head  := first_child b node;
+    let found := find_local b e head;
+    let (declared, before) := declared_function b e head found;
+    match true with
+      | _ when declared = 0                 -> false
+      | _ when found + held_to b e head = 0 -> false
+      | _ -> shows_targets b e head (after_inputs e declared before)
   )
 
 // Whether a head is the prelude's cell.set.
@@ -208,7 +223,7 @@ let may_write : bytes -> u32 -> bool :=
 let brings_some : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
   | b e argument base n -> match argument with
     | 0 -> false
-    | _ -> match brought e base (argument_number n) 0 0 brings_none with
+    | _ -> match brought e base (argument_number n) (0, 0) 0 brings_none with
       | 0 -> brings_some b e (next_sibling b argument) base (n + 1)
       | _ -> true
 
@@ -252,7 +267,10 @@ let store_inputs : bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32
     let room := match true with
       | _ when into = 0 -> 0
       | _ when held = 0 -> marks_result
-      | _ -> marks_of e (storage_in e (nth_input e held n)) mark_loan % mark_loan;
+      | _ -> (
+        let shown := marks_of e (storage_in e (nth_input e held n)) mark_loan;
+        stored_through e held callee n (shown % mark_loan) % mark_loan
+      );
     let _ := match room with
       | 0 -> 0
       | _ -> (
@@ -261,7 +279,7 @@ let store_inputs : bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32
         let (head, argument, base) := call;
         let target := nth_argument b argument n;
         let ty     := storage_in e (nth_input e callee n);
-        let lent   := brought e base 0 0 room brings_none;
+        let lent   := brought e base 0 (0, 0) room brings_none;
         let _      := match target with
           | 0 -> 0
           | _ -> match lent with
@@ -281,7 +299,7 @@ let store_callee_into :
     let at := node_start b head;
     match storage_of b e into ty with
       | 0 ->
-        store_rows e base (loan_count e) (0, 0, room) (target_local b e into, at)
+        store_rows e base (loan_count e) (0, (0, 0), room) (target_local b e into, at)
       | 1 -> loan_conflict e doubtful at
       | _ -> unsupported e missing_region at
   )
@@ -310,6 +328,19 @@ let shows_none : bytes -> u32 -> u32 -> bool :=
 // The loans that come in with each input from m on and that the storage of
 // input n has room for, by the marks of both. What an input lends gives the
 // storage nothing new.
+// A function may put what it retains there, too. Its type names the regions of a loan
+// that came from a caller.
+let fits_room :
+  bytes -> (u32, u32, u32) -> u32 -> (u32, u32) -> u32 -> bool :=
+  | e call m types room -> (
+    let (_, _, base)    := call;
+    let (input, source) := types;
+    match true with
+      | _ when shares_mark (marks_of e input mark_loan) room 1             -> true
+      | _ when opposite (shares_mark (kept_through e input source) room 1) -> false
+      | _ -> 0 < brought e base (argument_number m) types room brings_none
+  )
+
 let store_sources :
   bytes -> bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b e call callee declared n room m -> (
@@ -320,8 +351,7 @@ let store_sources :
       | _ when loan_free e source -> false
       | _ when m = n              -> opposite lends
       | _ when declared = 0       -> true
-      | _ ->
-        shares_mark (marks_of e (nth_input e declared m) mark_loan) room 1;
+      | _ -> fits_room e call m (nth_input e declared m, source) room;
     let _ := match fits with
       | true  -> store_between b e call callee declared n room m
       | false -> 0;
@@ -338,7 +368,7 @@ let store_between :
     let (head, argument, base) := call;
     let into  := nth_argument b argument n;
     let from  := nth_argument b argument m;
-    let input := nth_input    e declared m;
+    let input := (nth_input e declared m, nth_input e callee m);
     let ty    := storage_in e (nth_input e callee n);
     let named := marks_of e ty mark_loan < mark_loan;
     let lent  := brought e base (argument_number m) input room brings_none;
@@ -457,8 +487,9 @@ let nth_argument : bytes -> u32 -> u32 -> u32 :=
 
 // A transfer and the check that precedes it must select the same rows.
 // A temporary and a dropped place both count as an owner here.
-let fits_store : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
-  | e i flags number input room -> (
+let fits_store : bytes -> u32 -> u32 -> u32 -> (u32, u32) -> u32 -> bool :=
+  | e i flags number types room -> (
+    let (input, _) := types;
     let place := loan_place e i;
     let owner := match true with
       | _ when 0 < loan_holder e i -> 0
@@ -466,7 +497,7 @@ let fits_store : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
       | _ when place = place_temporary -> 1
       | _ when place = place_dropped   -> 1
       | _                              -> lent_owner e i;
-    let (marks, _) := given_marks e input flags;
+    let (marks, _) := given_marks e types flags;
     let fits := match input with
       | 0 -> true
       | _ -> shares_mark marks room 1;
@@ -476,29 +507,30 @@ let fits_store : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
   )
 
 // The rows from i on that came in with an input and that the room fits.
-let brought : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | e i number input room found -> match i < loan_count e with
+let brought : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 -> u32 :=
+  | e i number types room found -> match i < loan_count e with
       | false -> found
       | true  -> (
         let flags    := loan_flags e i;
-        let fits     := fits_store e i flags number input room;
+        let fits     := fits_store e i flags number types room;
         let doubtful := mask_has flags loan_doubtful;
         let next     := match true with
           | _ when opposite fits     -> found
           | _ when opposite doubtful -> brings_loan
           | _ when found = 0         -> brings_perhaps
           | _                        -> found;
-        brought e (i + 1) number input room next
+        brought e (i + 1) number types room next
       )
 
 // Copy matching loans from argument number into local binding holder.
-let store_rows : bytes -> u32 -> u32 -> (u32, u32, u32) -> (u32, u32) -> u32 :=
+let store_rows :
+  bytes -> u32 -> u32 -> (u32, (u32, u32), u32) -> (u32, u32) -> u32 :=
   | e i stop source dst -> match i < stop with
       | false -> 0
       | true  -> (
-        let (number, input, room) := source;
+        let (number, types, room) := source;
         let (holder, at)          := dst;
-        let _ := match fits_store e i (loan_flags e i) number input room with
+        let _ := match fits_store e i (loan_flags e i) number types room with
           | false -> 0
           | true  -> store_one_row e i holder at;
         store_rows e (i + 1) stop source dst

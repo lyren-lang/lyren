@@ -81,6 +81,37 @@ Calls with `state` may store loans into a lent cell or `mut` input. Declared fun
 - Storing a local borrow behind a loan input (`cell.set c (view h)`) is an ownership error; storing into an owned local cell is unsupported (caller loans into owned cells pass).
 - Cells with room for functions (`keep c (| () -> size h)`), hidden captured cells in units with potentially matching `state`/closure calls, partial `cell.set c`, and `cell.get`/`cell.replace` on loan-holding cells are unsupported — **except** owned local cells with texts or [shared loans](updates.md#loans-in-a-place), which track stored views across `set`/`replace`/`get` (`cell_call` in [cells.lyr](cells.lyr), [MEM.BORROW.610–628](../.x/tests/ownership/borrows/cell_texts.lyr)). Type parameter `a` in `cell a` gets a [loanless](loanless.lyr) note ([cell_of_letter_keeps_loan](../../tests/soundness/ownership/cell_of_letter_keeps_loan.lyr) -> `unsupported region`).
 
+### Functions among the inputs
+
+A callee cannot look into a type parameter, but it may hand the value to a function that
+it takes. In
+
+```lyren
+let run : (a -> b -> () / e) -> a -> b -> () / e :=
+  | f x p -> f x p
+```
+
+`run set b p` may store what `b` lends in the cell `p`, though no input of `run` shows
+one. So [through_functions.lyr](through_functions.lyr) reads the types of these functions
+too, also in components, record fields and payloads. A function may put each of its
+inputs, and what it retains, into
+
+- its result,
+- the storage that it is handed, by the type of this use, and
+- the failures that it names.
+
+What one of them gives may go into another, so the walk ends when it finds nothing new.
+This tells which loans the result, a failure and each storage of the call may hold. Any
+loan may go through a function that lies deeper than three declared types. Attacks:
+[a vec](../../tests/soundness/ownership/stored_by_callback_in_vec.lyr),
+[a letter](../../tests/soundness/ownership/stored_by_callback_in_letter.lyr),
+[a retained loan](../../tests/soundness/ownership/stored_by_partial_callback.lyr),
+[a record](../../tests/soundness/ownership/stored_by_callback_in_record.lyr),
+[a sum](../../tests/soundness/ownership/stored_by_callback_in_sum.lyr),
+[a cell of the callee](../../tests/soundness/ownership/stored_by_callback_in_own_cell.lyr)
+and [a failure](../../tests/soundness/ownership/raised_by_callback.lyr)
+([EFF.FAIL.472 and 473](../.x/tests/effects/failure/raised.lyr)).
+
 ## Loan endings and paths
 
 Moving or exclusively lending an owner invalidates shared loans; any use invalidates exclusive loans. Errors report at the invalidating use only if a loan holder is used later (unassigned values and dropped pending futures or [once-at-most closures](calls.md) always count as used). Guards invalidate loans for all later arms; arm bodies are mutually exclusive. Values and raised errors cannot leave a scope/clause/sequence with a loan of local bindings or computed temporaries.
