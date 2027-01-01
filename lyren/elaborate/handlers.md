@@ -30,6 +30,9 @@ let main : () -> u32 :=
 | `let _ := with h;` (any other handler) and `let _ := with defer e;` ([delayed cleanup](results.md#delayed-cleanup)) | Yes | Yes |
 | Storing or passing `k`, or an operation with `async` | No (`unsupported`) | No |
 
+What a [type for a stored `k`](../../tests/soundness/sources/effect_papers.md#a-type-for-a-stored-rest)
+would have to say, and how these rules compare with three papers, stands with the attacks.
+
 ## Limits and borrow rules
 
 - **Plain data crossing**: operation inputs and answers must be plain data (numbers, bools, texts, bytes, and products/options/results/records/sums of them). No loans, functions, boxes, recursive sums, or type parameters cross to a handler except entry parameters and borrowed vecs of `pour_input`, `pour_file`, `pour_open`, `pour_random` (a clause may append bytes before `k`).

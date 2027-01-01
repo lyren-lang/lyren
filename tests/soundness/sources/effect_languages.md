@@ -12,7 +12,8 @@ for Lyren. Read on 25 December 2026:
 | `flix/flix` | 32 that say unsound or sound: titles, and the beginning of 11 texts |
 | `matijapretnar/eff`, `frank-lang/frank` | All 41 and 4: titles |
 
-Not read: the discussions, the repairs and the tests of these compilers.
+Not read: the discussions, the repairs and the tests of these compilers. What papers say
+about rests, owners and regions stands in [effect_papers.md](effect_papers.md).
 
 The names are files of [effects](../effects), [types](../types),
 [ownership](../ownership) and [numbers](../numbers). "Absent" says that Lyren lacks the
