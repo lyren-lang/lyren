@@ -71,6 +71,16 @@ literal without holes lies in no arena and is free to leave
 
 The arena ends with the scope of `alloc (arena n)`, or with the name that owns it. One that
 is an input of the function shows no end, so its text may not leave the function.
+A failure goes to an attempt that surely takes it: a bare `attempt`, or `attempt string`
+where the text is the whole payload. Any other one is passed
+([pair](../../tests/soundness/ownership/text_with_hole_raised_in_pair.lyr)), and a row
+with `fail` and no payload has room for a text
+([unnamed](../../tests/soundness/ownership/text_with_hole_raised_unnamed.lyr)).
+The walk looks names up where the text was made. If a pattern in between binds such a
+name again, the walk does not tell
+([function](../../tests/soundness/ownership/text_with_hole_function_hidden.lyr)).
+A function that reads the text may do so if a `let` names it and each use calls it in the
+scope ([captured](../../tests/soundness/ownership/text_with_hole_captured_twin.lyr)).
 What a call gives takes the same way, but a call that may let a text go is only
 unsupported, since its type does not tell whether the arena served it. The programs
 [text_with_hole](../../tests/soundness/ownership/text_with_hole_named.lyr) go through

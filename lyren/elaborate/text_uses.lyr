@@ -5,36 +5,38 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 
 // Where the text goes that a let gives to a name. A wildcard drops it at once.
-let named_text : bytes -> bytes -> u32 -> (u32, bool) -> u32 -> text_end :=
+let named_text : bytes -> bytes -> u32 -> text_walk -> u32 -> text_end :=
   | b e binding served depth -> (
-    let (owner, _) := served;
+    let text_walk (owner, made, _, alone) := served;
     let name := first_child b (first_child b binding);
     let end  := last_sibling b binding;
     match true with
       | _ when 0 < next_sibling b name -> text_unclear
       | _ when end < binding + 1       -> text_unclear
       | _ -> (
-        let span := (end, node_start b binding);
-        let next := binding + 20;
+        let span  := (end, node_start b binding);
+        let next  := binding + 20;
+        let moved := text_walk (owner, made, false, alone);
         match true with
           | _ when wildcard b name -> text_stays
           | _ when node_is b name tree_name ->
-            used_text b e next name span (owner, false) depth text_stays
+            used_text b e next name span moved depth text_stays
           | _ when binder_keeps b e name next span served depth -> text_stays
           | _                                                   -> text_unclear
       )
   )
 
 // Each use of the name up to the end of its scope. Some only read the text, and the one
-// that moves it tells where it goes, unless a write put another text there first. A label
-// of the same spelling is no use, and a later let of the same name hides this one behind
-// its value. The scope ends with the last expression, whose holes come behind it, and
-// what follows starts no later than the binding.
+// that moves it tells where it goes, unless a write put another text there first. A
+// label of the same spelling is no use, and a later let of the same name hides this one
+// behind its value. The scope ends with the last expression, whose holes come behind
+// it, and what follows starts no later than the binding.
 let used_text :
-  bytes -> bytes -> u32 -> u32 -> (u32, u32) -> (u32, bool) -> u32 -> text_end ->
+  bytes -> bytes -> u32 -> u32 -> (u32, u32) -> text_walk -> u32 -> text_end ->
     text_end :=
   | b e node name span served depth found -> (
     let (end, start) := span;
+    let text_walk (_, made, _, _) := served;
     let next := node + 20;
     match true with
       | _ when ends_scope b node span        -> found
@@ -44,8 +46,6 @@ let used_text :
       | _ when opposite (same_name b node name) ->
         used_text b e next name span served depth found
       | _ when labels_part b node ->
-        used_text b e next name span served depth found
-      | _ when only_reads_text b e node     ->
         used_text b e next name span served depth found
       | _ when 0 < bound_again b e node end -> (
         let until := (node, node_start b (bound_again b e node end));
@@ -57,7 +57,10 @@ let used_text :
           | true  -> text_stays
           | false -> text_unclear
       )
-      | _ when opposite (runs_here b e node start) -> text_unclear
+      | _ when opposite (reads_here b e node start made) -> text_unclear
+      | _ when only_reads_text b e node made ->
+        used_text b e next name span served depth found
+      | _ when opposite (runs_here b e node start made) -> text_unclear
       | _ -> match text_goes b e node served depth with
         | text_stays   -> used_text b e next name span served depth found
         | text_leaves  -> used_text b e next name span served depth text_leaves
@@ -78,17 +81,18 @@ let bound_again : bytes -> bytes -> u32 -> u32 -> u32 :=
   )
 
 // string.view s, an operand or the hole of a text.
-let only_reads_text : bytes -> bytes -> u32 -> bool :=
-  | b e node -> (
+let only_reads_text : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node made -> (
     let around := holder_of b e node (node + 20);
     let head   := unwrapped b (first_child b around);
     match node_kind b around with
       | _ when around = 0       -> false
       | k when k = hole_of_text -> true
       | k when k = tree_infix   -> true
-      | k when k = tree_apply -> match first_child b around = node with
-        | true  -> false
-        | false -> views_text b e head
+      | k when k = tree_apply -> match true with
+        | _ when first_child b around = node        -> false
+        | _ when opposite (means_now b e head made) -> false
+        | _                                         -> views_text b e head
       | _                     -> false
   )
 
@@ -135,19 +139,21 @@ let has_child : bytes -> u32 -> u32 -> bool :=
     | _                   -> has_child b (next_sibling b child) node
 
 let parent_of : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b node kind child -> match node_is b node kind with
-    | true  -> first_child b node = child
-    | false -> false
+  | b node kind child -> match true with
+    | _ when node = 0            -> false
+    | _ when node_is b node kind -> first_child b node = child
+    | _                          -> false
 
-// Whether a call takes a text that then ends in it, since the result has no room for one.
+// Whether a call takes a text that then ends in it, since the result has no room for
+// one.
 let ends_text : bytes -> bytes -> u32 -> u32 -> bool :=
   | b e call input -> match type_taking b e call input with
     | 0  -> false
     | ty -> bare_value e ty 0
 
 // What a call gives that takes a text and may put it nowhere but into this result, or
-// zero. The function is a declared one, which holds nothing of the scope. Its row has no
-// state, so it stores the text nowhere, and no failure has room for one.
+// zero. The function is a declared one, which holds nothing of the scope. Its row has
+// no state, so it stores the text nowhere, and no failure has room for one.
 let type_taking : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e call input -> (
     let head := unwrapped b (first_child b call);
@@ -181,13 +187,16 @@ let type_past_inputs : bytes -> bytes -> u32 -> u32 -> u32 :=
           | false -> 0
   )
 
-// Whether what a row names can happen without a place for the text to go.
+// Whether what a row names can happen without a place for the text to go. A failure
+// that names no payload may carry any value, so also the text. None of the other
+// effects here takes a value out of the call.
 let bare_row : bytes -> u32 -> bool :=
   | e word -> (
     let harmless := effect_log + effect_fail + effect_diverge + effect_alloc;
-    match mask_within (effect_bits word) harmless 1 with
-      | true  -> bare_names e (names_of word)
-      | false -> false
+    match true with
+      | _ when opposite (mask_within (effect_bits word) harmless 1) -> false
+      | _ when unnamed e word effect_fail -> false
+      | _                                 -> bare_names e (names_of word)
   )
 
 let bare_names : bytes -> u32 -> bool :=
@@ -237,8 +246,8 @@ let ends_scope : bytes -> u32 -> (u32, u32) -> bool :=
 
 // Whether an expression runs within the scope that begins at start, and no function,
 // future or handler takes it along.
-let runs_here : bytes -> bytes -> u32 -> u32 -> bool :=
-  | b e node start -> (
+let runs_here : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e node start made -> (
     let around := holder_of b e node (node + 20);
     let goes   := match node_kind b around with
       | k when k = tree_apply      -> calls_in_place b e around
@@ -252,16 +261,93 @@ let runs_here : bytes -> bytes -> u32 -> u32 -> bool :=
       | k when k = tree_clause     -> true
       | k when k = tree_clauses    -> arms_of_match b e around
       | k when k = tree_match      -> true
-      | k when k = tree_scope -> match installs_alloc b e around with
-        | true  -> true
-        | false -> installs_attempt b e around
-      | _                     -> false;
+      | k when k = tree_scope      -> scope_in_place b e around made
+      | _                          -> false;
     match true with
       | _ when around = 0    -> false
       | _ when opposite goes -> false
-      | _ when start < node_start b around -> runs_here b e around start
+      | _ when start < node_start b around -> runs_here b e around start made
       | _                                  -> true
   )
+
+let scope_in_place : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e scope made -> match installs_alloc b e scope made with
+    | true  -> true
+    | false -> installs_attempt b e scope made
+
+// The same for an expression that only reads the text, which may stand in any other one
+// that does not delay it. A function delays it until its calls, so each of them has to
+// run here, too.
+let reads_here : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e node start made -> (
+    let around := match node_is b node hole_of_text with
+      | true  -> literal_around b e node (node - 20)
+      | false -> holder_of b e node (node + 20);
+    let runs := match node_kind b around with
+      | k when k = tree_apply   -> making_word b e (first_child b around) = 0
+      | k when k = tree_scope   -> scope_in_place b e around made
+      | k when k = tree_clauses -> match arms_of_match b e around with
+        | true  -> true
+        | false -> called_here b e around made
+      | _                       -> true;
+    match true with
+      | _ when around = 0    -> false
+      | _ when opposite runs -> false
+      | _ when start < node_start b around -> reads_here b e around start made
+      | _                                  -> true
+  )
+
+// The literal that a hole belongs to. Unlike any other holder it comes before its
+// parts.
+let literal_around : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e hole node -> match true with
+    | _ when node < syntax_node_base       -> 0
+    | _ when opposite (elaborate_step e 0) -> 0
+    | _ when node_is_not b node tree_text  -> literal_around b e hole (node - 20)
+    | _ when has_child b (first_child b node) hole -> node
+    | _ -> literal_around b e hole (node - 20)
+
+// Whether a let names a function and each use of that name calls it in place.
+let called_here : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e function made -> (
+    let binding := value_holder b e function;
+    let name    := first_child b (first_child b binding);
+    match true with
+      | _ when binding = 0 -> false
+      | _ when node_is_not b name tree_name -> false
+      | _ when 0 < next_sibling b name      -> false
+      | _ -> (
+        let span := (last_sibling b binding, node_start b binding);
+        calls_here b e (binding + 20) name span made
+      )
+  )
+
+// The let that gives this value to its pattern, or zero.
+let value_holder : bytes -> bytes -> u32 -> u32 :=
+  | b e value -> match holder_of b e value (value + 20) with
+    | 0 -> 0
+    | around when node_is     b around tree_group   -> value_holder b e around
+    | around when node_is_not b around tree_binding -> 0
+    | around -> match value_given b around = value with
+      | true  -> around
+      | false -> 0
+
+let calls_here : bytes -> bytes -> u32 -> u32 -> (u32, u32) -> u32 -> bool :=
+  | b e node name span made -> (
+    let (_, start) := span;
+    let next := node + 20;
+    match true with
+      | _ when ends_scope b node span           -> true
+      | _ when opposite (elaborate_step e 0)    -> false
+      | _ when node_is_not b node tree_name     -> calls_here b e next name span made
+      | _ when opposite (same_name b node name) -> calls_here b e next name span made
+      | _ when opposite (heads_call b e node)   -> false
+      | _ when opposite (reads_here b e node start made) -> false
+      | _ -> calls_here b e next name span made
+  )
+
+let heads_call : bytes -> bytes -> u32 -> bool :=
+  | b e node -> parent_of b (holder_of b e node (node + 20)) tree_apply node
 
 // The arms of a match stand in clauses as those of a function do.
 let arms_of_match : bytes -> bytes -> u32 -> bool :=
@@ -275,7 +361,7 @@ let calls_in_place : bytes -> bytes -> u32 -> bool :=
   | b e call -> (
     let head := unwrapped b (first_child b call);
     match true with
-      | _ when wraps_text b e head             -> true
+      | _ when wraps_text b e head call        -> true
       | _ when views_text b e head             -> true
       | _ when writes_line b e head            -> true
       | _ when places_text b call              -> true
@@ -299,4 +385,56 @@ let writes_line : bytes -> bytes -> u32 -> bool :=
     match writes_text code with
       | true  -> prelude_head b e head code
       | false -> false
+  )
+
+// The walk looks names up where the text was made, and some of them stand behind it. A
+// let, a clause or an arm in between may bind one again. Whether the name that a head
+// begins with still means what it does at the node made.
+let means_now : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e head made -> match node_kind b head with
+    | k when k = tree_name   -> keeps_meaning b e head (made + 20)
+    | k when k = tree_select -> means_now b e (unwrapped b (first_child b head)) made
+    | _                      -> true
+
+let means_word : bytes -> bytes -> u32 -> u32 -> u32 -> bool :=
+  | b e head word made -> match prelude_head b e head word with
+    | true  -> means_now b e head made
+    | false -> false
+
+let keeps_meaning : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e name node -> match true with
+    | _ when opposite (node < name)           -> true
+    | _ when opposite (elaborate_step e 0)    -> false
+    | _ when node_is_not b node tree_name     -> keeps_meaning b e name (node + 20)
+    | _ when opposite (same_name b node name) -> keeps_meaning b e name (node + 20)
+    | _ when binds_later b e node (names_constructor_now b e node) -> false
+    | _ -> keeps_meaning b e name (node + 20)
+
+// Whether a name stands where a pattern binds it. An arm and a clause read a
+// constructor as such, which a let and an ascription bind as any other name.
+let binds_later : bytes -> bytes -> u32 -> bool -> bool :=
+  | b e node case -> (
+    let around := holder_of b e node (node + 20);
+    let first  := first_child b around = node;
+    match node_kind b around with
+      | _ when around = 0        -> true
+      | k when k = tree_clause   -> false
+      | k when k = tree_clauses  -> false
+      | k when k = tree_binding  -> false
+      | k when k = tree_sequence -> false
+      | k when k = tree_match    -> false
+      | k when k = tree_scope    -> false
+      | k when k = tree_apply -> match first with
+        | true  -> false
+        | false -> binds_later b e around case
+      | k when k = tree_assignment -> match first with
+        | true  -> false
+        | false -> binds_later b e around case
+      | k when k = tree_ascription -> match first with
+        | true  -> binds_later b e around false
+        | false -> false
+      | k when k = tree_patterns   -> match case with
+        | false -> true
+        | true  -> parent_of b (holder_of b e around (around + 20)) tree_binding around
+      | _                          -> binds_later b e around case
   )
