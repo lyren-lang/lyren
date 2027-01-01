@@ -287,7 +287,7 @@ For `checker := next`:
 | `coverage` | `missing_case` (`RUN.UNIT.009`), `unreached_clause` (`TYP.CLAUSE.022`, `TYP.MATCH.379`) |
 | `usage` | `erased_use` (`TYP.ERASE.026`), `repeated_linear`/`missing_use` (`TYP.USAGE.021`, `023`), `retained_index` (`INF.INDEX.034`) |
 | `effect` | Unlisted effect (`EFF.STATE.002`), `effect_mismatch` (`EFF.JOIN.003`), `unhandled_failure` (`EFF.FAIL.132`), `missing_unsafe` (`MEM.ADDR.008`), `unstable_failure_set` (`EFF.FAIL.054`), `callback` (`ABI.EDGE.004`) |
-| `decision` / `operator` / `literal` | `undecidable_guard` -> `decision` (`PRF.REL.028`); `unbound_operator`/`precedence_cycle`/`unrelated_groups`/`unknown_operator`/`duplicate_operator`/`reserved_token`/`non_associative` -> `operator` (`PRF.REL.031`, `INF.GROUP.009`, `006`, `601`, `603`, `010`, `011`); `invalid_escape` -> `literal` (`SYN.LIT.413`) |
+| `decision` / `operator` / `literal` | `undecidable_guard` -> `decision` (`PRF.REL.028`); `unbound_operator`/`precedence_cycle`/`unrelated_groups`/`invalid_associativity`/`unknown_operator`/`duplicate_operator`/`reserved_token`/`non_associative` -> `operator` (`PRF.REL.031`, `INF.GROUP.009`, `006`, `034`, `601`, `603`, `010`, `011`); `invalid_escape` -> `literal` (`SYN.LIT.413`) |
 
 Unsupported features, exhausted limits, or false rejections never earn a pass.
 

@@ -71,11 +71,16 @@ that application before the argument that resolves the choice arrives.
 
 ## What runs today
 
-The full front end accepts notation at the top level of each [module](modules.md). A
-module that declares some may not bind the name of a group or of a descriptor itself, as
-`sum` or `left`, also not by an import. Import it as `let env.sums.(total := sum)`.
-Each group names one lower and one upper bound. It can refer to a later
-group. The parser checks transitive reachability and rejects cycles.
+The full front end collects groups and operators across each [module](modules.md).
+A block can bind an operator for the steps after its declaration. Nested blocks
+inherit that binding and may shadow it. Closing a block restores the previous
+group and function. Local operators cannot be imported.
+
+Each bound names one group, possibly declared later, or is `()` for no constraint
+on that side. A module can give a group or associativity another name with a
+plain alias, including `let {self} sum := top` or `let {self} nonassoc := left`.
+The header pass follows those names before checking cycles and transitive order.
+A value or import that hides a descriptor still needs another name.
 Two distinct groups between the same bounds have no relative order.
 Use parentheses when that order would change the tree. A group marked
 `nonassoc` also needs parentheses for repeated uses.
@@ -84,8 +89,8 @@ There is space for 24 groups and 32 fresh mathematical symbols in
 U+2200–U+22FF or U+2A00–U+2AFF, and for 128 symbols with those that modules import. Each mixfix symbol can introduce one to
 six continuation words. The target must directly declare a function
 with one input per hole in every clause, including when the operator is
-unused. Built-in signs keep their grammar. Local syntax
-declarations and imports of a group by its name remain open work.
+unused. Built-in signs keep their grammar. Local precedence groups and imports
+of a group by its name remain open work.
 
 A hole of a string takes no declared operator yet, as in `"${1 ⊗ 2}"`: its tokens are read
 apart from those that the header pass knows. Bind the value to a name in front of the
@@ -145,37 +150,36 @@ depends on the operators.
 | `x ∈ 3` without the `to` of its pattern, also if the next declaration is `let to` | the sign |
 | A second declaration of one sign | its sign |
 | `(_:=_)`, `(_ + _)` or another token of the grammar as an operator | the token |
-| A declaration of an operator inside an expression | its sign |
+| A local operator with a visibility scope | its sign |
+| An unknown or invalid associativity | the descriptor |
 | A sign that no declaration makes an operator, beside others that are | the sign |
 | A target that is no function with one input per hole | its name |
 | A group that no declaration gives | its name |
-| A binding of `sum`, `left`, `operator` or the name of a group in a module that declares operators, also by an import | the name |
+| A conflicting binding of `sum`, `left`, `operator` or the name of a group in a module that declares operators, also by an import | the name |
 | `(_∈_to_)`, which reads as the sign and the name `_to_` | its parenthesis |
 
 [break_rule](../syntax/expressions.lyr) keeps the rule and its span while the
 unit is read. The parse filter puts them in front of the declarations of the
 tree as an error node, and [notations.lyr](../lsp/notations.lyr) has the
-messages. A group with its fields in another order or without a known associativity has
-none yet, and gets the errors of a unit without operators.
+messages. A group with its fields in another order has no such message yet.
+It gets the errors of a unit without operators.
 
 [refuse_recovered](refusals.lyr) answers `rejected operator` at the token for a cycle,
 two groups without an order, a repeated `nonassoc` operator or a token of the grammar
-claimed as an operator. It also rejects a sign with no meaning or two meanings in the
-same module. The [import cases](../.x/tests/inference/operators/imports.lyr) check both
+claimed as an operator. It also rejects an invalid associativity and a sign with
+no meaning or two meanings in the same scope. The [import cases](../.x/tests/inference/operators/imports.lyr) check both
 the parser's reason and the checker's location. Other N29 findings stay
 `unsupported tree`, since they can also stop a valid unit the parser does not read yet.
 
 The header pass has to know what each name in a group means before it judges the order,
 so these units are `unsupported tree` as well:
 
-- A declaration inside a block may give a sign another group.
-- A binding of `sum`, `left` or another descriptor changes its meaning, with any scope,
-  as `let {self} sum := top`.
+- A value or import can hide a descriptor without naming another one.
 - A top-level pattern that is no name may bind such a name.
 - A constructor may be named `precedence`. Its values are no groups.
 
-[Groups](../.x/tests/inference/operators/groups.lyr) has the rejections and [group
-scopes](../.x/tests/inference/operators/group_scopes.lyr) the valid units. With a comma,
+[Groups](../.x/tests/inference/operators/groups.lyr) and [group
+scopes](../.x/tests/inference/operators/group_scopes.lyr) cover both outcomes. With a comma,
 a colon or a bar, as in `(_ | _)`, the parentheses may hold an ordinary pattern, so that
 stays an error of the parser.
 

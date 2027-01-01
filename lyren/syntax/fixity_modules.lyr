@@ -14,6 +14,7 @@ let env.s0.mem.(alloc, bytes)
 // the last module still has path zero. A module may own just one kind.
 let fx_leave : bytes -> u32 -> u32 :=
   | b path -> (
+    let _ := fx_own b path (fx_alias 0 + 8) (fx_alias (load_word b fx_aliases) + 8) 16;
     let _ := fx_own b path (fx_op 0 + 16) (fx_op (load_word b fx_ops) + 16) 32;
     fx_own b path (fx_group 13 + 8) (fx_group (load_word b fx_count) + 8) 16
   )
@@ -135,6 +136,7 @@ let fx_take : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         let _ := store_word b (row + 12) ((end - i) / 2);
         let _ := store_word b (row + 16) path;
         let _ := store_word b (row + 20) list;
+        let _ := store_word b (row + 28) 0;
         store_word b fx_rows (n + 1)
       )
   )
@@ -187,6 +189,8 @@ let fx_given : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let row  := fx_op at;
       let from := load_word b row;
       match true with
+        | _ when 0 < load_word b (row + 28) ->
+          fx_given b i end list path (at + 1)
         | _ when opposite (load_word b (row + 4) - from = end - i) ->
           fx_given b i end list path (at + 1)
         | _ when opposite (fx_alike b i from (end - i)) ->
@@ -332,3 +336,177 @@ let fx_once : bytes -> u32 -> u32 -> u32 :=
       root
     )
     | _                -> 0
+
+// A name that the module of a descriptor binds itself, by a declaration or an import,
+// is no prelude descriptor there. Check both earlier and later declarations before
+// erasing a header.
+let fx_validate : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i depth path -> match true with
+    | _ when 0 < repairs b         -> 0
+    | _ when token_count b < i + 4 -> 0
+    | _ when token_kind b i = 5 -> (
+      let head   := fx_head b i;
+      let closed := fx_header_path b i;
+      match true with
+        | _ when token_count b < head + 2 -> 0
+        | _ when 0 < depth                -> fx_validate b (i + 1) depth path
+        | _ when 0 < closed -> fx_validate b closed 0 (fx_section b closed)
+        | _ when opposite (fx_declares b path) -> fx_validate b (i + 1) 0 path
+        | _ when fx_word b head "env" ->
+          fx_behind b head (fx_import b head path) path
+        | _ when token_kind b (head + 1) = 46  -> fx_validate b (i + 1) 0 path
+        | _ when opposite (fx_binds b head)    -> fx_bad b head
+        | _ when fx_syntax_alias b i head path -> fx_validate b (head + 3) 0 path
+        | _ when fx_shadowed b head path       -> fx_break b head broken_name
+        | _                                    -> fx_validate b (i + 1) 0 path
+    )
+    | _ -> fx_validate b (i + 1) (depth_after (token_kind b i) depth) path
+
+// Whether a let binds one name or an operator. Any other pattern may bind the name of a
+// group or of a descriptor where this pass does not see it.
+let fx_binds : bytes -> u32 -> bool :=
+  | b head -> match token_kind b head with
+    | 1  -> true
+    | 40 -> fx_hole b (head + 1)
+    | _  -> false
+
+let fx_behind : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b head next path -> match next with
+    | 0 -> fx_bad b head
+    | _ -> fx_validate b next 0 path
+
+// The token behind an import that binds no name of a descriptor, as env.demo.text or
+// env.core.(num.(word := u32), text), or zero.
+let fx_import : bytes -> u32 -> u32 -> u32 :=
+  | b head path -> (
+    let end := fx_path_end b (head + 1);
+    match token_kind b end with
+      | 46 -> fx_imported b (end + 2) path
+      | 9  -> end + 1
+      | _ when fx_shadowed b (end - 1) path -> fx_taken b (end - 1)
+      | _                                   -> end
+  )
+
+let fx_imported : bytes -> u32 -> u32 -> u32 :=
+  | b i path -> match token_kind b i with
+    | 41 -> i + 1
+    | 44 -> fx_imported b (i + 1) path
+    | 40 -> match fx_tail b (i + 4) 0 with
+      | 0   -> 0
+      | end -> fx_imported b (end + 1) path
+    | 1 when token_kind b (i + 1) = 46 -> (
+      let end := fx_path_end b (i + 1);
+      match token_kind b end with
+        | 46 -> match fx_imported b (end + 2) path with
+          | 0    -> 0
+          | next -> fx_imported b next path
+        | _ when fx_shadowed b (end - 1) path -> fx_taken b (end - 1)
+        | _                                   -> fx_imported b end path
+    )
+    | 1 -> match fx_shadowed b i path with
+      | true  -> fx_taken b i
+      | false -> match token_kind b (i + 1) with
+        | 9 -> fx_imported b (i + 3) path
+        | _ -> fx_imported b (i + 1) path
+    | _ -> 0
+
+// An import that binds the name at i ends the pass, so no token follows it.
+let fx_taken : bytes -> u32 -> u32 :=
+  | b i -> (
+    let _ := fx_break b i broken_name;
+    0
+  )
+
+let fx_shadowed : bytes -> u32 -> u32 -> bool :=
+  | b head path -> match true with
+    | _ when fx_word b head "operator"   -> true
+    | _ when fx_word b head "mixfix"     -> true
+    | _ when fx_word b head "precedence" -> true
+    | _ when 0 < fx_assoc b head         -> true
+    | _ -> match fx_id b head path with
+      | 0             -> 0 < fx_meaning b head path
+      | g when g < 13 -> true
+      | g             -> opposite (head = load_word b (fx_group g))
+
+// Before reread starts, its 65,536 note bytes can hold 4,096 candidate
+// aliases. Keep ordinary value aliases unless the chain ends at a group
+// or an associativity descriptor. Collect before following forward names.
+let fx_alias : u32 -> u32 :=
+  | n -> syntax_table_base + 9328 + n * 16
+
+let fx_plain_alias : bytes -> u32 -> bool :=
+  | b head -> match true with
+    | _ when token_count b < head + 4               -> false
+    | _ when opposite (token_kind b head = 1)       -> false
+    | _ when opposite (token_kind b (head + 1) = 9) -> false
+    | _ when opposite (token_kind b (head + 2) = 1) -> false
+    | _                                             -> fx_boundary b (head + 3)
+
+let fx_remember : bytes -> u32 -> u32 -> u32 :=
+  | b start head -> match load_word b fx_aliases with
+    | 4096 -> fx_bad b head
+    | n    -> (
+      let row := fx_alias n;
+      let _   := fx_forms b head;
+      let _   := store_word b row head;
+      let _   := store_word b (row + 4)  start;
+      let _   := store_word b (row + 8)  0;
+      let _   := store_word b (row + 12) 0;
+      let _   := store_word b fx_aliases (n + 1);
+      fx_collect b (head + 3) 0
+    )
+
+let fx_alias_named : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i path n -> match true with
+    | _ when n = load_word b fx_aliases -> 0
+    | _ when load_word b fx_budget = 0  -> (let _ := fx_bad b i; 0)
+    | _ -> (
+      let row := fx_alias n;
+      let _   := store_word b fx_budget (load_word b fx_budget - 1);
+      match true with
+        | _ when opposite (load_word b (row + 8) = path) ->
+          fx_alias_named b i path (n + 1)
+        | _ when fx_group_name b i (load_word b row)     -> row
+        | _ -> fx_alias_named b i path (n + 1)
+    )
+
+// Descriptor numbers 2..4 are disjoint from the named groups (10 and up).
+let fx_meaning : bytes -> u32 -> u32 -> u32 :=
+  | b i path -> fx_follow_name b i path (load_word b fx_aliases)
+
+let fx_follow_name : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b i path left -> match fx_alias_named b i path 0 with
+    | 0 -> match fx_assoc b i with
+      | 0     -> fx_id b i path
+      | assoc -> assoc
+    | _ when left = 0 -> 0
+    | row -> match load_word b (row + 12) with
+      | 0       -> fx_follow_name b (load_word b row + 2) path (left - 1)
+      | meaning -> meaning
+
+let fx_syntax_alias : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b start head path -> match true with
+    | _ when opposite (fx_plain_alias b head) -> false
+    | _ when fx_word b head "operator"        -> false
+    | _ when fx_word b head "mixfix"          -> false
+    | _ when fx_word b head "precedence"      -> false
+    | _ when 0 < fx_search b head path 13     -> false
+    | _ -> match fx_alias_named b head path 0 with
+      | 0 -> false
+      | row when load_word b (row + 4) = start -> (
+        let meaning := fx_meaning b (head + 2) path;
+        let _       := store_word b (row + 12) meaning;
+        0 < meaning
+      )
+      | _                                      -> false
+
+let fx_hide : bytes -> u32 -> u32 :=
+  | b n -> match n = load_word b fx_aliases with
+    | true  -> 0
+    | false -> (
+      let row := fx_alias n;
+      let _   := match load_word b (row + 12) with
+        | 0 -> 0
+        | _ -> fx_skip b (load_word b (row + 4)) (load_word b row + 3);
+      fx_hide b (n + 1)
+    )
