@@ -303,42 +303,57 @@ let local_behind : bytes -> bytes -> u32 -> u32 :=
       | _ -> local_behind b e (first_child b place)
   )
 
-// Compare the first label so that taking a descendant also conflicts.
+// A copied cleanup and the move refer to the same local. Align their
+// depths, then compare all the labels of the shorter path. Only a
+// different label establishes that the two fields are disjoint.
+let field_depth : bytes -> u32 -> u32 :=
+  | b node -> match selects b node with
+    | false -> 0
+    | true  -> 1 + field_depth b (unwrapped b (first_child b node))
+
+let fields_overlap : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b e one other left right -> match true with
+    | _ when left = 0  -> true
+    | _ when right = 0 -> true
+    | _ when opposite (elaborate_step e (node_start b one)) -> true
+    | _ -> (
+      let first  := unwrapped b (first_child b one);
+      let second := unwrapped b (first_child b other);
+      match true with
+        | _ when left < right -> fields_overlap b e one second left (right - 1)
+        | _ when right < left -> fields_overlap b e first other (left - 1) right
+        | _ when same_name b (second_child b one) (second_child b other) ->
+          fields_overlap b e first second (left - 1) (right - 1)
+        | _                                                              -> false
+    )
+
 let required_by_calls : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node calls -> match calls with
     | 0 -> 0
-    | _ -> (
-      let base := unwrapped b (first_child b node);
-      match node_kind b base = tree_select with
-        | true  -> required_by_calls b e base calls
-        | false -> match scan_requirements b e node calls 0 with
-          | found when found = node -> 0
-          | found -> found
-    )
+    | _ -> match scan_requirements b e node (field_depth b node) calls 0 with
+      | found when found = node -> 0
+      | found -> found
 
 // Visit the subject and every arm, even when a tag is known at this
 // site. The exact generated projection takes precedence over any other
-// occurrence of the same label, including a loan by an earlier helper.
-let scan_requirements : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b e node part found -> match true with
+// overlapping path, including a loan by an earlier helper.
+let scan_requirements : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e node depth part found -> match true with
     | _ when part = 0     -> found
     | _ when found = node -> node
     | _ when part = node  -> node
     | _ when opposite (elaborate_step e (node_start b node)) -> 0
     | _ -> (
       let next := match node_kind b part = tree_select with
-        | true  -> (
-          let label := second_child b part;
-          match same_name b (second_child b node) label with
-            | true  -> label
-            | false -> found
-        )
-        | false -> scan_requirements b e node (written_child b part) found;
-      scan_requirements b e node (next_sibling b part) next
+        | true  -> match fields_overlap b e node part depth (field_depth b part) with
+          | true  -> second_child b part
+          | false -> found
+        | false -> scan_requirements b e node depth (written_child b part) found;
+      scan_requirements b e node depth (next_sibling b part) next
     )
 
 // An arm without a written drop can still reach the whole-record unwind
-// action. Diagnose a direct field required by its helper at the move,
+// action. Diagnose a field required by its helper at the move,
 // even if another arm consumes the owner and the joined mask says whole.
 let unwind_label : bytes -> bytes -> u32 -> u32 -> u32 :=
   | b e node index -> (
@@ -371,9 +386,13 @@ let receiver_fields : bytes -> u32 -> u32 -> bool :=
     | _ when path = 0  -> true
     | _ when input = 0 -> false
     | _ when opposite (selects b path) -> false
-    | _ when opposite (node_kind b (first_child b path) = tree_name) -> false
-    | _ when opposite (same_name b (first_child b path) input)       -> false
-    | _ -> receiver_fields b input (next_sibling b path)
+    | _ -> (
+      let root := path_start b path;
+      match true with
+        | _ when opposite (node_kind b root = tree_name) -> false
+        | _ when opposite (same_name b root input)       -> false
+        | _ -> receiver_fields b input (next_sibling b path)
+    )
 
 // The field moves, whose rows start at base. No loan of it may be used any more. One of
 // another field stays, as that field does. A loan or a destructor still to run

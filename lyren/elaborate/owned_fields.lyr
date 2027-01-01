@@ -1,4 +1,4 @@
-// Chapter 26. Keep direct field requirements in the cleanup itself.
+// Chapter 26. Keep field requirements in the cleanup itself.
 // The checker protects those projections while checking the rest of
 // the scope. No function receives a record with holes.
 let env.core.bool.(bool, false, true)
@@ -136,12 +136,7 @@ let take_field_arm : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   )
 
 let takes_projection : bytes -> u32 -> u32 -> bool :=
-  | b first owner -> (
-    let part := input_place b (local_source b first);
-    match node_kind b part = tree_select with
-      | false -> false
-      | true  -> same_owner b (input_place b (first_child b part)) owner
-  )
+  | b first owner -> receiver_field b (input_place b (local_source b first)) owner
 
 // A projection can occur in any expression of the protected body.
 // Stop at a rebinding. The checker resolves the actual binding.
@@ -186,10 +181,11 @@ let plain_fields : bytes -> u32 -> bool :=
   | b field -> match field with
     | 0 -> true
     | _ when node_kind b field = tree_ascription -> (
-      let ty      := next_sibling b (first_child b field);
+      let ty      := input_place b (second_child b field);
       let allowed := match node_kind b ty with
         | 1 -> denoted_word b ty - 5 < 2
         | 7 -> denoted_word b (first_child b ty) = 45
+        | 9 -> plain_fields b (first_child b ty)
         | _ -> false;
       match allowed with
         | true  -> plain_fields b (next_sibling b field)
@@ -197,7 +193,7 @@ let plain_fields : bytes -> u32 -> bool :=
     )
     | _                                          -> false
 
-// Only direct projections can take part in a field cleanup. Keep a
+// Only paths of named fields can take part in a field cleanup. Keep a
 // lexical scope for the names that a guard or match subject may read.
 // A helper or projection root must still mean its original declaration.
 // Store the receiver, the owner at the call site and the local names.
@@ -240,7 +236,7 @@ let field_body : bytes -> u32 -> field_scope -> bool :=
         | _ when same_owner b head owner  -> false
         | _ when field_local b head names -> false
         | _ when next_sibling b head = 0  -> false
-        | _                               -> direct_fields b (next_sibling b head) arg
+        | _                               -> helper_fields b (next_sibling b head) arg
       | 10 -> field_sequence b head scope
       | 17 -> (
         let arms := next_sibling b head;
@@ -331,7 +327,7 @@ let field_operand : bytes -> u32 -> field_scope -> bool :=
       | 1 when bool_literal b value -> true
       | 1 -> field_local b value names
       | 2 -> true
-      | _ -> direct_field b value arg
+      | _ -> receiver_field b value arg
   )
 
 // Only compare operands whose requirements we can see. A call or
@@ -357,16 +353,21 @@ let field_condition : bytes -> u32 -> field_scope -> bool :=
       )
   )
 
-let direct_field : bytes -> u32 -> u32 -> bool :=
+let receiver_field : bytes -> u32 -> u32 -> bool :=
   | b path arg -> match node_kind b path = tree_select with
-    | true  -> same_owner b (first_child b path) arg
     | false -> false
+    | true  -> (
+      let base := input_place b (first_child b path);
+      match same_owner b base arg with
+        | true  -> true
+        | false -> receiver_field b base arg
+    )
 
-let direct_fields : bytes -> u32 -> u32 -> bool :=
+let helper_fields : bytes -> u32 -> u32 -> bool :=
   | b path arg -> match path with
     | 0 -> true
-    | _ when direct_field b path arg -> direct_fields b (next_sibling b path) arg
-    | _                              -> false
+    | _ when receiver_field b path arg -> helper_fields b (next_sibling b path) arg
+    | _                                -> false
 
 // Schedule one defer. Keep the group around a sequence, since the
 // deferred expression must be a single argument of the handler.
@@ -418,7 +419,10 @@ let copy_field_body : bytes -> u32 -> u32 -> u32 -> u32 :=
     | 1 when same_owner b node owner -> kept_name b span 0
     | 1 -> copy_node b node
     | kind when kind = tree_select -> (
-      let root := copy_node b owner;
+      let base := input_place b (first_child b node);
+      let root := match node_kind b base = tree_select with
+        | true  -> copy_field_body b base owner span
+        | false -> copy_node b owner;
       let _    := store_word b (root + 16) (copy_node b (second_child b node));
       let part := new_node b tree_select 46 (node_start b span) (node_end b span);
       hold b part root
