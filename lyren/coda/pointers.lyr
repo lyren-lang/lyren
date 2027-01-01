@@ -102,24 +102,41 @@ let coda_ptr_scan_nodes :
       let _ := match true with
         | _ when node_start b node < start -> 0
         | _ when stop < node_end b node    -> 0
-        | _ when node_kind b node = tree_tuple ->
-          coda_ptr_mark_parts b e f (first_child b node)
-        | _ when node_kind b node = tree_apply -> coda_ptr_mark_apply b e f node
-        | _                                    -> 0;
+        | _ -> match node_kind b node with
+          | 9  -> coda_ptr_mark_parts b e f (first_child b node)
+          | 25 -> coda_ptr_mark_parts b e f (next_sibling b (first_child b node))
+          | 7  -> coda_ptr_mark_apply b e f node
+          | _  -> 0;
       coda_ptr_scan_nodes b e f (node + 20) last start stop
     )
 
 let coda_ptr_mark_apply : bytes -> bytes -> bytes -> u32 -> u32 :=
   | b e f node -> (
-    let head := first_child b node;
-    let arg  := next_sibling b head;
+    let head   := first_child b node;
+    let arg    := next_sibling b head;
+    let is_ref := match place_points b e head arg with
+      | true  -> true
+      | false -> place_shared b e node;
     match true with
-      | _ when place_points b e head arg -> coda_ptr_mark_target b e f (unwrapped b arg)
-      // `ref x` as a part of a tuple that takes the place.
-      | _ when place_shared b e node     -> coda_ptr_mark_target b e f (unwrapped b arg)
+      | _ when is_ref -> coda_ptr_mark_target b e f (unwrapped b arg)
       | _ when word_code b head = place_some -> coda_ptr_mark_parts b e f arg
-      | _ -> coda_ptr_mark_args b e f (place_callee b e head)
+      | _ -> coda_ptr_mark_args b e f (place_head_type b e head)
         (coda_explicit_from b arg)
+  )
+
+// Whether the selected field itself has type `mut t` in its record or product.
+let select_field_mut : bytes -> bytes -> u32 -> bool :=
+  | b e node -> (
+    let base   := first_child b node;
+    let label  := next_sibling b base;
+    let held   := coda_labeled_type e (coda_unloan e (coda_node_type b e base));
+    let fields := coda_fields_of e held;
+    let ty     := match true with
+      | _ when opposite (node_kind b label = tree_name) -> 0
+      | _ when 0 < fields -> coda_field_ty_named b e fields label 0
+      | _ when type_kind e held = type_product -> coda_comp_ty_named  b e held   label 0
+      | _                                      -> 0;
+    type_kind e ty = type_mut
   )
 
 // A part of a tuple or of some that takes the place, see place_sources.lyr.
@@ -163,9 +180,17 @@ let coda_ptr_mark_target : bytes -> bytes -> bytes -> u32 -> u32 :=
     match node_kind b target with
     | 26 -> coda_ptr_mark_target b e f (unwrapped b (first_child b target))
     | 1  -> match marked_meaning e target with
-      | means_local binder -> match coda_ptr_holds e (coda_node_type b e binder) with
-        | true  -> fr_set_bflag f binder fr_flag_ptr_local
-        | false -> 0
+      | means_local binder -> (
+        let ty     := coda_node_type b e binder;
+        let fields := coda_fields_of e (coda_labeled_type e (resolve e ty));
+        let ok     := match true with
+          | _ when coda_ptr_holds e ty -> true
+          | _ when 0 < fields          -> ptr_fields e fields 0
+          | _                          -> false;
+        match ok with
+          | true  -> fr_set_bflag f binder fr_flag_ptr_local
+          | false -> 0
+      )
       | means_declared _   -> 0
       | means_prelude -> 0
       | means_nothing -> 0
@@ -178,7 +203,7 @@ let coda_ptr_holds : bytes -> u32 -> bool :=
     | true  -> false
     | false -> 0 < coda_ptr_stride e ty
 
-// If `pat` was marked by `coda_ptr_mark_refs` and holds a supported scalar,
+// If `pat` was marked by `coda_ptr_mark_refs` and holds a spillable value,
 // spill its words into a fresh frame slot and bind `pat` as `fr_flag_mut_local`.
 let coda_ptr_promote_local :
   bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
@@ -187,7 +212,6 @@ let coda_ptr_promote_local :
     match true with
       | _ when opposite (coda_binds_name b e pat)                -> false
       | _ when opposite (fr_get_bflag f pat = fr_flag_ptr_local) -> false
-      | _ when opposite (coda_ptr_holds e rt) -> false
       | _ -> (
         let sz   := larger 1 (coda_layout_size e rt at);
         let al   := coda_layout_align e rt at;
