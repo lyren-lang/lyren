@@ -399,7 +399,8 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
     a match or a block, [lent_elements.lyr](lent_elements.lyr) copies what a pattern names
     of an element that owns something,
     [lent_records.lyr](lent_records.lyr) passes the address of a large record for an
-    input `ref r`, and
+    input `ref r`, [used_once.lyr](used_once.lyr) lets the array of a name that has no
+    other use go along without a copy, and
     [expressions.lyr](expressions.lyr) lowers expressions, sequences, `let` bindings,
     tuples and calls. [node_forms.source.lyr](node_forms.source.lyr) picks what lowers a
     node by its form in `coda_lower`, and

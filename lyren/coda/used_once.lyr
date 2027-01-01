@@ -1,0 +1,101 @@
+// An array that a name keeps until its only use. Arrays copy, so what goes into a record, a
+// place or a call gets memory of its own, or else a write there would reach the name. But
+// if nothing uses the name again, its memory can go along. That saves a copy for each
+// `let xs := stack.array t n` that a record takes.
+//
+// The name has to be one of a `let` whose value is made there, and its use must run at most
+// once for that value, so not in a function or a handler. How often a name occurs is the
+// same for each instance of a function, so exact_scan marks the names once for the unit.
+// The mark lies where exact_uses.lyr keeps the range of a number, and is none of them.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+let once_mark := 30
+
+// More nesting than this counts as a second use.
+let once_most_depth := 96
+
+// Whether the name is used for the last time here, and its memory may go along. Where a
+// closure takes places out of the function, only a copy lies in the environment.
+let once_goes : bytes -> bytes -> bytes -> u32 -> bool :=
+  | b e f node -> match node_kind b node = tree_name with
+    | false -> false
+    | true  -> match marked_meaning e node with
+      | means_local binder -> (
+        let ty := resolve e (coda_node_type b e node);
+        match true with
+          | _ when opposite (once_holds e ty)      -> false
+          | _ when opposite (once_marked f binder) -> false
+          | _ when opposite (fr_get_bflag f binder = fr_flag_value) -> false
+          | _ when dr_type_owns e f ty (node_start b node)          -> false
+          | _ -> opposite (place_goes_out e f ty)
+      )
+      | means_declared _   -> false
+      | means_prelude -> false
+      | means_nothing -> false
+
+let once_marked : bytes -> u32 -> bool :=
+  | f binder -> get (f, fr_bflag_idx binder) / 8 = once_mark
+
+// Mark the name of a binding if the steps behind it use it exactly once.
+let once_scan : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e f step pat value -> match true with
+    | _ when opposite (once_makes b (unwrapped b value)) -> 0
+    | _ when opposite (once_holds e (resolve e (coda_node_type b e value))) -> 0
+    | _ -> match once_uses b e (next_sibling b step) pat 0 0 with
+      | 1 -> put (f, fr_bflag_idx pat, 8 * once_mark)
+      | _ -> 0
+
+// A call, a tuple or an array literal. Any other value may be a place.
+let once_makes : bytes -> u32 -> bool :=
+  | b node -> match node_kind b node with
+    | 7  -> true
+    | 9  -> true
+    | 29 -> true
+    | _  -> false
+
+// An array, a record or a pair that copies. The digits of an exact number in one have a
+// single owner, so they do not.
+let once_holds : bytes -> u32 -> bool :=
+  | e t -> match type_kind e t with
+    | 6  -> walks_as e walk_plainly t
+    | 27 -> walks_as e walk_plainly t
+    | 44 -> walks_as e walk_plainly t
+    | 46 -> walks_as e walk_plainly t
+    | _  -> false
+
+// The uses of a name from a node on, through its siblings, where 2 stands for more. One in
+// a function or a handler counts as 2. The arms of a match lie in clauses as well, but only
+// one of them runs.
+let once_uses : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e node binder seen depth -> match node with
+    | 0 -> seen
+    | _ -> match once_in b e node binder seen depth with
+      | here when 1 < here -> 2
+      | here               -> once_uses b e (next_sibling b node) binder here depth
+
+let once_in : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e node binder seen depth -> (
+    let first := written_child b node;
+    match node_kind b node with
+      | _ when once_most_depth < depth -> 2
+      | 1  -> seen + once_is e node binder
+      | 12 -> seen + 2 * once_uses b e first binder 0 (depth + 1)
+      | 28 -> seen + 2 * once_uses b e first binder 0 (depth + 1)
+      | 17 -> once_in b e first binder seen (depth + 1)
+        |> once_arms b e (first_child b (next_sibling b first)) binder (depth + 1)
+      | _  -> once_uses b e first binder seen (depth + 1)
+  )
+
+let once_arms : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e arm binder depth seen -> once_uses b e arm binder seen depth
+
+let once_is : bytes -> u32 -> u32 -> u32 :=
+  | e node binder -> match marked_meaning e node with
+    | means_local id   -> match id = binder with
+      | true  -> 1
+      | false -> 0
+    | means_declared _ -> 0
+    | means_prelude    -> 0
+    | means_nothing    -> 0

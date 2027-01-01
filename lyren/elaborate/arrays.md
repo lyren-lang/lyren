@@ -126,3 +126,18 @@ fixed width, whose default is 0. After `let buf := mut (stack.array t n);` a wri
 Any other place for the call is unsupported, as in `f (stack.array u8 4)`, and so
 is a length that no build knows. A local or a declaration named `stack` hides the word.
 [TYP.ARRAY](../.x/tests/types/arrays/storage.lyr) shows each case.
+
+The zeros are written on each call, which costs more than the work if a short call uses
+few elements of a long array. Coda leaves them out where a loop writes the whole array
+first, see [covered.lyr](../../coda/graph/covered.lyr). Where the program fills the
+storage from the front, take a [`fixed` vec](vecs.md#fixed-storage-and-tail-guards). It
+lies in the frame as well, and only what `try_push` put there can be read, so nothing is
+cleared:
+
+```text
+let some := mut (fixed u32 1024 ());
+let _    := try_push (n & 7) some;
+```
+
+A function that put eight numbers there and read them back took 7 ns with room for 16 and
+with room for 1,024, on an Apple M2 Max. With `stack.array` it took 8 ns and 63.

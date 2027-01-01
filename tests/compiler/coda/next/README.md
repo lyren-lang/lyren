@@ -114,6 +114,8 @@ numerals in an option and in a nested payload.
 
 ## Fixed array indices
 
+`once_used` ([array_programs.txt](array_programs.txt)) has arrays that go into a record or a place. The limits of `once_goes_along`, `once_arm` and `once_round` are the steps that they need, 14, 7 and 42 fewer than with a copy at each use. In `once_stays` the name has a second use, and a build that counts it as the last one returns `77`.
+
 In `array_extents` ([array_programs.txt](array_programs.txt)), first/last words are at offsets `0` and `12` ([cases.txt](cases.txt) step limits include return: 2–3 read, 5 write+read; +1 byte past last legal start traps; `main` reads `3, 17`, writes/reads `22`). [Lowering](../../../../lyren/coda/README.md#fixed-array-indices) reduces `main` from 40 to 27 steps while preserving `42`. Two large unit-array lengths (`2³¹` and `2³¹ + 1`) distinguish the unsigned check from the sign check on `INT_MIN` (both accept `INT_MAX`) without allocating elements.
 
 ### Rows and ranges
