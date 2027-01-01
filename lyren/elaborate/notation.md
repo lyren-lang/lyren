@@ -156,13 +156,12 @@ tree as an error node, and [notations.lyr](../lsp/notations.lyr) has the
 messages. A group with its fields in another order or without a known associativity has
 none yet, and gets the errors of a unit without operators.
 
-The checker does not take every N29 for a rejection, since some of these rules also stop
-a valid unit that the parser does not read yet. Two modules of a unit may each declare
-`⊗`, for example. So [refuse_recovered](refusals.lyr) answers `rejected operator` at the
-token only for a cycle, two groups without an order, a repeated `nonassoc` operator and
-a token of the grammar, which [chapter
-02](../.x/spec/02-language.md#declaring-operator-groups) forbids. Every other row stays
-`unsupported tree`.
+[refuse_recovered](refusals.lyr) answers `rejected operator` at the token for a cycle,
+two groups without an order, a repeated `nonassoc` operator or a token of the grammar
+claimed as an operator. It also rejects a sign with no meaning or two meanings in the
+same module. The [import cases](../.x/tests/inference/operators/imports.lyr) check both
+the parser's reason and the checker's location. Other N29 findings stay
+`unsupported tree`, since they can also stop a valid unit the parser does not read yet.
 
 The header pass has to know what each name in a group means before it judges the order,
 so these units are `unsupported tree` as well:
