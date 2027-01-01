@@ -1,5 +1,7 @@
-// A stub is a function whose name starts with `grad_`. It says by its one call which
-// function to derive, and its other inputs say where the derivatives go.
+// A stub is a function of grad.reverse. It says by its one call which function to derive,
+// and its other inputs say where the derivatives go. Its name in Coda is gr_, an s if it
+// has a status in front of its results or else a v, a number and _, all from
+// ../../lyren/coda/gradients.lyr, and then the name in the source.
 let env.core.(
   array.(vec),
   bool.(bool, decide_bool, false, true),
@@ -8,7 +10,7 @@ let env.core.(
   mem.(alloc, mut, provider, ref),
   num.(u32),
   option.(none, option, some),
-  text.(string),
+  text.(str, string),
 )
 let env.std.(text, vec)
 let env.package.(
@@ -33,9 +35,8 @@ let {pub} role := (
 )
 
 // What the first result of the function is. The front end lets a caller ask for a status
-// before it does anything else with the results. A tail call hides that.
+// before it does anything else with the results. For a tail call it is what the stub has.
 let {pub} told := (
-  | hidden
   | is_status
   | is_value
 )
@@ -63,14 +64,26 @@ let {pub} empty_in : provider -> stub :=
       givens := vec.empty_in p (),
       roles  := vec.empty_in p (),
       callee := graph.nothing,
-      first  := hidden,
+      first  := is_value,
       shift  := 0,
       wants  := false,
       seed   := graph.nothing,
     )
 
 let {pub} is_stub : u32 -> ref store -> bool / fail bounds :=
-  | n s -> text.starts "@grad_" (string.view s.signatures[n].name)
+  | n s -> text.starts "@gr_" (string.view s.signatures[n].name)
+
+// The name of a stub in the source.
+let {pub} shown : u32 -> ref store -> str / fail bounds, diverge :=
+  | n s -> (
+    let name := string.view s.signatures[n].name;
+    match text.cut "_" name with
+      | none -> name
+      | some (_, later) -> match text.cut "_" later with
+        | none            -> name
+        | some (_, "")    -> name
+        | some (_, short) -> short
+  )
 
 // The name of the function that stands for the one that a stub calls. Two stubs can call
 // the same one, so it has the name of the stub.
@@ -86,7 +99,7 @@ let {pub} flat_name :
   )
 
 let {pub} is_flat : u32 -> ref store -> bool / fail bounds :=
-  | n s -> text.starts "@flat_grad_" (string.view s.signatures[n].name)
+  | n s -> text.starts "@flat_gr_" (string.view s.signatures[n].name)
 
 // Read a stub and its call.
 let {pub} understand :
@@ -98,15 +111,13 @@ let {pub} understand :
     vec.truncate 0 x.givens;
     vec.truncate 0 x.roles;
     x.callee := graph.nothing;
-    x.first := hidden;
+    x.first := is_value;
     keep_all 0 f.inputs x.inputs s;
     order.from f.entry s x.order;
     find_call 0 n m x s;
     let _ := match x.callee with
       | c when c = graph.nothing ->
-        fail (
-          unsupported "${s.signatures[n].name}, which calls no function with its inputs"
-        )
+        fail (unsupported "a stub that calls no function with its inputs")
       | _                        -> ();
     let count := vec.len x.inputs;
     roles_from 0 count n x s;
@@ -130,7 +141,7 @@ let find_call :
     let b := x.order.blocks[k];
     call_in s.blocks[b].first n m x s;
     let _ := match s.blocks[b].ending with
-      | hand (g, xs) -> take_call g xs hidden n m x s
+      | hand (g, xs) -> take_call g xs (told_by_name n s) n m x s
       | _            -> ();
     find_call (k + 1) n m x s
   )
@@ -190,6 +201,11 @@ let instead_in :
   )
   | _ _ _ _ -> ()
 
+let told_by_name : u32 -> ref store -> told / fail bounds :=
+  | n s -> match text.starts "@gr_s" (string.view s.signatures[n].name) with
+    | true  -> is_status
+    | false -> is_value
+
 // Whether the stub chooses by a value.
 let asked_from : u32 -> u32 -> ref stub -> ref store -> told / fail bounds, diverge :=
   | k v x s when k < vec.len x.order.blocks ->
@@ -209,8 +225,7 @@ let take_call :
         x.first := first;
         keep_all 0 xs x.givens s
       )
-      | _ ->
-        fail (unsupported "${s.signatures[n].name}, which calls more than one function")
+      | _ -> fail (unsupported "a stub that calls more than one function")
     | _                                              -> ()
 
 // Whether all values are inputs of the stub or literals, and how many are inputs.
@@ -259,12 +274,8 @@ let roles_from :
   | _ _ _ _ _ -> ()
 
 let refuse_input :
-  u32 -> u32 -> ref store -> () / alloc, fail oom, fail bounds, fail refusal :=
-  | i n s ->
-    fail (
-      unsupported
-        "input ${i + 1} of ${s.signatures[n].name}, which is no shadow and no tape"
-    )
+  u32 -> u32 -> ref store -> () / alloc, fail oom, fail bounds, fail refusal, diverge :=
+  | i n s -> fail (unsupported "input ${i + 1}, which is no shadow and no tape")
 
 // Whether two words start here that the function does not get.
 let is_slice : u32 -> ref stub -> ref store -> bool / fail bounds, diverge :=
@@ -308,10 +319,7 @@ let compare_results :
         x.wants := wants;
       )
       | _ ->
-        fail (
-          unsupported
-            "the results of ${s.signatures[n].name}, which do not fit the function that it calls"
-        )
+        fail (unsupported "results that do not fit the function that the stub calls")
   )
 
 // The place of the one number among the results, or nothing if there is none.
@@ -322,11 +330,7 @@ let seed_of :
     match (is_float (words.kind_at (graph.item xs k s)), found) with
       | (false, _) -> seed_of (k + 1) found xs n s
       | (true, f) when f = graph.nothing -> seed_of (k + 1) k     xs n s
-      | _ ->
-        fail (
-          unsupported
-            "${s.signatures[n].name} of a function with several numbers as results"
-        )
+      | _ -> fail (unsupported "a function with several numbers as results")
   | _ found _ _ _ -> found
 
 let {pub} is_float : kind -> bool :=

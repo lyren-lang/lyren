@@ -10,6 +10,7 @@ Modules in the [full dialect](../../build/next.md). Their S0 counterparts remain
 | [container.lyr](container.lyr) | `env.std.container` |
 | [io.lyr](io.lyr) | `env.std.io`, see [output](io.md) |
 | [gpu.lyr](gpu.lyr) | `env.std.gpu`, see [kernel descriptors and dispatch](gpu.md) |
+| [grad.lyr](grad.lyr) | `env.std.grad`, see [derivatives in reverse](grad.md) |
 | [host.lyr](host.lyr) | `env.std.host`, see [the host](host.md) |
 | [list.lyr](list.lyr) | `env.std.list`, see [lists](list.md) |
 | [vec.lyr](vec.lyr), [vec/fill.lyr](vec/fill.lyr), [vec/stable.lyr](vec/stable.lyr) | `env.std.vec`, see [vecs of items](vec.md) |

@@ -2,7 +2,7 @@
 
 [replay.lyr](replay.lyr) sends the modules of two tables through the stages of
 [coda/grad](../../../../coda/grad/README.md), and the programs of a third one through
-`lyr run --grad`. Put the stages beside `lyr` first as that page says, and build `verify`
+`lyr run`. Put the stages beside `lyr` first as that page says, and build `verify`
 and `evaluate` of `//coda/graph`. Then
 
 ```sh
@@ -18,10 +18,11 @@ beside=$(dirname "$(readlink "$lyr" || echo "$lyr")")
 | --- | --- | --- |
 | [values.txt](values.txt) | `NAME \| MODULE \| REQUEST \| ANSWER` | The answer of the evaluator for the module with its derivatives. `verify` has to take it first |
 | [refused.txt](refused.txt) | `MODULE \| REASON` | What the stage says that refuses the module |
-| [programs.txt](programs.txt) | `PROGRAM \| ANSWER` | The last line of `lyr run --grad` for the unit in programs/ |
+| [programs.txt](programs.txt) | `PROGRAM \| ANSWER` | The last line of `lyr run` for the unit in programs/, also if it refuses |
 
 Each answer is a whole number worked out on paper, so an export turns the numbers of its
 stub into words. `power_at 64 3 4` is the fourth power of 3 with 64 bytes of tape: 81 and
 4 × 3³.
 
-No CI job runs this yet.
+The [CLI cases](../../../next/grad/transcript.txt) have what `lyr` refuses without the
+filters. No CI job runs the tables here yet.
