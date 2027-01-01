@@ -70,7 +70,13 @@ double ownership, see
 `let pair := (u64, u64)` gives the type a name, as `let word := u64` does
 ([chapter 2](../.x/spec/02-language.md)). It makes no new type, so `(1, 2)` is a `pair`. A
 tuple of values looks the same, so [named_products.lyr](named_products.lyr) asks each part:
-`(u32, option u32)` is a type, and `(8, 16)` and `(u32 8, 16)` are values. A part can be a
+`(u32, option u32)` is a type, and `(8, 16)` and `(u32 8, 16)` are values. An applied type
+gets a name the same way, as in `let words := list u32` or `let parsed := result u32 u8`, if
+all its arguments are types. `meter (u32 3)` has a value there and stays a call. A name for
+`mut t` is unsupported, and so is an applied type with a function type in it. A sum that
+holds itself through such a name, as `node (u32, forest)` with `let forest := list tree`, is
+unsupported recursion, so write `list tree` there. A block has no names for types. See
+[TYP.IDENT.065–079](../.x/tests/types/identity/applied_names.lyr). A part can be a
 function type, an applied type or another such name. An arrow in a value
 [starts a function](../.x/spec/05-bars.md#one-clause-without-its-bar), so a product with a
 function type says what it is, as in `let step : type := (u32 -> u32, option pair)`. See
@@ -269,7 +275,8 @@ that `p` lacks, see [TYP.PROD.300–314](../.x/tests/types/products/spread_defau
 A default without a type, as in `i := inner (y := 2,)`, names its field but not the
 labels of `i`, so `..o.i` stays unsupported there. In a function for all types `t` the
 spread of a `held t` is unsupported as well if it moves a field of type `t`, as
-`held (item := h.item, n := 6)` is.
+`held (item := h.item, n := 6)` is. A type of its own has no defaults yet: `new (a : u8 := 1,
+b : u8)` is an unsupported type.
 A record, `ref` and `mut` lead to the product, and so does a path as `p.from`.
 Everything else stays an unsupported expression: a value that is no name and no path,
 as in `(..f (), x := 1)`, a pattern without a visible product, a generic value and a

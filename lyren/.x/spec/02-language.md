@@ -220,7 +220,7 @@ let coord := new (
 let origin := coord ()
 ```
 
-`uid` and `user_id` share identity; another `let post_id := new u64` is distinct despite identical representation. A nominal type's constructor unpacks values (`| (user_id n) -> n`) where visible; transparent aliases unfold by visibility. There is no structural width subtyping (project and reconstruct explicitly; structural equality of anonymous products grants no subtyping).
+`uid` and `user_id` share identity; another `let post_id := new u64` is distinct despite identical representation. A nominal type's constructor unpacks values (`| (user_id n) -> n`) where visible; transparent aliases unfold by visibility. A name for a type, also for an applied one as in `let words := list u32`, is such an alias: it makes no new type, and the constructors of `list` make and match its values. There is no structural width subtyping (project and reconstruct explicitly; structural equality of anonymous products grants no subtyping).
 
 `,` separates product components (positional or labeled); `|` separates sum alternatives (`(nat | string)` uses `inl`/`inr`; named alternatives carry 0 or 1 payload, possibly a product). Recursive types may self-reference without explicit `box` everywhere. Indexed constructors refine result indices (`nil : ilist a 0`, `cons (a, ilist a n) : ilist a (succ n)`; shortened form requires uniquely recoverable result). Constructor availability and destructuring follow public interfaces.
 
