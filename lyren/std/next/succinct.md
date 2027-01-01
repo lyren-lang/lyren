@@ -110,7 +110,10 @@ Choose by what needs to stay in order.
   where they share a word. Stable partitioning from high bit to low bit
   preserves the order of equal items. Two scratch rows of n words serve the
   whole build. The matrix keeps one indexed bit vector across all levels.
-  An all-zero row needs no levels.
+  The builder records the cumulative number of ones through each level in
+  `ends` as it packs the bits. Queries read these boundaries without another
+  rank lookup. The counts take one `u32` per level, at most 32 words plus
+  vector overhead. An all-zero row needs no levels.
 
 Both indexes provide `len` and `at` in the original order. Neither retains
 a loan of the input slice.
@@ -152,12 +155,15 @@ lyr=$(cat .work/boot-path)
 "$lyr" exec --native tests/next/succinct/laws.lyr
 "$lyr" exec --native tests/next/succinct/ordered.lyr
 "$lyr" exec --native tests/next/succinct/ranges.lyr
+"$lyr" exec --native tests/next/succinct/updates.lyr
 ```
 
 The first native check compares rank and select with running counts and
 checks neighbors in both directions, including runs of 3,072 equal bits.
 It gives `(0, 0, 0, 0)`. The second checks 1,000 groups of three equal
 values and gives `(3000, 0)` for the length and number of discrepancies.
-The last counts directly in every nonempty interval of 17 items. It also
+The third counts directly in every nonempty interval of 17 items. It also
 checks access, rank and select with 31, 32 and 33 items so the levels
-cross word boundaries at different offsets. It gives `(0, 0)`.
+cross word boundaries at different offsets. It gives `(0, 0)`. The last checks
+all four set operations and their counts against multiples of three and five
+for every length from 0 to 1,025. It gives `0` discrepancies.

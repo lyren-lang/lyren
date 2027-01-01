@@ -319,3 +319,51 @@ control. Where every 2nd, 3rd or 20th bit was set, this took 19%, 6% and
 17% and 26% longer. Random sets stayed within 5%. The same regular sets
 with independent queries took from 41% less time to 8% more, the latter
 for zeros with every 2nd bit set.
+
+## Mixed set operations and wavelet queries
+
+With four updates in the same binary, the compiler at `ebdc411680` called
+a function pointer for each word. Each update now passes a named function
+through the same loop. [Coda](../../lyren/coda/coverage.md#erasure-and-evidence)
+specializes that loop for each operation. In the set probe the remaining
+`blr` calls the batch operation. The word loops contain `eor.16b`, `orr.16b`
+and `and.16b`. Both count loops still use `cnt.8b` and `addv.8b`, now on
+eight words at the front of a shrinking slice.
+
+The wavelet matrix saves the running number of ones at each level boundary
+while building the index. This costs at most 32 extra counts. Both directions
+of a query can skip a rank lookup at each level.
+
+We compared that revision with these changes on a shared Apple M5 running
+macOS 26.6.2. For each probe we discarded three warmups per binary, ran
+96 pairs in balanced random order and checked all answers. Times are
+medians in milliseconds. Change is the median of the paired time ratios
+minus one. Each total sums the batches within one run before comparison.
+
+| Batch | Before (ms) | After (ms) | Change |
+| --- | ---: | ---: | ---: |
+| `size` | 0.754 | 0.582 | -22.9% |
+| `intersection_size` | 1.089 | 0.637 | -41.5% |
+| `symmetric_difference` | 2.980 | 0.340 | -88.6% |
+| `union` | 3.943 | 0.341 | -91.3% |
+| `difference` | 2.992 | 0.332 | -88.9% |
+| `intersect` | 2.975 | 0.341 | -88.5% |
+| `clear` | 0.305 | 0.305 | +0.3% |
+| All 7 set batches | 15.024 | 2.890 | -80.7% |
+| `xor_size` | 1.165 | 0.972 | -16.7% |
+| `wm_build` | 1.334 | 1.309 | -0.4% |
+| `wm_quantile` | 1.514 | 1.212 | -20.1% |
+| `wm_at` | 1.657 | 1.463 | -12.0% |
+| `wm_select` | 2.517 | 2.319 | -7.1% |
+| All 17 batches | 15.794 | 14.758 | -6.4% |
+
+Only the mixed probe had an indirect call for each word. The 17-batch
+program already vectorized XOR, the only update it used.
+
+A separate rank probe used the same wavelet row. For i from 16,384 down
+to 1 it counted occurrences of `sample i >> 16` before `sample (i + 3) >> 16`.
+The same rolling check gave 2562929626, also found by counting positions
+in the original row. With the same compiler on both versions, caching
+the boundaries reduced the median paired time by 12.6%. In another 96
+pairs based on `8a676a8409`, the seven and 17 batches took 79.4% and 5.9%
+less time respectively.

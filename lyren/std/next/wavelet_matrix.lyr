@@ -25,6 +25,7 @@ let {pub} wavelet_matrix := (
   length : u32,
   levels : u32,
   bits   : bit_vector,
+  ends   : vec u32,
 )
 
 let {pub} from_in :
@@ -34,10 +35,12 @@ let {pub} from_in :
     let n      := slice.len xs;
     let levels := u32.width (maximum 0 0 xs);
     let bits   := mut (bit_set.empty_in p (size n levels));
+    let ends   := mut (vec.empty_in p ());
     match levels with
       | 0 -> ()
-      | _ -> build p levels xs bits;
-    wavelet_matrix (length := n, levels := levels, bits := bit_vector.freeze_in p bits)
+      | _ -> build p levels xs bits ends;
+    let v := bit_vector.freeze_in p bits;
+    wavelet_matrix (length := n, levels := levels, bits := v, ends := ends)
   )
 
 let maximum : u32 -> u32 -> slice u32 -> u32 / diverge :=
@@ -51,29 +54,35 @@ let size : u32 -> u32 -> u32 / fail bounds :=
 
 // Reuse two rows of scratch space, regardless of the number of levels.
 let build :
-  provider -> u32 -> slice u32 -> mut bit_set -> () / alloc, fail oom, state, diverge :=
-  | p levels xs bits -> (
+  provider -> u32 -> slice u32 -> mut bit_set -> mut (vec u32) ->
+    () / alloc, fail oom, state, diverge :=
+  | p levels xs bits ends -> (
     let a := mut (vec.empty_in p ());
     let b := mut (vec.empty_in p ());
     match vec.append xs a with
       | ok _  -> ()
       | err _ -> fail (oom ());
     fill (u32 0) (slice.len xs) b;
-    write_levels levels 0 a b bits
+    write_levels levels 0 0 a b bits ends
   )
 
 let write_levels :
-  u32 -> u32 -> mut (vec u32) -> mut (vec u32) -> mut bit_set -> () / state, diverge :=
-  | left base a b bits -> (
-    let shift := (left - 1) & 31;
-    let ones  := mark shift base 0 0 0 (vec.view a) bits;
-    let zeros := vec.len a - ones;
+  u32 -> u32 -> u32 -> mut (vec u32) -> mut (vec u32) -> mut bit_set -> mut (vec u32) ->
+    () / alloc, fail oom, state, diverge :=
+  | left base total a b bits ends -> (
+    let shift  := (left - 1) & 31;
+    let ones   := mark shift base 0 0 0 (vec.view a) bits;
+    let zeros  := vec.len a - ones;
+    let finish := total + ones;
+    match vec.push finish ends with
+      | ok _  -> ()
+      | err _ -> fail (oom ());
     match left with
       | 1 -> ()
       | _ -> (
         let mask := u32 1 << (shift & 31);
         partition mask 0 0 zeros (vec.view a) (mut b[0..vec.len b]);
-        write_levels (left - 1) (base + vec.len a) b a bits
+        write_levels (left - 1) (base + vec.len a) finish b a bits ends
       )
   )
 
@@ -146,8 +155,7 @@ let descend :
   | 0 _ lo hi less _ _              -> (lo, hi, less)
   | _ _ lo hi less _ _ when lo = hi -> (lo, hi, less)
   | left x lo hi less start m -> (
-    let base := (m.levels - left) * m.length;
-    let (a, b, c, d, finish) := split base start lo hi m;
+    let (a, b, c, d, finish) := split (m.levels - left) start lo hi m;
     match (x >> ((left - 1) & 31)) & 1 with
       | 0 -> descend (left - 1) x a b less finish m
       | _ -> descend (left - 1) x c d (less + (b - a)) finish m
@@ -158,13 +166,19 @@ let descend :
 let split :
   u32 -> u32 -> u32 -> u32 -> ref wavelet_matrix ->
     (u32, u32, u32, u32, u32) / diverge :=
-  | base start lo hi m -> (
-    let finish := bit_vector.rank1 (base + m.length) m.bits;
+  | depth start lo hi m -> (
+    let base   := depth * m.length;
+    let finish := cumulative (depth + 1) m;
     let a      := bit_vector.rank1 (base + lo) m.bits - start;
     let b      := bit_vector.rank1 (base + hi) m.bits - start;
     let zeros  := m.length - (finish - start);
     (lo - a, hi - b, zeros + a, zeros + b, finish)
   )
+
+// Number of ones in all levels before this one. The first level starts at zero.
+let cumulative : u32 -> ref wavelet_matrix -> u32 :=
+  | level m when 0 < level ∧ level ≤ vec.len m.ends -> m.ends[level - 1]
+  | _ _ -> 0
 
 let {pub} select : u32 -> u32 -> ref wavelet_matrix -> option u32 / diverge :=
   | x k m -> (
@@ -179,7 +193,7 @@ let ascend : u32 -> u32 -> u32 -> ref wavelet_matrix -> option u32 / diverge :=
   | 0 i _ _ -> some i
   | level i finish m -> (
     let base  := (level - 1) * m.length;
-    let start := bit_vector.rank1 base m.bits;
+    let start := cumulative (level - 1) m;
     let zeros := m.length - (finish - start);
     let pos   := match i < zeros with
       | true  -> bit_vector.select0 (base - start + i) m.bits
@@ -198,8 +212,7 @@ let choose :
   u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> ref wavelet_matrix -> u32 / diverge :=
   | 0 _ _ _ x _ _ -> x
   | left k lo hi x start m -> (
-    let base := (m.levels - left) * m.length;
-    let (a, b, c, d, finish) := split base start lo hi m;
+    let (a, b, c, d, finish) := split (m.levels - left) start lo hi m;
     match k < b - a with
       | true  -> choose (left - 1) k a b (x << 1) finish m
       | false -> choose (left - 1) (k - (b - a)) c d ((x << 1) + 1) finish m
@@ -220,7 +233,7 @@ let access : u32 -> u32 -> u32 -> u32 -> ref wavelet_matrix -> u32 / diverge :=
   )
   | left i x start m -> (
     let base   := (m.levels - left) * m.length;
-    let finish := bit_vector.rank1 (base + m.length) m.bits;
+    let finish := cumulative (m.levels - left + 1) m;
     let ones   := bit_vector.rank1 (base + i) m.bits - start;
     match bit_vector.get (base + i) m.bits with
       | false -> access (left - 1) (i - ones) (x << 1) finish m
