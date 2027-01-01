@@ -11,7 +11,7 @@
 // name and the next one. A declaration without needs is on the path itself.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
-let env.s0.mem.(bytes)
+let env.s0.mem.(bytes, get, put)
 let env.package.dependent.arena
 let env.package.dependent.arena.(first, node, second, store32, tag_of, third)
 let env.package.dependent.sums
@@ -21,38 +21,106 @@ let env.package.dependent.terms.(bucket, lookup)
 let {super} turn := (
   | evidence_first
   | in_order
+  | affected
 )
 
 let {super} started : bytes -> turn -> u32 -> u32 :=
   | b now item -> match arena.tag_of b item with
     | 60 when third b item = 0 -> match now with
       | in_order -> waiting b 0 item
+      | affected -> match get (b, item + 3) with
+        | 0 -> 0
+        | _ -> waiting b 0 item
       | evidence_first -> match arena.braces b (item + 20) with
         | 0 -> 0
         | _ -> waiting b 0 item
     | _                        -> 0
 
-// Select a single parsed binding by the byte of its name. The editor has
-// ruled out uses in the unchanged text. Its dependencies still enter via
-// waiting, including forward references. Otherwise check the entire unit.
-let {super} selected : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+// The editor has established that only this plain declaration changed.
+// Index the uses of each declaration before elaboration replaces its
+// global entry. A registration may be used without a written name, so a
+// unit with evidence or any earlier result takes the ordinary path.
+let {super} selected : bytes -> u32 -> u32 -> u32 -> turn :=
   | b start end cut -> match cut with
-    | 0 -> (start, end)
+    | 0 -> in_order
     | _ -> match binding_at b start end cut with
-      | 0    -> (start, end)
-      | item -> (item, item + 20)
+      | 0    -> in_order
+      | item -> match arena.scratch_words b ((end - start) / 20 * 2) with
+        | 0     -> in_order
+        | space -> affected_by b start end item (space - start / 20 * 8)
 
 let binding_at : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b item end cut -> match true with
     | _ when item = end -> 0
     | _ when tag_of b item = 60 -> match arena.at_pos b (item + 20) = cut with
       | false -> binding_at b (item + 20) end cut
-      | true  -> match true with
-        | _ when 0 < third b item               -> 0
-        | _ when 0 < arena.braces b (item + 20) -> 0
-        | _ when 0 < sums.of b (second b item)  -> 0
-        | _                                     -> item
+      | true  -> match sums.of b (second b item) with
+        | 0 -> item
+        | _ -> 0
     | _                         -> binding_at b (item + 20) end cut
+
+// Each aligned record lends its index to two scratch words. For a
+// declaration they hold the head of its users and the next work item.
+// For a name they hold the enclosing declaration and the next use.
+// No allocation can intervene before the walk finishes.
+let affected_by : bytes -> u32 -> u32 -> u32 -> u32 -> turn :=
+  | b start end item base -> match index_uses b base start end start 0 with
+    | false -> in_order
+    | true  -> (
+      let _ := put (b, item + 3, 1);
+      let _ := spread b base item 0;
+      affected
+    )
+
+// All occurrences of a global spelling count, even a shadowed local.
+// The global table also maps each constructor to its declaring sum.
+let index_uses : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b base start end at owner -> match true with
+    | _ when at = end -> true
+    | _ -> match tag_of b at with
+      | 60 when 0 < third b at               -> false
+      | 60 when 0 < arena.braces b (at + 20) -> false
+      | 60 -> index_uses b base start end (at + 20) at
+      | 1 when 0 < owner -> (
+        let _ := match pending b at with
+          | target when target < start -> 0
+          | target when target = owner -> 0
+          | target when target < end   -> (
+            let head := slot base target;
+            let use  := slot base at;
+            let _    := store32 b use owner;
+            let _    := store32 b (use + 4) (arena.load32 b head);
+            store32 b head use
+          )
+          | _                          -> 0;
+        index_uses b base start end (at + 20) owner
+      )
+      | _                -> index_uses b base start end (at + 20) owner
+
+let slot : u32 -> u32 -> u32 :=
+  | base record -> base + record / 20 * 8
+
+// Mark on enqueue to visit each declaration once, including cycles.
+// Byte three of a declaration starts at zero and survives scratch reuse.
+// Check marked roots in source order and still follow all their needs.
+let spread : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b base work edge -> match edge with
+    | 0 when work = 0 -> 0
+    | 0 -> (
+      let head := slot base work;
+      spread b base (arena.load32 b (head + 4)) (arena.load32 b head)
+    )
+    | _ -> (
+      let owner := arena.load32 b edge;
+      let rest  := arena.load32 b (edge + 4);
+      match get (b, owner + 3) with
+        | 0 -> (
+          let _ := put (b, owner + 3, 1);
+          let _ := store32 b (slot base owner + 4) work;
+          spread b base owner rest
+        )
+        | _ -> spread b base work rest
+    )
 
 // Follow the needs from the top of the path until a group is complete. Give
 // its members and the path below them.
