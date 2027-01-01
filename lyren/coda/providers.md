@@ -157,9 +157,13 @@ and [arena_units](../../tests/compiler/coda/next/stress/arena_units.txt) open th
 times in a small one, and the attacks `closed_arena_` on
 [ownership](../../tests/soundness/ownership) try to get a block out.
 
-The size class of a block still takes a search. The leaves of `storage` have one to ten words
-in any order, so a chain of comparisons went another way each time. Up to 64 bytes
-`rt_req_class` adds three comparisons without a branch.
+The size class of a block still takes a search ([request_classes.lyr](request_classes.lyr)).
+The leaves of `storage` have one to ten words in any order, so a chain of comparisons went
+another way each time. On aarch64 `rt_req_class` is the plain loop that doubles, which
+[the lowerer](../../coda/machine/doubling.lyr) turns into a count of zeros. For any other
+target it adds three comparisons without a branch up to 64 bytes. That form in front of the
+loop hid it on aarch64: `json_lines` takes 200 instead of 210 million cycles without it, and
+`storage` 222 instead of 225.
 
 ## What is refused
 

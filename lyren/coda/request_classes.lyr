@@ -1,0 +1,90 @@
+// The size class of a request, for the blocks of requests.lyr.
+let env.core.bool.(false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// rt_req_class(nbytes: i32) -> i32: smallest k in 0..24 with (8 << k) >= nbytes,
+// or 25 if nbytes > 128 MiB. Of a command it is any number from 25 on then.
+let coda_emit_rt_req_class : bytes -> bytes -> bytes -> bytes -> u32 :=
+  | b e o f -> (
+    let nbytes := ir_begin_rt e f 1 coda_i32 0 1;
+    let _      := match is_command f with
+      | true  -> req_class_bits  e f nbytes
+      | false -> req_class_steps e f nbytes;
+    ir_add_rt_func b e o f "rt_req_class"
+  )
+
+// The class follows from the highest bit of nbytes - 1, which a float has as its exponent.
+// Each f64 has all bits of a word, so nothing rounds. Every engine of WebAssembly has
+// floats, and the few bytes go where the calls are. Nobody asks for no bytes: a vec without
+// slots has no buffer, and any other block has a word in front or a fixed size.
+let req_class_bits : bytes -> bytes -> u32 -> u32 :=
+  | e f nbytes -> (
+    let last := emit_binary e f op_sub nbytes (emit_const32 e f 1 0) 0;
+    let held := emit_binary e f op_or  last   (emit_const32 e f 7 0) 0;
+    let real := emit_typed_unary e f op_from_u coda_f64 held 0;
+    let word := emit_unary e f op_bits real 0;
+    let high := emit_binary e f op_shr_u word (emit_const64 e f 52 0 0) 0;
+    let low  := emit_unary e f op_wrap high 0;
+    let k    := emit_binary e f op_sub low (emit_const32 e f 1025 0) 0;
+    ir_end_return f (ir_vlist_push e f k 0) 1
+  )
+
+let req_class_steps : bytes -> bytes -> u32 -> u32 :=
+  | e f nbytes -> (
+    let loop_b := ir_new_i32_block e f 2;
+    let step_b := ir_empty_block e f;
+    let grow_b := ir_empty_block e f;
+    let hit_b  := ir_empty_block e f;
+    let big_b  := ir_empty_block e f;
+    let _      := match req_class_doubles f with
+      | false -> req_class_small e f nbytes loop_b
+      | true  -> ir_end_jump f loop_b
+        (command_pair e f (emit_const32 e f 0 0) (emit_const32 e f 8 0)) 2;
+    let _      := ir_enter_block     f loop_b;
+    let k      := ir_blk_args_vstart f loop_b;
+    let cap    := k + 1;
+    let small  := emit_binary e f op_lt_u cap nbytes 0;
+    let _      := ir_end_test e f small step_b 0 0 hit_b 0 0;
+    let _      := ir_enter_block f step_b;
+    let at_max := emit_binary e f op_eq k (emit_const32 e f 24 0) 0;
+    let _      := ir_end_test e f at_max big_b 0 0 grow_b 0 0;
+    let _      := ir_enter_block f grow_b;
+    let nvl    := ir_vlist_start f;
+    let _      := ir_vlist_push e f (emit_binary e f op_add k
+      (emit_const32 e f 1 0) 0) 0;
+    let _ := ir_vlist_push e f (emit_binary e f op_add cap cap 0) 0;
+    let _ := ir_end_jump f loop_b nvl 2;
+    let _ := ir_enter_block f hit_b;
+    let _ := ir_end_return f (ir_vlist_push e f k 0) 1;
+    let _ := ir_enter_block f big_b;
+    ir_end_return f (ir_vlist_push e f
+      (emit_const32 e f req_class_count 0) 0) 1
+  )
+
+// The lowerer for aarch64 knows the loop that doubles, see coda/machine/doubling.lyr, and
+// has five instructions without a branch for all of it. A first case would hide the loop.
+let req_class_doubles : bytes -> bool :=
+  | f -> match native_on_mac f with
+    | true  -> true
+    | false -> native_on_arm f
+
+// Most requests are small, and the next one has any size. So up to 64 bytes the class is the
+// number of smaller blocks that do not suffice, with no branch that depends on the size.
+let req_class_small : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f nbytes loop_b -> (
+    let few := ir_empty_block e f;
+    let ivl := ir_vlist_start f;
+    let _   := ir_vlist_push e f (emit_const32 e f 4   0) 0;
+    let _   := ir_vlist_push e f (emit_const32 e f 128 0) 0;
+    let low := emit_binary e f op_lt_u nbytes (emit_const32 e f 65 0) 0;
+    let _   := ir_end_test e f low few 0 0 loop_b ivl 2;
+    let _   := ir_enter_block f few;
+    let two := req_beyond e f 8 nbytes;
+    let k   := emit_binary e f op_add two (req_beyond e f 16 nbytes) 0;
+    let all := emit_binary e f op_add k   (req_beyond e f 32 nbytes) 0;
+    ir_end_return f (ir_vlist_push e f all 0) 1
+  )
+
+let req_beyond : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f cap nbytes -> emit_binary e f op_lt_u (emit_const32 e f cap 0) nbytes 0

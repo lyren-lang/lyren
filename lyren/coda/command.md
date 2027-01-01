@@ -78,7 +78,7 @@ bytes in the module.
 The blocks of a command have the sizes 8 * 2^k up to 128 MiB, and no table for runs of units.
 
 - **The size.** The number k is read from the exponent of the size as an `f64`, see
-  `req_class_bits` in [requests.lyr](requests.lyr). The writer of WebAssembly makes
+  `req_class_bits` in [request_classes.lyr](request_classes.lyr). The writer of WebAssembly makes
   [a count of zeros](../../coda/graph/webassembly.md#shorter-instructions) of that, so it
   takes 12 bytes and no loop. Nobody asks for a block of no bytes. A library and a
   processor keep the loop, which needs no registers for floats.

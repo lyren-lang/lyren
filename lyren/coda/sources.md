@@ -81,7 +81,8 @@ Behind them stands [main.lyr](main.lyr) for `next_coda`, [lower.lyr](lower.lyr) 
    default of its `switch`, so no block with a `trap` stands behind it.
 9. [vec_copies.lyr](vec_copies.lyr) lowers `vec.repeat`, `vec.copy_within` and `slice.copy`.
    [requests.lyr](requests.lyr) implements the free-list heap of boxes and vecs
-   (`rt_req_alloc`, `rt_req_free`, `rt_req_class`), blocks of a wider alignment, and
+   (`rt_req_alloc`, `rt_req_free`, and `rt_req_class` from
+   [request_classes.lyr](request_classes.lyr)), blocks of a wider alignment, and
    the pages of the module. [pages.lyr](pages.lyr) has the [large blocks](programs.md#large-blocks)
    of a program, which are runs of units of 16 KiB. [pages_rt.lyr](pages_rt.lyr) takes, joins
    and gives back these runs, and [buffers_rt.lyr](buffers_rt.lyr) lets the buffer of a vec
