@@ -194,7 +194,7 @@ All three must reply `K`. Opening both wide domains gave `E39@94` in
 129 fields. The application `use call f p x` opens `call nat f p x`.
 All 132 declarations must prove that the result equals `x`. Changing
 only the final claim to `x+1` must reach the proof and give `E38@13691`.
-The [numeric label cases](proofs.lyr) stay in suite 92 so that the
+The [numeric label cases](proofs.lyr) stay in suite 96 so that the
 plain binder has room for the generated test in suite 35.
 
 ## Probing a long environment

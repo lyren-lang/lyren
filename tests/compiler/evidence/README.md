@@ -93,11 +93,13 @@ Suite 37 builds the [goal reporter](../../../lyren/compiler/dependent/goals.md) 
 
 ## Theorems
 
-Suite 92 runs [library.lyr](library.lyr), [theorems.lyr](theorems.lyr),
-[power_theorems.lyr](power_theorems.lyr) and [path_theorems.lyr](path_theorems.lyr)
-via [proofs.lyr](proofs.lyr). [theorems.files](../darwin/theorems.files) lists the
-same files for a Mac, and the workspace compiles that list on Linux, so a new file of
-suite 92 goes into both lists. They include the
+Suite 92 runs [theorems.lyr](theorems.lyr), [power_theorems.lyr](power_theorems.lyr)
+and [path_theorems.lyr](path_theorems.lyr) via [theorem_rows.lyr](theorem_rows.lyr).
+Suite 96 runs [library.lyr](library.lyr) and the cases of single rules via
+[proofs.lyr](proofs.lyr). [theorems.files](../darwin/theorems.files) and
+[proofs.files](../darwin/proofs.files) list the same files for a Mac, and the workspace
+compiles those lists on Linux, so a new file goes into both places. A theorem takes about
+70 of the 51,136 instructions that the first binder compiles in one runner. They include the
 [theorems](../../dependent/theorems/README.md) and the corresponding
 [false claims](theorems.md). They also check the export and axiom ledger
 through the final declaration of [carry.lyr](../../../lyren/compiler/examples/dependent/carry.lyr).

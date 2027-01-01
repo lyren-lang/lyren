@@ -29,8 +29,8 @@ It prints a line for each suite and `Darwin suites passed.` at the end. A failed
 suite shows all its messages and the runner goes on with the others. Names behind
 the two directories select suites, such as `tables loaded`. The second directory
 must be new. The unit, the table and the object of each program stay there.
-`coda_next`, `coda_limits`, `coda_workers`, `coda_api`, `evidence`, `binders` and
-`theorems` run only if you
+`coda_next`, `coda_limits`, `coda_workers`, `coda_api`, `evidence`, `binders`,
+`theorems` and `proofs` run only if you
 name them, or with the word `every`, which stands for all suites.
 
 To check the space taken by child streams, run `tables` in a directory with a
@@ -59,7 +59,7 @@ mkdir "$base/$name"
 | `coda_limits` | [limits.lyr](../coda/next/limits.lyr) | Suite 93 for host calls and limits |
 | `coda_workers` | [sampled.lyr](../coda/next/sampled.lyr) | Suite 95, whose modules a Mac only verifies |
 | `coda_next`, `coda_api` | [replay.lyr](../coda/next/replay.lyr), [replay.lyr](../coda/api/replay.lyr) | Suites 75 and 84, see [sources through Coda](#sources-through-coda) |
-| `evidence`, `binders`, `theorems` | [replay.lyr](../evidence/replay.lyr), [rows.lyr](../evidence/rows.lyr), [proofs.lyr](../evidence/proofs.lyr) | Suites 20, 35 and 92, see [the dependent checker](#the-dependent-checker) |
+| `evidence`, `binders`, `theorems`, `proofs` | [replay.lyr](../evidence/replay.lyr), [rows.lyr](../evidence/rows.lyr), [theorem_rows.lyr](../evidence/theorem_rows.lyr), [proofs.lyr](../evidence/proofs.lyr) | Suites 20, 35, 92 and 96, see [the dependent checker](#the-dependent-checker) |
 
 The last suites were written for Linux, where a linker and a lowerer write a
 program. Here both write an object. So [linked.lyr](linked.lyr) stands in their
@@ -382,15 +382,15 @@ The job on a Mac runs these three weekly and on manual runs. To run them locally
 
 ## The dependent checker
 
-[evidence.files](evidence.files), [binders.files](binders.files) and
-[theorems.files](theorems.files) list the sources of
-[suites 20, 35 and 92](../evidence/README.md). The same stand-ins for the compiler and the
+[evidence.files](evidence.files), [binders.files](binders.files),
+[theorems.files](theorems.files) and [proofs.files](proofs.files) list the sources of
+[suites 20, 35, 92 and 96](../evidence/README.md). The same stand-ins for the compiler and the
 lowerer build the checker and the [changed evidence](../evidence/mutations.md) from
 the checkout. So a change to the kernel can be replayed here before CI runs it on Linux.
-`darwin_units.lyr` compiles these three there as well.
+`darwin_units.lyr` compiles these four there as well.
 
 ```bash
-"$run/replay" "$work" "$(mktemp -d)" evidence binders theorems
+"$run/replay" "$work" "$(mktemp -d)" evidence binders theorems proofs
 ```
 
 ## Programs with threads
