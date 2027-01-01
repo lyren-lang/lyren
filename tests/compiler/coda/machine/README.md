@@ -8,9 +8,10 @@ The suite tests the register allocator on [graph modules](../graph/modules/), `s
 
 For each module, [revisited.lyr](revisited.lyr) saves fresh check tables, inverts every cell bit before [WebAssembly](../../../../coda/graph/wasm.lyr) and [native lowering](../../../../coda/machine/revisit.lyr) walks, and verifies matching ends, restored value homes/types, block rows, reachable order (4 of 5 in [joins.coda](../graph/modules/joins.coda)), and price. [live_in.lyr](live_in.lyr) chains 224 calls with early exit on zero (`1` returns `1 + 224 + (1 + ... + 112) = 6553`; `-100` leaves on call 100 returning `-100`; [runs.txt](runs.txt)). Without sharing, 112 values across `≥ 112` edges (12,544 entries) overflow the list table (checked in [wrong.txt](wrong.txt)).
 
-[spots.txt](spots.txt) (`NAME | MODULE | ANSWER`, `"; "` between lines) pins value locations; only `slots`, `lightest_stays`, `loops_weigh`, `exit_not_weighed`, `carried_weighs`, `fresh_weights` and `pressure_arms` use stack slots.
+[spots.txt](spots.txt) (`NAME | MODULE | ANSWER`, `"; "` between lines) pins value locations; only `slots`, `lightest_stays`, `loops_weigh`, `exit_not_weighed`, `carried_weighs`, `fresh_weights`, `pressure_arms` and `rare_names` use stack slots.
 
 - [across_words.coda](../graph/modules/across_words.coda): `after` uses arg 1 in `wrap` and arg 2 on the right of `mul_high_u`, surviving `split` in `x19`/`x20` while results stay in `x0`/`x1` (wrong allocator `lost_second` in [refused.txt](refused.txt)).
+- [rare_names.coda](../graph/modules/rare_names.coda): `around` calls on a way that a turn can go around, so the names of that way get the slots and the six words of the other one stay in registers. `each_turn` calls each time and keeps its choice.
 - [weights_reset.coda](../graph/modules/weights_reset.coda): 8 words live across a call with 7 registers; returning a word twice raises weight from 2 to 3 (`left` keeps 0/spills 1; `right` keeps 1/spills 0; `idle` needs no weights).
 - [carried_weight.coda](../graph/modules/carried_weight.coda): loop counter (value 2) and its successor (value 50) keep `x19` while words 20 and 22 spill, outranking 8 words live across `grow` read 3× each in a rare block.
 

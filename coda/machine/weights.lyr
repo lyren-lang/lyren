@@ -94,7 +94,7 @@ let {pub} ensure : bytes -> u32 :=
       let count   := code.blocks b at |> cells.load b;
       let _       := forget b 0 reached;
       let _       := loops b reached reached;
-      let _       := blocks b reached count 0 0;
+      let _       := blocks b reached count 0 0 0;
       cells.store4 b (begins 0) 0
     )
 
@@ -130,6 +130,7 @@ let back : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
         | _ -> (
           let _ := begins to |> count_one b;
           let _ := ends k |> count_one b;
+          let _ := cells.load b way |> each_turn b reached (flow.nth b reached k);
           to
         );
       let next := match seen < best with
@@ -138,6 +139,27 @@ let back : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
       back b reached k following rest next
     )
 
+// Mark the blocks that each way through the loop back over this edge goes through: the
+// first block h of the loop, block n with the edge, and those between that dominate n.
+let each_turn : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b reached n h -> (
+    let k   := reached - flow.order b n;
+    let now := ends k |> cells.load b;
+    match now < passed with
+      // Another way back was here, and has marked what stands above.
+      | false -> 0
+      | true  -> (
+        let _ := cells.store b (ends k) (now + passed);
+        match n with
+          | _ when n = h -> 0
+          // A loop with several entries has a first block that need not dominate n.
+          | _ when k = 0 -> 0
+          | _            -> each_turn b reached (flow.parent b n) h
+      )
+  )
+
+let passed := 32768
+
 let count_one : bytes -> u32 -> u32 :=
   | b cell -> cells.load b cell + 1 |> cells.store b cell
 
@@ -145,14 +167,20 @@ let count_one : bytes -> u32 -> u32 :=
 // its initial weights before adding uses. Its values are consecutive in
 // block number order, which can differ from visit order and includes
 // unreachable blocks.
-let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b reached count k around -> match k with
+let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b reached count k around rare -> match k with
     | _ when k = reached -> 0
     | _ -> (
       let n     := flow.nth b reached k;
       let depth := around + cells.load b (begins k);
       let reach := cells.load b (earliest k);
       let _     := cells.store b (earliest k) 0;
+      let now   := cells.load b (ends k);
+      let over  := match true with
+        | _ when depth = 0        -> rare
+        | _ when passed - 1 < now -> rare
+        | _ when calls b n        -> later rare (k + flow.weight b n)
+        | _                       -> rare;
       let usual := match reach with
         | _ when k < reach -> 1
         | _                -> weight_at depth;
@@ -170,8 +198,31 @@ let blocks : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let _ := through b more (operands.reference b last from);
       let (way, left) := code.first_edge b last;
       let _ := edges b more way left;
-      blocks b reached count (k + 1) (depth - cells.load b (ends k))
+      let _ := match k < over with
+        | true  -> lessen b v next
+        | false -> 0;
+      blocks b reached count (k + 1) (depth - now % passed) over
     )
+
+// A block that calls, and that a turn of its loop can go around, is probably rare. So are
+// those that it dominates, which are the next ones in the order. What only lives there
+// counts a sixth, so it leaves the registers to what each turn reads.
+let lessen : bytes -> u32 -> u32 -> u32 :=
+  | b v stop -> match v with
+    | _ when v = stop -> 0
+    | _ -> (
+      let _ := of b v / 6 |> cells.store b (row v);
+      lessen b (v + 1) stop
+    )
+
+let calls : bytes -> u32 -> bool :=
+  | b n -> flow.ending b n |> calls_from b (flow.start b n |> code.after_list b)
+
+let calls_from : bytes -> u32 -> u32 -> bool :=
+  | b at last -> match at with
+    | _ when at = last                -> false
+    | _ when code.operation b at = 21 -> true
+    | _                               -> calls_from b (code.after b at) last
 
 // A loop carries the inputs of its first block through all of its turns, so their weight
 // divides by the whole loop. In a slot, each turn would also store and load them on the way
