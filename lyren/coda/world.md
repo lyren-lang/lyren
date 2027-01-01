@@ -4,17 +4,20 @@ What [World mode](README.md#world-mode) of `next_coda` puts into a module for a 
 [world.lyr](world.lyr) writes the world of the source, and
 [world_border.lyr](world_border.lyr) builds the functions around those that need one.
 
-- A `{pub}` declaration of the final module is offered if WIT has its types: `bool`, `u8` to
-  `u64`, `i8` to `i64`, `f32`, `f64`, `string`, and `str` as an input. `u33` to `u53` and
-  `i33` to `i53` are `f64` in the world, so that a caller in JavaScript gets
-  [no `BigInt`](../build/next.md#components) for them. A name with an upper case letter, a
-  word that starts with a digit, or one of this filter's own prefixes is not offered.
+- A `{pub}` declaration of the final module is offered if its [types](#types) can cross and
+  it has 16 inputs at most. `u33` to `u53` and `i33` to `i53` are `f64` in the world, so
+  that a caller in JavaScript gets [no `BigInt`](../build/next.md#components) for them. A
+  name with an upper case letter, a word that starts with a digit, or one of this filter's
+  own prefixes is not offered.
+- An operation without a body that names an effect of the host is a
+  [function of the world](#functions-of-the-world).
 - An offered function whose name is a word of `api.wit` is a root. The filter lowers a
   function only if a root reaches it, so neither a text nor an unsupported form of another
   function comes into the way. If there is no root, there is no module.
-- A function with a string gets a function around it, since a `string` is one address here
-  and two words in the Canonical ABI, where a `str` is the same two words as here.
-  `cabi_realloc` makes room for the inputs.
+- A function whose values have the same words on both sides and that cannot fail is exported
+  as it is. Any other one gets a function around it. More than 16 words of inputs, and a
+  result of more than one word, go through the memory. `cabi_realloc` makes room for what
+  a caller has there.
 - So does a function with an integer that is an `f64` in the world. It changes such an input
   with `to_u` or `to_s` and the result with `from_u` or `from_s`. A `check` compares the
   float with what the integer gives back, so a fraction traps, and another one keeps the
@@ -23,6 +26,61 @@ What [World mode](README.md#world-mode) of `next_coda` puts into a module for a 
   This is sound because a constant makes its value again at each use. Only a lent array
   stays in static memory. One that would keep the address of a block, as of a text that
   a call joins, is refused here, so no address outlives a call.
+
+## Types
+
+[world_types.lyr](world_types.lyr) decides what can cross and has the words and the bytes of each
+type, and [world_says.lyr](world_says.lyr) its text. [world_take.lyr](world_take.lyr) makes values of the source from those of a
+caller, and [world_give.lyr](world_give.lyr) the other way round.
+
+| Here | There | Inside, on the way in and out |
+| --- | --- | --- |
+| Numbers of 8, 16, 32 and 64 bits, `bool`, `char` | The same | As they are |
+| `u33` to `u53`, `i33` to `i53` | `f64` | Changed and checked |
+| `string`, `str` | `string` | A `string` keeps the block of `cabi_realloc`, and a `str` points into it |
+| `slice t`, `vec t` | `list<t>` | A slice has the items of the caller. With the memory of a program a `vec` gets a buffer that its owner can give back |
+| `option t` | `option<t>` | `none` can hide in the bytes of `t` inside |
+| `result t e` | `result<t, e>` | `ok` has the tag 1 here and 0 there |
+| `(a, b)`, `(x : a, y : b)`, records | `tuple<a, b>`, `record { x: a, y: b }` | The same fields in the same order |
+| Sums | `enum`, `variant` | Each case has words of its own here, and there they share them |
+
+- A list is copied only if its items have other bytes on the two sides, as texts and options
+  do. What is no larger inside takes the place of the caller's items.
+- A `()` is no type of WIT. As an input, a result or what a case holds it is left out.
+- `str`, `slice t` and `ref t` can go in and can be a result, whose memory lives until the
+  caller asks for the end. They cannot come from a function of the world.
+- **A failure is the error of a `result`.** `u32 -> u32 / fail e` is
+  `func(a: u32) -> result<u32, e>`. `oom` is not part of it: it ends the call with a trap, as
+  a text of the caller without room does, and `attempt` catches it inside. A function
+  with two other types of failure does not cross.
+- A sum or a record that holds itself does not cross, since WIT has no such type, and
+  neither does a name that is none of WIT. `flags` and resources have no form here.
+
+Two products with the same labels and types are one type of Lyren, so the world of a source
+has the fields in place of a name: `func(a: record { x: u32 })`.
+[`compile_component`](../../coda/component/README.md#the-world-of-the-source) compares these
+with the types that the user has given names.
+
+## Functions of the world
+
+```lyren
+let env.core.(num.(u32), text.(str, string))
+
+let tick : u32 -> u32 / io
+
+let name_of : str -> string / io
+```
+
+These are `import tick: func(n: u32) -> u32;` and `import name-of: func(s: string) -> string;`.
+The parser marks them as it does the [callbacks of JavaScript](../build/web/jspi.md), here with
+its request `W`, and [world_ask.lyr](world_ask.lyr) lowers the call. Their row names one effect
+of the host, which only says that the host can see the call. A function that nothing calls asks
+the world for nothing.
+
+- The places for many inputs and for a result lie in the frame. A list that changes its form
+  gets a block, and all blocks of a call go back behind it. So does what the operation took as
+  an owner, since the world has a copy.
+- A call needs the memory of a program, as each request to a host does.
 
 ## The memory of a program
 

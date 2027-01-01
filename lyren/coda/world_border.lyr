@@ -12,7 +12,7 @@ let export_lift_base := 3910000
 
 let world_end_base   := 3920000
 
-// Write the functions around those that need one. Return whether one has a text.
+// Write the functions around those that need one. Return whether one uses the memory.
 let world_lift_all :
   bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> bool -> bool :=
   | b e o f from own_mod found -> (
@@ -22,99 +22,233 @@ let world_lift_all :
       | _ when world_node_way b e o node own_mod = world_plain ->
         world_lift_all b e o f (next_sibling b node) own_mod found
       | _ -> (
-        let _     := world_index b e node |> world_lift b e o f;
-        let texts := match load_word o world_result_off |> world_is_text with
+        let uses := world_index b e node |> world_lift b e o f;
+        let all  := match uses with
           | true  -> true
-          | false -> match found with
-            | true  -> true
-            | false -> world_has_text o 0;
-        world_lift_all b e o f (next_sibling b node) own_mod texts
+          | false -> found;
+        world_lift_all b e o f (next_sibling b node) own_mod all
       )
   )
 
 let world_index : bytes -> bytes -> u32 -> u32 :=
   | b e node -> find_declaration b e (coda_bound_name b node) - 1
 
-// The words of the inputs are the first values, from 0 on.
-let world_lift : bytes -> bytes -> bytes -> bytes -> u32 -> u32 :=
+// The function around a declaration. Its first values are the words of the inputs, or the
+// place of all of them in the memory.
+let world_lift : bytes -> bytes -> bytes -> bytes -> u32 -> bool :=
   | b e o f index -> (
-    let words  := load_word o world_words_off;
-    let result := load_word o world_result_off;
+    let id     := export_lift_base + index;
+    let spills := 0 < load_word o world_spills_off;
+    let result := world_whole_result e o;
+    let total  := world_flat_count   e result;
     let _      := ir_reset f;
-    let _      := world_push_words  e o f     0;
-    let _      := world_push_result e f words result;
-    let _      := ir_new_block e f 0 words 0 |> ir_enter_block f;
-    let _      := world_take_inputs e o f 0 0;
-    let list   := ir_vlist_start f;
-    let count  := world_push_values e o f 0;
-    let given  := load_word f ir_fres_count_off;
-    let inner  := match result = world_lent_text with
-      | true  -> 2
-      | false -> given;
-    let value  := emit_call e f index list count inner 0;
-    let answer := match true with
-      | _ when result = world_lent_text -> world_call e f rt_text_answer value 2
-      | _ when result = world_text   -> (
-        let (start, long) := text_parts e f value 0;
-        let part := ir_vlist_push e f start 0;
-        let _    := ir_vlist_push e f long  0;
-        emit_rt_call_n e f rt_text_answer part 2 1 0
-      )
-      | _ when world_is_exact result -> world_give_exact e f result value
-      | _                            -> value;
-    let _ := match given with
+    let _      := eff_reset f;
+    let _      := match spills with
+      | true  -> ir_push_atype e f coda_i32 0
+      | false -> world_push_inputs e o f 0;
+    let words := load_word f ir_atype_count_off;
+    let _     := world_push_result e f result total;
+    let _     := ir_new_block e f 0 words 0 |> ir_enter_block f;
+    let _     := fr_begin_func e f id 0 0 false 0;
+    let list  := ir_vlist_start f;
+    let _     := ir_vlist_push_seq e f 0 words 0;
+    let from  := match spills with
+      | true  -> lies_at (0, 0)
+      | false -> stands_in list;
+    let (vs, vc) := world_take_inputs e o f 0 from 0 0 0;
+    let (rs, _)  := world_call_own b e o f index result vs vc;
+    let _ := match total with
       | 0 -> ir_end_return f 0 0
-      | _ -> ir_end_return f (ir_vlist_push e f answer 0) 1;
-    ir_add_noted b e o f (export_lift_base + index)
+      | 1 -> (
+        let (gs, _) := world_give e f result rs;
+        ir_end_return f gs 1
+      )
+      | _ -> (
+        let (size, align) := world_room_of e result;
+        let to := emit_const32 e f size 0 |> world_place_for e f align;
+        let _  := world_store e f result rs to 0;
+        ir_end_return f (ir_vlist_push e f to 0) 1
+      );
+    let _ := match elaborate_failed e with
+      | true  -> 0
+      | false -> fr_finalize_func e f id 0;
+    let _ := match elaborate_failed e with
+      | true  -> 0
+      | false -> ir_add_noted b e o f id;
+    match true with
+      | _ when spills    -> true
+      | _ when 1 < total -> true
+      | _                -> world_any_memory e o 0
   )
 
-let world_push_words : bytes -> bytes -> bytes -> u32 -> u32 :=
+// What the caller gets. A function that can fail gives a `result`.
+let world_whole_result : bytes -> bytes -> u32 :=
+  | e o -> (
+    let good := load_word o world_result_off;
+    match load_word o world_failure_off with
+      | 0   -> good
+      | bad -> new_type e type_result good bad 0 0
+  )
+
+let world_any_memory : bytes -> bytes -> u32 -> bool :=
+  | e o k -> match k < load_word o world_count_off with
+    | false -> false
+    | true  -> match world_input o k |> world_leads_on e with
+      | true  -> true
+      | false -> world_any_memory e o (k + 1)
+
+let world_push_inputs : bytes -> bytes -> bytes -> u32 -> u32 :=
   | e o f k -> match k < load_word o world_count_off with
     | false -> 0
     | true  -> (
-      let type := world_input o k;
-      let _    := ir_push_atype e f (world_word type) 0;
-      let _    := match world_is_text type with
-        | true  -> ir_push_atype e f coda_i32 0
-        | false -> 0;
-      world_push_words e o f (k + 1)
+      let (list, count) := world_input o k |> world_flat_list e;
+      let _ := world_push_types e f list 0 count;
+      world_push_inputs e o f (k + 1)
     )
 
-// The types of the results stand behind those of the inputs.
+// The types of the results stand behind those of the inputs. More than one word goes through
+// the memory, and the caller gets the address.
 let world_push_result : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e f start type -> (
-    let _ := store_word f ir_fres_start_off start;
-    match type = world_unit with
-      | true  -> store_word f ir_fres_count_off 0
-      | false -> (
-        let _ := ir_push_atype e f (world_word type) 0;
-        store_word f ir_fres_count_off 1
+  | e f type count -> (
+    let _ := store_word f ir_fres_start_off (load_word f     ir_atype_count_off);
+    let _ := store_word f ir_fres_count_off (fewer     count 1);
+    match count with
+      | 0 -> 0
+      | 1 -> (
+        let (list, _) := world_flat_list e type;
+        ir_push_atype e f (get (list, 0)) 0
+      )
+      | _ -> ir_push_atype e f coda_i32 0
+  )
+
+// The words of all inputs inside. A loan of a large record gets a place for it.
+let world_take_inputs :
+  bytes -> bytes -> bytes -> u32 -> world_place -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e o f k from used acc_s acc_c -> match k < load_word o world_count_off with
+    | false -> ir_finish_parts e f acc_s acc_c
+    | true  -> (
+      let type := world_input o k;
+      let (start, next) := world_step e type from used;
+      let (ps, pc)      := world_behind from start |> world_take e f type;
+      let (qs, qc)      := match lent_record e f type 0 with
+        | false -> (ps, pc)
+        | true  -> (
+          let held  := type_first e type;
+          let size  := larger 1 (coda_layout_size e held 0);
+          let place := emit_const32 e f size 0
+            |> world_place_for e f (coda_layout_align e held 0);
+          let _ := coda_layout_store e f held place 0 ps 0;
+          ir_vlist_one e f place 0
+        );
+      let merged := ir_collect_part e f acc_s acc_c qs qc 0;
+      world_take_inputs e o f (k + 1) from next merged (acc_c + qc)
+    )
+
+// Call the declaration. A failure becomes a case of the result. Nobody cancels a call, and
+// `oom` ends it.
+let world_call_own :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e o f index result vs vc -> (
+    let at := node_start b (declaration_name e index);
+    let (n, row) := world_arrows b e index;
+    let good := load_word o world_result_off;
+    let fc   := eff_collect_row b e f row eff_fn_row_base at;
+    let (cs, cn) := match fc with
+      | 0 -> (0, 0)
+      | _ -> eff_row_cols e f good eff_fn_row_base fc at;
+    let (ps, pc) :=
+      fr_prepare_call_args e f (declaration_type e index) n vs vc false at;
+    let (room, align) := fr_room_bytes_align e f good eff_fn_row_base fc at;
+    let (as, ac) := match room with
+      | 0 -> (ps, pc)
+      | _ -> world_with_room e f ps pc room align at;
+    match fc with
+      | 0 -> (
+        let rc := coda_flat_count e f good at;
+        let v0 := emit_call e f index as ac rc at;
+        let vl := ir_vlist_start f;
+        let _  := ir_vlist_push_seq e f v0 rc at;
+        (vl, rc)
+      )
+      | _ -> (
+        let v0    := st_call_main e f index as ac cs cn at;
+        let types := load_word f ir_atype_count_off;
+        let total := coda_flatten_type e f result at;
+        let join  := ir_new_block e f types total at;
+        let fine  := ir_empty_block_at e f at;
+        let base  := load_word f ir_scratch_top_off;
+        let _     := store_word f ir_scratch_top_off (base + fc);
+        let cases := ir_case_start f;
+        let _     := eff_alloc_fail_blks e f base 0 fc at;
+        let _     := ir_end_switch f v0 cases fc fine 0 0;
+        let _     := world_join_failures e o f result base 0 fc (v0 + 1) cs cn join at;
+        let _     := store_word f ir_scratch_top_off base;
+        let _     := ir_enter_block f fine;
+        let (gs, gc) := eff_unpack_cols e f good (v0 + 1) cs cn at;
+        let _ := world_end_outcome e o f result join 1 gs gc;
+        coda_finish_join e f join total at
       )
   )
 
-// The type in the module. A text is the address of one.
-let world_word : u32 -> u32 :=
-  | type -> match type with
-    | 120 -> coda_i64
-    | 119 -> coda_i64
-    | 118 -> coda_f32
-    | 117 -> coda_f64
-    | _   -> match world_is_exact type with
-      | true  -> coda_f64
-      | false -> coda_i32
+let world_with_room :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f vs vc room align at -> (
+    let place := fr_alloc_slot e f room align at;
+    let list  := ir_vlist_start f;
+    let _     := ir_vlist_push_range e f vs vc at;
+    let _     := ir_vlist_push e f place at;
+    (list, vc + 1)
+  )
 
-// Note the value inside for each input. A text of the caller becomes one of the program.
-let world_take_inputs : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
-  | e o f k word -> match k < load_word o world_count_off with
+// How many inputs a declaration has with its name, and the effects of the last arrow.
+let world_arrows : bytes -> bytes -> u32 -> (u32, u32) :=
+  | b e index -> match declaration_kind e index with
+    | 2 -> (
+      let clause := declaration_value e index |> only_clause b;
+      first_child b clause
+        |> first_child b
+        |> world_arrows_from b e (declaration_type e index) 0 0
+    )
+    | _ -> (0, 0)
+
+let world_arrows_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e ty n row pattern -> match pattern with
+    | 0 -> (n, row)
+    | _ -> (
+      let arrow := resolve e ty;
+      next_sibling b pattern
+        |> world_arrows_from b e (type_second e arrow) (n + 1) (type_effects e arrow)
+    )
+
+let world_join_failures :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    u32 -> u32 :=
+  | e o f result base i fc col cs cn join at -> match i < fc with
     | false -> 0
     | true  -> (
-      let type  := world_input o k;
-      let value := match true with
-        | _ when type = world_text   -> world_call e f rt_text_given word 2
-        | _ when world_is_exact type -> world_take_exact e f type word
-        | _                          -> word;
-      let _ := store_word o (world_value_base + 4 * k) value;
-      world_take_inputs e o f (k + 1) (word + world_word_count type)
+      let _  := ir_enter_block f (load_word f (ir_scratch_base + (base + i) * 8));
+      let ty := load_word f (eff_fn_row_base + i * 4);
+      let _  := match true with
+        | _ when st_is_cancel e f ty -> ir_end_trap f
+        | _ when world_is_oom e ty   -> ir_end_trap f
+        | _ -> (
+          let (vs, vc) := eff_unpack_error e f ty col cs cn at;
+          world_end_outcome e o f result join 2 vs vc
+        );
+      world_join_failures e o f result base (i + 1) fc col cs cn join at
+    )
+
+// Go on with the value of a call, whose case is 1 if it came to its end.
+let world_end_outcome :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e o f result join case vs vc -> match load_word o world_failure_off with
+    | 0 when case = 2 -> ir_end_trap f
+    | 0               -> ir_end_jump f join vs vc
+    | _ -> (
+      let list := ir_vlist_start f;
+      let _    := ir_vlist_push e f (emit_const32 e f (2 - case) 0) 0;
+      let more := world_push_cases e f result 1 case vs vc;
+      ir_end_jump f join list (1 + more)
     )
 
 // The integer that a float of the caller is. Any other float traps: it is not in the range
@@ -149,29 +283,6 @@ let world_give_exact : bytes -> bytes -> u32 -> u32 -> u32 :=
     emit_typed_unary e f op coda_f64 whole 0
   )
 
-// Call a runtime function that gives one word, with so many values from one on.
-let world_call : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
-  | e f id value count -> (
-    let list := ir_vlist_start f;
-    let _    := ir_vlist_push_seq e f value count 0;
-    emit_rt_call_n e f id list count 1 0
-  )
-
-// What the function itself takes. Return how many values that are.
-let world_push_values : bytes -> bytes -> bytes -> u32 -> u32 :=
-  | e o f k -> match k < load_word o world_count_off with
-    | false -> 0
-    | true  -> (
-      let value := load_word o (world_value_base + 4 * k);
-      let _     := ir_vlist_push e f value 0;
-      match world_input o k = world_lent_text with
-        | false -> 1 + world_push_values e o f (k + 1)
-        | true  -> (
-          let _ := ir_vlist_push e f (value + 1) 0;
-          2 + world_push_values e o f (k + 1)
-        )
-    )
-
 // rt_str_alloc, which makes a text of a length with a word for the length in front.
 let world_need_texts : bytes -> u32 :=
   | o -> (
@@ -186,11 +297,10 @@ let world_need_texts : bytes -> u32 :=
     store_word o out_rt_off whole
   )
 
-let world_give_texts : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | b e o f -> (
-    let _ := world_give_given  b e o f;
-    let _ := world_give_answer b e o f;
-    world_give_realloc b e o f
+let world_give_texts : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o f first own_mod -> (
+    let _ := world_give_given b e o f;
+    world_give_realloc b e o f (world_rooms_eight b e o first own_mod)
   )
 
 // rt_text_given(at, size) -> text: the room of a caller's text has a word for the length
@@ -215,29 +325,17 @@ let world_give_given : bytes -> bytes -> bytes -> bytes -> u32 :=
 // A text of a length. The host gets no failure, so lack of room traps.
 let world_take_text : bytes -> bytes -> u32 -> u32 :=
   | e f long -> (
-    let text := world_call e f rt_str_alloc long 1;
+    let list := ir_vlist_push e f long 0;
+    let text := emit_rt_call_n e f rt_str_alloc list 1 1 0;
     let _    := emit_check e f (emit_binary e f op_ne text (emit_const32 e f 0 0) 0) 0;
     text
   )
 
-// rt_text_answer(start, count) -> pair: a caller finds a text through the address of two words,
-// where it starts and how long it is.
-let world_give_answer : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | b e o f -> (
-    let start := ir_begin_words e f 2 1;
-    let long  := start + 1;
-    let four  := emit_const32 e f 4 0;
-    let pair  := world_take_text e f four;
-    let _     := emit_store32 e f pair start 0;
-    let next  := emit_binary e f op_add pair four 0;
-    let _     := emit_store32 e f next long 0;
-    let _     := ir_end_return f (ir_vlist_push e f pair 0) 1;
-    ir_add_noted b e o f (rt_fn_base + rt_text_answer)
-  )
-
-// cabi_realloc(old, old_size, align, size) -> at: new room with what the old one had.
-let world_give_realloc : bytes -> bytes -> bytes -> bytes -> u32 :=
-  | b e o f -> (
+// cabi_realloc(old, old_size, align, size) -> at: new room with what the old one had. A text
+// is 4 bytes behind a multiple of 4. So for an align of 8 it has 4 bytes more, and the next
+// multiple of that lies inside. Only some worlds have such an align.
+let world_give_realloc : bytes -> bytes -> bytes -> bytes -> bool -> u32 :=
+  | b e o f eight -> (
     let _     := ir_reset f;
     let _     := world_push_often e f 5;
     let _     := store_word f ir_fres_start_off 4;
@@ -247,9 +345,9 @@ let world_give_realloc : bytes -> bytes -> bytes -> bytes -> u32 :=
     let old   := ir_blk_args_vstart f blk;
     let had   := old + 1;
     let wants := old + 3;
-    let text  := world_take_text e f wants;
-    let four  := emit_const32 e f 4 0;
-    let at    := emit_binary e f op_add text four 0;
+    let at    := match eight with
+      | true  -> world_room_eight e f (old + 2) wants
+      | false -> world_place_for e f 1 wants;
     // The smaller size: wants ^ ((had ^ wants) & (0 - (had < wants)))
     let zero := emit_const32 e f 0 0;
     let less := emit_binary e f op_lt_u had   wants 0;
@@ -261,6 +359,55 @@ let world_give_realloc : bytes -> bytes -> bytes -> bytes -> u32 :=
     let _    := ir_end_return f (ir_vlist_push e f at 0) 1;
     ir_add_noted b e o f (rt_fn_base + rt_realloc)
   )
+
+let world_room_eight : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f align wants -> (
+    let one  := emit_const32 e f 1 0;
+    let four := emit_const32 e f 4 0;
+    let half := emit_binary e f op_shr_u align one  0;
+    let more := emit_binary e f op_and   half  four 0;
+    let text := emit_binary e f op_add wants more 0 |> world_take_text e f;
+    let top  := emit_binary e f op_add align (emit_const32 e f 3 0) 0;
+    let high := emit_binary e f op_add text top 0;
+    let down := emit_binary e f op_sub (emit_const32 e f 0 0) align 0;
+    emit_binary e f op_and high down 0
+  )
+
+// Whether a caller or a function of the world asks for room at a multiple of 8.
+let world_rooms_eight : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e o first own_mod -> match world_gives_eight b e first own_mod with
+    | true  -> true
+    | false -> world_takes_eight b e o first own_mod
+
+let world_gives_eight : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e from own_mod -> match world_next_import b e from own_mod with
+    | 0    -> false
+    | node -> (
+      let fn := declaration_type e (world_index b e node);
+      match world_arrow_end e fn |> world_wants_eight e with
+        | true  -> true
+        | false -> world_gives_eight b e (next_sibling b node) own_mod
+    )
+
+let world_takes_eight : bytes -> bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e o from own_mod -> match world_next b e o from own_mod with
+    | 0    -> false
+    | node -> match world_inputs_eight e o 0 with
+      | true  -> true
+      | false -> world_takes_eight b e o (next_sibling b node) own_mod
+
+// Inputs that go through the memory lie there as a whole.
+let world_inputs_eight : bytes -> bytes -> u32 -> bool :=
+  | e o k -> match k < load_word o world_count_off with
+    | false -> false
+    | true  -> (
+      let type := world_input o k;
+      let (_, align) := world_room_of e type;
+      match true with
+        | _ when world_wants_eight e type                 -> true
+        | _ when align * load_word o world_spills_off = 8 -> true
+        | _ -> world_inputs_eight e o (k + 1)
+    )
 
 let world_push_often : bytes -> bytes -> u32 -> u32 :=
   | e f times -> match times with
@@ -312,7 +459,8 @@ let world_give_end : bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
       | 0 -> 0
       | _ -> (
         let _     := ir_reset f;
-        let _     := load_word o world_result_off |> world_push_result e f 0;
+        let given := world_whole_result e o;
+        let _     := world_push_result e f given (world_flat_count e given);
         let count := load_word f ir_fres_count_off;
         let _     := store_word f ir_fres_count_off 0;
         let _     := ir_new_block e f 0 count 0 |> ir_enter_block f;

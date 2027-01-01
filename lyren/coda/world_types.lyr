@@ -1,0 +1,551 @@
+// Which types of a source can cross the border of a component, and what the Canonical ABI
+// makes of them.
+//
+//   bool, u8 to u64, i8 to i64, f32, f64, char     as they are, signed ones with an s
+//   u33 to u53, i33 to i53                         f64
+//   string, str                                    string
+//   vec t, slice t                                 list<t>
+//   option t, result t e                           option<t>, result<t, e>
+//   (a, b), (x : a, y : b) and records             tuple<a, b>, record { x: a, y: b }
+//   sums                                           enum { a, b }, variant { a, b(t) }
+//
+// A `()` has no type there. It is left out as what a function takes or gives, and as what a
+// case holds. The loans `str`, `slice t` and `ref t` can only go to the side that lends nothing
+// on: an input here, and a result, whose memory lives until the caller has read it.
+//
+// Three things differ inside. Each case of a type with cases has words of its own here, and
+// there all of them share the longest list. In memory, `none` can hide in the bytes of what an
+// option holds. And `ok` has the tag 1 here and 0 there.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(alloc, bytes, get, put)
+
+let world_shape := (
+  | crosses_not
+  | crosses_plain
+  | crosses_exact u32
+  | crosses_text
+  | crosses_str
+  | crosses_slice u32
+  | crosses_vec   u32
+  | crosses_parts
+  | crosses_cases
+  | crosses_lent  u32
+)
+
+// Any integer in an f64 has its form here, see integer_form.
+let world_most_exact := 53
+
+// Write the words of a type, a byte for each, and return the place behind. They are those of
+// types.lyr. Only a type of few words has such a
+// list, and the words of a case before they go into the others need some room as well.
+let world_flat_room  := 256
+
+let world_many_words := 17
+
+// The tag inside for a tag outside, and the other way round.
+let world_turns_tag : bytes -> u32 -> bool :=
+  | e t -> type_kind e t = type_result
+
+let world_is_unit : bytes -> u32 -> bool :=
+  | e ty -> type_kind e (resolve e ty) = type_unit
+
+// How far what a case holds lies behind its tag.
+let world_case_offset : bytes -> u32 -> u32 :=
+  | e t -> (
+    let (_, align) := world_cases_room e t (world_first_case e t) 0 1;
+    round_up (world_tag_bytes e t) align
+  )
+
+let world_cases_room : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e t case most align -> match case with
+    | 0 -> (most, align)
+    | _ -> (
+      let (size, own) := match world_case_type e t case with
+        | 0    -> (0, 1)
+        | held -> world_room_of e held;
+      world_cases_room e t (world_next_case e t case) (larger most size)
+        (larger align own)
+    )
+
+// What a case holds, or 0.
+let world_case_type : bytes -> u32 -> u32 -> u32 :=
+  | e t case -> (
+    let held := match type_kind e t with
+      | 7  -> match case with
+        | 1 -> 0
+        | _ -> type_first e t
+      | 33 -> match case with
+        | 1 -> type_first  e t
+        | _ -> type_second e t
+      | _  -> coda_ctor_payload e case t 0;
+    match held with
+      | 0 -> 0
+      | _ -> match type_kind e (resolve e held) = type_unit with
+        | true  -> 0
+        | false -> resolve e held
+  )
+
+// The bytes of a value in the memory of the Canonical ABI, and what its address is a
+// multiple of.
+let world_room_of : bytes -> u32 -> (u32, u32) :=
+  | e ty -> (
+    let t := resolve e ty;
+    match world_shape_of e t with
+      | crosses_not     -> (0, 1)
+      | crosses_plain   -> (
+        let size := coda_layout_size e t 0;
+        (size, size)
+      )
+      | crosses_exact _ -> (8, 8)
+      | crosses_text    -> (8, 4)
+      | crosses_str     -> (8, 4)
+      | crosses_vec _   -> (8, 4)
+      | crosses_slice _ -> (8, 4)
+      | crosses_lent held -> world_room_of e held
+      | crosses_parts     -> world_parts_room e t (world_first_part e t) 0 1
+      | crosses_cases     -> (
+        let (most, align) := world_cases_room e t (world_first_case e t) 0 1;
+        let tag   := world_tag_bytes e t;
+        let whole := larger tag align;
+        (round_up (round_up tag align + most) whole, whole)
+      )
+  )
+
+let world_shape_of : bytes -> u32 -> world_shape :=
+  | e t -> match type_kind e t with
+    | 1  -> crosses_plain
+    | 38 -> crosses_plain
+    | 39 -> crosses_plain
+    | k when k = type_char -> crosses_plain
+    | 3  -> crosses_text
+    | 18 -> crosses_str
+    | 8  -> crosses_lent  (type_first e t)
+    | k when k = type_slice    -> crosses_slice (type_first e t)
+    | k when k = type_vec      -> crosses_vec   (type_first e t)
+    | 6 when 0 < fields_of e t -> crosses_parts
+    | 7 -> crosses_cases
+    | k when k = type_result  -> match is_either e t with
+      | true  -> crosses_not
+      | false -> crosses_cases
+    | k when k = type_sum     -> match true with
+      | _ when family_record e (type_second e t) -> crosses_parts
+      | _ when 0 < sum_shape e (type_second e t) -> crosses_not
+      | _ when coda_is_heap_sum e t              -> crosses_not
+      | _ when first_constructor e (type_second e t) = 0 -> crosses_not
+      | _                                                -> crosses_cases
+    | k when k = type_product -> match is_sized e t with
+      | true  -> crosses_not
+      | false -> crosses_parts
+    | _ -> match integer_form e t % 65536 with
+      | 0  -> crosses_not
+      | 8  -> crosses_plain
+      | 16 -> crosses_plain
+      | 32 -> crosses_plain
+      | 64 -> crosses_plain
+      | width when 32 < width -> match width < world_most_exact + 1 with
+        | true  -> crosses_exact (integer_form e t)
+        | false -> crosses_not
+      | _                     -> crosses_not
+
+let world_parts_room : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e t part used align -> match part with
+    | 0 -> (round_up used align, align)
+    | _ -> (
+      let (size, own) := world_part_type e t part |> world_room_of e;
+      world_parts_room e t (world_next_part e t part) (round_up used own + size)
+        (larger align own)
+    )
+
+let world_part_type : bytes -> u32 -> u32 -> u32 :=
+  | e t part -> match type_kind e t = type_product with
+    | true  -> resolve e (type_first e part)
+    | false -> resolve e (field_type e part)
+
+let world_next_part : bytes -> u32 -> u32 -> u32 :=
+  | e t part -> match type_kind e t = type_product with
+    | false -> next_field e part
+    | true  -> match type_second e part with
+      | 0    -> 0
+      | rest -> resolve e rest
+
+// The fields of a record or a product, one after the other. A field here is a row of the
+// record or a component, which is a product with all behind it.
+let world_first_part : bytes -> u32 -> u32 :=
+  | e t -> match type_kind e t = type_product with
+    | true  -> t
+    | false -> fields_of e t
+
+// The cases. Those of an option and of a result are 1 and 2, in the order of the component.
+// Those of a sum are its alternatives.
+let world_first_case : bytes -> u32 -> u32 :=
+  | e t -> match type_kind e t = type_sum with
+    | true  -> first_constructor e (type_second e t)
+    | false -> 1
+
+let world_tag_bytes : bytes -> u32 -> u32 :=
+  | e t -> match world_count_cases e t (world_first_case e t) 0 with
+    | n when n < 257   -> 1
+    | n when n < 65537 -> 2
+    | _                -> 4
+
+let world_count_cases : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e t case n -> match case with
+    | 0 -> n
+    | _ -> world_count_cases e t (world_next_case e t case) (n + 1)
+
+let world_next_case : bytes -> u32 -> u32 -> u32 :=
+  | e t case -> match type_kind e t = type_sum with
+    | true  -> later_constructor e (type_second e t) case
+    | false -> match case with
+      | 1 -> 2
+      | _ -> 0
+
+// The words of a type in a buffer of its own, and their number.
+let world_flat_list : bytes -> u32 -> (bytes, u32) :=
+  | e ty -> (
+    let to := alloc world_flat_room;
+    (to, world_flat e ty to 0)
+  )
+
+let world_flat : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | e ty to at -> (
+    let t := resolve e ty;
+    match world_flat_room < at + 4 with
+      | true  -> at
+      | false -> world_flat_in e t to at
+  )
+
+let world_flat_in : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | e t to at -> match world_shape_of e t with
+      | crosses_not       -> at
+      | crosses_plain     -> world_flat_word to at (coda_word_of_plain e t)
+      | crosses_exact _   -> world_flat_word to at coda_f64
+      | crosses_text      -> world_flat_pair to at
+      | crosses_str       -> world_flat_pair to at
+      | crosses_vec _     -> world_flat_pair to at
+      | crosses_slice _   -> world_flat_pair to at
+      | crosses_lent held -> world_flat e held to at
+      | crosses_parts     -> world_flat_parts e t (world_first_part e t) to at
+      | crosses_cases -> (
+        let from := world_flat_word to at coda_i32;
+        world_flat_cases e t (world_first_case e t) to from from
+      )
+
+let world_flat_word : bytes -> u32 -> u32 -> u32 :=
+  | to at word -> (
+    let _ := put (to, at, word);
+    at + 1
+  )
+
+let coda_word_of_plain : bytes -> u32 -> u32 :=
+  | e t -> match type_kind e t with
+    | 38 -> coda_f32
+    | 39 -> coda_f64
+    | _  -> match integer_form e t % 65536 with
+      | 64 -> coda_i64
+      | _  -> coda_i32
+
+let world_flat_pair : bytes -> u32 -> u32 :=
+  | to at -> (
+    let next := world_flat_word to at coda_i32;
+    world_flat_word to next coda_i32
+  )
+
+let world_flat_parts : bytes -> u32 -> u32 -> bytes -> u32 -> u32 :=
+  | e t part to at -> match part with
+    | 0 -> at
+    | _ ->
+      world_flat e (world_part_type e t part) to at
+        |> world_flat_parts e t (world_next_part e t part) to
+
+// The words of the next case stand behind those of all before and then go into them.
+let world_flat_cases : bytes -> u32 -> u32 -> bytes -> u32 -> u32 -> u32 :=
+  | e t case to from stop -> match case with
+    | 0 -> stop
+    | _ -> (
+      let end := match world_case_type e t case with
+        | 0    -> stop
+        | held -> world_flat e held to stop;
+      world_merge to from stop stop end
+        |> world_flat_cases e t (world_next_case e t case) to from
+    )
+
+let world_merge : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | to i stop at end -> match at < end with
+    | false -> larger i stop
+    | true  -> (
+      let word := match i < stop with
+        | true  -> world_joined (get (to, i)) (get (to, at))
+        | false -> get (to, at);
+      let _ := put (to, i, word);
+      world_merge to (i + 1) stop (at + 1) end
+    )
+
+// A word with another type in another case has the bits of all.
+let world_joined : u32 -> u32 -> u32 :=
+  | one other -> match true with
+    | _ when one = other            -> one
+    | _ when one + other = coda_f32 -> coda_i32
+    | _                             -> coda_i64
+
+// Whether a type can cross. `lent` says whether a loan can.
+let world_crosses : bytes -> bytes -> u32 -> bool -> bool :=
+  | b e ty lent -> (
+    let t := resolve e ty;
+    match descend_by e 4 0 with
+      | false -> false
+      | true  -> (
+        let all := match world_shape_of e t with
+          | crosses_not        -> false
+          | crosses_plain      -> true
+          | crosses_exact _    -> true
+          | crosses_text       -> true
+          | crosses_str        -> lent
+          | crosses_vec   held -> world_crosses b e held lent
+          | crosses_slice held -> match lent with
+            | true  -> world_crosses b e held lent
+            | false -> false
+          | crosses_lent held  -> match lent with
+            | true  -> world_crosses b e held lent
+            | false -> false
+          | crosses_parts -> world_parts_cross b e t (world_first_part e t)
+            (world_part_name b e t (world_first_part e t)) lent
+          | crosses_cases -> world_cases_cross b e t (world_first_case e t) lent;
+        let _ := ascend_by e 4 0;
+        all
+      )
+  )
+
+// The name of a part, or 0 for one of a tuple.
+let world_part_name : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e t part -> match type_kind e t = type_product with
+    | true  -> component_label e part
+    | false -> field_name b (field_element e part)
+
+// Either each part has a name or none.
+let world_parts_cross : bytes -> bytes -> u32 -> u32 -> u32 -> bool -> bool :=
+  | b e t part first lent -> match part with
+    | 0 -> true
+    | _ -> (
+      let name  := world_part_name b e t part;
+      let named := match name * first with
+        | 0 -> name + first = 0
+        | _ -> world_is_word b name;
+      match named with
+        | false -> false
+        | true  -> match world_crosses b e (world_part_type e t part) lent with
+          | false -> false
+          | true  ->
+            world_parts_cross b e t (world_next_part e t part) first lent
+    )
+
+// A name of WIT has words with `-` between them, which `_` stands for here, and each one
+// starts with a small letter.
+let world_is_word : bytes -> u32 -> bool :=
+  | b name -> match 86 < node_end b name - node_start b name with
+    | true  -> false
+    | false -> world_words b (node_start b name) (node_end b name) true
+
+let world_words : bytes -> u32 -> u32 -> bool -> bool :=
+  | b i stop first -> match i < stop with
+    | false -> opposite first
+    | true  -> match source_byte b i with
+      | _ when source_byte b i - 97 < 26 -> world_words b (i + 1) stop false
+      | _ when first -> false
+      | _ when source_byte b i - 48 < 10 -> world_words b (i + 1) stop false
+      | 95 -> world_words b (i + 1) stop true
+      | _  -> false
+
+let world_cases_cross : bytes -> bytes -> u32 -> u32 -> bool -> bool :=
+  | b e t case lent -> match case with
+    | 0 -> true
+    | _ -> (
+      let named := match type_kind e t = type_sum with
+        | true  -> world_is_word b (declaration_name e case)
+        | false -> true;
+      let held := world_case_type e t case;
+      let fits := match held with
+        // An option of nothing has no form there.
+        | 0            -> named
+        | _ when named -> world_crosses b e held lent
+        | _            -> false;
+      match fits with
+        | false -> false
+        | true  -> match type_kind e t with
+          | 7 when held + case = 2 -> false
+          | _ -> world_cases_cross b e t (world_next_case e t case) lent
+    )
+
+// Whether the words of a value are the same on both sides. A loan of a large record has the
+// address of its place here, so each loan gets its function.
+let world_stays : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match world_shape_of e t with
+      | crosses_not     -> true
+      | crosses_plain   -> true
+      | crosses_exact _ -> false
+      | crosses_text    -> false
+      | crosses_str     -> false
+      | crosses_lent _  -> false
+      | crosses_vec _   -> false
+      | crosses_slice _ -> false
+      | crosses_parts   -> world_keep_parts e t (world_first_part e t)
+      | crosses_cases   -> match type_kind e t with
+        | 7 -> world_stays e (type_first e t)
+        | k when k = type_sum -> world_holds_nothing e t (world_first_case e t)
+        | _                   -> false
+  )
+
+let world_holds_nothing : bytes -> u32 -> u32 -> bool :=
+  | e t case -> match case with
+    | 0 -> true
+    | _ -> match world_case_type e t case with
+      | 0 -> world_holds_nothing e t (world_next_case e t case)
+      | _ -> false
+
+let world_keep_parts : bytes -> u32 -> u32 -> bool :=
+  | e t part -> match part with
+    | 0 -> true
+    | _ -> match world_part_type e t part |> world_stays e with
+      | true  -> world_next_part e t part |> world_keep_parts e t
+      | false -> false
+
+// Whether the bytes of a value in memory are the same as well.
+let world_lies_same : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match world_shape_of e t with
+      | crosses_not        -> false
+      | crosses_plain      -> true
+      | crosses_exact _    -> false
+      | crosses_text       -> false
+      | crosses_str        -> true
+      | crosses_vec _      -> false
+      | crosses_lent  held -> world_lies_same e held
+      | crosses_slice held -> world_lies_same e held
+      | crosses_parts      -> world_same_parts e t (world_first_part e t)
+      | crosses_cases -> match type_kind e t = type_sum with
+        | false -> false
+        | true  -> match world_count_cases e t (world_first_case e t) 0 with
+          | 1                -> false
+          | n when n < 65537 -> world_holds_nothing e t (world_first_case e t)
+          | _                -> false
+  )
+
+let world_same_parts : bytes -> u32 -> u32 -> bool :=
+  | e t part -> match part with
+    | 0 -> true
+    | _ -> match world_part_type e t part |> world_lies_same e with
+      | true  -> world_next_part e t part |> world_same_parts e t
+      | false -> false
+
+// The number of these words. More than a function takes for its inputs count as so many.
+let world_flat_count : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let t := resolve e ty;
+    match world_shape_of e t with
+      | crosses_not       -> 0
+      | crosses_plain     -> 1
+      | crosses_exact _   -> 1
+      | crosses_text      -> 2
+      | crosses_str       -> 2
+      | crosses_vec _     -> 2
+      | crosses_slice _   -> 2
+      | crosses_lent held -> world_flat_count e held
+      | crosses_parts     -> world_count_parts e t (world_first_part e t) 0
+      | crosses_cases -> 1 + world_count_most e t (world_first_case e t) 0
+        |> fewer world_many_words
+  )
+
+let world_count_parts : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e t part n -> match part with
+    | 0 -> fewer world_many_words n
+    | _ when world_many_words < n -> world_many_words
+    | _ -> n + world_flat_count e (world_part_type e t part)
+      |> world_count_parts e t (world_next_part e t part)
+
+let world_count_most : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e t case n -> match case with
+    | 0 -> n
+    | _ -> (
+      let own := match world_case_type e t case with
+        | 0    -> 0
+        | held -> world_flat_count e held;
+      world_count_most e t (world_next_case e t case) (larger n own)
+    )
+
+// Whether a list in a value has items that lie at multiples of 8.
+let world_wants_eight : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match world_shape_of e t with
+      | crosses_not        -> false
+      | crosses_plain      -> false
+      | crosses_exact _    -> false
+      | crosses_text       -> false
+      | crosses_str        -> false
+      | crosses_vec   held -> world_items_eight e held
+      | crosses_slice held -> world_items_eight e held
+      | crosses_lent  held -> world_wants_eight e held
+      | crosses_parts      -> world_part_eight e t (world_first_part e t)
+      | crosses_cases      -> world_case_eight e t (world_first_case e t)
+  )
+
+let world_items_eight : bytes -> u32 -> bool :=
+  | e held -> (
+    let (_, align) := world_room_of e held;
+    match align with
+      | 8 -> true
+      | _ -> world_wants_eight e held
+  )
+
+let world_part_eight : bytes -> u32 -> u32 -> bool :=
+  | e t part -> match part with
+    | 0 -> false
+    | _ -> match world_part_type e t part |> world_wants_eight e with
+      | true  -> true
+      | false -> world_next_part e t part |> world_part_eight e t
+
+let world_case_eight : bytes -> u32 -> u32 -> bool :=
+  | e t case -> match case with
+    | 0 -> false
+    | _ -> match world_case_type e t case with
+      | 0    -> world_next_case e t case |> world_case_eight e t
+      | held -> match world_wants_eight e held with
+        | true  -> true
+        | false -> world_next_case e t case |> world_case_eight e t
+
+// Whether a value has an address of something in the memory.
+let world_leads_on : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match world_shape_of e t with
+      | crosses_not     -> false
+      | crosses_plain   -> false
+      | crosses_exact _ -> false
+      | crosses_text    -> true
+      | crosses_str     -> true
+      | crosses_vec _   -> true
+      | crosses_slice _ -> true
+      | crosses_lent _  -> true
+      | crosses_parts   -> world_part_leads e t (world_first_part e t)
+      | crosses_cases   -> world_case_leads e t (world_first_case e t)
+  )
+
+let world_part_leads : bytes -> u32 -> u32 -> bool :=
+  | e t part -> match part with
+    | 0 -> false
+    | _ -> match world_part_type e t part |> world_leads_on e with
+      | true  -> true
+      | false -> world_next_part e t part |> world_part_leads e t
+
+let world_case_leads : bytes -> u32 -> u32 -> bool :=
+  | e t case -> match case with
+    | 0 -> false
+    | _ -> match world_case_type e t case with
+      | 0    -> world_next_case e t case |> world_case_leads e t
+      | held -> match world_leads_on e held with
+        | true  -> true
+        | false -> world_next_case e t case |> world_case_leads e t

@@ -22,6 +22,10 @@ let env.package.graph.services
 
 let env.package.component.world
 
+let env.package.component.type_section
+
+let env.package.component.shims
+
 let env.package.component.part
 
 let env.package.component.glue
@@ -54,6 +58,7 @@ let {pub} write_all : bytes -> u32 :=
     let stopper := wasi.ending b;
     let taken   := needed b 0 (world.count b world.imported) 0;
     let given   := world.count b world.exported;
+    let _       := type_section.declare b;
     let types   := declare b taken given runs;
     let asked   := ask b taken types;
     let first   := match wasi.has_streams b with
@@ -65,11 +70,19 @@ let {pub} write_all : bytes -> u32 :=
     let start := match runs with
       | 0 -> 0
       | _ -> main_from b 0 |> glue.start b;
+    let many := shims.count b 0 0;
+    let (shim, through) := match many with
+      | 0 -> (0, 0)
+      | _ -> shims.open b many;
     let code     := module b;
-    let host     := lower b taken asked;
-    let instance := instantiate b (first, stopper, asks) taken host code runs start;
-    let ends     := count_ends b 0 given 0;
-    let core     := name_functions b given runs ends instance;
+    let host     := lower b (taken - many) asked;
+    let instance :=
+      instantiate b (first, stopper, asks) taken (host, through) code runs start;
+    let ends := count_ends b 0 given 0;
+    let core := name_functions b given runs ends instance;
+    let _    := match many with
+      | 0 -> 0
+      | _ -> shims.fill b many asked shim (core + given + runs);
     lift b given runs core (types + taken) |> give b given runs
   )
 
@@ -238,10 +251,10 @@ let function_type : bytes -> u32 -> u32 -> u32 :=
     let inputs := world.inputs b row;
     let named  := binary.byte b (world.may_wait b row |> function_sign) at
       |> binary.byte b inputs
-      |> input_types b row 0 (world.name b row |> world.after b);
+      |> input_types b row 0;
     match world.result b row with
-      | 0 -> part.text b "\x01\x00" named
-      | _ -> binary.byte b 0 named |> binary.byte b (world.result b row)
+      | 0      -> part.text b "\x01\x00" named
+      | result -> binary.byte b 0 named |> type_section.refer b result
   )
 
 // The first byte of the type of a function, which says whether a call may wait.
@@ -250,13 +263,13 @@ let function_sign : bool -> u32 :=
     | true  -> 67
     | false -> 64
 
-let input_types : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b row k label at -> match world.inputs b row - k with
+let input_types : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b row k at -> match world.inputs b row - k with
     | 0 -> at
     | _ ->
-      part.kept b label at
-        |> binary.byte b (world.input_type b row k)
-        |> input_types b row (k + 1) (world.after b label)
+      part.kept b (world.input_name b row k) at
+        |> type_section.refer b (world.input_type b row k)
+        |> input_types b row (k + 1)
 
 // A type that a type names is a signed number.
 let type_of_run : bytes -> u32 -> u32 -> u32 -> u32 :=
@@ -304,26 +317,34 @@ let module : bytes -> u32 :=
     part.fresh b part.a_module 1
   )
 
-// The functions of the world as core functions. Return the number of the first.
+// The functions of the world as core functions, without those of shims.lyr. Return the
+// number of the first.
 let lower : bytes -> u32 -> u32 -> u32 :=
   | b taken asked -> match taken with
     | 0 -> 0
     | _ -> (
       let _ := binary.number b taken part.open
-        |> lower_from b asked (asked + taken)
+        |> lower_from b 0 asked
         |> part.close b part.canon;
       part.fresh b part.a_core_function taken
     )
 
 let lower_from : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b n stop at -> match n with
-    | _ when n = stop -> at
-    | _               -> wasi.lower_plain b n at |> lower_from b (n + 1) stop
+  | b k n at -> match k with
+    | _ when k = world.count b world.imported -> at
+    | _ -> (
+      let row := world.entry world.imported k;
+      match world.is_needed b row with
+        | false -> lower_from b (k + 1) n at
+        | true  -> match shims.goes b row with
+          | true  -> lower_from b (k + 1) (n + 1) at
+          | false -> wasi.lower_plain b n at |> lower_from b (k + 1) (n + 1)
+    )
 
 // Bring the module to life with what it imports, and `run` behind it. Return the instance
 // of the module.
 let instantiate :
-  bytes -> (u32, u32, u32) -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  bytes -> (u32, u32, u32) -> u32 -> (u32, u32) -> u32 -> u32 -> u32 -> u32 :=
   | b own taken host code runs start -> (
     let streams  := any (wasi.has_streams b + setting.has_stop b + services.taken b);
     let root     := any taken;
@@ -370,7 +391,7 @@ let own_functions : bytes -> (u32, u32, u32) -> u32 -> u32 :=
           |> environment.named b asks
   )
 
-let world_functions : bytes -> u32 -> u32 -> u32 -> u32 :=
+let world_functions : bytes -> u32 -> (u32, u32) -> u32 -> u32 :=
   | b taken host at -> match taken with
     | 0 -> at
     | _ ->
@@ -378,18 +399,23 @@ let world_functions : bytes -> u32 -> u32 -> u32 -> u32 :=
         |> binary.number b taken
         |> name_host b 0 (world.count b world.imported) host
 
-let name_host : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b k count n at -> match k with
+let name_host : bytes -> u32 -> u32 -> (u32, u32) -> u32 -> u32 :=
+  | b k count (n, through) at -> match k with
     | _ when k = count -> at
     | _ -> (
       let row := world.entry world.imported k;
       match world.is_needed b row with
-        | false -> name_host b (k + 1) count n at
+        | false -> name_host b (k + 1) count (n, through) at
         | true  ->
-          part.kept b (world.name b row) at
-            |> binary.byte   b 0
-            |> binary.number b n
-            |> name_host b (k + 1) count (n + 1)
+          (
+            let (own, next) := match shims.goes b row with
+              | true  -> (through, (n, through + 1))
+              | false -> (n, (n + 1, through));
+            part.kept b (world.name b row) at
+              |> binary.byte   b 0
+              |> binary.number b own
+              |> name_host b (k + 1) count next
+          )
     )
 
 let argument : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
@@ -483,11 +509,9 @@ let lift_from : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
     | _ when k = count -> at
     | _ -> (
       let row   := world.entry world.exported k;
-      let texts := world.has_text b row |> bit;
-      let into  := match world.texts b row with
-        | 0 -> 0
-        | _ -> 1;
-      let end := world.has_end b row |> bit;
+      let texts := world.uses_memory b row |> bit;
+      let into  := world.brings      b row |> bit;
+      let end   := world.has_end     b row |> bit;
       part.text b "\x00\x00" at
         |> binary.number b (core + k)
         |> binary.byte   b (texts + into + end)

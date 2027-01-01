@@ -46,6 +46,10 @@ let env.package.component.room
 
 let env.package.component.world
 
+let env.package.component.value_types
+
+let env.package.component.core_types
+
 let env.package.component.part
 
 let env.package.component.file_calls
@@ -63,7 +67,27 @@ let none := places.name_room
 let {pub} must_be_offered : bytes -> u32 :=
   | b -> match world.has_source b with
     | false -> 0
-    | true  -> offered_from b 0 (world.count b world.exported)
+    | true  -> (
+      let _ := offered_from b 0 (world.count b world.exported);
+      wanted_from b 0 (world.count b world.imported)
+    )
+
+// An import that the source asks for has the same types there. The world can have more.
+let wanted_from : bytes -> u32 -> u32 -> u32 :=
+  | b k count -> match k with
+    | _ when k = count -> 0
+    | _ -> (
+      let row  := world.entry world.imported k;
+      let name := world.name b row;
+      let own  := world.find b world.wanted name 0;
+      let same := match own with
+        | 0 -> true
+        | _ -> core_types.are_same b row own;
+      let _ := match same with
+        | true  -> 0
+        | false -> world.refuse_name b 8 name;
+      wanted_from b (k + 1) count
+    )
 
 let offered_from : bytes -> u32 -> u32 -> u32 :=
   | b k count -> match k with
@@ -74,7 +98,7 @@ let offered_from : bytes -> u32 -> u32 -> u32 :=
       let own  := world.find b world.offered name 0;
       let same := match own with
         | 0 -> world.refuse_name b 7 name = 0
-        | _ -> world.has_same_types b row own;
+        | _ -> core_types.are_same b row own;
       let _ := match same with
         | true  -> 0
         | false -> world.refuse_name b 8 name;
@@ -90,8 +114,17 @@ let {pub} keep : bytes -> u32 :=
     let _     := match main with
       | _ when main = none -> cells.store b places.export_count shown
       | _                  -> add b main 0 shown;
-    let _    := pass_texts b 0 (world.count b world.exported);
-    let _    := reach b;
+    let _ := pass_texts b 0 (world.count b world.exported);
+    let _ := reach b;
+    let _ := match get (b, room.uses + 3) with
+      | 0 -> match pass_imports b imports.first 0 with
+        | 0 -> 0
+        | _ -> (
+          let _ := put (b, room.uses + 3, 1);
+          let _ := keep_realloc b;
+          reach b
+        )
+      | _ -> pass_imports b imports.first 0;
     let ends := match get (b, room.uses) with
       | 0 -> 0
       | _ -> find_ends b 0 (world.count b world.exported) 0;
@@ -126,10 +159,10 @@ let pass_texts : bytes -> u32 -> u32 -> u32 :=
       | _ -> keep_realloc b
     | _ -> (
       let row := world.entry world.exported k;
-      let _   := match world.texts b row with
-        | 0 -> 0
-        | _ -> put (b, room.uses + 3, 1);
-      let _ := match world.has_text b row with
+      let _   := match world.brings b row with
+        | true  -> put (b, room.uses + 3, 1)
+        | false -> 0;
+      let _ := match world.uses_memory b row with
         | true  -> pass_text b row
         | false -> 0;
       pass_texts b (k + 1) count
@@ -142,6 +175,46 @@ let pass_text : bytes -> u32 -> u32 :=
       | _ -> put (b, room.uses, 1);
     put (b, room.uses + 2, 1)
   )
+
+// Note the same for the imports that the program calls. Return 1 if one of them gives something
+// that needs room. An import without a row is refused later.
+let pass_imports : bytes -> u32 -> u32 -> u32 :=
+  | b at found -> match at with
+    | _ when at = imports.stop b -> found
+    | _ -> (
+      let more := match cells.load b at |> names.mark b with
+        | 0 -> 0
+        | _ when cells.load b (imports.origin b at) = words.start -> 0
+        | _ -> row_behind b at |> pass_import b;
+      pass_imports b (imports.after b at) (most found more)
+    )
+
+let most : u32 -> u32 -> u32 :=
+  | one other -> match one with
+    | 0 -> other
+    | _ -> one
+
+let row_behind : bytes -> u32 -> u32 :=
+  | b at -> (
+    let module := host_type.module_name b at;
+    let origin := copied b module room.buffer;
+    let name   := copied b (code.after_list b module) (room.buffer + 8192);
+    match names.spells b origin "$root" 0 with
+      | true  -> world.find b world.imported name 0
+      | false -> 0
+  )
+
+let pass_import : bytes -> u32 -> u32 :=
+  | b row -> match row with
+    | 0 -> 0
+    | _ -> (
+      let _ := match world.uses_memory b row with
+        | true  -> pass_text b row
+        | false -> 0;
+      match world.result b row |> value_types.holds b with
+        | true  -> 1
+        | false -> 0
+    )
 
 let keep_realloc : bytes -> u32 :=
   | b -> (
@@ -259,7 +332,7 @@ let choose : bytes -> u32 -> u32 -> u32 :=
       let _    := match names.is_exported b n with
         | true  -> 0
         | false -> world.refuse_name b 7 name;
-      let _ := match has_types b row (names.code b n) with
+      let _ := match core_types.fits b row (names.code b n) with
         | true  -> 0
         | false -> world.refuse_name b 8 name;
       let _ := cells.store b (places.exports + 2 * k) n;
@@ -291,44 +364,6 @@ let add : bytes -> u32 -> u32 -> u32 -> u32 :=
     )
     | _ when names.exported b k = n -> cells.store b places.export_count shown
     | _                             -> add b n (k + 1) shown
-
-// Whether the function or the import at a place has the types that the world says.
-let has_types : bytes -> u32 -> u32 -> bool :=
-  | b row at -> (
-    let inputs  := code.inputs  b at;
-    let results := code.results b at;
-    match cells.load b inputs with
-      | _ when cells.load b inputs = world.words b row -> (
-        match has_result b (world.result b row) results with
-          | true  -> has_inputs b row 0 (inputs + 2)
-          | false -> false
-      )
-      | _                                              -> false
-  )
-
-let has_result : bytes -> u32 -> u32 -> bool :=
-  | b type results -> match cells.load b results with
-    | 0               -> type = 0
-    | 1 when 0 < type -> cells.load b (results + 2) = world.flat type
-    | _               -> false
-
-let has_inputs : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b row k at -> match k with
-    | _ when k = world.inputs b row -> true
-    | _ -> (
-      let type := world.input_type b row k;
-      match cells.load b at = world.flat type with
-        | false -> false
-        | true  -> match text_more type * cells.load b (at + 2) with
-          | 0 -> has_inputs b row (k + 1) (at + 2 + 2 * text_more type)
-          | _ -> false
-    )
-
-// How many words follow the first one of a type. The length of a text is an i32.
-let text_more : u32 -> u32 :=
-  | type -> match type = world.text_type with
-    | true  -> 1
-    | false -> 0
 
 // Note what the functions that stay ask for. An import that one of them calls gets the
 // mark 1.
@@ -616,7 +651,7 @@ let given_from : bytes -> u32 -> u32 :=
       let row    := match names.spells b origin "$root" 0 with
         | true  -> row_of b name 0 (world.count b world.imported)
         | false -> world.refuse_name b 9 name;
-      let fits := match has_types b row at with
+      let fits := match core_types.fits_import b row at with
         | true  -> is_plain b (imports.row b at 0) (imports.origin b at)
         | false -> false;
       let _ := match fits with

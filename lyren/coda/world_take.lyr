@@ -1,0 +1,345 @@
+// Make values of a source from what the caller of a component gives, see world_types.lyr. They
+// come as words of the function or lie in the memory. The caller wrote all of it, and its host
+// has looked at it: a text is valid, and a tag is one of a case.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+
+// Where a value is: at an address and so many bytes behind it, or in a list of words.
+let world_place := (
+  | lies_at   (u32, u32)
+  | stands_in u32
+)
+
+// Give the words that the value has inside.
+let world_take : bytes -> bytes -> u32 -> world_place -> (u32, u32) :=
+  | e f ty from -> (
+    let t := resolve e ty;
+    match world_shape_of e t with
+      | crosses_not   -> (unsupported e missing_type_form 0, 0)
+      | crosses_plain -> match from with
+        | lies_at (base, off) -> coda_layout_load e f t base off false 0
+        | stands_in vs        -> (vs, 1)
+      | crosses_exact form -> (
+        let float := match from with
+          | lies_at (base, off) -> (
+            let bits := emit_load64 e f (heap_addr_at e f base off 0) 0;
+            emit_unary e f op_from_bits bits 0
+          )
+          | stands_in vs -> ir_vlist_at f vs;
+        ir_vlist_one e f (world_take_exact e f form float) 0
+      )
+      | crosses_text -> (
+        let (start, count) := world_two e f from;
+        let list := ir_vlist_push e f start 0;
+        let _    := ir_vlist_push e f count 0;
+        ir_vlist_one e f (emit_rt_call_n e f rt_text_given list 2 1 0) 0
+      )
+      | crosses_str  -> (
+        let (start, count) := world_two e f from;
+        coda_two_i32 e f start count 0
+      )
+      | crosses_slice held -> (
+        let (start, count) := world_two e f from;
+        coda_two_i32 e f (world_take_items e f held start count) count 0
+      )
+      | crosses_vec held   -> (
+        let (start, count) := world_two e f from;
+        ir_vlist_one e f (world_take_vec e f held start count) 0
+      )
+      | crosses_lent held  -> world_take e f held from
+      | crosses_parts ->
+        world_take_parts e f t (world_first_part e t) from 0 0 0
+      | crosses_cases -> world_take_cases e f t from
+  )
+
+// The address and the number of a text or a list.
+let world_two : bytes -> bytes -> world_place -> (u32, u32) :=
+  | e f from -> match from with
+    | stands_in vs -> (ir_vlist_at f vs, ir_vlist_at f (vs + 1))
+    | lies_at (base, off) -> (
+      let start := emit_load32 e f (heap_addr_at e f base off 0) 0;
+      (start, emit_load32 e f (heap_addr_at e f base (off + 4) 0) 0)
+    )
+
+// The items of a list inside. If they are smaller there, or as large, they take the place of
+// those of the caller, which nobody reads again.
+let world_take_items : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f held start count -> match world_lies_same e held with
+    | true  -> start
+    | false -> (
+      let to := match world_fits_there e held with
+        | true  -> start
+        | false -> world_new_items e f held count;
+      let _ := world_each_item e f held start to count true;
+      to
+    )
+
+let world_fits_there : bytes -> u32 -> bool :=
+  | e held -> (
+    let (size, _) := world_room_of e held;
+    coda_layout_size e held 0 < size + 1
+  )
+
+let world_new_items : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f held count -> (
+    let size := emit_const32 e f (coda_layout_size e held 0) 0;
+    emit_binary e f op_mul count size 0
+      |> world_place_for e f (coda_layout_align e held 0)
+  )
+
+// Room in the memory for so many bytes at a multiple of `align`. A text starts 4 bytes behind
+// a multiple of 4, which is not enough for some.
+let world_place_for : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f align bytes -> match align < 8 with
+    | true  -> (
+      let text := world_take_text e f bytes;
+      emit_binary e f op_add text (emit_const32 e f 4 0) 0
+    )
+    | false -> (
+      let more := emit_binary e f op_add bytes (emit_const32 e f align 0) 0;
+      let text := world_take_text e f more;
+      let high := emit_binary e f op_add text (emit_const32 e f (align + 3) 0) 0;
+      emit_binary e f op_and high (emit_const32 e f (0 - align) 0) 0
+    )
+
+// Go through a list and write each item for the other side, inward or outward.
+let world_each_item :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
+  | e f held start to count inward -> (
+    let (there, _) := world_room_of e held;
+    let here := coda_layout_size e held 0;
+    let (read_by, write_by) := match inward with
+      | true  -> (there, here)
+      | false -> (here, there);
+    let head := ir_new_i32_block e f 1;
+    let body := ir_empty_block e f;
+    let done := ir_empty_block e f;
+    let _    := ir_end_jump f head (ir_vlist_push e f (emit_const32 e f 0 0) 0) 1;
+    let _    := ir_enter_block     f head;
+    let i    := ir_blk_args_vstart f head;
+    let more := emit_binary e f op_lt_u i count 0;
+    let _    := ir_end_test e f more body 0 0 done 0 0;
+    let _    := ir_enter_block f body;
+    let from := coda_elem_addr e f start i read_by  0;
+    let at   := coda_elem_addr e f to    i write_by 0;
+    let _    := match inward with
+      | true  -> (
+        let (vs, _) := world_take e f held (lies_at (from, 0));
+        coda_layout_store e f held at 0 vs 0
+      )
+      | false -> (
+        let (vs, _) := coda_layout_load e f held from 0 false 0;
+        world_store e f held vs at 0
+      );
+    let next := emit_binary e f op_add i (emit_const32 e f 1 0) 0;
+    let _    := ir_end_jump f head (ir_vlist_push e f next 0) 1;
+    ir_enter_block f done
+  )
+
+// A vec has a buffer of its own. With the memory of a program that has to be one which its
+// owner can give back.
+let world_take_vec : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f held start count -> (
+    let size   := coda_layout_size  e held 0;
+    let align  := coda_layout_align e held 0;
+    let buffer := match fr_is_prog f with
+      | false -> world_take_items e f held start count
+      | true  -> (
+        let to := world_buffer e f count size align;
+        let _  := match world_lies_same e held with
+          | false -> world_each_item e f held start to count true
+          | true  -> (
+            let bytes := emit_binary e f op_mul count (emit_const32 e f size 0) 0;
+            emit_copy e f to start bytes 0
+          );
+        let _ := world_free_list e f held start count;
+        to
+      );
+    let head := match fr_is_prog f with
+      | true  -> fr_alloc_slot e f 16 4 0
+      | false -> world_place_for e f 4 (emit_const32 e f 16 0);
+    let _ := emit_store32 e f head buffer 0;
+    let _ := emit_store32 e f (heap_addr_at e f head 4 0) count 0;
+    let _ := emit_store32 e f (heap_addr_at e f head 8 0) count 0;
+    let _ := emit_store32 e f (heap_addr_at e f head 12 0) (emit_const32 e f 0 0) 0;
+    head
+  )
+
+// A vec without slots has no buffer.
+let world_buffer : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f count size align -> (
+    let done := ir_new_i32_block e f 1;
+    let some := ir_empty_block e f;
+    let _    := ir_end_test e f count some 0 0 done (ir_vlist_push e f count 0) 1;
+    let _    := ir_enter_block f some;
+    let made := req_emit_alloc_dyn e f count size align 0;
+    let zero := emit_const32 e f 0 0;
+    let _    := emit_check e f (emit_binary e f op_ne made zero 0) 0;
+    let _    := ir_end_jump f done (ir_vlist_push e f made 0) 1;
+    let _    := ir_enter_block f done;
+    ir_blk_args_vstart f done
+  )
+
+// The block of the caller's list ends once its items are in the buffer. It has none if there
+// is nothing in it.
+let world_free_list : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f held start count -> (
+    let (_, align) := world_room_of e held;
+    let some := ir_empty_block e f;
+    let done := ir_empty_block e f;
+    let _    := ir_end_test e f count some 0 0 done 0 0;
+    let _    := ir_enter_block f some;
+    let _    := world_free_place e f start align 0;
+    let _    := ir_end_jump f done 0 0;
+    ir_enter_block f done
+  )
+
+let world_take_parts :
+  bytes -> bytes -> u32 -> u32 -> world_place -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f t part from used acc_s acc_c -> match part with
+    | 0 -> ir_finish_parts e f acc_s acc_c
+    | _ -> (
+      let own := world_part_type e t part;
+      let (start, next) := world_step e own from used;
+      let (ps, pc)      := world_behind from start |> world_take e f own;
+      let merged := ir_collect_part e f acc_s acc_c ps pc 0;
+      world_take_parts e f t (world_next_part e t part) from next merged (acc_c + pc)
+    )
+
+// Where a part starts that stands behind `used` others, and where it ends.
+let world_step : bytes -> u32 -> world_place -> u32 -> (u32, u32) :=
+  | e ty from used -> match from with
+    | lies_at _   -> (
+      let (size, align) := world_room_of e ty;
+      let start := round_up used align;
+      (start, start + size)
+    )
+    | stands_in _ -> (used, used + world_flat_count e ty)
+
+// The place of a part behind `used` bytes or words.
+let world_behind : world_place -> u32 -> world_place :=
+  | from used -> match from with
+    | lies_at (base, off) -> lies_at (base, off + used)
+    | stands_in vs        -> stands_in (vs + used)
+
+// The tag tells which of the blocks makes the value, and all of them go on together.
+let world_take_cases : bytes -> bytes -> u32 -> world_place -> (u32, u32) :=
+  | e f t from -> (
+    let first := world_first_case e t;
+    let count := world_count_cases e t first 0;
+    let tag   := match from with
+      | stands_in vs        -> ir_vlist_at f vs
+      | lies_at (base, off) -> coda_load_unsigned e f (world_tag_bytes e t) base off 0;
+    let types := load_word f ir_atype_count_off;
+    let total := coda_flatten_type e f t 0;
+    let join  := ir_new_block e f types total 0;
+    let arms  := load_word f ir_blk_count_off;
+    let _     := world_branch e f tag count;
+    let _     := world_take_each e f t first arms join from;
+    coda_finish_join e f join total 0
+  )
+
+// A block for each of so many tags. Their numbers follow each other.
+let world_branch : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f tag count -> (
+    let arms  := load_word f ir_blk_count_off;
+    let _     := world_open_arms e f count;
+    let cases := ir_case_start f;
+    let _     := world_name_arms e f arms 0 count;
+    ir_end_covered f tag cases count
+  )
+
+let world_open_arms : bytes -> bytes -> u32 -> u32 :=
+  | e f left -> match left with
+    | 0 -> 0
+    | _ -> (
+      let _ := ir_new_block e f 0 0 0;
+      world_open_arms e f (left - 1)
+    )
+
+let world_name_arms : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f arms k count -> match k < count with
+    | false -> 0
+    | true  -> (
+      let _ := ir_push_case e f k (arms + k) 0 0 0;
+      world_name_arms e f arms (k + 1) count
+    )
+
+let world_take_each :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> world_place -> u32 :=
+  | e f t case arm join from -> match case with
+    | 0 -> 0
+    | _ when elaborate_failed e -> 0
+    | _ -> (
+      let _ := ir_enter_block f arm;
+      let (ps, pc) := match world_case_type e t case with
+        | 0    -> (0, 0)
+        | held -> world_held_place e f t held from |> world_take e f held;
+      let list := ir_vlist_start f;
+      let _    := ir_vlist_push e f (emit_const32 e f (world_tag_of e t case) 0) 0;
+      let more := world_push_cases e f t (world_first_case e t) case ps pc;
+      let _    := ir_end_jump f join list (1 + more);
+      world_take_each e f t (world_next_case e t case) (arm + 1) join from
+    )
+
+// Where a case holds its value. Words that it shares with others get its own types.
+let world_held_place : bytes -> bytes -> u32 -> u32 -> world_place -> world_place :=
+  | e f t held from -> match from with
+    | lies_at (base, off) -> lies_at (base, off + world_case_offset e t)
+    | stands_in vs -> (
+      let (all, _)     := world_flat_list e t;
+      let (own, count) := world_flat_list e held;
+      let list := ir_reserve_values e f count 0;
+      let _    := world_narrow_each e f all own 0 count (vs + 1) list;
+      stands_in list
+    )
+
+let world_narrow_each :
+  bytes -> bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f all own k count vs list -> match k < count with
+    | false -> 0
+    | true  -> match elaborate_failed e with
+      | true  -> 0
+      | false -> (
+        let word := ir_vlist_at f (vs + k);
+        let made := world_narrow e f (get (all, 1 + k)) (get (own, k)) word;
+        let _    := ir_vlist_set f (list + k) made;
+        world_narrow_each e f all own (k + 1) count vs list
+      )
+
+// A word of a type out of one that has its bits.
+let world_narrow : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f has wants word -> match true with
+    | _ when has = wants -> word
+    | _ -> (
+      let half := match true with
+        | _ when has = coda_i32   -> word
+        | _ when wants = coda_f64 -> word
+        | _                       -> emit_unary e f op_wrap word 0;
+      match wants with
+        | 0 -> half
+        | _ -> emit_unary e f op_from_bits half 0
+    )
+
+// The tag inside.
+let world_tag_of : bytes -> u32 -> u32 -> u32 :=
+  | e t case -> match type_kind e t with
+    | k when k = type_sum -> coda_ctor_tag e t case
+    | 7 -> case - 1
+    | _ -> 2 - case
+
+// The words of each case, which are zeros for all but one.
+let world_push_cases : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f t case chosen ps pc -> match case with
+    | 0 -> 0
+    | _ -> (
+      let own := match world_case_type e t case with
+        | 0 -> 0
+        | _ when case = chosen -> (
+          let _ := ir_vlist_push_range e f ps pc 0;
+          pc
+        )
+        | held -> coda_push_zero_words e f held 0;
+      own + world_push_cases e f t (world_next_case e t case) chosen ps pc
+    )

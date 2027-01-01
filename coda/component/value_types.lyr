@@ -1,0 +1,592 @@
+// The types of values in a world. A number, a truth value, a character and a text are a byte
+// of the binary format of components. Each other type has a row here and the number of that
+// row behind 256, so all of them fit in two bytes.
+//
+//   list<TYPE>  option<TYPE>  tuple<TYPE, ...>
+//   result  result<TYPE>  result<_, TYPE>  result<TYPE, TYPE>
+//
+//   record NAME { NAME: TYPE, ... }
+//   variant NAME { NAME, NAME(TYPE), ... }
+//   enum NAME { NAME, ... }
+//   type NAME = TYPE;
+//
+// The last four stand between the functions, before or behind those that name them. What the
+// source offers has no such names, since a product of Lyren is its labels and their types. So
+// its world has the brackets where the type is, as in `a: record { x: u32, y: u32 }`.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+let env.package.graph.places
+
+let env.package.graph.cells
+
+let env.package.graph.names
+
+let env.package.component.room
+
+let env.package.component.scan
+
+// The kinds have the bytes of the format as well. An alias is no type of its own, and a name
+// that is used before its definition has none yet.
+let {pub} record  := 114
+
+let {pub} variant := 113
+
+let {pub} list    := 112
+
+let {pub} tuple   := 111
+
+let {pub} enum    := 109
+
+let {pub} option  := 107
+
+let {pub} result  := 106
+
+let {pub} text    := 115
+
+let alias         := 1
+
+let undefined     := 0
+
+// A row has the kind, a mark, how many words the type has, whether it leads to memory, the
+// place of its name, the first part and the last one, the type in the component and where
+// the world mentions the name first. A part has a name, a type or 0, and the next one.
+let row_of : u32 -> u32 :=
+  | type -> room.type_rows + room.type_row * (type - 256)
+
+let part_of : u32 -> u32 :=
+  | k -> room.part_rows + 12 * (k - 1)
+
+let {pub} is_plain : u32 -> bool :=
+  | type -> type < 256
+
+// An alias stands for what it names.
+let {pub} known : bytes -> u32 -> u32 :=
+  | b type -> match is_plain type with
+    | true  -> type
+    | false -> match get (b, row_of type) = alias with
+      | true  -> first_part b type |> part_type b |> known b
+      | false -> type
+
+let {pub} kind : bytes -> u32 -> u32 :=
+  | b type -> get (b, row_of type)
+
+let {pub} name : bytes -> u32 -> u32 :=
+  | b type -> cells.load4 b (row_of type + 4)
+
+let {pub} first_part : bytes -> u32 -> u32 :=
+  | b type -> cells.load4 b (row_of type + 8)
+
+let {pub} part_name : bytes -> u32 -> u32 :=
+  | b k -> cells.load4 b (part_of k)
+
+let {pub} part_type : bytes -> u32 -> u32 :=
+  | b k -> cells.load4 b (part_of k + 4)
+
+let {pub} next_part : bytes -> u32 -> u32 :=
+  | b k -> cells.load4 b (part_of k + 8)
+
+// The number of the type in the component and one more, or 0.
+let {pub} index : bytes -> u32 -> u32 :=
+  | b type -> cells.load4 b (row_of type + 16)
+
+let {pub} set_index : bytes -> u32 -> u32 -> u32 :=
+  | b type n -> cells.store4 b (row_of type + 16) n
+
+// Another type without a name that is the same and has its number already, or 0. All parts
+// have theirs. So equal parts are the same type or have the same number.
+let {pub} twin : bytes -> u32 -> u32 :=
+  | b type -> match name b type with
+    | 0 -> twin_from b type 0
+    | _ -> 0
+
+let twin_from : bytes -> u32 -> u32 -> u32 :=
+  | b type k -> (
+    let other := 256 + k;
+    match true with
+      | _ when k = cells.load4 b room.type_total -> 0
+      | _ when index b other = 0                 -> twin_from b type (k + 1)
+      | _ when 0 < name b other -> twin_from b type (k + 1)
+      | _ when kind b other = kind b type ->
+        match has_twin_parts b (first_part b type) (first_part b other) with
+          | true  -> other
+          | false -> twin_from b type (k + 1)
+      | _                                 -> twin_from b type (k + 1)
+  )
+
+let has_twin_parts : bytes -> u32 -> u32 -> bool :=
+  | b one other -> match one * other with
+    | 0 -> one + other = 0
+    | _ -> match are_same_names b (part_name b one) (part_name b other) with
+      | false -> false
+      | true  ->
+        match are_twins b (known b (part_type b one)) (known b (part_type b other)) with
+          | false -> false
+          | true  -> has_twin_parts b (next_part b one) (next_part b other)
+
+let are_twins : bytes -> u32 -> u32 -> bool :=
+  | b one other -> match true with
+    | _ when one = other    -> true
+    | _ when is_plain one   -> false
+    | _ when is_plain other -> false
+    | _                     -> index b one = index b other
+
+// More words than a function of a module takes for its inputs count as so many.
+let {pub} many_words := 17
+
+let {pub} words : bytes -> u32 -> u32 :=
+  | b type -> match is_plain type with
+    | false -> get (b, row_of type + 2)
+    | true  -> match type with
+      | 0 -> 0
+      | _ when type = text -> 2
+      | _                  -> 1
+
+// Whether a value has a part that lies in the memory, as a text or a list does.
+let {pub} holds : bytes -> u32 -> bool :=
+  | b type -> match is_plain type with
+    | true  -> type = text
+    | false -> get (b, row_of type + 3) = 1
+
+// Read a type. `inline` says whether brackets can stand in place of a name.
+let {pub} parse : bytes -> bool -> u32 :=
+  | b inline -> (
+    let quoted := scan.peek b = 37;
+    let start  := cells.load4 b places.position;
+    let at     := scan.word b;
+    let depth  := cells.load4 b room.type_depth;
+    let _      := match depth = most_depth with
+      | true  -> scan.refuse_at 6 start
+      | false -> cells.store4 b room.type_depth (depth + 1);
+    let type := read_named b inline quoted at start;
+    let _    := cells.store4 b room.type_depth depth;
+    type
+  )
+
+// So many types can stand inside of each other.
+let most_depth := 64
+
+let read_named : bytes -> bool -> bool -> u32 -> u32 -> u32 :=
+  | b inline quoted at start -> (
+    match quoted with
+      | true  -> named b at start
+      | false -> match plain b at with
+        | 0    -> built b inline at start
+        | type -> (
+          let _ := scan.forget b at;
+          type
+        )
+  )
+
+// A type by the number that its letters make.
+let plain : bytes -> u32 -> u32 :=
+  | b at -> match packed b at 0 with
+    | 1651470188 -> 127 // bool
+    | 29496      -> 126 // s8
+    | 30008      -> 125 // u8
+    | 7549238    -> 124 // s16
+    | 7680310    -> 123 // u16
+    | 7549746    -> 122 // s32
+    | 7680818    -> 121 // u32
+    | 7550516    -> 120 // s64
+    | 7681588    -> 119 // u64
+    | 6697778    -> 118 // f32
+    | 6698548    -> 117 // f64
+    | 1667785074 -> 116 // char
+    | _ -> match names.spells b at "string" 0 with
+      | true  -> text
+      | false -> 0
+
+let packed : bytes -> u32 -> u32 -> u32 :=
+  | b at sum -> match get (b, at) with
+    | 0 -> sum
+    | _ when 16777215 < sum -> 0
+    | _                     -> packed b (at + 1) (256 * sum + get (b, at))
+
+let built : bytes -> bool -> u32 -> u32 -> u32 :=
+  | b inline at start -> match true with
+    | _ when names.spells b at "list" 0   -> holder b at list
+    | _ when names.spells b at "option" 0 -> holder b at option
+    | _ when names.spells b at "tuple" 0  -> (
+      let type := made_at b at tuple;
+      let _    := scan.take b 60;
+      members b type
+    )
+    | _ when names.spells b at "result" 0 -> made_at b at result |> outcomes b
+    | _ -> match inline with
+      | false -> named b at start
+      | true  -> match true with
+        | _ when names.spells b at "record" 0  -> made_at b at record  |> body b inline
+        | _ when names.spells b at "variant" 0 -> made_at b at variant |> body b inline
+        | _ when names.spells b at "enum" 0    -> made_at b at enum    |> body b inline
+        | _                                    -> scan.refuse_at 3 start
+
+// The word of the type needs its room no more.
+let made_at : bytes -> u32 -> u32 -> u32 :=
+  | b at kind -> (
+    let _ := scan.forget b at;
+    fresh b kind 0
+  )
+
+let fresh : bytes -> u32 -> u32 -> u32 :=
+  | b kind name -> (
+    let k := cells.load4 b room.type_total;
+    let _ := match k = room.most_types with
+      | true  -> scan.refuse b 6
+      | false -> cells.store4 b room.type_total (k + 1);
+    let type := 256 + k;
+    let _    := put (b, row_of type, kind);
+    let _    := cells.store4 b (row_of type + 4) name;
+    let _    := cells.store4 b (row_of type + 20) (cells.load4 b places.position);
+    type
+  )
+
+let add : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b type name held -> (
+    let k := cells.load4 b room.part_total + 1;
+    let _ := match room.most_parts < k with
+      | true  -> scan.refuse b 6
+      | false -> cells.store4 b room.part_total k;
+    let _    := cells.store4 b (part_of k) name;
+    let _    := cells.store4 b (part_of k + 4) held;
+    let last := cells.load4 b (row_of type + 12);
+    let _    := match last with
+      | 0 -> cells.store4 b (row_of  type + 8) k
+      | _ -> cells.store4 b (part_of last + 8) k;
+    cells.store4 b (row_of type + 12) k
+  )
+
+// list<TYPE> and option<TYPE>.
+let holder : bytes -> u32 -> u32 -> u32 :=
+  | b at kind -> (
+    let type := made_at b at kind;
+    let _    := scan.take b 60;
+    let _    := parse b (is_inline b) |> add b type 0;
+    let _    := scan.take b 62;
+    type
+  )
+
+// Only the world of the source has types without a name.
+let is_inline : bytes -> bool :=
+  | b -> get (b, room.in_source) = 1
+
+let members : bytes -> u32 -> u32 :=
+  | b type -> (
+    let _ := parse b (is_inline b) |> add b type 0;
+    match goes_on b 62 with
+      | true  -> members b type
+      | false -> type
+  )
+
+// Behind a part stands a comma, the closing byte or both. Return whether there is one more.
+let goes_on : bytes -> u32 -> bool :=
+  | b closing -> match scan.peek b with
+    | 44 -> (
+      let _ := scan.step b;
+      match scan.peek b = closing with
+        | false -> true
+        | true  -> ends b closing
+    )
+    | _  -> ends b closing
+
+let ends : bytes -> u32 -> bool :=
+  | b closing -> (
+    let _ := scan.take b closing;
+    false
+  )
+
+let outcomes : bytes -> u32 -> u32 :=
+  | b type -> match scan.peek b with
+    | 60 -> (
+      let _ := scan.step b;
+      let _ := match scan.peek b with
+        | 95 -> (
+          let _ := scan.step b;
+          let _ := add b type 0 0;
+          scan.take b 44
+        )
+        | _  -> (
+          let _ := parse b (is_inline b) |> add b type 0;
+          match scan.peek b with
+            | 44 -> scan.step b
+            | _  -> 0
+        );
+      let _ := match scan.peek b with
+        | 62 -> add b type 0 0
+        | _  -> parse b (is_inline b) |> add b type 0;
+      let _ := scan.take b 62;
+      type
+    )
+    | _  -> (
+      let _ := add b type 0 0;
+      let _ := add b type 0 0;
+      type
+    )
+
+// A name of a type, which a definition has to give somewhere in the world.
+let named : bytes -> u32 -> u32 -> u32 :=
+  | b at start -> match find b at 0 with
+    | 0    -> (
+      let type := fresh b undefined at;
+      let _    := cells.store4 b (row_of type + 20) start;
+      type
+    )
+    | type -> (
+      let _ := scan.forget b at;
+      type
+    )
+
+let {pub} find : bytes -> u32 -> u32 -> u32 :=
+  | b at k -> match k with
+    | _ when k = cells.load4 b room.type_total -> 0
+    | _ -> match name b (256 + k) with
+      | 0 -> find b at (k + 1)
+      | own when cells.is_same b own at -> 256 + k
+      | _                               -> find b at (k + 1)
+
+// Whether a word of the world starts a definition. Its word stands at `at`.
+let {pub} defines : bytes -> u32 -> u32 :=
+  | b at -> match true with
+    | _ when names.spells b at "record" 0   -> record
+    | _ when names.spells b at "variant" 0  -> variant
+    | _ when names.spells b at "enum" 0     -> enum
+    | _ when names.spells b at "type" 0     -> alias
+    // Nothing in Lyren has the form of these two.
+    | _ when names.spells b at "flags" 0    -> refuse_behind b 5
+    | _ when names.spells b at "resource" 0 -> refuse_behind b 8
+    | _                                     -> 0
+
+let refuse_behind : bytes -> u32 -> u32 :=
+  | b length -> cells.load4 b places.position - length |> scan.refuse_at 3
+
+// Read a definition behind its word. Return where the name of the type is.
+let {pub} define : bytes -> u32 -> u32 :=
+  | b kind -> (
+    let _     := scan.peek b;
+    let start := cells.load4 b places.position;
+    let at    := scan.word b;
+    let type  := named b at start;
+    let _     := match get (b, row_of type) = undefined with
+      | true  -> put (b, row_of type, kind)
+      | false -> scan.refuse_at 4 start;
+    let _ := match kind = alias with
+      | false -> body b false type
+      | true  -> (
+        let _ := scan.take b 61;
+        let _ := parse b false |> add b type 0;
+        scan.take b 59
+      );
+    name b type
+  )
+
+// The fields, the cases or the names between the brackets.
+let body : bytes -> bool -> u32 -> u32 :=
+  | b inline type -> (
+    let _ := scan.take b 123;
+    fields b inline type
+  )
+
+let fields : bytes -> bool -> u32 -> u32 :=
+  | b inline type -> (
+    let _     := scan.peek b;
+    let start := cells.load4 b places.position;
+    let at    := scan.word b;
+    let _     := first_part b type |> must_differ b at start;
+    let held  := match kind b type with
+      | 114 -> (
+        let _ := scan.take b 58;
+        parse b inline
+      )
+      | 113 -> match scan.peek b with
+        | 40 -> (
+          let _    := scan.step b;
+          let case := parse b inline;
+          let _    := scan.take b 41;
+          case
+        )
+        | _  -> 0
+      | _   -> 0;
+    let _ := add b type at held;
+    match goes_on b 125 with
+      | true  -> fields b inline type
+      | false -> type
+  )
+
+let must_differ : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at start k -> match k with
+    | 0 -> 0
+    | _ when cells.is_same b at (part_name b k) -> scan.refuse_at 4 start
+    | _ -> next_part b k |> must_differ b at start
+
+// Find out about each type behind the last definition. A name without one is no type, and
+// neither is one that holds itself.
+let {pub} settle : bytes -> u32 :=
+  | b -> settle_from b 0
+
+let settle_from : bytes -> u32 -> u32 :=
+  | b k -> match k with
+    | _ when k = cells.load4 b room.type_total -> 0
+    | _ -> (
+      let _ := settle_one b (256 + k);
+      settle_from b (k + 1)
+    )
+
+let settle_one : bytes -> u32 -> u32 :=
+  | b type -> match is_plain type with
+    | true  -> 0
+    | false -> (
+      let row := row_of type;
+      match get (b, row + 1) with
+        | 2 -> 0
+        | 1 -> cells.load4 b (row + 20) |> scan.refuse_at 3
+        | _ when get (b, row) = undefined ->
+          cells.load4 b (row + 20) |> scan.refuse_at 3
+        | _ -> (
+          let _ := put (b, row + 1, 1);
+          let (count, held) := settle_parts b (kind b type) (first_part b type) 0 0;
+          let _ := put (b, row + 1, 2);
+          let _ := match kind b type = list with
+            | true  -> put (b, row + 2, 2)
+            | false -> put (b, row + 2, tagged b type + count |> at_most);
+          put (b, row + 3, held)
+        )
+    )
+
+// The number that says which case a value has is a word of its own.
+let tagged : bytes -> u32 -> u32 :=
+  | b type -> match kind b type with
+    | 113 -> 1
+    | 109 -> 1
+    | 107 -> 1
+    | 106 -> 1
+    | _   -> 0
+
+let at_most : u32 -> u32 :=
+  | n -> match n < many_words with
+    | true  -> n
+    | false -> many_words
+
+// The cases of a type share their words.
+let settle_parts : bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b kind k count held -> match k with
+    | 0 -> match kind = list with
+      | true  -> (2, 1)
+      | false -> (count, held)
+    | _ -> (
+      let type  := part_type b k;
+      let _     := settle_one b type;
+      let own   := words b type;
+      let after := match shares kind with
+        | false -> at_most (count + own)
+        | true  -> match count < own with
+          | true  -> own
+          | false -> count;
+      let all := match holds b type with
+        | true  -> 1
+        | false -> held;
+      settle_parts b kind (next_part b k) after all
+    )
+
+let shares : u32 -> bool :=
+  | kind -> match kind with
+    | 113 -> true
+    | 106 -> true
+    | _   -> false
+
+// Whether two types have the same values: the same names and types in the same order. What a
+// record or a variant is called itself makes no difference.
+let {pub} are_same : bytes -> u32 -> u32 -> bool :=
+  | b one other -> are_known_same b (known b one) (known b other)
+
+let are_known_same : bytes -> u32 -> u32 -> bool :=
+  | b one other -> match true with
+    | _ when one = other    -> true
+    | _ when is_plain one   -> false
+    | _ when is_plain other -> false
+    | _ when kind b one = kind b other ->
+      are_same_parts b (first_part b one) (first_part b other)
+    | _                                -> false
+
+let are_same_parts : bytes -> u32 -> u32 -> bool :=
+  | b one other -> match one * other with
+    | 0 -> one + other = 0
+    | _ -> match are_same_names b (part_name b one) (part_name b other) with
+      | false -> false
+      | true  -> match are_same b (part_type b one) (part_type b other) with
+        | false -> false
+        | true  -> are_same_parts b (next_part b one) (next_part b other)
+
+let are_same_names : bytes -> u32 -> u32 -> bool :=
+  | b one other -> match one * other with
+    | 0 -> one + other = 0
+    | _ -> cells.is_same b one other
+
+// Write what the function of a module has for a type, a byte for each word: 0 for an i32, 1
+// for an i64, 2 for an f32 and 3 for an f64. Return the place behind. Only a type of few
+// words has such a list.
+let {pub} flatten : bytes -> u32 -> u32 -> u32 :=
+  | b type at -> match is_plain type with
+    | true  -> flat_plain b type at
+    | false -> match kind b type with
+      | 112 -> flat_plain b text at
+      | 1   -> flatten b (known b type) at
+      | 114 -> flat_parts b (first_part b type) at
+      | 111 -> flat_parts b (first_part b type) at
+      | _   -> (
+        let _ := put (b, at, 0);
+        flat_cases b (first_part b type) (at + 1) (at + 1)
+      )
+
+let flat_plain : bytes -> u32 -> u32 -> u32 :=
+  | b type at -> match type with
+    | 0   -> at
+    | 115 -> (
+      let _ := put (b, at, 0);
+      let _ := put (b, at + 1, 0);
+      at + 2
+    )
+    | 120 -> flat_word b 1 at
+    | 119 -> flat_word b 1 at
+    | 118 -> flat_word b 2 at
+    | 117 -> flat_word b 3 at
+    | _   -> flat_word b 0 at
+
+let flat_word : bytes -> u32 -> u32 -> u32 :=
+  | b word at -> (
+    let _ := put (b, at, word);
+    at + 1
+  )
+
+let flat_parts : bytes -> u32 -> u32 -> u32 :=
+  | b k at -> match k with
+    | 0 -> at
+    | _ -> flatten b (part_type b k) at |> flat_parts b (next_part b k)
+
+// The words of the next case stand behind those of all before and then go into them.
+let flat_cases : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k from stop -> match k with
+    | 0 -> stop
+    | _ -> (
+      let end := flatten b (part_type b k) stop;
+      merged b from stop stop end |> flat_cases b (next_part b k) from
+    )
+
+let merged : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b to stop at end -> match at with
+    | _ when at = end -> match to < stop with
+      | true  -> stop
+      | false -> to
+    | _ -> (
+      let word := match to < stop with
+        | true  -> joined (get (b, to)) (get (b, at))
+        | false -> get (b, at);
+      let _ := put (b, to, word);
+      merged b (to + 1) stop (at + 1) end
+    )
+
+// A word that is not the same in each case has the bits of all of them.
+let joined : u32 -> u32 -> u32 :=
+  | one other -> match true with
+    | _ when one = other     -> one
+    | _ when one + other = 2 -> 0
+    | _                      -> 1

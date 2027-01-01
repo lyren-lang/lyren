@@ -626,19 +626,31 @@ an S0 workspace, put `--dialect full` before `--wasm-core`).
 [Component Model](https://component-model.bytecodealliance.org/) module directly (no
 adapter/tool/`main`; default `.work/next/<file>.wasm`). Exports match `{pub}` functions of
 the last file (`_` for `-`); unexported declarations are tree-shaken (`greet` + `add` =
-`696` bytes; `add` alone = `96` bytes, no memory).
+`630` bytes; `add` alone = `96` bytes, no memory).
 
 | Lyren | WIT |
 | --- | --- |
-| `bool`, `u8`/`u16`/`u32`/`u64`, `f32`/`f64` | Same names |
+| `bool`, `char`, `u8`/`u16`/`u32`/`u64`, `f32`/`f64` | Same names |
 | `i8`/`i16`/`i32`/`i64` | `s8`/`s16`/`s32`/`s64` |
 | `u33`–`u53`, `i33`–`i53` | `f64` (`jco` JS `Number`; non-integer/out-of-range e.g. `0.5`, `-1.0`, `9007199254740992.0` traps; `u64`/`s64` -> `BigInt`) |
-| `string`, `str` (input) | `string` |
+| `string`, `str` | `string` |
+| `vec t`, `slice t` | `list<t>` |
+| `option t`, `result t e`, `(a, b)` | `option<t>`, `result<t, e>`, `tuple<a, b>` |
+| `(x : a, y : b)`, records | `record` with these fields, of any name |
+| Sums without payloads / with some | `enum` / `variant` with these cases, of any name |
 | `a -> b -> c`, `(a, b) -> c` / `()` input / `()` result | `func(NAME: a, NAME: b) -> c` / `func()` / no result |
+| `a -> b / fail e` | `func(NAME: a) -> result<b, e>` |
+| `let f : a -> b / io` without a body | `import f: func(NAME: a) -> b;` |
+
+The world defines its types between its functions, in any order, as
+[shapes.wit](../../tests/next/world/shapes.wit) does for
+[shapes.lyr](../../tests/next/world/shapes.lyr). [asks.lyr](../../tests/next/world/asks.lyr)
+calls [functions of its world](../coda/world.md#functions-of-the-world), which can be those of
+another component. Only `lyr build --world` knows who answers them, so `lyr check` reports such
+an operation. `fail oom` is no part of a type: it ends the call with a trap.
 
 `log` requires `import wasi:cli/stdout@0.2.0;` (and `async func` under `@0.3.0`). Current
-limits: no options/results/records/lists/resources/failable exports or function imports;
-inputs `<= 16` words (`string` = `2`); reachable unit must fit
+limits: no flags, resources or interfaces of one's own; `<= 16` inputs; reachable unit must fit
 [direct Coda](../coda/README.md) without `comptime` (else `N38`); `1` MiB allocation cap
 per call (overflow traps). A source with a handler, a provider scope or a function value that
 can fail gets [the memory of a program](../coda/world.md#the-memory-of-a-program) instead,

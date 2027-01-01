@@ -31,8 +31,8 @@
 //   In 0.2, network and instance-network with ip-name-lookup or
 //   with tcp and tcp-create-socket take the place of types.
 //
-// A type is a number, a truth value, a character or, for an export, a text. Each other
-// thing of WIT is refused, so no world means less than it says.
+// The types are those of value_types.lyr, whose definitions stand between the functions. Each
+// other thing of WIT is refused, so no world means less than it says.
 //
 // The word `front` in front of all says that the program leaves the first 48 bytes of its
 // memory to the host, see inner.lyr.
@@ -60,11 +60,15 @@ let env.package.component.room
 
 let env.package.component.scan
 
-// Whether the program gets a function, gives it or could give it.
+let env.package.component.value_types
+
+// Whether the program gets a function, gives it, could give it or wants to get it. The last two
+// are what its source says.
 let {pub} side := (
   | imported
   | exported
   | offered
+  | wanted
 )
 
 let number_of : side -> u32 :=
@@ -72,14 +76,15 @@ let number_of : side -> u32 :=
     | imported -> 0
     | exported -> 1
     | offered  -> 2
+    | wanted   -> 3
 
 let {pub} count : bytes -> side -> u32 :=
   | b from -> cells.load4 b (room.counts + 4 * number_of from)
 
-// A row has the place of the name in four bytes, the number of inputs, the type of the
-// result or 0, whether the component needs it, whether the module has something to do
-// after a call, how many inputs are texts, and whether a call may wait. A type for each input
-// stands behind the first half. The names of the inputs follow that of the function.
+// A row has the place of the name in four bytes, the number of inputs, whether the component
+// needs it, whether the module has something to do after a call, and whether a call may wait.
+// At 10 stands the type of the result or 0, from 16 on the type of each input, with two
+// bytes each, and from 48 on the place of its name.
 let {pub} entry : side -> u32 -> u32 :=
   | from k -> room.rows + room.row_size * (room.most * number_of from + k)
 
@@ -89,11 +94,8 @@ let {pub} name : bytes -> u32 -> u32 :=
 let {pub} inputs : bytes -> u32 -> u32 :=
   | b row -> get (b, row + 4)
 
-// Types have the bytes of the binary format of components.
-let {pub} text_type := 115
-
 let {pub} result : bytes -> u32 -> u32 :=
-  | b row -> get (b, row + 5)
+  | b row -> cells.load b (row + 10)
 
 let {pub} is_needed : bytes -> u32 -> bool :=
   | b row -> get (b, row + 6) = 1
@@ -107,22 +109,43 @@ let {pub} has_end : bytes -> u32 -> bool :=
 let {pub} note_end : bytes -> u32 -> u32 :=
   | b row -> put (b, row + 7, 1)
 
-let {pub} texts : bytes -> u32 -> u32 :=
-  | b row -> get (b, row + 8)
-
 let {pub} may_wait : bytes -> u32 -> bool :=
   | b row -> get (b, row + 9) = 1
 
-let {pub} has_text : bytes -> u32 -> bool :=
-  | b row -> match texts b row with
-    | 0 -> result b row = text_type
-    | _ -> true
-
-// A text is an address and a length for the module.
+// How many words the inputs have for the module. More than it takes go through the memory.
 let {pub} words : bytes -> u32 -> u32 :=
-  | b row -> inputs b row + texts b row
+  | b row -> words_from b row 0
 
-// Whether a text crosses the border, and whether one comes in. See live.lyr.
+let words_from : bytes -> u32 -> u32 -> u32 :=
+  | b row k -> match k with
+    | _ when k = inputs b row -> 0
+    | _ -> value_types.words b (input_type b row k) + words_from b row (k + 1)
+
+let {pub} spills : bytes -> u32 -> bool :=
+  | b row -> most_inputs < words b row
+
+// A result of several words goes through the memory as well.
+let {pub} is_wide : bytes -> u32 -> bool :=
+  | b row -> 1 < value_types.words b (result b row)
+
+// Whether the inputs need room in the memory, and whether anything of a call is there.
+let {pub} brings : bytes -> u32 -> bool :=
+  | b row -> match spills b row with
+    | true  -> true
+    | false -> any_holds b row 0
+
+let any_holds : bytes -> u32 -> u32 -> bool :=
+  | b row k -> match k with
+    | _ when k = inputs b row -> false
+    | _ when value_types.holds b (input_type b row k) -> true
+    | _                                               -> any_holds b row (k + 1)
+
+let {pub} uses_memory : bytes -> u32 -> bool :=
+  | b row -> match brings b row with
+    | true  -> true
+    | false -> is_wide b row
+
+// Whether a value crosses the border in the memory, and whether one comes in. See live.lyr.
 let {pub} passes_texts : bytes -> bool :=
   | b -> get (b, room.uses + 2) = 1
 
@@ -130,9 +153,12 @@ let {pub} takes_texts : bytes -> bool :=
   | b -> get (b, room.uses + 3) = 1
 
 let {pub} input_type : bytes -> u32 -> u32 -> u32 :=
-  | b row k -> get (b, row + 16 + k)
+  | b row k -> cells.load b (row + 16 + 2 * k)
 
-// So many words of inputs go to a function. More would go through its memory.
+let {pub} input_name : bytes -> u32 -> u32 -> u32 :=
+  | b row k -> cells.load4 b (row + 48 + 4 * k)
+
+// A function has so many inputs at most, and takes as many words without the memory.
 let most_inputs := 16
 
 // The text behind the one at a place.
@@ -212,7 +238,8 @@ let {pub} parse : bytes -> u32 :=
     let _ := scan.keyword b "world";
     let _ := scan.word b;
     let _ := scan.take b 123;
-    items b
+    let _ := items b;
+    value_types.settle b
   )
 
 let front : bytes -> u32 :=
@@ -231,20 +258,31 @@ let source : bytes -> u32 :=
     let _ := scan.keyword b "world";
     let _ := scan.keyword b "source";
     let _ := scan.take    b 123;
-    offers b
+    let _ := put (b, room.in_source, 1);
+    let _ := offers b;
+    put (b, room.in_source, 0)
   )
 
 let offers : bytes -> u32 :=
   | b -> match scan.peek b with
     | 125 -> scan.step b
     | _   -> (
-      let _     := scan.keyword b "export";
+      let from := cells.load4 b places.position;
+      let at   := scan.word b;
+      let side := match true with
+        | _ when names.spells b at "export" 0 -> offered
+        | _ when names.spells b at "import" 0 -> wanted
+        | _ -> (
+          let _ := scan.refuse_at 1 from;
+          offered
+        );
+      let _     := scan.forget b at;
       let _     := scan.peek b;
       let start := cells.load4 b places.position;
       let first := scan.word b;
       let _     := scan.take    b 58;
       let _     := scan.keyword b "func";
-      let _     := function b offered first start 0;
+      let _     := function b side first start 0;
       offers b
     )
 
@@ -307,8 +345,18 @@ let items : bytes -> u32 :=
         | true  -> item b imported at
         | false -> match names.spells b at "export" 0 with
           | true  -> item b exported at
-          | false -> scan.refuse_at 1 from;
+          | false -> definition b from at (value_types.defines b at);
       items b
+    )
+
+// A type and an import of the component cannot have one name.
+let definition : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from at kind -> match kind with
+    | 0 -> scan.refuse_at 1 from
+    | _ -> (
+      let _   := scan.forget b at;
+      let own := value_types.define b kind;
+      must_be_new b imported own 0 (count b imported) from
     )
 
 // What `import` or `export` says. That word stands at `at`.
@@ -347,6 +395,7 @@ let waiting : bytes -> side -> u32 -> u32 -> u32 :=
   | b from at there -> match from with
     | imported -> scan.refuse_at 3 there
     | offered  -> scan.refuse_at 3 there
+    | wanted   -> scan.refuse_at 3 there
     | exported -> (
       let _ := scan.forget b at;
       let _ := scan.peek b;
@@ -360,6 +409,7 @@ let package_of : bytes -> side -> u32 -> u32 -> u32 :=
     | false -> match from with
       | exported -> handler_interface b it start
       | offered  -> scan.refuse_at 5 start
+      | wanted   -> scan.refuse_at 5 start
       | imported -> further_package b it start
 
 let handler_interface : bytes -> u32 -> u32 -> u32 :=
@@ -384,13 +434,24 @@ let {pub} take_answer : bytes -> u32 :=
     | false -> 0
     | true  -> (
       let row := answer_from b 0;
-      let _   := match texts b row with
-        | 3 when words b row * 256 + result b row = 2048 + text_type -> 0
-        | _ -> refuse_word 8 "answer";
+      let _   := match takes_request b row 0 with
+        | true  -> 0
+        | false -> refuse_word 8 "answer";
       let to := entry exported 0;
       let _  := cells.copy b row (row + room.row_size) to;
       cells.store4 b (room.counts + 4 * number_of exported) 1
     )
+
+let takes_request : bytes -> u32 -> u32 -> bool :=
+  | b row k -> match k with
+    | 5 when inputs b row = 5 -> result b row = value_types.text
+    | 5 -> false
+    | _ when k < 2 -> match input_type b row k with
+      | 121 -> takes_request b row (k + 1)
+      | _   -> false
+    | _ -> match input_type b row k with
+      | 115 -> takes_request b row (k + 1)
+      | _   -> false
 
 let answer_from : bytes -> u32 -> u32 :=
   | b k -> match k with
@@ -445,6 +506,7 @@ let interface_of : bytes -> side -> u32 -> u32 :=
         | true  -> flag run
         | false -> scan.refuse_at 5 start
       | offered  -> scan.refuse_at 5 start
+      | wanted   -> scan.refuse_at 5 start
   )
 
 // Those that only a program with an error output, a status or arguments needs.
@@ -526,17 +588,24 @@ let function : bytes -> side -> u32 -> u32 -> u32 -> u32 :=
       | _ when k = room.most -> scan.refuse_at 6 start
       | _                    -> must_be_new b from own 0 k start;
     let _ := must_be_free b from own start;
+    let _ := match from with
+      | exported -> 0
+      | offered  -> 0
+      | wanted   -> 0
+      | imported -> match value_types.find b own 0 with
+        | 0 -> 0
+        | _ -> scan.refuse_at 4 start;
     let _ := cells.store4 b to own;
     let _ := put (b, to + 9, waits);
     let _ := scan.take b 40;
     let _ := match scan.peek b with
       | 41 -> scan.step b
-      | _  -> after b own |> input_list b from to 0;
+      | _  -> input_list b from to 0;
     let _ := match scan.peek b with
       | 45 -> (
         let _ := scan.step b;
         let _ := scan.exact b 62;
-        put (b, to + 5, value_type b from)
+        value_types.parse b (from_source from) |> cells.store b (to + 10)
       )
       | _  -> 0;
     let _ := scan.take b 59;
@@ -550,20 +619,6 @@ let {pub} find : bytes -> side -> u32 -> u32 -> u32 :=
     | _ when entry from k |> name b |> cells.is_same b it -> entry from k
     | _                                                   -> find b from it (k + 1)
 
-let {pub} has_same_types : bytes -> u32 -> u32 -> bool :=
-  | b row other -> match inputs b row with
-    | _ when inputs b row = inputs b other -> match result b row with
-      | _ when result b row = result b other -> has_same_inputs b row other 0
-      | _                                    -> false
-    | _                                    -> false
-
-let has_same_inputs : bytes -> u32 -> u32 -> u32 -> bool :=
-  | b row other k -> match k with
-    | _ when k = inputs b row -> true
-    | _ when input_type b row k = input_type b other k ->
-      has_same_inputs b row other (k + 1)
-    | _                                                -> false
-
 let must_be_new : bytes -> side -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b from it k stop start -> match k with
     | _ when k = stop -> 0
@@ -576,89 +631,44 @@ let must_be_free : bytes -> side -> u32 -> u32 -> u32 :=
   | b from it start -> match from with
     | imported -> 0
     | offered  -> 0
+    | wanted   -> 0
     | exported -> match cells.load4 b it = 1768055139 with
       | false -> 0
       | true  -> match get (b, it + 4) with
         | 45 -> scan.refuse_at 4 start
         | _  -> 0
 
-// The names of the inputs start at `labels`.
-let input_list : bytes -> side -> u32 -> u32 -> u32 -> u32 :=
-  | b from to n labels -> (
+let input_list : bytes -> side -> u32 -> u32 -> u32 :=
+  | b from to n -> (
     let _     := scan.peek b;
     let start := cells.load4 b places.position;
     let label := scan.word b;
     let _     := match n with
-      | _ when words b to = most_inputs -> scan.refuse_at 6 start
-      | _                               -> must_differ b labels label start;
-    let _    := scan.take b 58;
-    let type := value_type b from;
-    let _    := put (b, to + 16 + n, type);
-    let _    := put (b, to + 4, n + 1);
-    let _    := match type = text_type with
-      | true  -> put (b, to + 8, texts b to + 1)
-      | false -> 0;
-    let _ := match most_inputs < words b to with
-      | true  -> scan.refuse_at 6 start
-      | false -> 0;
+      | _ when n = most_inputs -> scan.refuse_at 6 start
+      | _                      -> must_differ b to 0 n label start;
+    let _ := cells.store4 b (to + 48 + 4 * n) label;
+    let _ := scan.take b 58;
+    let _ := value_types.parse b (from_source from) |> cells.store b (to + 16 + 2 * n);
+    let _ := put (b, to + 4, n + 1);
     match scan.peek b with
       | 44 -> (
         let _ := scan.step b;
         match scan.peek b with
           | 41 -> scan.step b
-          | _  -> input_list b from to (n + 1) labels
+          | _  -> input_list b from to (n + 1)
       )
       | _  -> scan.take b 41
   )
 
-let must_differ : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b at label start -> match at with
-    | _ when at = label               -> 0
-    | _ when cells.is_same b at label -> scan.refuse_at 4 start
-    | _                               -> must_differ b (after b at) label start
+let must_differ : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b to k n label start -> match k with
+    | _ when k = n -> 0
+    | _ when input_name b to k |> cells.is_same b label -> scan.refuse_at 4 start
+    | _ -> must_differ b to (k + 1) n label start
 
-// A type by the number that its letters make. The longest one has four, except a text. An
-// import has none, since the module would have to lend its memory first.
-let value_type : bytes -> side -> u32 :=
-  | b from -> (
-    let _     := scan.peek b;
-    let start := cells.load4 b places.position;
-    let at    := scan.word b;
-    let _     := scan.forget b at;
-    match packed b at 0 with
-      | 1651470188 -> 127 // bool
-      | 29496      -> 126 // s8
-      | 30008      -> 125 // u8
-      | 7549238    -> 124 // s16
-      | 7680310    -> 123 // u16
-      | 7549746    -> 122 // s32
-      | 7680818    -> 121 // u32
-      | 7550516    -> 120 // s64
-      | 7681588    -> 119 // u64
-      | 6697778    -> 118 // f32
-      | 6698548    -> 117 // f64
-      | 1667785074 -> 116 // char
-      | _ -> match names.spells b at "string" 0 with
-        | false -> scan.refuse_at 3 start
-        | true  -> match from with
-          | imported -> scan.refuse_at 3 start
-          | exported -> text_type
-          | offered  -> text_type
-  )
-
-let packed : bytes -> u32 -> u32 -> u32 :=
-  | b at sum -> match get (b, at) with
-    | 0 -> sum
-    | _ when 16777215 < sum -> 0
-    | _                     -> packed b (at + 1) (256 * sum + get (b, at))
-
-// What the function of a module has for a type, as code.lyr numbers it: 0 for an i32, 1
-// for an i64, 2 for an f32 and 3 for an f64. A text starts with its address, which is all
-// that a result has.
-let {pub} flat : u32 -> u32 :=
-  | type -> match type with
-    | 120 -> 1
-    | 119 -> 1
-    | 118 -> 2
-    | 117 -> 3
-    | _   -> 0
+let from_source : side -> bool :=
+  | from -> match from with
+    | offered  -> true
+    | wanted   -> true
+    | imported -> false
+    | exported -> false

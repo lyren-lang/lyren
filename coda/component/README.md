@@ -50,12 +50,26 @@ world sums {
 
 All WASI interfaces in a world must share one version (`0.2.N` or `0.3.N`); CLI, filesystem, clock, random, and `ip-name-lookup` work in both, while `network`/`instance-network` apply to 0.2 and `types` to 0.3.
 
-Supported types: `bool`, `char`, `string`, `f32`, `f64`, `s8`–`u64`, lowered per [Canonical ABI][abi] (`i64`, `f32`, `f64`, two words for [`string`](#strings), `i32` for others; results wrap modulo width; invalid `char` traps). Limits: ≤ 16 input words, ≤ 1 result, ≤ 512 imports, ≤ 512 exports, ≤ 64 KiB of names. Prefixing the world with `front` reserves the first 12 bytes of memory [for the host](#a-memory-for-both). Other WIT constructs (lists, records, resources, `use`, custom interfaces, `/*` comments) are refused.
+Limits: ≤ 16 inputs, ≤ 1 result, ≤ 512 imports, ≤ 512 exports, ≤ 1,024 types with ≤ 4,096 parts, ≤ 64 deep, ≤ 64 KiB of names. Prefixing the world with `front` reserves the first 12 bytes of memory [for the host](#a-memory-for-both). Other WIT constructs (`flags`, resources, `use`, custom interfaces, `/*` comments) are refused.
+
+## Types
+
+`bool`, `char`, `string`, `f32`, `f64`, `s8`–`u64`, `list<T>`, `option<T>`, `result<T, E>` with either part left out, and `tuple<...>`. `record`, `variant`, `enum` and `type NAME = T;` stand between the functions in any order; one that holds itself is refused. [value_types.lyr](value_types.lyr) reads them, and [core_types.lyr](core_types.lyr) has the words of a function per [Canonical ABI][abi]:
+
+- A record has the words of its fields, a variant a tag and the words that its cases share. A word with two types in two cases has the bits of both. A text or a list is an address and a length.
+- More than 16 words of inputs are one address, and so is a result of more than one. An import gets that address as its last input.
+- Results wrap modulo width; an invalid `char` traps.
+
+In the component a `record`, `variant` or `enum` is an import that equals its definition, since a function that goes out may only have types with a name there. Types of functions that go stay out ([type_section.lyr](type_section.lyr)).
+
+## Functions that take or give memory
+
+The host can only make a function with a memory once the program is there, and the program gets its functions before. So for imports with texts, lists or a result of several words [shims.lyr](shims.lyr) writes a small module with one function for each, which calls an entry of a table, and a second module that fills the table behind the program. Other imports go to the program directly. `cabi_realloc` runs while such an import does, so [library.lyr](../graph/library.lyr) leaves it without the trap for a second call.
 
 ## Strings
 
-Exported functions support strings (imports do not yet), represented as `(addr, len)` UTF-8 bytes in module memory:
-- For string inputs, the host allocates via module export `cabi_realloc : (i32, i32, i32, i32) -> i32` (required when any world input is a string).
+A text is `(addr, len)` UTF-8 bytes in the memory of the module:
+- For what comes in, the host allocates via module export `cabi_realloc : (i32, i32, i32, i32) -> i32` (required when an input of an export or the result of an import has a text or a list, or the inputs of an export have more than 16 words).
 - String results return the address of a `(addr, len)` pair; the host validates UTF-8.
 - If present, the host calls `cabi_post_NAME` with the return pointer to reclaim call memory.
 
@@ -63,15 +77,17 @@ Exported functions support strings (imports do not yet), represented as `(addr, 
 
 ## The world of the source
 
-An optional leading `world source` (exports only) records source-level types (distinguishing `u32`, `s32`, `bool`, etc. behind `i32`):
+An optional leading `world source` records source-level types (distinguishing `u32`, `s32`, `bool`, etc. behind `i32`):
 
 ```wit
 world source {
+  import tick: func(a: u32) -> u32;
   export add: func(a: u32, b: u32) -> u32;
+  export far: func(a: record { x: u32, y: u32 }) -> enum { near, far-off };
 }
 ```
 
-The following world may only export matching functions with identical types (parameter names may differ). [`next_coda`](../../lyren/coda/README.md#world-mode) generates this for [`lyr build --world`](../../lyren/build/next.md#components); mismatches fail before reading the module.
+Here a `record`, `variant` or `enum` has no name and stands where the type is. The following world may only export matching functions with identical types, and import those of the source with theirs. Names of parameters and of types may differ, and the fields of an input that is a record or a tuple can be inputs of their own, as in `far: func(x: u32, y: u32)`, which has the same words. [`next_coda`](../../lyren/coda/README.md#world-mode) generates this for [`lyr build --world`](../../lyren/build/next.md#components); mismatches fail before reading the module.
 
 ## What stays
 
@@ -80,7 +96,7 @@ The following world may only export matching functions with identical types (par
 | Component part | Retained if |
 | --- | --- |
 | Function | Reachable from a world export via call or reference |
-| `cabi_realloc` / `cabi_post_NAME` | World input is `string` / world exports `NAME` and retained code uses memory |
+| `cabi_realloc` / `cabi_post_NAME` | Something [comes in through the memory](#strings) / world exports `NAME` and retained code uses memory |
 | Import | Called by a retained function (world may offer extras) |
 | Memory and all [start data](../graph/data.md) | Retained code loads, stores, copies, fills, or runs atomics (all-or-nothing) |
 | [Reference](../graph/references.md) table/signatures | Retained code forms or calls a reference |
@@ -232,14 +248,14 @@ Prints one line and exits with status `1` (`N` = byte offset from start of world
 | --- | --- |
 | `W1@N` | Unexpected token or syntax |
 | `W2@N` | Invalid kebab-case lowercase-leading name or length > 96 |
-| `W3@N` | Unsupported WIT type |
+| `W3@N` | Unsupported WIT type, one without a definition or one that holds itself |
 | `W4@N` | Duplicate name/interface, or export starting with `cabi-` |
 | `W5@N` | Unversioned package, unknown interface/version, mixed WASI 0.2/0.3 versions, or an export beside `wasi:http/handler` |
-| `W6@N` | Too many functions, inputs, or name bytes |
+| `W6@N` | Too many functions, inputs, types, or name bytes |
 | `W7@NAME` | Export missing from module or `world source` |
-| `W8@NAME` | Signature mismatch, or import takes range/hidden length |
+| `W8@NAME` | Signature mismatch with the module or `world source`, or import takes range/hidden length |
 | `W9@NAME` | Module imports function absent from world (`read`/`write`/`send`/`stop`/`arguments`, or specific `wasi_*` name) |
-| `W10@NAME` | String signature on module without memory |
+| `W10@NAME` | A function through the memory on a module without one |
 | `W11@NAME` | Export reaches WASI 0.3 stream without `async func` |
 | `P...`, `G...` | Invalid [module](../graph/README.md) (`N` counts from start of world) |
 | `unsupported size` | [Module work](../graph/README.md#refusals) + 1 per 200 start-data bytes > 780,000, or retained size exceeds [`compile`](../graph/README.md#compile-a-module) |
@@ -250,6 +266,7 @@ Prints one line and exits with status `1` (`N` = byte offset from start of world
 | File(s) | Contents |
 | --- | --- |
 | [component_main.lyr](component_main.lyr), [room.lyr](room.lyr), [world.lyr](world.lyr), [scan.lyr](scan.lyr) | CLI entry, world storage, WIT lexer/parser |
+| [value_types.lyr](value_types.lyr), [core_types.lyr](core_types.lyr), [type_section.lyr](type_section.lyr), [shims.lyr](shims.lyr) | Types of a world, their words, their section, and imports with memory |
 | [live.lyr](live.lyr), [waits.lyr](waits.lyr) | Reachability/world checks and WASI 0.3 `async` validation |
 | [outer.lyr](outer.lyr), [part.lyr](part.lyr), [inner.lyr](inner.lyr) | Component wrapper sections, section writer, `front` shared-memory module |
 | [handler.lyr](handler.lyr), [handler_glue.lyr](handler_glue.lyr) | Everything around a program for `wasi:http/handler` |

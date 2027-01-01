@@ -1,0 +1,283 @@
+// Imports whose values lie in the memory of the program, as a text or a list does. The host
+// needs the memory for them, and for a result also `cabi_realloc`, before it can make such a
+// function. But the program gets its functions before it has a memory. So it gets others
+// from a small module that exists first. Each of these calls what its entry in a table says:
+//
+//   (func (export "0") (param ...) local.get ... i32.const 0 call_indirect)
+//
+// A second module fills the table once the program is there. A program without such an import
+// has neither module.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.cells
+
+let env.package.graph.binary
+
+let env.package.component.room
+
+let env.package.component.part
+
+let env.package.component.value_types
+
+let env.package.component.world
+
+let env.package.component.core_types
+
+// How many functions of the world go this way, from row k on.
+let {pub} count : bytes -> u32 -> u32 -> u32 :=
+  | b k sum -> match k with
+    | _ when k = world.count b world.imported -> sum
+    | _ -> match world.entry world.imported k |> goes b with
+      | true  -> count b (k + 1) (sum + 1)
+      | false -> count b (k + 1) sum
+
+let {pub} goes : bytes -> u32 -> bool :=
+  | b row -> match world.is_needed b row with
+    | true  -> world.uses_memory b row
+    | false -> false
+
+// Make the first module and bring it to life. Return its instance and the number of the
+// first function, as a core function of the component.
+let {pub} open : bytes -> u32 -> (u32, u32) :=
+  | b many -> (
+    let _ := part.text b "\x00asm\x01\x00\x00\x00" part.open
+      |> types     b many
+      |> functions b many
+      |> table     b many
+      |> exports   b many
+      |> bodies    b many
+      |> part.close b part.core_module;
+    let module := part.fresh b part.a_module 1;
+    let _      := part.text b "\x01\x00" part.open
+      |> binary.number b module
+      |> binary.byte   b 0
+      |> part.close    b part.core_instance;
+    let instance := part.fresh b part.a_core_instance 1;
+    let _        := binary.number b many part.open
+      |> name_each  b 0 many instance
+      |> part.close b part.alias;
+    (instance, part.fresh b part.a_core_function many)
+  )
+
+let name_each : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k many instance at -> match k with
+    | _ when k = many -> at
+    | _ ->
+      part.text b "\x00\x00\x01" at
+        |> binary.number b instance
+        |> spelled       b k
+        |> name_each     b (k + 1) many instance
+
+// The name of a function is its number.
+let spelled : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> binary.byte b (digits n) at |> decimal b n
+
+let digits : u32 -> u32 :=
+  | n -> match n with
+    | _ when n < 10 -> 1
+    | _             -> digits (n / 10) + 1
+
+let decimal : bytes -> u32 -> u32 -> u32 :=
+  | b n at -> match n with
+    | _ when n < 10 -> binary.byte b (48 + n) at
+    | _             -> decimal b (n / 10) at |> binary.byte b (48 + n % 10)
+
+// Make the functions of the world from the memory and from `cabi_realloc`, whose number is
+// `realloc`, and put them into the table. The functions of the component start at `asked`.
+let {pub} fill : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b many asked instance realloc -> (
+    let memory := part.made b part.a_core_memory;
+    let _      := binary.number b many part.open
+      |> lower_each b 0 asked memory realloc
+      |> part.close b part.canon;
+    let first := part.fresh b part.a_core_function many;
+    let _     := part.text b "\x01\x00\x01\x01" part.open
+      |> binary.number b instance
+      |> part.text     b "\x01t"
+      |> part.close    b part.alias;
+    let _ := part.text b "\x00asm\x01\x00\x00\x00" part.open
+      |> types    b many
+      |> takes    b many
+      |> elements b many
+      |> part.close b part.core_module;
+    let module := part.fresh b part.a_module 1;
+    let own    := part.fresh b part.a_core_instance 2;
+    let _      := binary.byte b 2 part.open
+      |> binary.byte   b 1
+      |> binary.number b (many + 1)
+      |> part.text     b "\x01t\x01\x00"
+      |> give_each     b 0 many first
+      |> binary.byte   b 0
+      |> binary.number b module
+      |> part.text     b "\x01\x00\x12"
+      |> binary.number b own
+      |> part.close    b part.core_instance;
+    0
+  )
+
+let give_each : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k many first at -> match k with
+    | _ when k = many -> at
+    | _ ->
+      spelled b k at
+        |> binary.byte   b 0
+        |> binary.number b (first + k)
+        |> give_each     b (k + 1) many first
+
+let lower_each : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b k n memory realloc at -> match k with
+    | _ when k = world.count b world.imported -> at
+    | _ -> (
+      let row := world.entry world.imported k;
+      match world.is_needed b row with
+        | false -> lower_each b (k + 1) n memory realloc at
+        | true  -> match goes b row with
+          | false -> lower_each b (k + 1) (n + 1) memory realloc at
+          | true  -> (
+            let brings := value_types.holds b (world.result b row);
+            part.text b "\x01\x00" at
+              |> binary.number b n
+              |> options b brings memory realloc
+              |> lower_each b (k + 1) (n + 1) memory realloc
+          )
+    )
+
+// The memory, and behind it `cabi_realloc` if the result needs room.
+let options : bytes -> bool -> u32 -> u32 -> u32 -> u32 :=
+  | b brings memory realloc at -> match brings with
+    | false -> part.text b "\x01\x03" at |> binary.number b memory
+    | true  ->
+      part.text b "\x02\x03" at
+        |> binary.number b memory
+        |> binary.byte   b 4
+        |> binary.number b realloc
+
+// A section inside of a module. Its content stands 6 bytes behind `at`, so that its length
+// has room, and moves to the front.
+let inside : u32 := 6
+
+let section : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b id at stop -> (
+    let from := at + inside;
+    let to   := binary.byte b id at |> binary.number b (stop - from);
+    cells.copy b from stop to
+  )
+
+let types : bytes -> u32 -> u32 -> u32 :=
+  | b many at ->
+    binary.number b many (at + inside) |> each_type b 0 |> section b 1 at
+
+let each_type : bytes -> u32 -> u32 -> u32 :=
+  | b k at -> match k with
+    | _ when k = world.count b world.imported -> at
+    | _ -> (
+      let row := world.entry world.imported k;
+      match goes b row with
+        | false -> each_type b (k + 1) at
+        | true  -> (
+          let (given, stop) := core_types.import_words b row;
+          binary.byte b 96 at
+            |> binary.number b (given - room.flat)
+            |> words b room.flat given
+            |> binary.number b (stop - given)
+            |> words b given stop
+            |> each_type b (k + 1)
+        )
+    )
+
+let words : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b from stop at -> match from with
+    | _ when from = stop -> at
+    | _ -> binary.byte b (127 - get (b, from)) at |> words b (from + 1) stop
+
+// Each function has its own type.
+let functions : bytes -> u32 -> u32 -> u32 :=
+  | b many at ->
+    binary.number b many (at + inside) |> numbers b 0 many |> section b 3 at
+
+let numbers : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k many at -> match k with
+    | _ when k = many -> at
+    | _               -> binary.number b k at |> numbers b (k + 1) many
+
+let table : bytes -> u32 -> u32 -> u32 :=
+  | b many at ->
+    part.text b "\x01\x70\x01" (at + inside)
+      |> binary.number b many
+      |> binary.number b many
+      |> section b 4 at
+
+let exports : bytes -> u32 -> u32 -> u32 :=
+  | b many at ->
+    binary.number b (many + 1) (at + inside)
+      |> part.text b "\x01t\x01\x00"
+      |> export_each b 0 many
+      |> section b 7 at
+
+let export_each : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k many at -> match k with
+    | _ when k = many -> at
+    | _ ->
+      spelled b k at
+        |> binary.byte   b 0
+        |> binary.number b k
+        |> export_each   b (k + 1) many
+
+let bodies : bytes -> u32 -> u32 -> u32 :=
+  | b many at ->
+    binary.number b many (at + inside) |> each_body b 0 0 |> section b 10 at
+
+// A body has fewer than 128 bytes: 17 inputs at most, and a number.
+let each_body : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k n at -> match k with
+    | _ when k = world.count b world.imported -> at
+    | _ -> (
+      let row := world.entry world.imported k;
+      match goes b row with
+        | false -> each_body b (k + 1) n at
+        | true  -> (
+          let (given, _) := core_types.import_words b row;
+          let stop := binary.byte b 0 (at + 1)
+            |> locals b 0 (given - room.flat)
+            |> binary.byte   b 65
+            |> binary.signed b n 0
+            |> binary.byte   b 17
+            |> binary.number b n
+            |> part.text     b "\x00\x0b";
+          let _ := binary.byte b (stop - at - 1) at;
+          each_body b (k + 1) (n + 1) stop
+        )
+    )
+
+let locals : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k count at -> match k with
+    | _ when k = count -> at
+    | _                -> binary.get_local b k at |> locals b (k + 1) count
+
+// What the second module takes: the table and the functions, without a module name.
+let takes : bytes -> u32 -> u32 -> u32 :=
+  | b many at ->
+    binary.number b (many + 1) (at + inside)
+      |> part.text b "\x00\x01t\x01\x70\x01"
+      |> binary.number b many
+      |> binary.number b many
+      |> take_each b 0 many
+      |> section b 2 at
+
+let take_each : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b k many at -> match k with
+    | _ when k = many -> at
+    | _ ->
+      binary.byte b 0 at
+        |> spelled       b k
+        |> binary.byte   b 0
+        |> binary.number b k
+        |> take_each     b (k + 1) many
+
+let elements : bytes -> u32 -> u32 -> u32 :=
+  | b many at ->
+    part.text b "\x01\x00\x41\x00\x0b" (at + inside)
+      |> binary.number b many
+      |> numbers b 0 many
+      |> section b 9 at

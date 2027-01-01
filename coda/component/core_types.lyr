@@ -1,0 +1,115 @@
+// What the function of a module has for the types of a world. Up to 16 words of inputs go to
+// it as they are, and more through the memory. A result of several words lies there as well:
+// a function that goes out gives its place, and an import gets a place for it.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.component.room
+
+let env.package.component.value_types
+
+let env.package.component.world
+
+// Whether the function at a place has the types that the world says.
+let {pub} fits : bytes -> u32 -> u32 -> bool :=
+  | b row at -> (
+    let stop := match world.is_wide b row with
+      | true  -> word_of_place b room.flat
+      | false -> value_types.flatten b (world.result b row) room.flat;
+    match has_words b (code.results b at) room.flat stop with
+      | true  -> inputs_to b row room.flat |> has_words b (code.inputs b at) room.flat
+      | false -> false
+  )
+
+// The same for an import. It takes the place for a result of several words.
+let {pub} fits_import : bytes -> u32 -> u32 -> bool :=
+  | b row at -> (
+    let (given, stop) := import_words b row;
+    match has_words b (code.results b at) given stop with
+      | true  -> has_words b (code.inputs b at) room.flat given
+      | false -> false
+  )
+
+// Write the words that an import takes and those that it gives. Return where each list ends.
+let {pub} import_words : bytes -> u32 -> (u32, u32) :=
+  | b row -> (
+    let given := inputs_to b row room.flat;
+    match world.is_wide b row with
+      | true  -> (word_of_place b given, word_of_place b given)
+      | false -> (given, value_types.flatten b (world.result b row) given)
+  )
+
+let word_of_place : bytes -> u32 -> u32 :=
+  | b at -> value_types.flatten b 121 at
+
+// Write the words of the inputs and return the place behind them.
+let inputs_to : bytes -> u32 -> u32 -> u32 :=
+  | b row at -> match world.spills b row with
+    | true  -> word_of_place b at
+    | false -> inputs_from b row 0 at
+
+let inputs_from : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b row k at -> match k with
+    | _ when k = world.inputs b row -> at
+    | _ ->
+      value_types.flatten b (world.input_type b row k) at
+        |> inputs_from b row (k + 1)
+
+let has_words : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b given at stop -> match cells.load b given = stop - at with
+    | true  -> are_words b (given + 2) at stop
+    | false -> false
+
+let are_words : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b given at stop -> match at with
+    | _ when at = stop -> true
+    | _ when cells.load b given = get (b, at) ->
+      are_words b (given + 2) (at + 1) stop
+    | _                                       -> false
+
+// Whether the source has a function with the types of one of the world. The fields of an input
+// that is a record or a tuple can be inputs of their own in the world, as in
+// `func(x: u32, y: u32)`. They have the same words.
+let {pub} are_same : bytes -> u32 -> u32 -> bool :=
+  | b row own ->
+    match value_types.are_same b (world.result b row) (world.result b own) with
+    | true  -> same_inputs b row 0 own 0
+    | false -> false
+
+// Compare from input k of the world and input j of the source on.
+let same_inputs : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b row k own j -> match j with
+    | _ when j = world.inputs b own -> k = world.inputs b row
+    | _ when k = world.inputs b row -> false
+    | _ -> (
+      let type := world.input_type b own j;
+      match value_types.are_same b (world.input_type b row k) type with
+        | true  -> same_inputs b row (k + 1) own (j + 1)
+        | false -> match value_types.known b type |> fields b |> behind b row k with
+          | 0    -> false
+          | next -> same_inputs b row next own (j + 1)
+    )
+
+let fields : bytes -> u32 -> u32 :=
+  | b type -> match value_types.is_plain type with
+    | true  -> 0
+    | false -> match value_types.kind b type with
+      | 114 -> value_types.first_part b type
+      | 111 -> value_types.first_part b type
+      | _   -> 0
+
+// The input of the world behind those that are the fields from a part on, or 0 if they differ.
+let behind : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b row k part -> match part with
+    | 0 -> 0
+    | _ when k = world.inputs b row -> 0
+    | _ -> match value_types.are_same b (world.input_type b row k)
+      (value_types.part_type b part) with
+      | false -> 0
+      | true  -> match value_types.next_part b part with
+        | 0    -> k + 1
+        | next -> behind b row (k + 1) next

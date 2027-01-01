@@ -36,9 +36,9 @@ These are the bytes of the components of shelf.lyr that `lyr build --world` make
 | [add](worlds/add.wit) | A sum of two numbers | 96 |
 | [turned](worlds/turned.wit) | A choice of closures | 253 |
 | [length](worlds/length.wit) | The length of a string | 356 |
-| [greet](worlds/greet.wit) | A string in a string | 564 |
+| [greet](worlds/greet.wit) | A string in a string | 561 |
 | [say](worlds/say.wit) | The same on the standard output | 1,485 |
-| [shelf](worlds/shelf.wit) | All of these and more | 2,659 |
+| [shelf](worlds/shelf.wit) | All of these and more | 2,650 |
 
 ## The memory of a program
 

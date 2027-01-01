@@ -1,0 +1,496 @@
+// Functions that a component asks of its world. An operation of the source without a body that
+// names an effect of the host is one of them:
+//
+//   let tick : u32 -> u32 / io            import tick: func(n: u32) -> u32;
+//
+// The parser gives it a clause that passes its inputs to word_promise. What that lowers to is
+// the call of the import, with its values in the form of world_types.lyr. So the function of
+// the operation is one of the source like any other, and a loan of it can end as usual.
+//
+// What the call has in the memory lies in the frame. Lists that have to change their form on
+// the way out get blocks of their own, which are in a chain and go back behind the call.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes, get, put)
+
+// The function that an operation imports has the number of its declaration behind this.
+let world_import_base := 3930000
+
+let lower_world_ask :
+  bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | b e f node head arg at -> (
+    let index := find_declaration b e (first_child b head) - 1;
+    let fn    := resolve e (declaration_type e index);
+    let mark  := dr_mark f;
+    let (gs, gc) := call_prefix b e f node arg 0 fn 0 at;
+    let _      := dr_disarm_inflight f mark;
+    let count  := world_arrow_count e fn 0;
+    let result := world_arrow_end e fn;
+    match true with
+      | _ when opposite (ir_goes_on e f) -> (0, 0)
+      | _ when opposite (fr_is_world f)  -> (unsupported e missing_import at, 0)
+      | _ when opposite (world_ask_crosses b e fn) ->
+        (unsupported e missing_type_form at, 0)
+      | _ -> (
+        let (vs, _) := lent_spread e f fn count gs 0 0 at;
+        // A word of the frame has the last block of the chain. st_chain_off names that place
+        // and one more, and is 0 outside of such a call.
+        let chain := match world_ask_changes e fn with
+          | false -> 0
+          | true  -> (
+            let slot := fr_alloc_slot e f 4 4 at;
+            let _    := emit_store32 e f slot (emit_const32 e f 0 at) at;
+            let _    := store_word f st_chain_off (slot + 1);
+            slot
+          );
+        let (as, ac) := world_ask_inputs e f fn vs at;
+        let _     := store_word f st_chain_off 0;
+        let wide  := 1 < world_flat_count e result;
+        let place := match wide with
+          | false -> 0
+          | true  -> world_frame_place e f result at;
+        let list := ir_vlist_start f;
+        let _    := ir_vlist_push_range e f as ac at;
+        let _    := match wide with
+          | false -> 0
+          | true  -> ir_vlist_push e f place at;
+        let (all, given) := match wide with
+          | true  -> (ac + 1, 0)
+          | false -> (ac, world_flat_count e result);
+        let value := emit_call e f (world_import_base + index) list all given at;
+        let _     := match chain with
+          | 0 -> 0
+          | _ -> world_free_chain e f chain at;
+        let _ := world_drop_inputs e f fn vs at;
+        match world_is_unit e result with
+          | true  -> (0, 0)
+          | false -> match wide with
+            | true  -> world_take e f result (lies_at (place, 0))
+            | false ->
+              world_take e f result (stands_in (ir_vlist_push e f value at))
+      )
+  )
+
+let world_arrow_count : bytes -> u32 -> u32 -> u32 :=
+  | e ty n -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | true  -> world_arrow_count e (type_second e t) (n + 1)
+      | false -> n
+  )
+
+let world_arrow_end : bytes -> u32 -> u32 :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | true  -> world_arrow_end e (type_second e t)
+      | false -> t
+  )
+
+// An input can be a loan, and the result cannot, since nobody here could end it.
+let world_ask_crosses : bytes -> bytes -> u32 -> bool :=
+  | b e ty -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> match world_is_unit e t with
+        | true  -> true
+        | false -> world_crosses b e t false
+      | true  -> match world_is_unit e (type_first e t) with
+        | true  -> world_ask_crosses b e (type_second e t)
+        | false -> match world_crosses b e (type_first e t) true with
+          | true  -> world_ask_crosses b e (type_second e t)
+          | false -> false
+  )
+
+// Whether a list among the inputs has to get another form for the world.
+let world_ask_changes : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> false
+      | true  -> match world_has_list e (type_first e t) with
+        | true  -> true
+        | false -> world_ask_changes e (type_second e t)
+  )
+
+let world_has_list : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match world_shape_of e t with
+      | crosses_vec   held -> opposite (world_lies_same e held)
+      | crosses_slice held -> opposite (world_lies_same e held)
+      | crosses_lent  held -> world_has_list e held
+      | crosses_parts      -> world_part_list e t (world_first_part e t)
+      | crosses_cases      -> world_case_list e t (world_first_case e t)
+      | crosses_not        -> false
+      | crosses_plain      -> false
+      | crosses_exact _    -> false
+      | crosses_text       -> false
+      | crosses_str        -> false
+  )
+
+let world_part_list : bytes -> u32 -> u32 -> bool :=
+  | e t part -> match part with
+    | 0 -> false
+    | _ -> match world_part_type e t part |> world_has_list e with
+      | true  -> true
+      | false -> world_next_part e t part |> world_part_list e t
+
+let world_case_list : bytes -> u32 -> u32 -> bool :=
+  | e t case -> match case with
+    | 0 -> false
+    | _ -> match world_case_type e t case with
+      | 0    -> world_next_case e t case |> world_case_list e t
+      | held -> match world_has_list e held with
+        | true  -> true
+        | false -> world_next_case e t case |> world_case_list e t
+
+// The words for the import, or the place of all inputs if they have too many.
+let world_ask_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f fn vs at -> match world_most_words < world_ask_words e fn 0 with
+    | false -> world_ask_each e f fn vs 0 0 at
+    | true  -> (
+      let (size, align) := world_ask_room e fn 0 1;
+      let place := fr_alloc_slot e f size align at;
+      let _     := world_ask_store e f fn vs place 0 at;
+      ir_vlist_one e f place at
+    )
+
+// How many words the inputs of an arrow have for the world.
+let world_ask_words : bytes -> u32 -> u32 -> u32 :=
+  | e ty n -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> n
+      | true  ->
+        n + world_flat_count e (type_first e t) |> world_ask_words e (type_second e t)
+  )
+
+let world_ask_each :
+  bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e f ty vs acc_s acc_c at -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> ir_finish_parts e f acc_s acc_c
+      | true  -> match world_is_unit e (type_first e t) with
+        | true  -> world_ask_each e f (type_second e t) vs acc_s acc_c at
+        | false -> (
+          let own := type_first e t;
+          let (ps, pc) := world_give e f own vs;
+          let merged := ir_collect_part e f acc_s acc_c ps pc at;
+          world_ask_each e f (type_second e t) (vs + coda_flat_count e f own at)
+            merged (acc_c + pc) at
+        )
+  )
+
+// The bytes of the inputs as fields of one record.
+let world_ask_room : bytes -> u32 -> u32 -> u32 -> (u32, u32) :=
+  | e ty used align -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> (round_up used align, align)
+      | true  -> (
+        let (size, own) := world_room_of e (type_first e t);
+        world_ask_room e (type_second e t) (round_up used own + size)
+          (larger align own)
+      )
+  )
+
+let world_ask_store : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty vs place used at -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> 0
+      | true  -> match world_is_unit e (type_first e t) with
+        | true  -> world_ask_store e f (type_second e t) vs place used at
+        | false -> (
+          let own := type_first e t;
+          let (size, align) := world_room_of e own;
+          let start := round_up used align;
+          let _     := world_store e f own vs place start;
+          world_ask_store e f (type_second e t) (vs + coda_flat_count e f own at)
+            place (start + size) at
+        )
+  )
+
+let world_frame_place : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f ty at -> (
+    let (size, align) := world_room_of e ty;
+    fr_alloc_slot e f size align at
+  )
+
+// Give back each block of the chain. world_place_for put it 8 bytes behind its text.
+let world_free_chain : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f chain at -> (
+    let head := ir_new_i32_block  e f 1;
+    let some := ir_empty_block_at e f at;
+    let done := ir_empty_block_at e f at;
+    let _    := ir_end_jump f head (ir_vlist_push e f (emit_load32 e f chain at) at) 1;
+    let _    := ir_enter_block     f head;
+    let here := ir_blk_args_vstart f head;
+    let _    := ir_end_test e f here some 0 0 done 0 0;
+    let _    := ir_enter_block f some;
+    let next := emit_load32 e f here at;
+    let _    := world_free_place e f here 8 at;
+    let _    := ir_end_jump f head (ir_vlist_push e f next at) 1;
+    ir_enter_block f done
+  )
+
+// Give back a block by the address that world_place_for or cabi_realloc made for an align.
+let world_free_place : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f place align at -> (
+    let front := larger 4 align;
+    let text  := emit_binary e f op_sub place (emit_const32 e f front at) at;
+    let four  := emit_const32 e f 4 at;
+    let whole := emit_binary e f op_add (emit_load32 e f text at) four at;
+    req_free_by_size e f text whole at
+  )
+
+// What the operation took as an owner ends here. The world has a copy.
+let world_drop_inputs : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | e f ty vs at -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> 0
+      | true  -> (
+        let own   := type_first e t;
+        let count := coda_flat_count e f own at;
+        let _     := dr_drop_value e f own vs count at;
+        world_drop_inputs e f (type_second e t) (vs + count) at
+      )
+  )
+
+// Room for the items of a list on the way out. In a call of an import the block starts with the
+// one before it, 8 bytes in front of the items.
+let world_room_out : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e f align bytes -> match load_word f st_chain_off with
+    | 0    -> world_place_for e f align bytes
+    | slot -> (
+      let eight := emit_const32 e f 8 0;
+      let at    := emit_binary e f op_add bytes eight 0 |> world_place_for e f 8;
+      let _     := emit_store32 e f at (emit_load32 e f (slot - 1) 0) 0;
+      let _     := emit_store32 e f (slot - 1) at 0;
+      emit_binary e f op_add at eight 0
+    )
+
+// The functions that the world of a source imports, as its text.
+let world_say_imports : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o from own_mod -> match world_next_import b e from own_mod with
+    | 0    -> 0
+    | node -> (
+      let name   := coda_bound_name b node;
+      let fn     := declaration_type e (world_index b e node);
+      let result := world_arrow_end e fn;
+      let _      := out_say o "  import ";
+      let _      := world_kebab b o (node_start b name) (node_end b name);
+      let _      := out_say o ": func(";
+      let _      := world_say_asked b e o fn 0;
+      let _      := match world_is_unit e result with
+        | true  -> out_put o 41
+        | false -> (
+          let _ := out_say o ") -> ";
+          world_say_type b e o result
+        );
+      let _ := out_say o ";\n";
+      world_say_imports b e o (next_sibling b node) own_mod
+    )
+
+// The next operation from a node on that can be an import, or 0. Each has a name of the world
+// and no more inputs than letters.
+let world_next_import : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node own_mod -> match node with
+    | 0 -> 0
+    | _ -> match world_is_import b e node own_mod with
+      | true  -> node
+      | false -> world_next_import b e (next_sibling b node) own_mod
+
+let world_is_import : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e node own_mod -> (
+    let name := coda_bound_name b node;
+    match name_module b name = own_mod with
+      | false -> false
+      | true  -> (
+        let index := find_declaration b e name - 1;
+        let type  := declaration_type e index;
+        match true with
+          | _ when opposite (index < elaborate_declaration_limit) -> false
+          | _ when opposite (world_imports b e index)             -> false
+          | _ when opposite (world_can_name b name)               -> false
+          | _ when world_most_words < world_arrow_count e type 0  -> false
+          | _ -> world_ask_crosses b e type
+      )
+  )
+
+// Whether a declaration is such an operation.
+let world_imports : bytes -> bytes -> u32 -> bool :=
+  | b e index -> match declaration_kind e index with
+    | 2 -> match only_clause b (declaration_value e index) with
+      | 0      -> false
+      | clause -> word_code b (first_child b (clause_body b clause)) = word_promise
+    | _ -> false
+
+let world_say_asked : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o ty k -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> 0
+      | true  -> match world_is_unit e (type_first e t) with
+        | true  -> world_say_asked b e o (type_second e t) k
+        | false -> (
+          let _ := world_comma o (0 < k);
+          let _ := out_put o (97 + k);
+          let _ := out_say o ": ";
+          let _ := world_say_type b e o (type_first e t);
+          world_say_asked b e o (type_second e t) (k + 1)
+        )
+  )
+
+// Whether a call of such an operation has something in the memory.
+let world_asks_memory : bytes -> bytes -> u32 -> u32 -> bool :=
+  | b e from own_mod -> match world_next_import b e from own_mod with
+    | 0    -> false
+    | node -> (
+      let fn := declaration_type e (world_index b e node);
+      match world_ask_leads e fn with
+        | true  -> true
+        | false -> world_asks_memory b e (next_sibling b node) own_mod
+    )
+
+let world_ask_leads : bytes -> u32 -> bool :=
+  | e ty -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> world_leads_on e t
+      | true  -> match world_leads_on e (type_first e t) with
+        | true  -> true
+        | false -> world_ask_leads e (type_second e t)
+  )
+
+// Keep a row for each import that a function of the module can call, as wire2.lyr has them:
+// the declaration, the number of its inputs, the word of its result or 255, and those of its
+// inputs. coda_finish calls this.
+let world_keep_imports : bytes -> bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e o from own_mod -> match world_next_import b e from own_mod with
+    | 0    -> 0
+    | node -> (
+      let index := world_index b e node;
+      let _ := match world_has_function o index 0 (load_word o w2_func_count_off) with
+        | false -> 0
+        | true  -> world_keep_import e o index
+          (node_start b (declaration_name e index));
+      world_keep_imports b e o (next_sibling b node) own_mod
+    )
+
+let world_has_function : bytes -> u32 -> u32 -> u32 -> bool :=
+  | o index k count -> match k < count with
+    | false -> false
+    | true  -> match w2_func o k 2 = index with
+      | true  -> true
+      | false -> world_has_function o index (k + 1) count
+
+let world_keep_import : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | e o index at -> (
+    let count  := load_word o world_import_count;
+    let row    := import_row count;
+    let fn     := declaration_type e index;
+    let result := world_arrow_end e fn;
+    match count = import_limit with
+      | true  -> exhausted e limit_bindings at
+      | false -> (
+        let _     := store_word o world_import_count (count + 1);
+        let _     := store_word o row index;
+        let words := match world_most_words < world_ask_words e fn 0 with
+          | true  -> world_flat_word o (row + 9) coda_i32
+          | false -> world_flat_asked e fn o (row + 9);
+        let stop := match world_flat_count e result with
+          | 0 -> (
+            let _ := put (o, row + 8, 255);
+            words
+          )
+          | 1 -> (
+            let (list, _) := world_flat_list e result;
+            let _ := put (o, row + 8, get (list, 0));
+            words
+          )
+          | _ -> (
+            let _ := put (o, row + 8, 255);
+            world_flat_word o words coda_i32
+          );
+        store_word o (row + 4) (stop - row - 9)
+      )
+  )
+
+let world_flat_asked : bytes -> u32 -> bytes -> u32 -> u32 :=
+  | e ty o at -> (
+    let t := resolve e ty;
+    match type_kind e t = type_arrow with
+      | false -> at
+      | true  -> (
+        let (list, count) := world_flat_list e (type_first e t);
+        world_copy_words list o at 0 count |> world_flat_asked e (type_second e t) o
+      )
+  )
+
+let world_copy_words : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | list o at k count -> match k < count with
+    | false -> at + count
+    | true  -> (
+      let _ := put (o, at + k, get (list, k));
+      world_copy_words list o at (k + 1) count
+    )
+
+// Name the functions of so many rows, and behind all imports the names that the world has for
+// them. The first of these is that of their module.
+let world_name_imports : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o first i n -> match i = n with
+    | true  -> first + n
+    | false -> (
+      let _ := w2_name_func b e o (first + i)
+        (world_import_base + load_word o (import_row i));
+      world_name_imports b e o first (i + 1) n
+    )
+
+let world_name_symbols : bytes -> bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e o at i n -> match n with
+    | 0            -> at
+    | _ when i = n -> w2_name_text o (at + n) "$root" + 1
+    | _ -> (
+      let name := declaration_name e (load_word o (import_row i));
+      let _    := w2_set_func o (at + i) 0 (out_text_base + load_word o out_used_off);
+      let _    := world_kebab b o (node_start b name) (node_end b name);
+      let _    := w2_set_func o (at + i) 1 (out_text_base + load_word o out_used_off);
+      world_name_symbols b e o at (i + 1) n
+    )
+
+// Write the rows. The functions start at `first` and the names of the world at `names`.
+let world_write_imports : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | o first names i n -> match i = n with
+    | true  -> 0
+    | false -> (
+      let row  := import_row i;
+      let args := load_word o (row + 4);
+      let _    := w2_number o (w2_func o (first + i) 12);
+      let _    := w2_put o 2;
+      let _    := w2_number o (w2_func o (names + n) 12);
+      let _    := w2_number o (w2_func o (names + i) 12);
+      let _    := w2_number o args;
+      let _    := world_write_words o (row + 9) args;
+      let _    := w2_put o 0;
+      let _    := match get (o, row + 8) with
+        | 255  -> w2_number o 0
+        | word -> (
+          let _ := w2_number o 1;
+          w2_foreign_word o word
+        );
+      let _ := w2_put o 0;
+      let _ := w2_put o 0;
+      world_write_imports o first names (i + 1) n
+    )
+
+let world_write_words : bytes -> u32 -> u32 -> u32 :=
+  | o at count -> match count with
+    | 0 -> 0
+    | _ -> (
+      let _ := w2_foreign_word o (get (o, at));
+      world_write_words o (at + 1) (count - 1)
+    )
