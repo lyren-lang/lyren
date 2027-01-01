@@ -36,7 +36,8 @@ A broken declaration or unfinished operator must leave the next entry intact.
 
 The same replay runs it on [heads.lyr](heads.lyr) and requires the bytes
 of [heads.html](heads.html). A clause head ignores an arrow inside a string,
-including one after an escaped quote, and inside a `//` comment.
+including one after an escaped quote, and inside a `//` comment. A `//` inside
+a string does not start a comment.
 
 | Input | Status | Expected stdout |
 | --- | --- | --- |
