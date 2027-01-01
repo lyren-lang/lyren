@@ -244,12 +244,16 @@ copies a record for every limb below the most significant one. The
 direct path also keeps the original limbs when one factor is one.
 
 In [multi-row multiplication](arithmetic.lyr), the running sum starts at
-zero. Each nonzero row builds its own list and sets aside one low digit.
-The high part belongs only to the next row. Read each addend digit and
-its successor before reusing the cell on the pending list. A zero row
-only shifts the sum. Neither factor enters the list, even when the two
-factors share limbs. The separate `multiply_add` entry takes a borrowed
-addend, so it always builds fresh cells.
+zero. Each row sets aside one low digit. The high part belongs only to
+the next row. A nonzero multiplier adds to those private cells from the
+low end, leaving their links in order. Adding a nonnegative product cannot
+shorten the sum. Only the last link needs replacing when the row reaches
+the immediate high digit. Build any extension there on a fresh list.
+A zero row only shifts the sum. Neither factor enters the private list,
+even when they share limbs. The separate `multiply_add` entry takes a
+positive digit and a borrowed addend, so it always builds fresh cells.
+The [editor regression](../../../tests/compiler/evidence/corpus.lyr)
+checks the square of 10¹³⁵⁰⁰ − 1 and an answer one larger.
 
 For a product of two numerals greater than one with a numeral addend,
 take either single-limb factor as the multiplier and start the one

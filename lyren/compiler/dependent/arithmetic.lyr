@@ -1,16 +1,11 @@
 // Natural numbers (spec 12), a part of the trusted base like kernel.lyr.
+// Sums of products ignore order and grouping. A numeral (2) keeps its type nat.
+// A product (69) has a first factor and the rest. A sum (68) lists each product
+// once with its coefficient and the rest of the sum, ending in a numeral.
+// Other terms are unknown factors. Order proofs have separate tags.
 //
-// A number is a sum of products in normal form, so two terms that differ only in the
-// order and the grouping of their parts are one number. A numeral (2) keeps the type
-// nat. A product (69) has a first factor and the rest. A sum (68) has a product, the
-// numeral that counts it and the rest of the sum. Any other term is a factor that is
-// not known yet. A sum lists each product once, and its numeral comes last. Proofs of
-// orders have tags of their own, so no number reads as a proof.
-//
-// Each function here is true of the numbers that the records stand for, also if a sum
-// is not in normal form. So a damaged record can hide that two numbers are equal, but
-// it cannot make different ones equal. A numeral has no largest value. If the arena
-// has no room for one, that is an error (E39).
+// Even outside normal form, a damaged record may hide equality but cannot make
+// different numbers equal. Numerals have no upper bound. A full arena gives E39.
 let env.core.bool.(bool, false, true)
 let env.core.num.(u32)
 let env.s0.mem.(bytes, slack)
@@ -608,7 +603,7 @@ let {super} times_nat : bytes -> u32 -> u32 -> u32 :=
     | _ when y < 1 + 999999999 / x -> x * y
     | _                            -> rows b x y 0 0
 
-// Each row fixes one low limb. The remaining sum belongs only to rows.
+// Each row fixes one low limb. Only the private high part can change in place.
 let rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b x y sum pending -> match arena.failed b with
     | true  -> 0
@@ -616,7 +611,8 @@ let rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       let (digit, rest) := split_nat b y;
       let value := match digit with
         | 0 -> sum
-        | _ -> row b x digit sum 0 0 true;
+        | _ when sum < 1000000000 -> multiply_add b x digit sum 0
+        | _                       -> (let _ := update_row b x digit sum 0; sum);
       match rest with
         | 0 -> finish_nat b pending value
         | _ -> (
@@ -625,31 +621,35 @@ let rows : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
         )
     )
 
-// For digit < B, (B-1)^2 + 2*(B-1) = B^2-1 keeps the carry below B.
+let update_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x digit sum carry -> (
+    let (factor, xs) := split_nat b x;
+    let cell := sum - 1000000000;
+    let rest := arena.load32 b (cell + 12);
+    let (low, high) := column factor digit (arena.load32 b (cell + 8) + carry);
+    let _ := arena.store32 b (cell + 8) low;
+    match true with
+      | _ when arena.failed b    -> 0
+      | _ when rest < 1000000000 ->
+        arena.store32 b (cell + 12) (multiply_add b xs digit rest high)
+      | _                        -> update_row b xs digit rest high
+  )
+
+// For 0 < digit < B, (B-1)^2 + 2*(B-1) = B^2-1 keeps the carry below B.
 // The caller may share the addend, including a suffix of the factor.
 let {super} multiply_add : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b x digit sum carry -> row b x digit sum carry 0 false
+  | b x digit sum carry -> row b x digit sum carry 0
 
-let row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> bool -> u32 :=
-  | b x digit sum carry pending reuse -> match arena.failed b with
+let row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b x digit sum carry pending -> match arena.failed b with
     | true  -> 0
     | false -> (
       let (factor, xs) := split_nat b x;
       let (addend, rest) := split_nat b sum;
       let (low, high) := column factor digit (addend + carry);
-      let owned := match reuse with
-        | true  -> sum
-        | false -> 0;
       match xs with
         | 0 when rest = 0 -> finish_nat b pending (limb b low high)
-        // The old link is already in rest. Put this cell on the private list.
-        | _ when 999999999 < owned -> (
-          let cell := owned - 1000000000;
-          let _    := arena.store32 b (cell + 8)  low;
-          let _    := arena.store32 b (cell + 12) pending;
-          row b xs digit rest high cell reuse
-        )
-        | _ -> row b xs digit rest high (pending_limb b low pending) reuse
+        | _               -> row b xs digit rest high (pending_limb b low pending)
     )
 
 // 25000 * 40000 = B. With extra <= 2*B-2, units < 4*B and cross < 626,000,000.
