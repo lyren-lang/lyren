@@ -8,6 +8,7 @@ checker and are no translations. A comment gives the name in Lean where there is
 | --- | --- | --- |
 | [logic.lyr](logic.lyr) | path.lyr | Functions with equal values are equal, and no map from a type reaches each of its sets (Cantor) |
 | [group.lyr](group.lyr) | path.lyr | Laws of a group in any universe, up to `(a * b)⁻¹ = b⁻¹ * a⁻¹` |
+| [eckmann_hilton.lyr](eckmann_hilton.lyr) | path.lyr | Two operations with units that interchange are one, and it is commutative and associative (Eckmann–Hilton). So a monoid in the category of monoids is commutative. Addition and multiplication have two units and do not interchange |
 | [cases.lyr](cases.lyr) | numbers.lyr | What proofs by cases need, as `or`, and that two numbers are the same or not. All other files about numbers share this |
 | [divisors.lyr](divisors.lyr) | cases.lyr | What divides a number and what a prime is. A prime that divides a product divides a factor (Euclid). All other files about divisors share this |
 | [primes.lyr](primes.lyr) | divisors.lyr | Above every number stands a prime |
@@ -491,6 +492,13 @@ fails, the log shows the first line of the reply of the checker below its name.
   `needs_termination` shows with four terms that the lemma needs termination.
 - **Universes.** A statement about all sets of a type lives one universe above them. Take
   a family with an index where that is enough, or excluded middle as in small.lyr.
+- **Interchange.** eckmann_hilton.lyr keeps an operation, its unit and the two laws of
+  the unit in a record, as `EckmannHilton.IsUnital` does in Mathlib. Association is no
+  law there, since it follows from the law of interchange. Addition interchanges with
+  itself by `refl`, because the checker compares sums of numbers in a normal form.
+  `no_interchange` uses `one` to show that addition and multiplication do not
+  interchange. `not_without_units` shows with the first of two numbers that the law of
+  interchange without units gives no commutative operation.
 - **Categories.** In categories.lyr the arrows between two objects are a set, which
   holds for each type of Lean. A functor to sets brings a proof of this too. The laws
   stand in a sum with one alternative. A record of laws unfolds at each use of the

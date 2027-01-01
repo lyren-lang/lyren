@@ -38,6 +38,7 @@ must fail in its last line:
 | --- | --- |
 | `reject/logic` | E38 at a path between functions that agree at one input |
 | `reject/group` | E38 at the law of an inverse with its factors in the same order |
+| `reject/eckmann_hilton` | E38 at a path between two operations with units that need not interchange |
 | `reject/fixed_points` | E38 at rounds that stop before round h, although a chain of h + 1 elements needs h of them |
 | `reject/abstraction` | E38 at the transfer of a least fixed point without a monotone concretization |
 | `reject/parity` | E38 at a counter that never reaches 4, although the analysis tells only that it reaches no odd number |
