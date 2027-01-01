@@ -23,6 +23,8 @@ says so with a byte 253 and the number of columns in front of the source.
   level in. A type inside parentheses, alone or as a component of a product,
   follows these arrow rules once the group opens, before a binder can break
   across lines.
+  Without a quantifier what stands in front of its first arrow can be a clause
+  without its bar, so each further line stands one level in from the last.
 - A value starts the line after its `:=` once the line passes the limit
   before a group opens that could break. A function type as a value breaks
   like the type of a declaration.
