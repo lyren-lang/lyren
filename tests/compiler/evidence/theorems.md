@@ -62,6 +62,7 @@ must fail in its last line:
 | `reject/erdos_szekeres` | E38 at a rise of more than r or a fall of more than s among r * s numbers, although 2, 3, 0, 1 has no three that rise or fall |
 | `reject/ackermann` | E38 at one row of ack above each primitive recursive function and the sum of its arguments, although row 2 of ack is primitive recursive and stays below no row up to 2 |
 | `reject/sorting` | E38 at one result of insertion sort and merge sort for each total and transitive comparison, although with a comparison that ties all numbers merge sort gives 0, 2, 1 for 0, 1, 2 and insertion sort keeps it |
+| `reject/tournament` | E38 at a ranking in order for any results, although without results the ranking of 2 players is 0 and 1, and 0 did not beat 1 |
 | `reject/union_find` | E38 at n vertices that need n edges if edges join them, although the three edges from i to i + 1 join the four vertices below 4 |
 | `reject/nfa` | E38 at sets of the subset construction that never have more members below n than the set at the start, although a move from 0 to each state takes {0} to {0, 1} |
 | `reject/forests` | E38 at a forest whose edges join n vertices and that has n edges, although the three edges from i to i + 1 join the four vertices below 4 |
