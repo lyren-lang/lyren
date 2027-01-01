@@ -108,7 +108,7 @@ back to the earlier call. Each occurrence still gets a fresh call record,
 result entry and [kernel replay](kernel_calls.lyr).
 [Cases 242–245 and 250–252](../../../tests/compiler/evidence/mutations.md)
 alter a saved argument, a result or its type. The
-[theorem tests](../../../tests/compiler/evidence/theorems.lyr) repeat the
+[theorem tests](../../../tests/compiler/evidence/path_theorems.lyr) repeat the
 projection under one budget and check a final field with a different state.
 
 In [`fits`](check.lyr), the checked value and both types predate conversion.

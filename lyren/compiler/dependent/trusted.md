@@ -184,7 +184,7 @@ their respective first component can it skip the last comparison.
 which side repeats. A pair against a neutral still uses projection.
 [Suite 20](../../../tests/compiler/evidence/mutations.md) changes an input
 that determines the order a discarded proof must establish.
-[Suite 92](../../../tests/compiler/evidence/theorems.lyr) repeats the state
+[Suite 92](../../../tests/compiler/evidence/path_theorems.lyr) repeats the state
 monad construction and rejects a different state set for the last adjunction.
 It also checks `limits.lyr` with thirty more uses of `product_kept` under one
 fuel budget and rejects a wrong second projection
@@ -304,7 +304,7 @@ checks all three fields. A cache hit never supplies a typing judgment.
 With no pending substitution, `same_fields` compares the three fields
 directly. Reentering `compare_open` for every child of a nested induction
 can leave too little fuel for export after checking succeeds.
-[Suite 92](../../../tests/compiler/evidence/theorems.lyr) requires the final
+[Suite 92](../../../tests/compiler/evidence/path_theorems.lyr) requires the final
 declaration and export trailer for [the five motives of PRF.SUM.161](../../.x/tests/evidence/sums/copied_squares.lyr)
 and rejects a duplicated motive in place of the one for the outer sum.
 
@@ -354,7 +354,7 @@ When the graph is ordered, [substitution](substitution.lyr) can also
 skip the run if the whole term precedes its last key. Equality must
 keep that binding. With byte 25 set, substitution keeps the entire
 environment. The hot dispatches read the low tag byte directly.
-[Suite 92](../../../tests/compiler/evidence/theorems.lyr) checks the
+[Suite 92](../../../tests/compiler/evidence/path_theorems.lyr) checks the
 five motives again after importing `elim` and `type` separately.
 
 If the requested key is smaller than the last key, every binding in the

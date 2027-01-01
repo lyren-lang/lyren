@@ -91,8 +91,8 @@ Suite 37 builds the [goal reporter](../../../lyren/compiler/dependent/goals.md) 
 
 ## Theorems
 
-Suite 92 runs [library.lyr](library.lyr) and [theorems.lyr](theorems.lyr)
-via [proofs.lyr](proofs.lyr). They include the
+Suite 92 runs [library.lyr](library.lyr), [theorems.lyr](theorems.lyr) and
+[path_theorems.lyr](path_theorems.lyr) via [proofs.lyr](proofs.lyr). They include the
 [theorems](../../dependent/theorems/README.md) and the corresponding
 [false claims](theorems.md). They also check the export and axiom ledger
 through the final declaration of [carry.lyr](../../../lyren/compiler/examples/dependent/carry.lyr).
