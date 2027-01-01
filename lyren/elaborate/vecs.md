@@ -131,8 +131,9 @@ let main :=
     name := "a")) xs` or `xs[0] := "b";`) are accepted whenever the element type can
     only hold text loans ([unowned.lyr](unowned.lyr)).
   - *Local vec loan tracking.* `vec.push` and `xs[i] := e;` allow borrowing values
-    (`string.view text`, `str.slice`, `str` inputs) into a local vec; the vec absorbs
-    those loans like a local cell ([vec_loans.lyr](vec_loans.lyr)). A vec bound before
+    (`string.view text`, `str.slice`, `str` inputs, and shared loans such as `ref h` or
+    `bytes`, also in an option or a product) into a local vec; the vec absorbs those
+    loans like a local cell ([vec_loans.lyr](vec_loans.lyr)). A vec bound before
     `text` cannot hold its view; moving `text` while the vec remains live is an
     `ownership` error; `vec.pop`, indexing, and views preserve those loans. `vec.pour n
     ys xs` transfers `ys`'s loans to `xs` when both are locals. Generic calls like `keep
