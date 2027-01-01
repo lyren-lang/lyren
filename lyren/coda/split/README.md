@@ -1,0 +1,113 @@
+# Modules built apart
+
+[lyr](../../build/next.md) joins the modules of a program. A program that is too long for
+that is [built apart](../../cli/separate.lyr), one object for each module. `next_split`
+gives each module the interfaces of the others, and `coda_link` puts the objects
+together. Both ways [have to agree](../../.x/spec/32-toolchain.md#modules-built-apart).
+
+## What another module gets
+
+| A declaration outside of the standard library | In an interface |
+| --- | --- |
+| A function with a written type that has one instance | A stub, which is a call of the object that has the function |
+| A function whose type holds a function or an operation of the program | Its text |
+| A function whose type holds an array with a length that only a value tells | Its text |
+| A function that gives a lambda | Its text |
+| An operation, a type, a value, a generic function | Its text |
+
+[apart.lyr](apart.lyr) finds the kinds from the second to the fourth. A text is compiled
+again in each module that uses it, so the function runs as if it stood there. Each kind
+has a reason:
+
+- Coda chooses for each object whether a function value is the address of its code and of
+  what it captures, or a number of a closure in that object
+  ([ref_plan.lyr](../ref_plan.lyr)). A generic call or a function that fails can change
+  that choice. So no object may read a function value of another one. Until the splitter
+  knew this, such a program stopped in `coda_link` or gave a wrong value.
+- What a lambda captures ends with the frame that makes it, so the function that gives it
+  is [lowered at the call](../inlined.lyr).
+- The handler of an operation is that of a caller, and the numbers of handlers hold for
+  one object. See [handlers in an object](../links.md#handlers-in-an-object).
+- An array of `size` elements in `(size : nat, array u32 size)` gets
+  [room for the longest one](../sized_arrays.lyr), which Coda finds by looking at all
+  calls. Each object would find another length.
+
+Everything else that a caller and its callee agree on is a word at a fixed place or
+follows from the type alone. The [provider in place](../providers.md#the-word-of-the-provider-in-place)
+is such a word: an object always reads it, since the scope can be in another one.
+
+## Stubs
+
+In a cut, a function of another module is `foreign (unit := "p0_1_name",)` with its type.
+It is a function of Lyren and none of C. So it can fail, a tail call reaches it, and a loop
+through two modules needs no stack. Ask `sep_unit_extern` in
+[separate.lyr](../separate.lyr) before you treat what is `foreign` as an import. A function
+that needs a feature of the processor has [a second body](../features.lyr) for callers that
+have the feature. A stub has none and leads to the one that asks first.
+
+The names of types in the same module are looked up. An interface is made from one tree,
+so a name from another module tells nothing. `sep_stays_apart` in
+[separate.lyr](../separate.lyr) knows all types. It gives a public function that no other
+object can call a private name, and it refuses a stub with such a type. So what the
+splitter misses is refused and never read wrongly.
+
+## Code that runs early
+
+`comptime` runs while a cut is built, and the evaluator can call no stub. So if a module
+outside of the standard library has such code, the driver asks for the interfaces once
+more with `F`. There each stub brings the text that it stands for. [early.lyr](early.lyr)
+follows the names from such code through all modules, and a cut takes the texts of what it
+meets. Everything else in the cut stays a stub, so a program without `comptime` has the
+cuts that it had before. If the longer table has no room, the driver keeps that of `X`.
+Then early code that calls a function of another module is refused.
+
+## The flags
+
+Each declaration in an interface starts with one byte:
+
+| Flag | Meaning |
+| --- | --- |
+| 1 | It is public |
+| 2 | It has one form that its type tells, so others can have a stub |
+| 4 | Its row has `diverge` |
+| 8 | Its value has code that runs early. Only `F` sets it |
+| 16 | Behind the stub and its names stands the whole text, with its length in front. Only `F` sets it |
+
+The byte of a module has 64 if the module has such code and is none of the standard
+library. This is a format between tools of one build, and no file keeps it.
+
+## What is refused only here
+
+The [specification](../../.x/spec/32-toolchain.md#modules-built-apart) has the list with
+the reasons. Most entries need a pass that `link_prepare` in [links.lyr](../links.lyr) runs
+only for a whole program, where `links_asked` holds. Their verdict is `unsupported
+expression`, `memory`, `type`, `generic` or `effects` with the place. The others are
+
+| Program | Verdict |
+| --- | --- |
+| A cycle of functions in two modules without `diverge` | `cross-module non-diverge cycle` from `next_split` |
+| A function or an operation in the type of a public function behind a name of another module, as `change -> u32` for an imported `change := u32 -> u32` | `unsupported import`, or `unresolved external symbol` from `coda_link` |
+| A function that spawns for its caller | `a function spawns for its caller` from `next_split` |
+| More than one feature of the processor | `unsupported feature count` from `coda_link` |
+
+`lyr check` takes all but the first of these. To get such a program built, write the type
+out, put `diverge` on the cycle, or make the modules short enough to be joined.
+
+One difference is a defect. A cycle of three modules through a generic function without
+`diverge` is `N30` if they are joined. Apart `lyr check` takes it, and a build stops with
+`unsupported recursion without a charge`.
+
+## Check a change
+
+[separate_agrees.lyr](../../build/tests/separate_agrees.lyr) builds each program of
+[apart/](../../build/tests/apart/) in both ways and compares the verdicts, what the
+program prints and its status. It is part of `./x cli_tests`. To add a program, write
+`NAME.lyr`, `NAME/left.lyr` and `NAME/right.lyr`, and give the expected output in the
+test. The test makes both modules too long to be joined by adding a list that nobody uses.
+Wrap a second copy of a generic helper around a function value, as `values.lyr` does, so
+that the two objects choose differently.
+
+The programs of [suite 75](../../../tests/compiler/coda/next/README.md) are a larger source.
+Put the declarations of one into a module in front of `main`, make each public, and add the
+unused list. Do the same with only the first half of them. Of about 1,600 programs that
+build joined, 28 gave another result apart before the rules above, and none does now.

@@ -164,6 +164,45 @@ export and, separately, substitution of B from another build.
 [Direct linking](../../coda/coverage.md#decided-awaiting-implementation)
 still needs multiple library roots.
 
+### Modules built apart
+
+A build can join the modules of a program into one unit, or compile each of them with the
+interfaces of the others and link the objects. Cost decides which. Both ways must agree on
+
+- the verdict, with the rule and the place of the first error,
+- the value or the failure of the program,
+- what it writes and in which order, and its exit status.
+
+Code size, names of symbols and time may differ. A build apart may refuse a program that
+the joined one accepts, if an interface cannot carry what the program needs. It then names
+the reason and leaves no executable. It never builds a program that does something else.
+
+The [current implementation](../../coda/split/README.md) refuses these only apart. The
+first rows need a step that changes functions together with all their callers, and no
+object has them all:
+
+| Program | Why |
+| --- | --- |
+| One that waits: futures, tasks, scopes, groups, workers, channels that wait, time, network and lines of input | A function that waits is changed for its callers, and one scheduler runs the whole program |
+| One that takes the address of an input or of a value | The value gets a place where the function begins |
+| A letter that stands for a function, a local function with letters, and a local handler | Each use makes a function of its own |
+| `fail` without a type for what it fails with | The type comes from all uses |
+| A clause that answers an operation of the host | Another object asks the host itself |
+| A constructor or a word of the language as a value, where it needs a function around it | That function belongs to the program |
+| A function that outlives the block that made it | Its captures move to the block of the caller |
+| A constant whose value lies in memory | Its place is that of the program |
+| A constant arena that two modules reach, also through a generic function | Its slots are counted for the whole program |
+| A cycle of functions in several modules without `diverge` | No module sees what ends it |
+| A public function whose type hides a function or an operation of the program behind a name of another module | A function value and a handler hold for one object |
+| A function that [spawns for its caller](../../elaborate/recursion.md#tasks-for-the-scope-of-a-caller) | Its type does not tell |
+| A program that asks for more than one feature of the processor | The linker joins one set |
+| A program that Coda refuses and the generator takes | An object has no generator |
+| A module that exceeds a [limit](../../build/next.md#modules) together with what it imports | Each module is a unit of its own |
+
+Removing a row is an improvement. A new one needs an entry here and a program in
+[apart/](../../build/tests/apart/), which the
+[test](../../build/tests/separate_agrees.lyr) builds both ways.
+
 ## Incremental builds
 
 The [self-hosted build contract](33-build.md) defines how

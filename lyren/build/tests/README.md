@@ -84,6 +84,10 @@ ld -arch arm64 -platform_version macos 13.0 13.0 -syslibroot "$sdk" -lSystem \
 "$work/coda-tools" "$work/workspace-tools" "$(mktemp -d)" 6 "$sdk" /usr/bin/ld 100 140
 ```
 
+## Joined and apart
+
+[separate_agrees.lyr](separate_agrees.lyr) builds each program of [apart/](apart/) twice, with its [modules joined and apart](../../coda/split/README.md). It compares the verdicts of `check` and `build`, the output and the exit status, and pins the three programs that only a build apart refuses. [separate_compile.lyr](separate_compile.lyr) runs it with the other tests of separate compilation.
+
 ## Cache, budget, and eviction suites
 
 * [user_cache.lyr](user_cache.lyr) runs the [user commands](../shared_cache.md#set-a-directory-once) with private homes, separate configurations and cold workspaces. It checks both access modes, command overrides, distinct results at one label, rejected settings, local fallback and retention after unset.

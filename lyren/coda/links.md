@@ -17,7 +17,7 @@ of the innermost link in place, and 0 without a handler.
 | Offset | Holds |
 | --- | --- |
 | 0 | The address of the link around this one, or 0 |
-| 4 | The number of the handler in the module |
+| 4 | The [number of the handler](#handlers-in-an-object) |
 | 8 | The provider in place around the handler |
 | 12 | A word for each clause, the address of what it captures or 0 |
 | Behind them | The inputs that the handler keeps, each at its own alignment |
@@ -253,10 +253,27 @@ answered by some handler each time, so the program needs nothing of that host.
 The operation only reads its texts, but a clause has each as a `string` of its own. So the
 arm copies a text in front of the clause, in a program whose texts go back.
 
+## Handlers in an object
+
+A program whose modules are [built apart](split/README.md) has links as well. One stack of
+links runs through all objects, so each object has a range of numbers of its own.
+`link_first` is where that of the module starts. A request takes this number off before it
+chooses, and passes every link of another object.
+
+No object calls another one with an operation of the program in its type. The splitter
+gives the text of such a function to who calls it, so a request and its handler lie in the
+same object, with calls into others between them.
+
+What changes the declarations of the whole program stays out, since other objects call
+them by their types. That is each pass that `link_prepare` runs only if `links_asked` says
+so, such as [ask_turns.lyr](ask_turns.lyr) and [local_functions.lyr](local_functions.lyr). So
+a handler whose clause waits is refused, and no handler settles an effect of the host.
+
 ## What is refused
 
 | Program | Verdict |
 | --- | --- |
+| A handler for an operation of the host in an object of a program built apart | `unsupported effects` |
 | A handler in a library or a world, which has no such header | `unsupported effects` |
 | An owner in a lambda inside of the work behind `k`, as in any other lambda | `unsupported type` |
 | Work behind `k` that gives a function which it makes, whose [environment](programs.md#functions-that-a-call-makes) would lie in its frame | `unsupported memory` |
