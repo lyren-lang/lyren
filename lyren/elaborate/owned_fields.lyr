@@ -193,66 +193,108 @@ let plain_fields : bytes -> u32 -> bool :=
     )
     | _                                          -> false
 
-// A straight sequence of calls on direct projections gives the complete
-// requirements. A guard, another clause or a whole argument still needs
-// the complete receiver.
+// Keep the whole decision until cleanup. Each projection must name the
+// receiver and no arm may bind a name that could capture the substituted
+// owner or a helper. An opaque body still needs the complete receiver.
 let field_action : bytes -> u32 -> u32 :=
   | b clause -> (
     let pats := first_child b clause;
     let arg  := first_child b pats;
     let body := input_place b (last_sibling b pats);
-    let call := match node_kind b body = tree_sequence with
-      | true  -> first_child b body
-      | false -> body;
     match true with
       | _ when 0 < next_sibling b clause + next_sibling b arg -> 0
       | _ when has_guard b clause -> 0
-      | _ when field_helpers b call (input_name b arg) -> call
-      | _                                              -> 0
+      | _ when field_body b body (input_name b arg) -> body
+      | _                                           -> 0
   )
 
-let field_helpers : bytes -> u32 -> u32 -> bool :=
-  | b call arg -> match node_kind b call = tree_apply with
+let field_body : bytes -> u32 -> u32 -> bool :=
+  | b body arg -> (
+    let head := first_child b body;
+    match node_kind b body with
+      | 7 when node_kind b head = tree_name -> match next_sibling b head with
+        | 0    -> false
+        | path -> direct_fields b path arg
+      | 10 -> field_sequence b head arg
+      | 17 -> (
+        let arms  := next_sibling b head;
+        let first := first_child b arms;
+        match true with
+          | _ when opposite (node_kind b arms = tree_clauses) -> false
+          | _ when direct_field b head arg        -> field_branches b first arg
+          | _ when opposite (bool_literal b head) -> false
+          | _ when node_kind b (second_child b first) = tree_guard ->
+            field_branches b first arg
+          | _                                                      -> false
+      )
+      | _  -> false
+  )
+
+let field_sequence : bytes -> u32 -> u32 -> bool :=
+  | b step arg -> match field_body b (input_place b step) arg with
     | false -> false
-    | true  -> (
-      let head := first_child b call;
-      let path := next_sibling b head;
-      match true with
-        | _ when opposite (node_kind b head = tree_name) -> false
-        | _ when path = 0 -> false
-        | _ when opposite (direct_fields b path arg) -> false
-        | _ when next_sibling b call = 0             -> true
-        | _ -> field_helpers b (next_sibling b call) arg
-    )
+    | true  -> match next_sibling b step with
+      | 0    -> true
+      | next -> field_sequence b next arg
+
+// Only a direct projection may guard an arm. A literal or wildcard
+// does not introduce a new binding.
+let field_branches : bytes -> u32 -> u32 -> bool :=
+  | b arm arg -> (
+    let pats := first_child b arm;
+    let pat  := first_child b pats;
+    let slot := next_sibling b pats;
+    let body := match node_kind b slot = tree_guard with
+      | false -> slot
+      | true  -> match direct_field b (first_child b slot) arg with
+        | true  -> next_sibling b slot
+        | false -> 0;
+    let plain := match node_kind b pat with
+      | 1 when lone_hole b pat -> true
+      | 2 -> true
+      | _ -> bool_literal b pat;
+    match true with
+      | _ when body = 0       -> false
+      | _ when opposite plain -> false
+      | _ when 0 < next_sibling b pat + next_sibling b body -> false
+      | _ when opposite (field_branch b body arg)           -> false
+      | _ -> match next_sibling b arm with
+        | 0    -> true
+        | next -> field_branches b next arg
+  )
+
+let field_branch : bytes -> u32 -> u32 -> bool :=
+  | b body arg -> match is_unit b body with
+    | true  -> true
+    | false -> field_body b (input_place b body) arg
+
+let direct_field : bytes -> u32 -> u32 -> bool :=
+  | b path arg -> match node_kind b path = tree_select with
+    | true  -> same_owner b (first_child b path) arg
+    | false -> false
 
 let direct_fields : bytes -> u32 -> u32 -> bool :=
   | b path arg -> match path with
     | 0 -> true
-    | _ when opposite (node_kind b path = tree_select) -> false
-    | _ when same_owner b (first_child b path) arg     ->
-      direct_fields b (next_sibling b path) arg
-    | _                                                -> false
+    | _ when direct_field b path arg -> direct_fields b (next_sibling b path) arg
+    | _                              -> false
 
-// Schedule one defer for the whole body. Every exit then runs the calls
-// in source order, before the receiver's remaining fields are released.
+// Schedule one defer. Keep the group around a sequence, since the
+// deferred expression must be a single argument of the handler.
 let schedule_field : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b call owner span link -> (
+  | b body owner span link -> (
     let start := node_start b span;
-    let end   := node_end   b span;
-    let size  := match next_sibling b call with
-      | 0 -> 3
-      | _ -> 5;
-    match tight b (field_nodes b call size) start with
+    let group := node_kind b body = tree_sequence;
+    let size  := match group with
+      | true  -> 5
+      | false -> 4;
+    match tight b (field_nodes b (written_child b body) size) start with
       | true  -> 0
       | false -> (
-        let calls := copy_calls b call owner span;
-        let work  := match next_sibling b call with
-          | 0 -> calls
-          | _ -> (
-            let steps := new_node b tree_sequence 0  start end;
-            let group := new_node b tree_group    40 start end;
-            hold b group (hold b steps calls)
-          );
+        let made := copy_field_body b body owner span;
+        let work := match group with
+          | true  -> hold b (new_node b tree_group 40 start (node_end b span)) made
+          | false -> made;
         let _ := match node_kind b span = tree_binding with
           | true  -> put (b, span + 3, cleanup_field)
           | false -> 0;
@@ -260,37 +302,41 @@ let schedule_field : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       )
   )
 
-// A helper and its application, then three nodes per projection.
 let field_nodes : bytes -> u32 -> u32 -> u32 :=
-  | b call n -> match call with
+  | b node n -> match node with
     | 0 -> n
     | _ -> (
-      let paths := node_count b (second_child b call) 0;
-      field_nodes b (next_sibling b call) (n + 2 + paths * 3)
+      let count := field_nodes b (written_child b node) (n + 1);
+      field_nodes b (next_sibling b node) count
     )
 
-let copy_calls : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b call owner span -> match call with
-    | 0 -> 0
-    | _ -> (
-      let head := first_child b call;
-      let args := copy_fields b (next_sibling b head) owner span;
-      let work := drop_call b head args (node_start b span) (node_end b span);
-      let _    := put (b, work + 3, cleanup_field);
-      let more := copy_calls b (next_sibling b call) owner span;
-      let _    := store_word b (work + 16) more;
-      work
-    )
-
-let copy_fields : bytes -> u32 -> u32 -> u32 -> u32 :=
-  | b path owner span -> match path with
-    | 0 -> 0
-    | _ -> (
-      let field := next_sibling b (first_child b path);
-      let root  := copy_node b owner;
-      let _     := store_word b (root + 16) (copy_node b field);
-      let part  := new_node b tree_select 46 (node_start b span) (node_end b span);
-      let more  := copy_fields b (next_sibling b path) owner span;
-      let _     := store_word b (part + 16) more;
+// Preserve clause and helper spans. Give each projection its own owner
+// occurrence. Copy children first so a clause follows its patterns.
+let copy_field_body : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node owner span -> match node_kind b node with
+    | 1 -> copy_node b node
+    | kind when kind = tree_select -> (
+      let root := copy_node b owner;
+      let _    := store_word b (root + 16) (copy_node b (second_child b node));
+      let part := new_node b tree_select 46 (node_start b span) (node_end b span);
       hold b part root
+    )
+    | kind -> (
+      let parts := copy_field_list b (first_child b node) owner span;
+      let made  := copy_node b node;
+      let _     := match kind with
+        | 7  -> put (b, made + 3, cleanup_field)
+        | 17 -> put (b, made + 3, cleanup_field)
+        | _  -> 0;
+      hold b made parts
+    )
+
+let copy_field_list : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b node owner span -> match node with
+    | 0 -> 0
+    | _ -> (
+      let made := copy_field_body b node owner span;
+      let more := copy_field_list b (next_sibling b node) owner span;
+      let _    := store_word b (made + 16) more;
+      made
     )
