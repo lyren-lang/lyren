@@ -1,0 +1,156 @@
+// What Linux on aarch64 has in place of a call of x86-64. Most calls only have another
+// number. The older ones that take a path, `open` for example, are missing there. Those in
+// their place take the folder in front of the path, as `openat` does, and bodies.lyr and
+// starts.lyr give them the one in which the program runs. The numbers from 2048 on are none
+// of Linux and stay.
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.lift.codes
+
+let env.package.lift.calls
+
+let env.package.lift.names
+
+let env.package.lift.out
+
+// The number and the inputs of the call. origins.lyr says what the letters mean.
+let {pub} call_of : u32 -> bytes -> (u32, bytes) :=
+  | number given -> match number with
+    | 0   -> (63, given)
+    | 2   -> (56, "i4iih")
+    | 3   -> (57, given)
+    | 4   -> (79, "i4sih")
+    | 6   -> (79, "i4sih")
+    | 7   -> (73, "citlih")
+    | 8   -> (62,  given)
+    | 14  -> (135, given)
+    | 25  -> (216, given)
+    | 33  -> (24, "iii")
+    | 41  -> (198, given)
+    | 42  -> (203, given)
+    | 43  -> (202, given)
+    | 44  -> (206, given)
+    | 45  -> (207, given)
+    | 48  -> (210, given)
+    | 49  -> (200, given)
+    | 50  -> (201, given)
+    | 51  -> (204, given)
+    | 53  -> (199, given)
+    | 54  -> (208, given)
+    | 57  -> (220, "iiiii")
+    | 59  -> (221, given)
+    | 61  -> (260, given)
+    | 72  -> (25,  given)
+    | 73  -> (32,  given)
+    | 79  -> (17,  given)
+    | 82  -> (38, "i4i5hh")
+    | 83  -> (34, "i3ih")
+    | 84  -> (35, "i3ih")
+    | 86  -> (37, "i5i6ihh")
+    | 87  -> (35, "i3ih")
+    | 88  -> (36, "3i4hh")
+    | 89  -> (78, "i4rih")
+    | 90  -> (53, "i3ih")
+    | 128 -> (137, given)
+    | 186 -> (178, given)
+    | 217 -> (61,  given)
+    | 228 -> (113, given)
+    | 232 -> (22, "ibiilih")
+    | 233 -> (21, "iiiy")
+    | 257 -> (56,  given)
+    | 263 -> (35,  given)
+    | 289 -> (74,  given)
+    | 291 -> (20,  given)
+    | 293 -> (59,  given)
+    | 319 -> (279, given)
+    // io_uring_setup and io_uring_enter are as young as the common numbers.
+    | _   -> (number, given)
+
+// The folder in which the program runs, AT_FDCWD.
+let {pub} here : bytes -> u32 :=
+  | b -> out.literal b 4294967196
+
+// Whoever asks gives the flags of x86-64. Four of them are others here: O_DIRECT and
+// O_LARGEFILE are two bits higher, and O_DIRECTORY and O_NOFOLLOW as many lower.
+let {pub} open_flags : bytes -> u32 -> u32 :=
+  | b flags -> (
+    let two    := out.literal b 2;
+    let others := out.literal b 4294721535 |> calls.two b codes.and flags;
+    let up     := out.literal b 49152      |> calls.two b codes.and flags;
+    let down   := out.literal b 196608     |> calls.two b codes.and flags;
+    let higher := calls.two b codes.shl   up   two;
+    let lower  := calls.two b codes.shr_u down two;
+    calls.two b codes.or higher lower |> calls.two b codes.or others
+  )
+
+// O_DIRECTORY, O_NOFOLLOW and O_CLOEXEC.
+let {pub} folder_flags := 573440
+
+// A call with two paths. Only some of them have flags.
+let {pub} two_paths : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b name second first rest -> (
+    let folder := here b;
+    match name with
+      | _ when name = names.symlink ->
+        calls.ask_all b name [1, folder, second, first, rest]
+      | _ when name = names.rename  ->
+        calls.ask_all b name [folder, 1, folder, second, first, rest]
+      | _ -> (
+        let flags := out.literal b 0;
+        calls.ask_all b name [folder, 1, folder, second, flags, first, rest]
+      )
+  )
+
+// The record on a file has the mode, the links, the owner and the group in other places.
+// Move them to those of x86-64, which a program reads. The rest is the same.
+let {pub} order_facts : bytes -> u32 -> u32 :=
+  | b at -> (
+    let half   := out.long_literal b 32;
+    let modes  := place b at 16 |> calls.one b codes.load64;
+    let owners := place b at 24 |> calls.one b codes.load64;
+    let device := place b at 32 |> calls.one b codes.load64;
+    let links  := calls.two b codes.shr_u modes half;
+    let mode   := calls.one b codes.wrap modes |> calls.one b codes.extend_u;
+    let owner  := calls.two b codes.shl   owners half;
+    let group  := calls.two b codes.shr_u owners half;
+    let to     := place b at 16;
+    let _      := out.pair b codes.store64 to links;
+    let to     := place b at 24;
+    let _      := calls.two b codes.or mode owner |> out.pair b codes.store64 to;
+    let to     := place b at 32;
+    let _      := out.pair b codes.store64 to group;
+    let to     := place b at 40;
+    out.pair b codes.store64 to device
+  )
+
+let place : bytes -> u32 -> u32 -> u32 :=
+  | b at offset -> out.literal b offset |> calls.two b codes.add at
+
+// Start another process with a copy of everything. 17 is the signal at its end.
+let {pub} split : bytes -> u32 :=
+  | b -> (
+    let signal := out.literal b 17;
+    let zero   := out.literal b 0;
+    calls.ask_all b names.fork [signal, zero, zero, zero, zero] |> calls.narrow b
+  )
+
+// dup3 refuses two equal numbers. The file then only has to be open, which 1, F_GETFD, asks.
+let {pub} second_number : bytes -> u32 :=
+  | b -> (
+    let zero := out.literal b 0;
+    let next := calls.coming b;
+    let _    := calls.two b codes.eq 0 1 |> calls.choose b next (next + 3);
+    let _    := calls.block b;
+    // `ask` ends this block and writes two more.
+    let _     := calls.ask b names.dup2 3 (0, 1, zero, 0) |> calls.narrow b;
+    let _     := calls.block b;
+    let one   := out.literal b 1;
+    let flags := calls.call b names.fcntl 3 (0, one, zero, 0) |> calls.one b codes.wrap;
+    let fails := calls.two b codes.lt_s flags zero;
+    let ends  := calls.coming b;
+    let _     := calls.choose b ends (ends + 1) fails;
+    let _     := calls.block b;
+    let _     := calls.gives b 1;
+    let _     := calls.block b;
+    calls.gives b flags
+  )

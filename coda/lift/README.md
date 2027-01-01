@@ -15,12 +15,13 @@ P=.work/release/coda
 
 This runs `verify` on `sum.cw` and prints `return` plus `spent` (records executed).
 
-Optional request prefixes may precede the image in the strict order `[F][M|W|I][E][S][R][P<pages>\n]`:
+Optional request prefixes may precede the image in the strict order `[F][M|W|I|A][E][S][R][P<pages>\n]`:
 
 | Prefix | Effect |
 | --- | --- |
 | `F` | Omit `spend` instructions (no unit budget). Used by `lyr build` for [full-dialect programs](../../lyren/generate/program.md#through-coda), since [Lyren has no budget](../.x/spec/memory.md#11-budgets). |
 | `M` / `W` / `I` | Target [macOS C library](#on-macos), [Windows API](#on-windows), or a [WASI command](#in-a-command-of-wasi) instead of Linux syscalls. |
+| `A` | Target Linux on aarch64: the same imports with the [syscalls of that processor](arm.lyr), where `openat` and others with a folder replace the older calls that take a path. |
 | `E` | Place the first allocation at the end of memory when `main` makes it first with a literal size and no call targets a head sharing that body. Subsequent allocations end before it, letting WebAssembly ([engine checks](../graph/webassembly.md#checks-that-the-engine-makes)) and [x86-64](../arch/x64/README.md#checks-that-an-access-makes) and [aarch64](../arch/aarch64/outside.md) omit bounds checks past the array. Used by `lyr build` for WebAssembly and Linux or macOS full-dialect single-array programs; programs with [workers](#workers) keep allocations at the front because workers copy used bytes from address 0. |
 | `S` | Omit frame-size counting and [`room`](../.x/spec/wasm.md) when the runtime checks the stack (e.g., WebAssembly via `lyr build`). Ignored if the program calls `slack`. |
 | `R` | Enable read-ahead even when the module has [process imports](#processes) that could read stdin; used by boot for [`optimize`](../graph/crew.md), whose child processes read only their own pipes. |
@@ -306,7 +307,7 @@ On error, the lifter prints no partial module, ends with the line below, and exi
 | File(s) | Contents |
 | --- | --- |
 | [lift_main.lyr](lift_main.lyr), [image.lyr](image.lyr), [imports.lyr](imports.lyr), [runtime.lyr](runtime.lyr) | Entry point (`main`/`alloc`), B0 reader/validator, prefixes and process import tables, 246 C0 runtime records and costs |
-| [bodies.lyr](bodies.lyr), [calls.lyr](calls.lyr), [starts.lyr](starts.lyr), [waits.lyr](waits.lyr), [sockets.lyr](sockets.lyr) | Linux process import lowerings, exec/byte-I/O helpers, waits, and sockets |
+| [bodies.lyr](bodies.lyr), [calls.lyr](calls.lyr), [arm.lyr](arm.lyr), [starts.lyr](starts.lyr), [waits.lyr](waits.lyr), [sockets.lyr](sockets.lyr) | Linux process import lowerings for both processors, exec/byte-I/O helpers, waits, and sockets |
 | [reasons.lyr](reasons.lyr), [windows.lyr](windows.lyr), [wasi_files.lyr](wasi_files.lyr), [wasi3_files.lyr](wasi3_files.lyr), [workers.lyr](workers.lyr) | [macOS](#on-macos) `errno`, [Windows](#on-windows) I/O and errors, WASI [Preview 1](wasi.md#files) & [0.3](wasi.md#files-with-wasi-03)/[connections](wasi.md#connections-with-wasi-03), [workers](#workers) |
 | [functions.lyr](functions.lyr), [identical.lyr](identical.lyr), [affine.lyr](affine.lyr), [body.lyr](body.lyr), [joins.lyr](joins.lyr), [values.lyr](values.lyr), [piece.lyr](piece.lyr) | Function discovery/return sweep, body deduplication, affine expansion, two-pass body walk, joins, slots/stack, end-of-memory first allocation |
 | [copies.lyr](copies.lyr), [wide.lyr](wide.lyr), [shapes.lyr](shapes.lyr), [reals.lyr](reals.lyr), [write_reals.lyr](write_reals.lyr) | Copy-loop fast path, [64-bit](#words-of-64-bits) & [float](#floating-numbers) pattern lifting, helper shapes and generator |

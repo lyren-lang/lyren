@@ -32,6 +32,8 @@ let env.package.lift.calls
 
 let env.package.lift.reasons.(errno, fail, reason_of, retry, settle)
 
+let env.package.lift.arm
+
 let env.package.lift.starts
 
 let env.package.lift.waits
@@ -82,24 +84,28 @@ let {pub} write_blocks : bytes -> u32 -> u32 -> imports.import -> u32 :=
       | imports.rmdir_below    -> below b names.rmdirat  512    128
       | imports.memory_file    -> with_name b
       | imports.seek_file      -> seek b
-      | imports.second_number  -> ordered b names.dup2
-      | imports.lock_file      -> ordered b names.flock
-      | imports.same_argument  -> compare_argument b
-      | imports.choose_stream  -> starts.choose_stream b
-      | imports.make_pipe      -> starts.make_pipe     b
-      | imports.split          -> once b names.fork 0 (0, 0, 0, 0)
-      | imports.await_end      -> starts.wait b
-      | imports.replace        -> starts.execute b false
-      | imports.run_command    -> starts.execute b true
-      | imports.take_signal    -> waits.take_signal b
-      | imports.poll           -> waits.poll        b
-      | imports.queue          -> waits.queue       b
-      | imports.ring           -> waits.ring        b
-      | imports.talk           -> sockets.talk b
-      | imports.start_worker   -> workers.start b
-      | imports.join_worker    -> workers.join  b
-      | imports.end_worker     -> workers.end   b
-      | imports.name_thread    -> workers.name  b
+      | imports.second_number -> match imports.on_arm b with
+        | false -> ordered b names.dup2
+        | true  -> arm.second_number b
+      | imports.lock_file     -> ordered b names.flock
+      | imports.same_argument -> compare_argument b
+      | imports.choose_stream -> starts.choose_stream b
+      | imports.make_pipe     -> starts.make_pipe     b
+      | imports.split     -> match imports.on_arm b with
+        | false -> once b names.fork 0 (0, 0, 0, 0)
+        | true  -> arm.split b
+      | imports.await_end -> starts.wait b
+      | imports.replace   -> starts.execute b false
+      | imports.run_command  -> starts.execute b true
+      | imports.take_signal  -> waits.take_signal b
+      | imports.poll         -> waits.poll        b
+      | imports.queue        -> waits.queue       b
+      | imports.ring         -> waits.ring        b
+      | imports.talk         -> sockets.talk b
+      | imports.start_worker -> workers.start b
+      | imports.join_worker  -> workers.join  b
+      | imports.end_worker   -> workers.end   b
+      | imports.name_thread  -> workers.name  b
       | imports.of_wasi k  -> match k with
         | 32 -> keep_slice_at b 40
         | 8  -> wasi_files.write_waiting b
@@ -239,11 +245,20 @@ let open_file : bytes -> u32 :=
     | false -> (
       let _     := calls.ends b 2 3;
       let flags := out.literal b 524288 |> calls.two b codes.or 0;
-      calls.ask b names.open 4 (2, flags, 1, 3) |> calls.narrow b
+      open_on_linux b flags |> calls.narrow b
     )
     | true  -> (
       let _ := calls.ends_inside b 2 3;
       flags_on_mac b |> open_on_mac b
+    )
+
+let open_on_linux : bytes -> u32 -> u32 :=
+  | b flags -> match imports.on_arm b with
+    | false -> calls.ask b names.open 4 (2, flags, 1, 3)
+    | true  -> (
+      let folder := arm.here b;
+      let own    := arm.open_flags b flags;
+      calls.ask_all b names.open [folder, 2, own, 1, 3]
     )
 
 // The flags of Linux as those of macOS, or 0 for a word that darwin_host.lyr refuses,
@@ -346,7 +361,12 @@ let keep_slice_at : bytes -> u32 -> u32 :=
 let with_mode : bytes -> u32 -> u32 :=
   | b name -> (
     let _ := calls.ends b 1 2;
-    once b name 3 (1, 0, 2, 0)
+    match imports.on_arm b with
+      | false -> once b name 3 (1, 0, 2, 0)
+      | true  -> (
+        let folder := arm.here b;
+        calls.ask_all b name [folder, 1, 0, 2] |> calls.narrow b
+      )
   )
 
 // Ask the system, or call the function of the library once.
@@ -358,7 +378,16 @@ let once : bytes -> u32 -> u32 -> (u32, u32, u32, u32) -> u32 :=
 let with_path : bytes -> u32 -> u32 :=
   | b name -> (
     let _ := calls.ends b 0 1;
-    once b name 2 (0, 1, 0, 0)
+    match imports.on_arm b with
+      | false -> once b name 2 (0, 1, 0, 0)
+      | true  -> (
+        // unlinkat removes a folder only with AT_REMOVEDIR.
+        let folder := arm.here b;
+        let flags  := out.literal b (match name = names.rmdir with
+          | true  -> 512
+          | false -> 0);
+        calls.ask_all b name [folder, 0, flags, 1] |> calls.narrow b
+      )
   )
 
 // Two paths in one place. The first number says where the second one starts. The
@@ -370,7 +399,9 @@ let with_paths : bytes -> u32 -> u32 :=
       let last   := calls.ends b 1 2;
       let second := parted b last;
       let rest   := calls.two b codes.sub 2 0;
-      once b name 4 (1, second, 0, rest)
+      match imports.on_arm b with
+        | false -> once b name 4 (1, second, 0, rest)
+        | true  -> arm.two_paths b name second 0 rest |> calls.narrow b
     )
     | true  -> (
       let second := parted b 2;
@@ -401,7 +432,7 @@ let facts : bytes -> u32 -> u32 :=
     let _      := calls.two b codes.lt_u left least |> calls.is_zero b;
     match imports.on_mac b with
       | false -> (
-        let answer := calls.ask b name 3 (1, second, 0, 0);
+        let answer := facts_on_linux b name second;
         let _      := mark b second 24;
         calls.narrow b answer
       )
@@ -412,6 +443,20 @@ let facts : bytes -> u32 -> u32 :=
       )
   )
 
+let facts_on_linux : bytes -> u32 -> u32 -> u32 :=
+  | b name second -> match imports.on_arm b with
+    | false -> calls.ask b name 3 (1, second, 0, 0)
+    | true  -> (
+      // AT_SYMLINK_NOFOLLOW gives those of the link itself.
+      let folder := arm.here b;
+      let flags  := out.literal b (match name = names.lstat with
+        | true  -> 256
+        | false -> 0);
+      let answer := calls.ask_all b name [folder, 1, second, flags, 0];
+      let _      := arm.order_facts b second;
+      answer
+    )
+
 let mark : bytes -> u32 -> u32 -> u32 :=
   | b at place -> out.literal b place |> out.pair b codes.store8 at
 
@@ -420,7 +465,12 @@ let read_link : bytes -> u32 :=
     let second := parted b 2;
     let left   := calls.two b codes.sub 2 0;
     match imports.on_mac b with
-      | false -> calls.ask b names.readlink 4 (1, second, left, 0) |> calls.narrow b
+      | false -> match imports.on_arm b with
+        | false -> calls.ask b names.readlink 4 (1, second, left, 0) |> calls.narrow b
+        | true  -> (
+          let folder := arm.here b;
+          calls.ask_all b names.readlink [folder, 1, second, left, 0] |> calls.narrow b
+        )
       | true  -> (
         let most := calls.one b codes.extend_u left;
         calls.call b names.readlink 4 (1, second, most, 0)
@@ -498,7 +548,11 @@ let below : bytes -> u32 -> u32 -> u32 -> u32 :=
       |> calls.is_zero b;
     match imports.on_mac b with
       | false -> (
-        let flags := out.literal b linux;
+        let flags := out.literal b (match imports.on_arm b with
+          | false -> linux
+          | true  -> match name = names.openat with
+            | true  -> arm.folder_flags
+            | false -> linux);
         once b name 4 (0, from, flags, 2)
       )
       | true  -> (

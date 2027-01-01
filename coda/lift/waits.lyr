@@ -10,6 +10,8 @@ let env.core.num.(u32)
 let env.s0.mem.(bytes)
 let env.package.lift.image
 
+let env.package.lift.imports
+
 let env.package.lift.names
 
 let env.package.lift.codes
@@ -105,7 +107,32 @@ let {pub} poll : bytes -> u32 :=
     let _ := calls.block b;
     let _ := calls.jump_with b again last;
     let _ := calls.block b;
-    calls.call b names.poll 4 (1, count, 0, 2) |> calls.narrow b
+    match imports.on_arm b with
+      | false -> calls.call b names.poll 4 (1, count, 0, 2) |> calls.narrow b
+      | true  -> poll_on_arm b count
+  )
+
+// aarch64 has only ppoll, whose time is a record. A number below zero waits without an end,
+// and so many seconds do as well. The system writes what is left of the time.
+let poll_on_arm : bytes -> u32 -> u32 :=
+  | b count -> (
+    let thousand := out.literal b 1000;
+    let whole    := calls.two b codes.div_u 0 thousand;
+    let rest     := calls.two b codes.rem_u 0 thousand;
+    let zero     := out.literal b 0;
+    let forever  := calls.two b codes.lt_s 0 zero;
+    let many     := out.literal b 2147483647 |> calls.two b codes.mul forever;
+    let seconds  := calls.two b codes.or whole many |> calls.one b codes.extend_u;
+    let nanos    := out.literal b 1000000
+      |> calls.two b codes.mul rest
+      |> calls.one b codes.extend_u;
+    let at    := out.literal b time;
+    let _     := out.pair b codes.store64 at seconds;
+    let last  := out.literal b (time + 8);
+    let _     := out.pair b codes.store64 last nanos;
+    let none  := out.long_literal b 0;
+    let eight := out.literal b 8;
+    calls.call_all b names.poll [1, count, at, none, eight, 2] |> calls.narrow b
   )
 
 // 0 makes a queue, 3 waits in it, and any other word changes what it watches. A record
@@ -118,15 +145,64 @@ let {pub} queue : bytes -> u32 :=
     let _    := out.literal b 524288
       |> single b names.epoll_create1
       |> calls.narrow b;
-    let _     := calls.block b;
-    let three := out.literal b 3;
-    let _     := calls.two b codes.eq 0 three |> calls.choose b (next + 2) (next + 3);
-    let _     := calls.block b;
-    let _     := calls.at_least b 4 12;
-    let _     := calls.call b names.epoll_ctl 4 (1, 0, 2, 3) |> calls.narrow b;
+    let _      := calls.block b;
+    let three  := out.literal b 3;
+    let _      := calls.two b codes.eq 0 three |> calls.choose b (next + 2) (next + 3);
+    let _      := calls.block b;
+    let _      := calls.at_least b 4 12;
+    let record := match imports.on_arm b with
+      | false -> 3
+      | true  -> wide_record b;
+    let _     := calls.call b names.epoll_ctl 4 (1, 0, 2, record) |> calls.narrow b;
     let _     := calls.block b;
     let count := out.literal b 16 |> calls.two b codes.div_u 4;
-    calls.call_more b names.epoll_wait 5 (1, 3, count, 2) (4, 0) |> calls.narrow b
+    match imports.on_arm b with
+      | false ->
+        calls.call_more b names.epoll_wait 5 (1, 3, count, 2) (4, 0) |> calls.narrow b
+      | true  -> wait_on_arm b count
+  )
+
+// A record of x86-64 has the word of what to watch and then the eight bytes that come back.
+// On aarch64 four bytes of nothing stand between them.
+let wide_record : bytes -> u32 :=
+  | b -> (
+    let asked  := calls.one b codes.load32 3 |> calls.one b codes.extend_u;
+    let behind := out.literal b 4 |> calls.two b codes.add 3;
+    let data   := calls.one b codes.load64 behind;
+    let at     := out.literal b time;
+    let _      := out.pair b codes.store64 at asked;
+    let last   := out.literal b (time + 8);
+    let _      := out.pair b codes.store64 last data;
+    at
+  )
+
+// The room has sixteen bytes for each record. Give the program those of twelve, one after
+// the other, so that no record lies on one that is still to come.
+let wait_on_arm : bytes -> u32 -> u32 :=
+  | b count -> (
+    let none   := out.long_literal b 0;
+    let eight  := out.literal b 8;
+    let answer := calls.call_all b names.epoll_wait [1, 3, count, 2, none, eight, 4]
+      |> calls.one b codes.wrap;
+    let zero  := out.literal b 0;
+    let one   := out.literal b 1;
+    let again := calls.coming b;
+    let _     := calls.jump_with b again zero;
+    let _     := out.block b 1;
+    let i     := calls.input b;
+    let more  := calls.two b codes.lt_s i answer;
+    let _     := calls.choose b (again + 2) (again + 1) more;
+    let _     := calls.block b;
+    let from  := out.literal b 16 |> calls.two b codes.mul i |> calls.two b codes.add 3;
+    let to    := out.literal b 12 |> calls.two b codes.mul i |> calls.two b codes.add 3;
+    let found := calls.one b codes.load32 from;
+    let data  := calls.two b codes.add from eight |> calls.one b codes.load64;
+    let _     := out.pair b codes.store32 to found;
+    let last  := out.literal b 4 |> calls.two b codes.add to;
+    let _     := out.pair b codes.store64 last data;
+    let _     := calls.two b codes.add i one |> calls.jump_with b again;
+    let _     := calls.block b;
+    calls.gives b answer
   )
 
 let single : bytes -> u32 -> u32 -> u32 :=
