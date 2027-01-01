@@ -84,11 +84,18 @@ Their promises still reach the handler through a pure enclosing call.
 See [EFF.ROW.846–863](../.x/tests/effects/rows/steady.lyr) and
 [update_asks_waiter](../../tests/soundness/effects/update_asks_waiter.lyr).
 
+A function whose callback input carries a `¬async` promise must be called
+directly with all its arguments. This includes a pipeline such as
+`more |> change`. A function value's type cannot tell which handler will
+answer the callback when the value is called. The checker therefore reports
+`unsupported effects` for a partial application, a stored function or one
+passed as an argument, even if its expected type has a pure row. It checks
+the name before that type can solve the row letter.
+
 If two function types in the inputs share a letter constrained by `¬async`,
 one function may handle requests from the other before they reach the caller.
 This also applies to two fields of one record or tuple. The checker reports
-`unsupported effects` at a direct call or a use of the function as a value,
-before an argument or a binding can fix the letter to a concrete row.
+`unsupported effects` even at a direct call, before checking its arguments.
 Repeating the letter in the callee's result row alone still passes the
 request to the caller.
 
