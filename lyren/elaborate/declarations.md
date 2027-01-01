@@ -35,7 +35,21 @@ Rules enforced by the [checker](README.md) on signatures, clause inputs, type pa
     tells nothing on its own. The enclosing result cannot break a tie.
     The checker still checks the entire argument list in source order,
     including the inputs before and after the split.
-- **Recursive records**: a record can hold itself behind a `box`, a `vec`, a function or a sum that is a handle, as `list` is, also without type parameters ([record_in_itself.lyr](../../tests/next/inputs/record_in_itself.lyr)). Such a record is a family in [record_families.lyr](record_families.lyr), which finds its fields through its declaration. One in line, as in `option`, and a cycle through another record or a sum -> `unsupported recursion`. `let t := new (u32, list t)` is such a family with one field that has no name, so its constructor and its pattern take the whole of it ([new_types.lyr](../.x/tests/types/layout/new_types.lyr)). Like any `new` of an owner, it opens behind a loan only.
+- **Recursive records** use a [family](record_families.lyr) even without type
+  parameters. After placing recursive sums, [record_cycles.lyr](record_cycles.lyr)
+  checks each remaining inline path back to the record. Required fields alone
+  give a type error, including through products and other records. An `option`
+  can end the path at `none`. Each record on such a cycle moves as one owning
+  handle. Constructing it by name or by [expected type](products.md#expected-records)
+  needs `alloc, fail oom`, even for a leaf. Moving it into `some`, projecting a
+  field and matching request no further slot. A box, a vec buffer, a function
+  signature or a sum handle already cuts the path
+  ([chapter 25](../.x/spec/25-placement.md#recursive-records),
+  [cases](../.x/tests/types/layout/functions.lyr)). Unresolved paths, including
+  those through a result without a known base case, stay unsupported.
+  `let t := new (u32, list t)` has one unnamed field. Its constructor and
+  pattern take the whole field ([new_types.lyr](../.x/tests/types/layout/new_types.lyr)).
+  Like any `new` of an owner, it opens behind a loan only.
 - **Records, parameterized records & patterns**: fields (`name : type`, `name : type := value`, `name := value`) check initializers once in declaration order (earlier fields in scope, non-moving). Construct by label or `()`; omitted fields run initializers (joining effects), provided fields suppress them; unknown/duplicate/missing-required/mistyped labels are type errors. Parameterized records (`| a -> (compare : ..., name : string)`) follow sum parameter rules (labels stay distinct from binders; optional record name in patterns rejects mismatched records; loan/cell field declarations -> `unsupported type`; [families.lyr](../.x/tests/types/matches/families.lyr)). [Record patterns](../.x/spec/02-language.md#labels-spread-and-assignment) match all fields in declaration order (owning subject moves non-copyable bindings; behind loans, copyable parts copy and others borrow; unknown/duplicate/positional labels are type errors; unreachable arms, duplicate names, omitted/reordered fields, and non-record/unknown subjects are `unsupported`; [records.lyr](../.x/tests/types/matches/records.lyr)).
 
 ## Copies of a type parameter
