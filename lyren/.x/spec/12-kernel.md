@@ -222,4 +222,4 @@ Keep the trusted mathematical core small; treat elaboration, search, macros, inf
 1. Weakening, term/level/dimension substitution, face restriction, conversion congruence, context preservation, and checker soundness.
 2. Closed-term preservation, `nat`/`bool` canonicity, consistency (no closed `void`), normalization/decidability per conversion fragment, composition stability under substitution, and `Glue`/HIT boundary coherence.
 3. Runtime store/linear-obligation preservation and progress (return, admitted effect, suspension, or allowed divergence; no stuck safe accesses or data races under stated scheduler/FFI assumptions).
-4. Erasure simulation and lowering proofs or translation certificates covering traces, failure, resource bounds, and ABI (with unsafe imports/devices as explicit hypotheses).
+4. Erasure simulation and lowering proofs or translation certificates covering traces, failure, resource bounds, and ABI (with unsafe imports/devices as explicit hypotheses). [erasure.md](../../compiler/dependent/erasure.md) states the erasure part for the dependent dialect.

@@ -109,6 +109,8 @@ to another. Four things prevent that:
 
 [Chapter 47](../../.x/spec/47-glued-types.md#erased-inputs-and-paths-between-types) has
 the last three as rules.
+[What erasure has to keep](erasure.md) states the theorem that they serve and compares
+them with two papers.
 
 ## Glued types
 
