@@ -201,6 +201,8 @@ their declared backends. Selecting `--release` means `--profile release`.
   binaries when there are binaries. Check runs no tasks and publishes no
   executable.
 - `lyr build` builds all binaries under `dev` unless a profile is selected.
+  It names and leaves out a binary whose dialect the backend of that profile
+  cannot make. With the label of such a binary it is an error.
 - `lyr test` runs declared suite labels and targets of test actions once each.
   Test files are relative to the workspace root. A task name alone does not
   make an action a test. No tests is a successful empty run.

@@ -48,7 +48,9 @@ for the planner. Uncached member modules evaluate in parallel (1 per processor),
 member order and reporting the first failing member's error. A standalone `.config.lyr`
 forms a single-member workspace `package` at `.` (labels `//package:TARGET`, no pins,
 native `dev` and `release` profiles). `lyr build` without a label builds all binaries in
-graph order with `dev`, reusing per-label plans/keys/products.
+graph order with `dev`, reusing per-label plans/keys/products. It says `Left out` for one
+in the full dialect if the profile [cannot make it](next.md#native-programs), such as
+`dev` with images, and builds the others. Name that one with its label and the build fails.
 
 The [driver](../cli/pool.lyr) reads counts and diagnostic offsets with
 [one Full decimal reader](positions/counts.lyr). A count record holds up to
