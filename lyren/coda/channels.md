@@ -26,11 +26,17 @@ state has 32 for each item and these flags:
 
 ## Between threads
 
-There is one sender and one receiver, so each of the two places in the ring has one writer.
-The state is the only word that both change. A send uses `atomic_cas` and looks again if the
-receiver took an item or left meanwhile. A receive subtracts, since the sender can only add
-items. In a program without [workers](suspension.md#6-workers) these are plain loads and
-stores.
+A channel has one receiver and one or more cloned senders, tracked by the live-sender
+count. Only the last sender to drop sets flag 1 and seals the channel. The receiver
+writes the head place in the ring; when ends cross threads, sends acquire the sender
+serialization word (`atomic_cas` acquire, `atomic_store` release) so only one sender
+writes the tail place at a time. `channel.clone` increments the live-sender count with
+`atomic_cas` (failing `out_of_range` on overflow), and sender drop decrements it with
+`atomic_rmw`. The state word changes by `atomic_cas` on send (retrying if the receiver
+took an item or left meanwhile) and by atomic subtract on `recv` and `try_recv` (which
+gives `err empty` or `err closed` without waiting when the queue is empty). Without
+[workers](suspension.md#6-workers) these are plain loads and stores, and no sender
+lock is emitted.
 
 Nothing bounds how long a queue stays empty, so a task that waits does not keep its thread.
 It gives turns, and a thread whose tasks all wait sleeps at the end of its round.
