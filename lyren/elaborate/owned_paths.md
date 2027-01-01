@@ -350,6 +350,16 @@ be field paths. A nested nominal type, a loan in the record, an opaque
 use of the receiver, a binding hiding it or an imported permission still
 requires the complete record.
 
+The plan starts at a local that a fresh value initializes and at an input. A
+name that a pattern gives, as the `f` of `some f` behind `vec.pop`, and a name
+that such an owner moves into have no scheduled call. Their destructor takes
+the whole value where it ends, so a field cannot leave before.
+[ends_whole](field_moves.lyr) says `unsupported destructor` there, see
+[destructor_popped_field.lyr](../../tests/soundness/ownership/destructor_popped_field.lyr).
+A function that takes the owner as its input can move the field, as
+[its twin](../../tests/soundness/ownership/destructor_popped_field_twin.lyr)
+does.
+
 ## An owner that a call borrows
 
 `look (file 3)` for a `look : ref file -> u32` leaves the owner with the caller, and the
