@@ -144,7 +144,8 @@ There is no second option to choose, and no second kind of memory.
 - **The source is the same.** `vec`, `string`, `slice`, `box`, `ref`, `mut` and types of
   a program work in both. An index and a length stay `u32`, and the distance in bytes is
   computed in 64 bits. So one vec holds up to 4,294,967,295 elements of any size, and
-  the total has no such limit.
+  the total has no such limit. A longer file is read in pieces or lines, and a text that
+  would pass the limit is `oom`.
 - **The layout differs in pointers alone.** `layout` of a type with a pointer depends on
   the build, like its alignment on a target, and a proof about its size has to name it.
 - **Small programs keep what they have.** Four-byte pointers and accesses without a check
