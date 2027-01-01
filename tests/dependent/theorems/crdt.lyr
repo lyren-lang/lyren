@@ -1,0 +1,409 @@
+let env.core.(
+  num.(nat),
+  proof.(elim, refl),
+  universe.(type),
+)
+let env.std.proof.path.(cong, symm, trans)
+let env.cases.(or, left, right, void, absurd)
+let env.sequence.(list, nil, cons)
+
+// Replicas of a state-based CRDT (Shapiro, Preguica, Baquero and Zawirski) send each
+// other their states and merge what they receive with a join. If the join is
+// associative, commutative and idempotent, then two replicas that merged the same
+// states are in the same state, whatever the order in which the states came and however
+// often each came (strong eventual consistency). So a network may reorder and repeat
+// its messages. Each law is needed: addition counts a state that came twice twice, and
+// a register that keeps the state that came last depends on the order. No counterpart
+// in Mathlib was found.
+
+// States with such a join.
+let {pub} semilattice : type 0 -> type 0 :=
+  | s -> (
+    join  : s -> s -> s,
+    assoc : ∀ (x y z : s) -> join x (join y z) = join (join x y) z,
+    comm  : ∀ (x y : s) -> join x y = join y x,
+    idem  : ∀ (x : s) -> join x x = x,
+  )
+
+// A state is below another one if merging it changes nothing.
+let {pub} below : ∀ (s : type 0) -> semilattice s -> s -> s -> type 0 :=
+  | s m x y -> m.join x y = y
+
+// The states of a list merged into q, where a replica puts the newest first.
+let {pub} folded : ∀ (s : type 0) -> (s -> s -> s) -> s -> list s -> s :=
+  | s j q -> elim (| (l : list s) -> s) q (| (p : (s, list s)) (r : s) -> j p.0 r)
+
+let {pub} merged : ∀ (s : type 0) -> semilattice s -> s -> list s -> s :=
+  | s m -> folded s m.join
+
+let {pub} member : ∀ (s : type 0) -> s -> list s -> type 0 :=
+  | s x ->
+    elim (| (l : list s) -> type 0) void (
+      | (p : (s, list s)) (r : type 0) -> or (x = p.0) r
+    )
+
+// Each state in l is in t.
+let {pub} covers : ∀ (s : type 0) -> list s -> list s -> type 0 :=
+  | s l t -> ∀ (x : s) -> member s x l -> member s x t
+
+let {pub} below_left :
+  ∀ (s : type 0) (m : semilattice s) (x y : s) -> below s m x (m.join x y) := opaque
+    | s m x y -> trans (m.assoc x x y) (cong (| (z : s) -> m.join z y) (m.idem x))
+
+let {pub} below_right :
+  ∀ (s : type 0) (m : semilattice s) (x y : s) -> below s m y (m.join x y) := opaque
+    | s m x y ->
+      trans (cong (m.join y) (m.comm x y)) (trans (below_left s m y x) (m.comm y x))
+
+let {pub} below_trans :
+  ∀ (s : type 0) (m : semilattice s) (x y z : s) ->
+    below s m x y -> below s m y z -> below s m x z := opaque
+      | s m x y z h k ->
+        trans (cong (m.join x) (symm k)) (
+          trans (m.assoc x y z) (trans (cong (| (w : s) -> m.join w z) h) k)
+        )
+
+let {pub} join_least :
+  ∀ (s : type 0) (m : semilattice s) (x y z : s) ->
+    below s m x z -> below s m y z -> below s m (m.join x y) z := opaque
+      | s m x y z h k -> trans (symm (m.assoc x y z)) (trans (cong (m.join x) k) h)
+
+// Two states below each other are the same.
+let {pub} both_below :
+  ∀ (s : type 0) (m : semilattice s) (x y : s) ->
+    below s m x y -> below s m y x -> x = y := opaque
+      | s m x y h k -> trans (symm k) (trans (m.comm y x) h)
+
+// The start and each state that came are below the replica.
+let start_below :
+  ∀ (s : type 0) (m : semilattice s) (q : s) (l : list s) ->
+    below s m q (merged s m q l) := opaque
+      | s m q ->
+        elim (| (l : list s) -> below s m q (merged s m q l)) (m.idem q) (
+          | (p : (s, list s)) (h : below s m q (merged s m q p.1)) ->
+            below_trans s m q (merged s m q p.1) (m.join p.0 (merged s m q p.1)) h (
+              below_right s m p.0 (merged s m q p.1)
+            )
+        )
+
+let member_below :
+  ∀ (s : type 0) (m : semilattice s) (q x : s) (l : list s) ->
+    member s x l -> below s m x (merged s m q l) := opaque
+      | s m q x ->
+        elim (
+          | (l : list s) -> member s x l -> below s m x (merged s m q l)
+        ) (| (v : void) -> absurd (below s m x q) v) (
+          | (p : (s, list s)) (h : member s x p.1 -> below s m x (merged s m q p.1))
+            (w : or (x = p.0) (member s x p.1)) ->
+              elim (
+                | (c : or (x = p.0) (member s x p.1)) ->
+                  below s m x (m.join p.0 (merged s m q p.1))
+              ) (
+                | (e : x = p.0) ->
+                  trans (
+                    cong (| (y : s) -> m.join y (m.join p.0 (merged s m q p.1))) e
+                  ) (below_left s m p.0 (merged s m q p.1))
+              ) (
+                | (g : member s x p.1) ->
+                  below_trans s m x (merged s m q p.1) (
+                    m.join p.0 (merged s m q p.1)
+                  ) (h g) (below_right s m p.0 (merged s m q p.1))
+              ) w
+        )
+
+// A state above the start and each state that came is above the replica.
+let merged_least :
+  ∀ (s : type 0) (m : semilattice s) (q z : s) (l : list s) ->
+    below s m q z -> (∀ (x : s) -> member s x l -> below s m x z) ->
+    below s m (merged s m q l) z := opaque
+      | s m q z l h ->
+        elim (
+          | (l : list s) ->
+            (∀ (x : s) -> member s x l -> below s m x z) -> below s m (merged s m q l) z
+        ) (| k -> h) (
+          | (p : (s, list s)) (
+            r :
+              (∀ (x : s) -> member s x p.1 -> below s m x z) ->
+                below s m (merged s m q p.1) z
+          ) (k : ∀ (x : s) -> member s x (cons p) -> below s m x z) ->
+            join_least s m p.0 (merged s m q p.1) z (k p.0 (left refl)) (
+              r (| x g -> k x (right g))
+            )
+        ) l
+
+// A replica that got each state that another one got is above it.
+let {pub} merged_below :
+  ∀ (s : type 0) (m : semilattice s) (q : s) (l t : list s) ->
+    covers s l t -> below s m (merged s m q l) (merged s m q t) := opaque
+      | s m q l t h ->
+        merged_least s m q (merged s m q t) l (start_below s m q t) (
+          | x g -> member_below s m q x t (h x g)
+        )
+
+// Strong eventual consistency: two replicas that started in one state and merged the
+// same states, in any order and any number of times, are in the same state.
+let {pub} converge :
+  ∀ (s : type 0) (m : semilattice s) (q : s) (l t : list s) ->
+    covers s l t -> covers s t l -> merged s m q l = merged s m q t := opaque
+      | s m q l t h k ->
+        both_below s m (merged s m q l) (merged s m q t) (merged_below s m q l t h) (
+          merged_below s m q t l k
+        )
+
+let {pub} append : ∀ (s : type 0) -> list s -> list s -> list s :=
+  | s l t ->
+    elim (| (l : list s) -> list s) t (
+      | (p : (s, list s)) (r : list s) -> cons (p.0, r)
+    ) l
+
+let folded_append :
+  ∀ (s : type 0) (j : s -> s -> s) (q : s) (l t : list s) ->
+    folded s j q (append s l t) = folded s j (folded s j q t) l := opaque
+      | s j q l t ->
+        elim (
+          | (l : list s) -> folded s j q (append s l t) = folded s j (folded s j q t) l
+        ) refl (
+          | (p : (s, list s))
+            (h : folded s j q (append s p.1 t) = folded s j (folded s j q t) p.1) ->
+              cong (j p.0) h
+        ) l
+
+let merged_join :
+  ∀ (s : type 0) (m : semilattice s) (q x : s) (l : list s) ->
+    m.join (merged s m q l) x = merged s m (m.join q x) l := opaque
+      | s m q x l ->
+        elim (
+          | (l : list s) -> m.join (merged s m q l) x = merged s m (m.join q x) l
+        ) refl (
+          | (p : (s, list s))
+            (h : m.join (merged s m q p.1) x = merged s m (m.join q x) p.1) ->
+              trans (symm (m.assoc p.0 (merged s m q p.1) x)) (cong (m.join p.0) h)
+        ) l
+
+// A replica that merges the state of another one is where it would be if it had
+// merged each state that came to the other one.
+let {pub} exchange :
+  ∀ (s : type 0) (m : semilattice s) (q : s) (l t : list s) ->
+    m.join (merged s m q l) (merged s m q t) = merged s m q (append s l t) := opaque
+      | s m q l t ->
+        trans (merged_join s m q (merged s m q t) l) (
+          trans (
+            cong (| (y : s) -> merged s m y l) (start_below s m q t)
+          ) (symm (folded_append s m.join q l t))
+        )
+
+let {pub} covers_trans :
+  ∀ (s : type 0) (l t u : list s) -> covers s l t -> covers s t u -> covers s l u :=
+  opaque
+    | s l t u h k x g -> k x (h x g)
+
+// A network may swap two states or repeat one.
+let {pub} covers_swap :
+  ∀ (s : type 0) (x y : s) (l : list s) ->
+    covers s (cons (x, cons (y, l))) (cons (y, cons (x, l))) := opaque
+      | s x y l z h ->
+        elim (
+          | (c : member s z (cons (x, cons (y, l)))) ->
+            member s z (cons (y, cons (x, l)))
+        ) (| (e : z = x) -> right (left e)) (
+          | (g : member s z (cons (y, l))) ->
+            elim (
+              | (c : member s z (cons (y, l))) -> member s z (cons (y, cons (x, l)))
+            ) (| (e : z = y) -> left e) (| (k : member s z l) -> right (right k)) g
+        ) h
+
+let {pub} covers_once :
+  ∀ (s : type 0) (x : s) (l : list s) ->
+    covers s (cons (x, l)) (cons (x, cons (x, l))) := opaque
+      | s x l z h ->
+        elim (
+          | (c : member s z (cons (x, l))) -> member s z (cons (x, cons (x, l)))
+        ) (| (e : z = x) -> left e) (| (k : member s z l) -> right (right k)) h
+
+let {pub} covers_twice :
+  ∀ (s : type 0) (x : s) (l : list s) ->
+    covers s (cons (x, cons (x, l))) (cons (x, l)) := opaque
+      | s x l z h ->
+        elim (
+          | (c : member s z (cons (x, cons (x, l)))) -> member s z (cons (x, l))
+        ) (| (e : z = x) -> left e) (| (g : member s z (cons (x, l))) -> g) h
+
+// The larger of two numbers.
+let {pub} larger : nat -> nat -> nat := elim (
+  | (x : nat) -> nat -> nat
+) (| (y : nat) -> y) (
+  | (x : nat) (r : nat -> nat) (y : nat) ->
+    elim (| (k : nat) -> nat) (x + 1) (| (k z : nat) -> r k + 1) y
+)
+
+let larger_idem : ∀ (x : nat) -> larger x x = x := opaque
+  | x ->
+    elim (| (k : nat) -> larger k k = k) refl (
+      | (k : nat) (h : larger k k = k) -> cong (| (y : nat) -> y + 1) h
+    ) x
+
+let larger_comm : ∀ (x y : nat) -> larger x y = larger y x := opaque
+  | x ->
+    elim (| (k : nat) -> ∀ (y : nat) -> larger k y = larger y k) (
+      | y ->
+        elim (| (j : nat) -> larger 0 j = larger j 0) refl (
+          | (j : nat) (e : larger 0 j = larger j 0) -> refl
+        ) y
+    ) (
+      | (k : nat) (h : ∀ (y : nat) -> larger k y = larger y k) (y : nat) ->
+        elim (| (j : nat) -> larger (k + 1) j = larger j (k + 1)) refl (
+          | (j : nat) (e : larger (k + 1) j = larger j (k + 1)) ->
+            cong (| (z : nat) -> z + 1) (h j)
+        ) y
+    ) x
+
+let larger_assoc : ∀ (x y z : nat) -> larger x (larger y z) = larger (larger x y) z :=
+  opaque
+    | x ->
+      elim (
+        | (k : nat) -> ∀ (y z : nat) -> larger k (larger y z) = larger (larger k y) z
+      ) (| y z -> refl) (
+        | (k : nat) (h : ∀ (y z : nat) -> larger k (larger y z) = larger (larger k y) z)
+          (y : nat) ->
+            elim (
+              | (j : nat) ->
+                ∀ (z : nat) -> larger (k + 1) (larger j z) = larger (larger (k + 1) j) z
+            ) (| z -> refl) (
+              | (j : nat) (
+                g :
+                  ∀ (z : nat) ->
+                    larger (k + 1) (larger j z) = larger (larger (k + 1) j) z
+              ) (z : nat) ->
+                elim (
+                  | (i : nat) ->
+                    larger (k + 1) (larger (j + 1) i)
+                      = larger (larger (k + 1) (j + 1)) i
+                ) refl (
+                  | (i : nat) (
+                    f : larger (k + 1) (
+                      larger (j + 1) i
+                    ) = larger (larger (k + 1) (j + 1)) i
+                  ) -> cong (| (w : nat) -> w + 1) (h j i)
+                ) z
+            ) y
+      ) x
+
+let larger_above : ∀ (x k : nat) -> larger x (x + k) = x + k := opaque
+  | x k ->
+    elim (| (y : nat) -> larger y (y + k) = y + k) refl (
+      | (y : nat) (h : larger y (y + k) = y + k) -> cong (| (z : nat) -> z + 1) h
+    ) x
+
+// A G-Counter: a count for each replica, where each replica raises only its own count.
+// Merging keeps the larger count for each replica.
+let {pub} counts : type 0 := nat -> nat
+
+let {pub} counter : semilattice counts := (
+  | c d i -> larger (c i) (d i),
+  | c d e -> (| t -> | (i : nat) -> larger_assoc (c i) (d i) (e i) t),
+  | c d -> (| t -> | (i : nat) -> larger_comm (c i) (d i) t),
+  | c -> (| t -> | (i : nat) -> larger_idem (c i) t),
+)
+
+// 1 for replica j and 0 for the others.
+let {pub} one : nat -> nat -> nat := elim (| (j : nat) -> nat -> nat) (
+  | (i : nat) -> elim (| (k : nat) -> nat) 1 (| (k r : nat) -> 0) i
+) (
+  | (j : nat) (r : nat -> nat) (i : nat) ->
+    elim (| (k : nat) -> nat) 0 (| (k z : nat) -> r k) i
+)
+
+// Replica j counts one more.
+let {pub} bump : nat -> counts -> counts :=
+  | j c i -> c i + one j i
+
+// So a replica only goes up.
+let {pub} bump_above : ∀ (j : nat) (c : counts) -> below counts counter c (bump j c) :=
+  opaque
+    | j c -> (| t -> | (i : nat) -> larger_above (c i) (one j i) t)
+
+// The value of a counter of n replicas is the sum of their counts.
+let {pub} total : nat -> counts -> nat :=
+  | n c -> elim (| (k : nat) -> nat) 0 (| (k r : nat) -> r + c k) n
+
+let {pub} nothing : counts :=
+  | i -> 0
+
+// Replica 0 counted twice and replica 1 once. One replica got the state of 1 and then
+// that of 0. The other one got that of 0 and then that of 1 twice.
+let {pub} zero_twice : counts := bump 0 (bump 0 nothing)
+
+let {pub} one_once : counts := bump 1 nothing
+
+// What came to each replica, the newest first.
+let {pub} first_got : list counts := cons (zero_twice, cons (one_once, nil))
+
+let {pub} second_got : list counts := cons (
+  one_once,
+  cons (one_once, cons (zero_twice, nil))
+)
+
+let {pub} swapped : list counts := cons (one_once, cons (zero_twice, nil))
+
+let {pub} agreed :
+  merged counts counter nothing first_got = merged counts counter nothing second_got :=
+  opaque converge counts counter nothing first_got second_got (
+    covers_trans counts first_got swapped second_got (
+      covers_swap counts zero_twice one_once nil
+    ) (covers_once counts one_once (cons (zero_twice, nil)))
+  ) (
+    covers_trans counts second_got swapped first_got (
+      covers_twice counts one_once (cons (zero_twice, nil))
+    ) (covers_swap counts one_once zero_twice nil)
+  )
+
+let {pub} three : total 2 (merged counts counter nothing second_got) = 3 := opaque refl
+
+// Replicas converge with a join that need not be idempotent.
+let {pub} without_idem : type 1 :=
+  ∀ (s : type 0) (j : s -> s -> s) ->
+    (∀ (x y z : s) -> j x (j y z) = j (j x y) z) -> (∀ (x y : s) -> j x y = j y x) ->
+    ∀ (q : s) (l t : list s) ->
+    covers s l t -> covers s t l -> folded s j q l = folded s j q t
+
+// Addition counts a state that came twice twice.
+let {pub} not_without_idem : without_idem -> void := opaque
+  | h ->
+    elim (| (z : nat) (e : 1 = z) -> z ≤ 1) refl (
+      h nat (| x y -> x + y) (| x y z -> refl) (| x y -> refl) 0 (cons (1, nil)) (
+        cons (1, cons (1, nil))
+      ) (covers_once nat 1 nil) (covers_twice nat 1 nil)
+    )
+
+// Replicas converge with a join that need not be commutative.
+let {pub} without_comm : type 1 :=
+  ∀ (s : type 0) (j : s -> s -> s) ->
+    (∀ (x y z : s) -> j x (j y z) = j (j x y) z) -> (∀ (x : s) -> j x x = x) ->
+    ∀ (q : s) (l t : list s) ->
+    covers s l t -> covers s t l -> folded s j q l = folded s j q t
+
+// A register that keeps the state that came last ends with 0 on one replica and with 1
+// on the other.
+let {pub} not_without_comm : without_comm -> void := opaque
+  | h ->
+    elim (| (z : nat) (e : 0 = z) -> z ≤ 0) refl (
+      h nat (| x y -> x) (| x y z -> refl) (| x -> refl) 0 (cons (0, cons (1, nil))) (
+        cons (1, cons (0, nil))
+      ) (covers_swap nat 0 1 nil) (covers_swap nat 1 0 nil)
+    )
+
+// A replica is where another one is once it got each state that the other one got.
+let {pub} one_way : type 1 :=
+  ∀ (s : type 0) (m : semilattice s) (q : s) (l t : list s) ->
+    covers s l t -> merged s m q l = merged s m q t
+
+// A counter that got no state is below one that got the state of replica 1.
+let {pub} not_one_way : one_way -> void := opaque
+  | h ->
+    elim (| (z : nat) (e : 0 = z) -> z ≤ 0) refl (
+      cong (| (c : counts) -> c 1) (
+        h counts counter nothing nil (cons (one_once, nil)) (
+          | x v -> absurd (member counts x (cons (one_once, nil))) v
+        )
+      )
+    )
