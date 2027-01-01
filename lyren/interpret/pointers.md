@@ -61,14 +61,18 @@ This run gives `value 7`. With `let y := x;` before the write it stops as
   of a record through blocks, arms, tuples, options and the bodies of function values,
   as in `apply (| r -> r.w) o` or `(ref u32, ref u32)` for `(r.k, r.w)`. A function
   value without types keeps those that it meets, so a call of `| (_, y) -> addr y` lends
-  what its arrow says. The record of a number belongs to one place alone, so it tells
-  the place of `r.w` and the run needs no note of how `r` got there. That holds only
-  because each use by value is a copy, also in a unit without `mut`. A loan whose place
-  the run cannot tell, as that of an element, of a part of a top-level value or of a
-  temporary record, reads alike, and a pointer to it is unsupported. So is a pointer to
-  a part that came by value where its type lends, as a component of `same (r.k, r.w)`
-  for `same : a -> a`, and a tuple that runs as the input of a pipeline before its stage
-  tells that it lends.
+  what its arrow says, also after a partial application. A local keeps the type that it
+  writes for each later `x := e;`. The record of a number belongs to one place alone, so
+  it tells the place of `r.w` and the run needs no note of how `r` got there. That holds
+  only because each use by value is a copy, also in a unit without `mut`. A loan whose
+  place the run cannot tell, as that of an element, of a part of a top-level value or of
+  a temporary record, reads alike, and a pointer to it is unsupported. So is a pointer
+  to a part that came by value where its type lends, as a component of
+  `same (r.k, r.w)` for `same : a -> a`, also if that call ends a body. The letters of a record or a sum
+  count as the types that they stand for, see [lent_types.lyr](lent_types.lyr), but what
+  goes into `p : (a, a)` or `some` for `option a` is copied before they are known. So a
+  pointer to it is unsupported as well, and so is one to a tuple that runs as the input
+  of a pipeline before its stage tells that it lends.
 - **Conflicts.** A write through one origin ends every other one that is not
   above it in the tree, and a read ends the exclusive ones among them. Making an
   origin that writes counts as a write and making one that reads as a read. A

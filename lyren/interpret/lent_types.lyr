@@ -1,0 +1,153 @@
+// What the types that a unit writes say of loans, for lent_results.lyr: what stands behind
+// parentheses, aliases and the letters of a declaration, and the types that reach a
+// function value where none is written. Only units that name a pointer ask this.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+
+// The type t of option t, box t or array t n.
+let type_argument : bytes -> u32 -> u32 :=
+  | b ty -> match node_kind b ty = tree_apply with
+    | true  -> next_sibling b (first_child b ty)
+    | false -> 0
+
+// A type outside of its parentheses and behind the name of an input, as in
+// (p : ref t) -> u64, and for an alias what it stands for.
+let aliased_type : bytes -> bytes -> u32 -> u32 :=
+  | b v written -> (
+    let ty := inside_parentheses b written;
+    let (_, found) := type_origin b v ty;
+    match found with
+      | 0 when node_kind b ty = tree_ascription ->
+        aliased_type b v (next_sibling b (first_child b ty))
+      | 0 -> ty
+      | _ -> inside_parentheses b (run_declaration_value v (found - 1))
+  )
+
+// Such a type where its letters may stand for others. A scope is a record with the
+// letters of a declaration, the types that they stand for and the scope of those, or
+// zero. holder (ref u32) is what the declaration of holder says of a, in the scope where
+// a stands for ref u32. If each of its types is the name of one, as u32 or a record, no
+// part of it lends that did not where it was made.
+let scoped_type : bytes -> bytes -> u32 -> u32 -> (u32, u32) :=
+  | b v written scope -> (
+    let ty     := aliased_type b v written;
+    let head   := first_child b ty;
+    let given  := next_sibling b head;
+    let letter := match scope with
+      | 0 -> 0
+      | _ -> meant_type b ty (value_first v scope) (value_second v scope);
+    let clause := match node_kind b ty = tree_apply with
+      | true  -> first_clause b (aliased_type b v head)
+      | false -> 0;
+    match true with
+      | _ when 0 < letter -> scoped_type b v letter (value_third v scope)
+      | _ when node_kind b ty = tree_name -> (ty, 0)
+      | _ when clause = 0                 -> (ty, scope)
+      | _ when names_types b v given      -> (ty, 0)
+      | _ -> (
+        let inner := new_value v value_rest (first_input b clause) given scope 0;
+        (inside_parentheses b (clause_body b clause), inner)
+      )
+  )
+
+let names_types : bytes -> bytes -> u32 -> bool :=
+  | b v given -> (
+    let ty    := aliased_type b v given;
+    let whole := match node_kind b ty = tree_name with
+      | true  -> letter_written b v ty = 0
+      | false -> record_declaration b ty;
+    match true with
+      | _ when given = 0              -> true
+      | _ when type_named b given = 0 -> false
+      | _ when opposite whole         -> false
+      | _                             -> names_types b v (next_sibling b given)
+  )
+
+// The type that the name ty stands for among the letters from letter on, or zero.
+let meant_type : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b ty letter given -> match true with
+    | _ when letter = 0 -> 0
+    | _ when given = 0  -> 0
+    | _ when spells_letter b (written_name b letter) ty -> given
+    | _ -> meant_type b ty (next_sibling b letter) (next_sibling b given)
+
+// Whether a type outside of its parentheses is ref t.
+let gives_shared : bytes -> u32 -> bool :=
+  | b ty -> match node_kind b ty = tree_apply with
+    | true  -> word_code b (first_child b ty) = word_ref
+    | false -> false
+
+// The type that reached an input, the body of a clause or a local, and what its letters
+// stand for, see scoped_type, or zeros. None of these is a type or an operand, whose
+// scalar the same word keeps, see facts.lyr. A number past those of the nodes is that of
+// a record with both.
+let told_type : bytes -> u32 -> (u32, u32) :=
+  | v node -> (
+    let number := known_width v node;
+    match number < syntax_node_limit + 1 with
+      | true  -> (numbered_node number, 0)
+      | false -> (
+        let held := shared_value (number - syntax_node_limit);
+        (value_first v held, value_second v held)
+      )
+  )
+
+// The first type stays. Only one with letters that stand for nothing yet, as the field
+// (a, a) -> u64 of a record where it is made, gives way to one that says more.
+let tell_type : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b v node written scope -> (
+    let number := known_width v node;
+    let (_, known) := told_type v node;
+    let settled := match number < syntax_node_limit + 1 with
+      | true  -> 0 < number
+      | false -> 0 < known;
+    match true with
+      | _ when written = 0 -> 0
+      | _ when settled     -> 0
+      | _ -> (
+        let (ty, inner) := scoped_type b v written scope;
+        let told := match inner with
+          | 0 -> number
+          | _ -> 0;
+        match spells_open b v ty with
+          | false -> numbered_node (keep_width v node (node_number ty - 1) + 1)
+          | true  -> match told with
+            | 0 -> tell_open v node ty inner
+            | _ -> 0
+      )
+  )
+
+let tell_open : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | v node ty scope -> (
+    let held   := new_value v value_rest ty scope 0 0;
+    let number := (held - run_value_base) / 16 + syntax_node_limit;
+    match number < told_numbers with
+      | false -> lacking v lacking_loan 0
+      | true  -> (
+        let _ := keep_width v node (number - 1);
+        ty
+      )
+  )
+
+// The word of a fact has room for fewer numbers than these, see fact_width.
+let told_numbers := 524287
+
+// Whether a type names a letter, which alone does not say what it lends.
+let spells_open : bytes -> bytes -> u32 -> bool :=
+  | b v ty -> (
+    let first := first_child b ty;
+    match node_kind b ty with
+      | 1  -> 0 < letter_written b v ty
+      | 7  -> opens_one b v (next_sibling b first)
+      | 11 -> spells_open b v (next_sibling b first)
+      | _ when node_with b ty tree_infix 47 -> spells_open b v first
+      | _                                   -> opens_one b v first
+  )
+
+let opens_one : bytes -> bytes -> u32 -> bool :=
+  | b v ty -> match ty with
+    | 0 -> false
+    | _ -> match spells_open b v ty with
+      | true  -> true
+      | false -> opens_one b v (next_sibling b ty)
