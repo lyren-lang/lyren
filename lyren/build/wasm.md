@@ -170,7 +170,7 @@ that writes a file and reads it again about 3,200, and the one above, which does
 `wasip2` it grew from 20,682 to 21,187 bytes. A component also says each type of the
 interface that it uses, and has the modules that join a file to a stream.
 
-A program that writes has about 145 bytes for a full output. A host such as Node gives a
+A program that writes has about 105 bytes for a full output. A host such as Node gives a
 pipe that does not block, and `fd_write` answers `EAGAIN` (6) once the reader is slow. The
 program then waits in `poll_oneoff` until the pipe has room and goes on with the rest. If
 the wait fails, as for a closed pipe, the next answer of `fd_write` counts. A component has
@@ -199,10 +199,10 @@ won
   [beside.lyr](../../tests/next/commands/beside.lyr), reads all of it when it goes on, and no
   other task runs meanwhile.
 - With no other task to run, [`next_coda`](../coda/command.md#timers) waits in the host
-  directly. A [single sleep](../../tests/next/commands/rest.lyr) takes 424 bytes for
+  directly. A [single sleep](../../tests/next/commands/rest.lyr) takes 381 bytes for
   `wasip1`, 1,229 for `wasip2` and 1,145 for `wasip3`.
 - [paired.lyr](../../tests/next/commands/paired.lyr) joins two timers and races two
-  more. In the same profile order, it takes 1,140, 1,679 and 1,595 bytes through
+  more. In the same profile order, it takes 1,134, 1,818 and 1,732 bytes through
   `next_coda`. The generator took 11,037, 11,582 and 11,521 bytes.
 - In the example with `spread` above, all six jobs sleep for the same duration.
   The command takes 2,462, 3,006 and 2,929 bytes through `next_coda`, down from
@@ -253,13 +253,13 @@ $ wasmtime run -S inherit-network --dir . .work/wasip3/app/sends.wasm app/pi.lyr
 [Wado compares](https://github.com/wado-lang/wado/tree/main/wasm-size) the sizes of the same
 programs from several compilers. The last columns are its table of 2026-12-24, with the
 settings that it chose for each compiler. The first three are those of
-[tests/next/commands](../../tests/next/commands) here on 2026-12-31. Sizes are in bytes.
+[tests/next/commands](../../tests/next/commands) here on 2027-01-01. Sizes are in bytes.
 
 | Program | `wasip1` | `wasip2` | `wasip3` | Wado | C | MoonBit | Zig | Rust |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [hello](../../tests/next/commands/hello.lyr), a line of text | 343 | 780 | 985 | 3,426 | 5,939 | 9,313 | 31,421 | 37,429 |
-| [pi](../../tests/next/commands/pi.lyr), a sum of 1,000,000 floats and its text | 4,992 | 5,597 | 5,818 | 7,587 | 18,861 | 23,593 | 36,087 | 56,811 |
-| [gunzip](../../tests/next/commands/gunzip.lyr), from the input to the output | 9,412 | 10,332 | 10,568 | 26,106 | 36,316 | | 47,393 | 91,141 |
+| [hello](../../tests/next/commands/hello.lyr), a line of text | 303 | 780 | 985 | 3,426 | 5,939 | 9,313 | 31,421 | 37,429 |
+| [pi](../../tests/next/commands/pi.lyr), a sum of 1,000,000 floats and its text | 4,646 | 5,166 | 5,389 | 7,587 | 18,861 | 23,593 | 36,087 | 56,811 |
+| [gunzip](../../tests/next/commands/gunzip.lyr), from the input to the output | 8,928 | 9,882 | 10,124 | 26,106 | 36,316 | | 47,393 | 91,141 |
 
 Its page says that Wado makes components of Preview 3, and that the C, Zig, Rust and MoonBit
 programs are modules for Preview 1. So `wasip3` stands beside the first and `wasip1` beside
@@ -276,8 +276,9 @@ passing the name in a head [eight bytes at a time](../../coda/graph/reduction.md
 The [command fixtures](../../tests/next/commands) also measure the runtime
 routines each program uses. The [paired UTF-8 loads](../coda/text_rt.lyr)
 increased the Preview 1 sizes of `pi` and `ends`. The [decimal digit
-count](../coda/dec_powers.lyr) costs bytes in `timers`, and the
-[request class tests](../coda/requests.lyr) in `clock`. The last line of `paired` interpolates the results of the join and race.
+count](../coda/dec_powers.lyr) costs bytes in `timers`. The
+[number of a block size](../coda/command.md#blocks) takes 24 bytes in each program with a
+heap, where a loop took 99. The last line of `paired` interpolates the results of the join and race.
 [Checking its storage effects](../elaborate/literals.lyr) adds 42 bytes to the
 Preview 1 command, 167 to Preview 2 and 165 to Preview 3. A text with holes
 reports a [refused slot](../coda/joined_texts.lyr) as `oom`. This includes the
@@ -286,11 +287,11 @@ bounds on all three profiles. `timers` fits its existing bounds.
 
 | Program | `wasip1` | `wasip2` | `wasip3` |
 | --- | ---: | ---: | ---: |
-| [ends](../../tests/next/commands/ends.lyr) | 1,727 | 2,550 | 2,756 |
-| [clock](../../tests/next/commands/clock.lyr) | 2,844 | 3,793 | 4,025 |
-| [timers](../../tests/next/commands/timers.lyr) | 2,767 | 3,286 | 3,209 |
-| [files](../../tests/next/commands/files.lyr) | 15,197 | 21,801 | 20,241 |
-| [paired](../../tests/next/commands/paired.lyr) | 1,182 | 1,818 | 1,732 |
+| [ends](../../tests/next/commands/ends.lyr) | 1,674 | 2,537 | 2,743 |
+| [clock](../../tests/next/commands/clock.lyr) | 2,731 | 3,720 | 3,952 |
+| [timers](../../tests/next/commands/timers.lyr) | 2,666 | 3,235 | 3,158 |
+| [files](../../tests/next/commands/files.lyr) | 15,003 | 21,368 | 19,808 |
+| [paired](../../tests/next/commands/paired.lyr) | 1,134 | 1,818 | 1,732 |
 
 Every other component profile requires two listed `run` tasks that wait for none. For
 example, provide a compatible Preview 1 command adapter file for Preview 2
