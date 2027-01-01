@@ -43,6 +43,8 @@ Another one has a loop that takes [four items a round](window.md).
 in milliseconds.
 [Split functions or a second stack](continuations/README.md) times tasks that wait at the
 bottom of 0 to 64 calls, with states of the compiler and with WebAssembly stack switching.
+[Checking the words of a lowered function](selection/README.md) proves with a solver that
+small functions of Coda keep their meaning on AArch64.
 [Promise callbacks and Worker startup](wasm_async.md) compares poll, JSPI
 and Workers on the same Lyren programs in Node.
 What changed for [containers in place](containers.md) and for programs with

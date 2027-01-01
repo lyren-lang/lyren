@@ -86,7 +86,35 @@ return the signed minimum and remainder zero. Division by zero traps.
 The narrow 8- and 16-bit scalar division rules in the paper have no direct
 counterpart here.
 
-For the remaining rules, start with a word identity, a refused proof and a
+## Checking what comes out
+
+A [prototype](../../.x/bench/selection/README.md) closes the gap between a theorem and the
+selected form from the other end. It lowers small functions and proves with a solver that
+their words give the results and the trap of Coda for every input. Of 29,562 functions
+none was wrong, and faults of each kind in the papers were found.
+
+| Way | Covers | Trusts | Use it for |
+| --- | --- | --- | --- |
+| Theorem in the dependent checker | Every width and every literal of a rule | The kernel, and a reader who compares rule and code | A rule with a literal or a width in it, such as division |
+| Solver on the output | All inputs of one function, with selection, registers and encoding | The model of A64, the disassembler, the solver | A new or changed condition, before review |
+| Cases and [mutations](../../tests/compiler/coda/machine/wrong.txt) | The inputs listed | The [model](../../tests/compiler/coda/machine/processor.lyr) of the processor | Every build |
+
+Use the solver for the other conditional rules. Add a shape for the rule to `shapes` in
+[sel.py](../../.x/bench/selection/sel.py), one change away included, and a fault to
+[seed.py](../../.x/bench/selection/seed.py) that it has to find. What it finds becomes a case
+of the suites, which need no solver. Prove a rule in the checker if its literals are too many
+to list.
+
+Writing the rules in a language of their own, as Cranelift does, is not worth it for this.
+Arrival needs that text, 60 meanings of its instructions and 84 of helper functions by hand.
+Here the input of the check is the output of the lowerer, whatever language its rules
+have. Arrival derives the meaning of A64 from Arm's own specification. That would replace
+the part trusted most here, and would be the next step if the check grows to memory or flags of
+floats.
+
+## Adding a proof
+
+For a rule that needs a theorem, start with a word identity, a refused proof and a
 mutation of the actual selection condition. For a branch or a trap, include
 flag updates and the exit in the statement before counting it as proved.
-A separate check still has to connect each theorem to the selected form.
+Then the check above connects the theorem to the selected form.

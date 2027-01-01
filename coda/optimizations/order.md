@@ -20,7 +20,9 @@ function (S7, S12). The suite runs every rule on all 8-bit inputs. The rules
 on values have a [proof for every width](../rules/README.md), but those on intervals and
 on the graph of blocks do not [yet](../rules/README.md#not-yet). Step 6
 [has aarch64](../arch/aarch64/README.md) and [x86-64](../arch/x64/README.md) with a witness for
-the registers, up to whole programs. The rules for choosing instructions are open.
+the registers, up to whole programs. The rules for choosing
+instructions have [proofs and a check by a solver](../rules/aarch64.md#checking-what-comes-out)
+for some forms.
 
 | Step | Adds | Rows and facts | Done when |
 | --- | --- | --- | --- |

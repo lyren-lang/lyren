@@ -123,7 +123,8 @@ immediate. Its carry condition is `negative_carry` in [shorter.lyr](shorter.lyr)
 - Rules on control flow and checks (C, K). They need a meaning for a
   [graph of blocks](../graph/README.md) in the checker.
 - A link from a theorem to the lines of the pass. Whoever changes a condition of a rule
-  has to change its theorem too.
+  has to change its theorem too. For AArch64 a [solver](../../.x/bench/selection/README.md)
+  can check the words that come out.
 
 ## Add a rule
 
