@@ -1,0 +1,190 @@
+// A load of a word that only the test at the end of its block reads can be the operand
+// of that test. Nothing stands between the two but literals without a register, so the
+// address is still there and the access faults at the same point.
+let env.core.bool.(bool, false, true)
+let env.core.num.(u32)
+let env.s0.mem.(bytes)
+let env.package.graph.cells
+
+let env.package.graph.code
+
+let env.package.graph.marks
+
+let env.package.graph.words
+
+let env.package.machine.constants
+
+let env.package.machine.lasts
+
+let env.package.machine.widths.(eight, four, width)
+
+let env.package.machine.witness
+
+let env.package.arch.actions
+
+let env.package.arch.conditions
+
+let env.package.arch.dispatch
+
+let env.package.arch.encoder
+
+let env.package.arch.forms
+
+let env.package.arch.values
+
+// Whether the load at a place leaves its access to the test of the switch at `stop`.
+// The load asks for that and writes nothing, and then the test asks again.
+let {pub} waits : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop v -> match code.finish b stop with
+    | words.switch -> match is_plain b at v with
+      | false -> false
+      | true  -> match behind_literals b (code.after b at) stop (v + 1) with
+        | next when next = stop              -> is_key b at stop v
+        | next when code.after b next = stop -> is_compared b at next stop v
+        | _                                  -> false
+    | _            -> false
+
+let is_plain : bytes -> u32 -> u32 -> bool :=
+  | b at v -> match width_at b at with
+    | 2 -> false
+    | _ -> match marks.class_of b v with
+      | marks.general -> lasts.of b v < lasts.beyond
+      | _             -> false
+
+// 0 for a load of 32 bits, 1 for one of 64 and 2 for anything else.
+let width_at : bytes -> u32 -> u32 :=
+  | b at -> match code.operation b at |> words.action_of with
+    | words.load32 -> 0
+    | words.load64 -> 1
+    | _            -> 2
+
+let behind_literals : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at stop v -> match at with
+    | _ when at = stop -> stop
+    | _ -> match code.form b at with
+      | words.literal -> match values.is_unread b v with
+        | true  -> behind_literals b (code.after b at) stop (v + 1)
+        | false -> at
+      | _             -> at
+
+// A switch with two ways compares its operand with one number.
+let is_key : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop v -> match cells.load b (stop + 2) = v with
+    | false -> false
+    | true  -> match width_at b at with
+      | 0 -> (
+        let (way, left) := code.first_edge b stop;
+        match left with
+          | 2 -> is_on_no_edge b way 2 v
+          | _ -> false
+      )
+      | _ -> false
+
+let is_compared : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b at next stop v -> match witness.subject_of b stop with
+    | forms.value -> false
+    | forms.flags -> match code.operation b next with
+      | op when op - words.first_comparison < 4 ->
+        match code.type b next = width_at b at with
+          | true  -> is_sole_reader b next stop v
+          | false -> false
+      | _                                       -> false
+
+let is_sole_reader : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b next stop v -> match can_face b next v with
+    | false -> false
+    | true  -> (
+      let (way, left) := code.first_edge b stop;
+      is_on_no_edge b way left v
+    )
+
+// The operand beside the load has to be a literal that the instruction holds, or to
+// stand in a register.
+let can_face : bytes -> u32 -> u32 -> bool :=
+  | b at v -> (
+    let y := beside b at v;
+    match y with
+      | _ when y = v -> false
+      | _ when values.is_held b (code.type b at) y -> true
+      | _                                          -> values.register b y < 16
+  )
+
+let beside : bytes -> u32 -> u32 -> u32 :=
+  | b at v -> match cells.load b (at + 2) with
+    | x when x = v -> cells.load b (at + 4)
+    | x            -> x
+
+let is_on_no_edge : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b way left v -> match left with
+    | 0 -> true
+    | _ -> match is_among b (way + 4) (code.after_edge b way) v with
+      | true  -> false
+      | false -> (
+        let (following, rest) := code.next_edge b way left;
+        is_on_no_edge b following rest v
+      )
+
+let is_among : bytes -> u32 -> u32 -> u32 -> bool :=
+  | b at stop v -> match at with
+    | _ when at = stop           -> false
+    | _ when cells.load b at = v -> true
+    | _                          -> is_among b (at + 2) stop v
+
+// Compare the operand of the switch at `stop` with the key of its only case.
+let {pub} is_number : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b stop v key to -> match load_of b stop v with
+    | 0  -> dispatch.is_number b v key to
+    | at -> (
+      let (from, next) := actions.reach_at b at four to;
+      encoder.change_number b words.eq 0 from key next
+    )
+
+// Write the comparison right in front of the switch at `stop`, and say which condition
+// then means yes.
+let {pub} compare : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b stop to -> (
+    let at := stop - 6;
+    match load_of b stop (cells.load b (at + 2)) with
+      | 0    -> match load_of b stop (cells.load b (at + 4)) with
+        | 0    -> conditions.compare b at to
+        | load -> with_load b at load (cells.load b (at + 2)) false to
+      | load -> with_load b at load (cells.load b (at + 4)) true to
+  )
+
+// The load that waits for the test, or 0. A float has one as well, but never waits.
+let load_of : bytes -> u32 -> u32 -> u32 :=
+  | b stop v -> match constants.definition b v with
+    | 0    -> 0
+    | from -> match waits b from stop v with
+      | true  -> from
+      | false -> 0
+
+// The instruction compares the memory with a literal, but a register with the memory.
+let with_load : bytes -> u32 -> u32 -> u32 -> bool -> u32 -> (u32, u32) :=
+  | b at load other is_first to -> (
+    let type := code.type b at;
+    let (from, next) := actions.reach_at b load (many type) to;
+    match constants.is_known b other with
+      | true  -> (
+        let n   := constants.low b other;
+        let end := encoder.change_number b words.eq type from n next;
+        (asked b at is_first, end)
+      )
+      | false -> (
+        let r   := values.register b other;
+        let end := encoder.operation_with b words.eq type r from next;
+        match is_first with
+          | true  -> (asked b at false, end)
+          | false -> (asked b at true,  end)
+      )
+  )
+
+let many : u32 -> width :=
+  | type -> match type with
+    | 0 -> four
+    | _ -> eight
+
+let asked : bytes -> u32 -> bool -> u32 :=
+  | b at in_order -> match in_order with
+    | true  -> conditions.of_operation b at
+    | false -> conditions.of_operation b at |> encoder.mirrored
