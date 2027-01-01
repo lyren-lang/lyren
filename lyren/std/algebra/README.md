@@ -39,8 +39,11 @@ In [regroup.lyr](../../../tests/dependent/algebra/regroup.lyr) a law changes the
 type of a value, and the compiled program holds no trace of the proof:
 
 ```sh
-cat lyren/std/proof/path.lyr lyren/std/algebra/algebra.lyr \
-  tests/dependent/algebra/regroup.lyr > unit.lyr
+# Imports come first, so this replaces the header of regroup.lyr.
+{ echo 'let env.core.num.(nat, u32)'
+  cat lyren/std/proof/path.lyr lyren/std/algebra/algebra.lyr
+  sed '/^let env\.core\.($/,/^)$/d' tests/dependent/algebra/regroup.lyr
+} > unit.lyr
 lyr check --dependent unit.lyr
 ```
 
