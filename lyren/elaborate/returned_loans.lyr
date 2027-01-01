@@ -132,7 +132,9 @@ let held_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         | mark when mark = input -> node
         | mark when mark - 1 < declared_mark - 1 -> (
           let binder := syntax_node_base + (mark - 1) * 20;
-          held_input b e (value_of_name b e binder) input left
+          match held_input b e (value_of_name b e binder) input left with
+            | 0     -> held_input b e (stored_value b e node 0) input left
+            | found -> found
         )
         | _                                      -> 0
       | k when k = tree_tuple      -> held_among b e first input left
@@ -144,7 +146,10 @@ let held_input : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         held_in_arms b e (first_child b (next_sibling b first)) input left
       | k when k = tree_index -> match selects_range b node with
         | true  -> held_input b e first input left
-        | false -> 0
+        | false -> (
+          let put := stored_value b e (unwrapped b first) (index_written b node);
+          held_input b e put input left
+        )
       | k when k = tree_apply -> (
         let word  := meant_word b e first;
         let given := first_argument b first;
@@ -178,6 +183,71 @@ let held_in_arms : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
     | 0 -> 0
     | _ -> match held_input b e (clause_body b arm) input depth with
       | 0     -> held_in_arms b e (next_sibling b arm) input depth
+      | found -> found
+
+// What xs[i] := e; or vec.push e xs puts into the vec of a let, if no step names the vec
+// between that one and this use of it. So no pop and no other write can have taken it
+// out. An index asks for a write to that element, and zero for any step.
+let stored_value : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e use index -> match meaning_mark e use with
+    | mark when mark - 1 < declared_mark - 1 ->
+      match value_of_name b e (syntax_node_base + (mark - 1) * 20) with
+        | 0     -> 0
+        | value -> (
+          let made := holder_of b e value (value + 20);
+          stored_from b e made (use, mark, index) made
+        )
+    | _                                      -> 0
+
+let stored_from : bytes -> bytes -> u32 -> (u32, u32, u32) -> u32 -> u32 :=
+  | b e step asked last -> match step with
+    | 0 -> 0
+    | _ -> (
+      let (use, mark, index) := asked;
+      let next := next_sibling b step;
+      match first_named b e step next mark with
+        | 0              -> stored_from b e next asked last
+        | n when n = use -> put_by_step b e last mark index
+        | _              -> stored_from b e next asked step
+    )
+
+// The value that this step puts into what the mark stands for, or zero.
+let put_by_step : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e step mark index -> (
+    let run := match node_is b step tree_binding with
+      | true  -> value_given b step |> unwrapped b
+      | false -> step;
+    let first := first_child b run;
+    let value := next_sibling b first;
+    let place := unwrapped b first;
+    match node_kind b run with
+      | 25 when uses_mark b e (first_child b place) mark ->
+        match index with
+          | 0 -> value
+          | _ when node_is_not b index tree_number                 -> 0
+          | _ when spelled_one_way b (index_written b place) index -> value
+          | _                                                      -> 0
+      | 7 when 0 < index -> 0
+      | 7 when vec_head b e first -> match member_of b (second_child b first) with
+        | pushes -> match uses_mark b e (next_sibling b value) mark with
+          | true  -> value
+          | false -> 0
+        | _      -> 0
+      | _                         -> 0
+  )
+
+// The i of xs[i].
+let index_written : bytes -> u32 -> u32 :=
+  | b node -> second_child b node |> first_child b
+
+// The first use of this name from a node on, in the order of the text, or zero.
+let first_named : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b e node stop mark -> match true with
+    | _ when node = stop -> 0
+    | _ when opposite (elaborate_step e 0) -> 0
+    | _ when uses_mark b e node mark       -> node
+    | _ -> match first_named b e (first_child b node) 0 mark with
+      | 0     -> first_named b e (next_sibling b node) stop mark
       | found -> found
 
 // What a let gives a name alone, or zero for any other binder. In the let of a value
