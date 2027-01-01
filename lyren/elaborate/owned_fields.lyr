@@ -193,24 +193,37 @@ let plain_fields : bytes -> u32 -> bool :=
     )
     | _                                          -> false
 
-// One call on direct projections gives the complete requirement list.
-// A guard, another clause or a whole argument needs a wider summary.
+// A straight sequence of calls on direct projections gives the complete
+// requirements. A guard, another clause or a whole argument still needs
+// the complete receiver.
 let field_action : bytes -> u32 -> u32 :=
   | b clause -> (
     let pats := first_child b clause;
     let arg  := first_child b pats;
-    let call := input_place b (last_sibling b pats);
-    let head := first_child b call;
-    let path := next_sibling b head;
+    let body := input_place b (last_sibling b pats);
+    let call := match node_kind b body = tree_sequence with
+      | true  -> first_child b body
+      | false -> body;
     match true with
       | _ when 0 < next_sibling b clause + next_sibling b arg -> 0
       | _ when has_guard b clause -> 0
-      | _ when opposite (node_kind b call = tree_apply) -> 0
-      | _ when opposite (node_kind b head = tree_name)  -> 0
-      | _ when path = 0 -> 0
-      | _ when direct_fields b path (input_name b arg) -> call
+      | _ when field_helpers b call (input_name b arg) -> call
       | _                                              -> 0
   )
+
+let field_helpers : bytes -> u32 -> u32 -> bool :=
+  | b call arg -> match node_kind b call = tree_apply with
+    | false -> false
+    | true  -> (
+      let head := first_child b call;
+      let path := next_sibling b head;
+      match true with
+        | _ when opposite (node_kind b head = tree_name) -> false
+        | _ when path = 0 -> false
+        | _ when opposite (direct_fields b path arg) -> false
+        | _ when next_sibling b call = 0             -> true
+        | _ -> field_helpers b (next_sibling b call) arg
+    )
 
 let direct_fields : bytes -> u32 -> u32 -> bool :=
   | b path arg -> match path with
@@ -220,28 +233,54 @@ let direct_fields : bytes -> u32 -> u32 -> bool :=
       direct_fields b (next_sibling b path) arg
     | _                                                -> false
 
-// let _ := with defer (close f.file f.key). Use the original helper
-// and labels, with fresh occurrences of the local or input as roots.
-// The call and handler need five nodes, each argument three more.
+// Schedule one defer for the whole body. Every exit then runs the calls
+// in source order, before the receiver's remaining fields are released.
 let schedule_field : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | b call owner span link -> (
-    let helper := first_child b call;
-    let path   := next_sibling b helper;
-    let start  := node_start b span;
-    let end    := node_end   b span;
-    let count  := node_count b path 0;
-    match tight b (5 + count * 3) start with
+    let start := node_start b span;
+    let end   := node_end   b span;
+    let size  := match next_sibling b call with
+      | 0 -> 3
+      | _ -> 5;
+    match tight b (field_nodes b call size) start with
       | true  -> 0
       | false -> (
-        let args := copy_fields b path owner span;
-        let work := drop_call b helper args start end;
-        let _    := put (b, work + 3, cleanup_field);
-        let _    := match node_kind b span = tree_binding with
+        let calls := copy_calls b call owner span;
+        let work  := match next_sibling b call with
+          | 0 -> calls
+          | _ -> (
+            let steps := new_node b tree_sequence 0  start end;
+            let group := new_node b tree_group    40 start end;
+            hold b group (hold b steps calls)
+          );
+        let _ := match node_kind b span = tree_binding with
           | true  -> put (b, span + 3, cleanup_field)
           | false -> 0;
         schedule_work b span link work
       )
   )
+
+// A helper and its application, then three nodes per projection.
+let field_nodes : bytes -> u32 -> u32 -> u32 :=
+  | b call n -> match call with
+    | 0 -> n
+    | _ -> (
+      let paths := node_count b (second_child b call) 0;
+      field_nodes b (next_sibling b call) (n + 2 + paths * 3)
+    )
+
+let copy_calls : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b call owner span -> match call with
+    | 0 -> 0
+    | _ -> (
+      let head := first_child b call;
+      let args := copy_fields b (next_sibling b head) owner span;
+      let work := drop_call b head args (node_start b span) (node_end b span);
+      let _    := put (b, work + 3, cleanup_field);
+      let more := copy_calls b (next_sibling b call) owner span;
+      let _    := store_word b (work + 16) more;
+      work
+    )
 
 let copy_fields : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b path owner span -> match path with

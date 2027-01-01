@@ -303,23 +303,33 @@ let local_behind : bytes -> bytes -> u32 -> u32 :=
       | _ -> local_behind b e (first_child b place)
   )
 
-// Only the planned call may consume its required fields. Compare
-// the first label, so that taking a descendant also conflicts.
-let required_label : bytes -> u32 -> u32 -> u32 :=
-  | b node path -> match true with
-    | _ when path = 0    -> 0
-    | _ when node = path -> 0
+// Compare the first label so that taking a descendant also conflicts.
+let required_by_calls : bytes -> bytes -> u32 -> u32 -> u32 :=
+  | b e node calls -> match calls with
+    | 0 -> 0
     | _ -> (
-      let root := first_child b node;
-      let base := unwrapped b root;
+      let base := unwrapped b (first_child b node);
       match node_kind b base = tree_select with
-        | true  -> required_label b base path
-        | false -> (
-          let label := second_child b path;
-          match same_name b (next_sibling b root) label with
-            | true  -> label
-            | false -> required_label b node (next_sibling b path)
-        )
+        | true  -> required_by_calls b e base calls
+        | false -> scan_requirements b e node calls 0 0
+    )
+
+// Keep looking after a match. An earlier helper can borrow the very
+// field a later one moves. Only the generated projection itself can
+// discharge that obligation, never a source use of the same label.
+let scan_requirements : bytes -> bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b e node call path found -> match true with
+    | _ when call + path = 0 -> found
+    | _ when node = path     -> 0
+    | _ when opposite (elaborate_step e (node_start b node)) -> 0
+    | _ when path = 0 ->
+      scan_requirements b e node (next_sibling b call) (second_child b call) found
+    | _ -> (
+      let label := second_child b path;
+      let next  := match same_name b (second_child b node) label with
+        | true  -> label
+        | false -> found;
+      scan_requirements b e node call (next_sibling b path) next
     )
 
 // An arm without a written drop can still reach the whole-record unwind
@@ -332,15 +342,21 @@ let unwind_label : bytes -> bytes -> u32 -> u32 -> u32 :=
       (load_word e first_cleanup);
     let arm   := first_child b clauses;
     let input := input_name b (first_child b (first_child b arm));
-    let call  := unwrapped b (clause_body b arm);
+    let calls := field_calls b (unwrapped b (clause_body b arm));
     match true with
       | _ when arm = 0                -> 0
       | _ when 0 < next_sibling b arm -> 0
-      | _ when opposite (node_kind b call = tree_apply) -> 0
-      | _ when receiver_fields b input (second_child b call) ->
-        required_label b node (second_child b call)
-      | _                                                    -> 0
+      | _ when receiver_calls b input calls -> required_by_calls b e node calls
+      | _                                   -> 0
   )
+
+let receiver_calls : bytes -> u32 -> u32 -> bool :=
+  | b input call -> match call with
+    | 0 -> true
+    | _ when opposite (node_kind b call = tree_apply) -> false
+    | _ when receiver_fields b input (second_child b call) ->
+      receiver_calls b input (next_sibling b call)
+    | _                                                    -> false
 
 let receiver_fields : bytes -> u32 -> u32 -> bool :=
   | b input path -> match true with
@@ -359,10 +375,10 @@ let move_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
   | b e node base ty -> (
     let at    := node_start b node;
     let index := local_behind b e node - 1;
-    let path  := load_word e (required_fields index);
+    let calls := load_word e (required_fields index);
     let label := match mask_has (get (e, unwind_marks + index)) unwind_whole with
       | true  -> unwind_label b e (unwrapped b node) index
-      | false -> required_label b (unwrapped b node) path;
+      | false -> required_by_calls b e (unwrapped b node) calls;
     let _ := turn_owners e base place_unused;
     let _ := end_value e base held_by_value false;
     match true with
@@ -385,7 +401,7 @@ let move_field : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
         let _    := mark_taken e index;
         let _    := note_parted e index before part told;
         let _    := defer b e (takes_field (unwrapped b node)) 0;
-        let keep := match path with
+        let keep := match calls with
           | 0 -> lends_beside e index part (loan_count e)
           | _ -> true;
         let _ := match keep with

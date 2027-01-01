@@ -322,3 +322,245 @@ let siblings_in_arms := (
     native := pass,
   ),
 )
+
+let ordered_cleanup := (
+  id := "RUN.PROG.425",
+  law := "R009",
+  source := raw """
+    let stream := (
+      file   : box u32,
+      buffer : box u32,
+      key    : box u32,
+      tail   : box u32,
+    )
+
+    let close : box u32 -> () / log :=
+      | _ -> log "closed"
+
+    let unlock : box u32 -> () / log :=
+      | _ -> log "unlocked"
+
+    let drop : stream -> () / log :=
+      | s -> (
+        close s.file;
+        unlock s.key
+      )
+
+    let main :=
+      | () -> (
+        let f := stream (file := box 1, buffer := box 2, key := box 3, tail := box 4);
+        let moved := f.buffer;
+        log "done";
+        u32 3
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("done", "closed", "unlocked"),
+    drops := ("main", "close", "unlock", "main", "main"),
+    destroys := ("box", "box", "box", "stream", "box"),
+    native := pass,
+    heap := "4",
+  ),
+)
+
+let later_requirement := (
+  id := "RUN.PROG.426",
+  law := "R009",
+  source := raw """
+    let stream := (
+      file   : box u32,
+      buffer : box u32,
+      key    : box u32,
+      tail   : box u32,
+    )
+
+    let close : box u32 -> () / log :=
+      | _ -> log "closed"
+
+    let unlock : box u32 -> () / log :=
+      | _ -> log "unlocked"
+
+    let drop : stream -> () / log :=
+      | s -> (
+        close s.file;
+        unlock s.key
+      )
+
+    let main :=
+      | () -> (
+        let f := stream (file := box 1, buffer := box 2, key := box 3, tail := box 4);
+        let moved := f.key;
+        log "done";
+        u32 3
+      )
+    """,
+  check := (
+    status := pass,
+    checker := next,
+    verdict := reject,
+    rule := use_after_move,
+    at := (line := 23, text := "f.key"),
+    message := "The second cleanup call still needs key.",
+  ),
+)
+
+// An earlier call can borrow the field the last helper consumes.
+let resume_field_calls := (
+  id := "RUN.PROG.427",
+  law := "R009",
+  source := raw """
+    let stream := (
+      file   : box u32,
+      buffer : box u32,
+      key    : box u32,
+      tail   : box u32,
+    )
+
+    let close : box u32 -> () / log :=
+      | _ -> log "closed"
+
+    let unlock : box u32 -> () / log :=
+      | _ -> log "unlocked"
+
+    let borrow : ref (box u32) -> () / log :=
+      | _ -> log "read"
+
+    let drop : stream -> () / log :=
+      | s -> (
+        borrow s.key;
+        close s.file;
+        unlock s.key
+      )
+
+    let give_turn : () -> () / async
+
+    let work :=
+      | () -> (
+        let f := stream (file := box 1, buffer := box 2, key := box 3, tail := box 4);
+        let moved := f.buffer;
+        log "before";
+        give_turn ();
+        log "after";
+        u32 3
+      )
+
+    let main :=
+      | () -> (future (work ())).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("before", "after", "read", "closed", "unlocked"),
+    drops := ("work", "close", "unlock", "work", "work"),
+    destroys := ("box", "box", "box", "stream", "box"),
+    native := pass,
+    heap := "4",
+  ),
+)
+
+// The winning future can return only after both helpers have finished.
+let cancel_field_calls := (
+  id := "RUN.PROG.428",
+  law := "R009",
+  source := raw """
+    let stream := (
+      file   : box u32,
+      buffer : box u32,
+      key    : box u32,
+      tail   : box u32,
+    )
+
+    let close : box u32 -> () / log :=
+      | _ -> log "closed"
+
+    let unlock : box u32 -> () / log :=
+      | _ -> log "unlocked"
+
+    let drop : stream -> () / log :=
+      | s -> (
+        close s.file;
+        unlock s.key
+      )
+
+    let give_turn : () -> () / async
+
+    let work :=
+      | () -> (
+        let f := stream (file := box 1, buffer := box 2, key := box 3, tail := box 4);
+        let moved := f.buffer;
+        log "before";
+        give_turn ();
+        log "after";
+        u32 3
+      )
+
+    let main :=
+      | () -> (
+        let result := (race (future (work ()), future (u32 9))).await;
+        log "returned";
+        result
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("before", "closed", "unlocked", "returned"),
+    drops := ("work", "close", "unlock", "work", "work"),
+    destroys := ("box", "box", "box", "stream", "box"),
+    native := pass,
+    heap := "4",
+  ),
+)
+
+// Failure after resumption takes the same path through the helpers.
+let failed_field_calls := (
+  id := "RUN.PROG.429",
+  law := "R009",
+  source := raw """
+    let stream := (
+      file   : box u32,
+      buffer : box u32,
+      key    : box u32,
+      tail   : box u32,
+    )
+
+    let close : box u32 -> () / log :=
+      | _ -> log "closed"
+
+    let unlock : box u32 -> () / log :=
+      | _ -> log "unlocked"
+
+    let drop : stream -> () / log :=
+      | s -> (
+        close s.file;
+        unlock s.key
+      )
+
+    let give_turn : () -> () / async
+
+    let work :=
+      | () -> (
+        let f := stream (file := box 1, buffer := box 2, key := box 3, tail := box 4);
+        let moved := f.buffer;
+        log "before";
+        give_turn ();
+        fail (u32 8);
+        u32 3
+      )
+
+    let main :=
+      | () -> with attempt
+        (future (work ())).await
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    trace := ("before", "closed", "unlocked"),
+    drops := ("work", "close", "unlock", "work", "work"),
+    destroys := ("box", "box", "box", "stream", "box"),
+    native := pass,
+    heap := "4",
+  ),
+)

@@ -286,12 +286,16 @@ See [RUN.UNIT.705–707](../.x/tests/evaluation/units/other_fields.lyr).
 [Chapter 26](../.x/spec/26-destruction.md#the-checked-interface) requires
 the fields used by the destructor to remain available. For a destructor
 `| s -> close s.file s.key`, [owned_fields.lyr](owned_fields.lyr) schedules
-`close f.file f.key` at the end of the local or input's scope. The
-[declaration check](destructors.lyr) verifies the helper's identity and
-inputs. A local of the same name cannot take its place.
+`close f.file f.key` at the end of the local or input's scope. For a sequence
+such as `(close s.file; unlock s.key)`, one deferred action preserves
+the order of the calls. The [declaration check](destructors.lyr) checks
+each copied helper against the original call at its source position.
+A local with the same name cannot take its place.
 
-[kept_work.lyr](kept_work.lyr) records the list of projections against the
-binding while checking the scope and its cleanup. A loan of `file` may end
+[kept_work.lyr](kept_work.lyr) records the calls against the binding while
+checking the scope and its cleanup. A move by the source must leave all
+their arguments available. A helper can borrow a field that a later call
+consumes. A loan of `file` may end
 before cleanup. [Moving it](field_moves.lyr) gives an ownership error at
 the move, with the label after `required` in the [reason](README.md#reasons).
 A move of `buffer` leaves the other fields in place, even at the last
@@ -302,11 +306,13 @@ RUN.PROG.416 moves two boxes before closing the file and releasing the
 remaining tail. RUN.PROG.418 returns a box from an owned input. RUN.PROG.419
 checks both helper arguments on failure. RUN.PROG.420–423 cover a borrowed
 key across branches, a copied tag and the whole receiver required by an
-explicit drop.
+explicit drop. [RUN.PROG.425–429](../.x/tests/evaluation/programs/required_paths.lyr)
+check the second call's requirements and the order of cleanup on normal
+return, resumption, cancellation by a race and failure after a pause.
 
 This plan covers records of boxes, `bool` and `u32` in the defining module.
-The destructor must have one unguarded clause calling a declared helper
-on direct fields. Other bodies and imported permissions still need a
+The destructor must have one unguarded clause that calls declared helpers
+on direct fields in sequence. Other bodies and imported permissions need a
 more general analysis. The fallback requires the complete receiver.
 
 ## An owner that a call borrows
