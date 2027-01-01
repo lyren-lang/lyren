@@ -37,16 +37,17 @@ let env.package.graph.flow
 
 let env.package.graph.ranges
 
-// Two bytes for each row: its last link, or 0.
+// Four bytes for each row: its last link, or 0.
 let heads := interface.stop
 
-// Four bytes for each input that a call passes on, from number 1 on: the row of the
-// other function's input, and the caller's link before this one.
-let links      := heads + 2 * interface.row_room
+// Eight bytes for each input that a call passes on, from number 1 on: the row of the
+// other function's input, and the caller's link before this one. The module of the largest
+// tool has about 66,000, and one that has no room for all of them loses nearly every number.
+let links      := heads + 4 * interface.row_room
 
-let link_room  := 65536
+let link_room  := 98304
 
-let link_count := links + 4 * link_room
+let link_count := links + 8 * link_room
 
 // Rows whose links have to be followed again. A row changes at most twice.
 let waiting := link_count + 4
@@ -406,8 +407,8 @@ let give : bytes -> u32 -> u32 -> u32 :=
 // Check only the head so each argument still takes constant work.
 let link : bytes -> u32 -> u32 -> u32 :=
   | b from to -> (
-    let head := heads + 2 * from;
-    let last := cells.load  b head;
+    let head := heads + 4 * from;
+    let last := cells.load4 b head;
     let n    := cells.load4 b link_count;
     match n with
       | _ when from = to     -> 0
@@ -417,9 +418,9 @@ let link : bytes -> u32 -> u32 -> u32 :=
       )
       | _ when repeats b last to -> 0
       | _ -> (
-        let _ := cells.store b (links + 4 * n) to;
-        let _ := cells.store b (links + 4 * n + 2) last;
-        let _ := cells.store b head n;
+        let _ := cells.store4 b (links + 8 * n) to;
+        let _ := cells.store4 b (links + 8 * n + 4) last;
+        let _ := cells.store4 b head n;
         cells.store4 b link_count (n + 1)
       )
   )
@@ -427,7 +428,7 @@ let link : bytes -> u32 -> u32 -> u32 :=
 let repeats : bytes -> u32 -> u32 -> bool :=
   | b last to -> match last with
     | 0 -> false
-    | _ -> cells.load b (links + 4 * last) = to
+    | _ -> cells.load4 b (links + 8 * last) = to
 
 // Follow the links from each row on, and again from each row that this changes.
 let settle : bytes -> u32 -> u32 :=
@@ -444,14 +445,14 @@ let spread : bytes -> u32 -> u32 :=
     | 0 -> 0
     | _ -> (
       let r := cells.load b (waiting + 2 * left - 2);
-      cells.load b (heads + 2 * r) |> pass_on b r (left - 1) |> spread b
+      cells.load4 b (heads + 4 * r) |> pass_on b r (left - 1) |> spread b
     )
 
 let pass_on : bytes -> u32 -> u32 -> u32 -> u32 :=
   | b r left n -> match n with
     | 0 -> left
     | _ -> (
-      let to   := cells.load b (links + 4 * n);
+      let to   := cells.load4 b (links + 8 * n);
       let news := match interface.given_to b r with
         | interface.nothing    -> 0
         | interface.one_number ->
@@ -460,7 +461,7 @@ let pass_on : bytes -> u32 -> u32 -> u32 -> u32 :=
       let _ := match news with
         | 0 -> 0
         | _ -> cells.store b (waiting + 2 * left) to;
-      cells.load b (links + 4 * n + 2) |> pass_on b r (left + news)
+      cells.load4 b (links + 8 * n + 4) |> pass_on b r (left + news)
     )
 
 // Find the inputs that an instruction reads or that go on to a block.
@@ -565,7 +566,7 @@ let readers_behind : bytes -> bool -> u32 -> u32 :=
     | _ when r = interface.count b -> 0
     | _ -> (
       let _ := match get (b, readers + r) with
-        | 0 -> cells.load b (heads + 2 * r) |> has_reader b all r
+        | 0 -> cells.load4 b (heads + 4 * r) |> has_reader b all r
         | _ -> 0;
       readers_behind b all (r + 1)
     )
@@ -574,12 +575,12 @@ let has_reader : bytes -> bool -> u32 -> u32 -> u32 :=
   | b all r n -> match n with
     | 0 -> 0
     | _ -> (
-      let to   := cells.load b (links + 4 * n);
+      let to   := cells.load4 b (links + 8 * n);
       let seen := match all with
         | true  -> 1
         | false -> get (b, readers + to);
       match seen with
-        | 0 -> cells.load b (links + 4 * n + 2) |> has_reader b all r
+        | 0 -> cells.load4 b (links + 8 * n + 4) |> has_reader b all r
         | _ -> (
           let _ := cells.store4 b changed 1;
           put (b, readers + r, 1)

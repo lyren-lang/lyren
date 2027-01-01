@@ -105,7 +105,7 @@ behind another log. Then it takes none of it, and says `anew`. The sum finds acc
 does not protect from somebody who wants to write a wrong log, and who can write into this
 directory can also change the programs there.
 
-The tool has 5 MB for the log. A program of the full dialect takes 2 to 3 MB at first, and an
+The tool has 4 MB for the log. A program of the full dialect takes 2 to 3 MB at first, and an
 edit of a line adds 50 to 200 KB. The index takes at most 49,152 records.
 If more than three quarters of either allowance are in use, the first request
 of a module throws away what it did not need. Many
