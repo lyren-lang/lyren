@@ -85,13 +85,21 @@ sum can round elsewhere.
 
 | Pass | With floats |
 | --- | --- |
-| `fold` | [Doubles](#twice-a-float) by addition when one factor is exactly 2 |
+| `fold` | [Computes](#a-float-from-literals) an operation on literals, and [doubles](#twice-a-float) by addition when one factor is exactly 2 |
 | `share` | Keeps the first of two operations with the same operands in the same order, and the same types |
 | `dead` | Drops an operation that nothing uses, but not `f2u` and `f2s`, which may trap |
 | `charges` | Joins no charges over an `f2u` or `f2s` |
 | `hoist` | Moves invariant float operations except `f2u` and `f2s` |
 
 All others move or copy a float as they do a word.
+
+### A float from literals
+
+[real_folds.lyr](real_folds.lyr) computes each of the sixteen operations once all of its
+inputs are literals. It asks [floats.lyr](floats.lyr), as the interpreter does, so the
+result has the same bits: it is rounded once to the type of the operation, and a NaN is the
+one NaN of Coda. A `f2u` or `f2s` that has to trap stays where it is. See
+[real_literals](../../tests/compiler/coda/graph/modules/real_literals.coda).
 
 ### Twice a float
 
@@ -100,7 +108,7 @@ once. This includes subnormal results and overflow. Both operations keep the
 sign of zero and of infinity and produce the same canonical NaN for any NaN.
 They take the same two interpreter steps.
 
-[Fold](fold.lyr) recognises the bits of positive 2, including the zero low
+[The same module](real_folds.lyr) recognises the bits of positive 2, including the zero low
 word for `f64`. The writer names the other value twice. Its definition runs
 once. The next pass waits for the new code so [share](share.lyr) can see
 equal sums and [dead](dead.lyr) can drop a literal with no other use.
