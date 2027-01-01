@@ -35,18 +35,22 @@ let main :=
   needs the statement of that owner alone. For one with more of them the program gets a
   helper of its own, `drop_u4 m v1 v3`, which takes the owners and nothing else.
 - A [planned record discard](../elaborate/owned_paths.md#discarding-a-named-owner)
-  can move a record before newer owners go out of scope. Until that move,
-  `guard_record` gives its unwind entry a one-part product whose owner is
-  `record_guard_base` plus the destructor index. This range sits above
-  reserved product owners and below label nodes. Its helper passes every
-  word to the destructor. The record itself keeps its ordinary type so the
-  destructor's frame drops just the remaining fields.
-  For a [partial move](../elaborate/owned_paths.md#return-and-branch)
-  the guard wraps the contents of a place. A field move empties its own
-  slots. A whole move must take the unwind entry as well. In a loop,
-  [refills](pointers.lyr) therefore asks whether the guarded contents
-  can represent absence. Empty slots alone would run the destructor
-  again when the caller unwinds.
+  can move a record before newer owners go out of scope. Because a record
+  declaration stores its destructor index directly (and `resolve_record_drop`
+  propagates it to applied generic instances), `owner_drop` and
+  `nominal_drop_index` identify the destructor on the record's own type, and its
+  helper passes every word to the destructor. Until the planned move,
+  `guard_record` resolves any generic destructor instance, verifies storage, and
+  marks the destructor reachable without replacing the unwind entry's type.
+  Where a binding ends by its fields (`cleanup_field`) or inside the record's own
+  destructor (`open_destructor_inputs`), `disarm_record_local` replaces the
+  unwind entry's action with a plain field-only product (`fields_only_type`) so
+  only the remaining fields drop.
+  For a [partial move](../elaborate/owned_paths.md#return-and-branch), the record
+  lives in a place: a field move empties its own slots, while a whole move must
+  take the unwind entry as well. In a loop, [refills](pointers.lyr) therefore
+  asks whether the stored record can represent absence (`only_slots` or a field
+  mask). Empty slots alone would run the destructor again when the caller unwinds.
 - A pattern takes a value apart, in a `let`, an arm or an input. Each name owns its part
   from then on. What no name takes keeps an entry for each part, below those of the
   names. So the names go first and the rest after them, as the
