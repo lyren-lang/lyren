@@ -20,8 +20,9 @@ says so with a byte 253 and the number of columns in front of the source.
   further in. Each quantifier starts a line and ends it with its arrow,
   unless all that follows fits on the line, and the other steps fill
   lines. The binders of a quantifier that is too long fill lines one more
-  level in. A quantified type inside parentheses follows these arrow rules
-  once the group opens, before a binder can break across lines.
+  level in. A type inside parentheses, alone or as a component of a product,
+  follows these arrow rules once the group opens, before a binder can break
+  across lines.
 - A value starts the line after its `:=` once the line passes the limit
   before a group opens that could break. A function type as a value breaks
   like the type of a declaration.
