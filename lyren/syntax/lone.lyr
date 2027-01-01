@@ -197,6 +197,42 @@ let leave_types : bytes -> u32 -> u32 -> u32 :=
     node
   )
 
+// The arrow of a type. Both of its sides are types, also in parentheses, as in
+// ∀ {e : effect} -> (a -> a / e) -> s. So a left side that was read as a value is read
+// again. Its operator stands at the cursor, and the state is the one in front of it.
+let parse_type_arrow : bytes -> u32 -> (u32, u32, u32, u32, u32) -> u32 -> u32 :=
+  | b mode before left -> (
+    let around := enter_types b;
+    let input  := match 0 < around with
+      | true  -> left
+      | false -> arrow_input b mode before left;
+    let arrow := match enter b (cursor_start b) with
+      | no_deeper -> 0
+      | entered   -> (
+        let _     := cursor_skip b;
+        let right := parse_arrow b (mode % 16);
+        let start := node_start b input;
+        let node  := new_node b tree_infix token_arrow start (cursor_after b);
+        let _     := link_after b input right;
+        leave b (adopt b node input)
+      );
+    leave_types b around arrow
+  )
+
+// Only a group or an application can hold a clause without its bar. The state of a left
+// side that the caller had read before is that of the arrow.
+let arrow_input : bytes -> u32 -> (u32, u32, u32, u32, u32) -> u32 -> u32 :=
+  | b mode before left -> (
+    let (token, _, _, _, _) := before;
+    match node_kind b left with
+      | _ when token = cursor b -> left
+      | 1 -> left
+      | _ -> (
+        let _ := parse_resume b before;
+        parse_infix b (mode % 16) 0
+      )
+  )
+
 // A guard is a value, but in the result annotation every arrow belongs to a type.
 let slot_value : bytes -> u32 -> u32 -> u32 :=
   | b kind mode -> match kind = tree_result with
@@ -277,16 +313,26 @@ let braced_pattern : bytes -> u32 -> bool :=
     | 8 -> node_detail b node = 123
     | _ -> false
 
-// What parse_pattern reads: an atom, or a name behind the path of its module.
+// What parse_pattern reads: an atom, or a name behind the path of its module. No pattern
+// has an arrow outside of a type, so (u32 -> u32) -> u32 is a type without saying so.
 let is_pattern : bytes -> u32 -> bool :=
   | b node -> match node_kind b node with
     | 1 -> node_detail b node = token_name
     | 2 -> true
     | 3 -> true
-    | 8 -> true
+    | 8 -> opposite (holds_arrow b (first_child b node))
     | _ when node_kind b node = tree_select -> path_pattern b (first_child b node)
     | _ when node_kind b node = tree_char   -> true
     | _                                     -> node_kind b node = tree_brackets
+
+let holds_arrow : bytes -> u32 -> bool :=
+  | b node -> match node with
+    | 0 -> false
+    | _ -> match node_kind b node with
+      | 6 when node_detail b node = token_arrow -> true
+      | 12 -> true
+      | 9 when holds_arrow b (first_child b node) -> true
+      | _                                         -> holds_arrow b (next_sibling b node)
 
 let path_pattern : bytes -> u32 -> bool :=
   | b node -> match node_kind b node with

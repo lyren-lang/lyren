@@ -84,10 +84,13 @@ those of the clause with its bar.
 1. The bar can go where a value stands: behind a `:=`, in parentheses and behind the
    `with` of a list. There an arrow behind a row of patterns starts the body of a clause.
    The row is what the head of a clause can be, `x`, `(a, b)` or `some x`, without a
-   result type and without a guard. `| -> body` has no row and keeps its bar.
+   result type and without a guard. `| -> body` has no row and keeps its bar. No pattern
+   has an arrow, so `(u32 -> u32) -> u32` is a type.
 2. Everywhere else an arrow is that of a function type: behind a colon, in braces and
    brackets, in the head of a clause, behind the arrow of a clause and in a value whose
-   signature ends in `type`. So `| a -> a -> a` still gives the type `a -> a`.
+   signature ends in `type`. So `| a -> a -> a` still gives the type `a -> a`. Both sides
+   of such an arrow are types, also in parentheses, as in
+   `| a -> ∀ {e : effect} -> (a -> a / e) -> a`.
 3. In parentheses a type says what it is. Write `new (u32 -> u32 : type)`, and
    `let step : type := u32 -> u32` for an alias.
 4. An arrow behind a quantifier or behind braces alone is that of a type in each place, as
@@ -99,7 +102,8 @@ those of the clause with its bar.
    `let step := u32 -> u32` is an error, which shows the alias with its `: type`.
 
 A clause without its bar opens a [block](03-syntax.md#layout-of-sequences) as any other one.
-S0 and the explicit dependent dialect need the bar of every clause.
+S0 and the explicit dependent dialect need the bar of every clause, so there
+`(bool -> u32)` is always a type.
 
 ## Editor contract
 
