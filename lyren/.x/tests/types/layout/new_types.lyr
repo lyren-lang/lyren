@@ -32,7 +32,7 @@ let new_tree := (
       )
     """,
   check := (status := pass, checker := next, verdict := accept),
-  execute := (status := pass, value := "8", native := pending),
+  execute := (status := pass, value := "8", native := pass),
 )
 
 // A box breaks the cycle as well.
@@ -65,7 +65,7 @@ let new_chain := (
       )
     """,
   check := (status := pass, checker := next, verdict := accept),
-  execute := (status := pass, value := "5", native := pending),
+  execute := (status := pass, value := "5", native := pass),
 )
 
 // So does a vec, whose elements a loan reaches.
@@ -92,7 +92,7 @@ let new_in_vec := (
       )
     """,
   check := (status := pass, checker := next, verdict := accept),
-  execute := (status := pass, value := "9", native := pending),
+  execute := (status := pass, value := "9", native := pass),
 )
 
 // The pattern of a list moves a tree out, and the rest drops.
@@ -123,7 +123,7 @@ let new_moved := (
       )
     """,
   check := (status := pass, checker := next, verdict := accept),
-  execute := (status := pass, value := "3", native := pending),
+  execute := (status := pass, value := "3", native := pass),
 )
 
 // A pattern looks into the first part.
@@ -152,7 +152,7 @@ let new_literal := (
       )
     """,
   check := (status := pass, checker := next, verdict := accept),
-  execute := (status := pass, value := "(1, 2)", native := pending),
+  execute := (status := pass, value := "(1, 2)", native := pass),
 )
 
 // Other numbers match nothing.
@@ -234,5 +234,154 @@ let new_of_another := (
     rule := type_mismatch,
     at := (line := 14, text := "wood (n, _)"),
     message := "The input is a tree.",
+  ),
+)
+
+// Non-empty buffers at both levels must drop with the root.
+let new_nested_vec := (
+  id := "TYP.INDIRECT.056",
+  source := raw """
+    let env.core.(
+      array.(vec),
+      mem.(alloc, mut, ref),
+      num.(u32),
+    )
+
+    let node := new (u32, vec node)
+
+    let weight : ref node -> u32 :=
+      | (node (n, kids)) -> n + vec.len kids
+
+    let main :=
+      | () -> (
+        let leaves : vec node := mut (vec.empty ());
+        let _ := vec.push (node (7, vec.empty ())) leaves;
+        let kids : vec node := mut (vec.empty ());
+        let _    := vec.push (node (3, leaves)) kids;
+        let root := node (1, kids);
+        weight (ref root)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "2",
+    destroys := ("node", "node", "node", "vec", "vec", "vec",),
+    native := pass,
+    heap := "2",
+  ),
+)
+
+// The third request fails after two boxes have taken their children.
+let new_chain_refused := (
+  id := "TYP.INDIRECT.057",
+  source := raw """
+    let env.core.(
+      effect.(attempt, fail),
+      failure.(oom),
+      mem.(alloc, arena, box, ref),
+      num.(u32),
+      option.(none, option, some),
+      result.(err, ok),
+    )
+
+    let chain := new (u32, option (box chain))
+
+    let length : ref chain -> u32 :=
+      | (chain (_, rest)) -> match rest with
+        | none         -> 1
+        | some (box c) -> 1 + length c
+
+    let build : u32 -> chain / alloc, fail oom :=
+      | 0 -> chain (0, none)
+      | n -> chain (n, some (box (build (n - 1))))
+
+    let main :=
+      | () -> (
+        let room := arena 2;
+        match with (attempt oom) (with (alloc room) (build 4)) with
+          | ok c  -> length (ref c)
+          | err _ -> 9
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "9",
+    destroys := ("chain", "chain", "chain", "box", "box",),
+    native := pass,
+    heap := "0",
+  ),
+)
+
+// A refused push returns the node with its own non-empty buffer.
+let new_push_refused := (
+  id := "TYP.INDIRECT.058",
+  source := raw """
+    let env.core.(
+      array.(vec),
+      mem.(alloc, arena, mut, ref),
+      num.(u32),
+      result.(err, ok),
+    )
+
+    let node := new (u32, vec node)
+
+    let weight : ref node -> u32 :=
+      | (node (n, _)) -> n
+
+    let room := arena 1
+
+    let main :=
+      | () -> (
+        let leaves : vec node := mut (vec.empty ());
+        let _ := vec.push (node (7, vec.empty ())) leaves;
+        let kids : vec node := mut (vec.empty_in room ());
+        let _ := vec.push (node (3, vec.empty ())) kids;
+        match vec.push (node (5, leaves)) kids with
+          | ok _       -> 0
+          | err (x, _) -> weight (ref x)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "5",
+    destroys := ("node", "node", "vec", "vec", "node", "vec", "vec",),
+    native := pass,
+    heap := "1",
+  ),
+)
+
+// A result keeps the box in just one arm.
+let new_result := (
+  id := "TYP.INDIRECT.059",
+  source := raw """
+    let env.core.(
+      mem.(alloc, box, ref),
+      num.(u32),
+      result.(err, ok, result),
+    )
+
+    let link := new (u32, result (box link) u32)
+
+    let weight : ref link -> u32 :=
+      | (link (n, next)) -> match next with
+        | err m        -> n + m
+        | ok (box one) -> n + weight one
+
+    let main :=
+      | () -> (
+        let head := link (5, ok (box (link (2, err 3))));
+        weight (ref head)
+      )
+    """,
+  check := (status := pass, checker := next, verdict := accept),
+  execute := (
+    status := pass,
+    value := "10",
+    destroys := ("link", "link", "box",),
+    native := pass,
+    heap := "1",
   ),
 )
