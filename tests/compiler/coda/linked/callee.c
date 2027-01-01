@@ -20,6 +20,21 @@ uint32_t coda_blend(const uint8_t *src, size_t n, const float *add, size_t m,
   return (uint32_t)n;
 }
 
+// A signed word behind a slice and one in front, and a result with the top bit set.
+int32_t coda_less(const uint8_t *from, size_t n, int32_t by) {
+  return (int32_t)coda_sum(from, n) + by;
+}
+
+int64_t coda_scale(int64_t by, const uint8_t *from, size_t n) {
+  return by * coda_sum(from, n);
+}
+
+uint64_t coda_join(const uint8_t *from, size_t n) {
+  uint64_t word = 0;
+  for (size_t i = 0; i < n; ++i) word = word << 8 | from[i];
+  return word;
+}
+
 // Behind the first six or eight inputs come some of every width, which a system can pack.
 int64_t coda_mix(int8_t a, uint8_t b, int16_t c, uint16_t d, int32_t e, int64_t f,
                  int8_t g, uint8_t h, int8_t i, uint16_t j, int32_t k, int16_t l,
