@@ -417,8 +417,12 @@ local provider is a fault while a vec that it serves lives, see
 - What a pattern names behind `xs[i]` cannot move, since the vec keeps the element.
 - `mem.swap` and `mem.replace` of `xs[i]` where the element takes no storage though its
   value has words, as `fin 1`, and a function that gives a loan of `xs[i]` back.
-- `main` cannot give a vec.
 - A generic function takes no vec whose elements nothing tells, as
   `count (vec.empty_in r ())`.
+
+`main` may return a `vec` (top-level, nested, or inside a tuple, record, option, or
+result) whose elements store inline without a separate block (`owns_texts`, `box t`, or
+nested `vec`); in test runs `claim_vec` claims the returned vec silently while leaving
+its buffer and length intact for the value report.
 
 [Programs of vecs](../../tests/compiler/placement/vecs.md) show each point.

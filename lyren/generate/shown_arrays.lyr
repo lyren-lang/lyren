@@ -12,7 +12,9 @@ let shown_value : bytes -> u32 -> bool :=
     | _ when has_custom_drop g ty -> match is_outcome ty with
       | true  -> shown_outcome g ty
       | false -> false
-    | _ when is_array ty       -> prints_items g ty
+    | _ when is_array ty       -> prints_items     g ty
+    | _ when is_vec ty         -> prints_vec_items g ty
+    | _ when lends_octets g ty -> true
     | _ when owns_texts g ty   -> true
     | _ when shows_arrays g ty -> true
     | _ when sum_kind ty       -> slots_shown g ty
@@ -33,8 +35,9 @@ let holds_pointer : bytes -> u32 -> bool :=
   | g ty -> match true with
     | _ when is_pointer ty -> true
     | _ when is_writer ty  -> true
-    | _ when is_box ty     -> holds_pointer g (box_held g ty)
+    | _ when is_box ty     -> holds_pointer g (box_held      g ty)
     | _ when is_array ty   -> holds_pointer g (array_element g ty)
+    | _ when is_vec ty     -> holds_pointer g (vec_element   g ty)
     | _ when in_line ty    -> parts_hold_pointer g ty 0
     | _                    -> false
 
@@ -73,10 +76,12 @@ let shown_array_field : bytes -> u32 -> bool :=
 
 let slot_part_shown : bytes -> u32 -> bool -> bool :=
   | g ty field -> match true with
-    | _ when ty = type_never  -> true
-    | _ when printable ty     -> true
-    | _ when ty = type_string -> true
-    | _ when sum_kind ty      -> slots_shown g ty
+    | _ when ty = type_never   -> true
+    | _ when printable ty      -> true
+    | _ when ty = type_string  -> true
+    | _ when is_vec ty         -> prints_vec_items g ty
+    | _ when lends_octets g ty -> true
+    | _ when sum_kind ty       -> slots_shown g ty
     | _ when is_array ty -> match field with
       | true  -> shown_array_field g ty
       | false -> false
@@ -107,6 +112,11 @@ let emit_claim : bytes -> u32 -> u32 -> u32 :=
       let _ := emit_text g " m";
       // A partial application would leave the destructor uncalled.
       let _ := emit_said g word (word + words_of ty);
+      emit_byte g 59
+    )
+    | _ when is_vec ty     -> (
+      let _ := emit_text g "\n        let _ := claim_vec m";
+      let _ := emit_said g word (word + 1);
       emit_byte g 59
     )
     | _ when in_slot ty    -> (
@@ -159,6 +169,19 @@ let prints_items : bytes -> u32 -> bool :=
     | true  -> prints_items g (array_element g ty)
     | false -> owns_texts g ty
 
+// Whether the elements of a vec print, including nested vecs and boxes.
+let prints_vec_items : bytes -> u32 -> bool :=
+  | g ty -> (
+    let element := vec_element g ty;
+    match true with
+      | _ when holds_pointer g element -> false
+      | _ when has_block g element     -> false
+      | _ when opposite (stored_words g element = words_of element) -> false
+      | _ when is_vec element -> prints_vec_items g element
+      | _ when is_box element -> box_shown g (box_held g element)
+      | _                     -> owns_texts g element
+  )
+
 // The word of a small element stands behind those of the value, see keep_packed.
 let shows_arrays : bytes -> u32 -> bool :=
   | g ty -> match true with
@@ -201,6 +224,21 @@ let say_array : bytes -> u32 -> u32 -> u32 :=
     let _ := emit_text g " m";
     let _ := emit_said g word (word + 1);
     emit_text g " 0 0;\n      let _ := say m \"]"
+  )
+
+let vec_level : u32 -> u32 :=
+  | ty -> (generate_shown_limit + 1 + type_place_limit + ty - type_vec_base) * 100000
+
+let say_vec : bytes -> u32 -> u32 -> u32 :=
+  | g ty word -> (
+    let _ := note_helper g (helper_vec * 262144 + (ty - type_vec_base)) 0;
+    let _ := emit_text g "\";\n      let _ := (\n        let v :=";
+    let _ := emit_said g word (word + 1);
+    let _ := emit_text g ";\n        let _ := say m \"[\";";
+    let _ := emit_text g "\n        let _ := say_items_";
+    let _ := emit_decimal g (vec_level ty);
+    let _ := emit_text g " m (vec_buffer m v) 0 (vec_length m v) 0;";
+    emit_text g "\n        say m \"]\"\n      );\n      let _ := say m \""
   )
 
 // How many arrays are in such a value, from the part index on.
