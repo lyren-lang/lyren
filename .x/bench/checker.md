@@ -409,3 +409,39 @@ of 13,355 tracked `.lyr` files in both modes. Of the 26,710 pairs, 13,352 produc
 `LTI4` image in `I` and 11,650 succeeded in `E`. Another 100 controls matched at the
 source limit, at combining marks and partial words, on rereading with `R` and on
 shadowed keywords and aliased imports.
+
+## Places that are literals in lyren/coda · 2027-01-01
+
+The four filters that [lower to Coda](../../lyren/coda/README.md) keep their tables one
+behind the other, and each place was a sum with the one before. C0 makes a function of such
+a sum. [`inline`](../../coda/graph/README.md#passes-on-calls) takes in the first ones, and
+[`answers`](../../coda/graph/answers.md) knows the numbers, but below a recursion the calls
+still charge for their frames, so they stay. The last places were 175 calls away, for every
+word read there. In `lsp_check`, `lsp_parse` and `optimize` it is at most 17. Now 13 places are
+[literals](../../lyren/coda/state.lyr), and none is more than 31 away.
+
+A Linux VM with four x86-64 processors, `c260aa3a` without and with the literals. Millions
+of instructions of all runs in one `lyr build` with an empty `.work/next`, as callgrind of
+valgrind 3.22 counts them. The programs come out the same, byte for byte:
+
+| Program | `next_coda` | `coda_lower` | `coda_close` | `coda_finish` | All filters |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [encoding/json/numbers](../../tests/next/encoding/json/numbers.lyr) | 178.8 → 172.6 | 546.9 → 302.6 | 103.7 → 69.2 | 22.1 → 10.7 | 1,886 → 1,590 |
+| [map/few](../../tests/next/map/few.lyr) | 70.6 → 69.3 | 271.1 → 172.4 | 48.1 → 36.0 | 6.2 → 2.8 | 939 → 824 |
+| [havlak](awfy/havlak.lyr) | 77.1 → 74.9 | 204.1 → 131.7 | 44.9 → 34.7 | 7.3 → 3.7 | 1,067 → 979 |
+| [channel/owner](../../tests/next/channel/owner.lyr) | 32.0 → 29.9 | 73.2 → 52.1 | 126.0 → 38.3 | 11.3 → 4.9 | 972 → 855 |
+| [hello](../../tests/next/hello.lyr) | 18.4 → 18.4 | 36.9 → 36.4 | 18.3 → 18.2 | 1.3 → 0.6 | 103 → 101 |
+
+The same command, median of 21 runs in milliseconds: 208.8 → 171.5, 89.4 → 77.6,
+109.0 → 99.6, 98.9 → 89.5 and 13.9 → 13.3. The filters have 443,522 bytes in place of
+463,538, 1,060,490 of 1,140,828, 665,873 of 823,262 and 663,358 of 799,276.
+
+What is left in front of `optimize`, which takes 42 to 70 percent of a build of these
+programs but `hello`:
+
+- **A second round.** A program with frames and a recursion without a known bound goes
+  through the first three filters [twice](../../lyren/coda/recursion.md). Only `coda_close`
+  finds that out. This is 12 to 17 percent of the first three programs.
+- **Blank tables.** Each of the three filters looks for words in about 18 MB of
+  [arenas](../../lyren/elaborate/arena_runs.lyr), which is nearly all that they do for
+  `hello`: 72 million instructions in each round.
