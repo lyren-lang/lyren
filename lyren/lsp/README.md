@@ -223,7 +223,9 @@ to `2^31`, tested by `lyr test //editor:magnitude_spec`).
   deltas](native/#semantic-tokens) via op `27`).
 - **Host operations:** `3`/`4` exit; `6`/`7`/`8` S0/config (`lyr lsp check`)/dependent
   snapshots; `29` dependent snapshot with imports (`lsp_parse` `I`, `next_groups` `P`,
-  then `lsp_render` reads the rows after checking the terms);
+  then `lsp_render` reads the rows after checking the terms). On the private
+  host-to-renderer link, `136` and `157` add the previous versioned snapshot
+  after the current one for [isolated proof edits](native/README.md);
   `9` drop snapshot (first sends any notification behind it); `10`/`17`
   format S0/full (`26`/`25` [range format](range_format.md)); `11` formatter error;
   `12`/`13` S0 (`lyr types`)/dependent cursor queries (u32 packing: bits 0–17 byte

@@ -36,26 +36,144 @@ let render : bytes -> u32 -> u32 :=
       let (cursor, flags) := response.hover_cursor 0;
       let count := common.packet b 270000 262148;
       let _     := common.require (3 < count);
-      let _     := check_snapshot b (count - 4);
+      let _     := check_snapshot b (count - 4) 0;
       match response.query_kind flags with
         | 4    -> display.write_facts b
         | kind -> cursor_row b cursor 0 kind flags
     )
     | _  -> (
       let (uri, n) := response.input b op;
+      // The high bit carries the previous clean snapshot before the rows.
+      let cut := match op with
+        | 136 -> edit_start b n
+        | 157 -> edit_start b n
+        | _   -> 0;
+      let mode := op % 128;
       // The checker reuses this arena. Leave prelude rows on the input
       // until it has finished, even when it will report its own error.
-      let m := match op with
+      let m := match mode with
         | 29 -> 0
         | _  -> common.packet b 540000 262144;
-      publish b op uri n m
+      publish b mode uri n m cut
     )
 
-let check_snapshot : bytes -> u32 -> u32 :=
+// Only the text of one plain declaration may differ. Its old and new
+// names must both be absent from the unchanged text, including forward
+// references. Compare both packets before the checker reuses the arena.
+let edit_start : bytes -> u32 -> u32 :=
   | b n -> (
+    let count := common.packet b 540000 262148;
+    match count with
+      | _ when count < 4     -> 0
+      | _ when 65539 < count -> 0
+      | _ when 65535 < n     -> 0
+      | _ -> (
+        let old   := count - 4;
+        let limit := match n < old with
+          | true  -> n
+          | false -> old;
+        match changed_name b (first_change b 0 limit) with
+          | 0  -> 0
+          | at -> same_surroundings b at n old
+      )
+  )
+
+let same_surroundings : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b at n old -> (
+    let left  := following b (270004 + at) (270004 + n);
+    let right := following b (540004 + at) (540004 + old);
+    let rest  := 270004 + n - left;
+    match true with
+      | _ when left = 0  -> 0
+      | _ when right = 0 -> 0
+      | _ when rest = 540004 + old - right ->
+        match common.equal b left b right rest with
+          | false -> 0
+          | true  -> match isolated b 270004 at left rest with
+            | 0 -> 0
+            | _ -> isolated b 540004 at right rest
+      | _                                  -> 0
+  )
+
+// Compare whole words until a difference, then find its exact byte.
+let first_change : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match true with
+    | _ when end < i + 4 -> first_byte_change b i end
+    | _ when common.word b (270004 + i) = common.word b (540004 + i) ->
+      first_change b (i + 4) end
+    | _ -> first_byte_change b i end
+
+let first_byte_change : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match true with
+    | _ when i = end -> i
+    | _ when get (b, 270004 + i) = get (b, 540004 + i) ->
+      first_byte_change b (i + 1) end
+    | _                                                -> i
+
+// Take only a complete column-zero "let " in the shared prefix. Even a
+// "let" inside another word in the changed part conservatively falls back.
+let changed_name : bytes -> u32 -> u32 :=
+  | b i -> match true with
+    | _ when i < 4 -> 0
+    | _ when common.word b (270000 + i) = 544499052 -> match i with
+      | 4 -> i
+      | _ when get (b, 269999 + i) = 10 -> i
+      | _                               -> 0
+    | _                                             -> changed_name b (i - 1)
+
+let following : bytes -> u32 -> u32 -> u32 :=
+  | b i end -> match true with
+    | _ when end < i + 3 -> end
+    | _ when end = i + 3 -> match common.word b (i - 1) / 256 with
+      | 7628140 -> 0
+      | _       -> end
+    | _ when common.word b i % 16777216 = 7628140 -> match get (b, i - 1) with
+      | 10 when common.word b i = 544499052 -> i
+      | _                                   -> 0
+    | _                                           -> following b (i + 1) end
+
+// Exclude directives, evidence and sums. An opaque body cannot introduce
+// constructors even when it contains clause bars. Bound the name search.
+let isolated : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b src at end rest -> (
+    let name := src + at;
+    let j    := name_end b name end;
+    let n    := j - name;
+    match true with
+      | _ when n = 0       -> 0
+      | _ when 64 < n      -> 0
+      | _ when end < j + 2 -> 0
+      | _ when common.equal b j " :" 0 2 -> match true with
+        | _ when mentions b src (name - 4) name n   -> 0
+        | _ when mentions b end (end + rest) name n -> 0
+        | _ when find_byte_in b j end 124 = end     -> at
+        | _ when end < j + 11 -> 0
+        | _ when common.equal b j " := opaque\n" 0 11 -> at
+        | _                                           -> 0
+      | _                                -> 0
+  )
+
+let name_end : bytes -> u32 -> u32 -> u32 :=
+  | b j end -> match get (b, j) with
+    | _ when j = end     -> j
+    | c when c - 97 < 26 -> name_end b (j + 1) end
+    | c when c - 48 < 10 -> name_end b (j + 1) end
+    | 95                 -> name_end b (j + 1) end
+    | _                  -> j
+
+let mentions : bytes -> u32 -> u32 -> u32 -> u32 -> bool :=
+  | b p end name n -> match true with
+    | _ when end < p + n               -> false
+    | _ when common.equal b p b name n -> true
+    | _                                -> mentions b (p + 1) end name n
+
+let check_snapshot : bytes -> u32 -> u32 -> u32 :=
+  | b n cut -> (
     let reset  := clear_header b 0;
     let copied := common.move b 270004 64 n;
-    declarations.check_all b n
+    match cut with
+      | 0 -> declarations.check_all b n
+      | _ -> declarations.diagnose_edit b n cut
   )
 
 // The URI and version have already been sent. Reuse the packet buffer
@@ -152,8 +270,8 @@ let binding_row : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
     write 10
   )
 
-let publish : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
-  | b op uri_size n m -> (
+let publish : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | b op uri_size n m cut -> (
     let head := emit
       "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\"";
     let params := emit ",\"params\":{\"uri\":";
@@ -172,9 +290,9 @@ let publish : bytes -> u32 -> u32 -> u32 -> u32 -> u32 :=
       | 9 -> 0
       | _ -> (
         let (src, initial) := match m with
-          | 0 when op = 8  -> filter_snapshot b n
+          | 0 when op = 8  -> filter_snapshot b n cut
           | 0 when op = 29 -> (
-            let (start, clean) := filter_snapshot b n;
+            let (start, clean) := filter_snapshot b n cut;
             (start, proof_import b n clean)
           )
           | 0 -> (270004, 1)
@@ -223,9 +341,9 @@ let first_missing : bytes -> u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) 
     )
     | _              -> (row, stop, place)
 
-let filter_snapshot : bytes -> u32 -> (u32, u32) :=
-  | b n -> (
-    let result := check_snapshot b n;
+let filter_snapshot : bytes -> u32 -> u32 -> (u32, u32) :=
+  | b n cut -> (
+    let result := check_snapshot b n cut;
     let reason := common.word b 28;
     match reason with
       | 0 -> (64, 1)

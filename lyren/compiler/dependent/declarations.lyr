@@ -27,7 +27,15 @@ let {pub} check_all : bytes -> u32 -> u32 :=
   | b n -> check_with_policy b n n
 
 let {super} check_with_policy : bytes -> u32 -> u32 -> u32 :=
-  | b n total -> (
+  | b n total -> check_source b n total 0
+
+// Diagnostics only. The caller checks that just one isolated binding
+// changed in an accepted snapshot. No facts or proofs leave this run.
+let {pub} diagnose_edit : bytes -> u32 -> u32 -> u32 :=
+  | b n cut -> check_source b n n cut
+
+let check_source : bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b n total cut -> (
     let base   := first_record total;
     let _      := store32 b 20 base;
     let _      := store32 b (arena.base       b) base;
@@ -37,7 +45,7 @@ let {super} check_with_policy : bytes -> u32 -> u32 -> u32 :=
       | true  -> 0
       | false -> node b 14 0 (n + 1) total 0;
     let _ := store32 b 60 policy;
-    let _ := elaborate b b 0 n;
+    let _ := check_from b b 0 n cut;
     match arena.failed b with
       | true  -> 0
       | false -> (
@@ -90,21 +98,24 @@ let {super} copy : bytes -> u32 -> bytes -> u32 -> u32 -> u32 :=
 // Read the source from one offset up to n and check its declarations before the kernel
 // does. They can use all that stand in the arena already.
 let {super} elaborate : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b kernel from n -> (
+  | b kernel from n -> check_from b kernel from n 0
+
+let check_from : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b kernel from n cut -> (
     let _ := start_over b;
     let _ := match load32 b 60 with
       | 0 when 65535 < n -> arena.validate_source b from n
       | _                -> put (b, 64 + n, 0);
     let _     := store32 b 8 from;
-    let error := check_modules b kernel from n;
+    let error := check_modules b kernel from n cut;
     let _     := store32 b 8 n;
     conclude b error
   )
 
 // Read a module up to its header or the end of the text and check it, then go on behind
 // the header. Its error is the error of the unit, since every later module can need it.
-let check_modules : bytes -> bytes -> u32 -> u32 -> u32 :=
-  | b kernel from n -> (
+let check_modules : bytes -> bytes -> u32 -> u32 -> u32 -> u32 :=
+  | b kernel from n cut -> (
     let start  := load32 b 20;
     let before := load32 b (arena.modules b);
     let gap    := read_module b from n 0;
@@ -116,9 +127,12 @@ let check_modules : bytes -> bytes -> u32 -> u32 -> u32 :=
       | 0 -> 0
       | _ when 0 < load32 b (arena.brief b) -> store32 b (arena.brief b) 2
       | _                                   -> 0;
-    let _     := store32 b 16 0;
-    let _     := check_unit b kernel evidence_first 0 start limit;
-    let _     := check_unit b kernel in_order 0 start limit;
+    let _ := store32 b 16 0;
+    let _ := check_unit b kernel groups.evidence_first 0 start limit;
+    let (lo, hi) := match gap with
+      | 0 when load32 b (arena.modules b) = before -> groups.selected b start limit cut
+      | _                                          -> (start, limit);
+    let _     := check_unit b kernel groups.in_order 0 lo hi;
     let error := first_error b start limit gap gap;
     match error with
       | 0 when load32 b (arena.modules b) = before -> 0
@@ -129,7 +143,7 @@ let check_modules : bytes -> bytes -> u32 -> u32 -> u32 :=
           | false -> 0;
         let _ := modules.take_names b;
         let _ := store32 b 8 after;
-        check_modules b kernel after n
+        check_modules b kernel after n cut
       )
       | _ -> (
         let _ := store32 b (arena.brief b) 0;
@@ -374,33 +388,18 @@ let set_aside : bytes -> u32 :=
       )
   )
 
-// No name says that a declaration needs evidence. So what registers some comes first.
-let turn := (
-  | evidence_first
-  | in_order
-)
-
 // Go through the declarations of a turn in the order of the text, from item on. The path
 // holds those that wait for others.
-let check_unit : bytes -> bytes -> turn -> u32 -> u32 -> u32 -> u32 :=
+let check_unit : bytes -> bytes -> groups.turn -> u32 -> u32 -> u32 -> u32 :=
   | b kernel now path item end -> match path with
     | _ when arena.failed b -> 0
     | 0 when item = end     -> 0
-    | 0 -> check_unit b kernel now (started b now item) (item + 20) end
+    | 0 -> check_unit b kernel now (groups.started b now item) (item + 20) end
     | _ -> (
       let (members, rest) := groups.next b path;
       let _ := settle b kernel members;
       check_unit b kernel now rest item end
     )
-
-let started : bytes -> turn -> u32 -> u32 :=
-  | b now item -> match arena.tag_of b item with
-    | 60 when third b item = 0 -> match now with
-      | in_order -> groups.waiting b 0 item
-      | evidence_first -> match arena.braces b (item + 20) with
-        | 0 -> 0
-        | _ -> groups.waiting b 0 item
-    | _                        -> 0
 
 // Both E39 and the P progress stream point at the name of a declaration or group.
 let settle : bytes -> bytes -> u32 -> u32 :=
