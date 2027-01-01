@@ -50,6 +50,7 @@ must fail in its last line:
 | `reject/pigeonhole` | E38 at two numbers with one image under a function between sets that may have the same size |
 | `reject/irrational` | E38 at √2 without the condition that the denominator is at least 1 |
 | `reject/hall` | E38 at a matching if all rows together have enough neighbors, but not each set of them |
+| `reject/regular` | E38 at the edge from each worker i to job i, although of two workers 0 accepts only job 1 and 1 only job 0 |
 | `reject/konig` | E38 at a least cover with members on one side only |
 | `reject/menger` | E38 at a least set between a and b without a member of a |
 | `reject/dilworth` | E38 at one chain less than there are tasks without an order |
