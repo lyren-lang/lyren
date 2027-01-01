@@ -125,8 +125,7 @@ let {pub} warn : ref string -> () / io, alloc, fail oom :=
   | text -> match print_error "${text}\n" with
     | _ -> ()
 
-// A program to start. Each of its words ends with a NUL, as the system wants them,
-// and parts counts the words, so a NUL inside one is an error and no further word.
+// A program to start. Each of its words ends with a NUL, as the system wants them.
 // asks says what else run_command has to do, and feed and target what comes before the
 // words then:
 //
@@ -134,8 +133,10 @@ let {pub} warn : ref string -> () / io, alloc, fail oom :=
 //    4   feed is its input, behind the length of that and a NUL
 //    8   feed is the path of a file with its input, and a NUL
 //   16   target is the path of the file that gets its output, and a NUL
+//
+// It also has 512 for each word, so a NUL inside one is an error and no further word. A
+// field for that count would cost every wait for a program one more word of the frame.
 let {pub} command := (
-  parts  : u32,
   words  : string,
   asks   : u32,
   feed   : string,
@@ -144,26 +145,21 @@ let {pub} command := (
 
 // The program in the file at a path. No list of directories is searched for it.
 let {pub} program : ref string -> command / alloc, fail oom :=
-  | path -> changed 1 "${path}\u{0}" 0 "" ""
+  | path -> changed "${path}\u{0}" 512 "" ""
 
-let changed : u32 -> string -> u32 -> string -> string -> command :=
-  | parts words asks feed target ->
-    command (
-      parts  := parts,
-      words  := words,
-      asks   := asks,
-      feed   := feed,
-      target := target,
-    )
+let changed : string -> u32 -> string -> string -> command :=
+  | words asks feed target ->
+    command (words := words, asks := asks, feed := feed, target := target)
 
 let {pub} with_argument : ref string -> command -> command / alloc, fail oom :=
-  | word start -> worded (start.parts + 1) "${start.words}${word}\u{0}" start
+  | word start -> worded 1 "${start.words}${word}\u{0}" start
 
+// The words are so many more than before.
 let worded : u32 -> string -> command -> command :=
-  | parts words start -> changed parts words start.asks start.feed start.target
+  | more words start -> changed words (start.asks + more * 512) start.feed start.target
 
 let {pub} with_environment : command -> command :=
-  | start -> changed start.parts start.words (start.asks | 1) start.feed start.target
+  | start -> changed start.words (start.asks | 1) start.feed start.target
 
 // Set a variable for the program, beside those that it gets already.
 let {pub} with_variable :
@@ -186,7 +182,7 @@ let behind_env : u32 -> ref string -> command -> command / alloc, fail oom :=
   | parts before start -> (
     let bad   := spoiled (string.view start.words);
     let words := "/usr/bin/env\u{0}${before}${start.words}${bad}";
-    worded (start.parts + parts) words start
+    worded parts words start
   )
 
 // env takes a word with = for a variable and runs the word behind it. So if the name
@@ -217,7 +213,7 @@ let {pub} with_input_from : ref string -> command -> command / alloc, fail oom :
 let fed : u32 -> string -> command -> command :=
   | way feed start -> (
     let asks := start.asks - (start.asks & 12) + way;
-    changed start.parts start.words asks feed start.target
+    changed start.words asks feed start.target
   )
 
 // What the program writes to its output becomes the whole file, as after > in a shell.
@@ -225,7 +221,7 @@ let fed : u32 -> string -> command -> command :=
 let {pub} with_output_to : ref string -> command -> command / alloc, fail oom :=
   | path start -> (
     let asks := start.asks | 16;
-    changed start.parts start.words asks start.feed "${path}\u{0}"
+    changed start.words asks start.feed "${path}\u{0}"
   )
 
 // The program that a shell would start for a name, as git. It gets the environment of
@@ -250,9 +246,13 @@ let {pub} finished := (
 // The first number for run_command, for a module that runs a command in another way.
 // Its caller says how: 2 takes the output, of which a file leaves nothing.
 let {pub} request : u32 -> ref command -> u32 :=
-  | how start -> match start.asks & 16 with
-    | 0 -> how + start.asks
-    | _ -> how - (how & 2) + start.asks
+  | how start -> match start.asks & 511 with
+    | asks when asks & 16 = 0 -> how + asks
+    | asks -> how - (how & 2) + asks
+
+// The second number, which counts the words.
+let {pub} request_parts : ref command -> u32 :=
+  | start -> start.asks >> 9
 
 // The text for run_command.
 let {pub} request_words : ref command -> string / alloc, fail oom :=
