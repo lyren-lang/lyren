@@ -56,6 +56,7 @@ must fail in its last line:
 | `reject/warshall` | E38 at l rounds for each walk of l + 1 steps, although a walk may pass vertices whose numbers are l or more |
 | `reject/two_sat` | E38 at no assignment for a literal that leads to its negation only one way, although x false satisfies the clause not x or not x |
 | `reject/shannon` | E38 at the bound without a key, although a scheme without keys is correct and perfect for any number of messages |
+| `reject/hamming` | E38 at the Singleton bound for symbols of any size, although the words 0 and 1 are 1 apart in 1 place and 1 ^ 1 is 1 |
 | `reject/cycles` | E38 at a meeting of the tortoise and the hare before n steps, although they meet first after n where f adds 1 modulo n |
 | `reject/winternitz` | E38 at a forgery that breaks the hash without the bound on the checksum, although with no digits of the checksum the raised signature of 0 signs 1 where h adds 1 |
 | `reject/erdos_szekeres` | E38 at a rise of more than r or a fall of more than s among r * s numbers, although 2, 3, 0, 1 has no three that rise or fall |
