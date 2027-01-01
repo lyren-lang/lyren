@@ -101,6 +101,12 @@ through the final declaration of [carry.lyr](../../../lyren/compiler/examples/de
 A type line binds a single dimension. A path clause that follows other inputs
 must still reject a dimension that repeats one of their names.
 
+The mixed recursion case adds the result of an induction into `nat` and
+the result of applying an induction into `nat -> nat`. Commutativity
+exchanges these summands. The two zero cases have different types and
+need no comparison. Changing only the argument on one side gives
+`E38` at the final `refl`, with `n = 0` as a counterexample.
+
 The library rows check
 [long equality errors](../../../lyren/compiler/dependent/paths.md#reading-a-long-equality-error)
 for hidden constants and coefficients, swaps, rotations and neutral applications.
